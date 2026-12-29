@@ -10228,6 +10228,71 @@ html[data-ff="phone"] .hive-row-menu {
   background: var(--panel-strong);
 }
 
+    html.hive-one-section, html.hive-one-section body { overflow: clip; }
+    html.hive-one-section body {
+      display: flex; flex-direction: column; min-height: 0;
+      height: 100vh; height: 100dvh; padding-bottom: var(--sp-0);
+      --one-end-room: calc(var(--sp-9) + var(--sp-9) + var(--sp-7));
+    }
+    html[data-ff="phone"].hive-one-section body { padding-bottom: var(--bottom-bar-h); --one-end-room: calc(var(--chat-fab-size) + var(--sp-8)); }
+    html[data-ff="tv"].hive-one-section body { padding-bottom: calc(var(--tv-safe-inset) + 3em); --one-end-room: var(--sp-6); }
+    html.hive-one-section body > * { flex: none; }
+    html.hive-one-section body > h1 { display: none; }
+    html.hive-one-section[data-one-section] #hive-dashboard-root {
+      display: flex; flex-direction: column; align-items: stretch; flex: 1 1 0; min-height: 0; gap: var(--sp-0);
+      padding-bottom: var(--sp-0); container-type: normal;
+    }
+    html.hive-one-section[data-one-section="oc-agent-detail"] #hive-dashboard-root { flex: none; }
+    html.hive-one-section #hive-dashboard-root > * { flex: none; }
+    html.hive-one-section #dash-notices.one-notices-tall { max-height: 40dvh; overflow-y: auto; }
+    html.hive-one-section #hive-dashboard-root > .onboarding-gate { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+    html.hive-one-section #hive-dashboard-root > [data-dashboard-section] { --sec-h: auto; }
+    html.hive-one-section #hive-dashboard-root > [data-dashboard-section]:not(#governor) { padding-bottom: var(--one-end-room); }
+    html.hive-one-section .oc-agent-detail.active { overflow-y: auto; margin-bottom: var(--sp-0); padding-bottom: var(--one-end-room); }
+    html.hive-one-section:not([data-one-section="oc-agent-detail"]) .oc-agent-detail { display: none; }
+    html.hive-one-section .oc-gov-strip { display: none; }
+    html.hive-one-section[data-one-section] #hive-dashboard-root > [data-dashboard-section] { grid-column: auto; grid-row: auto; }
+    html.hive-one-section .sec-resize,
+    html.hive-one-section [data-dashboard-section] .dashboard-grip,
+    html.hive-one-section [data-dashboard-section] > .section-header-toggle .section-chevron,
+    html.hive-one-section [data-dashboard-section] > .dash-card > .dash-card-header .section-chevron,
+    html.hive-one-section #oc-gh-menu-layout-expand-all,
+    html.hive-one-section #oc-gh-menu-layout-collapse-all { display: none; }
+    html.hive-one-section [data-dashboard-section] > .section-header-toggle { cursor: default; }
+    html.hive-one-section[data-one-part="lifecycle-section"] #advisory-section .advisory-subsection:not(#lifecycle-section),
+    html.hive-one-section[data-one-part="lifecycle-section"] #advisory-section > .section-header-toggle,
+    html.hive-one-section:not([data-one-part="lifecycle-section"]) #lifecycle-section { display: none !important; }
+    .oc-nav-item.one-nav-off, .oc-bottom-bar-item.one-nav-off { display: none !important; }
+    html.hive-one-section .oc-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+    .one-section-note { padding: var(--sp-8) var(--sp-0); color: var(--muted); font-size: var(--fs-base); }
+    .one-section-loading :is(.section-body, .dash-card-body) { opacity: 0; }
+    .one-section-loading {
+      background-image: repeating-linear-gradient(180deg, var(--panel-strong) 0, var(--panel-strong) var(--sp-5), transparent var(--sp-5), transparent var(--sp-8));
+      background-origin: content-box; background-clip: content-box; border-radius: var(--r-sm);
+    }
+
+    .one-overview { display: grid; gap: var(--sp-7); margin-bottom: var(--sp-8); }
+    .one-overview[hidden] { display: none; }
+    .one-overview h3 { margin-bottom: var(--sp-4); font-size: var(--fs-base); }
+    .one-overview-health { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+    .one-health-part { padding: var(--sp-3) var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-pill); background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
+    .one-health-part--attention { border-color: var(--status-attention); }
+    .one-health-part:hover, .one-tile:hover { border-color: var(--accent); }
+    .one-health-part:focus-visible, .one-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .one-wait-list { display: grid; gap: var(--sp-3); margin-bottom: var(--sp-4); list-style: none; }
+    .one-wait-why, .one-wait-none, .one-tile-fact { color: var(--muted); }
+    .one-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: var(--sp-4); list-style: none; }
+    .one-tile { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--sp-4); row-gap: var(--sp-1); align-content: start; width: 100%; height: 100%; min-height: var(--tap-target-touch); padding: var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r); background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+    .one-tiles > li { min-width: 0; }
+    .one-tile-name { font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+    .one-tile-fact { grid-column: 2; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+    .one-tile-fact:empty { display: none; }
+
+    .one-section-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    html:is([data-ff="phone"], [data-ff="tablet"]) .one-section-toggle { display: none; }
+    #oc-one-section-item[aria-checked="true"] .theme-mode-switch { background: color-mix(in srgb, var(--green) 30%, transparent); border-color: var(--green); }
+    #oc-one-section-item[aria-checked="true"] .theme-mode-switch__knob { background: var(--green); transform: translateX(calc(var(--theme-switch-w) - var(--theme-switch-h))); }
   </style>
   <link rel="stylesheet" href="/api/theme.css" id="hive-theme-css">
 </head>
@@ -10816,6 +10881,88 @@ var hivePrefs = (function() {
   root.setAttribute('data-xp-level', String(level));
   root.setAttribute('data-xp-tier', last.tier);
 })();
+// ── One section at a time: boot ─────────────────────────────────────
+// The dashboard can show one section on screen at a time instead of one long
+// page (hivecommons/hive#27845). It is a setting of this browser, off unless
+// the viewer turned it on (Settings, Appearance, or the button in the page
+// header). This part runs before the sections are parsed, so the first paint
+// is already the right layout with the right section: the one the address
+// names, or Overview. js/one-section.js takes over once the page has loaded.
+// Kiosk, pop-out, display and reader views show one thing full screen and
+// keep their own layout.
+var ONE_SECTION_KEY = 'hive.dashboard.oneSection';
+// The sections the viewer could open on the last visit: a section their level
+// or skin hides is not shown for a moment while the level is still loading.
+var ONE_SECTION_LAST_KEY = 'hive.dashboard.oneSectionLast';
+var ONE_SECTION_VERSION = 1;
+var ONE_SECTION_CLASS = 'hive-one-section';
+var ONE_SECTION_ATTR = 'data-one-section';
+var ONE_SECTION_PART_ATTR = 'data-one-part';
+var ONE_SECTION_STYLE_ID = 'hive-one-section-style';
+var ONE_SECTION_HOME = 'overview-section';
+var ONE_SECTION_AGENT_PAGE = 'oc-agent-detail';
+// Pages that are a part of a section, and the section that holds them.
+var ONE_SECTION_PARTS = { 'lifecycle-section': 'advisory-section' };
+// Addresses from before a section was renamed, and the short ones.
+var ONE_SECTION_ADDRESS_ALIASES = {
+  'throughput': 'pr-throughput-section',
+  'projects': 'repos-section',
+  'review-queue': 'review-queue-section',
+  'review-pipeline': 'review-queue-section',
+  'review-pipeline-section': 'review-queue-section',
+  'inception-section': 'sessions-section'
+};
+// Pure: true when the stored value says the layout is on.
+function oneSectionPrefOn(value) {
+  return !!value && typeof value === 'object' && value.v === ONE_SECTION_VERSION && value.on === true;
+}
+// Pure: the page an address names, before the rest of the script has loaded.
+// An address without a section, one that opens a dialog (#config/...,
+// #settings/..., #plan=...) and one that names nothing known are Overview.
+// anything else without the section- prefix is an agent, as it always was.
+function oneSectionBootPage(hash, last) {
+  var name = String(hash || '').replace(/^#/, '').split('?')[0];
+  if (!name || name.indexOf('/') >= 0 || name.indexOf('=') >= 0) return ONE_SECTION_HOME;
+  var plain = name.indexOf('section-') === 0 ? name.slice('section-'.length) : '';
+  var id = ONE_SECTION_ADDRESS_ALIASES[plain || name] || plain;
+  if (!id) return ONE_SECTION_AGENT_PAGE;
+  var ids = last && Array.isArray(last.ids) ? last.ids : null;
+  if (ids && ids.indexOf(id) < 0) return ONE_SECTION_HOME;
+  return /^[A-Za-z][\w-]*$/.test(id) ? id : ONE_SECTION_HOME;
+}
+// Pure: the style sheet that shows one section and no other, whatever else
+// shows or hides them. id is the section element, or the agent page.
+function oneSectionCSS(id) {
+  var root = 'html.' + ONE_SECTION_CLASS + ' ';
+  return root + ':is([data-dashboard-section], #governor, #token-panel, #cost-panel):not(#' + id + '){display:none !important;}' +
+    root + '#' + id + '{flex:1 1 0;min-height:0;}';
+}
+function oneSectionOn() {
+  return document.documentElement.classList.contains(ONE_SECTION_CLASS);
+}
+// Put a page on the document: the section element that holds it, and which
+// part of that section it is.
+function oneSectionMark(page) {
+  var root = document.documentElement, host = ONE_SECTION_PARTS[page] || page;
+  root.setAttribute(ONE_SECTION_ATTR, host);
+  if (host === page) root.removeAttribute(ONE_SECTION_PART_ATTR); else root.setAttribute(ONE_SECTION_PART_ATTR, page);
+  var el = document.getElementById(ONE_SECTION_STYLE_ID);
+  if (!el) { el = document.createElement('style'); el.id = ONE_SECTION_STYLE_ID; document.head.appendChild(el); }
+  var css = oneSectionCSS(host);
+  if (el.textContent !== css) el.textContent = css;
+}
+(function() {
+  if (window.HIVE_KIOSK || window.HIVE_POPOUT || window.HIVE_DISPLAY || window.HIVE_READER) return;
+  if (!oneSectionPrefOn(hivePrefs.get(ONE_SECTION_KEY, null))) return;
+  document.documentElement.classList.add(ONE_SECTION_CLASS);
+  // A notification's link (?filter=waiting-on-you) is a link to the monitor.
+  try {
+    if (new URL(window.location.href).searchParams.get('filter') === 'waiting-on-you') {
+      history.replaceState(null, '', window.location.pathname + window.location.search + '#section-activity-monitor-section');
+    }
+  } catch (e) { /* not allowed here */ }
+  oneSectionMark(oneSectionBootPage(window.location.hash, hivePrefs.get(ONE_SECTION_LAST_KEY, null)));
+})();
 // ── Fixed-size dashboard sections: boot ─────────────────────────────
 // Every dashboard section is a box of a fixed height whose content scrolls
 // inside it (hivecommons/hive#27640). Data arriving, growing, shrinking or
@@ -11013,6 +11160,9 @@ function sectionSizeMigrateLegacy() {
   // One section full screen: nothing to size.
   if (window.HIVE_KIOSK || window.HIVE_POPOUT || window.HIVE_DISPLAY || window.HIVE_READER) return;
   var root = document.documentElement;
+  // One section at a time (js/one-section-boot.js): the section is still the
+  // scroll box, but it fills the window. No heights to set, no boxes to hold.
+  if (typeof oneSectionOn === 'function' && oneSectionOn()) { root.classList.add(SECTION_SIZED_CLASS); return; }
   root.classList.add(SECTION_SIZED_CLASS, SECTION_BOOTING_CLASS);
   sectionSizeMigrateLegacy();
   sectionSizeStyleEl(SECTION_SIZE_STYLE_ID).textContent = sectionSizeCSS(sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY)));
@@ -12131,10 +12281,18 @@ function sectionSizeMigrateLegacy() {
             </div>
             <p class="avatar-menu-xp-caption" id="oc-xp-tier-caption">View level changes what you see, never what you may do.</p>
           </div>
+          <button type="button" class="avatar-menu-item theme-mode-toggle" role="menuitemcheckbox" id="oc-one-section-item" data-one-section-toggle data-ux-tier="beginner" data-action="oneSectionToggle" aria-checked="false" title="Show one section at a time instead of one long page">
+            <span>One section at a time</span>
+            <span class="theme-mode-switch" aria-hidden="true"><span class="theme-mode-switch__knob"></span></span>
+          </button>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span> Coach</button>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item avatar-menu-item--submenu" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span class="avatar-menu-item__text" id="oc-skin-btn-label">Skins</span><span class="avatar-menu-item__caret" aria-hidden="true">▾</span></button>
         </div>
       </div>
+      <!-- One section at a time or one long page (js/one-section.js). The
+           same switch is in the Theme and view menu, which is where a phone
+           and a tablet have it. -->
+      <button type="button" class="nav-chip nav-chip--icon nav-chip--action one-section-toggle" id="oc-one-section-btn" data-one-section-toggle data-ux-tier="beginner" data-action="oneSectionToggle" aria-pressed="false" title="Show one section at a time instead of one long page" aria-label="Show one section at a time instead of one long page"><span class="nav-chip__icon" aria-hidden="true">▣</span></button>
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
       <span id="dashboard-custom-style-note" class="nav-chip nav-chip--status nav-chip--neutral dashboard-custom-style-note" style="display:none" role="status"></span>
       <!-- Agent Logs hidden (redundant with per-agent output) -->
@@ -12269,6 +12427,14 @@ function sectionSizeMigrateLegacy() {
       </div>
     </div>
     <div class="section-body">
+      <!-- Overview of the one-section-at-a-time layout (js/one-section.js):
+           the health line, what waits on the viewer, and a tile per section.
+           Hidden on the long page. -->
+      <div id="one-overview" class="one-overview" hidden>
+        <div id="one-overview-health" class="one-overview-health" role="group" aria-label="How smoothly the hive is working"></div>
+        <div class="one-overview-block"><h3>Waiting for you</h3><div id="one-overview-waiting"></div></div>
+        <nav class="one-overview-block" aria-label="Sections"><h3>Sections</h3><ul id="one-overview-tiles" class="one-tiles"></ul></nav>
+      </div>
       <div id="acmm-preflight-checklist" role="region" aria-label="ACMM setup checklist" hidden></div>
       <div class="overview-usage-gauge" id="overview-usage-gauge" role="region" aria-label="Plan usage" hidden></div>
       <div class="overview-card" id="overview-card"></div>
@@ -14138,7 +14304,7 @@ function sectionSizeMigrateLegacy() {
       let next;
       let priority = Infinity;
       for (const job of jobs.values()) {
-        if (job.running) continue;
+        if (job.running || (typeof oneSectionHoldsWork === 'function' && oneSectionHoldsWork(job))) continue;
         const rank = dashboardWorkPriority(job.sections);
         if (rank < priority) { next = job; priority = rank; }
       }
@@ -14166,6 +14332,7 @@ function sectionSizeMigrateLegacy() {
         function finished() {
           _dashboardBackgroundJobs.delete(job.key);
           _dashboardBackgroundRunning--;
+          if (typeof oneSectionRan === 'function') oneSectionRan(job.key);
           dashboardWakeBackground();
         }
         Promise.resolve().then(job.fn).then(function(value) {
@@ -16448,7 +16615,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return min != null && dashboardAcmmLevel() >= min;
     }
     /** Check whether a dashboard section is collapsed: explicit localStorage choice first, then the default. */
-    function isSectionCollapsed(sectionId) {
+    // One section at a time (js/one-section.js): a section on screen is always
+    // open. What the viewer folded on the long page stays stored for it.
+    function sectionStaysOpen(sectionId) {
+      if (!(typeof oneSectionActive === 'function' && oneSectionActive())) return false;
+      const section = document.getElementById(dashboardAliasSectionId(sectionId));
+      return !!section && (section.hasAttribute('data-dashboard-section') || Object.prototype.hasOwnProperty.call(ONE_SECTION_PARTS, section.id));
+    }
+    // stored: what the viewer has stored, whatever layout is on screen.
+    function isSectionCollapsed(sectionId, stored) {
+      if (!stored && typeof sectionStaysOpen === 'function' && sectionStaysOpen(sectionId)) return false;
       sectionId = dashboardAliasSectionId(sectionId);
       if (sectionId === 'cost-panel' && localStorage.getItem('hive-cost-collapsed') === '1') return true;
       if (sectionId === 'advisory-digest-section' && localStorage.getItem('hive-collapse-advisory-digest-main') === 'true') return true;
@@ -16562,6 +16738,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       } else if (maybeSectionId && typeof maybeSectionId === 'object') {
         options = maybeSectionId;
       }
+      if (typeof sectionStaysOpen === 'function' && sectionStaysOpen(sectionId)) { applySectionCollapse(sectionId); return; }
       const section = document.getElementById(sectionId);
       const wasNavPeek = section && section.getAttribute('data-nav-peek') === '1';
       let collapsed;
@@ -16727,7 +16904,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function dashboardLayoutNormalize(saved){var valid=dashboardLayoutAllIds(),seen={},out={v:DASHBOARD_LAYOUT_VERSION,main:[]};var arr=saved&&Array.isArray(saved.main)?saved.main:[];arr.forEach(function(id){id=dashboardAliasSectionId(id);if(valid.indexOf(id)<0||seen[id])return;seen[id]=true;out.main.push(id);});var tpl=valid;tpl.forEach(function(id,i){if(seen[id])return;seen[id]=true;var at=-1;for(var j=i-1;j>=0&&at<0;j--){at=out.main.indexOf(tpl[j]);}if(at>=0){out.main.splice(at+1,0,id);return;}var before=out.main.length;for(var k=i+1;k<tpl.length;k++){var idx=out.main.indexOf(tpl[k]);if(idx>=0){before=idx;break;}}out.main.splice(before,0,id);});return out;}
     function dashboardLayoutEquals(a,b){a=dashboardLayoutNormalize(a);b=dashboardLayoutNormalize(b);if(a.main.length!==b.main.length)return false;for(var i=0;i<a.main.length;i++){if(a.main[i]!==b.main[i])return false;}return true;}
     function dashboardLayoutExtraKeys(){var keys=[];try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i)||'';if(k.indexOf('hive-repos-pill-filter:')===0||k.indexOf('hive-repo-card-widths:')===0||k.indexOf(AGENT_COMPACT_LS_PREFIX)===0||k===ALL_AGENTS_COMPACT_KEY||k.indexOf('hive-agent-card-layout:')===0||k.indexOf('hive.repo.tile.order')===0||k.indexOf('hive.repo-tile.order')===0||k.indexOf('hive.repoTile.order')===0||k.indexOf('hive.dashboard.repoTileOrder')===0)keys.push(k);}}catch(e){}keys.sort();return keys;}
-    function dashboardLayoutSnapshot(){var collapsed={},hidden={},extras={};dashboardLayoutAllIds().forEach(function(id){if(isSectionCollapsed(id))collapsed[id]=true;});dashboardHiddenSectionsRead().forEach(function(id){hidden[id]=true;});dashboardLayoutExtraKeys().forEach(function(k){try{var v=localStorage.getItem(k);if(v!==null)extras[k]=v;}catch(e){}});return {v:DASHBOARD_LAYOUT_SNAPSHOT_VERSION,layout:dashboardLayoutNormalize(dashboardLayoutCurrent()),collapsed:collapsed,hidden:hidden,extras:extras,spans:dashboardLayoutSpansRead(),regions:dashboardLayoutRegionsRead(),widgets:(typeof hiveSkinWidgetPrefs==='function'?hiveSkinWidgetPrefs():{}),navGroupOrder:(typeof navGroupsSnapshotOrder==='function'?navGroupsSnapshotOrder():[]),navGroupCollapsed:(typeof navGroupsSnapshotCollapsed==='function'?navGroupsSnapshotCollapsed():{})};}
+    function dashboardLayoutSnapshot(){var collapsed={},hidden={},extras={};dashboardLayoutAllIds().forEach(function(id){if(isSectionCollapsed(id,true))collapsed[id]=true;});dashboardHiddenSectionsRead().forEach(function(id){hidden[id]=true;});dashboardLayoutExtraKeys().forEach(function(k){try{var v=localStorage.getItem(k);if(v!==null)extras[k]=v;}catch(e){}});return {v:DASHBOARD_LAYOUT_SNAPSHOT_VERSION,layout:dashboardLayoutNormalize(dashboardLayoutCurrent()),collapsed:collapsed,hidden:hidden,extras:extras,spans:dashboardLayoutSpansRead(),regions:dashboardLayoutRegionsRead(),widgets:(typeof hiveSkinWidgetPrefs==='function'?hiveSkinWidgetPrefs():{}),navGroupOrder:(typeof navGroupsSnapshotOrder==='function'?navGroupsSnapshotOrder():[]),navGroupCollapsed:(typeof navGroupsSnapshotCollapsed==='function'?navGroupsSnapshotCollapsed():{})};}
     // Sidebar group order and collapsed groups (#23545) ride in the snapshot
     // as navGroupOrder and navGroupCollapsed; js/nav-groups.js owns them. A
     // snapshot without them (older presets, exports and skins) means the
@@ -19253,6 +19430,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     function openAgentCollapsedTile(name) {
       if (!name) return;
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) { oneSectionOpenAgent(name, true); return; }
       _ocSelectedAgent = name;
       history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#' + name) : '#' + name);
       ocStopPanePoll();
@@ -19378,6 +19556,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       showToast(`${source} hides ${label}. Showing it for this session.`, 'info', opts);
     }
     function ocNavigate(section, skipScroll) {
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) { oneSectionNavigate(section); return; }
       section = dashboardAliasSectionId(section);
       if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
       if (dashboardFeatureSectionHidden(section)) return;
@@ -19574,7 +19753,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     function ocScrollToAgentDetail(behavior) {
       const detail = document.getElementById('oc-agent-detail');
-      if (!detail) return;
+      // One section at a time: the agent is the page, already at its top.
+      if (!detail || (typeof oneSectionActive === 'function' && oneSectionActive())) return;
       const mode = behavior || 'smooth';
       const targetY = () => Math.max(0, detail.getBoundingClientRect().top + window.scrollY - OC_TOPBAR_HEIGHT);
       // Hand the detail to the settle helper as its anchor. captureScrollAnchor
@@ -19594,6 +19774,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     function ocSelectAgent(name) {
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) {
+        if (name) oneSectionOpenAgent(name, true); else ocNavigate('agents-section');
+        return;
+      }
       _ocSelectedAgent = name;
       history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash(name ? '#' + name : '') : (name ? '#' + name : location.pathname));
       document.querySelectorAll('.oc-nav-item').forEach(i => i.classList.remove('active'));
@@ -23241,6 +23425,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (item.style && item.style.display === 'none') return false;
       if (item.classList && (
         item.classList.contains('xp-nav-hidden') ||
+        item.classList.contains('one-nav-off') ||
         item.classList.contains('hive-skin-hidden') ||
         item.classList.contains('dashboard-section-hidden')
       )) {
@@ -24048,7 +24233,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           Object.prototype.hasOwnProperty.call(DASHBOARD_TASK_SECTIONS, entry.key)) {
         return dashboardScheduleWork(entry.key, entry.fn);
       }
-      return entry.fn();
+      // One section at a time: a timer of a section that is not on screen
+      // waits; the section loads afresh when it is shown (js/one-section.js).
+      if (typeof oneSectionHoldsTimer === 'function' && oneSectionHoldsTimer(entry.key)) return undefined;
+      const ran = entry.fn();
+      if (typeof oneSectionRan === 'function') Promise.resolve(ran).then(() => oneSectionRan(entry.key), () => oneSectionRan(entry.key));
+      return ran;
     }
     document.addEventListener('visibilitychange', () => {
       for (const [key, entry] of Object.entries(DASHBOARD_INTERVALS)) {
@@ -37945,6 +38135,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         setIfChanged(el, typeof stageTrackerSkeletonHtml === 'function' ? stageTrackerSkeletonHtml() : '');
         return;
       }
+      // The monitor is not on screen (js/one-section.js): the counts, "Your
+      // turn" and the toasts stay live, the rows are drawn when it is shown.
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('activity-monitor-section', 'tracker', () => renderStageTracker())) {
+        oneSectionTrackerCounts(d, nowMs, !!data || countRefresh);
+        return;
+      }
       const f = _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       if (typeof stageTrackerTerminalEvents === 'function') stageTrackerTerminalEvents(nowMs);
       const stages = d.stages || [];
@@ -44807,7 +45003,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // under reduced motion; count at once over the flight cap). Landing
     // calls stageTrackerCelebrateTick, which rolls the odometer (#15763).
     function stageTrackerFlyGlyph(from, key, preview) {
-      if (!from || _stageTrackerFlights >= STAGE_TRACKER_CELEBRATE_MAX_FLIGHTS) {
+      if (!from || _stageTrackerFlights >= STAGE_TRACKER_CELEBRATE_MAX_FLIGHTS || (typeof oneSectionAway === 'function' && oneSectionAway('activity-monitor-section'))) {
         stageTrackerCelebrateTick(key, preview);
         return { flew: false, lands: false };
       }
@@ -50502,6 +50698,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + '</div>';
     }
 
+    // Pure: a run that is over.
+    function runIsFinished(run) { return !!run && !!((run.outcome && run.outcome !== 'active') || run.status === 'finished' || run.waiting_on === 'none'); }
+    // The Runs count in the left menu, also while the section is away.
+    function runsSidebarBadgeSync(runs) {
+      const el = document.getElementById('runs-sidebar-badge');
+      if (!el) return;
+      const active = Array.isArray(runs) ? runs.filter(run => !runIsFinished(run)).length : 0;
+      el.style.display = active ? 'inline-flex' : 'none';
+      if (Array.isArray(runs)) el.textContent = active;
+    }
+
     function renderRuns(runs) {
       const el = document.getElementById('runs');
       const badge = document.getElementById('runs-summary-badge');
@@ -51764,7 +51971,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="gov-stat${owner ? ' wh-clickable' : ''}"${action} title="${escapeHtml(tip)}"><div class="label">${label}</div><div class="val${cls}">${escapeHtml(val)}</div></div>`;
     }
 
+    // The Governor count in the left menu, from the status frame alone: also
+    // called while the section is not on screen (js/one-section.js).
+    function governorSidebarBadgeSync(data) {
+      if (!data || !data.actionableNow) return;
+      const now = data.actionableNow, gov = data.governor || {};
+      const issues = Number(now.issues ?? gov.issues ?? 0) || 0, prs = Number(now.prs ?? gov.prs ?? 0) || 0;
+      setSidebarPairBadge(document.getElementById('governor-sidebar-badge'), issues, prs, 'actionable: ' + issues + ' issues / ' + prs + ' PRs');
+    }
+
     function renderGovernor(gov, cadenceMatrix, data) {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('governor', 'governor', renderGovernorFromLastStatus)) { governorSidebarBadgeSync(data); return; }
       const el = document.getElementById('governor');
       const isStarting = !gov.active && !gov.mode;
       const cls = gov.active ? 'active' : (isStarting ? 'starting' : 'dead');
@@ -55469,6 +55686,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
     }
 
+    // The Overview count in the left menu and this browser's own history of
+    // the counts, without drawing anything (js/one-section.js).
+    function overviewSidebarBadgeSync(repos) {
+      _overviewLastRepos = Array.isArray(repos) ? repos : [];
+      renderOverviewKPIs(overviewFilterRepos(_overviewLastRepos), null, null, { showKPIs: false });
+    }
     function renderOverviewKPIs(repos, issueSlices, prSlices, state) {
       _overviewKPILocalScope = overviewKPIRepoScope(repos);
       const forgeTotals = overviewKPIForgeTotals(repos);
@@ -55855,6 +56078,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!el) return;
       _overviewLastRepos = Array.isArray(repos) ? repos : [];
       _overviewCarouselTimers.splice(0).forEach(id => clearInterval(id));
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('overview-section', 'overview-charts', () => renderOverviewCharts(_overviewLastRepos || []))) return;
       const state = overviewChartsState();
       installOverviewTransitionDurationVars();
       const selectedRepos = overviewFilterRepos(_overviewLastRepos);
@@ -57290,6 +57514,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const inboxHidden = inboxItems.length ? 0 : Math.max(yourTurnInboxItems(repos, null, null).length, (Number(serverYourTurn.prs) || 0) + (Number(serverYourTurn.issues) || 0));
       renderRepoLegend();
       renderOverviewCharts(repos);
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('repos-section', 'repos', () => renderRepos((window._lastStatus || {}).repos || []))) return;
       const activeSwarmRepo = ((status.swarm || {}).active || {}).repo || '';
       // Definitive single-host badge in the section header: every repo in this
       // hive is on ONE GitHub host (github.com or a GHE instance). Green =
@@ -67145,6 +67370,7 @@ function burnAreaChart() {
     }
 
     function renderKnowledge() {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('knowledge-section', 'knowledge', renderKnowledge)) return;
       refreshSectionCardShell('knowledge-section');
       renderPublicKnowledgeControls();
       const panel = document.getElementById('knowledge-panel');
@@ -70468,6 +70694,7 @@ function burnAreaChart() {
       const items = data.items || [];
       const unprocessed = Number(data.unprocessed) || 0;
       if (badge) setSidebarCountBadge(badge, unprocessed, unprocessed + ' unprocessed');
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('inbox-section', 'inbox', renderInbox)) return;
       setSectionSummary('inbox-section', unprocessed + ' to triage · ' + items.length + ' total');
       const owner = viewerIsOwner();
       const settings = data.settings || {};
@@ -74381,6 +74608,7 @@ function burnAreaChart() {
     }
 
     function renderMeetings() {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('meetings-section', 'meetings', renderMeetings)) return;
       const host = document.getElementById('meetings-panel');
       if (!host) return;
       let html = '';
@@ -75337,6 +75565,7 @@ function burnAreaChart() {
       }
       renderCalendarIndicator();
       if (!email || !add || !results) return;
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('calendar-section', 'calendar', renderCalendar)) return;
       if (!canView) {
         email.innerHTML = add.innerHTML = '';
         email.hidden = add.hidden = true;
@@ -77382,6 +77611,7 @@ function burnAreaChart() {
     }
 
     function renderCustomers() {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('customers-section', 'customers', renderCustomers)) return;
       refreshSectionCardShell('customers-section');
       const host = document.getElementById('customers-panel');
       if (!host) return;
@@ -79230,8 +79460,8 @@ function burnAreaChart() {
         }
         _cachedContributors = data.contributors;
         _contributorsLoaded = true;
-        renderContributorFilters(_cachedContributors);
-        renderContributors(_cachedContributors);
+        const draw = () => { renderContributorFilters(_cachedContributors); renderContributors(_cachedContributors); };
+        if (!(typeof oneSectionDefer === 'function' && oneSectionDefer('contributors-section', 'contributors', draw))) draw();
         updateContributorBadge(data.contributorPool);
       } catch (e) {
         if (requestID !== _contributorFetchID) return;
@@ -80998,6 +81228,7 @@ function burnAreaChart() {
       dashboardRenderSection('swarm', ['repos-section'], () => renderSwarm(data.swarm || {}), data);
       var reposBadge = document.getElementById('repos-sidebar-badge');
       if (reposBadge) setSidebarCountBadge(reposBadge, (data.repos || []).length, (data.repos || []).length + ' repositories');
+      if (typeof oneSectionCounts === 'function') oneSectionCounts(data);
       renderPlatform(data.platform || null);
       if (!dashboardWarmupHoldSection('hive-advice', data)) dashboardRenderSection('hive-advice', ['advisory-section'], () => renderHiveAdvice(data.hiveAdvice || null), data);
       if (!dashboardWarmupHoldSection('fleet-report', data)) dashboardRenderSection('fleet-report', ['advisory-section'], () => renderFleetReport(data.fleetReport || null), data);
@@ -81024,6 +81255,9 @@ function burnAreaChart() {
       const compactBtn = document.getElementById('agents-compact-all-btn');
       if (compactBtn) compactBtn.textContent = localStorage.getItem(ALL_AGENTS_COMPACT_KEY) === '1' ? '⊞ Expand All' : '⊟ Compact All';
       updateACMMBadge(data.acmmLevel || 0, data.acmmPackAgents || null);
+      // One section at a time: js/one-section.js has opened the page the
+      // address names and keeps its place.
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) _ocViewRestored = true;
       if (!_ocViewRestored) {
         _ocViewRestored = true;
         if (_ocSelectedAgent) {
@@ -81233,7 +81467,7 @@ function burnAreaChart() {
         item.classList.toggle('xp-nav-hidden', visible.indexOf(navID) < 0 && !_experienceRevealed[navID] && !hiveExperienceSectionPinned(navID));
       }
       var active = document.querySelector('.oc-nav-item.active[data-section]');
-      if (active && active.classList.contains('xp-nav-hidden') && typeof ocNavigate === 'function') {
+      if (active && active.classList.contains('xp-nav-hidden') && typeof ocNavigate === 'function' && !(typeof oneSectionActive === 'function' && oneSectionActive())) {
         var first = visible[0] || 'overview-section';
         if (typeof _afterPaint === 'function') _afterPaint(function () { ocNavigate(first, true); });
         else ocNavigate(first, true);
@@ -82840,6 +83074,12 @@ function burnAreaChart() {
       if (s) s.scrollTop = 0;
       hamViewPinCapture();
     }
+    // The monitor goes back to a place inside its list (js/one-section.js): the
+    // stay-at-the-top above is over, and the next measure takes a new row.
+    function hamViewPinFree() {
+      _hamViewPinTop = false;
+      hamViewPinDrop();
+    }
     // The viewer turned to a row (pressed it, pointed at it, focused in it):
     // measure afresh. What changed since the last measure is put right first:
     // a render that moves the focus gets here before the observer does, and
@@ -83295,6 +83535,9 @@ function burnAreaChart() {
     function sectionSizeOn() {
       return typeof document !== 'undefined' && typeof SECTION_SIZED_CLASS !== 'undefined' && document.documentElement.classList.contains(SECTION_SIZED_CLASS);
     }
+    // One section at a time (js/one-section.js): the section on screen fills
+    // the window, so there is no height to drag and no box to remember.
+    function sectionFills() { return typeof oneSectionOn === 'function' && oneSectionOn(); }
     function sectionSizeIds() { return Object.keys(SECTION_SIZE_DEFAULT_PX); }
     // The fixed-size section an element scrolls in, or null when it scrolls
     // with the page (sizing is off, the section is collapsed, or the element
@@ -83394,7 +83637,7 @@ function burnAreaChart() {
     // The bar is the section's last child. A section that redraws itself
     // whole (innerHTML) drops it, so it is put back on every child change.
     function sectionResizeEnsure(sec) {
-      if (!sec) return;
+      if (!sec || sectionFills()) return;
       let bar = sec.querySelector(':scope > .' + SECTION_RESIZE_CLASS);
       if (bar && sec.lastElementChild === bar) return;
       if (!bar) {
@@ -83741,7 +83984,7 @@ function burnAreaChart() {
     function sectionBoxSave() {
       _sectionBoxSaveTimer = 0;
       // Before the page has its data the boxes are still the remembered ones.
-      if (!_sectionPopulated || !sectionSizeOn()) return;
+      if (!_sectionPopulated || !sectionSizeOn() || sectionFills()) return;
       // A hive that is restarting hides sections it will show again: not a
       // layout to come back to.
       if (typeof hiveWarmingUp === 'function' && hiveWarmingUp()) return;
@@ -83822,14 +84065,17 @@ function burnAreaChart() {
       });
       return pending;
     }
+    // Work that waits because its section is not on screen (js/one-section.js)
+    // is not work the page is still doing.
+    function sectionWorkCounts(job) { return !(typeof oneSectionHoldsWork === 'function' && oneSectionHoldsWork(job)); }
     function sectionPopulatedState() {
       const monitor = document.getElementById('activity-monitor-section');
-      const loading = typeof _dashboardBackgroundJobs !== 'undefined' ? Array.from(_dashboardBackgroundJobs.keys()).map(function(k) { return 'load:' + k; }) : [];
-      const drawing = typeof _dashboardRenderJobs !== 'undefined' ? Array.from(_dashboardRenderJobs.keys()).map(function(k) { return 'draw:' + k; }) : [];
+      const loading = typeof _dashboardBackgroundJobs !== 'undefined' ? Array.from(_dashboardBackgroundJobs.values()).filter(sectionWorkCounts).map(function(j) { return 'load:' + j.key; }) : [];
+      const drawing = typeof _dashboardRenderJobs !== 'undefined' ? Array.from(_dashboardRenderJobs.values()).filter(sectionWorkCounts).map(function(j) { return 'draw:' + j.key; }) : [];
       const pending = sectionFirstRoundPending(_sectionFirstRound, loading.concat(drawing));
       return {
         status: !!window._lastStatus,
-        deferredDone: _sectionDeferredDone,
+        deferredDone: _sectionDeferredDone || sectionFills(),
         loading: pending,
         drawing: 0,
         tracker: typeof _stageTrackerSig !== 'undefined' && !!_stageTrackerSig && typeof _stageTracker !== 'undefined' && !!_stageTracker && Array.isArray(_stageTracker.items),
@@ -83870,8 +84116,8 @@ function burnAreaChart() {
       document.addEventListener('focusin', focusReveal);
       if (!sectionSizeOn()) return;
       _sectionSizes = sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY));
-      _sectionBoxes = sectionBoxParse(sectionSizeStored(SECTION_BOX_KEY));
-      _sectionBoxNotices = sectionBoxNoticesParse(sectionSizeStored(SECTION_BOX_KEY));
+      _sectionBoxes = sectionFills() ? {} : sectionBoxParse(sectionSizeStored(SECTION_BOX_KEY));
+      _sectionBoxNotices = sectionFills() ? 0 : sectionBoxNoticesParse(sectionSizeStored(SECTION_BOX_KEY));
       const root = document.getElementById('hive-dashboard-root');
       if (!root) return;
       // The order the sections stood in when the page was last seen. A skin
@@ -83925,7 +84171,7 @@ function burnAreaChart() {
       // which is how a row inside a fixed-size section is brought into view.
       if (typeof Element !== 'undefined' && Element.prototype.scrollIntoView && !Element.prototype.scrollIntoView._hiveSection) {
         const nativeScrollIntoView = Element.prototype.scrollIntoView;
-        const wrapped = function() { sectionScrollIntended(); return nativeScrollIntoView.apply(this, arguments); };
+        const wrapped = function() { if (typeof oneSectionBringFor === 'function') oneSectionBringFor(this, performance.now() - _focusActedAt < SECTION_INPUT_SCROLL_MS); sectionScrollIntended(); return nativeScrollIntoView.apply(this, arguments); };
         wrapped._hiveSection = true;
         Element.prototype.scrollIntoView = wrapped;
       }
@@ -84239,6 +84485,8 @@ function burnAreaChart() {
       // A kiosk is a broadcast surface that nobody scrolls; without fixed-size
       // sections the page has no height to return to before its data.
       if (window.HIVE_KIOSK || typeof sectionSizeOn !== 'function' || !sectionSizeOn()) return;
+      // One section at a time keeps a place per section (js/one-section.js).
+      if (typeof oneSectionOn === 'function' && oneSectionOn()) return;
       const text = hivePrefs.session.text(DASHBOARD_PLACE_KEY);
       _dashboardPlace = dashboardPlaceParse(text, dashboardPlaceAddress(window.location));
       _dashboardPlaceSaved = text;
@@ -84279,6 +84527,849 @@ function burnAreaChart() {
     if (typeof document !== 'undefined') {
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initDashboardPlace);
       else queueMicrotask(initDashboardPlace);
+    }
+    // ── One section at a time ───────────────────────────────────────────
+    // The page shows one section, chosen from the left menu, instead of one
+    // long scroll (hivecommons/hive#27845). js/one-section-boot.js puts the
+    // layout on the document before the first paint; this part switches the
+    // sections, keeps the address, runs only the visible section's polling
+    // and drawing, and draws the Overview tiles. With the setting off none of
+    // it does anything and the long page is as it was.
+    //
+    // Which sections exist, their order and which are hidden is read from the
+    // section elements and the left menu, where the skin (js/skins.js), the
+    // view level (js/experience.js), the feature flags and the viewer's own
+    // hiding already write it. There is no list of sections here.
+    const ONE_SECTION_PLACES_KEY = 'hive.dashboard.oneSectionPlaces';
+    const ONE_SECTION_NOTE_ID = 'one-section-note';
+    const ONE_SECTION_LOADING_CLASS = 'one-section-loading';
+    const ONE_SECTION_NAV_OFF_CLASS = 'one-nav-off';
+    const ONE_SECTION_NAV_EXTRA_ATTR = 'data-one-nav-extra';
+    const ONE_SECTION_OWN_HIDDEN_ATTR = 'data-one-own-hidden';
+    const ONE_SECTION_MONITOR = 'activity-monitor-section';
+    const ONE_SECTION_NAV_GROUP_ID = 'dashboard-section-nav-group';
+    // A section that is shown again refreshes unless it did this recently.
+    const ONE_SECTION_REFRESH_GAP_MS = 2000;
+    // The normal refresh of a loader that has no timer of its own.
+    const ONE_SECTION_DEFAULT_PERIOD_MS = 60000;
+    // The loading placeholder never stays longer than this: what the section
+    // had is then shown, and the refresh lands when it lands.
+    const ONE_SECTION_LOADING_MAX_MS = 10000;
+    // How long a load waits for the answers that say which sections this
+    // viewer has before it settles for Overview.
+    const ONE_SECTION_SETTLE_MS = 15000;
+    const ONE_SECTION_PLACE_SAVE_MS = 400;
+    const ONE_SECTION_WAITING_MAX = 5;
+    // The part of the window the banners may take (css/one-section.css).
+    const ONE_SECTION_NOTICES_SHARE = 0.4;
+    // Loaders that something outside their section depends on, so they run
+    // whichever section is open: the header's "Your turn" count, the merge
+    // toasts and the monitor's counts (stage-tracker), the upgrade banner
+    // (version-*, git-version), whether Approvals has anything to show
+    // (approvals), and what the Settings dialog and the agent cards read once
+    // (backend-discovery, budget-ignore).
+    const ONE_SECTION_ALWAYS = Object.freeze(['stage-tracker', 'approvals', 'version-check', 'version-reload-check', 'git-version', 'backend-discovery', 'budget-ignore']);
+    // Timers that are not in DASHBOARD_TASK_SECTIONS but only serve sections.
+    const ONE_SECTION_TIMERS = Object.freeze({
+      'budget-pace': ['governor', 'overview-section'],
+      'customers': ['customers-section'],
+      'fleetCostRotor': ['governor', 'agents-section'],
+      'kb-sync-progress': ['knowledge-section'],
+      'meeting-drafts': ['meetings-section', 'sessions-section'],
+      'meetings': ['meetings-section', 'calendar-section'],
+      'run-activity-timers': ['runs-section', 'agents-section'],
+      'sessions-log': ['sessions-section'],
+      'stage-tracker-clock': ['activity-monitor-section'],
+      'stage-tracker-cue': ['activity-monitor-section'],
+    });
+    // Sections that draw from another section's loader too.
+    const ONE_SECTION_SHARED = Object.freeze({
+      'history': ['agents-section', 'governor', 'token-panel'],
+      'weekly-trends': ['agents-section', 'governor', 'token-panel'],
+      'stat-sources': ['oc-agent-detail'],
+    });
+    // Deferred redraws by section: key -> draw. A section's own drawing asked
+    // for while it is away runs when it is shown (oneSectionDefer).
+    const _oneDeferred = new Map();
+    const _oneRanAt = new Map();
+    let _onePage = '';
+    let _onePending = '';
+    let _oneStartedAt = 0;
+    let _oneChosen = false;
+    let _oneSyncQueued = false;
+    let _oneObserver = null;
+    let _oneWaiting = new Set();
+    let _oneLoadingTimer = 0;
+    let _onePlaceTimer = 0;
+    let _onePlaces = {};
+    let _oneHold = null;
+    let _oneTilesSig = '';
+
+    // False when the boot part has not run (the main script by itself).
+    function oneSectionActive() { return typeof oneSectionOn === 'function' && oneSectionOn(); }
+    // Pure: the section element that holds a page.
+    function oneSectionHost(page) { return ONE_SECTION_PARTS[page] || page; }
+    function oneSectionCurrent() { return _onePage; }
+    function oneSectionCurrentHost() { return oneSectionHost(_onePage || document.documentElement.getAttribute(ONE_SECTION_ATTR) || ONE_SECTION_HOME); }
+
+    // ---- which sections there are --------------------------------------
+    function oneSectionEls() {
+      return Array.prototype.slice.call(document.querySelectorAll('#hive-dashboard-root > [data-dashboard-section]'));
+    }
+    function oneSectionNavItem(page) {
+      return Array.prototype.find.call(document.querySelectorAll('.oc-nav-item[data-section]'), a => a.getAttribute('data-section') === page) || null;
+    }
+    // Pure: whether a section can be opened, from what is written on its
+    // element (section), on the element of the part it is (part, or null) and
+    // on its menu entry (nav, or null). Each is { classes, hidden }. Without
+    // a menu entry the section's own state decides: it is there when it shows.
+    function oneSectionCanOpen(section, part, nav, featureOff) {
+      if (!section || featureOff) return false;
+      const off = ['dashboard-section-hidden', 'hive-skin-hidden', 'xp-section-hidden'];
+      const hides = el => !!el && off.some(c => el.classes.indexOf(c) >= 0);
+      if (hides(section) || hides(part)) return false;
+      if (!nav) return !section.hidden;
+      return !nav.hidden && nav.classes.indexOf('xp-nav-hidden') < 0;
+    }
+    // A section's own hidden state, not counting this layout's.
+    function oneSectionOwnHidden(sec) {
+      const own = sec.hasAttribute(ONE_SECTION_OWN_HIDDEN_ATTR) ? sec.getAttribute(ONE_SECTION_OWN_HIDDEN_ATTR) === '1' : sec.hidden;
+      return own || !!(sec.style && sec.style.display === 'none');
+    }
+    function oneSectionFacts(el, hidden) { return el ? { classes: Array.from(el.classList), hidden: !!hidden } : null; }
+    function oneSectionAvailable(page) {
+      // Overview is always there: every other answer falls back to it.
+      if (page === ONE_SECTION_HOME) return true;
+      const host = oneSectionHost(page), sec = document.getElementById(host);
+      if (!sec || !sec.hasAttribute('data-dashboard-section')) return false;
+      const part = host === page ? null : document.getElementById(page);
+      const nav = oneSectionNavItem(page);
+      const own = nav && !nav.hasAttribute(ONE_SECTION_NAV_EXTRA_ATTR) ? nav : null;
+      return oneSectionCanOpen(oneSectionFacts(sec, oneSectionOwnHidden(sec)), oneSectionFacts(part, false),
+        own ? oneSectionFacts(own, own.hidden || own.style.display === 'none') : null,
+        !own && typeof dashboardFeatureSectionHidden === 'function' && dashboardFeatureSectionHidden(host));
+    }
+    // The pages in the order the skin or the viewer put the sections in, each
+    // section followed by the parts of it that have a menu entry.
+    function oneSectionPages() {
+      const pages = [];
+      oneSectionEls().forEach(function(sec) {
+        pages.push(sec.id);
+        Object.keys(ONE_SECTION_PARTS).forEach(function(part) { if (ONE_SECTION_PARTS[part] === sec.id && oneSectionNavItem(part)) pages.push(part); });
+      });
+      return pages.filter(oneSectionAvailable);
+    }
+    function oneSectionName(page) {
+      const nav = oneSectionNavItem(page), text = nav && nav.querySelector('.oc-nav-text');
+      if (text && text.textContent.trim()) return text.textContent.trim();
+      const sec = document.getElementById(page);
+      return (sec && typeof dashboardLayoutCardName === 'function' && dashboardLayoutCardName(sec)) || page;
+    }
+    function oneSectionIcon(page) {
+      const nav = oneSectionNavItem(page), icon = nav && nav.querySelector('.oc-nav-emoji');
+      return icon ? icon.textContent : '';
+    }
+
+    // ---- the address -----------------------------------------------------
+    function oneSectionAddress(page) {
+      return '#' + (page === ONE_SECTION_AGENT_PAGE ? encodeURIComponent(_ocSelectedAgent || '') : 'section-' + page);
+    }
+    // Pure: what an address asks for: { kind: 'section', page }, { kind:
+    // 'agent', name }, or { kind: 'dialog' } for one that opens a dialog over
+    // the section that is already there.
+    function oneSectionAsk(hash, sectionOf) {
+      const h = String(hash || '').replace(/^#/, '');
+      if (/^(config|settings)\//.test(h) || h.indexOf('plan=') === 0) return { kind: 'dialog' };
+      const page = sectionOf();
+      if (page) return { kind: 'section', page: page };
+      if (!h) return { kind: 'section', page: ONE_SECTION_HOME };
+      let name = h;
+      try { name = decodeURIComponent(h); } catch (e) { /* as it is */ }
+      return { kind: 'agent', name: name };
+    }
+    function oneSectionWriteAddress(page, push) {
+      const url = window.hiveURLWithHash ? window.hiveURLWithHash(oneSectionAddress(page)) : oneSectionAddress(page);
+      const state = { oneSection: page };
+      if (push) history.pushState(state, '', url); else history.replaceState(state, '', url);
+    }
+    // The browser's back and forward buttons, and a link to a section.
+    function oneSectionFromHistory(ev) {
+      const ask = oneSectionAsk(location.hash, _ocSectionFromHash);
+      if (ask.kind === 'dialog') return;
+      _oneChosen = true;
+      // An entry this layout wrote is a place the reader comes back to. A
+      // link that was followed has no such mark and opens at the top.
+      const back = !!(ev && ev.state && ev.state.oneSection);
+      if (ask.kind === 'agent') { oneSectionOpenAgent(ask.name, false); return; }
+      oneSectionLeaveAgent();
+      if (!oneSectionAvailable(ask.page)) { oneSectionFallBack(ask.page); return; }
+      oneSectionShow(ask.page, { top: !back, focus: true, address: back ? '' : 'mark' });
+    }
+
+    // ---- switching ---------------------------------------------------------
+    function oneSectionLeaveAgent() {
+      _ocSelectedAgent = null;
+      ocStopPanePoll();
+      const detail = document.getElementById(ONE_SECTION_AGENT_PAGE);
+      if (detail) { detail.classList.remove('active'); detail.innerHTML = ''; }
+      ocUpdateFocusedState();
+    }
+    // The page asked for is not one this viewer has: Overview, and why.
+    function oneSectionFallBack(page) {
+      const known = !!document.getElementById(oneSectionHost(page));
+      oneSectionLeaveAgent();
+      oneSectionShow(ONE_SECTION_HOME, { top: true, focus: true, address: 'replace' });
+      if (!known || typeof showToast !== 'function') return;
+      const bySkin = typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(oneSectionHost(page));
+      const opts = typeof openSkinCoach === 'function' ? { actionLabel: 'Change view', onAction: openSkinCoach } : undefined;
+      showToast((bySkin ? 'This skin' : 'Your current view') + ' does not show ' + oneSectionName(page) + '. Showing Overview.', 'info', opts);
+    }
+    // ocNavigate in this layout: the left menu, the Overview tiles, and every
+    // button that goes to a section. The section opens at its top.
+    function oneSectionNavigate(section) {
+      const page = dashboardAliasSectionId(section);
+      _oneChosen = true;
+      if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(page);
+      // Hidden by the viewer themselves: the click asks for it back.
+      if (dashboardSectionHidden(page)) dashboardSetSectionHidden(page, false);
+      oneSectionLeaveAgent();
+      if (!oneSectionAvailable(page)) { oneSectionFallBack(page); return; }
+      const same = page === _onePage;
+      oneSectionShow(page, { top: true, focus: true, address: same ? 'replace' : 'push' });
+      if (typeof hfOnNavigate === 'function') hfOnNavigate(page);
+    }
+    // An agent of the left menu is a page of its own.
+    function oneSectionOpenAgent(name, push) {
+      _oneChosen = true;
+      _ocSelectedAgent = name;
+      ocRenderAgentDetail();
+      ocUpdateFocusedState();
+      ocStartPanePoll();
+      oneSectionShow(ONE_SECTION_AGENT_PAGE, { top: true, focus: true, address: push ? 'push' : '' });
+    }
+    // Show a page. how: top (from its top, else its own last place), focus
+    // (move the focus to its heading and say so), address ('push', 'replace',
+    // 'mark' to note this layout on the entry that is there, '' to leave it).
+    function oneSectionShow(page, how) {
+      const opts = how || {}, before = _onePage, changed = page !== before;
+      if (before && changed) {
+        oneSectionPlaceSave();
+        oneSectionCloseRowOverlays();
+        if (before === ONE_SECTION_MONITOR && typeof hamViewPinDrop === 'function') hamViewPinDrop();
+      }
+      _oneHold = null;
+      _onePage = page;
+      _onePending = '';
+      oneSectionMark(page);
+      oneSectionApplyHidden();
+      oneSectionMenu();
+      if (opts.address === 'push') oneSectionWriteAddress(page, true);
+      else if (opts.address === 'replace') oneSectionWriteAddress(page, false);
+      else if (opts.address === 'mark') { try { history.replaceState({ oneSection: page }, '', location.href); } catch (e) { /* not allowed here */ } }
+      const el = document.getElementById(oneSectionHost(page));
+      if (changed || !before) oneSectionRefresh();
+      if (el && page === ONE_SECTION_AGENT_PAGE) el.scrollTop = 0;
+      else if (el && opts.top) { sectionToTop(el); oneSectionPlaceQueueSave(); }
+      else if (el) oneSectionPlaceRestore(page);
+      if (opts.focus) {
+        oneSectionFocus(el);
+        if (changed && typeof dashboardLayoutAnnounce === 'function') dashboardLayoutAnnounce('Showing ' + (page === ONE_SECTION_AGENT_PAGE ? 'agent ' + (_ocSelectedAgent || '') : oneSectionName(page)) + '.');
+      }
+    }
+    // Focus the section's heading, so the keyboard and a screen reader carry
+    // on from the section that was opened. Nothing scrolls for it.
+    function oneSectionFocus(el) {
+      if (!el) return;
+      const part = document.documentElement.getAttribute(ONE_SECTION_PART_ATTR);
+      const from = (part && document.getElementById(part)) || el;
+      const heading = Array.from(from.querySelectorAll('h1, h2, h3, .dash-card-title, .gov-title, .token-title, .cost-title')).find(h => h.getClientRects().length) || from;
+      if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1');
+      heading.focus({ preventScroll: true });
+    }
+    // Every section but the one on screen is hidden, for everybody. The rest
+    // of the page also writes `hidden` on some sections (no data yet, a
+    // feature that is off): that is kept aside and counts for the section
+    // when it is the one on screen.
+    function oneSectionApplyHidden() {
+      const host = oneSectionCurrentHost();
+      if (_oneObserver) oneSectionRecords(_oneObserver.takeRecords(), false);
+      oneSectionEls().forEach(function(sec) {
+        if (!sec.hasAttribute(ONE_SECTION_OWN_HIDDEN_ATTR)) sec.setAttribute(ONE_SECTION_OWN_HIDDEN_ATTR, sec.hidden ? '1' : '0');
+        const want = sec.id === host ? sec.getAttribute(ONE_SECTION_OWN_HIDDEN_ATTR) === '1' : true;
+        if (sec.hidden !== want) sec.hidden = want;
+      });
+      // Written here, not by the page: not the section's own state.
+      if (_oneObserver) oneSectionRecords(_oneObserver.takeRecords(), true);
+      oneSectionNote();
+    }
+    // Pure: which of the records tell a section's own hidden state. mine says
+    // the `hidden` ones are this layout's own writes.
+    function oneSectionRecords(records, mine) {
+      let rest = false;
+      (records || []).forEach(function(r) {
+        const t = r.target;
+        if (r.attributeName === 'hidden' && t.hasAttribute('data-dashboard-section')) {
+          if (!mine) { t.setAttribute(ONE_SECTION_OWN_HIDDEN_ATTR, t.hidden ? '1' : '0'); rest = true; }
+        } else rest = true;
+      });
+      if (rest) oneSectionQueueSync();
+      return rest;
+    }
+    // What stands in for a section that has nothing to show, or not yet.
+    function oneSectionNote() {
+      const note = document.getElementById(ONE_SECTION_NOTE_ID);
+      if (!note) return;
+      const sec = document.getElementById(oneSectionCurrentHost());
+      const empty = !!sec && sec.hasAttribute('data-dashboard-section') && oneSectionOwnHidden(sec);
+      const text = !empty ? '' : _oneWaiting.size || !window._lastStatus ? 'Loading ' + oneSectionName(_onePage) + '…' : oneSectionName(_onePage) + ' has nothing to show yet.';
+      note.hidden = !empty;
+      if (note.textContent !== text) note.textContent = text;
+    }
+
+    // ---- the left menu -----------------------------------------------------
+    // Pure: what one menu entry should be: shown or not, current or not.
+    function oneSectionMenuState(page, current, available, viewerHid) {
+      return { off: !available && !viewerHid, current: page === current };
+    }
+    function oneSectionMenu() {
+      const current = _onePage;
+      oneSectionMenuExtras();
+      document.querySelectorAll('.oc-nav-item[data-section], .oc-bottom-bar-item[data-section]').forEach(function(item) {
+        const page = item.getAttribute('data-section');
+        const st = oneSectionMenuState(page, current, oneSectionAvailable(page), dashboardSectionHidden(page));
+        item.classList.toggle(ONE_SECTION_NAV_OFF_CLASS, st.off);
+        item.classList.toggle('active', st.current);
+        if (st.current) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
+        if (item.tagName === 'A' && !item.hasAttribute('tabindex')) { item.setAttribute('tabindex', '0'); item.setAttribute('role', 'link'); }
+      });
+      document.querySelectorAll('.oc-nav-item[data-agent-nav]').forEach(function(item) {
+        item.classList.toggle('active', current === ONE_SECTION_AGENT_PAGE && item.getAttribute('data-agent-nav') === _ocSelectedAgent);
+      });
+    }
+    // A section without a menu entry (the long page only scrolls to it) needs
+    // one here, or it could not be reached. A skin that brings one in gets it
+    // the same way.
+    function oneSectionMenuExtras() {
+      const group = document.getElementById(ONE_SECTION_NAV_GROUP_ID);
+      if (!group) return;
+      const have = Array.from(document.querySelectorAll('[' + ONE_SECTION_NAV_EXTRA_ATTR + ']'));
+      const need = oneSectionEls().filter(function(sec) {
+        const nav = oneSectionNavItem(sec.id);
+        return (!nav || nav.hasAttribute(ONE_SECTION_NAV_EXTRA_ATTR)) && oneSectionAvailable(sec.id);
+      }).map(sec => sec.id);
+      have.forEach(function(a) { if (need.indexOf(a.getAttribute('data-section')) < 0) a.remove(); });
+      need.forEach(function(id) {
+        if (oneSectionNavItem(id)) return;
+        const a = document.createElement('a');
+        a.className = 'oc-nav-item';
+        a.setAttribute(ONE_SECTION_NAV_EXTRA_ATTR, '1');
+        a.setAttribute('data-section', id);
+        a.setAttribute('data-action', 'ocNavigate');
+        a.setAttribute('data-arg0', id);
+        const sec = document.getElementById(id), text = document.createElement('span');
+        text.className = 'oc-nav-text';
+        text.textContent = dashboardLayoutCardName(sec);
+        a.appendChild(text);
+        group.appendChild(a);
+      });
+    }
+    // Enter and Space on a menu entry, which is a link without an address.
+    function oneSectionMenuKey(ev) {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      const item = ev.target && ev.target.classList && ev.target.classList.contains('oc-nav-item') ? ev.target : null;
+      if (!item || !item.hasAttribute('data-section') || item.hasAttribute('data-keydown-action')) return;
+      ev.preventDefault();
+      item.click();
+    }
+
+    // ---- only the section on screen works ----------------------------------
+    // Pure: true when work for `sections` waits because none of them is on
+    // screen. Work that belongs to no section is the page's own and runs.
+    function oneSectionGated(key, sections, host) {
+      if (!sections || !sections.length || ONE_SECTION_ALWAYS.indexOf(key) >= 0) return false;
+      return sections.concat(ONE_SECTION_SHARED[key] || []).indexOf(host) < 0;
+    }
+    // Asked by the page's one scheduler (js/progressive.js) for every loader
+    // and draw it is about to run. What has to wait stays queued: a loader
+    // keeps its one place in the queue, a draw keeps the newest data.
+    function oneSectionHoldsWork(job) {
+      return oneSectionActive() && oneSectionGated(job.key, job.sections, oneSectionCurrentHost());
+    }
+    // The same for a timer that runs its own function (js/history-sparklines.js).
+    function oneSectionHoldsTimer(key) {
+      return oneSectionActive() && oneSectionGated(key, ONE_SECTION_TIMERS[key], oneSectionCurrentHost());
+    }
+    // For a section's own drawing, called straight from its loader: true when
+    // the section is away, and then draw runs once when it is shown.
+    // True while a section is not on screen in this layout: its elements have
+    // no box, so nothing may measure them.
+    function oneSectionAway(sectionId) { return oneSectionActive() && oneSectionCurrentHost() !== sectionId; }
+    function oneSectionDefer(sectionId, key, draw) {
+      if (!oneSectionAway(sectionId)) return false;
+      _oneDeferred.set(key, { sectionId, draw });
+      return true;
+    }
+    function oneSectionRan(key) {
+      _oneRanAt.set(key, Date.now());
+      if (!_oneWaiting.delete(key) || _oneWaiting.size) return;
+      oneSectionLoading(false);
+    }
+    // Pure: what the section on screen has to load now, from its loaders as
+    // { key, period, ranAt }: `run` those that did not just run, `stale`
+    // those whose data is older than their normal refresh (or never came).
+    function oneSectionDue(loaders, now, gap) {
+      const run = [], stale = [];
+      (loaders || []).forEach(function(l) {
+        const age = l.ranAt ? now - l.ranAt : Infinity;
+        if (age > gap) run.push(l.key);
+        if (age > l.period) stale.push(l.key);
+      });
+      return { run, stale };
+    }
+    function oneSectionLoaders(host) {
+      const serves = (key, list) => (list || []).concat(ONE_SECTION_SHARED[key] || []).indexOf(host) >= 0;
+      const out = [];
+      Object.keys(DASHBOARD_TASK_SECTIONS).forEach(function(key) {
+        const timer = DASHBOARD_INTERVALS[key];
+        if (serves(key, DASHBOARD_TASK_SECTIONS[key]) && (timer || _dashboardBackgroundJobs.has(key))) out.push({ key, period: timer ? timer.ms : ONE_SECTION_DEFAULT_PERIOD_MS, ranAt: _oneRanAt.get(key) || 0 });
+      });
+      Object.keys(ONE_SECTION_TIMERS).forEach(function(key) {
+        const timer = DASHBOARD_INTERVALS[key];
+        if (serves(key, ONE_SECTION_TIMERS[key]) && timer) out.push({ key, period: timer.ms, ranAt: _oneRanAt.get(key) || 0 });
+      });
+      return out;
+    }
+    // The section on screen changed: draw what it missed, and load afresh.
+    function oneSectionRefresh() {
+      const host = oneSectionCurrentHost();
+      const due = oneSectionDue(oneSectionLoaders(host), Date.now(), ONE_SECTION_REFRESH_GAP_MS);
+      _oneWaiting = new Set(due.stale);
+      oneSectionLoading(_oneWaiting.size > 0);
+      Array.from(_oneDeferred.entries()).forEach(function(e) {
+        if (e[1].sectionId !== host) return;
+        _oneDeferred.delete(e[0]);
+        try { e[1].draw(); } catch (err) { console.error('dashboard redraw ' + e[0] + ' failed', err); }
+      });
+      due.run.forEach(function(key) {
+        const timer = DASHBOARD_INTERVALS[key];
+        if (!timer) return; // queued from the start and never run: the wake below runs it
+        try { Promise.resolve(dashboardRunInterval(timer)).catch(console.error); } catch (err) { console.error(err); }
+      });
+      if (host === ONE_SECTION_HOME) oneSectionOverview();
+      dashboardProgressiveWake();
+    }
+    function oneSectionLoading(on) {
+      clearTimeout(_oneLoadingTimer);
+      const host = oneSectionCurrentHost();
+      document.querySelectorAll('.' + ONE_SECTION_LOADING_CLASS).forEach(function(el) { if (!on || el.id !== host) { el.classList.remove(ONE_SECTION_LOADING_CLASS); el.removeAttribute('aria-busy'); } });
+      const sec = on ? document.getElementById(host) : null;
+      // Overview draws from what the page already has: never a placeholder.
+      if (sec && host !== ONE_SECTION_HOME && host !== ONE_SECTION_MONITOR) {
+        sec.classList.add(ONE_SECTION_LOADING_CLASS);
+        sec.setAttribute('aria-busy', 'true');
+      }
+      if (on) _oneLoadingTimer = setTimeout(function() { _oneWaiting.clear(); oneSectionLoading(false); }, ONE_SECTION_LOADING_MAX_MS);
+      oneSectionNote();
+    }
+    // The menu's counts that a section's drawing used to write. Called with
+    // every status frame, from the frame's own data; nothing is drawn.
+    function oneSectionCounts(data) {
+      if (!oneSectionActive() || !data) return;
+      const host = oneSectionCurrentHost();
+      if (host !== ONE_SECTION_HOME) overviewSidebarBadgeSync(data.repos || []);
+      if (host !== 'governor') governorSidebarBadgeSync(data);
+      if (host !== 'runs-section') runsSidebarBadgeSync(dashboardRunsFromStatus(data));
+      oneSectionQueueSync();
+    }
+    // The tracker payload while the monitor is away: its counts in the menu,
+    // the header's "Your turn" and its toast, none of its rows.
+    function oneSectionTrackerCounts(d, nowMs, live) {
+      const stages = d.stages || [];
+      const ctx = { nowMs, stages, moves: {}, viewerLogin: window._hiveGitHubLogin || '', workflows: d.workflows || null, workers: stageTrackerWorkers(window._lastStatus), events: _stageTrackerEvents, sharedPRs: stageTrackerSharedPRs(d.items), items: d.items, starred: _hamStars };
+      const rows = stageTrackerRowCount(d.items, ctx);
+      const attention = stageTrackerVisible(d.items, { attention: true }, ctx).length;
+      const counts = stageTrackerCountsText({ total: rows, from: 0, to: 0 }, rows, attention, stageTrackerOpenCounts(d), attention, stageTrackerFoldedCount(d.items, ctx), stageTrackerStandingCount(d.items), rows);
+      const stale = d.open_counts_stale_reason;
+      navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, stale ? 'Counts stale: ' + stale + ' ' + counts.badgeTitle : counts.badgeTitle, !stale && live);
+      stageTrackerRenderWaiting(d, nowMs, live);
+      oneSectionOverviewQueue();
+    }
+
+    // ---- each section's own place ----------------------------------------
+    // Pure: the stored places, { page: { top, block, off, rows } }.
+    function oneSectionPlacesParse(value) {
+      const out = {}, places = value && value.v === ONE_SECTION_VERSION && value.places && typeof value.places === 'object' ? value.places : {};
+      Object.keys(places).forEach(function(page) {
+        const p = places[page], top = Number(p && p.top);
+        if (!Number.isFinite(top) || !(top > 0)) return;
+        const b = p.block;
+        out[page] = {
+          top, off: Number(p.off) || 0,
+          block: b && typeof b.sel === 'string' && Number.isInteger(b.idx) && typeof b.print === 'string' ? { sel: b.sel, idx: b.idx, print: b.print } : null,
+          rows: (Array.isArray(p.rows) ? p.rows : []).filter(r => r && typeof r.key === 'string' && Number.isFinite(r.off)).map(r => ({ key: r.key, off: r.off })),
+        };
+      });
+      return out;
+    }
+    function oneSectionPlaceSave() {
+      clearTimeout(_onePlaceTimer);
+      _onePlaceTimer = 0;
+      // Still on the way back to a place: do not write over it.
+      if (_oneHold || !_onePage || _onePage === ONE_SECTION_AGENT_PAGE) return;
+      const sec = document.getElementById(oneSectionHost(_onePage));
+      if (!sec || !sec.getClientRects().length) return;
+      if (sec.scrollTop > 0) {
+        const held = sectionAnchorOf(sec);
+        _onePlaces[_onePage] = Object.assign(held || { block: null, off: 0 }, { top: Math.round(sec.scrollTop), rows: _onePage === ONE_SECTION_MONITOR ? dashboardPlaceRows() : [] });
+      } else delete _onePlaces[_onePage];
+      hivePrefs.set(ONE_SECTION_PLACES_KEY, { v: ONE_SECTION_VERSION, places: _onePlaces });
+    }
+    function oneSectionPlaceQueueSave() {
+      if (!_onePlaceTimer) _onePlaceTimer = setTimeout(oneSectionPlaceSave, ONE_SECTION_PLACE_SAVE_MS);
+    }
+    // Back to where the reader left the section. After a reload its content
+    // is still arriving, so the place is held until the content is there; the
+    // reader's own scrolling, or their going elsewhere, ends that at once.
+    function oneSectionPlaceRestore(page) {
+      const place = _onePlaces[page];
+      const sec = document.getElementById(oneSectionHost(page));
+      if (!sec) return;
+      if (!place) { sec.scrollTop = 0; return; }
+      if (page === ONE_SECTION_MONITOR) hamViewPinFree();
+      const hold = _oneHold = { page, place, since: performance.now(), near: false };
+      (function step() {
+        if (_oneHold !== hold) return;
+        if (sectionReaderScrolledAt() > hold.since) { _oneHold = null; return; }
+        // The stored position first, then the block or row that was there. A
+        // block in a bar that sticks to the top is at the same height at any
+        // position, so on its own it would leave the section at its top.
+        if (!hold.near) {
+          sec.scrollTop = place.top;
+          hold.near = Math.abs(sec.scrollTop - place.top) < SECTION_ANCHOR_MIN_DELTA_PX;
+        }
+        const there = oneSectionPlaceApply(sec, place) && hold.near;
+        if (dashboardPopulated() && (there || oneSectionAtEnd(sec))) { _oneHold = null; return; }
+        requestAnimationFrame(step);
+      })();
+    }
+    function oneSectionAtEnd(sec) { return sec.scrollTop >= sec.scrollHeight - sec.clientHeight - SECTION_ANCHOR_MIN_DELTA_PX; }
+    // One attempt. The monitor goes back to its row, any other section to the
+    // block that was at its top, both to the stored position when that is not
+    // drawn. Returns true when it is in place.
+    function oneSectionPlaceApply(sec, place) {
+      if (sec.id === ONE_SECTION_MONITOR && place.rows.length) {
+        const panel = hamViewPinPanel();
+        const hit = panel ? hamViewPinDelta(place.rows.map(r => ({ key: r.key, top: r.off })), key => hamViewPinRowTop(panel, key), 0) : null;
+        if (hit) {
+          const before = sec.scrollTop;
+          if (Math.abs(hit.delta) >= SECTION_ANCHOR_MIN_DELTA_PX) sec.scrollTop = before + hit.delta;
+          hamViewPinCapture();
+          return Math.abs(sec.scrollTop - before - hit.delta) < SECTION_ANCHOR_MIN_DELTA_PX;
+        }
+      }
+      return sectionAnchorRestore(sec, place);
+    }
+
+    // ---- what is open over the page ----------------------------------------
+    // Popovers, menus and questions that belong to a row or a control of the
+    // section go with it. What belongs to the whole page stays: Settings, the
+    // Getting started checklist, feedback, sign-in, chat, toasts, banners.
+    function oneSectionCloseRowOverlays() {
+      const run = fn => { try { fn(); } catch (err) { console.error('dashboard overlay close failed', err); } };
+      if (typeof stageTrackerCloseMenu === 'function') run(() => stageTrackerCloseMenu(false));
+      if (typeof stageTrackerCloseDecisionPop === 'function') run(() => stageTrackerCloseDecisionPop(false));
+      if (typeof stageTrackerTrainPopClose === 'function') run(() => stageTrackerTrainPopClose(false));
+      if (typeof closeYourTurnMenu === 'function') run(() => closeYourTurnMenu(false));
+      if (typeof hideConfigTooltip === 'function') run(hideConfigTooltip);
+      // A question asked from inside Settings is Settings' own.
+      const settings = document.getElementById('config-overlay');
+      if (!(settings && hiveOverlayIsOpen(settings))) document.querySelectorAll('.hive-dialog-overlay').forEach(function(el) { run(() => { if (typeof el.hiveDialogClose === 'function') el.hiveDialogClose(); else el.remove(); }); });
+      const opened = function(id, close) { const el = document.getElementById(id); if (el && hiveOverlayIsOpen(el)) run(close); };
+      opened('overview-chart-settings-overlay', () => closeOverviewChartSettings());
+      opened('activity-monitor-settings-overlay', () => closeStageTrackerSettings());
+      opened('activity-monitor-labels-overlay', () => closeStageTrackerLabelDialog());
+      opened('nous-config-overlay', () => closeNousConfig());
+      // The Merged and queue lists of the monitor's header, and the menu a
+      // long press on a row opens.
+      if (typeof hamMergedToggle === 'function') run(() => hamMergedToggle(false));
+      if (typeof hamQueueToggle === 'function') run(() => hamQueueToggle(false));
+      document.querySelectorAll('.hive-row-menu').forEach(el => el.remove());
+    }
+    // Dialogs written inside a section are hidden with it and, in a browser
+    // that anchors fixed boxes to a size container, positioned inside it.
+    // They move out to the dashboard root, which this layout does not make a
+    // container; ids, classes and handlers are the same.
+    function oneSectionLiftDialogs() {
+      const root = document.getElementById('hive-dashboard-root');
+      if (!root) return;
+      root.querySelectorAll('[data-dashboard-section] .config-overlay, [data-dashboard-section] .nous-config-overlay').forEach(function(el) { root.appendChild(el); });
+    }
+    // Something on a section that is not on screen is about to be scrolled
+    // to: a toast's action, a link inside a dialog. Its section is opened
+    // first, when it was the reader who asked just now. A background redraw
+    // never switches the section.
+    function oneSectionBringFor(el, readerActed) {
+      if (!oneSectionActive() || !readerActed || !el || !el.closest) return false;
+      const sec = el.closest('[data-dashboard-section]');
+      if (!sec || sec.id === oneSectionCurrentHost()) return false;
+      const part = Object.keys(ONE_SECTION_PARTS).find(p => el.closest('#' + p));
+      const page = part || sec.id;
+      if (!oneSectionAvailable(page)) return false;
+      oneSectionNavigate(page);
+      return true;
+    }
+
+    // ---- Overview ----------------------------------------------------------
+    // Pure: how many open items are in review, from the tracker's own answer
+    // for each row; null when the payload does not carry it.
+    function oneSectionInReview(items) {
+      const known = (items || []).filter(it => it && it.simple);
+      return known.length ? known.filter(it => it.simple.stage === 'Review').length : null;
+    }
+    // What the counts in the left menu count, for a tile that shows the same.
+    const ONE_SECTION_COUNT_WORDS = Object.freeze({
+      'inbox-section': 'to triage', 'calendar-section': 'live or awaiting approval', 'governor': 'actionable issues / PRs',
+      'runs-section': 'active', 'repos-section': 'projects', 'contributors-section': 'online / registered', 'knowledge-section': 'facts',
+    });
+    function oneSectionMenuCount(page) {
+      const nav = oneSectionNavItem(page), badge = nav && nav.querySelector('.oc-nav-count');
+      if (!badge || badge.hidden || (badge.style && badge.style.display === 'none')) return '';
+      return Array.from(badge.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
+    }
+    // One or two numbers for a tile, only from what the page already holds.
+    // '' is a tile with its name alone.
+    function oneSectionTileFact(page) {
+      const status = window._lastStatus || {};
+      const d = typeof _stageTracker !== 'undefined' ? _stageTracker : null;
+      if (page === ONE_SECTION_MONITOR) {
+        const h = d && d.health;
+        return h ? (Number(h.moving) || 0) + ' moving · ' + (Number(h.waiting_for_you) || 0) + ' waiting for you · ' + (Number(h.stuck) || 0) + ' stuck' : '';
+      }
+      if (page === 'review-queue-section') {
+        const n = d ? oneSectionInReview(d.items) : null;
+        const loaded = _oneRanAt.has('review-queue');
+        return [n === null ? '' : n + ' in review', loaded ? _reviewQueueTotal + ' in the review queue' : ''].filter(Boolean).join(' · ');
+      }
+      if (page === 'agents-section') {
+        const agents = window._lastAgents || [];
+        return agents.length ? agents.filter(a => a && a.busy === 'working').length + ' working of ' + agents.length : '';
+      }
+      if (page === 'token-panel') {
+        const t = status.tokens && status.tokens.totals;
+        return t && t.sessions ? formatNumber(t.sessions) + ' sessions' : '';
+      }
+      if (page === 'advisory-section') {
+        const n = Number(status.advisoryDigest && status.advisoryDigest.total_count) || 0;
+        return n ? n + ' open' : '';
+      }
+      const count = oneSectionMenuCount(page);
+      const word = ONE_SECTION_COUNT_WORDS[page];
+      return count && word ? count + ' ' + (count === '1' ? word.replace(/^(project|fact)s$/, '$1') : word) : '';
+    }
+    // Pure: the tiles. Each opens its section; the number is its own element
+    // so a new count changes the text and nothing else.
+    function oneSectionTilesHtml(tiles) {
+      return (tiles || []).map(t => '<li><button type="button" class="one-tile" data-ux-tier="beginner" data-action="ocNavigate" data-arg0="' + esc(t.page) + '">' +
+        '<span class="one-tile-icon" aria-hidden="true">' + esc(t.icon) + '</span><span class="one-tile-name">' + esc(t.name) + '</span>' +
+        '<span class="one-tile-fact" data-one-fact="' + esc(t.page) + '"></span></button></li>').join('');
+    }
+    // Pure: the first few items waiting on the viewer.
+    function oneSectionWaitingHtml(w, urlOf, wordsOf) {
+      if (!w || w.count === null) return '<p class="one-wait-none">Your turn is still loading.</p>';
+      if (!w.count) return '<p class="one-wait-none">Nothing is waiting for you.</p>';
+      const items = (w.items || []).slice(0, ONE_SECTION_WAITING_MAX).map(function(it) {
+        const ref = esc(String(it.repo || '').split('/').pop() + '#' + it.number), url = urlOf(it);
+        return '<li>' + (url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + ref + '</a>' : ref) + ' <span class="one-wait-why">' + esc(wordsOf(it.kind)) + '</span></li>';
+      }).join('');
+      return '<ul class="one-wait-list">' + items + '</ul><button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="showYourTurn" data-arg0="all">Show all ' + w.count + '</button>';
+    }
+    function oneSectionItemUrl(it) {
+      const items = (typeof _stageTracker !== 'undefined' && _stageTracker && _stageTracker.items) || [];
+      const hit = items.find(x => x && x.repo === it.repo && Number(x.number) === Number(it.number));
+      return hit && /^https?:\/\//.test(String(hit.url || '')) ? hit.url : '';
+    }
+    // Pure: the health line's four counts, each opening its rows.
+    function oneSectionHealthHtml(h) {
+      if (!h) return '';
+      const part = (filter, word, n, warn) => '<button type="button" class="one-health-part' + (warn && n ? ' one-health-part--attention' : '') + '" data-ux-tier="beginner" data-action="oneSectionHealth" data-arg0="' + filter + '"><b>' + (Number(n) || 0) + '</b> ' + word + '</button>';
+      return part('moving', 'moving', h.moving) + part('waiting-for-you', 'waiting for you', h.waiting_for_you) + part('waiting-outside', 'waiting on something else', h.waiting_outside) + part('stuck', 'stuck', h.stuck, true);
+    }
+    function oneSectionHealth(filter) {
+      ocNavigate(ONE_SECTION_MONITOR);
+      if (_onePage === ONE_SECTION_MONITOR && String(_stageTrackerFilter.health || '') !== filter) hamFilter('health', filter);
+    }
+    function oneSectionOverviewQueue() {
+      if (oneSectionCurrentHost() === ONE_SECTION_HOME) dashboardRenderSection('one-overview', [ONE_SECTION_HOME], oneSectionOverview);
+    }
+    function oneSectionOverview() {
+      const box = document.getElementById('one-overview');
+      if (!box || !oneSectionActive()) return;
+      box.hidden = false;
+      const d = typeof _stageTracker !== 'undefined' ? _stageTracker : null;
+      const health = document.getElementById('one-overview-health');
+      setIfChanged(health, oneSectionHealthHtml(d && d.health) || '<span class="one-wait-none">The health line is still loading.</span>');
+      setIfChanged(document.getElementById('one-overview-waiting'), oneSectionWaitingHtml(d ? stageTrackerYourTurn(d) : null, oneSectionItemUrl, stageTrackerWaitKindWords));
+      const tiles = oneSectionPages().filter(p => p !== ONE_SECTION_HOME).map(p => ({ page: p, name: oneSectionName(p), icon: oneSectionIcon(p) }));
+      const sig = JSON.stringify(tiles), list = document.getElementById('one-overview-tiles');
+      if (sig !== _oneTilesSig) { _oneTilesSig = sig; list.innerHTML = oneSectionTilesHtml(tiles); }
+      list.querySelectorAll('[data-one-fact]').forEach(function(el) {
+        const fact = oneSectionTileFact(el.getAttribute('data-one-fact'));
+        if (el.textContent !== fact) el.textContent = fact;
+      });
+    }
+
+    // ---- what the skin, the level or a feature changed ------------------
+    // Pure: what to do about the page on screen after such a change. known:
+    // the answers that say which sections this viewer has are in. pending: a
+    // page the address asked for that was not there yet. chosen: the reader
+    // has opened something themselves since the load.
+    function oneSectionNext(st) {
+      if (st.pending && st.pendingOpen && !st.chosen) return { show: st.pending };
+      if (!st.open && st.known) return { home: true };
+      return {};
+    }
+    function oneSectionKnown(page) {
+      if (!window._lastStatus) return false;
+      if (page === ONE_SECTION_AGENT_PAGE) return true;
+      if (performance.now() - _oneStartedAt > ONE_SECTION_SETTLE_MS) return true;
+      if (typeof hiveExperienceMatrix === 'function' && !hiveExperienceMatrix()) return false;
+      // A feature says it is on with an answer of its own, after the status.
+      const nav = oneSectionNavItem(page);
+      return !(nav && nav.hidden);
+    }
+    // An agent, or a doctor, the hive has. Until it said which, any name is.
+    function oneSectionAgentThere(name) {
+      const lists = [window._lastAgents, window._lastDoctors, window._configuredAgents].filter(Array.isArray);
+      return !lists.some(l => l.length) || lists.some(l => l.some(a => (a && a.name || a) === name));
+    }
+    function oneSectionQueueSync() {
+      if (_oneSyncQueued) return;
+      _oneSyncQueued = true;
+      queueMicrotask(function() { _oneSyncQueued = false; oneSectionSync(); });
+    }
+    function oneSectionSync() {
+      if (!oneSectionActive() || !_onePage) return;
+      const agent = _onePage === ONE_SECTION_AGENT_PAGE;
+      const next = oneSectionNext({
+        open: agent ? oneSectionAgentThere(_ocSelectedAgent) : oneSectionAvailable(_onePage), known: oneSectionKnown(_onePage),
+        pending: _onePending, pendingOpen: !!_onePending && oneSectionKnown(_onePending) && oneSectionAvailable(_onePending), chosen: _oneChosen,
+      });
+      if (next.show) { oneSectionShow(next.show, { address: 'replace' }); return; }
+      if (next.home) {
+        // Gone with a change of skin, level or feature: Overview, quietly at
+        // load, with a word when the reader was on it.
+        if (agent) { oneSectionLeaveAgent(); oneSectionShow(ONE_SECTION_HOME, { address: 'replace' }); } // an address that names nothing
+        else if (_oneChosen) oneSectionFallBack(_onePage);
+        else { _onePending = _onePage; const wanted = _onePending; oneSectionShow(ONE_SECTION_HOME, { address: 'replace' }); _onePending = wanted; }
+        return;
+      }
+      oneSectionApplyHidden();
+      oneSectionMenu();
+      if (window._lastStatus && typeof hiveExperienceMatrix === 'function' && hiveExperienceMatrix()) {
+        const last = JSON.stringify({ v: ONE_SECTION_VERSION, ids: oneSectionPages() });
+        if (hivePrefs.text(ONE_SECTION_LAST_KEY) !== last) hivePrefs.set(ONE_SECTION_LAST_KEY, last);
+      }
+      oneSectionOverviewQueue();
+    }
+
+    // ---- the setting -----------------------------------------------------
+    function oneSectionSetting() { return oneSectionPrefOn(hivePrefs.get(ONE_SECTION_KEY, null)); }
+    function oneSectionStore(on) {
+      if (hivePrefs.set(ONE_SECTION_KEY, on ? { v: ONE_SECTION_VERSION, on: true } : null)) return true;
+      showToast('This browser does not let the dashboard store the layout setting.', 'error');
+      return false;
+    }
+    // The button in the page header: switch now. The page is loaded again, so
+    // each layout starts the way it always does; the address keeps the
+    // section, and it opens in the other layout.
+    function oneSectionToggle() {
+      const on = !oneSectionSetting();
+      if (!oneSectionStore(on)) return;
+      if (oneSectionActive()) oneSectionPlaceSave();
+      window.location.reload();
+    }
+    // The choice in Settings: stored now, applied by a reload the viewer
+    // starts, so nothing they have not saved in Settings is lost.
+    function oneSectionSettingChange(value) {
+      const on = value === 'one';
+      if (!oneSectionStore(on)) return;
+      if (on === oneSectionActive()) { showToast('Dashboard layout: no change.', 'info'); return; }
+      showToast('Dashboard layout saved: ' + (on ? 'one section at a time' : 'one long page') + '. It applies when the page is loaded again.', 'success', { actionLabel: 'Reload now', onAction: () => window.location.reload() });
+    }
+    function renderOneSectionSetting() {
+      const on = oneSectionSetting();
+      const option = (value, label, picked) => '<option value="' + value + '"' + (picked ? ' selected' : '') + '>' + label + '</option>';
+      return '<div class="config-section" id="dashboard-one-section-settings">' +
+        '<h3>Dashboard layout</h3>' +
+        '<p class="text-muted fs-base">One long page with every section, or one section on screen at a time, chosen from the left menu, with an Overview page to start from. The setting is kept in this browser. The button in the page header switches it too.</p>' +
+        '<div class="config-field-row"><div class="config-field"><label for="dashboard-one-section-select">Layout</label>' +
+        '<select id="dashboard-one-section-select" data-ux-tier="beginner" data-change-action="oneSectionSettingChange" data-arg-types="v">' +
+        option('long', 'One long page (default)', !on) + option('one', 'One section at a time', on) + '</select></div></div></div>';
+    }
+    function oneSectionButtons() {
+      const on = oneSectionActive();
+      const title = on ? 'Show one long page instead of one section at a time' : 'Show one section at a time instead of one long page';
+      document.querySelectorAll('[data-one-section-toggle]').forEach(function(btn) {
+        btn.setAttribute(btn.getAttribute('role') === 'menuitemcheckbox' ? 'aria-checked' : 'aria-pressed', String(on));
+        btn.title = title;
+        if (!btn.hasAttribute('role')) btn.setAttribute('aria-label', title);
+      });
+    }
+
+    // Many banners at once: they scroll by themselves, so the section keeps
+    // most of the window. One or two are never capped, which would clip what
+    // opens from them.
+    function oneSectionNoticesFit(notices) {
+      notices.classList.toggle('one-notices-tall', notices.scrollHeight > window.innerHeight * ONE_SECTION_NOTICES_SHARE);
+    }
+
+    function initOneSection() {
+      oneSectionButtons();
+      if (!oneSectionActive()) return;
+      _oneStartedAt = performance.now();
+      _onePlaces = oneSectionPlacesParse(hivePrefs.get(ONE_SECTION_PLACES_KEY, null));
+      try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) { /* not allowed here */ }
+      const root = document.getElementById('hive-dashboard-root');
+      if (!root) return;
+      const note = document.createElement('div');
+      note.id = ONE_SECTION_NOTE_ID;
+      note.className = 'one-section-note';
+      note.setAttribute('role', 'status');
+      note.hidden = true;
+      root.appendChild(note);
+      oneSectionLiftDialogs();
+      const notices = document.getElementById('dash-notices');
+      if (notices && typeof ResizeObserver !== 'undefined') new ResizeObserver(() => oneSectionNoticesFit(notices)).observe(notices);
+      // An address without a section (a dialog that closed clears it) keeps
+      // naming the section that is on screen.
+      const urlWith = window.hiveURLWithHash;
+      if (urlWith) window.hiveURLWithHash = hash => urlWith(hash && hash !== '#' ? hash : oneSectionAddress(_onePage || ONE_SECTION_HOME));
+      _oneObserver = new MutationObserver(records => oneSectionRecords(records, false));
+      oneSectionEls().forEach(sec => _oneObserver.observe(sec, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] }));
+      document.querySelectorAll('.oc-nav-item[data-section]').forEach(item => _oneObserver.observe(item, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] }));
+      _oneObserver.observe(root, { childList: true });
+      window.addEventListener('popstate', oneSectionFromHistory);
+      document.addEventListener('hive:experience-layer', oneSectionQueueSync);
+      setTimeout(oneSectionQueueSync, ONE_SECTION_SETTLE_MS);
+      document.addEventListener('keydown', oneSectionMenuKey);
+      document.addEventListener('scroll', function(ev) { if (ev.target && ev.target.id === oneSectionCurrentHost()) oneSectionPlaceQueueSave(); }, { capture: true, passive: true });
+      window.addEventListener('pagehide', oneSectionPlaceSave);
+      // The page the address asks for. The boot part has it on screen.
+      const ask = oneSectionAsk(location.hash, _ocSectionFromHash);
+      if (ask.kind === 'agent') { _ocSelectedAgent = ask.name; oneSectionShow(ONE_SECTION_AGENT_PAGE, { address: 'mark' }); return; }
+      _ocSelectedAgent = null;
+      const page = ask.kind === 'section' ? ask.page : ONE_SECTION_HOME;
+      const booted = document.documentElement.getAttribute(ONE_SECTION_PART_ATTR) || document.documentElement.getAttribute(ONE_SECTION_ATTR);
+      const exists = !!document.getElementById(oneSectionHost(page)) && document.getElementById(oneSectionHost(page)).hasAttribute('data-dashboard-section');
+      if (!exists || (booted === ONE_SECTION_HOME && page !== ONE_SECTION_HOME)) {
+        oneSectionShow(ONE_SECTION_HOME, { address: 'replace' });
+        if (exists) _onePending = page;
+      } else oneSectionShow(page, { address: ask.kind === 'dialog' ? '' : location.hash ? 'mark' : 'replace' });
+    }
+    // After js/section-size.js and js/page-place.js, which start the same way.
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initOneSection);
+      else queueMicrotask(initOneSection);
     }
     // ── Scroll stabilizer ──────────────────────────────────────────────
     // render() pins the reader's section across its own repaint, but the
@@ -86630,6 +87721,7 @@ function burnAreaChart() {
     function renderSessions() {
       const panel = document.getElementById('sessions-panel');
       if (!panel) return;
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('sessions-section', 'sessions', renderSessions)) return;
       refreshSectionCardShell('sessions-section');
       _sessionsCollapsed = Object.keys(_sessionsCollapsed).length ? _sessionsCollapsed : sessionsReadCollapsed();
       const sessions = _sessionsData.sessions || [];
@@ -97000,6 +98092,7 @@ function burnAreaChart() {
       const cards = '<div class="theme-gallery-section"><div class="section-label">Dashboard themes</div><div class="theme-gallery">' + dashboardThemes.map(themeCard).join('') + '</div></div>'
         + (profileThemes.length ? '<div class="theme-gallery-section"><div class="section-label">Contributor profile styles</div><div class="theme-gallery">' + profileThemes.map(themeCard).join('') + '</div></div>' : '');
       return '<div id="theme-config-root">'
+        + renderOneSectionSetting()
         + renderDashboardTimezoneSettings()
         + '<p style="font-size:.8rem;color:var(--muted);margin-bottom:var(--sp-5)">Choose a hive-wide dashboard theme. Owners can layer safe CSS tokens, a background image, and capped custom CSS on top of any preset.</p>'
         + '<div class="theme-actions"><button class="hv-btn btn-secondary btn" data-action="resetThemeToPreset">Reset to preset</button><button class="hv-btn btn-secondary btn" data-action="saveThemeOverrides">Apply background/CSS</button><span style="color:var(--muted);font-size:.76rem">Current: <code>' + esc(current) + '</code></span></div>'
@@ -125653,7 +126746,9 @@ function burnAreaChart() {
       _overviewProjectFilterKey = overviewProjectFilterKeyFromURL();
       _overviewProjectFilterCount = null;
       var section = _ocSectionFromHash();
-      if (section) ocNavigate(section);
+      // One section at a time answers the address itself (js/one-section.js):
+      // back and forward return to a place, and this would go to the top.
+      if (section && !(typeof oneSectionActive === 'function' && oneSectionActive())) ocNavigate(section);
       if (section === 'repos-section') repaintReposForWidth();
     });
 

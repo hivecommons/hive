@@ -292,6 +292,8 @@
       // A kiosk is a broadcast surface that nobody scrolls; without fixed-size
       // sections the page has no height to return to before its data.
       if (window.HIVE_KIOSK || typeof sectionSizeOn !== 'function' || !sectionSizeOn()) return;
+      // One section at a time keeps a place per section (js/one-section.js).
+      if (typeof oneSectionOn === 'function' && oneSectionOn()) return;
       const text = hivePrefs.session.text(DASHBOARD_PLACE_KEY);
       _dashboardPlace = dashboardPlaceParse(text, dashboardPlaceAddress(window.location));
       _dashboardPlaceSaved = text;

@@ -330,6 +330,7 @@
       }
       renderCalendarIndicator();
       if (!email || !add || !results) return;
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('calendar-section', 'calendar', renderCalendar)) return;
       if (!canView) {
         email.innerHTML = add.innerHTML = '';
         email.hidden = add.hidden = true;

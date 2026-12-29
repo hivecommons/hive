@@ -24,6 +24,10 @@
 //   topbar-chips.json                top-bar chip overlap probe at desktop widths
 //     700-1600 with a long project name and every chip shown (#20787), plus
 //     topbar-<width>.png viewport shots.
+//   one-section.json                 the one-section-at-a-time layout (#27845) at
+//     every viewport: each section alone and filling the window, back and
+//     forward, its scroll place, and its overlays; one-section-<viewport>-
+//     overview.png shots.
 //
 // General overflow findings remain reporting-only. Top-bar chip overlaps
 // (#20787) and preparation/activity acceptance violations exit 1; the existing
@@ -36,6 +40,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { preparationRailLayoutFixture } from './fixtures/dashboard-preparation-rail.mjs';
 import { activityDensityFixture } from './fixtures/dashboard-activity-density.mjs';
+import { oneSectionProbe } from './fixtures/dashboard-one-section.mjs';
 import { topbarChipOverlapFixture } from './fixtures/dashboard-topbar-chips.mjs';
 import { waitForDashboardPaint, waitForDashboardAuth, resetDashboardFixtureOverlays } from './fixtures/dashboard-browser-readiness.mjs';
 
@@ -49,6 +54,9 @@ const CHROME_CANDIDATES = [
 const DEBUG_PORT = 9235;
 // Where the dashboard keeps "the place a reload returns to", per tab.
 const RELOAD_PLACE_KEYS = ['hive.tracker.place', 'hive.dashboard.place'];
+// One section at a time (#27845): the stored setting, and what it keeps.
+const ONE_SECTION_ON = { 'hive.dashboard.oneSection': JSON.stringify({ v: 1, on: true }) };
+const ONE_SECTION_KEPT = ['hive.dashboard.oneSectionPlaces', 'hive.dashboard.oneSectionLast'];
 const STARTUP_RETRIES = 80;
 const STARTUP_DELAY_MS = 250;
 const PAGE_SETTLE_MS = 1500;
@@ -288,6 +296,8 @@ async function main() {
   const activityReport = [];
   const activityFailures = [];
   const topbarReport = [];
+  const oneSectionReport = [];
+  const oneSectionFailures = [];
   const topbarFailures = [];
   const fixtureRoot = path.join(process.cwd(), 'src/pkg/dashboard/webstatic/testdata');
   const density = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'tracker-activity-density.json'), 'utf8'));
@@ -628,6 +638,37 @@ async function main() {
       }
     }
 
+    // The one-section layout, at every viewport above: the same page loaded
+    // with the setting on. Everything before and after this block runs with
+    // it off, which is the default.
+    const setting = await send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `try { for (const key of ${JSON.stringify(ONE_SECTION_KEPT)}) localStorage.removeItem(key); for (const [key, value] of Object.entries(${JSON.stringify(ONE_SECTION_ON)})) localStorage.setItem(key, value); } catch (_) {}`,
+    });
+    for (const vp of viewports) {
+      const landscape = vp.width > vp.height;
+      await send('Emulation.setDeviceMetricsOverride', {
+        width: vp.width, height: vp.height, deviceScaleFactor: vp.dpr, mobile: vp.mobile,
+        screenOrientation: { type: landscape ? 'landscapePrimary' : 'portraitPrimary', angle: landscape ? 90 : 0 },
+      });
+      await send('Emulation.setUserAgentOverride', { userAgent: vp.ua });
+      await send('Emulation.setTouchEmulationEnabled', { enabled: vp.mobile });
+      let result;
+      try {
+        await loadDashboard();
+        await evaluate(setThemeJS(themes[0]));
+        await renderReady();
+        result = await evaluate('(' + oneSectionProbe.toString() + ')({ dedicatedPreview: true })');
+      } catch (error) {
+        result = { failures: [String(error.stack || error)] };
+      }
+      oneSectionReport.push({ viewport: vp.name, theme: themes[0], provenance, ...result });
+      if (result.failures.length) oneSectionFailures.push(vp.name + ': ' + result.failures.join('; '));
+      await screenshot(`one-section-${vp.name}-overview.png`.replace(/[^A-Za-z0-9._@-]/g, '_'), true);
+      console.log(`one-section ${vp.name}: ${result.failures.length} failure(s)`);
+    }
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: setting.result.identifier });
+    await evaluate(`for (const key of ${JSON.stringify([...Object.keys(ONE_SECTION_ON), ...ONE_SECTION_KEPT])}) localStorage.removeItem(key); true`);
+
     // Top-bar chip overlap (#20787): no chip may cover another, and the
     // center group's chips must never be cut short, at any desktop width.
     if (!opts.viewport) {
@@ -719,13 +760,16 @@ async function main() {
     fs.writeFileSync(path.join(opts.out, 'overflow-report.json'), JSON.stringify(report, null, 2) + '\n');
     fs.writeFileSync(path.join(opts.out, 'preparation-rail-layout.json'), JSON.stringify(preparationRailReport, null, 2) + '\n');
     fs.writeFileSync(path.join(opts.out, 'activity-layout.json'), JSON.stringify({ provenance, runs: activityReport }, null, 2) + '\n');
+    fs.writeFileSync(path.join(opts.out, 'one-section.json'), JSON.stringify(oneSectionReport, null, 2) + '\n');
     fs.writeFileSync(path.join(opts.out, 'topbar-chips.json'), JSON.stringify(topbarReport, null, 2) + '\n');
     await cleanup();
   }
   console.log(`wrote ${report.length} finding(s) to ${path.join(opts.out, 'overflow-report.json')}`);
   if (topbarFailures.length) console.error('Top-bar chip overlap failed: ' + topbarFailures.join(' | '));
+  if (oneSectionFailures.length) console.error('One-section layout failed: ' + oneSectionFailures.join(' | '));
   if (activityFailures.length) throw new Error('Activity browser acceptance failed: ' + activityFailures.join('; '));
   if (topbarFailures.length) throw new Error('Top-bar chip overlap failed: ' + topbarFailures.join(' | '));
+  if (oneSectionFailures.length) throw new Error('One-section layout failed: ' + oneSectionFailures.join(' | '));
 }
 
 main().catch((err) => {
