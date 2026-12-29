@@ -1979,12 +1979,17 @@ reviewer farm turn gets, from the same library
 the operator's read-only token (`HIVE_REVIEW_TURN_TOKEN_FILE`), or a
 read-only broker the worker runs for the length of the turn — never the
 worker's own GitHub login and never its token's path, so a pull request that
-misleads the turn cannot push, comment or label with it. The turn's verdict
-still delivers: `hive-review-verdict.sh` reads the read-only token or the
-broker's key from the environment the turn was given. Before the first review
+misleads the turn cannot push, comment or label with it. The turn is given
+the reviewer's prompt, not the worker's fix prompt: it reads the reviewer
+policy (`reviewer-queue.md` from the policy directory, or `HIVE_SCANNER_REVIEW_POLICY`)
+and delivers its verdict through `hive-review-verdict.sh`, which reads the
+read-only token or the broker's key from the environment the turn was given.
+A lent review worker needs what a reviewer farm needs (node and git 2.32 or
+newer, see [Run a reviewer farm](#run-a-reviewer-farm)). Before the first review
 row is claimed, the worker refuses (exit 78) when a review turn could not
 start here, exactly as the farm does at start. Fix turns (every other source)
 keep the login, because they push.
+
 A board row carries its `stage` slug; a `fix_ci`/`fix_review` row with no
 `stage` is the fix queue's own, which the websocket serves and the lane's
 claim admits under the fix queue's own dispatch restrictions, applied to the

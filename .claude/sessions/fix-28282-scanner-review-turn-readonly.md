@@ -5,8 +5,10 @@ Second half of #27876 on the lane worker: a `bin/scanner-worker.sh` turn on a
 or a hand-pinned `HIVE_SCANNER_REST_SOURCES` naming the source) no longer runs
 with the worker's GitHub write login. It gets the same read-only review-turn
 environment a reviewer farm turn gets, from the same library
-(`bin/lib/review-turn-env.sh`, landed on #28275's open branch — this PR stacks
-on that branch and shows only its own delta once #28275 merges).
+(`bin/lib/review-turn-env.sh`, from #28275, now on the base).
+A review row gets its own prompt (`build_review_prompt`: the reviewer-queue
+policy and the farm's `hive-review-verdict.sh` delivery rules), not the fix
+contract, and a broker-start failure removes the turn's token copy.
 
 Pieces:
 - `REVIEW_SOURCE="review_queue"` beside the other lane-source constants.

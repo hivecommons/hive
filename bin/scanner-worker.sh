@@ -192,6 +192,10 @@
 #                                policy under another role's name.
 #   HIVE_SCANNER_POLICY_DIR      directory the default policy is read from
 #                                (default <checkout>/src/policies)
+#   HIVE_SCANNER_REVIEW_POLICY   reviewer policy a lent review turn (a
+#                                review_queue row) reads. Default:
+#                                HIVE_SCANNER_POLICY_DIR/reviewer-queue.md, the
+#                                file the reviewer farm gives its turns.
 #   HIVE_CLANKER_BROKER_URL      opt-in credential broker mode: the base URL of
 #                                bin/clanker-broker.js (http://host:port) run
 #                                with HIVE_BROKER_ROLE=scanner. The worker then
@@ -1042,6 +1046,92 @@ Exit 0 once the verdict line is written.
 PROMPT
 }
 
+# REVIEW_POLICY is the reviewer-lane policy a lent review turn reads: the same
+# file bin/reviewer-farm.sh gives its reviewer turns. A scanner worker's own
+# policy is a fix policy and would tell a review turn to push.
+REVIEW_POLICY="${HIVE_SCANNER_REVIEW_POLICY:-$POLICY_DIR/reviewer-queue.md}"
+
+# build_review_prompt is the review-turn adapter for a worker lent to the
+# reviewer lane (source review_queue, hivecommons/hive#28282): the turn reviews
+# one pull request and delivers its verdict through bin/hive-review-verdict.sh,
+# exactly as a reviewer farm turn does (bin/reviewer-farm.sh build_prompt). It
+# pushes nothing: the turn holds no write login. The delivery rules are the
+# farm's word for word, so the two review paths cannot teach different ones.
+build_review_prompt() { # <repo> <number> <title> <item-json>
+  local repo="$1" number="$2" title="$3" item="$4" sha
+  sha="$(printf '%s' "$item" | jq -r '.head_sha // ""' 2>/dev/null || true)"
+  local head_arg="" head_text="its current head"
+  if [[ -n "$sha" ]]; then
+    head_arg=" --head ${sha}"
+    head_text="head ${sha}"
+  fi
+  cat <<PROMPT
+You are the hive reviewer agent running as a local Clanker worker, lent to
+the reviewer lane for this one turn.
+
+Read the reviewer policy at ${REVIEW_POLICY} and follow it exactly, with one
+substitution: everywhere the policy says hive-review, use
+${ROOT_DIR}/bin/hive-review-verdict.sh (see Hard rules). The pod-only command
+submits through a directory that only exists inside the hive pod.
+
+Review exactly one pull request: ${repo}#${number} at ${head_text}. Do not
+pick other work. The hive already selected and claimed it for this worker,
+which releases the claim when your turn ends; another worker cannot claim this
+PR while you hold the claim, so do not wait for a second reviewer.
+
+Item: ${repo}#${number}
+Title: ${title:-unknown}
+
+How to read the pull request (do this first):
+- Read the diff and the checks from the hive, not from gh:
+    ${ROOT_DIR}/bin/hive-pr-read.sh --repo ${repo} --number ${number}${head_arg}
+  It returns the current head, the changed files with their patch hunks, and
+  the check summary, served by the hive's own App credential.
+- Use a clone ONLY for a fact the endpoint cannot supply: the repository at
+  merge-base, a file the diff does not touch, the callers of a changed
+  function, a linked issue and its comments. If the payload says
+  patch_missing, files_truncated or checks.state none and you need that fact,
+  read it from the repository as described below.
+- If the payload reports head_mismatch, the PR moved since this row was
+  queued: review the current head it returned, and say in the comment that the
+  row's head was stale.
+
+Hard rules:
+- Deliver the review with ${ROOT_DIR}/bin/hive-review-verdict.sh --repo ${repo}
+  --number ${number}${head_arg} --verdict-file <verdict.json> --body-file
+  <comment.md>, never with gh directly. That command POSTs to the hive's
+  review-verdict API and its exit status IS the delivery result: 0 means the
+  hive has the verdict, 3 means the head is red and the hive refused it on
+  purpose, 1 or 4 mean it was not delivered. A 409 duplicate means the verdict
+  is already recorded: that is success, never a retry.
+- That command HOLDS a finished verdict while the hive is restarting or rate
+  limiting: it waits and sends again by itself, which can take up to ten
+  minutes. Run it with a timeout at least that long and never interrupt it.
+  If it was cut short or exited 1 after its retries, keep the verdict file and
+  run the SAME command again; a repeat is safe. Do not re-review.
+- NEVER use ${ROOT_DIR}/bin/hive-review.sh. It writes a request file to the
+  hive pod's review-requests directory, which nothing drains on this machine,
+  so the review is silently lost (hivecommons/hive#25925).
+- The review event is COMMENT. Never APPROVE, never REQUEST_CHANGES, never
+  merge, never close, never push to the PR branch, never open a pull request,
+  and never edit labels or titles. Write nothing to the Outcome file.
+- Write a structured verdict with --verdict-file and deliver your main
+  judgement in a single call carrying the full comment. A clean PR still gets
+  a full verdict.
+- If you judge the PR from more than one perspective, deliver each one as it
+  finishes with --verdict-file <one.json> --defer-comment (recorded, no
+  comment), and the last one plainly with --body-file. Never make one POSTING
+  call per perspective.
+- If you cannot verify a finding, say so or drop it. Do not invent evidence.
+- Respect hold labels: a pull request labelled hold, on-hold, hold/review,
+  hive-pause/<hive-id> or do-not-merge is left unreviewed.
+
+Exit 0 once the verdict is delivered. If you could not read the pull request
+or the verdict was not delivered, exit non-zero: the claim is released as
+failed and the pull request is offered again.
+PROMPT
+}
+
 # build_ci_prompt is the CI fix-turn adapter for the ci-maintainer role: the
 # hive handed this worker one red or unstable pull request from the CI lane
 # (clanker_ci_queue.go), and the result is the fix itself — a push to the
@@ -1211,6 +1301,13 @@ build_prompt() {
     item="$(printf '%s' "$lane_json" | jq -c --arg repo "$repo" --argjson number "$number" \
       'first(.items[]? | select((.repo // "") == $repo and .number == $number)) // empty' 2>/dev/null || true)"
     build_ci_prompt "$repo" "$number" "$title" "$item" "$lane_json"
+    return
+  fi
+  if [[ "$source" == "$REVIEW_SOURCE" ]]; then
+    local item
+    item="$(printf '%s' "$lane_json" | jq -c --arg repo "$repo" --argjson number "$number" \
+      'first(.items[]? | select((.repo // "") == $repo and .number == $number)) // empty' 2>/dev/null || true)"
+    build_review_prompt "$repo" "$number" "$title" "$item"
     return
   fi
   if [[ "$source" == "$TURN_SOURCE" ]]; then
@@ -1493,7 +1590,13 @@ run_agent() {
     AGENT_TURN_UNSET=(-u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE -u HIVE_REVIEWER_TOKEN)
     if [[ -z "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
       turn_broker_dir="$turn_dir-broker"
-      review_turn_broker_start "$turn_broker_dir" "$repo" "$(scanner_turn_token_file "$WORKER_ID")" || return 78
+      if ! review_turn_broker_start "$turn_broker_dir" "$repo" "$(scanner_turn_token_file "$WORKER_ID")"; then
+        # The token copy the broker would have read must not outlive the
+        # refused turn, nor a half-started broker.
+        rm -rf "$turn_dir" "$STATE/turn-token-$WORKER_ID" 2>/dev/null || true
+        review_turn_broker_stop "$turn_broker_dir" 2>/dev/null || true
+        return 78
+      fi
     fi
   fi
   if (( review )); then

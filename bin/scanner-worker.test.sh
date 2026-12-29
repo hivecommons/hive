@@ -2390,6 +2390,7 @@ if [[ -n "\${HIVE_SCANNER_TOKEN:-}\${HIVE_SCANNER_TOKEN_FILE:-}\${HIVE_REVIEWER_
   printf 'token-name\n' >"\$RV_MARK.leak"
 fi
 env >"\$RV_MARK.env"
+printf '%s\n' "\$1" >"\$RV_MARK.prompt"
 cat "\$HIVE_REVIEWER_TOKEN_FILE" >"\$RV_MARK.told" 2>/dev/null || printf 'none\n' >"\$RV_MARK.told"
 curl -sS -H @"\$HIVE_REVIEW_GITHUB_HEADER" -o /dev/null -w 'read=%{http_code}\n' "\$HIVE_REVIEW_GITHUB_API/repos/acme/widget/pulls/7" >"\$RV_MARK.api"
 curl -sS -H @"\$HIVE_REVIEW_GITHUB_HEADER" -o /dev/null -w 'write=%{http_code}\n' -X POST -d '{}' "\$HIVE_REVIEW_GITHUB_API/repos/acme/widget/issues/7/comments" >>"\$RV_MARK.api"
@@ -2441,6 +2442,15 @@ if [[ ! -e "$state/review-turn/state-broker" && ! -e "$state/review-turn/state" 
   ok "the review turn's broker and credentials end with the turn"
 else
   bad "the review turn's broker or token outlived the turn: $(find "$state/review-turn" "$state" -maxdepth 1 -name 'turn-token-*' -o -name 'state*' 2>/dev/null | tr '\n' ' ')"
+fi
+
+if grep -q 'bin/hive-review-verdict.sh --repo acme/widget' "$rv_home/agent.prompt" \
+  && grep -q 'reviewer-queue.md' "$rv_home/agent.prompt" \
+  && grep -q 'never push to the PR branch' "$rv_home/agent.prompt" \
+  && ! grep -qi 'deliver the change as a pull request' "$rv_home/agent.prompt"; then
+  ok "the review turn is given the reviewer's prompt and verdict delivery, not the fix contract"
+else
+  bad "the review turn's prompt is not the review contract: $(head -5 "$rv_home/agent.prompt" 2>/dev/null | tr '\n' ' ')"
 fi
 
 # 27b. a fix turn on the same worker keeps the login: no broker, no rewritten
