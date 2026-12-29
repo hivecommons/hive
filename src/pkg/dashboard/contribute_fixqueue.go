@@ -230,7 +230,7 @@ func fixPRInstructionFor(login string, prs []WSFixPR, mode fixqueue.Mode) string
 	// set itself through the Actions API, and the stack rules in the
 	// constant keep the agent from restarting a stack PR's CI or a
 	// saturated runner queue.
-	b.WriteString(fixPRCIRetriggerRules)
+	b.WriteString(fixPRCIRetriggerRules + fixPRBaseMergeRule)
 	if !lent {
 		// Its last sentence is about the contributor's own token; a lent
 		// push reports its refusals through $HIVE_FIX_PUSH.
@@ -284,7 +284,7 @@ func fixPRLentPushInstruction(pr WSFixPR) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nWork on the EXISTING PR: run \"gh pr checkout %d --repo %s\", fix the cause, and commit with your own name and sign-off. Do not run \"git push\": it will be refused. When your commits are ready, run this from the checkout:\n\n", pr.Number, pr.Repo)
 	fmt.Fprintf(&b, "    $HIVE_FIX_PUSH --pr %s#%d\n\n", pr.Repo, pr.Number)
-	b.WriteString("It adds your commits on top of the PR's branch. It cannot force-push, so never rebase, squash or amend the author's commits; to pick up the base branch, merge it. ")
+	b.WriteString("It adds your commits on top of the PR's branch. It cannot force-push, so never rebase, squash or amend the author's commits; when the PR needs the base branch, merge it instead. ")
 	b.WriteString("It cannot push changes under .github/workflows/, including ones a merge of the base branch brings in: if the fix needs them, stop and say so. ")
 	b.WriteString("Do not open a new PR. If the command reports a refusal, do not work around it: end the run and quote its message.\n")
 	return b.String()
