@@ -16,10 +16,11 @@ import (
 // stageTrackerOwnAuthored reports a pull request under one of the hive's
 // owners' or authorized users' logins: the adoption engine treats it as a
 // person's own and takes it over only when an operator asks
-// (automerge.personAuthored).
+// (automerge.personAuthored). One a repository workflow opened under such a
+// login is not theirs (hivecommons/hive#17450).
 func (s *Server) stageTrackerOwnAuthored(it StageTrackerItem) bool {
 	author := strings.TrimPrefix(strings.TrimSpace(it.Author), "@")
-	return author != "" && s.delegatedOwnerLogin(author)
+	return author != "" && !it.workflowOpened && s.delegatedOwnerLogin(author)
 }
 
 // stageTrackerSetWorkNext runs after stageTrackerSetWaitingFor, on the
@@ -103,7 +104,8 @@ func stageTrackerWaitNext(it StageTrackerItem, waiting string, now time.Time) st
 // a live session holds. Such a row has no pr_wait, and the engine's clock runs
 // all the same (automerge.DraftAdoption), so the row names it.
 func (s *Server) stageTrackerHeldDraftNext(it StageTrackerItem, now time.Time) string {
-	if s == nil || s.deps == nil || s.deps.Config == nil || !slices.Contains(it.Modifiers, modDraft) || it.AuthorKind != authorKindClanker {
+	contributor := it.AuthorKind == authorKindClanker || (it.workflowOpened && it.AuthorKind == authorKindHuman)
+	if s == nil || s.deps == nil || s.deps.Config == nil || !slices.Contains(it.Modifiers, modDraft) || !contributor {
 		return ""
 	}
 	clock := s.stageTrackerAdoptionClock()

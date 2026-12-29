@@ -102,6 +102,7 @@ const (
 	prWaitWordsAuthorPush  = " to push"
 	prWaitWordsNextRunOf   = "'s next run"
 	prWaitWordsUnowned     = "nobody has it"
+	prWaitWordsStuck       = "stuck"
 	prWaitWordsOwnDraftFor = "this draft to rest for its idle limit"
 )
 
@@ -117,6 +118,8 @@ func (w *StageTrackerPRWait) words() (text string, until *time.Time) {
 	switch w.State {
 	case prWaitHold:
 		return prWaitWordsHold, nil
+	case prWaitStuck:
+		return prWaitWordsStuck, nil
 	case prWaitOffered:
 		if w.For == prWaitWordsOwnDraftFor {
 			return prWaitWordsOwnDraft, w.Deadline
@@ -313,7 +316,9 @@ func stageTrackerPRWaitContributor(it StageTrackerItem, author string, draft boo
 		}
 		return
 	}
-	if f.ownAuthor || it.AuthorKind == authorKindHuman {
+	// The listing's kind reads no body, so a workflow's pull request can
+	// read human here; the engine does not treat it as a person's.
+	if f.ownAuthor || (it.AuthorKind == authorKindHuman && !it.workflowOpened) {
 		out.Then = prWaitThenOwnAuthor
 		return
 	}

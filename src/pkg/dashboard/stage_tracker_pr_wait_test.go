@@ -300,6 +300,7 @@ func TestPRWaitWordsForTheChevron(t *testing.T) {
 		{"replaced by a merged pull request", StageTrackerPRWait{State: prWaitOutside, Owner: prWaitOwnerHive, Deadline: &at, Then: "the hive closes it, unless someone replied on it"}, "hive closes it", true},
 		{"another step of the hive's", StageTrackerPRWait{State: prWaitOutside, Owner: prWaitOwnerHive, For: stageTrackerAdoptHeldCI, Deadline: &at}, "the hive has it", false},
 		{"a hold", StageTrackerPRWait{State: prWaitHold, Owner: prWaitOwnerPerson}, "on hold", false},
+		{"stuck", StageTrackerPRWait{State: prWaitStuck, Owner: prWaitOwnerPerson, For: "3 worker turns ended here without a push or a close"}, "stuck", false},
 		{"in no state", StageTrackerPRWait{}, "nobody has it", false},
 	} {
 		words, until := tc.wait.words()
@@ -366,6 +367,34 @@ func TestHeldContributorDraftNamesItsTakeoverTime27710(t *testing.T) {
 	it.AuthorKind = authorKindHuman
 	if got := s.stageTrackerHeldDraftNext(it, now); got != "" {
 		t.Fatalf("a person's draft: %q, want no takeover time", got)
+	}
+}
+
+// A workflow's pull request under an owner's login is not the owner's: the
+// engine takes it over, so the row names that time, whether its kind was
+// stamped clanker or only inferred human from the listing.
+func TestWorkflowOpenedPRIsNotItsOwnersOwn27710(t *testing.T) {
+	s, _ := hiveReworkTestServer(t, nil)
+	simpleMode(s, true)
+	s.deps.OwnerLogin = func(login string) bool { return login == "sam" }
+	s.presenceLookup = func(string) (automerge.ContributorPresence, bool) {
+		return automerge.ContributorPresence{Registered: true}, true
+	}
+	now := time.Now()
+	moved := now.Add(-5 * time.Minute)
+	for _, kind := range []string{authorKindClanker, authorKindHuman} {
+		for _, workflow := range []bool{true, false} {
+			it := StageTrackerItem{Kind: "pr", Repo: oneFixerRepo, Number: 26992, Head: "eee", Author: "sam", AuthorKind: kind, workflowOpened: workflow,
+				UpdatedAt: &moved, Work: &StageTrackerWork{Idle: workIdleNobody}}
+			wait := stageTrackerPRWaitOf(it, StageTrackerSimple{Stage: simpleStagePR}, s.stageTrackerPRWaitFacts(it, now))
+			if wait == nil || (wait.Then != prWaitThenOwnAuthor) != workflow || (wait.Deadline != nil) != workflow {
+				t.Errorf("%s, workflow %v: pr_wait = %+v", kind, workflow, wait)
+			}
+			it.Modifiers = []string{modDraft}
+			if got := s.stageTrackerHeldDraftNext(it, now); (got != "") != workflow {
+				t.Errorf("%s, workflow %v: held draft next = %q", kind, workflow, got)
+			}
+		}
 	}
 }
 
