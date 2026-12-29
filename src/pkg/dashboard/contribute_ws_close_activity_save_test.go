@@ -18,6 +18,13 @@ import (
 func TestContributeHubCloseWaitsForInFlightActivitySave(t *testing.T) {
 	hub := newContributeWSHub(slog.Default(), nil)
 	hub.activityFilePath = filepath.Join(t.TempDir(), "activity.json")
+	// Close blocks on doneCh, whose only writer is cleanupLoop's deferred
+	// close — and newContributeWSHub spawns no goroutines, start() does. A hub
+	// that never started would hang Close forever before it ever reached the
+	// activitySaves.Wait() this test exists to exercise, so start the loops
+	// (after the field assignments above, per start()'s contract) exactly the
+	// way NewContributeWSHub does for every production hub.
+	hub.start()
 	// asyncActivitySave keeps its production default (true), so the row below
 	// persists on a fresh goroutine that Close must wait for; a synchronous
 	// save would land before Close regardless and prove nothing.
