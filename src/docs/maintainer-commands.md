@@ -104,12 +104,26 @@ removes it with the other parking labels. `needs-spec` (and its renamed
 labels) is never handled by these commands.
 
 The "What to reply" notice lists the lettered options (`Option A:`,
-`**A.** …`, or a list item such as `- A: …`) the issue body offers, or the
-newest Hive comment that lists them. A comment Hive posted to park the issue
-that lists options is a choice, not an owner step, so it never offers
-`/hive done`. Lane policies ask every 045 park to name one option on a
-`Recommended: <letter>, because <reason>` line (`Recommended (owner confirms):`
-where governance rules forbid Hive choosing), which `/hive approve` accepts.
+`**A.** …`, a list item such as `- A: …`, or a parenthesized `(a)`) the issue
+body offers, or the newest Hive comment that lists them. A comment Hive
+posted to park the issue that lists options is a choice, not an owner step,
+so it never offers `/hive done`. Lane policies ask every 045 park to name one
+option on a `Recommended: <letter>, because <reason>` line
+(`Recommended (owner confirms):` where governance rules forbid Hive
+choosing), which `/hive approve` accepts; a `Recommended: (c)` that names a
+parenthesized option reads too. When neither the body nor Hive's own
+comments offer options, "Let hive decide" also reads the options a
+contributor worker's own comment offers (a login the hive knows as a
+contributor, marked by the `-- hive:` trailer or identity footer at the end
+of the comment — never by body text alone, so a pasted or quoted marker
+cannot speak for a worker), including a list written as `(a)`, `(b)`, `(c)`
+or named inline as "the options are (a), (b) and (c)" — its options carry
+no trust, so the decision names them by letter alone
+([#27810](https://github.com/hivecommons/hive/issues/27810)). Each such option
+needs words the safety rails can read: its list line, the text after its
+letter inline, or its line in a comment of the same thread that the
+enumeration links (`(a), (b) and (c) in [this comment](…)`). When any option
+has none, "Let hive decide" leaves the choice to a person.
 Each option bullet ends with `: <summary>`, the rest of the option's first
 line with whitespace collapsed, HTML comments and `@mentions` removed, and cut
 to 160 characters with a trailing `…`. When the options came from a comment
@@ -117,10 +131,19 @@ rather than the body, the notice opens with
 `The options are in this comment.`, where "this comment" is a Markdown link
 to that comment's URL, so a reader can find them. When a comment by a person
 with write access (`OWNER`, `MEMBER` or `COLLABORATOR`), posted after the
-text the options and the recommendation were read from, itself lists options
+park text the options and the recommendation were read from — a contributor
+worker's own ask is untrusted and never moves that point, so a write-access
+disagreement counts wherever it was posted — itself lists options
 (lettered or numbered) or states a recommendation that differs, the notice
 says so above the commands — it names the comment, its author and what each
-text recommends. A comment that names no option (prose that merely mentions
+text recommends, calling the other side "the park text", or "a worker's
+comment" when the options came from a worker's ask. There, a write-access
+comment that carries a worker's marks counts too when it differs, because a
+person's disagreement can be sent through worker tooling; one that agrees does
+not hide an earlier disagreement. An option a recommendation line advises
+against ("I don't recommend (c)", "(b), not (c)") is never read as its
+recommendation, and advising against the recommended option without naming
+another counts as differing. A comment that names no option (prose that merely mentions
 the word "recommend") changes nothing and does not hide an earlier
 disagreement. Text from accounts without write access never changes the
 notice, and "Let hive decide" refuses to pick between the two, leaving the
