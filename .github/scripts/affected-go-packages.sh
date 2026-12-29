@@ -209,7 +209,9 @@ if [ -n "$seeds" ]; then
 fi
 
 # Bound the answer by the package set the shards actually test.
-universe=$(go list ./pkg/... ./cmd/... ./internal/... ./crux/... 2>/dev/null) || full "go list of the tested package set failed"
+# ./deploy/... joined that set in #28103 (the stream authproxy); keep this
+# list in sync with the partition step's `go list` in v2-tests.yml.
+universe=$(go list ./pkg/... ./cmd/... ./internal/... ./crux/... ./deploy/... 2>/dev/null) || full "go list of the tested package set failed"
 LC_ALL=C sort -u "$selected" | grep -Fx -f <(printf '%s\n' "$universe") > "$out" || true
 
 echo "affected-go-packages: $(grep -c . "$out" || true) of $(printf '%s\n' "$universe" | grep -c .) tested packages selected" >&2

@@ -206,6 +206,11 @@ func stageTrackerWaitingFor(it StageTrackerItem, others int, now time.Time) stri
 	draft := slices.Contains(it.Modifiers, modDraft)
 	switch {
 	case it.PRWait != nil && it.PRWait.State == prWaitStuck:
+		if reason := strings.TrimSpace(it.PRWait.For); reason != "" {
+			// The lane's or the adoption hold's reason, so the hover says
+			// why no worker is coming (hivecommons/hive#27710).
+			return "someone to push to it or close it: " + reason
+		}
 		return "someone to push to it or close it: no worker is offered it again"
 	case stageTrackerSupersededGracePending(it):
 		ends := it.Superseded.GraceEndsAt

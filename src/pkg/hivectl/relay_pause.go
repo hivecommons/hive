@@ -53,7 +53,7 @@ var ErrRelayHandBackUnsupported = errors.New("the hive is not connected or does 
 // and take no new work, and waits until it has. It reports whether it wrote a
 // new request: pausing a paused relay succeeds with false.
 func PauseRelayInstance(ctx context.Context, instance *ProfileStore) (bool, error) {
-	changed, requestedAt, err := requestRelayControl(ctx, instance, relayDirectivePause)
+	changed, requestedAt, err := requestRelayControl(ctx, instance, relayDirectivePause, "")
 	if err != nil {
 		return false, err
 	}
@@ -87,7 +87,7 @@ func PauseRelayInstance(ctx context.Context, instance *ProfileStore) (bool, erro
 // back again before a resume succeeds with false. When the wait runs out the
 // release may still complete; the status says where it stands.
 func HandBackRelayInstance(ctx context.Context, instance *ProfileStore) (bool, error) {
-	changed, requestedAt, err := requestRelayControl(ctx, instance, relayDirectiveHandBack)
+	changed, requestedAt, err := requestRelayControl(ctx, instance, relayDirectiveHandBack, "")
 	if err != nil {
 		return false, err
 	}
