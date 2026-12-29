@@ -1221,6 +1221,12 @@ contribute-move backend="claude": check-version (contribute-check-backend backen
 contribute-hive backend="" mode="docker": check-version
     #!/usr/bin/env bash
     set -euo pipefail
+    # #28226: an auto-update restart asks for this script, not for a launch
+    # (see "Auto-update restart" below).
+    if [[ -n "${HIVE_LAUNCHER_RENDER:-}" ]]; then
+      cp -- "$0" "${HIVE_LAUNCHER_RENDER}"
+      exit 0
+    fi
     if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
       export HIVE_CONTRIBUTOR_CONFIG_DIR="{{config_dir}}"
       export HIVE_CONTRIBUTOR_ENV="{{config_dir}}/contributor.env"
@@ -2156,6 +2162,51 @@ contribute-hive backend="" mode="docker": check-version
           echo "set HIVE_CONTAINER_RUNTIME, or run: just contribute-hive <cli> local"
           exit 1
         fi
+      fi
+      # #28179: a relay's previous container may still be on its way out
+      # (`relay stop` or Ctrl-C, then a start at once), and its name is not
+      # free until the runtime has removed it. Wait for that, bounded, here:
+      # before anything is staged and before the EXIT trap below exists, which
+      # force-removes the name and so must not run while another container
+      # holds it. One that is not running and outlived the wait was left behind
+      # (a killed launcher, a reboot): `rm` without -f clears it, and the
+      # runtime refuses that for a running container. Keep in step with
+      # waitForContainerName in src/pkg/hivectl/relay_launch.go.
+      NAME_WAIT_SECONDS=30
+      container_name_status() {
+        local status
+        status="$("$RUNTIME" container inspect -f '{{ "{{" }}.State.Status{{ "}}" }}' "$1" 2>/dev/null)" || return 0
+        case "$status" in
+          created|configured|initialized|running|paused|restarting|stopping|stopped|exited|removing|dead) echo "$status" ;;
+        esac
+      }
+      wait_for_container_name() {
+        local name="$1" status waited=0
+        status="$(container_name_status "$name")"
+        [[ -n "$status" ]] || return 0
+        echo "Waiting up to ${NAME_WAIT_SECONDS}s for the previous container ${name} (${status}) to be removed..."
+        while (( waited < NAME_WAIT_SECONDS )); do
+          sleep 1
+          waited=$((waited + 1))
+          status="$(container_name_status "$name")"
+          [[ -n "$status" ]] || return 0
+        done
+        case "$status" in
+          created|configured|initialized|stopped|exited|dead)
+            if [[ "${HIVE_KEEP_CONTAINER:-}" != "true" ]] && "$RUNTIME" rm "$name" >/dev/null 2>&1; then
+              echo "Removed the stopped container ${name} left by an earlier run."
+              return 0
+            fi
+            ;;
+        esac
+        echo "ERROR: the container name ${name} is still taken by a container in state '${status}' after ${NAME_WAIT_SECONDS}s," >&2
+        echo "  so a new one cannot start. If it is this relay, stop it first; if it is a leftover," >&2
+        echo "  remove it with: ${RUNTIME} rm ${name}" >&2
+        exit 1
+      }
+      # Only a named instance reuses its container name.
+      if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
+        wait_for_container_name "hive-contributor-${HIVE_CONTRIBUTOR_INSTANCE}"
       fi
       RUNTIME_FLAGS=""
       # Keep the default local-container envelope aligned with contribute-k8s.
@@ -3637,8 +3688,22 @@ contribute-hive backend="" mode="docker": check-version
         elif ! git -C "{{justfile_directory()}}" pull --ff-only --quiet 2>/dev/null; then
           echo "Auto-update: the hive checkout could not be fast-forwarded; restarting from it as it is."
         fi
-        HIVE_SKIP_VERSION_CHECK=true \
-          exec "{{just_executable()}}" --justfile "{{justfile()}}" contribute-hive "{{backend}}" "{{mode}}"
+        # #28226: `exec just` would replace only this shell. The `just` that
+        # started it would wait for the new one, leaving one more process and
+        # temp folder behind on every update. So the updated checkout's `just`
+        # only writes its launcher script, and this shell runs that instead.
+        NEXT_LAUNCHER="$0.next"
+        RENDER_STATUS=0
+        HIVE_SKIP_VERSION_CHECK=true HIVE_LAUNCHER_RENDER="${NEXT_LAUNCHER}" \
+          "{{just_executable()}}" --justfile "{{justfile()}}" contribute-hive "{{backend}}" "{{mode}}" || RENDER_STATUS=$?
+        # No script: it failed, or the checkout has no render step and the call
+        # above ran the whole relay. Either way its status is this launcher's.
+        if (( RENDER_STATUS != 0 )) || [[ ! -f "${NEXT_LAUNCHER}" ]]; then
+          exit "${RENDER_STATUS}"
+        fi
+        mv -f -- "${NEXT_LAUNCHER}" "$0"
+        cd "{{justfile_directory()}}"
+        HIVE_SKIP_VERSION_CHECK=true exec bash "$0"
       fi
       FINAL_EXIT=$("$RUNTIME" inspect -f '{{ "{{" }}.State.ExitCode{{ "}}" }}' "${CONTAINER_NAME}" 2>/dev/null || echo "unknown")
       if [[ "$FINAL_EXIT" != "0" && "$FINAL_EXIT" != "unknown" ]]; then

@@ -302,6 +302,7 @@ func (s *Server) issueLanePage(snap *clankerLaneSnapshot, role string, limit int
 	// like the relay above: the snapshot is up to its TTL old, and the claim
 	// on such a row is refused as held (hivecommons/hive#26253).
 	s.markResidentFixerHolders(items)
+	s.markFixers(items)
 	withheld = snap.withheld
 	if len(withheld) > clankerLaneWorkMaxLimit {
 		withheld = withheld[:clankerLaneWorkMaxLimit]

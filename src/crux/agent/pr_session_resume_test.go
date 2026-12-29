@@ -19,7 +19,7 @@ func resumeTestManager(t *testing.T) (*Manager, *AgentProcess, *[]string) {
 	termSeams(m).sendLiteral = func(_ *AgentProcess, text string) { typed = append(typed, text) }
 	termSeams(m).sendKeys = func(_ *AgentProcess, keys ...string) {}
 	orig := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = orig })
 	return m, agent, &typed
 }
@@ -121,8 +121,11 @@ func TestSendResumeKick_Refusals(t *testing.T) {
 			a.kickHoldUntil = time.Now().Add(time.Hour)
 		}, want: ErrResumeBusy},
 		{name: "tmux gone", mutate: func(*Manager, *AgentProcess) {
-			tmuxSessionExists = func(*Manager, *AgentProcess) bool { return false }
+			tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return false, nil }
 		}, want: ErrResumeSessionGone},
+		{name: "tmux check could not run", mutate: func(*Manager, *AgentProcess) {
+			tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return false, errors.New("fork failed") }
+		}, want: ErrResumeBusy},
 		{name: "cli crashed", mutate: func(m *Manager, _ *AgentProcess) {
 			termSeams(m).captureVisiblePane = func(*AgentProcess) string { return "user@pod:~$" }
 		}, want: ErrResumeSessionGone},

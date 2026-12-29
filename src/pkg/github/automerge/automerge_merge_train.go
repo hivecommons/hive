@@ -1250,8 +1250,11 @@ func mergeTrainVerdictKey(lane, owner, repo string, number int) string {
 // So does a pass that found the PR already in GitHub's merge queue while its
 // mergeability read unknown (nativeQueueReasonAlreadyQueued): read as a
 // merge-queue wait it would make a person's merge a ready train front.
+// And so does a pass that found the destination guard busy
+// (basePreparationMergeGuard): it returned before any gate, and forgetting
+// the verdict there emptied the trains (hivecommons/hive#28243).
 func (c *Engine) noteMergeTrainOutcome(lane, owner, repo string, number int, sha, reason string) {
-	if c == nil || number <= 0 || reason == prstage.StageReasonMergeableUnknown || strings.HasPrefix(reason, nativeQueueReasonAlreadyQueued) {
+	if c == nil || number <= 0 || reason == prstage.StageReasonMergeableUnknown || reason == basePreparationMergeGuard || strings.HasPrefix(reason, nativeQueueReasonAlreadyQueued) {
 		return
 	}
 	key := mergeTrainVerdictKey(lane, owner, repo, number)
@@ -1259,7 +1262,10 @@ func (c *Engine) noteMergeTrainOutcome(lane, owner, repo string, number int, sha
 	m := c.memory()
 	m.mergeTrainVerdictsMu.Lock()
 	defer m.mergeTrainVerdictsMu.Unlock()
-	if (!v.humanMerge && !v.blocked && !v.landable && v.readiness == mergeTrainReadinessUnknown) || strings.TrimSpace(sha) == "" {
+	// A head left to the contributor lane is remembered: it rides that lane's
+	// trains and queue entry, not this one's (leftToContributorLane).
+	says := v.humanMerge || v.blocked || v.landable || v.readiness != mergeTrainReadinessUnknown || reason == trustedAuthorReasonLeftToContributor
+	if !says || strings.TrimSpace(sha) == "" {
 		delete(m.mergeTrainVerdicts, key)
 		return
 	}

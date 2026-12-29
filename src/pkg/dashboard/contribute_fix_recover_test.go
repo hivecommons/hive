@@ -344,6 +344,57 @@ func TestFixRecoverRequeuedTaskCarriesPRAndReasonInWords(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#28237: a relay merged the base into its fork branch and
+// pushed, and the ask recorded on the commit before the push was queued
+// again and handed out at the new one.
+func TestFixDropsBranchUpdateAskRecordedBeforeThePush(t *testing.T) {
+	const oldHead, newHead = "d5dff690", "7d1fc88a"
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/org/r/pulls/37" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintf(w, `{"state":"open","user":{"login":"alice"},"head":{"sha":%q,"repo":{"full_name":"alice/r","owner":{"login":"alice"}}}}`, newHead)
+	}))
+	defer api.Close()
+	key := stagelabels.Key("org/r", 37)
+	setup := func(t *testing.T) (*ContributeWSHub, *stagelabels.Store, *ContributorConnection) {
+		hub, srv, store := reworkHub(t)
+		hub.prOpenFn = func(string, int) (bool, bool) { return true, true }
+		srv.deps.GHClient = github.NewClientForTest(api.URL, "org", []string{"r"}, hub.logger)
+		return hub, store, fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	}
+
+	t.Run("requeue", func(t *testing.T) {
+		hub, store, c := setup(t)
+		store.Observe(key, stagelabels.ReturnedToContributor, "fork-workflow-update")
+		store.NoteAuthor(key, "alice")
+		store.MarkNudged(key, oldHead, 1, true, time.Now())
+		if msg := hub.selectFixTask(c); msg != nil && msg.Kind == taskKindFixPR {
+			t.Fatalf("handed out the ask recorded before the push: %+v", msg.FixPRs)
+		}
+		if rec, _ := store.Get(key); rec.ReworkRequeue.Count != 0 {
+			t.Fatalf("requeue budget spent on a superseded head: %+v", rec.ReworkRequeue)
+		}
+		// The stage pass finds the update still owed and nudges the new head.
+		store.MarkNudged(key, newHead, 1, true, time.Now())
+		if msg := hub.selectFixTask(c); msg == nil || len(msg.FixPRs) != 1 || msg.FixPRs[0].HeadSHA != newHead {
+			t.Fatalf("ready = %+v, want the ask owed on the new head", msg)
+		}
+	})
+
+	t.Run("already queued", func(t *testing.T) {
+		hub, _, c := setup(t)
+		hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 37, HeadSHA: oldHead, Cause: fixqueue.Cause{Signature: "fork-workflow-update"}})
+		if msg := hub.selectFixTask(c); msg != nil && msg.Kind == taskKindFixPR {
+			t.Fatalf("handed out the ask queued before the push: %+v", msg.FixPRs)
+		}
+		if q := hub.fixQueue().Queued(""); len(q) != 0 {
+			t.Fatalf("superseded ask still queued: %+v", q)
+		}
+	})
+}
+
 // With nothing to fill it from, the prompt omits the head rather than
 // printing "(head )".
 func TestFixPRInstructionOmitsUnknownHead(t *testing.T) {

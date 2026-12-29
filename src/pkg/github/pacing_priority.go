@@ -165,12 +165,13 @@ func (st *slowStartState) health(now time.Time) PacingHealth {
 	if !now.Before(st.cautiousUntil) {
 		return PacingHealth{Mode: PacingModeNormal}
 	}
+	gap, _ := st.spacingLocked()
 	return PacingHealth{
 		Mode:         PacingModeCautious,
 		Reason:       st.cautionKind,
 		CautionUntil: st.cautiousUntil,
 		QueueETAMs:   st.queueETALocked(now).Milliseconds(),
-		GapMs:        st.gap.Milliseconds(),
+		GapMs:        gap.Milliseconds(),
 	}
 }
 

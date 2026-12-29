@@ -171,6 +171,17 @@ checks, so the hive refuses to dispatch to it.
 When the hive refuses a diff, it posts one reply that lists each reason and
 dispatches nothing. The approval itself still stands.
 
+### Diffs that have nothing to do with workflows
+
+Many issues carry `diff` blocks for ordinary code. When none of those blocks
+names a path in `.github/workflows/`, the approval applies as usual and the
+applier lane does nothing: no reply and no refusal in the log.
+
+The hive still answers with a refusal when the last `diff` block has no readable
+file paths or has a path with `..`, because it cannot tell what that diff
+changes. It also still answers when an earlier block names a workflow file but
+the last block does not.
+
 ## Who can approve, and how
 
 Approve with a **comment** on the issue whose first non-empty line is
@@ -199,9 +210,12 @@ So, in practice:
 
 ## What you see
 
-The hive answers each approval exactly once on the issue. Its reply carries a
-hidden `<!-- hive:workflow-apply <key> -->` marker, so a later sweep never
-dispatches or refuses the same approval twice. The reply is one of:
+The hive answers each approval of a workflow diff exactly once on the issue
+(see [Diffs that have nothing to do with
+workflows](#diffs-that-have-nothing-to-do-with-workflows) for what gets no
+answer). Its reply carries a hidden `<!-- hive:workflow-apply <key> -->`
+marker, so a later sweep never dispatches or refuses the same approval twice.
+The reply is one of:
 
 | Reply starts with | Meaning | What to do |
 |---|---|---|

@@ -114,6 +114,22 @@ func coldStartPaceUntil(ev RateLimitEntry, reserve int, now time.Time, span time
 	return now.Add(span), true
 }
 
+// coldStartGap is the spacing that spends the calls left above reserve evenly
+// until the window resets: what the cold-start rule asks for. The fixed gap of
+// a rate-limit refusal is its upper bound, coldStartGapMin its lower one
+// (hivecommons/hive#28250).
+func coldStartGap(ev RateLimitEntry, reserve int, now time.Time, refusalGap time.Duration) time.Duration {
+	headroom, toReset := ev.Remaining-reserve, ev.Reset.Sub(now)
+	if headroom <= 0 || toReset <= 0 {
+		return refusalGap
+	}
+	return min(max(toReset/time.Duration(headroom), coldStartGapMin), refusalGap)
+}
+
+// coldStartGapMin keeps the calls of a restart apart, whatever is left to
+// spend, so that they are no burst.
+const coldStartGapMin = 250 * time.Millisecond
+
 // observeColdStartLocked applies the cold-start rule once per process, at the
 // first core reading after the floors are armed. st.mu is held.
 func (st *slowStartState) observeColdStartLocked(now time.Time, req *http.Request) {
@@ -135,7 +151,8 @@ func (st *slowStartState) observeColdStartLocked(now time.Time, req *http.Reques
 	}
 	st.cautiousUntil = until
 	st.cautionKind = pacingReasonColdStart
+	st.coldStartGap = coldStartGap(ev, reserve, now, st.gap)
 	slog.Warn("github cold-start pacing engaged: the remaining core budget is below the window's share",
 		"remaining", ev.Remaining, "limit", ev.Limit, "reserve", reserve,
-		"reset_in", ev.Reset.Sub(now).Round(time.Second), "until", until, "path", req.URL.Path)
+		"reset_in", ev.Reset.Sub(now).Round(time.Second), "until", until, "gap", st.coldStartGap, "path", req.URL.Path)
 }

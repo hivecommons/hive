@@ -769,6 +769,16 @@ which the cycle knows). Settled outcomes (`approved`,
 `changes-requested:<perspectives>`, `requires-human`) are never re-collected
 by the gate.
 
+**The last verdict starts a lane pass.** When the last verdict a head owes is
+recorded, by a resident reviewer or through the off-pod route, the merge lanes
+evaluate that one pull request about two seconds later. The pass runs beside
+the regular passes instead of waiting for the one in flight, which takes
+minutes when many pull requests are open. It applies every gate a regular pass
+applies, and waits up to 30 seconds for a busy merge lock instead of dropping
+the pull request. If it is missed, a regular pass picks the pull request up as
+before. The log line is `automerge verdict pass complete`
+([#28109](https://github.com/hivecommons/hive/issues/28109)).
+
 The gate finds a head's aggregate with the lookup the review queue and the
 reviewer lane use (`review.Artifact.AggregateFor`: newest aggregate for the
 head, abbreviated and differently cased SHAs compared as the same head, then
@@ -2664,14 +2674,21 @@ the CI-awareness merge gate, and in the self-authored lane the approval
 desk — the last two because those lanes ask them only after the point a
 waiting member is evaluated to, so the batch asks them for every member
 ([#26719](https://github.com/hivecommons/hive/issues/26719)). A member
-that fails any of these leaves the batch and the train pull request is
+that fails any of these, or comes from a fork (the train branch runs its
+workflows with the repository's secrets), leaves the batch, the members behind it still ride
+([#28243](https://github.com/hivecommons/hive/issues/28243)), and an open train pull request is
 rebuilt without it.
 
 **While it is open.** One train pull request per base, whatever train
-built it: any other merge on the base would void the proof, so every pull
-request that reaches the merge point on the base parks instead, with the
+built it. A merge that touches a file of the train would void the proof, so
+a pull request that reaches the merge point on the base parks instead, with the
 lane reason `train-pr:open#<n>` (stage 100, the same merge-queue wait a
-native-queue entry gets) naming the pull request that lands it. A behind
+native-queue entry gets) naming the pull request that lands it. With
+`auto_merge.merge_train.skip_disjoint_refresh` on, a pull request that shares
+no file with any member and changes no build or dependency file merges beside
+the open train instead of waiting
+([#28243](https://github.com/hivecommons/hive/issues/28243)); INFO line `a pull
+request that shares no file with the open train merges beside it`. A behind
 member of the batch skips its current-base refresh: the train branch
 merges it onto the tip itself. The session survives a restart — the
 marker comment in the pull request's body is the ledger, and a restarted
@@ -2713,9 +2730,11 @@ thing the rest of the hive reads:
   gate's answer for a stage label on that pull request: the hive's own pull
   requests, and others only where the gate allows (for example with the
   opt-in label).
-- **A pull request the hive may not label keeps the old path.** It wears no
-  label, is never seated in a train (`hold-label-not-allowed`), and an
-  approval of it writes `lgtm` and `approved` as before.
+- **A pull request the hive may not label rides all the same**
+  ([#28243](https://github.com/hivecommons/hive/issues/28243)). It wears no
+  label. While it is a member of the open train an approval of it is recorded
+  without `approved`, like one that wears the label; at any other time an
+  approval writes `lgtm` and `approved` as before.
 - **An approval of a pull request in line.** When the pull request wears the
   label and the base is still landed by trains, the approval is recorded and
   writes the hive's queue label but not `approved`, the second label Tide
@@ -2743,15 +2762,17 @@ The label is not one of the `do-not-merge/*` family on purpose: the hive
 reads every label of that family as a person's hold and would park the pull
 request it is trying to land.
 
-**What still voids a train.** Any merge into the base by something other
-than the train: a pull request the hive may not label that Tide merges on
+**What still voids a train.** A merge into the base by something other than
+the train, when it touches a file the train changes or a build or dependency
+file, or when `auto_merge.merge_train.skip_disjoint_refresh` is off. Such
+merges are: a pull request the hive may not label that Tide merges on
 its labels (on a repository where the hive writes no labels on pull requests
 it did not author, that is every such pull request); a person's `/lgtm` and
 `/approve` on a pull request not in line; a person's own merge on GitHub or
 from the dashboard; and, until Tide's query lists the label, a person's
-`/lgtm` and `/approve` on a pull request in line. On a base where most
-merges are of pull requests the hive may not label, a train may never
-finish.
+`/lgtm` and `/approve` on a pull request in line. With the switch off, on a
+base where most merges are of pull requests the hive may not label, a train
+may never finish.
 
 **Not yet seen working.** On the hive's own repository no train pull request
 has been landed yet: the last step, the hive merging the train pull request
@@ -2801,11 +2822,18 @@ members close their issues.
   gives the base back to the one-front-at-a-time drain for an hour.
 - An outside merge that moves the base voids the proof; the train pull
   request is closed and rebuilt from the new tip. The branch's own tip is
-  read for this. A move that changed only release notes does not count, as in
-  the current-base gate.
+  read for this. Two moves do not count, as in the current-base gate: one that
+  changed only release notes, and, with
+  `auto_merge.merge_train.skip_disjoint_refresh` on, one that touched no file
+  of the train and no build or dependency file, up to
+  `skip_disjoint_max_base_commits` commits (INFO `the base moved and the train
+  stays open`). That switch carries the same risk here as for one pull
+  request: the batch lands on a base it was not tested against
+  ([#28243](https://github.com/hivecommons/hive/issues/28243)).
 - A member that conflicts with the combined tree (two members changing
   the same lines, both clean against the base alone) leaves the batch;
-  the members ahead of it land and the train re-plans it.
+  the others land and the train re-plans it. So does a member whose workflow
+  change GitHub does not let the App push.
 - Checks that never finish within `proof_ttl` (default 90m) close the
   train pull request and give the base to the ordinary drain for six
   hours.
@@ -2875,9 +2903,11 @@ under `auto_merge.train_pull_request`.
 
 Know two things first. While a train pull request is open, the base's other
 pull requests wait behind it. And a merge on the base by anything else, for
-example a merge bot that acts on labels, voids it: the hive closes it and
-builds and tests it again from the new tip. On a base where such a bot merges
-often, a train pull request may never finish.
+example a merge bot that acts on labels, voids it unless
+`skip_disjoint_refresh` is on and the merge shares no file with it: the hive
+closes it and builds and tests it again from the new tip. On a base where such
+a bot merges often, turn that switch on or a train pull request may never
+finish.
 
 **Is it on?** Three places answer from what the merge engine does, not from
 the saved switch ([#27656](https://github.com/hivecommons/hive/issues/27656)).
@@ -3051,6 +3081,16 @@ Operators can set `require_github_permission: false` only when the
 `authorized_users` role list is the desired authority, but fork PRs still need a
 successful GitHub permission check so non-member forks do not merge through
 this tier.
+
+The permission is this tier's own requirement
+([#28162](https://github.com/hivecommons/hive/issues/28162)). When it is
+missing, an operator's approval of the current head stands in for it, as it
+does for the role, and the merge is attributed to that operator; a new push
+needs a new approval. Otherwise, if the contributor lane serves the repository
+and admits the author by registry tier, this tier steps aside
+(`trusted-author:left-to-contributor-lane`) and the pull request merges only
+through the contributor lane's own gates. With neither, it waits for a person
+as `author-permission-missing` or `fork-non-member`.
 
 The same block is editable from the dashboard: **Settings → Features → Auto
 Merge → Trusted-author auto-merge** writes `auto_merge.trusted_authors` through
@@ -3846,8 +3886,9 @@ run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write, the hive asks the repository's `ci-rerun-request.yml` workflow for the
 re-run (`auto_merge.ci_rerun.request_workflow`, on by default). That workflow
-allows two re-runs of one run, whatever `max_per_head` says. Without it, or when
-it has not started the re-run within 10 minutes, the pull request is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
+allows two re-runs of one run, whatever `max_per_head` says. A request that
+failed, or that has not started the re-run within 10 minutes, is made again, at
+most three in all. Without the workflow, or after the third, the pull request is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
 once an hour per repository. A run that ended `failure` on a head nobody called
 "nothing to change" is re-run this way only in the two cases below, and the hive never pushes a commit
 or updates a branch to restart CI: a new head voids the approvals on the old

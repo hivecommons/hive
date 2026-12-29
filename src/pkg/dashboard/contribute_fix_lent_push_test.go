@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -137,7 +138,7 @@ func TestFixLentPushAlwaysLendsAndRevokes(t *testing.T) {
 	if msg.GitHubToken != "" || len(lp.minted) != 0 {
 		t.Fatalf("a key was minted or sent before task_accepted: token=%q minted=%v", msg.GitHubToken, lp.minted)
 	}
-	for _, want := range []string{"@alice opened it, not you", "lent this task a key", "$HIVE_FIX_PUSH --pr org/r#7"} {
+	for _, want := range []string{"@alice opened it, not you", "lent this task a key", "$HIVE_FIX_PUSH --pr org/r#7", fixNeedsWorkflowsMarker + ":"} {
 		if !strings.Contains(msg.Prompt, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, msg.Prompt)
 		}
@@ -293,6 +294,120 @@ func TestFixLentPushRefusedReturnsWithoutAttempt(t *testing.T) {
 	}
 	if got := lp.hub.fixLentPushRefusal(lp.reader, "org/r", 7, time.Now()); got != "refused-at-head" {
 		t.Fatalf("refusal after a refused push = %q, want refused-at-head", got)
+	}
+}
+
+// A lent worker that finds its fix needs a workflow file ends the lending for
+// that head: the PR goes back with no attempt and no turn counted, and only a
+// relay that can push workflow files with its own login is offered it
+// (hivecommons/hive#28151).
+func TestFixLentPushNeedsWorkflowFiles(t *testing.T) {
+	const reason = fixNeedsWorkflowsMarker + ": .github/workflows/ci.yml must pin the Go version"
+	key := stagelabels.Key("org/r", 7)
+	for _, tc := range []struct {
+		name string
+		end  func(lp *lentPushHub, taskID string)
+		want string
+	}{
+		{"blocked verdict", func(lp *lentPushHub, id string) {
+			lp.hub.completeFixTaskFrame(lp.reader, WSMessage{Type: "task_complete", TaskID: id, VerdictReason: reason, VerdictBlocked: true})
+		}, "needs-workflow-files"},
+		{"failure line", func(lp *lentPushHub, id string) {
+			lp.hub.failFixTask(lp.reader, WSMessage{Type: "task_failed", TaskID: id, Reason: reason})
+		}, "needs-workflow-files"},
+		{"push command refusal", func(lp *lentPushHub, id string) {
+			lp.hub.failFixTask(lp.reader, WSMessage{Type: "task_failed", TaskID: id, Reason: "the push was refused",
+				LentPushResult: fixLentPushRefused, LentPushDetail: fixLentPushWorkflowFiles})
+		}, "refused-at-head"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lp := newLentPushHub(t, config.FixLentPushAlways)
+			lp.enqueue()
+			msg := lp.hub.selectFixTask(lp.reader)
+			if msg == nil || !msg.FixPRs[0].LentPush {
+				t.Fatalf("ready = %+v, want the lent fix", msg)
+			}
+			lp.store.SetReworkRequeue(key, stagelabels.ReworkRequeue{Head: "abc", Count: 2, At: time.Now()})
+			lp.hub.deliverFixPushKey(lp.reader, msg.TaskID)
+			tc.end(lp, msg.TaskID)
+
+			queued := lp.hub.fixQueue().Queued("")
+			if len(queued) != 1 || queued[0].Number != 7 || queued[0].Attempts != 0 {
+				t.Fatalf("queued = %+v, want the PR back with no attempt counted", queued)
+			}
+			if rec, _ := lp.store.Get(key); rec.ReworkRequeue.Count != 1 {
+				t.Fatalf("turns = %d, want the lent turn given back", rec.ReworkRequeue.Count)
+			}
+			if _, found := lp.srv.clankerLaneClaims().noWorkAtHead("org/r", 7, "abc"); found {
+				t.Fatal("the head was recorded as needing no push")
+			}
+			if got := lp.hub.fixLentPushRefusal(lp.reader, "org/r", 7, time.Now()); got != tc.want {
+				t.Fatalf("refusal = %q, want %q", got, tc.want)
+			}
+			writer := fixConn(lp.hub, "writer", fixCaps(capFixPRInterrupt), time.Now())
+			if got := lp.hub.takeableFixesCtx(context.Background(), writer, queued)[queued[0].Key()]; got != fixTakeOwn {
+				t.Fatalf("writer take = %v, want its own login", got)
+			}
+			canUpdate := false
+			writer.capabilities.CanUpdateWorkflows = &canUpdate
+			if got := lp.hub.takeableFixesCtx(context.Background(), writer, queued); len(got) != 0 {
+				t.Fatalf("takeable = %v, want nothing for a token without the workflow scope", got)
+			}
+			if _, needs := lp.hub.fixNeedsWorkflows("org/r", 7, "def"); needs {
+				t.Fatal("a new head still reads as needing a workflow file")
+			}
+		})
+	}
+}
+
+// Only a reason that begins with the marker is a report: one that quotes it
+// later, as the lent instruction does, is not.
+func TestFixLentWorkflowsReportNeedsLeadingMarker(t *testing.T) {
+	quoted := "the task says to use `" + fixNeedsWorkflowsMarker + ": <file>`, which does not apply"
+	if _, ok := fixLentWorkflowsReport(WSMessage{VerdictReason: quoted}); ok {
+		t.Fatalf("%q read as a report", quoted)
+	}
+	backquoted := "`" + fixNeedsWorkflowsMarker + ":` .github/workflows/ci.yml"
+	note, ok := fixLentWorkflowsReport(WSMessage{Reason: backquoted})
+	if !ok || note != ".github/workflows/ci.yml" {
+		t.Fatalf("report of %q = %q, %v; want the file", backquoted, note, ok)
+	}
+}
+
+// With no connected relay that can push a workflow file, the simple workflow
+// asks with that reason instead of keeping the PR queued; a connected pusher
+// or a person's decision ends the question.
+func TestFixLentPushWorkflowFilesQuestion(t *testing.T) {
+	lp := newLentPushHub(t, config.FixLentPushAlways)
+	// The server reads a person's decision from the hub's store, as in
+	// production, where both use the shared one.
+	lp.srv.stageStore = lp.store
+	simpleMode(lp.srv, true)
+	lp.enqueue()
+	msg := lp.hub.selectFixTask(lp.reader)
+	if msg == nil || !msg.FixPRs[0].LentPush {
+		t.Fatalf("ready = %+v, want the lent fix", msg)
+	}
+	lp.hub.completeFixTaskFrame(lp.reader, WSMessage{Type: "task_complete", TaskID: msg.TaskID,
+		VerdictReason: fixNeedsWorkflowsMarker + ": .github/workflows/ci.yml", VerdictBlocked: true})
+	if queued := lp.hub.fixQueue().Queued(""); len(queued) != 0 {
+		t.Fatalf("queued = %+v, want the unpushable fix off the queue", queued)
+	}
+	it := StageTrackerItem{Kind: "pr", Repo: "org/r", Number: 7, Head: "abc", Author: "alice",
+		Stage: stagelabels.ReturnedToContributor.Number(), Reason: "check-failing:build"}
+	got := lp.srv.simplePRFindingText(it, lp.srv.clankerLaneClaims())
+	if !strings.Contains(got, "changes a workflow file") || !strings.Contains(got, ".github/workflows/ci.yml") {
+		t.Fatalf("finding = %q, want the workflow reason and the file", got)
+	}
+	writer := fixConn(lp.hub, "writer", fixCaps(capFixPRInterrupt), time.Now())
+	if got := lp.srv.simpleWorkflowsFinding(it); got != "" {
+		t.Fatalf("finding with a pusher connected = %q, want none", got)
+	}
+	canUpdate := false
+	writer.capabilities.CanUpdateWorkflows = &canUpdate
+	lp.store.NoteDirection(stagelabels.Key("org/r", 7), time.Now().Add(time.Second), false)
+	if got := lp.srv.simpleWorkflowsFinding(it); got != "" {
+		t.Fatalf("finding after a decision = %q, want none", got)
 	}
 }
 

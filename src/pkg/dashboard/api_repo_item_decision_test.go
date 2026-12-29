@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +52,13 @@ type repoItemDecisionMock struct {
 	updates      int
 	prRedCI      bool
 	prNoCI       bool
+	// prOwners, when set, is the OWNERS file content the base branch's tree
+	// lists (approval-label checks read it through GET /git/blobs).
+	prOwners string
+	// prLabelsPosted records the labels POSTed on PR 8/9, so a later
+	// pulls/{n} read shows them sticking, as GitHub would (the
+	// approval-label write reads the pull request back).
+	prLabelsPosted map[int][]string
 	// prTidePending is hivecommons/hive#15722's head: every check green,
 	// only the tide merge-metadata context pending (GitHub: "unstable").
 	prTidePending bool
@@ -196,8 +205,8 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 			if mergeState == "" {
 				mergeState = "clean"
 			}
-			prLabels := make([]map[string]string, 0, len(m.prLabels))
-			for _, label := range m.prLabels {
+			prLabels := make([]map[string]string, 0, len(m.prLabels)+len(m.prLabelsPosted[n]))
+			for _, label := range append(slices.Clone(m.prLabels), m.prLabelsPosted[n]...) {
 				prLabels = append(prLabels, map[string]string{"name": label})
 			}
 			headRepo := "testorg/testrepo"
@@ -211,6 +220,16 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": n, "state": "open", "body": m.prBody, "labels": prLabels, "user": author, "mergeable": mergeState != "dirty", "mergeable_state": mergeState, "maintainer_can_modify": !m.prNoMaintainerEdits,
 				"head": map[string]any{"sha": headSHA, "ref": m.prHeadRef, "repo": map[string]any{"full_name": headRepo}},
 				"base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "testorg/testrepo"}}})
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/git/ref/heads/main"):
+			_, _ = io.WriteString(w, `{"ref":"refs/heads/main","object":{"type":"commit","sha":"base-tip"}}`)
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/git/trees/base-tip"):
+			tree := "[]"
+			if m.prOwners != "" {
+				tree = `[{"path":"OWNERS","mode":"100644","type":"blob","sha":"ownersblob"}]`
+			}
+			_, _ = io.WriteString(w, `{"sha":"base-tip","tree":`+tree+`}`)
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/git/blobs/ownersblob"):
+			_, _ = io.WriteString(w, m.prOwners)
 		case r.Method == http.MethodGet && strings.HasSuffix(path, "/pulls/8/files"):
 			files := make([]map[string]any, 0, len(m.prFiles))
 			for _, f := range m.prFiles {
@@ -323,6 +342,14 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 			var labels []string
 			_ = json.NewDecoder(r.Body).Decode(&labels)
 			m.added = append(m.added, labels...)
+			// A label POSTed on one of the mocked pull requests shows on its
+			// next read, as it would on GitHub.
+			if prNum := pathNumberOf(path, "/issues/", "/labels"); prNum == 8 || prNum == 9 {
+				if m.prLabelsPosted == nil {
+					m.prLabelsPosted = map[int][]string{}
+				}
+				m.prLabelsPosted[prNum] = append(m.prLabelsPosted[prNum], labels...)
+			}
 			_, _ = io.WriteString(w, `[]`)
 		case r.Method == http.MethodPost && strings.HasSuffix(path, "/labels"):
 			_, _ = io.WriteString(w, `{}`)
@@ -349,6 +376,15 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 		}
 	}))
 	t.Cleanup(ghSrv.Close)
+	// The decision routes run on a contribute hub whose activity feed is
+	// saved by a fire-and-forget goroutine (go h.saveActivity,
+	// contribute_ws.go) into the contributors dir the server derives from
+	// its temp AgentsDir. That goroutine is not tracked by CloseContributeHub,
+	// so it can still be writing when t.TempDir's RemoveAll runs and fails
+	// the test at cleanup ("unlinkat …/contributors: directory not empty").
+	// Drop the async save and point the hub's disk at a scratch dir, the
+	// same hermetic idiom setupContributeEnv and covK2Hub use.
+	redirectContributeWSDisk(t, filepath.Join(t.TempDir(), "ws-state"))
 	srv := newFullServer(t)
 	srv.deps.Config.HiveID = "h1"
 	srv.deps.GHClient = github.NewClient("token", "testorg", []string{"testrepo"}, slog.Default(), ghSrv.URL)
@@ -375,6 +411,25 @@ func postRepoItemDecision(t *testing.T, srv *Server, number int, user, body stri
 	w := httptest.NewRecorder()
 	srv.mux.ServeHTTP(w, req)
 	return w
+}
+
+// pathNumberOf extracts the number between two path markers, 0 when there is
+// none: pathNumberOf("/repos/o/r/issues/8/labels", "/issues/", "/labels") == 8.
+func pathNumberOf(path, before, after string) int {
+	i := strings.LastIndex(path, before)
+	if i < 0 {
+		return 0
+	}
+	rest := path[i+len(before):]
+	j := strings.Index(rest, after)
+	if j < 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(rest[:j])
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 func decisionAuditActions(srv *Server) []string {
@@ -533,6 +588,49 @@ func TestRepoItemApproveResultSurfacesProwRejection(t *testing.T) {
 	}
 }
 
+// An approver Prow's rules do not count (not an OWNERS approver for the
+// changed paths, or the pull request's own author) gets no approval labels:
+// the approval stands in hive, the refusal is named, and the row still asks
+// for a reviewer Prow counts (the review of hivecommons/hive#27882).
+func TestRepoItemApproveResultNamesARefusedApprovalLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		facts       repoItemApproveFacts
+		wantPosted  string
+		wantNext    string
+		wantNextOut string
+	}{
+		{
+			name:        "not an OWNERS approver",
+			facts:       repoItemApproveFacts{User: "alice", Prow: true, ApprovalLabelsRefused: "alice is not an OWNERS approver for src/a.go"},
+			wantPosted:  "no `lgtm`/`approved` labels: alice is not an OWNERS approver for src/a.go",
+			wantNext:    "a reviewer its rules count: alice is not an OWNERS approver for src/a.go",
+			wantNextOut: "OWNERS reviewer: the relayed",
+		},
+		{
+			name:        "the pull request's own author",
+			facts:       repoItemApproveFacts{User: "alice", Prow: true, ApprovalLabelsRefused: "the pull request's author cannot approve it"},
+			wantPosted:  "no `lgtm`/`approved` labels: the pull request's author cannot approve it",
+			wantNext:    "a reviewer its rules count: the pull request's author cannot approve it",
+			wantNextOut: "OWNERS reviewer: the relayed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := &RowActionResult{}
+			repoItemApproveResult(out, 17359, tc.facts)
+			if strings.HasPrefix(out.Outcome, "Approved #") || !strings.Contains(out.Outcome, "recorded in hive") {
+				t.Fatalf("outcome = %q, want the hive-only approval wording", out.Outcome)
+			}
+			if got := strings.Join(out.Posted, "\n"); !strings.Contains(got, tc.wantPosted) || strings.Contains(got, "`lgtm` and `approved` labels on the pull request") {
+				t.Fatalf("posted = %q, want %q and no label claim", got, tc.wantPosted)
+			}
+			if !strings.Contains(out.Next, tc.wantNext) || strings.Contains(out.Next, tc.wantNextOut) {
+				t.Fatalf("next = %q, want %q without the relayed-command note", out.Next, tc.wantNext)
+			}
+		})
+	}
+}
+
 // projectbluefin/utah-packages#1309: a direction the relay routed to the
 // hive's own fixer (a contributor's PR the hive adopted in place and owns)
 // says the hive's fixer pushes the change, not "the author agent". Without
@@ -552,6 +650,55 @@ func TestRepoItemDecisionDirectionNextNamesWhoPushes(t *testing.T) {
 			got := repoItemDecisionResultWith("o/r", 1309, "pr", repoItemDecisionDirection, "make CI green", "", "", tc.facts)
 			if got.Next != tc.want {
 				t.Fatalf("Next = %q, want %q", got.Next, tc.want)
+			}
+		})
+	}
+}
+
+// Write access alone does not carry Prow's labels: the approval stays in the
+// hive, the answer says why it changes nothing on GitHub, and the action is
+// recorded — not failed — so the row asks again for a reviewer Prow counts
+// (the ruled option B on hivecommons/hive#27979).
+func TestApproveByAWriterOutsideOwnersIsRecordedNotApplied(t *testing.T) {
+	m := &repoItemDecisionMock{prLabels: []string{"size/XS"}, prForeign: true, prAuthor: "sam", prFiles: []string{"src/a.go"}}
+	s := newRepoItemDecisionServer(t, m)
+	rec := postRepoItemDecision(t, s, 8, "writer", `{"type":"pr","decision":"approve"}`)
+	body := rec.Body.Bytes()
+	outcome, _, _, recorded := operatorActionOutcome(rec.Code, body)
+	if !recorded || outcome == operatorActionOutcomeFailed {
+		t.Fatalf("outcome = %q, want the refusal recorded, not failed; body %s", outcome, body)
+	}
+	if !strings.Contains(string(body), "recorded in the hive; it changes nothing on GitHub: writer is not an OWNERS approver for src/a.go") {
+		t.Fatalf("body does not name the refusal: %s", body)
+	}
+	if slices.Contains(m.added, "lgtm") || slices.Contains(m.added, "approved") {
+		t.Fatalf("labels added: %v", m.added)
+	}
+}
+
+// The label write itself is the owner's confirmation
+// (review.operator_approval_labels.label_write, off by default): with it off,
+// an approver Prow would take gets no labels either — the commands are
+// relayed as before — and with it on, the approval ends with Prow's labels.
+func TestApprovalLabelWriteIsTheOwnersConfirmation(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		labelWrite bool
+		wantAdded  []string
+	}{
+		{name: "off by default"},
+		{name: "on when the owner confirms", labelWrite: true, wantAdded: []string{"lgtm", "approved"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &repoItemDecisionMock{prLabels: []string{"size/XS"}, prForeign: true, prAuthor: "sam", prFiles: []string{"src/a.go"}, prOwners: "approvers: [writer]"}
+			s := newRepoItemDecisionServer(t, m)
+			s.deps.Config.Review.OperatorApprovalLabels.LabelWrite = tc.labelWrite
+			rec := postRepoItemDecision(t, s, 8, "writer", `{"type":"pr","decision":"approve"}`)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("code = %d, body %s", rec.Code, rec.Body.Bytes())
+			}
+			if got := m.added; !slices.Equal(got, tc.wantAdded) {
+				t.Fatalf("labels added %v, want %v", got, tc.wantAdded)
 			}
 		})
 	}

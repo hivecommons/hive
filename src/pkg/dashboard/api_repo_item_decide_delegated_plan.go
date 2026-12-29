@@ -199,8 +199,9 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 			plan, attempts, err := s.planDelegatedDecisionWithRetry(gctx, repoFull, number, itemType, mergerRole, body)
 			// A plan that left a signal unread is good for this answer only:
 			// the next request reads it again. So is one a decision
-			// overtook while it was being read.
-			if err == nil && len(plan.unread) == 0 {
+			// overtook while it was being read, and one of a head still
+			// being checked: the board fingerprint does not see a review end.
+			if err == nil && len(plan.unread) == 0 && plan.Rule != delegatedecision.RuleMidFlight {
 				s.delegatedJobs.plans.keep(repoFull, number, epoch, key, board, plan, time.Now())
 			}
 			if err != nil {
@@ -520,6 +521,12 @@ func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision
 	// The dialog's button is the confirmation: preview what it will do.
 	in.OwnerConfirmed = true
 	plan := &delegatedDecisionPlan{Repo: repoFull, Number: number, Type: itemType, Title: strings.TrimSpace(in.Title), Saw: in.Facts(), unread: unread}
+	// The guard decideDelegatedOne applies first: the preview must not
+	// promise an approval the decision will refuse (hivecommons/hive#28091).
+	if mf := s.delegatedMidFlight(repoFull, number, in); mf != nil {
+		delegatedPlanMidFlight(plan, mf)
+		return plan
+	}
 	if s.nextStepPlan(ctx, plan, in, comments) {
 		s.delegatedPlanChoose(plan, in, delegatedecision.Decision{})
 		return plan
@@ -689,6 +696,16 @@ func delegatedPlanWordingWith(in delegatedecision.Input, d delegatedecision.Deci
 		// (hivecommons/hive#15722).
 		return "Have hive's fixer " + delegatedPlanInstruction(in, delegatedecision.Decision{}) + " on " + ref + "; no action needed from you.",
 			[]string{"Hive records that instruction on " + ref + " for its fixer — the hive owns this branch now, not the contributor.", "The fixer pushes; the row updates when the swarm re-reviews."}
+	case d.Verdict == delegatedecision.VerdictDirection && d.Rule == delegatedecision.RuleTrustedAuthorChangeRequest:
+		// Rule 3 (hivecommons/hive#27736): the asker and the person a note
+		// would go to are never the same person. A change request on a
+		// trusted author's own pull request is posted by the hive itself,
+		// never addressed to its author — the owner reading this dialog.
+		return "Post the change request itself on " + ref + " — " + delegatedPlanPlain(d.Text) + ".",
+			[]string{
+				"Hive posts the change request on " + ref + " and records the direction for the author's own agent to carry; nobody is asked to approve a note to themselves.",
+				"If nothing carries it, the takeover clock takes the work over.",
+			}
 	case d.Verdict == delegatedecision.VerdictDirection:
 		return "Send " + ref + " back to its author with one instruction: " + delegatedPlanInstruction(in, d) + ".",
 			[]string{"Hive posts that instruction on " + ref + ".", "The author pushes a fix; the row updates when it lands."}

@@ -81,24 +81,35 @@ func stageTrackerWaitNext(it StageTrackerItem, waiting string, now time.Time) st
 		case left != "":
 			return "the hive takes it over in " + left + " if nothing is pushed"
 		case late != "":
-			return "the hive's takeover of it is " + late + " overdue"
+			// The takeover's time has passed, so it is due: the adoption
+			// sweep runs it. The row says the step that runs, never a wait
+			// resting on the time it missed (hivecommons/hive#27710); the
+			// count keeps the miss visible past the sweeps' slack.
+			return "the hive takes it over on its next sweep"
 		case it.PersonTakeover != nil:
 			return w.Then
 		}
 	case prWaitOutside:
-		switch {
-		case left != "":
+		if left != "" {
+			// A recheck wait restates its time in the pass that reads it
+			// (stageTrackerPRWaitOf), so its deadline is always ahead.
 			return "the hive looks at it again in " + left
-		case late != "":
-			return "the hive was due to look at it again " + late + " ago"
 		}
 	case prWaitOffered:
 		switch {
 		case w.For == prWaitWordsOwnDraftFor && left != "":
 			return "a hive worker takes it in " + left
-		case w.Overdue:
-			return "no worker has taken it, " + late + " past the limit"
+		case late != "":
+			// Past the limit the offer does not rest: the lane hands the row
+			// out first (arrangeLanePriority), so the next worker that frees
+			// up takes it, and the miss stays counted
+			// (pr-waiting-without-owner-or-deadline,
+			// hivecommons/hive#27710).
+			return "it is on offer to workers now and is handed out first"
 		default:
+			// The offer still runs, and the miss is counted
+			// (pr-waiting-without-owner-or-deadline), not restated as a
+			// past time on the row.
 			return "it is on offer to workers now"
 		}
 	}

@@ -137,9 +137,14 @@ func (s *Server) postureSchedule() (time.Duration, bool) {
 
 // StartCompliancePosture runs the posture checks every
 // compliance.posture_checks.interval while a framework is selected, until
-// ctx is cancelled. Call once at startup.
+// ctx is cancelled. Call once at startup. The loop runs under the named
+// panic guard (#28086).
 func (s *Server) StartCompliancePosture(ctx context.Context) {
-	go s.postureRunner().Loop(ctx, s.postureSchedule, nil)
+	// Built on the caller's goroutine: postureRunner reads a package path var.
+	runner := s.postureRunner()
+	spawnBackgroundLoop(s.logger, "compliance-posture", func() {
+		runner.Loop(ctx, s.postureSchedule, nil)
+	})
 }
 
 // compliancePostureResponse is the GET /api/compliance/posture body.

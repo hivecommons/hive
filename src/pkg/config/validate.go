@@ -2,7 +2,7 @@ package config
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"sort"
@@ -203,7 +203,7 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	// hive#18533: warn loudly (not fail) on an api_key_file that will never be
 	// read. See GovernorConfig.APIKeyFileWarnings for why boot does not fail.
 	for _, w := range c.Governor.APIKeyFileWarnings() {
-		log.Printf("WARNING: %s", w)
+		slog.Default().Warn(fmt.Sprintf("WARNING: %s", w))
 	}
 	if err := c.GitHub.Attention.Validate(); err != nil {
 		return err
@@ -221,7 +221,7 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	// label-to-priority mapping shadows a legacy surface the operator may
 	// still expect to work.
 	for _, w := range c.Governor.Labels.PriorityWarnings() {
-		log.Printf("WARNING: %s", w)
+		slog.Default().Warn(fmt.Sprintf("WARNING: %s", w))
 	}
 	if err := c.Governor.Labels.Stage.Engine.Validate(); err != nil {
 		return err
@@ -355,7 +355,7 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		return err
 	}
 	for _, w := range advisorWarnings {
-		log.Printf("WARNING: %s", w)
+		slog.Default().Warn(fmt.Sprintf("WARNING: %s", w))
 	}
 	if err := ValidateInbox(c.Inbox); err != nil {
 		return err
@@ -388,6 +388,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		return err
 	}
 	if err := c.AutoMerge.ValidateQueueAwareBaseSync(); err != nil {
+		return err
+	}
+	if err := c.Contribute.ValidateFixerAuthority(); err != nil {
 		return err
 	}
 	if err := c.AutoMerge.MergeTrain.Validate(); err != nil {

@@ -30,9 +30,11 @@ import (
 //     run, a run in progress, a rebase the hive already started); the
 //     deadline is when the hive looks again.
 //  5. hold: a person held it on purpose. No deadline.
-//  6. stuck: the hive's own draft that the lane will offer to no worker again
-//     on this head. No deadline; the row reads stuck with the lane's reason
-//     (hivecommons/hive#27710).
+//  6. stuck: the hive has no worker to hand this head to and no takeover
+//     ends the wait — the hive's own draft the lane will offer to no worker
+//     again, a contributor's pull request whose adoption the engine holds,
+//     or an offer past its limit that no connected relay can be handed. No
+//     deadline; the row reads stuck with the reason (hivecommons/hive#27710).
 //
 // conflictRulePRWaitUnowned counts the rows in none of them, and the rows
 // whose deadline passed with the row still waiting. It must be zero.
@@ -104,11 +106,18 @@ const (
 	prWaitWordsUnowned     = "nobody has it"
 	prWaitWordsStuck       = "stuck"
 	prWaitWordsOwnDraftFor = "this draft to rest for its idle limit"
+	// prWaitForNoTaker is the `for` of an offer past its limit that no relay
+	// can be handed: the take has nobody to run it, so the row is stuck with
+	// this reason instead of resting as a bare offer
+	// (hivecommons/hive#27710).
+	prWaitForNoTaker = "a worker to take it: no relay that can be handed lane rework is connected"
 )
 
 // words is what the chevron says the row waits for, and until is when that
 // wait ends on its own (nil where the row names no time worth showing: an
-// offer's deadline only says when it is counted, unless it has passed).
+// offer's deadline only says when it is counted, and a wait whose time has
+// passed says the step that is due, never the time itself — overdue is not
+// a resting state, hivecommons/hive#27710).
 // Never empty: a row in no state says that nobody has it.
 func (w *StageTrackerPRWait) words() (text string, until *time.Time) {
 	if w == nil {
@@ -124,15 +133,19 @@ func (w *StageTrackerPRWait) words() (text string, until *time.Time) {
 		if w.For == prWaitWordsOwnDraftFor {
 			return prWaitWordsOwnDraft, w.Deadline
 		}
-		if w.Overdue {
-			return prWaitWordsOffered, w.Deadline
-		}
+		// Past its limit the offer still runs — the row is on offer now —
+		// and the miss is counted (Overdue), not shown as a past promise.
 		return prWaitWordsOffered, nil
 	case prWaitContributorOnline, prWaitContributorOffline:
 		if w.Deadline == nil {
 			// No takeover is coming (adoption off): the author's push is
 			// all there is to wait for.
 			return nonEmpty(owner, "its author") + prWaitWordsAuthorPush, nil
+		}
+		if w.Overdue {
+			// The takeover is due: the adoption sweep runs it, so the row
+			// says that instead of resting on the time it missed.
+			return prWaitWordsTakeover + nonEmpty(owner, "its author"), nil
 		}
 		return prWaitWordsTakeover + nonEmpty(owner, "its author"), w.Deadline
 	case prWaitOutside:
@@ -144,12 +157,12 @@ func (w *StageTrackerPRWait) words() (text string, until *time.Time) {
 		case w.For == noChangeWaitRunning:
 			text = prWaitWordsCIRunning
 		case strings.HasPrefix(w.Then, "the hive closes it"):
+			// The one outside wait that may show a time already past: the
+			// supersession sweep owns the close, and its lateness is
+			// counted (wait-deadline-in-the-past).
 			return prWaitWordsHiveCloses, w.Deadline
 		default:
 			text = prWaitWordsHiveStep
-		}
-		if w.Overdue {
-			return text, w.Deadline
 		}
 		return text, nil
 	}
@@ -193,6 +206,11 @@ type prWaitFacts struct {
 	// ownAuthor: the pull request is a person's own, or an owner's, which no
 	// automatic takeover touches.
 	ownAuthor bool
+	// noTaker: no relay can be handed a row the lane offers. An offer past
+	// its limit then has nobody to run its take, so the row is stuck with
+	// prWaitForNoTaker instead of resting as a bare offer the count carries
+	// (hivecommons/hive#27710).
+	noTaker bool
 }
 
 // stageTrackerPRWaits reports the rows the invariant is about: a pull request
@@ -217,6 +235,24 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 		at := quiet.Add(d)
 		return &at
 	}
+	// recheckAt is the recheck deadline of a wait the hive looks at again
+	// (a bot's next run, a step in flight, the no-change CI wait): recheck
+	// after the row last moved, restated from the pass that reads it once
+	// that time has passed. The look runs in every build pass, so the
+	// promise is kept in the pass in which the time passes and the next
+	// look is a full recheck away: the row never rests on a time already
+	// past (hivecommons/hive#27710), the way a draft the lane withholds
+	// already restates its wait.
+	recheckAt := func() *time.Time {
+		if quiet.IsZero() || f.recheck <= 0 {
+			return nil
+		}
+		at := quiet.Add(f.recheck)
+		if f.now.After(at) {
+			at = f.now.Add(f.recheck)
+		}
+		return &at
+	}
 	author := strings.TrimPrefix(strings.TrimSpace(it.Author), "@")
 	draft := slices.Contains(it.Modifiers, modDraft)
 	out := &StageTrackerPRWait{}
@@ -233,11 +269,21 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 	case f.offered:
 		out.State, out.Owner, out.For = prWaitOffered, prWaitOwnerWorker, "a worker to take it; it is on offer now"
 		out.Deadline, out.Then = until(f.offerLimit), "it is counted as work no worker took"
-		if f.ownDraft && f.ownDraftAt.After(quiet) {
-			// It went on offer when its idle limit ran out, not when it
-			// last moved.
-			at := f.ownDraftAt.Add(f.offerLimit)
+		// No deadline means no quiet time or no limit: such a row gets no
+		// later time either, and never reads stuck below.
+		if out.Deadline != nil {
+			at := prWaitOfferDueAt(quiet, f.offerLimit, f.ownDraftAt, f.ownDraft)
 			out.Deadline = &at
+		}
+		if f.noTaker && out.Deadline != nil && !f.now.Before(*out.Deadline) {
+			// Overdue is never a resting state (hivecommons/hive#27710): the
+			// offer's take has nobody to be handed to, so the row is stuck
+			// with that reason instead of resting as a bare offer. The state
+			// is read again on every pass: the offer returns when a relay
+			// connects, and a lane worker that polls the lane can still take
+			// the row.
+			out.State, out.Owner, out.For = prWaitStuck, prWaitOwnerPerson, prWaitForNoTaker
+			out.Deadline, out.Then = nil, "nothing: no relay is connected to be handed it; the offer returns when one connects"
 		}
 	case f.ownDraft && !f.now.Before(f.ownDraftAt) && f.withheld != "" && f.noWorker:
 		// Overdue is not a resting state: no worker will be offered this
@@ -259,13 +305,22 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 	case it.Actor == StageActorBot || stageTrackerBotAuthor(it.Author, it.AuthorKind):
 		out.State, out.Owner = prWaitOutside, nonEmpty(author, "the bot that opened it")
 		out.For = strings.TrimSuffix(out.Owner, botLoginSuffix) + "'s next run"
-		out.Deadline, out.Then = until(f.recheck), "the hive looks at it again"
+		out.Deadline, out.Then = recheckAt(), "the hive looks at it again"
 	case f.inFlight != "":
 		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, f.inFlight
-		out.Deadline, out.Then = until(f.recheck), "the hive looks at it again"
+		out.Deadline, out.Then = recheckAt(), "the hive looks at it again"
 	case it.noChangeWait == noChangeWaitRunning || it.noChangeWait == noChangeWaitRerun:
 		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, it.noChangeWait
-		out.Deadline, out.Then = until(f.recheck), "the hive looks at it again"
+		out.Deadline, out.Then = recheckAt(), "the hive looks at it again"
+	case author != "" && it.AuthorKind != authorKindHive && it.Adoption != nil && it.Adoption.BlockedBy != "":
+		// The engine holds the adoption on this head, and the lane offers
+		// the row to no worker (an offered row never reaches this case):
+		// the takeover the wait would promise will not come while the hold
+		// stands, so the row is stuck with the hold's reason instead of a
+		// time the engine will not keep (hivecommons/hive#27710).
+		out.State, out.Owner = prWaitStuck, nonEmpty(author, "its author")
+		out.For = stageTrackerAdoptionBlockedText(it.Adoption.BlockedBy, it.Adoption.Policy)
+		out.Then = "nothing: the adoption hold stands until an operator adopts the pull request or its author pushes to it"
 	case author != "" && it.AuthorKind != authorKindHive:
 		stageTrackerPRWaitContributor(it, author, draft, quiet, f, out)
 	default:
@@ -361,6 +416,7 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	f.clock = s.stageTrackerAdoptionClock()
 	f.draftTakeoverOff = !s.deps.Config.HubView().DraftTakeoverEnabled()
 	f.ownAuthor = s.stageTrackerOwnAuthored(it)
+	f.noTaker = s.stageTrackerOfferNoTaker()
 	if !s.simpleWorkflow() {
 		// The own-draft offer is the simple workflow's lane (detailed mode
 		// offers no draft), so pr_wait must not name an offer that does not
@@ -387,6 +443,32 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 		f.inFlight = v.detail
 	}
 	return f
+}
+
+// prWaitOfferDueAt is when an offer's limit runs out: the limit after the row
+// last moved, or after the hive's own draft went on offer when that is later
+// (it went on offer when its idle limit ran out, not when it last moved). The
+// one place the offer deadline is computed: pr_wait's deadline and the lane's
+// offer_past_limit mark both read it, so the board and the lane cannot name
+// different times (hivecommons/hive#27710).
+func prWaitOfferDueAt(quiet time.Time, limit time.Duration, ownDraftAt time.Time, ownDraft bool) time.Time {
+	if ownDraft && ownDraftAt.After(quiet) {
+		return ownDraftAt.Add(limit)
+	}
+	return quiet.Add(limit)
+}
+
+// stageTrackerOfferNoTaker reports whether no relay can be handed a row the
+// lane offers (the reason is prWaitForNoTaker). With the relay hand-out
+// switched off there is none either: a lane worker polling the lane can still
+// take the row, so the offer stays the honest reading
+// (hivecommons/hive#27710).
+func (s *Server) stageTrackerOfferNoTaker() bool {
+	hub := s.contributeHub
+	if hub == nil || !hub.relayLaneReworkEnabled() {
+		return false
+	}
+	return hub.laneReworkTakers() == 0
 }
 
 // stageTrackerSetPRWait sets `pr_wait` on a waiting pull request and reports
