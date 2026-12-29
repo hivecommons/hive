@@ -162,6 +162,10 @@ type Attempt struct {
 	// claim's own pull request, because both edit the same files. The claim's
 	// work was finished, so Stall does not count it. Zero for other claims.
 	BlockedByPR int `json:"blocked_by_pr,omitempty"`
+	// DraftPushed reports that the holder pushed to the draft pull request
+	// covering the issue while it held the claim. The claim moved the work,
+	// so Stall starts the lane's run over after it.
+	DraftPushed bool `json:"draft_pushed,omitempty"`
 }
 
 // AttemptRetention is how long an agent's claim attempts are remembered. A
@@ -1229,6 +1233,24 @@ func (l *Ledger) NotePRBlocked(repo string, issue int, holder string, blockingPR
 	return false
 }
 
+// NoteDraftPush records on c's attempt that its agent pushed to the draft
+// pull request covering the issue while it held the claim.
+func (l *Ledger) NoteDraftPush(c Claim) {
+	if l == nil || c.Kind != KindAgent {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	list := l.attempts[c.Key()]
+	for i := len(list) - 1; i >= 0; i-- {
+		if list[i].Holder == c.Holder && list[i].ClaimedAt.Equal(c.ClaimedAt) {
+			list[i].DraftPushed = true
+			_ = l.saveLocked()
+			return
+		}
+	}
+}
+
 // LastPRBlocked is when the newest agent claim began whose pull request the
 // hive refused because an open one edits the same files (NotePRBlocked). It is
 // zero when the ledger has none.
@@ -1553,6 +1575,10 @@ func (l *Ledger) stallLocked(repo string, issue, threshold int) Stall {
 	for _, a := range l.attempts[Key(repo, issue)] {
 		if a.BlockedByPR > 0 {
 			continue // finished work, waiting for another open pull request
+		}
+		if a.DraftPushed {
+			delete(byHolder, ReplicaBase(a.Holder)) // the lane moved the work: its run starts over
+			continue
 		}
 		byHolder[ReplicaBase(a.Holder)] = append(byHolder[ReplicaBase(a.Holder)], a)
 	}
