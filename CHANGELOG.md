@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.474.4)
+
+### Fixed
+
+- The blocked sweep no longer lets the hive's own "blocked on this pull request" comment replace a worker's outside-event wait: a mentioned pull request merging no longer puts the issue back on offer before the worker's recheck date (#28211).
+- A pull request that needs only a CI re-run the hive may not start no longer reads "PR in progress · blocked". It stands in the CI stage, its hover and second line name the missing permission, the repository and what ends the block, and it has a **Re-run on GitHub** button beside **Let hive decide**. Other blocks on a missing permission (held CI runs, a merge that changes workflow files, a fork the hive may not push to) are worded the same way. A check that fails again after a re-run goes back to a worker instead of asking for another re-run ([#28298](https://github.com/hivecommons/hive/issues/28298)).
+
 ## 2026-12-29 (v6.474.3)
 
 ### Fixed
