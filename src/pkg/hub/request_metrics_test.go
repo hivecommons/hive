@@ -203,6 +203,39 @@ func TestHubTestMetricsSwapDuringRequests(t *testing.T) {
 	}
 }
 
+// A reverse proxy panics with ErrAbortHandler when a client leaves
+// mid-response; that keeps the answered status. With the client still there
+// the response failed, which is a 5xx.
+func TestHubRequestClientAbortIsNotAServerError(t *testing.T) {
+	reader := useTestHubMetrics(t)
+	h := instrumentRoute("stream", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		panic(http.ErrAbortHandler)
+	}))
+	for _, clientGone := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(context.Background())
+		if clientGone {
+			cancel()
+		}
+		func() {
+			defer func() {
+				if p := recover(); p != http.ErrAbortHandler {
+					t.Errorf("panic = %v, want it to continue untouched", p)
+				}
+			}()
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
+		}()
+		cancel()
+	}
+	counts := tdMetricCounts(t, reader)
+	for _, class := range []string{"2xx", "5xx"} {
+		key := MetricHubRequests + "|GET|stream|" + class
+		if counts[key] != 1 {
+			t.Errorf("count for %q = %d, want 1 (all: %v)", key, counts[key], counts)
+		}
+	}
+}
+
 // TestHubBoundedMethod: non-standard methods collapse to _OTHER so a
 // client cannot mint label cardinality.
 func TestHubBoundedMethod(t *testing.T) {

@@ -1,16 +1,41 @@
 package hub
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+
+	"go.opentelemetry.io/otel/metric"
 )
 
 // tunnelContributePrefix is the only public path tree. The generic proxy
 // otherwise serves the owner's dashboard; Ask has its own exact routes.
 const tunnelContributePrefix = "api/contribute"
+
+const (
+	// tunnelFailureGateRejected is the failure reason for a request the hive
+	// host's gate refuses; the others are hubtunnel's Failure constants.
+	tunnelFailureGateRejected = "gate_rejected"
+	// The fleet report's log feed matches this message (slogfeed), keep in sync.
+	tunnelFailureMessage = "hub tunnel request failed"
+)
+
+// noteTunnelFailure logs and counts a tunnel request the hub refused or could
+// not deliver. reason is one of a fixed set, so it is safe as a metric label.
+func (s *HubServer) noteTunnelFailure(ctx context.Context, hiveID, reason string, err error) {
+	s.logger.Warn(tunnelFailureMessage, "hive", hiveID, "reason", reason, "error", err)
+	globalHubRequestMetrics().tunnelFailures.Add(ctx, 1, metric.WithAttributes(attrHubReason.String(reason)))
+}
+
+// rejectTunnelGate answers a request the hive host's gate refuses.
+func (s *HubServer) rejectTunnelGate(w http.ResponseWriter, r *http.Request, hiveID string, status int, why string) {
+	s.noteTunnelFailure(r.Context(), hiveID, tunnelFailureGateRejected, errors.New(why))
+	http.Error(w, http.StatusText(status), status)
+}
 
 // registerTunnelRoutes wires the spoke tunnel: the hive dials GET /api/tunnel
 // (authenticated with its per-hive heartbeat bearer), and the hub forwards
@@ -26,6 +51,7 @@ func (s *HubServer) registerTunnelRoutes() {
 	s.tunnels.OnEvent = func(hiveID, event, detail string) {
 		s.logger.Info("audit: hub tunnel", "hive", hiveID, "event", event, "detail", detail)
 	}
+	s.tunnels.OnFailure = s.noteTunnelFailure
 	s.mux.Handle("GET /api/tunnel", s.tunnels.AcceptHandler(s.authenticateTunnel))
 	// Method-qualified: a bare "/h/" conflicts with the "GET /" catch-all
 	// (ServeMux rejects overlapping patterns where neither is more specific).
