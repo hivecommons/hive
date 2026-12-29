@@ -49,7 +49,11 @@ type bootAgentsDeps struct {
 	startSelfAuthoredSweep func(ctx context.Context, c *github.Client, maxMerges int, acmmAllowed bool, acmmLevel *int, opts automerge.Options) <-chan struct{}
 	// buildMinter is buildAgentMinter; only consulted when mint.enabled.
 	buildMinter func(cfg *config.Config, logger *slog.Logger) (crux.AgentMintIssuer, error)
-	// startPermissionsWatcher is cruxruntime.StartPermissionsWatcher.
+	// startPermissionsWatcher is cruxruntime.StartPermissionsWatcher. The
+	// default spawns it under the named panic guard (#28086): the watcher
+	// runs for the life of the process (it hands itself a background context
+	// that is never cancelled), so a panic in it must be attributed to its
+	// name before the process dies.
 	startPermissionsWatcher func(logger *slog.Logger)
 	// newRuntime is newHostedRuntime: the runtime selected by CRUX_MODE.
 	// Fakes keep the real in-process runtime (construction is pure) and
@@ -109,10 +113,10 @@ type requestRelays struct {
 }
 
 // defaultBootAgentsDeps takes the daemon's logger so the five crux loops
-// startAgentLoops starts are named and panic-attributed (#26055, extended
-// to every spawn path in #28086): a panic in any of them is logged with
-// the loop's name, panic value and stack before the process dies as it
-// always did.
+// startAgentLoops starts and the permissions watcher are named and
+// panic-attributed (#26055, extended to every spawn path in #28086): a
+// panic in any of them is logged with the loop's name, panic value and
+// stack before the process dies as it always did.
 func defaultBootAgentsDeps(logger *slog.Logger) bootAgentsDeps {
 	return bootAgentsDeps{
 		startAgentLoops: func(ctx context.Context, mgr crux.Runtime) {
@@ -162,12 +166,14 @@ func defaultBootAgentsDeps(logger *slog.Logger) bootAgentsDeps {
 			}
 			return m, nil
 		},
-		startPermissionsWatcher: func(logger *slog.Logger) { go cruxruntime.StartPermissionsWatcher(logger) },
-		newRuntime:              newHostedRuntime,
-		registerRossoctl:        registerRossoctl,
-		startHiveCallback:       startHiveCallback,
-		superviseRuntime:        func(ctx context.Context, s *cruxRuntimeSupervision) { s.start(ctx) },
-		exit:                    os.Exit,
-		startForgeRequestRelay:  startForgeRequestRelay,
+		startPermissionsWatcher: func(logger *slog.Logger) {
+			spawnBackgroundLoop(logger, "permissions-watcher", func() { cruxruntime.StartPermissionsWatcher(logger) })
+		},
+		newRuntime:             newHostedRuntime,
+		registerRossoctl:       registerRossoctl,
+		startHiveCallback:      startHiveCallback,
+		superviseRuntime:       func(ctx context.Context, s *cruxRuntimeSupervision) { s.start(ctx) },
+		exit:                   os.Exit,
+		startForgeRequestRelay: startForgeRequestRelay,
 	}
 }
