@@ -118544,6 +118544,8 @@ function burnAreaChart() {
       const a = reviewerAutoscaleState();
       markDirtyReviewerAutoscale('enabled', !a.enabled);
       const host = document.getElementById('review-reviewer-autoscale');
+      const fleet = document.getElementById('review-reviewer-fleet');
+      if (host && fleet) fleet.remove();
       if (host) host.outerHTML = renderReviewerAutoscale((_configState.data || {}).review);
     }
     function renderReviewerAutoscale(rv) {
@@ -118589,6 +118591,47 @@ function burnAreaChart() {
               <span class="config-toggle-label">Scale reviewers with the backlog ${yamlHint('review.reviewers.autoscale.enabled')} ${settingHelpMark('review-swarm', 'reviewer-autoscale-reviewreviewersautoscale', 'Scale reviewers with the backlog', `Off by default. On, the reviewer lane grows from Min to Max replicas while PRs wait for a free reviewer, and drains back when idle. Replicas added this way are ordinary reviewer-N agents (same role, prompt, scoped token, pane and cadence as a configured replica). Scale-ups are refused when the pod cgroup lacks CPU or memory for another reviewer, when the provider budget latch is on or provider headroom is under 10%, or when reviewer kicks are failing to reach the CLI input prompt — a saturated pod, not demand. Each decision is logged as &quot;reviewer autoscale: 2→3 reason=…&quot;. Owner only.`)}</span>
             </div>
             ${laneLine}${liveLine}${fields}
+          </div>${renderReviewerFleet(rv)}`;
+    }
+    // review.reviewers.fleet (hivecommons/hive#27875): off unless switched on.
+    function reviewerFleetState() {
+      const d = _configState.data || (_configState.data = {});
+      d.review = d.review || {};
+      d.review.reviewers = d.review.reviewers || {};
+      d.review.reviewers.fleet = d.review.reviewers.fleet || {};
+      return d.review.reviewers.fleet;
+    }
+    function markDirtyReviewerFleet(key, value) {
+      if (['min_scanners', 'max_share_percent', 'max_concurrent_reviews'].includes(key)) value = Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+      reviewerFleetState()[key] = value;
+      markDirty('review', 'reviewer_fleet', Object.assign({}, (_configState.dirty.review || {}).reviewer_fleet, { [key]: value }));
+    }
+    function toggleReviewerFleetEnabled() {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) return;
+      markDirtyReviewerFleet('enabled', !reviewerFleetState().enabled);
+      const host = document.getElementById('review-reviewer-fleet');
+      if (host) host.outerHTML = renderReviewerFleet((_configState.data || {}).review);
+    }
+    function renderReviewerFleet(rv) {
+      const f = (rv && rv.reviewers && rv.reviewers.fleet) || {};
+      const on = !!f.enabled;
+      const canEdit = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+      const dis = canEdit ? '' : ' disabled';
+      const help = (label, text) => settingHelpMark('review-swarm', 'idle-scanners-review-reviewreviewersfleet', label, text);
+      const field = (key, yamlPath, label, text, type, placeholder, argType) => `<div class="config-field"><label>${label} ${yamlHint(yamlPath)} ${help(label, text)}</label>
+              <input type="${type}"${type === 'number' ? ' min="0"' : ''} value="${esc(String(f[key] || ''))}" placeholder="${placeholder}" data-ux-tier="advanced" data-change-action="markDirtyReviewerFleet" data-arg0="${key}" data-arg-types="s,${argType}"${dis}></div>`;
+      const fields = on ? `
+            <div class="config-field-row mt-3">
+              ${field('min_scanners', 'review.reviewers.fleet.min_scanners', 'Scanners kept scanning', 'How many of each contributor&#39;s scanner workers are never asked to review.', 'number', '1', 'N')}
+              ${field('max_share_percent', 'review.reviewers.fleet.max_share_percent', 'Largest share that may review (%)', 'The largest share of each contributor&#39;s scanner workers that may review at the same time.', 'number', '50', 'N')}
+              ${field('max_concurrent_reviews', 'review.reviewers.fleet.max_concurrent_reviews', 'Most reviews at once', 'When this many reviews are running on the hive, by its own reviewers, ClankeR reviewers and lent scanners together, no scanner is asked for one more.', 'number', '20', 'N')}
+              ${field('check_every', 'review.reviewers.fleet.check_every', 'Check every', 'How often the waiting reviews are compared with the free reviewers, e.g. 1m. One check is one cycle.', 'text', '1m', 'w')}
+            </div>` : '';
+      return `<div id="review-reviewer-fleet" class="mt-4">
+            <div class="config-toggle">
+              <div class="config-toggle-switch ${on ? 'on' : ''}${canEdit ? '' : ' disabled'}" data-ux-tier="advanced" data-action="toggleReviewerFleetEnabled" role="switch" aria-checked="${on ? 'true' : 'false'}"></div>
+              <span class="config-toggle-label">Idle ClankeR scanners review while reviews wait ${yamlHint('review.reviewers.fleet.enabled')} ${help('Idle ClankeR scanners review while reviews wait', 'Off by default. On, when pull requests wait and a contributor&#39;s reviewer workers are busy, that contributor&#39;s scanner workers with nothing to scan take reviews, and go back when the reviews are done. Only a contributor who holds the reviewer grant is asked. Owner only.')}</span>
+            </div>${fields}
           </div>`;
     }
     function reviewerAutoscaleDecisionText(d) {

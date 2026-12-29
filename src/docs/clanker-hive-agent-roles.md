@@ -1527,6 +1527,20 @@ names (`HIVE_REVIEWER_TOKEN` and, on a machine that also runs
 `bin/scanner-worker.sh`, `HIVE_SCANNER_TOKEN`) are stripped before the agent
 command runs.
 
+### Idle scanner workers review
+
+With [`review.reviewers.fleet`](review-swarm.md#idle-scanners-review-reviewreviewersfleet)
+on (it is off by default), a scanner worker whose lane has nothing for it asks
+the hive whether reviews are waiting
+(`GET /api/contribute/role-work?role=scanner&review_loan=<instance>`). If the
+answer carries `assignment.role: reviewer`, the worker runs one reviewer pass
+and then reads the scanner lane again. This needs the reviewer grant beside the
+scanner grant, and `HIVE_CLANKER_REVIEW_LOAN=0` turns it off for a worker.
+
+The pass keeps the pod's own GitHub login and `git` credentials, as an ordinary
+reviewer worker does: the prompt, not the credential, keeps a reviewer from
+writing to the pull request it reviews.
+
 ## One pull request, one fixer
 
 Pull request fix work reaches a scanner through two channels that keep

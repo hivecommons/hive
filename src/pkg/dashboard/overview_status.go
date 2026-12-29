@@ -166,6 +166,7 @@ func (s *Server) statusWithOverviewBands(status *StatusPayload, now time.Time) *
 			out.ScannerAutoscale = &st
 		}
 	}
+	out.ReviewerFleet = s.reviewerFleetStatus(time.Now())
 	out.Repos = append([]FrontendRepo(nil), status.Repos...)
 	if out.YourTurn == nil {
 		// A snapshot built without the status builder (tests, a restored
