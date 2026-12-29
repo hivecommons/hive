@@ -1,0 +1,1 @@
+- Activity monitor: the title bar adds **Net**, issues opened minus pull requests merged per hour (`+4/h ▲` filling, `-11/h ▼` draining, `▬` flat), with a history line and a hover naming the two numbers and the window, so an operator can tune production and merging against each other ([#28331](https://github.com/hivecommons/hive/issues/28331)).

@@ -15012,10 +15012,10 @@ function sectionSizeMigrateLegacy() {
     // A cold load has no count yet: the pill starts as a skeleton (no "0"),
     // and navCountBind clears data-ham-skeleton on the first real payload.
     const STAGE_TRACKER_HEADER_COUNT_HTML = '<span id="activity-monitor-header-badge" class="badge-count ham-header-count" data-zero data-ham-skeleton="1" title="Open items in the hive activity monitor" aria-label="Loading open items"></span>';
-    // Produced, Moving and Merged (hivecommons/hive#28085), filled by
+    // Produced, Moving, Merged and Net (hivecommons/hive#28085), filled by
     // js/tracker-flow.js. In the header, not the body, so a collapsed monitor
     // still shows them.
-    const STAGE_TRACKER_HEADER_FLOW_HTML = '<span id="activity-monitor-flow" class="ham-flow" role="group" aria-label="Produced, moving and merged"></span>';
+    const STAGE_TRACKER_HEADER_FLOW_HTML = '<span id="activity-monitor-flow" class="ham-flow" role="group" aria-label="Produced, moving, merged and net"></span>';
     // Display controls (hivecommons/hive#15929): the overlay
     // stageTrackerDisplayControlsInit() appends to the body in display mode
     // only. Full screen and Keep awake are explicit clicks; their disabled /
@@ -47183,12 +47183,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       return { words: queue || state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }
-    // Produced, Moving, Merged in the monitor's title bar
-    // (hivecommons/hive#28085), so a glance says whether work goes in, moves
+    // Produced, Moving, Merged and Net in the monitor's title bar
+    // (hivecommons/hive#28085, #28331), so a glance says whether work goes in, moves
     // and comes out, with the section open or collapsed. This file counts
     // nothing: Produced and the window are the payload's `flow`, Moving is the
     // health line's own number (`health.moving`), and Merged is the merged
-    // ledger's (`flow.merged`, with the Merged chip's hourly line).
+    // ledger's (`flow.merged`, with the Merged chip's hourly line). Net is
+    // the difference of the Produced and Merged gauges beside it.
     // The lines are drawn muted: the accent is red in some skins, and the only
     // thing here that may look like an alarm is the attention dot.
     const STAGE_TRACKER_FLOW_SPARK_W = 48;
@@ -47196,8 +47197,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // How many of the latest values the hover lists.
     const STAGE_TRACKER_FLOW_TIP_VALUES = 6;
     const STAGE_TRACKER_FLOW_HOUR_MINUTES = 60;
+    // Net this close to zero, per hour, reads as flat: one item either way.
+    const STAGE_TRACKER_FLOW_NET_FLAT_PER_HOUR = 1;
 
-    // Pure: the three gauges of one payload. A count the payload does not
+    // Pure: Net per hour from the Produced and Merged gauges, their counts
+    // over the shared window and their hourly lines paired from the newest.
+    function stageTrackerFlowNetGauge(produced, merged, minutes, last) {
+      const known = produced.value != null && merged.value != null;
+      const net = known ? Math.round((produced.value - merged.value) * STAGE_TRACKER_FLOW_HOUR_MINUTES / minutes) : 0;
+      const [mark, state] = Math.abs(net) <= STAGE_TRACKER_FLOW_NET_FLAT_PER_HOUR ? ['▬', 'flat'] : net > 0 ? ['▲', 'filling'] : ['▼', 'draining'];
+      const hours = Math.min(produced.series.length, merged.series.length);
+      const opened = produced.series.slice(produced.series.length - hours);
+      const landed = merged.series.slice(merged.series.length - hours);
+      return { word: 'Net', value: known ? (net > 0 ? '+' : '') + net + '/h' : null, mark: known ? mark : '',
+        series: opened.map((v, i) => v - landed[i]),
+        what: (known ? '(' + state + '), ' : '') + 'produced minus merged per hour; positive means the board is filling, negative means it is draining',
+        from: known ? 'Produced ' + produced.value + ' and merged ' + merged.value + ' in ' + last : '', list: 'Per hour', off: '' };
+    }
+
+    // Pure: the four gauges of one payload. A count the payload does not
     // carry is null, never 0.
     function stageTrackerFlowGauges(d) {
       const flow = (d && d.flow) || null;
@@ -47208,7 +47226,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const moving = count(d && d.health && d.health.moving);
       const off = (flow && flow.attention) || '';
       const hours = (flow && Number(flow.sustained_hours)) || 0;
-      return [
+      const gauges = [
         { word: 'Produced', value: count(flow && flow.produced), series: series(flow && flow.produced_series),
           what: 'issues opened in ' + last + ' in the watched repositories, open or closed since', list: 'Per hour',
           off: off === 'produced-ahead' ? 'Needs attention: for ' + hours + (hours === 1 ? ' hour' : ' hours in a row') + ' far more issues were opened than pull requests merged' : '' },
@@ -47218,12 +47236,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           what: 'pull requests merged in ' + last + ' in the watched repositories, by anyone', list: 'Per hour',
           off: off === 'merges-stalled' ? 'Needs attention: many rows are moving and almost nothing merged in ' + last : '' },
       ];
+      return gauges.concat(stageTrackerFlowNetGauge(gauges[0], gauges[2], minutes, last));
     }
 
     // Pure: one gauge's hover, which is also its text for a screen reader.
     function stageTrackerFlowTip(g) {
       const values = g.series.slice(-STAGE_TRACKER_FLOW_TIP_VALUES);
       return g.word + ': ' + (g.value == null ? 'not known yet' : g.value) + ' ' + g.what + '.'
+        + (g.from ? '\n' + g.from + '.' : '')
         + (g.off ? '\n' + g.off + '.' : '')
         + (values.length ? '\n' + g.list + ', newest last: ' + values.join(', ') + '.' : '');
     }
@@ -47232,12 +47252,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return stageTrackerFlowGauges(d).map(g => {
         const tip = esc(stageTrackerFlowTip(g));
         const spark = g.series.length > 1 ? renderSparkline(null, g.series, {
-          width: STAGE_TRACKER_FLOW_SPARK_W, height: STAGE_TRACKER_FLOW_SPARK_H, min: 0,
+          width: STAGE_TRACKER_FLOW_SPARK_W, height: STAGE_TRACKER_FLOW_SPARK_H, min: Math.min(0, ...g.series), max: Math.max(0, ...g.series),
           color: 'var(--muted)', strokeWidth: 1.2, dot: false, id: 'ham-flow:' + g.word,
         }) : '';
         return `<span role="img" aria-label="${tip}" title="${tip}">`
           + (g.off ? '<span class="ham-health__part--attention">●</span>' : '')
-          + `<span class="ham-flow__word">${g.word}</span><span>${g.value == null ? '–' : g.value}</span>${spark}</span>`;
+          + `<span class="ham-flow__word">${g.word}</span><span>${g.value == null ? '–' : g.value}${g.mark ? ' ' + g.mark : ''}</span>${spark}</span>`;
       }).join('');
     }
 
