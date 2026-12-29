@@ -424,6 +424,75 @@ func TestSweepSharedCIIssuesRespectsRecentCloseAndFilesRedMain(t *testing.T) {
 	}
 }
 
+// The sweep remembers, on the client, the open trackers it owns and the
+// pull requests their bodies list, so the red-PR enrichment can hold a
+// listed pull request on its tracker without a marker
+// (hivecommons/hive#27772). A tracker this pass created is remembered only
+// once a later listing reads its author; an incident an agent or a person
+// filed is never remembered, since anyone can open an issue with that
+// title.
+func TestSweepSharedCIIssuesRemembersOwnedTrackers(t *testing.T) {
+	s := &sharedCIIssueServer{}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	tracker := NewSharedCIIssueTracker()
+	t0 := time.Date(2026, 11, 10, 2, 0, 0, 0, time.UTC)
+	snap := &ActionableResult{}
+	snap.PRs.Items = []PullRequest{zizmorPR(594, true), zizmorPR(637, false), zizmorPR(642, false)}
+	pass := func(at time.Time) {
+		t.Helper()
+		if _, err := c.SweepSharedCIIssues(context.Background(), snap, SharedCIIssueOptions{
+			Tracker: tracker, Now: func() time.Time { return at },
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remembered := func() []sharedCIOwnedTracker {
+		c.sharedCITrackersMu.RLock()
+		defer c.sharedCITrackersMu.RUnlock()
+		return append([]sharedCIOwnedTracker(nil), c.sharedCITrackers...)
+	}
+
+	pass(t0)
+	pass(t0.Add(sharedCIIssueSettle + time.Minute))
+	if mem := remembered(); len(mem) != 0 {
+		t.Fatalf("a tracker this pass created is remembered only once a listing reads its author: %+v", mem)
+	}
+
+	body, _ := s.created[0]["body"].(string)
+	s.mu.Lock()
+	s.open = []map[string]any{{"number": 77, "title": "[shared-ci] zizmor failing across acme/widget", "body": body, "user": map[string]any{"login": "hive-bot"}}}
+	s.mu.Unlock()
+	pass(t0.Add(time.Hour))
+	mem := remembered()
+	if len(mem) != 1 || mem[0].repo != "acme/widget" || mem[0].check != "zizmor" || mem[0].issue != 77 {
+		t.Fatalf("remembered = %+v, want the owned zizmor tracker acme/widget#77", mem)
+	}
+	for _, n := range []int{594, 637, 642} {
+		if !mem[0].prs[n] {
+			t.Fatalf("tracker memory = %+v, want PR %d listed", mem[0].prs, n)
+		}
+	}
+
+	// A fourth PR goes red: the edit that names it also updates the memory.
+	snap.PRs.Items = append(snap.PRs.Items, zizmorPR(645, true))
+	pass(t0.Add(75 * time.Minute))
+	if mem := remembered(); len(mem) != 1 || !mem[0].prs[645] {
+		t.Fatalf("tracker memory after the edit = %+v, want PR 645 listed", mem)
+	}
+
+	// An incident somebody else filed holds pull requests through the marker
+	// an agent stamped only: it is not remembered.
+	s.mu.Lock()
+	s.open = []map[string]any{{"number": 77, "title": "[shared-ci] zizmor failing across acme/widget", "body": "Filed by hand.", "user": map[string]any{"login": "kylerankin"}}}
+	s.mu.Unlock()
+	pass(t0.Add(90 * time.Minute))
+	if mem := remembered(); len(mem) != 0 {
+		t.Fatalf("a foreign incident must not be remembered: %+v", mem)
+	}
+}
+
 // hivecommons/hive#27773: the rerun sweep re-runs every PR the tracker body
 // lists, so a cluster wider than the old 30-PR cap left the rest waiting
 // forever. The body now lists every waiting PR up to a bound that still fits
