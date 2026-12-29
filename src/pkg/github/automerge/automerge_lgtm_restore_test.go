@@ -314,6 +314,11 @@ func TestLGTMRestorePassDeclines(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			if len(tc.spec.Reviews) > 0 {
+				// The package stubs the change-request gate to see none; a case
+				// that serves reviews needs the real gate to read them.
+				realChangesRequestedGate(t)
+			}
 			engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{tc.spec}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
 			result, err := engine.SweepLGTMRestore(context.Background(), AutoMergeSweepOptions{})
 			if err != nil {
