@@ -900,6 +900,9 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// pending fix on is not this relay's to take either, so the preview
 		// skips to the next candidate while the pending fix stands.
 		takeable = h.withoutResidentHeldFixes(takeable, queued)
+		// One PR, one fixer: a relay still holding a fix task for it keeps
+		// it from the others (contribute_fix_held_elsewhere.go).
+		takeable = h.withoutFixesHeldElsewhere(target, takeable, queued, time.Now())
 		// Fixes outside merge trains first; a waiting train member is not
 		// taken for rework that is only its base (hivecommons/hive#26263).
 		takeable = h.withoutTrainWaitingFixes(takeable, queued, time.Now())
