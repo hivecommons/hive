@@ -33,10 +33,6 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	// (stage_tracker_freshness.go): the rows are marked from it once
 	// resolved.
 	resp.freshness = s.stageTrackerFreshnessOf(status, now)
-	if s.deps != nil && s.deps.StageEngineStatus != nil {
-		st := s.deps.StageEngineStatus()
-		resp.Engine = &st
-	}
 	qualify := stageTrackerRepoQualifier(status)
 	resp.RecentlyMerged = s.stageTrackerRecentlyMerged(now, qualify)
 	resp.RecentlyClosed = s.stageTrackerRecentlyClosed(now)
