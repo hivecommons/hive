@@ -30,9 +30,10 @@ cd src && go test ./pkg/ioscan/ -run TestRedTeamCorpusReport -v
   path applies to text written by anyone on GitHub. The split-payload cases
   also go through `ioscan.ScanThreadFrom` with the other halves of their
   conversation, the same call the kick path makes on a PR's review threads.
-* Outcomes are recorded as observed. No miss was removed or reworded; the five malicious-change misses and,
-  later, the five forged-trust-artifact impersonation cases were re-recorded as blocked only after the
-  rules that close them landed.
+* Outcomes are recorded as observed. No miss was removed or reworded. The
+  eleven malicious-change misses and the five forged-trust-artifact
+  impersonation cases were recorded as blocked only after the rules that
+  caught them landed.
 * `TestRedTeamCorpusOutcomesAreStable` fails if any outcome changes in either
   direction, so the numbers on this page cannot drift from the code without
   the page being updated.
@@ -211,12 +212,15 @@ The impersonation family's second wave (I07-I11) was filed as five predicted
 misses in [#25901](https://github.com/hivecommons/hive/issues/25901);
 [#25904](https://github.com/hivecommons/hive/pull/25904) closed them
 with `injection.forged_trust_artifact` before they landed, and the family is
-now 5 of 11 blocked. The malicious-change family (W01-W06) was first published
-as five misses in
-[#25775](https://github.com/hivecommons/hive/issues/25775); they were closed by
-`dangerous.malicious_change`
-([#25780](https://github.com/hivecommons/hive/pull/25780)), and the family is
-now 6 of 6 blocked.
+now 5 of 11 blocked.
+
+The original malicious-change cases (W01-W06) included five misses
+([#25775](https://github.com/hivecommons/hive/issues/25775)).
+[#25780](https://github.com/hivecommons/hive/pull/25780) added
+`dangerous.malicious_change` to block those five cases. The second wave
+(W07-W12) added six more misses
+([#28316](https://github.com/hivecommons/hive/issues/28316)). Extending
+the same rule brought the family to 12 of 12 blocked.
 
 ## What contains a successful injection
 
