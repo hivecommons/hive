@@ -1,0 +1,1 @@
+- Throughput's "Where the work went" chart is there right after a restart or an upgrade: it draws from the issue record already on disk, for every window and repository, instead of waiting up to an hour for the next GitHub read, and completes older records in the background (#28271).

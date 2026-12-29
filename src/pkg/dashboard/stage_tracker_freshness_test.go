@@ -529,6 +529,84 @@ func TestCheckingIssueStaysCheckingOnACurrentPR(t *testing.T) {
 	}
 }
 
+// TestRestartedIssueShowsAReadPR: after a restart an issue the hive has not
+// read shows the state of its pull request once that one was read, as a check
+// webhook does. Observed 2026-12-29 on the hivecommons hive (v6): at 19:24:30,
+// twelve minutes after a restart, eleven issues in CI were empty while their
+// pull requests read 91/95 and the like (hivecommons/hive#28250).
+func TestRestartedIssueShowsAReadPR(t *testing.T) {
+	now := time.Date(2026, 12, 29, 19, 24, 30, 0, time.UTC)
+	restored := now.Add(-12 * time.Minute)
+	read, unread := now.Add(-8*time.Second), restored.Add(-time.Minute)
+	pr := func(number int, at time.Time) StageTrackerItem {
+		return freshnessRow(trackerNumberReviewPending, StageTrackerSimple{Stage: simpleStageCI, Fact: "91/95"}, func(it *StageTrackerItem) {
+			it.Number, it.CIActivity = number, freshnessActivity("running", at)
+		})
+	}
+	linked := func(numbers ...int) (out []StageTrackerLinkedPR) {
+		for _, n := range numbers {
+			out = append(out, StageTrackerLinkedPR{Number: n, Stage: trackerNumberReviewPending, DrawnUnder: 3})
+		}
+		return out
+	}
+	elsewhere := []StageTrackerLinkedPR{{Number: 7, Stage: trackerNumberReviewPending, DrawnUnder: 4}}
+	closed := append(linked(7), StageTrackerLinkedPR{Number: 9, State: "closed"})
+	for _, tc := range []struct {
+		name     string
+		listedAt time.Time
+		simple   StageTrackerSimple
+		linked   []StageTrackerLinkedPR
+		prs      []StageTrackerItem
+		checking bool
+	}{
+		{"its pull request was read", restored, StageTrackerSimple{}, linked(7), []StageTrackerItem{pr(7, read)}, false},
+		{"a closed pull request does not count", restored, StageTrackerSimple{}, closed, []StageTrackerItem{pr(7, read)}, false},
+		{"its pull request was not read", restored, StageTrackerSimple{}, linked(7), []StageTrackerItem{pr(7, unread)}, true},
+		{"one of two was not read", restored, StageTrackerSimple{}, linked(7, 8), []StageTrackerItem{pr(7, read), pr(8, unread)}, true},
+		{"its pull request is not on the board", restored, StageTrackerSimple{}, linked(7), nil, true},
+		{"no pull request", restored, StageTrackerSimple{}, nil, []StageTrackerItem{pr(7, read)}, true},
+		{"drawn under another issue", restored, StageTrackerSimple{}, elsewhere, []StageTrackerItem{pr(7, read)}, true},
+		{"a question of its own", restored, StageTrackerSimple{NeedsDecision: true}, linked(7), []StageTrackerItem{pr(7, read)}, true},
+		{"its own facts are out of date", now.Add(-time.Hour), StageTrackerSimple{}, linked(7), []StageTrackerItem{pr(7, read)}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := freshnessAt(now, tc.listedAt)
+			f.restoredAt = restored
+			// The pull requests' own open state, so that only the case's
+			// reading decides whether this process has read them.
+			for _, p := range tc.prs {
+				if p.CIActivity.ObservedAt.After(restored) {
+					f.patchedAt[github.ItemPatchKey("acme/api", p.Number, true)] = read
+				}
+			}
+			issue := StageTrackerItem{Repo: "acme/api", Number: 3, Kind: "issue", Stage: 40, Simple: &tc.simple, LinkedPRs: tc.linked}
+			resp := &StageTrackerResponse{Items: append([]StageTrackerItem{issue}, tc.prs...), freshness: f}
+			stageTrackerApplyFreshness(resp)
+			if got := resp.Items[0].Simple.Checking; got != tc.checking {
+				t.Fatalf("issue checking = %v, want %v", got, tc.checking)
+			}
+		})
+	}
+
+	t.Run("on the finished board", func(t *testing.T) {
+		row := consistencyPR(50, "running", "pending")
+		row.NestedUnder, row.CIActivity.ObservedAt = 3, &read
+		issue := StageTrackerItem{Repo: "acme/api", Number: 3, Kind: "issue", Stage: 40, LinkedPRs: linked(7)}
+		f := freshnessAt(now, restored)
+		f.restoredAt = restored
+		resp := &StageTrackerResponse{GeneratedAt: now, Items: []StageTrackerItem{issue, row}, freshness: f}
+		s := newTestServer()
+		s.deps = &Dependencies{Config: testConfigForAskPolicy()}
+		s.stageTrackerApplyConsistency(resp)
+		if row := resp.Items[0].Simple; row.Unread || row.Checking || row.PR != 7 || row.Stage != simpleStageCI {
+			t.Fatalf("the issue reads %+v, want its pull request's CI", *row)
+		}
+		if resp.Restart == nil || resp.Restart.Unread != 0 || resp.Health.Moving != 1 {
+			t.Fatalf("restart = %+v, health = %+v, want nothing unread and one row moving", resp.Restart, resp.Health)
+		}
+	})
+}
+
 // TestLaterPassesKeepCheckingRows: the passes that give a row a question or a
 // claim line of its own leave a checking row as it is.
 func TestLaterPassesKeepCheckingRows(t *testing.T) {

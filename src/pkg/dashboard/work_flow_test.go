@@ -29,6 +29,7 @@ func workFlowTestInputs() workFlowInputs {
 	issues := map[string]ghpkg.IssueActivity{}
 	add := func(a ghpkg.IssueActivity) {
 		a.Repo = workFlowTestRepo
+		a.Title = "Issue " + jsonNumber(a.Number)
 		if a.CreatedAt.IsZero() {
 			a.CreatedAt = now.Add(-time.Hour)
 		}
@@ -160,7 +161,7 @@ func TestWorkFlowReconciles(t *testing.T) {
 	for key, n := range map[string]int{
 		workFlowOutcomeMerged: 2, workFlowOutcomeDuplicate: 2, workFlowOutcomeNotPlanned: 1, workFlowOutcomeSuperseded: 1,
 		workFlowOutcomeDoneNoPR: 1, workFlowOutcomeSecurity: 1, workFlowOutcomeUntrusted: 1, workFlowOutcomePerson: 1,
-		workFlowOutcomeRedCI: 1, workFlowOutcomeReview: 1, workFlowOutcomeInFlight: 4,
+		workFlowOutcomeRedCI: 1, workFlowOutcomeReview: 1, workFlowOutcomeInFlight: 4, workFlowOutcomeUnread: 0,
 	} {
 		if outcomes[key] != n {
 			t.Errorf("%s = %d, want %d", key, outcomes[key], n)
@@ -387,7 +388,7 @@ func TestWorkFlowRangeEdges(t *testing.T) {
 	in := workFlowTestInputs()
 	edge := in.Now.Add(-2 * workFlowTestDay * time.Hour)
 	issue := func(n int, at time.Time) {
-		in.Rollup.Issues[ghpkg.IssueActivityKey(workFlowTestRepo, n)] = ghpkg.IssueActivity{Repo: workFlowTestRepo, Number: n, Author: "a", Human: true, CreatedAt: at}
+		in.Rollup.Issues[ghpkg.IssueActivityKey(workFlowTestRepo, n)] = ghpkg.IssueActivity{Repo: workFlowTestRepo, Number: n, Title: "t", Author: "a", Human: true, CreatedAt: at}
 	}
 	clear(in.Rollup.Issues)
 	issue(1, edge.Add(-time.Second))
@@ -416,7 +417,7 @@ func TestWorkFlowComparesAtTheSameAge(t *testing.T) {
 	in.Compare = true
 	day := workFlowTestDay * time.Hour
 	person := func(n int, opened, closed time.Duration) {
-		a := ghpkg.IssueActivity{Repo: workFlowTestRepo, Number: n, Author: "a", Human: true, Trusted: true, Merged: true, CreatedAt: in.Now.Add(-opened)}
+		a := ghpkg.IssueActivity{Repo: workFlowTestRepo, Number: n, Title: "t", Author: "a", Human: true, Trusted: true, Merged: true, CreatedAt: in.Now.Add(-opened)}
 		if closed > 0 {
 			a.ClosedAt, a.StateReason = in.Now.Add(-closed), "completed"
 		}
@@ -474,6 +475,9 @@ func TestWorkFlowMedians(t *testing.T) {
 	got := buildWorkFlow(workFlowTestInputs())
 	near := func(v *float64, want float64) bool { return v != nil && *v > want-0.01 && *v < want+0.01 }
 	for _, b := range got.Outcomes {
+		if b.Count == 0 {
+			continue
+		}
 		want := 1.0 // opened an hour ago
 		if workFlowIsClosed(b.Key) {
 			want = 59.0 / 60 // closed a minute ago

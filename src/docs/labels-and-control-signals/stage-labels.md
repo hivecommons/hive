@@ -1809,8 +1809,11 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
      `contributor_adopt` (default L6 + opt-in label; see the write-back
      table in
      [operator-reference.md](../operator-reference.md#what-hive-writes-to-github-and-when)):
-     refused, nothing is written and the original stays open on the
-     keep-open path below until the copy merges. A clanker- or
+     refused, nothing is written. A policy refusal leaves the original open
+     on the keep-open path below until the copy merges. A content-layer
+     hold (burst, duplicate, rate cap) is retried on a later copy poll
+     while the copy is open, unless the original has since gained commits
+     the copy does not carry or a hold label. A clanker- or
      hive-authored original does not need the label: the gate admits its
      close as `superseded-agent-pr` by policy
      (`governor.labels.stage.adoption.close_superseded`, `on_adopt` by
