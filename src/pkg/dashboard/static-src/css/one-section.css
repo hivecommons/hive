@@ -21,7 +21,7 @@
        The root is not a size container here. A browser that anchors fixed
        boxes to a container would otherwise place the dialogs inside it. */
     html.hive-one-section[data-one-section] #hive-dashboard-root {
-      display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; gap: var(--sp-0);
+      display: flex; flex-direction: column; align-items: stretch; flex: 1 1 0; min-height: 0; gap: var(--sp-0);
       padding-bottom: var(--sp-0); container-type: normal;
     }
     html.hive-one-section[data-one-section="oc-agent-detail"] #hive-dashboard-root { flex: none; }
@@ -77,7 +77,8 @@
     .one-wait-why, .one-wait-none, .one-tile-fact { color: var(--muted); }
     .one-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: var(--sp-4); list-style: none; }
     .one-tile { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--sp-4); row-gap: var(--sp-1); align-content: start; width: 100%; height: 100%; min-height: var(--tap-target-touch); padding: var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r); background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-    .one-tile-name { font-weight: var(--fw-semibold); }
+    .one-tiles > li { min-width: 0; }
+    .one-tile-name { font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
     .one-tile-fact { grid-column: 2; font-size: var(--fs-sm); overflow-wrap: anywhere; }
     .one-tile-fact:empty { display: none; }
 

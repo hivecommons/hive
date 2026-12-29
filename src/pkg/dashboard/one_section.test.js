@@ -98,7 +98,7 @@ function page(opts = {}) {
     function sectionAnchorOf(el) { return el.scrollTop > 0 ? { top: el.scrollTop, block: null, off: 0 } : null; }
     function sectionAnchorRestore(el, place) { log.restored.push([el.id, place.top]); el.scrollTop = Math.min(place.top, el.scrollHeight - el.clientHeight); return el.scrollTop === place.top; }
     function dashboardPlaceRows() { return [{ key: 'o/hive#7', off: 12 }]; }
-    function hamViewPinPanel() { return null; } function hamViewPinDrop() { log.pinDropped = true; } function hamViewPinCapture() {}
+    function hamViewPinPanel() { return null; } function hamViewPinDrop() { log.pinDropped = true; } function hamViewPinCapture() {} function hamViewPinFree() { log.pinFreed = true; }
     function stageTrackerCloseMenu() { log.closed.push('row menu'); } function stageTrackerCloseDecisionPop() { log.closed.push('decision'); }
     function stageTrackerTrainPopClose() { log.closed.push('train'); } function closeYourTurnMenu() { log.closed.push('your turn'); } function hideConfigTooltip() { log.closed.push('tooltip'); }
     function hamMergedToggle() { log.closed.push('merged'); } function hamQueueToggle() { log.closed.push('queue'); }
@@ -308,6 +308,14 @@ test('the left menu opens a section at its top; back and a reload return to its 
   p.$('repos-section').scrollTop = 77; p.saveNow();
   const again = await open({ at: '#section-repos-section', store: { 'hive.dashboard.oneSectionPlaces': p.store['hive.dashboard.oneSectionPlaces'] } });
   assert.equal(again.$('repos-section').scrollTop, 77, 'a reload, or an upgrade restart');
+});
+test('back to the monitor lets go of its stay-at-the-top, which the menu click had set', async () => {
+  const p = await open({ at: '#section-activity-monitor-section' });
+  p.$('activity-monitor-section').scrollTop = 240;
+  p.navigate('faq-section'); p.log.pinFreed = false;
+  p.history.back();
+  assert.equal(p.log.pinFreed, true);
+  assert.equal(p.$('activity-monitor-section').scrollTop, 240);
 });
 test('after a reload the place is held until the content is there, and the reader ends it', async () => {
   const store = { 'hive.dashboard.oneSectionPlaces': JSON.stringify({ v: 1, places: { 'repos-section': { top: 500 } } }) };
@@ -568,6 +576,8 @@ test('dialogs written inside a section are not hidden or clipped with it', async
   const bodies = css.split('}').filter(r => /hive-dashboard-root|hive-one-section body|hive-one-section\b[^{]*\{/.test(r)).map(r => r.slice(r.indexOf('{')));
   for (const body of bodies) assert.doesNotMatch(body, /(^|[\s;{])(transform|filter|backdrop-filter|perspective|contain|will-change|isolation|z-index)\s*:/, body);
   assert.match(css, /#hive-dashboard-root \{[^}]*container-type: normal;/);
+  // The tablet grid aligns its cells to the start, which would leave a section no width in a column.
+  assert.match(css, /#hive-dashboard-root \{[^}]*align-items: stretch;/);
 });
 test('the train popover opens from its pill against the viewport, and goes with the section', async () => {
   const p = await open({ at: '#section-activity-monitor-section' });

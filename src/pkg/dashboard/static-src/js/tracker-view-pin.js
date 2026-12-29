@@ -407,6 +407,12 @@
       if (s) s.scrollTop = 0;
       hamViewPinCapture();
     }
+    // The monitor goes back to a place inside its list (js/one-section.js): the
+    // stay-at-the-top above is over, and the next measure takes a new row.
+    function hamViewPinFree() {
+      _hamViewPinTop = false;
+      hamViewPinDrop();
+    }
     // The viewer turned to a row (pressed it, pointed at it, focused in it):
     // measure afresh. What changed since the last measure is put right first:
     // a render that moves the focus gets here before the observer does, and

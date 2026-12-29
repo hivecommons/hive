@@ -13,11 +13,15 @@ export async function oneSectionProbe({ dedicatedPreview = false } = {}) {
   const fail = (when, what) => failures.push(when + ': ' + what);
   if (!root.classList.contains('hive-one-section')) return { failures: ['the layout is not on'] };
   const shown = () => [...document.querySelectorAll('#hive-dashboard-root > [data-dashboard-section]')].filter(el => el.getClientRects().length);
-  const inWindow = (el, when) => {
+  const inWindow = async (el, when) => {
+    await Promise.all(el.getAnimations().map(a => a.finished.catch(() => {}))); // a toast slides in
     const r = el.getBoundingClientRect();
     if (!(r.width > 0 && r.height > 0)) { fail(when, 'has no box'); return; }
     if (r.left < -TOLERANCE_PX || r.top < -TOLERANCE_PX || r.right > innerWidth + TOLERANCE_PX || r.bottom > innerHeight + TOLERANCE_PX) fail(when, 'leaves the window: ' + JSON.stringify(r.toJSON()));
+    // The tooltip portal lets the pointer through: what is painted on top is asked with that off.
+    el.style.setProperty('pointer-events', 'auto', 'important');
     const at = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    el.style.removeProperty('pointer-events');
     if (at !== el && !el.contains(at)) fail(when, 'is covered by ' + ((at && (at.id || at.className)) || 'nothing'));
   };
 
@@ -39,6 +43,8 @@ export async function oneSectionProbe({ dedicatedPreview = false } = {}) {
       if (box.top < bar.bottom - TOLERANCE_PX) fail(page, 'starts under the header');
       if (box.bottom > end + TOLERANCE_PX) fail(page, 'ends below the window: ' + Math.round(box.bottom) + ' > ' + Math.round(end));
       if (box.height < (end - bar.bottom) * MIN_SHARE) fail(page, 'is only ' + Math.round(box.height) + 'px high');
+      const room = document.getElementById('hive-dashboard-root').clientWidth;
+      if (box.width < room - TOLERANCE_PX) fail(page, 'is ' + Math.round(box.width) + 'px wide of ' + room);
       if (box.left < -TOLERANCE_PX || box.right > innerWidth + TOLERANCE_PX) fail(page, 'is wider than the window');
     } else if (document.getElementById('one-section-note').hidden) fail(page, 'shows nothing and does not say so');
     if (document.scrollingElement.scrollHeight > innerHeight + TOLERANCE_PX && getComputedStyle(root).overflowY === 'visible') fail(page, 'the page scrolls too');
@@ -95,7 +101,7 @@ export async function oneSectionProbe({ dedicatedPreview = false } = {}) {
     const el = find();
     if (!el || !el.getClientRects().length) { fail(name, 'did not open'); return; }
     if (el.closest('[data-dashboard-section]')) fail(name, 'is inside the section\'s scroll box');
-    inWindow(el, name);
+    await inWindow(el, name);
     // A background redraw of the section leaves it open.
     filler.style.height = innerHeight * 3 + 40 + 'px';
     await frames();
@@ -106,6 +112,7 @@ export async function oneSectionProbe({ dedicatedPreview = false } = {}) {
     if (closes && still) fail(name, 'stayed open over another section');
     if (!closes && !still) fail(name, 'closed with the section');
   };
+  stageTrackerTrainPopWire(); // the page does this when it draws its first train
   const portal = () => { const el = document.getElementById('config-tooltip-portal'); return el && !el.hidden ? el : null; };
   await overlay('merge train popover', () => holder.querySelector('.ham-train-pop-trigger').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })), () => document.querySelector('.ham-train-pop'), true);
   await overlay('row history', () => holder.querySelector('.ham-row-history').click(), portal, true);
@@ -129,7 +136,7 @@ export async function oneSectionProbe({ dedicatedPreview = false } = {}) {
   if (getComputedStyle(document.getElementById('oc-sidebar')).visibility !== 'hidden') {
     entry.scrollIntoView({ block: 'center' });
     await frames();
-    inWindow(entry, 'menu entry');
+    await inWindow(entry, 'menu entry');
     entry.click();
     await frames();
     if (root.getAttribute('data-one-section') !== 'activity-monitor-section') fail('menu entry', 'did not open its section');

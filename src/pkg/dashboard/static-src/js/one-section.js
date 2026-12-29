@@ -505,6 +505,7 @@
       const sec = document.getElementById(oneSectionHost(page));
       if (!sec) return;
       if (!place) { sec.scrollTop = 0; return; }
+      if (page === ONE_SECTION_MONITOR) hamViewPinFree();
       const hold = _oneHold = { page, place, since: performance.now() };
       (function step() {
         if (_oneHold !== hold) return;

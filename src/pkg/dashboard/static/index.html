@@ -10239,7 +10239,7 @@ html[data-ff="phone"] .hive-row-menu {
     html.hive-one-section body > * { flex: none; }
     html.hive-one-section body > h1 { display: none; }
     html.hive-one-section[data-one-section] #hive-dashboard-root {
-      display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; gap: var(--sp-0);
+      display: flex; flex-direction: column; align-items: stretch; flex: 1 1 0; min-height: 0; gap: var(--sp-0);
       padding-bottom: var(--sp-0); container-type: normal;
     }
     html.hive-one-section[data-one-section="oc-agent-detail"] #hive-dashboard-root { flex: none; }
@@ -10284,7 +10284,8 @@ html[data-ff="phone"] .hive-row-menu {
     .one-wait-why, .one-wait-none, .one-tile-fact { color: var(--muted); }
     .one-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: var(--sp-4); list-style: none; }
     .one-tile { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--sp-4); row-gap: var(--sp-1); align-content: start; width: 100%; height: 100%; min-height: var(--tap-target-touch); padding: var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r); background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-    .one-tile-name { font-weight: var(--fw-semibold); }
+    .one-tiles > li { min-width: 0; }
+    .one-tile-name { font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
     .one-tile-fact { grid-column: 2; font-size: var(--fs-sm); overflow-wrap: anywhere; }
     .one-tile-fact:empty { display: none; }
 
@@ -83056,6 +83057,12 @@ function burnAreaChart() {
       if (s) s.scrollTop = 0;
       hamViewPinCapture();
     }
+    // The monitor goes back to a place inside its list (js/one-section.js): the
+    // stay-at-the-top above is over, and the next measure takes a new row.
+    function hamViewPinFree() {
+      _hamViewPinTop = false;
+      hamViewPinDrop();
+    }
     // The viewer turned to a row (pressed it, pointed at it, focused in it):
     // measure afresh. What changed since the last measure is put right first:
     // a render that moves the focus gets here before the observer does, and
@@ -85011,6 +85018,7 @@ function burnAreaChart() {
       const sec = document.getElementById(oneSectionHost(page));
       if (!sec) return;
       if (!place) { sec.scrollTop = 0; return; }
+      if (page === ONE_SECTION_MONITOR) hamViewPinFree();
       const hold = _oneHold = { page, place, since: performance.now() };
       (function step() {
         if (_oneHold !== hold) return;
