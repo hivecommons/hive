@@ -264,7 +264,7 @@ contains this feature (it ships the broker and the farm scripts).
 | `HIVE_BROKERED_IMAGE` | `ghcr.io/hivecommons/hive-contributor:v6-latest` | Image for both pods |
 | `HIVE_BROKERED_WORKERS` | `1` | Task replicas |
 | `HIVE_BROKERED_MODEL` | unset | Model name handed to the coding CLI |
-| `HIVE_BROKERED_AGENT_CMD` | unset | `HIVE_REVIEWER_FARM_AGENT_CMD` for the task |
+| `HIVE_BROKERED_AGENT_CMD` | unset | `HIVE_REVIEWER_FARM_AGENT_CMD` for the task. Unset, the task runs `claude -p` with its permission prompts off: nobody can answer one there, and the pod is the boundary |
 | `HIVE_K8S_RUNTIME_CLASS` | unset | Sandbox runtime for the task pod |
 | `HIVE_K8S_EGRESS_CIDRS` | unset | Blocks the broker may reach. Unset means public addresses only |
 | `HIVE_K8S_EGRESS_FQDN_POLICY` | unset | `cilium` names the broker's destinations exactly instead; see [Exact egress by host name](#exact-egress-by-host-name) |

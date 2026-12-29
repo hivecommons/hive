@@ -689,6 +689,23 @@ test('a process started by a brokered reviewer worker can read no credential fro
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('the default agent command may use its tools in a generated task pod, and only there', { skip: !haveTools }, async () => {
+  const f = await fixture();
+  for (const fullAccess of ['1', '']) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-default-'));
+    const out = path.join(dir, 'argv.out');
+    const claude = path.join(dir, 'claude'); // the name decides the flags
+    fs.writeFileSync(claude, `#!/bin/bash\nprintf '%s\\n' "$@" >"${out}"\n`, { mode: 0o755 });
+    const env = { ...farmEnv(dir, f.broker.url), HIVE_REVIEWER_FARM_AGENT_BIN: claude, HIVE_CLANKER_AGENT_FULL_ACCESS: fullAccess };
+    const farm = await run('bash', [path.join(BIN, 'reviewer-farm.sh'), 'worker', '1', '--once'], env);
+    assert.ok(fs.existsSync(out), `the worker never ran the agent:\n${farm.stdout}\n${farm.stderr}`);
+    const flags = fs.readFileSync(out, 'utf8').split('\n');
+    assert.equal(flags.includes('--dangerously-skip-permissions'), fullAccess === '1');
+    assert.ok(flags.includes('-p'));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('fail closed: a brokered worker refuses to start with a credential in its environment or home', { skip: !haveTools }, async () => {
   const f = await fixture();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-guard-'));

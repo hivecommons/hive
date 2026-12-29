@@ -255,6 +255,9 @@ metadata:
 $(labels "    " task)
 data:
   HIVE_CLANKER_BROKER_URL: "${BROKER_URL}"
+  # The default agent command runs with no tool prompts: this pod, which has
+  # no credential and no route but the broker, is the boundary.
+  HIVE_CLANKER_AGENT_FULL_ACCESS: "1"
   HOME: "${K8S_ISO_HOME}"
 YAML
 if [[ "$ROLE" == "scanner" ]]; then
