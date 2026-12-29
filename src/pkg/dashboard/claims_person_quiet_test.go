@@ -19,6 +19,7 @@ type personClaimWithdrawal struct {
 	number    int
 	login     string
 	claimedAt time.Time
+	draft     *ghpkg.PersonClaimDraft
 	comment   bool
 }
 
@@ -33,8 +34,8 @@ func personClaimHub(t *testing.T, events ...ghpkg.IssueEvent) (*ContributeWSHub,
 	// has the hive that just got the rule).
 	l.PersonRuleStart(time.Now().Add(-24 * time.Hour))
 	var calls []personClaimWithdrawal
-	hub.personClaimWithdraw = func(_ context.Context, repo string, number int, login string, claimedAt time.Time, comment bool) error {
-		calls = append(calls, personClaimWithdrawal{repo, number, login, claimedAt, comment})
+	hub.personClaimWithdraw = func(_ context.Context, repo string, number int, login string, claimedAt time.Time, draft *ghpkg.PersonClaimDraft, comment bool) error {
+		calls = append(calls, personClaimWithdrawal{repo, number, login, claimedAt, draft, comment})
 		return nil
 	}
 	return hub, s, l, &calls
@@ -312,8 +313,8 @@ func TestPersonClaimsHeldBeforeTheRuleGetAWholeWindow(t *testing.T) {
 	hub, _, l := claimsHub(t)
 	stubItemActivity(hub)
 	var calls []personClaimWithdrawal
-	hub.personClaimWithdraw = func(_ context.Context, repo string, number int, login string, claimedAt time.Time, comment bool) error {
-		calls = append(calls, personClaimWithdrawal{repo, number, login, claimedAt, comment})
+	hub.personClaimWithdraw = func(_ context.Context, repo string, number int, login string, claimedAt time.Time, draft *ghpkg.PersonClaimDraft, comment bool) error {
+		calls = append(calls, personClaimWithdrawal{repo, number, login, claimedAt, draft, comment})
 		return nil
 	}
 	quiet := personClaim(t, l, 5, 9*time.Hour)

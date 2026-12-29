@@ -239,6 +239,11 @@ func (h *ContributeWSHub) pruneWorkSigns(live []claims.Claim) {
 			delete(h.workPRBehind, key)
 		}
 	}
+	for key := range h.workDraftBehind {
+		if !keep[key] {
+			delete(h.workDraftBehind, key)
+		}
+	}
 }
 
 // claimWorkEvidence reports whether the claim carries a sign of work on its

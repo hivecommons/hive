@@ -67,6 +67,18 @@ type ClaimsConfig struct {
 	// person's see pkg/dashboard/claims_person_quiet.go.
 	// 0 → DefaultClaimNoEvidenceRelease (30m); negative turns the rule off.
 	NoEvidenceReleaseS int `yaml:"no_evidence_release_s,omitempty" json:"no_evidence_release_s,omitempty"`
+	// DraftIdleReleaseS is how long, in seconds, a claimant's open DRAFT
+	// pull request keeps their claim after it last moved — its newest
+	// commit, or the claimant's last comment on the issue, whichever is
+	// newer (hivecommons/hive#28005). A pull request that is not a draft
+	// keeps the claim for as long as it is open; a draft is work in
+	// progress and stops holding the issue once it rests, because a draft
+	// nobody moves offered the issue to nobody for as long as it stayed
+	// open. Nobody pushes to the draft: the release names it as the
+	// starting point and the next worker opens a pull request of their own.
+	// 0 → DefaultClaimDraftIdleRelease (1h); negative turns the rule off (a
+	// draft then keeps the claim like any other open pull request).
+	DraftIdleReleaseS int `yaml:"draft_idle_release_s,omitempty" json:"draft_idle_release_s,omitempty"`
 	// QuietAfterFraction is the part of the no_evidence_release_s window a
 	// worker's claim may show nothing before its row reads "Claimed · quiet"
 	// instead of "Claimed · starting" (hivecommons/hive#27807). Display only:
@@ -175,6 +187,25 @@ func (c ClaimsConfig) EffectiveNoEvidenceRelease() time.Duration {
 		return DefaultClaimNoEvidenceRelease
 	}
 	return time.Duration(c.NoEvidenceReleaseS) * time.Second
+}
+
+// DefaultClaimDraftIdleRelease is the draft_idle_release_s default: one hour
+// without a push to the draft or a comment by the claimant
+// (hivecommons/hive#28005). Long enough to finish a train of thought and push
+// it; short enough that a draft opened and abandoned does not hold the issue
+// for the rest of the day.
+const DefaultClaimDraftIdleRelease = time.Hour
+
+// EffectiveDraftIdleRelease returns draft_idle_release_s with the default
+// applied; 0 means a draft keeps the claim like any other open pull request.
+func (c ClaimsConfig) EffectiveDraftIdleRelease() time.Duration {
+	switch {
+	case c.DraftIdleReleaseS < 0:
+		return 0
+	case c.DraftIdleReleaseS == 0:
+		return DefaultClaimDraftIdleRelease
+	}
+	return time.Duration(c.DraftIdleReleaseS) * time.Second
 }
 
 // DefaultClaimQuietAfterFraction is the quiet_after_fraction default.

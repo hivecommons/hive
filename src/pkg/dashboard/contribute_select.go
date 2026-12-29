@@ -2663,6 +2663,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		prompt += relayStackPromptSection(*chosen.stack)
 	}
 	prompt += h.workNotePromptSection(c, chosen.ref.Key(), time.Now())
+	prompt += h.priorDraftPromptSection(chosen.ref.Key(), time.Now())
 	if requestedRole != "" {
 		task := ghpkg.Issue{Repo: chosen.repoFull, Number: chosen.number, Title: chosen.title, Body: chosen.body, Labels: chosen.labels, UnparkDecision: chosen.unparkDecision}
 		prompt = wrapRoleTaskPrompt(prompt, requestedRole, h.roleKickPrompt(requestedRole, task))

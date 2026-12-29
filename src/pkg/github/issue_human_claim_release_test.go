@@ -187,7 +187,7 @@ func TestWithdrawPersonClaim(t *testing.T) {
 	t.Run("self-assignment removed and one notice", func(t *testing.T) {
 		forge := selfAssigned()
 		c := issueTestClient(t, forge.serve(t).URL)
-		if err := c.WithdrawPersonClaim(context.Background(), "o/r", 42, "andy", claimed, true); err != nil {
+		if err := c.WithdrawPersonClaim(context.Background(), "o/r", 42, "andy", claimed, nil, true); err != nil {
 			t.Fatal(err)
 		}
 		unassigned, posted := forge.wrote()
@@ -202,7 +202,7 @@ func TestWithdrawPersonClaim(t *testing.T) {
 	t.Run("no notice when not asked for", func(t *testing.T) {
 		forge := selfAssigned()
 		c := issueTestClient(t, forge.serve(t).URL)
-		if err := c.WithdrawPersonClaim(context.Background(), "o/r", 42, "andy", claimed, false); err != nil {
+		if err := c.WithdrawPersonClaim(context.Background(), "o/r", 42, "andy", claimed, nil, false); err != nil {
 			t.Fatal(err)
 		}
 		if unassigned, posted := forge.wrote(); len(unassigned) != 1 || len(posted) != 0 {
@@ -213,7 +213,7 @@ func TestWithdrawPersonClaim(t *testing.T) {
 	t.Run("an assignment a maintainer made stays", func(t *testing.T) {
 		forge := &releasedClaimForge{assignees: []string{"andy"}, timeline: []releasedClaimEvent{{[3]string{"assigned", "andy", "maintainer"}, claimed}}}
 		c := issueTestClient(t, forge.serve(t).URL)
-		if err := c.WithdrawPersonClaim(context.Background(), "o/r", 42, "andy", claimed, true); err != nil {
+		if err := c.WithdrawPersonClaim(context.Background(), "o/r", 42, "andy", claimed, nil, true); err != nil {
 			t.Fatal(err)
 		}
 		if unassigned, posted := forge.wrote(); len(unassigned) != 0 || len(posted) != 1 {
@@ -228,11 +228,41 @@ func TestWithdrawPersonClaim(t *testing.T) {
 			t.Fatalf("before the release: %+v, %v", hc, err)
 		}
 		c.SetHumanClaimWithdrawn(func(string, int, string, time.Time) bool { return true })
-		if err := c.WithdrawPersonClaim(context.Background(), "o/r", 42, "andy", claimed, false); err != nil {
+		if err := c.WithdrawPersonClaim(context.Background(), "o/r", 42, "andy", claimed, nil, false); err != nil {
 			t.Fatal(err)
 		}
 		if hc, err := c.IssueHumanClaim(context.Background(), "o/r", 42, "worker"); err != nil || hc.Reason != "" {
 			t.Fatalf("after the release the cached claim still answers: %+v, %v", hc, err)
+		}
+	})
+
+	// A release that ends a claim on a resting draft names the draft as the
+	// starting point and says the next worker opens a pull request of their
+	// own (hivecommons/hive#28005).
+	t.Run("a draft release names the draft", func(t *testing.T) {
+		forge := selfAssigned()
+		c := issueTestClient(t, forge.serve(t).URL)
+		moved := time.Date(2026, 12, 28, 12, 58, 0, 0, time.UTC)
+		draft := &PersonClaimDraft{Repo: "o/r", Number: 9, LastMoved: moved}
+		if err := c.WithdrawPersonClaim(context.Background(), "o/r", 42, "andy", claimed, draft, true); err != nil {
+			t.Fatal(err)
+		}
+		_, posted := forge.wrote()
+		if len(posted) != 1 {
+			t.Fatalf("posted = %q", posted)
+		}
+		for _, want := range []string{
+			"their draft pull request o/r#9 has not moved since 2026-12-28 12:58 UTC",
+			"That draft is where the work stands: read it before starting.",
+			"Nobody pushes to it — the next worker opens a pull request of their own.",
+			"Comment /claim to take it again.",
+		} {
+			if !strings.Contains(posted[0], want) {
+				t.Errorf("notice missing %q: %q", want, posted[0])
+			}
+		}
+		if strings.Contains(posted[0], "@andy") || !strings.Contains(posted[0], personClaimReleasedMarker) {
+			t.Fatalf("posted = %q", posted)
 		}
 	})
 }

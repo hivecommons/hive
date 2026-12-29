@@ -1828,12 +1828,19 @@ type ContributeWSHub struct {
 	workLooked map[string]time.Time
 	// workPRBehind is until when a person's claim is kept for the claimant's
 	// open pull request that no ledger records as covering the issue
-	// (personOpenPullRequest). Guarded by workSignsMu.
-	workPRBehind map[string]time.Time
-	itemActivity func(ctx context.Context, repo string, number int, since time.Time) ([]ghpkg.IssueEvent, error)
+	// (personOpenPullRequest). workDraftBehind is the claimant's open draft
+	// such a read found behind the claim, for the row: a draft keeps the
+	// claim only while it moves (claims_person_quiet.go). Both guarded by
+	// workSignsMu.
+	workPRBehind    map[string]time.Time
+	workDraftBehind map[string]personClaimDraft
+	itemActivity    func(ctx context.Context, repo string, number int, since time.Time) ([]ghpkg.IssueEvent, error)
 	// personClaimWithdraw overrides the forge half of a person's released
 	// claim (github.Client.WithdrawPersonClaim) in tests.
-	personClaimWithdraw func(ctx context.Context, repo string, number int, login string, claimedAt time.Time, comment bool) error
+	personClaimWithdraw func(ctx context.Context, repo string, number int, login string, claimedAt time.Time, draft *ghpkg.PersonClaimDraft, comment bool) error
+	// personPRRead overrides the forge read of one pull request of a person
+	// claimant's — whether it is a draft and when it last moved — in tests.
+	personPRRead func(ctx context.Context, repo string, number int) (personPullRequest, error)
 	// workQuestions is what the hive asked quiet workers (work_question.go).
 	workQuestions workQuestionState
 

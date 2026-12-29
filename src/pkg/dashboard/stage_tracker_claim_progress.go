@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -110,6 +111,13 @@ type claimProgressFacts struct {
 	// person: a person holds the claim, not a session. Nobody is asked before
 	// the release.
 	person bool
+	// holder is the claimant's login, for a person's claim.
+	holder string
+	// draft is the claimant's open draft behind a person's claim, when a sweep
+	// read one: it keeps the claim only while it moves.
+	draft *personClaimDraft
+	// draftIdle is the draft idle window, zero when the rule is off.
+	draftIdle time.Duration
 }
 
 // claimProgressOf words the facts. Pure.
@@ -128,6 +136,26 @@ func claimProgressOf(f claimProgressFacts, now time.Time) *StageTrackerClaimProg
 	}
 	if f.hasPR {
 		out.State, out.Text = claimProgressWorking, "the holder has a branch or pull request under way."+reported
+		return out
+	}
+	if f.draft != nil && f.draftIdle > 0 {
+		// A person's claim kept by a draft: the row names who holds the issue
+		// and where the draft stands, because the claim ends with the draft's
+		// rest, not with the no-evidence window (hivecommons/hive#28005).
+		last := f.draft.moved
+		if f.sign.After(last) {
+			last = f.sign
+		}
+		out.silent = f.quietAfter > 0 && !last.IsZero() && now.Sub(last) >= f.quietAfter
+		if !last.IsZero() {
+			out.ReleaseAt = timePtr(last.Add(f.draftIdle))
+		}
+		if now.Sub(last) < f.draftIdle {
+			out.State, out.Text = claimProgressWorking, f.holder+"'s draft pull request #"+strconv.Itoa(f.draft.number)+" last moved "+ago(last)+" ago"
+		} else {
+			out.State, out.Text = claimProgressQuiet, f.holder+"'s draft pull request #"+strconv.Itoa(f.draft.number)+" has not moved for "+ago(last)+"; the hive is taking the claim back and the issue goes back on offer"
+		}
+		out.Text += "." + reported
 		return out
 	}
 	last := f.claimedAt
@@ -253,6 +281,9 @@ func (h *ContributeWSHub) claimProgressFor(c claims.Claim, now time.Time) claimP
 			f.claimedAt = personClaimClock(c, since)
 		}
 		f.hasPR = f.hasPR || h.personPRBehind(c, now)
+		f.holder = c.Holder
+		f.draft = h.personDraftBehind(c)
+		f.draftIdle = h.personDraftIdleRelease()
 	}
 	h.workSignsMu.Lock()
 	seen := h.workSeen[workSignKey(c)]

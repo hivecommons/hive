@@ -53,14 +53,38 @@ func PersonClaimReleasedComment(login string, claimedAt time.Time) string {
 		strings.TrimPrefix(strings.TrimSpace(login), "@"), claimedAt.UTC().Format(personClaimReleasedTimeLayout))
 }
 
+// PersonClaimDraft is the claimant's open draft pull request a release names:
+// where the work stands when the claim ends (hivecommons/hive#28005).
+type PersonClaimDraft struct {
+	// Repo is the draft's repository, "owner/name".
+	Repo string
+	// Number is the draft's number in that repository.
+	Number int
+	// LastMoved is when the draft last moved: its newest commit, or its
+	// opening where that is later.
+	LastMoved time.Time
+}
+
+// PersonClaimReleasedDraftComment is the release notice a claim ended by an
+// idle draft gets instead of PersonClaimReleasedComment: it names the draft as
+// the starting point and says the next worker opens a pull request of their
+// own, because nobody pushes to the holder's draft.
+func PersonClaimReleasedDraftComment(login string, claimedAt time.Time, draft PersonClaimDraft) string {
+	login = strings.TrimPrefix(strings.TrimSpace(login), "@")
+	return personClaimReleasedMarker + "\n" + fmt.Sprintf("Released: the claim %s made at %s showed no recent activity, and their draft pull request %s#%d has not moved since %s. That draft is where the work stands: read it before starting. Nobody pushes to it — the next worker opens a pull request of their own. Comment /claim to take it again.",
+		login, claimedAt.UTC().Format(personClaimReleasedTimeLayout), draft.Repo, draft.Number, draft.LastMoved.UTC().Format(personClaimReleasedTimeLayout))
+}
+
 // WithdrawPersonClaim finishes, on the issue, the release of login's claim
 // taken at claimedAt: the cached human-claim verdicts are dropped, login's
 // SELF-assignment is removed (an assignment somebody else made is theirs to
 // remove, and no longer counts as a claim either way: SetHumanClaimWithdrawn),
 // and, when comment is set, the release notice is posted once. A closed issue
-// or a pull request gets neither. The caller decides comment: it must be false
-// for a claim whose release was already announced.
-func (c *Client) WithdrawPersonClaim(ctx context.Context, repo string, number int, login string, claimedAt time.Time, comment bool) error {
+// or a pull request gets neither. draft, when not nil, is the claimant's open
+// draft pull request the claim ended on: the notice names it as the starting
+// point (PersonClaimReleasedDraftComment). The caller decides comment: it must
+// be false for a claim whose release was already announced.
+func (c *Client) WithdrawPersonClaim(ctx context.Context, repo string, number int, login string, claimedAt time.Time, draft *PersonClaimDraft, comment bool) error {
 	if c == nil || c.client == nil {
 		return ErrNoGitHubClient
 	}
@@ -97,6 +121,9 @@ func (c *Client) WithdrawPersonClaim(ctx context.Context, repo string, number in
 	}
 	if comment {
 		body := PersonClaimReleasedComment(login, claimedAt) // carries personClaimReleasedMarker
+		if draft != nil {
+			body = PersonClaimReleasedDraftComment(login, claimedAt, *draft)
+		}
 		if cerr := c.CreateIssueCommentBudgeted(ctx, owner+"/"+name, number, body); cerr != nil && !errors.Is(cerr, ErrIssueCommentBudget) {
 			errs = append(errs, cerr)
 		}
