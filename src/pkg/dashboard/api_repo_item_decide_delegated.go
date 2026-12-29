@@ -911,6 +911,15 @@ func delegatedRequestReasons(req delegatedDecisionRequest) []string {
 	return reasons
 }
 
+// delegatedIssueQuestion is the row's own question for an issue: the lit
+// chevron's caption the request carried. The dialog states the item's own
+// question and reason (hivecommons/hive#27810), so the decider reads it as
+// its Question; the classification is unchanged, as the same words already
+// travel among the reasons.
+func delegatedIssueQuestion(req delegatedDecisionRequest) string {
+	return strings.TrimSpace(req.Caption)
+}
+
 // gatherDelegatedInputWith is gatherDelegatedInput with the preview's read
 // bounds; the report names any optional signal it gave up on.
 func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, number int, itemType string, req delegatedDecisionRequest, opts delegatedGatherOpts) (delegatedecision.Input, delegatedGatherReport, error) {
@@ -960,6 +969,12 @@ func (s *Server) gatherDelegatedInputWith(ctx context.Context, repoFull string, 
 		// context registration now, or it leaks on the parent (which can
 		// be the server-lifetime deps.Ctx) once per issue decision.
 		pull.discard()
+		// The row's own question — the lit chevron's caption the request
+		// carried (a worker's finding, a park's question) — so the decision
+		// and its dialog can state the item's own words
+		// (hivecommons/hive#27810). It changes no classification: the same
+		// words already travel among the reasons.
+		in.Question = delegatedIssueQuestion(req)
 		comments := delegatedIssueComments(ctx, api, owner, repoName, number)
 		in.Options, in.RecommendedOption = client.IssueDecisionOptions(in.Body, issue.GetUser(), comments)
 		// A later comment by a person with write access that recommends

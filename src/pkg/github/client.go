@@ -1567,6 +1567,10 @@ type PullRequest struct {
 	// (hivecommons/hive#7638). Derived from the list payload at enumeration
 	// time; the body itself is not kept, so the queue snapshot stays small.
 	HiveAttributed bool `json:"hive_attributed,omitempty"`
+	// WorkflowOpened is true when the PR body says a workflow of this
+	// repository opened it (authorkind.WorkflowRun): it is not its author's
+	// own, whatever login it carries (hivecommons/hive#17450).
+	WorkflowOpened bool `json:"workflow_opened,omitempty"`
 	// OutsideQueue marks a PR a registered contributor opened without a
 	// hive attribution trailer: it bypassed the queue, so it carries no
 	// model. It is never HiveAttributed, and it exists so the attributed PR
@@ -3288,6 +3292,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 					URL:                            pr.GetHTMLURL(),
 					ReviewClass:                    ClassifyReviewClass(pr.GetTitle(), labels),
 					HiveAttributed:                 hasAttr,
+					WorkflowOpened:                 authorkind.WorkflowRun(pr.GetBody(), pr.GetHTMLURL()),
 					HiveAgent:                      attrMeta.Agent,
 					HiveBackend:                    attrMeta.Backend,
 					HiveModel:                      attrMeta.Model,
@@ -3440,6 +3445,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 			// The list payload carries the body, so the hive-mediated test
 			// costs no extra call (hivecommons/hive#7638).
 			HiveAttributed:                 hasAttr,
+			WorkflowOpened:                 authorkind.WorkflowRun(pr.GetBody(), pr.GetHTMLURL()),
 			HiveAgent:                      attrMeta.Agent,
 			HiveBackend:                    attrMeta.Backend,
 			HiveModel:                      attrMeta.Model,
@@ -6735,6 +6741,7 @@ type RepoWorkPR struct {
 	Draft          bool      `json:"draft,omitempty"`
 	AppAuthored    bool      `json:"app_authored,omitempty"`
 	HiveAttributed bool      `json:"hive_attributed,omitempty"`
+	WorkflowOpened bool      `json:"workflow_opened,omitempty"`
 	CreatedAt      time.Time `json:"created_at,omitzero"`
 	UpdatedAt      time.Time `json:"updated_at,omitzero"`
 	URL            string    `json:"url,omitempty"`
@@ -6781,6 +6788,7 @@ func (c *Client) repoWorkPR(repo string, pr *gh.PullRequest, labels []string, hi
 		Draft:          pr.GetDraft(),
 		AppAuthored:    c.appBotLogin != "" && strings.EqualFold(author, c.appBotLogin),
 		HiveAttributed: hiveAttributed,
+		WorkflowOpened: authorkind.WorkflowRun(pr.GetBody(), pr.GetHTMLURL()),
 		CreatedAt:      pr.GetCreatedAt().Time,
 		UpdatedAt:      pr.GetUpdatedAt().Time,
 		URL:            pr.GetHTMLURL(),

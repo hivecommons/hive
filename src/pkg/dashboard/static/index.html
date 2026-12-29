@@ -1630,6 +1630,13 @@
     .ham-health__part { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
     .ham-health__part[aria-pressed="true"] { text-decoration: underline; color: var(--text); }
     .ham-health__part--attention { color: var(--status-attention); font-weight: 600; }
+    .dash-card-badges:has(> .ham-flow) { flex: none; }
+    .ham-flow { gap: var(--sp-4); }
+    .ham-flow > span { display: inline-flex; align-items: center; gap: var(--sp-2); }
+    .ham-flow .sparkline { margin: 0; pointer-events: none; }
+    @container hive-section (max-width: 66rem) { .ham-flow .sparkline { display: none; } }
+    @container hive-section (max-width: 52rem) { .ham-flow__word { display: none; } }
+    @container hive-section (max-width: 30rem) { #activity-monitor-section .dash-card-summary { display: none; } }
     .ham-your-turn-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
     .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
@@ -1640,11 +1647,6 @@
     .ham-meta .ham-count { color: var(--muted); }
     .ham-meta .ham-updated.ham-stale { color: var(--amber); }
     .ham-meta .ham-updated .ham-poll-failing { font-weight: 600; }
-    .ham-engine { display: inline-flex; align-items: center; gap: var(--sp-2); font-family: var(--font-mono); }
-    .ham-engine > span { padding: 0 var(--sp-1); border: var(--line-width) solid var(--line-subtle); border-radius: var(--radius-sm); }
-    .ham-engine .ham-engine-mode { color: var(--muted); }
-    .ham-engine[data-mode="enforce"] .ham-engine-mode { color: var(--status-ok); }
-    .ham-engine .ham-engine-warn { color: var(--status-error); border-color: var(--status-error); }
     .ham-pager { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .ham-pager .ham-chip:disabled { opacity: 0.4; cursor: default; }
     .ham-cols { position: sticky; top: calc(var(--navbar-sticky-height) + var(--ham-sticky-bar-h)); z-index: var(--z-sticky); background: var(--panel); padding: 0 var(--sp-2) var(--sp-2) calc(var(--ham-tab-w) + var(--sp-2)); border-bottom: var(--line-width) solid var(--line-subtle); margin-bottom: var(--sp-2); }
@@ -3822,7 +3824,6 @@
     .overview-carousel-dot.ticked { border-color: var(--accent); }
     .overview-carousel-dot.active { background: var(--accent); border-color: var(--accent); }
     .overview-chart-bar-label { fill: var(--text); font-size: var(--fs-2xs); font-weight: 800; dominant-baseline: central; }
-    .overview-chart-bar-value, .overview-chart-axis-label { fill: var(--muted); font-size: var(--fs-2xs); dominant-baseline: central; }
     .overview-chart-fill { fill: var(--slice-c); }
     .overview-chart-line { fill: none; stroke: var(--slice-c); stroke-width: 1.5; }
     .overview-chart-area { opacity: 1; transition: opacity var(--anim-band-grow) var(--anim-ease-out-cubic); transition-delay: var(--anim-chart-slow); }
@@ -3843,7 +3844,6 @@
     .overview-animate .overview-line-draw.overview-stagger-6 { animation-delay: calc(6 * var(--anim-chart-stagger)); }
     .overview-animate .overview-line-draw.overview-stagger-7 { animation-delay: calc(7 * var(--anim-chart-stagger)); }
     .overview-animate .overview-chart-area { opacity: 0; animation: overview-area-fade var(--anim-band-grow) var(--anim-ease-out-cubic) both; animation-delay: var(--anim-chart-slow); }
-    .overview-chart-point { fill: var(--slice-c); }
     .overview-chart-hist-cell { fill: var(--slice-c); }
     .overview-panel-in { animation-duration: var(--overview-transition-duration, var(--overview-transition-normal, 2000ms)); animation-timing-function: ease; animation-fill-mode: both; }
     .overview-panel-out { animation-duration: var(--overview-transition-duration, var(--overview-transition-normal, 2000ms)); animation-timing-function: ease; animation-fill-mode: both; }
@@ -4728,9 +4728,6 @@
     .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); }
     .hive-dialog-wide { width: 720px; }
-    .tabbed-modal-shell { display:flex; flex-direction:column; overflow:hidden; }
-    .tabbed-modal-strip { flex:0 0 auto; }
-    .tabbed-modal-body { flex:1 1 auto; min-height:0; overflow:auto; }
     .hive-dialog-title { font-size: var(--fs-lg); font-weight: 700; color: var(--text); margin-bottom: var(--sp-5); }
     .hive-dialog-body { font-size: 0.9rem; color: var(--muted); line-height: 1.5; white-space: pre-wrap; margin-bottom: var(--sp-7); }
     .hive-dialog-body.long { max-height: min(55vh, 520px); }
@@ -4755,6 +4752,7 @@
     .hive-confirm-scroll > .hive-dialog-check { margin-top: 0; }
     .hive-dialog-check input { accent-color: var(--accent); margin: 0; }
     .hive-dialog-buttons { display: flex; gap: 10px; justify-content: flex-end; }
+    .ham-plan-owner-steps { display: contents; }
     .hive-export-dialog { width: 560px; }
     .hive-export-dialog .hive-dialog-title { margin-bottom: var(--sp-3); }
     .hive-export-dialog .hive-dialog-body { margin-bottom: var(--sp-6); white-space: normal; }
@@ -5946,9 +5944,6 @@
     .chat-msg pre code { background: transparent; padding:0; border-radius:0; }
     .chat-mention, .chat-ref { color:var(--cyan); border-bottom:1px dotted currentColor; text-decoration:none; }
     .chat-msg h4 { margin: var(--sp-0) var(--sp-0) var(--sp-2); color: var(--amber); }
-    .chat-command-table { width:100%; border-collapse: collapse; font-size: var(--fs-xs); }
-    .chat-command-table td { border-top: 1px solid var(--border); padding: 5px 4px; vertical-align: top; }
-    .chat-command-table code { white-space: nowrap; }
     .chat-msg.user { align-self: flex-end; background: var(--purple); color: var(--bg); border-bottom-right-radius: 2px; }
     .chat-msg.system { align-self: flex-start; background: var(--surface); color: var(--text); border-bottom-left-radius: 2px; border: 1px solid var(--border); }
     .chat-msg.peer { align-self: flex-start; background: var(--panel-strong); color: var(--text); border-bottom-left-radius: 2px; border: 1px solid var(--border); }
@@ -6059,10 +6054,8 @@
     .nous-exp-metrics, .nous-output-links { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin-top: var(--sp-2); }
     .nous-output-links a { color: var(--accent); }
     .nous-observation-note { font-size: var(--fs-xs); margin-top: var(--sp-2); }
-    .nous-campaign-meta { margin-top: var(--sp-2); }
     .nous-archived-list { display: grid; gap: var(--sp-3); }
     .nous-archived-row { border: var(--line-width) solid var(--border); border-radius: var(--r); padding: var(--sp-4); background: var(--panel); opacity: 0.85; }
-    .nous-campaign-actions { margin-top: var(--sp-4); }
 
     .nous-config-overlay { z-index: 10000; }
     .nous-config-dialog { width: min(900px, calc(100vw - var(--modal-gap) - var(--modal-gap))); max-width: calc(100vw - var(--modal-gap) - var(--modal-gap)); height: min(82vh, 760px); max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); display: flex; flex-direction: column; padding: var(--sp-0); overflow: hidden; }
@@ -6079,12 +6072,6 @@
     .kb-sources-section > .row { flex-wrap: wrap; }
     .kb-sources-note { font-size: var(--fs-sm); color: var(--text-muted); line-height: 1.5; margin-bottom: var(--sp-6); }
     .kb-sources-section .empty-dashed { padding: var(--sp-8) var(--sp-6); }
-    .kb-gs-error-main { min-width: 0; flex: 1; }
-    .kb-gs-error-title { font-size: var(--fs-base); font-weight: 600; color: var(--fg); display: flex; align-items: center; gap: var(--sp-3); white-space: nowrap; overflow: hidden; }
-    .kb-gs-error-title > .status-dot { width: 7px; height: 7px; min-width: 7px; }
-    .kb-gs-error-name { overflow: hidden; text-overflow: ellipsis; }
-    .kb-gs-error-meta { font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .kb-gs-error-reason { font-size: var(--fs-xs); color: var(--red); white-space: normal; overflow-wrap: anywhere; }
     .kb-sources-add { margin-top: var(--sp-7); }
     .kb-sources-add > summary { padding: var(--sp-2) var(--sp-0); }
     .kb-sources-form { gap: var(--sp-5); margin-top: var(--sp-5); }
@@ -6749,7 +6736,6 @@
     }
     .calendar-panel { display: flex; flex-direction: column; gap: var(--sp-5); }
     .calendar-subsection { display: flex; flex-direction: column; gap: var(--sp-3); }
-    .calendar-hint { max-width: 80ch; line-height: 1.5; }
     .calendar-panel .email-in { margin-bottom: var(--sp-0); }
     #meeting-drafts-panel { margin-top: var(--sp-5); }
     .calendar-add-summary { display: flex; align-items: center; min-height: var(--tap-target); cursor: pointer; font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text); }
@@ -10222,7 +10208,7 @@ html[data-ff="phone"] .hive-row-menu {
 
     html.hive-one-section, html.hive-one-section body { overflow: clip; }
     html.hive-one-section body {
-      display: flex; flex-direction: column; min-height: 0;
+      position: relative; display: flex; flex-direction: column; min-height: 0;
       height: 100vh; height: 100dvh; padding-bottom: var(--sp-0);
       --one-end-room: calc(var(--sp-9) + var(--sp-9) + var(--sp-7));
     }
@@ -10254,7 +10240,7 @@ html[data-ff="phone"] .hive-row-menu {
     html.hive-one-section[data-one-part="lifecycle-section"] #advisory-section .advisory-subsection:not(#lifecycle-section),
     html.hive-one-section[data-one-part="lifecycle-section"] #advisory-section > .section-header-toggle,
     html.hive-one-section:not([data-one-part="lifecycle-section"]) #lifecycle-section { display: none !important; }
-    .oc-nav-item.one-nav-off, .oc-bottom-bar-item.one-nav-off { display: none !important; }
+    .oc-nav-item.one-nav-off, .oc-bottom-bar-item.one-nav-off, .oc-nav-expandable:has(> .oc-nav-row > .one-nav-off) { display: none !important; }
     html.hive-one-section .oc-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
     .one-section-note { padding: var(--sp-8) var(--sp-0); color: var(--muted); font-size: var(--fs-base); }
@@ -10315,14 +10301,10 @@ html[data-ff="phone"] .hive-row-menu {
     window.__hiveSkinBoot = null;
   }
 
-  // hiveSkinDropBootStyle removes ONLY the pre-paint sheet. The cached sheet
-  // is a first-paint stand-in, so once an authoritative sheet is on the
-  // document (the engine's link or the server-resolved style js/skins.js
-  // writes) the cached copy must go: left in place it keeps winning the
-  // cascade for selectors the new sheet does not repeat, e.g. a previous
-  // light-only skin's literal body background painting over a dark canvas.
-  // The data-skin-active/data-skin-id flags stay: the applied skin still
-  // owns them.
+  // hiveSkinDropBootStyle removes ONLY the cached pre-paint sheet, once an
+  // authoritative one is on the document: left in place it keeps winning the
+  // cascade for selectors the new sheet does not repeat. The data-skin-*
+  // flags stay: the applied skin still owns them.
   window.hiveSkinDropBootStyle = function () {
     var old = document.getElementById(STYLE_ID);
     if (old && old.parentNode) old.parentNode.removeChild(old);
@@ -10639,41 +10621,19 @@ html[data-ff="phone"] .hive-row-menu {
     }
   };
 })();
-// Apply layout immediately; keep the shell visible while live data loads.
-// NOTE: only body classes are set here — the .layout-toggle buttons do NOT
-// exist in the DOM yet at this point, so any label write here is a no-op.
-// applyLayout() (defined in the main script) is the single source of truth
-// for toggle labels; the DOMContentLoaded hook below guarantees it runs
-// once the topbar/sidebar buttons exist, so the label and body class always
-// sync from storage.
-// Kiosk mode (#15594): `?kiosk=1` turns the dashboard into an unattended
-// display for a headless streamer (src/deploy/stream). It is a pure
-// presentation flag — it grants nothing, hides the chrome (sidebar, topbar,
-// avatar menu, chat FAB, notices) and every section except the Hive activity
-// monitor, suppresses the welcome/NPS dialogs and the toast hover-pause, and
-// never writes to localStorage so a rolled SPA can't inherit stale state.
-// The class is set here, before first paint, so the chrome never flashes.
-// Tracker sounds are on by default in kiosk mode (the streamer captures them
-// through a PulseAudio null sink); `&sound=off` keeps the display silent.
-// Pop-out mode (#15829): `?popout=1` is the same chrome-less, tracker-only
-// layout for an operator's second monitor — opened by the ⧉ button in the
-// activity monitor header via window.open. Unlike kiosk it is attended: the
-// cursor stays, the settings gear works, preferences persist as usual, and a
-// "Return to dashboard" link focuses the opener. Reloading keeps the layout
-// because the flag lives in the URL.
-// Display mode (#15925): `?display=1` is the same chrome-less layout for an
-// attended wall screen, entered from the 📺 header button. It is
-// presentation only: the cursor stays, sound keeps the user's setting, it
-// never writes layout or theme to localStorage, and it hides the row action
-// affordances. Kiosk wins when both flags are present.
-// Display options (#15931), honoured only together with display=1:
-// `density=tv` (the only value; anything else is ignored) sets
-// body.display-density-tv, a larger three-column wall layout, and `shift=1`
-// sets body.display-shift, an OLED burn-in shift. Without display=1 both are
-// ignored, so the ordinary dashboard and kiosk render exactly as before.
-// Pop-out and display mode also set body.ham-chromeless, the one class the
-// shared chrome-less layout in css/popout.css keys on (full screen adds it at
-// runtime); popout-mode and display-mode keep their view-specific rules.
+// Apply the layout before the first paint. Only body classes are set here:
+// the .layout-toggle buttons do not exist yet, and applyLayout() (main script)
+// writes their labels.
+// Special views, all from the address, none of which grants anything:
+// ?kiosk=1 (#15594) an unattended display: no chrome, only the activity
+//   monitor, no dialogs, nothing written to localStorage; sound is on unless
+//   &sound=off.
+// ?popout=1 (#15829) the same layout for a second monitor, attended: the
+//   cursor, the settings gear and preferences work.
+// ?display=1 (#15925) an attended wall screen: no row actions, layout and
+//   theme are not stored; kiosk wins over it. Only with it (#15931):
+//   density=tv is the larger wall layout, shift=1 the OLED burn-in shift.
+// Pop-out and display also set body.ham-chromeless (css/popout.css).
 (function(){
   var kiosk=false, popout=false, display=false, view='', sound=true, density='', shift=false;
   try { var u=new URL(window.location.href); kiosk=u.searchParams.get('kiosk')==='1'; view=u.searchParams.get('view'); popout=u.searchParams.get('popout')==='1'; display=u.searchParams.get('display')==='1'; density=u.searchParams.get('density')==='tv'?'tv':''; shift=u.searchParams.get('shift')==='1'; sound=new URL(window.location.href).searchParams.get('sound')!=='off'; } catch(e) {}
@@ -10812,22 +10772,13 @@ html[data-ff="phone"] .hive-row-menu {
   }
 })();
 // ── Per-viewer dashboard preferences ────────────────────────────────
-// One small place for what the dashboard remembers on this device about
-// how a viewer left it: section heights, the boxes of the last visit, the
-// scroll place a reload returns to (hivecommons/hive#27640). Loaded before
-// the page is parsed, so a preference can shape the first paint.
-//
-//   hivePrefs.get(key, fallback)        the stored JSON value, or fallback
-//   hivePrefs.set(key, value)           store a JSON value; null removes it
-//   hivePrefs.text(key)                 the stored text as it is, '' if none
-//   hivePrefs.session.get / set / text  the same, for this tab only
-//
-// The first three keep across restarts, upgrades and browser reloads
-// (localStorage); session values last as long as the tab (sessionStorage),
-// which is right for "where was I" and wrong for a setting. Storage that is
-// denied or full (private mode, quota) never throws: get answers the
-// fallback and set answers false. Keys are the caller's; use a
-// 'hive.dashboard.' prefix and keep a version field inside the value.
+// What this device remembers of how a viewer left the dashboard
+// (hivecommons/hive#27640): hivePrefs.get(key, fallback), .set(key, value)
+// (null removes it), .text(key), and .session with the same three for this
+// tab only. Loaded before the page is parsed, so a preference can shape the
+// first paint. Storage that is denied or full never throws: get answers the
+// fallback and set answers false. Use a 'hive.dashboard.' prefix and keep a
+// version field inside the value.
 var hivePrefs = (function() {
   function make(pick) {
     function area() { try { return pick(); } catch (e) { return null; } }
@@ -10855,13 +10806,9 @@ var hivePrefs = (function() {
   return prefs;
 })();
 // ── View level before the first paint ───────────────────────────────
-// The view level (beginner, intermediate, advanced) and the hive's level
-// decide which controls show (js/experience.js, css/experience.css). They
-// are only known once the first status frame arrives, which on a busy hive
-// takes tens of seconds; until then the page stood at level 1 and the
-// beginner view whoever was looking (hivecommons/hive#27779). This puts the
-// answer of the last visit on the document before anything is drawn. The
-// first status frame confirms or corrects it.
+// The view level and the hive's level decide which controls show
+// (js/experience.js) and are only known with the first status frame. Until
+// then the answer of the last visit stands (hivecommons/hive#27779).
 (function() {
   var last = hivePrefs.get('hive.dashboard.experienceLast', null);
   if (!last || typeof last !== 'object' || last.v !== 1) return;
@@ -10874,10 +10821,8 @@ var hivePrefs = (function() {
   root.setAttribute('data-xp-tier', last.tier);
 })();
 // ── One section at a time: boot ─────────────────────────────────────
-// The dashboard can show one section on screen at a time instead of one long
-// page (hivecommons/hive#27845). It is a setting of this browser, off unless
-// the viewer turned it on (Settings, Appearance, or the button in the page
-// header). This part runs before the sections are parsed, so the first paint
+// The dashboard shows one section on screen at a time (hivecommons/hive#27995)
+// unless the viewer chose the long page in this browser. This part runs before the sections are parsed, so the first paint
 // is already the right layout with the right section: the one the address
 // names, or Overview. js/one-section.js takes over once the page has loaded.
 // Kiosk, pop-out, display and reader views show one thing full screen and
@@ -10904,9 +10849,9 @@ var ONE_SECTION_ADDRESS_ALIASES = {
   'review-pipeline-section': 'review-queue-section',
   'inception-section': 'sessions-section'
 };
-// Pure: true when the stored value says the layout is on.
+// Pure: true unless the stored value is the viewer's choice of the long page.
 function oneSectionPrefOn(value) {
-  return !!value && typeof value === 'object' && value.v === ONE_SECTION_VERSION && value.on === true;
+  return !(value && value.v === ONE_SECTION_VERSION && value.on === false);
 }
 // Pure: the page an address names, before the rest of the script has loaded.
 // An address without a section, one that opens a dialog (#config/...,
@@ -10956,20 +10901,13 @@ function oneSectionMark(page) {
   oneSectionMark(oneSectionBootPage(window.location.hash, hivePrefs.get(ONE_SECTION_LAST_KEY, null)));
 })();
 // ── Fixed-size dashboard sections: boot ─────────────────────────────
-// Every dashboard section is a box of a fixed height whose content scrolls
-// inside it (hivecommons/hive#27640). Data arriving, growing, shrinking or
-// failing therefore never changes the height of the page, so nothing the
-// reader is looking at moves, and a reload can put the page back exactly
-// where it was. This part runs before the sections are parsed, so the first
-// paint already has every box at its final size:
-//   - the recommended height of each section (SECTION_SIZE_DEFAULT_PX) and
-//     the reader's own height where they dragged one (js/section-size.js);
-//   - the boxes as they were when the page was last seen: which sections
-//     were shown, and how tall a collapsed one was. A section that only
-//     appears once its data has loaded is held open as an empty placeholder
-//     until it does, instead of pushing everything below it down later.
-// Kiosk, pop-out, display and reader views show one section full screen and
-// keep their own layout.
+// Every section of the long page is a box of a fixed height whose content
+// scrolls inside it (hivecommons/hive#27640), so arriving data never moves
+// what the reader looks at. This runs before the sections are parsed: the
+// first paint has the recommended heights (SECTION_SIZE_DEFAULT_PX), the
+// reader's own (js/section-size.js), and the boxes of the last visit, a
+// placeholder for a section that only appears with its data included. Kiosk,
+// pop-out, display and reader views keep their own layout.
 var SECTION_SIZE_KEY = 'hive.dashboard.sectionSizes';
 var SECTION_BOX_KEY = 'hive.dashboard.sectionBoxes';
 var SECTION_SIZE_VERSION = 1;
@@ -11074,11 +11012,10 @@ function sectionBoxParse(text) {
   return out;
 }
 // Pure: the style sheet that holds the boxes as they were until the page
-// has its data. `released` lists the sections that no longer need it. A
-// section that was shown is held open at its size whatever hides it for now
-// (no data yet, a feature flag or an experience level not known yet); one
-// that was collapsed keeps its header-only height; one that was not shown
-// stays out. notices is the height of the notices slot above the sections.
+// has its data. `released` lists the sections that no longer need it. One
+// that was shown is held open whatever hides it for now, a collapsed one
+// keeps its header, one that was not shown stays out. notices is the height
+// of the notices slot above the sections.
 function sectionBoxCSS(boxes, released, notices) {
   var css = '', root = 'html.' + SECTION_SIZED_CLASS + ' ';
   Object.keys(boxes || {}).forEach(function(id) {
@@ -11107,12 +11044,8 @@ function sectionSizeStyleEl(id) {
 function sectionSizeStored(key) {
   return hivePrefs.text(key);
 }
-// Heights saved by the first fixed-height sections (hivecommons/hive#27668),
-// which sized the card body inside a section and kept { id: px } under this
-// key. That sizing code is gone (two scroll boxes, one inside the other, and
-// two drag bars were the result of having both); a reader who had dragged a
-// section then keeps the size. Read once, carried into the reader's own
-// sizes, never written.
+// Heights saved by the first fixed-height sections (hivecommons/hive#27668)
+// as { id: px }. Read once into the reader's own sizes, never written.
 var SECTION_SIZE_LEGACY_KEY = 'hive.dashboard.section-heights';
 var SECTION_SIZE_MIGRATED_KEY = 'hive.dashboard.sectionSizesMigrated';
 // What a section has around its card body: the card's padding and borders,
@@ -11407,24 +11340,13 @@ function sectionSizeMigrateLegacy() {
   window.addEventListener('hive-ff-change', closeRowMenu);
 })();
 // ── Skin engine boot link (RFC #22969 S-06, ADR-0102) ──
-// Decides which skin this viewer sees and wires <link id="hive-skin-css">.
-//
-// Resolve order (first match wins):
-//   1. ?skin=off            safe mode: the plain default built-in, and the
-//                           stored pick is ignored for this tab.
-//   2. ?skin=<id[@version]> try-on for this tab only; nothing is stored.
-//   3. the per-viewer pick  localStorage hive.skin.selected.<hive id>, one
-//                           pick per person per device (the same shape the
-//                           layout snapshot uses).
-//   4. the hive default     what the server-rendered /api/theme.css link
-//                           already carries (dashboard.skin, else the theme
-//                           selection), which itself defaults to the
-//                           built-in hive/hive. Nothing to do at boot.
-//
-// The script runs in the early render-blocking block, so a non-default pick
-// is applied before first paint — no flash of the default look. A pick that
-// fails to load falls back to the default and clears itself, so a removed or
-// renamed skin can never leave the page unstyled.
+// Wires <link id="hive-skin-css"> to this viewer's skin. First match wins:
+//   1. ?skin=off            safe mode: the plain default, for this tab.
+//   2. ?skin=<id[@version]> try-on for this tab; nothing is stored.
+//   3. localStorage hive.skin.selected.<hive id>, one per person per device.
+//   4. the hive default, which the /api/theme.css link already carries.
+// Render-blocking, so there is no flash of the default look. A pick that
+// fails to load falls back to the default and clears itself.
 (function(){
   var SKIN_LINK_ID = 'hive-skin-css';
   var THEME_LINK_ID = 'hive-theme-css';
@@ -11753,11 +11675,8 @@ function sectionSizeMigrateLegacy() {
       <div class="gh-app-desc">This hive cannot create issues or advisory reports. Install the Hive Hub GitHub App on your project; this hive checks every few minutes and will configure itself, or you can paste the Installation ID below.</div>
       <div class="onboarding-guide-tip" id="gh-app-guide-tip"></div>
     </div>
-    <!-- autocomplete=off + name-less: Firefox form history would otherwise
-         offer/refill a stored value and, on Linux, could clear the field on a
-         re-render. Enter also submits (onkeydown) so entry works even if the
-         Set-ID button is obscured (e.g. the ? popover) or its click is flaky in
-         Firefox — matching Safari, where the flow already worked instantly. -->
+    <!-- autocomplete=off and no name: Firefox would refill a stored value, or
+         clear the field on a re-render. Enter submits too. -->
     <input id="gh-app-install-id-input" type="text" inputmode="numeric" placeholder="Installation ID"
       autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
       data-keydown-action="submitGitHubInstallationID" data-prevent="1" data-keys="Enter"
@@ -11774,15 +11693,9 @@ function sectionSizeMigrateLegacy() {
         data-action="toggleInstallIdHint" data-arg-types="e">?</button>
       <span class="gh-idhint-pop" id="gh-app-install-id-hint-pop" role="tooltip"></span>
     </span>
-    <!-- type=button is explicit: with no type a <button> defaults to
-         type=submit, and if this banner were ever wrapped in a form (or Firefox
-         treated an ancestor as one), the click would trigger an implicit submit
-         that navigates/resets the page and clears the input before the handler
-         ran — a Firefox-vs-Safari difference. type=button removes that path.
-         No inline ghost override: this button SUBMITS the typed ID, so it gets
-         the banner's solid primary recipe (.gh-app-btn). The old transparent
-         style made it read as static text — operators typed the ID and never
-         realized a click was required. -->
+    <!-- type=button is explicit: an implicit submit would reload the page and
+         clear the input before the handler ran. Solid primary style: as a ghost
+         button it read as text. -->
     <button type="button" data-action="submitGitHubInstallationID" class="hv-btn btn-primary gh-app-btn" id="gh-app-set-id-btn">Save Installation ID</button>
     <button type="button" data-action="recheckGitHubApp" class="hv-btn btn-primary gh-app-btn" id="gh-app-recheck-btn">Re-check</button>
     <a id="gh-app-install-link" href="" target="_blank" rel="noopener" class="hv-btn btn-primary gh-app-btn">Install GitHub App</a>
@@ -11994,18 +11907,15 @@ function sectionSizeMigrateLegacy() {
       <div class="oc-nav-label">Dashboard</div>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero role="button" tabindex="0" data-ux-tier="beginner" data-action="showYourTurnSection" data-keydown-action="showYourTurnSection" data-keys="Enter, " data-prevent="1" data-stop="1" title="Nothing is in your turn" aria-label="0 in your turn">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
-      <a class="oc-nav-item active" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
+      <a class="oc-nav-item" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
       <a class="oc-nav-item" data-section="runs-section" data-action="ocNavigate" data-arg0="runs-section"><span class="oc-nav-emoji">🏃</span><span class="oc-nav-text">Runs</span><span id="runs-sidebar-badge" class="oc-nav-count" style="display:none"></span></a>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span></a>
     </div>
     <div class="oc-nav-group" id="collaborate-nav-group">
       <div class="oc-nav-label">Collaborate</div>
-      <!-- Expandable rows (#nav-expand): each row keeps its flat navigation
-           link and badge, and a disclosure button beside it reveals that
-           section's children. Children load lazily on first expand and
-           collapse on every fresh render; the expanded state is never
-           persisted. The body is filled by ocNavRenderChildren() in
-           sidebar.js. -->
+      <!-- Expandable rows (#nav-expand): a disclosure button beside the link
+           shows the section's children, loaded on first expand by
+           ocNavRenderChildren() in sidebar.js. Never persisted. -->
       <div class="oc-nav-expandable" data-nav-expandable="inbox-section">
         <div class="oc-nav-row">
           <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="inbox-section" data-nav-label="Inbox folders" aria-expanded="false" aria-controls="oc-nav-children-inbox-section" aria-label="Show Inbox folders" title="Show Inbox folders"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▼</span></button>
@@ -12066,13 +11976,8 @@ function sectionSizeMigrateLegacy() {
       <div class="oc-tree-children" id="oc-agent-tree-body">
         <div id="oc-agent-qe-chips" class="oc-qe-chips" role="group" aria-label="Filter agents by queue effect"></div>
         <div id="oc-agent-tree">
-          <!-- Agent items rendered dynamically by ocUpdateSidebarAgents().
-               That renderer also draws the Clanker rows: one expandable
-               person+role row (×N) whose disclosure lists each live instance
-               (live relay or external presence) and, under it, the items that
-               instance is working on right now, plus quiet "unregistered"
-               rows for grants with no live instance. No Clanker markup is
-               static here because every row is live connection state. -->
+          <!-- Agent and Clanker rows are drawn by ocUpdateSidebarAgents(): they
+               are live connection state, so none are in the markup. -->
         </div>
         <div class="oc-agent-actions" aria-label="Agent actions">
           <button type="button" class="hv-btn btn-primary btn-sm oc-agent-add-btn" data-action="openAddAgentDialog" title="Add a new agent from a template or from scratch">＋ Add agent</button>
@@ -12236,13 +12141,8 @@ function sectionSizeMigrateLegacy() {
     </div>
     <div class="oc-topbar-right">
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action feedback-bug-btn" id="feedback-bug-btn" data-action="openFeedbackModal" data-arg0="submit" title="Report a bug or request a feature" aria-label="Report a bug or request a feature"><span class="nav-chip__icon" aria-hidden="true">🐛</span><span class="feedback-pill" id="feedback-unread-pill" hidden>0</span></button>
-      <!-- Theme control: one segmented group, two independent buttons. The
-           glyph button (#oc-theme-btn) toggles light/dark on a single click
-           and never opens the menu; the adjacent chevron button
-           (#oc-theme-menu-btn, or ArrowDown) opens the dropdown. The menu
-           carries a single light/dark switch plus the View (experience),
-           Coach and Skins entries that used to be standalone nav chips, so
-           the bar stays uncluttered. -->
+      <!-- Theme control: the glyph button toggles light/dark, the chevron button
+           (or ArrowDown) opens the menu with View, Coach and Skins. -->
       <div id="oc-theme-menu-wrap">
         <button type="button" class="nav-chip nav-chip--icon nav-chip--action layout-toggle" id="oc-theme-btn" data-ux-tier="beginner" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode"><span class="theme-menu-glyph" aria-hidden="true">☾</span></button>
         <button type="button" class="nav-chip nav-chip--icon nav-chip--action theme-menu-open" id="oc-theme-menu-btn" data-ux-tier="beginner" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-theme-menu" title="Theme and view menu" aria-label="Theme and view menu"><span class="theme-menu-caret" aria-hidden="true">▾</span></button>
@@ -12254,17 +12154,10 @@ function sectionSizeMigrateLegacy() {
           </button>
           <div class="avatar-menu-divider"></div>
           <div class="avatar-menu-label">View and look</div>
-          <!-- View (experience) tier: all three levels stay visible at once
-               so the control reads as a choice rather than a current value.
-               The container keeps the #oc-xp-tier id (hidden until a status
-               frame resolves a layer, and hidden by the getting-started gate)
-               so the existing hide rules keep working. Each option is a
-               role="radio" button in a three-cell segmented grid; a cell never
-               grows past its third of the menu width, so a long label (the
-               "Full console" advanced name at ACMM L6) ellipsizes inside its
-               own cell instead of inking over its neighbour. The titles repeat
-               the full label for the ellipsized cases. experience.js renders
-               the selected state and the "Full console" advanced label. -->
+          <!-- View level: a role="radio" button per level in a three-cell grid. A
+               long label ellipsizes in its own cell and its title has it in full.
+               #oc-xp-tier stays hidden until a status frame resolves a layer;
+               experience.js renders the state and the "Full console" label. -->
           <div class="avatar-menu-xp" id="oc-xp-tier" hidden>
             <div class="xp-tier-segmented" role="radiogroup" aria-label="View level" aria-describedby="oc-xp-tier-caption" title="Experience layer for this hive. Layers change what you see, never what you may do.">
               <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner" title="Beginner">Beginner</button>
@@ -12294,11 +12187,8 @@ function sectionSizeMigrateLegacy() {
       <button type="button" class="nav-chip nav-chip--status nav-chip--attention oc-waiting-on-you" id="oc-waiting-on-you" data-action="showYourTurn" data-arg0="all" data-count="0" title="Nothing is in your turn" aria-label="0 in your turn — show in the activity monitor" hidden><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Your turn · 0</span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--ok oc-meeting-indicator" id="oc-meeting-indicator" data-action="calendarIndicatorClick" data-target="" aria-label="Not in a meeting" hidden><span class="nav-chip__label"></span></button>
       <span class="nav-chip nav-chip--status nav-chip--ok oc-health-badge" id="oc-health"><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Health OK</span></span>
-      <!-- Help menu: mirrors the sidebar Help group (#help-nav-group) with the
-           same labels and targets. It reuses the account menu's .avatar-menu
-           dropdown. Ask Hive starts hidden and is shown by askShowHelpItems()
-           only once the Ask panel is built (ask_enabled on). It is the only
-           top bar entry to the Ask panel; the header has no Ask button. -->
+      <!-- Help menu: the same entries as the sidebar's #help-nav-group. Ask Hive
+           is shown by askShowHelpItems() once the Ask panel is built. -->
       <div id="oc-help-menu-wrap">
         <button type="button" class="nav-chip nav-chip--primary" id="welcome-topbar-btn" data-action="toggleHelpMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-help-menu" title="Help: Getting started, Ask Hive, Docs, FAQ, Report an issue" aria-label="Help menu"><span class="nav-chip__icon" aria-hidden="true">?</span><span class="nav-chip__label">Help</span><span class="nav-chip__caret" aria-hidden="true">▾</span></button>
         <div id="oc-help-menu" class="avatar-menu" role="menu" aria-label="Help" hidden>
@@ -12310,10 +12200,7 @@ function sectionSizeMigrateLegacy() {
         </div>
       </div>
       <div id="oc-gh-avatar-wrap" hidden>
-        <!-- The avatar sits inside a real <button>: iOS Safari only synthesises
-             a click from a tap on interactive elements, so a bare <img> with a
-             delegated document click handler never opened the menu on phones.
-             The button also gives the menu a keyboard-focusable trigger. -->
+        <!-- A real <button>: iOS Safari makes no click from a tap on a bare <img>. -->
         <button type="button" id="oc-gh-avatar-btn" class="oc-gh-avatar-btn" data-action="toggleGHUserMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-gh-user-menu" aria-label="GitHub account menu">
           <img id="oc-gh-avatar" class="nav-chip nav-chip--icon" src="" alt="" title="GitHub account menu" aria-label="GitHub account menu">
         </button>
@@ -12335,10 +12222,8 @@ function sectionSizeMigrateLegacy() {
                profile gets a menu entry instead, populated by showGHAuthState()
                once the signed-in login is known. -->
           <a href="#" id="oc-gh-menu-profile" class="avatar-menu-item" target="_blank" rel="noopener noreferrer" hidden>GitHub profile ↗</a>
-          <!-- Shortcut back to the hub's My Hives list (#9696), for users who
-               switch between several hives. Hidden until /api/config reports a
-               my_hives_url, which the server leaves empty on a standalone hive
-               with no hub link; renderMyHivesMenuItem() wires it up. -->
+          <!-- Back to the hub's My Hives list (#9696). Hidden until /api/config
+               reports a my_hives_url (renderMyHivesMenuItem). -->
           <a href="#" id="oc-gh-menu-my-hives" class="avatar-menu-item" target="_blank" rel="noopener noreferrer" hidden>My hives ↗</a>
           <a href="/api/docs" target="_blank" class="avatar-menu-item">API Docs ↗</a>
           <button class="avatar-menu-item" type="button" data-action="openFeedbackModal" data-arg0="submit">Feedback</button>
@@ -12546,12 +12431,8 @@ function sectionSizeMigrateLegacy() {
           <div class="kb-stat" data-action="acmmShowOverallDialog" style="cursor:pointer"><div class="val" id="acmm-overall-level">--</div><div class="lbl" id="acmm-lbl-overall">Overall ACMM</div></div>
           <div class="kb-stat" data-action="acmmShowAllCriteriaDialog" style="cursor:pointer"><div class="val" id="acmm-criteria-ratio">--</div><div class="lbl" id="acmm-lbl-criteria">Criteria Passed</div></div>
         </div>
-        <!-- #5822: the selector carried BOTH display:none and display:flex in one
-             style attribute. The later declaration wins, so it rendered visible —
-             holding only the "All (aggregate)" chip — until the first evaluation
-             response let acmmRenderCard hide it. Only display:none belongs here;
-             the flex layout arrives with the display:flex the renderer sets when
-             there is actually something to select. -->
+        <!-- #5822: only display:none belongs here; the renderer sets display:flex
+             when there is something to select. -->
         <div id="acmm-repo-selector" style="display:none;margin-top:var(--sp-4);font-size:var(--fs-sm);align-items:center;gap:var(--sp-3);flex-wrap:wrap">
           <span class="muted">Repo:</span>
           <button data-action="gh2" id="acmm-repo-btn-all" class="hv-btn repo-chip-btn btn-secondary">All (aggregate)</button>
@@ -14238,6 +14119,9 @@ function sectionSizeMigrateLegacy() {
       });
     })();
     const DASHBOARD_BACKGROUND_CONCURRENCY = 2;
+    // A job still running after this gives its slot back: two requests that a
+    // restart left hanging must not stop every other refresh (#28040).
+    const DASHBOARD_BACKGROUND_JOB_MAX_MS = 60000;
     const DASHBOARD_IDLE_TIMEOUT_MS = 1000;
     const DASHBOARD_YIELD_MS = 32;
     const DASHBOARD_BACKGROUND_DELAY_MS = 350;
@@ -14325,7 +14209,12 @@ function sectionSizeMigrateLegacy() {
         if (!job) return;
         job.running = true;
         _dashboardBackgroundRunning++;
+        let done = false;
+        const overdue = setTimeout(function() { finished(); job.resolve(); }, DASHBOARD_BACKGROUND_JOB_MAX_MS);
         function finished() {
+          if (done) return;
+          done = true;
+          clearTimeout(overdue);
           _dashboardBackgroundJobs.delete(job.key);
           _dashboardBackgroundRunning--;
           if (typeof oneSectionRan === 'function') oneSectionRan(job.key);
@@ -15119,6 +15008,10 @@ function sectionSizeMigrateLegacy() {
     // A cold load has no count yet: the pill starts as a skeleton (no "0"),
     // and navCountBind clears data-ham-skeleton on the first real payload.
     const STAGE_TRACKER_HEADER_COUNT_HTML = '<span id="activity-monitor-header-badge" class="badge-count ham-header-count" data-zero data-ham-skeleton="1" title="Open items in the hive activity monitor" aria-label="Loading open items"></span>';
+    // Produced, Moving and Merged (hivecommons/hive#28085), filled by
+    // js/tracker-flow.js. In the header, not the body, so a collapsed monitor
+    // still shows them.
+    const STAGE_TRACKER_HEADER_FLOW_HTML = '<span id="activity-monitor-flow" class="ham-flow" role="group" aria-label="Produced, moving and merged"></span>';
     // Display controls (hivecommons/hive#15929): the overlay
     // stageTrackerDisplayControlsInit() appends to the body in display mode
     // only. Full screen and Keep awake are explicit clicks; their disabled /
@@ -15181,7 +15074,7 @@ function sectionSizeMigrateLegacy() {
       'logs-section': { title: '📋 Agent Logs', summary: 'logs' },
       'agents-section': { title: '🎛 Control panel', summary: '0 running / 0 total' },
       'agent-activity-section': { title: '📡 Activity', summary: '0 working / 0 total' },
-      'activity-monitor-section': { title: '📍 Hive activity monitor', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML },
+      'activity-monitor-section': { title: '📍 Hive activity monitor', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML, badgeHtml: STAGE_TRACKER_HEADER_FLOW_HTML },
       'faq-section': { title: '❓ FAQ', summary: 'questions' },
     });
     // Section help marks (#10915). Each entry's help sentence is word for word
@@ -31096,7 +30989,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        request still on the wire) is a different thing drawn on the chevron;
        this badge appears once the server has recorded the action. */
     const STAGE_TRACKER_ACTED_LABELS = {
-      approve: 'Approve', 'give-direction': 'Give direction', 'close-superseded': 'Close as superseded', wontfix: "Close as won't-fix", 'close-read': 'Closed', 'close-issue': 'Close issue', 'release-filed-for-help': 'Let the filer work on it', 'give-back-to-agents': 'Give it back to agents',
+      approve: 'Approve', 'give-direction': 'Give direction', 'close-superseded': 'Close as superseded', wontfix: "Close as won't-fix", 'close-read': 'Closed', 'close-issue': 'Close issue', 'release-filed-for-help': 'Let the filer work on it', 'give-back-to-agents': 'Give it back to agents', 'owner-will-do': 'I will do it',
       'let-hive-decide': 'Let hive decide', hold: 'Hold', release: 'Release hold', 'accept-triage': 'Accept triage', 'mark-needs-human': 'Mark needs-human',
       'queue-merge': 'Approve and let hive merge', 'merge-now': 'Merge PR…', 'allow-ci': 'Allow CI to run',
       adopt: STAGE_TRACKER_ADOPT_LABEL, 'adopt-now': STAGE_TRACKER_ADOPT_LABEL, reroute: 'Reroute to another clanker', 'release-queue': 'Release to the fix queue', 'confirm-sentinel': 'Confirm safe',
@@ -31245,16 +31138,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // ---- working or waiting, said by the chevron itself (Simple row) ----
     const STAGE_TRACKER_WORK_WORKING = 'working';
     const STAGE_TRACKER_WORK_WAITING = 'waiting';
+    // Nobody is named on it, and it is not idle either: its checks or a review
+    // are running, or it was just pushed (work.moving). It is not dimmed.
+    const STAGE_TRACKER_WORK_MOVING = 'moving';
     // Pure: the server's answer for this chevron, or null without the field (an
     // older server) or on a row on hold or blocked.
     function stageTrackerWorkAnswer(item, review) {
       const w = item && item.work && (review ? item.work.review : item.work);
       return !w || stageTrackerParkedWord(item) ? null : w;
     }
-    // Pure: 'working', 'waiting', or '' when there is no answer.
+    // Pure: 'working', 'moving', 'waiting', or '' when there is no answer.
     function stageTrackerWorkState(item, review) {
       const w = stageTrackerWorkAnswer(item, review);
-      return !w ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : STAGE_TRACKER_WORK_WAITING;
+      return !w ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : w.moving ? STAGE_TRACKER_WORK_MOVING : STAGE_TRACKER_WORK_WAITING;
     }
     // The face of whoever is working, as the Claimed chevron draws its holder;
     // '' when nobody is, or when the server named nobody.
@@ -31319,15 +31215,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const lasting = since && since !== 'now' ? ', for ' + since : '';
       if (review) return w.active ? 'Reviewing it now: ' + who + lasting + '.' : stageTrackerReviewIdleLine(w, since);
       const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
-      if (w.active) return 'Working on it now: ' + who + lasting + '.' + last;
+      // The server's sentence on what happens next and when (work.next).
+      const nextText = String(w.next || '').trim().replace(/\.$/, '');
+      const next = nextText ? ' ' + nextText.charAt(0).toUpperCase() + nextText.slice(1) + '.' : '';
+      if (w.active) return 'Working on it now: ' + who + lasting + '.' + last + next;
       const draft = (Array.isArray(item.modifiers) ? item.modifiers : []).indexOf('draft') >= 0 ? 'Draft. ' : '';
+      const moving = String(w.moving || '').trim();
+      const lead = moving ? 'Moving: ' + moving + '. ' : '';
+      // The push is already what a just-pushed row says it is moving by.
+      const tail = (moving.indexOf('pushed ') === 0 ? '' : last) + next;
       // The server names who or what it waits for (work.waiting_for); without
       // a name the general sentence stands.
       const forWhat = String(w.waiting_for || '').trim().replace(/\.$/, '');
-      if (w.idle !== 'no-push') return draft + (forWhat ? 'Waiting for ' + forWhat + '.' : 'Waiting for a worker: no one is working on this.') + last;
+      if (w.idle !== 'no-push') return lead + draft + (forWhat ? 'Waiting for ' + forWhat + '.' : 'Waiting for a worker: no one is working on this.') + tail;
       // A push made since the worker took it: held, but gone quiet.
       const moved = push && Date.parse(w.last_push_at) > Date.parse(w.since || '');
-      return draft + 'Waiting on ' + who + ': held' + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
+      return lead + draft + 'Waiting on ' + who + ': held' + (since ? ' for ' + since : '') + (moved ? '.' + tail : ' with no push.' + next);
     }
     // Pure: why nobody is reviewing, in one line.
     function stageTrackerReviewIdleLine(w, since) {
@@ -31350,7 +31253,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerWorkMarkHtml(item, nowMs, review) {
       const line = stageTrackerWorkLine(item, nowMs, review);
       if (!line) return '';
-      const active = !!(review ? item.work.review : item.work).active;
+      // A row that is moving does not look idle.
+      const w = review ? item.work.review : item.work;
+      const active = !!(w.active || w.moving);
       return `<span class="ham-work-mark ${active ? 'ham-work-active' : 'ham-work-idle'}" role="img" aria-label="${esc(line)}"></span>`;
     }
     /* ---- Workflow-model columns (hivecommons/hive#17620, RFC phase 2) -----
@@ -31665,7 +31570,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // Row-menu action id each ledger action was submitted under, so the
     // option the owner just took is not offered back to them.
-    const STAGE_TRACKER_ACTED_OPTION_ID = { 'let-hive-decide': 'decide:delegate', approve: 'decide:approve', 'give-direction': 'decide:direction', 'close-superseded': 'decide:close-superseded', wontfix: 'decide:close-wontfix', 'close-read': 'decide:close-read', 'close-issue': 'decide:close-issue', 'release-filed-for-help': 'decide:release-filed-for-help', 'give-back-to-agents': 'decide:give-back-to-agents', 'accept-triage': 'accept-triage', hold: 'hold', 'merge-now': 'decide:merge-now', 'queue-merge': 'decide:queue-merge', 'allow-ci': 'decide:allow-ci', 're-author': 'decide:adopt', adopt: 'decide:adopt', 'adopt-now': 'decide:adopt-now', reroute: 'decide:reroute', 'release-queue': 'decide:release-queue' };
+    const STAGE_TRACKER_ACTED_OPTION_ID = { 'let-hive-decide': 'decide:delegate', approve: 'decide:approve', 'give-direction': 'decide:direction', 'close-superseded': 'decide:close-superseded', wontfix: 'decide:close-wontfix', 'close-read': 'decide:close-read', 'close-issue': 'decide:close-issue', 'release-filed-for-help': 'decide:release-filed-for-help', 'give-back-to-agents': 'decide:give-back-to-agents', 'owner-will-do': 'decide:owner-will-do', 'accept-triage': 'accept-triage', hold: 'hold', 'merge-now': 'decide:merge-now', 'queue-merge': 'decide:queue-merge', 'allow-ci': 'decide:allow-ci', 're-author': 'decide:adopt', adopt: 'decide:adopt', 'adopt-now': 'decide:adopt-now', reroute: 'decide:reroute', 'release-queue': 'decide:release-queue' };
     // Pure: what the owner can still do when their action changed nothing
     // (no-op) or the item has not moved (stuck): the enabled options from
     // the row's decision_needed payload, minus the one just taken.
@@ -33355,11 +33260,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SIMPLE_IN_BATCH = 'testing in batch';
     // The fact of a pull request that waits for one of its base's refresh
     // slots (simpleFactTrainSlot), what the chevron says for it when the row
-    // has no place in a train, and how the fact of the one that holds a slot
-    // opens (simpleFactRefreshing: "refreshing onto v6").
+    // has no place in a train, and what the fact of the one that holds a slot
+    // contains (stageTrackerRerunWords: "CI re-running on latest v6").
     const STAGE_TRACKER_SIMPLE_SLOT = 'waits for merge train slot';
-    const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting for a refresh slot';
-    const STAGE_TRACKER_SIMPLE_REFRESHING = 'refreshing onto ';
+    const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting its turn';
+    const STAGE_TRACKER_SIMPLE_REFRESHING = ' latest ';
     // Pure: where a row that waits for a refresh slot stands among the pull
     // requests waiting for one on its base, and for how long it has waited:
     // "4th for the refresh slot on v6 · waiting 23h." From the row's ticket
@@ -33496,7 +33401,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // the soak left, that it holds the base's refresh slot, its place in its
       // train, or that it waits for a refresh slot (hivecommons/hive#27656).
       const said = String(state.fact || '');
-      const queued = word ? '' : said.indexOf(STAGE_TRACKER_SIMPLE_REFRESHING) === 0 ? said
+      const queued = word ? '' : said.indexOf(STAGE_TRACKER_SIMPLE_REFRESHING) > 0 ? said
         : place ? stageTrackerOrdinal(place) : said === STAGE_TRACKER_SIMPLE_SLOT ? STAGE_TRACKER_SIMPLE_SLOT_WORDS : '';
       const fact = soak || queued;
       return (word || state.stage) + (fact ? ' · ' + fact : '');
@@ -33632,7 +33537,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     //   Merge queue · testing in batch  a merge train pull request is testing
     //                         it together with other pull requests
-    //   Merge queue · refreshing onto v6  it holds the base's refresh slot
+    //   Merge queue · CI re-running on latest v6  it holds the base's refresh slot
     //   Merge queue · waiting for a refresh slot  every slot of the base is in
     //                         use and the row has no place in a train
     // opts: age (a claim's), claim (what its holder has shown, in place of the
@@ -33671,7 +33576,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };
       if (state.claim) return { words: stage + ' · ' + state.claim, parked: '', reasons: dropped(state.claim).concat(!fact && state.why ? [String(state.why)] : [], seat) };
       // Why the pull request is in progress, whether or not anybody is on it.
-      if (stage === STAGE_TRACKER_SIMPLE_PR && state.word && fact !== STAGE_TRACKER_SIMPLE_STUCK) return { words: stage + ' · ' + state.word, parked: '', reasons: (why ? [why] : []).concat(seat) };
+      // A draft's checks count stands in for "draft"; the hover still says it is one.
+      const checks = /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : '';
+      if (stage === STAGE_TRACKER_SIMPLE_PR && state.word && fact !== STAGE_TRACKER_SIMPLE_STUCK) return { words: stage + ' · ' + (state.word === 'draft' && checks || state.word), parked: '', reasons: (why ? [why] : []).concat(seat) };
       const waiting = opts.work === 'waiting';
       let name = stage, said = '';
       if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.claim || opts.age || '';
@@ -33679,6 +33586,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (stage === STAGE_TRACKER_SIMPLE_PR) {
         name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
         if (waiting) said = stageTrackerSimpleWaitWords(state, opts.now);
+        else said = checks;
       }
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
       // Who holds a claim, what it last showed and when it ends, whole.
@@ -33993,7 +33901,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // What happened, by the action the server says it took.
     const STAGE_TRACKER_SIMPLE_OUTCOMES = {
       approved: 'approved', 'queued-for-merge': 'approved, merging', merged: 'merged', 'rebase-queued': 'approved, rebasing first', 'sentinel-confirmed': 'approved', 'triage-accepted': 'approved',
-      adopted: 'sent back for rework', directed: 'sent back for rework', dispatched: 'sent back for rework', closed: 'closed', 'released-to-queue': 'sent back for rework',
+      adopted: 'sent back for rework', directed: 'sent back for rework', dispatched: 'sent back for rework', closed: 'closed', 'released-to-queue': 'sent back for rework', 'given-back-to-agents': 'handed to an agent', 'owner-will-do': 'waiting for you: you said you will do this',
       recommended: 'left to you', refused: 'left to you', 'no-effect': 'left to you', 'noop-already-applied': 'already done', 'decided-each': 'decided for each PR',
     };
     // The rules whose outcome is already one plain sentence (the early-stage
@@ -38386,12 +38294,28 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (sec < 60) return sec + 's';
       return typeof stageTrackerShortAgo === 'function' ? stageTrackerShortAgo(ageMs) : '';
     }
+    // The one statement on how old the board is (hivecommons/hive#28040): the
+    // age of the data on screen, or that it is not updating. "" with no data.
+    // After a failed draw the rows are older than the payload in hand, so the
+    // age is that of the last payload that was drawn (_stageTrackerShownAt).
+    function stageTrackerFreshWords(d, nowMs, pollError) {
+      const at = Date.parse((typeof _stageTrackerShownAt === 'string' && _stageTrackerShownAt) || (d && d.generated_at) || '') || 0;
+      if (!at) return '';
+      const age = stageTrackerFreshAgeText(at, nowMs);
+      if (!pollError) return 'updated ' + age + ' ago';
+      return 'not updating: ' + (stageTrackerSignedOut(pollError) ? 'sign in again' : 'retrying') + ' · data from ' + age + ' ago';
+    }
+    function stageTrackerSignedOut(pollError) { return pollError === 'HTTP 401' || pollError === 'HTTP 403'; }
+    function stageTrackerFreshLineHtml(d, nowMs) {
+      const failing = typeof _stageTrackerPollError === 'string' ? _stageTrackerPollError : '';
+      return (failing ? '' : '<span class="ham-fresh-dot" aria-hidden="true">●</span> ') + esc(stageTrackerFreshWords(d, nowMs, failing));
+    }
     function stageTrackerFreshHtml(d, nowMs) {
       const at = Date.parse((d && d.generated_at) || '') || 0;
       if (!at) return '';
       const density = typeof stageTrackerDensity === 'function' ? stageTrackerDensity() : 'compact';
       const comfortable = density === 'comfortable';
-      return `<div class="ham-fresh" aria-live="off"><span class="ham-fresh-age"><span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, nowMs))} ago</span><span class="ham-density" role="group" aria-label="Row density"><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-compact" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" data-ham-density-opt="compact" aria-pressed="${comfortable ? 'false' : 'true'}" title="Compact rows (default)">Compact</button><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-comfortable" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" data-ham-density-opt="comfortable" aria-pressed="${comfortable ? 'true' : 'false'}" title="Comfortable rows: larger text and taller actions">Comfortable</button></span><button type="button" class="ham-fresh-pull" data-action="hamFreshRefresh" title="Refresh the activity monitor now">pull to refresh</button></div>`;
+      return `<div class="ham-fresh" aria-live="off"><span class="ham-fresh-age">${stageTrackerFreshLineHtml(d, nowMs)}</span><span class="ham-density" role="group" aria-label="Row density"><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-compact" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" data-ham-density-opt="compact" aria-pressed="${comfortable ? 'false' : 'true'}" title="Compact rows (default)">Compact</button><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-comfortable" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" data-ham-density-opt="comfortable" aria-pressed="${comfortable ? 'true' : 'false'}" title="Comfortable rows: larger text and taller actions">Comfortable</button></span><button type="button" class="ham-fresh-pull" data-action="hamFreshRefresh" title="Refresh the activity monitor now">pull to refresh</button></div>`;
     }
     function hamFreshRefresh() {
       if (typeof fetchStageTracker === 'function') fetchStageTracker();
@@ -38429,11 +38353,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // arriving or leaving, so nothing flashes (stageTrackerViewSignature).
     var _stageTrackerViewSig = '';
 
-    // "updated 12s ago · cache" — re-stamped every STAGE_TRACKER_CLOCK_MS
-    // without a fetch; amber once the payload is older than two TTLs or
-    // once the poll itself is failing (pollError = short reason, '' = ok).
-    // A failing poll also demotes "fresh" to "cache": the payload was built
-    // for a request long gone, and the server has not answered since.
+    // "updated 12s ago" — re-stamped every STAGE_TRACKER_CLOCK_MS without a
+    // fetch; amber once the payload is older than two TTLs or once the poll
+    // itself is failing (pollError = short reason, '' = ok). Where the server
+    // took the payload from (fresh, cache, or stale while it rebuilds) is not
+    // the page's own state, so it is in the hover only.
     function stageTrackerUpdatedHtml(d, nowMs, pollError, pollErrorSinceMs) {
       const at = Date.parse((d && d.generated_at) || '') || 0;
       if (!at) return '';
@@ -38442,24 +38366,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const failing = !!pollError;
       const countsStale = d.open_counts_stale_reason;
       const stale = !!countsStale || failing || (ttlMs > 0 && ageMs > 2 * ttlMs);
-      const source = failing ? 'cache' : (d.source || 'cache');
-      const src = source === 'fresh' ? 'built for this request' : 'from the server cache';
-      const failTip = failing ? '. Polling is failing (' + pollError + (pollErrorSinceMs ? ', since ' + agentNowClockTime(pollErrorSinceMs, nowMs) : '') + '): the dashboard keeps showing this payload until the server answers again' : '';
-      const failTag = failing ? ` · <span class="ham-poll-failing">poll failing (${esc(pollError)})</span>` : '';
-      return `<span class="ham-updated${stale ? ' ham-stale' : ''}" title="${esc('Payload built ' + agentNowClockTime(at, nowMs) + ' ' + src + (ttlMs ? '; the server rebuilds it at most every ' + Math.round(ttlMs / 1000) + 's and makes no GitHub call per request' : '') + failTip + (countsStale ? '. ' + countsStale : ''))}">updated ${esc(stageTrackerShortAgo(ageMs) === 'now' ? Math.floor(ageMs / 1000) + 's' : stageTrackerShortAgo(ageMs))} ago · ${countsStale ? 'counts stale' : esc(source)}${failTag}</span>`;
-    }
-    // The ADR-0025 central stage engine's status strip: mode and admission
-    // anomalies (governor.labels.stage.engine.mode). Hover text on the
-    // items only, per the tracker hover rules.
-    function stageTrackerEngineHtml(d) {
-      const e = d && d.engine;
-      if (!e || !e.mode) return '';
-      const anomalies = Number(e.anomalies) || 0;
-      const modeHelp = { shadow: 'shadow: the engine derives and counts but writes nothing (dry run; stage labels are left as found).', enforce: 'enforce: the engine derives and writes; its admission table counts out-of-order transitions.' }[e.mode] || '';
-      return `<span class="ham-engine" data-mode="${esc(e.mode)}">`
-        + `<span class="ham-engine-mode" title="${esc('Central stage engine (ADR-0025). ' + modeHelp + ' ' + (Number(e.derivations) || 0) + ' derivations since start. Settings → Labels → Central stage engine mode.')}">engine ${esc(e.mode)}</span>`
-        + `<span class="ham-engine-anomaly${anomalies ? ' ham-engine-warn' : ''}" title="${esc('Transition anomalies: stage moves the admission table did not expect (stage_transition_anomaly_total).')}">${esc(anomalies)} anomal${anomalies === 1 ? 'y' : 'ies'}</span>`
-        + '</span>';
+      const src = d.source === 'fresh' && !failing ? 'built for this request' : 'from the server cache';
+      const failTip = failing ? '. Not updating (' + pollError + (pollErrorSinceMs ? ', since ' + agentNowClockTime(pollErrorSinceMs, nowMs) : '') + '): the dashboard keeps showing this payload until the server answers again' : '';
+      const words = esc(stageTrackerFreshWords(d, nowMs, pollError));
+      return `<span class="ham-updated${stale ? ' ham-stale' : ''}" title="${esc('Payload built ' + agentNowClockTime(at, nowMs) + ' ' + src + (ttlMs ? '; the server rebuilds it at most every ' + Math.round(ttlMs / 1000) + 's and makes no GitHub call per request' : '') + failTip + (countsStale ? '. ' + countsStale : ''))}">${failing ? `<span class="ham-poll-failing">${words}</span>` : words}${countsStale ? ' · counts incomplete' : ''}</span>`;
     }
     function stageTrackerTickClock() {
       if (typeof stageTrackerRowResultExpire === 'function') stageTrackerRowResultExpire(document, Date.now());
@@ -38468,7 +38378,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const fresh = document.querySelector('.ham-fresh-age');
       if (fresh && _stageTracker) {
         const at = Date.parse(_stageTracker.generated_at || '') || 0;
-        if (at) fresh.innerHTML = `<span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, Date.now()))} ago`;
+        if (at) fresh.innerHTML = stageTrackerFreshLineHtml(_stageTracker, Date.now());
       }
       const el = document.querySelector('#activity-monitor-meta .ham-updated');
       if (!el || !_stageTracker) return;
@@ -38480,10 +38390,125 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!_stageTrackerPollError) _stageTrackerPollErrorSince = Date.now();
       _stageTrackerPollError = reason;
       stageTrackerTickClock();
+      if (!stageTrackerSignedOut(reason)) stageTrackerRetrySoon();
     }
     function stageTrackerPollOk() {
       _stageTrackerPollError = '';
       _stageTrackerPollErrorSince = 0;
+      clearTimeout(_stageTrackerRetryTimer);
+      _stageTrackerRetryTimer = _stageTrackerRetries = 0;
+    }
+    // While the read or the draw fails the page asks again by itself, sooner
+    // than the poll at first, then every last step (hivecommons/hive#28040).
+    const STAGE_TRACKER_RETRY_MS = [2000, 4000, 8000, 15000];
+    var _stageTrackerRetryTimer = 0;
+    var _stageTrackerRetries = 0;
+    function stageTrackerRetrySoon() {
+      if (_stageTrackerRetryTimer) return;
+      const wait = STAGE_TRACKER_RETRY_MS[Math.min(_stageTrackerRetries++, STAGE_TRACKER_RETRY_MS.length - 1)];
+      _stageTrackerRetryTimer = setTimeout(() => {
+        _stageTrackerRetryTimer = 0;
+        if (document.hidden) { _stageTrackerNudgeSkipped = true; return; }
+        fetchStageTracker();
+      }, wait);
+    }
+
+    // ---- Drawing a payload (hivecommons/hive#28040) ----
+    // A payload counts as shown once it is drawn. A draw that threw used to
+    // leave the old rows on screen while the next 304 said "updated 2s ago".
+    var _stageTrackerUndrawn = false;
+    // generated_at of the payload whose rows are on screen.
+    var _stageTrackerShownAt = '';
+    function stageTrackerDraw(d) {
+      try {
+        try { renderStageTracker(d); } catch (err) {
+          console.error('[hive] activity monitor: the board could not be drawn', err);
+          const plain = stageTrackerPlainBoard(_stageTracker, err);
+          renderStageTracker(plain);
+        }
+        _stageTrackerUndrawn = false;
+      } catch (err) {
+        _stageTrackerUndrawn = true;
+        stageTrackerDropGone(_stageTracker);
+        stageTrackerPollFailed('this page could not draw the board');
+        return false;
+      }
+      stageTrackerDrawn();
+      return true;
+    }
+    // The server confirmed the payload in hand. One that could not be drawn is
+    // drawn again first; only drawn rows are up to date.
+    function stageTrackerDrawn() {
+      if (_stageTrackerUndrawn) { stageTrackerDraw(_stageTracker); return; }
+      _stageTrackerShownAt = (_stageTracker && _stageTracker.generated_at) || '';
+      stageTrackerPollOk();
+      stageTrackerTickClock();
+    }
+    // The payload with each row that cannot be drawn replaced by a plain one:
+    // its number, title and stage, without the parts that may be malformed. A
+    // row that fails even so is left out. Both are logged. Throws `err` again
+    // when no single row is the cause.
+    function stageTrackerPlainBoard(d, err) {
+      let found = 0;
+      const items = [];
+      for (const it of (d && Array.isArray(d.items) ? d.items : [])) {
+        let bad = stageTrackerRowFault(it, d);
+        if (!bad) { items.push(it); continue; }
+        found++;
+        console.error('[hive] activity monitor: drew a plain row for ' + (it && it.repo) + '#' + (it && it.number), bad);
+        const plain = stageTrackerPlainItem(it);
+        bad = plain ? stageTrackerRowFault(plain, d) : bad;
+        if (bad) console.error('[hive] activity monitor: left the row out', bad); else items.push(plain);
+      }
+      if (!found) throw err;
+      return Object.assign({}, d, { items });
+    }
+    function stageTrackerPlainItem(it) {
+      if (!it || typeof it !== 'object' || !it.repo || !Number(it.number)) return null;
+      const out = {};
+      for (const k of Object.keys(it)) if (it[k] === null || typeof it[k] !== 'object') out[k] = it[k];
+      return Object.assign(out, { repo: String(it.repo), title: String(it.title || ''), modifiers: [], linked_prs: [] });
+    }
+    // What a row throws on its way through the filters, the sort and the row
+    // itself, on its own; null when it draws.
+    function stageTrackerRowFault(it, d) {
+      try {
+        const nowMs = Date.now(), stages = d.stages || [], one = Object.assign({}, d, { items: [it] });
+        const f = stageTrackerNormalizeFilter(_stageTrackerFilter);
+        (it.linked_prs || []).forEach(lp => stageTrackerItemKey(stageTrackerLinkedPRItem(it, lp)));
+        stageTrackerMergeState(one, null);
+        stageTrackerColMap([it], stages);
+        stageTrackerTerminalView(one, nowMs);
+        const ctx = Object.assign({}, _stageTrackerFilterCtx, {
+          nowMs, stages, moves: {}, viewerLogin: window._hiveGitHubLogin || '', workflows: d.workflows || null,
+          workers: stageTrackerWorkers(window._lastStatus), events: _stageTrackerEvents, noteTuck: stageTrackerNoteTuckSetting(),
+          sharedPRs: stageTrackerSharedPRs([it]), items: [it], starred: _hamStars,
+        });
+        for (const only of [f, { attention: true }, stageTrackerDefaultFilter()]) stageTrackerVisible([it], only, ctx);
+        stageTrackerSort([it, it], stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows });
+        stageTrackerRowCount([it], ctx);
+        stageTrackerLabelFacets([it], f, 0, _hamStars, ctx);
+        const simple = stageTrackerSimpleOn();
+        if (simple) { stageTrackerSimpleSort([it, it], [it], f.dir); stageTrackerPRGroups([it]); }
+        (simple ? stageTrackerSimpleRowHtml : stageTrackerRowHtml)(it, stages, Object.assign({}, ctx, { prevRow: null, nextRow: null, trains: 0, trainIndex: {} }));
+        return null;
+      } catch (err) { return err || new Error('unknown'); }
+    }
+    // Rows the server no longer lists leave even when the board cannot be
+    // drawn. A pull request named on another row is still listed.
+    function stageTrackerDropGone(d) {
+      const el = document.getElementById('activity-monitor-panel');
+      if (!el || !d || !Array.isArray(d.items)) return;
+      const listed = new Set();
+      for (const it of d.items) {
+        if (!it) continue;
+        listed.add(stageTrackerItemKey(it));
+        for (const lp of (Array.isArray(it.linked_prs) ? it.linked_prs : [])) if (lp) listed.add(stageTrackerPRKey(lp.repo || it.repo, lp.number));
+      }
+      for (const row of Array.from(el.querySelectorAll('[data-ham-key]'))) {
+        const key = row.getAttribute('data-ham-key') || '';
+        if (/\/(issue|pr)#\d+$/.test(key) && !listed.has(key)) row.remove();
+      }
     }
 
     function renderStageTracker(data, countRefresh = false) {
@@ -38518,7 +38543,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       // The monitor is not on screen (js/one-section.js): the counts, "Your
       // turn" and the toasts stay live, the rows are drawn when it is shown.
-      if (typeof oneSectionDefer === 'function' && oneSectionDefer('activity-monitor-section', 'tracker', () => renderStageTracker())) {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('activity-monitor-section', 'tracker', () => stageTrackerDraw())) {
         oneSectionTrackerCounts(d, nowMs, !!data || countRefresh);
         return;
       }
@@ -38652,13 +38677,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerFreshHtml === 'function' && (attnLine || phoneFresh)) freshHtml = stageTrackerFreshHtml(d, nowMs);
       if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, phoneFresh ? '' : freshHtml));
       if (typeof stageTrackerRenderHealth === 'function') stageTrackerRenderHealth(d);
+      if (typeof stageTrackerRenderFlow === 'function') stageTrackerRenderFlow(d);
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
       if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count, _hamStars, ctx)));
       stageTrackerRenderLabelDialog();
       const meta = document.getElementById('activity-monitor-meta');
-      if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}${phoneFresh ? freshHtml : ''}`);
+      if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}${phoneFresh ? freshHtml : ''}`);
       const foot = document.getElementById('activity-monitor-meta-foot');
       if (foot) setIfChanged(foot, tv ? stageTrackerDisplayMoreHtml(page.more) : page.pages > 1 ? `<span class="ham-count">${esc(counts.showing)}</span>${stageTrackerPagerHtml(page)}` : '');
       let effect = stageTrackerMotionEffect(stageTrackerMotionSetting(), stageTrackerReducedMotion());
@@ -38778,14 +38804,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // starts cold. The server payload and API are untouched.
     const STAGE_TRACKER_CACHE_KEY = 'hive.tracker.payload';
     function stageTrackerCacheSave(text) {
-      try { if (text) sessionStorage.setItem(STAGE_TRACKER_CACHE_KEY, text); } catch (e) { /* private mode / quota */ }
+      try { if (text) sessionStorage.setItem(STAGE_TRACKER_CACHE_KEY, text); } catch (e) {
+        // Too large to keep: the older payload goes too, or a reload would
+        // draw rows the hive dropped since.
+        try { sessionStorage.removeItem(STAGE_TRACKER_CACHE_KEY); } catch (err) { /* private mode */ }
+      }
     }
+    // Older than this, what the tab kept is not drawn after a reload.
+    const STAGE_TRACKER_CACHE_MAX_AGE_MS = 300000;
     function stageTrackerCacheLoad() {
       try {
         const text = sessionStorage.getItem(STAGE_TRACKER_CACHE_KEY);
         if (!text) return null;
         const d = JSON.parse(text);
-        return d && Array.isArray(d.items) ? d : null;
+        if (!d || !Array.isArray(d.items)) return null;
+        return Date.now() - Date.parse(d.generated_at) > STAGE_TRACKER_CACHE_MAX_AGE_MS ? null : d;
       } catch (e) { return null; }
     }
     // True once this tab has loaded its saved filter. A forced re-read (a row
@@ -38809,7 +38842,32 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!next || next.status === 'initializing' || !Array.isArray(next.items)) return true;
       return !!warming && next.items.length < have * STAGE_TRACKER_WARMING_KEEP_RATIO;
     }
+    // A read that has no answer by now is given up, so a request a restart left
+    // hanging frees its place and the next one is asked (hivecommons/hive#28040).
+    const STAGE_TRACKER_READ_TIMEOUT_MS = 45000;
+    // Reads can overlap (the poll, an event, a retry). Only an answer to the
+    // newest one answered so far counts: a late older one is dropped.
+    var _stageTrackerReadSeq = 0;
+    var _stageTrackerReadDone = 0;
+    // A short list from a starting hive is held back this long, then drawn: a
+    // row the hive stopped listing must not stay for a whole warm-up.
+    const STAGE_TRACKER_WARMING_HOLD_MS = 60000;
+    var _stageTrackerHeldSince = 0;
+    // During a rollout two pods answer behind one address. An answer built
+    // before the one on screen is not drawn, unless it keeps coming (a server
+    // clock that was set back).
+    const STAGE_TRACKER_OLDER_MAX = 3;
+    var _stageTrackerOlder = 0;
+    function stageTrackerOlderAnswer(next) {
+      const older = !!_stageTracker && Date.parse(next.generated_at) < Date.parse(_stageTracker.generated_at);
+      _stageTrackerOlder = older ? _stageTrackerOlder + 1 : 0;
+      return older && _stageTrackerOlder <= STAGE_TRACKER_OLDER_MAX;
+    }
     async function fetchStageTracker() {
+      const read = ++_stageTrackerReadSeq;
+      const late = () => { if (read < _stageTrackerReadDone) return true; _stageTrackerReadDone = read; return false; };
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), STAGE_TRACKER_READ_TIMEOUT_MS);
       try {
         const firstLoad = !_stageTrackerFilterLoaded;
         _stageTrackerFilterLoaded = true;
@@ -38818,9 +38876,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (firstLoad) stageTrackerApplyUrlFilter();
         if (firstLoad && typeof hamReloadPlacePage === 'function') hamReloadPlacePage();
         if (firstLoad && typeof dashboardPlacePage === 'function') dashboardPlacePage();
+        if (firstLoad) dashboardSetInterval('stage-tracker-clock', stageTrackerTickClock, STAGE_TRACKER_CLOCK_MS);
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
-        const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
+        const r = await fetch('/api/stage-tracker', Object.assign({ signal: abort.signal }, _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : null));
         if (r.status === 304) {
+          if (late()) return;
           // A 304 carries no body, so take generated_at/source from the headers or the "updated" chip goes amber on a quiet hive.
           const at = r.headers.get('X-Hive-Stage-Tracker-Generated-At');
           const src = r.headers.get('X-Hive-Stage-Tracker-Source');
@@ -38828,37 +38888,44 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             if (at) _stageTracker.generated_at = at;
             if (src) _stageTracker.source = src;
           }
-          stageTrackerPollOk();
-          stageTrackerTickClock();
+          stageTrackerDrawn();
           return;
         }
+        if (!r.ok && late()) return;
         if (!r.ok) { stageTrackerPollFailed('HTTP ' + r.status); return; }
         const etag = r.headers.get('ETag') || '';
         const text = await r.text();
-        if (text === _stageTrackerSig) { _stageTrackerEtag = etag; stageTrackerPollOk(); stageTrackerTickClock(); return; }
+        if (late()) return;
+        if (text === _stageTrackerSig) { _stageTrackerEtag = etag; stageTrackerDrawn(); return; }
         const next = JSON.parse(text);
         // The hive restarted and has not caught up: keep the rows on screen
         // (and the cached payload a reload draws from) and ask again, without
         // the etag, so the full list is read as soon as it is there.
         // Right after a reload nothing is drawn yet: what the tab cached counts.
         const shown = _stageTracker && Array.isArray(_stageTracker.items) ? _stageTracker : (typeof stageTrackerCacheLoad === 'function' ? stageTrackerCacheLoad() : null);
-        if (typeof stageTrackerKeepLastGood === 'function' && stageTrackerKeepLastGood(shown, next, typeof hiveWarmingUp === 'function' && hiveWarmingUp())) {
+        const listed = Array.isArray(next.items);
+        const held = typeof stageTrackerKeepLastGood === 'function' && stageTrackerKeepLastGood(shown, next, typeof hiveWarmingUp === 'function' && hiveWarmingUp());
+        if (!held || !listed) _stageTrackerHeldSince = 0;
+        else if (!_stageTrackerHeldSince) _stageTrackerHeldSince = Date.now();
+        if (held && (!listed || Date.now() - _stageTrackerHeldSince < STAGE_TRACKER_WARMING_HOLD_MS)) {
           _stageTrackerEtag = '';
-          if (shown !== _stageTracker) renderStageTracker(shown);
+          if (shown !== _stageTracker) stageTrackerDraw(shown);
           stageTrackerPollFailed('starting');
           return;
         }
+        if (next.status === 'initializing') { renderStageTracker(next); stageTrackerPollFailed('starting'); return; }
+        if (stageTrackerOlderAnswer(next)) { _stageTrackerEtag = ''; stageTrackerRetrySoon(); return; }
         _stageTrackerEtag = etag;
-        stageTrackerPollOk();
         _stageTrackerSig = text;
         stageTrackerCacheSave(text);
-        renderStageTracker(next);
+        stageTrackerDraw(next);
         if (!_hamNotesLoaded && typeof hamNotesLoad === 'function') hamNotesLoad();
-        dashboardSetInterval('stage-tracker-clock', stageTrackerTickClock, STAGE_TRACKER_CLOCK_MS);
       } catch (e) {
         // Network failure or an aborted body: keep the previous render but
         // say so in the "updated" chip instead of letting it read "fresh".
-        stageTrackerPollFailed('unreachable');
+        if (!late()) stageTrackerPollFailed('unreachable');
+      } finally {
+        clearTimeout(timer);
       }
     }
 
@@ -39059,6 +39126,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // confirmation-settings name.
       'decide:release-filed-for-help': 'Let the filer work on it',
       'decide:give-back-to-agents': 'Give it back to agents',
+      'decide:owner-will-do': 'I will do it',
       'open:filed-for-help-setting': 'Release such issues after a wait…',
       'wf-dispatch': 'Send to agent',
       // Both decision ids are the one adopt offer; they share the one word
@@ -39367,8 +39435,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // The server may rule delegation out for this row (a capability gap
       // no decision closes — hivecommons/docs#612); its reason wins.
       const served = stageTrackerServerDelegate(item);
-      const delegateOff = !!served && served.enabled === false;
-      out.push({ id: 'decide:delegate', label: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', item) : '') || 'Let hive decide', hint: item.sentinel_alert && !item.sentinel_notice ? 'records its view only; you press Confirm safe' : 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
+      const delegateOff = (!!served && served.enabled === false) || !!(item.simple && item.simple.no_delegate);
+      out.push({ id: 'decide:delegate', label: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', item) : '') || 'Let hive decide', hint: item.sentinel_alert && !item.sentinel_notice ? 'records its view only; you press Confirm safe' : 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? ((served && served.reason_if_disabled) || 'The hive cannot decide this one') : why });
       if (item.kind === 'pr') {
         out.push({ id: 'decide:approve', label: 'Approve (/lgtm + /approve)', enabled, why });
         out.push({ id: 'decide:close-superseded', label: 'Close as superseded by…', enabled, why, danger: true });
@@ -40988,7 +41056,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (id.indexOf('decide:') === 0) {
         const body = { decision: id.slice('decide:'.length), comment: payload.comment || '', type };
         if (payload.supersededBy) body.superseded_by = payload.supersededBy;
-        if ((id === 'decide:merge-now' || id === 'decide:allow-ci') && item.head) body.head = String(item.head);
+        if ((id === 'decide:merge-now' || id === 'decide:allow-ci' || id === 'decide:owner-will-do') && item.head) body.head = String(item.head);
         if (payload.chosen) body.chosen = payload.chosen;
         return { url: '/api/repos/' + seg + '/items/' + n + '/decision', body };
       }
@@ -41373,7 +41441,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_PLAN_EYEBROW_CANNOT = 'Hive cannot do this; you need to';
     // Owner steps that run as they are; the click in the dialog confirmed
     // them. A direction needs its words, so it and the rest open a dialog.
-    const STAGE_TRACKER_PLAN_DIRECT_ACTIONS = ['decide:approve', 'decide:close-wontfix', 'release'];
+    const STAGE_TRACKER_PLAN_DIRECT_ACTIONS = ['decide:approve', 'decide:close-wontfix', 'decide:owner-will-do', 'decide:give-back-to-agents', 'release'];
     const STAGE_TRACKER_PLAN_NEXT_MAX = 2;
     // Rendered size of a Clanker face in the preview, in CSS pixels. Same
     // visual language as the activity monitor's rows (13px) but a touch larger:
@@ -41495,6 +41563,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         cannot: !!pl.cannot,
         sentence: stageTrackerPlanSentence(pl),
         why: pl.why ? String(pl.why).trim() : '',
+        question: pl.question ? String(pl.question).trim() : '',
+        choices: (pl.choices || []).filter(c => c && c.text).map(c => ({ text: String(c.text), recommended: !!c.recommended, evidence: c.recommended && c.evidence ? String(c.evidence) : '' })),
         unchecked: pl.unchecked ? String(pl.unchecked).trim() : '',
         next: (pl.consequences || []).slice(0, STAGE_TRACKER_PLAN_NEXT_MAX).map(String),
         saw: (pl.saw || []).filter(f => f && f.label).map(f => ({ label: String(f.label), value: String(f.value || ''), state: f.state === 'ok' || f.state === 'blocks' ? f.state : 'info' })),
@@ -41509,10 +41579,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         : ((pl.ladder && pl.ladder.ruled_out) || [])));
       const mergeable = stageTrackerDelegatePlanMergeable(plans);
       const ownerAction = plans.length === 1 && plans[0].cannot && plans[0].owner_action && plans[0].owner_action.action ? plans[0].owner_action : null;
+      // The other ways out of something only a person can do: hand it to an
+      // agent, hold it, close without it (hivecommons/hive#27810).
+      const ownerSteps = ownerAction ? (plans[0].alternatives || []).filter(a => a && a.action && a.enabled !== false && STAGE_TRACKER_PLAN_MERGE_ACTIONS.indexOf(a.action) < 0).map(a => ({ action: String(a.action), label: String(a.label || a.action) })) : [];
       return {
         title: copy.title || STAGE_TRACKER_PLAN_TITLE,
         primary: ownerAction ? ownerAction.label : (plans.length === 1 && plans[0].primary) || copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE,
         ownerAction,
+        ownerSteps,
         // The nudge is never a merge: no merge button rides beside it.
         nudge: !!copy.nudge,
         subject,
@@ -41533,6 +41607,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         danger: !!finding,
       };
     }
+    // Pure: the item's question and every way to answer it, the one the hive
+    // recommends named with what that rests on (hivecommons/hive#27736). The
+    // question is left out where the sentence above already states it.
+    function stageTrackerPlanChoicesHtml(d, esc) {
+      return (d.question && !d.sentence.includes(d.question) ? '<p class="ham-plan-why ham-plan-question"><span class="ham-plan-label">The question</span> ' + esc(d.question) + '</p>' : '')
+        + '<div class="ham-plan-label">Your options</div><ul class="ham-plan-next">'
+        + d.choices.map(c => '<li' + (c.recommended ? ' data-recommended="true"' : '') + '>' + esc(c.text)
+          + (c.recommended ? ' <strong>(recommended)</strong>' : '')
+          + (c.evidence ? '<br><span class="muted-xs">' + esc(c.evidence) + '</span>' : '') + '</li>').join('') + '</ul>';
+    }
+    // Pure: one owner-step button — a way out of something only a person can
+    // do (hivecommons/hive#27810). The static dialog build and the preview's
+    // re-wire share this one template, so the two cannot drift apart.
+    function stageTrackerOwnerStepButtonHtml(s, esc) {
+      return '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-owner-step" data-owner-step="' + esc(s.action) + '">' + esc(s.label) + '</button>';
+    }
     // Pure: the dialog's inner HTML from the view model. The Details
     // disclosure is the only place the finding, the rails and the ruled-out
     // rungs appear; it is collapsed by default.
@@ -41545,6 +41635,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           + '<div class="ham-plan-eyebrow">' + esc(d.cannot ? STAGE_TRACKER_PLAN_EYEBROW_CANNOT : STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
           + '<p class="ham-plan-sentence">' + esc(d.sentence) + '</p>'
           + (d.why ? '<p class="ham-plan-why"><span class="ham-plan-label">Why</span> ' + esc(d.why) + '</p>' : '')
+          + ((d.choices || []).length ? stageTrackerPlanChoicesHtml(d, esc) : '')
           + (d.unchecked ? '<p class="ham-plan-why ham-plan-unchecked">' + esc(d.unchecked) + '</p>' : '')
           + (d.next.length ? '<div class="ham-plan-label">Then</div><ol class="ham-plan-next">' + d.next.map(n => '<li>' + esc(n) + '</li>').join('') + '</ol>' : '')
           + '</div>';
@@ -41575,6 +41666,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + '<div class="hive-dialog-buttons">'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
         + (view.showMerge ? '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-merge"' + (view.mergeable ? '' : ' aria-disabled="true" disabled title="' + esc(view.mergeWhy) + '"') + '>' + esc(view.mergeLabel || STAGE_TRACKER_PLAN_BUTTON_MERGE) + '</button>' : '')
+        + (view.ownerSteps || []).map(s => stageTrackerOwnerStepButtonHtml(s, esc)).join('')
         + '<button type="button" class="hv-btn ' + (view.danger ? 'btn-danger' : 'btn-primary') + ' hive-dialog-btn primary" data-initial-focus>' + esc(view.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + '</button>'
         + '</div>';
     }
@@ -41774,6 +41866,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + STAGE_TRACKER_PLAN_BUTTONS_OPEN
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel" data-initial-focus>Cancel</button>'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-merge" hidden>' + esc(STAGE_TRACKER_PLAN_BUTTON_MERGE) + '</button>'
+        + '<span class="ham-plan-owner-steps" hidden></span>'
         + '<button type="button" class="hv-btn ' + (sentinel ? 'btn-danger' : 'btn-primary') + ' hive-dialog-btn primary" disabled aria-disabled="true">' + esc(copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + '</button>'
         + '</div>';
     }
@@ -41889,6 +41982,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           if (view) done(Object.assign({ chosen: (view.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + ' · previewed ' + would }, view.ownerAction ? { owner: view.ownerAction } : {}));
         });
         if (merge) merge.addEventListener('click', () => { if (view && view.mergeable) close({ chosen: view.mergeLabel + ' · previewed ' + would, merge: view.mergeAction }); });
+        // The other ways out of something only a person can do
+        // (hivecommons/hive#27810): each runs as the owner's step, like the
+        // primary.
+        const steps = overlay.querySelector('.ham-plan-owner-steps');
+        const wireOwnerSteps = () => {
+          if (!steps) return;
+          const list = (view && view.ownerSteps) || [];
+          steps.innerHTML = list.map(s => stageTrackerOwnerStepButtonHtml(s, hiveDialogEscape)).join('');
+          steps.hidden = !list.length;
+          steps.querySelectorAll('[data-owner-step]').forEach(b => b.addEventListener('click', () => {
+            close({ chosen: b.textContent + ' · owner step', owner: { action: b.getAttribute('data-owner-step'), label: b.textContent } });
+          }));
+        };
         content.addEventListener('click', e => { if (e.target.closest && e.target.closest('.ham-plan-retry')) { e.preventDefault(); run(); } });
         async function run() {
           if (loading || view) return;
@@ -41912,6 +42018,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           }
           view = result.view;
           would = result.would;
+          wireOwnerSteps();
           if (merge && view.showMerge) {
             merge.hidden = false;
             merge.textContent = view.mergeLabel || STAGE_TRACKER_PLAN_BUTTON_MERGE;
@@ -42202,7 +42309,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_ACTING_CAPTIONS = {
       'hold': 'Holding…', 'release': 'Releasing hold…', 'watch': 'Watching…', 'unwatch': 'Unwatching…', 'sha-waive': 'Waiving SHA requirement…', 'sha-restore': 'Restoring SHA requirement…', 'retry': 'Re-evaluating…', 'wf-dispatch': 'Sending to the agent…', 'needs-human': 'Marking needs-human…', 'accept-triage': 'Accepting triage…', 'claim:release': 'Releasing claim…',
       'blocker:handoff': 'Handing to workflows lane…', 'blocker:recheck': 'Checking App permissions…', 'blocker:close-partial': 'Closing as partial…',
-      'decide:delegate': 'Hive deciding…', 'decide:delegate:preview': 'Asking the hive…', 'decide:delegate-all': 'Hive deciding each PR…', 'decide:delegate:rerun': 'Hive deciding again…', 'decide:approve': 'Approving…', 'decide:direction': 'Recording direction…', 'decide:close-superseded': 'Closing…', 'decide:close-wontfix': 'Closing…', 'decide:close-read': 'Closing…', 'decide:close-deferred': 'Closing…', 'decide:close-issue': 'Closing…', 'decide:release-filed-for-help': 'Handing back to its filer…', 'decide:give-back-to-agents': 'Giving it back to agents…',
+      'decide:delegate': 'Hive deciding…', 'decide:delegate:preview': 'Asking the hive…', 'decide:delegate-all': 'Hive deciding each PR…', 'decide:delegate:rerun': 'Hive deciding again…', 'decide:approve': 'Approving…', 'decide:direction': 'Recording direction…', 'decide:close-superseded': 'Closing…', 'decide:close-wontfix': 'Closing…', 'decide:close-read': 'Closing…', 'decide:close-deferred': 'Closing…', 'decide:close-issue': 'Closing…', 'decide:release-filed-for-help': 'Handing back to its filer…', 'decide:give-back-to-agents': 'Giving it back to agents…', 'decide:owner-will-do': 'Recording it…',
       'decide:merge-now': 'Merging…', 'decide:queue-merge': 'Recording approval…', 'decide:allow-ci': 'Allowing CI…',
       'decide:adopt': 'Adopting…', 'decide:adopt-now': 'Adopting now…', 'decide:reroute': 'Rerouting…', 'decide:release-queue': 'Releasing to the queue…',
       'gate:decide': 'Sending your decision…', 'gate:request-changes': 'Requesting changes…', 'gate:confirm-sentinel': 'Confirming safe…',
@@ -42223,7 +42330,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // The ledger name of a row action id (the inverse of the badge's
     // STAGE_TRACKER_ACTED_OPTION_ID), for a failure noted on the client.
-    const STAGE_TRACKER_ACTION_LEDGER_NAME = { 'decide:delegate': 'let-hive-decide', 'decide:approve': 'approve', 'decide:direction': 'give-direction', 'decide:close-superseded': 'close-superseded', 'decide:close-wontfix': 'wontfix', 'decide:close-deferred': 'wontfix', 'decide:close-read': 'close-read', 'decide:close-issue': 'close-issue', 'decide:release-filed-for-help': 'release-filed-for-help', 'decide:give-back-to-agents': 'give-back-to-agents', 'accept-triage': 'accept-triage', hold: 'hold', release: 'release', watch: 'watch', unwatch: 'unwatch', 'needs-human': 'mark-needs-human', 'decide:merge-now': 'merge-now', 'decide:queue-merge': 'queue-merge', 'decide:allow-ci': 'allow-ci', 'decide:adopt': 'adopt', 'decide:adopt-now': 'adopt-now', 'decide:reroute': 'reroute', 'decide:release-queue': 'release-queue', 'gate:decide': 'give-direction', 'gate:request-changes': 'give-direction', 'gate:confirm-sentinel': 'confirm-sentinel' };
+    const STAGE_TRACKER_ACTION_LEDGER_NAME = { 'decide:delegate': 'let-hive-decide', 'decide:approve': 'approve', 'decide:direction': 'give-direction', 'decide:close-superseded': 'close-superseded', 'decide:close-wontfix': 'wontfix', 'decide:close-deferred': 'wontfix', 'decide:close-read': 'close-read', 'decide:close-issue': 'close-issue', 'decide:release-filed-for-help': 'release-filed-for-help', 'decide:give-back-to-agents': 'give-back-to-agents', 'decide:owner-will-do': 'owner-will-do', 'accept-triage': 'accept-triage', hold: 'hold', release: 'release', watch: 'watch', unwatch: 'unwatch', 'needs-human': 'mark-needs-human', 'decide:merge-now': 'merge-now', 'decide:queue-merge': 'queue-merge', 'decide:allow-ci': 'allow-ci', 'decide:adopt': 'adopt', 'decide:adopt-now': 'adopt-now', 'decide:reroute': 'reroute', 'decide:release-queue': 'release-queue', 'gate:decide': 'give-direction', 'gate:request-changes': 'give-direction', 'gate:confirm-sentinel': 'confirm-sentinel' };
     // A failed or refused action is noted on the row at once, so the
     // history badge turns red and its hover's first line names the reason
     // — the server's ledger only sees 5xx and refused answers, and a
@@ -45196,6 +45303,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         stage_actor: { kind: 'none', why: 'merged' }, sentinel_alert: false,
       });
     }
+    // From here an issue's stage is its pull request's (030 PR in progress).
+    const STAGE_TRACKER_PR_STAGE_MIN = 30;
     function stageTrackerTerminalView(d, nowMs) {
       if (!d || !Array.isArray(d.items)) return d;
       // Merge state is null until its first fetch lands; a row menu can be
@@ -45222,6 +45331,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const fact = _stageTrackerTerminalFacts[key];
           return (fact && fact.until > nowMs) || Number(lp.stage) >= STAGE_TRACKER_TERMINAL ? stageTrackerTerminalItem(lp, key) : null;
         }).filter(Boolean);
+        // An older board (another pod, a restored one) still shows the issue at
+        // the stage of a pull request this tab knows is merged: not a live row.
+        if (source.length && !linked.length && Number(item.stage) >= STAGE_TRACKER_PR_STAGE_MIN) return null;
         return Object.assign({}, item, { linked_prs: linked });
       }).filter(Boolean);
       return Object.assign({}, d, { items });
@@ -46920,12 +47032,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // The chevron's whole vocabulary on a row that carries the one rule's
     // answer (hivecommons/hive#27691): the stage name, plus at most one of
-    // these words, or a progress count in CI and Review. A row that needs
+    // these words, or a progress count in CI, Review and on a draft. A row that needs
     // nothing from the owner gives him nothing to read: no clock times, no
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held', 'refreshing'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -46933,7 +47045,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const held = opts.parked === 'hold' || fact === 'hold' || state.marker === 'hold' || o.state === 'held';
       const blocked = opts.parked === 'blocked' || fact === 'blocked' || state.marker === 'blocked';
       const count = /^\d+\/\d+$/.test(fact) ? fact : '';
-      const refreshing = state.stage === 'Merge queue' && fact.indexOf('refreshing onto ') === 0;
+      const rerun = state.stage === 'Merge queue' && fact.indexOf(' latest ') > 0;
       let said = '';
       if (state.checking) said = 'checking';
       else if (o.state === 'stuck') said = 'stuck';
@@ -46942,7 +47054,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (state.stage === 'CI' && fact === 'held') said = 'held';
       // The front of the train on the hive's own merge of its base: the checks
       // run once more before it merges (hivecommons/hive#27841).
-      else if (refreshing) said = 'refreshing';
+      else if (rerun) said = fact;
       else if (o.checking) said = 'checking';
       else if (o.temporary && state.stage === 'Review') said = 'fix pushed';
       // A claim with nothing to show yet (simple.claim, hivecommons/hive#27807).
@@ -46951,13 +47063,84 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (state.claim === 'quiet') said = 'quiet';
       else if (state.claim === 'releasing') said = 'releasing';
       // Why a pull request is in progress (simple.word, stage_tracker_pr_word.go).
-      else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word;
+      // A draft's checks count stands in for "draft".
+      else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word === 'draft' && /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : state.word;
       else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
-      const hover = (refreshing && state.why) || o.line || state.why || '';
+      // A draft stays at "PR in progress" and shows its checks' count there.
+      else if (/^\d+\/\d+$/.test(String(state.checks || ''))) said = state.checks;
+      const hover = (rerun && state.why) || o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       return { words: state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }
+    // Produced, Moving, Merged in the monitor's title bar
+    // (hivecommons/hive#28085), so a glance says whether work goes in, moves
+    // and comes out, with the section open or collapsed. This file counts
+    // nothing: Produced and the window are the payload's `flow`, Moving is the
+    // health line's own number (`health.moving`), and Merged is the merged
+    // ledger's (`flow.merged`, with the Merged chip's hourly line).
+    // The lines are drawn muted: the accent is red in some skins, and the only
+    // thing here that may look like an alarm is the attention dot.
+    const STAGE_TRACKER_FLOW_SPARK_W = 48;
+    const STAGE_TRACKER_FLOW_SPARK_H = 14;
+    // How many of the latest values the hover lists.
+    const STAGE_TRACKER_FLOW_TIP_VALUES = 6;
+    const STAGE_TRACKER_FLOW_HOUR_MINUTES = 60;
+
+    // Pure: the three gauges of one payload. A count the payload does not
+    // carry is null, never 0.
+    function stageTrackerFlowGauges(d) {
+      const flow = (d && d.flow) || null;
+      const count = v => (Number.isSafeInteger(v) && v >= 0 ? v : null);
+      const series = v => (Array.isArray(v) ? v.map(Number).filter(Number.isFinite) : []);
+      const minutes = (flow && Number(flow.window_minutes)) || STAGE_TRACKER_FLOW_HOUR_MINUTES;
+      const last = minutes === STAGE_TRACKER_FLOW_HOUR_MINUTES ? 'the last hour' : 'the last ' + minutes + ' minutes';
+      const moving = count(d && d.health && d.health.moving);
+      const off = (flow && flow.attention) || '';
+      const hours = (flow && Number(flow.sustained_hours)) || 0;
+      return [
+        { word: 'Produced', value: count(flow && flow.produced), series: series(flow && flow.produced_series),
+          what: 'issues opened in ' + last + ' in the watched repositories, open or closed since', list: 'Per hour',
+          off: off === 'produced-ahead' ? 'Needs attention: for ' + hours + (hours === 1 ? ' hour' : ' hours in a row') + ' far more issues were opened than pull requests merged' : '' },
+        { word: 'Moving', value: moving, series: series(flow && flow.moving_series).concat(moving == null ? [] : [moving]),
+          what: 'rows moving right now, the same number as Moving in the health line', list: 'Samples', off: '' },
+        { word: 'Merged', value: count(flow && flow.merged), series: series(flow && d.merged && d.merged.velocity_series),
+          what: 'pull requests merged in ' + last + ' in the watched repositories, by anyone', list: 'Per hour',
+          off: off === 'merges-stalled' ? 'Needs attention: many rows are moving and almost nothing merged in ' + last : '' },
+      ];
+    }
+
+    // Pure: one gauge's hover, which is also its text for a screen reader.
+    function stageTrackerFlowTip(g) {
+      const values = g.series.slice(-STAGE_TRACKER_FLOW_TIP_VALUES);
+      return g.word + ': ' + (g.value == null ? 'not known yet' : g.value) + ' ' + g.what + '.'
+        + (g.off ? '\n' + g.off + '.' : '')
+        + (values.length ? '\n' + g.list + ', newest last: ' + values.join(', ') + '.' : '');
+    }
+
+    function stageTrackerFlowHtml(d) {
+      return stageTrackerFlowGauges(d).map(g => {
+        const tip = esc(stageTrackerFlowTip(g));
+        const spark = g.series.length > 1 ? renderSparkline(null, g.series, {
+          width: STAGE_TRACKER_FLOW_SPARK_W, height: STAGE_TRACKER_FLOW_SPARK_H, min: 0,
+          color: 'var(--muted)', strokeWidth: 1.2, dot: false, id: 'ham-flow:' + g.word,
+        }) : '';
+        return `<span role="img" aria-label="${tip}" title="${tip}">`
+          + (g.off ? '<span class="ham-health__part--attention">●</span>' : '')
+          + `<span class="ham-flow__word">${g.word}</span><span>${g.value == null ? '–' : g.value}</span>${spark}</span>`;
+      }).join('');
+    }
+
+    // Called on every payload, beside the health line.
+    function stageTrackerRenderFlow(d) {
+      const el = document.getElementById('activity-monitor-flow');
+      if (!el) return;
+      const html = stageTrackerFlowHtml(d);
+      if (el._hamFlowHtml === html) return;
+      el._hamFlowHtml = html;
+      el.innerHTML = html;
+    }
+
     /* ---- Pop out & full screen -------------------------------------------
        Two header buttons next to the settings gear (hivecommons/hive#15829)
        for an operator who wants the activity monitor on another monitor
@@ -85784,8 +85967,9 @@ function burnAreaChart() {
 
     // ---- the setting -----------------------------------------------------
     function oneSectionSetting() { return oneSectionPrefOn(hivePrefs.get(ONE_SECTION_KEY, null)); }
+    // Both choices are written down: no value is the default, not a choice.
     function oneSectionStore(on) {
-      if (hivePrefs.set(ONE_SECTION_KEY, on ? { v: ONE_SECTION_VERSION, on: true } : null)) return true;
+      if (hivePrefs.set(ONE_SECTION_KEY, { v: ONE_SECTION_VERSION, on: !!on })) return true;
       showToast('This browser does not let the dashboard store the layout setting.', 'error');
       return false;
     }
@@ -85811,10 +85995,10 @@ function burnAreaChart() {
       const option = (value, label, picked) => '<option value="' + value + '"' + (picked ? ' selected' : '') + '>' + label + '</option>';
       return '<div class="config-section" id="dashboard-one-section-settings">' +
         '<h3>Dashboard layout</h3>' +
-        '<p class="text-muted fs-base">One long page with every section, or one section on screen at a time, chosen from the left menu, with an Overview page to start from. The setting is kept in this browser. The button in the page header switches it too.</p>' +
+        '<p class="text-muted fs-base">One section on screen at a time, chosen from the left menu, with an Overview page to start from, or one long page with every section. The setting is kept in this browser. The button in the page header switches it too.</p>' +
         '<div class="config-field-row"><div class="config-field"><label for="dashboard-one-section-select">Layout</label>' +
         '<select id="dashboard-one-section-select" data-ux-tier="beginner" data-change-action="oneSectionSettingChange" data-arg-types="v">' +
-        option('long', 'One long page (default)', !on) + option('one', 'One section at a time', on) + '</select></div></div></div>';
+        option('one', 'One section at a time (default)', on) + option('long', 'One long page', !on) + '</select></div></div></div>';
     }
     function oneSectionButtons() {
       const on = oneSectionActive();
@@ -85833,9 +86017,16 @@ function burnAreaChart() {
       notices.classList.toggle('one-notices-tall', notices.scrollHeight > window.innerHeight * ONE_SECTION_NOTICES_SHARE);
     }
 
+    // The long page opens at its top. The menu says so until something is
+    // chosen: the markup marks no entry, because the script knows which.
+    function oneSectionLongPageMenu() {
+      if (typeof oneSectionOn !== 'function') return; // the main script by itself
+      const home = oneSectionNavItem(ONE_SECTION_HOME);
+      if (home && !document.querySelector('.oc-nav-item.active')) home.classList.add('active');
+    }
     function initOneSection() {
       oneSectionButtons();
-      if (!oneSectionActive()) return;
+      if (!oneSectionActive()) { oneSectionLongPageMenu(); return; }
       _oneStartedAt = performance.now();
       _onePlaces = oneSectionPlacesParse(hivePrefs.get(ONE_SECTION_PLACES_KEY, null));
       try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) { /* not allowed here */ }
@@ -94967,22 +95158,30 @@ function burnAreaChart() {
       }
       window.location.reload();
     }
+    // Asked every VERSION_CHECK_INTERVAL_MS and when the event stream comes
+    // back (sse-bootstrap.js): a page of another build reloads itself.
+    var _versionReloadRetry = 0;
+    function versionReloadCheck() {
+      return fetch('/api/version').then(function(r) { return r.json(); }).then(function(d) {
+        var current = d.hash || d.short || '';
+        // The first read failed: this is the build to compare with from now on.
+        if (!_initialVersionHash) { _initialVersionHash = current; return; }
+        if (!current || current === _initialVersionHash) return;
+        if (versionRollReloadDeferred(versionReadUpgradeProgress())) {
+          if (!_versionReloadRetry) _versionReloadRetry = setTimeout(function() { _versionReloadRetry = 0; versionReloadCheck(); }, VERSION_ROLL_TOAST_MS);
+          return;
+        }
+        console.log('[hive] version changed from', _initialVersionHash, 'to', current, '— reloading');
+        reloadForNewVersion();
+      }).catch(function() {});
+    }
     function startVersionCheck() {
       fetch('/api/version').then(function(r) { return r.json(); }).then(function(d) {
         _initialVersionHash = d.hash || d.short || '';
         setDashboardDocsLine(d.branch);
         releaseNotesBannerInit(_initialVersionHash);
       }).catch(function() {});
-      dashboardSetInterval('version-reload-check', function() {
-        fetch('/api/version').then(function(r) { return r.json(); }).then(function(d) {
-          var current = d.hash || d.short || '';
-          if (versionRollReloadDeferred(versionReadUpgradeProgress())) return;
-          if (_initialVersionHash && current && current !== _initialVersionHash) {
-            console.log('[hive] version changed from', _initialVersionHash, 'to', current, '— reloading');
-            reloadForNewVersion();
-          }
-        }).catch(function() {});
-      }, VERSION_CHECK_INTERVAL_MS);
+      dashboardSetInterval('version-reload-check', versionReloadCheck, VERSION_CHECK_INTERVAL_MS);
       if (versionDemoRequested(window.location && window.location.search)) {
         setTimeout(versionPreviewUpgradeDemo, VERSION_ROLL_DEMO_START_MS);
       }
@@ -95078,7 +95277,17 @@ function burnAreaChart() {
     function noteSSEFrame() {
       _sseLastFrameAtMs = _sseEverFrameAtMs = Date.now();
       if (typeof hiveNoteStream === 'function') hiveNoteStream(false);
+      if (_sseWasDown) { _sseWasDown = false; sseRecovered(); }
       if (typeof stageTrackerDisplayNoteFrame === 'function') stageTrackerDisplayNoteFrame();
+    }
+    // The stream is back after it dropped or fell silent: the hive may have
+    // restarted, on another build. Read the board, the status and the version
+    // now instead of on their next ticks (hivecommons/hive#28040).
+    var _sseWasDown = false;
+    function sseRecovered() {
+      refreshStatus();
+      if (_stageTracker) stageTrackerNudge();
+      versionReloadCheck();
     }
     // sseWatchdogTick recycles a silent stream (see sseStreamIdle). `force`
     // (tab became visible again) always refetches /api/status: Safari and
@@ -95089,6 +95298,7 @@ function burnAreaChart() {
       const idle = sseStreamIdle(Date.now(), _sseLastFrameAtMs, _sseOpenedAtMs, SSE_IDLE_RECONNECT_MS);
       if (idle) {
         console.warn('[hive] /api/events silent for >' + Math.round(SSE_IDLE_RECONNECT_MS / 1000) + 's — reconnecting');
+        _sseWasDown = true;
         connect();
       }
       if (idle || force) refreshStatus();
@@ -95252,6 +95462,9 @@ function burnAreaChart() {
       });
 
       source.onerror = () => {
+        // Ask the board once: with the hive gone the header says so now.
+        if (!_sseWasDown && _stageTracker) stageTrackerNudge();
+        _sseWasDown = true;
         if (typeof hiveNoteStream === 'function') hiveNoteStream(true);
         if (conn) {
           const roll = typeof versionReadUpgradeProgress === 'function' ? versionReadUpgradeProgress() : null;
@@ -105467,7 +105680,7 @@ function burnAreaChart() {
         <div class="config-toggle"><div class="config-toggle-switch ${stageLabelsOn ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="labels" data-key="stage_enabled"></div><span class="config-toggle-label">Hive-owned stage/NN labels ${yamlHint('governor.labels.stage.enabled')} ${settingHelpMark('settings', 'labels', 'Stage labels', `Each eval cycle the hive writes exactly one stage/NN-* label per open issue/PR (review-pending, reviewed, fixing, returned-to-contributor, adopted-by-hive, awaiting-merge-admission, needs-decision, ready-for-human-merge, pre-merge-soak, merge-queue), a role/* admission-tier label, an author/* label saying who wrote the PR (human, clanker = a contributor's own agent, hive = this hive), and stage/stalled when nobody has touched the item for the stage's dwell. Backward moves are a one-line stage comment and the dashboard's transition history, not a label. Writes happen only on change. See docs/labels-and-control-signals.md.`)}</span></div>
         <div class="config-toggle"><div class="config-toggle-switch ${stageStalledQuietOn ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="labels" data-key="stage_stalled_require_quiet"></div><span class="config-toggle-label">stage/stalled means no activity ${yamlHint('governor.labels.stage.stalled.require_quiet')} ${settingHelpMark('settings', 'labels', 'Stalled requires quiet', `On (default): stage/stalled is applied only when nobody but the hive has touched the item (head push, comment, review, CI state, label) for the stage's dwell, and never while required checks are running or the reviewer verdict for the current head is pending — those waits are on the hive. Any activity clears it at once. Off: the dwell is measured from entering the stage. See docs/labels-and-control-signals.md.`)}</span></div>
         <div class="config-field">
-          <label for="cfg-stage-engine-mode">Central stage engine mode ${yamlHint('governor.labels.stage.engine.mode')} ${settingHelpMark('settings', 'labels', 'Central stage engine', `ADR-0025: one reconciler derives every stage/NN label through one writer. enforce (default): the engine's derivation is written and its admission table counts out-of-order transitions (Activity tracker strip, /api/status.stageEngine). shadow: a pause — the engine derives and counts but writes nothing, so stage labels stay exactly as found until the mode returns to enforce. Takes effect on the next sweep, no restart.`)}</label>
+          <label for="cfg-stage-engine-mode">Central stage engine mode ${yamlHint('governor.labels.stage.engine.mode')} ${settingHelpMark('settings', 'labels', 'Central stage engine', `ADR-0025: one reconciler derives every stage/NN label through one writer. enforce (default): the engine's derivation is written and its admission table counts out-of-order transitions (/api/status.stageEngine). shadow: a pause — the engine derives and counts but writes nothing, so stage labels stay exactly as found until the mode returns to enforce. Takes effect on the next sweep, no restart.`)}</label>
           <select id="cfg-stage-engine-mode" data-change-action="markDirty" data-arg0="labels" data-arg1="stage_engine_mode" data-arg-types="s,s,v">${stageEngineModeOptions}</select>
           <div class="config-help"><code>enforce</code> is the default. <code>shadow</code> pauses every stage write (dry run). No restart needed.</div>
         </div>

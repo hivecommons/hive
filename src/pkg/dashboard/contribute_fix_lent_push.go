@@ -184,6 +184,9 @@ func (h *ContributeWSHub) fixLentPushRefusal(c *ContributorConnection, repo stri
 	if hasRec && rec.LentPushRefusedHead != "" && strings.EqualFold(rec.LentPushRefusedHead, facts.headSHA) {
 		return "refused-at-head"
 	}
+	if facts.mergeNeedsWorkflows && now.Sub(facts.mergeCheckedAt) < fixLentMergeCheckTTL {
+		return "merge-needs-workflow-files"
+	}
 	if mode == config.FixLentPushFallback && !h.fixNoPusher(repo, number) &&
 		!h.fixLentPushNoWaitFor(c, login, repo, number) &&
 		!h.fixLentPushWaitIsMoot(repo, number, minTier) {
@@ -361,7 +364,8 @@ func (h *ContributeWSHub) fixLendable(c *ContributorConnection, login, repo stri
 	now := time.Now()
 	switch h.fixLentPushRefusal(c, repo, number, now) {
 	case "":
-		return true
+		h.readFixLentMerge(repo, number)
+		return h.fixLentPushRefusal(c, repo, number, now) == ""
 	case "no-facts":
 	default:
 		return false
@@ -371,6 +375,10 @@ func (h *ContributeWSHub) fixLendable(c *ContributorConnection, login, repo stri
 		return false
 	}
 	h.fixPushLevel(h.canonicalRepoKey(repo), login)
+	if h.fixLentPushRefusal(c, repo, number, now) != "" {
+		return false
+	}
+	h.readFixLentMerge(repo, number)
 	return h.fixLentPushRefusal(c, repo, number, now) == ""
 }
 
@@ -407,6 +415,7 @@ func (h *ContributeWSHub) markFixTaskLent(c *ContributorConnection, taskID strin
 	}
 	h.fixPushFactsMu.Unlock()
 	pr.HeadSHA = nonEmptyString(head, pr.HeadSHA)
+	pr.headUnread = head == ""
 	pr.LentPush = true
 	pr.HeadRepo, pr.HeadRef = facts.headRepo, facts.headRef
 	pr.HeadSHA = nonEmptyString(pr.HeadSHA, facts.headSHA)

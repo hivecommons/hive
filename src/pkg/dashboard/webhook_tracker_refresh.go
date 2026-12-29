@@ -410,6 +410,7 @@ func (s *Server) applyWebhookItemSnapshots(snaps []github.WebhookItemSnapshot) i
 		return 0
 	}
 	s.recordMergedSnapshots(snaps)
+	s.recordOpenedSnapshots(snaps)
 	s.forgetClosedSnapshots(snaps)
 	s.noteClosedSnapshots(snaps)
 	s.forgetClosedStageRecords(snaps)
@@ -746,7 +747,7 @@ func insertFrontendRepoItem(repo *FrontendRepo, snap github.WebhookItemSnapshot)
 			repo.NonActionablePrs = append(append([]any(nil), repo.NonActionablePrs...), github.RepoWorkPR{
 				Repo: full, Number: snap.Number, Title: snap.Title, Author: snap.Author,
 				Labels: append([]string(nil), snap.Labels...), Draft: snap.Draft,
-				AppAuthored: snap.AppAuthored, HiveAttributed: snap.HiveAttributed,
+				AppAuthored: snap.AppAuthored, HiveAttributed: snap.HiveAttributed, WorkflowOpened: snap.WorkflowOpened,
 				UpdatedAt: snap.UpdatedAt, URL: snap.URL, Bucket: bucket, Reason: webhookUnclassifiedReason,
 			})
 		}

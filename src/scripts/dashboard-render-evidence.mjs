@@ -150,6 +150,9 @@ const setThemeJS = (theme) => `(() => {
   document.documentElement.style.colorScheme = ${JSON.stringify(theme)};
   return true;
 })()`;
+// The captures walk every section of the long page, so choose it over the
+// default of one section at a time (hivecommons/hive#27995).
+const LONG_PAGE_JS = `try { localStorage.setItem('hive.dashboard.oneSection', JSON.stringify({ v: 1, on: false })); } catch (_) {}`;
 const collapseAllJS = `(() => {
   const ids = Array.from(document.querySelectorAll('[data-dashboard-section]')).map((el) => el.id).filter(Boolean);
   for (const sid of ids) { try { toggleSection(sid, { collapsed: true, persist: false, animate: false }); } catch (_) {} }
@@ -267,6 +270,7 @@ async function main() {
     planned = jobs.length;
 
     let lastKey = '';
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: LONG_PAGE_JS });
     for (const job of jobs) {
       if (Date.now() - started > RENDER_EVIDENCE_BUDGET_MS) { budgetExceeded = true; break; }
       const { page, vp, theme, section } = job;

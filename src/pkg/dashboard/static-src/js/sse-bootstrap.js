@@ -9,7 +9,17 @@
     function noteSSEFrame() {
       _sseLastFrameAtMs = _sseEverFrameAtMs = Date.now();
       if (typeof hiveNoteStream === 'function') hiveNoteStream(false);
+      if (_sseWasDown) { _sseWasDown = false; sseRecovered(); }
       if (typeof stageTrackerDisplayNoteFrame === 'function') stageTrackerDisplayNoteFrame();
+    }
+    // The stream is back after it dropped or fell silent: the hive may have
+    // restarted, on another build. Read the board, the status and the version
+    // now instead of on their next ticks (hivecommons/hive#28040).
+    var _sseWasDown = false;
+    function sseRecovered() {
+      refreshStatus();
+      if (_stageTracker) stageTrackerNudge();
+      versionReloadCheck();
     }
     // sseWatchdogTick recycles a silent stream (see sseStreamIdle). `force`
     // (tab became visible again) always refetches /api/status: Safari and
@@ -20,6 +30,7 @@
       const idle = sseStreamIdle(Date.now(), _sseLastFrameAtMs, _sseOpenedAtMs, SSE_IDLE_RECONNECT_MS);
       if (idle) {
         console.warn('[hive] /api/events silent for >' + Math.round(SSE_IDLE_RECONNECT_MS / 1000) + 's — reconnecting');
+        _sseWasDown = true;
         connect();
       }
       if (idle || force) refreshStatus();
@@ -183,6 +194,9 @@
       });
 
       source.onerror = () => {
+        // Ask the board once: with the hive gone the header says so now.
+        if (!_sseWasDown && _stageTracker) stageTrackerNudge();
+        _sseWasDown = true;
         if (typeof hiveNoteStream === 'function') hiveNoteStream(true);
         if (conn) {
           const roll = typeof versionReadUpgradeProgress === 'function' ? versionReadUpgradeProgress() : null;

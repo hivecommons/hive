@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Exercise the inventory on a scratch tree (#26040, #27919). Trigger paths
-# alone leave scripts orphaned, run steps wire them, and testdata is ignored.
+# Exercise the inventory on a scratch tree (#26040, #27919, #28039). Trigger
+# paths alone leave scripts orphaned, run steps wire them, and testdata is
+# ignored. src/scripts/ is inventoried too: its run steps and its own test-*
+# suites wire a script, and a suite itself is not production inventory.
 #
 # Run: bash bin/test_shell_scripts_wired_fixture.sh
 # Exit codes: 0 every assertion holds, 1 at least one failed.
@@ -11,12 +13,22 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-mkdir -p "$work/bin/lib" "$work/dashboard" "$work/scripts/testdata" "$work/.github/workflows"
+mkdir -p "$work/bin/lib" "$work/dashboard" "$work/scripts/testdata" "$work/src/scripts" "$work/.github/workflows"
 # Replace the production census with a single declaration for this fixture.
 sed '/^UNWIRED_ON_PURPOSE=(/,/^)/c\UNWIRED_ON_PURPOSE=("dashboard/manual.py|host-only fixture")' \
   "${ROOT}/bin/test_shell_scripts_wired.sh" >"$work/bin/test_shell_scripts_wired.sh"
 printf '#!/usr/bin/env bash\n' >"$work/bin/zz-fixture-trigger-only.sh"
 printf '#!/usr/bin/env bash\n' >"$work/bin/zz-fixture-run-step.sh"
+printf '#!/usr/bin/env bash\n' >"$work/src/scripts/zz-fixture-orphan.sh"
+printf '#!/usr/bin/env bash\n' >"$work/src/scripts/zz-fixture-run-step.sh"
+printf '#!/usr/bin/env bash\n' >"$work/src/scripts/zz-fixture-suite-run.sh"
+# A src/scripts test suite: corpus source, not production inventory.
+cat >"$work/src/scripts/test-zz-fixture-suite.sh" <<'SUITE'
+#!/usr/bin/env bash
+set -euo pipefail
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+bash "${script_dir}/zz-fixture-suite-run.sh"
+SUITE
 touch "$work/bin/lib/trigger-only.py" "$work/dashboard/orphan.py" "$work/dashboard/manual.py" \
   "$work/scripts/orphan-tool.py" "$work/scripts/run-step.py" "$work/scripts/testdata/fixture.py"
 cat >"$work/.github/workflows/fixture.yml" <<'YAML'
@@ -31,6 +43,7 @@ jobs:
     steps:
       - run: bash bin/zz-fixture-run-step.sh
       - run: python3 scripts/run-step.py
+      - run: bash src/scripts/zz-fixture-run-step.sh
 YAML
 
 printf '=== inventory guard fixture (#26040, #27919) ===\n\n'
@@ -59,8 +72,15 @@ check "dashboard Python is inventoried" "  FAIL: dashboard/orphan.py is not run 
 check "a Python declaration records the reason" "  SKIP: dashboard/manual.py — unwired on purpose: host-only fixture"
 check "scripts Python is inventoried" "  FAIL: scripts/orphan-tool.py is not run by any workflow"
 check "a Python run step counts as wiring" "  PASS: scripts/run-step.py"
+check "src/scripts shell is inventoried" "  FAIL: src/scripts/zz-fixture-orphan.sh is not run by any workflow"
+check "a src/scripts run step is wiring" "  PASS: src/scripts/zz-fixture-run-step.sh"
+check "a src/scripts test suite is wiring" "  PASS: src/scripts/zz-fixture-suite-run.sh"
 if [[ "$out" == *scripts/testdata/fixture.py* ]]; then
   printf '  FAIL: testdata entered the production inventory\n'
+  failures=$((failures + 1))
+fi
+if [[ "$out" == *src/scripts/test-zz-fixture-suite.sh* ]]; then
+  printf '  FAIL: a src/scripts test suite entered the production inventory\n'
   failures=$((failures + 1))
 fi
 

@@ -2247,7 +2247,14 @@ type ContributeWSHub struct {
 	asyncActivitySave   bool
 	persistActivity     bool
 	persistTaskLedgers  bool
-	completedMu         sync.Mutex
+	// activitySaves counts the detached activity-feed saves addActivityEntry
+	// spawns when asyncActivitySave is on. Close waits on it: a save in flight
+	// MkdirAlls the contributors directory back into existence, so a caller
+	// that tears that directory down right after Close (a test's t.TempDir
+	// cleanup, hivecommons/hive#28096) would otherwise race the save's rename
+	// and fail its own cleanup.
+	activitySaves sync.WaitGroup
+	completedMu   sync.Mutex
 	// standbyReconcileMu serializes reconcileOpenStandbyOutcomes (#9184): two
 	// reconciles that both snapshot a still-open PR before either appends would
 	// each record its closure, and one closed PR would count twice toward the
@@ -2775,7 +2782,14 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict st
 	}
 	h.activityMu.Unlock()
 	if h.asyncActivitySave {
-		go h.saveActivity()
+		// Tracked (activitySaves) so Close can wait the save out before the
+		// hub's data directory goes away; the synchronous leg below needs no
+		// tracking.
+		h.activitySaves.Add(1)
+		go func() {
+			defer h.activitySaves.Done()
+			h.saveActivity()
+		}()
 	} else {
 		h.saveActivity()
 	}
@@ -8142,6 +8156,10 @@ func (h *ContributeWSHub) Close() {
 	// Let rework records still waiting on their GitHub push check (#25017)
 	// land before the hub, and its data directory, go away.
 	h.fixPushChecks.Wait()
+	// Same for a detached activity-feed save: it recreates the contributors
+	// directory on its way to the rename, so a caller removing that directory
+	// right after Close must not race it (hivecommons/hive#28096).
+	h.activitySaves.Wait()
 	h.flushRelayRejected()
 	if h.server != nil {
 		if stopper, ok := h.server.StageExecutor().(interface{ Stop() }); ok {

@@ -90,7 +90,9 @@ with it, in this order.
   transport; total = all roster rows of the role (rows the hub would refuse
   are left out).
   * no scale-up while busy/total < UTIL_SCALE_UP_MIN_BUSY_FRACTION: idle
-    workers exist, so more workers would not move more work;
+    workers exist, so more workers would not move more work. Up to
+    UTIL_SCALE_UP_IDLE_SLACK idle workers never block it: in a pool of a few,
+    one worker between two polls is already below the fraction;
   * when busy/total < UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION the target becomes
     ceil(current x busy/total / UTIL_TARGET_BUSY_FRACTION) if that is lower,
     and the normal down-streak and down-cooldown apply before it is acted on;
@@ -212,6 +214,7 @@ PERCENT = 100
 UTILISATION_ROLES = frozenset(
     r.strip() for r in os.environ.get("UTILISATION_ROLES", "scanner,reviewer").split(",") if r.strip())
 UTIL_SCALE_UP_MIN_BUSY_FRACTION = env_float("UTIL_SCALE_UP_MIN_BUSY_FRACTION", 0.85)
+UTIL_SCALE_UP_IDLE_SLACK = env_int("UTIL_SCALE_UP_IDLE_SLACK", 1)
 UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION = env_float("UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION", 0.5)
 UTIL_TARGET_BUSY_FRACTION = env_float("UTIL_TARGET_BUSY_FRACTION", 0.75)
 
@@ -525,6 +528,45 @@ def lane_depth(lane, board_total, now):
     return depth
 
 
+# The largest page the role-work route serves. offerable_total counts the whole
+# lane, so claims must be read from as much of it as the route will list.
+LANE_PAGE_LIMIT = 200
+
+
+def lane_path(role):
+    return "/api/contribute/role-work?role=%s&limit=%d" % (role, LANE_PAGE_LIMIT)
+
+
+def claimed_items(lane, now):
+    """How many listed items a worker holds right now. The reviewer lane keeps
+    them in its listing, and in offerable_total, so their holder can renew."""
+    held = 0
+    for row in lane.get("items") or []:
+        if isinstance(row, dict) and row.get("claimed_by"):
+            expires = parse_ts(row.get("claim_expires_at"))
+            held += expires is None or expires > now
+    return held
+
+
+def waiting_depth(lane, board_total, now):
+    """The demand for more workers: what the lane offers, less what a worker
+    already holds. Those holders are counted as busy workers, so counting
+    their items here as well would size the pool at twice its work."""
+    return max(0, lane_depth(lane, board_total, now) - claimed_items(lane, now))
+
+
+def withheld_note(lane):
+    """Why the lane holds rows back, as "review_checks_running=8,
+    review_settled=3", most first; "" when it withholds none. It explains an
+    offer below the board's own count and never sizes a pool."""
+    counts = {}
+    for row in lane.get("withheld") or []:
+        if isinstance(row, dict) and row.get("reason"):
+            why = " ".join(str(row["reason"]).split())
+            counts[why] = counts.get(why, 0) + 1
+    return ", ".join("%s=%d" % kv for kv in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
 def roster_from_status(status):
     """Per-role worker counts from /api/status clankerAgents:
     {role: {"total": n, "busy": n, "by_transport": {transport: {"total", "busy"}}}}.
@@ -617,13 +659,13 @@ def sense(now=None):
         if role in (ROLE_REVIEWER, ROLE_SCANNER, ROLE_ADJUDICATOR):
             continue
         try:
-            lane = hive_get("/api/contribute/role-work?role=%s" % role)
+            lane = hive_get(lane_path(role))
             # The same read rule as reviewer and scanner: the listing must be
             # fresh and its depth plausible for this board, or the role is
-            # held. The depth sized on is the offerable one - what a worker
-            # can claim now - not the raw lane size: "total" also counts
-            # withheld rows, which no worker can ever claim.
-            lanes[role] = lane_depth(lane, board_total, now)
+            # held. The depth sized on is what waits for a worker: the
+            # offerable count less the items a worker already holds. "total"
+            # also counts withheld rows, which no worker can ever claim.
+            lanes[role] = waiting_depth(lane, board_total, now)
         except urllib.error.HTTPError as exc:
             if exc.code in LANE_REFUSED_STATUSES:
                 # A refused lane (role not runnable by a Clanker) is not a bad
@@ -640,11 +682,13 @@ def sense(now=None):
     offerable = {}
     refused = set()
     lane_reasons = {}
+    withheld = {}
+    claimed = {}
     for role in LANE_DRIVEN_ROLES:
         if role not in ROLES:
             continue
         try:
-            lane = hive_get("/api/contribute/role-work?role=%s" % role)
+            lane = hive_get(lane_path(role))
             if role == ROLE_ADJUDICATOR and lane.get("lane") != ADJUDICATION_LANE_KIND:
                 # Not the adjudication lane: its depth is another pool's work.
                 # No measurable demand, so the pool sits at its floor.
@@ -653,7 +697,9 @@ def sense(now=None):
                 offerable[role] = 0
                 refused.add(role)
                 continue
-            offerable[role] = lane_depth(lane, board_total, now)
+            offerable[role] = waiting_depth(lane, board_total, now)
+            claimed[role] = claimed_items(lane, now)
+            withheld[role] = withheld_note(lane)
             # A lane that is real but idle says why (a dormant adjudication
             # lane names the hive's level); the decision line repeats it.
             said = lane.get("reason")
@@ -699,6 +745,8 @@ def sense(now=None):
         "offerable": offerable,
         "refused": refused,
         "lane_reasons": lane_reasons,
+        "withheld": withheld,
+        "claimed": claimed,
         "hold": hold,
         "hive_hold": hive_hold,
         "roster": roster_from_status(status),
@@ -857,6 +905,12 @@ def want_for(role, sig):
             demand = stage_demand
         basis = "lane offerable_total=%d /%d per replica; stage-tracker needs_review=%d; took %d" % (
             lane_demand, cfg["per"], stage_demand, demand)
+        in_hand = (sig.get("claimed") or {}).get(role)
+        if in_hand:
+            basis += "; %d more offered but already claimed" % in_hand
+        held_back = (sig.get("withheld") or {}).get(role)
+        if held_back:
+            basis += "; lane withholds %s" % held_back
         want = want_with_busy(cfg, busy, demand)
         if demand > 0 and sig["velocity"] < MERGE_TARGET_PER_HR:
             want = max(want, cfg["floor"])
@@ -929,7 +983,9 @@ def apply_utilisation(role, current, want, cfg, roster):
     busy_fraction = entry["busy"] / entry["total"]
     seen = describe_utilisation(role, entry)
     notes = []
-    if want > current and busy_fraction < UTIL_SCALE_UP_MIN_BUSY_FRACTION:
+    idle = entry["total"] - entry["busy"]
+    if (want > current and busy_fraction < UTIL_SCALE_UP_MIN_BUSY_FRACTION
+            and idle > UTIL_SCALE_UP_IDLE_SLACK):
         notes.append("scale-up to %d BLOCKED by utilisation: %s, %d%% < %d%% needed to add workers" % (
             want, seen, round(busy_fraction * PERCENT), round(UTIL_SCALE_UP_MIN_BUSY_FRACTION * PERCENT)))
         want = current
@@ -1234,9 +1290,9 @@ def main():
     log("starting: hive=%s roles=%s poll=%ds namespace=%s bp_high=%d merge_target=%d producer_caps=%d/%d shared_ci=%s" % (
         HIVE_URL, ROLES, POLL, kube.namespace, BP_HIGH_THRESHOLD, MERGE_TARGET_PER_HR,
         PRODUCER_CAP_LOW, PRODUCER_CAP_HIGH, sorted(SHARED_CI_CHECKS)))
-    log("rules: step=+max(%d, %d%%) per decision; utilisation roles=%s up>=%s down<%s target=%s; lane bound=max(%d, %sx board) ceiling %d; stale status>%ds lane>%ds; owner guard strict=%s" % (
+    log("rules: step=+max(%d, %d%%) per decision; utilisation roles=%s up>=%s (or idle<=%d) down<%s target=%s; lane bound=max(%d, %sx board) ceiling %d; stale status>%ds lane>%ds; owner guard strict=%s" % (
         SCALE_UP_MAX_STEP_REPLICAS, SCALE_UP_MAX_STEP_PERCENT, sorted(UTILISATION_ROLES),
-        UTIL_SCALE_UP_MIN_BUSY_FRACTION, UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION, UTIL_TARGET_BUSY_FRACTION,
+        UTIL_SCALE_UP_MIN_BUSY_FRACTION, UTIL_SCALE_UP_IDLE_SLACK, UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION, UTIL_TARGET_BUSY_FRACTION,
         LANE_OFFERABLE_BOARD_SLACK, LANE_OFFERABLE_BOARD_FACTOR, LANE_OFFERABLE_SANE_MAX,
         STATUS_STALE_SECONDS, LANE_STALE_SECONDS, OWNER_GUARD_STRICT))
 

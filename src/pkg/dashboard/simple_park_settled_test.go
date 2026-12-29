@@ -113,6 +113,12 @@ func TestSimpleParkIsLiftedWhenItsFindingIsGone(t *testing.T) {
 		// A green head does not answer these two: only a person can.
 		{"the report asked whether to close it", func(p *settledPark) { p.rec.StallOutcome = clankerLaneOutcomeSuperseded }, 0},
 		{"the report waits on another item", func(p *settledPark) { p.rec.StallOutcome = clankerLaneOutcomeBlocked }, 0},
+		// Waiting for red checks to be fixed elsewhere is: with a new commit.
+		{"the report waited for a CI fix and the head moved", func(p *settledPark) { p.rec.StallOutcome = simpleParkBlockedOnCI }, 1},
+		{"the report waited for a CI fix and the head is the same", func(p *settledPark) {
+			p.it.Head, p.it.CIActivity.Head, p.pr = parkedHead, parkedHead, listedHead(parkedHead, "failure", nil, green)
+			p.rec.StallOutcome = simpleParkBlockedOnCI
+		}, 0},
 		{"the park predates the recorded outcome", func(p *settledPark) { p.rec.StallOutcome = "" }, 0},
 		// The excuse is for the red the label keeps red, not for any check
 		// carrying the name: a passing check of that name is counted like
@@ -318,5 +324,30 @@ func TestSimpleParkAsksAtOnceWhenNoRerunComes(t *testing.T) {
 	}
 	if !simpleCIRerunStarted(ghpkg.PullRequest{HeadSHA: parkedHead, CIChecksRunning: true}, reported) {
 		t.Error("running checks are not seen")
+	}
+}
+
+// Only a "blocked" report on a head with nothing wrong but red checks waited
+// for CI (hivecommons/hive#27998).
+func TestSimpleParkOutcomeTellsAWaitForCI(t *testing.T) {
+	red := clankerLaneHeadSignals{Checks: []string{"failure", "unit"}}
+	conflicting, asked := red, red
+	conflicting.Conflict, asked.ChangesRequestedBy = true, []string{"ann"}
+	for name, tc := range map[string]struct {
+		outcome string
+		seen    *clankerLaneHeadSignals
+		want    string
+	}{
+		"red":                        {clankerLaneOutcomeBlocked, &red, simpleParkBlockedOnCI},
+		"red while others still ran": {clankerLaneOutcomeBlocked, &clankerLaneHeadSignals{FailedSoFar: []string{"unit"}}, simpleParkBlockedOnCI},
+		"green":                      {clankerLaneOutcomeBlocked, &clankerLaneHeadSignals{Checks: []string{"success"}}, clankerLaneOutcomeBlocked},
+		"red and conflicting":        {clankerLaneOutcomeBlocked, &conflicting, clankerLaneOutcomeBlocked},
+		"red and changes requested":  {clankerLaneOutcomeBlocked, &asked, clankerLaneOutcomeBlocked},
+		"nothing seen":               {clankerLaneOutcomeBlocked, nil, clankerLaneOutcomeBlocked},
+		"another report":             {clankerLaneOutcomeSuperseded, &red, clankerLaneOutcomeSuperseded},
+	} {
+		if got := simpleParkOutcome(clankerLaneNoWork{Outcome: tc.outcome, Seen: tc.seen}); got != tc.want {
+			t.Errorf("%s: outcome %q, want %q", name, got, tc.want)
+		}
 	}
 }
