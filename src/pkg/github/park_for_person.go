@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -235,9 +236,14 @@ func MigrationParkContext(ctx context.Context) context.Context {
 	return askpolicy.WithGrant(ctx, askpolicy.Grant{Source: askpolicy.GrantSourceMigration})
 }
 
-// markStuck records the stuck state on the item and tells the owner once.
+// markStuck records the stuck state on the item and tells the owner once. The
+// label is the record of what was announced (hivecommons/hive#27747): a
+// restart forgets the memory in front of it, never the label.
 func (c *Client) markStuck(ctx context.Context, repo string, number int, producer string, outcome askpolicy.Outcome) {
-	if outcome.Stuck == nil || !c.parkFirstSight("stuck", repo, number, "") {
+	if outcome.Stuck == nil || !c.parkFirstSight("stuck", c.fullRepoName(repo), number, "") {
+		return
+	}
+	if c.wearsStuckLabel(ctx, repo, number) {
 		return
 	}
 	if err := c.AddLabels(ctx, repo, number, []string{askpolicy.LabelStuck}); err != nil && c.logger != nil { // writeback:gated the gate's own stuck record
@@ -247,6 +253,34 @@ func (c *Client) markStuck(ctx context.Context, repo string, number int, produce
 	if h := c.oneRuleHooks(); h.Stuck != nil {
 		h.Stuck(repo, number, *outcome.Stuck)
 	}
+}
+
+// wearsStuckLabel reports whether the item already carries the stuck record.
+// A read that fails answers no, so a new stuck item is never silent.
+func (c *Client) wearsStuckLabel(ctx context.Context, repo string, number int) bool {
+	if c.client == nil {
+		return false
+	}
+	owner, name := c.splitRepo(repo)
+	labels, _, err := c.client.Issues.ListLabelsByIssue(ctx, owner, name, number, &gh.ListOptions{PerPage: 100})
+	if err != nil {
+		return false
+	}
+	for _, label := range labels {
+		if strings.EqualFold(label.GetName(), askpolicy.LabelStuck) {
+			return true
+		}
+	}
+	return false
+}
+
+// forgetStuck drops the memory of an announced stuck state, so an item that
+// gets stuck again after its record is lifted is announced again.
+func (c *Client) forgetStuck(repo string, number int) {
+	key := parkSeenKey("stuck", c.fullRepoName(repo), number, "")
+	c.oneRuleMu.Lock()
+	defer c.oneRuleMu.Unlock()
+	delete(c.oneRuleSeen, key)
 }
 
 // admitParkLabels is the choke point inside AddLabels: in enforce mode a
@@ -294,13 +328,18 @@ func (c *Client) admitParkLabels(ctx context.Context, repo string, number int, l
 	return kept
 }
 
+// parkSeenKey is one entry of the gate's dedupe memory.
+func parkSeenKey(kind, repo string, number int, producer string) string {
+	return kind + "|" + strings.ToLower(repo) + "#" + strconv.Itoa(number) + "|" + producer
+}
+
 // parkFirstSight reports whether this (kind, item, producer) was not seen
 // within parkAuditEvery, and remembers it.
 func (c *Client) parkFirstSight(kind, repo string, number int, producer string) bool {
 	if c == nil {
 		return false
 	}
-	key := kind + "|" + strings.ToLower(repo) + "#" + strconv.Itoa(number) + "|" + producer
+	key := parkSeenKey(kind, repo, number, producer)
 	now := time.Now()
 	c.oneRuleMu.Lock()
 	defer c.oneRuleMu.Unlock()
@@ -344,4 +383,5 @@ func (c *Client) liftStuckWith(ctx context.Context, repo string, number int, lif
 	if err := c.removeLabelObserved(ctx, repo, number, askpolicy.LabelStuck, ""); err != nil && c.logger != nil { // writeback:gated the gate's own stuck record, lifted with the park
 		c.logger.Warn("one rule: could not lift the stuck record", "repo", repo, "number", number, "error", err)
 	}
+	c.forgetStuck(repo, number)
 }
