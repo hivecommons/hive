@@ -65,6 +65,17 @@ func TestHubAutoUpgradeCooldown(t *testing.T) {
 	}
 
 	rolls = nil
+	t.Setenv("HIVE_HUB_UPGRADE_COOLDOWN_SECONDS", "60")
+	s.pollLatestSHAsTick(context.Background(), before.Add(time.Minute-time.Second))
+	if len(rolls) != 0 {
+		t.Fatalf("hub auto-upgrade rolled inside the configured cooldown: %v", rolls)
+	}
+	s.pollLatestSHAsTick(context.Background(), after.Add(time.Minute))
+	if !slices.Equal(rolls, want) {
+		t.Fatalf("after the configured cooldown rolls = %v, want %v", rolls, want)
+	}
+
+	rolls = nil
 	t.Setenv("HIVE_HUB_UPGRADE_COOLDOWN_SECONDS", "-1")
 	s.pollLatestSHAsTick(context.Background(), after)
 	if !slices.Equal(rolls, want) {
