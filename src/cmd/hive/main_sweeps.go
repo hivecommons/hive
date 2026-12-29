@@ -3477,11 +3477,16 @@ func reviewCIFailing(pr github.PullRequest) (bool, []string) {
 	return len(checks) > 0, checks
 }
 
-// reviewCIPending reports a PR whose checks have not finished, the same test
-// the reviewer lane applies (github.PullRequest.ReviewWaitsForChecks). A repo
-// with no checks at all is not pending: it has nothing to wait for.
-func reviewCIPending(pr github.PullRequest) bool {
-	return pr.ReviewWaitsForChecks()
+// reviewCheckWait is whether a PR's review waits for its checks, by the same
+// test and limits the reviewer lane applies
+// (github.PullRequest.ReviewCheckWait).
+func reviewCheckWait(cfg *config.Config, pr github.PullRequest) github.ReviewCheckWait {
+	return pr.ReviewCheckWait(github.ReviewCheckLimits{Max: cfg.Review.EffectiveChecksMaxWait(), NoChecks: cfg.Review.EffectiveNoChecksWait()}, time.Now())
+}
+
+// reviewCIPending reports a PR whose review waits for its checks.
+func reviewCIPending(cfg *config.Config, pr github.PullRequest) bool {
+	return reviewCheckWait(cfg, pr).Waiting
 }
 
 // reviewPlanChangeRequests is the decision ledger the review planner reads;
@@ -3640,6 +3645,11 @@ func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actiona
 		// leaves it out of the review queue this cycle
 		// (review.DispatchPlan.RedCISkipped).
 		ciFailing, ciFailingChecks := reviewCIFailing(pr)
+		checkWait := reviewCheckWait(cfg, pr)
+		if checkWait.Overdue && logger != nil {
+			logger.Info("review no longer waits for the checks", "repo", fullRepo, "pr", pr.Number, "head", pr.HeadSHA,
+				"reason", checkWait.Reason(time.Now()), "checks_max_wait", cfg.Review.EffectiveChecksMaxWait().String())
+		}
 		item := review.PullRequest{
 			Repo: pr.Repo,
 			// A held head is never settled for merge by a label
@@ -3708,12 +3718,12 @@ func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actiona
 			// first and to heads whose CI is still running last
 			// (hivecommons/hive#15823).
 			MergeReady: reviewMergeReady(pr),
-			CIPending:  reviewCIPending(pr),
+			CIPending:  checkWait.Waiting,
 			// Only a definite gating failure sets this; a pending head and
 			// a head red only on an advisory check stay reviewable.
 			CIFailing:       ciFailing,
 			CIFailingChecks: ciFailingChecks,
-			PreparationOwner: reviewMergeReady(pr) && !reviewCIPending(pr) &&
+			PreparationOwner: reviewMergeReady(pr) && !checkWait.Waiting &&
 				pr.HeadSHA != "" && preparationHeads[github.ReviewQueueKey(fullRepo, pr.Number)] == pr.HeadSHA &&
 				reviewPreparationOwesVerdict(artifact, fullRepo, pr),
 		}

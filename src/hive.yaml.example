@@ -1275,6 +1275,9 @@ governor:
 #                       # never (default) | always | {when_headroom_above: 20}, which spends
 #                       # them only while the lowest provider headroom is above 20%
 #                       # (no headroom reading = withheld)
+#   checks_max_wait: 2h # longest a review waits for checks that are running, missing or
+#                       # unreadable; then the head is reviewed anyway (negative = no limit)
+#   no_checks_wait: 10m # how long a head with no check at all waits for a first one
 #   pending_fix_ttl: 2h # dispatch the next bounded fix attempt when a fixer turn has
 #                       # pushed no new head after this long (Go duration; default 2h;
 #                       # negative disables expiry)

@@ -4,6 +4,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // The newly editable review.* keys round-trip through PUT /api/config/review;
@@ -66,6 +69,16 @@ func TestReviewConfigPutParityBatch5RoundTrip(t *testing.T) {
 		rc.SpareCIPending != "when_headroom_above:25" {
 		t.Fatalf("partial PUT changed unrelated keys or did not reset: %+v", rc)
 	}
+	// always is a choice of its own: it must be stored, or the default (never)
+	// would answer for it.
+	if rec := doPut(s, "/api/config/review", map[string]any{"spare_ci_pending": "always", "checks_max_wait": "90m", "no_checks_wait": "5m"}); rec.Code != http.StatusOK ||
+		s.deps.Config.Review.SpareCIPending != config.SpareCIPendingAlways ||
+		s.deps.Config.Review.EffectiveChecksMaxWait() != 90*time.Minute || s.deps.Config.Review.EffectiveNoChecksWait() != 5*time.Minute {
+		t.Fatalf("always and the waits: %d, stored %+v", rec.Code, s.deps.Config.Review)
+	}
+	if rec := doPut(s, "/api/config/review", map[string]any{"checks_max_wait": "soon"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("checks_max_wait soon = %d, want 400", rec.Code)
+	}
 	// never is the default, stored as unset.
 	if rec := doPut(s, "/api/config/review", map[string]any{"spare_ci_pending": "never"}); rec.Code != http.StatusOK || s.deps.Config.Review.SpareCIPending != "" {
 		t.Fatalf("spare_ci_pending never: %d, stored %q", rec.Code, s.deps.Config.Review.SpareCIPending)
@@ -98,6 +111,8 @@ func TestReviewSettingsRenderEveryKey(t *testing.T) {
 		{"review.event_debounce_s", `data-arg0="review" data-arg1="event_debounce_s" data-arg-types="s,s,N"`},
 		{"review.pending_ttl", `data-arg0="review" data-arg1="pending_ttl" data-arg-types="s,s,w"`},
 		{"review.spare_ci_pending", `id="rv-spare-ci-pending-mode" data-change-action="markDirtyReviewSpareCIPending"`},
+		{"review.checks_max_wait", `data-arg0="review" data-arg1="checks_max_wait" data-arg-types="s,s,w"`},
+		{"review.no_checks_wait", `data-arg0="review" data-arg1="no_checks_wait" data-arg-types="s,s,w"`},
 		{"review.max_redispatch", `data-arg0="review" data-arg1="max_redispatch" data-arg-types="s,s,N"`},
 		{"review.out_of_scope_backlog_disabled", `data-section="review" data-key="out_of_scope_backlog_disabled"`},
 		{"review.max_out_of_scope_backlog_issues", `data-arg0="review" data-arg1="max_out_of_scope_backlog_issues" data-arg-types="s,s,N"`},

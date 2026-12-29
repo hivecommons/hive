@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -110,4 +111,46 @@ func (s SpareCIPending) AllowsSpareReview(headroomPct float64) bool {
 		return headroomPct > pct
 	}
 	return mode == SpareCIPendingAlways
+}
+
+const (
+	// DefaultChecksMaxWait is review.checks_max_wait when unset. A required
+	// check that never reports (a path filter, a label trigger) must not keep
+	// a pull request from review for good.
+	DefaultChecksMaxWait = 2 * time.Hour
+	// DefaultNoChecksWait is review.no_checks_wait when unset: long enough
+	// for CI to register its checks after a push.
+	DefaultNoChecksWait = 10 * time.Minute
+)
+
+// EffectiveChecksMaxWait is review.checks_max_wait: unset, "0" or unparsable
+// means the default, and a negative duration means no limit (returned as 0).
+func (r ReviewConfig) EffectiveChecksMaxWait() time.Duration {
+	return max(0, reviewWaitOr(r.ChecksMaxWait, DefaultChecksMaxWait))
+}
+
+// EffectiveNoChecksWait is review.no_checks_wait: unset, "0" or unparsable
+// means the default, and a negative duration means no wait (returned as 0).
+func (r ReviewConfig) EffectiveNoChecksWait() time.Duration {
+	return max(0, reviewWaitOr(r.NoChecksWait, DefaultNoChecksWait))
+}
+
+func reviewWaitOr(raw string, def time.Duration) time.Duration {
+	d, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil || d == 0 {
+		return def
+	}
+	return d
+}
+
+// ValidateChecksWaits rejects a wait that is not a Go duration.
+func (r ReviewConfig) ValidateChecksWaits() error {
+	for _, f := range []struct{ key, raw string }{{"checks_max_wait", r.ChecksMaxWait}, {"no_checks_wait", r.NoChecksWait}} {
+		if raw := strings.TrimSpace(f.raw); raw != "" {
+			if _, err := time.ParseDuration(raw); err != nil {
+				return fmt.Errorf("review: %s %q is not a duration (e.g. 30m)", f.key, f.raw)
+			}
+		}
+	}
+	return nil
 }

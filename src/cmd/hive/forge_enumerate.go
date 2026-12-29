@@ -909,6 +909,9 @@ func githubReviewQueue(cfg *config.Config, queue []github.ReviewQueueEntry) []gi
 // another forge keeps its "unknown" CI and mergeability instead of a GitHub
 // lookup of a repo that is not there.
 func enrichGitHubPRs(cfg *config.Config, prs []github.PullRequest, enrich func([]github.PullRequest)) {
+	// Every listed PR, whatever its forge, gets the time its head was first
+	// seen: the wait for its checks is measured from it.
+	github.StampReviewHeadSeen(prs, time.Now())
 	if !hiveMixesForges(cfg) {
 		enrich(prs)
 		return

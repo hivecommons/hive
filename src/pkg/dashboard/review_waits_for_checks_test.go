@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -29,13 +30,38 @@ func TestReviewerLaneWaitsForChecks(t *testing.T) {
 	if _, ok := claimable(); !ok {
 		t.Fatal("a green head is not claimable")
 	}
-	pr.CIStatus, pr.CIChecksRunning = "pending", true
+	pr.CIStatus, pr.CIChecksRunning, pr.HeadSeenAt = "pending", true, time.Now()
 	if reason, ok := claimable(); ok || reason != withheldReasonReviewChecksRunning {
 		t.Fatalf("running head: claimable=%v reason=%q, want withheld as %s", ok, reason, withheldReasonReviewChecksRunning)
 	}
 	s.deps.Config.Review.SpareCIPending = config.SpareCIPendingAlways
 	if _, ok := claimable(); !ok {
 		t.Fatal("spare_ci_pending: always must offer a running head")
+	}
+}
+
+// A head that waits shows what it waits for and since when; when the wait runs
+// out it is offered and the queue records why.
+func TestReviewerLaneShowsTheWaitAndEndsIt(t *testing.T) {
+	s := reviewerLaneAdmissionTestServer(t)
+	pr := &s.lastActionableForPRModels().PRs.Items[0]
+	pr.CIStatus, pr.CIChecksRunning, pr.HeadSeenAt = "pending", true, time.Now().Add(-43*time.Minute)
+	detail := ""
+	for _, row := range admissionRoleWork(t, s).Withheld {
+		if row.Number == admissionPRGreen050 && row.Reason == withheldReasonReviewChecksRunning {
+			detail = row.Detail
+		}
+	}
+	if !strings.Contains(detail, "43m") {
+		t.Fatalf("withheld detail = %q, want the head's age", detail)
+	}
+	pr.HeadSeenAt = time.Now().Add(-config.DefaultChecksMaxWait - time.Minute)
+	entry, found, err := s.reviewQueueEntryFor("myorg/repo1", admissionPRGreen050, time.Now())
+	if err != nil || !found || entry.ChecksRunning || !strings.Contains(strings.Join(entry.Reasons, "|"), "reviewed without finished checks") {
+		t.Fatalf("overdue entry = %+v (%v, %v)", entry, found, err)
+	}
+	if _, _, inLane, _, _ := s.claimInReviewQueueLane(admissionReviewer, "myorg/repo1", admissionPRGreen050); !inLane {
+		t.Fatal("a head past checks_max_wait is not claimable")
 	}
 }
 
