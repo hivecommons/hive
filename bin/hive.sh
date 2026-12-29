@@ -229,8 +229,11 @@ usage() {
   echo -e "${BLD}hive ${HIVE_VERSION}${RST} — AI agent supervisor
 
 ${BLD}SETUP${RST}
-  1. sudo apt install tmux
-  2. curl -fsSL https://raw.githubusercontent.com/${PROJECT_ORG:-hivecommons}/hive/main/install.sh | sudo bash
+  1. sudo apt install tmux git
+  2. git clone https://github.com/${PROJECT_ORG:-hivecommons}/hive.git && cd hive
+     git checkout <tag-or-sha>   # immutable ref, never a moving branch (#26007)
+     less install.sh             # review what runs as root (#28310)
+     sudo bash install.sh
   3. sudo nano /etc/hive/hive.conf   # set NTFY_TOPIC, HIVE_REPOS, HIVE_BACKENDS
   4. hive supervisor
 
