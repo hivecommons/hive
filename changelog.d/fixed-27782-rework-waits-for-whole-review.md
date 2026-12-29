@@ -1,1 +1,0 @@
-- In the simple workflow, a pull request whose only problem is a change request is no longer handed to a worker while other reviewers are still reading the same commit. It is offered when all have answered, or 10 minutes after the last answer, so one fix covers all findings. A conflict or a failing check is still handed out at once (hivecommons/hive#27782).
