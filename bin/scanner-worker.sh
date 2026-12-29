@@ -263,13 +263,12 @@ source "$ROOT_DIR/config/backends.conf"
 # shellcheck source=contributor-local-relay.sh
 source "$ROOT_DIR/bin/contributor-local-relay.sh"
 
-# The agent's own commit attribution (hivecommons/hive#26730). By default it
-# stays as the host has it: CONTRIBUTING.md welcomes a Co-authored-by naming
-# an agent. With HIVE_AGENT_STRIP_AI_COAUTHORS on, Claude Code gets the keys
-# that turn its commit trailer and pull request footer off on its command
-# line, because a local worker's settings file is not the hive's to write:
-# agent_attribution_args fills AGENT_ATTRIBUTION_ARGS with them for a claude
-# binary and leaves it empty otherwise.
+# The agent's own commit attribution (hivecommons/hive#26730). Claude
+# Code gets the keys that turn its commit trailer and pull request footer off
+# on its command line, because a local worker's settings file is not the
+# hive's to write: agent_attribution_args fills AGENT_ATTRIBUTION_ARGS with
+# them for a claude binary. It leaves them out for any other binary, and when
+# HIVE_AGENT_STRIP_AI_COAUTHORS is off (hivecommons/hive#28004).
 # shellcheck source=bin/lib/git-identity.sh
 source "$ROOT_DIR/bin/lib/git-identity.sh"
 AGENT_ATTRIBUTION_ARGS=()

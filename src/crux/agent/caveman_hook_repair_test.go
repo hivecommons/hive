@@ -131,7 +131,7 @@ func TestCavemanProbeOutputBounded(t *testing.T) {
 }
 
 func TestCavemanHookSettingsPreservesAdvisor(t *testing.T) {
-	settings, err := cavemanHookSettings(true)
+	settings, err := claudeLaunchSettings(true, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

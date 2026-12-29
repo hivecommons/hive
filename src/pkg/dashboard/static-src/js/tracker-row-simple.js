@@ -30,11 +30,11 @@
     const STAGE_TRACKER_SIMPLE_IN_BATCH = 'testing in batch';
     // The fact of a pull request that waits for one of its base's refresh
     // slots (simpleFactTrainSlot), what the chevron says for it when the row
-    // has no place in a train, and how the fact of the one that holds a slot
-    // opens (simpleFactRefreshing: "refreshing onto v6").
+    // has no place in a train, and what the fact of the one that holds a slot
+    // contains (stageTrackerRerunWords: "CI re-running on latest v6").
     const STAGE_TRACKER_SIMPLE_SLOT = 'waits for merge train slot';
-    const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting for a refresh slot';
-    const STAGE_TRACKER_SIMPLE_REFRESHING = 'refreshing onto ';
+    const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting its turn';
+    const STAGE_TRACKER_SIMPLE_REFRESHING = ' latest ';
     // Pure: where a row that waits for a refresh slot stands among the pull
     // requests waiting for one on its base, and for how long it has waited:
     // "4th for the refresh slot on v6 · waiting 23h." From the row's ticket
@@ -171,7 +171,7 @@
       // the soak left, that it holds the base's refresh slot, its place in its
       // train, or that it waits for a refresh slot (hivecommons/hive#27656).
       const said = String(state.fact || '');
-      const queued = word ? '' : said.indexOf(STAGE_TRACKER_SIMPLE_REFRESHING) === 0 ? said
+      const queued = word ? '' : said.indexOf(STAGE_TRACKER_SIMPLE_REFRESHING) > 0 ? said
         : place ? stageTrackerOrdinal(place) : said === STAGE_TRACKER_SIMPLE_SLOT ? STAGE_TRACKER_SIMPLE_SLOT_WORDS : '';
       const fact = soak || queued;
       return (word || state.stage) + (fact ? ' · ' + fact : '');
@@ -307,7 +307,7 @@
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     //   Merge queue · testing in batch  a merge train pull request is testing
     //                         it together with other pull requests
-    //   Merge queue · refreshing onto v6  it holds the base's refresh slot
+    //   Merge queue · CI re-running on latest v6  it holds the base's refresh slot
     //   Merge queue · waiting for a refresh slot  every slot of the base is in
     //                         use and the row has no place in a train
     // opts: age (a claim's), claim (what its holder has shown, in place of the
@@ -523,9 +523,9 @@
     function stageTrackerSimpleStripRowHtml(item, subject, state, train, key, open, nowMs) {
       const age = stageTrackerSimpleAge(subject);
       const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
-      // A Claimed row shows who holds it and for how long, once somebody is
-      // seen working on it: before that it has nobody's face (simple.claim).
-      // Its session is connected in "starting" and "quiet", so those keep it.
+      // A Claimed row says for how long it is held once somebody is seen
+      // working on it (simple.claim). Whose face it shows, waited for or at
+      // work, is the server's simple.actor, as on every other stage.
       const held = !state.claim || STAGE_TRACKER_SIMPLE_CLAIM_ON.indexOf(state.claim) >= 0;
       const claim = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED && held && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
       // Is somebody on it? Asked of Claimed, PR in progress and Review, and
@@ -558,7 +558,7 @@
       const having = offer ? offer.charAt(0).toUpperCase() + offer.slice(1) + '.' : workLine;
       const owing = state.word && !label.parked ? [state.owed, having].filter(Boolean).join(' ') : workLine;
       const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', owing].concat(reasons, stageTrackerSimpleSecurityHtml(state) ? [STAGE_TRACKER_SIMPLE_SECURITY_LABEL + '.'] : [], state.needs_decision ? [stageTrackerSimpleWaitsWhy(stageTrackerSimpleWaitsFor(state))] : []), parked: label.parked,
-        face: (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
+        face: (!label.parked && !state.checking ? stageTrackerChevronFaceHtml(state) : '') || (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
         // A row that waits for the reader is never drawn dim.
         state: state.needs_decision || (state.outcome && state.outcome.state === 'waiting-for-you') ? '' : on && !claimed ? stageTrackerWorkState(item, review) : state.claim === 'waiting' && !label.parked ? state.claim : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
       return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${typeof stageTrackerRowHistoryHtml === 'function' ? stageTrackerRowHistoryHtml(item, nowMs) : ''}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}${stageTrackerSimpleActiveHtml(item, nowMs)}</span></div>`;

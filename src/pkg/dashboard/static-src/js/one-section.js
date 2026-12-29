@@ -745,8 +745,9 @@
 
     // ---- the setting -----------------------------------------------------
     function oneSectionSetting() { return oneSectionPrefOn(hivePrefs.get(ONE_SECTION_KEY, null)); }
+    // Both choices are written down: no value is the default, not a choice.
     function oneSectionStore(on) {
-      if (hivePrefs.set(ONE_SECTION_KEY, on ? { v: ONE_SECTION_VERSION, on: true } : null)) return true;
+      if (hivePrefs.set(ONE_SECTION_KEY, { v: ONE_SECTION_VERSION, on: !!on })) return true;
       showToast('This browser does not let the dashboard store the layout setting.', 'error');
       return false;
     }
@@ -772,10 +773,10 @@
       const option = (value, label, picked) => '<option value="' + value + '"' + (picked ? ' selected' : '') + '>' + label + '</option>';
       return '<div class="config-section" id="dashboard-one-section-settings">' +
         '<h3>Dashboard layout</h3>' +
-        '<p class="text-muted fs-base">One long page with every section, or one section on screen at a time, chosen from the left menu, with an Overview page to start from. The setting is kept in this browser. The button in the page header switches it too.</p>' +
+        '<p class="text-muted fs-base">One section on screen at a time, chosen from the left menu, with an Overview page to start from, or one long page with every section. The setting is kept in this browser. The button in the page header switches it too.</p>' +
         '<div class="config-field-row"><div class="config-field"><label for="dashboard-one-section-select">Layout</label>' +
         '<select id="dashboard-one-section-select" data-ux-tier="beginner" data-change-action="oneSectionSettingChange" data-arg-types="v">' +
-        option('long', 'One long page (default)', !on) + option('one', 'One section at a time', on) + '</select></div></div></div>';
+        option('one', 'One section at a time (default)', on) + option('long', 'One long page', !on) + '</select></div></div></div>';
     }
     function oneSectionButtons() {
       const on = oneSectionActive();
@@ -794,9 +795,16 @@
       notices.classList.toggle('one-notices-tall', notices.scrollHeight > window.innerHeight * ONE_SECTION_NOTICES_SHARE);
     }
 
+    // The long page opens at its top. The menu says so until something is
+    // chosen: the markup marks no entry, because the script knows which.
+    function oneSectionLongPageMenu() {
+      if (typeof oneSectionOn !== 'function') return; // the main script by itself
+      const home = oneSectionNavItem(ONE_SECTION_HOME);
+      if (home && !document.querySelector('.oc-nav-item.active')) home.classList.add('active');
+    }
     function initOneSection() {
       oneSectionButtons();
-      if (!oneSectionActive()) return;
+      if (!oneSectionActive()) { oneSectionLongPageMenu(); return; }
       _oneStartedAt = performance.now();
       _onePlaces = oneSectionPlacesParse(hivePrefs.get(ONE_SECTION_PLACES_KEY, null));
       try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) { /* not allowed here */ }

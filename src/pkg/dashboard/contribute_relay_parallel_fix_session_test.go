@@ -74,6 +74,16 @@ if (check === 'progress') {
     const reports = sent.filter(m => m.type === 'task_progress' && m.task_id === 'fix-1' && m.task_gen === 7);
     end(reports.length ? '' : 'no task_progress was sent for the running parallel fix session');
   }, 600);
+} else if (check === 'verdict') {
+  children[0].stdout.emit('data', Buffer.from('token ghs_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234 in the output\nThe check was cancelled by its time limit.\nHIVE_VERDICT: no_work_needed - run 123 only needs a re-run\n'));
+  children[0].emit('close', 0, null);
+  const done = sent.find(m => m.type === 'task_complete' && m.task_id === 'fix-1' && m.task_gen === 7);
+  if (!done) end('setup: the finished parallel fix session sent no task_complete');
+  if (done.verdict !== 'no_work_needed') end('the parallel fix session finished without its verdict: verdict = ' + done.verdict);
+  if (done.verdict_reason !== 'run 123 only needs a re-run') end('verdict_reason = ' + done.verdict_reason);
+  const tail = (done.tmux_output || []).join('\n');
+  if (tail.includes('ghs_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234') || !tail.includes('[REDACTED]')) end('the parallel fix session output tail left the host unredacted: ' + tail);
+  end('');
 } else {
   relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'fix-1', reason: 'fix lease expired with no progress reported' }), hub);
   if (!children[0].killed || relay.parallelFixes.has('fix-1')) end('the revoked parallel fix session is still running');
@@ -121,6 +131,12 @@ func runRelayParallelFix(t *testing.T, check string) {
 
 func TestRelayParallelFixSessionReportsProgress(t *testing.T) {
 	runRelayParallelFix(t, "progress")
+}
+
+// The session's last line is its answer: without it the hive hands the same
+// commit to the next worker (hivecommons/hive#28008).
+func TestRelayParallelFixSessionReportsItsVerdict(t *testing.T) {
+	runRelayParallelFix(t, "verdict")
 }
 
 func TestRelayStopsARevokedParallelFixSession(t *testing.T) {

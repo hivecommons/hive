@@ -25,6 +25,7 @@ type fixPushFakeCommit struct {
 	authorLogin    string
 	committerLogin string
 	at             time.Time
+	parent         string // empty: no parent listed
 }
 
 func (c fixPushFakeCommit) toJSON() string {
@@ -40,7 +41,11 @@ func (c fixPushFakeCommit) toJSON() string {
 	if c.committerLogin != "" {
 		committer = `,"committer":{"login":"` + c.committerLogin + `"}`
 	}
-	return `{"sha":"` + c.sha + `","commit":{"author":{"name":"a"},"committer":{"name":"a"` + date + `}}` + author + committer + `}`
+	parents := ""
+	if c.parent != "" {
+		parents = `,"parents":[{"sha":"` + c.parent + `"}]`
+	}
+	return `{"sha":"` + c.sha + `","commit":{"author":{"name":"a"},"committer":{"name":"a"` + date + `}}` + author + committer + parents + `}`
 }
 
 // fixPushFakePR is one task PR as the fake GitHub serves it.
@@ -171,14 +176,65 @@ func TestFixPushFromGitHub(t *testing.T) {
 	hourOlder := handOut.Add(-time.Hour)
 	old := fixPushFakeCommit{sha: "c1", authorLogin: "bob", committerLogin: "bob", at: before}
 	untouched := fixPushFakePR{number: 7, commits: []fixPushFakeCommit{old}}
+	// hivecommons/hive#28094: a commit of the login's inside the clock-skew
+	// window before the hand-out.
+	justBefore := handOut.Add(-time.Minute)
+	earlier := fixPushFakeCommit{sha: "c2", parent: "c1", authorLogin: "bob", committerLogin: "bob", at: justBefore}
 
 	cases := []struct {
-		name     string
-		prs      []fixPushFakePR
-		taskHead *string // the head the task remembered; the PR's head by default
-		want     string
-		checked  bool
+		name       string
+		prs        []fixPushFakePR
+		taskHead   *string // the head the task remembered; the PR's head by default
+		headUnread bool
+		want       string
+		checked    bool
 	}{
+		{
+			name:    "an earlier task's commit is the handed head",
+			prs:     []fixPushFakePR{{number: 7, headSHA: "c2", commits: []fixPushFakeCommit{old, earlier}}},
+			want:    fixPushNone,
+			checked: true,
+		},
+		{
+			name: "an earlier task's commits below the handed head",
+			prs: []fixPushFakePR{{number: 7, headSHA: "c3", commits: []fixPushFakeCommit{old, earlier,
+				{sha: "c3", parent: "c2", authorLogin: "bob", committerLogin: "bob", at: justBefore}}}},
+			want:    fixPushNone,
+			checked: true,
+		},
+		{
+			name: "a commit on top of the handed head, dated before the hand-out by a slow clock",
+			prs: []fixPushFakePR{{number: 7, headSHA: "c3", commits: []fixPushFakeCommit{old, earlier,
+				{sha: "c3", parent: "c2", authorLogin: "bob", committerLogin: "bob", at: justBefore}}}},
+			taskHead: &[]string{"c2"}[0],
+			want:     fixPushPushed,
+			checked:  true,
+		},
+		{
+			name: "a rebase dated before the hand-out by a slow clock",
+			prs: []fixPushFakePR{{number: 7, headSHA: "r1", commits: []fixPushFakeCommit{
+				{sha: "r1", authorLogin: "bob", committerLogin: "bob", at: justBefore}}}},
+			taskHead: &[]string{"c2"}[0],
+			want:     fixPushPushed,
+			checked:  true,
+		},
+		{
+			name:       "head unread at hand-out, a commit just before it",
+			prs:        []fixPushFakePR{{number: 7, headSHA: "c2", commits: []fixPushFakeCommit{old, earlier}}},
+			taskHead:   &[]string{"c1"}[0],
+			headUnread: true,
+			want:       "",
+			checked:    false,
+		},
+		{
+			name: "head unread at hand-out, a commit after it",
+			prs: []fixPushFakePR{{number: 7, headSHA: "c2", commits: []fixPushFakeCommit{old,
+				{sha: "c2", parent: "c1", authorLogin: "bob", committerLogin: "bob", at: after}}}},
+			taskHead:   &[]string{"c1"}[0],
+			headUnread: true,
+			want:       fixPushPushed,
+			checked:    true,
+		},
 		{
 			name:    "no commit since the hand-out, branch ref equals the head",
 			prs:     []fixPushFakePR{untouched},
@@ -315,7 +371,7 @@ func TestFixPushFromGitHub(t *testing.T) {
 				if tc.taskHead != nil {
 					head = *tc.taskHead
 				}
-				prs = append(prs, WSFixPR{Repo: "acme/widgets", Number: pr.number, HeadSHA: head})
+				prs = append(prs, WSFixPR{Repo: "acme/widgets", Number: pr.number, HeadSHA: head, headUnread: tc.headUnread})
 			}
 			got, checked := hub.fixPushFromGitHub(context.Background(), "bob", prs, handOut)
 			if got != tc.want || checked != tc.checked {

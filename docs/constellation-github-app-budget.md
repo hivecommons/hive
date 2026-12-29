@@ -18,7 +18,7 @@ The hub renders budget pressure keyed by App/installation ID, from readings the 
 
 **Stagger bringup.** The observed failure was bringup, not steady state: a new spoke walking its whole repo list at once against a shared installation's budget failed all 18 repos with `403 API rate limit exceeded`. A spoke's **first** enumeration pass is therefore staggered — a jittered gap between repos, only when the repo list is long enough to be a burst — so a new spoke trickles its initial walk instead of spending the budget other spokes still need. Steady state needs no stagger: ETags, the slow-start transport and the API budget reserve already pace it.
 
-Cooperative budget negotiation between spokes (sharing the budget beyond display and stagger) is deliberately deferred until steady-state evidence shows display and stagger are insufficient.
+Cooperative budget negotiation between spokes (sharing the budget beyond display and stagger) is deliberately deferred until steady-state evidence shows display and stagger are insufficient. What would reopen it: a live fleet sharing one App installation recording, past bringup, sustained `403 API rate limit exceeded` failures of repo work while the hub's budget-pressure reading for that installation sits at or near zero across reset windows, with stagger and jitter enabled. Record such evidence on the hosted-fleet validation tracker ([#28063](https://github.com/hivecommons/hive/issues/28063)); that evidence reopens the extension as a new RFC slice.
 
 ## Rules
 

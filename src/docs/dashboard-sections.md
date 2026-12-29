@@ -40,13 +40,13 @@ For contributors: the scroller of a section is the section element itself (`#<se
 
 ### One section at a time
 
-Instead of one long page, the dashboard can show one section on screen at a time. It is a setting of your browser and it is off until you turn it on. There are three places to switch it:
+The dashboard shows one section on screen at a time, the one you choose in the left menu. If you would rather have every section on one long page, switch it in one of three places. The choice is kept in your browser, for this dashboard:
 
 - the ▣ button in the page header, on a desktop;
 - **One section at a time** in the **Theme and view** menu (the ▾ beside the light and dark button), on any screen;
 - **Settings → Appearance → Dashboard layout**, which applies when you load the page again.
 
-With it on:
+With one section at a time:
 
 - **The left menu chooses the section.** A click opens the section at its top, every time. On a phone the bottom bar and its **More** menu do the same. There is one scroll, the section's own, and nothing to drag or fold.
 - **Overview is the first page.** It has the health line (moving, waiting for you, waiting on something else, stuck), the first few items waiting for you, and one tile per section with a number or two where the page has them. A tile opens its section.

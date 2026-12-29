@@ -1212,6 +1212,8 @@
         stage_actor: { kind: 'none', why: 'merged' }, sentinel_alert: false,
       });
     }
+    // From here an issue's stage is its pull request's (030 PR in progress).
+    const STAGE_TRACKER_PR_STAGE_MIN = 30;
     function stageTrackerTerminalView(d, nowMs) {
       if (!d || !Array.isArray(d.items)) return d;
       // Merge state is null until its first fetch lands; a row menu can be
@@ -1238,6 +1240,9 @@
           const fact = _stageTrackerTerminalFacts[key];
           return (fact && fact.until > nowMs) || Number(lp.stage) >= STAGE_TRACKER_TERMINAL ? stageTrackerTerminalItem(lp, key) : null;
         }).filter(Boolean);
+        // An older board (another pod, a restored one) still shows the issue at
+        // the stage of a pull request this tab knows is merged: not a live row.
+        if (source.length && !linked.length && Number(item.stage) >= STAGE_TRACKER_PR_STAGE_MIN) return null;
         return Object.assign({}, item, { linked_prs: linked });
       }).filter(Boolean);
       return Object.assign({}, d, { items });

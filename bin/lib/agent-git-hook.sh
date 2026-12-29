@@ -25,8 +25,8 @@
 #               judged.
 #
 # A Co-authored-by or Assisted-by naming a tool, and a "Generated with"
-# footer, are welcome by default and pass untouched. With
-# HIVE_AGENT_STRIP_AI_COAUTHORS=true both steps treat them like the sign-off.
+# footer, are treated like the sign-off by both steps (hivecommons/hive#28004).
+# HIVE_AGENT_STRIP_AI_COAUTHORS=false (0, off, no) leaves them alone.
 #
 # Then, for every hook name, the repository's own hook runs as it would have
 # without this script: the one in its hooks directory, or in the core.hooksPath
@@ -76,7 +76,7 @@ strip_commit_message() {
   [[ -n "$removed" ]] || return 0
   while IFS= read -r line; do
     [[ -n "$line" ]] || continue
-    echo "hive: removed from this commit message: ${line}. A tool or a model does not sign off; only the committer does (${ISSUE_REF})." >&2
+    echo "hive: removed from this commit message: ${line}. A commit neither credits an AI tool nor carries its sign-off (${ISSUE_REF})." >&2
   done <<EOF
 $removed
 EOF
@@ -123,7 +123,7 @@ EOF
   done < "$input"
   [[ "$refused" == 1 ]] || return 0
   cat >&2 <<EOF
-hive: a tool or a model does not sign off a commit; only the committer does (${ISSUE_REF}).
+hive: a commit neither credits an AI tool nor carries its sign-off; only the committer signs off (${ISSUE_REF}).
 hive: remove the line and push again. For the last commit: git commit --amend --no-edit (the commit-msg hook removes it). For an earlier one: git rebase --exec 'git commit --amend --no-edit' <base>.
 EOF
   return 1

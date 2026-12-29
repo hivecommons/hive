@@ -1389,6 +1389,7 @@
           ${renderReviewerAutoscale(rv)}
           <div class="config-subgroup mt-4">Scanner lane ${settingHelpMark('review-swarm', 'scanner-autoscale-scannerautoscale', 'Scanner lane', `The scanner lane's own autoscaler, beside the reviewer lane's. It reuses the same controller, guard order and drain semantics, with unclaimed actionable issues as its backlog. Off by default; the two lanes must scale different agents.`)}</div>
           ${renderScannerAutoscale((_configState.data || {}).scanner)}
+          ${renderDedupeFindings((_configState.data || {}).scanner)}
           <div class="config-subgroup">Dispatch</div>
           <div class="config-field-row">
             <div class="config-field"><label>Webhook-triggered dispatch ${yamlHint('review.event_driven')} ${settingHelpMark('review-swarm', 'configuration', 'Webhook-triggered dispatch', `Lets pull_request webhooks start a review early instead of waiting for the next governor cycle. auto (the default) is on exactly when this hive receives signed GitHub webhooks. Always off while the review swarm itself is off (require approval and fan-out).`)}</label><select data-change-action="markDirty" data-arg0="review" data-arg1="event_driven_mode" data-arg-types="s,s,v">${['auto', 'on', 'off'].map(v => `<option value="${v}"${(rv.event_driven === true ? 'on' : rv.event_driven === false ? 'off' : 'auto') === v ? ' selected' : ''}>${v}</option>`).join('')}</select></div>

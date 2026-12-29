@@ -1295,6 +1295,7 @@
       if (items.length === 1 && typeof stageTrackerPhoneMenuExtras === 'function' && stageTrackerPhoneLayout()) {
         actions = stageTrackerPhoneMenuExtras(items[0], stageTrackerActionCtx(items[0].repo), actions);
       }
+      if (items.length === 1 && typeof stageTrackerMenuCopyFirst === 'function') actions = stageTrackerMenuCopyFirst(items[0], actions);
       if (items.length === 1 && stageTrackerMenuOffersDelegate(actions)) stageTrackerPrefetchDelegatePlan(items[0]);
       const head = items.length === 1 ? stageTrackerRefOf(items[0]) + (items[0].title ? ' · ' + items[0].title : '') : items.length + ' selected';
       const tpl = document.createElement('template');
@@ -1376,10 +1377,14 @@
       const sub = target && target.closest ? target.closest('[data-ham-sub-key], [data-ham-target-key]') : null;
       const row = target && target.closest ? target.closest('.ham-row[data-ham-key]') : null;
       if (!row && !sub) return null;
-      const key = sub ? (sub.dataset.hamTargetKey || sub.dataset.hamSubKey) : row.dataset.hamKey;
+      // On a number, the item that number links to; elsewhere, the row's own.
+      const link = typeof stageTrackerMenuLinkItem === 'function' ? stageTrackerMenuLinkItem(target) : null;
+      const key = link ? link.key : sub ? (sub.dataset.hamTargetKey || sub.dataset.hamSubKey) : row.dataset.hamKey;
       const list = row ? row.parentNode : sub.closest('#activity-monitor-panel');
       const keys = _stageTrackerSel.has(key) && _stageTrackerSel.size > 1 && list ? stageTrackerRowKeys(list).filter(k => _stageTrackerSel.has(k)) : [key];
-      return { items: stageTrackerItemsForKeys(keys), restore: sub ? (sub.querySelector('.ham-kebab') || row) : row };
+      const items = stageTrackerItemsForKeys(keys);
+      if (link && keys.length === 1 && (!items.length || String(items[0].state || '').toLowerCase() === 'closed')) items.splice(0, 1, link.item);
+      return { items, restore: sub ? (sub.querySelector('.ham-kebab') || row) : row };
     }
     function stageTrackerWireRowActions(el) {
       if (!el || !el.dataset || el.dataset.hamWired === '1' || typeof el.addEventListener !== 'function') return;
@@ -3595,8 +3600,13 @@
         try {
           const links = items.map(stageTrackerCopyLink);
           if (links.some(url => !url)) throw new Error('No matching GitHub link for the selected item — refresh the tracker and try again');
-          if (!navigator.clipboard) throw new Error('clipboard unavailable');
-          await navigator.clipboard.writeText(links.join('\n'));
+          try {
+            if (!navigator.clipboard) throw new Error('clipboard unavailable');
+            await navigator.clipboard.writeText(links.join('\n'));
+          } catch (e) {
+            if (typeof stageTrackerCopyByHand === 'function' && stageTrackerCopyByHand(links)) return { toasts: [], pending: [] };
+            throw e;
+          }
           showToast(items.length > 1 ? 'Copied ' + items.length + ' links' : 'Link copied', 'success');
         } catch (e) { showToast('Could not copy: ' + (e && e.message ? e.message : 'clipboard unavailable'), 'error'); }
         return { toasts: [], pending: [] };

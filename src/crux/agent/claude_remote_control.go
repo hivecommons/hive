@@ -97,6 +97,11 @@ func (m *Manager) ensureClaudeRemoteControlDefault(agent *AgentProcess) {
 	m.seedJSONFile(agent.Name, path, claudeAttributionSeed())
 	sessionEnd, onWrite := m.claudeMemoryDrainHooksLocked()
 	m.mergeClaudeMemoryDrainHooks(agent.Name, path, sessionEnd, onWrite)
+	// The backend-neutral command guard's PreToolUse entry (#27900): the
+	// sensitive-path floor for every interactive claude agent, with the
+	// per-agent deny rules riding the session env
+	// (claude_command_guard.go).
+	m.mergeClaudeCommandGuardHook(agent.Name, path)
 	if reason := lockSharedClaudeSettings(path); reason != "" {
 		m.logger.Warn("shared claude settings.json could not be brought to a hive-owned state after seeding",
 			"agent", agent.Name, "path", path, "reason", reason)
