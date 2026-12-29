@@ -1923,6 +1923,12 @@ type ContributeWSHub struct {
 	// else is taken under it.
 	fixRecordsMu sync.Mutex
 	fixRecords   map[string]bool
+	// fixRecordsRead is the last read of the task files, for the readers that
+	// may reuse it (earlierHubFixTasks). fixHandoverOver is set once their
+	// window after boot is past.
+	fixRecordsRead   []fixTaskRecord
+	fixRecordsReadAt time.Time
+	fixHandoverOver  atomic.Bool
 	// fixDispatchMu serializes a whole fix dispatch pass — reading the target
 	// connection's held count, previewing, booking and sending — because that
 	// count is derived, not authoritative: a dispatch occupies its

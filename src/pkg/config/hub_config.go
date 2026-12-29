@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -132,6 +133,11 @@ type ContributeConfig struct {
 	// Off restores the lane as it was: owner-authored 072 rows only.
 	// Resolved by HiveAuthoredReworkEnabled.
 	HiveAuthoredRework *bool `yaml:"hive_authored_rework,omitempty" json:"hive_authored_rework,omitempty"`
+	// FixerAuthority says which answer to "is someone already fixing this pull
+	// request" counts (hivecommons/hive#28120). shadow (the default): each
+	// hand-out, claim and kick keeps its own check, and a difference with the
+	// one shared answer is logged and counted. enforce: the shared answer.
+	FixerAuthority string `yaml:"fixer_authority,omitempty" json:"fixer_authority,omitempty"`
 	// ReworkBaseOnlyLast orders rework whose only problem is its base (a
 	// conflict or needs-rebase, no failing check and no changes requested)
 	// after rework with a defect of its own, inside each priority class, so
@@ -189,6 +195,29 @@ func (c ContributeConfig) EffectiveMaxRelayConnections() int {
 // HiveAuthoredReworkEnabled resolves contribute.hive_authored_rework (default on).
 func (c ContributeConfig) HiveAuthoredReworkEnabled() bool {
 	return c.HiveAuthoredRework == nil || *c.HiveAuthoredRework
+}
+
+// The values of contribute.fixer_authority.
+const (
+	FixerAuthorityShadow  = "shadow"
+	FixerAuthorityEnforce = "enforce"
+)
+
+// EffectiveFixerAuthority resolves contribute.fixer_authority (default shadow).
+func (c ContributeConfig) EffectiveFixerAuthority() string {
+	if strings.EqualFold(strings.TrimSpace(c.FixerAuthority), FixerAuthorityEnforce) {
+		return FixerAuthorityEnforce
+	}
+	return FixerAuthorityShadow
+}
+
+// ValidateFixerAuthority rejects an unknown contribute.fixer_authority.
+func (c ContributeConfig) ValidateFixerAuthority() error {
+	switch strings.ToLower(strings.TrimSpace(c.FixerAuthority)) {
+	case "", FixerAuthorityShadow, FixerAuthorityEnforce:
+		return nil
+	}
+	return fmt.Errorf("contribute.fixer_authority must be shadow or enforce, got %q", c.FixerAuthority)
 }
 
 // ReworkBaseOnlyLastEnabled resolves contribute.rework_base_only_last (default on).
