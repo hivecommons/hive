@@ -21,8 +21,8 @@ spec:
         clanker-role: autoscaler
     spec:
       serviceAccountName: clanker-autoscaler
-      # The script writes nothing and needs no root: run it as a plain user,
-      # like the other Deployments under src/deploy.
+      # The script writes only its heartbeat file in /tmp and needs no root:
+      # run it as a plain user, like the other Deployments under src/deploy.
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -45,6 +45,15 @@ spec:
           envFrom:
             - configMapRef:
                 name: clanker-autoscaler-config
+          # Deadman for a hung scaling loop (#28189): fails when the heartbeat
+          # is older than max(3 x POLL_INTERVAL_SECONDS, 270s).
+          livenessProbe:
+            exec:
+              command: ["python3", "/opt/autoscaler/autoscaler.py", "--liveness"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
           resources:
             requests:
               cpu: 50m
