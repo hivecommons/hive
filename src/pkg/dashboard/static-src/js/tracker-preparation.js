@@ -252,6 +252,17 @@
         return out;
       });
     }
+    // Pure: how a train's header names who is next (hivecommons/hive#27841).
+    // "Front" is the pull request that can merge now. While the hive re-checks
+    // the first one on its update of the base, the header says that instead,
+    // and names the ready one after it.
+    function stageTrackerTrainFrontWords(members, frontLead) {
+      const first = members[0] && members[0].ticket;
+      if (!first) return '';
+      if (!first.refreshing) return ' · ' + frontLead + '#' + Number(first.number);
+      const next = members[1] && members[1].ticket;
+      return ' · #' + Number(first.number) + ' re-checked before it merges' + (next ? ' · next #' + Number(next.number) : '');
+    }
     // Operator-readable words for a ticket's place: the scheduler's
     // "unverified"/"preparation" vocabulary stays in the data, not the row
     // (hivecommons/hive#17335: "Recorded preparation owner · unverified ·
@@ -362,8 +373,9 @@
       const front = q.owner && q.owner.state !== 'inactive' && (!Array.isArray(q.train) || q.train.includes(q.owner.number))
         ? ' · ' + (group.owner ? 'front: #' : 'recorded front: #') + q.owner.number
         : current.length && current[0].place === 1 ? ' · front: #' + current[0].ticket.number : '';
+      const recheck = group.owner && group.owner.ticket.refreshing ? stageTrackerTrainFrontWords(current, '') : '';
       const head = q.state !== 'observed' ? { text: 'Merge train · unavailable', link: '', spark: stageTrackerMergeTrainSparkHtml(null), key: '', label: 'Merge train, unavailable' }
-        : stageTrackerMergeTrainHead(q.repo, q.base_ref, count + front);
+        : stageTrackerMergeTrainHead(q.repo, q.base_ref, count + (recheck || front));
       head.text += continuation ? ' · continuation' : '';
       const id = 'ham-prep-head-' + encodeURIComponent((q.repo || '') + '|' + (q.base_ref || '') + '|' + suffix);
       return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head">${stageTrackerMergeTrainPillHtml(head, stageTrackerTrainIconHtml('ham-train-icon', 'Merge train'))}${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;

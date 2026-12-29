@@ -96,8 +96,10 @@ func TestHeldCIRow(t *testing.T) {
 func TestHeldCINeverOutranksAPersonsHoldOrARedHead(t *testing.T) {
 	denied := func(wa *github.PRWorkflowApproval) { wa.Denied = true }
 	for name, change := range map[string]func(*StageTrackerItem){
-		"hold":     func(it *StageTrackerItem) { it.Hold = &StageTrackerHold{} },
-		"red":      func(it *StageTrackerItem) { it.CIActivity.ChecksFailing, it.CIActivity.State = []string{"a"}, "failing" },
+		"hold": func(it *StageTrackerItem) { it.Hold = &StageTrackerHold{} },
+		"red": func(it *StageTrackerItem) {
+			it.CIActivity.ChecksFailing, it.CIActivity.State = []string{"a"}, "failing"
+		},
 		"draft":    func(it *StageTrackerItem) { it.Modifiers = []string{modDraft} },
 		"sentinel": func(it *StageTrackerItem) { it.SentinelAlert = true },
 	} {

@@ -180,6 +180,78 @@ func TestTrainFrontBeingReCheckedLeads(t *testing.T) {
 	}
 }
 
+// The board at 03:23 UTC on 2026-12-29: #27852 was approved and being
+// re-checked on the hive's update of the base; #27854 and #27858 were green
+// and reviewed and waited for the owner's approval, an outside contributor's
+// pull requests, yet they were drawn behind it. They wait for a person, so
+// they are in no train until they are approved.
+func TestUnapprovedPullRequestsRideNoTrain(t *testing.T) {
+	now := time.Now()
+	row := func(n int, approved bool) StageTrackerItem {
+		it := readyContributorPR()
+		it.Repo, it.Number, it.BaseRef, it.Head = "acme/api", n, "v6", fmt.Sprintf("h%d", n)
+		it.CIActivity.Head, it.ReviewActivity.Head = it.Head, it.Head
+		if approved {
+			it.HumanApprover = "ann"
+		}
+		return it
+	}
+	ticket := func(n int) automerge.BasePreparationMember {
+		return automerge.BasePreparationMember{Number: n, HeadSHA: fmt.Sprintf("h%d", n), Since: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour)}
+	}
+	owner := ticket(27852)
+	owner.HeadSHA, owner.RefreshedHead = "before", "h27852"
+	for _, mode := range []string{config.OneRuleModeOff, config.OneRuleModeReport, config.OneRuleModeEnforce} {
+		for _, approved := range []bool{false, true} {
+			front := row(27852, true)
+			front.CIActivity.State, front.CIActivity.ChecksPassed, front.CIActivity.ChecksTotal = "running", 85, 86
+			items := []StageTrackerItem{front, row(27854, approved), row(27858, approved)}
+			cfg := &config.Config{}
+			cfg.Decisions.OneRule = &config.OneRuleConfig{Mode: mode}
+			cfg.AutoMerge.RequireCurrentBase = []string{"acme/api"}
+			s := &Server{deps: &Dependencies{Config: cfg, BasePreparation: func(string, string) (automerge.BasePreparationSnapshot, error) {
+				return automerge.BasePreparationSnapshot{Enabled: true, Present: true, ObservedAt: now, Owner: &owner, Waiting: []automerge.BasePreparationMember{ticket(27854), ticket(27858)}}, nil
+			}}}
+			resp := StageTrackerResponse{GeneratedAt: now, Items: items}
+			resp.BasePreparation = s.stageTrackerPreparation(resp.Items, now)
+			s.stageTrackerApplyConsistency(&resp)
+			stageTrackerSettleTrains(nil, resp.BasePreparation, resp.Items, nil, nil)
+			want := []int{27852}
+			if approved {
+				want = []int{27852, 27854, 27858}
+			}
+			if got := resp.BasePreparation[0].Train; !reflect.DeepEqual(got, want) {
+				t.Errorf("mode %s, approved %v: train = %v, want %v (#27854 reads %+v)", mode, approved, got, want, *resp.Items[1].Simple)
+			}
+			if f := resp.Items[0].Simple; f.Stage != simpleStageMerge || f.Fact != simpleFactRefreshing+"v6" {
+				t.Errorf("mode %s: the front reads %q %q", mode, f.Stage, f.Fact)
+			}
+		}
+	}
+}
+
+// The same holds for a train of overlapping pull requests: the one that waits
+// for approval leaves it, its issue's row included, and the next one leads.
+func TestUnapprovedPullRequestLeavesItsOverlapTrain(t *testing.T) {
+	ride := func(n, pos int, state string) StageTrackerItem {
+		it := trainRow(n, "v6")
+		it.Stage = 80
+		it.MergeTrain = &StageTrackerMergeTrain{ID: "v6#1", State: state, Front: 1, Position: pos, Size: 3, Members: []int{1, 2, 3}}
+		return it
+	}
+	items := []StageTrackerItem{ride(1, 1, MergeGateStateTrainFront), ride(2, 2, MergeGateStateQueuedBehind), ride(3, 3, MergeGateStateQueuedBehind),
+		{Kind: "issue", Repo: "acme/api", Number: 9}}
+	items[0].Simple.Outcome = &StageTrackerOutcome{State: "asks"}
+	items[3].LinkedPRs = []StageTrackerLinkedPR{{Number: 1, MergeTrain: items[0].MergeTrain}}
+	stageTrackerTrainsWithoutAsks(items, mergeTrainQueueOptions{}, nil)
+	if items[0].MergeTrain != nil || items[0].LeftTrain == nil || items[0].LeftTrain.Why != leftTrainWaitsForPerson || items[3].LinkedPRs[0].MergeTrain != nil {
+		t.Fatalf("#1 still rides: %+v, left %+v", items[0].MergeTrain, items[0].LeftTrain)
+	}
+	if a, b := items[1].MergeTrain, items[2].MergeTrain; a.State != MergeGateStateTrainFront || a.Front != 2 || a.Size != 2 || b.Position != 2 || !reflect.DeepEqual(b.Members, []int{2, 3}) || !reflect.DeepEqual(b.Ahead, []int{2}) {
+		t.Fatalf("the others did not close ranks: %+v %+v", a, b)
+	}
+}
+
 // A train of overlapping pull requests is compared on its own riders.
 func TestTrainOverlapOfOverlappingFilesTrain(t *testing.T) {
 	a, b := trainRow(3, "v6"), trainRow(4, "v6")

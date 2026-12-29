@@ -33720,7 +33720,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const group = _stageTrackerPreparationInline[info.groupIndex];
       const riders = group.members.filter(m => m.row);
       return { key: 'preparation:' + info.groupIndex, size: riders.length, front: Number(riders[0].ticket.number), place: riders.indexOf(info.members[0]) + 1,
-        repo: group.queue.repo, base: group.queue.base_ref, train: '' };
+        repo: group.queue.repo, base: group.queue.base_ref, train: '', next: stageTrackerTrainFrontWords(riders, 'front ') };
     }
     // Rows with one header line above each run of train members. rowOf draws
     // entry i; its third argument is the rail class for a member.
@@ -33739,7 +33739,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // (stageTrackerMergeTrainHead, hivecommons/hive#27656).
           const it = e && e.group ? e.item : e;
           const more = stageTrackerSimpleSlotWaiters(entries, trains, { repo: it && it.repo, base_ref: t.base || it && it.base_ref });
-          const rest = t.size + ' PRs · front #' + t.front + (more ? ' · ' + more + ' more waiting for a refresh slot' : '');
+          const rest = t.size + ' PRs' + (t.next || ' · front #' + t.front) + (more ? ' · ' + more + ' more waiting for a refresh slot' : '');
           const icon = stageTrackerTrainIconHtml('ham-train-icon');
           const pill = typeof stageTrackerMergeTrainHead === 'function'
             ? stageTrackerMergeTrainPillHtml(stageTrackerMergeTrainHead(t.repo, t.base || stageTrackerTrainBase(it, t.train), rest, t.train), icon)
@@ -37010,6 +37010,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return out;
       });
     }
+    // Pure: how a train's header names who is next (hivecommons/hive#27841).
+    // "Front" is the pull request that can merge now. While the hive re-checks
+    // the first one on its update of the base, the header says that instead,
+    // and names the ready one after it.
+    function stageTrackerTrainFrontWords(members, frontLead) {
+      const first = members[0] && members[0].ticket;
+      if (!first) return '';
+      if (!first.refreshing) return ' · ' + frontLead + '#' + Number(first.number);
+      const next = members[1] && members[1].ticket;
+      return ' · #' + Number(first.number) + ' re-checked before it merges' + (next ? ' · next #' + Number(next.number) : '');
+    }
     // Operator-readable words for a ticket's place: the scheduler's
     // "unverified"/"preparation" vocabulary stays in the data, not the row
     // (hivecommons/hive#17335: "Recorded preparation owner · unverified ·
@@ -37120,8 +37131,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const front = q.owner && q.owner.state !== 'inactive' && (!Array.isArray(q.train) || q.train.includes(q.owner.number))
         ? ' · ' + (group.owner ? 'front: #' : 'recorded front: #') + q.owner.number
         : current.length && current[0].place === 1 ? ' · front: #' + current[0].ticket.number : '';
+      const recheck = group.owner && group.owner.ticket.refreshing ? stageTrackerTrainFrontWords(current, '') : '';
       const head = q.state !== 'observed' ? { text: 'Merge train · unavailable', link: '', spark: stageTrackerMergeTrainSparkHtml(null), key: '', label: 'Merge train, unavailable' }
-        : stageTrackerMergeTrainHead(q.repo, q.base_ref, count + front);
+        : stageTrackerMergeTrainHead(q.repo, q.base_ref, count + (recheck || front));
       head.text += continuation ? ' · continuation' : '';
       const id = 'ham-prep-head-' + encodeURIComponent((q.repo || '') + '|' + (q.base_ref || '') + '|' + suffix);
       return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head">${stageTrackerMergeTrainPillHtml(head, stageTrackerTrainIconHtml('ham-train-icon', 'Merge train'))}${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;

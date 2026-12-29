@@ -601,7 +601,7 @@
       const group = _stageTrackerPreparationInline[info.groupIndex];
       const riders = group.members.filter(m => m.row);
       return { key: 'preparation:' + info.groupIndex, size: riders.length, front: Number(riders[0].ticket.number), place: riders.indexOf(info.members[0]) + 1,
-        repo: group.queue.repo, base: group.queue.base_ref, train: '' };
+        repo: group.queue.repo, base: group.queue.base_ref, train: '', next: stageTrackerTrainFrontWords(riders, 'front ') };
     }
     // Rows with one header line above each run of train members. rowOf draws
     // entry i; its third argument is the rail class for a member.
@@ -620,7 +620,7 @@
           // (stageTrackerMergeTrainHead, hivecommons/hive#27656).
           const it = e && e.group ? e.item : e;
           const more = stageTrackerSimpleSlotWaiters(entries, trains, { repo: it && it.repo, base_ref: t.base || it && it.base_ref });
-          const rest = t.size + ' PRs · front #' + t.front + (more ? ' · ' + more + ' more waiting for a refresh slot' : '');
+          const rest = t.size + ' PRs' + (t.next || ' · front #' + t.front) + (more ? ' · ' + more + ' more waiting for a refresh slot' : '');
           const icon = stageTrackerTrainIconHtml('ham-train-icon');
           const pill = typeof stageTrackerMergeTrainHead === 'function'
             ? stageTrackerMergeTrainPillHtml(stageTrackerMergeTrainHead(t.repo, t.base || stageTrackerTrainBase(it, t.train), rest, t.train), icon)

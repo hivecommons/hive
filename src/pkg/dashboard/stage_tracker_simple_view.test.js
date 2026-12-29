@@ -215,7 +215,7 @@ function refreshTrain(owner, waiting, stages, train, modes) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-preparation.js'), 'utf8'), app);
   const open = [owner].concat(waiting).filter(t => t && t.state !== 'inactive');
   const items = open.map(t => Object.assign({}, noisy, { number: t.number, head: 'h' + t.number, simple: Object.assign({ stage: 'Merge queue', needs_decision: false }, (stages || {})[t.number]) }));
-  const ticket = t => ({ number: t.number, state: t.state || 'current', head_sha: 'h' + t.number });
+  const ticket = t => ({ number: t.number, state: t.state || 'current', head_sha: 'h' + t.number, refreshing: !!t.refreshing });
   const data = { items, base_preparation: [{ repo: 'acme/api', base_ref: 'v6', state: 'observed', owner: owner && ticket(owner), waiting: waiting.map(ticket) }] };
   if (train) data.base_preparation[0].train = train;
   if (modes) data.merge_train_modes = modes;
@@ -257,12 +257,19 @@ test('a ticket still in CI is not drawn in the train, and the header counts the 
   assert.deepEqual(refreshTrain(t(27813), [t(27753), t(27792)], {}, [27753]).head, []);
 });
 
+test('a front being re-checked is not called the front: the header says so and names the ready one after it', () => {
+  const seen = refreshTrain({ number: 27852, refreshing: true }, [{ number: 27860 }], { 27852: { fact: 'refreshing onto v6' } }, [27852, 27860]);
+  assert.deepEqual(seen.head, ['Merge train · one at a time · 2 PRs · #27852 re-checked before it merges · next #27860']);
+  assert.match(seen.detailed, /2 PRs · #27852 re-checked before it merges · next #27860$/);
+});
+
 // The live report: the first member was drawn under its issue, which has no
 // base, so the header looked up no mode and its hover knew no files.
 test('a header above an issue row reads the train\'s own repository and base', () => {
   const app = load({ stageTrackerRowTrain: () => null, stageTrackerPreparationRowInfo: () => ({ groupIndex: 0, members: [] }) });
   app.asked = [];
   vm.runInContext(`_stageTrackerPreparationInline = [{ queue: { repo: 'acme/api', base_ref: 'v6' }, members: [{ row: {}, ticket: { number: 7 } }, { row: {}, ticket: { number: 8 } }] }];
+    function stageTrackerTrainFrontWords(members, lead) { return ' · ' + lead + '#' + members[0].ticket.number; }
     function stageTrackerMergeTrainHead(repo, base, rest) { asked.push([repo, base, rest]); return {}; }
     function stageTrackerMergeTrainPillHtml() { return ''; }`, app);
   app.stageTrackerSimpleRows([{ kind: 'issue', repo: 'acme/api', number: 1 }], () => ({ key: 'x', html: '' }), []);

@@ -77,6 +77,24 @@ func stageTrackerChecksRunning(it *StageTrackerItem) bool {
 	return it.ciChecking || (stageTrackerHumanGateOnHead(it.CIActivity, it.Head) && stageTrackerCIGateState(it.CIActivity) == gateCIRunning)
 }
 
+// stageTrackerWaitsForPerson reports a finished row that waits for somebody's
+// answer, an outside contributor's pull request the owner has not approved
+// included. The one rule is asked where the row does not carry its answer
+// (decisions.one_rule.mode off).
+func stageTrackerWaitsForPerson(it *StageTrackerItem) bool {
+	s := it.Simple
+	if s == nil {
+		return false
+	}
+	if s.NeedsDecision {
+		return true
+	}
+	if s.Outcome == nil {
+		return askpolicy.Resolve(stageTrackerAskFacts(*it), stageTrackerAskTried(*it)).Asks()
+	}
+	return slices.Contains([]string{string(askpolicy.StateAsks), string(askpolicy.StateOwnerWait), string(askpolicy.StateParked)}, s.Outcome.State)
+}
+
 // stageTrackerWaitsToMerge reports a pull request that waits to merge on its
 // base: its row stands at the merge queue, and no check on its head is
 // running or red. A base-refresh ticket alone does not make one: the lane
@@ -86,8 +104,7 @@ func stageTrackerChecksRunning(it *StageTrackerItem) bool {
 // pull request that waits for a person is not one either: the train is not
 // what it waits for.
 func stageTrackerWaitsToMerge(it *StageTrackerItem) bool {
-	if s := it.Simple; s == nil || s.NeedsDecision || s.Marker != "" ||
-		(s.Outcome != nil && slices.Contains([]string{string(askpolicy.StateAsks), string(askpolicy.StateOwnerWait), string(askpolicy.StateParked)}, s.Outcome.State)) {
+	if it.Simple == nil || it.Simple.Marker != "" || stageTrackerWaitsForPerson(it) {
 		return false
 	}
 	return it.Kind == "pr" && it.Stage < stageTrackerMergedStage && it.Hold == nil && !it.OnHold && !stageTrackerOnHold(*it) &&
@@ -222,6 +239,73 @@ func stageTrackerTrainRiders(items []StageTrackerItem, repo, base, id string) []
 	}
 	slices.SortStableFunc(riders, func(a, b *StageTrackerItem) int { return a.MergeTrain.Position - b.MergeTrain.Position })
 	return riders
+}
+
+// leftTrainWaitsForPerson and its note say why a pull request that waits for a
+// person's answer rides no train (StageTrackerLeftTrain).
+const (
+	leftTrainWaitsForPerson     = "waits-for-a-person"
+	leftTrainWaitsForPersonNote = "waits for a person's answer, not for the merge train; it joins the train once answered"
+)
+
+// stageTrackerTrainsWithoutAsks takes the pull requests that wait for a
+// person out of the trains of overlapping pull requests, and lets the others
+// close ranks: the next one leads. It runs on finished rows, because only
+// they say who is asked (hivecommons/hive#27841).
+func stageTrackerTrainsWithoutAsks(items []StageTrackerItem, opts mergeTrainQueueOptions, mem *mergeTrainMemory) {
+	type train struct{ repo, base, id string }
+	var changed []train
+	for i := range items {
+		it := &items[i]
+		// One whose rebase failed twice sits at a decision by the train's own
+		// doing and keeps its place, as stageTrackerMergeTrainPostPass has it.
+		if it.Kind != "pr" || it.MergeTrain == nil || it.MergeTrain.State == MergeGateStateRebaseExhausted || !stageTrackerWaitsForPerson(it) {
+			continue
+		}
+		t := train{it.Repo, it.BaseRef, it.MergeTrain.ID}
+		stageTrackerLeaveMergeTrain(it, leftTrainWaitsForPerson)
+		it.LeftTrain.Note = leftTrainWaitsForPersonNote
+		if !slices.Contains(changed, t) {
+			changed = append(changed, t)
+		}
+	}
+	for _, t := range changed {
+		riders := stageTrackerTrainRiders(items, t.repo, t.base, t.id)
+		if len(riders) < simpleTrainMin {
+			for _, it := range riders {
+				stageTrackerLeaveMergeTrain(it, "")
+			}
+			continue
+		}
+		numbers := stageTrackerMemberNumbers(riders)
+		for n, it := range riders {
+			mt := it.MergeTrain
+			mt.Position, mt.Size, mt.Front = n+1, len(riders), numbers[0]
+			mt.Members, mt.Ahead = slices.Clone(numbers), slices.Clone(numbers[:n])
+			switch {
+			case n == 0:
+				mt.State = MergeGateStateTrainFront
+				stageTrackerMergeTrainFrontGate(it, mt.Size, mt.OverlapFiles, true)
+			case mt.State == MergeGateStateQueuedBehind:
+				stageTrackerMergeTrainRiderWords(it)
+			}
+			stageTrackerMergeTrainQueueFacts(it, riders[:n], riders[0], opts, mem)
+		}
+	}
+	// An issue's row draws its pull request's train from its own copy.
+	for i := range items {
+		for j := range items[i].LinkedPRs {
+			lp := &items[i].LinkedPRs[j]
+			if lp.MergeTrain == nil {
+				continue
+			}
+			for k := range items {
+				if pr := &items[k]; pr.Kind == "pr" && pr.Number == lp.Number && strings.EqualFold(pr.Repo, items[i].Repo) {
+					lp.MergeTrain, lp.LeftTrain = pr.MergeTrain, pr.LeftTrain
+				}
+			}
+		}
+	}
 }
 
 // trainSharedFilesSource is the installed head-overlap source when it can
