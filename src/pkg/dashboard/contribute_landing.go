@@ -6839,14 +6839,22 @@ function clankerWhoHTML(list){
   return '<div><b>'+people.length+'</b> '+(people.length===1?'person':'people')+', <b>'+list.length+'</b> '+(list.length===1?'relay':'relays')+', <b>'+busy+'</b> busy</div><div class="cc-who-list" role="group" aria-label="Show only one person&#39;s relays">'+html+'</div>';
 }
 // clankerToolsSync updates everything above the list. The people buttons are
-// only rewritten when they changed, so the 4-second poll does not take
-// keyboard focus away from them.
+// rewritten only when they changed, and busy counts change often, so a rewrite
+// gives the focused button its keyboard focus back.
 var clankerWhoLast='';
 function clankerToolsSync(list){
   var who=document.getElementById('cc-who');
   if(who){
     var html=clankerWhoHTML(list);
-    if(html!==clankerWhoLast){who.innerHTML=html;clankerWhoLast=html;}
+    if(html!==clankerWhoLast){
+      var on=who.contains(document.activeElement)?document.activeElement:null;
+      who.innerHTML=html;clankerWhoLast=html;
+      if(on){
+        var back=on.hasAttribute('data-who-more')?who.querySelector('[data-who-more]'):
+          Array.from(who.querySelectorAll('[data-who]')).find(function(b){return b.getAttribute('data-who')===on.getAttribute('data-who');});
+        if(back)back.focus();
+      }
+    }
     who.hidden=!html;
   }
   document.querySelectorAll('#cc-who [data-who]').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-who')===clankerFilter.who?'true':'false');});

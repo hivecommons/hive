@@ -146,6 +146,57 @@ console.log(clankerWhoHTML([{contributor_id: '"><img src=x onerror=1>'}]).includ
 	}
 }
 
+// Busy counts change on the 4-second poll, so the buttons are rewritten under a
+// keyboard user. The focused one keeps its focus.
+func TestClankerCardRewriteKeepsFocus(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is required")
+	}
+	body := opsPageBody(t)
+	script := `
+var clankerFilter = {q: '', who: '', status: '', sort: 'oldest', allWho: false}, CLANKER_WHO_MAX = 1;
+var clankerWhoLast = '', buttons = [];
+var document = {activeElement: null};
+function button(name, value) {
+  return {name: name, value: value,
+    hasAttribute: n => n === name, getAttribute: n => n === name ? value : null,
+    setAttribute() {}, focus() { document.activeElement = this; }};
+}
+const who = {
+  set innerHTML(h) {
+    buttons = [...h.matchAll(/<button type="button" (data-who(?:-more)?)="([^"]*)"/g)].map(m => button(m[1], m[2]));
+    document.activeElement = null;
+  },
+  contains: el => buttons.includes(el),
+  querySelector: () => buttons.find(b => b.name === 'data-who-more'),
+  querySelectorAll: () => buttons.filter(b => b.name === 'data-who')
+};
+document.getElementById = id => id === 'cc-who' ? who : null;
+document.querySelectorAll = s => s === '#cc-who [data-who]' ? who.querySelectorAll() : [];
+` + jsFunc(t, body, "esc") + "\n" +
+		clankerFilterJS(t, body) + jsFunc(t, body, "clankerToolsSync") + `
+const fleet = busy => [{github_username: 'Alice', in_flight: busy ? [{}] : []}, {github_username: 'Alice'}, {github_username: 'bob'}];
+const focused = () => document.activeElement ? document.activeElement.name + '=' + document.activeElement.value : 'none';
+clankerToolsSync(fleet(false));
+for (const [i, b] of [0, 1].entries()) {
+  buttons[b].focus();
+  clankerToolsSync(fleet(i === 0));
+  console.log(focused());
+}
+document.activeElement = null;
+clankerToolsSync(fleet(true));
+console.log(focused());
+`
+	out, err := exec.Command("node", "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("running the card rewrite in node: %v\n%s", err, out)
+	}
+	want := "data-who=alice\ndata-who-more=1\nnone\n"
+	if string(out) != want {
+		t.Errorf("focus after a rewrite: got %q, want %q", out, want)
+	}
+}
+
 // The controls are on the page, above the list, and wired to the filter.
 func TestClankerCardFilterMarkup(t *testing.T) {
 	body := opsPageBody(t)
