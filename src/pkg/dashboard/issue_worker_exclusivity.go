@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -331,7 +332,39 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 		w.Detail = withheldReasonLabel(code) + ": " + reason
 		return &issueLaneClaimRefusal{withheld: &w}
 	}
+	if reason := s.issueLaneDraftRefusal(ctx, hub, repoFull, number); reason != "" {
+		w := newWithheldItem(cand, withheldReasonLiveGate)
+		w.Detail = withheldReasonLabel(withheldReasonLiveGate) + ": " + reason
+		return &issueLaneClaimRefusal{withheld: &w}
+	}
 	return nil
+}
+
+// issueLaneDraftRefusal is the relay hand-out's unfinished-draft rule
+// (unfinishedDraftFor, hivecommons/hive#26549) for a lane claim. A lane claim
+// carries no instruction to finish a draft, so any verdict but "none" refuses
+// it, and so does a draft that cannot be read. "" admits.
+//
+// The refusal is not remembered with markAssignBlocked: that would keep the
+// issue from the relay that is meant to finish the draft.
+func (s *Server) issueLaneDraftRefusal(ctx context.Context, hub *ContributeWSHub, repoFull string, number int) string {
+	readCtx, cancel := context.WithTimeout(ctx, laneClaimLiveGateTimeout)
+	defer cancel()
+	// No username: a lane claim is refused whether or not its worker can push.
+	draft, verdict, err := hub.unfinishedDraftFor(readCtx, repoFull, number, "", "", time.Now())
+	switch {
+	case err != nil:
+		return err.Error()
+	case verdict == unfinishedDraftNone:
+		return ""
+	case verdict == unfinishedDraftFresh:
+		return unfinishedDraftFreshReason(*draft)
+	case verdict == unfinishedDraftHeld:
+		return unfinishedDraftHeldReason(*draft)
+	case verdict == unfinishedDraftTakeover:
+		return unfinishedDraftTakeoverReason(*draft)
+	}
+	return fmt.Sprintf("unfinished draft pull request #%d from an ended hive task covers the issue; a relay is handed it to finish, a lane claim is not", draft.Number)
 }
 
 // issueLaneCoverRefusal is the last-moment forge read of an issue-lane claim:
