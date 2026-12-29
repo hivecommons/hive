@@ -181,7 +181,8 @@ func (s *PromotionScheduler) RunOnce(ctx context.Context) {
 }
 
 // StartBackground launches the loop in a goroutine, tracking it so it can be
-// stopped and restarted. It is a no-op when the curator is not enabled.
+// stopped and restarted. It is a no-op when the curator is not enabled. The
+// loop runs under the named panic guard (#28086).
 func (s *PromotionScheduler) StartBackground(parent context.Context) {
 	if !s.config.IsEnabled() {
 		s.Start(parent) // emits the disabled-with-schedule notice, returns
@@ -195,12 +196,12 @@ func (s *PromotionScheduler) StartBackground(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	s.cancel = cancel
 	s.running = true
-	go func() {
+	spawnBackgroundLoop(s.logger, "knowledge-promotion-scheduler", func() {
 		s.Start(ctx)
 		s.mu.Lock()
 		s.running = false
 		s.mu.Unlock()
-	}()
+	})
 }
 
 // Stop cancels the background loop.
