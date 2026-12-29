@@ -177,19 +177,24 @@ func (c *Client) sharedCIOwnedTrackerForPR(pr *PullRequest) int {
 	if len(trackers) == 0 {
 		return 0
 	}
-	repoKey := strings.ToLower(strings.TrimSpace(pr.Repo))
+	// The tracker memory is keyed by the redMainRepoKey "owner/repo" form
+	// (rememberSharedCITrackers reads the sweep's repo keys), while pr.Repo
+	// carries the bare name enumeration stamps it with on a same-org hive
+	// (config strips the org prefix from project.repos), so the PR side is
+	// normalized through the same key or the hold never matches.
+	repoKey := strings.ToLower(c.redMainRepoKey(pr.Repo))
 	// The issues this PR closes, so the fix is never held on the tracker it
 	// fixes: GitHub's closing references first, then the body's own closing
 	// keywords (PRLinkViaFixes). A reference that only mentions the tracker
 	// (Refs #N) does not close it and does not release the PR.
 	closes := map[int]bool{}
 	for _, li := range pr.LinkedIssues {
-		if li.Number > 0 && sharedCIRefInRepo(li.Repo, repoKey) {
+		if li.Number > 0 && c.sharedCIRefInRepo(li.Repo, repoKey) {
 			closes[li.Number] = true
 		}
 	}
 	for _, li := range pr.ReferencedIssues {
-		if li.Number > 0 && li.Via == PRLinkViaFixes && sharedCIRefInRepo(li.Repo, repoKey) {
+		if li.Number > 0 && li.Via == PRLinkViaFixes && c.sharedCIRefInRepo(li.Repo, repoKey) {
 			closes[li.Number] = true
 		}
 	}
@@ -219,8 +224,15 @@ func (c *Client) sharedCIOwnedTrackerForPR(pr *PullRequest) int {
 
 // sharedCIRefInRepo reports whether a linked-issue reference's repo is the
 // one named by repoKey (lower-cased "owner/repo"); an empty repo is a
-// same-repo reference.
-func sharedCIRefInRepo(refRepo, repoKey string) bool {
-	refRepo = strings.ToLower(strings.TrimSpace(refRepo))
-	return refRepo == "" || refRepo == repoKey
+// same-repo reference. The reference's repo is normalized through
+// redMainRepoKey first, because the two sources disagree on the form:
+// LinkedIssues carries the full GraphQL "owner/repo" name while
+// ReferencedIssues carries the bare name enumeration stamps, and against one
+// repoKey only a normalized comparison lets both release-on-close paths
+// match.
+func (c *Client) sharedCIRefInRepo(refRepo, repoKey string) bool {
+	if strings.TrimSpace(refRepo) == "" {
+		return true
+	}
+	return strings.ToLower(c.redMainRepoKey(refRepo)) == repoKey
 }

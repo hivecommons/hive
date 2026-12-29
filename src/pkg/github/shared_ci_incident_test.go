@@ -311,18 +311,22 @@ func TestEnrichCIStatus_SharedCITrackerHoldsListedPRWithoutMarker(t *testing.T) 
 		})
 	c := newTestClient(t, srv, "org", []string{"repo"})
 	c.sharedCITrackersMu.Lock()
+	// The tracker memory is keyed by the sweep's redMainRepoKey form, while
+	// enumeration stamps pr.Repo with the bare configured repo name on a
+	// same-org hive (config strips the org prefix from project.repos): the
+	// PRs below carry the bare form, as production reads them.
 	c.sharedCITrackers = []sharedCIOwnedTracker{
 		{repo: "org/repo", check: "build", issue: 800, prs: map[int]bool{1: true, 2: true, 4: true, 5: true}},
 		{repo: "org/repo", check: "lint", issue: 801, prs: map[int]bool{6: true}},
 	}
 	c.sharedCITrackersMu.Unlock()
 	prs := []PullRequest{
-		{Repo: "org/repo", Number: 1, HeadSHA: "a1"},
-		{Repo: "org/repo", Number: 2, HeadSHA: "a2"},
-		{Repo: "org/repo", Number: 3, HeadSHA: "a3"},
-		{Repo: "org/repo", Number: 4, HeadSHA: "a4", ReferencedIssues: []PRLinkedIssue{{Number: 800, Repo: "org/repo", Via: PRLinkViaFixes}}},
-		{Repo: "org/repo", Number: 5, HeadSHA: "a5"},
-		{Repo: "org/repo", Number: 6, HeadSHA: "a6"},
+		{Repo: "repo", Number: 1, HeadSHA: "a1"},
+		{Repo: "repo", Number: 2, HeadSHA: "a2"},
+		{Repo: "repo", Number: 3, HeadSHA: "a3"},
+		{Repo: "repo", Number: 4, HeadSHA: "a4", ReferencedIssues: []PRLinkedIssue{{Number: 800, Repo: "repo", Via: PRLinkViaFixes}}},
+		{Repo: "repo", Number: 5, HeadSHA: "a5"},
+		{Repo: "repo", Number: 6, HeadSHA: "a6"},
 	}
 	c.EnrichCIStatus(context.Background(), prs)
 	want := map[int]int{1: 800, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0}
@@ -343,9 +347,12 @@ func TestEnrichCIStatus_SharedCITrackerHoldsListedPRWithoutMarker(t *testing.T) 
 
 // A PR that only mentions the tracker (Refs #N) does not close it, so the
 // hold stands; a closing keyword (GitHub's closing reference or the body's
-// own) releases the fix PR to the repair lists.
+// own) releases the fix PR to the repair lists. The PR carries the bare repo
+// name enumeration stamps, the tracker memory the redMainRepoKey
+// "owner/repo" form, LinkedIssues the full GraphQL name and ReferencedIssues
+// the bare name — the forms production reads on a same-org hive.
 func TestSharedCIOwnedTrackerForPRReleaseOnClosingReferenceOnly(t *testing.T) {
-	c := &Client{}
+	c := &Client{org: "org"}
 	c.sharedCITrackersMu.Lock()
 	c.sharedCITrackers = []sharedCIOwnedTracker{{repo: "org/repo", check: "build", issue: 800, prs: map[int]bool{7: true}}}
 	c.sharedCITrackersMu.Unlock()
@@ -354,14 +361,14 @@ func TestSharedCIOwnedTrackerForPRReleaseOnClosingReferenceOnly(t *testing.T) {
 		pr   PullRequest
 		want int
 	}{
-		{"no references", PullRequest{Repo: "org/repo", Number: 7, FailingChecks: []string{"build"}}, 800},
-		{"a soft reference does not close the tracker", PullRequest{Repo: "org/repo", Number: 7, FailingChecks: []string{"build"},
-			ReferencedIssues: []PRLinkedIssue{{Number: 800, Repo: "org/repo", Via: PRLinkViaRefs}}}, 800},
-		{"a closing keyword in the body releases the fix", PullRequest{Repo: "org/repo", Number: 7, FailingChecks: []string{"build"},
-			ReferencedIssues: []PRLinkedIssue{{Number: 800, Repo: "org/repo", Via: PRLinkViaFixes}}}, 0},
-		{"GitHub's closing reference releases the fix", PullRequest{Repo: "org/repo", Number: 7, FailingChecks: []string{"build"},
+		{"no references", PullRequest{Repo: "repo", Number: 7, FailingChecks: []string{"build"}}, 800},
+		{"a soft reference does not close the tracker", PullRequest{Repo: "repo", Number: 7, FailingChecks: []string{"build"},
+			ReferencedIssues: []PRLinkedIssue{{Number: 800, Repo: "repo", Via: PRLinkViaRefs}}}, 800},
+		{"a closing keyword in the body releases the fix", PullRequest{Repo: "repo", Number: 7, FailingChecks: []string{"build"},
+			ReferencedIssues: []PRLinkedIssue{{Number: 800, Repo: "repo", Via: PRLinkViaFixes}}}, 0},
+		{"GitHub's closing reference releases the fix", PullRequest{Repo: "repo", Number: 7, FailingChecks: []string{"build"},
 			LinkedIssues: []PRLinkedIssue{{Number: 800, Repo: "org/repo"}}}, 0},
-		{"a closing reference in another repository does not", PullRequest{Repo: "org/repo", Number: 7, FailingChecks: []string{"build"},
+		{"a closing reference in another repository does not", PullRequest{Repo: "repo", Number: 7, FailingChecks: []string{"build"},
 			LinkedIssues: []PRLinkedIssue{{Number: 800, Repo: "other/repo"}}}, 800},
 	}
 	for _, tc := range cases {
