@@ -110,7 +110,6 @@
     .ham-health__part { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
     .ham-health__part[aria-pressed="true"] { text-decoration: underline; color: var(--text); }
     .ham-health__part--attention { color: var(--status-attention); font-weight: 600; }
-    .ham-seg.active.ham-simple-stuck { color: var(--status-attention); }
     .ham-your-turn-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
     .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }

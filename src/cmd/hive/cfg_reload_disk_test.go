@@ -187,3 +187,25 @@ func TestShutdownPersistLeavesUnloadableEditUntouched(t *testing.T) {
 		t.Fatalf("in-memory repos = %v, want the boot config kept", got)
 	}
 }
+
+// decisions.one_rule.mode is read from the live config on every use, so a
+// reload that turns the rule from enforce to report (and back) takes effect
+// without a restart or a rebuilt client. Nothing may cache it at boot.
+func TestReloadAppliesTheOneRuleMode(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Decisions.OneRule = &config.OneRuleConfig{Mode: config.OneRuleModeEnforce}
+	b, _ := newDepsTestBoot(t, cfg)
+	client := fakeGitHubClient(t)
+	b.applyGitHubClientConfigHooks(client)
+	if got := client.OneRuleMode(); got != config.OneRuleModeEnforce {
+		t.Fatalf("mode at boot = %q, want enforce", got)
+	}
+	for _, mode := range []string{config.OneRuleModeReport, config.OneRuleModeEnforce, config.OneRuleModeOff} {
+		next := &config.Config{}
+		next.Decisions.OneRule = &config.OneRuleConfig{Mode: mode}
+		b.cfg.ReplaceFromReload(next)
+		if got := client.OneRuleMode(); got != mode {
+			t.Fatalf("mode after a reload = %q, want %q", got, mode)
+		}
+	}
+}

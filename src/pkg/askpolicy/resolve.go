@@ -195,7 +195,10 @@ func (s Settings) Resolve(f Facts, tried Tried) Outcome {
 		return Outcome{State: StateStuck, Stuck: &Stuck{Obstacle: step.Why, Tried: triedList(tried)}}
 	}
 	state := StateMoving
-	if step.Kind == StepWait && outsideWait(f) {
+	// A finished pull request that waits for the issue it closes waits on
+	// something outside it too.
+	onIssue := f.Kind != KindIssue && strings.HasPrefix(step.Why, whyBlocked)
+	if step.Kind == StepWait && (outsideWait(f) || onIssue) {
 		state = StateOutsideWait
 	}
 	return Outcome{State: state, Step: &step}

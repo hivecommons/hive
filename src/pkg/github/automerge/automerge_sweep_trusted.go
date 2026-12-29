@@ -992,8 +992,10 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 		return AutoMergeSweepEvent{}, humanReason, err
 	}
 	ctx = hgithub.WithPRCommitList(ctx, owner, repo, number)
-	if linkedReason, err := c.linkedIssueGate(ctx, owner, repo, pr); err != nil || linkedReason != "" {
+	if linkedReason, err := c.linkedIssueGate(ctx, owner, repo, pr); err != nil {
 		return AutoMergeSweepEvent{}, linkedReason, err
+	} else if linkedReason != "" {
+		return AutoMergeSweepEvent{}, c.securityReasonOverLinkedIssue(ctx, displayRepo, owner, repo, pr, headSHA, linkedReason), nil
 	}
 	if reason, err := c.contributorDCOGate(ctx, owner, repo, pr); err != nil || reason != "" {
 		return AutoMergeSweepEvent{}, reason, err

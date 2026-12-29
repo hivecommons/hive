@@ -37,7 +37,8 @@ func (in Input) Facts() []Fact {
 
 	author := "unknown"
 	if a := strings.TrimSpace(in.Author); a != "" {
-		author = "@" + a
+		// The login alone: the dialog names the author and mentions nobody.
+		author = a
 	}
 	switch {
 	case in.HiveAuthored:

@@ -23,7 +23,7 @@ func TestDirectionStallBodyNamesTheLaneAndTheNewCommit(t *testing.T) {
 		facts := delegatedDirectionStallFacts(in, delegatedDecisionRequest{Reason: "contributor-lane:changes-requested"}, prior)
 		body := delegatedecision.StalledCommentBodyWith(d, delegatedecision.KindPR, at, delegatedecision.GlossaryAuthorLaneNewCommit, nil, "hive-a", facts)
 		for _, want := range []string{
-			"dispatched to @Karibhou's clanker",
+			"dispatched to Karibhou's clanker",
 			"last observed status: `contributor-lane:changes-requested`",
 			"A new commit has landed on the branch since the ask",
 		} {
