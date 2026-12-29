@@ -1076,6 +1076,11 @@ type MergeTrainAutoMergeConfig struct {
 	// auto_merge.require_current_base. Default off: a base change in one
 	// file can still break a pull request that edits another.
 	SkipDisjointRefresh *bool `yaml:"skip_disjoint_refresh,omitempty" json:"skip_disjoint_refresh,omitempty"`
+	// SkipDisjointMaxBaseCommits is how many commits the base may be ahead
+	// for SkipDisjointRefresh to apply (hivecommons/hive#28017). It changes
+	// nothing while that switch is off. Default
+	// DefaultMergeTrainSkipDisjointMaxBaseCommits.
+	SkipDisjointMaxBaseCommits int `yaml:"skip_disjoint_max_base_commits,omitempty" json:"skip_disjoint_max_base_commits,omitempty"`
 	// FrontMaxPasses is the most pull requests outside a front's merge
 	// train that may merge past it in a row while it is green on its
 	// refresh; each one sends the front back for another refresh, so past
@@ -1103,6 +1108,9 @@ const (
 	// DefaultMergeTrainFrontMaxPasses: three unrelated merges in a row cost
 	// a front three extra CI runs; the fourth waits for it.
 	DefaultMergeTrainFrontMaxPasses = 3
+	// DefaultMergeTrainSkipDisjointMaxBaseCommits is the bound
+	// hivecommons/hive#26258 shipped as a constant.
+	DefaultMergeTrainSkipDisjointMaxBaseCommits = 10
 	// DefaultMergeTrainRequeueTurnsPerPass is enough to put a line of
 	// stranded pull requests back in a few passes without turning one lane's
 	// pass into a full sweep of another's.
@@ -1161,8 +1169,16 @@ func (m MergeTrainAutoMergeConfig) SkipDisjointRefreshEnabled() bool {
 	return m.SkipDisjointRefresh != nil && *m.SkipDisjointRefresh
 }
 
+// EffectiveSkipDisjointMaxBaseCommits applies the default bound.
+func (m MergeTrainAutoMergeConfig) EffectiveSkipDisjointMaxBaseCommits() int {
+	if m.SkipDisjointMaxBaseCommits <= 0 {
+		return DefaultMergeTrainSkipDisjointMaxBaseCommits
+	}
+	return m.SkipDisjointMaxBaseCommits
+}
+
 // Validate rejects a merge-train duration that does not parse or is not
-// positive, and a negative refresh cap.
+// positive, and a negative refresh cap or skip bound.
 func (m MergeTrainAutoMergeConfig) Validate() error {
 	if m.RequeueTurnsPerPass != nil && *m.RequeueTurnsPerPass < 0 {
 		return fmt.Errorf("auto_merge.merge_train.requeue_turns_per_pass must not be negative, got %d", *m.RequeueTurnsPerPass)
@@ -1184,6 +1200,9 @@ func (m MergeTrainAutoMergeConfig) Validate() error {
 	}
 	if m.MaxConcurrentRefreshes < 0 {
 		return fmt.Errorf("auto_merge.merge_train.max_concurrent_refreshes must not be negative, got %d", m.MaxConcurrentRefreshes)
+	}
+	if m.SkipDisjointMaxBaseCommits < 0 {
+		return fmt.Errorf("auto_merge.merge_train.skip_disjoint_max_base_commits must not be negative, got %d", m.SkipDisjointMaxBaseCommits)
 	}
 	return m.Stack.Validate()
 }

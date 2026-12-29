@@ -54,7 +54,13 @@ func stageTrackerSettlePRWords(items []StageTrackerItem) {
 // first thing in the way of progress wins; a worker on it says "fixing".
 func stageTrackerPRWord(it StageTrackerItem) (word, owed string) {
 	row := it.Simple
-	if row == nil || row.Stage != simpleStagePR || row.parked() || row.Checking {
+	if row == nil || row.Stage != simpleStagePR || row.Checking {
+		return "", ""
+	}
+	if row.Marker == "" && row.Blocked {
+		return simpleFactBlocked, "" // it waits for the owner, as its second line says
+	}
+	if row.parked() {
 		return "", ""
 	}
 	fact := row.Fact

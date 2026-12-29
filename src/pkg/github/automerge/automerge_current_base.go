@@ -47,9 +47,6 @@ const (
 	// no file the pull request changes
 	// (auto_merge.merge_train.skip_disjoint_refresh).
 	currentBaseDisjointOnlyReason = "behind only by commits touching no file the pull request changes"
-	// skipDisjointMaxBaseCommits bounds that skip: a base further ahead than
-	// this is not shown harmless by disjoint files alone.
-	skipDisjointMaxBaseCommits = 10
 )
 
 // buildOrDependencyRootFiles are the repository-root build and dependency
@@ -186,8 +183,8 @@ func (c *Engine) behindOnlyByChangelog(ctx context.Context, owner, repo, baseBra
 // request's mergeable_state nor the repository's strict-base observation
 // says so), and never on a repository listed in
 // auto_merge.require_current_base. The base may be at most
-// skipDisjointMaxBaseCommits ahead and its delta may touch no build or
-// dependency file. It fails closed like behindOnlyByChangelog: a missing
+// auto_merge.merge_train.skip_disjoint_max_base_commits ahead and its delta
+// may touch no build or dependency file. It fails closed like behindOnlyByChangelog: a missing
 // merge base, a file list that may be truncated on either side, an API error
 // or an unexpected compare status all read as stale.
 func (c *Engine) behindOnlyByDisjointBaseDelta(ctx context.Context, owner, repo, baseBranch string, headSide *gh.CommitsComparison, pr *gh.PullRequest) bool {
@@ -199,7 +196,7 @@ func (c *Engine) behindOnlyByDisjointBaseDelta(ctx context.Context, owner, repo,
 		return false
 	}
 	mergeBase := strings.TrimSpace(headSide.GetMergeBaseCommit().GetSHA())
-	if mergeBase == "" || headSide.GetBehindBy() <= 0 || headSide.GetBehindBy() > skipDisjointMaxBaseCommits ||
+	if mergeBase == "" || headSide.GetBehindBy() <= 0 || headSide.GetBehindBy() > c.mergeTrainSkipDisjointMaxBaseCommits() ||
 		len(headSide.Files) == 0 || len(headSide.Files) >= compareFilesResponseCap {
 		return false
 	}

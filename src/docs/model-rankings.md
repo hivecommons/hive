@@ -5,6 +5,35 @@ How Most effective models (Operations on `/contribute`) and PRs by model
 score, sample and columns are identical on each. This file is the reference
 behind each page's "How rankings work" link.
 
+## The Baseline line
+
+Governor > PRs by model shows a line like this under its title:
+
+    Baseline: first pass 76% · effectiveness 0.679 (comparisons per repo)
+
+It says how this hive's models do on average in the chosen window, all models
+counted together. Use it as the yardstick for the rows below it.
+
+- **First pass** is the share of merged PRs that nobody had to fix after they
+  were ready for review. 76% means that about three of every four merged PRs
+  went in without a fix.
+- **Effectiveness** starts from first pass and takes something off for runs
+  that failed, runs that gave up without a PR, and rework runs that missed a
+  fix. It goes from 0 to 1, and higher is better. Each kind of run counts only
+  once there are at least 10 runs to judge it on.
+- **Comparisons per repo** means that each model is judged against the other
+  models in the repos it worked in, because some repos are stricter than
+  others. The numbers on this line are for the whole hive.
+- **Unavailable** means that there is too little data for a baseline yet, or
+  that too little of the work succeeded. No model is Good until there is one.
+
+**Example.** 76 of 100 merged PRs needed no fix: 0.76. Of 200 runs, 10 failed,
+so 0.95 did not. 12 gave up without a PR, so 0.94 did not. Effectiveness is
+0.76 × 0.95 × 0.94 = 0.679.
+
+No single value is good or bad by itself. What matters is whether a model is
+clearly above or below it, which the next section explains.
+
 ## Verdicts: Good, Mixed, Poor, Not enough data
 
 Governor > PRs by model opens on a verdict summary (#22628) that answers one
@@ -95,6 +124,32 @@ PRs, merge rate (merged over merged + closed unmerged), first-pass rate,
 median time to merge and cost per merged PR. `columns`
 lists only the numbers some row has data for in the window; the dashboard
 hides the rest instead of showing a dash on every row.
+
+## The score on each model
+
+In Governor > PRs by model, every judged model shows a line like this:
+
+    Score 0.51–0.63 · all of it must be above 0.44 to be Good (the cautious
+    score of the other models in the same repos)
+
+- **Score** is the model's first-pass rate times its merge rate, lowered by
+  runs that failed, runs that gave up without a PR, and rework runs that missed
+  a fix. It goes from 0 to 1, and higher is better.
+- **Why it is a range.** The score is an estimate from a limited number of PRs
+  and runs. The more there are, the narrower the range.
+- **The number to beat** is the low end of the other models' own range, so a
+  cautious figure is compared with a cautious figure. It counts their rates
+  over as many PRs and runs as all models have together, so that a model is
+  not Good only because it has more PRs. When the other models have too little
+  data, it includes this model's own.
+- **"The same repos"** are the repos this model opened PRs in. Some repos are
+  stricter than others, so each model can have a different number to beat.
+- **The baseline in the card's header is a different number.** It is the plain
+  average of all models in the whole hive, without the merge rate. Do not
+  compare a model's score with it.
+
+A model can be above the number and still be Mixed when most of its PRs come
+from one person. The line above the score says so.
 
 ## Runs that opened no PR, and rework runs (#24302)
 

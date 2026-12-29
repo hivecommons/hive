@@ -74,6 +74,9 @@ type Ask struct {
 	// pushed after a person's change request and that person is asked to look
 	// again. It is reported as AskPRHiveMayNotMerge with MergeKindChangeRequest.
 	Temporary bool `json:"temporary,omitempty"`
+	// Review is true when the review's own verdict asks: Reason is then its
+	// question, whole, when it recorded one.
+	Review bool `json:"review,omitempty"`
 }
 
 // MergeKind names a kind of pull request the hive may not merge by itself. The
@@ -240,6 +243,8 @@ type Facts struct {
 	// choice the owner owes, shown with the question as its reason, and is
 	// never relayed to the pull request's author as a change request.
 	ReviewOwnerQuestion string
+	// ReviewRiskHigh: the reviewer marked that decision as high risk.
+	ReviewRiskHigh bool
 	// Unreadable names what the hive could not read after its bounded retries
 	// ("the changed files", "the reviews"). With SecurityUnknown, or with a
 	// security flag, it is a person's to look at; otherwise it is retried and

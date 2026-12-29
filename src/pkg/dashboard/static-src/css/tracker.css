@@ -257,8 +257,8 @@
     .ham-row-history:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; }
     .ham-row-history .ham-history-ico { width: 11px; height: 11px; }
     .config-tooltip-portal.ham-row-history-tip { width: min(26rem, calc(100vw - 16px)); box-sizing: border-box; text-align: left; overflow-wrap: anywhere; }
-    .ham-details-caret { font-size: var(--fs-xs); line-height: 1; }
-    .ham-row-history-head, .ham-row-history-list, .ham-row-history-line, .ham-row-history-earlier { display: block; }
+    .ham-details-caret, .ham-last-active { font-size: var(--fs-xs); line-height: 1; }
+    .ham-row-history-head, .ham-row-history-list, .ham-row-history-line, .ham-row-history-earlier, .ham-last-active { display: block; }
     .ham-row-history-head, .ham-row-history-by { font-weight: 600; }
     .ham-row-history-head { margin-bottom: var(--sp-1); }
     .ham-row-history-ago, .ham-row-history-earlier { color: var(--text-faint); }
@@ -1863,23 +1863,19 @@
     /* Beside a CI or Review ring the words have the rest of the line. */
     :is(.ham-track-state, .ham-track-state > a):has(> .ham-chevron-fit), .ham-track-state:has(> a > .ham-chevron-fit) { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
     .ham-track-state .ham-ico { flex: 0 0 auto; }
-    /* Who holds a Claimed row: the face stands after the words, a robot on the
-       corner of a clanker's (stageTrackerClaimFaceHtml). */
+    /* Who the row is with: a face after the words, the badge of its kind on the
+       corner (stageTrackerWhoFaceHtml). */
     /* Whatever follows a chevron's words (a face, the working mark, the
        security icon) stands one --ham-chevron-mark-gap after them, set once
        on .ham-strip (hivecommons/hive#27631). */
     .ham-claim-who { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--ham-chevron-mark-gap); }
     .ham-claim-who > .ham-face { width: 14px; height: 14px; }
     .ham-claim-who > .ham-claim-bot { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; margin: 0; border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); }
-    /* PR in progress and Review in the Simple row say it with the fill
-       (stageTrackerWorkState): solid while somebody is on it, with their face
-       (.ham-claim-who); dimmed, with the stage colour kept on its edges, and
-       the word "waiting" when nobody is. The words are in the text colour on
-       the dimmed fill, so they read in the dark and the light theme alike.
-       .ham-work-say is what a screen reader hears in place of the fill.
-       The fill sets only its colour, longhand: the in-flight stripes
-       (.cue-acting > .ham-strip-row .ham-seg.active) are a background-image
-       the same-specificity `background` shorthand would reset. */
+    /* The Simple row's fill (stageTrackerWorkState): solid while somebody is on
+       it, dimmed with the stage colour on its edges while it waits. The face
+       (.ham-claim-who) is whoever that is about. background-color, longhand:
+       the shorthand would reset the in-flight stripes' background-image.
+       .ham-work-say is what a screen reader hears. */
     .ham-simple .ham-seg.active.ham-work-waiting { background-color: color-mix(in srgb, var(--amber) 22%, var(--surface-2)); color: var(--text); box-shadow: inset 0 0 0 var(--line-width) var(--amber); }
     .ham-work-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .ham-work-active::before { width: 8px; height: 8px; background: var(--green); }
@@ -1889,7 +1885,7 @@
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }
     .ham-simple-answer { font-size: var(--fs-xs); color: var(--muted); }
-    /* The security icon after "Review · passed" on a row that waits for a
+    /* The security icon after the words of a Review row that waits for a
        security sign-off (hivecommons/hive#27631). */
     .ham-simple-security { flex: 0 0 auto; display: inline-flex; align-items: center; margin-left: var(--ham-chevron-mark-gap); }
     .ham-simple-why { position: relative; min-width: 0; margin: 0; font-size: var(--fs-xs); line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }

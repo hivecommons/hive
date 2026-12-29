@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
-	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -220,11 +220,12 @@ type StageTrackerSimple struct {
 	// needs to know to answer: the author, the files, whether a workflow file
 	// is among them. The page draws it under Why.
 	Facts string `json:"facts,omitempty"`
-	// Security is true on a pull request whose review found nothing to change
-	// and that waits for a person's security sign-off: the security check
-	// flagged it, or the review's security perspective handed it to a person.
-	// The chevron then reads "Review · passed" beside a security icon
-	// (stageTrackerSecuritySignOff).
+	// Security is true on a pull request that waits for a person's security
+	// sign-off: the security check flagged it, or the review's security
+	// perspective handed it to a person. The chevron reads "Review" with a
+	// security icon. "passed" stands before the icon only when the ask is the
+	// check's flag on a ready head, never when it is the review's own verdict
+	// or the head is not ready (stageTrackerSetRowFromOutcome).
 	Security bool `json:"security,omitempty"`
 	// Approve is the row action behind the lead button ("Approve and merge" on
 	// a pull request, "Approve" on an issue) when NeedsDecision is true; empty
@@ -260,6 +261,9 @@ type StageTrackerSimple struct {
 	// claim back; the row then stands at Actionable). Empty on a claim with a
 	// sign of work (stage_tracker_claim_live.go).
 	Claim string `json:"claim,omitempty"`
+	// Actor is whose face the lit chevron shows: whoever is on the row, or whom
+	// it waits for (stage_tracker_chevron_actor.go). Absent when nobody is named.
+	Actor *StageTrackerChevronActor `json:"actor,omitempty"`
 	// Word is the one word a row at "PR in progress" carries, and Owed what
 	// the pull request still owes, for the hover (stage_tracker_pr_word.go).
 	Word        string                     `json:"word,omitempty"`
@@ -446,6 +450,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		stageTrackerSettleClaimed(&resp.Items[i], now)
 	}
 	stageTrackerSettlePRWords(resp.Items)
+	stageTrackerSetChevronActors(resp.Items)
 	for i, rules := range conflicts {
 		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
 			rules = append(rules, rule)

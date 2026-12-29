@@ -657,3 +657,74 @@ test('the quiet chevron says the same words from the same fields, one word at mo
   assert.equal(says({ stage: 'PR in progress', word: 'fix owed', checking: true }), 'PR in progress · checking');
   assert.equal(says({ stage: 'Review', outcome: { state: 'asks' } }), 'Review · passed');
 });
+
+// hivecommons/hive#27866
+test('Simple: a reason to act never stands without its buttons, and a row that waits for the reader is not dim', () => {
+  const idle = { active: false };
+  const line = 'A security flag stands on this pull request.';
+  const cols = ctx.stageTrackerHeadColsHtml;
+  ctx.stageTrackerHeadColsHtml = (links, lead, chips) => lead + chips;
+  const bare = views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'Review', outcome: { state: 'asks', line } } }));
+  assert.ok(!bare.includes('Why you'), bare);
+  const asks = views.Simple(Object.assign({}, PR, { work: { active: false, review: idle }, simple: { stage: 'Review', needs_decision: true, why: line, outcome: { state: 'asks', line, unproven: true } } }));
+  assert.ok(asks.includes('Why you') && asks.includes('Let hive decide') && !lit(asks).includes('ham-work-waiting'), asks);
+  const owner = views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'PR in progress', word: 'blocked', outcome: { state: 'waiting-for-you', line: 'Waiting for you: CI needs a re-run' } } }));
+  assert.ok(!lit(owner).includes('ham-work-waiting') && owner.includes('Waiting for you: CI needs a re-run') && !owner.includes('You: decide'), owner);
+  ctx.stageTrackerHeadColsHtml = cols;
+});
+test('Simple: under the age stands how long ago anything happened, when the server knows', () => {
+  const cell = work => /<span class="ham-last-active"[^>]*>([^<]*)</.exec(views.Simple(Object.assign({}, PR, { work })));
+  assert.equal(cell({ active: true, last_push_at: ago(5), last_progress_at: ago(2) })[1], '2h ago');
+  assert.equal(cell({ claim: { state: 'working', last_sign_at: ago(0) } })[1], 'active');
+  assert.equal(cell({ active: false }), null);
+  assert.equal(cell(undefined), null);
+});
+test('the issue of a pull request row: the one it closes first, a mention only when open and alone, never a closed one', () => {
+  const box = vm.createContext({ STAGE_TRACKER_SOFT_LINK_VIAS: ['refs', 'title', 'mention'], STAGE_TRACKER_CLOSED_ISSUE_TITLE: '(closed issue)', STAGE_TRACKER_UNTITLED_ISSUE: '(untitled)' });
+  vm.runInContext(/function stageTrackerPRIssueSlot\([^]*?\n    \}/.exec(src('tracker-filter'))[0], box);
+  const slot = (linked_issues, extra) => box.stageTrackerPRIssueSlot(Object.assign({ number: 27730, linked_issues }, extra));
+  const refs = (number, state) => ({ number, state, via: 'refs' });
+  assert.equal(slot([refs(7199, 'closed')]).number, 0, 'the forward-merge of 27730');
+  assert.equal(slot([refs(7199, 'closed')], { nested_under: 7199 }).number, 0);
+  assert.equal(slot([refs(5, 'open'), { number: 9, state: 'open' }]).number, 9);
+  assert.equal(slot([refs(5, 'open'), refs(7199, 'closed')]).number, 5);
+  assert.equal(slot([refs(5, 'open'), refs(6, 'open')]).number, 0, 'two mentions name no one issue');
+  assert.equal(slot([]).text, 'no linked issue');
+  const closed = slot([{ number: 9, state: 'closed' }]);
+  assert.ok(closed.closed, 'the Detailed row still says the issue it closes is closed');
+  const keep = [ctx.stageTrackerPRIssueSlot, ctx.stageTrackerHeadColsHtml];
+  ctx.stageTrackerPRIssueSlot = () => closed;
+  ctx.stageTrackerHeadColsHtml = (links, lead) => lead;
+  try {
+    const html = views.Simple(PR);
+    assert.ok(html.includes('closes #9, already closed') && !html.includes('aria-label="#9 '), html);
+  } finally { [ctx.stageTrackerPRIssueSlot, ctx.stageTrackerHeadColsHtml] = keep; }
+});
+
+test('the menu of a blocked issue runs its approval under the name Unblock', () => {
+  const box = vm.createContext({});
+  vm.runInContext(/function stageTrackerSurfaceMenu\([^]*?\n    \}/.exec(src('tracker-health'))[0], box);
+  const [unblock] = box.stageTrackerSurfaceMenu({ kind: 'issue' }, [], [{ verb: 'approve', label: 'Unblock' }]);
+  assert.deepEqual([unblock.id, unblock.label, unblock.enabled], ['decide:approve', 'Unblock', true]);
+});
+
+// Owner: "Claimed · waiting" names its holder on the hover and had no face. The
+// server names whoever the row is with (simple.actor), and one component draws
+// them on every stage, with the badge of what they are.
+test('Simple: every stage draws the face and the badge of whoever the server names', () => {
+  const kinds = { worker: ['clanker', 'ClankeR worker'], relay: ['relay', 'contributor relay'], session: ['human', 'person, or a session under their login'], person: ['human', 'person'], agent: ['hive', 'hive agent'] };
+  const stages = { Claimed: { claim: 'waiting', why: 'Handed to sam; no worker has started on it yet.' }, 'PR in progress': {}, CI: { fact: '3/9' }, Review: {}, 'Merge queue': {} };
+  for (const [stage, extra] of Object.entries(stages)) {
+    for (const [kind, [badge, word]] of Object.entries(kinds)) {
+      const simple = Object.assign({ stage, needs_decision: false, actor: { login: 'sam', kind, waiting: true } }, extra);
+      const chevron = lit(views.Simple(Object.assign({}, PR, { simple, work: { active: false, idle: 'nobody', review: { active: false, idle: 'no-reviewer' } } })));
+      const face = chevron.match(/<span class="ham-claim-who"[^]*?<\/span>/g) || [];
+      assert.equal(face.length, 1, stage + ' ' + kind + ': one face: ' + chevron);
+      assert.ok(face[0].includes('data-claim-kind="' + badge + '"') && face[0].includes('data-icon="' + badge + '"'), stage + ' ' + kind + ': ' + face[0]);
+      assert.ok(face[0].includes('sam (waiting for this ' + word + ')'), stage + ' ' + kind + ': ' + face[0]);
+      assert.equal(face[0].includes('avatars.test/sam'), kind !== 'agent', stage + ' ' + kind);
+      const nobody = Object.assign({}, simple, { actor: undefined });
+      assert.ok(!lit(views.Simple(Object.assign({}, PR, { simple: nobody, work: { active: false, idle: 'nobody', review: { active: false, idle: 'no-reviewer' } } }))).includes('ham-claim-who'), stage + ': no face for nobody');
+    }
+  }
+});

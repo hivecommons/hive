@@ -126,7 +126,8 @@ func blockedRefsSentence(repo string, w BlockedWait) string {
 	return blockedWaitingFor + list + " to be done."
 }
 
-// blockedShorten cuts text at a clause until it has at most max words.
+// blockedShorten cuts text at a clause until it has at most max words. A clause
+// that is still longer stays whole: a sentence is never cut inside one.
 func blockedShorten(text string, max int) string {
 	for _, cut := range blockedLongCuts {
 		if len(strings.Fields(text)) <= max {
@@ -135,9 +136,6 @@ func blockedShorten(text string, max int) string {
 		if i := strings.LastIndex(text, cut); i > 0 && len(strings.Fields(text[:i])) > 1 {
 			text = text[:i]
 		}
-	}
-	if words := strings.Fields(text); len(words) > max {
-		return strings.Join(words[:max], " ") + "..."
 	}
 	return text
 }

@@ -1,1 +1,0 @@
-- A relay fix task that preempted the primary task never reported progress under its own id, so after a hive restart the hive did not know the task and another relay could be given the same pull request. The relay now reports it while it runs and when it reconnects ([#27941](https://github.com/hivecommons/hive/issues/27941)).

@@ -563,8 +563,12 @@ func buildGovernorPRModelsSummaryFacts(resp governorPRModelsResponse, facts *prM
 			p.row.BaselineInterval = []float64{bl, bh}
 			p.row.Verdict = prModelVerdictFor(p.low, p.high, bl)
 			// Good must not come from the row's larger sample alone.
-			if goodLow, _, _ := base.atSizeOf(whole).like(p.counts).interval(); p.row.Verdict == prModelVerdictGood && p.low <= goodLow {
+			goodLow, _, _ := base.atSizeOf(whole).like(p.counts).interval()
+			if p.row.Verdict == prModelVerdictGood && p.low <= goodLow {
 				p.row.Verdict, why.sampleLow = prModelVerdictMixed, goodLow
+			}
+			if bl > 0 {
+				why.goodAbove = math.Max(bl, goodLow)
 			}
 			why.judged, why.raw = true, p.row.Verdict
 			why.low, why.high, why.baseLow, why.baseHigh = p.low, p.high, bl, bh
