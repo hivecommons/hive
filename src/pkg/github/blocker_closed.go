@@ -7,11 +7,12 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// The hive lifts `blocked` when what the issue waited on closes. A worker's
-// "blocked" report on that issue is kept by the dashboard, which cannot see why
-// the label came off, so each lift records when the blocker closed
-// (hivecommons/hive#26805). The closing time, not the time of the lift, says
-// whether a report is older than the answer to it: an old marker that names a
+// The hive lifts `blocked` when what the issue waited on is answered: a blocker
+// closes, a recheck date passes, or the hive takes the owner's step itself. A
+// worker's "blocked" report on that issue is kept by the dashboard, which cannot
+// see why the label came off, so each lift records when the block was answered
+// (hivecommons/hive#26805, hivecommons/hive#28042). For a closed blocker that is
+// its closing time, not the time of the lift: an old marker that names a
 // long-closed blocker lifts the label off a new report too.
 
 // noteBlockerClosedAt records when repo#number's block was answered.
