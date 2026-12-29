@@ -374,8 +374,8 @@ line (`v5-latest`, its only channel since #25615) do not have them:
 
 Beyond the dashboard-optional theme, the line has begun accepting new
 tracks by RFC, each measured against the same readiness bar
-([#7563](https://github.com/hivecommons/hive/issues/7563) §Scope
-discipline):
+([`v6-readiness.md`](src/docs/v6-readiness.md) §4 Scope discipline, the standing
+rules since [#7563](https://github.com/hivecommons/hive/issues/7563) closed):
 
 - **Task-scoped MCP** — expose the hive's view of a task (issue, PR,
   advisory context) to contributor agents as a Model Context Protocol
