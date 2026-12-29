@@ -429,8 +429,8 @@ type ContributorCapabilities struct {
 	// CanUpdateWorkflows reports whether the relay's GitHub token carries the
 	// workflow scope, which pushing a branch that touches .github/workflows/
 	// (or syncing a fork that is behind on such a file) needs (#23930). Nil
-	// means the relay cannot tell, e.g. a fine-grained token. Display-only:
-	// routing never reads it.
+	// means the relay cannot tell, e.g. a fine-grained token. Only the routing
+	// of a fix known to change a workflow file reads it (#28151).
 	CanUpdateWorkflows *bool `json:"can_update_workflows,omitempty"`
 	// Pi readiness is a four-stage, machine-readable declaration (#5039). Auth
 	// deliberately distinguishes configured_unverified from verified: a key or
@@ -799,8 +799,8 @@ func ContributorCanRunTask(caps *ContributorCapabilities, cliBackend string, req
 	if req.IsZero() || caps == nil {
 		return true
 	}
-	// The isolation class (#12200) and the workflow scope (#23930) are display-only: a declaration that carries
-	// only it is still "declared nothing" for the fit decision.
+	// The isolation class (#12200) and the workflow scope (#23930) are no task requirement: a declaration that
+	// carries only them is still "declared nothing" for the fit decision.
 	fit := *caps
 	fit.IsolationClass = ""
 	fit.CanUpdateWorkflows = nil

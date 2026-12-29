@@ -20,8 +20,8 @@ import (
 // count here, nor a recorded red check once the listing has a newer CI result.
 // A head the hive has not listed says nothing.
 func (s *Server) simpleNothingLeftToFix(it StageTrackerItem, claims *clankerLaneClaimStore) bool {
-	if it.Kind != "pr" || it.Head == "" {
-		return false
+	if it.Kind != "pr" || it.Head == "" || s.simpleWorkflowsFinding(it) != "" {
+		return false // the last: a workflow change is owed that no worker can push
 	}
 	rec, ok := s.standingNoWork(claims, it.Repo, it.Number, it.Head)
 	if ok && rec.Outcome != clankerLaneOutcomeNoWorkNeeded || !ok && !s.simpleHeadTurnsSpent(it) {

@@ -136,13 +136,15 @@ func TestATrustedAuthorWithNoLaneNoteYetIsNoOutsider(t *testing.T) {
 // for a conflict an older head had, dropped again because it was gone.
 func TestSpentTurnsAskOnlyWhereSomethingStillBlocks(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		pr    ghpkg.PullRequest
-		edit  func(*StageTrackerItem)
-		parks bool
+		name      string
+		pr        ghpkg.PullRequest
+		edit      func(*StageTrackerItem)
+		workflows bool // the fix changes a workflow file no worker can push
+		parks     bool
 	}{
 		{name: "the conflict is resolved", pr: ghpkg.PullRequest{CIStatus: "success", MergeableState: "clean"}},
 		{name: "the conflict is resolved and CI runs", pr: ghpkg.PullRequest{CIStatus: "pending", CIChecksRunning: true, MergeableState: "blocked"}},
+		{name: "a workflow change is owed that nobody can push", pr: ghpkg.PullRequest{CIStatus: "success", MergeableState: "clean"}, workflows: true, parks: true},
 		{name: "it still conflicts", pr: ghpkg.PullRequest{CIStatus: "success", MergeableState: "dirty"}, parks: true},
 		{name: "a check is red", pr: ghpkg.PullRequest{CIStatus: "failure", FailingChecks: []string{"unit"}, MergeableState: "clean"}, parks: true},
 		{name: "the review asks for changes", pr: ghpkg.PullRequest{CIStatus: "success", MergeableState: "clean"}, parks: true,
@@ -166,6 +168,10 @@ func TestSpentTurnsAskOnlyWhereSomethingStillBlocks(t *testing.T) {
 			key := stagelabels.Key(it.Repo, it.Number)
 			s.stageStore.ObserveHead(key, it.Head, stagelabels.ReturnedToContributor, it.Reason)
 			s.stageStore.SetReworkRequeue(key, stagelabels.ReworkRequeue{Head: it.Head, Count: config.SimpleWorkflowMaxUnmovedTurns, At: time.Now(), PushChecked: true})
+			if tc.workflows {
+				s.contributeHub.stageStore = s.stageStore
+				s.stageStore.SetLentPushWorkflows(key, stagelabels.LentPushWorkflows{Head: it.Head, At: time.Now()})
+			}
 
 			if v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()); v.admitted || (v.withheldReason == completionVerdictNeedsDecision) != tc.parks {
 				t.Fatalf("verdict = %+v, want a question = %v", v, tc.parks)

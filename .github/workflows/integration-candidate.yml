@@ -999,6 +999,36 @@ jobs:
       if: env.skip != 'true' && steps.select.outputs.run == 'true' && matrix.smoke == 'true'
       shell: bash
       run: "set -euo pipefail\nname=\"hive-v2-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\"\ncleanup() {\n  docker rm -f -v \"$name\" >/dev/null 2>&1 || true\n}\ntrap cleanup EXIT\n# #3760: the binary carries NO file capability anymore, so it must exec\n# under docker's DEFAULT cap set (no --cap-add) \u2014 a self-hosted spoke\n# has exactly that bounding set. NET_ADMIN, when present, is raised by\n# the entrypoint as an ambient cap; the raw `--version` here needs none.\n# The old `--help || true` form could not fail and asserted nothing.\ntimeout --signal=TERM --kill-after=10s 60s \\\n  docker run --rm --name \"$name\" --network none hive-ci-hive:test --version\n"
+    - name: Contributor image size report and CLI smoke
+      if: env.skip != 'true' && steps.select.outputs.run == 'true' && matrix.name == 'contributor'
+      shell: bash
+      run: |
+        set -euo pipefail
+        {
+          echo "### Contributor image (linux/amd64)"
+          echo
+          echo "Uncompressed size: $(docker image inspect --format '{{.Size}}' hive-ci-contributor:test | numfmt --to=iec-i --suffix=B)"
+          echo "Compressed size (gzip of docker save): $(docker save hive-ci-contributor:test | gzip -1 | wc -c | numfmt --to=iec-i --suffix=B)"
+          echo
+          echo '```'
+          docker history --format '{{.Size}}\t{{.CreatedBy}}' hive-ci-contributor:test | cut -c1-140
+          echo '```'
+        } | tee -a "$GITHUB_STEP_SUMMARY"
+        timeout --signal=TERM --kill-after=10s 600s \
+          docker run --rm --entrypoint bash hive-ci-contributor:test -c '
+            set -euo pipefail
+            test "$(id -un)" = dev
+            for cli in claude codex copilot kilo muse cline pi node; do
+              echo "== $cli"
+              "$cli" --version
+            done
+            go version
+            for cli in agy bob goose omp opencode openhands openspec spektacular specify; do
+              command -v "$cli" >/dev/null || { echo "== $cli not installed"; continue; }
+              echo "== $cli"
+              if [ "$cli" = specify ]; then "$cli" version; else "$cli" --version; fi
+            done
+          '
     env:
       ACTIONS_CACHE_SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
       GO_CACHE_GUARD_BUILD_CACHE: ${{ 'job' || 'job' }}

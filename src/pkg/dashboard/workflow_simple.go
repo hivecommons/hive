@@ -430,7 +430,9 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		// The hive does not ask for a step it may take itself: where "Let
 		// hive decide" would only send the pull request back to be rebased
 		// or to get CI green, it does that now (simple_auto_action.go).
-		if s.simpleActBeforeAsking(ctx, it, rec, standing, store, now) {
+		// Neither step delivers a workflow change no worker can push
+		// (hivecommons/hive#28151).
+		if s.simpleWorkflowsFinding(it) == "" && s.simpleActBeforeAsking(ctx, it, rec, standing, store, now) {
 			return true
 		}
 		if !s.parkUnmoved(ctx, it, v.detail) {

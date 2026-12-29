@@ -2104,6 +2104,41 @@ jobs:
           timeout --signal=TERM --kill-after=10s 60s \
             docker run --rm --name "$name" --network none hive-ci-hive:test --version
 
+      # hivecommons/hive#26172: the contributor image is what a contributor
+      # downloads, so record its size and layers, and prove the CLIs in it
+      # still start for the unprivileged `dev` user. The CLIs the Dockerfile
+      # installs only if their download succeeds are checked only when present.
+      - name: Contributor image size report and CLI smoke
+        if: env.skip != 'true' && steps.select.outputs.run == 'true' && matrix.name == 'contributor'
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "### Contributor image (linux/amd64)"
+            echo
+            echo "Uncompressed size: $(docker image inspect --format '{{.Size}}' hive-ci-contributor:test | numfmt --to=iec-i --suffix=B)"
+            echo "Compressed size (gzip of docker save): $(docker save hive-ci-contributor:test | gzip -1 | wc -c | numfmt --to=iec-i --suffix=B)"
+            echo
+            echo '```'
+            docker history --format '{{.Size}}\t{{.CreatedBy}}' hive-ci-contributor:test | cut -c1-140
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          timeout --signal=TERM --kill-after=10s 600s \
+            docker run --rm --entrypoint bash hive-ci-contributor:test -c '
+              set -euo pipefail
+              test "$(id -un)" = dev
+              for cli in claude codex copilot kilo muse cline pi node; do
+                echo "== $cli"
+                "$cli" --version
+              done
+              go version
+              for cli in agy bob goose omp opencode openhands openspec spektacular specify; do
+                command -v "$cli" >/dev/null || { echo "== $cli not installed"; continue; }
+                echo "== $cli"
+                if [ "$cli" = specify ]; then "$cli" version; else "$cli" --version; fi
+              done
+            '
+
   # #3760 REGRESSION GUARD — overlayfs/containerd in-place exec.
   #
   # The `docker` smoke above builds with plain `docker build` and runs under
