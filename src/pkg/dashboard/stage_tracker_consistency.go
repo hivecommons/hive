@@ -1070,10 +1070,10 @@ func stageTrackerMergeQueueBare(it StageTrackerItem) bool {
 }
 
 // stageTrackerWaitsForTrainSlot reports whether the lane left this head
-// waiting for a base-refresh slot.
+// waiting for a base-refresh slot, or for the merge another one is making.
 func stageTrackerWaitsForTrainSlot(it StageTrackerItem) bool {
 	reason := strings.TrimSpace(it.Reason)
-	return !it.reasonOnOtherHead && (reason == baseRefreshSlotsInUse || reason == baseRefreshGitHubCurrent)
+	return !it.reasonOnOtherHead && (reason == baseRefreshSlotsInUse || reason == baseRefreshGitHubCurrent || reason == stageengineprstage.StageReasonBaseRefreshMergeGuard)
 }
 
 // stageTrackerRowBlocked is what a row waits for outside the hive, "" when

@@ -33,7 +33,7 @@
     // has no place in a train, and how the fact of the one that holds a slot
     // opens (simpleFactRefreshing: "refreshing onto v6").
     const STAGE_TRACKER_SIMPLE_SLOT = 'waits for merge train slot';
-    const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting for a refresh slot';
+    const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting its turn';
     const STAGE_TRACKER_SIMPLE_REFRESHING = 'refreshing onto ';
     // Pure: where a row that waits for a refresh slot stands among the pull
     // requests waiting for one on its base, and for how long it has waited:

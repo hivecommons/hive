@@ -1660,6 +1660,7 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 		return eval, claim.Reason, err
 	}
 	c.noteStageRole(owner, repo, number, stagelabels.RoleFromTier(claim.ObservedTier, policy.RequireTiers))
+	c.noteLaneAuthor(owner, repo, number, headSHA, stageLaneContributor, claim.Reason == "")
 	fullRepo := owner + "/" + repo
 	verdict := c.contributorLaneCollectedVerdict(fullRepo, pr, headSHA)
 	// A maintainer's approval of a head the author's written reply parked
