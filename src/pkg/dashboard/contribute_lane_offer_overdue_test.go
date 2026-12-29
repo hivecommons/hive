@@ -20,6 +20,7 @@ import (
 // row last moved, or from the hive's own draft going on offer.
 func TestOfferPastItsLimitIsReadFromTheRowAndTheSetting27710(t *testing.T) {
 	s, _ := hiveReworkTestServer(t, nil)
+	s.deps.Config.Hub.PRWaitOfferLimit = "" // the default limit, not the helper's
 	now := time.Now()
 	moved := now.Add(-2 * time.Hour)
 	it := StageTrackerItem{Kind: "pr", Repo: oneFixerRepo, Number: hiveReworkRedCheck, Head: "h26002",
@@ -61,6 +62,8 @@ func TestOfferPastItsLimitIsReadFromTheRowAndTheSetting27710(t *testing.T) {
 // says, without starving the ordinary items behind it.
 func TestLaneHandsOutAnOfferPastItsLimitFirst27710(t *testing.T) {
 	s, _ := hiveReworkTestServer(t, nil)
+	s.deps.Config.Hub.PRWaitOfferLimit = "" // the default limit, not the helper's
+	s.laneSnapshots().invalidate()
 	byNumber, _, _ := hiveReworkLane(t, s)
 	for _, n := range []int{hiveReworkConflict, hiveReworkRedCheck, hiveReworkChanges} {
 		row, ok := byNumber[n]

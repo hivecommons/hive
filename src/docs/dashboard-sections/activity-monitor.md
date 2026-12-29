@@ -595,7 +595,7 @@ on a draft, the same `contributor_grace_online`, `adoption.after_offline` or `ad
 `outside`: a bot's next run, or a step the hive already started, with `deadline` as the time the hive looks again (`hub.pr_wait_recheck`);
 for a pull request a merged one replaced, the end of the grace window, when the hive closes it.
 `hold`: a person held it, with no deadline.
-`stuck`: no worker will be offered this head and no takeover ends the wait — the hive's own draft past its idle limit that the lane will offer to no worker again (its worker turns are spent, or a worker left a finding), a contributor's pull request whose adoption the engine holds (a maintainer-policy or fork hold), or a row on offer past its limit that no relay can be handed (a lane worker that polls the lane can still take it, and the offer returns when a relay connects);
+`stuck`: the hive has no worker to hand this head to and no takeover ends the wait — the hive's own draft past its idle limit that the lane will offer to no worker again (its worker turns are spent, or a worker left a finding), a contributor's pull request whose adoption the engine holds (a maintainer-policy or fork hold), or a row on offer past its limit that no relay can be handed (a lane worker that polls the lane can still take it, and the offer returns when a relay connects);
 it has no deadline, `for` carries the reason, and the row is counted **Stuck** (not while `decisions.one_rule.mode` is `off`).
 A step still in flight on the hive's own draft past its idle limit reads `outside`, not overdue.
 `then` says what the hive does at the deadline.

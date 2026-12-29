@@ -172,11 +172,15 @@ func (h *ContributeWSHub) laneReworkRole(c *ContributorConnection) string {
 	if c == nil || c.profile == nil || !relaySupportsFixPR(c) {
 		return ""
 	}
-	role := normalizeAgentRole(c.role)
+	// Copied under c.mu, which a live role assignment writes them under; the
+	// gate below takes it itself.
+	c.mu.Lock()
+	role, clankerAgent := normalizeAgentRole(c.role), c.clankerAgent
+	c.mu.Unlock()
 	if role == "" {
 		return ""
 	}
-	if ok, _ := h.roleClaimAllowedForRunner(c, role, c.clankerAgent); !ok {
+	if ok, _ := h.roleClaimAllowedForRunner(c, role, clankerAgent); !ok {
 		return ""
 	}
 	if resolveClankerLane(h.server.deps.Config, role).Kind != clankerLaneIssues {

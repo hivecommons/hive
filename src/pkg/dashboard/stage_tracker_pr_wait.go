@@ -30,9 +30,10 @@ import (
 //     run, a run in progress, a rebase the hive already started); the
 //     deadline is when the hive looks again.
 //  5. hold: a person held it on purpose. No deadline.
-//  6. stuck: no worker will be offered this head and no takeover ends the
-//     wait — the hive's own draft the lane will offer to no worker again,
-//     or a contributor's pull request whose adoption the engine holds. No
+//  6. stuck: the hive has no worker to hand this head to and no takeover
+//     ends the wait — the hive's own draft the lane will offer to no worker
+//     again, a contributor's pull request whose adoption the engine holds,
+//     or an offer past its limit that no connected relay can be handed. No
 //     deadline; the row reads stuck with the reason (hivecommons/hive#27710).
 //
 // conflictRulePRWaitUnowned counts the rows in none of them, and the rows
@@ -268,6 +269,8 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 	case f.offered:
 		out.State, out.Owner, out.For = prWaitOffered, prWaitOwnerWorker, "a worker to take it; it is on offer now"
 		out.Deadline, out.Then = until(f.offerLimit), "it is counted as work no worker took"
+		// No deadline means no quiet time or no limit: such a row gets no
+		// later time either, and never reads stuck below.
 		if out.Deadline != nil {
 			at := prWaitOfferDueAt(quiet, f.offerLimit, f.ownDraftAt, f.ownDraft)
 			out.Deadline = &at

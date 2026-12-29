@@ -46,8 +46,8 @@ func hiveReworkTestServer(t *testing.T, canPush func(login string) bool) (*Serve
 	t.Helper()
 	s, hub := laneReworkTestServer(t, canPush)
 	// These rows are hours old by design (age orders them); a limit that long
-	// keeps them off the offer-past-limit first slot (hivecommons/hive#27710),
-	// which these tests are not about.
+	// keeps them off the offer-past-limit first slot (hivecommons/hive#27710).
+	// A test about that slot resets the limit.
 	s.deps.Config.Hub.PRWaitOfferLimit = "9999h"
 	if s.deps.GHClient == nil {
 		s.deps.GHClient = ghpkg.NewClientForTest("http://127.0.0.1:1", "hivecommons", []string{"hive"}, s.logger)
