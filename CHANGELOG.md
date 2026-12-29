@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.461.2)
+
+### Fixed
+
+- Give the train popover test the lookup its popover now calls (#27908)
+
 ## 2026-12-29 (v6.461.1)
 
 ### Fixed

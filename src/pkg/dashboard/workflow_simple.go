@@ -30,6 +30,8 @@ const (
 	simpleHeldReview = "In Review: CI on this head has finished green, or its new head is waiting for the review"
 	simpleHeldFork   = "The branch is an outside contributor's fork, or a fork nobody here may push to: the hive's adoption carries it, not a worker's push"
 
+	simpleHeldSignOff = "A forward-merge whose sign-off is red on a commit it carries: no push turns it green, so a maintainer merges it"
+
 	simpleHeldReviewRunning = "In Review: a reviewer asked for changes and others are still reading this head. It is offered when they have answered, or 10 minutes after the last answer"
 
 	// simpleUnmovedReason is the reason the loop guard sends an item to Needs
@@ -107,6 +109,14 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		// verdict carries no parkedFix and the row keeps asking its question.
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldFork}
 	}
+	if simpleOnlySignOffRed(it) {
+		// A forward-merge carries other people's commits, which no fix lane may
+		// rewrite (stage_tracker_merge_kinds.go), and its branch is rebuilt on
+		// every push to its source, so a worker's answer never outlives a head
+		// (hivecommons/hive#27899). No parkedFix: the row keeps asking its
+		// question.
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldSignOff}
+	}
 	// Live holders. A lane or relay claim is marked on the row by the listing
 	// and refused by the claim itself.
 	if it.Rework != nil && it.Rework.State == reworkStateInProgress {
@@ -151,6 +161,23 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: simpleUnmovedFinding("push or a close")}
 	}
 	return authorOwnedLaneVerdict{admitted: true, parkedFix: parkedFix, finishDraft: finishDraft}
+}
+
+// simpleOnlySignOffRed reports a forward-merge whose one problem is a red
+// sign-off on a commit it carries: no conflict, no changes requested, and no
+// red check other than the sign-off itself and native-queue-policy, which
+// repeats it. A row whose checks were not all read is not one.
+func simpleOnlySignOffRed(it StageTrackerItem) bool {
+	a := it.CIActivity
+	if !it.forwardMerge || !it.signOffRed || a == nil || a.ChecksFailed > len(a.ChecksFailing) {
+		return false
+	}
+	if d := stageTrackerReworkDefects(it); d.Conflicting || d.ChangesRequested {
+		return false
+	}
+	return !slices.ContainsFunc(a.ChecksFailing, func(name string) bool {
+		return !ghpkg.IsDCOContext(name) && !strings.EqualFold(strings.TrimSpace(name), ghpkg.NativeQueuePolicyCheck)
+	})
 }
 
 // simpleLaneNow is the lane's clock: the claim store's, so a test that moves
