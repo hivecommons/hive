@@ -300,8 +300,10 @@ the v5 feature freeze (2026-12-23, [#26018](https://github.com/hivecommons/hive/
 v5 → v6 movement is cherry-pick-only — see
 [v5 lifecycle](#v5-lifecycle-decided-2026-12-23) above and
 [#26399](https://github.com/hivecommons/hive/issues/26399).
-The epic tracking the whole line is
-[#7563](https://github.com/hivecommons/hive/issues/7563).
+The epic that tracked the whole line,
+[#7563](https://github.com/hivecommons/hive/issues/7563), closed as completed
+on 2026-11-14 (with the operator waiving several live exercises — see
+the release-bar note below).
 
 **Priority relative to v5 GA — resolved.** This gate is satisfied: the v5
 GA bar tracker ([#6016](https://github.com/hivecommons/hive/issues/6016))
@@ -310,8 +312,16 @@ closed on 2026-09-21 and the channel re-base shipped the same day
 the emergency-exception deviation recorded on that tracker). `v6` now
 publishes the `candidate` channel, and v6 work no longer queues behind v5 GA
 evidence. The line's own release bar is
-[`src/docs/v6-readiness.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/v6-readiness.md)
-with live tracker [#7563](https://github.com/hivecommons/hive/issues/7563) §v6 readiness bar.
+[`src/docs/v6-readiness.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/v6-readiness.md);
+the epic that tracked it
+([#7563](https://github.com/hivecommons/hive/issues/7563) §v6 readiness bar)
+closed as completed on 2026-11-14 with every guard-invariant conformance row
+checked and these live exercises waived by the operator ("Not exercised live,
+closing anyway per operator"): Slack, Discord reconnect, Teams / Matrix /
+Telegram, Email reply-to-act, Push / on-call. Those round-trips, and the
+GitHub Actions OIDC dispatch that was skipped as optional, are scheduled in
+[#28064](https://github.com/hivecommons/hive/issues/28064) now that `v6` owns
+the `stable` promotion.
 (Original sequencing decision: [#7577](https://github.com/hivecommons/hive/issues/7577);
 v4 freeze policy: [#6346](https://github.com/hivecommons/hive/issues/6346).)
 
@@ -387,8 +397,8 @@ line (`v5-latest`, its only channel since #25615) do not have them:
 
 Beyond the dashboard-optional theme, the line has begun accepting new
 tracks by RFC, each measured against the same readiness bar
-([#7563](https://github.com/hivecommons/hive/issues/7563) §Scope
-discipline):
+([`v6-readiness.md`](src/docs/v6-readiness.md) §4 Scope discipline, the standing
+rules since [#7563](https://github.com/hivecommons/hive/issues/7563) closed):
 
 - **Task-scoped MCP** — expose the hive's view of a task (issue, PR,
   advisory context) to contributor agents as a Model Context Protocol
@@ -502,19 +512,27 @@ discipline):
   IDE extension over the dashboard API, a subscribable calendar feed of
   scheduled kicks.
 
-With the dashboard-optional tracks merged, what *that theme* still owes is
+With the dashboard-optional tracks merged, what *that theme* still owed was
 **release-path evidence**, while the line itself stays open to new tracks
-entering via RFC (as the two above did): `v6` has published a pre-stable
-channel since 2026-09-21
-([#8060](https://github.com/hivecommons/hive/pull/8060)) — `edge` until the
-[#23260](https://github.com/hivecommons/hive/pull/23260) re-cut moved it to
-`v7`, `candidate` since — so the surfaces above reach operators tracking
-`candidate`, but `candidate` is a pre-stable build, not a stable claim. The
-line's promotion bar is
+entering via RFC (as the two above did): `v6` has published a channel since
+2026-09-21 ([#8060](https://github.com/hivecommons/hive/pull/8060)) — `edge`
+until the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut
+moved it to `v7`, `candidate` since — and after that re-cut `v6` also owns
+the soak-gated `stable`/`latest` promotion, so these surfaces reach operators
+tracking `candidate` and `stable` alike. The release-path evidence is decided:
+the line's promotion bar
 [`src/docs/v6-readiness.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/v6-readiness.md)
-(live tracker: [#7563](https://github.com/hivecommons/hive/issues/7563) §v6 readiness bar):
-guard-invariant conformance rows are checked for all eight shipped
-surfaces; the per-surface live exercises remain open.
+records guard-invariant conformance rows checked for every shipped surface,
+live exercises passed with linked evidence for GitHub @-mention, GitHub
+Actions trigger (comment relay), dashboard chat, operator admin MCP, runs via
+chat and the serialized merge lane, and the other chat and escalation live
+exercises **waived by the operator at the 2026-11-14 epic close** ("Not
+exercised live, closing anyway per operator" — Slack, Discord reconnect, Teams / Matrix /
+Telegram, Email reply-to-act, Push / on-call;
+[#7563](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)),
+with those round-trips, plus the still-open GitHub Actions OIDC dispatch,
+scheduled in
+[#28064](https://github.com/hivecommons/hive/issues/28064).
 
 **Known gap, since closed by the re-cut: `v6` was not yet a release line
 when the dangerous part was fixed.** The silent-mismerge risk once described
@@ -532,9 +550,9 @@ release line, `release_lines` is now `[v5, v6, v7]`, and `v6` publishes
 `candidate` and owns `stable` promotion (#23193, #23216, #23260). The readiness-runbook gap is resolved
 ([#9200](https://github.com/hivecommons/hive/issues/9200), closed). The
 rollup tracker [#9227](https://github.com/hivecommons/hive/issues/9227) was
-closed 2026-10-03 as consolidated; the go/no-go on flipping the gate now
-lives on the v6 epic's GA-cut checklist
-([#7563](https://github.com/hivecommons/hive/issues/7563)).
+closed 2026-10-03 as consolidated; the go/no-go on flipping the gate was
+taken and recorded on the v6 epic's GA-cut checklist
+([#7563](https://github.com/hivecommons/hive/issues/7563), closed 2026-11-14).
 
 ## v7 — Crux Integration Line (edge only)
 
@@ -601,8 +619,10 @@ v7 adopts the same shape from here on:
 - The bar such a flip would measure, in order:
   1. **v6's own graduation holds.** v7's content is v6's content plus the
      Crux substitution, so v7 cannot graduate past a bar v6 has not itself
-     passed ([v6 readiness bar](src/docs/v6-readiness.md), live tracker
-     [#7563](https://github.com/hivecommons/hive/issues/7563)).
+     passed ([v6 readiness bar](src/docs/v6-readiness.md), which records the
+     passed live exercises, the operator's 2026-11-14 waiver, and
+     the catch-up tracker
+     [#28064](https://github.com/hivecommons/hive/issues/28064)).
   2. **The substitution is proven, not assumed.** The sync's per-run
      invariants — the tree builds and vets clean, differs from v6 only by
      the Crux rewrite, and carries a regenerated NOTICE — have held
