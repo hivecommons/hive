@@ -724,6 +724,7 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		agg.Reasons = []string{"no review reports were collected"}
 		return agg
 	}
+	agg.BlockAt = opts.BlockAt
 	agg.HiveAuthoredKnown = true
 	agg.HiveAuthored = reportsHiveAuthored(reports)
 	agg.HiveSuperseding = reportsHiveSuperseding(reports)
