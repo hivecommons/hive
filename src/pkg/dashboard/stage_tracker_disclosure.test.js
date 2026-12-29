@@ -1,5 +1,5 @@
 // An expander stays as the reader left it while the dashboard redraws
-// (disclosure.js, hivecommons/hive#27841): the PR overlap report closed again
+// (disclosure.js, hivecommons/hive#27841): a report closed again
 // the moment it was opened, because the region was painted anew on every poll.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -37,66 +37,53 @@ function page(saved) {
   const root = region();
   const ctx = { console, Map, Set, WeakMap, Date, Math, JSON, Number, String, Array, Object, esc, storage,
     localStorage: { getItem: k => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
-    document: { addEventListener: (type, fn) => { listeners[type] = fn; }, getElementById: id => (id === 'activity-monitor-head-trains' ? root : null) } };
+    document: { addEventListener: (type, fn) => { listeners[type] = fn; }, getElementById: id => (id === 'region' ? root : null) } };
   ctx.window = ctx;
   ctx.sessionStorage = ctx.localStorage;
   vm.createContext(ctx);
   vm.runInContext(file('dashboard-prefs'), ctx);
   vm.runInContext(file('disclosure'), ctx);
   vm.runInContext(file('approvals').match(/ {4}function setIfChanged[\s\S]*?\n {4}}\n/)[0], ctx);
-  vm.runInContext(file('tracker-native-queue'), ctx);
   // The reader's click: the browser sets open and then delivers toggle.
   const click = (d, deliver = true) => { d.open = !d.open; if (deliver) listeners.toggle({ target: Object.assign(d, { matches: () => 'data-keep' in d.attrs }) }); };
-  return { ctx, root, storage, click, draw: data => ctx.stageTrackerHeadTrainsSync(data, Date.parse('2026-12-28T12:00:00Z'), '') };
+  return { ctx, root, storage, click, draw: html => ctx.setIfChanged(root, html) };
 }
 
-// The report's data: one train of three on v6 and one of two on v5.
-const row = (number, base, pairs) => ({ kind: 'pr', repo: 'hive', number, base_ref: base, url: 'https://github.com/acme/hive/pull/' + number,
-  head_overlap: { with: pairs.map(([n, files, total]) => ({ number: n, level: 'same-file', files, files_total: total || files.length })) } });
-const FILES = { tracker: 'src/pkg/dashboard/stage_tracker.go', css: 'src/pkg/dashboard/static-src/css/tracker.css', docs: 'docs/runs.md' };
-function report(front) {
-  const members = [27789, 27801, 27825].filter(n => n >= front);
-  return { items: [row(27789, 'v6', [[27801, [FILES.tracker, FILES.css]], [27825, [FILES.tracker]]]), row(27801, 'v6', [[27789, [FILES.tracker, FILES.css]], [27825, [FILES.tracker], 3]]),
-    row(27825, 'v6', [[27789, [FILES.tracker]], [27801, [FILES.tracker], 3]]), row(5, 'v5', [[6, [FILES.docs]]]), row(6, 'v5', [[5, [FILES.docs]]])],
-  head_overlap: { repos: [{ repo: 'acme/hive', trains: [
-    { id: 'v6#' + front, base: 'v6', members: members.map(number => ({ number, heads: 1 })) },
-    { id: 'v5#5', base: 'v5', members: [{ number: 5, heads: 1 }, { number: 6, heads: 2 }] }] }] } };
-}
+// Two expanders of one region; n is the data that changes between polls.
+const report = n => ['v6', 'v5'].map(base => `<details data-keep="queue:acme/api|${base}"><summary>${base} ${n}</summary>${n} waiting</details>`).join('');
 const summaries = root => root.innerHTML.match(/<summary>[^<]*/g).map(s => s.slice(9));
 const openOnes = root => root.all.map((d, i) => (d.open ? summaries(root)[i] : null)).filter(Boolean);
 
-test('an opened report stays open: same data, changed data, a changed front, and a reload', () => {
+test('an opened expander stays open: same data, changed data, and a reload', () => {
   const p = page();
-  p.draw(report(27789));
-  assert.deepEqual(summaries(p.root), ['v6#27789', 'v5#5']);
+  p.draw(report(1));
   assert.deepEqual(openOnes(p.root), []);
   const writes = p.root.writes, first = p.root.all[0];
   p.click(first);
   assert.equal(p.root.writes, writes, 'opening it draws nothing');
-  p.draw(report(27789));
+  p.draw(report(1));
   assert.equal(p.root.writes, writes, 'identical data does not replace the element');
   assert.equal(p.root.all[0], first);
-  assert.deepEqual(openOnes(p.root), ['v6#27789']);
-  // The front merged: the train has another id and one member less.
-  p.draw(report(27801));
+  assert.deepEqual(openOnes(p.root), ['v6 1']);
+  p.draw(report(2));
   assert.equal(p.root.writes, writes + 1);
-  assert.deepEqual(openOnes(p.root), ['v6#27801']);
+  assert.deepEqual(openOnes(p.root), ['v6 2']);
   // A reload: a new page over the same browser storage.
   const again = page(p.storage);
-  again.draw(report(27801));
-  assert.deepEqual(openOnes(again.root), ['v6#27801']);
+  again.draw(report(2));
+  assert.deepEqual(openOnes(again.root), ['v6 2']);
   // Closing it is kept the same way.
   again.click(again.root.all[0]);
-  again.draw(report(27789));
+  again.draw(report(3));
   assert.deepEqual(openOnes(again.root), []);
 });
 
 test('a redraw between the click and its toggle event keeps the click', () => {
   const p = page();
-  p.draw(report(27789));
+  p.draw(report(1));
   p.click(p.root.all[1], false);
-  p.draw(report(27801));
-  assert.deepEqual(openOnes(p.root), ['v5#5']);
+  p.draw(report(2));
+  assert.deepEqual(openOnes(p.root), ['v5 2']);
 });
 
 test('an expander drawn open by default stays closed once the reader closed it', () => {
@@ -112,25 +99,10 @@ test('an expander drawn open by default stays closed once the reader closed it',
 test('denied storage never throws and keeps the state for the visit', () => {
   const p = page();
   p.ctx.localStorage.setItem = () => { throw new Error('quota'); };
-  p.draw(report(27789));
+  p.draw(report(1));
   p.click(p.root.all[0]);
-  p.draw(report(27801));
-  assert.deepEqual(openOnes(p.root), ['v6#27801']);
-});
-
-test('the expanded report says which pull requests overlap on which files', () => {
-  const p = page();
-  p.draw(report(27789));
-  const v6 = p.root.innerHTML.split('<summary>')[1].replace(/<\/li>/g, '\n').replace(/<[^>]+>/g, ' ').replace(/[ ]+/g, ' ').split('\n').map(s => s.trim()).filter(Boolean);
-  assert.deepEqual(v6.slice(0, 5), [
-    'v6#27789 #27789 1 head',
-    '#27801 1 head',
-    '#27825 1 head',
-    'Files they share ' + FILES.tracker + ' #27789 #27801 #27825',
-    FILES.css + ' #27789 #27801',
-  ]);
-  assert.match(p.root.innerHTML, /at least 2 more in one pair/);
-  assert.match(p.root.innerHTML, /docs\/runs\.md<\/code><span class="ham-train-pop-prs">#5 #6</);
+  p.draw(report(2));
+  assert.deepEqual(openOnes(p.root), ['v6 2']);
 });
 
 // Why an expander needs no name: its file draws it once, for a dialog, a form

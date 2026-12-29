@@ -9306,11 +9306,9 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     body.display-mode.display-stale .ham-display-dot { color: var(--amber); }
     body.display-mode.display-stale .ham-display-stale:not([hidden]) { display: block; margin-bottom: var(--sp-3); padding: var(--sp-2) var(--sp-4); border: var(--line-width) solid var(--amber); border-radius: var(--r-sm); background: color-mix(in srgb, var(--amber) 14%, var(--panel)); color: var(--amber); font-size: var(--fs-md); font-weight: 600; }
     body.display-mode #activity-monitor-panel, body.display-mode #activity-monitor-meta,
-    body.display-mode #activity-monitor-sticky, body.display-mode #activity-monitor-native-queue,
-    body.display-mode #activity-monitor-head-trains { transition: opacity .6s ease, filter .6s ease; }
+    body.display-mode #activity-monitor-sticky, body.display-mode #activity-monitor-native-queue { transition: opacity .6s ease, filter .6s ease; }
     body.display-mode.display-stale #activity-monitor-panel, body.display-mode.display-stale #activity-monitor-meta,
-    body.display-mode.display-stale #activity-monitor-sticky, body.display-mode.display-stale #activity-monitor-native-queue,
-    body.display-mode.display-stale #activity-monitor-head-trains { opacity: .45; filter: grayscale(.7); }
+    body.display-mode.display-stale #activity-monitor-sticky, body.display-mode.display-stale #activity-monitor-native-queue { opacity: .45; filter: grayscale(.7); }
 
     body.display-density-tv #activity-monitor-section {
       --fs-2xs: .9rem;
@@ -9320,7 +9318,7 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
       --fs-md: 1.4rem;
     }
     body.display-density-tv #activity-monitor-toolbar, body.display-density-tv #activity-monitor-labels,
-    body.display-density-tv #activity-monitor-native-queue, body.display-density-tv #activity-monitor-head-trains,
+    body.display-density-tv #activity-monitor-native-queue,
     body.display-density-tv #activity-monitor-section .ham-pager,
     body.display-density-tv #activity-monitor-section .ham-head-pr, body.display-density-tv #activity-monitor-section .ham-badges,
     body.display-density-tv #activity-monitor-section .ham-since, body.display-density-tv #activity-monitor-section [data-ham-sub-key], body.display-density-tv #activity-monitor-section .ham-pr-group-marks,
@@ -12289,6 +12287,7 @@ function sectionSizeMigrateLegacy() {
     <h2 class="section-label section-header-toggle mb-4" data-action="toggleSection" data-arg0="pr-throughput-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Throughput section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 📈 Throughput <span class="dash-card-subtitle">pull/merge requests across tracked forges</span></h2>
     <div class="section-body">
       <div id="pr-throughput-card" class="prt-card advisory-subsection-card"></div>
+      <div id="pr-overlap-measure" class="prt-card advisory-subsection-card" hidden></div>
       <div id="evidence-card" class="prt-card advisory-subsection-card evidence-card" aria-live="polite" aria-busy="true"><div class="ev-status ev-status-loading" role="status"><span class="ev-spinner" aria-hidden="true"></span>Loading evidence…</div></div>
       <div id="buzzsaw-card" class="prt-card advisory-subsection-card" aria-live="polite"></div>
     </div>
@@ -12699,7 +12698,6 @@ function sectionSizeMigrateLegacy() {
       <div class="ham-health-line" id="activity-monitor-health" hidden></div>
       <div class="ham-attn-wrap" id="activity-monitor-attn-line"></div>
       <div id="activity-monitor-native-queue" class="ham-native-rail" role="region" aria-label="GitHub merge queues" hidden></div>
-      <div id="activity-monitor-head-trains" class="ham-native-rail" role="region" aria-label="PR overlap report" hidden></div>
       <div id="activity-monitor-panel"><div class="ham-skeleton" role="status" aria-busy="true" aria-label="Loading the activity monitor"><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div></div></div>
       <div class="ham-meta ham-meta-foot" id="activity-monitor-meta-foot"></div>
     </div>
@@ -27090,17 +27088,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     /* ---- head overlap chip (the early comparison) -------------------------
        head_overlap is the EARLY view of the same collisions the merge train
        settles at the merge queue: every open PR whose head has been compared
-       carries which other open PRs change the same code, its place in the
-       train those relations form, and which merge will force it to rebase —
+       carries which other open PRs change the same code, the group
+       those relations form, and which merge will force it to rebase —
        before either PR reaches 080 (hivecommons/hive#26250, #26260). A PR
        that already rides a merge train, or carries the planner's overlap
        hint, has the queue's own words for the same collision, so the chip is
-       for everyone else: "head train · 2nd of 3" (hover: the server's one
-       line, "overlaps #12, #15; position 2 of 3 in merge train v6#12;
+       for everyone else: "overlap group · 3 PRs" (hover: the server's one
+       line, "overlaps #12, #15; in an overlap group of 3 PRs;
        merging #12 will require this PR to rebase"), or, when no relation
        groups it with another PR yet, "overlaps #12, #15". */
     // The chip's lead words, kept apart from the merge-queue train's own.
-    const STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD = 'head train · ';
+    const STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD = 'overlap group · ';
     // Pure: the row's early head comparison, or null. A row riding a merge
     // train or carrying the planner's overlap hint keeps those words.
     function stageTrackerHeadOverlap(item) {
@@ -27110,14 +27108,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!withPRs.length && !o.train) return null;
       return o;
     }
-    // Pure: the chip's words — "head train · 2nd of 3" (its place in the
-    // early train), else "overlaps #12, #15" (related, but no relation of
-    // the grouping level ties it into a train yet).
+    // Pure: the chip's words — "overlap group · 3 PRs", else "overlaps #12, #15" (related, but no relation of
+    // the grouping level ties it into a group yet).
     function stageTrackerHeadOverlapBadgeText(item) {
       const o = stageTrackerHeadOverlap(item);
       if (!o) return '';
       const t = o.train;
-      if (t && Number(t.size) >= 2 && Number(t.position) > 0) return STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD + stageTrackerTrainOrdinalOfN({ size: Number(t.size) }, Number(t.position));
+      if (t && Number(t.size) >= 2 && Number(t.position) > 0) return STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD + Number(t.size) + ' PRs';
       const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
       return withPRs.length ? 'overlaps ' + withPRs.map(n => '#' + n).join(', ') : '';
     }
@@ -27130,14 +27127,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const withPRs = (Array.isArray(o.with) ? o.with : []).map(p => Number(p && p.number)).filter(n => n > 0);
       const t = o.train;
       const parts = ['overlaps ' + withPRs.map(n => '#' + n).join(', ')];
-      if (t && Number(t.size) >= 2 && Number(t.position) > 0) parts.push('position ' + Number(t.position) + ' of ' + Number(t.size) + ' in merge train ' + String(t.id || ''));
+      if (t && Number(t.size) >= 2 && Number(t.position) > 0) parts.push('in an overlap group of ' + Number(t.size) + ' PRs');
       return parts.join('; ');
     }
     // Pure: the muted badge beside the row's chips; '' without a comparison.
     function stageTrackerHeadOverlapBadgeHtml(item) {
       const text = stageTrackerHeadOverlapBadgeText(item);
       if (!text) return '';
-      const tip = 'Not in the merge queue yet: ' + stageTrackerHeadOverlapTip(item);
+      const tip = stageTrackerHeadOverlapTip(item);
       return `<span class="ham-badge ham-badge-overlap" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(text)}</span>`;
     }
     // Tooltip lines: the queue ahead and the overlapping files — or, for a
@@ -37447,16 +37444,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // ---- expanders that stay as the reader left them ----
     // A region the dashboard redraws while it polls is new markup each time,
-    // and a <details> in it came back closed: the reader opened the PR overlap
-    // report and it closed again at once (hivecommons/hive#27841). Whether an
+    // and a <details> in it came back closed: the reader opened a report
+    // and it closed again at once (hivecommons/hive#27841). Whether an
     // expander is open is the reader's, not the data's. A <details> in such a
     // region names itself:
     //
-    //   data-keep="runs:history"            one expander, by a key that does
-    //                                       not change with the data
-    //   data-keep="overlap:acme/api|v6"     one of several of a kind whose
-    //   data-keep-ids="12 14 20"            contents change: the one that
-    //                                       shares most ids with what was open
+    //   data-keep="runs:history"    a key that does not change with the data
     //
     // and this file does the rest: it notes what the reader opens or closes,
     // opens the same one in whatever is drawn next, and keeps that in this
@@ -37468,12 +37461,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // most: the oldest choice is forgotten past this many.
       return { prefs: 'hive.dashboard.disclosures', version: 1, most: 200, selector: 'details[data-keep]' };
     }
-    // [{ key, ids, open }], oldest first. ids is empty for a plain key.
+    // [{ key, open }], oldest first.
     function disclosureStore() {
       if (disclosureStore.items) return disclosureStore.items;
       const rules = disclosureRules();
       const saved = typeof hivePrefs !== 'undefined' && hivePrefs ? hivePrefs.get(rules.prefs, null) : null;
-      disclosureStore.items = saved && saved.v === rules.version && Array.isArray(saved.items) ? saved.items.filter(e => e && e.key && Array.isArray(e.ids)) : [];
+      disclosureStore.items = saved && saved.v === rules.version && Array.isArray(saved.items) ? saved.items.filter(e => e && e.key) : [];
       return disclosureStore.items;
     }
     function disclosureSave() {
@@ -37481,27 +37474,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       while (items.length > rules.most) items.shift();
       if (typeof hivePrefs !== 'undefined' && hivePrefs) hivePrefs.set(rules.prefs, { v: rules.version, items });
     }
-    // Pure: the choice on file for a key, or, with ids, the one of that key
-    // that shares most of them; null when the reader never touched it.
-    function disclosureFind(store, key, ids) {
-      let best = null, most = 0;
-      for (const e of store) {
-        if (e.key !== key) continue;
-        if (!ids.length && !e.ids.length) return e;
-        const shared = e.ids.filter(id => ids.indexOf(id) >= 0).length;
-        if (shared > most) { best = e; most = shared; }
-      }
-      return best;
-    }
-    function disclosureIds(el) { return String(el.getAttribute('data-keep-ids') || '').split(/\s+/).filter(Boolean); }
     // The reader's own open or close, noted once.
     function disclosureNote(el) {
-      const key = el.getAttribute('data-keep'), ids = disclosureIds(el), store = disclosureStore();
+      const key = el.getAttribute('data-keep'), store = disclosureStore();
       if (!key) return;
-      const known = disclosureFind(store, key, ids);
+      const known = store.find(e => e.key === key);
       if (known ? known.open === !!el.open : !!el.open === el.hasAttribute('data-keep-open')) return;
       if (known) store.splice(store.indexOf(known), 1);
-      store.push({ key, ids, open: !!el.open });
+      store.push({ key, open: !!el.open });
       disclosureSave();
     }
     // Put every named expander under root back as the reader left it. An
@@ -37510,19 +37490,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!root || typeof root.querySelectorAll !== 'function') return;
       const list = Array.from(root.querySelectorAll(disclosureRules().selector));
       if (typeof root.matches === 'function' && root.matches(disclosureRules().selector)) list.unshift(root);
-      let moved = false;
       for (const el of list) {
         if (el._disclosureSeen) continue;
         el._disclosureSeen = true;
         if (el.open) el.setAttribute('data-keep-open', '');
         if (!el.getAttribute('data-keep')) continue;
-        const ids = disclosureIds(el), known = disclosureFind(disclosureStore(), el.getAttribute('data-keep'), ids);
-        if (!known) continue;
-        // Follow the group as its members come and go.
-        if (ids.length && known.ids.join(' ') !== ids.join(' ')) { known.ids = ids; moved = true; }
-        if (el.open !== known.open) el.open = known.open;
+        const known = disclosureStore().find(e => e.key === el.getAttribute('data-keep'));
+        if (known && el.open !== known.open) el.open = known.open;
       }
-      if (moved) disclosureSave();
     }
     // Before a region is painted again: a click whose toggle event has not
     // been delivered yet still counts.
@@ -37803,172 +37778,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       root.hidden = !html;
       setIfChanged(root, html);
     }
-
-    /* ---- early merge trains rail ------------------------------------------
-       The per-train view of the early head comparison (hivecommons/hive
-       #26250, drawn by #26260): the payload's head_overlap.repos[].trains[],
-       members in merge order with their heads, the rebases a sibling's merge
-       caused and the time since the first head, the consolidation signal,
-       and the merged_in_train / merged_solo comparison behind the two
-       numbers the trains exist to cut — heads per merged PR and minutes
-       from first head to merge. Beside the GitHub merge queues it says what
-       the queue cannot yet: which PRs still at CI or review will force each
-       other to rebase. Pure, like the queue rail above it. */
-    // Pure: one number at one decimal, trailing zero dropped.
-    function stageTrackerHeadTrainsNum(x) {
-      const n = Number(x);
-      if (!Number.isFinite(n)) return '0';
-      return String(Math.round(n * 10) / 10);
-    }
-    // Pure: the repos of the payload's head_overlap the repo filter keeps.
-    // A train's repo is the qualified name; the filter may carry the short
-    // one the rows use.
-    function stageTrackerHeadTrainsRepos(data, repoFilter) {
-      const summary = data && data.head_overlap;
-      const repos = summary && Array.isArray(summary.repos) ? summary.repos.filter(r => r && typeof r === 'object') : [];
-      const want = String(repoFilter || '').toLowerCase();
-      return repos.filter(r => !want || !r.repo || String(r.repo).toLowerCase() === want || String(r.repo).toLowerCase().endsWith('/' + want));
-    }
-    // Pure: one train's member line — "#12 · ready · priority · 2 heads ·
-    // 1 rebase after a sibling merged · first head 3h ago".
-    function stageTrackerHeadTrainsMemberLine(m, url, nowMs) {
-      const parts = [];
-      if (m.ready) parts.push('ready');
-      if (Number(m.priority) > 0) parts.push('priority');
-      parts.push((Number(m.heads) || 0) + (Number(m.heads) === 1 ? ' head' : ' heads'));
-      const rebases = Number(m.sibling_rebases) || 0;
-      if (rebases) parts.push(rebases + (rebases === 1 ? ' rebase' : ' rebases') + ' after a sibling merged');
-      if (m.first_head_at) parts.push('first head ' + stageTrackerNativeAge(m.first_head_at, nowMs) + ' ago');
-      const label = '#' + (Number(m.number) || 0);
-      const name = url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(label)}</a>` : esc(label);
-      return `<li><span class="ham-native-entry">${name}</span><span class="ham-merged-meta">${esc(parts.join(' · '))}</span></li>`;
-    }
-    // Pure: a train's consolidation signal in words — "consolidation
-    // candidate: same issue #45 · same author kind hive · 62% of files
-    // shared (5 of 8) · 2 of 3 pairs change the same lines".
-    function stageTrackerHeadTrainsConsolidation(c) {
-      if (!c || typeof c !== 'object') return '';
-      const parts = [];
-      const issues = (Array.isArray(c.same_issues) ? c.same_issues : []).map(n => '#' + Number(n)).join(', ');
-      if (issues) parts.push('same issue ' + issues);
-      if (c.same_author_kind) parts.push('same author kind ' + String(c.same_author_kind));
-      if (Number(c.files) > 0) parts.push(Number(c.shared_file_share_pct) + '% of files shared (' + Number(c.shared_files) + ' of ' + Number(c.files) + ')');
-      if (Number(c.pairs) > 0) parts.push(Number(c.same_line_pairs) + ' of ' + Number(c.pairs) + ' pairs change the same lines');
-      if (!parts.length) return '';
-      return 'consolidation ' + (c.candidate ? 'candidate: ' : 'signal: ') + parts.join(' · ');
-    }
-    // Pure: one repo's merged_in_train / merged_solo comparison — "merged
-    // from a train: 5 PRs · 2.4 heads/PR · 41m first head→merge — solo:
-    // 9 PRs · 1.2 heads/PR · 18m".
-    // The rail is a report of which open pull requests overlap. It does not
-    // say how anything merges, so it is not called a merge train and wears no
-    // train (hivecommons/hive#27656): the merge train header says the mode.
-    const STAGE_TRACKER_OVERLAP_TITLE = 'PR overlap report';
-    const STAGE_TRACKER_OVERLAP_MERGED = 'merged with overlapping PRs';
-    function stageTrackerHeadTrainsOutcomes(repo) {
-      const line = (o, lead) => {
-        if (!o || typeof o !== 'object' || !Number(o.merged)) return '';
-        return lead + ': ' + Number(o.merged) + (Number(o.merged) === 1 ? ' PR' : ' PRs') + ' · ' + stageTrackerHeadTrainsNum(o.heads_per_pr) + ' heads/PR'
-          + (Number(o.sibling_rebases) ? ' · ' + Number(o.sibling_rebases) + ' sibling rebases' : '')
-          + ' · ' + stageTrackerHeadTrainsNum(o.minutes_first_head_to_merge) + 'm first head→merge';
-      };
-      const train = line(repo.merged_in_train, STAGE_TRACKER_OVERLAP_MERGED), solo = line(repo.merged_solo, 'solo');
-      return [train, solo].filter(Boolean).join(' — ');
-    }
-    // Pure: the files a train's pull requests share, each with the ones that
-    // change it, most shared first. The rows carry each pair's first files
-    // (head_overlap.with), so more counts what the pairs did not name.
-    const STAGE_TRACKER_OVERLAP_FILES = 30;
-    function stageTrackerHeadTrainsFiles(items, repo, members) {
-      const want = new Set((members || []).map(m => Number(m.number))), by = new Map();
-      const name = String(repo || '').toLowerCase();
-      let more = 0;
-      (items || []).forEach(it => {
-        const own = String((it && it.repo) || '').toLowerCase();
-        if (!it || it.kind !== 'pr' || !want.has(Number(it.number)) || !it.head_overlap || !(own === name || name.endsWith('/' + own) || own.endsWith('/' + name))) return;
-        (it.head_overlap.with || []).forEach(p => {
-          if (!p || !want.has(Number(p.number))) return;
-          const files = p.files || [];
-          if (Number(it.number) < Number(p.number)) more = Math.max(more, (Number(p.files_total) || 0) - files.length);
-          files.forEach(f => {
-            if (!by.has(f)) by.set(f, new Set());
-            by.get(f).add(Number(it.number)).add(Number(p.number));
-          });
-        });
-      });
-      const files = Array.from(by, ([path, prs]) => ({ path, prs: Array.from(prs).sort((a, b) => a - b) }))
-        .sort((a, b) => b.prs.length - a.prs.length || (a.path < b.path ? -1 : 1));
-      return { files, more };
-    }
-    function stageTrackerHeadTrainsFilesHtml(shared) {
-      if (!shared.files.length) return '';
-      const shown = shared.files.slice(0, STAGE_TRACKER_OVERLAP_FILES), hidden = shared.files.length - shown.length;
-      return `<div class="ham-merged-meta">Files they share</div><ul class="ham-train-pop-files">${shown.map(f => `<li><code class="ham-train-pop-path">${esc(f.path)}</code><span class="ham-train-pop-prs">${esc(f.prs.map(n => '#' + n).join(' '))}</span></li>`).join('')}</ul>`
-        + (hidden || shared.more > 0 ? `<div class="ham-merged-meta">${hidden ? 'and ' + hidden + ' more' : 'at least ' + shared.more + ' more in one pair'}</div>` : '');
-    }
-    // Pure: the rail — a header chip and summary, then one block per repo:
-    // its trains with members in order, and the merged comparison. Members
-    // link to their PR when a row of the same payload names one.
-    function stageTrackerHeadTrainsHtml(data, nowMs, repoFilter) {
-      const repos = stageTrackerHeadTrainsRepos(data, repoFilter).filter(r => Array.isArray(r.trains) && r.trains.length);
-      if (!repos.length) return '';
-      // repo#number → PR url, both spellings of the repo name indexed.
-      const urls = {};
-      ((data || {}).items || []).forEach(it => {
-        if (it && it.kind === 'pr' && Number(it.number) > 0 && it.url) {
-          urls[String(it.repo || '').toLowerCase() + '#' + Number(it.number)] = it.url;
-          const slash = String(it.repo || '').lastIndexOf('/');
-          if (slash >= 0) urls[String(it.repo).slice(slash + 1).toLowerCase() + '#' + Number(it.number)] = it.url;
-        }
-      });
-      const url = (repo, number) => urls[String(repo || '').toLowerCase() + '#' + Number(number)] || '';
-      const trainCount = repos.reduce((n, r) => n + r.trains.length, 0);
-      const members = repos.reduce((n, r) => n + r.trains.reduce((m, t) => m + (Array.isArray(t.members) ? t.members.length : 0), 0), 0);
-      const candidates = repos.reduce((n, r) => n + r.trains.filter(t => t.consolidation && t.consolidation.candidate).length, 0);
-      const merged = repos.reduce((n, r) => n + (r.merged_in_train && Number(r.merged_in_train.merged) || 0), 0);
-      const summary = [trainCount + (trainCount === 1 ? ' train' : ' trains') + ' · ' + members + (members === 1 ? ' PR' : ' PRs') + ' overlap',
-        candidates ? candidates + (candidates === 1 ? ' consolidation candidate' : ' consolidation candidates') : '',
-        merged ? merged + ' ' + STAGE_TRACKER_OVERLAP_MERGED : ''].filter(Boolean).join(' · ');
-      const head = `<div class="ham-train-head ham-native-head"><span class="ham-train-chip">${esc(STAGE_TRACKER_OVERLAP_TITLE)}</span><span class="ham-native-sum">${esc(summary)}</span></div>`;
-      const blocks = repos.map(repo => {
-        const rows = repo.trains.map(t => {
-          const ms = Array.isArray(t.members) ? t.members.filter(m => m && typeof m === 'object') : [];
-          const front = ms[0];
-          const parts = [(ms.length || 1) + (ms.length === 1 ? ' PR' : ' PRs') + ' to ' + String(t.base || 'the base')];
-          if (front) parts.push('front #' + Number(front.number) + (front.ready ? ' (ready)' : ''));
-          const badges = t.consolidation && t.consolidation.candidate ? '<span class="ham-badge ham-native-badge-notice">consolidation candidate</span>' : '';
-          const totals = [];
-          if (Number(t.heads) > 0) totals.push(Number(t.heads) + ' heads');
-          if (Number(t.sibling_rebases) > 0) totals.push(Number(t.sibling_rebases) + ' rebases after a sibling merged');
-          if (t.first_head_at) totals.push('first head ' + stageTrackerNativeAge(t.first_head_at, nowMs) + ' ago');
-          const consolidation = stageTrackerHeadTrainsConsolidation(t.consolidation);
-          const files = stageTrackerHeadTrainsFiles((data || {}).items, repo.repo, ms);
-          // The train's id carries its front, which changes as pull requests
-          // merge: the expander is told apart by its members instead.
-          const details = `<details class="ham-native-details" data-keep="${esc('overlap:' + (repo.repo || '') + '|' + (t.base || ''))}" data-keep-ids="${esc(ms.map(m => Number(m.number)).join(' '))}"><summary>${esc(String(t.id || 'train'))}</summary>`
-            + `<ol class="ham-merged-list ham-queue-list ham-native-entries">${ms.map((m, i) => `<li value="${i + 1}">${stageTrackerHeadTrainsMemberLine(m, url(repo.repo, m.number), nowMs)}</li>`).join('')}</ol>`
-            + stageTrackerHeadTrainsFilesHtml(files)
-            + (totals.length ? `<div class="ham-merged-meta">${esc(totals.join(' · '))}</div>` : '')
-            + (consolidation ? `<div class="ham-merged-meta">${esc(consolidation)}</div>` : '')
-            + '</details>';
-          return `<li class="ham-native-row"><span class="ham-native-scope">${esc(String(t.id || 'train'))}</span><span class="ham-native-line">${esc(parts.join(' · '))}</span>${badges}${details}</li>`;
-        }).join('');
-        const outcomes = stageTrackerHeadTrainsOutcomes(repo);
-        const pending = Number(repo.pending) > 0 ? ' · ' + Number(repo.pending) + ' head' + (Number(repo.pending) === 1 ? '' : 's') + ' not compared yet' : '';
-        const outcomesLine = outcomes ? ' — ' + outcomes : '';
-        return `<div class="ham-native-scope">${esc(repo.repo || '')}${esc(pending)}${esc(outcomesLine)}</div>`
-          + `<ol class="ham-merged-list ham-queue-list ham-native-list">${rows}</ol>`;
-      }).join('');
-      return head + blocks;
-    }
-
-    function stageTrackerHeadTrainsSync(data, nowMs, repoFilter) {
-      const root = document.getElementById('activity-monitor-head-trains');
-      if (!root) return;
-      const html = stageTrackerHeadTrainsHtml(data, nowMs, repoFilter);
-      root.hidden = !html;
-      setIfChanged(root, html);
-    }
     let _stageTrackerExecution = null;
     function stageTrackerExecutionSync(data, nowMs) {
       const view = data && data.integration_execution;
@@ -38145,7 +37954,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
         if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(null, [], [], [], nowMs);
         if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(null, [], nowMs, '');
-        if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(null, nowMs, '');
         if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(null, nowMs);
         stageTrackerSidebarCountsUnknown();
         setIfChanged(el, typeof stageTrackerSkeletonHtml === 'function' ? stageTrackerSkeletonHtml() : '');
@@ -38249,7 +38057,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (membersOf) _stageTrackerRows = _stageTrackerRows.flatMap(membersOf);
       if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(d, ordered, page.rows, stages, nowMs);
       if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(d, page.rows, nowMs, f.repo);
-      if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(d, nowMs, f.repo);
+      if (typeof prtOverlapSync === 'function') prtOverlapSync(d);
       if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(d, nowMs);
       // Attention is counted in rows: the ones the Needs attention toggle
       // would show on top of the filters in force.
@@ -62695,6 +62503,37 @@ function burnAreaChart() {
       } catch (e) { /* transient — leave last render in place */ }
     }
 
+    // Pure: what it costs when open pull requests change the same files,
+    // measured on the merged ones: the ones that overlapped another open pull
+    // request against the rest (/api/stage-tracker, head_overlap.repos[]).
+    function prtOverlapHtml(data, repoFilter) {
+      const want = String(repoFilter || '').toLowerCase();
+      const number = x => String(Math.round((Number(x) || 0) * 10) / 10);
+      const side = (o, lead) => {
+        const merged = Number((o || {}).merged) || 0;
+        if (!merged) return '';
+        const rebases = Number(o.sibling_rebases) || 0;
+        return `${lead}: ${merged}${merged === 1 ? ' PR' : ' PRs'} · ${number(o.heads_per_pr)} heads per PR · ${rebases}${rebases === 1 ? ' sibling rebase' : ' sibling rebases'} · ${number(o.minutes_first_head_to_merge)} min from first head to merge`;
+      };
+      const lines = (((data || {}).head_overlap || {}).repos || []).map(r => {
+        const name = String((r || {}).repo || ''), low = name.toLowerCase();
+        if (want && low !== want && !low.endsWith('/' + want)) return '';
+        const text = r ? [side(r.merged_in_train, 'overlapping'), side(r.merged_solo, 'solo')].filter(Boolean).join(' — ') : '';
+        return text ? `<div class="prt-sla-window">${esc(name)} · ${esc(text)}</div>` : '';
+      }).join('');
+      if (!lines) return '';
+      const tip = 'A measurement of merged pull requests, kept for 14 days. Overlapping: it changed the same code as another open pull request. A head is one pushed commit the hive saw; a sibling rebase is a new head after a pull request changing the same lines merged.';
+      return `<div class="prt-sla-head" title="${esc(tip)}"><strong>Measured: overlapping and solo pull requests</strong></div>${lines}`;
+    }
+    // Every stage-tracker answer and a change of the section's Repo draw it.
+    function prtOverlapSync(data) {
+      const el = document.getElementById('pr-overlap-measure');
+      if (!el) return;
+      const html = prtOverlapHtml(data, prtRepo);
+      el.hidden = !html;
+      setIfChanged(el, html);
+    }
+
     function setPRThroughputHours(hours) {
       const h = Number(hours);
       prtHours = PRT_WINDOWS.some(([v]) => v === h) ? h : 24;
@@ -62704,6 +62543,7 @@ function burnAreaChart() {
     function setPRThroughputRepo(repo) {
       prtRepo = String(repo || '').trim();
       try { prtRepo ? localStorage.setItem(PRT_REPO_STORAGE_KEY, prtRepo) : localStorage.removeItem(PRT_REPO_STORAGE_KEY); } catch {}
+      if (typeof _stageTracker !== 'undefined') prtOverlapSync(_stageTracker);
       if (prtLast) renderPRThroughput(prtLast);
       return fetchPRThroughput();
     }
