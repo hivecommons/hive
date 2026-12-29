@@ -454,8 +454,10 @@ someone re-runs it. The shared-CI rerun sweep
   its base instead (`update-branch`, pinned to the evaluated head, through
   the same write-back-gated base refresh as the stale-red sweep), and the
   comment says the base was merged in. Other authors' branches are only
-  re-run; a refused or failed update (write-back gate, conflict, branch
-  already current) falls back to the re-run; and an open tracker that
+  re-run. A refusal (write-back gate, conflict, branch already current)
+  falls back to the re-run. If reading the base tip, comparing commits or
+  updating the branch returns an error, the sweep leaves the incident
+  pending and checks the PR again on the next pass. An open tracker that
   recovered with no closing pull request is re-run only.
 - It then posts one comment, *Shared-CI incident #N closed — re-running
   `<check>`* (for an open incident: *#N (still open; `<check>` has passed on
@@ -463,7 +465,7 @@ someone re-runs it. The shared-CI rerun sweep
   closed through a build-file change: merging the base … instead of
   re-running*), carrying `<!-- hive-shared-ci-rerun-<n> -->` and
   `<!-- hive-shared-ci-lifted-<n> -->`; either marker keeps the PR to one
-  re-run per incident. A PR with nothing red on its
+  recovery action per incident. A PR with nothing red on its
   head gets no comment. At most 10 PRs are re-run or updated per pass; each
   re-run is logged as `shared-ci rerun repo=… pr=… incident=#…` (a base
   update as `shared-ci rerun: base merged in for a build-file fix`) and
@@ -523,12 +525,12 @@ governor's own snapshot every ~15 minutes:
   red-main check is never folded.
 - When no open `[shared-ci]` issue names the check or covers its PRs, it files
   one under that exact title, labelled `agent/ci-maintainer` and `kind/bug` with origin
-  `governor`. The body names the check, the failing PRs (up to 200 of them,
-  so the rerun sweep above reaches every waiting PR over successive passes),
-  whether the check
-  is red on the base branch, and up to ten distinct lines from the failing
-  runs' annotations. A new red-main issue is recorded as the breaker's
-  tracking issue straight away.
+  `governor`. The body names the check, the first 200 failing PRs, whether
+  the check is red on the base branch, and up to ten distinct lines from
+  the failing runs' annotations. For a larger cluster the body gives the
+  count of additional PRs. The rerun sweep can also find those PRs through
+  their own deferral markers. A new red-main issue is recorded as the
+  breaker's tracking issue straight away.
 - An open incident it filed (body marker `<!-- hive-shared-ci-tracker -->`)
   is edited in place when the PR list or the evidence changes; edits do not
   notify, and an unchanged failure costs no write. An incident an agent or a

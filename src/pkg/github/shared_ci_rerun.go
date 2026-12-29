@@ -30,8 +30,9 @@ const (
 )
 
 // sharedCIRerunMarkerRE matches the marker the rerun sweep stamps on the PR
-// after re-running its failed jobs for incident <n>. It is the durable
-// once-per-PR-per-incident record; sharedCIMarkerRE does not match it.
+// after re-running its failed jobs or updating its base for incident <n>.
+// It is the durable once-per-PR-per-incident record; sharedCIMarkerRE does
+// not match it.
 var sharedCIRerunMarkerRE = regexp.MustCompile(`<!-- hive-shared-ci-rerun-([1-9][0-9]*) -->`)
 
 // sharedCILiftedMarkerRE matches the marker that says the deferral to
@@ -136,7 +137,8 @@ func (c *Client) hasSharedCIRerunBlocks(owner, repo string) bool {
 // was closed by a merged build-file change, a PR one of the hive's own
 // accounts authored is updated from its base instead (write-back gated as
 // a base refresh, falling back to the re-run when refused), because a
-// re-run would reuse the merge ref the failed run already computed. Each
+// re-run would reuse the merge ref the failed run already computed. A
+// refresh error leaves the incident pending for the next pass. Each
 // PR is acted on at most once per incident: the
 // `<!-- hive-shared-ci-rerun-<n> -->` comment it leaves afterwards is the
 // dedupe record.
@@ -521,12 +523,14 @@ func (c *Client) trySharedCIRerun(ctx context.Context, repo, owner, repoName str
 	// already computed, so the fix never reaches the jobs it broke
 	// (hivecommons/hive#27773). A PR one of the hive's own accounts authored
 	// gets the base merged in instead — pinned to this head, gated as a base
-	// refresh — and any refusal or failure (write-back gate, conflict,
-	// branch already current) falls back to the re-run below. Other
-	// authors' branches are only re-run, and an open tracker that recovered
-	// with no closing pull request is re-run only.
+	// refresh. A refusal (write-back gate, conflict, branch already
+	// current) falls back to the re-run below. Other authors' branches are
+	// only re-run, and an open tracker that recovered with no closing pull
+	// request is re-run only.
 	if c.isHiveAccount(pr.GetUser()) {
 		if fixIncidents, fixPR := c.sharedCIBuildFileIncidents(ctx, owner, repoName, incs, incidents); len(fixIncidents) > 0 {
+			// One new head covers all pending incidents, including those
+			// without a build-file fix.
 			ev, done, err := c.trySharedCIBaseRefresh(ctx, repo, owner, repoName, pr, incidents, fixPR, sha)
 			if err != nil {
 				return SharedCIRerunEvent{}, false, err
@@ -631,9 +635,14 @@ func (c *Client) sharedCIBuildFileFix(ctx context.Context, owner, repo string, i
 	}
 	n := 0
 	if closer, found := c.closedByPullRequestReference(ctx, owner, repo, incident, 0); found {
-		if files, ok := c.prChangedPaths(ctx, owner, repo, closer.Number); ok && TouchesCIOwningPath(files) {
+		files, ok := c.prChangedPaths(ctx, owner, repo, closer.Number)
+		if !ok {
+			c.logger.Warn("shared-ci rerun: incomplete closing PR file listing", "repo", owner+"/"+repo, "incident", incident, "fix_pr", closer.Number)
+		} else if TouchesCIOwningPath(files) {
 			n = closer.Number
 		}
+	} else {
+		c.logger.Info("shared-ci rerun: no merged closing PR identified", "repo", owner+"/"+repo, "incident", incident)
 	}
 	incs.buildFileFix[incident] = n
 	return n
@@ -643,17 +652,14 @@ func (c *Client) sharedCIBuildFileFix(ctx context.Context, owner, repo string, i
 // the evaluated head and gated as a base refresh (KindBaseRefresh), because
 // the incident's fix landed in a build file and a re-run would reuse the
 // merge ref the failed run already computed. done is true only when GitHub
-// accepted the update and the rerun and lifted markers landed; every refusal
-// or failure leaves done false so the caller falls back to the re-run. A
-// failure to post the marker comment after an accepted update returns an
-// error, so the next pass re-evaluates the moved head instead of losing the
-// once-per-incident record.
+// accepted the update and the rerun and lifted markers landed. Only false
+// with a nil error permits the fallback re-run. A refresh or marker error
+// leaves the incident pending so the next pass re-evaluates the head.
 func (c *Client) trySharedCIBaseRefresh(ctx context.Context, repo, owner, repoName string, pr *gh.PullRequest, incidents []int, fixPR int, sha string) (SharedCIRerunEvent, bool, error) {
 	baseRef := prBaseRef(pr)
 	baseSHA, exists, err := c.BranchHead(ctx, repo, baseRef)
 	if err != nil {
-		c.logger.Warn("shared-ci rerun: reading the base tip failed; re-running instead", "repo", repo, "pr", pr.GetNumber(), "error", err)
-		return SharedCIRerunEvent{}, false, nil
+		return SharedCIRerunEvent{}, false, fmt.Errorf("reading shared-CI base for %s#%d: %w", repo, pr.GetNumber(), err)
 	}
 	if !exists {
 		return SharedCIRerunEvent{}, false, nil
@@ -674,8 +680,8 @@ func (c *Client) trySharedCIBaseRefresh(ctx context.Context, repo, owner, repoNa
 	outcome, err := c.refreshPRBehindBase(ctx, light, baseSHA, "hive:shared_ci_rerun",
 		"shared-CI incident closed by a merged build-file fix")
 	if err != nil {
-		c.logger.Warn("shared-ci rerun: merging the base in failed; re-running instead", "repo", repo, "pr", pr.GetNumber(), "error", err)
-		return SharedCIRerunEvent{}, false, nil
+		// A re-run would stamp the incident complete on the old merge ref.
+		return SharedCIRerunEvent{}, false, fmt.Errorf("refreshing shared-CI base for %s#%d: %w", repo, pr.GetNumber(), err)
 	}
 	if !outcome.Updated {
 		// Refused or settled without an update (write-back gate, conflict,

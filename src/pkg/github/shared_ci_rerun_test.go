@@ -80,6 +80,8 @@ type sharedCIRerunFake struct {
 	behindBy    map[string]int
 	updates     []int
 	expectHeads []string
+	// failPath makes matching requests fail until the next sweep.
+	failPath string
 	// jobs are the jobs a run's attempt lists, by run ID (none: no jobs), and
 	// annotations the annotation messages of a job, by job ID.
 	jobs        map[int64][]map[string]any
@@ -104,6 +106,10 @@ func newSharedCIRerunFake(t *testing.T, issues []sharedCIRerunIssue, prs []*shar
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.failPath != "" && strings.HasPrefix(r.URL.Path, f.failPath) {
+			http.Error(w, `{"message":"temporarily unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
 		switch {
 		case r.URL.Path == "/repos/org/repo/issues" && r.Method == http.MethodGet:
 			if r.URL.Query().Get("state") == "open" {
@@ -878,27 +884,81 @@ func TestSweepSharedCIReruns_BuildFileFixUpdatesHivePRBase(t *testing.T) {
 	}
 }
 
-// A refused or failed base update (write-back gate, conflict, branch already
-// current) falls back to the re-run, and a fix that touches no build file is
-// re-run for every PR as today.
-func TestSweepSharedCIReruns_BuildFileFixRefusedUpdateFallsBackToRerun(t *testing.T) {
-	newFixture := func(t *testing.T) (*Client, *sharedCIRerunFake, SharedCIRerunOptions) {
-		now := sharedCIRerunNow()
-		issues := []sharedCIRerunIssue{{Number: 500, Title: "[shared-ci] lint failing across org/repo", ClosedAt: now.Add(-time.Hour),
-			Body: RenderSharedCIIssueBody(SharedCICluster{Repo: "org/repo", Check: "lint", PRs: []int{1}})}}
-		prs := []*sharedCIRerunPR{{Number: 1, SHA: "aaaaaaaaaa", Author: "hive[bot]", Runs: []sharedCIRerunRun{failedRun(11, 1)}}}
-		srv, fake := newSharedCIRerunFake(t, issues, prs)
-		fake.closingPRs = map[int]int{500: 900}
-		fake.prFiles = map[int][]string{900: {".github/workflows/ci.yml"}}
-		fake.baseHead = "ffffffffff"
-		fake.behindBy = map[string]int{"aaaaaaaaaa": 3}
-		c := newTestClient(t, srv, "org", []string{"org/repo"})
-		c.SetAppBotLogin("hive[bot]")
-		return c, fake, SharedCIRerunOptions{Now: sharedCIRerunNow}
-	}
+func newSharedCIBuildFileFixture(t *testing.T) (*Client, *sharedCIRerunFake, SharedCIRerunOptions) {
+	t.Helper()
+	now := sharedCIRerunNow()
+	issues := []sharedCIRerunIssue{{Number: 500, Title: "[shared-ci] lint failing across org/repo", ClosedAt: now.Add(-time.Hour),
+		Body: RenderSharedCIIssueBody(SharedCICluster{Repo: "org/repo", Check: "lint", PRs: []int{1}})}}
+	prs := []*sharedCIRerunPR{{Number: 1, SHA: "aaaaaaaaaa", Author: "hive[bot]", Runs: []sharedCIRerunRun{failedRun(11, 1)}}}
+	srv, fake := newSharedCIRerunFake(t, issues, prs)
+	fake.closingPRs = map[int]int{500: 900}
+	fake.prFiles = map[int][]string{900: {".github/workflows/ci.yml"}}
+	fake.baseHead = "ffffffffff"
+	fake.behindBy = map[string]int{"aaaaaaaaaa": 3}
+	c := newTestClient(t, srv, "org", []string{"org/repo"})
+	c.SetAppBotLogin("hive[bot]")
+	return c, fake, SharedCIRerunOptions{Now: sharedCIRerunNow}
+}
 
+func TestSweepSharedCIReruns_BuildFileFixRetriesRefreshErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"base tip", "/repos/org/repo/git/ref/heads/main"},
+		{"compare", "/repos/org/repo/compare/"},
+		{"update branch", "/repos/org/repo/pulls/1/update-branch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, fake, opts := newSharedCIBuildFileFixture(t)
+			fake.failPath = tc.path
+			res, err := c.SweepSharedCIReruns(t.Context(), opts)
+			if err == nil || len(res.Rerun) != 0 {
+				t.Fatalf("first sweep = %+v, %v, want an error and no recovery event", res, err)
+			}
+			if reruns, posted, _ := fake.snap(); len(reruns) != 0 || len(posted) != 0 {
+				t.Fatalf("failed refresh re-ran jobs or stamped the incident: reruns=%v posted=%v", reruns, posted)
+			}
+
+			// The PR and incident are unchanged. Neither a marker nor the
+			// seen cache should suppress the next attempt.
+			fake.mu.Lock()
+			fake.failPath = ""
+			fake.mu.Unlock()
+			res, err = c.SweepSharedCIReruns(t.Context(), opts)
+			if err != nil || len(res.Rerun) != 1 || !res.Rerun[0].BaseUpdated {
+				t.Fatalf("second sweep = %+v, %v, want a base update", res, err)
+			}
+			if updates, heads := fake.updateCalls(); !reflect.DeepEqual(updates, []int{1}) || !reflect.DeepEqual(heads, []string{"aaaaaaaaaa"}) {
+				t.Fatalf("updates = %v heads = %v, want one update pinned to the original head", updates, heads)
+			}
+			reruns, posted, _ := fake.snap()
+			if len(reruns) != 0 || len(posted[1]) != 1 || !strings.Contains(posted[1][0], sharedCIRerunMarker(500)) ||
+				!strings.Contains(posted[1][0], sharedCILiftedMarker(500)) {
+				t.Fatalf("second sweep: reruns=%v posted=%v, want only the base update markers", reruns, posted)
+			}
+		})
+	}
+}
+
+func TestSweepSharedCIReruns_BuildFileFixAwaitingAdmission(t *testing.T) {
+	c, fake, opts := newSharedCIBuildFileFixture(t)
+	c.stacked.repos = map[string]*stackRepoState{
+		"org/repo": {native: map[int]NativeStackEntry{1: {Stack: 7, Position: 2}}},
+	}
+	if _, err := c.SweepSharedCIReruns(t.Context(), opts); !IsBaseRefreshAwaitingAdmission(err) {
+		t.Fatalf("sweep error = %v, want a base refresh deferral", err)
+	}
+	reruns, posted, _ := fake.snap()
+	updates, _ := fake.updateCalls()
+	if len(reruns) != 0 || len(posted) != 0 || len(updates) != 0 {
+		t.Fatalf("deferred refresh wrote to GitHub: reruns=%v posted=%v updates=%v", reruns, posted, updates)
+	}
+}
+
+func TestSweepSharedCIReruns_BuildFileFixRefusedUpdateFallsBackToRerun(t *testing.T) {
 	t.Run("write-back gate refusal", func(t *testing.T) {
-		c, fake, opts := newFixture(t)
+		c, fake, opts := newSharedCIBuildFileFixture(t)
 		c.SetWritebackGate(writeback.New(writeback.Config{PerRepo: map[string]writeback.RepoOverride{
 			"org/repo": {Mode: writeback.RepoModeOff},
 		}}, writeback.Deps{}, ""))
@@ -916,7 +976,7 @@ func TestSweepSharedCIReruns_BuildFileFixRefusedUpdateFallsBackToRerun(t *testin
 	})
 
 	t.Run("branch already current", func(t *testing.T) {
-		c, fake, opts := newFixture(t)
+		c, fake, opts := newSharedCIBuildFileFixture(t)
 		fake.behindBy = map[string]int{"aaaaaaaaaa": 0}
 		if _, err := c.SweepSharedCIReruns(context.Background(), opts); err != nil {
 			t.Fatalf("sweep: %v", err)
