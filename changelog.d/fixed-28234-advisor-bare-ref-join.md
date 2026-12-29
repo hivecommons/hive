@@ -1,0 +1,1 @@
+- The knowledge-advisor arm attribution now breaks a tie on a bare `gh-N` bead ref by the agent that worked the bead, so beads whose number was primed in more than one repo no longer count as `no_decision` ([#28234](https://github.com/hivecommons/hive/issues/28234)).
