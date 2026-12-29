@@ -45,9 +45,7 @@ bin/kick-governor.sh SC1090 1
 bin/kick-governor.sh SC2034 2
 bin/kick-governor.sh SC2206 1
 bin/kick-outcome-tracker.sh SC2034 3
-bin/lib/clanker-broker.sh SC2034 1
 bin/lib/contributor-agent-env.sh SC2148 1
-bin/lib/k8s-isolation.sh SC2034 1
 bin/lib/knowledge-export.sh SC2034 1
 bin/lib/lane-claims.sh SC2034 7
 bin/reviewer-farm.sh SC2034 1
@@ -77,3 +75,12 @@ dashboard/health-check.sh SC2034 1
 dashboard/health-check.sh SC2155 1
 dashboard/token-collector.sh SC2034 1
 scripts/bob-guard-validate.sh SC2034 1
+src/scripts/check-squash-signoff-attribution.sh SC2221 1
+src/scripts/check-squash-signoff-attribution.sh SC2222 1
+src/scripts/derive-release-version.sh SC2209 1
+src/scripts/test-check-squash-signoff-attribution.sh SC2034 2
+src/scripts/test-cli-pin-bump.sh SC1007 4
+src/scripts/test-derive-release-version.sh SC2046 6
+src/scripts/test-mutation-report.sh SC1007 1
+src/scripts/test-promote-stable.sh SC1007 2
+src/scripts/test-promote-stable.sh SC2034 2

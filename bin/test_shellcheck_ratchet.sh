@@ -11,14 +11,19 @@
 # "The supervisor scripts have no Go test lane; shellcheck them").
 #
 # This is the gate over the class. Every .sh file under bin/, dashboard/,
-# scripts/ and src/scripts/ plus the root install.sh/uninstall.sh is
-# shellchecked at warning severity on every change to those trees
+# scripts/ and src/scripts/ plus the root install.sh/uninstall.sh is linted
+# by shellcheck at warning severity on every change to those trees
 # (.github/workflows/shell-gate.yml). src/scripts/ joined in #28039: its 83
 # shell scripts are production code (CI gate scripts, release tooling,
 # operator runbooks), and the "own lanes" that once justified leaving the
 # tree out were per-script at best — about 8 of them get a `bash -n` syntax
 # check inside their own workflow, which is exactly the per-lane pattern the
 # header above says this gate replaced.
+#
+# (No comment line in this file may begin with the word "shellcheck": the
+# linter reads that as the header of a shellcheck directive, cannot parse
+# the rest of the sentence as one, and fails the whole file with SC1072 +
+# SC1073 — a parse error, not a style finding.)
 # The existing findings are not fixed here — most live in production scripts
 # this lane must not rewrite — they are pinned in .shellcheck-ratchet.txt:
 #
