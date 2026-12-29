@@ -61,3 +61,13 @@ func TestBlockedSentence(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#27251 read "... validation run on a real.": a long clause is
+// kept whole, never cut inside.
+func TestBlockedSentenceIsNeverCutInsideAClause(t *testing.T) {
+	event := "slice 6: a Quorum pod validation run on a real Kubernetes cluster with real Discord credentials — needs a person with a cluster"
+	const want = "Waiting for slice 6: a Quorum pod validation run on a real Kubernetes cluster."
+	if got := BlockedSentence("hivecommons/hive", BlockedWait{Event: event}, time.Now()); got != want {
+		t.Fatalf("sentence = %q, want %q", got, want)
+	}
+}

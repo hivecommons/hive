@@ -1,1 +1,0 @@
-- A run could be shown in its next stage for a moment before the finished stage's receipt was recorded, so a reader (including the `runs-e2e` check) saw a completed stage with no receipt. The receipt is now recorded before the stage moves ([#27960](https://github.com/hivecommons/hive/issues/27960)).

@@ -82,7 +82,7 @@ const (
 )
 
 // blockedEventMaxRunes bounds the sentence shown on a row and in a comment.
-const blockedEventMaxRunes = 160
+const blockedEventMaxRunes = 400
 
 var (
 	// blockedProseRefRE matches a sentence naming its blocker right after
