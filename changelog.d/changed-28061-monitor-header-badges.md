@@ -1,1 +1,0 @@
-- Activity monitor: the header no longer shows the "engine" and "anomalies" badges. The stage engine's mode is in Settings, Labels, and the anomaly count is in `/api/status` and `/metrics`; `/api/stage-tracker` no longer repeats them as `engine` ([#28061](https://github.com/hivecommons/hive/issues/28061)).

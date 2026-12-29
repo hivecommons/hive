@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.469.1)
+
+### Changed
+
+- **The activity monitor says what each pull request waits for and what happens next** ([#27710](https://github.com/hivecommons/hive/issues/27710)): a draft shows its checks' count, a row whose checks or review are running (or that was just pushed) is not dimmed, the hover names the next step and its time, a person's own pull request no longer shows a takeover time that will not happen, and a hive draft no worker will be offered again reads *stuck* instead of waiting on a time when the hive would look again.
+- Activity monitor: the header no longer shows the "engine" and "anomalies" badges. The stage engine's mode is in Settings, Labels, and the anomaly count is in `/api/status` and `/metrics`; `/api/stage-tracker` no longer repeats them as `engine` ([#28061](https://github.com/hivecommons/hive/issues/28061)).
+
 ## 2026-12-29 (v6.469.0)
 
 ### Added
