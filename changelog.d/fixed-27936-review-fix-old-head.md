@@ -1,0 +1,1 @@
+- A fix for a reviewer's request that was waiting in the queue could be handed to a relay after the pull request had a new commit, with a push key, and the task was dropped seconds later. The hive now reads the current head before it hands out such a fix ([#27936](https://github.com/hivecommons/hive/issues/27936)).
