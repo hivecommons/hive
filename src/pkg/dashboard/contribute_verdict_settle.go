@@ -191,7 +191,12 @@ func (h *ContributeWSHub) settleIssueFromVerdictWithEvidence(repo string, number
 		// suppression booked before async verification completed (#8876).
 		// Commit-only settlements have no linked PR to verify/confirm from the card,
 		// so keep their existing no-work hold behavior.
-		if claim.PRNumber > 0 {
+		// A draft that can never merge covers nothing (#25907), so the report
+		// is all that keeps the issue from going straight out again, unless the
+		// draft is a hive task's own, which is offered to be finished
+		// (hivecommons/hive#27892).
+		if claim.PRNumber > 0 && (!claim.NeverMerges ||
+			(sameRepoSpelling(coveringPRRepo(claim), repo) && h.verdictDraftIsToFinish(ctx, repo, claim.PRNumber))) {
 			h.clearNoWorkVerdict(repo, number)
 		}
 		if alreadyDone {
@@ -215,6 +220,14 @@ func (h *ContributeWSHub) settleIssueFromVerdictWithEvidence(repo string, number
 		return verdictDispositionAlreadyDoneUnverified
 	}
 	return ""
+}
+
+// verdictDraftIsToFinish reports that pull request repo#number is a hive
+// task's unfinished draft. Its issue is offered again so a worker can finish it
+// (hivecommons/hive#26549), so the report that names it must not hold it back.
+func (h *ContributeWSHub) verdictDraftIsToFinish(ctx context.Context, repo string, number int) bool {
+	facts, read, err := h.readUnfinishedDraftFacts(ctx, repo, number)
+	return err == nil && read && isHiveTaskDraft(repo, facts)
 }
 
 func alreadyDoneVerdictRefs(repo string, number int, reason, reasonKind string, evidence *VerdictEvidence) ([]ghpkg.SettlingRef, bool) {
