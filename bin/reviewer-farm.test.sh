@@ -4626,17 +4626,20 @@ th_rc=0
 git init -q "$th.repo"
 git -C "$th.repo" config 'http.https://github.com/owner/.extraheader' \
   'AUTHORIZATION: basic write-login'
+git -C "$th.repo" config 'http.https://github.com/owner/.cookiefile' \
+  "$th.cookies"
 th_header="$(env -u HIVE_REVIEW_TURN_TOKEN_FILE GIT_CONFIG_GLOBAL=/dev/null \
   GIT_CONFIG_NOSYSTEM=1 bash -c '
     source "$1"
     cd "$2.repo" || exit 1
     review_turn_env "$2" || exit 78
     git config --get-urlmatch http.extraheader https://github.com/owner/repo.git
+    git config --get-urlmatch http.cookiefile https://github.com/owner/repo.git
   ' _ "$TEST_DIR/lib/review-turn-env.sh" "$th" 2>&1)" || th_rc=$?
 if [[ "$th_rc" == 0 && -z "$th_header" ]]; then
-  ok "a header configured for one owner does not reach a review turn's git"
+  ok "a header or cookie file configured for one owner does not reach a review turn's git"
 else
-  bad "owner header survived the review turn: rc=$th_rc header=$th_header"
+  bad "owner header or cookie file survived the review turn: rc=$th_rc got=$th_header"
 fi
 
 # The config scrub needs GIT_CONFIG_GLOBAL, which git before 2.32 ignores.
@@ -4664,6 +4667,8 @@ git config -f "$tl.gitconfig" core.askPass "$tl.askpass"
 git config -f "$tl.gitconfig" 'url.https://worker:write-secret@github.com/.insteadOf' \
   'https://github.com/'
 git config -f "$tl.gitconfig" hive.kept yes
+git config -f "$tl.gitconfig" http.cookieFile "$tl.cookies"
+git config -f "$tl.gitconfig" 'http.https://github.com/.cookieFile' "$tl.cookies"
 tl_rc=0
 tl_out="$(env -u HIVE_REVIEW_TURN_TOKEN_FILE GIT_CONFIG_GLOBAL="$tl.gitconfig" \
   GIT_CONFIG_NOSYSTEM=1 GIT_ASKPASS="$tl.askpass" SSH_ASKPASS="$tl.askpass" \
@@ -4677,10 +4682,12 @@ tl_out="$(env -u HIVE_REVIEW_TURN_TOKEN_FILE GIT_CONFIG_GLOBAL="$tl.gitconfig" \
     printf "password=%s\n" "$(printf "protocol=https\nhost=github.com\n\n" |
       git credential fill 2>/dev/null | sed -n "s/^password=//p")"
     printf "kept=%s\n" "$(git config --get hive.kept)"
+    printf "cookies=%s\n" \
+      "$(git config -f "$GIT_CONFIG_GLOBAL" --name-only --get-regexp cookiefile)"
   ' _ "$TEST_DIR/lib/review-turn-env.sh" "$tl" 2>&1)" || tl_rc=$?
 if [[ "$tl_rc" == 0 && "$tl_out" == "$(printf '%s\n' 'askpass=' \
-  'url=https://github.com/owner/repo.git' 'password=' 'kept=yes')" ]]; then
-  ok "an askpass program or a token in an insteadOf rule does not log a review turn in"
+  'url=https://github.com/owner/repo.git' 'password=' 'kept=yes' 'cookies=')" ]]; then
+  ok "an askpass program, cookie file or token in an insteadOf rule does not log a review turn in"
 else
   bad "git login survived the review turn: rc=$tl_rc $(tr '\n' ' ' <<<"$tl_out")"
 fi

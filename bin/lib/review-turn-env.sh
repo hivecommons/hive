@@ -72,7 +72,8 @@ _review_turn_git_file() {
     value=true
     [[ "$entry" != *$'\n'* ]] || value="${entry#*$'\n'}"
     case "$key" in
-      include.* | includeif.* | credential.* | core.askpass | http.*extraheader) continue ;;
+      include.* | includeif.* | credential.* | core.askpass) continue ;;
+      http.*extraheader | http.*cookiefile) continue ;;
       url.*://*@*) continue ;;
     esac
     git config -f "$out" --add "$key" "$value" || return 1
@@ -115,21 +116,23 @@ review_turn_env() {
   export GIT_SSH_COMMAND=false
   _review_turn_git_file "$dir/gitconfig" || return 1
 
-  # Empty values clear the helpers, headers and askpass program that a
-  # repository's own config added.
+  # Empty values clear the helpers, headers, cookie files and askpass program
+  # that a repository's own config added.
   _review_turn_git_config core.askPass ""
   _review_turn_git_config credential.helper ""
   _review_turn_git_config http.extraheader ""
-  # git takes a header from the narrowest matching http.<url> key, so the host
-  # reset below does not reach one set for an owner or repository: clear each
-  # configured key by name.
+  _review_turn_git_config http.cookiefile ""
+  # git takes these from the narrowest matching http.<url> key, so the resets
+  # for every URL and for a host do not reach one set for an owner or
+  # repository: clear each configured key by name.
   local key
   while IFS= read -r key; do
     _review_turn_git_config "$key" ""
-  done < <(git config --name-only --get-regexp '^http\..+\.extraheader$' 2>/dev/null | sort -u)
+  done < <(git config --name-only --get-regexp '^http\..+\.(extraheader|cookiefile)$' 2>/dev/null | sort -u)
   for host in $hosts; do
     _review_turn_git_config "credential.https://$host.helper" ""
     _review_turn_git_config "http.https://$host/.extraheader" ""
+    _review_turn_git_config "http.https://$host/.cookiefile" ""
     _review_turn_git_config "url.https://$host/.insteadOf" "git@$host:"
     _review_turn_git_config "url.https://$host/.insteadOf" "ssh://git@$host/"
     if [[ -n "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then

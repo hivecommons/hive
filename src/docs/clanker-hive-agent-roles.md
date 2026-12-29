@@ -1537,7 +1537,7 @@ agent without the machine's or pod's GitHub login
 ([#27876](https://github.com/hivecommons/hive/issues/27876)). The turn gets its
 own `gh` config and token cache, no `GH_TOKEN`, `GITHUB_TOKEN`,
 `HIVE_GITHUB_TOKEN`, SSH agent or askpass program, no `git` credential helper,
-auth header or token-carrying `insteadOf` rule from git config, and `git@` and
+auth header, cookie file or token-carrying `insteadOf` rule from git config, and `git@` and
 `ssh://` GitHub URLs are read as `https://`. Scanner
 turns push, so they keep the login, and the
 [brokered worker](clanker-isolation.md#the-brokered-reviewer-worker) holds no
