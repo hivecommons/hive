@@ -75,7 +75,10 @@ var staleRedRefresh = &staleRedRefreshState{}
 // (stale_red_bot_rebase.go); those requests count against the same caps. A PR
 // returned to its contributor (072) is a candidate: the red is the base's,
 // not the contributor's, and nobody tells the contributor to merge the base
-// (see staleRedRefreshSkip). Each update goes
+// (see staleRedRefreshSkip). A native-queue-policy that is red only because the
+// PR wears needs-human is left out of the judgement, on the check's own message
+// (github.PullRequest.RedOnlyForNeedsHuman); which branches may be updated does
+// not depend on it. Each update goes
 // through the write-back gate (base_refresh). It runs at most every
 // staleRedRefreshInterval and makes at most staleRedRefreshMaxPerRepo
 // updates per repository and staleRedRefreshMaxPerPass in all.
@@ -149,6 +152,14 @@ func refreshStaleRedBehindPRs(
 		}
 		if gate.parked(repo) {
 			continue
+		}
+		reasonNote := ""
+		if !github.DependencyBotBranch(pr.HeadRef, pr.Author) {
+			// needs-human is no hold here, but it keeps native-queue-policy
+			// red, which no base merge clears (hivecommons/hive#28170).
+			if judged := pr.WithoutNeedsHumanRed(); len(judged.FailingChecks) != len(pr.FailingChecks) {
+				pr, reasonNote = judged, "; "+github.NativeQueuePolicyCheck+" is red only for needs-human and was left out"
+			}
 		}
 		skip := staleRedRefreshSkip(pr)
 		botBranch := skip == "dependency-bot-branch"
@@ -236,6 +247,7 @@ func refreshStaleRedBehindPRs(
 		if guard != nil {
 			refresh, reason = guard.RefreshForkGuardPR, "merge queue rejected an earlier head and no maintainer run stands on this one"
 		}
+		reason += reasonNote
 		outcome, err := refresh(ctx, pr, base.state)
 		if err != nil {
 			if logger != nil {

@@ -205,8 +205,8 @@ func (m *Manager) SendKickWithSource(name string, message string, source string)
 		return err
 	}
 
-	if !m.tmuxSessionExistsForAgent(agent) {
-		return fmt.Errorf("tmux session %s not found", agent.tmuxSession)
+	if err := m.requireTmuxSession(agent); err != nil {
+		return err
 	}
 
 	// Detect a crashed CLI (bare shell) or a CLI stuck on a consent screen

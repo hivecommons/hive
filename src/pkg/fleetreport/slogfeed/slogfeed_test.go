@@ -2865,3 +2865,19 @@ func TestSelfReportSuspendedInstallationStaysInLogs(t *testing.T) {
 		t.Fatalf("other lookup failures = %+v", *seen)
 	}
 }
+
+// #28070: a tunnelled hive that is off, or a request its host's gate refuses,
+// is not a hub defect; an unreachable connected tunnel stays reportable.
+func TestHubTunnelExpectedFailureNotReported(t *testing.T) {
+	logger, seen, _ := newFeed(t)
+	const msg = "hub tunnel request failed"
+	logger.Warn(msg, "hive", "byo-alice--home", "reason", "tunnel_offline", "error", nil)
+	logger.Warn(msg, "hive", "byo-alice--home", "reason", "gate_rejected", "error", errors.New("no valid gate cookie"))
+	if len(*seen) != 0 {
+		t.Fatalf("expected tunnel failures produced observations: %+v", *seen)
+	}
+	logger.Warn(msg, "hive", "byo-alice--home", "reason", "tunnel_unreachable", "error", errors.New("EOF"))
+	if len(*seen) != 1 {
+		t.Fatalf("unreachable tunnel observations = %+v", *seen)
+	}
+}

@@ -177,11 +177,13 @@ func (s *Server) simpleParkSettled(it StageTrackerItem, rec stagelabels.Record, 
 		return false
 	}
 	repo := s.canonicalLaneRepo(it.Repo)
-	if _, onHead := s.clankerLaneClaims().noWorkAtHead(repo, it.Number, it.Head); onHead {
+	if _, onHead := s.clankerLaneClaims().noWorkAtHead(repo, it.Number, it.Head); onHead && !s.simpleNothingLeftToFix(it, s.clankerLaneClaims()) {
 		return false
 	}
-	// No report stands on this head: it is a new head, or a check the worker
-	// reported about changed. What is left is that the head needs nothing.
+	// No report stands on this head, or the one that does says that nothing is
+	// left to change and the listing agrees: it is a new head, a check the
+	// worker reported about changed, or it was parked on an older reading.
+	// What is left is that the head needs nothing.
 	pr, listed := s.listedPR(repo, it.Number)
 	return listed && strings.EqualFold(pr.HeadSHA, it.Head) && simpleParkHeadGreen(it, pr, now) &&
 		!s.changesRequestedSince(repo, it.Number, it.Head, rec.StallAt) && s.simpleReworkUnheld(it, now)

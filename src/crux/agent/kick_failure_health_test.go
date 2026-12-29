@@ -13,7 +13,7 @@ import (
 func TestKickFailuresTrackPreflightAndSnapshot(t *testing.T) {
 	m, a, _ := kickLogTestManager(t, "")
 	oldExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return false }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return false, nil }
 	t.Cleanup(func() { tmuxSessionExists = oldExists })
 
 	// Validation alone is not a send attempt.
@@ -41,7 +41,7 @@ func TestKickFailuresTrackPreflightAndSnapshot(t *testing.T) {
 	}
 
 	// A synchronous successful write clears both fields, not just the count.
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	termSeams(m).sendKeysErr = func(*AgentProcess, ...string) error { return nil }
 	termSeams(m).sendLiteralErr = func(*AgentProcess, string) error { return nil }
 	if err := m.SendKick(a.Name, "recovery"); err != nil {
@@ -56,7 +56,7 @@ func TestKickFailuresTrackPreflightAndSnapshot(t *testing.T) {
 func TestKickFailureTrackingAsyncDeliveryAndRecovery(t *testing.T) {
 	m, a, _ := kickLogTestManager(t, "")
 	oldExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = oldExists })
 	termSeams(m).sendKeysErr = func(*AgentProcess, ...string) error { return nil }
 	termSeams(m).sendLiteralErr = func(*AgentProcess, string) error { return errors.New("transport unavailable") }
@@ -94,7 +94,7 @@ func TestKickFailureTrackingAsyncDeliveryAndRecovery(t *testing.T) {
 func TestKickFailuresSurviveHoldRestartAndDeferral(t *testing.T) {
 	m, a, _ := kickLogTestManager(t, "")
 	oldExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = oldExists })
 	m.mu.Lock()
 	recordKickFailureLocked(a, errors.New("original failure"))

@@ -599,6 +599,15 @@ in repositories with auto-merge off:
   check that failed on its head must have completed green on the current base
   tip; a check the base never runs, or has not finished yet, does not count.
   No guess is made about which files a check depends on.
+- `needs-human` is no hold for this pass, and the red it causes itself is left
+  out: `native-queue-policy` refuses a PR with that label before it reads any
+  evidence. It is left out only when the label is on and the check's own message
+  says the PR is held by label `needs-human` and by no other label
+  ([#28170](https://github.com/hivecommons/hive/issues/28170)). Red for any other
+  reason (a failed provider, a draft, another label), or with a message the hive
+  could not read, it counts like every other check. The audit line says when it
+  was left out. Which branches may be updated does not depend on it, and a
+  dependency bot's PR is judged as before.
 - A PR is skipped when every required check passed and only non-required
   checks are red (skip reason `only-non-required-checks-red`): GitHub does not
   block its merge, and a base merge cannot clear an advisory check that judges

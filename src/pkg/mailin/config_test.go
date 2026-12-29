@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"io"
 	"log/slog"
 	"math/big"
 	"net"
@@ -232,6 +233,19 @@ func TestRunEndToEnd(t *testing.T) {
 	if d := <-got; d.Kind != wire.KindFiles {
 		t.Fatalf("delivery %+v", d)
 	}
+	resp, err = http.Get("http://" + cfg.HealthListen + metricsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSeries(t, string(body),
+		`hive_mx_messages_total{outcome="accepted",reason="none",kind="files"} 1`,
+		`hive_mx_host_list_hosts 1`,
+	)
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("run: %v", err)

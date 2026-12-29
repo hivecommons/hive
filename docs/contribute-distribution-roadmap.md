@@ -103,6 +103,12 @@ itself remove that pull.
 New contributor image: distroless base, roughly half current size, chunked
 for delta-pull performance, reproducible builds, all in GHA.
 
+**Progress.** `src/Dockerfile.contributor` layers the CLIs by release
+frequency and drops duplicated binaries and install caches, and CI records the
+image size and layers on each build of it. Still open: the size target (the
+CLIs, not the base OS, are nearly all of the image, so a distroless base alone
+saves little), and reproducible builds.
+
 Acceptance:
 - Image builds reproducibly in CI; multi-arch (amd64+arm64) parity with the
   existing `hive-contributor` image.
