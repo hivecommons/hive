@@ -1697,8 +1697,9 @@ worker_once() {
   presence_beat "$wid"
 
   if [[ -n "$RENEW_PID" ]]; then
-    kill "$RENEW_PID" 2>/dev/null || true
-    wait "$RENEW_PID" 2>/dev/null || true
+    if kill "$RENEW_PID" 2>/dev/null; then
+      wait "$RENEW_PID" 2>/dev/null || true
+    fi
     RENEW_PID=""
   fi
 
@@ -1838,8 +1839,9 @@ cleanup_worker() {
   local had_presence="${PRESENCE_PID:-}"
   stop_presence_loop
   if [[ -n "${RENEW_PID:-}" ]]; then
-    kill "$RENEW_PID" 2>/dev/null || true
-    wait "$RENEW_PID" 2>/dev/null || true
+    if kill "$RENEW_PID" 2>/dev/null; then
+      wait "$RENEW_PID" 2>/dev/null || true
+    fi
     RENEW_PID=""
   fi
   stop_agent
