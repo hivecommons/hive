@@ -25,6 +25,7 @@ css/cost.css
 css/alerts-toasts.css
 css/feedback-faq.css
 css/config-dialog.css
+css/tracker-label-dialog.css
 css/governor-bulk.css
 css/config-webhooks.css
 css/workflows.css
@@ -141,6 +142,7 @@ js/actor-card.js
 js/tracker-motion.js
 js/tracker-filter.js
 js/tracker-filter-state.js
+js/tracker-label-dialog.js
 js/tracker-pr-group.js
 js/nav-count-delta.js
 js/tracker-preparation.js

@@ -495,6 +495,10 @@ func (s *Server) applyCoinEstimate(summary *tokens.AggregateSummary, est *costEs
 			}
 		}
 	}
+	for agent, coins := range summary.BobRecordedCoins {
+		est.Coins += coins
+		byAgent[agent] += coins
+	}
 	est.CoinLabel = coinCfg.LabelOrDefault()
 	est.CoinUSD = coinCfg.CoinsToUSD(est.Coins)
 	if coinCfg.Budget > 0 {

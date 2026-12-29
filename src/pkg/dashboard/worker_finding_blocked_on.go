@@ -131,6 +131,14 @@ func (s *Server) parkLaneIssueOnBlocker(repo string, number int, reason string) 
 		s.logger.Info("lane blocked report: named blocker unreadable, missing or closed; the owner is asked instead", "repo", full, "number", number, "blocker", blockerKey, "error", err)
 		return ""
 	}
+	// The pull request that closes this issue is the issue's own work in
+	// progress, never what blocks it: parked on it, the issue would hold back
+	// the pull request that ends the park. The report waits for that pull
+	// request in the hive's own ledger, and nothing is written.
+	if own, err := gh.PullRequestFixesIssue(ctx, m[1], blocker, full, number); err == nil && own {
+		s.logger.Info("lane blocked report: the named pull request closes this issue; not a block", "repo", full, "number", number, "pr", blockerKey)
+		return blockerKey
+	}
 	// The marker first: a `blocked` label with no marker is one nothing lifts.
 	// pr= also covers an issue: the sweep reads it as one when no such pull
 	// request exists. The worker's sentence carries no `<` either: the marker

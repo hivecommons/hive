@@ -362,7 +362,8 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 		if err := c.rerunSharedCIRun(WithRESTCaller(ctx, cause.caller), owner, name, run); err != nil {
 			if isWriteForbiddenError(err) {
 				c.markSharedCIRerunForbidden(repo)
-				out.Skipped = "rerun-forbidden"
+				NoteCIRerunRefused(repo, number, headSHA)
+				out.Skipped = CIRerunSkippedForbidden
 				return out, nil
 			}
 			return out, fmt.Errorf("re-running run %d of %s (%s): %w", run.GetID(), repo, cause.label, err)

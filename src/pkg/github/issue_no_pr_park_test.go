@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"log/slog"
 	"strings"
 	"testing"
@@ -258,14 +259,42 @@ func TestNoPRParkHeldByTheWritebackGateIsNoted(t *testing.T) {
 }
 
 // hivecommons/hive#25698: a content-layer hold (burst, duplicate, rate cap)
-// is the gate pacing the park and logs at debug; a policy hold still warns.
-func TestNoPRParkHoldLevel(t *testing.T) {
+// is the gate pacing the write and logs at debug; a policy hold still warns.
+func TestWritebackHoldLevel(t *testing.T) {
 	for _, reason := range []string{writeback.ReasonBurst, writeback.ReasonDuplicate, writeback.ReasonRateCap} {
-		if got := noPRParkHoldLevel(reason); got != slog.LevelDebug {
-			t.Errorf("noPRParkHoldLevel(%q) = %v, want debug", reason, got)
+		if got := writebackHoldLevel(reason); got != slog.LevelDebug {
+			t.Errorf("writebackHoldLevel(%q) = %v, want debug", reason, got)
 		}
 	}
-	if got := noPRParkHoldLevel(writeback.ReasonNeedsLabel); got != slog.LevelWarn {
-		t.Errorf("noPRParkHoldLevel(%q) = %v, want warn", writeback.ReasonNeedsLabel, got)
+	if got := writebackHoldLevel(writeback.ReasonNeedsLabel); got != slog.LevelWarn {
+		t.Errorf("writebackHoldLevel(%q) = %v, want warn", writeback.ReasonNeedsLabel, got)
+	}
+}
+
+// hivecommons/hive#27992: one sweep over several issues holds every note
+// after the first as a burst; none of those holds may warn.
+func TestSweepBurstHoldsDoNotWarn(t *testing.T) {
+	notes := map[string]func(*Client, writeback.Decision){
+		"gate-proposal stale": func(c *Client, d writeback.Decision) {
+			c.noteGateProposalStaleHeld("acme", "widgets", 1, true, d)
+		},
+		"filed-for-help close release": func(c *Client, d writeback.Decision) {
+			c.noteFiledForHelpCloseHeld("acme", "widgets", 1, d)
+		},
+	}
+	for name, note := range notes {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			c := &Client{logger: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+			c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{}, ""))
+			note(c, writeback.Decision{Reason: writeback.ReasonBurst})
+			if got := buf.String(); !strings.Contains(got, "level=DEBUG") || strings.Contains(got, "level=WARN") {
+				t.Fatalf("burst hold must log at debug only:\n%s", got)
+			}
+			note(c, writeback.Decision{Reason: writeback.ReasonNeedsLabel})
+			if got := buf.String(); !strings.Contains(got, "level=WARN") {
+				t.Fatalf("policy hold must still warn:\n%s", got)
+			}
+		})
 	}
 }

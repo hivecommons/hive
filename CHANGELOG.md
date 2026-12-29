@@ -11,6 +11,99 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.464.0)
+
+### Added
+
+- **The contributor relay can now route each task's model by its difficulty instead of only by rotation ([#27901](https://github.com/hivecommons/hive/issues/27901)).** Set `AGENT_MODEL_DIFFICULTY` to a level-to-model map such as `simple=haiku,medium=sonnet,complex=opus` and every headless dispatch is rated from the hub's complexity tier, the issue's labels and its title, then runs on the mapped model once the hive confirms it accepts it; a titled task with no stronger signal rates `medium`, and a task with nothing to rate from, an unmapped level and a model the hive refuses or cannot confirm all fall back to the current model (the `AGENT_MODEL_ROTATION` entry, or the backend default), and an explicit `AGENT_MODEL` or an interactive session is never rerouted. The chosen level and model are reported on the run's frames (`difficulty_level`, `difficulty_model`) so a reviewer sees why.
+
+### Fixed
+
+- The stall fallback no longer asks a person about a pull request that waits on a shared-CI incident or a red base branch, and the adjudicator's all-clear now removes its `needs-human` when only a check outside branch protection is red. Only the hive's own comments can now mark a pull request as waiting on a shared-CI incident (hivecommons/hive#27868).
+- A reviewer farm worker whose review was ended by a new commit could freeze on a busy machine, keeping the pull request and taking no more work while still showing as online; it now releases the claim and reads the lane again ([#27942](https://github.com/hivecommons/hive/issues/27942)).
+- The bead synthesizer no longer warns when a bead is archived or removed while a synthesis cycle is still working on it; there is nothing left to mark, so hives stop self-reporting it as an unclassified error. Other failed marker writes still warn. ([#27956](https://github.com/hivecommons/hive/issues/27956))
+- The kick log for an IBM Bob agent now uses Bob's own record of the conversation. The record was looked up by a field Bob leaves empty, so every Bob kick log was the terminal scrollback instead ([#27984](https://github.com/hivecommons/hive/issues/27984)).
+- PRs by model: hovering the **Baseline** line (first pass and effectiveness) now shows a short explanation instead of the full verdict rule, which was too long to read and got cut off. A **?** next to it opens a help page with a worked example. (#27985)
+- One worker's report that it could not push to a pull request's branch took the pull request away from every relay and asked the owner, even when the author's own relay was connected and could push it. Another login's report no longer withholds the fix from a relay that can push, and the owner is not asked while the author's relay is connected ([#27988](https://github.com/hivecommons/hive/issues/27988)).
+- `bin/hivectl-bootstrap.sh`, which the `just contribute-*` commands use, now deletes the Hive images it pulled earlier and no longer needs, and no longer leaves a copy of `hivectl` in `bin/.hivectl-bootstrap.*` each time, so a contributor's disk does not fill up ([#27990](https://github.com/hivecommons/hive/issues/27990)).
+
+## 2026-12-29 (v6.463.1)
+
+### Changed
+
+- The LKE wildcard certificate (`*.lke.hive.hivecommons.dev`) is issued through the delegated RFC 2136 zone instead of Cloudflare ([#27885](https://github.com/hivecommons/hive/issues/27885)). The DNS server accepts a second TSIG key that can write only that one challenge name, and the runbook has the LKE steps.
+
+### Fixed
+
+- The Activity monitor's **All labels** dialog no longer stretches: the filter box sits directly under the title with the count and **Clear** beside it, the stage chips are one compact group under **Stages**, and the labels are grouped by prefix under **Labels**, all at one chip height. The dialog is as tall as its content and only the chips scroll. Pressing a chip with the keyboard keeps the focus on it. The Overview and Activity monitor settings dialogs shared the cause (free height shared out over their rows) and lose their empty band too ([#27917](https://github.com/hivecommons/hive/issues/27917)).
+- A relay fix task that preempted the primary task never reported progress under its own id, so after a hive restart the hive did not know the task and another relay could be given the same pull request. The relay now reports it while it runs and when it reconnects ([#27941](https://github.com/hivecommons/hive/issues/27941)).
+
+## 2026-12-29 (v6.463.0)
+
+### Added
+
+- A task workflow param can set `display_name`, a readable label of up to 63 characters for its input in the **Run now** form; `name` is still what prompts, the API and trigger tokens use ([#27969](https://github.com/hivecommons/hive/issues/27969)).
+
+### Fixed
+
+- A finished task wrote the pull request's description twice at the same time, for the attribution line and for `Fixes #N`, and one write could replace the other. The hive then no longer saw the issue as covered and handed it out again. The two writes now run one after the other ([#27925](https://github.com/hivecommons/hive/issues/27925)).
+- A pull request could be handed to a second relay while the first was still working it: once the first relay's push moved the pull request out of stage 072, nothing showed that the relay still held the task. The hive now keeps the pull request from other relays until that relay reports, for up to an hour from the hand-out ([#27945](https://github.com/hivecommons/hive/issues/27945)).
+- A fix task could be credited with a pull request that another relay of the same login opened while it ran. Its report that there was nothing to push, or that it was blocked, was then dropped and the same commit was handed out again. A fix task told not to open a new pull request is now credited only with its own pull requests ([#27950](https://github.com/hivecommons/hive/issues/27950)).
+- A run could be shown in its next stage for a moment before the finished stage's receipt was recorded, so a reader (including the `runs-e2e` check) saw a completed stage with no receipt. The receipt is now recorded before the stage moves ([#27960](https://github.com/hivecommons/hive/issues/27960)).
+- Pull requests that are red only because of their own state, such as a `needs-human` hold, no longer make the hive open a `[shared-ci]` incident or show rows as waiting on shared CI ([#27963](https://github.com/hivecommons/hive/issues/27963)).
+- A pull request handed to an idle worker as rework could carry one of the merge lane's own waits, such as `base-refresh:refresh-slots-in-use`, as its only review ask, although no push ends that wait. The task now names the pull request's real defect ([#27966](https://github.com/hivecommons/hive/issues/27966)).
+- A forward-merge pull request with a failing DCO check was still offered to fix workers in the simple workflow, because the blanket `DCO waived for Copilot` status that bot-authored pull requests get counted as a passing sign-off. The hive no longer counts that status on a forward-merge ([#27970](https://github.com/hivecommons/hive/issues/27970)).
+- A pull request the lane rework had queued for a contributor relay could be handed out for a commit that had since been replaced, and the new push was then credited to the relay, which lost its blocked report and sent the pull request straight back out. Such a queued row is now dropped when the head moves ([#27972](https://github.com/hivecommons/hive/issues/27972)).
+
+## 2026-12-29 (v6.462.6)
+
+### Fixed
+
+- When a worker reported that someone's draft pull request, or a ready one under a `do-not-merge` label, already carries an issue's change, the hive dropped that report once it had checked the pull request and, in the simple workflow, handed the same issue out again seconds later; the report now stands, and a hive task's own unfinished draft is still handed out to be finished ([#27892](https://github.com/hivecommons/hive/issues/27892)).
+
+## 2026-12-29 (v6.462.5)
+
+### Fixed
+
+- A fix task could be handed out with the commit its pull request had when it was queued, not the current one. The relay then counted a newer commit as the worker's own push, so a report that the worker was blocked or had nothing to push did not hold the current commit and the same pull request was handed out again ([#27953](https://github.com/hivecommons/hive/issues/27953)).
+
+## 2026-12-29 (v6.462.4)
+
+### Fixed
+
+- A fix for a reviewer's request that was waiting in the queue could be handed to a relay after the pull request had a new commit, with a push key, and the task was dropped seconds later. The hive now reads the current head before it hands out such a fix ([#27936](https://github.com/hivecommons/hive/issues/27936)).
+
+## 2026-12-29 (v6.462.3)
+
+### Fixed
+
+- A relay's parallel fix session never reported progress, so the hive took the fix back after 15 minutes, and the relay ignored the revoke: the first session kept running while another worker was given the same pull request. The session now reports progress while it runs and stops when the hive revokes it ([#27910](https://github.com/hivecommons/hive/issues/27910)).
+- A check that had passed could show as failed again when an older run of it was cancelled afterwards, and a worker was then sent to fix it. The newer run of a check now wins, whichever finished first ([#27934](https://github.com/hivecommons/hive/issues/27934)).
+
+## 2026-12-29 (v6.462.2)
+
+### Fixed
+
+- In the simple workflow a forward-merge pull request with a red sign-off on a commit it carries was still handed to fix workers when another check was red too, again after every rebuild of its branch, although a worker's push to that branch cannot make it mergeable. It is no longer offered as rework while that sign-off is red ([#27958](https://github.com/hivecommons/hive/issues/27958)).
+
+## 2026-12-29 (v6.462.1)
+
+### Fixed
+
+- A worker that reported blocked had its report thrown away when a draft, or a pull request opened just before the task, was credited to it: the run was booked as shipped and the issue was handed out again. The blocked report now stands ([#27924](https://github.com/hivecommons/hive/issues/27924)).
+
+## 2026-12-29 (v6.462.0)
+
+### Added
+
+- Activity monitor: every row now starts with a small provenance icon. Hover it, focus it with the keyboard or tap it to see who opened the item and who has worked on it, the same facts the "Let hive decide" dialog shows, which now also names who opened it ([#27916](https://github.com/hivecommons/hive/issues/27916)).
+
+## 2026-12-29 (v6.461.5)
+
+### Fixed
+
+- After a restart the activity monitor uses the hive's first listing as soon as it is in, says once that the hive restarted instead of "checking" on every row, and shows running agents as running while the first governor cycle is still working — with every manager-reported card fact (the next-kick line, the nudge counters, the watchdog conditions, the continuous stats), not just the state line, kept fresh while a cycle holds the config lock; kicks no longer wait for the advisory digest, and rows no longer turn to "checking" on a hive whose listings are further apart than the age limit (a fact read only with the listing, CI, review and claims included, now waits for the next one) ([#27873](https://github.com/hivecommons/hive/issues/27873)).
+
 ## 2026-12-29 (v6.461.4)
 
 ### Fixed

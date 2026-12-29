@@ -62,10 +62,11 @@ func TestStageTrackerSecuritySignOffReadsPassed(t *testing.T) {
 		}
 	}
 	// A reviewer who asked for changes is never worded "passed", whatever the
-	// security perspective said beside it.
+	// security perspective said beside it. The verdict is still a person's, so
+	// it asks in Review with its buttons (hivecommons/hive#27861).
 	changes := asked("passing", reviewVerdictRequiresHuman, reviewStateChangesRequested, "approve")
-	if s := consistencyApply(changes).Items[0].Simple; s.Security || s.Stage != simpleStagePR || s.Fact != simpleFactStuck || s.stuckOn != simpleFactChangesRequested || s.Approve != "" {
-		t.Errorf("a requested change beside a security question = %+v, want the stuck state, no mark and no merge offered", *s)
+	if s := consistencyApply(changes).Items[0].Simple; !s.Security || s.Stage != simpleStageReview || s.Fact != simpleFactChangesRequested || s.Approve == "" || s.Why != simpleWhyReviewerOn+"security." {
+		t.Errorf("a requested change beside a security question = %+v, want it to ask in Review, marked, with its approval", *s)
 	}
 }
 
@@ -371,7 +372,7 @@ func TestStageTrackerNoPullRequestAsksOutsideTheAllowedStates(t *testing.T) {
 						continue
 					}
 					asking++
-					allowed := s.Stage == simpleStageReview && (s.Fact == simpleFactPassed || s.Fact == simpleFactFixPushed || s.Fact == simpleFactFiledForHelp) || s.Stage == simpleStagePR && s.Fact == simpleFactStuck
+					allowed := s.Stage == simpleStageReview && (s.Fact == simpleFactPassed || s.Fact == simpleFactFixPushed || s.Fact == simpleFactFiledForHelp || s.Security) || s.Stage == simpleStagePR && s.Fact == simpleFactStuck
 					if !allowed {
 						t.Errorf("stage %d, review %q, CI %s, variant %d: asks at %q · %q", stage, review, ci, variant, s.Stage, s.Fact)
 					}
