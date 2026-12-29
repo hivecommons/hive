@@ -282,6 +282,7 @@
     // initSectionSize); code that sets scrollTop on a section itself calls
     // this first.
     function sectionScrollIntended() {
+      _focusScrolledAt = performance.now();
       _sectionInput = { at: performance.now(), touch: false, down: _sectionInput.down, jump: true };
       // It is also where the reader is going: a reload place still being
       // held (js/page-place.js) lets go, as it does for their own input.
@@ -367,7 +368,13 @@
     // that shows it, when it is not.
     const FOCUS_REVEAL_ACTED_MS = 1000;
     let _focusActedAt = -Infinity;
-    function focusActNote(ev) { _focusActedAt = ev.type === 'click' || ev.type === 'keydown' ? performance.now() : -Infinity; }
+    // When a script last scrolled to something: it has chosen what to show, and
+    // a focus() that follows, on that row or elsewhere, does not change it.
+    let _focusScrolledAt = -Infinity;
+    function focusActNote(ev) {
+      if (ev.isTrusted === false) return; // el.click(): not the reader
+      _focusActedAt = ev.type === 'click' || ev.type === 'keydown' ? performance.now() : -Infinity;
+    }
     // True when el is outside what its scroll boxes and the window show.
     function focusHidden(el) {
       const r = el.getBoundingClientRect();
@@ -386,7 +393,9 @@
     function focusReveal(ev) {
       const el = ev.target;
       if (!el || !el.scrollIntoView || el._focusKeep || performance.now() - _focusActedAt > FOCUS_REVEAL_ACTED_MS) return;
-      if (focusHidden(el)) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (performance.now() - _focusScrolledAt < SECTION_INPUT_SCROLL_MS || !focusHidden(el)) return;
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      _focusScrolledAt = -Infinity; // this one: the next arrow key steps on
     }
 
     // ---- scroll boxes inside a section, and opened detail ----------------

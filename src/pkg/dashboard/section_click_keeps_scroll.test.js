@@ -678,13 +678,14 @@ test('no script moves the focus or the scroll in a way that can carry the reader
 
 test('the focus is brought into view only for what the reader just did, and only when it is hidden', () => {
   const src = fnSrc('focusReveal');
-  const run = (since, hidden, keep) => {
+  const run = (since, hidden, keep, scrolled = 60000) => {
     let n = 0;
-    new Function('performance', '_focusActedAt', 'FOCUS_REVEAL_ACTED_MS', 'focusHidden', src + '\nreturn focusReveal;')({ now: () => 5000 }, 5000 - since, 1000, () => hidden)({ target: { _focusKeep: keep, scrollIntoView() { n++; } } });
+    new Function('performance', '_focusActedAt', 'FOCUS_REVEAL_ACTED_MS', 'focusHidden', '_focusScrolledAt', 'SECTION_INPUT_SCROLL_MS', src + '\nreturn focusReveal;')({ now: () => 5000 }, 5000 - since, 1000, () => hidden, 5000 - scrolled, 1500)({ target: { _focusKeep: keep, scrollIntoView() { n++; } } });
     return n;
   };
   assert.strictEqual(run(100, true, false), 1);
   assert.strictEqual(run(100, false, false), 0);
   assert.strictEqual(run(5000, true, false), 0, 'a poll or a toast');
   assert.strictEqual(run(100, true, true), 0, 'a dialog that closes');
+  assert.strictEqual(run(100, true, false, 0), 0, 'a script that has just scrolled to a row');
 });
