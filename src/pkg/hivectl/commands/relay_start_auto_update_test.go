@@ -1,0 +1,92 @@
+package commands
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/hivecommons/hive/pkg/hivectl"
+)
+
+// `relay start --auto-update` saves the choice on the named relay, and on the
+// hive's own relay when the name is a hive — a saved choice, not a per-run
+// one, so it survives restarts and reaches copies.
+func TestRelayStartAutoUpdateIsSaved(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	newFakeRelays(t, h.dir)
+
+	if err := h.run(t, "", "relay", "start", "acme-opus", "--auto-update"); err != nil {
+		t.Fatalf("relay start --auto-update: %v", err)
+	}
+	if !strings.Contains(h.errs.String(), "Auto-update: saved on for relay acme-opus") {
+		t.Errorf("the start did not say the choice was saved:\n%s", h.errs.String())
+	}
+	if err := h.run(t, "", "relay", "start", "other", "--auto-update=false"); err != nil {
+		t.Fatalf("relay start --auto-update=false: %v", err)
+	}
+	if !strings.Contains(h.errs.String(), "Auto-update: saved off for relay other") {
+		t.Errorf("the start did not say the choice was saved:\n%s", h.errs.String())
+	}
+	set := h.profiles(t)
+	_, relay := set.FindRelay("acme-opus")
+	if relay == nil || relay.AutoUpdate == nil || !*relay.AutoUpdate {
+		t.Fatalf("saved relay choice = %+v, want auto_update true", relay)
+	}
+	profile, _ := set.Find("other")
+	if profile == nil || profile.AutoUpdate == nil || *profile.AutoUpdate {
+		t.Fatalf("saved hive choice = %+v, want auto_update false", profile)
+	}
+
+	// A copy inherits the saved choice, so --count needs no flag of its own.
+	_, copy := set.FindInstance("acme-opus.2")
+	if copy == nil || copy.AutoUpdate == nil || !*copy.AutoUpdate {
+		t.Error("a copy of the relay does not inherit the saved auto-update choice")
+	}
+}
+
+// `relay status` shows the saved choice: as auto_update in the JSON object,
+// and as `auto-update on` on the one-line form.
+func TestRelayStatusShowsAutoUpdate(t *testing.T) {
+	h := newHivesHarness(t)
+	on := true
+	h.seed(t, &hivectl.ProfileSet{
+		Version: hivectl.ProfilesVersion, Active: "acme",
+		Profiles: []hivectl.Profile{{
+			Name: "acme", Hub: "wss://acme.example/contribute", RegistrationToken: "tok",
+			Relays: []hivectl.Relay{{Name: "acme-opus", Backend: "claude", AutoUpdate: &on}},
+		}},
+	})
+
+	if err := h.run(t, "", "relay", "status", "acme-opus", "-o", "json"); err != nil {
+		t.Fatalf("relay status -o json: %v", err)
+	}
+	if !strings.Contains(h.out.String(), `"auto_update":true`) {
+		t.Errorf("the status object does not report auto_update:\n%s", h.out.String())
+	}
+	if err := h.run(t, "", "relay", "status", "acme-opus"); err != nil {
+		t.Fatalf("relay status: %v", err)
+	}
+	if !strings.Contains(h.out.String(), "auto-update on") {
+		t.Errorf("the status line does not show the choice:\n%s", h.out.String())
+	}
+}
+
+// An AI client turns auto-update on through the relay_start tool: the input
+// becomes --auto-update=true, and the confirmed call saves it.
+func TestRelayStartAutoUpdateThroughMCP(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	newFakeRelays(t, h.dir)
+
+	confirmRelayMCP(t, connectRelayMCP(t), "relay_start", map[string]any{
+		"name": "acme-opus", "auto_update": true,
+	}, func(preview string) {
+		if !strings.Contains(preview, "--auto-update=true") {
+			t.Errorf("preview = %s, want it to show --auto-update=true", preview)
+		}
+	})
+	_, relay := h.profiles(t).FindRelay("acme-opus")
+	if relay == nil || relay.AutoUpdate == nil || !*relay.AutoUpdate {
+		t.Fatalf("the confirmed relay_start call did not save the choice: %+v", relay)
+	}
+}

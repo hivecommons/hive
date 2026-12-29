@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -708,6 +709,11 @@ type relayLaunchPlan struct {
 	hub             string
 	stdout          io.Writer
 	stderr          io.Writer
+	// imageUpdateRestart is set by the auto-update watcher (#28142) once it
+	// has stopped the container to move the relay to a newer contributor
+	// image; the launch loop reads it when the container has exited and
+	// starts again, which pulls and runs the new image.
+	imageUpdateRestart atomic.Bool
 }
 
 // LaunchRelayContainer projects, stages and runs the relay's contributor
@@ -1535,12 +1541,26 @@ func (p *relayLaunchPlan) launch(ctx context.Context) error {
 	if err := p.checkAdmission(ctx); err != nil {
 		return err
 	}
-	fmt.Fprintf(p.stderr, "=== Hive Contributor Agent (ClankeR) ===\n")
-	fmt.Fprintf(p.stderr, "Backend:  %s\n", p.backend)
-	fmt.Fprintf(p.stderr, "Hub:      %s\n", p.hub)
-	fmt.Fprintf(p.stderr, "\n")
-
 	for attempt := 0; ; attempt++ {
+		if attempt > 0 {
+			// Auto-update restart (#28142): the image watcher stopped the
+			// container to move the relay to a newer image. Clean up has
+			// run, as for any stop; pull the image and run the new one.
+			// The admission check is skipped for that start, the way the
+			// Justfile skips its version check, so an unattended restart is
+			// never refused: this model ran on this hub a moment ago.
+			fmt.Fprintln(p.stderr, "Auto-update: restarting this relay on the new contributor image (#28142).")
+			if err := p.pullImage(ctx); err != nil {
+				return err
+			}
+			if err := p.checkImageHelpers(ctx); err != nil {
+				return err
+			}
+		}
+		fmt.Fprintf(p.stderr, "=== Hive Contributor Agent (ClankeR) ===\n")
+		fmt.Fprintf(p.stderr, "Backend:  %s\n", p.backend)
+		fmt.Fprintf(p.stderr, "Hub:      %s\n", p.hub)
+		fmt.Fprintf(p.stderr, "\n")
 		err := p.attempt(ctx, signalled)
 		var fallback *relayLaunchFallback
 		if errors.As(err, &fallback) && attempt == 0 {
@@ -1558,6 +1578,12 @@ func (p *relayLaunchPlan) launch(ctx context.Context) error {
 			// itself; report the stop, not the container's exit.
 			return ErrRelayLaunchSignalled
 		default:
+		}
+		// A nil attempt with the watcher's restart flag set is the auto-update
+		// restart: loop to pull and run the new image (#28142).
+		if err == nil && p.imageUpdateRestart.Load() {
+			p.imageUpdateRestart.Store(false)
+			continue
 		}
 		return err
 	}
@@ -1746,6 +1772,14 @@ func (p *relayLaunchPlan) attempt(ctx context.Context, signalled <-chan struct{}
 	// refreshed (single-use refresh tokens: the host's row is revoked the
 	// moment the container refreshes it), on a timer, plus once more at exit.
 	var timers []context.CancelFunc
+	// #28142: with auto-update on, watch the contributor image and restart
+	// the relay on a newer one once it holds nothing, as the Justfile's
+	// contribute-hive recipe does through bin/relay-image-update.sh.
+	if update := p.newRelayImageUpdater(containerName); update != nil {
+		timers = append(timers, p.startRelayImageUpdateWatch(update))
+		fmt.Fprintf(p.stderr, "Auto-update: %s is checked every %ds; on a newer image the relay finishes its task, then restarts on it (#26601)\n",
+			p.image, relayAutoUpdateInterval(p.env.value(relayAutoUpdateIntervalEnv)))
+	}
 	if stage.ompSync && relayFileExists(filepath.Join(st.cliStage, ".omp", "agent", "agent.db")) {
 		if seconds := relayPositiveEnvSeconds(p.env.value("HIVE_OMP_CREDENTIAL_SYNC_SECONDS"), 300); seconds > 0 {
 			timers = append(timers, p.startOmpSyncTimer(st))
@@ -1805,7 +1839,10 @@ func (p *relayLaunchPlan) attempt(ctx context.Context, signalled <-chan struct{}
 	if code, err := relayRuntimeOutput(context.Background(), p.env.environ(), p.runtime, "inspect", "-f", "{{.State.ExitCode}}", containerName); err == nil {
 		finalExit = strings.TrimSpace(code)
 	}
-	if finalExit != "" && finalExit != "0" && finalExit != "unknown" {
+	// The auto-update watcher stopped the container on purpose (#28142); the
+	// launch loop restarts it on the new image, so its exit code is not a
+	// failure to report — the Justfile's marker branch behaves the same.
+	if !p.imageUpdateRestart.Load() && finalExit != "" && finalExit != "0" && finalExit != "unknown" {
 		fmt.Fprintf(p.stderr, "\nContainer %s exited with code %s.\n", containerName, finalExit)
 		p.reportTermination(ctx, containerName, finalExit)
 	}

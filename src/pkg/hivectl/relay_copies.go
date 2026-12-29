@@ -87,7 +87,7 @@ func (set *ProfileSet) FindInstance(name string) (*Profile, *Relay) {
 	if p, _ := set.Find(base); p != nil {
 		return p, &Relay{
 			Name: RelayCopyName(p.Name, n), Backend: p.Backend, Model: p.Model,
-			Effort: p.Effort, QuotaReserve: p.QuotaReserve,
+			Effort: p.Effort, QuotaReserve: p.QuotaReserve, AutoUpdate: p.AutoUpdate,
 		}
 	}
 	return nil, nil
