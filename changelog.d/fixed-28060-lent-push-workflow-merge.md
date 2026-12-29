@@ -1,0 +1,1 @@
+- A pull request that conflicts with its base is no longer given to a worker with a lent push key when the base has changed workflow files. The merge brings those files in and a lent key may not push them, so the worker's run was always lost. The pull request waits for a worker that can push with its own login ([#28060](https://github.com/hivecommons/hive/issues/28060)).
