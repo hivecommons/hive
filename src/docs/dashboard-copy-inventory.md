@@ -335,7 +335,7 @@ The stage and at most one qualifier:
 - *Review* (nothing is counted yet)
 - *Review · 2/5*
 - *Review · passed*
-- a security icon after either one, *Security sign-off needed*, when a security sign-off is what the row waits for
+- a security icon after any of them, also a bare *Review* while nothing is counted yet, *Security sign-off needed*, when a security sign-off is what the row waits for
 - *Review · changes requested*
 - *Review · fix pushed*
 - *PR in progress · changes requested*

@@ -142,11 +142,14 @@ func stageTrackerReviewVocabulary(it StageTrackerItem, review StageTrackerActivi
 // stageTrackerAskOnlyWhereAllowed makes the chevron the one statement of
 // whether a pull request asks. A pull request asks in these states and no
 // other: "Review · passed" (the review found nothing to change and something
-// is reserved to a person; "Review · filed for help" is that state under its
-// policy's name), "Review · fix pushed" (a person's change request stands and
-// the author has pushed since), "Review" with the security icon or the
-// reviewer's question (a security sign-off, or a verdict that a person
-// decides), and "PR in progress · stuck: needs you". The
+// is reserved to a person, also when its verdict asks one; "Review · filed
+// for help" is that state under its policy's name), "Review · changes
+// requested" (the verdict asks a person and another perspective wants changes
+// too), "Review · fix pushed" (a person's change request stands and the
+// author has pushed since), "Review" with the security icon, counted or not
+// (a security sign-off owed before the review has passed; nothing is counted
+// yet on a flagged draft, hivecommons/hive#27866), and "PR in progress ·
+// stuck: needs you". The
 // one ask ahead of all of them, "CI · held", is set after this
 // (stageTrackerApplyHeldCI). Every other ask the signals produce (a red or conflicting head no
 // worker is offered again, a gate that parked the head before its review

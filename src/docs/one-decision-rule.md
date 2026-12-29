@@ -299,7 +299,7 @@ A row that needs nothing from the owner gives him nothing to read.
 | `· blocked` | It waits on something named. On a pull request, for a step only the owner can take, which the second line says. |
 | `Review · passed` | Every reviewer has answered and none asked for changes, whether or not the row asks, and also when a reviewer says a person decides. A security icon follows when a security sign-off is what it waits for. |
 | `Review · changes requested` | The review's verdict on this head asks for changes. While the hive has not taken the verdicts together yet, the row reads their count, `Review · 5/5`. |
-| `Review · n/5` with a security icon | A security flag asks for the sign-off before the review has passed, a draft included. No merge is offered. |
+| `Review · n/5`, or bare `Review`, with a security icon | A security flag asks for the sign-off before the review has passed, a draft included; while nothing is counted yet the row reads bare `Review`. No merge is offered. |
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
 | `Claimed` | The holder commented, committed or opened a pull request inside the no-output window, or a person claimed it. |
 | `Claimed · waiting` | Handed out, and no worker has shown up on it yet. |
