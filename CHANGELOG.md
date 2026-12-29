@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.472.1)
+
+### Changed
+
+- The AI credit matcher also recognises Cline, CodeWhale, Grok, Kiro, LiteLLM, OpenClaw, OpenHands, Qwen, Windsurf, Amazon Q, Devin and Jules by name, so a commit line crediting one of them now fails the pull request check like one crediting Claude or Copilot ([#28253](https://github.com/hivecommons/hive/issues/28253)).
+
+### Fixed
+
+- A hive now starts under gVisor (GKE Sandbox): when `iptables-nft` reports that the kernel has no nftables, the egress gate uses `iptables-legacy` / `ip6tables-legacy`, which needs the `NET_RAW` capability added there ([#28117](https://github.com/hivecommons/hive/issues/28117)). nft-mode nodes still use `iptables-nft`, an empty or unreadable `/proc/net/ipv6_route` now gets the IPv6 gate instead of being read as no IPv6, and the hive still refuses to start if no frontend works.
+- One section at a time: a section whose data is late or failed says that it is loading, and "has nothing to show yet" is only said of a section that has loaded and has nothing. Throughput said it while it had content. Overview no longer repeats the left menu as a grid of sections ([#28178](https://github.com/hivecommons/hive/issues/28178)).
+- The clanker autoscaler now has a liveness probe that restarts a hung scaling loop, and the opt-in monitoring component alerts on its restarts (`HiveClankerAutoscalerRestarting`), so worker pools no longer stop following demand unnoticed ([#28189](https://github.com/hivecommons/hive/issues/28189)).
+
 ## 2026-12-29 (v6.472.0)
 
 ### Added
