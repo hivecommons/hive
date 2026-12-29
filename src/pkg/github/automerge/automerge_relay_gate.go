@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 )
 
@@ -53,8 +54,10 @@ const (
 //
 // When the PR author is the App itself, an operator-listed trusted bot, or
 // holds the trusted-author role in the dashboard allowlist, the merge may
-// proceed once the head satisfies auto_merge.require_current_base
-// (relayCurrentBaseRefusal); the relay's own checks cover the rest.
+// proceed once no linked issue holds it and no decision is owed on the head
+// (relayPersonGateRefusal) and the head satisfies
+// auto_merge.require_current_base (relayCurrentBaseRefusal); the relay's own
+// checks cover the rest.
 // Any other author is a contributor, and the request is allowed only when
 // evaluateContributorLanePR — tier admission, author association, diff
 // fences, labels, review verdict, CI with min_head_age, soak, human-merge
@@ -93,6 +96,9 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 		return relayMergeRefusal(author, "", c.currentContributorLanePolicy(), reason, 0, ""), nil
 	}
 	if _, hiveAuthored := c.sweepLaneForAuthor(author); hiveAuthored {
+		if refusal, err := c.relayPersonGateRefusal(ctx, displayRepo, owner, repo, author, pr); err != nil || refusal != "" {
+			return refusal, err
+		}
 		return c.relayCurrentBaseRefusal(ctx, displayRepo, owner, repo, author, pr, stageLaneSelf, c.selfAuthoredLaneRunning())
 	}
 	if c.promotionLaneOwns(ctx, owner, repo, pr) {
@@ -103,6 +109,9 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 	trusted := c.currentTrustedAuthorPolicy()
 	if decision := c.trustedAuthorDecision(author, trusted.RequireRole); decision.Allowed {
 		c.info("merge relay lane gate: trusted-author role admits PR", "repo", displayRepo, "pr", number, "author", author, "role", decision.Role)
+		if refusal, err := c.relayPersonGateRefusal(ctx, displayRepo, owner, repo, author, pr); err != nil || refusal != "" {
+			return refusal, err
+		}
 		return c.relayCurrentBaseRefusal(ctx, displayRepo, owner, repo, author, pr, stageLaneTrusted, c.trustedSweepTakes(trusted, owner, repo))
 	}
 	policy := c.currentContributorLanePolicy()
@@ -128,6 +137,34 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 		policy.Soak = eval.soak
 	}
 	return relayMergeRefusal(author, eval.claim.ObservedTier, policy, reason, eval.soakRemaining, eval.soakNote), nil
+}
+
+// relayPersonGateRefusal runs the linked-issue gate and the decision gate on
+// a relayed merge of the hive's own, a trusted bot's or a trusted author's
+// pull request, as the sweeps do before they merge one. The relay used to
+// rely on the stage/085-needs-decision label these gates lead to, so a pull
+// request not yet labelled could land (hivecommons/hive#27803). It returns
+// "" when both gates pass, and an error when either could not be read.
+func (c *Engine) relayPersonGateRefusal(ctx context.Context, displayRepo, owner, repo, author string, pr *gh.PullRequest) (string, error) {
+	number := pr.GetNumber()
+	ctx = hgithub.WithPRCommitList(ctx, owner, repo, number)
+	reason, err := c.linkedIssueGate(ctx, owner, repo, pr)
+	if err != nil {
+		return "", fmt.Errorf("%s#%d linked issues could not be read (%s; fail closed): %w", displayRepo, number, reason, err)
+	}
+	if reason != "" {
+		return RelayMergeRefusalPrefix + " for @" + author + "'s PR: " + reason +
+			" (linked-issue gate: the auto-merge sweep refuses this head for the same reason)", nil
+	}
+	reason, err = c.decisionGate(ctx, displayRepo, owner, repo, pr, pr.GetHead().GetSHA())
+	if err != nil {
+		return "", fmt.Errorf("%s#%d decision gate could not be read (%s; fail closed): %w", displayRepo, number, reason, err)
+	}
+	if reason != "" {
+		return RelayMergeRefusalPrefix + " for @" + author + "'s PR: " + reason +
+			" (" + decisionGateConfigKey + ": a trusted merger must decide on this exact head)", nil
+	}
+	return "", nil
 }
 
 // relayMergeRefusal renders the refusal the relay records: the lane's own
