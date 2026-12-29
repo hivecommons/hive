@@ -4684,10 +4684,15 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	// setting went off, the lanes stopped, the hive restarted and has not
 	// passed yet) is taken off first, so an approval always frees the pull
 	// request for the merger that will actually land it.
+	//
+	// A member of the train that is open now is in line without the label:
+	// the hive may not label every pull request it may merge
+	// (hivecommons/hive#28243).
 	labels := []string{label}
 	inLine := issueHasLabel(labelNames(pr.Labels), TrainTideHoldLabel)
+	_, riding := c.TrainHold(full, number)
 	switch {
-	case inLine && c.TrainLandsBase(full, pr.GetBase().GetRef()):
+	case (inLine || riding) && c.TrainLandsBase(full, pr.GetBase().GetRef()):
 		res.LandsWithTrain = true
 	case inLine:
 		if err := c.RemoveLabelsFresh(ctx, full, number, TrainTideHoldLabel); err != nil { // writeback:solicited the approver's own approval of this pull request; the label is the hive's own
