@@ -40913,6 +40913,50 @@
                       "items": {
                         "type": "object"
                       }
+                    },
+                    "tree_runs": {
+                      "type": "array",
+                      "description": "One row per backend saying which session trees ccusage read. trees is trees_scanned plus trees_failed plus trees_not_finished; complete is true only when every tree was read.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "backend": { "type": "string" },
+                          "trees": { "type": "integer" },
+                          "trees_scanned": { "type": "integer" },
+                          "trees_failed": { "type": "integer" },
+                          "trees_not_finished": { "type": "integer" },
+                          "runs_as_owner": {
+                            "type": "integer",
+                            "description": "Runs started as the tree's owner rather than as the hive server."
+                          },
+                          "runs_network_isolated": {
+                            "type": "integer",
+                            "description": "How many of runs_as_owner had no network."
+                          },
+                          "complete": { "type": "boolean" },
+                          "incomplete_reason": {
+                            "type": "string",
+                            "enum": ["trees_failed", "budget_spent", "version_check", "layout", "settings_changed"]
+                          },
+                          "failures": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "tree": {
+                                  "type": "string",
+                                  "description": "The agent owning the tree, or shared."
+                                },
+                                "reason": {
+                                  "type": "string",
+                                  "enum": ["unreadable", "start_failed", "exit", "timeout", "output_limit", "unparseable", "mismatch"]
+                                },
+                                "detail": { "type": "string" }
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 }
