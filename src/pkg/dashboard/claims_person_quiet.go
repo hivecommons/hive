@@ -341,7 +341,7 @@ func (h *ContributeWSHub) personPullRequest(ctx context.Context, repo string, nu
 		return personPullRequest{}, err
 	}
 	out := personPullRequest{read: true, draft: pr.GetDraft(), moved: pr.GetCreatedAt().Time}
-	if head := pr.GetHead().GetSha(); head != "" {
+	if head := pr.GetHead().GetSHA(); head != "" {
 		commit, resp, err := client.Repositories.GetCommit(ctx, owner, name, head, nil)
 		switch {
 		case err == nil:
