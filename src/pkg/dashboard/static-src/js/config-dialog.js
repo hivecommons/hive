@@ -152,13 +152,13 @@
       }
       const installHintBtn = document.getElementById('gh-app-install-id-hint-btn');
       if (installHintBtn && installHintBtn.getAttribute('aria-expanded') === 'true') {
-        candidates.push({ el: installHintBtn, close: function() { installHintBtn.setAttribute('aria-expanded', 'false'); installHintBtn.focus(); }, rank: 30000, order: candidates.length });
+        candidates.push({ el: installHintBtn, close: function() { installHintBtn.setAttribute('aria-expanded', 'false'); installHintBtn.focus({ preventScroll: true }); }, rank: 30000, order: candidates.length });
       }
       if (repoPillFilterActive() && document.activeElement && document.activeElement.closest && document.activeElement.closest('#repos-section')) {
         candidates.push({ el: document.activeElement, close: clearRepoPillFilter, rank: 30000, order: candidates.length });
       }
       const versionMenu = document.getElementById('oc-version-menu');
-      add(versionMenu, function() { closeVersionMenu(); const chip = document.getElementById('oc-version-chip'); if (chip) chip.focus(); }, 30000);
+      add(versionMenu, function() { closeVersionMenu(); const chip = document.getElementById('oc-version-chip'); if (chip) chip.focus({ preventScroll: true }); }, 30000);
       const avatarMenu = document.getElementById('oc-gh-user-menu');
       add(avatarMenu, hiveCloseGHUserMenu, 30000);
       add(document.getElementById('oc-help-menu'), function() { if (typeof closeHelpMenu === 'function') closeHelpMenu(true); }, 30000);

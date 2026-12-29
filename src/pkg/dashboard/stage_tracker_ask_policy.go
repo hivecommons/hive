@@ -79,8 +79,7 @@ type StageTrackerOutcome struct {
 	Unproven bool `json:"unproven,omitempty"`
 	// RunApproval is true when approving allows a workflow run only.
 	RunApproval bool `json:"run_approval,omitempty"`
-	// Temporary marks the one ask kept until the per-point check of requested
-	// changes exists (hivecommons/hive#27694).
+	// Temporary marks the request for a re-review while a person’s review stands.
 	Temporary bool `json:"temporary,omitempty"`
 }
 
@@ -137,6 +136,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		if it.Simple == nil {
 			continue
 		}
+		it.Simple.RequestedChanges = it.RequestedChanges.Summary()
 		facts := stageTrackerAskFacts(*it)
 		if it.Kind == "pr" && facts.CI == askpolicy.CIRed {
 			facts.SharedCIFailure = askpolicy.OnlySharedCIFailures(stageTrackerFailingChecks(*it), shared)
@@ -161,6 +161,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		// request's answer, unless the state is the issue's own.
 		if it.Kind == "issue" && it.Simple.PR != 0 && !it.Simple.Own {
 			if j, ok := prs[key(it.Repo, stageTrackerNewestLivePR(*it, resp.Items, prs, key))]; ok && outcomes[j] != nil {
+				it.Simple.RequestedChanges = resp.Items[j].RequestedChanges.Summary()
 				o = *outcomes[j]
 				outcomes[i] = &o
 			}
@@ -235,6 +236,10 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 // it; any other row loses them.
 func stageTrackerSetRowFromOutcome(row *StageTrackerSimple, o askpolicy.Outcome) {
 	if o.Asks() {
+		if o.Ask.Kind == askpolicy.AskPRUntrustedAuthor && row.Fact == simpleFactFixPushed {
+			row.Fact, row.WaitsFor = simpleFactPassed, ""
+			row.Why, row.WhyFull = o.Ask.Reason, o.Ask.Reason
+		}
 		if o.Ask.Kind == askpolicy.AskIssueChoice && row.NeedsDecision && row.Stage == simpleStageReview {
 			// A pull request that asks a choice asks the review's question
 			// to the owner: the row says the question, in full on the hover.
@@ -294,6 +299,9 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	if owner := strings.TrimSpace(it.BlockedOwnerReason); owner != "" {
 		f.OwnerOnlyStep = owner
+	}
+	if it.noProgress != "" {
+		f.OwnerOnlyStep = it.noProgress
 	}
 	if it.Kind != "pr" {
 		f.Kind = askpolicy.KindIssue
@@ -388,12 +396,16 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	f.ReviewFinished = review.State == reviewStateApproved || review.State == reviewStateHumanDecision
 	f.ChangesRequested = reviewAskedForChanges(review)
+	f.RequestedChangesChecked = it.RequestedChanges.Settled()
+	if len(it.RequestedChanges) > 0 && !it.RequestedChanges.AllDone() {
+		f.ChangesRequested = true
+	}
 	personRequest := len(it.ChangesRequestedBy) > 0 || (!it.reasonOnOtherHead && strings.TrimSpace(it.Reason) == stagelabels.LaneReasonHumanChangesRequested)
 	if personRequest {
 		f.PersonChangeRequest = true
-		// The review passed and only the older request stands: the author has
-		// pushed everything there is to push.
-		f.PushedSinceChangeRequest = blocker == mergeBlockerChanges && f.ReviewFinished && !f.ChangesRequested
+		// The review must predate the push. An approval from the swarm
+		// alone says nothing about when a maintainer asked for changes.
+		f.PushedSinceChangeRequest = it.changesRequestedOnOlderCommit && !f.ChangesRequested
 	}
 	f.SentinelFlag = it.SentinelAlert || stageTrackerSentinelHeld(it)
 	if review.State == reviewStateHumanDecision && !it.reviewAnswered {

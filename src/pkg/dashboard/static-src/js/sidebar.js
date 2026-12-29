@@ -448,7 +448,7 @@
             if (next) next.after(el);
           }
           agentSidebarSaveOrderFromDom();
-          handle.focus();
+          handle.focus({ preventScroll: true });
         });
       });
 
@@ -1523,7 +1523,7 @@
       for (const el of candidates) {
         if (el.getAttribute(focusKey.attr) !== focusKey.value) continue;
         // preventScroll: giving the focus back must never move the page.
-        try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+        try { el.focus({ preventScroll: true }); } catch (_) { el.focus({ preventScroll: true }); }
         return;
       }
     }
@@ -1594,7 +1594,7 @@
       else return;
       e.preventDefault();
       e.stopPropagation();
-      if (to && to !== target) to.focus();
+      if (to && to !== target) to.focus({ preventScroll: true });
     }
 
     // Bound once per tree element: the listeners sit on the tree, not on

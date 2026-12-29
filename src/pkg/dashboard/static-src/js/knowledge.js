@@ -416,6 +416,8 @@
         if (/^(wiki:|vault:sha256:|git_source:)/.test(layer) && fact.source_layer !== layer) return;
         _kbSelectedFact = fact;
         renderKnowledgeDetail();
+        // The detail opens under the list: shown if that is off screen.
+        if (typeof sectionReveal === 'function') sectionReveal(document.getElementById('kb-fact-detail'));
       } catch (e) { /* ignore */ }
     }
 
@@ -1224,7 +1226,15 @@
       html += '</div>'; // kb-layout
       html += '<div id="kb-effective-panel" class="kb-effective"></div>';
       html += '<div id="kb-advisor-panel" class="kb-effective"></div>';
-      panel.innerHTML = html;
+      const paint = () => {
+        const list = document.getElementById('kb-fact-list');
+        panel.innerHTML = html;
+        // The list already drawn stays, with its rows, until the reload below
+        // answers: it is never empty, and never at placeholder height.
+        const fresh = document.getElementById('kb-fact-list');
+        if (list && fresh && fresh !== list && typeof fresh.replaceWith === 'function') fresh.replaceWith(list);
+      };
+      if (typeof sectionPaintKeep === 'function') sectionPaintKeep(panel, paint); else paint();
       renderKbEffective();
       renderKbAdvisor();
       if (!_kbAdvisorData && !_kbAdvisorError && !_kbAdvisorLoading) kbAdvisorRefresh();
@@ -1508,7 +1518,9 @@
         html += '<span> Page ' + (Math.floor(_kbPageOffset / _kbPageSize) + 1) + ' </span>';
         html += '<button class="hv-btn btn-secondary btn-sm" data-action="kbNextPage"' + (!hasNext ? ' disabled' : '') + '>Next</button></div>';
       }
-      el.innerHTML = html;
+      // Row by row on its key, so a kept row keeps its height (see morphAlignKeys).
+      if (typeof morphInnerHtml === 'function' && typeof el.cloneNode === 'function') morphInnerHtml(el, html);
+      else el.innerHTML = html;
     }
 
     function kbIsAutoMemory(f) {
@@ -1900,7 +1912,7 @@
     // than the reserved automation vault (issue #3581).
     function kbNewChannel() {
       const row = document.getElementById('kb-newchannel-row');
-      if (row) { row.style.display = 'flex'; document.getElementById('kb-newchannel-name')?.focus(); }
+      if (row) { row.style.display = 'flex'; document.getElementById('kb-newchannel-name')?.focus({ preventScroll: true }); }
     }
 
     // kbCreateChannel POSTs the new channel, then adds + selects it in the import
@@ -2256,7 +2268,7 @@
       el.insertAdjacentElement('afterend', err);
       el.addEventListener('input', () => kbClearFieldError(el), { once: true });
       el.addEventListener('change', () => kbClearFieldError(el), { once: true });
-      el.focus();
+      el.focus({ preventScroll: true });
     }
 
     function kbGitSourceSubmitLabel() {
@@ -2285,7 +2297,7 @@
       const form = document.getElementById('kb-gs-form');
       if (form) form.open = true;
       kbSyncGitSourceFormMode();
-      document.getElementById('kb-gs-url')?.focus();
+      document.getElementById('kb-gs-url')?.focus({ preventScroll: true });
     }
 
     function kbRetryGitSource() {

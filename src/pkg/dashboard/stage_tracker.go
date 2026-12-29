@@ -14,6 +14,7 @@ import (
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -898,6 +899,8 @@ type StageTrackerItem struct {
 	// repository (stageTrackerChangesRequestedBy), on any commit. At 090 the
 	// decision card says that review is what GitHub will not merge past.
 	ChangesRequestedBy []string `json:"changes_requested_by,omitempty"`
+	// RequestedChanges is the reviewer’s evidence for the row’s exact head.
+	RequestedChanges review.RequestedChanges `json:"requested_changes,omitempty"`
 	// changesRequestedOnOlderCommit records that the newest trusted human
 	// change request standing on the PR was submitted against an older
 	// commit than the head (prChangeRequestOnOlderCommit): GitHub keeps it
@@ -945,6 +948,9 @@ type StageTrackerItem struct {
 	nextStep       *trackerNextStep
 	nextStepMoved  *nextStepMove
 	nextStepAnswer string
+	// noProgress is why "Let hive decide" stopped sending the issue back to
+	// workers, while that stands (delegated_no_progress.go).
+	noProgress string
 	hiveID         string
 	// Work is who is working on the item right now, or why nobody counts as
 	// doing so (stage_tracker_work.go). On an issue it is its covering PR's.

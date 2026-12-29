@@ -984,9 +984,14 @@
             // Fixed-size sections: page-place.js holds the place, and the
             // section it is anchored on is the one to make active.
             const placedSection = dashboardPlaceSection() || savedSection;
-            if (placedSection) _afterPaint(function() { ocNavigate(placedSection, true); });
+            if (placedSection) _afterPaint(function() { if (!ocReloadLeavesHidden(placedSection)) ocNavigate(placedSection, true); });
           } else if (savedSection) {
-            _afterPaint(function() { ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns()); });
+            // A reader who scrolled before the first frame came stays there.
+            _afterPaint(function() {
+              if (ocReloadLeavesHidden(savedSection)) return;
+              if (typeof sectionReaderScrolledAt === 'function' && sectionReaderScrolledAt() > 0) { ocNavigate(savedSection, true); return; }
+              ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns());
+            });
           }
         }
       } else if (_ocSelectedAgent) {

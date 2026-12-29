@@ -1147,7 +1147,7 @@
       var cursorPos = start + varName.length;
       editor.selectionStart = cursorPos;
       editor.selectionEnd = cursorPos;
-      editor.focus();
+      editor.focus({ preventScroll: true });
     }
 
     // importPromptFromRepo reads the Prompt Template tab's repo fields and PUTs

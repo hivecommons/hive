@@ -51,7 +51,7 @@
       const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable);
       if ((e.key === '/' && !typing) || ((e.ctrlKey || e.metaKey) && e.key && e.key.toLowerCase() === 'k')) {
         e.preventDefault();
-        c.input.focus();
+        c.input.focus({ preventScroll: true });
         c.input.select();
       } else if (e.key === 'Escape' && _settingsSearch.active) {
         clearSettingsSearch();
@@ -435,7 +435,7 @@
       row._cfgFlashTimer = setTimeout(() => { row.classList.remove('cfg-row-flash'); row._cfgFlashTimer = null; }, SETTINGS_ROW_FLASH_MS);
       let ctrl = row.querySelector('input:not([type="hidden"]), select, textarea') || row.querySelector('button, [role="switch"][tabindex], .config-toggle-switch[tabindex]');
       if (!ctrl) { row.setAttribute('tabindex', '-1'); ctrl = row; }
-      if (typeof ctrl.focus === 'function') { try { ctrl.focus({ preventScroll: true }); } catch (e) { ctrl.focus(); } }
+      if (typeof ctrl.focus === 'function') { try { ctrl.focus({ preventScroll: true }); } catch (e) { ctrl.focus({ preventScroll: true }); } }
       return true;
     }
 

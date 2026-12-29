@@ -64,7 +64,7 @@
       _inboxAddOpen = true;
       renderInbox();
       const el = document.getElementById(INBOX_NOTE_FIELD_ID);
-      if (el && el.focus) el.focus();
+      if (el && el.focus) el.focus({ preventScroll: true });
       inboxAnnounce('The pasted text is in the Quick note box. Review it, then choose Add note.');
       return true;
     }
@@ -79,6 +79,6 @@
       if (!had) return;
       const next = document.getElementById(INBOX_NOTE_FIELD_ID);
       if (!next || !next.focus) return;
-      next.focus();
+      next.focus({ preventScroll: true });
       try { next.setSelectionRange(start, end); } catch (e) { /* not a text control */ }
     }

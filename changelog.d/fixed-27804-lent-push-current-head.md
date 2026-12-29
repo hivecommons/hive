@@ -1,1 +1,0 @@
-- A pull request lent to a worker with a push key now carries its commit at hand-out, not the older one it was queued at. A worker was refused for workflow files that came from a merge of the base branch, and the same pull request was lent again at once ([#27804](https://github.com/hivecommons/hive/issues/27804)).

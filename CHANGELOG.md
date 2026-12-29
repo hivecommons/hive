@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.460.0)
+
+### Added
+
+- After an author pushes, Hive reviewers check each requested change and the activity monitor shows how many are done. Operators can opt in to clearing stale reviews on trusted authors’ pull requests once every point has evidence ([#27694](https://github.com/hivecommons/hive/issues/27694)).
+- A check that is red on a repository's base branch now counts as a shared CI failure even when only one open pull request fails it: the shared-CI issue sweep files one `[shared-ci]` tracker for it (after the same 30-minute settle, deduplicated with the PR-count and red-main paths) listing those pull requests, and a pull request waiting on its base names that tracker in its wait instead of naming nothing, so the row reads that the base branch is red and what tracks the fix (#27774).
+
+### Fixed
+
+- Token diagnostics and `GET /api/cost/source-diff` now report a comparison error when ccusage cannot list a private Claude session tree or returns no Claude or Copilot sessions despite recorded usage. Copilot comparisons identify the telemetry exports ccusage reads ([#26111](https://github.com/hivecommons/hive/issues/26111)).
+- Follow-up to the dashboard layout fix of #27783: the pill columns in the Projects section's cards no longer scroll in a fixed-height box of their own (they carried the same `overscroll-behavior: contain` wheel trap one level down, so a wheel over a card stopped at the column's edge), and the reload restore now also ends at the reader's first scroll of a *section box* — a scrollbar drag inside one section sent the page no wheel, touch or key event, so the hold put the section back over the reader ([#27779](https://github.com/hivecommons/hive/issues/27779)).
+- The dashboard no longer scrolls by itself. Selecting, opening or expanding an item keeps the Inbox list, the Knowledge facts, the repository columns and the Governor's PR lists where they were. The Activity Monitor holds the first row shown whole (or the row under the pointer) through every update, and one click in the left menu shows a section from its top. A toast, a poll or a redraw no longer moves the page: focus moved by script does not scroll to it, and a window position the browser drops during a redraw is put back in the same frame ([#27798](https://github.com/hivecommons/hive/issues/27798)).
+- A pull request lent to a worker with a push key now carries its commit at hand-out, not the older one it was queued at. A worker was refused for workflow files that came from a merge of the base branch, and the same pull request was lent again at once ([#27804](https://github.com/hivecommons/hive/issues/27804)).
+- A row reads "Claimed" only when somebody is seen working on the issue: a claim just handed out, with no worker on it yet, reads "Claimed · waiting" without a face, one that showed no work inside its window reads "Actionable · releasing", and a stuck issue never reads "Claimed" ([#27807](https://github.com/hivecommons/hive/issues/27807)).
+- Meetings start again on hives with per-agent UID isolation: Quorum, which now runs as its own user, had its token file inside `/var/run/hive`, a directory only the hive user may enter, so it exited with status 1 and was restarted without end. Its runtime directory and home are now `/var/run/hive-quorum` and `/var/run/hive-quorum-home` ([#27808](https://github.com/hivecommons/hive/issues/27808)).
+
+## 2026-12-29 (v6.459.4)
+
+### Changed
+
+- With `decisions.one_rule.mode: enforce`, "Let hive decide" now reads the same answer the row was drawn from, so it says "Nothing to decide" with what the hive is doing where the row does not ask; a trusted author's pull request that is stopped by its linked issue and also owes a security decision now reports the security decision; the delegate's dialog and comments also name people without an at-mention; and in `report` mode too, a row reads "Review, passed" and offers an approval only when the checks on the pull request's current head are known to be green, reading "CI" while they run and "checking" when they are missing, stale or another head's, while a head with no CI in a repository that requires none counts as green (`decisions.one_rule.passed_needs_green_ci`, default on); and a chevron's "stuck" suffix is no longer tinted, so every chevron label has the one standard text colour of its state ([#27736](https://github.com/hivecommons/hive/issues/27736), [#27747](https://github.com/hivecommons/hive/issues/27747)).
+
+### Fixed
+
+- **The bundled ccusage can now be run by the hive server ([#26111](https://github.com/hivecommons/hive/issues/26111)).** With the token usage source set to `ccusage` or `hybrid`, the first comparison run failed for every backend with `ccusage native binary is not executable: EPERM: operation not permitted, chmod ...`: npm unpacks ccusage's native binary without the execute bit, the launcher only sets it when run by the file's owner, and the hive server is not root. The image build now sets the bit. Totals and budget input are unchanged.
+- A worker that pushed its branch but could not open the pull request no longer turns its issue into an offer to close: the hive opens the pull request from the branch (unless the repository is paused, its `open_prs` or `writeback` settings refuse it, or the claim was taken from the worker on purpose), gives a lapsed claim back to the worker that still holds the task, and counts a pushed branch as a sign of work ([#27695](https://github.com/hivecommons/hive/issues/27695)).
+- A pull request that uses "fix" as a noun ("the re-run after the fix are #12") no longer counts as closing the issue named after it. Such an issue was kept from workers as "Merged PR covers it" although nothing had been done, and its sub-issues were handed out one by one instead of together (hivecommons/hive#27791).
+
+### Security
+
+- The Jobs admission policy pins the Quorum Job further, closing the follow-ups the review of the admission slice recorded before the mode is enabled anywhere ([#27251](https://github.com/hivecommons/hive/issues/27251)): a `hive-quorum-*` Job may run only the image the new namespace annotation `hivecommons.dev/sandbox-job-quorum-image` names (hive's own image, so the pinned command cannot run another image's bundle), must carry the hardened security context hive's manifest sends, and may set only the fixed list of `QUORUM_*` names hive passes, not any `QUORUM_*` name. Hive probes each rule with its own server-side dry run before it starts a Quorum pod, so a policy from before this change fails closed; cluster administrators must re-apply `src/deploy/k8s/sandbox-job-admission.yaml` and set the new annotation, or every Quorum Job is denied.
+
 ## 2026-12-29 (v6.459.3)
 
 ### Fixed

@@ -60,7 +60,7 @@ func TestNousMultiExperimentCardsUI(t *testing.T) {
 		"overlay.addEventListener('keydown', nousExperimentDialogTrapTab);",
 		"const NOUS_EXP_DIALOG_BUSY = 'Finish or cancel the open experiment form first';",
 		"returnFocus: document.activeElement",
-		"if (target && typeof target.focus === 'function') target.focus();",
+		"if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });",
 		".nous-stat-grid + .nous-exp-cards { margin-top: var(--sp-4); }",
 		".nous-exp-row .campaign-row-meta { margin-top: var(--sp-3); }",
 		".nous-exp-row .nous-exp-stage, .nous-exp-row .nous-exp-baseline { margin-top: var(--sp-3); }",

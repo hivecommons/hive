@@ -513,7 +513,7 @@
       write();
       if (!inside || el.contains(active)) return;
       const next = (id && doc.getElementById(id)) || el.querySelectorAll(SESSIONS_FOCUSABLE)[at];
-      if (next && next.focus) next.focus();
+      if (next && next.focus) next.focus({ preventScroll: true });
     }
     // The New session form's field values by id, so a rewrite (a CLI became
     // available, a group appeared) keeps what the user already entered.
@@ -1186,7 +1186,7 @@
       sessionsStoreSet(SESSIONS_SELECTED_KEY, id);
       renderSessions();
       const tab = document.getElementById('sessions-tab-' + id);
-      if (tab && document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-tabs')) tab.focus();
+      if (tab && document.activeElement && document.activeElement.closest && document.activeElement.closest('#sessions-tabs')) tab.focus({ preventScroll: true });
     }
     // "Retry terminal" in the scrollback note: forget the failed handoff so the
     // pane is rebuilt as a terminal and attaches with a fresh handoff.
@@ -1203,7 +1203,7 @@
       ev.preventDefault();
       sessionsSelect(next);
       const tab = document.getElementById('sessions-tab-' + next);
-      if (tab) tab.focus();
+      if (tab) tab.focus({ preventScroll: true });
     }
     function sessionsToggleGroup(group) {
       _sessionsCollapsed[group] = !_sessionsCollapsed[group];
@@ -1220,13 +1220,13 @@
       _sessionsNewOpen = true;
       renderSessions();
       const name = document.getElementById('sessions-new-name');
-      if (name) name.focus();
+      if (name) name.focus({ preventScroll: true });
     }
     function sessionsToggleNew() {
       _sessionsNewOpen = !_sessionsNewOpen;
       renderSessions();
       const name = document.getElementById('sessions-new-name');
-      if (name) name.focus();
+      if (name) name.focus({ preventScroll: true });
     }
     async function sessionsCreate() {
       const val = function(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
@@ -1778,7 +1778,7 @@
         onEnd: function() {
           if (_sessionsVoice && _sessionsVoice.rec === rec) _sessionsVoice = null;
           sessionsVoiceSyncButton(id, false);
-          if (box.isConnected !== false && box.focus) box.focus();
+          if (box.isConnected !== false && box.focus) box.focus({ preventScroll: true });
         }
       });
       _sessionsVoice = { id: id, rec: rec };

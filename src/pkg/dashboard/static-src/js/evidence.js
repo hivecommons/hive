@@ -84,7 +84,7 @@
       evCustomError = '';
       evRender();
       const input = document.querySelector('#evidence-card .ev-custom-range input[name="from"]');
-      if (evCustomOpen && input) input.focus();
+      if (evCustomOpen && input) input.focus({ preventScroll: true });
     }
     function applyEvidenceCustomRange(btn) {
       const form = btn && btn.closest ? btn.closest('.ev-custom-range') : null;
@@ -503,7 +503,7 @@
       const keys = Array.from(evExplainOpen);
       keys.forEach(toggleEvidenceExplainer);
       const btn = card.querySelector(`.ev-info[data-arg0="${CSS.escape(keys[keys.length - 1])}"]`);
-      if (btn) btn.focus();
+      if (btn) btn.focus({ preventScroll: true });
     });
 
     function evPanel(key, title, n, bodyHtml, note) {

@@ -440,6 +440,13 @@
     // (simple.why_full) is its tooltip. None where the hive's answer already
     // stands beside the pill.
     function stageTrackerSimpleWhyHtml(subject, state) {
+      const why = stageTrackerSimpleDecisionWhyHtml(subject, state);
+      if (!state.requested_changes) return why;
+      const evidence = (subject.requested_changes || []).map(p =>
+        (p.done ? 'Done' : 'Outstanding') + ' · ' + p.point + ' — ' + p.evidence).join('\n');
+      return why + `<p class="ham-simple-why" title="${esc(evidence)}">${esc(state.requested_changes)}</p>`;
+    }
+    function stageTrackerSimpleDecisionWhyHtml(subject, state) {
       // The second line is for a row that wants something from a person: one
       // of the five decisions (below), or a plain "Waiting for you". A row
       // the hive is handling has none (hivecommons/hive#27691).
