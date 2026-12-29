@@ -56,6 +56,12 @@ func (m *Manager) SetDeadSessionRecoveryOwner(ownedElsewhere bool) {
 // When SetDeadSessionRecoveryOwner(true) has been called, the restart half is
 // the watchdog's; this loop still observes and logs, and still performs the
 // consent/stall work that is nobody else's.
+//
+// An agent whose session check could not run is left alone and checked again
+// on the next pass. Once the check has failed on every pass for
+// sessionCheckGrace, missing-session recovery is tried whoever owns recovery:
+// the watchdog cannot observe such an agent either, and tmux refuses to
+// replace a session that is still there (#28115).
 func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 	m.runCopilotCacheJanitor()
 
@@ -63,8 +69,10 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 	type crashCandidate struct {
 		name           string
 		missingSession bool
+		detail         string
 	}
 	var crashed []crashCandidate
+	var uncheckedSessions []string
 	var consentStuck, consentCleared []string
 	var stallChecks []inferencePaneCheck
 	type sessionRestart struct {
@@ -86,7 +94,13 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 		if m.agentSandboxEnabledLocked(agent) {
 			continue
 		}
-		if !m.tmuxSessionExistsForAgent(agent) {
+		sessionExists, err := m.tmuxSessionExistsForAgent(agent)
+		if err != nil {
+			// Unknown, not missing. The probe already logged the failure.
+			uncheckedSessions = append(uncheckedSessions, name)
+			continue
+		}
+		if !sessionExists {
 			var uptimeSeconds float64
 			if agent.StartedAt != nil {
 				uptimeSeconds = time.Since(*agent.StartedAt).Seconds()
@@ -99,7 +113,7 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 				"recovery_owner", deadSessionRecoveryOwner(m.deadSessionRecoveryOwnedElsewhere),
 			)
 			if !m.deadSessionRecoveryOwnedElsewhere {
-				crashed = append(crashed, crashCandidate{name: name, missingSession: true})
+				crashed = append(crashed, crashCandidate{name: name, missingSession: true, detail: "tmux session disappeared"})
 			}
 			// Either way there is no session to capture a pane from, so the
 			// consent/stall checks below cannot run for this agent.
@@ -198,6 +212,12 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 	}
 	m.mu.RUnlock()
 
+	for _, name := range m.sessionChecks.overdue(uncheckedSessions, time.Now()) {
+		m.logger.Warn("agent tmux session could not be checked for too long; trying to recover it",
+			"name", name, "grace", sessionCheckGrace.String())
+		crashed = append(crashed, crashCandidate{name: name, missingSession: true, detail: "tmux session check kept failing"})
+	}
+
 	crashedNames := make([]string, 0, len(crashed))
 	for _, c := range crashed {
 		crashedNames = append(crashedNames, c.name)
@@ -251,7 +271,7 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 		var didRestart bool
 		var err error
 		if crash.missingSession {
-			didRestart, err = m.recoverMissingSessionWithStormBreaker(ctx, name, "crashed agent recovery", "tmux session disappeared")
+			didRestart, err = m.recoverMissingSessionWithStormBreaker(ctx, name, "crashed agent recovery", crash.detail)
 		} else {
 			didRestart, err = m.restartWithStormBreaker(ctx, name, "crashed agent recovery", "agent CLI crashed or tmux session disappeared")
 		}
@@ -485,9 +505,6 @@ func (m *Manager) RestartMissingSessionWithReason(ctx context.Context, name, rea
 	if err := m.applyAgentSpec(agent); err != nil {
 		return false, err
 	}
-	if agent.cancel != nil {
-		agent.cancel()
-	}
 	agent.forceRelaunch = true
 	if err := m.ensureTmuxSession(agent); err != nil {
 		if isTmuxDuplicateSessionError(err) {
@@ -499,6 +516,11 @@ func (m *Manager) RestartMissingSessionWithReason(ctx context.Context, name, rea
 			return false, nil
 		}
 		return false, err
+	}
+	// Only now: when no session could be created, the old one may still be
+	// alive and must keep its pane monitors.
+	if agent.cancel != nil {
+		agent.cancel()
 	}
 
 	m.recordRestartLocked(agent, reason)
