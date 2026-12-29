@@ -232,10 +232,16 @@ k8s_iso_ports() {
   } | sort -n -u
 }
 
-# k8s_iso_pod_security IND - pod-level settings: no service-account token,
-# no service environment variables, non-root, the runtime's default seccomp.
+# k8s_iso_pod_security IND [SERVICE_ACCOUNT] - pod-level settings: no
+# service-account token, no service environment variables, non-root, the
+# runtime's default seccomp. SERVICE_ACCOUNT (HIVE_K8S_SERVICE_ACCOUNT) names
+# an existing account for clusters that admit the fixed uid by account, such
+# as OpenShift; its token is still not mounted.
 k8s_iso_pod_security() {
-  local ind="$1"
+  local ind="$1" service_account="${2:-}"
+  if [[ -n "$service_account" ]]; then
+    printf '%sserviceAccountName: %s\n' "$ind" "$service_account"
+  fi
   printf '%sautomountServiceAccountToken: false\n' "$ind"
   printf '%senableServiceLinks: false\n' "$ind"
   printf '%ssecurityContext:\n' "$ind"
