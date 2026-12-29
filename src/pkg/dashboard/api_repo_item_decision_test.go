@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -375,6 +376,15 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 		}
 	}))
 	t.Cleanup(ghSrv.Close)
+	// The decision routes run on a contribute hub whose activity feed is
+	// saved by a fire-and-forget goroutine (go h.saveActivity,
+	// contribute_ws.go) into the contributors dir the server derives from
+	// its temp AgentsDir. That goroutine is not tracked by CloseContributeHub,
+	// so it can still be writing when t.TempDir's RemoveAll runs and fails
+	// the test at cleanup ("unlinkat …/contributors: directory not empty").
+	// Drop the async save and point the hub's disk at a scratch dir, the
+	// same hermetic idiom setupContributeEnv and covK2Hub use.
+	redirectContributeWSDisk(t, filepath.Join(t.TempDir(), "ws-state"))
 	srv := newFullServer(t)
 	srv.deps.Config.HiveID = "h1"
 	srv.deps.GHClient = github.NewClient("token", "testorg", []string{"testrepo"}, slog.Default(), ghSrv.URL)

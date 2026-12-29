@@ -3533,24 +3533,19 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 	return actionable, held, heldPRs, staleDrafts, attributed, totalPRs, breakdown, sidelined, nil
 }
 
-// collectAttributedPRsFromList keeps every trailer-attributed PR plus, when
-// the hub's registered-contributor predicate is installed, the trailer-less
-// PRs a registered contributor opened outside the queue. Those carry no
-// model: the trailer is what says which model wrote a PR, and an
-// outside-queue PR has none (hivecommons/hive#24053).
+// collectAttributedPRsFromList keeps every PR whose author the audit log or
+// the trailer names plus, when the hub's registered-contributor predicate is
+// installed, the PRs a registered contributor opened outside the queue. Those
+// carry no model: nothing says which model wrote them (hivecommons/hive#24053,
+// #28260).
 func (c *Client) collectAttributedPRsFromList(repo string, prs []*gh.PullRequest) []PullRequest {
 	var out []PullRequest
 	registered := c.registeredContributorLookup()
+	authors := OpenPRAuthorLookup("")
 	for _, pr := range prs {
-		meta, ok := ParseAttributionTrailer(pr.GetBody())
-		if !ok {
-			if !registered(safeGetLogin(pr.GetUser())) {
-				continue
-			}
-			out = append(out, outsideQueuePRRecord(repo, pr))
-			continue
+		if rec, ok := c.attributedPRRecordFor(repo, pr, authors, registered); ok {
+			out = append(out, rec)
 		}
-		out = append(out, pullRequestAttributionRecord(repo, pr, meta))
 	}
 	return out
 }
@@ -3602,6 +3597,7 @@ func (c *Client) fetchAttributedClosedPRs(ctx context.Context, owner, repoName, 
 	}
 	var out []PullRequest
 	registered := c.registeredContributorLookup()
+	authors := OpenPRAuthorLookup("")
 	for page := 0; page < attributedClosedPRMaxPages; page++ {
 		prs, resp, err := c.client.PullRequests.List(ctx, owner, repoName, opts)
 		if err != nil {
@@ -3618,10 +3614,8 @@ func (c *Client) fetchAttributedClosedPRs(ctx context.Context, owner, repoName, 
 			if updated := pr.GetUpdatedAt().Time; !updated.IsZero() && updated.Before(oldest) {
 				oldest = updated
 			}
-			if meta, ok := ParseAttributionTrailer(pr.GetBody()); ok {
-				out = append(out, pullRequestAttributionRecord(repo, pr, meta))
-			} else if registered(safeGetLogin(pr.GetUser())) {
-				out = append(out, outsideQueuePRRecord(repo, pr))
+			if rec, ok := c.attributedPRRecordFor(repo, pr, authors, registered); ok {
+				out = append(out, rec)
 			}
 		}
 		if pastWindow {
