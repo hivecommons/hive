@@ -39,26 +39,50 @@ type relayControlFile struct {
 	PID         int    `json:"pid"`
 	StartedAt   string `json:"started_at"`
 	RequestedAt string `json:"requested_at"`
+	// RequestedBy names who asked for the request: RelayDrainByStartCount,
+	// "launcher-auto-update" (bin/relay-image-update.sh), or empty for a
+	// person's `hivectl relay drain`. The relay ignores it (#28143).
+	RequestedBy string `json:"requested_by,omitempty"`
 }
 
 // relayControlNow is a seam for tests.
 var relayControlNow = time.Now
 
+// RelayDrainByStartCount is the requested_by `relay start --count` records on
+// the drains it causes when scaling down (#28143), so a later count can tell
+// its own drains from a person's or the launcher's. The launcher's image
+// update writes "launcher-auto-update"; a person's `relay drain` writes
+// nothing.
+const RelayDrainByStartCount = "hivectl-start-count"
+
 // DrainRelayInstance asks the live relay in an instance directory to stop
 // asking for new work; its current task runs to completion and it stays
 // connected. It reports whether it wrote a new request: draining a relay that
-// is already drained succeeds with false. A relay that is not running is
+// is already drained succeeds with false. A person's drain takes the request
+// over from one an earlier `relay start --count` recorded, so the drain is
+// never left credited to a count. A relay that is not running is
 // ErrRelayNotRunning.
 func DrainRelayInstance(ctx context.Context, instance *ProfileStore) (bool, error) {
-	changed, _, err := requestRelayControl(ctx, instance, relayDirectiveDrain)
+	changed, _, err := requestRelayControl(ctx, instance, relayDirectiveDrain, "")
+	return changed, err
+}
+
+// DrainRelayInstanceForCount is DrainRelayInstance for `relay start --count`
+// scaling down: the request it writes names the count as the asker
+// (RelayDrainByStartCount), and it never takes a request in force over —
+// whoever asked first, a person or the launcher, keeps it (#28143).
+func DrainRelayInstanceForCount(ctx context.Context, instance *ProfileStore) (bool, error) {
+	changed, _, err := requestRelayControl(ctx, instance, relayDirectiveDrain, RelayDrainByStartCount)
 	return changed, err
 }
 
 // requestRelayControl writes a directive for the live relay's current run and
 // returns whether it wrote one, with the request's requested_at. A directive
 // already in force for this run is left alone (changed false), so every verb
-// is idempotent.
-func requestRelayControl(ctx context.Context, instance *ProfileStore, directive string) (bool, string, error) {
+// is idempotent — with one exception: a request without requested_by (a
+// person) takes the same directive over from an asker the file names, because
+// a person can always override the machine and never the other way round.
+func requestRelayControl(ctx context.Context, instance *ProfileStore, directive, requestedBy string) (bool, string, error) {
 	live, err := RunningContributor(ctx, instance)
 	if err != nil {
 		return false, "", err
@@ -79,7 +103,8 @@ func requestRelayControl(ctx context.Context, instance *ProfileStore, directive 
 	}
 	path := filepath.Join(instance.dir, relayControlFileName)
 	if current, err := readRelayControl(path); err == nil && current.Directive == directive &&
-		current.PID == snap.PID && current.StartedAt == snap.StartedAt {
+		current.PID == snap.PID && current.StartedAt == snap.StartedAt &&
+		(current.RequestedBy == requestedBy || requestedBy != "") {
 		return false, current.RequestedAt, nil
 	}
 	control := relayControlFile{
@@ -88,6 +113,7 @@ func requestRelayControl(ctx context.Context, instance *ProfileStore, directive 
 		PID:         snap.PID,
 		StartedAt:   snap.StartedAt,
 		RequestedAt: relayControlNow().UTC().Format(time.RFC3339Nano),
+		RequestedBy: requestedBy,
 	}
 	if err := writeRelayControl(path, control); err != nil {
 		return false, "", err
@@ -127,6 +153,18 @@ func readRelayControl(path string) (relayControlFile, error) {
 	}
 	err = json.Unmarshal(data, &control)
 	return control, err
+}
+
+// relayDrainRequestedBy names who asked for the drain a relay reports it
+// honours: the requested_by on its control file, or "" when the file is gone
+// or names no asker. The relay itself decides that it is drained, so a file
+// for an earlier run never reaches here as a drain of the current one.
+func relayDrainRequestedBy(instance *ProfileStore) string {
+	current, err := readRelayControl(filepath.Join(instance.dir, relayControlFileName))
+	if err != nil || current.Directive != relayDirectiveDrain {
+		return ""
+	}
+	return current.RequestedBy
 }
 
 // writeRelayControl replaces the control file atomically, owner-only, so the

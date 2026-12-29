@@ -32,7 +32,10 @@ const relaySessionLabelMax = 32
 const RelayCopiesSchemaV1 = "hive.relay.copies/v1"
 
 // RelayCopiesV1 is what `relay start --count` reports: how many copies were
-// asked for, how many run and take work, and the status of each running copy.
+// asked for, how many run towards that count, and the status of each running
+// copy. A copy a person or the launcher drained counts as running, because it
+// runs and takes work again once its drain is lifted; only a copy an earlier
+// count drained does not, because it is on its way out (#28143).
 type RelayCopiesV1 struct {
 	Schema    string          `json:"schema" yaml:"schema"`
 	Name      string          `json:"name" yaml:"name"`
@@ -170,17 +173,24 @@ type RelayCopyPlan struct {
 }
 
 // PlanRelayCopies compares the running copies with the wanted count. Too few:
-// it resumes copies that were leaving, then starts the lowest free numbers.
-// Too many: it retires idle copies before busy ones, highest number first.
+// it resumes copies that an earlier, lower count drained, then starts the
+// lowest free numbers. Too many: it retires idle copies before busy ones,
+// highest number first. A copy that a person drained, or that the launcher's
+// image update drained, is never resumed: it keeps running, counts towards
+// the wanted count and is left to the drain's asker, so nobody's drain is
+// cancelled without being told (#28143).
 func PlanRelayCopies(running []RelayCopy, count int) RelayCopyPlan {
 	var plan RelayCopyPlan
 	var staying, leaving []RelayCopy
 	used := map[int]bool{}
 	for _, c := range running {
 		used[c.Number] = true
-		if c.Leaving() {
+		switch {
+		case c.Leaving() && c.Status.DrainRequestedBy == RelayDrainByStartCount:
+			// On its way out because an earlier count drained it: a later
+			// count brings it back rather than starting an extra copy.
 			leaving = append(leaving, c)
-		} else {
+		default:
 			staying = append(staying, c)
 		}
 	}
