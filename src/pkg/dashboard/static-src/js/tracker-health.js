@@ -129,6 +129,9 @@
       else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word === 'draft' && /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : state.word;
       else if (state.stage === 'Review' && (fact === 'passed' || (o.state === 'asks' && !o.unproven))) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
+      // A queued member of a train of two or more says its place in it, the
+      // one the train's header counts by.
+      else if (state.stage === 'Merge queue' && opts.inTrain && place) said = stageTrackerOrdinal(place);
       // A draft stays at "PR in progress" and shows its checks' count there.
       else if (/^\d+\/\d+$/.test(String(state.checks || ''))) said = state.checks;
       const hover = o.line || state.why || '';

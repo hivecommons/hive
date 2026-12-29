@@ -213,7 +213,7 @@ test('a merge train is one header line over members with no pill', () => {
 // tickets, some of them for pull requests that left.
 function refreshTrain(owner, waiting, stages, train, modes) {
   const app = load({ stageTrackerAdoptOrphanPRs: items => items, stageTrackerLinkedSorted: () => [], stageTrackerTrainAccentClass: () => '', stageTrackerPreparationAge: () => '4m' });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-preparation.js'), 'utf8'), app);
+  for (const f of ['tracker-preparation.js', 'tracker-health.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js', f), 'utf8'), app);
   const open = [owner].concat(waiting).filter(t => t && t.state !== 'inactive');
   const items = open.map(t => Object.assign({}, noisy, { number: t.number, head: 'h' + t.number, simple: Object.assign({ stage: 'Merge queue', needs_decision: false }, (stages || {})[t.number]) }));
   const ticket = t => ({ number: t.number, state: t.state || 'current', head_sha: 'h' + t.number, refreshing: !!t.refreshing });
@@ -262,6 +262,24 @@ test('a front being re-checked is not called the front: the header says so and n
   const seen = refreshTrain({ number: 27852, refreshing: true }, [{ number: 27860 }], { 27852: { stage: 'CI', fact: '41/77' } }, [27852, 27860]);
   assert.deepEqual(seen.head, ['Merge train · one at a time · 2 PRs · #27852 re-checked before it merges · next #27860']);
   assert.match(seen.detailed, /2 PRs · #27852 re-checked before it merges · next #27860$/);
+});
+
+// The live report: rows that carry the one rule's answer (simple.outcome) read
+// a bare "Merge queue"; their place stood only in the hover.
+test('a queued row that carries the one rule\'s answer shows its place in the header\'s order', () => {
+  const t = n => ({ number: n }), nums = [28098, 28126, 28118, 28131, 28140];
+  const outcome = { state: 'moving', line: 'In the merge queue: it is ready', step: 'merge' };
+  const slot = { fact: 'waits for merge train slot', outcome };
+  const stages = front => Object.assign(Object.fromEntries(nums.map(n => [n, slot])), front);
+  const queued = refreshTrain(t(28098), nums.slice(1).map(t), stages(), nums);
+  assert.deepEqual(queued.head, ['Merge train · one at a time · 5 PRs · front #28098']);
+  assert.deepEqual(queued.rows, nums.map((n, i) => [n, 'Merge queue · ' + ['1st', '2nd', '3rd', '4th', '5th'][i]]));
+  // The front is back in CI after its base refresh: the others keep their numbers.
+  const again = refreshTrain({ number: 28098, refreshing: true }, nums.slice(1).map(t), stages({ 28098: { stage: 'CI', fact: '99/106', outcome } }), nums);
+  assert.deepEqual(again.head, ['Merge train · one at a time · 5 PRs · #28098 re-checked before it merges · next #28126']);
+  assert.deepEqual(again.rows, [[28098, 'CI · 99/106']].concat(queued.rows.slice(1)));
+  // A pull request in no train keeps its words.
+  assert.deepEqual(refreshTrain(t(28098), [], stages(), [28098]).rows, [[28098, 'Merge queue']]);
 });
 
 // The live report: the first member was drawn under its issue, which has no

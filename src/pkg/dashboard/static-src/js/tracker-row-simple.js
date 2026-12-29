@@ -540,7 +540,7 @@
       // refresh slot says that instead of "1st".
       const placed = seated && (train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || String(state.fact || '') !== STAGE_TRACKER_SIMPLE_SLOT);
       const label = stageTrackerSimpleLabel(state, subject, placed ? train.place : 0, {
-        slot: stageTrackerSimpleSlotHint(subject, state, nowMs),
+        slot: stageTrackerSimpleSlotHint(subject, state, nowMs), inTrain: train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN,
         age: claim ? claim.age : '', claim: claim ? stageTrackerSimpleClaimWords(item, nowMs, claim.age) : '', now: nowMs, parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
         work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
       });
