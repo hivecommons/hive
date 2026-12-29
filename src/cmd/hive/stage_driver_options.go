@@ -111,6 +111,10 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 		}
 		return automerge.RebaseEpisode{Attempt: a.Count(), MaxAttempts: rebasemerge.MaxRebaseAttempts, Exhausted: a.Exhausted(), RequestedBy: a.RequestedBy}, true
 	}
+	// Decision gate (auto_merge.decision_gate, default on): every lane and
+	// the merge relay hold a credential-path or sentinel-flagged PR for a
+	// person's decision on the head. A nil cfg gets the safe default.
+	opts.DecisionGate = func(repo string) automerge.DecisionGatePolicy { return decisionGateFor(cfg, repo) }
 	if cfg == nil {
 		return
 	}
