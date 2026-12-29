@@ -294,6 +294,9 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	if owner := strings.TrimSpace(it.BlockedOwnerReason); owner != "" {
 		f.OwnerOnlyStep = owner
 	}
+	if it.noProgress != "" {
+		f.OwnerOnlyStep = it.noProgress
+	}
 	if it.Kind != "pr" {
 		f.Kind = askpolicy.KindIssue
 		f.TriagePending = it.triageWaiting || it.WaitKind == waitKindTriage

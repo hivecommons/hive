@@ -62,8 +62,11 @@ func workerFindingText(raw string) string {
 	text = workerFindingURLRE.ReplaceAllString(workerFindingLinkRE.ReplaceAllString(text, "$1"), "(link removed)")
 	text = strings.NewReplacer("@", "", "\u2014", "-", "<!--", "", "-->", "").Replace(text)
 	if r := []rune(text); len(r) > workerFindingMaxLen {
-		text = strings.TrimSpace(string(r[:workerFindingMaxLen])) + "..."
-		return text
+		cut := string(r[:workerFindingMaxLen])
+		if at := strings.LastIndex(cut, " "); at > 0 && r[workerFindingMaxLen] != ' ' {
+			cut = cut[:at] // never in the middle of a word
+		}
+		return strings.TrimRight(cut, " ,;:") + "..."
 	}
 	return strings.TrimRight(strings.TrimSpace(text), ".;:, ")
 }

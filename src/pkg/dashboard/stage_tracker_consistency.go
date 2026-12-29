@@ -312,6 +312,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		it.hiveID = hiveID
 		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
+		stageTrackerApplyNoProgress(it, &simple)
 		if simple.nextStep != nil {
 			it.DecisionNeeded = decisionForNextStep(*it, simple)
 		} else if simple.NeedsDecision && !stageTrackerOffersDecision(it.DecisionNeeded) {

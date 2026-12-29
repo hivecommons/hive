@@ -110,6 +110,14 @@ decide":
 - something only a person can physically do: a secret, a certificate, a real
   call, a submission to an outside service that forbids automation.
 
+"Let hive decide" does not send an issue round. Where the policy would only
+take the decision it took before, and the issue came back without a pull
+request of its own merging, nothing is decided again: the press answers
+"Nothing changed", with why workers stopped, and the row becomes "Waiting for
+you" with that reason. Once a pull request did part of the work the same
+decision may be taken a second time, never a third. A direction of your own
+starts afresh.
+
 ## Never an ask
 
 For each of these the hive takes the next automatic step. The steps are a
