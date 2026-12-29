@@ -30,7 +30,8 @@ func (s *Server) stageTrackerSetWorkNext(items []StageTrackerItem, now time.Time
 		if it.Kind != "pr" || it.Simple == nil || it.Simple.Stage != simpleStagePR || it.Simple.NeedsDecision || it.Simple.parked() || it.Work == nil {
 			continue
 		}
-		// Each row gets its own copy: a nested mirror may share the pointer.
+		// Written to a copy, since the pointer may be shared; a row that gains
+		// nothing keeps the pointer it had.
 		work := *it.Work
 		if work.Active {
 			work.Next = s.stageTrackerHeldDraftNext(*it, now)
@@ -43,7 +44,9 @@ func (s *Server) stageTrackerSetWorkNext(items []StageTrackerItem, now time.Time
 				work.WaitingFor = it.PRWait.For
 			}
 		}
-		it.Work = &work
+		if work.Next != it.Work.Next || work.Moving != it.Work.Moving || work.WaitingFor != it.Work.WaitingFor {
+			it.Work = &work
+		}
 	}
 }
 
