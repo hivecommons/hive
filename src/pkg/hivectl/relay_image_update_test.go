@@ -119,8 +119,10 @@ func TestRelayImageUpdateOnceRequestsTheDrain(t *testing.T) {
 }
 
 // Once the relay honours the drain and holds no task, the watcher flags the
-// restart and stops the container, without pulling again: this pass just
-// checked the image when it asked for the drain.
+// restart and stops the container. This pass goes through the ours() branch,
+// so it pulls and re-checks the image before the stop — the
+// re-check-before-restart defence: the container-writable status and control
+// files alone never cause a restart.
 func TestRelayImageUpdateOnceStopsTheDrainedRelay(t *testing.T) {
 	h := newRelayImageUpdateTest(t)
 	h.status(4242, imageUpdateTestRun, false)

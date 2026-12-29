@@ -44,8 +44,9 @@ type Relay struct {
 	// AutoUpdate is the launcher's image auto-update choice (#28142): true
 	// keeps the relay's contributor image current, false pins it, and nil
 	// keeps whatever the launching environment sets (HIVE_RELAY_AUTO_UPDATE),
-	// the behaviour before the choice could be saved. A relay's choice
-	// replaces its hive's, the way its quota reserve does.
+	// the behaviour before the choice could be saved. A set choice replaces
+	// the hive's own; nil does not inherit it — the launching environment's
+	// variable governs, as it does for a relay with no hive-level choice.
 	AutoUpdate *bool `yaml:"auto_update,omitempty" json:"auto_update,omitempty"`
 	// Unknown keeps keys this hivectl does not recognise, so a save never drops
 	// a field a newer hivectl added within the same schema version
