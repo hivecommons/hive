@@ -90,12 +90,18 @@ spec:
           configMap:
             name: acme-dns-knot
             items: [{key: knot.conf, path: knot.conf}]
-        # Created by the operator (README.md); never committed.
+        # Both created by the bootstrap Jobs (README.md); never committed. Knot
+        # loads every *.conf file here, one key per cluster.
         - name: secret
-          secret:
-            secretName: acme-dns-tsig
+          projected:
             defaultMode: 0440
-            items: [{key: tsig-key.conf, path: tsig-key.conf}]
+            sources:
+              - secret:
+                  name: acme-dns-tsig
+                  items: [{key: tsig-key.conf, path: tsig-key.conf}]
+              - secret:
+                  name: acme-dns-tsig-lke
+                  items: [{key: tsig-key.conf, path: tsig-key-lke.conf}]
         # Zone file and timer database. Not persistent on purpose: see README.md.
         - name: storage
           emptyDir: {sizeLimit: 16Mi}

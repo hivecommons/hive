@@ -252,7 +252,7 @@
       return `<div class="${classes}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
         ${typeof stageTrackerRowTabHtml === 'function' ? stageTrackerRowTabHtml(item, ctx) : ''}
         <div class="ham-phone-title">
-          <div class="ham-phone-line">${kindIco}${repoChip}${basePill}${ref}</div>
+          <div class="ham-phone-line">${typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(item, !!extra.subRows) : ''}${kindIco}${repoChip}${basePill}${ref}</div>
           ${titleTag}${title}
         </div>
         <div class="ham-phone-state">
