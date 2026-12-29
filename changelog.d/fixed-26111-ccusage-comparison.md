@@ -1,1 +1,0 @@
-- Token diagnostics and `GET /api/cost/source-diff` now report a comparison error when ccusage cannot list a private Claude session tree or returns no Claude or Copilot sessions despite recorded usage. Copilot comparisons identify the telemetry exports ccusage reads ([#26111](https://github.com/hivecommons/hive/issues/26111)).

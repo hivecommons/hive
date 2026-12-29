@@ -1,1 +1,0 @@
-- A task handed out while the hive restarts is kept: the new process now takes over the leases the old one issued after it booted, instead of telling the relay to stop and giving the issue to another one ([#27725](https://github.com/hivecommons/hive/issues/27725)).
