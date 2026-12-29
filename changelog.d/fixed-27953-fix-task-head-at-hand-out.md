@@ -1,0 +1,1 @@
+- A fix task could be handed out with the commit its pull request had when it was queued, not the current one. The relay then counted a newer commit as the worker's own push, so a report that the worker was blocked or had nothing to push did not hold the current commit and the same pull request was handed out again ([#27953](https://github.com/hivecommons/hive/issues/27953)).

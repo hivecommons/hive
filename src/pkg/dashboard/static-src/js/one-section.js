@@ -549,6 +549,7 @@
       if (typeof stageTrackerCloseMenu === 'function') run(() => stageTrackerCloseMenu(false));
       if (typeof stageTrackerCloseDecisionPop === 'function') run(() => stageTrackerCloseDecisionPop(false));
       if (typeof stageTrackerTrainPopClose === 'function') run(() => stageTrackerTrainPopClose(false));
+      if (typeof stageTrackerProvenanceClose === 'function') run(() => stageTrackerProvenanceClose(false));
       if (typeof closeYourTurnMenu === 'function') run(() => closeYourTurnMenu(false));
       if (typeof hideConfigTooltip === 'function') run(hideConfigTooltip);
       // A question asked from inside Settings is Settings' own.
