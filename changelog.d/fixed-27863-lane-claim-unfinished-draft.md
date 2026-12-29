@@ -1,0 +1,1 @@
+- A role-work lane worker could claim an issue whose unfinished hive draft a relay was meant to finish, report it blocked on that draft, and leave the issue parked until the draft closed; such a claim is now refused ([#27863](https://github.com/hivecommons/hive/issues/27863)).
