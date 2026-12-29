@@ -4122,6 +4122,15 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// consumption survives the reset that erases the live number.
 	s.ObserveBudgetWindow(status)
 
+	s.broadcastStatus(status)
+	if nudgeTracker {
+		s.nudgeStageTracker(status.StatusSeq)
+	}
+	return true
+}
+
+// broadcastStatus sends status to the SSE clients as a full frame.
+func (s *Server) broadcastStatus(status *StatusPayload) {
 	// Hold statusMu through the snapshot: hold moves mutate the published
 	// status under the write lock. The Overview card's dispatch cache may
 	// read a file, so it is refreshed first, outside the lock.
@@ -4132,14 +4141,9 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	s.statusMu.RUnlock()
 	if err != nil {
 		s.logger.Warn("failed to marshal status for SSE", "error", err)
-		return true
+		return
 	}
-
 	s.broadcastFrame(fmt.Sprintf("data: %s\n\n", data))
-	if nudgeTracker {
-		s.nudgeStageTracker(status.StatusSeq)
-	}
-	return true
 }
 
 // AddSystemAlert adds a critical alert visible on the dashboard.
@@ -4660,7 +4664,12 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	// SSE frame is redundant, /api/status and the SSE replay frame must not be
 	// left serving eval-cycle-old liveness (#7526).
 	s.RefreshAgentSnapshot(payload)
+	s.sendAgentStatus(payload)
+}
 
+// sendAgentStatus sends payload, already stamped and in the cached snapshot,
+// as an SSE frame unless a full frame just went out.
+func (s *Server) sendAgentStatus(payload *AgentStatusPayload) {
 	sig := agentRunnersSignature(payload)
 	s.statusMu.Lock()
 	recentFull := time.Since(s.lastFullBroadcast) < agentSkipAfterFullBroadcastS
@@ -4697,7 +4706,12 @@ func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
 	payload.Doctors = s.contributeHub.ClankerDoctors(now)
 	// Refresh the cached snapshot immediately so /api/status stays fresh.
 	s.RefreshAgentSnapshot(payload)
+	s.sendAgentStatusNow(payload)
+}
 
+// sendAgentStatusNow sends payload, already stamped and in the cached
+// snapshot, as a debounced SSE frame.
+func (s *Server) sendAgentStatusNow(payload *AgentStatusPayload) {
 	// Debounce: if a timer is already pending, reset it to fire 200ms from now.
 	// This coalesces rapid activity (e.g., a burst of comments/labels) into one
 	// broadcast, preventing the sidebar from flickering.
@@ -6004,11 +6018,25 @@ func (s *Server) SeedTrendHistory(entries []TrendHistoryEntry) {
 	s.trendHistory = entries
 }
 
-// SetAdvisoryDigest stores the latest advisory digest for SSE broadcast.
+// SetAdvisoryDigest stores the latest advisory digest and puts it into the
+// served status, which the governor publishes before it builds the digest
+// (hivecommons/hive#27873). Copy-on-write, as RefreshAgentSnapshot. The status
+// is sent again under its sequence number, which a client applies, so an open
+// page does not keep the previous digest until the next cycle.
 func (s *Server) SetAdvisoryDigest(digest any) {
 	s.advisoryMu.Lock()
-	defer s.advisoryMu.Unlock()
 	s.advisoryDigest = digest
+	s.advisoryMu.Unlock()
+	s.statusMu.Lock()
+	if s.status == nil {
+		s.statusMu.Unlock()
+		return
+	}
+	patched := *s.status
+	patched.AdvisoryDigest = digest
+	s.status = &patched
+	s.statusMu.Unlock()
+	s.broadcastStatus(&patched)
 }
 
 // GetAdvisoryDigest returns the latest advisory digest.

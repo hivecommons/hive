@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/stallfallback"
 )
 
 // laneReworkReviewLead opens the ask for a head the reviewers sent back. One
@@ -48,9 +49,11 @@ func laneReworkAsk(it StageTrackerItem) string {
 }
 
 // laneReworkReasonIsWait reports a recorded stage reason that names something
-// the pull request waits for (CI, a review), never a worker's job.
+// the pull request waits for (CI, a review, the merge lane), never a worker's
+// job.
 func laneReworkReasonIsWait(reason string) bool {
 	reason = strings.ToLower(strings.TrimSpace(reason))
 	return stageengine.ClassifyCIReason(reason) == stageengine.CIReasonPending ||
-		strings.HasPrefix(reason, "review-gate:") || reason == "contributor-lane:no-verdict"
+		strings.HasPrefix(reason, "review-gate:") || reason == "contributor-lane:no-verdict" ||
+		stallfallback.IsWaitReason(reason)
 }

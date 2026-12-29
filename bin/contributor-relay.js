@@ -10858,6 +10858,10 @@ function handleFixPRInterrupt(msg, hub) {
   preemptInteractiveSession(msg, hub);
 }
 
+function parallelFixProgressFrame(task) { // no model fields: they describe the primary's session, not this child
+  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working' };
+}
+
 // spawnParallelFix runs the fix as a one-shot headless child beside the
 // interactive/headless primary. Its exit is the fix's verdict.
 function spawnParallelFix(msg, hub) {
@@ -10876,12 +10880,21 @@ function spawnParallelFix(msg, hub) {
   const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
   const entry = { task: msg, hub, child: null, mode: 'spawn', startedAt: Date.now() };
   parallelFixes.set(msg.task_id, entry);
+  // The hub takes a fix back when it hears no task_progress for one lease
+  // (15 minutes), so a parallel session reports on the same timer a headless
+  // task does (#7778). A paused session is frozen and reports nothing.
+  const progress = setInterval(() => {
+    if (!parallelFixes.has(msg.task_id) || pausedTasks.has(msg.task_id)) return;
+    sendTo(hub, parallelFixProgressFrame(msg));
+  }, PROGRESS_REPORT_INTERVAL_MS);
+  if (progress.unref) progress.unref();
   let settled = false;
   let timeout = null;
   const finish = (ok, reason, failOpts) => {
     if (settled) return;
     settled = true;
     if (timeout) timeout.clear();
+    clearInterval(progress);
     parallelFixes.delete(msg.task_id);
     pausedTasks.delete(msg.task_id);
     if (entry.released) return;
@@ -14686,6 +14699,13 @@ const PR_ATTRIBUTION_CONFIRMED = 'confirmed';
 const PR_ATTRIBUTION_REFUTED = 'refuted';
 const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 
+// fixTaskMayOpenPR says whether a fix-pr task was allowed to open a pull
+// request: only one that carries another author's work (a reroute or a release)
+// may. Every other fix-pr prompt says "Do not open a new PR".
+function fixTaskMayOpenPR(task) {
+  return Array.isArray(task.fix_prs) && task.fix_prs.some(p => p && p.rerouted_from);
+}
+
 // prAttributionEvidence decides whether PR metadata is consistent with "this
 // task opened it". PURE — it takes the already-fetched metadata, so the rules
 // are testable without a network or a gh binary.
@@ -14705,7 +14725,9 @@ const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 //      known — contributor-agent.sh defaults HIVE_CONTRIBUTOR_USERNAME to the
 //      literal "unknown", which is not a login and must not be compared as one.
 //
-// Anything else is `confirmed`. UNKNOWN is reserved for "we could not look",
+// Anything else is `confirmed`, except that a fix-pr task told not to open a new
+// pull request (see fixTaskMayOpenPR) is refuted for every PR but its target
+// (#27950). UNKNOWN is reserved for "we could not look",
 // and the caller treats it as weaker than the agent's explicit sentinel rather
 // than as a refutation — a lookup failure must not start discarding real PRs.
 //
@@ -14796,6 +14818,15 @@ function prAttributionEvidence(meta, opts) {
     return {
       status: PR_ATTRIBUTION_REFUTED,
       reason: `authored by ${author}, not ${knownLogin}`,
+    };
+  }
+
+  // Another session of this login can open a pull request while this task
+  // runs. A fix-pr task told not to open one did not open it.
+  if (o.task && o.task.kind === FIX_PR_KIND && !fixTaskMayOpenPR(o.task)) {
+    return {
+      status: PR_ATTRIBUTION_REFUTED,
+      reason: 'this fix-pr task pushes to its own pull request and was told not to open a new one',
     };
   }
 
@@ -14936,7 +14967,7 @@ function verifyTaskPR(url, opts) {
     // two kinds of failure are told apart, and the only place it goes is the
     // catch below.
     const raw = execSync(
-      `gh pr view ${shellQuote(url)} --json url,author,createdAt,mergedAt,state,headRefOid,commits`,
+      `gh pr view ${shellQuote(url)} --json url,author,createdAt,mergedAt,state,isDraft,headRefOid,commits`,
       { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] }
     );
     meta = JSON.parse(raw);
@@ -14958,7 +14989,19 @@ function verifyTaskPR(url, opts) {
   if (evidence.status === PR_ATTRIBUTION_CONFIRMED && meta && meta.headRefOid) {
     evidence.headSha = String(meta.headRefOid).trim().toLowerCase();
   }
+  if (evidence.status === PR_ATTRIBUTION_CONFIRMED && yieldsToBlocked(meta, opts)) evidence.yieldsToBlocked = true;
   return evidence;
+}
+
+// yieldsToBlocked says whether a blocked report stands beside this pull
+// request: an issue task's draft is unfinished work, and a pull request that
+// was there before the task started is not one the task opened
+// (hivecommons/hive#27924).
+function yieldsToBlocked(meta, opts) {
+  const o = opts || {};
+  if (!meta || meta.mergedAt || (o.task && o.task.kind === FIX_PR_KIND)) return false;
+  const startedAt = Number(o.taskStartedAt) || 0;
+  return meta.isDraft === true || (startedAt > 0 && Date.parse(meta.createdAt) < startedAt);
 }
 
 // resolveTaskPR turns a pane scrape into the two decisions the completion site
@@ -15021,7 +15064,8 @@ function resolveTaskPR(lines, opts) {
       return { url: candidate, evidence, suppressesVerdict: false };
     }
     console.log(`Detected PR for ${o.taskId || 'task'}: ${candidate}`);
-    return { url: candidate, evidence, suppressesVerdict: true };
+    const verdict = evidence.yieldsToBlocked ? detectCompletionVerdict(lines) : null;
+    return { url: candidate, evidence, suppressesVerdict: !(verdict && verdict.verdict === HIVE_VERDICT_BLOCKED) };
   }
   if (candidates.length > budget) {
     console.warn(`Stopped verifying PR candidates for ${o.taskId || 'task'} after ${budget} refutations; ` +
@@ -19159,6 +19203,12 @@ function handleMessage(data, hub) {
       // #7732: a fresh session. Whatever this hub was asked before it
       // re-authenticated is not a question it is still going to answer.
       hub.readyOutstanding = false;
+      // Parallel fix sessions report before the primary resumes: a new
+      // connection only learns of a fix that way. A later report is judged
+      // against the primary's generation and revoked.
+      for (const entry of parallelFixes.values()) {
+        if (entry.hub === hub) sendTo(hub, parallelFixProgressFrame(entry.task));
+      }
       // Scoped to the hub this task would have been re-asserted TO, so a
       // second, non-active hub authenticating mid-review stays as silent as it
       // was before — it was never going to resume anything either way.
@@ -19797,6 +19847,15 @@ function handleMessage(data, hub) {
         if (assignment.hub !== hub || (msg.task_gen && msg.task_gen !== assignment.task.task_gen)) break;
         dropFixPush(msg.task_id);
         if (stopLentFixBesidePrimary(assignment, 'The hive revoked the lent rework task. Stop working on it; do not push.')) break;
+      }
+      // A parallel fix session is not the current task, so the checks below
+      // would take its revoke for another hub's and leave it running beside
+      // whoever gets the pull request next.
+      const parallel = parallelFixes.get(msg.task_id);
+      if (parallel && parallel.hub === hub && (!msg.task_gen || msg.task_gen === parallel.task.task_gen)) {
+        console.log(`fix-pr ${fixPRLabel(parallel.task)}: the hive revoked it (${sanitizeHubText(msg.reason)}); stopping the parallel fix session`);
+        stopLentFixBesidePrimary({ task: parallel.task, hub }, '');
+        break;
       }
       if (parkedTasks.has(msg.task_id) && parkedTasks.get(msg.task_id).hub === hub) {
         dropParkedTask(msg.task_id, `the hive revoked it (${sanitizeHubText(msg.reason)})`);

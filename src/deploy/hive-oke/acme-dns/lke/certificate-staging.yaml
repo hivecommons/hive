@@ -1,0 +1,14 @@
+# Throwaway STAGING certificate for the LKE cluster. It uses its own Secret in the
+# cert-manager namespace, never hive-hub. Delete both afterwards.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: test-acme-rfc2136-staging
+  namespace: cert-manager
+spec:
+  secretName: test-acme-rfc2136-staging-tls
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt-rfc2136-staging
+  dnsNames:
+    - "*.lke.hive.hivecommons.dev"

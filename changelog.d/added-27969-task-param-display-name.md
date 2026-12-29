@@ -1,0 +1,1 @@
+- A task workflow param can set `display_name`, a readable label of up to 63 characters for its input in the **Run now** form; `name` is still what prompts, the API and trigger tokens use ([#27969](https://github.com/hivecommons/hive/issues/27969)).
