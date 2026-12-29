@@ -2333,7 +2333,7 @@ hivectl relay start acme-opus --count 3     # keep 3 copies running: acme-opus, 
 hivectl relay start acme-opus --count 3 --memory 6g   # at most 6 GiB for each copy it starts; running copies keep theirs
 hivectl relay start acme-opus --quota-guard off   # take work even when quota is low or cannot be read
 hivectl relay start acme-opus --auto-update # save the image auto-update choice for this relay (#28142)
-hivectl relay status acme-opus              # one line: state, task and other held work, isolation, hive
+hivectl relay status acme-opus              # one line: state, task and other held work, isolation, hive, auto-update on if saved
 hivectl relay status acme-opus -o json      # the versioned status object
 hivectl relay status acme-opus -o json --watch   # one JSON object per line, on every change
 hivectl relay list                          # one status line for every running relay, copies included

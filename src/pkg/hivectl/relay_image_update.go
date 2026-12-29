@@ -89,11 +89,12 @@ type relayImageUpdateSnapshot struct {
 	Tasks       json.RawMessage `json:"tasks"`
 }
 
-// readStatus reads the relay's status file. ok is false when it is missing or
-// does not name a run.
+// readStatus reads the relay's status file. ok is false when it is missing, is
+// not a regular file (the container can write there, and a FIFO would block
+// the watcher and so the launch's exit) or does not name a run.
 func (u *relayImageUpdater) readStatus() (relayImageUpdateSnapshot, bool) {
 	var snap relayImageUpdateSnapshot
-	data, err := os.ReadFile(filepath.Join(u.instance.dir, "relay-status.json")) // #nosec G304 -- the instance's own status file
+	data, err := readStagedFile(filepath.Join(u.instance.dir, "relay-status.json"), relayStateFileMaxBytes)
 	if err != nil {
 		return snap, false
 	}

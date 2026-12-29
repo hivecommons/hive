@@ -1541,8 +1541,9 @@ func (p *relayLaunchPlan) launch(ctx context.Context) error {
 	if err := p.checkAdmission(ctx); err != nil {
 		return err
 	}
+	restarting := false
 	for attempt := 0; ; attempt++ {
-		if attempt > 0 {
+		if restarting {
 			// Auto-update restart (#28142): the image watcher stopped the
 			// container to move the relay to a newer image. Clean up has
 			// run, as for any stop; pull the image and run the new one.
@@ -1557,10 +1558,13 @@ func (p *relayLaunchPlan) launch(ctx context.Context) error {
 				return err
 			}
 		}
-		fmt.Fprintf(p.stderr, "=== Hive Contributor Agent (ClankeR) ===\n")
-		fmt.Fprintf(p.stderr, "Backend:  %s\n", p.backend)
-		fmt.Fprintf(p.stderr, "Hub:      %s\n", p.hub)
-		fmt.Fprintf(p.stderr, "\n")
+		if attempt == 0 || restarting {
+			fmt.Fprintf(p.stderr, "=== Hive Contributor Agent (ClankeR) ===\n")
+			fmt.Fprintf(p.stderr, "Backend:  %s\n", p.backend)
+			fmt.Fprintf(p.stderr, "Hub:      %s\n", p.hub)
+			fmt.Fprintf(p.stderr, "\n")
+		}
+		restarting = false
 		err := p.attempt(ctx, signalled)
 		var fallback *relayLaunchFallback
 		if errors.As(err, &fallback) && attempt == 0 {
@@ -1583,6 +1587,7 @@ func (p *relayLaunchPlan) launch(ctx context.Context) error {
 		// restart: loop to pull and run the new image (#28142).
 		if err == nil && p.imageUpdateRestart.Load() {
 			p.imageUpdateRestart.Store(false)
+			restarting = true
 			continue
 		}
 		return err
