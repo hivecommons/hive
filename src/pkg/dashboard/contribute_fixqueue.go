@@ -1775,6 +1775,8 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		ReleaseReason:    msg.ReleaseReason,
 		Reason:           strings.TrimSpace(reason),
 		ModelVersion:     msg.ModelVersion,
+		DifficultyLevel:  msg.DifficultyLevel,
+		DifficultyModel:  msg.DifficultyModel,
 		LentPush:         lentKey != nil,
 	}
 	if blocked {
@@ -2365,12 +2367,14 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	}
 	blocked := lentKey == nil && h.recordFixPRPushDenials(c, msg.TaskID, failedPRs, reason)
 	res := fixRunResult{
-		Outcome:       outcomeFailed,
-		FailureKind:   failureKind,
-		FailureReason: msg.FailureReason,
-		Reason:        reason,
-		ModelVersion:  msg.ModelVersion,
-		LentPush:      lentKey != nil,
+		Outcome:         outcomeFailed,
+		FailureKind:     failureKind,
+		FailureReason:   msg.FailureReason,
+		Reason:          reason,
+		ModelVersion:    msg.ModelVersion,
+		DifficultyLevel: msg.DifficultyLevel,
+		DifficultyModel: msg.DifficultyModel,
+		LentPush:        lentKey != nil,
 	}
 	if blocked {
 		res.Outcome, res.Push = outcomeBlocked, fixPushRefused
