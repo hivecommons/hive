@@ -840,6 +840,7 @@
     }
 
     function renderCustomers() {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('customers-section', 'customers', renderCustomers)) return;
       refreshSectionCardShell('customers-section');
       const host = document.getElementById('customers-panel');
       if (!host) return;

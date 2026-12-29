@@ -71,10 +71,18 @@
             </div>
             <p class="avatar-menu-xp-caption" id="oc-xp-tier-caption">View level changes what you see, never what you may do.</p>
           </div>
+          <button type="button" class="avatar-menu-item theme-mode-toggle" role="menuitemcheckbox" id="oc-one-section-item" data-one-section-toggle data-ux-tier="beginner" data-action="oneSectionToggle" aria-checked="false" title="Show one section at a time instead of one long page">
+            <span>One section at a time</span>
+            <span class="theme-mode-switch" aria-hidden="true"><span class="theme-mode-switch__knob"></span></span>
+          </button>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item" role="menuitem" id="skin-coach-btn" data-action="openSkinCoach" title="Skin Coach: answer four questions and get a proposed look and layer. Nothing applies until you confirm."><span class="nav-chip__icon" aria-hidden="true">✨</span> Coach</button>
           <button type="button" data-ux-tier="beginner" class="avatar-menu-item avatar-menu-item--submenu" role="menuitem" id="oc-skin-btn" data-action="toggleSkinMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-skin-menu" title="Skins — change the look in one click; Skin Studio lives in Settings, Skins"><span class="nav-chip__icon" aria-hidden="true">🎨</span><span class="avatar-menu-item__text" id="oc-skin-btn-label">Skins</span><span class="avatar-menu-item__caret" aria-hidden="true">▾</span></button>
         </div>
       </div>
+      <!-- One section at a time or one long page (js/one-section.js). The
+           same switch is in the Theme and view menu, which is where narrow
+           windows have it. -->
+      <button type="button" class="nav-chip nav-chip--icon nav-chip--action one-section-toggle" id="oc-one-section-btn" data-one-section-toggle data-ux-tier="beginner" data-action="oneSectionToggle" aria-pressed="false" title="Show one section at a time instead of one long page" aria-label="Show one section at a time instead of one long page"><span class="nav-chip__icon" aria-hidden="true">▣</span></button>
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
       <span id="dashboard-custom-style-note" class="nav-chip nav-chip--status nav-chip--neutral dashboard-custom-style-note" style="display:none" role="status"></span>
       <!-- Agent Logs hidden (redundant with per-agent output) -->

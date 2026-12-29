@@ -146,6 +146,12 @@
         setIfChanged(el, typeof stageTrackerSkeletonHtml === 'function' ? stageTrackerSkeletonHtml() : '');
         return;
       }
+      // The monitor is not on screen (js/one-section.js): the counts, "Your
+      // turn" and the toasts stay live, the rows are drawn when it is shown.
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('activity-monitor-section', 'tracker', () => renderStageTracker())) {
+        oneSectionTrackerCounts(d, nowMs, !!data || countRefresh);
+        return;
+      }
       const f = _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       if (typeof stageTrackerTerminalEvents === 'function') stageTrackerTerminalEvents(nowMs);
       const stages = d.stages || [];

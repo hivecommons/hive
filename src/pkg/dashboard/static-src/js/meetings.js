@@ -342,6 +342,7 @@
     }
 
     function renderMeetings() {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('meetings-section', 'meetings', renderMeetings)) return;
       const host = document.getElementById('meetings-panel');
       if (!host) return;
       let html = '';

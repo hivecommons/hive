@@ -243,8 +243,8 @@
         }
         _cachedContributors = data.contributors;
         _contributorsLoaded = true;
-        renderContributorFilters(_cachedContributors);
-        renderContributors(_cachedContributors);
+        const draw = () => { renderContributorFilters(_cachedContributors); renderContributors(_cachedContributors); };
+        if (!(typeof oneSectionDefer === 'function' && oneSectionDefer('contributors-section', 'contributors', draw))) draw();
         updateContributorBadge(data.contributorPool);
       } catch (e) {
         if (requestID !== _contributorFetchID) return;

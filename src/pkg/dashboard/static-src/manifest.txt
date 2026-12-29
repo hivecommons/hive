@@ -58,6 +58,7 @@ css/skin-layout.css
 css/variables.css
 css/skins.css
 css/form-factors.css
+css/one-section.css
 glue/style-close-body-open.html
 js/skin-boot.js
 js/auth-headers.js
@@ -65,6 +66,7 @@ js/reader.js
 js/boot.js
 js/dashboard-prefs.js
 js/experience-boot.js
+js/one-section-boot.js
 js/section-boot.js
 js/form-factors.js
 js/skin-engine.js
@@ -213,6 +215,7 @@ js/tracker-view-pin.js
 js/tracker-reload-place.js
 js/section-size.js
 js/page-place.js
+js/one-section.js
 js/scroll-stabilizer.js
 js/inception.js
 js/subscription-gauge.js

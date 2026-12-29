@@ -182,6 +182,17 @@
         + '</div>';
     }
 
+    // Pure: a run that is over.
+    function runIsFinished(run) { return !!run && !!((run.outcome && run.outcome !== 'active') || run.status === 'finished' || run.waiting_on === 'none'); }
+    // The Runs count in the left menu, also while the section is away.
+    function runsSidebarBadgeSync(runs) {
+      const el = document.getElementById('runs-sidebar-badge');
+      if (!el) return;
+      const active = Array.isArray(runs) ? runs.filter(run => !runIsFinished(run)).length : 0;
+      el.style.display = active ? 'inline-flex' : 'none';
+      if (Array.isArray(runs)) el.textContent = active;
+    }
+
     function renderRuns(runs) {
       const el = document.getElementById('runs');
       const badge = document.getElementById('runs-summary-badge');
@@ -1444,6 +1455,15 @@
       return `<div class="gov-stat${owner ? ' wh-clickable' : ''}"${action} title="${escapeHtml(tip)}"><div class="label">${label}</div><div class="val${cls}">${escapeHtml(val)}</div></div>`;
     }
 
+    // The Governor count in the left menu, from the status frame alone: also
+    // called while the section is not on screen (js/one-section.js).
+    function governorSidebarBadgeSync(data) {
+      if (!data || !data.actionableNow) return;
+      const now = data.actionableNow, gov = data.governor || {};
+      const issues = Number(now.issues ?? gov.issues ?? 0) || 0, prs = Number(now.prs ?? gov.prs ?? 0) || 0;
+      setSidebarPairBadge(document.getElementById('governor-sidebar-badge'), issues, prs, 'actionable: ' + issues + ' issues / ' + prs + ' PRs');
+    }
+
     function renderGovernor(gov, cadenceMatrix, data) {
       const el = document.getElementById('governor');
       const isStarting = !gov.active && !gov.mode;
@@ -1461,7 +1481,7 @@
       const govIssueQueue = Number(gov.issues ?? issueCount) || 0;
       const govPrQueue = Number(gov.prs ?? prCount) || 0;
       const govPressure = govIssueQueue + govPrQueue;
-      if (data && data.actionableNow) setSidebarPairBadge(document.getElementById('governor-sidebar-badge'), issueCount, prCount, 'actionable: ' + issueCount + ' issues / ' + prCount + ' PRs');
+      governorSidebarBadgeSync(data);
       const fallbackGovEquations = overviewKPIGovernorFallbackEquations(data, issueCount, prCount);
       const issueEquation = sharedActionable.issueEquation || fallbackGovEquations.issueEq;
       const prEquation = sharedActionable.prEquation || fallbackGovEquations.prEq;
