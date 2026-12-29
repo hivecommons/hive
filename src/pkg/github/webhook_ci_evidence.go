@@ -338,7 +338,7 @@ func upsertActivityCheck(list []PRActivityCheck, check PRActivityCheck) []PRActi
 		if !sameCheckIdentity(list[i], check) {
 			continue
 		}
-		if checkBefore(check, list[i]) {
+		if olderCheck(check, list[i]) {
 			return list
 		}
 		list[i] = check
@@ -351,6 +351,17 @@ func upsertActivityCheck(list []PRActivityCheck, check PRActivityCheck) []PRActi
 // an observation without a time is never older.
 func checkBefore(a, b PRActivityCheck) bool {
 	return a.Since != nil && b.Since != nil && a.Since.Before(*b.Since)
+}
+
+// olderCheck reports whether a gives way to b, another observation of the same
+// check. GitHub's ids rise with each run, so they decide between two runs: an
+// older run can finish last. Time decides between observations of one run, or
+// when an id is missing.
+func olderCheck(a, b PRActivityCheck) bool {
+	if a.ID > 0 && b.ID > 0 && a.ID != b.ID {
+		return a.ID < b.ID
+	}
+	return checkBefore(a, b)
 }
 
 // sameCheckIdentity matches two runs of one check by kind, name and

@@ -8,6 +8,7 @@ css/auth.css
 css/agent-state.css
 css/tracker.css
 css/tracker-native-queue.css
+css/tracker-provenance.css
 css/agent-fields.css
 css/governor.css
 css/advisory-lifecycle.css
@@ -144,6 +145,7 @@ js/tracker-pr-group.js
 js/nav-count-delta.js
 js/tracker-preparation.js
 js/tracker-train-pop.js
+js/tracker-provenance.js
 js/tracker-sort-progress.js
 js/tracker-sort-starred.js
 js/disclosure.js

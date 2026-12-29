@@ -6770,6 +6770,8 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// rewards below; the raw msg.PRURL is never trusted directly again.
 			verifiedPR := ""
 			var prDetail ghpkg.PRVerification
+			// What the worker itself said, before any pull request is counted.
+			reportedVerdict := normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, "")
 			if completedTask != nil {
 				prDetail = h.verifyReportedPRForTask(completedTask, msg.PRURL, s.contributor.profile.GitHubUsername)
 				// #25717: a relay that opened the PR with the hive's App
@@ -6778,10 +6780,11 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// #19985: an older PR of the contributor's that the relay
 				// scraped from the agent's output is not this task's work.
 				prDetail = h.dropUnrelatedReportedPR(completedTask, prDetail, msg.PRURL, s.contributor.profile.GitHubUsername, taskIssuedAt)
+				prDetail = dropPRBesideBlocked(completedTask, prDetail, reportedVerdict, taskIssuedAt)
 				// A task told to finish an earlier task's draft is credited
 				// with that pull request, whoever opened it.
 				prDetail, msg.PRURL = h.acceptFinishedDraftPR(completedTask, prDetail, msg.PRURL, s.contributor.profile.GitHubUsername,
-					normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, ""))
+					reportedVerdict)
 				// #17300: the scan ledger has usually not seen a PR the relay
 				// just opened with its own token, so record the verified PR
 				// before the revoke below decides whether the claim is kept.
@@ -6847,14 +6850,20 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					// read; wsHeartbeatTimeout is 90s, so a slow GitHub could
 					// push a perfectly healthy contributor to `Stale` in the
 					// fleet view for the sake of a PR-body edit.
-					go h.reconcilePRAttribution(msg.PRURL, s.contributor)
-					// Same detachment, same reasoning: make the PR↔issue link
-					// durable so the claim ledger and the issue list see the
-					// dispatched issue as covered (hivecommons/hive#14763).
+					// Both calls rewrite the PR's description, so they run one
+					// after the other in one goroutine: side by side, the later
+					// write dropped the earlier one (hivecommons/hive#27925).
+					// The second makes the PR↔issue link durable so the claim
+					// ledger sees the issue as covered (hivecommons/hive#14763).
+					var linkTask *WSTaskAssign
 					if completedTask != nil {
 						taskCopy := *completedTask
-						go h.linkReportedPRToIssue(&taskCopy, msg.PRURL, s.contributor.profile.GitHubUsername)
+						linkTask = &taskCopy
 					}
+					go func(prURL, username string, contributor *ContributorConnection) {
+						h.reconcilePRAttribution(prURL, contributor)
+						h.linkReportedPRToIssue(linkTask, prURL, username)
+					}(msg.PRURL, s.contributor.profile.GitHubUsername, s.contributor)
 					// Draft-first (hivecommons/hive#22937): the verified
 					// completion is the contributor's "done", so a draft PR
 					// on a draft_first repo is marked ready for review now.
@@ -6890,6 +6899,13 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// always wins; with none, recognized no-work and routing outcomes
 			// are honoured while unknown values remain idle for compatibility.
 			verdict := normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, verifiedPR)
+			// A draft is unfinished work: a worker that left one and reported
+			// blocked did not ship (hivecommons/hive#27924). The draft stays
+			// the issue's pull request; only the verdict and its booking change.
+			blockedOnDraft := verifiedPR != "" && blockedBesideDraft(completedTask, prDetail, reportedVerdict)
+			if blockedOnDraft {
+				verdict = completionVerdictBlocked
+			}
 			// The relay itself reported an idle; the hub's own reclassifications
 			// below may demote other verdicts to idle and keep their own booking.
 			relayIdle := verdict == completionVerdictIdle
@@ -7046,7 +7062,12 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					// instantly re-offered in a tight loop). #3987: a no_work_needed
 					// verdict additionally books the durable offer-suppression
 					// verdict (see markTaskCompletedVerdict).
-					h.markTaskCompletedVerdictKeySignal(completedTask.identityKey(), verifiedPR,
+					bookedPR := verifiedPR
+					if blockedOnDraft {
+						// A booked pull request would erase the blocked record.
+						bookedPR = ""
+					}
+					h.markTaskCompletedVerdictKeySignal(completedTask.identityKey(), bookedPR,
 						verdict, s.contributor.profile.GitHubUsername, verdictReason,
 						msg.CompletionSignal)
 				}
