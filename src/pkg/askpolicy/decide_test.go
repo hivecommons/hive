@@ -482,6 +482,29 @@ func TestSharedCIFailureIsOneProblem(t *testing.T) {
 	}
 }
 
+// TestBaseRedWaitNamesTheTracker: a pull request red only because its base
+// branch is waits for that branch, naming the tracker that holds the fix the
+// same way the shared-CI wait does. While it waits the next step is never a
+// re-run or a fix lane, whatever was tried, and it never counts as stuck.
+func TestBaseRedWaitNamesTheTracker(t *testing.T) {
+	f := with(readyPR(TrustHive), func(f *Facts) { f.CI, f.BaseRed, f.SharedCIFixRef = CIRed, true, "#12" })
+	spent := StepsSpent()
+	spent[StepEscalate] = DefaultEscalateLimit
+	for _, tried := range []Tried{nil, spent} {
+		o := Resolve(f, tried)
+		if o.State != StateOutsideWait || o.Step == nil || o.Step.Kind != StepWait || o.Asks() {
+			t.Fatalf("base branch red with tried=%v: %+v, want an outside wait", tried, o)
+		}
+		if line := o.Line(); !strings.Contains(line, "its base branch is red") || !strings.Contains(line, "#12") {
+			t.Fatalf("the wait must say the base is red and name what tracks the fix: %q", line)
+		}
+	}
+	plain := with(readyPR(TrustHive), func(f *Facts) { f.CI, f.BaseRed = CIRed, true })
+	if line := Resolve(plain, nil).Line(); !strings.Contains(line, "its base branch is red") || strings.Contains(line, "#") {
+		t.Fatalf("a base-red wait with no tracker named must not name one: %q", line)
+	}
+}
+
 // TestStuckSaysWhatWasTriedInPlainWords: a stuck row lists steps as a person
 // would say them, with a count only where the hive kept one.
 func TestStuckSaysWhatWasTriedInPlainWords(t *testing.T) {

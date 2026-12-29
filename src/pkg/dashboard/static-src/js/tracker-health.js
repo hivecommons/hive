@@ -85,7 +85,7 @@
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'releasing'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -99,6 +99,9 @@
       else if (blocked) said = 'blocked';
       else if (o.checking) said = 'checking';
       else if (o.temporary && state.stage === 'Review') said = 'fix pushed';
+      // A claim nobody is seen working on (simple.claim, hivecommons/hive#27807).
+      else if (state.claim === 'waiting') said = 'waiting';
+      else if (state.claim === 'releasing') said = 'releasing';
       else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
       const hover = o.line || state.why || '';

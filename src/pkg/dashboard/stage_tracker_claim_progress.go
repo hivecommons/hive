@@ -88,6 +88,9 @@ type StageTrackerClaimProgress struct {
 	ReleaseAt *time.Time `json:"release_at,omitempty"`
 	// Text is the one line the caption and the hover carry.
 	Text string `json:"text"`
+	// reporting: the holder's relay reported on the task after it took this
+	// claim. person: a person holds it (claimProgressFacts.person).
+	reporting, person bool
 }
 
 // claimProgressFacts is what the hub knows about one contributor claim.
@@ -111,6 +114,7 @@ func claimProgressOf(f claimProgressFacts, now time.Time) *StageTrackerClaimProg
 		out.LastSign = f.signKind
 	}
 	out.Started = f.hasPR || out.LastSignAt != nil
+	out.reporting, out.person = out.LastReportAt != nil && f.report.After(f.claimedAt), f.person
 	ago := func(t time.Time) string { return stageTrackerShortDuration(now.Sub(t)) }
 	reported := ""
 	if out.LastReportAt != nil {

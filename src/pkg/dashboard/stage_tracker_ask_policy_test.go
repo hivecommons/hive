@@ -299,6 +299,56 @@ func TestPullRequestRowsUnderTheRule(t *testing.T) {
 	}
 }
 
+// TestBaseRedRowNamesTheSharedCITracker: a row that waits for its base branch
+// names the `[shared-ci]` tracker the head's failure is filed under, from the
+// incident the stage engine recorded or the standing deferral
+// (hivecommons/hive#27774).
+func TestBaseRedRowNamesTheSharedCITracker(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: testConfigForAskPolicy()}
+	row := func(edit func(*StageTrackerItem)) StageTrackerItem {
+		it := StageTrackerItem{Kind: "pr", Repo: "acme/repo", Number: 5, Head: "abc123", hiveAuthored: true,
+			CIActivity: &StageTrackerActivity{Head: "abc123", State: "failing", ChecksTotal: 90, ChecksFailed: 1, ChecksFailing: []string{"zizmor"}},
+			Simple:     &StageTrackerSimple{Stage: simpleStagePR, Fact: simpleFactRed}}
+		if edit != nil {
+			edit(&it)
+		}
+		return it
+	}
+	for _, tc := range []struct {
+		name string
+		it   StageTrackerItem
+	}{
+		{"the stage engine recorded the incident", row(func(it *StageTrackerItem) { it.Reason = "shared-ci-incident:42" })},
+		{"the standing deferral names it", row(func(it *StageTrackerItem) {
+			it.baseRedWait = "Waiting for v6 to be green again: zizmor fails there too."
+			it.Deferral = &StageTrackerDeferral{Head: "abc123", Incident: 42}
+		})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &StageTrackerResponse{Items: []StageTrackerItem{tc.it}}
+			s.stageTrackerApplyAskPolicy(resp)
+			o := resp.Items[0].Simple.Outcome
+			if o == nil || o.State != string(askpolicy.StateOutsideWait) || o.Step != string(askpolicy.StepWait) {
+				t.Fatalf("outcome = %+v, want an outside wait", o)
+			}
+			if !strings.Contains(o.Line, "its base branch is red (#42)") {
+				t.Fatalf("the wait must say the base is red and name the tracker: %q", o.Line)
+			}
+		})
+	}
+
+	// A base-red wait with no tracker to name waits all the same, naming nothing.
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{row(func(it *StageTrackerItem) {
+		it.baseRedWait = "Waiting for v6 to be green again: zizmor fails there too."
+	})}}
+	s.stageTrackerApplyAskPolicy(resp)
+	o := resp.Items[0].Simple.Outcome
+	if o == nil || o.State != string(askpolicy.StateOutsideWait) || !strings.Contains(o.Line, "its base branch is red") || strings.Contains(o.Line, "#") {
+		t.Fatalf("a base-red wait with no tracker named = %+v, line %q", o, o.Line)
+	}
+}
+
 func TestOwnerQuestionIsReadFromItsMarkersOnly(t *testing.T) {
 	for in, want := range map[string]string{
 		"A reviewer handed this to a person: decision needed: should every kick allow X?": "should every kick allow X?",

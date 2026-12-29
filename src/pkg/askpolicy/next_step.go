@@ -278,7 +278,13 @@ func (s Settings) obstacleOfPR(f Facts) obstacle {
 		}
 		return obstacle{why: why, steps: []StepKind{StepWait}}
 	case f.BaseRed:
-		return obstacle{why: whyBaseRed, steps: []StepKind{StepWait}}
+		// The base-red wait names what tracks the fix the same way the
+		// shared-CI wait does, so the row never waits on nothing named.
+		why := whyBaseRed
+		if ref := strings.TrimSpace(f.SharedCIFixRef); ref != "" {
+			why += " (" + ref + ")"
+		}
+		return obstacle{why: why, steps: []StepKind{StepWait}}
 	case (f.CI == CIRed || f.CI == CICancelled) && (f.FlakyOnly || f.CI == CICancelled):
 		return obstacle{why: whyCIFlaky, steps: with(StepRerunCI)}
 	case f.CI == CIRed:
