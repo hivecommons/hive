@@ -20,11 +20,11 @@
     function stageTrackerFlowNetGauge(produced, merged, minutes, last) {
       const known = produced.value != null && merged.value != null;
       const net = known ? Math.round((produced.value - merged.value) * STAGE_TRACKER_FLOW_HOUR_MINUTES / minutes) : 0;
-      const [mark, state] = Math.abs(net) <= STAGE_TRACKER_FLOW_NET_FLAT_PER_HOUR ? ['▬', 'flat'] : net > 0 ? ['▲', 'filling'] : ['▼', 'draining'];
+      const [mark, state, sign] = Math.abs(net) <= STAGE_TRACKER_FLOW_NET_FLAT_PER_HOUR ? ['▬', 'flat', ''] : net > 0 ? ['▲', 'filling', '+'] : ['▼', 'draining', '-'];
       const hours = Math.min(produced.series.length, merged.series.length);
       const opened = produced.series.slice(produced.series.length - hours);
       const landed = merged.series.slice(merged.series.length - hours);
-      return { word: 'Net', value: known ? (net > 0 ? '+' : '') + net + '/h' : null, mark: known ? mark : '',
+      return { word: 'Net', value: known ? (net > 0 ? '+' : '') + net + '/h' : null, mark: known ? mark : '', state: known ? state : '', sign: known ? sign : '',
         series: opened.map((v, i) => v - landed[i]),
         what: (known ? '(' + state + '), ' : '') + 'produced minus merged per hour; positive means the board is filling, negative means it is draining',
         from: known ? 'Produced ' + produced.value + ' and merged ' + merged.value + ' in ' + last : '', list: 'Per hour', off: '' };
@@ -76,8 +76,37 @@
       }).join('');
     }
 
+    // Pure: the Throughput menu row's badge, from the same four gauges:
+    // produced/moving/merged and net's sign, none while flat. null when the
+    // payload has no flow block.
+    function stageTrackerFlowBadge(d) {
+      if (!d || !d.flow) return null;
+      const [produced, moving, merged, net] = stageTrackerFlowGauges(d);
+      const counts = [produced, moving, merged].map(g => g.value);
+      const shown = counts.map(v => (v == null ? '–' : v));
+      return {
+        text: shown.join('/') + (net.sign ? ' ' + net.sign : ''),
+        zero: counts.every(v => !v),
+        title: 'Produced / moving / merged: ' + (net.from ? net.from.toLowerCase() : 'not all known yet') + ', ' + shown[1] + ' moving now.\nNet '
+          + (net.value == null ? 'not known yet' : net.value + ' (' + net.state + ')') + ': + means the board is filling, - means it is draining.',
+      };
+    }
+
+    // Hidden until the first payload, as the menu's other x/y badges are.
+    // Also called while the monitor is away (js/one-section.js).
+    function stageTrackerRenderFlowBadge(d) {
+      const el = document.getElementById('throughput-sidebar-badge');
+      const badge = stageTrackerFlowBadge(d);
+      if (!el || !badge) return;
+      el.hidden = false;
+      if (el.textContent !== badge.text) el.textContent = badge.text;
+      el.title = badge.title;
+      el.toggleAttribute('data-zero', badge.zero);
+    }
+
     // Called on every payload, beside the health line.
     function stageTrackerRenderFlow(d) {
+      stageTrackerRenderFlowBadge(d);
       const el = document.getElementById('activity-monitor-flow');
       if (!el) return;
       const html = stageTrackerFlowHtml(d);

@@ -2293,6 +2293,10 @@ a screen reader hears the same text.
   It compares issues opened with pull requests merged, so an issue closed without a pull request does not lower it.
   A dash when either number is not known.
 
+The **Throughput** row of the left menu shows the same numbers as one badge, `produced/moving/merged` and the sign of Net:
+`24/30/43 -` is draining, `43/30/24 +` is filling, and no sign is flat.
+It changes with the gauges, whichever section is open, and stays hidden until the first payload.
+
 Produced, Merged and Net draw 24 hourly points; Moving draws samples taken at least 15 minutes apart. A dash means the hive does not know the number yet, never zero.
 
 One dot in the attention colour marks the gauge that is off, and its hover says why:

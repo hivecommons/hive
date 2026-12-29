@@ -11,9 +11,9 @@ const read = f => fs.readFileSync(path.join(__dirname, 'static-src', f), 'utf8')
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const plain = v => JSON.parse(JSON.stringify(v));
 
-function load(el) {
+function load(el, badge) {
   const sparks = [];
-  const ctx = { esc, sparks, document: { getElementById: id => (id === 'activity-monitor-flow' ? el || null : null) },
+  const ctx = { esc, sparks, document: { getElementById: id => ({ 'activity-monitor-flow': el, 'throughput-sidebar-badge': badge }[id] || null) },
     renderSparkline: (_, series, opts) => { sparks.push({ series, opts }); return '<span class="sparkline"></span>'; } };
   vm.createContext(ctx);
   vm.runInContext(read('js/tracker-health.js') + '\n' + read('js/tracker-flow.js'), ctx);
@@ -102,6 +102,39 @@ test('Net is unknown when either count is, and its line keeps zero in scale', ()
   const line = ctx.sparks[ctx.sparks.length - 1];
   assert.deepEqual(plain(line.series), [-1, -3, -8]);
   assert.deepEqual([line.opts.min, line.opts.max, line.opts.color], [-8, 0, 'var(--muted)']);
+});
+
+test('the Throughput menu badge is the gauges\' numbers and the sign of Net', () => {
+  const ctx = load();
+  const badge = (produced, moving, merged) => ctx.stageTrackerFlowBadge({ health: { moving }, flow: { window_minutes: 60, produced, merged } });
+  const flat = vm.runInContext('STAGE_TRACKER_FLOW_NET_FLAT_PER_HOUR', ctx);
+  assert.equal(badge(24, 30, 43).text, '24/30/43 -');
+  assert.equal(badge(43, 30, 24).text, '43/30/24 +');
+  assert.equal(badge(10 + flat, 30, 10).text, 10 + flat + '/30/10', 'flat adds no sign');
+  assert.equal(badge(11 + flat, 30, 10).text, 11 + flat + '/30/10 +', 'one past the gauge\'s own threshold');
+  assert.equal(badge(24, 30, 43).title, 'Produced / moving / merged: produced 24 and merged 43 in the last hour, 30 moving now.\nNet -19/h (draining): + means the board is filling, - means it is draining.');
+  assert.equal(badge(24, undefined, 43).text, '24/–/43 -');
+  const partial = badge(24, 30, undefined);
+  assert.equal(partial.text, '24/30/–');
+  assert.match(partial.title, /Net not known yet:/);
+  assert.equal(badge(0, 0, 0).zero, true);
+  assert.equal(badge(0, 1, 0).zero, false);
+  assert.equal(ctx.stageTrackerFlowBadge(null), null);
+  assert.equal(ctx.stageTrackerFlowBadge({ health: { moving: 3 } }), null);
+});
+
+test('the menu badge stays hidden until the first payload and follows every one, the monitor open or away', () => {
+  const attrs = { 'data-zero': '' };
+  const el = { hidden: true, textContent: '', title: '', toggleAttribute(name, on) { if (on) attrs[name] = ''; else delete attrs[name]; } };
+  const ctx = load(null, el);
+  ctx.stageTrackerRenderFlow({});
+  assert.equal(el.hidden, true);
+  ctx.stageTrackerRenderFlow(payload());
+  assert.deepEqual([el.hidden, el.textContent, 'data-zero' in attrs], [false, '12/48/9 +', false]);
+  ctx.stageTrackerRenderFlowBadge(payload({ flow: { produced: 0, merged: 0 }, health: { moving: 0 } }));
+  assert.deepEqual([el.textContent, 'data-zero' in attrs], ['0/0/0', true]);
+  assert.match(read('js/one-section.js'), /function oneSectionTrackerCounts\([^]*?stageTrackerRenderFlowBadge\(d\);/);
+  assert.ok(read('html/sidebar.html').includes('<span class="oc-nav-text">Throughput</span><span id="throughput-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden></span></a>'));
 });
 
 // The real card header, built open and collapsed.
