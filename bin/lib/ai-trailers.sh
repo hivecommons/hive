@@ -13,10 +13,10 @@
 #     (CONTRIBUTING.md, "Multi-author and agent PRs": never add a bot
 #     Signed-off-by).
 #   - attribution: a Co-authored-by or Assisted-by naming a tool or a model,
-#     or a line that is only a "Generated with <tool>" footer. CONTRIBUTING.md
-#     welcomes these, so they are matched only when the operator sets
-#     HIVE_AGENT_STRIP_AI_COAUTHORS (AI_TRAILER_COAUTHORS_ENV) to true, 1, on
-#     or yes. Unset, they pass untouched.
+#     or a line that is only a "Generated with <tool>" footer. Whether a
+#     repository takes these is its own rule, so they are matched only when
+#     the operator sets HIVE_AGENT_STRIP_AI_COAUTHORS
+#     (AI_TRAILER_COAUTHORS_ENV) to true, 1, on or yes. Unset, they pass untouched.
 # A tool is known by its exact name (AI_TRAILER_TOOL_NAMES), a Claude model
 # name (AI_TRAILER_MODEL_NAME_RE), its own address (AI_TRAILER_TOOL_ADDRESSES)
 # or its GitHub account in a noreply address (AI_TRAILER_TOOL_LOGINS). A person

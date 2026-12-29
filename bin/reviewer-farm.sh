@@ -146,8 +146,8 @@ ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 source "$ROOT_DIR/bin/lib/lane-claims.sh"
 
 # The agent's own commit attribution (hivecommons/hive#26730). By default it
-# stays as the host has it: CONTRIBUTING.md welcomes a Co-authored-by naming
-# an agent. With HIVE_AGENT_STRIP_AI_COAUTHORS on, Claude Code gets the keys
+# stays as the host has it: whether a Co-authored-by naming an agent is
+# accepted is the target repository's rule. With HIVE_AGENT_STRIP_AI_COAUTHORS on, Claude Code gets the keys
 # that turn its commit trailer and pull request footer off on its command
 # line, because a local worker's settings file is not the hive's to write:
 # agent_attribution_args fills AGENT_ATTRIBUTION_ARGS with them for a claude

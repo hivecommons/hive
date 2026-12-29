@@ -142,10 +142,10 @@ so base-branch history a merge brought in and somebody else's cherry-picked
 commit do not refuse the push: the worker cannot amend a commit that already
 landed.
 
-**Agent co-authors are welcome by default.** CONTRIBUTING.md says an
-`Assisted-by:` or `Co-authored-by:` agent trailer is welcome and is never read
-as a sign-off, so the hooks and the lent push leave a `Co-authored-by:` or
-`Assisted-by:` naming a tool, and a "Generated with" footer, untouched.
+**The hooks leave agent co-authors alone by default.** Whether a repository
+accepts them is its own rule (this one does not, see CONTRIBUTING.md), so the
+hooks and the lent push leave a `Co-authored-by:` or `Assisted-by:` naming a
+tool, and a "Generated with" footer, untouched.
 `HIVE_AGENT_STRIP_AI_COAUTHORS=true` (also `1`, `on`, `yes`; off by default)
 in the worker's environment makes them treat those lines like the sign-off:
 removed at commit time, refused at push and lent push. With it on, a local
@@ -215,10 +215,10 @@ Coding CLIs credit themselves by default: Claude Code adds
 - **Pull request check.** "Sign-off survives the squash"
   (`src/scripts/check-squash-signoff-attribution.sh`) fails a commit that
   carries a `Signed-off-by:` naming an AI tool or a model beside a real one
-  (`tool-signoff`); before, the real sign-off was enough for it to pass. Agent
-  co-authors are not judged. `AI_TRAILER_CHECK_MODE=warn` or `fail` makes the
-  check report them too, for a repository that runs its workers with
-  `HIVE_AGENT_STRIP_AI_COAUTHORS` on.
+  (`tool-signoff`); before, the real sign-off was enough for it to pass. This
+  repository also sets `AI_TRAILER_CHECK_MODE=fail`, so the check fails an AI
+  tool's co-author line too; run workers that contribute here with
+  `HIVE_AGENT_STRIP_AI_COAUTHORS` on. Unset, agent co-authors are not judged.
 
 Two kinds of line always match: a `Co-authored-by:` whose name or address
 identifies an AI tool (a tool's own address such as `noreply@anthropic.com`,

@@ -45,7 +45,7 @@
 #     in a Co-authored-by trailer anywhere in the PR.
 #   * A commit authored by an agent (bot identity) passes the same way: it
 #     needs a represented human's Signed-off-by (the owner/dispatcher); an
-#     Assisted-by or Co-authored-by agent trailer is allowed and never read as
+#     Assisted-by or Co-authored-by agent trailer is never read as
 #     a sign-off.
 #   * Still rejected: a bot's own Signed-off-by standing in for a human, and a
 #     sign-off whose address is tied to no commit author, PR author or
@@ -226,11 +226,17 @@ done
 # the worker git hooks use; it names AI coding tools and models only, so a
 # hive lane's own bot sign-off beside its owner's is still accepted.
 #
-# An agent `Co-authored-by` or `Assisted-by` is welcome (CONTRIBUTING.md,
-# "Multi-author and agent PRs") and is not judged. A repository that turned
-# HIVE_AGENT_STRIP_AI_COAUTHORS on for its workers can have this check report
-# them too: AI_TRAILER_CHECK_MODE=warn annotates, `fail` makes them a failure.
-# Unset or `off` (the default) says nothing about them.
+# An agent `Co-authored-by` or `Assisted-by` is judged only when the
+# repository asks for it: AI_TRAILER_CHECK_MODE=warn annotates, `fail` makes them a failure.
+# Unset or `off` (the default) says nothing about them. This repository runs
+# with `fail`: Tide lets GitHub compose the squash message from every commit,
+# so a line on any one of them lands.
+#
+# Both modes read merge commits too, and a commit AUTHORED under a tool's own
+# address: GitHub turns the author into a `Co-authored-by` on the squash
+# whatever the message says (the squash of #26674 got its line that way, from
+# a merge commit). GitHub accounts of agents (Copilot) are not judged as
+# authors; only the addresses in AI_TRAILER_TOOL_ADDRESSES are.
 ai_trailer_mode=$(printf '%s' "${AI_TRAILER_CHECK_MODE:-off}" | lower)
 ai_trailer_lib="$SCRIPT_DIR/../../bin/lib/ai-trailers.sh"
 ai_trailer_ready=0
@@ -244,6 +250,10 @@ if [ "$ai_trailer_ready" -eq 1 ] && { [ "$ai_trailer_mode" = "warn" ] || [ "$ai_
   while IFS= read -r sha; do
     [ -n "$sha" ] || continue
     at_lines=$(git log -1 --format=%B "$sha" | ai_trailer_lines attribution)
+    if _ai_trailer_in "$(git log -1 --format=%ae "$sha")" "$(printf '%s' "$AI_TRAILER_TOOL_ADDRESSES" | lower)"; then
+      at_lines="${at_lines:+${at_lines}
+}author $(git log -1 --format='%an <%ae>' "$sha")"
+    fi
     [ -n "$at_lines" ] || continue
     while IFS= read -r at_line; do
       [ -n "$at_line" ] || continue
@@ -257,9 +267,27 @@ if [ "$ai_trailer_ready" -eq 1 ] && { [ "$ai_trailer_mode" = "warn" ] || [ "$ai_
     done <<EOF_AT
 $at_lines
 EOF_AT
-  done < <(git rev-list --no-merges "${base_ref}..${head_ref}" ${landed_excludes[@]+"${landed_excludes[@]}"})
+  done < <(git rev-list "${base_ref}..${head_ref}" ${landed_excludes[@]+"${landed_excludes[@]}"})
   if [ "$ai_trailer_found" -eq 1 ] && [ "$ai_trailer_mode" = "fail" ]; then
-    echo "This repository set AI_TRAILER_CHECK_MODE=fail: remove the agent Co-authored-by, Assisted-by and \"Generated with\" lines above and push again." >&2
+    cat >&2 <<'EXPLAIN_AI'
+
+This repository does not land credit lines for AI tools. The squash merge
+copies them from every commit above onto the protected branch, where they
+cannot be removed. Fix it while the branch is still writable:
+
+  * On the last commit: git commit --amend, delete the Co-authored-by,
+    Assisted-by or "Generated with" line, and keep your Signed-off-by.
+  * On an older commit: git rebase -i --rebase-merges <base branch>, mark the
+    commit "reword" (for a merge commit, change "merge -C" to "merge -c"), and
+    delete the line.
+  * On a line that says "author": the commit was written under the tool's own
+    address. Make it yours: git commit --amend --reset-author -s
+  * Then: git push --force-with-lease
+
+To stop it coming back, set "attribution": {"commit": "", "pr": ""} in the
+Claude Code settings, or HIVE_AGENT_STRIP_AI_COAUTHORS=true for a hive worker.
+Co-authored-by lines for people are welcome and are not affected.
+EXPLAIN_AI
     ai_trailer_failed=1
   fi
 fi
@@ -514,7 +542,7 @@ Fix it now, while the branch is still writable:
         git commit --amend -s --no-edit
         git push --force-with-lease
   * A commit an agent authored for you: add YOUR Signed-off-by (the human who
-    owns or dispatched it); keep any Assisted-by or Co-authored-by agent trailer.
+    owns or dispatched it). An agent trailer is never a sign-off.
   * A bot's commit you started your branch from (a hive candidate branch, a
     closed hive PR): make it yours. On that commit run
         git commit --amend --reset-author -s
