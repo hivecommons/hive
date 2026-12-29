@@ -1049,6 +1049,7 @@
     }
 
     function renderKnowledge() {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('knowledge-section', 'knowledge', renderKnowledge)) return;
       refreshSectionCardShell('knowledge-section');
       renderPublicKnowledgeControls();
       const panel = document.getElementById('knowledge-panel');
