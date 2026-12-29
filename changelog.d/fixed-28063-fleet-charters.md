@@ -1,0 +1,1 @@
+- The Fleet page now shows each hive's effective charter and whether it came from the spoke or a hub override. Owners and hub admins can also see who set the override ([#28063](https://github.com/hivecommons/hive/issues/28063)).

@@ -132,6 +132,19 @@ type WSFixPR struct {
 	LentPush bool   `json:"lent_push,omitempty"`
 	HeadRepo string `json:"head_repo,omitempty"`
 	HeadRef  string `json:"head_ref,omitempty"`
+	// headUnread says the head could not be read at hand-out, so HeadSHA may
+	// be older than the PR's head was then (hivecommons/hive#28094).
+	headUnread bool
+}
+
+// handedFixHead is the head the task running it was handed. An item noted by
+// neither HandedHead nor HeadUnread was recorded by a hub from before
+// NoteHandOut, whose record holds that head in HeadSHA.
+func handedFixHead(it fixqueue.Item) string {
+	if it.HandedHead != "" || it.HeadUnread {
+		return it.HandedHead
+	}
+	return it.HeadSHA
 }
 
 // fixPRInstruction is the prompt shipped with a fix-pr task.
@@ -969,6 +982,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 			// longer waits for a turn in the round-robin.
 			h.rotationRelayForget(target)
 			h.logPushedFix(target, msg)
+			h.recordPushedFix(target, msg)
 		}
 		if first == nil {
 			first = &msg
@@ -1277,9 +1291,11 @@ func (h *ContributeWSHub) refreshFixHeads(d *fixqueue.Dispatch) {
 		if err != nil && !fixPRReadDeferred(err) {
 			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's head; the task goes out with the queued one", "pr", items[i].Key(), "error", err)
 		}
-		if head := strings.TrimSpace(pr.GetHead().GetSHA()); head != "" {
+		head := strings.TrimSpace(pr.GetHead().GetSHA())
+		if head != "" {
 			items[i].HeadSHA = head
 		}
+		items[i].HeadUnread = head == ""
 	}
 	d.Items = items
 }
@@ -1314,7 +1330,7 @@ func (h *ContributeWSHub) sendFixTaskFor(c *ContributorConnection, d *fixqueue.D
 			// other item carries the author its enqueueing path knew, or the
 			// stage record's, so the rework run record can name whose PR this
 			// dispatch reworked.
-			Author: nonEmpty(it.Author, it.RerouteFrom)}
+			Author: nonEmpty(it.Author, it.RerouteFrom), headUnread: it.HeadUnread}
 		if it.Cause.Check != "" {
 			pr.FailingChecks = []string{it.Cause.Check}
 		}
@@ -1347,6 +1363,11 @@ func (h *ContributeWSHub) sendFixTaskFor(c *ContributorConnection, d *fixqueue.D
 	if lent && len(prs) == 1 {
 		h.markFixTaskLent(c, d.ID, &prs[0])
 	}
+	// prs is built from d.Items in order.
+	for i, pr := range prs {
+		d.Items[i].HandedHead, d.Items[i].HeadUnread = pr.HeadSHA, pr.headUnread
+	}
+	h.fixQueue().NoteHandOut(d.ID, d.Items)
 	h.recordFixTask(owner, c.session, d)
 	priority := taskPriorityInterrupt
 	if d.Mode == fixqueue.ModeBoundary {
@@ -1750,7 +1771,7 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		}
 		dispatchedAt = d.At
 		for _, it := range d.Items {
-			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number, HeadSHA: it.HeadSHA, Author: nonEmpty(it.Author, it.RerouteFrom), RerouteFrom: it.RerouteFrom, ReleasedToQueue: it.ReleasedToQueue})
+			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number, HeadSHA: handedFixHead(it), headUnread: it.HeadUnread, Author: nonEmpty(it.Author, it.RerouteFrom), RerouteFrom: it.RerouteFrom, ReleasedToQueue: it.ReleasedToQueue})
 		}
 	}
 	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
@@ -1921,6 +1942,32 @@ func (h *ContributeWSHub) recordFixTaskFinished(c *ContributorConnection, taskID
 	h.auditRelay(c, agentaudit.AuditRelayFixTaskFinished, task, kv...)
 }
 
+// recordPushedFix records a fix task pushed to c outside a `ready` the way
+// the `ready` answer records one it ships: the relay_task_assigned audit row,
+// the connection's task count, the "picked up" activity row and the log line
+// (hivecommons/hive#27874).
+func (h *ContributeWSHub) recordPushedFix(c *ContributorConnection, msg WSMessage) {
+	if c == nil || c.profile == nil {
+		return
+	}
+	c.mu.Lock()
+	c.auditTasks++
+	role, cli, model := c.role, c.cliBackend, c.model
+	effort, effortSource, adv := c.reasoningEffort, c.reasoningEffortSource, c.advisor()
+	c.mu.Unlock()
+	h.auditRelay(c, agentaudit.AuditRelayTaskAssigned,
+		&WSTaskAssign{TaskID: msg.TaskID, Repo: msg.Repo, Number: msg.Number},
+		"generation", msg.TaskGen, "kind", msg.Kind, "mcp", false)
+	desc := assignDesc(msg.Kind, fmt.Sprintf("%s#%d", msg.Repo, msg.Number), msg.Title, msg.TaskID)
+	h.addActivity(c.profile.GitHubUsername, "picked up", role, cli, model, effort, effortSource, desc, adv)
+	h.logger.Info("[contribute-ws] task assigned",
+		"username", c.profile.GitHubUsername,
+		"task", msg.TaskID,
+		"repo", msg.Repo,
+		"number", msg.Number,
+	)
+}
+
 // activityFixAttemptFinished is the feed action for a fix-pr task the relay
 // reported done (hivecommons/hive#23086).
 const activityFixAttemptFinished = "finished fix attempt"
@@ -1940,7 +1987,7 @@ func (h *ContributeWSHub) adoptInFlightFixTask(c *ContributorConnection, taskID 
 		}
 		prs := make([]WSFixPR, 0, len(d.Items))
 		for _, it := range d.Items {
-			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number, URL: it.URL, HeadSHA: it.HeadSHA, Title: it.Title})
+			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number, URL: it.URL, HeadSHA: handedFixHead(it), headUnread: it.HeadUnread, Title: it.Title})
 		}
 		if len(prs) == 1 {
 			// hivecommons/hive#25022: a lent task keeps saying so.

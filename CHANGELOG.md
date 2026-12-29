@@ -11,6 +11,74 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.466.0)
+
+### Added
+
+- Where GitHub refuses the hive's App a CI re-run because it has no write access to Actions, the hive asks the repository's own `ci-rerun-request.yml` workflow for it, instead of sending workers to a flaky test or asking the owner. On by default and only where that workflow exists; `auto_merge.ci_rerun.request_workflow: false` turns it off ([#27894](https://github.com/hivecommons/hive/issues/27894)).
+- PRs by model: each judged model now shows its score on the page, in the color of its verdict, with the figure it must be above to be Good. Before, the score was only in the tooltip, and nothing on the row could be compared with the baseline. (#27994)
+- Settings → Review Gate → Scanner lane and the new admin MCP operation `scanner.dedupe_findings` can turn `scanner.act_on_dedupe_findings` on or off, so letting the hive close verified duplicates no longer needs an edit of the config file ([#28019](https://github.com/hivecommons/hive/issues/28019)).
+- The spoke dashboard now exports `dashboard.requests` and `dashboard.request.duration` over OpenTelemetry, labelled only by method, route pattern and status class, so latency regressions, 5xx bursts and refused sign-ins show up in a metrics pipeline; its request spans and these metrics keep working when the request log cannot be opened, where tracing used to switch off silently ([#28025](https://github.com/hivecommons/hive/issues/28025)).
+
+### Fixed
+
+- The ClankeR autoscaler now keeps enough scanner and reviewer replicas for busy workers when idle relays dilute utilisation, and skips finished items on idle workers when counting active work ([#27827](https://github.com/hivecommons/hive/issues/27827)).
+- A rework task pushed to a connected relay left no `relay_task_assigned` audit row, no "picked up" activity entry and no `task assigned` log line, so the record did not show who was given the pull request; it is now recorded like any other hand-out ([#27874](https://github.com/hivecommons/hive/issues/27874)).
+- The readiness probe (`/api/readyz`) no longer reports Ready while the crux sidecar runtime is unreachable ([#28024](https://github.com/hivecommons/hive/issues/28024)). A sidecar outage sustained past a one-minute grace window (so `CRUX_SUPERVISE=child` restart blips do not flap the pod) now withdraws the pod from Service endpoints instead of leaving a functionally agent-dead hive receiving traffic; `/api/health` semantics and sidecar-less deployments are unchanged.
+- When a scanner worker reported a pull request as superseded, the hive freed it before it had checked the report, so a relay could be given the same commit in between. The pull request now stays with the worker until the report is recorded ([#28029](https://github.com/hivecommons/hive/issues/28029)).
+- The forge PR stage pass no longer logs a warning on every cycle for a change request that merged or closed between the enumeration snapshot and its label write ([#28032](https://github.com/hivecommons/hive/issues/28032)). The automerge sweep runs on its own ticker and can land a merge inside that window; the stage pass now reads the closed change request as no work to do instead of a failed label write, so a merged forge PR stops generating repeated `forge PR stages: label not applied` warnings until the next enumeration drops it.
+
+## 2026-12-29 (v6.465.1)
+
+### Changed
+
+- Activity monitor: the lit chevron of every stage shows the face of whoever is on the row, or whom it waits for, "Claimed · waiting" included. Its badge tells a ClankeR worker, a contributor's relay, a hive agent and a person apart; a session under somebody's login wears the person badge. (#27918)
+- "Sign-off survives the squash" now fails a pull request to this repository whose commits credit an AI tool (`Co-authored-by:`, `Assisted-by:` or a "Generated with" line) or are written under a tool's own address, merge commits included, and says how to fix each one. A Tide squash copies those lines onto the release branch, where they cannot be removed. Hive workers now leave those lines out by default, on every launch path; `HIVE_AGENT_STRIP_AI_COAUTHORS=false` turns that off. A person's `Co-authored-by:` is not affected ([#28004](https://github.com/hivecommons/hive/issues/28004)).
+- **Merge lanes keep moving on a busy base ([#28017](https://github.com/hivecommons/hive/issues/28017)).** A lane pass that meets a destination lock another lane holds now waits up to 5 seconds per pull request, and 30 seconds per pass, instead of dropping the pull request until its next pass, and reads it again under the lock before it admits anything. The commit limit of `auto_merge.merge_train.skip_disjoint_refresh` is now a setting, `auto_merge.merge_train.skip_disjoint_max_base_commits`, with the previous limit of 10 as its default.
+
+### Fixed
+
+- An agent that asks a maintainer for the same decision again no longer files another parked issue when the ask names no file: if it cites at least two of the same issues or pull requests as its lane's earlier parked issue, it is added there as a comment ([#28007](https://github.com/hivecommons/hive/issues/28007)).
+
+### Security
+
+- The shell-aware command guard (`hive-bob-guard`) now checks interactive Claude agents as well as Bob, including wrapped commands and literal credential paths in command text and file-tool inputs. Hive protects Claude's settings link and restores the settings and credential links on relaunch if the agent's `.claude` directory was deleted, and a repository's own Claude settings can no longer turn the guard off with `disableAllHooks` or a shell prefix ([#27900](https://github.com/hivecommons/hive/issues/27900)).
+
+## 2026-12-29 (v6.465.0)
+
+### Added
+
+- A pull request made red by a flaky test gets its failed jobs re-run once by itself, and a new workflow, `ci-rerun-request.yml`, re-runs a pull request's red CI run on request, at most twice per run. The hive's GitHub App needs no write access to Actions for either. Repository variables `HIVE_CI_FLAKE_RERUN=off` and `HIVE_CI_RERUN_REQUEST=off` turn them off ([#27894](https://github.com/hivecommons/hive/issues/27894)).
+
+### Fixed
+
+- **The ccusage comparison can read private agent transcripts ([#26111](https://github.com/hivecommons/hive/issues/26111)).** ccusage ran as the hive server, was refused on every agent's private transcript tree and reported zero usage. It now runs once per tree as that tree's owner, with a minimal environment and an overall time limit. `GET /api/cost/source-diff` gains `tree_runs[]`: the trees read, the trees that failed and why, and whether the comparison is complete. A tree that was not read, or where ccusage found nothing and Hive found sessions, is an error instead of zero usage. Totals and budget input are unchanged.
+- A role-work lane worker could claim an issue whose unfinished hive draft a relay was meant to finish, report it blocked on that draft, and leave the issue parked until the draft closed; such a claim is now refused ([#27863](https://github.com/hivecommons/hive/issues/27863)).
+- `blocked` comes off an issue when the pull request it waits on merges or closes, not at the next sweep; a blocked issue's menu has "Unblock"; and the sentence that says what it waits for is no longer cut inside a clause. (#27866)
+- An informational Sentinel notice on a trusted author's pull request no longer asks for a security sign-off, and no longer keeps a fixer from its red checks. Only a finding that blocks the merge asks. A review whose verdict is that a person decides asks the reviewer's own question, whole and with its risk, has both buttons, and never reads "passed". (#27866)
+- An issue is no longer marked `blocked` on the pull request that closes it, and a pull request no longer reads "hold" because its issue is held or blocked. (#27866)
+- Activity monitor rows: a "Why you" line never stands without its buttons; a security sign-off is asked in Review, also on a draft, and offers no merge there; a draft no longer reads "checking"; a pull request that only needs a re-run the hive may not start says so and is offered to no worker; a closed issue, or one the text only mentions among others, is not shown as the row's issue; the age has the time of the last activity under it; a read that failed asks a person only after it has failed for 30 minutes. (#27866)
+- A ClankeR reviewer worker whose token is mounted outside `~/.config/hive/reviewer-token`, as in the pods `bin/clanker-worker-k8s.sh` generates, can now deliver its reviews: `bin/reviewer-farm.sh` tells the review turn which file holds the token instead of removing the path, which left the turn with "no reviewer token" after a full review ([#27875](https://github.com/hivecommons/hive/issues/27875)).
+- Hub auto-upgrade no longer rolls the hub after every merge ([#27896](https://github.com/hivecommons/hive/issues/27896)). Each roll makes hosted dashboards answer 500 until the new pod is up, so an automatic roll now waits until the hub has been running for 30 minutes (`HIVE_HUB_UPGRADE_COOLDOWN_SECONDS`, negative disables); the Upgrade button still rolls at once.
+- The dashboard shows Bob 2.x usage again: the Bobcoins each agent's tasks record are read from Bob's task store, shown on the agent card, agent page and Cost panel, and counted against the Bob coin budget ([#27968](https://github.com/hivecommons/hive/issues/27968)).
+- A hive no longer files an `unclassified_error_repeated` self-report when its write-back gate paces a run of identical notices: the burst hold now logs at info, and the stale gate-proposal and filed-for-help close sweeps log content-layer holds at debug ([#27992](https://github.com/hivecommons/hive/issues/27992)).
+
+## 2026-12-29 (v6.464.0)
+
+### Added
+
+- **The contributor relay can now route each task's model by its difficulty instead of only by rotation ([#27901](https://github.com/hivecommons/hive/issues/27901)).** Set `AGENT_MODEL_DIFFICULTY` to a level-to-model map such as `simple=haiku,medium=sonnet,complex=opus` and every headless dispatch is rated from the hub's complexity tier, the issue's labels and its title, then runs on the mapped model once the hive confirms it accepts it; a titled task with no stronger signal rates `medium`, and a task with nothing to rate from, an unmapped level and a model the hive refuses or cannot confirm all fall back to the current model (the `AGENT_MODEL_ROTATION` entry, or the backend default), and an explicit `AGENT_MODEL` or an interactive session is never rerouted. The chosen level and model are reported on the run's frames (`difficulty_level`, `difficulty_model`) so a reviewer sees why.
+
+### Fixed
+
+- The stall fallback no longer asks a person about a pull request that waits on a shared-CI incident or a red base branch, and the adjudicator's all-clear now removes its `needs-human` when only a check outside branch protection is red. Only the hive's own comments can now mark a pull request as waiting on a shared-CI incident (hivecommons/hive#27868).
+- A reviewer farm worker whose review was ended by a new commit could freeze on a busy machine, keeping the pull request and taking no more work while still showing as online; it now releases the claim and reads the lane again ([#27942](https://github.com/hivecommons/hive/issues/27942)).
+- The bead synthesizer no longer warns when a bead is archived or removed while a synthesis cycle is still working on it; there is nothing left to mark, so hives stop self-reporting it as an unclassified error. Other failed marker writes still warn. ([#27956](https://github.com/hivecommons/hive/issues/27956))
+- The kick log for an IBM Bob agent now uses Bob's own record of the conversation. The record was looked up by a field Bob leaves empty, so every Bob kick log was the terminal scrollback instead ([#27984](https://github.com/hivecommons/hive/issues/27984)).
+- PRs by model: hovering the **Baseline** line (first pass and effectiveness) now shows a short explanation instead of the full verdict rule, which was too long to read and got cut off. A **?** next to it opens a help page with a worked example. (#27985)
+- One worker's report that it could not push to a pull request's branch took the pull request away from every relay and asked the owner, even when the author's own relay was connected and could push it. Another login's report no longer withholds the fix from a relay that can push, and the owner is not asked while the author's relay is connected ([#27988](https://github.com/hivecommons/hive/issues/27988)).
+- `bin/hivectl-bootstrap.sh`, which the `just contribute-*` commands use, now deletes the Hive images it pulled earlier and no longer needs, and no longer leaves a copy of `hivectl` in `bin/.hivectl-bootstrap.*` each time, so a contributor's disk does not fill up ([#27990](https://github.com/hivecommons/hive/issues/27990)).
+
 ## 2026-12-29 (v6.463.1)
 
 ### Changed

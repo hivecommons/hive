@@ -21,7 +21,7 @@ func TestStageTrackerMergeQueueSaysWhoHoldsTheRefreshSlot(t *testing.T) {
 		fact string
 	}{
 		{"no ticket", func(*StageTrackerItem) {}, ""},
-		{"it holds the slot", func(it *StageTrackerItem) { it.Preparation = ticket(preparationRoleOwner, preparationStateCurrent) }, simpleFactRefreshing + "v6"},
+		{"it holds the slot", func(it *StageTrackerItem) { it.Preparation = ticket(preparationRoleOwner, preparationStateCurrent) }, "getting the latest v6"},
 		{"a ticket for another head says nothing", func(it *StageTrackerItem) { it.Preparation = ticket(preparationRoleOwner, "unverified") }, ""},
 		{"a waiting ticket is not the slot", func(it *StageTrackerItem) { it.Preparation = ticket(preparationRoleWaiting, preparationStateCurrent) }, ""},
 		{"waiting for a slot", func(it *StageTrackerItem) {

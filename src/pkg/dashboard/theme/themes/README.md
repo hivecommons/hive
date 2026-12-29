@@ -22,8 +22,10 @@ Fields:
   `--duration-*`.
 - `light_tokens` (optional): token overrides emitted in the same light-mode
   selector used by the dashboard (`body.light-mode`). When a preset omits
-  `light_tokens`, the base `tokens` map is emitted for light mode too, so a
-  dark-only theme keeps its own palette instead of falling back to Hive Light.
+  `light_tokens`, light mode uses a palette derived from the base `tokens`:
+  a dark theme gets a derived light palette (surfaces, lines and text mixed
+  toward the accent), while a `dark: false` theme keeps its own `tokens` for
+  light mode and gets a derived dark palette in `:root`.
 - `fonts.ui` / `fonts.mono`: CSS font stacks. Use system fonts or openly hosted
   fonts; do not bundle proprietary font files here.
 - `background` (optional): `image` (`https:` or bounded `data:` URI), `position`,
@@ -49,11 +51,18 @@ tokens:
   "--text": "#f8fafc"
   "--text-muted": "#94a3b8"
   "--brand": "#f4c75f"
+  "--accent": "#f4c75f"
   "--status-info": "#7dd3fc"
 fonts:
   ui: "Inter, ui-sans-serif, system-ui"
   mono: "'SF Mono', monospace"
 ```
+
+After adding or editing a preset, run `make skin-shots-css` from the repository
+root and commit the files it changes under
+`src/pkg/dashboard/webstatic/testdata/skins/`; the committed CSS sidecars must
+match the theme or CI fails (`TestCommittedSidecarsAreGenerated` in
+`pkg/dashboard/skin/gencss`).
 
 Legacy dashboard variables remain accepted for existing user themes but are
 deprecated for new presets. During CSS compilation, a deprecated token also sets

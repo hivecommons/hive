@@ -1,1 +1,0 @@
-- PRs by model: hovering the **Baseline** line (first pass and effectiveness) now shows a short explanation instead of the full verdict rule, which was too long to read and got cut off. A **?** next to it opens a help page with a worked example. (#27985)

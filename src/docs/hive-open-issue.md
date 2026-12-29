@@ -1204,10 +1204,16 @@ counts toward the high-confidence pair or the component stream, and every
 request that is not itself a decision park still never folds into a parked
 issue.
 
+When neither the repeated ask nor that parked issue names a file, the same
+exception matches on the issues and pull requests they cite instead: two or
+more shared references fold the ask into the parked issue as a comment
+([#28007](https://github.com/hivecommons/hive/issues/28007)).
+
 Every consolidated result also carries `consolidated_reason`: `subject` (a
 canonical title match on a human-filed issue), `file_set` (an exact file-set
-twin) or `component:<path>` (a same-component fold on `<path>`), so the agent
-can tell a true twin from a shared-path fold.
+twin), `shared_refs` (a repeated owner ask that cites the same items) or
+`component:<path>` (a same-component fold on `<path>`), so the agent can tell a
+true twin from a shared-path fold.
 
 Every fold is also auditable
 ([#24287](https://github.com/hivecommons/hive/issues/24287)): besides the
