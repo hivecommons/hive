@@ -40,16 +40,6 @@ func (s *Server) openFixAttempt(repo string, number int, head, login, model stri
 	})
 }
 
-// dropFixAttempt takes back the turn just opened on head: no worker had it.
-func (s *Server) dropFixAttempt(repo string, number int, head string) {
-	s.stageStoreOrShared().EditFixAttempts(stagelabels.Key(s.canonicalLaneRepo(repo), number), func(l []stagelabels.FixAttempt) []stagelabels.FixAttempt {
-		if n := len(l); n > 0 && l[n-1].Outcome == "" && l[n-1].Head == head {
-			return l[:n-1]
-		}
-		return l
-	})
-}
-
 // closeFixAttempt records what login reported on head: on the turn it opened,
 // or as a turn of its own when the hive did not see it start.
 func (s *Server) closeFixAttempt(repo string, number int, head, login, outcome, note string, now time.Time) {

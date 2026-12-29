@@ -1236,7 +1236,7 @@ func stageTrackerEnsureDelegate(it *StageTrackerItem, row StageTrackerSimple) {
 		return
 	}
 	d := *it.DecisionNeeded
-	d.Options = append([]StageTrackerDecisionOption{decisionDelegateOption(false, "The hive decides under its policy, or says why it leaves it to you")}, d.Options...)
+	d.Options = append(slices.Clone(d.Options), decisionDelegateOption(false, "The hive decides under its policy, or says why it leaves it to you"))
 	it.DecisionNeeded = &d
 }
 

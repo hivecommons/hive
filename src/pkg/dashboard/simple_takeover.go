@@ -67,7 +67,8 @@ func (s *Server) prTakeoverLimit() (limit int, on bool) {
 	return s.deps.Config.HubView().EffectivePRTakeoverLimit()
 }
 
-// prRetryPause is the pause before the round-th offer that has one.
+// prRetryPause is the pause before the round-th offer that has one: from
+// hub.pr_wait_recheck, doubling up to hub.pr_retry_pause_max.
 func (s *Server) prRetryPause(round int) time.Duration {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return config.HubConfig{}.PRRetryPause(round)
