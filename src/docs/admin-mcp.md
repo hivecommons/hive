@@ -1839,8 +1839,10 @@ only.
   the steps it otherwise takes itself (re-running cut-off CI, sending a pull
   request back to be rebased or to get CI green); turning it back on is named
   as widening.
-  The preview does not check that the GitHub App has Actions
-  write, which the re-runs need.
+  `ci_rerun_request_workflow` (on by default) lets the hive ask the
+  repository's `ci-rerun-request.yml` workflow for a re-run its App may not
+  make. The preview does not check that the GitHub App has Actions
+  write or that the repository has that workflow; the re-runs need one of them.
 - **Entries you do not name are kept.** The endpoint replaces each list and
   map it is sent, so the preview reads the current settings and sends the
   merged whole value. It shows every change before and after.
