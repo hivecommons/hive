@@ -48,7 +48,11 @@ func TestFixTaskForAFailedCheckSurvivesTheApproval(t *testing.T) {
 	}
 }
 
-// A new head, or checks that finished, still end such a task.
+// A new head, or checks that finished, still end such a task. In production
+// the stage pass reports from the reviewed record on every pass while its
+// reason still waits on a check (resolveNudge's reviewedWaitsOnCheck,
+// pkg/github/automerge — TestResolveNudgeReportsFromReviewedOnEveryPass
+// drives it); leaveRework stands in for that report here.
 func TestFixTaskForAFailedCheckEndsWhenTheWaitIsOver(t *testing.T) {
 	for _, tc := range []struct{ name, head, reason string }{
 		{"new head", "def", "check-pending"},

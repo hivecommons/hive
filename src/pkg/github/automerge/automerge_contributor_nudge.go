@@ -1076,15 +1076,18 @@ func (c *Engine) withdrawNudge(ctx context.Context, store *stagelabels.Store, ke
 // check, or the check it waits on runs on a newer head. The checks
 // finished, so the task ends and its push key is revoked instead of
 // waiting out the worker's lease, which let a worker push a new head over
-// a green or reviewed one (review of hivecommons/hive#27141). The stage
-// pass notes its activity — the PR's own head — before it calls this, so
-// the head-move report is judged against the head the pass just saw, not
-// the one the pass before it did.
+// a green or reviewed one (review of hivecommons/hive#27141). A PR that
+// sits at Reviewed for a check that still runs is reported on every pass
+// too (reviewedWaitsOnCheck below): the sink kept a failed-check fix task
+// there when the reviewers approved the head, and only the report lets it
+// see the wait end. The stage pass notes its activity — the PR's own head
+// — before it calls this, so the head-move report is judged against the
+// head the pass just saw, not the one the pass before it did.
 func (c *Engine) resolveNudge(ctx context.Context, rec stagelabels.Record, had bool, next stagelabels.Stage, obs stageObservation) {
 	if c.contributorNudge == nil || !had {
 		return
 	}
-	if rec.Stage != stagelabels.ReturnedToContributor && !leftReviewPendingAfterPendingCheck(rec, next, obs) {
+	if rec.Stage != stagelabels.ReturnedToContributor && !leftReviewPendingAfterPendingCheck(rec, next, obs) && !reviewedWaitsOnCheck(rec, next) {
 		return
 	}
 	c.contributorNudge.Resolve(ctx, obs.Owner, obs.Repo, obs.Number)
@@ -1130,6 +1133,25 @@ func leftReviewPendingAfterPendingCheck(rec stagelabels.Record, next stagelabels
 		return true
 	}
 	return hop.Head != "" && obs.HeadSHA != "" && !strings.EqualFold(obs.HeadSHA, hop.Head)
+}
+
+// reviewedWaitsOnCheck reports that rec sits at stage Reviewed for a reason
+// that still waits on a check — the state the sink kept a failed-check fix
+// task at (fixRunsForFailedCheck in the dashboard hub) when the reviewers
+// approved the head while its other checks still ran. resolveNudge reports
+// from there on every pass, so the sink sees the wait end — a new head, or
+// a reason that no longer waits on a check — and ends the task, revoking
+// its push key, instead of the task riding out the worker's lease and
+// pushing over a head the reviewers already approved (the risk
+// hivecommons/hive#27141 fixed; review of hivecommons/hive#27794). rec is
+// the record the pass started from, so the pass that ends the wait still
+// reads the reason that earned the keep and reports; the sink reads the
+// record the pass has already written, whose reason or head ends the keep.
+// A move back to 072 is not reported: the PR is the contributor's again
+// and the nudge path owns its queue entry.
+func reviewedWaitsOnCheck(rec stagelabels.Record, next stagelabels.Stage) bool {
+	return rec.Stage == stagelabels.Reviewed && next != stagelabels.ReturnedToContributor &&
+		cistatus.ReasonAwaitsCheck(rec.Reason)
 }
 
 // TrustedHuman071MarkerPrefix opens the one comment a trusted human author
