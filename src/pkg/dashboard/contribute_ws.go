@@ -2119,6 +2119,14 @@ type ContributeWSHub struct {
 	// commit after a newer one. Taking the snapshot under this lock means the
 	// last save to commit always carries the newest feed.
 	activitySaveMu sync.Mutex
+	// activitySaves tracks the in-flight saveActivity goroutines addActivity
+	// spawns, so Close can drain them before the hub's data directory goes
+	// away. The save is fire-and-forget otherwise: a save launched by the last
+	// feed append of a test raced the framework's t.TempDir removal and failed
+	// the test with "TempDir RemoveAll cleanup: directory not empty" (the
+	// saveActivity MkdirAll/CreateTemp recreating the contributors dir
+	// mid-removal) — same shape as the fixPushChecks drain below.
+	activitySaves sync.WaitGroup
 	// absorbedReconnects counts flaps collapsed by absorbReconnectFlapLocked
 	// (kubestellar/hive#5151), so a contributor bouncing stays countable after its
 	// feed rows stop being written. Guarded by activityMu alongside activity itself.
@@ -2775,7 +2783,14 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict st
 	}
 	h.activityMu.Unlock()
 	if h.asyncActivitySave {
-		go h.saveActivity()
+		// Counted from the spawn, not inside the goroutine, so Close's drain
+		// (h.activitySaves.Wait) can never miss a save that has not been
+		// scheduled yet — the exact shape of the TempDir race this exists for.
+		h.activitySaves.Add(1)
+		go func() {
+			defer h.activitySaves.Done()
+			h.saveActivity()
+		}()
 	} else {
 		h.saveActivity()
 	}
@@ -8142,6 +8157,10 @@ func (h *ContributeWSHub) Close() {
 	// Let rework records still waiting on their GitHub push check (#25017)
 	// land before the hub, and its data directory, go away.
 	h.fixPushChecks.Wait()
+	// Same contract for the activity feed's async saves: an append's
+	// fire-and-forget saveActivity must not still be writing into the
+	// contributors dir after Close returns.
+	h.activitySaves.Wait()
 	h.flushRelayRejected()
 	if h.server != nil {
 		if stopper, ok := h.server.StageExecutor().(interface{ Stop() }); ok {
