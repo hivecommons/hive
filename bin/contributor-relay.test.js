@@ -23,6 +23,7 @@ const ompBackend = require('./omp-backend.js');
 // messaging, tmux launch/restart) still go through loadRelay(), which itself
 // requires this same module.
 const paneClassifier = require('./lib/pane-classifier.js');
+const { difficultyModelFor } = require('./lib/task-difficulty.js');
 
 // Set for the whole run, not just during module load: the relay checks it at
 // CALL time in sleepMs() to skip its busy-wait, and the restart paths sleep for
@@ -26672,14 +26673,14 @@ function difficultyRelay({ difficulty = 'simple=small-model,medium=mid-model,com
   return { relay, hub, sent };
 }
 
-function runOneHeadlessTask(relay, task) {
+function runOneHeadlessTask(relay, task, admitted = difficultyModelFor(task, relay.difficultyModels())?.model) {
   // Mirror task_assign before dispatching directly: the assignment answers
-  // the hub's ready and carries its refusals via the non-enumerable _hub.
+  // the hub's ready, and the hub accepts the mapped model unless told otherwise.
   const hub = relay.getHubs()[0];
   hub.readyOutstanding = false;
   Object.defineProperty(task, '_hub', { value: hub });
   relay.setCurrentTask(task);
-  relay.runHeadlessTask(task);
+  relay.runHeadlessTask(task, admitted);
   const calls = relay.__execFileCalls;
   const last = calls[calls.length - 1];
   assert.ok(last, 'a headless child was spawned');
@@ -26727,9 +26728,9 @@ test('#27901 without rotation the next ready and unrated task use the backend de
 test('#27901 back-to-back routes preserve the backend default across deferred work', () => {
   const { relay } = difficultyRelay({ rotation: '' });
   try {
-    relay.applyDifficultyModelForTask({ title: 'Rewrite the scheduler' });
+    relay.applyDifficultyModelForTask({ title: 'Rewrite the scheduler' }, 'big-model');
     assert.strictEqual(relay.progressModelFields().model, 'big-model');
-    relay.applyDifficultyModelForTask({ title: 'Fix a typo' });
+    relay.applyDifficultyModelForTask({ title: 'Fix a typo' }, 'small-model');
     assert.strictEqual(relay.progressModelFields().model, 'small-model');
     relay.restoreDifficultyModel();
     assert.strictEqual(relay.progressModelFields().model, undefined);
@@ -26756,20 +26757,37 @@ test('#27901 an unrated task and an unmapped level fall back to the rotation mod
   } finally { teardown(relay); }
 });
 
-test('#27901 a model the hub refused is never difficulty-routed onto a task', () => {
-  const { relay, hub, sent } = difficultyRelay();
-  try {
-    // The hub refused big-model for this relay (model_not_accepted on ready).
-    if (!hub.refusedModels) hub.refusedModels = new Set();
-    hub.refusedModels.add('big-model');
-    const task = { task_id: 'diff-4', task_gen: 1, kind: 'issue', repo: 'o/r', number: 10, title: 'Refactor everything', labels: ['architecture'] };
-    runOneHeadlessTask(relay, task);
-    const argv = relay.__execFileCalls[relay.__execFileCalls.length - 1].args;
-    assert.ok(!argv.includes('big-model'), `a refused model is not routed onto the task: ${JSON.stringify(argv)}`);
-    const complete = sent.filter(m => m.type === 'task_complete').at(-1);
-    assert.strictEqual(complete.difficulty_level, undefined, 'a skipped route reports no level');
-  } finally { teardown(relay); }
-});
+// The hub runs its Model Filter on ready, never on a model swapped in after
+// task_assign, so only a model its /api/contribute/check accepts is routed.
+for (const [name, answer, routed] of [
+  ['the hive accepts', async () => ({ ok: true, json: async () => ({ allowed: true }) }), true],
+  ['the hive refuses', async () => ({ ok: true, json: async () => ({ allowed: false, reason: 'Model is not accepted' }) }), false],
+  ['the hive cannot confirm', async () => ({ ok: false, status: 404 }), false],
+]) {
+  test(`#27901 an assigned task is difficulty-routed only onto a model ${name}`, async () => {
+    const { relay, hub, sent } = difficultyRelay();
+    const origFetch = global.fetch;
+    const checks = [];
+    global.fetch = (url, options) => { checks.push({ url: new URL(url), options }); return answer(); };
+    try {
+      hub.readyOutstanding = false;
+      relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'diff-gate', task_gen: 1, kind: 'issue', repo: 'o/r', number: 10, title: 'Rewrite the scheduler', prompt: 'do it' }), hub);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.strictEqual(checks.length, 1);
+      assert.match(checks[0].url.pathname, /\/api\/contribute\/check$/);
+      assert.strictEqual(checks[0].url.searchParams.get('model'), 'big-model');
+      assert.strictEqual(checks[0].options.headers.Authorization, 'Bearer test-token');
+      const argv = relay.__execFileCalls.at(-1).args;
+      assert.strictEqual(argv.includes('big-model'), routed, JSON.stringify(argv));
+      relay.__completeDeferredExecFile(null, 'one-shot output: all done\n', '');
+      const complete = sent.filter(m => m.type === 'task_complete').at(-1);
+      assert.strictEqual(complete.difficulty_model, routed ? 'big-model' : undefined);
+    } finally {
+      global.fetch = origFetch;
+      teardown(relay);
+    }
+  });
+}
 
 test('#27901 an explicit AGENT_MODEL pins the model and disables difficulty routing', () => {
   const { relay, sent } = difficultyRelay({ model: 'pinned-model' });
@@ -26794,7 +26812,7 @@ test('#27901 difficulty routing never reroutes an interactive session', () => {
   try {
     assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_INTERACTIVE);
     const before = relay.progressModelFields().model;
-    relay.applyDifficultyModelForTask({ task_id: 'diff-6', kind: 'issue', repo: 'o/r', number: 12, title: 'Rewrite the scheduler', labels: ['epic'] });
+    relay.applyDifficultyModelForTask({ task_id: 'diff-6', kind: 'issue', repo: 'o/r', number: 12, title: 'Rewrite the scheduler', labels: ['epic'] }, 'big-model');
     assert.strictEqual(relay.progressModelFields().model, before, 'the interactive session keeps its model');
     assert.deepStrictEqual(relay.difficultyFields(), {});
   } finally { teardown(relay); }

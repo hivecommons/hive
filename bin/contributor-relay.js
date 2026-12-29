@@ -526,8 +526,9 @@ const CONTRIBUTOR_MODE = HEADLESS_ONLY_BACKENDS.has(BACKEND) || process.env.CONT
 // the hub's complexity tier, the issue's labels (the same ones
 // bin/issue-classifier.sh reads) and its title (bin/lib/task-difficulty.js),
 // and the mapped model runs the task. A task that rates nothing, a level with
-// no entry, and a map the hub's refusals emptied all fall back to the current
-// model — rotation when AGENT_MODEL_ROTATION is set, else the backend default.
+// no entry, and a model the hive did not confirm it accepts all fall back to the
+// current model — rotation when AGENT_MODEL_ROTATION is set, else the backend
+// default.
 // An explicit AGENT_MODEL pins one model and disables routing, the same
 // explicit-intent rule that disables rotation; interactive sessions are never
 // rerouted (the launch line governs there, and a session pinned to a model
@@ -549,15 +550,32 @@ if (process.env.AGENT_MODEL_DIFFICULTY) {
 // Keep that base across back-to-back tasks because a deferred fix can
 // dispatch without a `ready` between them.
 let taskDifficulty = null;
+// The hub runs its Model Filter on auth, ready and standby_declare only, so a
+// model swapped in after task_assign has to be confirmed before it runs. next
+// gets the mapped model the task's hive accepts, or ''. No answer (an older
+// hive, a network failure) is not acceptance. Synchronous when nothing routes.
+function admitDifficultyModel(task, next) {
+  const choice = CONTRIBUTOR_MODE === MODE_HEADLESS ? difficultyModelFor(task, DIFFICULTY_MODELS) : null;
+  const hub = task._hub;
+  if (!choice || !hub) { next(''); return; }
+  const selection = new URLSearchParams({
+    backend: BACKEND, model: choice.model, effort: reportedReasoningEffort(), ...fusionTierFields(),
+  });
+  fetchModelAdmission(hub, selection).then((result) => {
+    if (result?.allowed) { next(choice.model); return; }
+    const why = result ? `refused it: ${sanitizeHubText(result.reason)}` : 'could not confirm it';
+    console.log(`Model difficulty: ${choice.level} → ${choice.model} skipped (${hiveShortName(hub)} ${why}); keeping the current model`);
+    next('');
+  });
+}
 // applyDifficultyModelForTask routes the model for a task about to dispatch.
 // Called at the one point every headless dispatch passes through, before the
 // argv is built, so the model the child runs with is the model every report
-// names. Never throws and never blocks a task: every miss is a fall-back to
-// the current model.
-function applyDifficultyModelForTask(task) {
+// names. admittedModel is admitDifficultyModel's answer: nothing else is ever
+// routed. Never throws: every miss is a fall-back to the current model.
+function applyDifficultyModelForTask(task, admittedModel) {
   if (!Object.keys(DIFFICULTY_MODELS).length) return;
   if (CONTRIBUTOR_MODE !== MODE_HEADLESS) return;
-  const hub = task && task._hub;
   const choice = difficultyModelFor(task, DIFFICULTY_MODELS);
   if (!choice) {
     // Rating failed or the level is unmapped: fall back to the current
@@ -565,9 +583,8 @@ function applyDifficultyModelForTask(task) {
     if (taskDifficulty) restoreDifficultyModel('rating fell back to the current model');
     return;
   }
-  if (hub && hub.refusedModels && hub.refusedModels.has(choice.model)) {
-    if (taskDifficulty) restoreDifficultyModel('the mapped model is refused');
-    console.log(`Model difficulty: ${choice.level} → ${choice.model} skipped (${hiveShortName(hub)} refused it); keeping ${MODEL || 'the backend default'}`);
+  if (choice.model !== admittedModel) {
+    if (taskDifficulty) restoreDifficultyModel('the mapped model is not accepted');
     return;
   }
   // Keep the ORIGINAL base as the restore value when routing back-to-back.
@@ -7164,6 +7181,30 @@ function sanitizeHubText(raw) {
     : clean;
 }
 
+// fetchModelAdmission asks a hive's GET /api/contribute/check, which runs the
+// handshake's own model and effort gates. Null when unanswered.
+async function fetchModelAdmission(hub, selection) {
+  try {
+    const url = new URL(hub.url);
+    if (url.protocol !== 'ws:' && url.protocol !== 'wss:') throw new Error('invalid hub protocol');
+    url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+    url.pathname = url.pathname.replace(/\/api\/contribute\/ws\/?$/, '/api/contribute/check');
+    url.search = selection.toString();
+    // A hive needs the registration token to apply this contributor's model
+    // exception. Each hive gets only its own: without one token per hive,
+    // makeHub falls back to the first, which must not reach another hive.
+    const tokensPaired = rawTokenList.length === rawHubList.length;
+    const headers = tokensPaired && hub.regToken ? { Authorization: `Bearer ${hub.regToken}` } : {};
+    const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(3000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const result = await response.json();
+    if (typeof result?.allowed !== 'boolean' || (!result.allowed && !sanitizeHubText(result.reason))) throw new Error('unexpected response');
+    return result;
+  } catch {
+    return null;
+  }
+}
+
 // Use launch-time configuration, not a prior session's transcript or a live
 // tmux pane. The authenticated handshake still checks the observed selection.
 async function checkAdmission() {
@@ -7179,27 +7220,10 @@ async function checkAdmission() {
     backend: BACKEND, model: effectiveModel(), effort: reportedReasoningEffort(),
   });
   const enabled = hubs.filter(h => !h.disabled);
-  // A hive needs the registration token to apply this contributor's model
-  // exception. Each hive gets only its own: without one token per hive, makeHub
-  // falls back to the first, which must not reach another hive.
-  const tokensPaired = rawTokenList.length === rawHubList.length;
   const outcomes = await Promise.all(enabled.map(async hub => {
     const label = sanitizeHubText(hub.sourceURL);
-    try {
-      const url = new URL(hub.url);
-      if (url.protocol !== 'ws:' && url.protocol !== 'wss:') throw new Error('invalid hub protocol');
-      url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
-      url.pathname = url.pathname.replace(/\/api\/contribute\/ws\/?$/, '/api/contribute/check');
-      url.search = selection.toString();
-      const headers = tokensPaired && hub.regToken ? { Authorization: `Bearer ${hub.regToken}` } : {};
-      const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(3000) });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const result = await response.json();
-      if (typeof result?.allowed !== 'boolean' || (!result.allowed && !sanitizeHubText(result.reason))) throw new Error('unexpected response');
-      return { label, result };
-    } catch {
-      return { label };
-    }
+    const result = await fetchModelAdmission(hub, selection);
+    return result ? { label, result } : { label };
   }));
   const refused = outcomes.length > 0 && outcomes.every(({ result }) => result?.allowed === false);
   for (const { label, result } of outcomes) {
@@ -12527,7 +12551,7 @@ function cancelRemoteRun() {
   console.log(`Remote task ${taskId} cancelled; a task pod running it will stop its CLI`);
 }
 
-function runHeadlessTask(task) {
+function runHeadlessTask(task, admittedModel) {
   const prompt = resolveTaskPrompt(task);
   // Remote mode: the broker note has to travel inside the prompt the CLI is
   // invoked with. The task pod's runner executes bundle.command and pipes
@@ -12554,7 +12578,7 @@ function runHeadlessTask(task) {
   // #27901: route the model by task difficulty before the argv is built, so
   // the one-shot child runs on the mapped model and every report names it. A
   // miss inside falls back to the current (rotation) model.
-  applyDifficultyModelForTask(task);
+  applyDifficultyModelForTask(task, admittedModel);
   markModelRotationDispatched();
   let built;
   try {
@@ -19771,7 +19795,8 @@ function handleMessage(data, hub) {
       // #7925: the repository's declared tools go in before the prompt does.
       // The task stays current while this runs; a revoke that lands meanwhile
       // clears currentTask and the dispatch below is dropped.
-      prepareForkForTask(msg, () => installRepoToolchain(msg, () => {
+      // #27901: a routed model is confirmed with the hive before it runs.
+      prepareForkForTask(msg, () => installRepoToolchain(msg, () => admitDifficultyModel(msg, (admittedModel) => {
         if (!currentTask || currentTask.task_id !== msg.task_id || currentTask.task_gen !== msg.task_gen) {
           console.log(`Task ${msg.task_id} is no longer current after the toolchain step; not dispatching it`);
           return;
@@ -19780,7 +19805,7 @@ function handleMessage(data, hub) {
           // Non-interactive path (kubestellar/hive#2538): drive a one-shot CLI
           // invocation and report completion/failure from its exit status — no
           // tmux, no pane scraping, no watchdog waiting on an invisible prompt.
-          runHeadlessTask(msg);
+          runHeadlessTask(msg, admittedModel);
         } else {
           let taskPrompt = resolveTaskPrompt(msg);
           if (msg.kind === FIX_PR_KIND) taskPrompt = `${taskPrompt}\n\n${FIX_PR_PRIMARY_VERDICT_REQUIREMENT}`;
@@ -19789,7 +19814,7 @@ function handleMessage(data, hub) {
           tmuxSendKeys(taskPrompt);
           startProgressReporting();
         }
-      }));
+      })));
       break;
 
     case 'fix_push_credential':
