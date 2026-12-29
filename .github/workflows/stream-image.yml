@@ -86,6 +86,20 @@ jobs:
           shellcheck -x entrypoint.sh stream-watchdog.sh healthcheck.sh public-safe-gate.sh test-stream-watchdog.sh
           bash test-stream-watchdog.sh
 
+      # Run the auth proxy's unit tests natively before the image build, so a
+      # bearer-injection regression fails fast with plain `go test` output.
+      # The coverage gate does not enumerate ./deploy/... (see #28103).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: src/go.mod
+
+      - name: Auth proxy Go tests
+        run: |
+          set -euo pipefail
+          cd src
+          go test -count=1 ./deploy/stream/authproxy
+
       - name: Resolve tags
         id: ref
         env:
