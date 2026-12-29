@@ -252,7 +252,8 @@ type issueLaneClaimRefusal struct {
 // worker must not be able to claim an issue its own listing would show as
 // withheld. It then asks the forge whether an open pull request already closes
 // the issue (issueLaneCoverRefusal), the same question a relay's assignment
-// asks through its ledger claim.
+// asks through its ledger claim, and last whether an unfinished draft holds the
+// issue (issueLaneDraftRefusal): up to two forge reads.
 //
 // nil means the claim may go on. What it leaves alone:
 //   - the caller's own live claim: re-claiming is the holder's renewal, and
@@ -374,7 +375,8 @@ func (s *Server) issueLaneDraftRefusal(ctx context.Context, hub *ContributeWSHub
 	case unfinishedDraftTakeover:
 		return unfinishedDraftTakeoverReason(*draft)
 	default:
-		// A quiet task draft: unfinishedDraftCannotPush, with no username.
+		// A quiet task draft: unfinishedDraftCannotPush, with no username
+		// (which also means unfinishedDraftAdopt is never answered).
 		return fmt.Sprintf("unfinished draft pull request #%d from an ended hive task covers the issue; a relay is handed it to finish, a lane claim is not", draft.Number)
 	}
 }
