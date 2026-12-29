@@ -453,7 +453,7 @@ func TestLaterPassesKeepCheckingRows(t *testing.T) {
 	})
 	t.Run("the claim line", func(t *testing.T) {
 		it := checking(3, 0, simpleStageClaimed)
-		stageTrackerSettleClaimed(&it)
+		stageTrackerSettleClaimed(&it, time.Now())
 		unchanged(t, it)
 		if it.Simple.Stage != simpleStageClaimed {
 			t.Fatalf("stage = %q, want %q", it.Simple.Stage, simpleStageClaimed)

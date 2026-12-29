@@ -13,8 +13,10 @@ const (
 	// through the rule is not written, and the tracker row asks only what the
 	// rule allows.
 	OneRuleModeEnforce = "enforce"
-	// OneRuleModeReport: nothing is refused or rewritten; every park the rule
-	// would have refused is logged and counted. The default.
+	// OneRuleModeReport: nothing on GitHub is refused or rewritten; every park
+	// the rule would have refused is logged and counted. The tracker's rows say
+	// what the rule says, except that an item GitHub still parks keeps its ask.
+	// The default.
 	OneRuleModeReport = "report"
 	// OneRuleModeOff: the rule is not consulted.
 	OneRuleModeOff = "off"
