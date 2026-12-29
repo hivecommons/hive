@@ -52,6 +52,7 @@ Environment:
 |---|---|
 | `PROXY_AUTH_TOKEN` | **Required.** Client auth token callers must present to the proxy (`Authorization: Bearer <token>` or `X-Api-Key: <token>`). Validated with a constant-time compare and stripped before the upstream request. When unset, `cmd/apiproxy` refuses to start and the proxy handler answers `503`. |
 | `ANTHROPIC_API_KEY` | Upstream API key injected on the outbound request when the caller did not supply its own real upstream credential. Never used to authenticate callers. |
+| `OTEL_EXPORTER_OTLP_*` | Optional standard OpenTelemetry environment variables (`OTEL_EXPORTER_OTLP_ENDPOINT`, signal-specific endpoints, headers, protocol `http/protobuf`, `OTEL_SDK_DISABLED`, `OTEL_SERVICE_NAME`, etc.). When an endpoint is set, `cmd/apiproxy` registers OTLP/HTTP trace and meter providers and flushes on shutdown (bounded to 5s); otherwise providers remain zero-cost no-ops. |
 
 ## Observability
 
@@ -64,10 +65,12 @@ Environment:
   shares stdout when `--log` is not given, so the two never interleave.
 - **Request metrics** (a counter by method and status class, a duration
   histogram, and auth-gate rejection reasons) are recorded through
-  OpenTelemetry's global meter, which is a no-op until a host registers an SDK
-  provider — the same discipline as `crux serve` and the `crux` inference
-  translator. Attributes are bounded to fixed enums: never a path, agent name,
-  model, token or body.
+  OpenTelemetry's global meter. `cmd/apiproxy` registers OTLP/HTTP trace and
+  meter providers only when the standard `OTEL_EXPORTER_OTLP_*` environment
+  variables name an endpoint (matching `crux`), and flushes them on shutdown
+  within a 5s timeout; otherwise the global providers remain zero-cost no-ops.
+  Attributes are bounded to fixed enums: never a path, agent name, model, token
+  or body.
 
 ## Deployment notes
 

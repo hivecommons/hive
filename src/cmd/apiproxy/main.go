@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -8,6 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/apiproxy"
@@ -123,6 +126,19 @@ func main() {
 		os.Exit(1)
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// OTLP export when OTEL_EXPORTER_OTLP_* names an endpoint; a no-op
+	// otherwise (hivecommons/hive#28159). Must run before any request triggers
+	// pkg/apiproxy's sync.OnceValue meter lookup. A bad configuration costs
+	// telemetry, never the proxy.
+	flushTelemetry, err := initTelemetry(ctx)
+	if err != nil {
+		slog.Warn("apiproxy: telemetry disabled", "error", err)
+	}
+	defer flushTelemetry()
+
 	addr := fmt.Sprintf("%s:%d", *host, *port)
 	mux := http.NewServeMux()
 	// Liveness only, and deliberately unauthenticated: /healthz is the one
@@ -134,9 +150,28 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.Handle("/", proxy)
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.ListenAndServe()
+	}()
 	slog.Info("apiproxy listening", "addr", addr, "upstream", *upstream)
-	if err := http.ListenAndServe(addr, mux); err != nil {
-		slog.Error("server error", "error", err)
-		os.Exit(1)
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("server error", "error", err)
+			flushTelemetry()
+			os.Exit(1)
+		}
+	case <-ctx.Done():
+		sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := srv.Shutdown(sctx); err != nil {
+			slog.Error("shutdown error", "error", err)
+		}
 	}
 }
