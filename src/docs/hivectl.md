@@ -604,7 +604,9 @@ hivectl evidence backfill --repo ublue-os/bluefin --since 2025-01-01 --refresh-f
 `[--since, --until)` and writes them under `--root` (default: the hive's `/data/evidence`) at
 `<owner>/<repo>/<pr>/<head_sha>.json`. It talks to the GitHub API directly (token from `$GITHUB_TOKEN`,
 `$GH_TOKEN` or `gh auth token`; `--github-api` for GHES), not to a hive. Only what history records is written —
-author with a documented kind heuristic (`--agent-login` names logins to count as agents), merged / closed / open
+author from the hive's own audit log when `--audit-log <audit.jsonl>` is given (a hive worker's PR the log cannot
+name a model for gets model `unknown`), else with a documented kind heuristic (`--agent-login` names logins to
+count as agents), merged / closed / open
 with timestamps, merger, and revert / follow-up links under the live recorder's rules — and every bundle is marked
 `backfilled: true`; verdicts, CI, sentinel and shadow fields are left absent, never fabricated. Pre-registration
 exclusions are stamped as `backfill.flags` (`--flag placeholder_hive|hive_on_hive|under_min_merged`; `hive_on_hive`
@@ -614,12 +616,23 @@ output.
 
 #### Refresh an earlier backfill
 
-`--refresh-fields <list>` additionally fills the named fields (currently `merge.opened_at`) on bundles an
-earlier backfill already wrote, only where absent and only from the list page (no per-PR requests, ~1 call per 100
+`--refresh-fields <list>` additionally fills the named fields (`merge.opened_at`, and `author` with `--audit-log`) on bundles an
+earlier backfill already wrote, only where absent (`author` is corrected when the audit log disagrees) and only from the list page (no per-PR requests, ~1 call per 100
 PRs); nothing else on those bundles changes, bundles that already have the field are not rewritten, and live
 (non-backfilled) bundles are never touched. The summary reports `to_refresh` / `refreshed`. Record-only: nothing here reads into or alters merge eligibility. See
 [Review evidence bundle, Backfilled bundles](review-evidence.md#backfilled-bundles) and the run plan in
 [`research/backfill.md`](research/backfill.md).
+
+#### Record the model of a pull request the hive did not launch
+
+`hivectl evidence record-model <owner/repo#N> --backend <name> --model <id>` tells the hive which model wrote a pull
+request opened by a local session, so the model statistics count it. It writes one audit log entry; the pull request
+and its commits are not changed. Only the pull request's GitHub author or an owner of the hive can record it, and
+running it again corrects it.
+
+```bash
+hivectl evidence record-model hivecommons/hive#28260 --backend claude --model claude-opus-5
+```
 
 #### Backfill issue reporting
 

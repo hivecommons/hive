@@ -269,26 +269,28 @@ $at_lines
 EOF_AT
   done < <(git rev-list "${base_ref}..${head_ref}" ${landed_excludes[@]+"${landed_excludes[@]}"})
   if [ "$ai_trailer_found" -eq 1 ] && [ "$ai_trailer_mode" = "fail" ]; then
-    cat >&2 <<'EXPLAIN_AI'
+    # The command below names the base branch, so only a plain name is used.
+    ai_base="${PR_BASE_REF:-}"
+    [[ "$ai_base" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || ai_base="<base branch>"
+    cat >&2 <<EXPLAIN_AI
 
 This repository does not land credit lines for AI tools. The squash merge
 copies them from every commit above onto the protected branch, where they
-cannot be removed. Fix it while the branch is still writable:
+cannot be removed. Fix it while the branch is still writable. On your own
+branch, checked out at its current head:
 
-  * On the last commit: git commit --amend, delete the line that credits the
-    tool (a Co-authored-by, Assisted-by or Generated-by naming it, or a
-    "Generated with" or "Made with" footer), and keep your Signed-off-by.
-  * On an older commit: git rebase -i --rebase-merges <base branch>, mark the
-    commit "reword" (for a merge commit, change "merge -C" to "merge -c"), and
-    delete the line.
-  * On a line that says "author": the commit was written under the tool's own
-    address. Make it yours: git commit --amend --reset-author -s
-  * Then: git push --force-with-lease
+    git fetch https://github.com/${GITHUB_REPOSITORY:-hivecommons/hive} ${ai_base}
+    git show FETCH_HEAD:bin/lib/ai-trailers.sh | bash -s -- rewrite FETCH_HEAD
+    git push --force-with-lease
 
-To stop it coming back, set "attribution": {"commit": "", "pr": ""} in the
-Claude Code settings. A hive worker removes these lines by itself unless
-HIVE_AGENT_STRIP_AI_COAUTHORS is off.
-Co-authored-by lines for people are welcome and are not affected.
+It changes commit messages only: files, authors, dates and sign-offs stay.
+For a line that says "author", the commit was written under the tool's own
+address. Make it yours: git commit --amend --reset-author -s
+
+A hive worker leaves these lines out by itself unless
+HIVE_AGENT_STRIP_AI_COAUTHORS is off. In Claude Code, set
+"attribution": {"commit": "", "pr": ""} in the settings. Co-authored-by lines
+for people are welcome and are not affected.
 EXPLAIN_AI
     ai_trailer_failed=1
   fi

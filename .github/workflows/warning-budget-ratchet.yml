@@ -4,6 +4,10 @@ name: Warning-budget ratchet
 # tool with src/.warning-budget-ratchet.txt and annotates the difference. The
 # check script always exits 0 and the job runs with continue-on-error, so it
 # never fails CI. Enforcement and auto-tightening are follow-ups.
+#
+# The warning-budget-selftest job is not report-only: it runs the regression
+# tests of the advisory checker (.github/scripts/check-warning-budget.py) and
+# fails when they fail (#28197).
 on:
   pull_request:
     paths:
@@ -12,6 +16,9 @@ on:
       - 'src/.warning-budget-ratchet.txt'
       - 'src/scripts/check-warning-budget-ratchet.sh'
       - 'src/scripts/test-check-warning-budget-ratchet.sh'
+      - '.github/scripts/check-warning-budget.py'
+      - '.github/scripts/test-warning-budget.py'
+      - '.github/warning-budget.json'
       - '.github/workflows/warning-budget-ratchet.yml'
   workflow_dispatch:
 
@@ -25,6 +32,19 @@ permissions:
   actions: read
 
 jobs:
+  warning-budget-selftest:
+    name: warning-budget-selftest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the advisory warning-budget command
+        run: python3 .github/scripts/test-warning-budget.py
+
   warning-budget-ratchet:
     name: warning-budget-ratchet
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}

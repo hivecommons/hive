@@ -1221,6 +1221,12 @@ contribute-move backend="claude": check-version (contribute-check-backend backen
 contribute-hive backend="" mode="docker": check-version
     #!/usr/bin/env bash
     set -euo pipefail
+    # #28226: an auto-update restart asks for this script, not for a launch
+    # (see "Auto-update restart" below).
+    if [[ -n "${HIVE_LAUNCHER_RENDER:-}" ]]; then
+      cp -- "$0" "${HIVE_LAUNCHER_RENDER}"
+      exit 0
+    fi
     if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
       export HIVE_CONTRIBUTOR_CONFIG_DIR="{{config_dir}}"
       export HIVE_CONTRIBUTOR_ENV="{{config_dir}}/contributor.env"
@@ -3682,8 +3688,22 @@ contribute-hive backend="" mode="docker": check-version
         elif ! git -C "{{justfile_directory()}}" pull --ff-only --quiet 2>/dev/null; then
           echo "Auto-update: the hive checkout could not be fast-forwarded; restarting from it as it is."
         fi
-        HIVE_SKIP_VERSION_CHECK=true \
-          exec "{{just_executable()}}" --justfile "{{justfile()}}" contribute-hive "{{backend}}" "{{mode}}"
+        # #28226: `exec just` would replace only this shell. The `just` that
+        # started it would wait for the new one, leaving one more process and
+        # temp folder behind on every update. So the updated checkout's `just`
+        # only writes its launcher script, and this shell runs that instead.
+        NEXT_LAUNCHER="$0.next"
+        RENDER_STATUS=0
+        HIVE_SKIP_VERSION_CHECK=true HIVE_LAUNCHER_RENDER="${NEXT_LAUNCHER}" \
+          "{{just_executable()}}" --justfile "{{justfile()}}" contribute-hive "{{backend}}" "{{mode}}" || RENDER_STATUS=$?
+        # No script: it failed, or the checkout has no render step and the call
+        # above ran the whole relay. Either way its status is this launcher's.
+        if (( RENDER_STATUS != 0 )) || [[ ! -f "${NEXT_LAUNCHER}" ]]; then
+          exit "${RENDER_STATUS}"
+        fi
+        mv -f -- "${NEXT_LAUNCHER}" "$0"
+        cd "{{justfile_directory()}}"
+        HIVE_SKIP_VERSION_CHECK=true exec bash "$0"
       fi
       FINAL_EXIT=$("$RUNTIME" inspect -f '{{ "{{" }}.State.ExitCode{{ "}}" }}' "${CONTAINER_NAME}" 2>/dev/null || echo "unknown")
       if [[ "$FINAL_EXIT" != "0" && "$FINAL_EXIT" != "unknown" ]]; then

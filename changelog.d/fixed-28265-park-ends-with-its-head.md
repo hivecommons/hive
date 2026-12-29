@@ -1,0 +1,1 @@
+- A pull request the hive parked with `needs-human` on an earlier commit no longer asks its owner while the new one is rebased, fixed or reviewed; the hive takes that label off itself, and the row says who put `needs-human` on (hivecommons/hive#28265).

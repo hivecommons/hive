@@ -682,7 +682,9 @@ offers, in ONE order:
   lapses after seven days. The tracker row says so too:
   `adoption.pool_offered` turns false and `adoption.lane_no_progress` (also
   appended to `adoption.text`) names the turns spent and that a person
-  decides.
+  decides. The simple workflow's lane counts turns per head instead
+  ([When a worker cannot act](simple-workflow.md#when-a-worker-cannot-act)), so
+  there the line can stand while other workers are still offered the head.
   External contributors' PRs are never offered here: they stay on the nudge
   path's comment-only route and behind an explicit operator Adopt, and the
   lane reports them withheld (`fixing_human_author`) rather than handing a
@@ -748,7 +750,8 @@ queue; on a pull request it also counts as a turn without progress on the head
 the claim was taken at (see the bound above), and the release answer then
 carries `no_progress_turns`, `no_progress_head` and `no_progress_withheld`.
 `not_writable` is the worker's statement that it may not push to the pull
-request's branch: the head leaves the lane at once. A worker states it as the
+request's branch: the head leaves the lane at once (on an issue lane under the
+simple workflow, sometimes for its reporters only, as described below). A worker states it as the
 release `outcome: "not_writable"` with what the head still owes as the
 `reason` (`bin/scanner-worker.sh` turns its agent's `not_writable <what is
 owed>` outcome-file line, which the prompt asks for after at most one marker
@@ -782,7 +785,11 @@ hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
   no change at its current head.
 - `outcome: "not_writable"` with a one-line `reason`: the pull request still
   needs a push, and this worker may not push to its branch. It is withheld until
-  its head moves, as `pr_no_work_needed`.
+  its head moves, as `pr_no_work_needed`. Under the simple workflow, while the
+  author's own relay is connected, the report binds its
+  reporter only: that login is not offered or granted the head again, others
+  that can push are, and the limit on turns that move nothing still applies
+  ([#28233](https://github.com/hivecommons/hive/issues/28233)).
 
 On an issue, `no_work_needed` and `blocked` (each with a one-line `reason`) are
 booked exactly as a relay's completion verdict is.
@@ -1503,6 +1510,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_URL` | `http://127.0.0.1:8080` | hive base URL |
 | `HIVE_REVIEWER_TOKEN` | unset | GitHub token used for the gate and queue reads |
 | `HIVE_REVIEWER_TOKEN_FILE` | `~/.config/hive/reviewer-token` | file holding that token |
+| `HIVE_REVIEW_TURN_TOKEN_FILE` | unset (a read-only broker is used) | file holding a read-only GitHub token of the same login, for the reviewer agent ([below](#what-a-reviewer-turn-can-do-on-github)) |
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
 | `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` or `ci_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator), [Point Clankers at CI work](#point-clankers-at-ci-work)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` (or `owner/*`) allowlist |
@@ -1539,6 +1547,73 @@ line, and is removed from the lane agent process's environment — both token
 names (`HIVE_REVIEWER_TOKEN` and, on a machine that also runs
 `bin/scanner-worker.sh`, `HIVE_SCANNER_TOKEN`) are stripped before the agent
 command runs.
+
+### What a reviewer turn can do on GitHub
+
+A reviewer reads a pull request whose author controls its text, and writes
+nothing to GitHub: the verdict goes to the hive. So the farm gives a reviewer
+agent no credential that can write
+([#27876](https://github.com/hivecommons/hive/issues/27876)): not the machine's
+or pod's GitHub login, and not the path of the worker's token file. The turn
+gets its own `gh` config and token cache, no `GH_TOKEN`, `GITHUB_TOKEN`,
+`HIVE_GITHUB_TOKEN`, `GITHUB_PAT` or enterprise token variables, SSH agent or
+askpass program, and no `git` credential helper, auth header, cookie file or
+token-carrying `insteadOf` rule from git config. Scanner turns push, so they
+keep the login. A worker of the
+[brokered deployment](clanker-isolation.md#the-brokered-reviewer-worker) holds
+no credential to begin with.
+
+- **Default: a read-only broker.** Nothing to set up. For each turn the worker
+  runs `bin/clanker-broker.js` on loopback, for the repository under review
+  only. It holds the worker's token and adds it to what its allowlist lets
+  through: the hive's review routes, GitHub reads and `git` fetches. Verdicts
+  are delivered as before, and a private repository can be read. Every request
+  needs a key made for that turn, which stays in private files and out of every
+  command line, and the broker ends with the turn. `gh` has no
+  login; the prompt says what to use instead. The worker logs a warning at start
+  that no read-only token is set. This mode needs `node`.
+- **With `HIVE_REVIEW_TURN_TOKEN_FILE`.** The turn's `gh`, `git` and hive
+  commands use that token, and no broker runs. Create a fine-grained token with
+  read access only, signed in as the same login (the hive matches a verdict to
+  its reviewer by login). If the worker's own `reviewer-token` is read-only, name
+  that file. GitHub reports what every token but a fine-grained one may do: a
+  token that can write is refused, and so is one GitHub gives no answer about.
+  For a fine-grained token (`github_pat_...`) the worker takes your word, and
+  logs that it did.
+
+The reviewer worker, and `start`, refuse with exit code 78 and the reason before
+any pull request is claimed when a turn could not run:
+
+- the token file is missing, unreadable or empty, can write, or is not a
+  fine-grained token and GitHub did not say what it may do;
+- no read-only token is set and the broker cannot run: there is no `node`, or
+  `HTTPS_PROXY` holds a user name and password, or it is set and `node` is older
+  than 22.21 (or 24.5 in the 24 line);
+- `git` is older than 2.32;
+- Copilot cannot sign in (below).
+
+They never fall back to the worker's own login. A lane-role worker is not asked
+for any of this.
+
+**Copilot.** Copilot can sign in to its model through `GITHUB_TOKEN`, `GH_TOKEN`
+or `gh`'s stored login, and a reviewer turn has none of them. Do one of these on
+the worker:
+
+- set `COPILOT_GITHUB_TOKEN` to a fine-grained token whose only permission is
+  *Copilot Requests* (the turn keeps this variable, and the agent's own shell
+  commands do not see it); or
+- run `copilot login` once as the user the worker runs as.
+
+A token file at `/data/copilot-token-pat` works as well. A Copilot worker with
+neither that file nor `COPILOT_GITHUB_TOKEN` asks Copilot one short question at
+start, in the environment a turn gets, and refuses to start when it cannot sign
+in. With a stored login that costs one request per worker start.
+
+This takes the login away from what the agent's `gh` and `git` pick up from the
+environment and git config; it is not a sandbox. `git` still reads `~/.netrc`
+by itself, a proxy URL with credentials in git config is kept, and a process of
+the same user can go looking for a token file or an SSH key. So make the farm's
+own token read-only as well, or use the brokered deployment.
 
 ## One pull request, one fixer
 
@@ -1607,6 +1682,34 @@ under one lock inside the hub. That lock is per hub process. The claim ledger
 is shared by every process that mounts the contributors data directory, so a
 second process's lane claim is still seen by the fix queue on its next
 dispatch pass, but the fix queue itself lives in one process's memory.
+
+### One answer for every caller
+
+Each hand-out, claim and kick above began with its own check, and each check
+reads some of the places a fixer leaves a trace, not all of them. A relay that
+still works a pull request after it left stage 072 is known to the relay
+hand-out and to nobody else, for example. One shared answer now reads them all
+([#28120](https://github.com/hivecommons/hive/issues/28120)):
+
+| Source | Who holds the pull request | Until |
+|---|---|---|
+| `fix_queue` | a relay with a task from the fix queue | its lease, or the acceptance window, ends, or the relay goes quiet |
+| `relay_task` | a connected relay whose task the queue already dropped | it reports, goes quiet, or one hour after the hand-out |
+| `draft_issue` | a relay working the issue a draft covers | that task ends |
+| `resident_fixer` | the hive's own fixer | its turn ends, or `review.pending_fix_ttl` |
+| `lane_claim` | a fixing claim on the role-work lane | the claim lapses |
+| `earlier_hub_task` | a relay handed the task before the hive restarted | five minutes after the restart |
+| `booked_handout` | a hand-out booked moments ago; only the hive's own fixer waits for it | `contribute.rework_requeue_interval` |
+
+`contribute.fixer_authority` says which answer counts. In `shadow`, the
+default, every caller keeps its own check. In `enforce` the shared answer
+decides, and a refusal looks the same as before: `held`, the holder and the
+expiry. In both modes a difference is logged as `one fixer: whoIsFixing and the
+caller disagree` and counted, at most once in ten minutes for one pull request
+and caller, in `fixerAuthority` on `/api/status` and in
+`hive_fixer_authority_disagreements_total{caller,answer,source}` on `/metrics`.
+`answer` is `authority_held` when the shared answer names a holder the caller
+did not see, and `caller_held` the other way round.
 
 ## One issue, one worker
 
@@ -1902,6 +2005,10 @@ ordinary `fix-pr` task at that `ready`. What decides:
   `rework.actor` and the row's holder name that contributor. The author's own
   relays get first refusal for `contribute.rework_author_first_window` (10m)
   from the moment the PR was returned, and only while one of them is online.
+  One kind of rework never changes hands: a PR whose failing check is
+  "Sign-off survives the squash" needs its commit messages rewritten, so it
+  goes only to its author's relay or, when the hive's App opened it, to the
+  contributors `contribute.hive_pr_rewrite_logins` names ([#28004](https://github.com/hivecommons/hive/issues/28004)).
 - **Pacing.** One head is handed out at most once per
   `contribute.rework_requeue_interval` (15m) and at most
   `contribute.relay_rework_max_handouts` (6) times in all, counted on the

@@ -405,21 +405,32 @@ func forgeItemMeta(it forgestate.Item, snap forgestate.Snapshot) ItemPatchMeta {
 
 // listOpenIssuesForEnumeration is fetchIssues's list: the cached listing
 // when the pass attached one, the live list otherwise.
-func (c *Client) listOpenIssuesForEnumeration(ctx context.Context, owner, repoName string) ([]*gh.Issue, map[int]int, map[int]IssueChildren, error) {
+func (c *Client) listOpenIssuesForEnumeration(ctx context.Context, owner, repoName, repo string) ([]*gh.Issue, map[int]int, map[int]IssueChildren, error) {
 	if l := forgeListingFrom(ctx); l != nil {
 		issues, blocked, children := l.issues()
+		c.reportListedIssues(ctx, repo, issues)
 		return issues, blocked, children, nil
 	}
-	return c.listOpenIssuesWithBlockedCounts(ctx, owner, repoName)
+	issues, blocked, children, err := c.listOpenIssuesWithBlockedCounts(ctx, owner, repoName)
+	if err == nil {
+		c.reportListedIssues(ctx, repo, issues)
+	}
+	return issues, blocked, children, err
 }
 
 // listOpenPRsForEnumeration is fetchPRsWithDetails's list; see
 // listOpenIssuesForEnumeration.
-func (c *Client) listOpenPRsForEnumeration(ctx context.Context, owner, repoName string) ([]*gh.PullRequest, error) {
+func (c *Client) listOpenPRsForEnumeration(ctx context.Context, owner, repoName, repo string) ([]*gh.PullRequest, error) {
 	if l := forgeListingFrom(ctx); l != nil {
-		return l.prs(), nil
+		prs := l.prs()
+		c.reportListedPRs(ctx, repo, prs)
+		return prs, nil
 	}
-	return c.listOpenPRs(ctx, owner, repoName)
+	prs, err := c.listOpenPRs(ctx, owner, repoName)
+	if err == nil {
+		c.reportListedPRs(ctx, repo, prs)
+	}
+	return prs, err
 }
 
 // forgeRepoKey maps a repo reference in any spelling the client accepts
