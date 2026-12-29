@@ -1293,6 +1293,7 @@ const FILTERED_WORDS = {
   rework_no_longer_offered: 'PR rework the lane withdrew',
   rework_not_checked_yet: 'PR rework not checked yet on this request',
   rework_queued_cannot_push: 'queued PR fixes on a branch you cannot push to',
+  rework_only_trust_gate: 'PR rework that only waits for a person to trust its author or whoever queued its merge',
   // New work is shared in turn across contributors (hivecommons/hive#26265).
   contributor_turn: 'kept for another contributor whose turn it is',
   contributor_continuity: 'PR rework kept for the contributor who opened it or last worked it',

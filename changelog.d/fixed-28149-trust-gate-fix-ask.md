@@ -1,0 +1,1 @@
+- A fix task no longer asks a worker to clear a trust gate such as `author-permission-missing`: it names the failing check, requested changes or conflict on the pull request's head, and with none of those, and no base merge offered, it is not handed out ([#28149](https://github.com/hivecommons/hive/issues/28149)).

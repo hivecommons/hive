@@ -18,6 +18,8 @@ const (
 	laneReworkCheckAsk   = "a check on this head is failing: read its log and fix the cause"
 )
 
+const laneReworkConflictAsk = "the branch conflicts with its base: merge the base in and resolve the conflicts"
+
 // laneReworkAsk names what a worker must repair on the row's current head, or
 // "" when the row shows no defect. It reads the same defects the lane offered
 // the row for (stageTrackerReworkDefects).
@@ -43,7 +45,7 @@ func laneReworkAsk(it StageTrackerItem) string {
 		}
 	}
 	if d.Conflicting {
-		asks = append(asks, "the branch conflicts with its base: merge the base in and resolve the conflicts")
+		asks = append(asks, laneReworkConflictAsk)
 	}
 	return strings.Join(asks, "; ")
 }
