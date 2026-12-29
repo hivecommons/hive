@@ -33,7 +33,7 @@ workers of each role are connected, and how many of them hold work).
 
 SCALING FORMULA (every knob is env-configurable, see clanker-autoscaler-config):
 
-  every role    want = busy + ceil(lane offerable_total / <ROLE>_ITEMS_PER_REPLICA)
+  every role    want = busy + ceil((lane offerable_total - claimed items) / <ROLE>_ITEMS_PER_REPLICA)
   reviewer      the divisor is REVIEWER_PRS_PER_REPLICA
   adjudicator   sized on its own adjudication lane, like reviewer and scanner.
                 The stage-tracker needs_adjudication count is printed, marked
@@ -45,11 +45,13 @@ SCALING FORMULA (every knob is env-configurable, see clanker-autoscaler-config):
                 template when absent, with ADJUDICATOR_FARM_ROLE as its role.
 
   busy is the role's roster rows on /api/status that hold at least one item -
-  the same figure the utilisation gate counts. An item in flight is withheld
-  from the lane, so a lane-only want shrinks the pool under the work it is
-  doing (#26731: 28 items in the scanner lane, 3 on offer, 20+ claims held,
-  want 1-3 scanners). Every worker holding a claim keeps its place; the items
-  on offer add their share on top. A role with no roster rows counts 0 busy.
+  the same figure the utilisation gate counts. A lane claim does not take its
+  item out of the listing (the holder may renew it), so the depth sized on
+  subtracts the claimed items: a lane-only want shrinks the pool under the
+  work it is doing (#26731: 28 items in the scanner lane, 3 on offer, 20+
+  claims held, want 1-3 scanners). Every worker holding a claim keeps its
+  place; the free items add their share on top. A role with no roster rows
+  counts 0 busy.
 
   each want is clamped to [max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX] - never
   zero and never above the role's max. reviewer additionally keeps
@@ -648,9 +650,10 @@ def sense(now=None):
             lane = hive_get("/api/contribute/role-work?role=%s" % role)
             # The same read rule as reviewer and scanner: the listing must be
             # fresh and its depth plausible for this board, or the role is
-            # held. The depth sized on is the offerable one - what a worker
-            # can claim now - not the raw lane size: "total" also counts
-            # withheld rows, which no worker can ever claim.
+            # held. The depth sized on is the offerable one less the items a
+            # worker already holds - what a worker without a claim can take
+            # now - not the raw lane size: "total" also counts withheld rows,
+            # which no worker can ever claim.
             lanes[role] = waiting_depth(lane, board_total, now)
         except urllib.error.HTTPError as exc:
             if exc.code in LANE_REFUSED_STATUSES:

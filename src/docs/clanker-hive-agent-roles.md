@@ -2462,13 +2462,18 @@ and does not run review turns, although the agent's `role` is `reviewer`.
 kick: pull requests that are escalated, authored by the hive, and carry none of
 `reviewer-passed`, `reviewer-recommend-close` or `reviewer-handoff`, oldest
 first. `GET /api/contribute/role-work?role=adjudicator` lists them.
-`offerable_total` is the lane's demand and the number to size a pool on: every
+`offerable_total` is the lane's demand: every
 pull request waiting for a farm adjudicator, including the ones another
 adjudicator holds a claim on at that moment (each still needs the worker that
 holds it) but not the ones a fixing lane, a relay, the hive's own fixer or a
 reviewer holds — those are withheld as `in_flight` under "One pull request,
 one worker" below. It is a count of lane items, not a match on board text.
-`lane_total` adds the withheld rows.
+`lane_total` adds the withheld rows. Size a pool on the claims no worker
+holds yet — `offerable_total` less the items carrying a live `claimed_by` —
+plus the busy workers: the holder of a claim is already a busy worker, so
+counting its item as well would size the pool at twice its work. The shipped
+autoscaler subtracts them (see
+[Clanker autoscaler](clanker-autoscaler.md)).
 
 After a restart the lane is empty, with a `reason` that says so, until the
 hive's first eval cycle has written the work list; claims answer `not_in_lane`
@@ -2637,7 +2642,9 @@ both); the worker's next poll passes the gate and its ordinary row appears
 within one heartbeat.
 
 **Sizing a pool.** Size on `offerable_total` of
-`GET /api/contribute/role-work?role=adjudicator`, one worker per item, between
+`GET /api/contribute/role-work?role=adjudicator`, one worker per item and
+less the items a worker already holds a claim on (their holders are the
+pool's busy workers), between
 a floor and a ceiling you choose, and bound the login with `max_runners` on
 its grant. The board's count of pull requests whose review state reads
 adjudicating is not the lane: it also counts pull requests already handed to a

@@ -86,11 +86,12 @@ divisor is `REVIEWER_PRS_PER_REPLICA`).
 
 **`busy` is the role's workers holding at least one item** on the
 `/api/status` `clankerAgents` roster — the same figure the utilisation rule
-below counts. An item in flight is withheld from the lane, so a lane-only want
-shrinks the pool under the work it is doing: the scanner lane once held 28
-items of which 3 were on offer, 20+ workers held claims, and the pool was
-asked for 1 to 3 scanners, holding its size only after a minimum of 26 was
-set by hand
+below counts. Work in flight is not demand — an item a worker holds by a lane
+claim is subtracted from the depth sized on (below), and other in-flight work
+is withheld from the lane outright — so a want without the busy term shrinks
+the pool under the work it is doing: the scanner lane once held 28 items of
+which 3 were on offer, 20+ workers held claims, and the pool was asked for 1
+to 3 scanners, holding its size only after a minimum of 26 was set by hand
 ([#26731](https://github.com/hivecommons/hive/issues/26731)). With the busy
 term a scale-down removes idle workers first and never goes below the workers
 mid-item; a hand-set minimum is no longer needed to keep a pool at the size
@@ -99,11 +100,12 @@ busy, sizing on its lane alone. The roster is role-wide, so the busy term
 counts workers of the role wherever they run, bounded by the role's max.
 
 For reviewer and scanner the lane is the demand figure for the offered share:
-it counts what a worker can claim right now, with in-flight claims already
-withheld. The same is true
-of every other role's lane: the depth sized on is the lane's `offerable_total`
-— what the dispatcher would hand out — never the raw `total`, which also
-counts withheld rows no worker can claim. For
+what a worker can claim right now. The depth sized on is the lane's
+`offerable_total` less the items carrying a live `claimed_by` — a claim keeps
+its item in the listing so the holder can renew it ("Items a worker already
+holds are not counted twice" below) — never the raw `total`, which also
+counts withheld rows no worker can claim. The same is true
+of every other role's lane. For
 reviewer and scanner, with `LANE_STAGE_TAKE_MAX=1` (the script default), a board that shows more waiting
 work than the lane offers widens the figure to the larger of the two; the
 shipped ConfigMap sets `0`, sizing on the lane alone. Either way the board
@@ -262,7 +264,19 @@ DECISION scanner: scale UP 20 -> 25 (lane offerable_total=285 /1 per replica; st
 scanner: 35 -> 23 HELD by down-streak (1/2 rounds; lane offerable_total=200 /1 per replica; ...; busy=17; want=100; min=1; max=100; scale-up to 100 BLOCKED by utilisation: 17 of 35 scanner workers busy (...), 49% < 85% needed to add workers; idle capacity: ..., 49% < 50%, sized for 75% busy -> 23)
 scanner: 26 -> 23 HELD by down-streak (1/2 rounds; lane offerable_total=3 /1 per replica; ...; took 3; busy=20; want=23; min=1; max=100; utilisation: 20 of 26 scanner workers busy (...))
 scanner: 20 -> 20 HELD: no scale-up and no scale-down (lane scanner unavailable (listing timeout (timed out)); stage-tracker (actionable=247 + needs_remediation=43)=290 seen but not used)
+DECISION reviewer: scale UP 6 -> 8 (lane offerable_total=4 /2 per replica; stage-tracker needs_review=3; took 4; 3 more offered but already claimed; lane withholds review_checks_running=8, review_settled=3; velocity=12/h target=20 floor=2; busy=6; want=8; min=2; max=20; utilisation: 6 of 7 reviewer workers busy (relay 6/7))
 ```
+
+On every role's line `lane offerable_total=<n>` is the offer no worker
+already holds: the items carrying a live claim are subtracted before it. The
+reviewer line names what was subtracted and what never reached the offer.
+`; <n> more offered but already claimed` counts the subtracted claims, and
+when the lane holds rows back the lane part ends with
+`lane withholds <reason>=<n>, ...` — each withheld reason counted, most
+common first, for example `lane withholds review_checks_running=8,
+review_settled=3`. That suffix explains an offer below the board's
+review-pending count (which also counts heads whose checks still run and
+heads already reviewed); it never sizes a pool.
 
 ## Knobs
 
