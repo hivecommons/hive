@@ -347,6 +347,14 @@ func TestWaitingRowSaysWhatHappensNextAndWhetherItMoves27710(t *testing.T) {
 			t.Errorf("%s: next %q moving %q, want %q %q", tc.name, w.Next, w.Moving, tc.next, tc.moving)
 		}
 	}
+	// An outside wait's words are a clause, so "Waiting for" names the hive
+	// ahead of them.
+	items := []StageTrackerItem{row(StageTrackerPRWait{State: prWaitOutside, Owner: prWaitOwnerHive, For: noChangeWaitRunning, Deadline: &soon},
+		func(it *StageTrackerItem) { it.Work.WaitingFor = "" })}
+	(&Server{}).stageTrackerSetWorkNext(items, now)
+	if got, want := items[0].Work.WaitingFor, "the hive (CI is running again)"; got != want {
+		t.Errorf("outside wait: waiting_for %q, want %q", got, want)
+	}
 }
 
 // A live session holding a contributor's draft does not stop the takeover
