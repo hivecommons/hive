@@ -1,1 +1,0 @@
-- With the contributor round-robin off, an item kept for one preferred relay is now offered to other idle relays on an equally preferred model instead of waiting out the 90-second hold and going to a less preferred one ([#28223](https://github.com/hivecommons/hive/issues/28223)).
