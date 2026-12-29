@@ -116,3 +116,19 @@ jobs:
           bash src/scripts/check-dco-trailers.sh \
             "${{ steps.range.outputs.count }}" \
             "${{ steps.range.outputs.ref }}"
+
+      # The message of a merge commit is written after every pull request check
+      # has run, so an AI credit line in it is first seen here. Warns only: the
+      # commit is already on the branch (hivecommons/hive#28257).
+      - name: Report AI credit lines in the pushed commits
+        if: always() && steps.range.outputs.mode == 'delta' && steps.range.outputs.count != '0'
+        env:
+          PUSHED_RANGE: ${{ steps.range.outputs.ref }}
+          PUSHED_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          others=()
+          for line in v5 v6 v7; do
+            if [ "$line" != "$PUSHED_BRANCH" ]; then others+=("origin/${line}"); fi
+          done
+          bash .github/scripts/ai-credit-push-report.sh "$PUSHED_RANGE" "${others[@]}"

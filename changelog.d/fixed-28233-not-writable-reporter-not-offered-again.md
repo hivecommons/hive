@@ -1,0 +1,1 @@
+- A worker that reported it cannot push a pull request is no longer offered or granted the same head again; other workers that can push it still are. Under the simple workflow the limit of five worker turns now also holds for such a head, where one worker could take it without end while the author's relay was connected ([#28233](https://github.com/hivecommons/hive/issues/28233)).

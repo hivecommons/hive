@@ -682,7 +682,9 @@ offers, in ONE order:
   lapses after seven days. The tracker row says so too:
   `adoption.pool_offered` turns false and `adoption.lane_no_progress` (also
   appended to `adoption.text`) names the turns spent and that a person
-  decides.
+  decides. The simple workflow's lane counts turns per head instead
+  ([When a worker cannot act](simple-workflow.md#when-a-worker-cannot-act)), so
+  there the line can stand while other workers are still offered the head.
   External contributors' PRs are never offered here: they stay on the nudge
   path's comment-only route and behind an explicit operator Adopt, and the
   lane reports them withheld (`fixing_human_author`) rather than handing a
@@ -748,7 +750,8 @@ queue; on a pull request it also counts as a turn without progress on the head
 the claim was taken at (see the bound above), and the release answer then
 carries `no_progress_turns`, `no_progress_head` and `no_progress_withheld`.
 `not_writable` is the worker's statement that it may not push to the pull
-request's branch: the head leaves the lane at once. A worker states it as the
+request's branch: the head leaves the lane at once (on an issue lane under the
+simple workflow, sometimes for its reporters only, as described below). A worker states it as the
 release `outcome: "not_writable"` with what the head still owes as the
 `reason` (`bin/scanner-worker.sh` turns its agent's `not_writable <what is
 owed>` outcome-file line, which the prompt asks for after at most one marker
@@ -782,7 +785,11 @@ hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
   no change at its current head.
 - `outcome: "not_writable"` with a one-line `reason`: the pull request still
   needs a push, and this worker may not push to its branch. It is withheld until
-  its head moves, as `pr_no_work_needed`.
+  its head moves, as `pr_no_work_needed`. Under the simple workflow, while the
+  author's own relay is connected, the report binds its
+  reporter only: that login is not offered or granted the head again, others
+  that can push are, and the limit on turns that move nothing still applies
+  ([#28233](https://github.com/hivecommons/hive/issues/28233)).
 
 On an issue, `no_work_needed` and `blocked` (each with a one-line `reason`) are
 booked exactly as a relay's completion verdict is.
@@ -1970,6 +1977,10 @@ ordinary `fix-pr` task at that `ready`. What decides:
   `rework.actor` and the row's holder name that contributor. The author's own
   relays get first refusal for `contribute.rework_author_first_window` (10m)
   from the moment the PR was returned, and only while one of them is online.
+  One kind of rework never changes hands: a PR whose failing check is
+  "Sign-off survives the squash" needs its commit messages rewritten, so it
+  goes only to its author's relay or, when the hive's App opened it, to the
+  contributors `contribute.hive_pr_rewrite_logins` names ([#28004](https://github.com/hivecommons/hive/issues/28004)).
 - **Pacing.** One head is handed out at most once per
   `contribute.rework_requeue_interval` (15m) and at most
   `contribute.relay_rework_max_handouts` (6) times in all, counted on the

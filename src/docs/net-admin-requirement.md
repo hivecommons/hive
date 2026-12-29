@@ -177,8 +177,12 @@ reporting healthy. A crashloop is visible; a green-but-unenforced hive is not.
 The two causes exit through different branches of `src/deploy/entrypoint.sh`,
 in this order, so the log tells them apart without guesswork:
 
-1. **Binary selection.** `iptables-nft` is preferred, plain `iptables` is the
-   fallback. Neither present: the gate is skipped, `_iptables_ok` stays false,
+1. **Binary selection.** The first installed of `iptables-nft`, `iptables`
+   and `iptables-legacy` is kept, whatever error it reports, with one
+   exception: if it says `Failed to initialize nft: Protocol not supported`
+   (gVisor), the first later candidate that can list the `nat` table is used
+   instead. If none can, the first one is kept and the steps below report its
+   error. None installed: the gate is skipped, `_iptables_ok` stays false,
    and the generic FATAL at the end exits `1` (or `77` if the bounding set
    also lacks `CAP_NET_ADMIN`, since that absence explains the failure by
    itself).
@@ -262,6 +266,20 @@ securityContext:
 namespace enforces Pod Security admission, note that the `baseline` and
 `restricted` profiles deny `NET_ADMIN` — the namespace needs `privileged`
 enforcement (or none) for the request to be honored.
+
+### gVisor (GKE Sandbox)
+
+gVisor has no nftables, so the entrypoint uses `iptables-legacy` /
+`ip6tables-legacy` when `iptables-nft` reports `Protocol not supported`. Legacy
+iptables also needs raw sockets there: add `NET_RAW` next to `NET_ADMIN` in the
+container's `capabilities.add` (plain `runsc` also needs `--net-raw`). Hive does
+not add `NET_RAW` by default. Without it the startup log shows
+`Table does not exist` and the hive refuses to start.
+
+gVisor serves `/proc/net/ipv6_route` empty even when IPv6 works. Without the
+`ip` command (the shipped image has none), the entrypoint therefore treats IPv6
+as routable, including on an IPv4-only pod: it installs the `ip6tables-legacy`
+reject, and refuses to start if it cannot.
 
 ### OpenShift
 

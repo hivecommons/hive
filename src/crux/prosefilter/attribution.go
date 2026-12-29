@@ -41,7 +41,8 @@ import (
 //
 // The shell copy of the lists below is bin/lib/ai-trailers.sh, read by the
 // worker git hooks, the relay's lent push and the pull request check;
-// TestShellAITrailerListMatchesGo fails when the two disagree.
+// TestShellAITrailerTwinIsExhaustive compares every list and fails when the two
+// disagree.
 
 // AIAttributionEnv is the operator switch for removing (or, at the egress
 // proxy, refusing) AI tool attribution in text an agent wrote itself. It is on
