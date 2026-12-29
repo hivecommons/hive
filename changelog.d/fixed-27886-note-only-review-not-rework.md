@@ -1,0 +1,1 @@
+- A review that asked for changes with only low or info findings could be handed out as rework in the moment before the review aggregate read it, so a head that was then approved got a new commit and lost its reviews and checks; such a request is no longer shown or handed out as a block ([#27886](https://github.com/hivecommons/hive/issues/27886)).
