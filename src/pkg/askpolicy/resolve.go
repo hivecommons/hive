@@ -54,6 +54,7 @@ var triedWords = map[StepKind]string{
 	StepOpenPRFromBranch:      "tried to open the pull request",
 	StepRecheckDependency:     "checked what it waits for",
 	StepCheckRequestedChanges: "checked the requested changes",
+	StepDismissStaleReview:    "tried to dismiss the stale review",
 	StepProposeChoice:         "wrote a proposal",
 	StepCloseSuperseded:       "tried to close it",
 	StepRetryRead:             "read it again",
@@ -160,6 +161,7 @@ var stepVerbs = map[StepKind]string{
 	StepOpenPRFromBranch:      "The hive is opening the pull request",
 	StepRecheckDependency:     "The hive is checking what it waits for",
 	StepCheckRequestedChanges: "The hive is checking the requested changes",
+	StepDismissStaleReview:    "The hive is clearing the stale review",
 	StepProposeChoice:         "The hive is writing a proposal",
 	StepCloseSuperseded:       "The hive is closing it",
 	StepRetryRead:             "The hive is reading it again",
@@ -193,7 +195,10 @@ func (s Settings) Resolve(f Facts, tried Tried) Outcome {
 		return Outcome{State: StateStuck, Stuck: &Stuck{Obstacle: step.Why, Tried: triedList(tried)}}
 	}
 	state := StateMoving
-	if step.Kind == StepWait && outsideWait(f) {
+	// A finished pull request that waits for the issue it closes waits on
+	// something outside it too.
+	onIssue := f.Kind != KindIssue && strings.HasPrefix(step.Why, whyBlocked)
+	if step.Kind == StepWait && (outsideWait(f) || onIssue) {
 		state = StateOutsideWait
 	}
 	return Outcome{State: state, Step: &step}

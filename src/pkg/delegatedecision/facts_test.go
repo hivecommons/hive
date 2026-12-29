@@ -17,7 +17,7 @@ func TestFactsGreenContributorPR(t *testing.T) {
 	in := Input{Kind: KindPR, Number: 8, Author: "k", TrustedAuthor: true, CIGreen: true, ContributorOnline: true, AuthorTooling: AuthorToolingClanker, Small: true, HeadReviewVerdict: "approve"}
 	m := factMap(in.Facts())
 	want := map[string]Fact{
-		"Author":      {"Author", "@k, trusted (write access)", FactInfo},
+		"Author":      {"Author", "k, trusted (write access)", FactInfo},
 		"Contributor": {"Contributor", "the author's clanker is connected", FactInfo},
 		"CI":          {"CI", "green", FactOK},
 		"Conflicts":   {"Conflicts", "none", FactOK},
@@ -48,7 +48,7 @@ func TestFactsBlockedPRNamesEveryBlocker(t *testing.T) {
 		"CI":             "not green",
 		"Conflicts":      "conflicts with the base branch",
 		"Sign-off":       "DCO sign-off missing",
-		"Review":         "the changes @maint requested on GitHub still stand",
+		"Review":         "the changes maint requested on GitHub still stand",
 		"Sentinel":       "changes 1 sensitive path(s)",
 		"Workflow files": "edits .github/workflows; the hive cannot push them here",
 	}
@@ -60,7 +60,7 @@ func TestFactsBlockedPRNamesEveryBlocker(t *testing.T) {
 	if f := m["Contributor"]; f.Value != "the author's clanker hasn't been connected since the nudge" {
 		t.Errorf("Contributor = %+v", f)
 	}
-	if f := m["Author"]; f.Value != "@Karibhou, not trusted" {
+	if f := m["Author"]; f.Value != "Karibhou, not trusted" {
 		t.Errorf("Author = %+v", f)
 	}
 	if f := m["Other PRs for the same work"]; f.Value != "#15240" {

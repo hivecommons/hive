@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -61,6 +62,104 @@ func TestSourceDiffReportsDeltasWithoutChangingTotals(t *testing.T) {
 	}
 	if current.TotalTokens != before {
 		t.Errorf("current totals changed: %d -> %d", before, current.TotalTokens)
+	}
+}
+
+// A private tree added after configuration is read as its owner; one that
+// cannot be read invalidates the whole Claude comparison, even if ccusage
+// could return sessions from the shared tree.
+func TestSourceDiffPrivateClaudeTree(t *testing.T) {
+	c := hotSwitchCollector(t)
+	home := c.sourceDiffHome()
+	private := filepath.Join(home, "agents", "scanner", ".claude", "projects")
+	previous := claudeTreeOwnerSpec
+	t.Cleanup(func() { claudeTreeOwnerSpec = previous })
+	claudeTreeOwnerSpec = func(dir string) (string, bool, error) {
+		if dir == private {
+			return fakeOwnerSpec, true, nil
+		}
+		return "", false, nil
+	}
+	settings := hotSwitchOn
+	settings.ParallelDiff = []string{sourceClaude, sourceCopilot}
+	settings.Backends = settings.ParallelDiff
+	if err := c.SetSourceDiff(settings); err != nil {
+		t.Fatal(err)
+	}
+	claude := &fakeCCUsage{version: settings.Version, report: readCCUsageFixture(t, "claude-session-20.0.20.json")}
+	copilot := &fakeCCUsage{version: settings.Version, report: readCCUsageFixture(t, "unified-session-20.0.20.json")}
+	c.diff.sources[sourceClaude].(*ccusageSource).run = claude.run
+	c.diff.sources[sourceCopilot].(*ccusageSource).run = copilot.run
+	current := currentByBackend(diffTestAgg(
+		SessionSummary{SessionID: "a", Agent: "scanner", Model: "m", TotalTokens: 100, Backend: BackendClaude},
+		SessionSummary{SessionID: "b", Agent: "ci", Model: "m", TotalTokens: 3500, Backend: BackendCopilot},
+	))
+	if err := os.MkdirAll(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c.runSourceDiff(current)
+	rows := c.Diagnostics().SourceDiff.Backends
+	if last := claude.calls[len(claude.calls)-1]; rows[0].Error != "" || last[0] != suExecBinary || last[1] != fakeOwnerSpec {
+		t.Fatalf("private Claude tree not read as its owner: %+v, calls %v", rows[0], claude.calls)
+	}
+	if rows[1].Error != "" || rows[1].CCUsage.Total != 3500 || !strings.Contains(rows[1].Note, "OTEL") {
+		t.Fatalf("Copilot comparison: %+v", rows[1])
+	}
+
+	claude.calls = nil
+	claudeTreeOwnerSpec = func(string) (string, bool, error) { return "", false, os.ErrPermission }
+	c.runSourceDiff(current)
+	if row := c.SourceDiff().Backends[0]; !strings.Contains(row.Error, os.ErrPermission.Error()) || len(claude.calls) != 0 {
+		t.Fatalf("failed access check: %+v, calls %v", row, claude.calls)
+	}
+
+	// Recover without changing the settings or restarting the collector.
+	claudeTreeOwnerSpec = func(string) (string, bool, error) { return "", false, nil }
+	c.runSourceDiff(current)
+	if row := c.SourceDiff().Backends[0]; row.Error != "" || row.CCUsage.Sessions == 0 {
+		t.Fatalf("Claude comparison did not recover: %+v", row)
+	}
+}
+
+func TestSourceDiffEmptyReportWithUsage(t *testing.T) {
+	for _, backend := range []string{sourceClaude, sourceCopilot} {
+		t.Run(backend, func(t *testing.T) {
+			c := hotSwitchCollector(t)
+			fake := &fakeCCUsage{version: hotSwitchOn.Version, report: []byte(`{"sessions":[]}`)}
+			c.diff.sources = map[string]Source{backend: newTestCCUsageSource(t, backend, fake)}
+			current := currentByBackend(diffTestAgg(
+				SessionSummary{SessionID: "a", Agent: "scanner", Model: "m", TotalTokens: 42, Backend: backend},
+			))
+			c.runSourceDiff(current)
+			row := c.SourceDiff().Backends[0]
+			if !strings.Contains(row.Error, "no sessions") || row.Current.Total != 42 {
+				t.Fatalf("empty report against recorded usage: %+v", row)
+			}
+			if backend == sourceCopilot && !strings.Contains(row.Error, "OTEL") {
+				t.Fatalf("missing explanation of Copilot inputs: %s", row.Error)
+			}
+			data, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(data, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if len(fields) != 3 || fields["backend"] == nil || fields["current"] == nil || fields["error"] == nil {
+				t.Fatalf("failed comparison JSON = %s", data)
+			}
+
+			c.runSourceDiff(nil)
+			row = c.SourceDiff().Backends[0]
+			data, err = json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.Error != "" || !strings.Contains(string(data), `"delta_total":0`) {
+				t.Fatalf("idle backend must report a measured zero: %s", data)
+			}
+		})
 	}
 }
 

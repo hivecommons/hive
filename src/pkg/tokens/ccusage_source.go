@@ -174,15 +174,6 @@ func ccusageSince(now time.Time) string {
 
 func (s *ccusageSource) Name() string { return s.backend }
 
-// setEnv replaces the environment the next scan runs the binary with. The
-// parallel run calls it before every scan so agent homes created since the
-// last run are covered; a nil env keeps the current one.
-func (s *ccusageSource) setEnv(env []string) {
-	if env != nil {
-		s.env = env
-	}
-}
-
 // Scan reads the whole backend in one run, as the hive server. The parallel
 // run instead goes tree by tree, each as the tree's owner (perTreeSource).
 func (s *ccusageSource) Scan() (*AggregateSummary, error) {

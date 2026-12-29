@@ -366,6 +366,12 @@ func (s *Server) handleRepoItemDecideDelegated(w http.ResponseWriter, r *http.Re
 	if itemType != "pr" {
 		itemType = "issue"
 	}
+	// The same answer the row and the preview read (hivecommons/hive#27736):
+	// nothing is decided for an item the one rule does not ask about.
+	if why, refused := s.delegatedDecideRefusal(repoFull, number, itemType); refused {
+		jsonError(w, why, http.StatusConflict)
+		return
+	}
 	now := time.Now()
 	key := delegatedJobKey(repoFull, number)
 	job := &delegatedDecisionJob{

@@ -67,9 +67,9 @@ func TestGatherDelegatedStandingChangeRequests(t *testing.T) {
 	}
 	d := delegatedecision.Run(in)
 	if d.Verdict == delegatedecision.VerdictApprove || d.Rule == delegatedecision.RuleMergeableAsIs {
-		t.Fatalf("approved over @Danathar's change request: %+v", d)
+		t.Fatalf("approved over Danathar's change request: %+v", d)
 	}
-	if !strings.Contains(d.Text, "@Danathar") {
+	if !strings.Contains(d.Text, "Danathar") {
 		t.Fatalf("decision does not name the request: %q", d.Text)
 	}
 }

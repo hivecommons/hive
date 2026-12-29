@@ -414,7 +414,8 @@ func killCCUsageGroup(pgid int, spec string) error {
 func ownerKill(spec string, pgid int) error {
 	ctx, cancel := context.WithTimeout(context.Background(), ownerKillTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, suExecBinary, spec, "sh", "-c", `kill -KILL -- "-$1"`, "sh", strconv.Itoa(pgid))
+	// "-s KILL", not "-KILL": dash, the image's sh, rejects "--" after the latter.
+	cmd := exec.CommandContext(ctx, suExecBinary, spec, "sh", "-c", `kill -s KILL -- "-$1"`, "sh", strconv.Itoa(pgid))
 	cmd.Env = []string{"PATH=" + ccusageSystemPath}
 	return cmd.Run()
 }

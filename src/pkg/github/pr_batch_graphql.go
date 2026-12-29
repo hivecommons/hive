@@ -493,6 +493,7 @@ func (c *Client) graphQLBatchReviewStates(repo string) (map[int]prReviewState, b
 		if len(v.changesRequestedBy) > 0 {
 			v.changesRequestedBy = append([]string(nil), v.changesRequestedBy...)
 		}
+		v.humanChangeRequestHeads = append([]string(nil), v.humanChangeRequestHeads...)
 		if len(v.changesRequestedByWriters) > 0 {
 			v.changesRequestedByWriters = append([]string(nil), v.changesRequestedByWriters...)
 		}

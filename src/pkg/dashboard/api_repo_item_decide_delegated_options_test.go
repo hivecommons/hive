@@ -156,7 +156,7 @@ func TestDelegatedPlanRefusesOnDifferingLaterWriteRecommendation(t *testing.T) {
 	if plan.Would != string(delegatedecision.VerdictRefused) || plan.Rule != delegatedecision.RuleCompetingOptions {
 		t.Fatalf("plan would=%q rule=%q, want a refusal under %s", plan.Would, plan.Rule, delegatedecision.RuleCompetingOptions)
 	}
-	if !strings.Contains(plan.Summary, "Leave the choice to you: a later comment by @alice (write access) recommends option A") {
+	if !strings.Contains(plan.Summary, "Leave the choice to you: a later comment by alice (write access) recommends option A") {
 		t.Fatalf("summary %q, want the conflict named", plan.Summary)
 	}
 	saw := map[string]delegatedecision.Fact{}
@@ -214,7 +214,7 @@ func TestDelegatedPlanRefusesOnDifferingLaterWriteRecommendationOnNumberedPark(t
 	if plan.Would != string(delegatedecision.VerdictRefused) || plan.Rule != delegatedecision.RuleCompetingOptions {
 		t.Fatalf("plan would=%q rule=%q, want a refusal under %s", plan.Would, plan.Rule, delegatedecision.RuleCompetingOptions)
 	}
-	if !strings.Contains(plan.Summary, "Leave the choice to you: a later comment by @alice (write access) recommends option 1, while the park text recommends option 2") {
+	if !strings.Contains(plan.Summary, "Leave the choice to you: a later comment by alice (write access) recommends option 1, while the park text recommends option 2") {
 		t.Fatalf("summary %q, want the numbered conflict named", plan.Summary)
 	}
 	saw := map[string]delegatedecision.Fact{}
