@@ -226,6 +226,8 @@ func TestNextStepAndStuck(t *testing.T) {
 		{"outside event past 60 days", Facts{Kind: KindIssue, BlockedOn: "a release", OutsideEvent: true, WaitingSince: now.Add(-61 * 24 * time.Hour), Now: now}, nil, StepRecheckDependency, StateMoving},
 		{"lapsed claim is released", Facts{Kind: KindIssue, ClaimLapsed: true}, nil, StepReleaseClaim, StateMoving},
 		{"lapsed claim with a working holder is kept", Facts{Kind: KindIssue, ClaimLapsed: true, ClaimHolderActive: true}, nil, StepExtendClaim, StateMoving},
+		{"claim awaiting its worker: a wait, never an offer", Facts{Kind: KindIssue, ClaimAwaitingWorker: true}, nil, StepWait, StateMoving},
+		{"a lapsed claim outranks the worker it awaits", Facts{Kind: KindIssue, ClaimLapsed: true, ClaimAwaitingWorker: true}, nil, StepReleaseClaim, StateMoving},
 		{"finished branch with no pull request", Facts{Kind: KindIssue, BranchPushedNoPR: true, WorkerFailed: true, ClaimLapsed: true}, nil, StepOpenPRFromBranch, StateMoving},
 		{"reserved to a maintainer: propose", Facts{Kind: KindIssue, ReservedToMaintainer: true}, nil, StepProposeChoice, StateMoving},
 		{"worker failed: offered again", Facts{Kind: KindIssue, WorkerFailed: true}, nil, StepRedispatch, StateMoving},

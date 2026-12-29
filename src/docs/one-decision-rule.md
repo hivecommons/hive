@@ -197,6 +197,7 @@ A row that needs nothing from the owner gives him nothing to read.
 | `Review · passed` | Only on a row that asks. A security icon follows when the ask is a security one. |
 | `· stuck` | The stuck state. |
 | `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed". |
+| `Claimed · waiting` | A claim whose holder has shown no work and whose worker session is not reporting, or one past its no-evidence window: the hover says what it waits for — the worker, or the release of the claim. Plain `Claimed` stands only on live work. |
 
 "Passed" and an approval need positive knowledge that the checks on the pull
 request's current head are green: the required checks passed, or, where no

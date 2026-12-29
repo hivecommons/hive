@@ -263,6 +263,18 @@
       }
       return '';
     }
+    // Pure: true when the row's claim shows no live work on the item: the
+    // holder has shown nothing and no worker session is reporting (starting),
+    // or the no-evidence window has passed with nothing seen (quiet). The
+    // quiet chevron then says 'waiting' beside Claimed instead of reading as
+    // somebody working; the rule's line on the hover says what it waits for
+    // (hivecommons/hive#27807).
+    function stageTrackerClaimWantsWorker(item) {
+      const claim = item && item.work && item.work.claim;
+      const state = String((claim && claim.state) || '');
+      return state === STAGE_TRACKER_SIMPLE_CLAIM_QUIET ||
+        (state === STAGE_TRACKER_SIMPLE_CLAIM_STARTING && !Date.parse((claim && claim.last_report_at) || ''));
+    }
     // Pure: a fact as hover sentences: "red, decision deferred" is two.
     function stageTrackerSimpleFactLine(fact) {
       return String(fact || '').split(/, (?=decision deferred$)/).map(part => {
@@ -276,6 +288,8 @@
     //   Claimed · 7m          the claim's age, where the server says no more
     //   Claimed · starting, Claimed · working · updated 4m ago,
     //   Claimed · quiet for 25m   what the holder has shown (work.claim)
+    //   Claimed · waiting     the quiet chevron on a claim with no live work
+    //                         (stageTrackerQuietLabel, hivecommons/hive#27807)
     //   PR in progress        somebody is working, or the server does not say
     //   PR waiting            nobody is
     //   PR waiting · worker takes it at 16:27   nobody is, and what the row
@@ -302,7 +316,8 @@
     //   Merge queue · waiting for a refresh slot  every slot of the base is in
     //                         use and the row has no place in a train
     // opts: age (a claim's), claim (what its holder has shown, in place of the
-    // age), slot (the hover's line for a row waiting for a refresh slot), parked ('hold' / 'blocked' from the row's marker), work ('working'
+    // age), claimQuiet (the claim shows no live work, so the quiet chevron
+    // says 'waiting'), slot (the hover's line for a row waiting for a refresh slot), parked ('hold' / 'blocked' from the row's marker), work ('working'
     // / 'waiting' / ''), finished (the review is), now (ms, for the day a
     // wait's time is on). parked is
     // the word the chevron ends with, '' on a row that is not parked. reasons
@@ -503,7 +518,7 @@
       const placed = seated && (train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || String(state.fact || '') !== STAGE_TRACKER_SIMPLE_SLOT);
       const label = stageTrackerSimpleLabel(state, subject, placed ? train.place : 0, {
         slot: stageTrackerSimpleSlotHint(subject, state, nowMs),
-        age: claim ? claim.age : '', claim: claim ? stageTrackerSimpleClaimWords(item, nowMs, claim.age) : '', now: nowMs, parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
+        age: claim ? claim.age : '', claim: claim ? stageTrackerSimpleClaimWords(item, nowMs, claim.age) : '', claimQuiet: claimed ? stageTrackerClaimWantsWorker(item) : false, now: nowMs, parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
         work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
       });
       const on = worked && !label.parked;

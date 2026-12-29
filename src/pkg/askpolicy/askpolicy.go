@@ -270,6 +270,11 @@ type Facts struct {
 	// holder still shows signs of work, so the claim is extended, not released.
 	ClaimLapsed       bool
 	ClaimHolderActive bool
+	// ClaimAwaitingWorker: a claim is held on the issue but nobody is on it
+	// yet — no sign of work and no worker session reporting on it. The hive
+	// waits for the holder to start; it does not offer the item to anybody
+	// else while the claim stands.
+	ClaimAwaitingWorker bool
 	// BranchPushedNoPR: a worker pushed a branch for the issue and no pull
 	// request exists. That is finished work to surface, not a failure.
 	BranchPushedNoPR bool

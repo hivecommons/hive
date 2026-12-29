@@ -311,6 +311,24 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 				f.ChoiceOwed, f.ClaimLapsed = false, true
 			}
 		}
+		if row != nil && row.Stage == simpleStageClaimed {
+			// The claim's own progress (work.claim,
+			// stage_tracker_claim_progress.go) is the evidence "Claimed"
+			// stands on: a holder that has shown nothing, with no worker
+			// session reporting, waits for its worker, and a claim past its
+			// no-evidence window is released — neither reads as somebody
+			// working on the issue (hivecommons/hive#27807).
+			if c := it.Work; c != nil && c.Claim != nil {
+				switch c.Claim.State {
+				case claimProgressQuiet:
+					f.ClaimLapsed = true
+				case claimProgressWorking:
+					f.ClaimHolderActive = true
+				case claimProgressStarting:
+					f.ClaimAwaitingWorker = c.Claim.LastReportAt == nil
+				}
+			}
+		}
 		if step := it.nextStep; step != nil && (step.Kind == nextStepTriage || step.Kind == nextStepGate) {
 			// A maintainer's first look, and the hive's own proposal waiting
 			// to be accepted before any work starts: both are triage.

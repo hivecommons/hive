@@ -224,6 +224,7 @@ const (
 	whyBranchNoPR     = "a finished branch has no pull request"
 	whyClaimLapsed    = "its claim lapsed"
 	whyClaimActive    = "its claim lapsed while the holder is working"
+	whyClaimAwaiting  = "its holder has not started working it"
 	whyWorkerFailed   = "a worker could not move it"
 	whyCoveredByPR    = "an open pull request covers it"
 	whyOwnOpenPR      = "the hive's own open pull request covers it: #"
@@ -340,6 +341,8 @@ func (s Settings) obstacleOfIssue(f Facts) obstacle {
 		return obstacle{why: whyClaimActive, steps: []StepKind{StepExtendClaim}}
 	case f.ClaimLapsed:
 		return obstacle{why: whyClaimLapsed, steps: []StepKind{StepReleaseClaim, StepRedispatch}}
+	case f.ClaimAwaitingWorker:
+		return obstacle{why: whyClaimAwaiting, steps: []StepKind{StepWait}}
 	case f.WorkerFailed:
 		return obstacle{why: whyWorkerFailed, steps: []StepKind{StepRedispatch}}
 	}

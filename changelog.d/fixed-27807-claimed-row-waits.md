@@ -1,0 +1,1 @@
+- A tracker row reads plain "Claimed" only when its claim shows live work — a sign of work inside the no-evidence window or a worker session reporting on the item; a claim just handed out with no worker on it yet reads "Claimed · waiting" with what it waits for on the hover, and a claim past its window or a stuck item never reads as a normal claim (#27807).

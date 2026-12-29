@@ -84,8 +84,12 @@
     // nothing from the owner gives him nothing to read: no clock times, no
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
-    // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking'];
+    // words (ChevronWords) and a test holds the two together. 'waiting' is
+    // the claim's word: a Claimed row whose holder has shown no work and
+    // whose worker is not reporting says it with the rule's line on the
+    // hover, so "Claimed" never reads as somebody working when nobody is
+    // (hivecommons/hive#27807).
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'waiting'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -100,6 +104,7 @@
       else if (o.checking) said = 'checking';
       else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
+      else if (state.stage === 'Claimed' && opts.claimQuiet && o.state === 'moving') said = 'waiting';
       const hover = o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       return { words: state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
