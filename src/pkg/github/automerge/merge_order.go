@@ -37,7 +37,8 @@ type mergeOrder struct {
 	// Opened is when the oldest open issue the pull request closes was
 	// opened, or the pull request itself when it closes none.
 	Opened time.Time
-	// Ready breaks a tie: ready longest first.
+	// Ready breaks a tie: ready longest first. Zero is not known yet, and
+	// waits behind every known one.
 	Ready  time.Time
 	Number int
 }
@@ -53,8 +54,15 @@ func (a mergeOrder) compare(b mergeOrder) int {
 	if c := a.Opened.Compare(b.Opened); c != 0 {
 		return c
 	}
-	if !a.Ready.IsZero() && !b.Ready.IsZero() && !a.Ready.Equal(b.Ready) {
-		return a.Ready.Compare(b.Ready)
+	if a.Ready.IsZero() != b.Ready.IsZero() {
+		// Ready longest first, so one whose ready time is not known — a
+		// member on its first seat — waits behind one whose is. Skipping the
+		// key instead would order the same pair differently depending on
+		// which other member it is compared with.
+		return before(!a.Ready.IsZero())
+	}
+	if c := a.Ready.Compare(b.Ready); c != 0 {
+		return c
 	}
 	return a.Number - b.Number
 }
@@ -121,8 +129,13 @@ func (c *Engine) orderLanePass(owner, repo string, prs []*gh.PullRequest, plan *
 	for _, pr := range prs {
 		o := c.mergeOrderOf(owner, repo, pr)
 		if plan != nil && outsideFirst {
+			// A candidate shares a train's files without a seat yet
+			// (hivecommons/hive#15825): it stands in that train's line, not
+			// outside it, as the ticket-level rule (preparationMarkOutside)
+			// already reads it.
 			_, rides := plan.group(o.Number)
-			o.Outside = !rides
+			_, shares := plan.candidates[o.Number]
+			o.Outside = !rides && !shares
 		}
 		order[pr] = o
 	}

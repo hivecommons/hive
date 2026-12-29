@@ -186,9 +186,3 @@ func (c *Engine) strictBaseBehind(owner, repo string, pr *gh.PullRequest) bool {
 func (c *Engine) githubRequiresCurrentBase(owner, repo string, pr *gh.PullRequest) bool {
 	return pr != nil && strings.EqualFold(strings.TrimSpace(pr.GetMergeableState()), "behind") && c.strictBaseObserved(owner+"/"+repo)
 }
-
-// branchUpdateLineReason reports whether a stage reason means the pull
-// request waits for the hive to update its branch.
-func branchUpdateLineReason(reason string) bool {
-	return reason == autoMergeReasonBehindBudgetExhausted || strings.HasPrefix(reason, basePreparationPrefix)
-}

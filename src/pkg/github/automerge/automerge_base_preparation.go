@@ -153,6 +153,12 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 		st.Waiting[i].Created, st.Waiting[i].Priority, st.Waiting[i].EndUser = place.Opened, place.Class, place.EndUser
 		st.Waiting[i].Ready = st.noteReady(number, head, now)
 		c.preparationMarkOutside(ctx, owner, repo, st, now)
+		// The caller's turn in the one order, read before the selection
+		// loop below: that loop deletes tickets — a head that turned
+		// conflicting after the gates above passed it, one that expired
+		// while it waited — the caller's own included, and the pass then
+		// waits behind the line instead of reading a ticket that is gone.
+		mineOrder := preparationTurn(st, st.Waiting[i]).order()
 		c.preparationOrderWaiting(st, now)
 		var yielded preparationCandidate
 		if st.Owner.Number != 0 {
@@ -239,8 +245,7 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 					}
 					// Passing trades age for a slot that is not left idle; it
 					// does not trade what the order puts first.
-					mine := st.Waiting[slices.IndexFunc(st.Waiting, func(w preparationCandidate) bool { return w.Number == number })]
-					if !repair && !next.Repair && preparationTurn(st, next).order().compareClass(preparationTurn(st, mine).order()) >= 0 && c.preparationMayPass(ctx, owner, repo, base, candidate, live, lane, next.Lane) {
+					if !repair && !next.Repair && preparationTurn(st, next).order().compareClass(mineOrder) >= 0 && c.preparationMayPass(ctx, owner, repo, base, candidate, live, lane, next.Lane) {
 						passed++
 						index++
 						continue

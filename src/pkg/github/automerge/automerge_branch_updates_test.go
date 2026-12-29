@@ -656,6 +656,14 @@ func TestPreparationMayPassRefusesOnStrictBase(t *testing.T) {
 	}
 }
 
+// branchUpdateLineReason reports whether a stage reason means the pull
+// request waits for the hive to update its branch. Its production caller
+// went with orderBranchUpdateLine (hivecommons/hive#28277); the tests still
+// read the reason family through it.
+func branchUpdateLineReason(reason string) bool {
+	return reason == autoMergeReasonBehindBudgetExhausted || strings.HasPrefix(reason, basePreparationPrefix)
+}
+
 func TestBranchUpdateLineReason(t *testing.T) {
 	if !branchUpdateLineReason(autoMergeReasonBehindBudgetExhausted) || !branchUpdateLineReason(basePreparationReady) || branchUpdateLineReason("check-pending") || branchUpdateLineReason("") {
 		t.Fatal("branchUpdateLineReason must hold exactly for the budget reason and the base-refresh reasons")

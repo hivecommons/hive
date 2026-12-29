@@ -2171,10 +2171,12 @@ members by what it last saw of their heads: a head at the merge gate —
 green, approved, soaking or waiting on a sweep — leads; a head the lane has
 not evaluated since it was pushed comes next (so it is evaluated and
 sorted); a head still at CI / Review trails; a blocked head (red required
-check, terminal hold) trails everything and never fronts. Within a tier the
-old tiebreak holds (clean-mergeable first, then oldest, then number), except
-on a base that `auto_merge.train_pull_request` serves, where the members its
-batch carries lead whatever files they touch: they come before the tiebreak,
+check, terminal hold) trails everything and never fronts. Within a tier
+clean-mergeable leads a behind head, and the rest is the [merge
+order](#merge-order): a starred or end-user item, then age from the issue the
+pull request closes, then number. The exception is a base that
+`auto_merge.train_pull_request` serves, where the members its
+batch carries lead whatever files they touch: they come before that order,
 so the pull requests the train pull request lands front the train and a
 ready same-file sibling outside the batch waits behind them. The
 order is recomputed every pass, so a member that turns green moves up and
@@ -2206,7 +2208,8 @@ once it is ready again. Its tracker row drops back to the CI / Review
 column (never the *Merge queue* column) with a caption that says what is
 owed ("left the merge train — new push, CI re-running after push") and a
 gray lineage pill ("left merge train · pushed 3m ago"). Among ready
-members the order is the readiness tiers above, then age. The one
+members the order is the readiness tiers above, then the [merge
+order](#merge-order). The one
 exception is a member the train itself made dirty by merging the front
 ahead of it: it keeps its seat (trailing every clean member) while the
 resolver rebases it, so the rebase keeps its place in line. Its row still

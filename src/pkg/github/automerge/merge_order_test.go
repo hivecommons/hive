@@ -1,6 +1,7 @@
 package automerge
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
@@ -139,6 +140,7 @@ func TestMergeOrderCompare(t *testing.T) {
 		"an end user's before an older one":                 {mergeOrder{Number: 9, EndUser: true, Opened: young}, mergeOrder{Number: 1, Opened: old}},
 		"older before one that was ready earlier":           {mergeOrder{Number: 9, Opened: old, Ready: young}, mergeOrder{Number: 1, Opened: young, Ready: old}},
 		"ready longest breaks a tie":                        {mergeOrder{Number: 9, Opened: old, Ready: old}, mergeOrder{Number: 1, Opened: old, Ready: young}},
+		"one with a ready time before one without":          {mergeOrder{Number: 9, Opened: old, Ready: old}, mergeOrder{Number: 1, Opened: old}},
 		"a person's star before all three":                  {mergeOrder{Number: 9, Class: mergeTrainClassPriority, Opened: young}, mergeOrder{Number: 1, Outside: true, EndUser: true, Opened: old}},
 	} {
 		if tc.first.compare(tc.second) >= 0 || tc.second.compare(tc.first) <= 0 {
@@ -166,5 +168,52 @@ func TestFreeSlotIsNotTakenPastAnEndUser(t *testing.T) {
 	}
 	if ev, reason, _ := h.gate(4); !ev.BranchUpdated {
 		t.Fatalf("the end user's #4 did not take the free slot: %q", reason)
+	}
+}
+
+// The pass guard reads the caller's turn before the selection loop runs:
+// that loop deletes the caller's own ticket when its head turned
+// conflicting after the gates passed it (the repair lane relaxes the
+// conflict at its own gate; the loop's live read of a ticket a normal lane
+// wrote does not), and the pass then waits behind the line instead of
+// reading a ticket that is no longer there.
+func TestPassGuardReadsTheCallersTurnBeforeTheLoopDeletesItsTicket(t *testing.T) {
+	h := newDrainHarness(t, 3)
+	key := preparationKey("acme", "widget", "main")
+	// Tickets a normal lane call wrote: #1's with Repair=false, and #2's
+	// behind it in the order (#2 opened later than #1).
+	if err := h.c.preparationStore().change(key, func(st *basePreparation) error {
+		st.Waiting = []preparationCandidate{
+			{Number: 1, Head: "head1", Lane: stageLaneSelf, Repair: false, Since: h.now},
+			{Number: 2, Head: "head2", Lane: stageLaneSelf, Repair: false, Since: h.now, Created: h.now.Add(-2 * time.Hour)},
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	// #1's head went conflicting after its ticket was written.
+	h.api.mu.Lock()
+	h.api.prs[1].MergeableState = gh.Ptr("dirty")
+	h.api.mu.Unlock()
+	reason, err := h.c.admitBasePreparation(context.Background(), "acme", "widget", "main", 1, "head1", stageLaneTrusted, true)
+	if err != nil {
+		t.Fatalf("the repair lane's admission crashed instead of waiting: %v (reason %q)", err, reason)
+	}
+	if reason == "" {
+		t.Fatal("the repair lane's conflicting #1 was admitted or left without a wait reason")
+	}
+	if err := h.c.preparationStore().change(key, func(st *basePreparation) error {
+		if st.Owner.Number == 1 {
+			t.Error("#1 took the slot with a head the live read calls conflicting")
+		}
+		if slices.ContainsFunc(st.Waiting, func(w preparationCandidate) bool { return w.Number == 1 }) {
+			t.Error("#1's lapsed ticket is still in line")
+		}
+		if !slices.ContainsFunc(st.Waiting, func(w preparationCandidate) bool { return w.Number == 2 }) {
+			t.Error("#2's ticket was lost with #1's")
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("read back: %v", err)
 	}
 }
