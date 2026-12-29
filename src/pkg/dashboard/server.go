@@ -262,6 +262,9 @@ type Server struct {
 	// the status snapshot, served until its TTL lapses (stage_tracker_build.go).
 	stageTrackerCache   stageTrackerCache
 	stageTrackerCacheMu sync.Mutex
+	// savedBoard is the activity monitor as it was last shown, on disk
+	// (stage_tracker_saved_board.go).
+	savedBoard stageTrackerBoardStore
 	// prMergeOperators remembers who asked for a direct dashboard merge
 	// between the click and the pr_merged audit line (pr_transition_hook.go):
 	// the merge's own audit entry is written by the merge call, before the
@@ -4103,6 +4106,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// body so the next GET rebuilds from this payload instead of serving the
 	// previous one for the rest of its TTL.
 	nudgeTracker := s.invalidateStageTrackerCache()
+	s.buildStageTrackerBoardSoon()
 	// Backstop for closed items whose delivery never arrived or whose
 	// confirming read was refused (hivecommons/hive#14159, #14064).
 	s.maybeSweepClosedRows(time.Now().UTC())

@@ -1416,6 +1416,11 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 	}
 	resp := build(stageTrackerStatusWithPresence(s, status, now), s.stageStoreOrShared(), now)
 	s.stageTrackerEnrichSoftLinks(resp.Items, stageTrackerRepoQualifier(status), now)
+	// The page also gets the rows of the previous process that are still
+	// current; the readers of the cached items act on them and do not.
+	built := resp.Items
+	s.stageTrackerShowSavedBoard(&resp)
+	s.saveStageTrackerBoard(&resp, now)
 	resp.CacheTTLSeconds = int64(ttl / time.Second)
 	resp.Settings = s.stageTrackerSettings()
 	// The encoded body carries source=cache: that is what every later hit
@@ -1452,7 +1457,7 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 		logOverviewEncodeFailure(err)
 		return stageTrackerCache{}, false
 	}
-	return stageTrackerCache{body: buf.Bytes(), etag: webstatic.ETagFor(hashBuf.Bytes()), generatedAt: now, items: resp.Items}, true
+	return stageTrackerCache{body: buf.Bytes(), etag: webstatic.ETagFor(hashBuf.Bytes()), generatedAt: now, items: built}, true
 }
 
 // invalidateStageTrackerCache marks the memoised payload stale.

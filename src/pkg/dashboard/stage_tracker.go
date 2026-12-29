@@ -542,6 +542,9 @@ type StageTrackerItem struct {
 	// it drops the needs-triage chip and the triage question on a trusted
 	// author's issue (hivecommons/hive#13298).
 	authorTrusted bool
+	// fromSavedBoard: the row is the previous process's, shown until this one
+	// has read it (stage_tracker_saved_board.go).
+	fromSavedBoard bool
 	// What a pull request row knows about the merge kinds nothing else
 	// states (stage_tracker_merge_kinds.go). Server-side only.
 	forwardMerge, signOffRed, levelGateOnly bool
