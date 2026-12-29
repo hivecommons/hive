@@ -751,3 +751,18 @@ func TestRelayLaunchRunsTheCheckoutFreeLauncher(t *testing.T) {
 		t.Fatalf("err = %v, want the failure wrapped with the relay's name", err)
 	}
 }
+
+func TestRelayStatusLineShowsHeldTasks(t *testing.T) {
+	n := 28128
+	got := relayStatusLine(hivectl.RelayStatusV1{
+		Name: "r", State: "draining", Reason: "drain_requested",
+		Tasks: []hivectl.RelayHeldTaskV1{
+			{ID: "pr-review-1", Role: "review_round", State: "running"},
+			{ID: "fix-1", Role: "parallel_fix", Repo: "hivecommons/hive", Number: &n, State: "running"},
+		},
+	})
+	want := "r: draining (drain_requested) · review round running · parallel fix hivecommons/hive#28128 running"
+	if got != want {
+		t.Fatalf("relayStatusLine = %q, want %q", got, want)
+	}
+}
