@@ -64,6 +64,19 @@ func (p baseMovePR) tip(sha string, red ...string) {
 	github.PublishBaseTip("org/r", p.base, st)
 }
 
+// offersMade gives the pull request its offers for a day, made ago.
+func (p baseMovePR) offersMade(t *testing.T, ago time.Duration) {
+	t.Helper()
+	st := p.srv.clankerLaneClaims()
+	rec, ok := st.noWorkAtHead("org/r", 1, baseMoveHead)
+	if !ok || !st.changeNoWork("org/r", 1, rec, func(key string, _ clankerLaneNoWork) {
+		at := st.now().Add(-ago)
+		st.baseOffers = map[string][]time.Time{key: {at, at, at}}
+	}) {
+		t.Fatal("setup: the offers were not recorded")
+	}
+}
+
 func (p baseMovePR) offered() bool {
 	_, open := p.srv.baseMergeOffered(p.srv.clankerLaneClaims(), "org/r", 1, baseMoveHead)
 	return open
@@ -111,25 +124,13 @@ func TestNoBaseMergeOffer(t *testing.T) {
 		edit   func(baseMovePR)
 		want   bool
 	}{
-		"the author's relay is online": {online: true, want: true},
-		"no relay of the author":       {},
-		"the check is red on the base": {online: true, red: []string{"unit"}},
-		"another check is red there":   {online: true, red: []string{"lint"}, want: true},
-		"the detailed workflow":        {online: true, edit: func(p baseMovePR) { simpleMode(p.srv, false) }},
-		"the pull request had its three": {online: true, edit: func(p baseMovePR) {
-			st := p.srv.clankerLaneClaims()
-			st.mu.Lock()
-			defer st.mu.Unlock()
-			now := st.now()
-			st.baseOffers = map[string][]time.Time{clankerLaneNoWorkKey("org/r", 1): {now, now, now}}
-		}},
-		"its three are a day old": {online: true, want: true, edit: func(p baseMovePR) {
-			st := p.srv.clankerLaneClaims()
-			st.mu.Lock()
-			defer st.mu.Unlock()
-			old := st.now().Add(-baseMergeDay)
-			st.baseOffers = map[string][]time.Time{clankerLaneNoWorkKey("org/r", 1): {old, old, old}}
-		}},
+		"the author's relay is online":   {online: true, want: true},
+		"no relay of the author":         {},
+		"the check is red on the base":   {online: true, red: []string{"unit"}},
+		"another check is red there":     {online: true, red: []string{"lint"}, want: true},
+		"the detailed workflow":          {online: true, edit: func(p baseMovePR) { simpleMode(p.srv, false) }},
+		"the pull request had its three": {online: true, edit: func(p baseMovePR) { p.offersMade(t, 0) }},
+		"its three are a day old":        {online: true, want: true, edit: func(p baseMovePR) { p.offersMade(t, baseMergeDay) }},
 	} {
 		t.Run(strconv.Quote(name), func(t *testing.T) {
 			p := newBaseMovePR(t)
