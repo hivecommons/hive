@@ -419,6 +419,9 @@ type Aggregate struct {
 	ReviewDelayedByPause bool   `json:"review_delayed_by_pause,omitempty"`
 	HiveAuthored         bool   `json:"hive_authored,omitempty"`
 	HiveAuthoredKnown    bool   `json:"hive_authored_known,omitempty"`
+	// BlockAt is the review.severity.block_at line this aggregate was judged
+	// under, so a reader of a newer verdict can apply the same rule.
+	BlockAt string `json:"block_at,omitempty"`
 	// HiveSuperseding is true when any report marked the PR as the hive's
 	// superseding copy of another PR (PerspectiveReport.HiveSuperseding).
 	HiveSuperseding   bool    `json:"hive_superseding,omitempty"`
