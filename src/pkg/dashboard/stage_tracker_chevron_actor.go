@@ -1,9 +1,9 @@
 package dashboard
 
 import (
-	"strconv"
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/claims"
 )
 
@@ -29,12 +29,17 @@ const (
 	// the badge is a person's.
 	actorViaSession = "session"
 	actorViaPerson  = "person"
+	// actorYou is whoever reads the page: the row asks them. It has no login
+	// here; the page puts the reader's own face on it.
+	actorYou = "you"
+	// actorTheHive is the hive itself, with no agent named.
+	actorTheHive = "the hive"
 )
 
 // StageTrackerChevronActor is whose face the lit chevron shows.
 type StageTrackerChevronActor struct {
-	Login string `json:"login"`
-	// Kind is agent, worker, relay, session or person, or "clanker" for a
+	Login string `json:"login,omitempty"`
+	// Kind is you, agent, worker, relay, session or person, or "clanker" for a
 	// worker the hive has no record of how it is connected.
 	Kind string `json:"kind"`
 	// Waiting is true when the row waits for them; else they are on it.
@@ -85,25 +90,9 @@ func stageTrackerClaimVia(kind claims.Kind) string {
 
 // stageTrackerSetChevronActors runs last, over the settled rows.
 func stageTrackerSetChevronActors(items []StageTrackerItem) {
-	prs := map[string]*StageTrackerItem{}
-	for i := range items {
-		if items[i].Kind == "pr" {
-			prs[items[i].Repo+"#"+strconv.Itoa(items[i].Number)] = &items[i]
-		}
-	}
-	for i := range items {
-		it := &items[i]
-		if it.Simple == nil {
-			continue
-		}
-		subject := *it
-		if it.Kind == "issue" && it.Simple.PR != 0 {
-			if pr := prs[it.Repo+"#"+strconv.Itoa(it.Simple.PR)]; pr != nil {
-				subject = *pr
-			}
-		}
-		it.Simple.Actor = stageTrackerChevronActorOf(subject, *it.Simple)
-	}
+	stageTrackerEachSubject(items, func(row *StageTrackerSimple, subject StageTrackerItem) {
+		row.Actor = stageTrackerChevronActorOf(subject, *row)
+	})
 }
 
 // stageTrackerChevronActorOf is who is on the row at its stage, or whom it
@@ -116,7 +105,10 @@ func stageTrackerChevronActorOf(it StageTrackerItem, row StageTrackerSimple) *St
 		return stageTrackerActorNamed(login, actorViaPerson, true)
 	}
 	if row.NeedsDecision {
-		return person(row.WaitsFor) // "You: decide" names nobody
+		if named := person(row.WaitsFor); named != nil {
+			return named
+		}
+		return &StageTrackerChevronActor{Kind: actorYou, Waiting: true}
 	}
 	switch row.Stage {
 	case simpleStageClaimed:
@@ -139,14 +131,34 @@ func stageTrackerChevronActorOf(it StageTrackerItem, row StageTrackerSimple) *St
 		}
 	case simpleStageReview:
 		if it.Work != nil {
-			return stageTrackerWorkActor(it.Work.Review)
+			if reviewer := stageTrackerWorkActor(it.Work.Review); reviewer != nil {
+				return reviewer
+			}
 		}
+		return stageTrackerReviewAwaits(it, row.Outcome)
 	case simpleStageMerge:
 		if a := it.StageActor; a != nil && a.Kind == StageActorHuman {
 			return person(a.Login)
 		}
 	}
 	return nil
+}
+
+// stageTrackerReviewAwaits is whom a row at Review waits for when no reviewer is
+// named: its author for the changes a review asked for, else the hive, whose
+// step comes next.
+func stageTrackerReviewAwaits(it StageTrackerItem, o *StageTrackerOutcome) *StageTrackerChevronActor {
+	if o == nil || o.State != string(askpolicy.StateMoving) {
+		return nil
+	}
+	if o.Step == string(askpolicy.StepAskAuthor) && it.AuthorKind != authorKindHive {
+		kind := actorViaPerson
+		if it.AuthorKind == authorKindClanker {
+			kind = workKindClanker
+		}
+		return stageTrackerActorNamed(it.Author, kind, true)
+	}
+	return stageTrackerActorNamed(actorTheHive, actorViaAgent, true)
 }
 
 // stageTrackerWorkActor is the holder `work` names, at work or not.

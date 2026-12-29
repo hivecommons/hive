@@ -31053,7 +31053,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // What holds an item, in words, by the server's work.via / simple.actor.kind
     // (stage_tracker_chevron_actor.go), and the badge its face wears. A session
     // under somebody's login cannot be told from the person, so it wears theirs.
-    const STAGE_TRACKER_VIA_WORDS = { agent: 'hive agent', worker: 'ClankeR worker', relay: 'contributor relay', session: 'person, or a session under their login', person: 'person', clanker: 'clanker' };
+    const STAGE_TRACKER_VIA_WORDS = { agent: 'hive agent', worker: 'ClankeR worker', relay: 'contributor relay', session: 'person, or a session under their login', person: 'person', clanker: 'clanker', you: 'person' };
     const STAGE_TRACKER_VIA_BADGES = { agent: 'hive', worker: 'clanker', clanker: 'clanker', relay: 'relay', session: 'human', person: 'human' };
     const STAGE_TRACKER_CLAIM_KINDS = { person: 'person', clanker: 'clanker', 'hive-agent': 'hive agent' };
     // Pure: { who, kind, age }: age counts from when the claim was taken
@@ -31126,7 +31126,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // server names there (simple.actor), at work or waited for. '' for nobody.
     function stageTrackerChevronFaceHtml(state) {
       const a = (state && state.actor) || {};
-      const who = String(a.login || '').trim().replace(/^@/, '');
+      // "You" is the reader: their own face, or a person's mark when the page
+      // does not know them.
+      const you = a.kind === 'you', me = typeof window !== 'undefined' ? window._hiveGitHubLogin : '';
+      const who = String((you ? me : a.login) || '').trim().replace(/^@/, '');
+      if (you && !who) return `<span class="ham-claim-who" data-claim-kind="human">${stageTrackerIcon('human', 'ham-ico', 'You (waiting for your decision)')}</span>`;
       return who ? stageTrackerWhoFaceHtml(STAGE_TRACKER_VIA_BADGES[a.kind] || 'human', who, (a.waiting ? 'waiting for this ' : '') + (STAGE_TRACKER_VIA_WORDS[a.kind] || 'person')) : '';
     }
     // The face itself, the one component behind every chevron's. kind is its
@@ -31151,10 +31155,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const w = item && item.work && (review ? item.work.review : item.work);
       return !w || stageTrackerParkedWord(item) ? null : w;
     }
-    // Pure: 'working', 'moving', 'waiting', or '' when there is no answer.
+    // Pure: 'working', 'moving', 'waiting', or '' when there is no answer. A
+    // finished review waits for no reviewer, so its chevron is never dimmed.
     function stageTrackerWorkState(item, review) {
       const w = stageTrackerWorkAnswer(item, review);
-      return !w ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : w.moving ? STAGE_TRACKER_WORK_MOVING : STAGE_TRACKER_WORK_WAITING;
+      return !w || (review && !w.active && w.finished) ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : w.moving ? STAGE_TRACKER_WORK_MOVING : STAGE_TRACKER_WORK_WAITING;
     }
     // The face of whoever is working, as the Claimed chevron draws its holder;
     // '' when nobody is, or when the server named nobody.
@@ -33526,10 +33531,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     //   CI · held             GitHub holds the runs until somebody allows them
     //   CI · re-running a check  the hive re-runs a check that failed
     //   Review · 2/5          the review is running, or has got this far
-    //   Review                nothing is counted yet, or the review's verdict
-    //                         is that a person decides
-    //   Review · passed       the review approved; never where its own
-    //                         verdict is what asks
+    //   Review                nothing is counted yet
+    //   Review · passed       every reviewer has answered and none asked for
+    //                         changes, whoever the row then waits for
     //                         A security icon follows the chevron's words when
     //                         a security sign-off is owed
     //                         (stageTrackerSimpleSecurityHtml)
@@ -47094,7 +47098,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held', 'testing in batch', 'waiting its turn'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'changes requested', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held', 'testing in batch', 'waiting its turn'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -47118,7 +47122,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Why a pull request is in progress (simple.word, stage_tracker_pr_word.go).
       // A draft's checks count stands in for "draft".
       else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word === 'draft' && /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : state.word;
-      else if (state.stage === 'Review' && (fact === 'passed' || (o.state === 'asks' && !o.unproven))) said = 'passed';
+      else if (state.stage === 'Review' && (fact === 'passed' || fact === 'changes requested')) said = fact;
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
       // A queued row says what stands between it and its merge, in the words
       // and the order every row uses (stageTrackerSimpleWords).
