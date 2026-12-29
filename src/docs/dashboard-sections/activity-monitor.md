@@ -144,6 +144,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   | A review with no usable verdict (`review-gate:*`) | *The review left no verdict the hive can use.* |
   | A filed-for-help park | *Its issue was filed for outside help.* |
   | A contributor-lane refusal | *The hive may not merge this one by itself.* |
+  | The author has the trusted role but no write access on GitHub (`author-permission-missing`), or is outside the org (`fork-non-member`) | *sam has no write access to this repo: approve it to merge.* / *It comes from a fork and sam isn't a member of the org: approve it to merge.* |
   | A change request stands and the author pushed a fix | *A change request stands and the author pushed a fix: look again.* |
   | The contributor went offline | *The contributor is offline and nobody else will fix it.* |
   | A merged pull request replaced it / every part is done | *A merged pull request replaced this one.* / *Every part of it is done: close it?* |
@@ -1001,7 +1002,7 @@ Other reason codes name their own remedy:
 | Reason | Where to check |
 | --- | --- |
 | `untrusted-author-role` | Merger role under ⚙ Security / `dashboard.authorized_users`. |
-| `author-permission-missing` | `auto_merge.trusted_authors.require_github_permission`. |
+| `author-permission-missing` | `auto_merge.trusted_authors.require_github_permission`. Approving the pull request releases it for that head; it is not shown when the contributor lane trusts the author ([#28162](https://github.com/hivecommons/hive/issues/28162)). |
 | `fork-non-member` | The fork author's membership restriction described by the tooltip. |
 | Claim-tier / no-claim / unverified-claim family | The tier under 👥 Contributors. |
 
