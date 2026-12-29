@@ -64,7 +64,9 @@
     .review-subsection-body.dash-card-body { padding: var(--sp-4); }
     .review-subsection-body > .review-queue-panel { padding: 0; }
     .review-queue-count { font-size: var(--fs-xs); color: var(--muted); margin-left: var(--sp-4); }
-    .review-queue-panel { padding: var(--sp-4); max-height: 520px; overflow-y: auto; }
+    /* The queue and the pipeline columns scroll with the Review section's
+       box, the one scroll box in the section (hivecommons/hive#27779). */
+    .review-queue-panel { padding: var(--sp-4); }
     .review-queue-paging { display: none; align-items: center; gap: var(--sp-4); margin-top: var(--sp-4); }
     .review-queue-range { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
     .review-queue-entry { padding: var(--sp-4) 0; border-bottom: 1px solid var(--terminal-line); }
@@ -105,7 +107,7 @@
     .review-pipeline-col { flex: 0 0 240px; min-width: 0; border: 1px solid var(--terminal-line); border-radius: var(--r-sm); padding: var(--sp-3); }
     .review-pipeline-colhead { display: flex; justify-content: space-between; align-items: baseline; font-size: var(--fs-sm); font-weight: 700; margin-bottom: var(--sp-3); }
     .review-pipeline-colcount { color: var(--muted); font-variant-numeric: tabular-nums; }
-    .review-pipeline-cards { display: flex; flex-direction: column; gap: var(--sp-3); max-height: 520px; overflow-y: auto; }
+    .review-pipeline-cards { display: flex; flex-direction: column; gap: var(--sp-3); }
     .review-pipeline-card { border: 1px solid var(--terminal-line); border-radius: var(--r-sm); padding: var(--sp-3); font-size: var(--fs-xs); }
     .review-pipeline-card-title { display: block; font-weight: 600; font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
     .review-pipeline-meta { color: var(--muted); margin-top: var(--sp-1); }

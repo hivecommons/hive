@@ -92,6 +92,34 @@ test('a section holds no second sized scroll box: only the section itself has a 
   assert.ok(!fixesHeight(' max-height: 200px; min-height: 0; ') && !fixesHeight(' height: auto; '));
 });
 
+// A declaration that bounds a height (height or max-height, not min-height).
+const boundsHeight = body => {
+  const m = /(?:^|[;{\s])(max-)?height\s*:\s*([^;]+)/.exec(body);
+  return !!m && m[2].trim() !== 'auto' && m[2].trim() !== 'none';
+};
+
+test('no inner fixed-height scroller: the section\'s box is the only scroll box a section has', () => {
+  // A live check of hivecommons/hive#27779 found lists still scrolling
+  // inside their section's box: the Projects inbox list and the pill
+  // columns in its cards, the Review queue panel and the pipeline columns,
+  // and the Advisory journeys list. A rule that bounds one of these by
+  // height and scrolls it is a scroll box inside the section's scroll box:
+  // it hides rows behind its own edge and traps the wheel there (the same
+  // wheel trap as overscroll-behavior: contain, one level down).
+  const rules = cssRules();
+  const panels = ['.yt-inbox-body', '.repo-pill-col', '.review-queue-panel', '.review-pipeline-cards', '.lc-journeys'];
+  for (const panel of panels) {
+    const bad = rules.filter(r => r.selector.split(',').some(sel => sel.includes(panel)) && boundsHeight(r.body) && scrolls(r.body));
+    assert.deepEqual(bad.map(r => r.selector), [], panel + ' is a scroll box inside its section');
+  }
+  // The checker itself sees such a rule when there is one, and does not
+  // take a bound without scrolling, or scrolling without a bound, for one.
+  const bad = { selector: '.review-queue-panel', body: ' max-height: 520px; overflow-y: auto; ' };
+  assert.ok(bad.selector.includes('.review-queue-panel') && boundsHeight(bad.body) && scrolls(bad.body));
+  assert.ok(!boundsHeight(' margin-top: var(--sp-2); ') && !boundsHeight(' max-height: none; ') && !boundsHeight(' min-height: 0; '));
+  assert.ok(!(boundsHeight(' padding: 0; ') && scrolls(' padding: 0; ')) && !(boundsHeight(' max-height: 420px; ') && scrolls(' padding: 0; ')));
+});
+
 // ---- heights saved by the removed mechanism --------------------------------
 const PREFS_SRC = between('// ── Per-viewer dashboard preferences', '// ── Fixed-size dashboard sections: boot');
 const BOOT_SRC = between('// ── Fixed-size dashboard sections: boot', '(function() {\n  // One section full screen');

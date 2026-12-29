@@ -190,8 +190,11 @@
     .repo-pills.repo-pills-issues-only, .repo-pills.repo-pills-prs-only { grid-template-columns: minmax(0, 1fr); }
     .repo-pills-issues-only .repo-pill-col-prs, .repo-pills-prs-only .repo-pill-col-issues { display: none; }
     .repo-pills-issues-only .repo-pill-col-issues, .repo-pills-prs-only .repo-pill-col-prs { grid-column: 1 / -1; }
-    .repo-pill-col { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; container: repo-pill-column / inline-size; overflow-x: hidden; overflow-y: auto; max-height: min(42rem, 62vh); padding-right: var(--sp-1); scrollbar-gutter: stable; overscroll-behavior: contain; }
-    .repo-pill-col:hover { box-shadow: inset 0 -10px 12px -14px var(--fg); }
+    /* The pill columns are not scroll boxes of their own: the Projects
+       section's box is the one scroll box, so a column grows to what it
+       holds and the wheel never stops inside a card
+       (hivecommons/hive#27779). */
+    .repo-pill-col { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; container: repo-pill-column / inline-size; overflow-x: hidden; padding-right: var(--sp-1); }
     .repo-pill-run-title { color: var(--muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: var(--sp-1); }
     .repo-pill-col .repo-issue-pill-wrap, .repo-pill-col .repo-pr-pill-wrap { flex: 0 1 auto; max-width: 100%; width: 100%; }
     .repo-issue-pill-wrap, .repo-pr-pill-wrap { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; }
@@ -319,7 +322,9 @@
     .yt-inbox { margin: var(--sp-0) var(--sp-0) var(--sp-4); padding: var(--sp-3) var(--sp-6); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2); }
     .yt-inbox-head { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
     .yt-inbox-empty { margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-sm); }
-    .yt-inbox-body { margin-top: var(--sp-2); max-height: min(24rem, 50vh); overflow-y: auto; }
+    /* The inbox list scrolls with the Projects section's box, the one
+       scroll box in the section (hivecommons/hive#27779). */
+    .yt-inbox-body { margin-top: var(--sp-2); }
     .yt-inbox-group-title { margin: var(--sp-2) var(--sp-0) var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
     .yt-inbox-row { display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1.4fr) 5.5rem minmax(0, 2fr) 15rem; align-items: baseline; gap: var(--sp-1) var(--sp-3); padding: var(--sp-1) var(--sp-0); font-size: var(--fs-sm); }
     .yt-inbox-end { display: inline-flex; align-items: baseline; gap: var(--sp-3); justify-self: end; }
