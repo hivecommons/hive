@@ -581,6 +581,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
 		it.ciUnsettled = it.Head != "" && pr.CIChecksRunning
 		it.ciGreen = it.Head != "" && !it.ciRed && !pr.CIChecksRunning && strings.EqualFold(pr.CIStatus, "success")
+		it.CIFailingSignatures = stageTrackerFailingSignatures(pr)
 		it.baseConflict = prConflictsWithBase(pr)
 		it.ConflictsWithBase = it.baseConflict
 		it.hiveAuthored = pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author))
@@ -715,6 +716,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			allowed := s.deps != nil && s.deps.GHClient.HeldRunsAllowed(activityPR.Repo, pr.Number, pr.HeadSHA)
 			it.CIActivity.HeldRuns = stageTrackerHeldRunsOf(activityPR, it.authorTrusted, allowed)
 		}
+		stageTrackerSetMergeKinds(&it, pr, activityPR.CIActivity, liveLabels, status.HiveID, rec)
 		var bundle *evidence.Bundle
 		if evidenceVerifier != nil && pr.HeadSHA != "" {
 			bundle, _ = github.LoadVerifiedReviewEvidence(github.ReviewEvidencePath("", activityPR.Repo, pr.Number, pr.HeadSHA), *evidenceVerifier)

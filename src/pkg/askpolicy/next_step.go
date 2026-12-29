@@ -1,6 +1,9 @@
 package askpolicy
 
 import (
+	"maps"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -385,49 +388,141 @@ func (s Settings) NextStep(f Facts, tried Tried) Step {
 	return Step{Why: o.why}
 }
 
-// SharedCIFailures finds the checks that fail on several open pull requests at
-// once. failing is, per open pull request, the names of the checks red on its
-// current head; the answer is the checks red on at least min of them (min
-// below 2 means the default). A pull request whose every red check is in the
-// answer waits for one fix; it is not that pull request's failure.
+// SharedCIFailureCheck is one check red on a head: its name plus the
+// signature of the error it printed (FailureSignature over the head's
+// failure annotations), "" when no annotation was read for it.
+type SharedCIFailureCheck struct {
+	Check     string
+	Signature string
+}
+
+// sharedCIFailureKey is the key one shared group is counted under: the
+// check plus the signature of its error. The NUL separator cannot occur in
+// a check name, so no check's key is a prefix of another check's key.
+func sharedCIFailureKey(check, signature string) string {
+	return check + "\x00" + signature
+}
+
+// failureSignatureMaxRunes bounds a signature: enough of the message to
+// tell two errors apart, not so much that a dumped log gives every head a
+// signature of its own.
+const failureSignatureMaxRunes = 120
+
+// failureSignatureDigits matches one run of digits, collapsed to a single
+// "#" so messages differing only in numbers (shard ids, counts, line
+// numbers) share a signature.
+var failureSignatureDigits = regexp.MustCompile(`[0-9]+`)
+
+// FailureSignature is the signature of check's error in annotations: the
+// first "<check>: <message>" line (a pull request's CIFailureAnnotations)
+// without its prefix, lower-cased, runs of digits collapsed to one "#" and
+// the length bounded; "" when annotations carry no such line. Two heads
+// whose check prints the same message apart from numbers share a
+// signature, so one cause is one group however it names itself.
+func FailureSignature(check, annotations string) string {
+	check = strings.TrimSpace(check)
+	if check == "" {
+		return ""
+	}
+	for _, line := range strings.Split(annotations, "\n") {
+		msg, ok := strings.CutPrefix(strings.TrimSpace(line), check+": ")
+		if !ok {
+			continue
+		}
+		msg = strings.TrimSpace(msg)
+		if msg == "" {
+			continue
+		}
+		sig := strings.ToLower(failureSignatureDigits.ReplaceAllString(msg, "#"))
+		if runes := []rune(sig); len(runes) > failureSignatureMaxRunes {
+			sig = string(runes[:failureSignatureMaxRunes])
+		}
+		return sig
+	}
+	return ""
+}
+
+// SharedCIFailures finds the checks that fail on several open pull requests
+// at once. failing is, per open pull request, the checks red on its current
+// head with the signature of each one's error; the answer maps each group
+// red on at least min of them (min below 2 means the default) to how many
+// pull requests carry it, keyed by check plus signature. A pull request
+// whose every red check is in the answer waits for one fix; it is not that
+// pull request's failure.
 //
-// The signature of a failure is the check's name. Two different errors in the
-// same check on the same day count as one here, which errs towards waiting
-// for a fix over sending several workers after the same thing.
-func SharedCIFailures(failing [][]string, min int) map[string]int {
+// The signature of a failure is the error its annotations print, not just
+// the check's name: two different errors in one check are two groups, each
+// of which must reach min on its own. A pull request with no signature (no
+// annotation was read for the check) counts with the check's largest
+// group, which keeps the check-name rule when there is no evidence.
+func SharedCIFailures(failing [][]SharedCIFailureCheck, min int) map[string]int {
 	if min < 2 {
 		min = DefaultSharedCIFailureMinPRs
 	}
-	counts := map[string]int{}
+	// counts[check][signature] = pull requests red on the check with that
+	// error.
+	counts := map[string]map[string]int{}
 	for _, checks := range failing {
 		seen := map[string]bool{}
-		for _, check := range checks {
-			check = strings.TrimSpace(check)
-			if check != "" && !seen[check] {
-				seen[check] = true
-				counts[check]++
+		for _, c := range checks {
+			check := strings.TrimSpace(c.Check)
+			if check == "" || seen[check] {
+				continue
+			}
+			seen[check] = true
+			if counts[check] == nil {
+				counts[check] = map[string]int{}
+			}
+			counts[check][c.Signature]++
+		}
+	}
+	out := map[string]int{}
+	for check, bySig := range counts {
+		// The largest group: the signature most pull requests print. The
+		// smallest signature wins a tie, so the answer is deterministic.
+		noSig, best, bestSig := bySig[""], 0, ""
+		for _, sig := range slices.Sorted(maps.Keys(bySig)) {
+			if sig == "" {
+				continue
+			}
+			if n := bySig[sig]; n > best {
+				best, bestSig = n, sig
 			}
 		}
-	}
-	for check, n := range counts {
-		if n < min {
-			delete(counts, check)
+		if bestSig == "" {
+			// No annotation was read on any of them: the check's name is
+			// the signature, as it always was.
+			if noSig >= min {
+				out[sharedCIFailureKey(check, "")] = noSig
+			}
+			continue
+		}
+		for _, sig := range slices.Sorted(maps.Keys(bySig)) {
+			if sig != "" && bySig[sig] >= min {
+				out[sharedCIFailureKey(check, sig)] = bySig[sig]
+			}
+		}
+		// A pull request with no signature counts with the largest group.
+		if best+noSig >= min {
+			out[sharedCIFailureKey(check, bestSig)] = best + noSig
 		}
 	}
-	return counts
+	return out
 }
 
-// OnlySharedCIFailures reports the shared check a head waits for: the first,
-// in the order given, when every check red on the head is in shared; "" when
-// the head has a red check of its own, or none.
-func OnlySharedCIFailures(checks []string, shared map[string]int) string {
+// OnlySharedCIFailures reports the shared check a head waits for: the
+// first, in the order given, when every check red on the head is in
+// shared; "" when the head has a red check of its own, or none. Only the
+// check's name is returned: the wait a row reads names the check, never
+// the error.
+func OnlySharedCIFailures(checks []SharedCIFailureCheck, shared map[string]int) string {
 	first := ""
-	for _, check := range checks {
-		check = strings.TrimSpace(check)
+	for _, c := range checks {
+		check := strings.TrimSpace(c.Check)
 		if check == "" {
 			continue
 		}
-		if shared[check] == 0 {
+		if !sharedCIFailureShared(check, c.Signature, shared) {
 			return ""
 		}
 		if first == "" {
@@ -435,4 +530,20 @@ func OnlySharedCIFailures(checks []string, shared map[string]int) string {
 		}
 	}
 	return first
+}
+
+// sharedCIFailureShared reports whether one red check with one error
+// signature is a shared group: an exact match for the signature or, when
+// no annotation was read for it on that head, any group of the check — it
+// counts with the check's largest one.
+func sharedCIFailureShared(check, signature string, shared map[string]int) bool {
+	if signature != "" {
+		return shared[sharedCIFailureKey(check, signature)] > 0
+	}
+	for key, n := range shared {
+		if n > 0 && strings.HasPrefix(key, sharedCIFailureKey(check, "")) {
+			return true
+		}
+	}
+	return false
 }

@@ -169,6 +169,15 @@ func TestWireMeetingsExecUser(t *testing.T) {
 	if got.ExecUser != "hive-hive-quorum:hive-hive-quorum" || got.ExecHome != "/run/quorum-home" || got.RuntimeDir != "/run/quorum" {
 		t.Fatalf("options carry %+v; want the Quorum user, home and runtime dir", got)
 	}
+	if got.BeforeStart == nil {
+		t.Fatal("the isolated child must wait for the egress proxy before it starts (#27834)")
+	}
+
+	// Without isolation the child is the hive uid, which the redirect exempts.
+	quorumExecUser = func() (string, error) { return "", nil }
+	if sup := wireMeetings(context.Background(), cfg, slog.New(slog.DiscardHandler)); sup == nil || got.BeforeStart != nil {
+		t.Fatal("a child running as the hive uid must start without waiting for the proxy")
+	}
 
 	quorumExecUser = func() (string, error) { return "", os.ErrPermission }
 	var logs bytes.Buffer
