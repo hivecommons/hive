@@ -539,6 +539,26 @@ governor's own snapshot every ~15 minutes:
 - It never comments on the PRs, never stamps the `<!-- hive-shared-ci-<n> -->`
   deferral marker and never closes the issue. Close it once the cause is
   repaired; a PR that closes it counts as a fix for a red default branch.
+- Each pass also remembers, in memory only, the open trackers it owns and
+  the pull requests their bodies list. The red-PR enrichment reads that
+  memory: a red PR with no deferral marker whose every failing check is
+  covered by an owned tracker that lists it is held on that tracker exactly
+  as a marker would hold it, through the same open / awaiting-rerun /
+  rerun-stamped rules — so the PRs a tracker lists stay out of the repair
+  lists and the tracker stays the one fix task, without waiting for an
+  agent to stamp markers (few ever were). A PR that closes the tracker (the
+  fix itself) is never held on it, and an incident an agent or a person
+  filed still holds PRs through the marker only, since anyone can open an
+  issue with that title. The memory is not persisted: after a restart the
+  next sweep pass (~15 minutes) rebuilds it. Setting
+  `shared_ci_issues.enabled: false` stops the filing at once but the hold
+  only with the next start: the toggle stops the sweep, and nothing clears
+  what the last pass remembered, so the pull requests a remembered tracker
+  lists stay held until the process restarts or the tracker closes.
+- A row waiting on a shared CI failure names what tracks the fix: the
+  `[shared-ci]` tracker the head is deferred to, and the fix pull request
+  when the tracker's row carries an open one ("waiting for the CI fix: the
+  same check fails on several pull requests: build (#12, fix in #15)").
 - After an incident for the same check and the same error closes it waits
   24 hours before filing again (7 days after a "not planned" close). The
   tracker records its error's signature in a hidden body marker, and a

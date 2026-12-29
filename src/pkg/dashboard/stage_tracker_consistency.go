@@ -267,6 +267,13 @@ type StageTrackerSimple struct {
 	// stuckOn is, on a row that reads simpleFactStuck, the fact it would have
 	// read: "red", "conflicts", "changes requested", "not started".
 	stuckOn string
+	// Checking is true when a fact the row's outcome relies on was past its
+	// named maximum age and could not be re-read, or the row is one the
+	// restored post-restart snapshot lists and this process has not verified
+	// since (hivecommons/hive#27710, stage_tracker_freshness.go): the
+	// lit chevron reads "<Stage> · checking" and the row offers nothing
+	// to press. Nothing shown may be out of date.
+	Checking bool `json:"checking,omitempty"`
 	// Outcome is the one rule's answer for the row (hivecommons/hive#27691,
 	// pkg/askpolicy): whether a person owes a decision, a plain "Waiting for
 	// you", the automatic step the hive is on, or the stuck state. Everything
@@ -296,9 +303,17 @@ type StageTrackerConsistency struct {
 
 // stageTrackerApplyConsistency resolves every row, makes waiting_on_you say
 // what the resolved row says, and publishes and logs the counts. It reads the
-// finished rows, so it runs after the gates and the merge blockers.
+// finished rows, so it runs after the gates and the merge blockers. After the
+// rows are resolved it marks the ones whose facts are past their limit
+// (stageTrackerApplyFreshness); every pass below that rewrites a row keeps the
+// mark, so none offers a decision on a row that may be out of date.
 func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	resp.Consistency = StageTrackerConsistency{ByRule: map[string]int{}}
+	if n := len(resp.droppedClosed); n > 0 {
+		resp.Consistency.Rows += n
+		resp.Consistency.Resolved += n
+		resp.Consistency.ByRule[conflictRuleClosedStillListed] = n
+	}
 	key := func(repo string, number int) string { return repo + "#" + strconv.Itoa(number) }
 	prs := map[string]*StageTrackerItem{}
 	now := resp.GeneratedAt
@@ -377,6 +392,12 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 		conflicts[i], held[i] = rules, simple.Marker == simpleMarkerHold
 	}
+	// A row built from a fact past its named maximum age, or restored from
+	// disk and not yet verified, is marked not current before anything
+	// downstream reads its ask (hivecommons/hive#27710).
+	for i, rules := range stageTrackerApplyFreshness(resp) {
+		conflicts[i] = append(conflicts[i], rules...)
+	}
 	stageTrackerSetWaitingFor(resp.Items, now)
 	own := map[int]StageTrackerSimple{}
 	for i := range resp.Items {
@@ -430,7 +451,9 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 // the row, a PR drawn under another issue is decided on that issue's row, and
 // a PR the issue is only blocked on is not its work: the issue stays blocked.
 // It also copies each listed PR's `work` to its nested mirror, and the lead
-// PR's to the issue.
+// PR's to the issue. An issue that reads "checking" stays so in its pull
+// request's column: a current pull request does not make the issue's own facts
+// current (hivecommons/hive#27710).
 func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrackerItem) {
 	order := []string{simpleStageMerge, simpleStageReview, simpleStageCI, simpleStagePR}
 	var lead *StageTrackerSimple
@@ -480,7 +503,11 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 	if own := it.Simple; own != nil && own.Marker == simpleMarkerHold {
 		lead.NeedsDecision, lead.Marker, lead.Why, lead.Fact, lead.Own = false, simpleMarkerHold, own.Why, simpleFactHold, true
 	}
+	checking := lead.Checking || it.Simple != nil && it.Simple.Checking
 	it.Simple = lead
+	if checking {
+		stageTrackerMarkChecking(it)
+	}
 	if leadWork != nil {
 		it.Work = leadWork
 	}
@@ -492,6 +519,8 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 // to say that this issue waits on a person, or is blocked, for a reason of its
 // own. An issue alone on its pull request has one row and keeps that state,
 // unless the issue is parked for a person and the pull request asks nobody.
+// A row that reads "checking" gets nothing back: whether the pull request asks
+// is one of the facts the hive is still reading.
 // own is each issue's state, by index in items, before it rode anything.
 func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerSimple) {
 	type covering struct {
@@ -505,7 +534,7 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 	for i, mine := range own {
 		it := &items[i]
 		s := it.Simple
-		if s.PR == 0 || s.Own {
+		if s.PR == 0 || s.Own || s.Checking {
 			continue
 		}
 		if riders[covering{it.Repo, s.PR}] < stageTrackerPRGroupMin {
@@ -537,7 +566,8 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 
 // stageTrackerAlignWaiting makes waiting_on_you and the header's list of waits
 // follow the resolved rows. An issue riding its PR is added only for a question
-// of its own: the PR's own row carries the PR's wait.
+// of its own: the PR's own row carries the PR's wait. A question whose only row
+// reads "checking" is on neither list until that row is current.
 func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 	waits := map[string]bool{}
 	id := func(kind, repo string, number int) string { return kind + "|" + repo + "#" + strconv.Itoa(number) }
@@ -546,6 +576,7 @@ func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 	}
 	drop := map[string]bool{}
 	var added []StageTrackerWaitingItem
+	underChecking := stageTrackerAsksUnderChecking(resp.Items)
 	for i := range resp.Items {
 		it := &resp.Items[i]
 		if it.Simple == nil {
@@ -553,7 +584,7 @@ func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 		}
 		own := id(it.Kind, it.Repo, it.Number)
 		switch {
-		case !it.Simple.NeedsDecision:
+		case !it.Simple.NeedsDecision || underChecking[i]:
 			it.WaitingOnYou, it.WaitKind = false, ""
 			drop[own] = true
 		case it.Simple.PR == 0 || it.Simple.Own:

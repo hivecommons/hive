@@ -1,0 +1,1 @@
+- A relay that reports a pull request as blocked on a person or on something outside it is believed for that commit: the commit is not handed to more workers, and in the simple workflow the owner is asked at once ([#27752](https://github.com/hivecommons/hive/issues/27752)).

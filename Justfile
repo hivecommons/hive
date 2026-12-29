@@ -1931,6 +1931,7 @@ contribute-hive backend="" mode="docker": check-version
       # exports it and starts that container's own tmux server in the same
       # process.
       BUILD_CACHE_ENV="HIVE_WORKSPACE_DIR=$(printf %q "$HIVE_WORKSPACE_DIR")"
+      contributor_agent_record_prs
       # PATH travels on the launch line for the same reason, so the agent finds
       # hive-doctor-file when the recipe put its cache dir on PATH above. Not
       # `tmux new-session -e`: that needs tmux 3.2, and under `set -e` an older
@@ -1997,6 +1998,7 @@ contribute-hive backend="" mode="docker": check-version
         [[ -n "${QUOTA_PUBLISHER_PID:-}" ]] && kill "$QUOTA_PUBLISHER_PID" 2>/dev/null || true
         [[ -n "${KNOWLEDGE_REFRESH_PID:-}" ]] && kill "$KNOWLEDGE_REFRESH_PID" 2>/dev/null || true
         tmux kill-session -t "=$TMUX_SESSION" 2>/dev/null || true
+        contributor_agent_clear_prs
         exit 0
       }
       trap cleanup SIGTERM SIGINT EXIT

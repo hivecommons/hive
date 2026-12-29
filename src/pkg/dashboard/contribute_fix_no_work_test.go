@@ -54,7 +54,8 @@ func TestRelayNoWorkNeededWithholdsTheHead(t *testing.T) {
 	}
 }
 
-// Only a plain no_work_needed on a one-PR task is recorded.
+// Only a plain no_work_needed, or a blocked report with a reason, on a one-PR
+// task is recorded.
 func TestRelayOtherCompletionsRecordNoNoWork(t *testing.T) {
 	one := []WSFixPR{{Repo: oneFixerRepo, Number: oneFixerPR, HeadSHA: "aaa"}}
 	two := append([]WSFixPR{{Repo: oneFixerRepo, Number: oneFixerOther, HeadSHA: "bbb"}}, one...)
@@ -64,7 +65,6 @@ func TestRelayOtherCompletionsRecordNoNoWork(t *testing.T) {
 		msg  WSMessage
 	}{
 		{"complete", one, WSMessage{VerdictReason: "pushed the fix"}},
-		{"blocked", one, WSMessage{Verdict: completionVerdictNoWorkNeeded, VerdictBlocked: true, VerdictReason: "waits on another PR"}},
 		{"needs a decision", one, WSMessage{Verdict: completionVerdictNoWorkNeeded, VerdictNeedsDecision: true, VerdictReason: "which name?"}},
 		{"two pull requests", two, WSMessage{Verdict: completionVerdictNoWorkNeeded, VerdictReason: "nothing to push"}},
 	} {

@@ -41,7 +41,9 @@ const (
 )
 
 // simpleFactChecking is the fact of a pull request whose checks on the
-// current head are not known: not passed, not red, not running.
+// current head are not known: not passed, not red, not running. It is also
+// the one word a not-current row's chevron carries after its stage name
+// (stage_tracker_freshness.go, hivecommons/hive#27710): "CI · checking".
 const simpleFactChecking = "checking"
 
 // simpleFactStuckHive is the fact of a row in the stuck state: the hive's
@@ -140,6 +142,9 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		facts := stageTrackerAskFacts(*it)
 		if it.Kind == "pr" && facts.CI == askpolicy.CIRed {
 			facts.SharedCIFailure = askpolicy.OnlySharedCIFailures(stageTrackerFailingChecks(*it), shared)
+			if facts.SharedCIFailure != "" {
+				facts.SharedCIFixRef = stageTrackerSharedCIFixRef(*it, resp.Items)
+			}
 		}
 		if it.Kind == "pr" {
 			ciOf[i] = facts.CI
@@ -154,6 +159,19 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 	for i := range resp.Items {
 		it := &resp.Items[i]
 		if it.Simple == nil || outcomes[i] == nil {
+			continue
+		}
+		if it.Simple.Checking {
+			// A row whose facts are past their limit offers nothing to press
+			// and carries no outcome: it is counted as still being checked,
+			// never by the answer its stale facts would give
+			// (hivecommons/hive#27710).
+			kind := askpolicy.KindIssue
+			if it.Kind == "pr" || it.Simple.PR != 0 {
+				kind = askpolicy.KindPR
+			}
+			surface := askpolicy.RowActions(kind, false)
+			it.Simple.Surface = &surface
 			continue
 		}
 		o := *outcomes[i]
@@ -221,12 +239,20 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		it.Simple.Surface = &surface
 	}
 	var rows []askpolicy.Outcome
+	checking := 0
 	for _, i := range stageTrackerRowIndices(resp.Items) {
+		if resp.Items[i].Simple != nil && resp.Items[i].Simple.Checking {
+			// Rows the hive is still checking are counted as such, not by
+			// the outcome their stale facts would give.
+			checking++
+			continue
+		}
 		if outcomes[i] != nil && outcomes[i].State != askpolicy.StateDone {
 			rows = append(rows, *outcomes[i])
 		}
 	}
 	health := askpolicy.Summarise(rows)
+	health.NoteChecking(checking)
 	resp.Health = &health
 	return broke
 }
@@ -441,16 +467,19 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	if f.BaseRed {
 		// The base-red wait names the tracker the head's shared failure is
-		// filed under, the same way the shared-CI wait does.
-		f.SharedCIFixRef = stageTrackerSharedCIFixRef(it)
+		// filed under, the same way the shared-CI wait does. It has no rows
+		// beside it to read a fix pull request from, so it names the tracker
+		// alone.
+		f.SharedCIFixRef = stageTrackerBaseRedFixRef(it)
 	}
 	return f
 }
 
-// stageTrackerSharedCIFixRef is the open `[shared-ci]` tracker the row's head
-// is deferred to ("#N"): the incident number the stage engine recorded in the
-// row's reason, or the standing deferral's. "" when neither names one.
-func stageTrackerSharedCIFixRef(it StageTrackerItem) string {
+// stageTrackerBaseRedFixRef is the open `[shared-ci]` tracker a base-red
+// row's head is deferred to ("#N"): the incident number the stage engine
+// recorded in the row's reason, or the standing deferral's. "" when neither
+// names one.
+func stageTrackerBaseRedFixRef(it StageTrackerItem) string {
 	n := 0
 	if !it.reasonOnOtherHead {
 		reason, _ := stagelabels.HumanApprovedReason(it.Reason)
@@ -548,6 +577,58 @@ func stageTrackerSharedCIFailures(items []StageTrackerItem, min int) map[string]
 		}
 	}
 	return shared
+}
+
+// stageTrackerSharedCIIncident is the open [shared-ci] incident the row's
+// head is deferred to, as the stage engine recorded it in the lane reason
+// (prstage.StageReasonSharedCIIncident); 0 on any other row.
+func stageTrackerSharedCIIncident(it StageTrackerItem) int {
+	if it.Kind != "pr" {
+		return 0
+	}
+	reason, _ := stagelabels.HumanApprovedReason(it.Reason)
+	rest, ok := strings.CutPrefix(reason, stageengineprstage.StageReasonSharedCIIncident)
+	if !ok {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(rest))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// stageTrackerSharedCIFixRef names what tracks the fix of the shared-CI
+// failure a row waits on (hivecommons/hive#27772): the [shared-ci] tracker
+// the head is deferred to, and, when the tracker's own row carries an open
+// pull request covering it, that fix pull request too — "#12, fix in #15".
+// "" when the row is not deferred to a tracker; a tracker with no row here,
+// or no open pull request, is named by its number alone.
+func stageTrackerSharedCIFixRef(it StageTrackerItem, items []StageTrackerItem) string {
+	incident := stageTrackerSharedCIIncident(it)
+	if incident <= 0 {
+		return ""
+	}
+	for i := range items {
+		tracker := &items[i]
+		if tracker.Kind != "issue" || tracker.Number != incident || !strings.EqualFold(strings.TrimSpace(tracker.Repo), strings.TrimSpace(it.Repo)) {
+			continue
+		}
+		fix := tracker.LinkedPR
+		if fix == 0 {
+			for _, lp := range tracker.LinkedPRs {
+				if lp.Number > 0 {
+					fix = lp.Number
+					break
+				}
+			}
+		}
+		if fix > 0 {
+			return "#" + strconv.Itoa(incident) + ", fix in #" + strconv.Itoa(fix)
+		}
+		break
+	}
+	return "#" + strconv.Itoa(incident)
 }
 
 // stageTrackerNewestLivePR is the pull request an issue's row is judged on:
