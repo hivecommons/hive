@@ -25,6 +25,15 @@ func TestDecideSensitivePathsDeniedByEveryRoute(t *testing.T) {
 		"bash -c 'cat /data/home/.claude/.credentials.json'",
 		"base64 /data/copilot-user-token",
 		"cat /data/hive.yaml.runtime",
+		// Other spellings of the same paths.
+		"cat /data/./secrets/key.pem",
+		"cat /data//secrets/key.pem",
+		"cat /data/x/../secrets/key.pem",
+		"cat /data/home/.claude/./.credentials.json",
+		"python3 -c \"open('/data/x/../secrets/key.pem'); open('a/..')\"",
+		"cat /data/\".\"/secrets/key.pem",
+		"wc -l < /data/sec''rets/key.pem",
+		"bash -c 'cat /data//secrets/key.pem'",
 	}
 	for _, c := range denied {
 		if d := Decide(testDeny, c); !d.Denied {
@@ -34,6 +43,7 @@ func TestDecideSensitivePathsDeniedByEveryRoute(t *testing.T) {
 	allowed := []string{
 		"cat src/crux/agent/manager_credentials.go",
 		"cat /data/home/README",
+		"cat /data/./home/README",
 		"ls /data",
 		"cat hive.yaml.example",
 		"echo sudo",
@@ -57,6 +67,9 @@ func TestCheckHookSensitivePaths(t *testing.T) {
 		{"read credential", `{"tool_name":"Read","tool_input":{"file_path":"/data/home/.claude/.credentials.json"}}`, true},
 		{"read credential relative", `{"tool_name":"Read","tool_input":{"file_path":"~/.claude/.credentials.json"}}`, true},
 		{"read token store", `{"tool_name":"Read","tool_input":{"file_path":"/data/secrets/key.pem"}}`, true},
+		{"read dot segment", `{"tool_name":"Read","tool_input":{"file_path":"/data/./secrets/key.pem"}}`, true},
+		{"grep doubled slash", `{"tool_name":"Grep","tool_input":{"path":"/data//secrets","pattern":"key"}}`, true},
+		{"notebook dot-dot segment", `{"tool_name":"NotebookEdit","tool_input":{"notebook_path":"/data/my dir/../secrets/key.pem"}}`, true},
 		{"grep credential dir", `{"tool_name":"Grep","tool_input":{"path":"/data/secrets","pattern":"key"}}`, true},
 		{"edit credential", `{"tool_name":"Edit","tool_input":{"file_path":"/data/home/.copilot/config.json","old_string":"a"}}`, true},
 		{"notebook credential", `{"tool_name":"NotebookEdit","tool_input":{"notebook_path":"/data/home/.claude/.credentials.json"}}`, true},
@@ -100,6 +113,15 @@ func TestProtectedMarkersOptional(t *testing.T) {
 	}
 	if d := g.Decide("cat .bob/settings.json"); d.Denied {
 		t.Errorf("reading a protected path must stay allowed: %s", d.Reason)
+	}
+	for _, c := range []string{"echo '{}' > .bob//settings.json", "rm .bob/x/../settings.json", `rm .bob/"."/settings.json`} {
+		if d := g.Decide(c); !d.Denied {
+			t.Errorf("Decide(%q) allowed, want denied", c)
+		}
+	}
+	edit := `{"tool_name":"Write","tool_input":{"file_path":".bob/./settings.json","content":"{}"}}`
+	if d := g.CheckHook(strings.NewReader(edit)); !d.Denied {
+		t.Error("an edit through another spelling of a protected path must be denied")
 	}
 }
 

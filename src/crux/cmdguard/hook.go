@@ -3,7 +3,10 @@ package cmdguard
 import (
 	"encoding/json"
 	"io"
+	"path"
+	"slices"
 	"strings"
+	"unicode"
 )
 
 // BlockExitCode is the PreToolUse exit code that blocks the tool call. Every
@@ -55,16 +58,32 @@ var SensitivePathMarkers = []string{
 }
 
 // TouchesSensitivePath reports whether s names a credential file or token
-// store. It is a substring test on the literal path text, like the protected
-// markers it sits beside: a path assembled at run time from pieces the string
-// does not spell out stays outside its reach.
+// store. It is a lexical test, like the protected markers it sits beside: a
+// path assembled at run time from pieces the string does not spell out stays
+// outside its reach.
 func TouchesSensitivePath(s string) bool {
-	for _, m := range SensitivePathMarkers {
-		if strings.Contains(s, m) {
-			return true
-		}
+	return namesMarker(s, SensitivePathMarkers)
+}
+
+// namesMarker reports whether s, a path or text that embeds paths, contains one
+// of markers as written or once redundant slashes, `.` and `..` are resolved.
+// The as-written test stays, so cleaning can only add refusals.
+func namesMarker(s string, markers []string) bool {
+	contains := func(t string) bool {
+		return slices.ContainsFunc(markers, func(m string) bool { return strings.Contains(t, m) })
 	}
-	return false
+	// The whole string covers a path with spaces or punctuation in it; the
+	// fields cover paths embedded in commands or interpreter source.
+	if contains(s) || contains(path.Clean(s)) {
+		return true
+	}
+	return slices.ContainsFunc(strings.FieldsFunc(s, isPathDelimiter), func(f string) bool {
+		return contains(path.Clean(f))
+	})
+}
+
+func isPathDelimiter(r rune) bool {
+	return unicode.IsSpace(r) || strings.ContainsRune("\"'`()<>;|&=,", r)
 }
 
 // CheckHook decides one PreToolUse payload read from r. A payload it cannot
@@ -108,13 +127,8 @@ func (g *Guard) CheckHook(r io.Reader) Decision {
 	return Decision{}
 }
 
-// touchesProtected reports whether s contains any of the Guard's protected
+// touchesProtected reports whether s names any of the Guard's protected
 // path markers.
 func (g *Guard) touchesProtected(s string) bool {
-	for _, m := range g.protected {
-		if strings.Contains(s, m) {
-			return true
-		}
-	}
-	return false
+	return namesMarker(s, g.protected)
 }

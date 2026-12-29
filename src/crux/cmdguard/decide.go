@@ -14,6 +14,7 @@ package cmdguard
 
 import (
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -95,12 +96,17 @@ func (g *Guard) checkString(s string, depth int) Decision {
 	if len(s) > maxCommandBytes {
 		return refuse("", "command is too long to inspect")
 	}
+	const sensitive = "command touches a sensitive credential or token path"
 	if TouchesSensitivePath(s) {
-		return refuse("", "command touches a sensitive credential or token path")
+		return refuse("", sensitive)
 	}
 	p, err := parse(s)
 	if err != nil {
 		return refuse("", "command could not be parsed: "+err.Error())
+	}
+	// Quoting can split a path in s that the shell joins back together.
+	if slices.ContainsFunc(p.words, TouchesSensitivePath) {
+		return refuse("", sensitive)
 	}
 	for _, sub := range p.subs {
 		if d := g.checkString(sub, depth+1); d.Denied {
@@ -389,7 +395,7 @@ var readOnlyCommands = map[string]bool{
 // enforce the deny rules; reading them stays allowed. It applies only the
 // markers the backend passed in Options.Protected.
 func (g *Guard) checkProtectedPaths(raw string, p parsed) Decision {
-	if !g.touchesProtected(raw) {
+	if !g.touchesProtected(raw) && !slices.ContainsFunc(p.words, g.touchesProtected) {
 		return Decision{}
 	}
 	if !strings.Contains(raw, ">") {

@@ -17,7 +17,7 @@ Since #27900, interactive Claude agents on the hub path run the same shell-aware
 
 Hive installs the hook in the fleet's shared Claude settings. The guard blocks direct edits to `.claude/settings.json`, and on each fresh launch Hive checks the link under the agent's home. If a private file replaced it, Hive moves the file to `settings.json.rejected` and restores the link.
 
-Both backends check command text and file-tool paths for literal references to the shared CLI logins, `/data/secrets`, `/data/copilot-user-token` and the Hive config. The guard cannot resolve globs or paths assembled at runtime. Other hub backends rely on their sandbox and CLI deny flags.
+Both backends check command text and file-tool paths for literal references to the shared CLI logins, `/data/secrets`, `/data/copilot-user-token` and the Hive config, including spellings with extra slashes, `.` or `..`. The guard cannot resolve symlinks, globs or paths assembled at runtime. Other hub backends rely on their sandbox and CLI deny flags.
 
 ## Which confinement is available depends on the path you are on
 
