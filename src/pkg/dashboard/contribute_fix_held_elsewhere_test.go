@@ -1,0 +1,63 @@
+package dashboard
+
+import (
+	"context"
+	"testing"
+	"time"
+)
+
+// fixThatLeft072 is alice's first relay still holding the fix for org/r#5 after
+// the pull request left stage 072, with a second relay of alice's connected and
+// idle.
+func fixThatLeft072(t *testing.T) (*ContributeWSHub, *ContributorConnection, *ContributorConnection, *[]WSMessage) {
+	t.Helper()
+	hub, _ := covK2Hub(t)
+	got := captureFixDispatch(hub)
+	first := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now().Add(-2*time.Second))
+	hub.Nudge(context.Background(), fixNudge("r", 5, "build"))
+	if len(*got) != 1 {
+		t.Fatalf("setup: %d fix tasks handed out, want 1", len(*got))
+	}
+	// The first relay pushes, so the stage pass moves the PR out of 072.
+	hub.Resolve(context.Background(), "org", "r", 5)
+	second := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	return hub, first, second, got
+}
+
+// nudgeNewHead puts org/r#5 back in stage 072 on the head the push made.
+func nudgeNewHead(hub *ContributeWSHub) {
+	n := fixNudge("r", 5, "lint")
+	n.HeadSHA = "def456"
+	hub.Nudge(context.Background(), n)
+}
+
+// Observed 2026-12-29 on hivecommons/hive#27893 (hive v6): one relay was handed
+// the pull request while another was still working it.
+func TestFixIsNotHandedToASecondRelayWhileTheFirstStillHoldsIt(t *testing.T) {
+	hub, first, second, got := fixThatLeft072(t)
+	task := (*got)[0].TaskID
+	nudgeNewHead(hub)
+	if len(*got) != 1 {
+		t.Fatalf("the pull request was handed to a second relay while the first still holds it: %d fix tasks handed out", len(*got))
+	}
+	// The first relay reports, and the pull request goes out again.
+	if !hub.completeFixTask(first, task, "") {
+		t.Fatal("completeFixTask should settle the first relay's fix")
+	}
+	hub.dispatchFixes([]*ContributorConnection{second}, true)
+	if n := len(hub.fixQueue().InFlight("")); n != 1 {
+		t.Fatalf("after the first relay reported: %d fix tasks in flight, want 1", n)
+	}
+}
+
+// A relay that never reports does not keep the pull request for good.
+func TestFixHeldByAQuietRelayGoesOutAfterAnHour(t *testing.T) {
+	hub, first, _, got := fixThatLeft072(t)
+	first.mu.Lock()
+	first.fixTasksAt[(*got)[0].TaskID] = time.Now().Add(-2 * time.Hour)
+	first.mu.Unlock()
+	nudgeNewHead(hub)
+	if len(*got) != 2 {
+		t.Fatalf("after an hour: %d fix tasks handed out, want 2", len(*got))
+	}
+}
