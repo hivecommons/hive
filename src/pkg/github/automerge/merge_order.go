@@ -154,6 +154,9 @@ func mergeDisturbs(mine, theirs []string) bool {
 	return slices.ContainsFunc(theirs, func(f string) bool { return slices.Contains(mine, f) })
 }
 
+// mergeDisturbsAll reports whether merging a pull request that changes mine
+// makes every other one stale. An empty list means its files are not known,
+// which counts as yes.
 func mergeDisturbsAll(mine []string) bool {
 	return len(mine) == 0 || slices.ContainsFunc(mine, isBuildOrDependencyPath)
 }
