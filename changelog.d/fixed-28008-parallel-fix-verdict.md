@@ -1,0 +1,1 @@
+- A relay that fixed a pull request in a parallel session told the hive only that the session had ended. Its "nothing to change" or "blocked" answer was dropped, so the hive handed the same commit to another worker. The relay now sends the answer with the completion ([#28008](https://github.com/hivecommons/hive/issues/28008)).
