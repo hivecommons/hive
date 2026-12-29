@@ -16868,6 +16868,12 @@ let prsShippedSinceReview = 0;
 // question and scoping it to one repo is the bug.
 let reposShippedSinceReview = [];
 
+// relayOpenedPRs are the pull requests this relay opened since it started, by
+// URL. Several relays can run on one GitHub account, and each looks after its
+// own in the review cycle. A PR this relay only fixed is not here: the hive
+// hands out rework on it, and the relay that opened it has it in its own set.
+const relayOpenedPRs = new Set();
+
 // authorizedRepos is the AUTHORIZATION BOUNDARY for the review cycle (#6908):
 // every repository a hub in this session actually dispatched work for. Unlike
 // reposShippedSinceReview it is never reset — a PR filed on completion 2 is
@@ -16969,7 +16975,7 @@ function recordAuthorizedRepo(repo) {
 // Returns '' when no repo is authorized yet, which the caller treats as "do not
 // run a review". An empty scope must mean review NOTHING; falling back to the
 // account is the bug.
-function buildReviewPrompt(shippedRepos, authorized, login) {
+function buildReviewPrompt(shippedRepos, authorized, login, openedPRs = []) {
   // Defense in depth (#6938): recordAuthorizedRepo already refuses malformed
   // names, but this function renders whatever set it is HANDED into command
   // lines the prompt tells the agent to run verbatim — so re-prove the shape
@@ -17008,10 +17014,17 @@ function buildReviewPrompt(shippedRepos, authorized, login) {
   const commands = ordered
     .map(repo => `gh pr list --repo ${repo} --author ${author} --state open --json number,url,headRefName,baseRefName,mergeStateStatus`)
     .join('\n');
+  const own = Array.from(openedPRs).filter(url =>
+    scope.some(repo => url.startsWith(`https://github.com/${repo}/pull/`) && /\/pull\/\d+$/.test(url)));
+  const ownScope = own.length
+    ? `Work only on the pull requests this relay opened: ${own.join(' ')}. ` +
+      'Other relays can run on the same account and look after their own, so do not comment on, push to or wait for any other PR in that list. '
+    : '';
 
   return 'Check the open PRs you have filed, in the repositories this hive has assigned you work in, ' +
     'for base drift first, then review comments. Start by listing them with:\n' +
-    commands + '\n' +
+    commands + '\n' + ownScope +
+    'After a push, do not wait for CI: the hive hands out a failed check as a new task. ' +
     'Those repositories are the whole scope of this task. Within them you may run whatever gh and git ' +
     'commands the follow-up needs on your own PRs — for example `gh pr view <n> --repo <repo> --comments`, ' +
     '`gh pr view <n> --repo <repo> --json mergeable,mergeStateStatus`, `gh pr checks <n> --repo <repo>`, ' +
@@ -17657,6 +17670,7 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // pane is one it was READING, and counting it would let each cycle re-arm
   // the next off its own output — a review loop with no new work behind it.
   const completedWasReviewCycle = isLocalOnlyTask(currentTask);
+  const completedWasFix = currentTask.kind === FIX_PR_KIND;
   // #7779: nothing queued for the task that just ended may outlive it. (A task
   // completes only after its prompt was delivered, so this is normally empty;
   // the review-cycle prompt queued below is for the NEXT task and is unaffected.)
@@ -17674,7 +17688,9 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // the review cycle exists to follow up on. A completion is not a PR: the
   // counter used to conflate the two, so five consecutive no_work_needed
   // verdicts scheduled a review of a repo with nothing in it.
-  if (prURL && completedRepo && !completedWasReviewCycle) {
+  // A fix task's PR is not counted either: another relay may have opened it.
+  if (prURL && completedRepo && !completedWasReviewCycle && !completedWasFix) {
+    relayOpenedPRs.add(prURL);
     prsShippedSinceReview++;
     if (completedRepo && !reposShippedSinceReview.includes(completedRepo)) {
       reposShippedSinceReview.push(completedRepo);
@@ -17689,7 +17705,7 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
     quotaHoldActive() || loginHoldActive() ||
     !evaluateContributorQuota(null, readContributorQuotaReading(), { baseReserveOnly: true }).admit);
   const reviewPrompt = reviewDue && !reviewHeld
-    ? buildReviewPrompt(reposShippedSinceReview, authorizedRepos, CONTRIBUTOR_LOGIN)
+    ? buildReviewPrompt(reposShippedSinceReview, authorizedRepos, CONTRIBUTOR_LOGIN, relayOpenedPRs)
     : '';
   if (reviewPrompt) {
     const shippedRepos = reposShippedSinceReview.slice();
