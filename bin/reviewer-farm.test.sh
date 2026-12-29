@@ -4339,5 +4339,153 @@ fi
 kill "$cad_stub_pid" 2>/dev/null || true
 wait "$cad_stub_pid" 2>/dev/null || true
 
+# ── an idle scanner worker takes one review, and a moved head ends a review ─
+# (hivecommons/hive#27819). The stub hive's scanner lane is empty; it asks for a
+# review once, serves one head on the reviewer lane, and answers a renewal with
+# "the head moved" when the case says so.
+loan_dir="$tmp/loan"
+mkdir -p "$loan_dir"
+cat >"$loan_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+port_file, log_file, moved = sys.argv[1], sys.argv[2], sys.argv[3] == "moved"
+state = {"asked": 0, "claimed": False}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, body, code=200):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def _note(self, line):
+        with open(log_file, "a") as f: f.write(line + "\n")
+    def do_GET(self):
+        url = urlparse(self.path); q = parse_qs(url.query); role = q.get("role", [""])[0]
+        self._note("GET " + self.path)
+        if url.path == "/api/contribute/role-trust":
+            self._send({"allowed": True, "role": role, "github_username": "tester"})
+        elif url.path == "/api/contribute/role-work" and role == "scanner":
+            body = {"role": "scanner", "lane": "issues", "total": 0, "offerable_total": 0, "items": []}
+            if "review_loan" in q and state["asked"] == 0:
+                state["asked"] = 1
+                body["assignment"] = {"role": "reviewer", "reason": "1 waiting"}
+            self._send(body)
+        elif url.path == "/api/contribute/role-work":
+            items = [] if state["claimed"] else [{"repo": "acme/widget", "number": 7, "head_sha": "abc1234", "title": "t"}]
+            self._send({"role": "reviewer", "lane": "review_queue", "total": len(items), "items": items})
+        else:
+            self._send({})
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        self._note("POST " + self.path + " " + str(body.get("role", "")) + " " + str(body.get("outcome", "")))
+        if self.path.endswith("/claim"):
+            state["claimed"] = True
+            self._send({"status": "claimed", "claim_ttl_s": 60, "claim": {"holder": "tester#" + body.get("instance", "")}})
+        elif self.path.endswith("/renew") and moved:
+            self._send({"status": "not_held", "withheld_reason": "review_head_moved"}, 409)
+        else:
+            self._send({"ok": True, "status": "renewed"})
+srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+cat >"$loan_dir/deliver.sh" <<'SH'
+#!/bin/bash
+printf 'x\n' >>"$LOAN_AGENT_MARK"
+printf '%s\n' "$1" >"$LOAN_AGENT_MARK.prompt"
+[[ -z "${HIVE_REVIEWER_TOKEN:-}${HIVE_SCANNER_TOKEN:-}" ]] || printf 'token\n' >>"$LOAN_AGENT_MARK.leak"
+exit 0
+SH
+cat >"$loan_dir/slow.sh" <<'SH'
+#!/bin/bash
+printf 'x\n' >>"$LOAN_AGENT_MARK"
+exec sleep 60
+SH
+chmod +x "$loan_dir/deliver.sh" "$loan_dir/slow.sh"
+
+loan_stub() { # <case> <moved|still> -> sets loan_url, loan_stub_pid
+  mkdir -p "$loan_dir/$1"
+  : >"$loan_dir/$1/requests"
+  python3 -I "$loan_dir/stub.py" "$loan_dir/$1/port" "$loan_dir/$1/requests" "$2" &
+  loan_stub_pid=$!
+  for _ in $(seq 1 50); do [[ -s "$loan_dir/$1/port" ]] && break; sleep 0.1; done
+  loan_url="http://127.0.0.1:$(cat "$loan_dir/$1/port")"
+}
+loan_wait() { # <file> <pattern>
+  for _ in $(seq 1 150); do grep -q -- "$2" "$1" 2>/dev/null && return 0; sleep 0.1; done
+  return 1
+}
+
+for loan_script in farm scanner; do
+  loan_stub "$loan_script" still
+  loan_out="$loan_dir/$loan_script/out.log"
+  if [[ "$loan_script" == farm ]]; then
+    HIVE_URL="$loan_url" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_TOKEN=test-token \
+      HIVE_REVIEWER_FARM_STATE="$loan_dir/farm/state" HIVE_REVIEWER_FARM_POLL_SEC=1 \
+      HIVE_REVIEWER_FARM_AGENT_CMD="$loan_dir/deliver.sh" LOAN_AGENT_MARK="$loan_dir/farm/agent" \
+      "$FARM" worker loan1 >"$loan_out" 2>&1 &
+  else
+    HIVE_URL="$loan_url" HIVE_SCANNER_TOKEN=test-token HIVE_SCANNER_CONFIG=/dev/null \
+      HIVE_SCANNER_WORKER_STATE="$loan_dir/scanner/state" HIVE_SCANNER_LEDGER="$loan_dir/scanner/ledger" \
+      HIVE_SCANNER_WORKER_ID=loan1 HIVE_SCANNER_POLL_SEC=1 \
+      HIVE_SCANNER_AGENT_CMD="$loan_dir/deliver.sh" LOAN_AGENT_MARK="$loan_dir/scanner/agent" \
+      "$TEST_DIR/scanner-worker.sh" run >"$loan_out" 2>&1 &
+  fi
+  loan_pid=$!
+  if loan_wait "$loan_dir/$loan_script/requests" 'POST /api/contribute/role-work/release reviewer'; then
+    ok "$loan_script: an idle scanner worker the hive asked claims a review as reviewer and releases it"
+  else
+    bad "$loan_script: the idle scanner worker did not run a review: $(tail -4 "$loan_out" | tr '\n' ' ')"
+  fi
+  if grep -q 'acme/widget' "$loan_dir/$loan_script/agent.prompt" 2>/dev/null && [[ ! -e "$loan_dir/$loan_script/agent.leak" ]]; then
+    ok "$loan_script: the review turn got the reviewer prompt and no worker token"
+  else
+    bad "$loan_script: the review turn's prompt or token handling is wrong"
+  fi
+  loan_asks="$(grep -c 'review_loan=' "$loan_dir/$loan_script/requests" || true)"
+  sleep 3
+  if (( $(grep -c 'review_loan=' "$loan_dir/$loan_script/requests") > loan_asks )) &&
+    [[ "$(wc -l <"$loan_dir/$loan_script/agent" | tr -d ' ')" == "1" ]]; then
+    ok "$loan_script: after one review the worker is back on the scanner lane"
+  else
+    bad "$loan_script: the worker did not go back to scanning after one review"
+  fi
+  kill "$loan_pid" 2>/dev/null || true
+  wait "$loan_pid" 2>/dev/null || true
+  kill "$loan_stub_pid" 2>/dev/null || true
+  wait "$loan_stub_pid" 2>/dev/null || true
+done
+
+loan_stub off still
+HIVE_CLANKER_REVIEW_LOAN=0 HIVE_URL="$loan_url" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_TOKEN=test-token \
+  HIVE_REVIEWER_FARM_STATE="$loan_dir/off/state" HIVE_REVIEWER_FARM_POLL_SEC=1 "$FARM" worker loan1 >"$loan_dir/off/out.log" 2>&1 &
+loan_pid=$!
+loan_wait "$loan_dir/off/out.log" 'found no reviewable' || true
+sleep 2
+if grep -q 'role-work?role=scanner' "$loan_dir/off/requests" && ! grep -q 'review_loan=' "$loan_dir/off/requests"; then
+  ok "HIVE_CLANKER_REVIEW_LOAN=0 keeps a scanner worker on its own lane"
+else
+  bad "a worker with HIVE_CLANKER_REVIEW_LOAN=0 asked for a review"
+fi
+kill "$loan_pid" "$loan_stub_pid" 2>/dev/null || true
+wait "$loan_pid" "$loan_stub_pid" 2>/dev/null || true
+
+loan_stub moved moved
+SECONDS=0
+HIVE_URL="$loan_url" HIVE_REVIEWER_TOKEN=test-token HIVE_REVIEWER_FARM_STATE="$loan_dir/moved/state" \
+  HIVE_REVIEWER_FARM_RENEW_SEC=1 HIVE_REVIEWER_FARM_AGENT_CMD="$loan_dir/slow.sh" LOAN_AGENT_MARK="$loan_dir/moved/agent" \
+  "$FARM" worker moved1 --once >"$loan_dir/moved/out.log" 2>&1 || true
+if (( SECONDS < 40 )) && grep -q 'a new commit replaced acme/widget#7' "$loan_dir/moved/out.log" &&
+  grep -q 'POST /api/contribute/role-work/release reviewer' "$loan_dir/moved/requests"; then
+  ok "a new commit ends the review of the replaced head and frees the worker"
+else
+  bad "the review of a replaced head ran on (${SECONDS}s): $(tail -4 "$loan_dir/moved/out.log" | tr '\n' ' ')"
+fi
+kill "$loan_stub_pid" 2>/dev/null || true
+wait "$loan_stub_pid" 2>/dev/null || true
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]
