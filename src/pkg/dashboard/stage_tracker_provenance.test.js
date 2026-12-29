@@ -189,3 +189,16 @@ test('a failed request says so and the next open asks again', async () => {
 test('the card goes with the section in the one-section layout', () => {
   assert.match(src('one-section'), /stageTrackerProvenanceClose\(false\)/);
 });
+
+// Header cells take the chevrons' clip-path as the first cell of their strip.
+// On a cell without height that hides the icon while its box still measures.
+test('a cell that lets the icon stand outside it does not clip it', () => {
+  const css = name => fs.readFileSync(path.join(__dirname, 'static-src/css', name), 'utf8');
+  const nested = /\.ham-sub \.ham-head-cols \.ham-head-lead:has\(> \.ham-prov:only-child\) \{([^}]*)\}/.exec(css('tracker.css'));
+  const touch = /pointer: coarse\) \{\s*\.ham-head-cols \.ham-head-lead \{([^}]*)\}/.exec(css('tracker-provenance.css'));
+  for (const rule of [nested, touch]) {
+    assert.ok(rule, 'rule not found');
+    assert.match(rule[1], /overflow: visible;/);
+    assert.match(rule[1], /clip-path: none;/);
+  }
+});
