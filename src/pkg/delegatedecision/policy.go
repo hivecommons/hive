@@ -1195,7 +1195,11 @@ func decidePR(in Input) Decision {
 	if in.IsSmall() || in.LowRiskPaths {
 		return releasePR("small-low-risk", "approve "+ref+": small, necessary, low-risk change on a green head", "small low-risk changes (CI pins, read-only RBAC, warning text, workflow hygiene) are approved once checked")
 	}
-	return releasePR("default-release", "approve "+ref+": green head, reviewer question answered with the reversible default — proceed as implemented", "no owner rule holds this back; a merge is reversible and keeps work moving")
+	what := "nothing blocks it"
+	if in.ReviewerRequiresHuman {
+		what = "reviewer question answered with the reversible default"
+	}
+	return releasePR("default-release", "approve "+ref+": green head, "+what+" — proceed as implemented", "no owner rule holds this back; a merge is reversible and keeps work moving")
 }
 
 // RuleAdoptedFixer: the hive adopted the PR in place, so the reviewer's
