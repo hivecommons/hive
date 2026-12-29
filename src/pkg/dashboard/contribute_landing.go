@@ -1393,6 +1393,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-log-body .ref.cc-log-err{color:var(--cc-red)}
 .cc-log-body .cc-loadout-model:not(:has(*)){display:inline-block;max-width:100%%;overflow-wrap:anywhere}
 .cc-log-none{color:var(--acmm-level-5)}
+.cc-log-pushed{color:var(--cc-green);font-weight:600}
+.cc-log-refused{color:var(--cc-red)}
 .cc-log-why>summary{cursor:pointer;list-style:none}
 .cc-log-why>summary::-webkit-details-marker{display:none}
 .cc-log-why-more,.cc-log-why-less{color:var(--cc-accent);text-decoration:underline;text-underline-offset:2px}
@@ -8838,10 +8840,10 @@ function ccTaskRefLink(task){
   if(!m)return '<span class="ref">'+esc(task)+'</span>';
   return ccIssueLinkHTML({repo:m[1],number:m[2]},task,'ref');
 }
-// ccFixAttemptRefs renders the task of a "finished fix attempt" entry
-// (hivecommons/hive#25795). The hub builds it as
+// ccFixAttemptRefs renders the task of a "finished fix attempt" or "failed
+// fix attempt" entry (hivecommons/hive#25795). The hub builds it as
 // "fix-pr owner/repo#N[, owner/repo#N...] (task <id>)"
-// (contribute_fixqueue.go recordFixTaskFinished); each owner/repo#N becomes a
+// (fix_task_run_log.go fixAttemptActivity); each owner/repo#N becomes a
 // link to that pull request. A task in any other shape stays plain text.
 function ccFixAttemptRefs(task){
   var m=/^fix-pr ([\w.-]+\/[\w.-]+#\d+(?:, [\w.-]+\/[\w.-]+#\d+)*) (\(task [^()]*\))$/.exec(task||'');
@@ -9030,6 +9032,18 @@ function ccCompletedLook(e){
   return {ic:l[0],verb:l[1],cls:l[2]||'',ok:false};
 }
 window.ccCompletedLook=ccCompletedLook;
+// hivecommons/hive#28095: what came of the push on an ended fix attempt, in
+// the run history's words. "pushed" says nothing about CI or a merge, so it is
+// never a check mark. Null for an entry with no push result (an older hub's);
+// a value this page does not know reads as unknown.
+function ccFixPushLook(e){
+  var v=String((e&&e.fix_push)||'');
+  if(!v)return null;
+  var looks={pushed:['⬆️','pushed','cc-log-pushed'],not_pushed:['➖','not pushed','cc-log-none'],refused:['⛔','push refused','cc-log-refused'],unknown:['❔','push unknown','ref']};
+  var l=looks[v]||looks.unknown;
+  return {ic:e.action==='failed fix attempt'?'❌':l[0],html:' <span class="'+l[2]+'">'+l[1]+'</span>'};
+}
+window.ccFixPushLook=ccFixPushLook;
 // ccLongReason renders a reason too long for one feed line: its first 120
 // characters with "show all", which opens the whole reason. ccOpenReasons
 // keeps it open when the feed is redrawn. ccNarrate calls it only for a reason
@@ -9062,7 +9076,12 @@ function ccNarrate(e){
     case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb)+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?(e.reason.length>140?ccLongReason(e,'ref'):' <span class="ref">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e);} break;
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?(e.reason.length>140?ccLongReason(e,'ref cc-log-err'):' <span class="ref cc-log-err">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e); break;
     // #25795: each PR a fix attempt names links to that pull request.
-    case 'finished fix attempt': body=who+' finished fix attempt'+(e.task?' '+ccFixAttemptRefs(e.task):''); break;
+    // #28095: then whether it pushed, why not, and how long it took.
+    case 'finished fix attempt': case 'failed fix attempt': {
+      var push=ccFixPushLook(e),whyCls=e.action==='failed fix attempt'?'ref cc-log-err':'ref';
+      if(push)ic=push.ic;
+      body=who+' '+e.action+(e.task?' '+ccFixAttemptRefs(e.task):'')+(push?push.html:'')+(e.reason?(e.reason.length>140?ccLongReason(e,whyCls):' <span class="'+whyCls+'">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e);
+    } break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.
     case 'switched model':
@@ -9824,13 +9843,14 @@ const d=new Date(e.timestamp);const t=d.toLocaleTimeString([],{hour:'numeric',mi
 const icons={joined:'🟢',left:'🔴','picked up':'🔧',completed:'✅',failed:'❌'};
 const verbs={joined:'entered the hive',left:'left the hive','picked up':'picked up','completed':'completed','failed':'failed'};
 const look=(e.action==='completed'&&typeof window!=='undefined'&&window.ccCompletedLook)?window.ccCompletedLook(e):null;
-const icon=look?look.ic:(icons[e.action]||'⚡');
+const push=(typeof window!=='undefined'&&window.ccFixPushLook)?window.ccFixPushLook(e):null;
+const icon=look?look.ic:push?push.ic:(icons[e.action]||'⚡');
 const verb=look?(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb):(verbs[e.action]||e.action);
 const taskInfo=e.task?' <span class="feed-cli">'+feedEsc(e.task)+'</span>':'';
 const role=e.role?' as <span class="feed-role">'+feedEsc(e.role)+'</span>':'';
 const cliModel=feedLoadout(e,'feed-cli');
 return '<div class="feed-entry"'+(i===0&&isNew?' style="background:color-mix(in srgb,var(--cc-green) 8%%,transparent)"':'')+'>'+
-'<div class="feed-text">'+icon+' <b class="person-link" role="button" tabindex="0" data-person="'+feedEsc(e.username)+'">'+feedEsc(e.username)+'</b> '+verb+taskInfo+role+cliModel+'</div>'+
+'<div class="feed-text">'+icon+' <b class="person-link" role="button" tabindex="0" data-person="'+feedEsc(e.username)+'">'+feedEsc(e.username)+'</b> '+verb+taskInfo+(push?push.html:'')+role+cliModel+'</div>'+
 '<span class="feed-time">'+t+' '+tz+'</span></div>'
 }).join('');
 if(f.innerHTML!==html){f.innerHTML=html;if(isNew)f.scrollTop=0;}
