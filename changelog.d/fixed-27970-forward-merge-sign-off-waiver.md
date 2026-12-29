@@ -1,0 +1,1 @@
+- A forward-merge pull request with a failing DCO check was still offered to fix workers in the simple workflow, because the blanket `DCO waived for Copilot` status that bot-authored pull requests get counted as a passing sign-off. The hive no longer counts that status on a forward-merge ([#27970](https://github.com/hivecommons/hive/issues/27970)).

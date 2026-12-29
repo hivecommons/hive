@@ -22,7 +22,7 @@ const draftCommitRESTCaller = "hive:contribute_draft_commit"
 // that an earlier worker opened. It makes at most one forge read. A commit
 // that no longer exists is no sign of work; any other failed read is an error.
 func (h *ContributeWSHub) draftCommitAt(ctx context.Context, c claims.Claim) (time.Time, error) {
-	if c.Kind != claims.KindContributor || c.Holder == "" ||
+	if (c.Kind != claims.KindContributor && c.Kind != claims.KindAgent) || c.Holder == "" ||
 		h.server == nil || h.server.deps == nil || h.server.deps.IssueClaimed == nil || h.server.deps.GHClient == nil {
 		return time.Time{}, nil
 	}
@@ -45,7 +45,15 @@ func (h *ContributeWSHub) draftCommitAt(ctx context.Context, c claims.Claim) (ti
 		}
 		return time.Time{}, err
 	}
-	if !strings.EqualFold(commit.GetCommitter().GetLogin(), c.Holder) && !strings.EqualFold(commit.GetAuthor().GetLogin(), c.Holder) {
+	byHolder := func(login string) bool {
+		if c.Kind == claims.KindAgent {
+			// One of the hive's own agents has no login of its own: it
+			// pushes as the hive's App.
+			return h.server.deps.GHClient.IsHiveAuthorLogin(login)
+		}
+		return strings.EqualFold(login, c.Holder)
+	}
+	if !byHolder(commit.GetCommitter().GetLogin()) && !byHolder(commit.GetAuthor().GetLogin()) {
 		return time.Time{}, nil
 	}
 	return commit.GetCommit().GetCommitter().GetDate().Time, nil

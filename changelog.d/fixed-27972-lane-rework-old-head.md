@@ -1,0 +1,1 @@
+- A pull request the lane rework had queued for a contributor relay could be handed out for a commit that had since been replaced, and the new push was then credited to the relay, which lost its blocked report and sent the pull request straight back out. Such a queued row is now dropped when the head moves ([#27972](https://github.com/hivecommons/hive/issues/27972)).

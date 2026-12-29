@@ -171,6 +171,9 @@ func (v *validator) checkParams() map[string]Param {
 			v.errorf(CodeDuplicateParam, "params."+p.Name, "param %q is declared twice", p.Name)
 			continue
 		}
+		if utf8.RuneCountInString(p.DisplayName) > MaxNameLen {
+			v.errorf(CodeLimit, "params."+p.Name, "param %q display_name is longer than %d characters", p.Name, MaxNameLen)
+		}
 		v.checkParamConstraints(p)
 		out[p.Name] = p
 	}

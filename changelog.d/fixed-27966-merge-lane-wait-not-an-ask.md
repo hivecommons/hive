@@ -1,0 +1,1 @@
+- A pull request handed to an idle worker as rework could carry one of the merge lane's own waits, such as `base-refresh:refresh-slots-in-use`, as its only review ask, although no push ends that wait. The task now names the pull request's real defect ([#27966](https://github.com/hivecommons/hive/issues/27966)).
