@@ -1548,6 +1548,18 @@ decides, not against the Activity Monitor's cached payload:
   yet), and `reason` says it is the fix queue. A `rework_author_owned` row the
   listing still offers carries the same relay in `claimed_by` /
   `claim_expires_at`, so a worker skips it without attempting the claim.
+- **A lane claim is refused while a relay still holds the fix task, even after
+  the fix queue has dropped it.** A push can move a pull request out of stage
+  072 while the relay that pushed is still working it; the queue then drops
+  the task, but the relay is not told and goes on working the pull request
+  ([#27945](https://github.com/hivecommons/hive/issues/27945)). While that
+  relay's heartbeat stays inside the presence window and the hand-out is less
+  than one hour old (`fixHeldAfterLeaveTTL`), a lane claim on the pull
+  request is answered `409` `held` the same way: `held_by` names the relay
+  (`login#connection`), `expires_at` is one hour after the hand-out, and
+  `reason` says it is the fix queue. A `rework_author_owned` row the listing
+  still offers carries the same relay in `claimed_by` / `claim_expires_at`
+  ([#28028](https://github.com/hivecommons/hive/issues/28028)).
 - **A lane claim of a fix-queue row carries the queue's own dispatch
   restrictions.** The issue lane lists the fix queue's own rows
   (`fix_ci`/`fix_review` with no stage) beside the board's, and the claim
@@ -1586,8 +1598,11 @@ queue when `claim_ttl_s` runs out. A fix dispatch is live while its lease is
 live (or it is still inside the acceptance window) and its holder has a relay
 heartbeat inside the presence window; a dispatch whose lease expired or was
 released, that nobody leased in time, or whose holder has no relay left does
-not refuse a lane claim. Neither side can be blocked forever by a holder that
-is gone.
+not refuse a lane claim. The dropped-task hold above is the one carry-over: a
+task the queue dropped when its pull request left stage 072 goes on refusing
+a lane claim while its relay's heartbeat stays inside the presence window,
+and never longer than one hour after the hand-out. Neither side can be
+blocked forever by a holder that is gone.
 
 A claim and a dispatch of the same PR at the same instant cannot both be
 granted: the lane's check-and-claim and the fix queue's check-and-book run
