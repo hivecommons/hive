@@ -577,7 +577,7 @@
       if (btn) btn.setAttribute('aria-expanded', 'true');
       const focusables = stageTrackerSettingsFocusables();
       const initial = focusables.find(el => el.classList && el.classList.contains('config-close')) || focusables[0];
-      if (initial) setTimeout(() => initial.focus(), 0);
+      if (initial) setTimeout(() => initial.focus({ preventScroll: true }), 0);
     }
     function closeStageTrackerSettings() {
       const overlay = document.getElementById('activity-monitor-settings-overlay');
@@ -606,8 +606,8 @@
       const nodes = stageTrackerSettingsFocusables();
       if (!nodes.length) return;
       const first = nodes[0], last = nodes[nodes.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus({ preventScroll: true }); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus({ preventScroll: true }); }
     }, true);
 
     /* ---- Settings actions ---- */

@@ -715,7 +715,7 @@
     // grid, and losing focus would send a keyboard user back to the top).
     function restoreContributorClankerFocus(login, role) {
       const el = document.getElementById(contributorClankerInputID(login, role));
-      if (el && typeof el.focus === 'function') el.focus();
+      if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
     }
 
     function renderContributors(contributors) {

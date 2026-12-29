@@ -41,6 +41,7 @@ func RebindPendingHead(state DispatchState, repo string, number int, perspective
 			continue
 		}
 		p.HeadSHA = newHead
+		p.RequestedChanges = nil
 		out = append(out, p)
 	}
 	if !changed {

@@ -81,6 +81,26 @@ func (s *Server) nextStepRowFor(in delegatedecision.Input) (StageTrackerItem, bo
 	return s.nextStepRow(in.Repo, in.Number)
 }
 
+// decideIssueStep is decideNextStep for a row the early-stage rule asks on, and
+// before it, for any issue, the refusal to decide the same thing again
+// (decideNoProgress).
+func (s *Server) decideIssueStep(ctx context.Context, row StageTrackerItem, asks bool, in delegatedecision.Input, list delegatedCommentsFn, now time.Time) (nextStepDecision, bool, error) {
+	if in.Kind == delegatedecision.KindIssue && !personHoldLabel(in.Labels, s.configuredHiveID()) {
+		if row.Number == 0 {
+			row.Repo, row.Number = in.Repo, in.Number
+		}
+		if comments, err := list(); err == nil {
+			if d, ok := s.decideNoProgress(row, in, comments, now); ok {
+				return nextStepDecision{Decision: d}, true, nil
+			}
+		}
+	}
+	if !asks {
+		return nextStepDecision{}, false, nil
+	}
+	return s.decideNextStep(ctx, row, in, list, now)
+}
+
 // decideNextStep decides one such issue. ok is false when the ordinary policy
 // answers it: a parked issue its rules resolve.
 func (s *Server) decideNextStep(ctx context.Context, row StageTrackerItem, in delegatedecision.Input, list delegatedCommentsFn, now time.Time) (d nextStepDecision, ok bool, err error) {
@@ -351,11 +371,8 @@ func nextStepAsk(row StageTrackerItem, kind string) string {
 // the ordinary path answers the click.
 func (s *Server) nextStepOutcome(ctx context.Context, in delegatedecision.Input, user string) (delegatedOutcome, bool) {
 	row, asks := s.nextStepRowFor(in)
-	if !asks {
-		return delegatedOutcome{}, false
-	}
 	list := s.delegatedCommentsOnce(ctx, in.Repo, in.Number)
-	d, ok, err := s.decideNextStep(ctx, row, in, list, time.Now())
+	d, ok, err := s.decideIssueStep(ctx, row, asks, in, list, time.Now())
 	if err == nil && !ok {
 		return delegatedOutcome{}, false
 	}
@@ -447,6 +464,10 @@ func nextStepResult(in delegatedecision.Input, d delegatedecision.Decision) RowA
 	out := RowActionResult{Target: rowActionTarget(in.Repo, rowActionTargetIssue, in.Number), Rule: d.Rule, Verdict: string(d.Verdict),
 		Outcome: delegatedecision.CapitalizeFirst(d.Text) + "."}
 	switch {
+	case d.Rule == delegatedecision.CannotDecideRule(noProgressKind):
+		// Said at once, not only in the history: this press changed nothing.
+		out.Action, out.Next = rowActionRecommended, "Nothing was sent to workers. The row now waits for you, with this reason."
+		out.Outcome = "Nothing changed. " + delegatedecision.CapitalizeFirst(strings.TrimPrefix(d.Text, delegatedecision.CannotDecidePrefix)) + "."
 	case d.KeepsPark:
 		out.Action, out.Next = rowActionRecommended, "The row now offers what you can do."
 	case d.Verdict == delegatedecision.VerdictClose:
@@ -461,10 +482,7 @@ func nextStepResult(in delegatedecision.Input, d delegatedecision.Decision) RowA
 // ordinary preview applies.
 func (s *Server) nextStepPlan(ctx context.Context, plan *delegatedDecisionPlan, in delegatedecision.Input, list delegatedCommentsFn) bool {
 	row, asks := s.nextStepRowFor(in)
-	if !asks {
-		return false
-	}
-	d, ok, err := s.decideNextStep(ctx, row, in, list, time.Now())
+	d, ok, err := s.decideIssueStep(ctx, row, asks, in, list, time.Now())
 	switch {
 	case err != nil:
 		// The board stood in for GitHub, or a blocker could not be read.
@@ -477,7 +495,9 @@ func (s *Server) nextStepPlan(ctx context.Context, plan *delegatedDecisionPlan, 
 	}
 	plan.Would, plan.Rule = string(d.Verdict), d.Rule
 	plan.Summary = delegatedecision.CapitalizeFirst(d.Text) + "."
-	plan.Why = row.Simple.wholeWhy() + "."
+	if row.Simple != nil {
+		plan.Why = row.Simple.wholeWhy() + "."
+	}
 	if d.KeepsPark {
 		plan.Primary = nextStepSayButton
 		plan.Consequences = []string{"The hive says this on the issue, and the row offers what you can do."}
