@@ -2,7 +2,7 @@
 // (hivecommons/hive#28087): tests and screenshots only, no real item.
 'use strict';
 
-const example = n => ({ repo: 'example-org/app', number: n, url: `https://github.com/example-org/app/issues/${n}`, title: `Private title ${n}` });
+const example = n => ({ repo: 'example-org/app', number: n, url: `https://github.com/example-org/app/issues/${n}`, title: `Example title ${n}` });
 
 function workFlowFixture() {
   const band = (key, label, count, group) => ({ key, label, count, group, definition: `${label}: what it counts.`, examples: count ? [example(100 + count), example(200 + count)] : [] });

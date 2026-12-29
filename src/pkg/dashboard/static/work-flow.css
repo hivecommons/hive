@@ -7,7 +7,7 @@
 .wtw-caption, .wtw-limits { margin: var(--sp-3) var(--sp-0) var(--sp-0); color: var(--text-muted); font-size: var(--fs-sm); }
 .wtw-limits { padding: var(--sp-3) var(--sp-5) var(--sp-3) var(--sp-7); color: var(--text); border: var(--line-width) solid var(--status-attention); border-radius: var(--r); }
 .wtw-summary { margin: var(--sp-3) var(--sp-0) var(--sp-0); font-size: var(--fs-md); font-weight: var(--fw-semibold); }
-.wtw-detail { box-sizing: border-box; min-height: 7.5em; margin: var(--sp-4) var(--sp-0); padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r); overflow-wrap: anywhere; }
+.wtw-detail { box-sizing: border-box; min-height: 5.5em; margin: var(--sp-4) var(--sp-0); padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r); overflow-wrap: anywhere; }
 .wtw-hint { color: var(--text-muted); }
 .wtw-examples { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-6); margin: var(--sp-2) var(--sp-0) var(--sp-0); padding: var(--sp-0); list-style: none; color: var(--text-muted); }
 .wtw-examples li { max-width: var(--full-size); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -69,7 +69,7 @@ test('the exported picture holds counts and category names only', () => {
   for (const view of [wf.VIEW_FLOW, wf.VIEW_STAGES]) {
     const svg = wf.exportSvg(dto, view, name => ({ good: '#0a0' }[name] || '#123456'), 'Inter, "Segoe UI"');
     assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"'));
-    for (const secret of ['secret', 'Private title', 'example-org', 'github.com', 'href', 'data-wf', '<a ', '<script', 'var(--', 'https:']) {
+    for (const secret of ['secret', 'Example title', 'example-org', 'github.com', 'href', 'data-wf', '<a ', '<script', 'var(--', 'https:']) {
       assert.ok(!svg.includes(secret), view + ' export contains ' + secret);
     }
     // The namespace is the only address in it, and every word is one of ours.
