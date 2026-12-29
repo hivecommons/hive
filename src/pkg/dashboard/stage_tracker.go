@@ -541,8 +541,9 @@ type StageTrackerItem struct {
 	// it drops the needs-triage chip and the triage question on a trusted
 	// author's issue (hivecommons/hive#13298).
 	authorTrusted bool
-	// laneTakesAuthor: a merge lane accepted the author of this head, so
-	// nobody is asked about who wrote it (stagelabels.Record.LaneAcceptsAuthor).
+	// laneTakesAuthor: a merge lane accepted the author of this head
+	// (stagelabels.Record.LaneAcceptsAuthor) or trusts the author by its own
+	// rule (mergeLaneTrustsAuthor), so nobody is asked about who wrote it.
 	laneTakesAuthor bool
 	// What a pull request row knows about the merge kinds nothing else
 	// states (stage_tracker_merge_kinds.go). Server-side only.

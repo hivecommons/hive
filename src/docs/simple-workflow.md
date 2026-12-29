@@ -44,6 +44,8 @@ Send `"detailed"` to go back. Simple mode does not change any other setting, so 
 
 One report is enough. The item goes to Needs decision with the worker's sentence, and no worker is offered it again until something changes.
 
+A report of "nothing to change" on a pull request asks only while something still blocks it: a conflict, a red or cut-off check, a change request, or a person's own `/hive decision` on that head. On a clean head it is the answer. The pull request goes on to review or the merge queue with no label and no question, and a direction the hive gave itself is closed ([#28236](https://github.com/hivecommons/hive/issues/28236)).
+
 | The worker reports | On a pull request | On an issue |
 |---|---|---|
 | `not_writable` | It may not push to the branch | |
