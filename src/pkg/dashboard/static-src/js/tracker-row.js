@@ -157,6 +157,8 @@
       80: '<path stroke-width="2" d="M6 14.5V3M3 6l3-3 3 3M13 14.5c0-3.8-3.4-4.6-7-6.5"/>',
       100: '<path d="M3 5h10M3 8h10M3 11h10"/>',
       110: '<path d="M3 8l3 3 7-7"/>',
+      // Where an item came from: a dot, the path away from it, the place it reached.
+      provenance: '<circle cx="3" cy="13" r="1.75" fill="currentColor" stroke="none"/><path d="M5.5 13H11a2.5 2.5 0 0 0 0-5H5a2.5 2.5 0 0 1 0-5h4"/><circle cx="12" cy="3" r="2"/>',
       history: '<path d="M2 8a6 6 0 1 0 6-6 6.5 6.5 0 0 0-4.5 1.83L2 5.33"/><path d="M2 2v3.33h3.33"/><path d="M8 4.67V8l2.67 1.33"/>',
       issue: '<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5"/>',
       human: '<circle cx="8" cy="5" r="3"/><path d="M2.5 14.5a5.5 5.5 0 0 1 11 0"/>',

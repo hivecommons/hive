@@ -834,6 +834,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/contribute/review-verdict", s.handleContributeReviewVerdictCapabilities)
 	// Token-metering source settings, tokens.source (api_config_tokens_source.go).
 	s.registerTokensSourceRoutes()
+	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}/provenance", s.handleRepoItemProvenance)
 }
 
 var (

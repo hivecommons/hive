@@ -578,7 +578,8 @@ func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, 
 			continue
 		}
 		if c.mergeTrainHeadHumanMerge(lane, owner, repo, pr.GetNumber(), pr.GetHead().GetSHA()) {
-			c.mergeTrainSkipLogged(owner, repo, displayRepo, pr.GetNumber(), pr.GetHead().GetSHA(), "human-merge")
+			v, _ := c.mergeTrainVerdictFor(lane, owner, repo, pr.GetNumber(), pr.GetHead().GetSHA())
+			c.mergeTrainSkipLogged(owner, repo, displayRepo, pr.GetNumber(), pr.GetHead().GetSHA(), mergeTrainNotMemberWhy(v.reason))
 			continue
 		}
 		base := pr.GetBase().GetRef()
@@ -1118,7 +1119,7 @@ func (c *Engine) mergeTrainEjectWhyLocked(lane, owner, repo string, number int, 
 	if v, ok := c.mergeTrainVerdictFor(lane, owner, repo, number, sha); ok {
 		switch {
 		case v.humanMerge:
-			return mergeTrainEjectHumanMerge
+			return mergeTrainNotMemberWhy(v.reason)
 		case v.blocked:
 			return mergeTrainEjectCIRed
 		case classifyCIReason(v.reason) == ciReasonPending:
@@ -1218,6 +1219,18 @@ func mergeTrainReadinessOf(reason string) int {
 func mergeTrainHumanMergeReason(reason string) bool {
 	code := prstage.HumanMergeReason(reason)
 	return code != "" && code != prstage.HumanMergeReasonPolicy
+}
+
+// mergeTrainNotMemberWhy names why a head mergeTrainHumanMergeReason keeps
+// out of every train is out. A review gate whose verdict is still owed
+// shares the review-gate prefix with the refusals a person answers, but
+// nobody is asked for anything: the review is running, and the head may ride
+// once it is approved (hivecommons/hive#27895).
+func mergeTrainNotMemberWhy(reason string) string {
+	if mergeTrainReadinessOf(reason) == mergeTrainReadinessUnready {
+		return mergeTrainEjectVerdictOwed
+	}
+	return mergeTrainEjectHumanMerge
 }
 
 func mergeTrainVerdictKey(lane, owner, repo string, number int) string {

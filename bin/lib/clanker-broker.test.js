@@ -689,20 +689,114 @@ test('a process started by a brokered reviewer worker can read no credential fro
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('the default agent command may use its tools in a generated task pod, and only there', { skip: !haveTools }, async () => {
+const CLUSTER_BROKER_HOST = 'clanker-broker.example.svc';
+
+// podEnv adds what a generated task pod has: the broker under its Service
+// name, KUBERNETES_SERVICE_HOST and the full-access variable. curl reaches
+// the test broker through a connect-to entry. The egress probe has its own
+// suite and would dial real hosts, so a `node` ahead of the real one on PATH
+// answers for it with `probeExit` and records the call.
+function podEnv(dir, env, brokerUrl, probeExit) {
+  const { port } = new URL(brokerUrl);
+  fs.writeFileSync(path.join(env.HOME, '.curlrc'), `connect-to = "${CLUSTER_BROKER_HOST}:${port}:127.0.0.1:${port}"\n`);
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'node'), `#!/bin/bash
+case "\${1:-}" in
+  */clanker-egress-probe.js)
+    printf '%s\\n' "$*" >>"${path.join(dir, 'probe.calls')}"
+    [ ${probeExit} -eq 0 ] || echo "FAIL: direct connection to github.com:443 SUCCEEDED"
+    exit ${probeExit} ;;
+esac
+exec "${process.execPath}" "$@"
+`, { mode: 0o755 });
+  return {
+    ...env,
+    PATH: `${bin}:${env.PATH}`,
+    HIVE_CLANKER_BROKER_URL: `http://${CLUSTER_BROKER_HOST}:${port}`,
+    KUBERNETES_SERVICE_HOST: '192.0.2.1',
+    HIVE_CLANKER_AGENT_FULL_ACCESS: '1',
+  };
+}
+
+// agentFlags runs one worker turn with a stand-in agent called `name` and
+// returns its arguments, the worker's stderr and the probe calls.
+async function agentFlags({ script, args, baseEnv, binVar, cmdVar }, brokerUrl, { name = 'claude', probeExit = 0, custom = false, extra = {} } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-default-'));
+  const out = path.join(dir, 'argv.out');
+  const agent = path.join(dir, name); // the name decides the flags
+  fs.writeFileSync(agent, `#!/bin/bash\nprintf '%s\\n' "$@" >"${out}"\n`, { mode: 0o755 });
+  const env = { ...podEnv(dir, baseEnv(dir, brokerUrl), brokerUrl, probeExit), [custom ? cmdVar : binVar]: agent, ...extra };
+  const worker = await run('bash', [path.join(BIN, script), ...args], env);
+  assert.ok(fs.existsSync(out), `the worker never ran the agent:\n${worker.stdout}\n${worker.stderr}`);
+  const calls = path.join(dir, 'probe.calls');
+  const got = {
+    flags: fs.readFileSync(out, 'utf8').split('\n'),
+    stderr: worker.stderr,
+    probes: fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n') : [],
+  };
+  fs.rmSync(dir, { recursive: true, force: true });
+  return got;
+}
+
+const REVIEWER_WORKER = {
+  script: 'reviewer-farm.sh', args: ['worker', '1', '--once'], baseEnv: farmEnv,
+  binVar: 'HIVE_REVIEWER_FARM_AGENT_BIN', cmdVar: 'HIVE_REVIEWER_FARM_AGENT_CMD',
+};
+const FULL_ACCESS_FLAG = '--dangerously-skip-permissions';
+const IGNORED = /HIVE_CLANKER_AGENT_FULL_ACCESS=1 is ignored/;
+
+test('reviewer: the default agent runs without permission prompts in a checked task pod', { skip: !haveTools }, async () => {
   const f = await fixture();
-  for (const fullAccess of ['1', '']) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-default-'));
-    const out = path.join(dir, 'argv.out');
-    const claude = path.join(dir, 'claude'); // the name decides the flags
-    fs.writeFileSync(claude, `#!/bin/bash\nprintf '%s\\n' "$@" >"${out}"\n`, { mode: 0o755 });
-    const env = { ...farmEnv(dir, f.broker.url), HIVE_REVIEWER_FARM_AGENT_BIN: claude, HIVE_CLANKER_AGENT_FULL_ACCESS: fullAccess };
-    const farm = await run('bash', [path.join(BIN, 'reviewer-farm.sh'), 'worker', '1', '--once'], env);
-    assert.ok(fs.existsSync(out), `the worker never ran the agent:\n${farm.stdout}\n${farm.stderr}`);
-    const flags = fs.readFileSync(out, 'utf8').split('\n');
-    assert.equal(flags.includes('--dangerously-skip-permissions'), fullAccess === '1');
-    assert.ok(flags.includes('-p'));
-    fs.rmSync(dir, { recursive: true, force: true });
+  const got = await agentFlags(REVIEWER_WORKER, f.broker.url);
+  assert.ok(got.flags.includes(FULL_ACCESS_FLAG), got.stderr);
+  assert.ok(got.flags.includes('bypassPermissions'));
+  assert.ok(got.flags.includes('-p'));
+  assert.equal(got.probes.length, 1);
+  assert.ok(got.probes[0].includes(`--broker http://${CLUSTER_BROKER_HOST}:`));
+  assert.doesNotMatch(got.stderr, IGNORED);
+});
+
+test('reviewer: the full-access variable is refused, with the reason, outside a checked task pod', { skip: !haveTools }, async () => {
+  const f = await fixture();
+  // [case, options, the reason logged (null: nothing asked for, nothing logged), probes run]
+  const cases = [
+    ['broker host is not a Service name', { extra: { HIVE_CLANKER_BROKER_URL: f.broker.url } }, /not an in-cluster service address/, 0],
+    ['not in a pod', { extra: { KUBERNETES_SERVICE_HOST: '' } }, /not in a Kubernetes pod/, 0],
+    ['the probe failed', { probeExit: 1 }, /egress probe did not pass.*github\.com:443 SUCCEEDED/, 1],
+    ['variable is true, not 1', { extra: { HIVE_CLANKER_AGENT_FULL_ACCESS: 'true' } }, null, 0],
+    ['variable is empty', { extra: { HIVE_CLANKER_AGENT_FULL_ACCESS: '' } }, null, 0],
+    ['another agent binary', { name: 'other-agent' }, null, 0],
+    ['custom agent command', { custom: true }, null, 0],
+  ];
+  for (const [what, options, reason, probes] of cases) {
+    const got = await agentFlags(REVIEWER_WORKER, f.broker.url, options);
+    assert.ok(!got.flags.includes(FULL_ACCESS_FLAG), `${what}: the flag was added`);
+    assert.ok(!got.flags.includes('bypassPermissions'), `${what}: the mode was added`);
+    if (reason) {
+      assert.match(got.stderr, IGNORED, what);
+      assert.match(got.stderr, reason, what);
+    } else {
+      assert.doesNotMatch(got.stderr, IGNORED, what);
+    }
+    assert.equal(got.probes.length, probes, `${what}: probe runs`);
+  }
+});
+
+test('the in-cluster broker address check accepts only the generated Service form', { skip: !haveTools }, () => {
+  const accepts = (url) => spawnSync('bash', ['-uc', 'source "$1"; clanker_broker_in_cluster_url "$2"', '_', BROKER_LIB, url]).status === 0;
+  const generated = spawnSync('bash', [path.join(BIN, 'clanker-brokered-k8s.sh'), 'my-clankers'], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, HIVE_URL: 'https://hive.example', HIVE_BROKER_MODEL_URL: 'https://model.example', HIVE_BROKER_REPOS: 'acme/widget' },
+  });
+  const [, url] = /HIVE_CLANKER_BROKER_URL: "([^"]+)"/.exec(generated.stdout) || [];
+  assert.ok(url, generated.stderr);
+  for (const good of [url, 'http://a.b.svc', 'http://a.b.svc.cluster.local', 'http://a.b.svc.cluster.local:8377']) {
+    assert.ok(accepts(good), `${good} refused`);
+  }
+  for (const bad of ['http://127.0.0.1:8377', 'http://localhost', 'http://a.svc', 'http://a.b.c.svc', 'http://a.b.svc.example.com',
+    'http://a.b.svc.cluster.local.example.com', 'http://a.b.svcx', 'http://.b.svc', 'https://a.b.svc', 'http://a.b.svc/x', 'http://a.b.svc:']) {
+    assert.ok(!accepts(bad), `${bad} accepted`);
   }
 });
 
@@ -1109,6 +1203,26 @@ test('a process started by a brokered scanner worker can read no credential, and
   assert.deepEqual(f.api.seen.map((got) => [got.method, got.url]), [['POST', '/repos/octo/gadget/pulls']],
     'only the allowed pull request reached GitHub');
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('scanner: the default agent runs without permission prompts in a checked task pod, and only there', { skip: !haveTools }, async () => {
+  const f = await scannerFixture({}, scannerHive);
+  const worker = {
+    script: 'scanner-worker.sh', args: ['run', '--once'], baseEnv: scannerEnv,
+    binVar: 'HIVE_SCANNER_AGENT_BIN', cmdVar: 'HIVE_SCANNER_AGENT_CMD',
+  };
+  const checked = await agentFlags(worker, f.broker.url);
+  assert.ok(checked.flags.includes(FULL_ACCESS_FLAG), checked.stderr);
+  assert.ok(checked.flags.includes('bypassPermissions'));
+  assert.equal(checked.probes.length, 1);
+  for (const [options, reason] of [
+    [{ extra: { KUBERNETES_SERVICE_HOST: '' } }, /not in a Kubernetes pod/],
+    [{ probeExit: 1 }, /egress probe did not pass/],
+  ]) {
+    const got = await agentFlags(worker, f.broker.url, options);
+    assert.ok(!got.flags.includes(FULL_ACCESS_FLAG));
+    assert.match(got.stderr, reason);
+  }
 });
 
 test('fail closed: a brokered scanner worker refuses to start with a credential in reach, or as another role', { skip: !haveTools }, async () => {
