@@ -1440,6 +1440,7 @@ func (c *Client) FetchClaimScanFor(ctx context.Context, identity HiveIdentity, s
 			Direction:   "desc",
 			ListOptions: gh.ListOptions{PerPage: claimSearchPerPage},
 		}
+		trainMergers := map[string]string{}
 		for page := 0; page < claimSearchMaxPages; page++ {
 			prs, resp, err := c.client.PullRequests.List(ctx, owner, repoName, mopts)
 			if err != nil {
@@ -1451,6 +1452,7 @@ func (c *Client) FetchClaimScanFor(ctx context.Context, identity HiveIdentity, s
 			}
 			c.claimScanTransient.Delete("merged-pr-claim/" + repo)
 			pastWindow := false
+			c.noteTrainMergers(ctx, owner, repoName, prs, trainMergers)
 			for _, pr := range prs {
 				if pr == nil {
 					continue
@@ -1493,9 +1495,13 @@ func (c *Client) FetchClaimScanFor(ctx context.Context, identity HiveIdentity, s
 				if mergedAt.Before(mergedCutoff) {
 					continue
 				}
+				mergedBy := safeGetLogin(pr.GetMergedBy())
+				if mergedBy == "" {
+					mergedBy = trainMergers[pr.GetMergeCommitSHA()]
+				}
 				c.observeTerminalPR(ctx, terminalEnrichmentTask{
 					owner: owner, repoName: repoName, identity: identity,
-					updatedAt: pr.GetUpdatedAt().Time, mergedBy: safeGetLogin(pr.GetMergedBy()),
+					updatedAt: pr.GetUpdatedAt().Time, mergedBy: mergedBy,
 					observation: PRTerminalObservation{
 						Repo:       repo,
 						Number:     pr.GetNumber(),

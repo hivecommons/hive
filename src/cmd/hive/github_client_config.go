@@ -740,6 +740,9 @@ func (b *boot) applyGitHubClientDashboardHooks(client *github.Client) {
 		if state := topicStateForTerminal(obs.State); state != "" {
 			releaseTopicClaimsForPR(b.beadStores, obs.Repo, obs.Number, state, b.logger)
 		}
+		if client.IsTrainPullRequest(obs.Repo, obs.Number) {
+			return // its members are the merges
+		}
 		recordPRTerminalObservedAudit(b.dashSrv, b.cfg.Project.Org, obs)
 		if obs.State != github.PRStateMerged {
 			return
