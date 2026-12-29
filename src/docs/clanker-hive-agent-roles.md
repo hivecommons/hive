@@ -1120,7 +1120,17 @@ status is one of:
   `review_red_ci`, `review_checks_running`, `review_own_pr`,
   `review_not_granted`) and a `reason` that
   says why. Skip the item rather than retry the claim: it comes back on its
-  own when its head or stage changes. On an issue lane, a pull request a fixer
+  own when its head or stage changes. On an issue lane, a pull request an open
+  stack pull request carries at its current head, fixing rows included, is
+  refused `not_in_lane` with `withheld_reason` `in_flight` and a `reason` that
+  names the stack pull request
+  ([#28122](https://github.com/hivecommons/hive/issues/28122)). The claim
+  endpoint refuses it to the current holder too, so claiming again does not
+  extend a claim on a pull request that has become carried. The renew endpoint
+  does not check for a carry: the holder can still extend its claim there. New
+  claims stay refused until the stack pull request closes or drops it, or its
+  head moves past the carried one. Also on an issue lane, a
+  pull request a fixer
   already released as `superseded` or `no_work_needed` answers the same way
   (and so does one on the CI lane, released as either of those, `not_writable`
   or `blocked`),
