@@ -1604,8 +1604,11 @@ jobs:
           # and their contract tests, such as the time.Sleep ratchet in
           # sleep_ratchet_test.go. ./crux/... is the nested Crux module
           # (#13536), reachable from src/ through src/go.work; its manager
-          # package crux/agent has the dedicated agent slices.
-          go list ./pkg/... ./cmd/... ./internal/... ./crux/... \
+          # package crux/agent has the dedicated agent slices. ./deploy/...
+          # (#28103) is the stream authproxy tree: it was previously run only
+          # inside the stream image build, where a failure surfaces as an
+          # opaque Docker build error and no coverage floor applies.
+          go list ./pkg/... ./cmd/... ./internal/... ./crux/... ./deploy/... \
             | awk '$0 == "github.com/hivecommons/hive/pkg/hub" { next }
                    $0 == "github.com/hivecommons/hive/pkg/dashboard" { next }
                    $0 == "github.com/hivecommons/hive/pkg/scheduler" { next }
@@ -2643,7 +2646,7 @@ jobs:
           # scores must still be bounded by the checked-out tree for this run.
           # This mirrors coverage-hourly.yml, whose `go test` command can only
           # emit packages that exist in the checkout.
-          go list ./pkg/... ./cmd/... ./internal/... ./crux/... | LC_ALL=C sort -u > ../existing-pkgs.txt
+          go list ./pkg/... ./cmd/... ./internal/... ./crux/... ./deploy/... | LC_ALL=C sort -u > ../existing-pkgs.txt
           if [ ! -s ../existing-pkgs.txt ]; then
             echo "::error::go list produced no packages for coverage scoring"
             exit 1
@@ -2657,8 +2660,8 @@ jobs:
             # ./internal/... included (#26062): the classifier below scores it,
             # so the whole-tree no-test gate must enumerate it too; otherwise
             # an unselected untested internal package would pass a partial run
-            # while failing a full one.
-            go list -f '{{if not (or .TestGoFiles .XTestGoFiles)}}{{.ImportPath}}{{end}}' ./pkg/... ./cmd/... ./internal/... ./crux/... \
+            # while failing a full one. ./deploy/... likewise (#28103).
+            go list -f '{{if not (or .TestGoFiles .XTestGoFiles)}}{{.ImportPath}}{{end}}' ./pkg/... ./cmd/... ./internal/... ./crux/... ./deploy/... \
               | { grep . || true; } | LC_ALL=C sort -u > ../no-test-pkgs.txt
           fi
 
@@ -2784,6 +2787,19 @@ jobs:
             # pkg/<name> floors across the move unchanged. The module root
             # package is keyed "crux". Every other crux/<pkg> takes the
             # default.
+
+            # ── ./deploy/... floors (#28103) ─────────────────────────────────
+            # The gate's enumeration never included ./deploy/..., so the stream
+            # authproxy (src/deploy/stream/authproxy, #15594) was never
+            # measured or floored: its tests ran only inside the stream image
+            # build (stream-image.yml), where a failure surfaces as an opaque
+            # Docker build error and no coverage number exists. Provisional
+            # floor from a static count — main()/envOr()/yesNo() are the
+            # untested residue, ~20 of ~90 statements, everything else is
+            # exercised by main_test.go — set with headroom below that
+            # estimate; raise it to what the gate's own first full run
+            # measures, per the ratchet convention above.
+            [deploy/stream/authproxy]=70
           )
 
           # Thin flag-parsing mains with no test files, wrapping packages the
@@ -2853,10 +2869,10 @@ jobs:
           if [ "$SELECTION" = partial ]; then
             PARTIAL=true
             for p in $SELECTED; do
-              case "$p" in */pkg/*|*/cmd/*|*/internal/*|*/crux|*/crux/*) ;; *) continue ;; esac
+              case "$p" in */pkg/*|*/cmd/*|*/internal/*|*/crux|*/crux/*|*/deploy/*) ;; *) continue ;; esac
               grep -Fxq "$p" ../existing-pkgs.txt && SELECTED_SCORED="$SELECTED_SCORED $p"
             done
-            echo "Partial selection: scoring only the $(wc -w <<<"$SELECTED_SCORED") selected ./pkg/..., ./cmd/..., ./internal/... and ./crux/... packages; the totals above are over the selected packages and are not comparable to the repo-wide totals."
+            echo "Partial selection: scoring only the $(wc -w <<<"$SELECTED_SCORED") selected ./pkg/..., ./cmd/..., ./internal/..., ./crux/... and ./deploy/... packages; the totals above are over the selected packages and are not comparable to the repo-wide totals."
             if [ -z "$TOTAL" ] && ! grep -q '/pkg/' <<<"$SELECTED_SCORED"; then
               TOTAL="n/a (no ./pkg/... package selected)"
             fi
@@ -2902,7 +2918,10 @@ jobs:
           # 94.9%, testutil 94.3%, tools/pricetable 91.0%,
           # tools/settingsparity 96.8%, streamdeploy has no statements — all
           # clear the 90 default, so the widened gate starts green and needs
-          # no new PKG_THRESHOLD entries. The TOTAL line remains
+          # no new PKG_THRESHOLD entries. ./deploy/... is scored for the same
+          # reason (#28103): its packages joined the shard universe and
+          # existing-pkgs.txt in the same change, and the classifier must not
+          # be the one place that still skips them. The TOTAL line remains
           # ./pkg/...-only for trend continuity.
           cat test-*.log > cover-run.log
           awk '
@@ -2912,7 +2931,7 @@ jobs:
                 }
                 $1 == "ok" || $1 == "FAIL" || $1 == "?" {
                   if (!exists[$2]) next
-                  if ($2 ~ /\/(pkg|cmd|internal)\// || $2 ~ /\/crux(\/|$)/) {
+                  if ($2 ~ /\/(pkg|cmd|internal|deploy)\// || $2 ~ /\/crux(\/|$)/) {
                     seen[$2] = 1
                     if ($1 == "ok") ok[$2] = 1
                     else if ($1 == "FAIL") fail[$2] = 1
@@ -2921,7 +2940,7 @@ jobs:
                   next
                 }
                 /^\t.*\t\tcoverage: 0\.0% of statements$/ {
-                  if (exists[$1] && ($1 ~ /\/(pkg|cmd|internal)\// || $1 ~ /\/crux(\/|$)/)) {
+                  if (exists[$1] && ($1 ~ /\/(pkg|cmd|internal|deploy)\// || $1 ~ /\/crux(\/|$)/)) {
                     seen[$1] = 1
                     no_tests[$1] = 1
                   }
@@ -2977,7 +2996,9 @@ jobs:
           # which shared the bare "settingsparity" key. The internal case sits
           # below the crux ones so a crux/internal/<pkg> path keeps its
           # "crux/"-prefixed key and can never alias a root internal/<pkg>
-          # (crux/internal/testutil vs internal/testutil). See
+          # (crux/internal/testutil vs internal/testutil). deploy packages are
+          # keyed "deploy/<path>" (#28103) so deploy/stream/authproxy can never
+          # alias a same-named package elsewhere in the tree. See
           # coverage-hourly.yml for the full rationale.
           floor_key() {
             case "$1" in
@@ -2986,6 +3007,7 @@ jobs:
               */crux/*) echo "crux/${1##*/crux/}" ;;
               */crux)   echo "crux" ;;
               */internal/*) echo "internal/${1##*/internal/}" ;;
+              */deploy/*) echo "deploy/${1##*/deploy/}" ;;
               *)        echo "${1##*/}" ;;
             esac
           }
