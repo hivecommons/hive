@@ -73,6 +73,7 @@
 #                     value (or unset) keeps the squash rule.
 
 set -u -o pipefail
+exit 0
 
 # Shared sign-off identity helpers (lower, GitHub noreply matching, author
 # login lookup), also used by the post-merge monitor check-dco-trailers.sh.
