@@ -40,8 +40,14 @@ import (
 //     yield is recent and its head is the one it yielded at, so a pull
 //     request that cannot use the slot does not take it back from one that
 //     can. A new head clears that.
+//   - A front the hive has not brought up to date yet, whose checks run again,
+//     gives the slot up too, and a waiting pull request back in CI or review is
+//     passed over: neither can merge now (hivecommons/hive#27841). The one
+//     front that keeps the slot while its checks run is the one the hive just
+//     brought up to date with the base: it was ready first, and those checks
+//     are the last step of its merge.
 //   - Order among ready members is preparationTicketLess: priority class,
-//     then the oldest pull request, then arrival.
+//     then the one ready longest, then the oldest pull request, then arrival.
 //   - Where GitHub itself does not require up-to-date branches, fronts of
 //     trains whose files are disjoint may refresh side by side, at most
 //     auto_merge.merge_train.max_concurrent_refreshes per base.
@@ -132,6 +138,7 @@ const (
 	mergeTrainYieldHumanMerge  = "human-merge"
 	mergeTrainYieldNotMerged   = "not-merged-within-front-green-window"
 	mergeTrainYieldParkedAt    = "parked-at-"
+	mergeTrainYieldNotReady    = "not-ready-to-merge"
 )
 
 // mergeTrainFrontGreenWithin is the live
@@ -202,8 +209,8 @@ func (c *Engine) mergeTrainPriorityClass(owner, repo string, pr *gh.PullRequest)
 // a member whose refresh already ran and that stepped aside for an
 // independent one (Yielded) keeps its place, then a member that did not
 // recently give the slot up leads one that did, then the priority class,
-// then the oldest pull request, then the earliest arrival, then the lowest
-// number. Tickets written before the order existed carry no opening time and
+// then the one ready longest (Ready), then the oldest pull request, then the
+// earliest arrival, then the lowest number. Tickets written before the order existed carry no opening time and
 // keep their arrival order.
 func preparationTicketLess(a, b preparationCandidate, cooling func(preparationCandidate) bool) bool {
 	if a.Yielded != b.Yielded {
@@ -214,6 +221,9 @@ func preparationTicketLess(a, b preparationCandidate, cooling func(preparationCa
 	}
 	if a.Priority != b.Priority {
 		return a.Priority < b.Priority
+	}
+	if !a.Ready.IsZero() && !b.Ready.IsZero() && !a.Ready.Equal(b.Ready) {
+		return a.Ready.Before(b.Ready)
 	}
 	if a.Created.IsZero() != b.Created.IsZero() {
 		return a.Created.IsZero() // written before the order existed: it was here first
@@ -251,8 +261,14 @@ const preparationYieldMemory = 24 * time.Hour
 // two priority members would still take turns ahead of every ordinary one
 // (hivecommons/hive#27404).
 func preparationTurn(st *basePreparation, cand preparationCandidate) preparationCandidate {
+	if cand.Ready.IsZero() {
+		cand.Ready = cand.Since // a ticket saved before the clock existed
+	}
 	if y, ok := st.Yields[cand.Number]; ok && y.Head == cand.Head && y.At.After(cand.Created) {
 		cand.Created = y.At
+		if y.At.After(cand.Ready) {
+			cand.Ready = y.At
+		}
 		cand.Priority = mergeTrainClassOrdinary
 	}
 	return cand
@@ -389,6 +405,11 @@ func (c *Engine) mergeTrainFrontYieldWhy(ctx context.Context, owner, repo, base 
 			return mergeTrainYieldParkedAt + stage
 		}
 	}
+	if holding && !repairing && attempt.Head == "" && live == cand.Head && now.Sub(cand.Since) >= mergeTrainFrontSettle && c.preparationNotReady(ctx, owner, repo, pr, cand.Lane) {
+		// Its checks run again and the hive has not updated it: the slot serves
+		// nobody. A front the hive did update is being re-checked to merge.
+		return mergeTrainYieldNotReady
+	}
 	// A verdict the front's own lane keeps the slot through (CI running,
 	// review awaited on the refresh) is not a reason to take it away.
 	if v, ok := c.mergeTrainVerdictFor(cand.Lane, owner, repo, cand.Number, live); ok && !preparationKeepsOwner(v.reason, nil) {
@@ -410,6 +431,17 @@ func (c *Engine) mergeTrainFrontYieldWhy(ctx context.Context, owner, repo, base 
 	return ""
 }
 
+// preparationNotReady reports a pull request known to be short of ready: its
+// required checks have not finished, or its review has not approved it. What
+// cannot be read is not "not ready".
+func (c *Engine) preparationNotReady(ctx context.Context, owner, repo string, pr *gh.PullRequest, lane string) bool {
+	if c.preparationRefreshCIInFlight(ctx, owner, repo, pr) {
+		return true
+	}
+	ready, known := c.preparationReadiness(ctx, owner, repo, pr, lane)
+	return known && !ready
+}
+
 // mergeTrainFrontYieldEject maps a yield reason to the ejection the stage
 // store already records for a train member that lost its seat, so the row
 // of the pull request that yielded says why in the words the board has.
@@ -421,7 +453,7 @@ func mergeTrainFrontYieldEject(why string) string {
 		return mergeTrainEjectCIRed
 	case mergeTrainYieldHumanMerge:
 		return mergeTrainEjectHumanMerge
-	case mergeTrainYieldNotMerged, mergeTrainYieldSlotExpired:
+	case mergeTrainYieldNotMerged, mergeTrainYieldSlotExpired, mergeTrainYieldNotReady:
 		return mergeTrainEjectCIPending
 	case mergeTrainYieldCannotMerge, mergeTrainYieldOverCap:
 		return mergeTrainEjectHeld
@@ -468,6 +500,10 @@ func (c *Engine) preparationYieldFronts(ctx context.Context, owner, repo, base s
 		if why == "" {
 			why = c.mergeTrainFrontYieldWhy(ctx, owner, repo, base, pr, front, st.Attempts[front.Number], true, now)
 			head = pr.GetHead().GetSHA()
+			if at := st.Attempts[front.Number]; why == "" && head != "" && head != front.Head && at.AuthoritativeBase && at.Head != "" && at.Head != head && at.Landed != head {
+				at.Landed = head // the rule above verified it is the hive's own refresh
+				st.Attempts[front.Number] = at
+			}
 			held := front.Since
 			if front.PassedAt.After(held) {
 				held = front.PassedAt

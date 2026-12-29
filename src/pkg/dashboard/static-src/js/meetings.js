@@ -155,7 +155,7 @@
         '<div class="meetings-join-fields">' +
         '<label class="meetings-field">Meeting link (Google Meet, Teams, Zoom)<input class="kb-search-box" type="url" data-meetings-field="url" placeholder="https://meet.google.com/abc-defg-hij" autocomplete="off"></label>' +
         '<label class="meetings-field">Title (optional)<input class="kb-search-box" type="text" data-meetings-field="title" placeholder="Weekly sync" autocomplete="off"></label></div>' +
-        '<details class="meetings-join-more"><summary class="muted-xs">Discord voice channel instead</summary><div class="meetings-join-fields mt-2">' +
+        '<details class="meetings-join-more" data-keep="meetings:join-discord"><summary class="muted-xs">Discord voice channel instead</summary><div class="meetings-join-fields mt-2">' +
         '<label class="meetings-field">Guild ID<input class="kb-search-box" type="text" data-meetings-field="guild" autocomplete="off"></label>' +
         '<label class="meetings-field">Voice channel ID<input class="kb-search-box" type="text" data-meetings-field="channel" autocomplete="off"></label></div></details>' +
         '<div class="meetings-join-actions">' +
@@ -201,7 +201,7 @@
       const cls = (m.state === 'failed' || m.state === 'blocked') ? 'meetings-row-error' : 'muted-xs';
       if (friendly === raw) return '<div class="' + cls + '">' + escapeHtml(raw) + '</div>';
       return '<div class="' + cls + '">' + escapeHtml(friendly || 'Details') + '</div>' +
-        '<details class="meetings-row-details"><summary class="muted-xs">details</summary><div class="meetings-row-raw">' + escapeHtml(raw) + '</div></details>';
+        '<details class="meetings-row-details" data-keep="' + escapeHtml('meetings:reason:' + (m.id || '')) + '"><summary class="muted-xs">details</summary><div class="meetings-row-raw">' + escapeHtml(raw) + '</div></details>';
     }
 
     function meetingsRowHtml(m) {
@@ -605,7 +605,7 @@
         '<p class="muted-xs" data-meetings-setting="discord_hint">These URLs are saved in <code>hive.yaml</code> on the /data volume, so they survive image upgrades and a re-provisioned Deployment. A deployment env var (<code>HIVE_MEETINGS_TRANSCRIBE_URL</code> etc.) overrides the saved value; remove it after saving here so the YAML is authoritative. Discord needs three things: the Discord bot token, the transcribe URL (<code>meetings.transcribe_url</code> or <code>HIVE_MEETINGS_TRANSCRIBE_URL</code>; where the shared service runs in the same cluster, the in-cluster <code>http://vexa-transcription.meetings.svc.cluster.local:8000</code>) and the transcription token. Transcribe URL now: ' +
         (eff['meetings.transcribe_url'] ? '<code>' + escapeHtml(eff['meetings.transcribe_url']) + '</code>' : 'not set') + '. Discord speech also needs the TTS URL (<code>meetings.tts_url</code> or <code>HIVE_MEETINGS_TTS_URL</code>; in-cluster <code>http://vexa-tts.meetings.svc.cluster.local:8880</code>) and the TTS token. TTS URL now: ' +
         (eff['meetings.tts_url'] ? '<code>' + escapeHtml(eff['meetings.tts_url']) + '</code>' : 'not set') + '.</p>' +
-        '<details class="mt-4"><summary class="muted-xs">Other meetings settings (hive.yaml or HIVE_MEETINGS_* env)</summary><table class="meetings-effective">' + rows + '</table></details>' +
+        '<details class="mt-4" data-keep="meetings:other-settings"><summary class="muted-xs">Other meetings settings (hive.yaml or HIVE_MEETINGS_* env)</summary><table class="meetings-effective">' + rows + '</table></details>' +
         '<div class="hive-dialog-error" role="alert" data-meetings-setting="error"></div>' +
         '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="meetingsSaveSettings">Save</button></div></div>';
     }

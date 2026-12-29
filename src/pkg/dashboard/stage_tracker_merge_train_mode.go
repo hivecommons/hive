@@ -50,9 +50,11 @@ type StageTrackerMergeTrainMode struct {
 	// absent until the engine has sampled the base.
 	History *StageTrackerTrainHistory `json:"history,omitempty"`
 	// Overlap is the files more than one pull request of the base's line
-	// changes, for the header's hover; absent where the hive has no line or
-	// no comparison for the base.
+	// changes, for the header's hover; absent where the page draws no line for
+	// the base (stageTrackerLineMembers). Trains is the same for each train of
+	// pull requests whose files overlap.
 	Overlap *StageTrackerTrainOverlap `json:"overlap,omitempty"`
+	Trains  []StageTrackerDrawnTrain  `json:"trains,omitempty"`
 }
 
 // mergeTrainModeOf turns the engine's report for one base into the mode.
