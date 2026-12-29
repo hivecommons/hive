@@ -81,6 +81,9 @@ type clankerLaneClaimLedgerFile struct {
 	// NoWork are the nothing-to-push outcomes recorded on pull request heads
 	// (clanker_lane_no_work.go), so a restart does not re-offer them.
 	NoWork map[string]clankerLaneNoWork `json:"no_work,omitempty"`
+	// BaseOffers bounds the base merge offers per pull request and day
+	// (clanker_lane_base_moved.go).
+	BaseOffers map[string][]time.Time `json:"base_offers,omitempty"`
 	// Rulings are the adjudication verdicts recorded on pull request heads
 	// (clanker_adjudication_ruling.go), so a restart does not re-offer them.
 	Rulings map[string]clankerLaneRuling `json:"rulings,omitempty"`
@@ -172,6 +175,7 @@ func (st *clankerLaneClaimStore) readLedgerLocked(fi os.FileInfo) {
 	st.releaseLog = append([]clankerLaneReleaseRecord(nil), file.Releases...)
 	st.noProgress = file.NoProgress
 	st.noWork = file.NoWork
+	st.baseOffers = file.BaseOffers
 	st.rulings = file.Rulings
 	st.publishNoWorkLocked()
 }
@@ -277,6 +281,7 @@ func (st *clankerLaneClaimStore) persistLocked() {
 		// No-progress records past retention are dropped on write.
 		NoProgress:  st.livingNoProgressLocked(st.now()),
 		NoWork:      st.noWork,
+		BaseOffers:  st.baseOffers,
 		Rulings:     st.rulings,
 		DeadHolders: st.deadHolders,
 	}, "", "  ")
