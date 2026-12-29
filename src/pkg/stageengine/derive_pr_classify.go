@@ -34,6 +34,7 @@ const (
 	autoMergeReasonSensitivePathDecision   = prstage.AutoMergeReasonSensitivePathDecision
 	autoMergeReasonSensitivePathEvidence   = prstage.AutoMergeReasonSensitivePathEvidence
 	autoMergeReasonSentinelDecision        = prstage.AutoMergeReasonSentinelDecision
+	autoMergeReasonAdoptersDecision        = prstage.AutoMergeReasonAdoptersDecision
 	autoMergeReasonHumanMergeRequired      = prstage.AutoMergeReasonHumanMergeRequired
 	autoMergeReasonIntentEvidence          = prstage.AutoMergeReasonIntentEvidence
 	autoMergeReasonIntentUnauthorized      = prstage.AutoMergeReasonIntentUnauthorized
@@ -345,7 +346,7 @@ var stageNeedsHumanReasons = map[string]bool{
 	// A credential, keystore, auth or secret path, or a sentinel alert,
 	// waits for a person's decision on the head (auto_merge.decision_gate).
 	autoMergeReasonSensitivePathDecision: true, autoMergeReasonSensitivePathEvidence: true,
-	autoMergeReasonSentinelDecision:   true,
+	autoMergeReasonSentinelDecision: true, autoMergeReasonAdoptersDecision: true,
 	autoMergeReasonIntentUnauthorized: true, autoMergeReasonIntentEvidence: true,
 	autoMergeReasonWorkflowPermission: true, autoMergeReasonForkWorkflowUpdate: true,
 	// GitHub shows an older commit than the branch has. No retry cures it:

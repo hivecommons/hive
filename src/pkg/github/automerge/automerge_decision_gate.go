@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"context"
+	"path"
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
@@ -11,7 +12,10 @@ import (
 
 // The decision gate (auto_merge.decision_gate) keeps a person in front of
 // every automated merge of a credential, keystore, auth or secret change,
-// and of a sentinel-flagged PR, whoever wrote it.
+// and of a sentinel-flagged PR, whoever wrote it. It also keeps a person in
+// front of a change to an ADOPTERS file, which the pass that adds lgtm and
+// approved leaves to a person too: the lanes merge without those labels, so
+// that check alone never stopped them (hivecommons/hive#27895).
 //
 // It exists because the trusted-author lane merged a credential-path PR with
 // no person deciding: the author's owner role admitted it, the sentinel
@@ -38,6 +42,7 @@ const (
 	autoMergeReasonSensitivePathDecision = prstage.AutoMergeReasonSensitivePathDecision
 	autoMergeReasonSensitivePathEvidence = prstage.AutoMergeReasonSensitivePathEvidence
 	autoMergeReasonSentinelDecision      = prstage.AutoMergeReasonSentinelDecision
+	autoMergeReasonAdoptersDecision      = prstage.AutoMergeReasonAdoptersDecision
 )
 
 // decisionGateConfigKey is the config key named in the gate's log lines.
@@ -48,7 +53,8 @@ const decisionGateConfigKey = "auto_merge.decision_gate"
 type DecisionGatePolicy struct {
 	// Enabled turns the gate on.
 	Enabled bool
-	// Paths are the globs whose change needs a decision.
+	// Paths are the globs whose change needs a decision. An ADOPTERS file
+	// needs one whatever they say.
 	Paths []string
 	// Sentinel makes the sentinel alert label need a decision in every
 	// lane, trusted authors included.
@@ -82,9 +88,9 @@ func (c *Engine) currentDecisionGate(repo string) DecisionGatePolicy {
 
 // decisionGate returns "" when pr's head may merge. Otherwise it returns the
 // reason the head waits for a person: the sentinel alert label is on it, or
-// it touches a decision path, and nobody has decided on head. When the
-// policy has paths and the complete changed-file list cannot be read it
-// fails closed with autoMergeReasonSensitivePathEvidence and the error.
+// it touches a decision path or an ADOPTERS file, and nobody has decided on
+// head. When the complete changed-file list cannot be read it fails closed
+// with autoMergeReasonSensitivePathEvidence and the error.
 func (c *Engine) decisionGate(ctx context.Context, displayRepo, owner, repo string, pr *gh.PullRequest, head string) (string, error) {
 	policy := c.currentDecisionGate(owner + "/" + repo)
 	if !policy.Enabled || pr == nil {
@@ -95,7 +101,7 @@ func (c *Engine) decisionGate(ctx context.Context, displayRepo, owner, repo stri
 	if policy.Sentinel && c.sentinelLabelPresent(labelNames(pr.Labels)) {
 		reason = autoMergeReasonSentinelDecision
 	}
-	if reason == "" && len(policy.Paths) > 0 {
+	if reason == "" {
 		files, err := ListChangedFiles(ctx, c.gh, owner, repo, pr)
 		if err != nil {
 			return autoMergeReasonSensitivePathEvidence, err
@@ -103,6 +109,8 @@ func (c *Engine) decisionGate(ctx context.Context, displayRepo, owner, repo stri
 		matches = intent.HumanMergePathMatches(files, policy.Paths)
 		if len(matches) > 0 {
 			reason = autoMergeReasonSensitivePathDecision
+		} else if matches = adoptersFiles(files); len(matches) > 0 {
+			reason = autoMergeReasonAdoptersDecision
 		}
 	}
 	if reason == "" {
@@ -117,6 +125,18 @@ func (c *Engine) decisionGate(ctx context.Context, displayRepo, owner, repo stri
 		c.info("automerge decision gate holding merge until a person decides on this head", "repo", displayRepo, "pr", number, "head", head, "reason", reason, "paths", matches, "config", decisionGateConfigKey)
 	}
 	return reason, nil
+}
+
+// adoptersFiles returns the changed files that are an ADOPTERS.md, in any
+// directory and any case.
+func adoptersFiles(files []intent.ChangedFile) []string {
+	var out []string
+	for _, f := range files {
+		if strings.EqualFold(path.Base(strings.TrimSpace(f.Filename)), "adopters.md") {
+			out = append(out, f.Filename)
+		}
+	}
+	return out
 }
 
 // securityReasonOverLinkedIssue is the reason the trusted-author lane reports
