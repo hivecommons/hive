@@ -546,7 +546,9 @@ governor's own snapshot every ~15 minutes:
   as a marker would hold it, through the same open / awaiting-rerun /
   rerun-stamped rules — so the PRs a tracker lists stay out of the repair
   lists and the tracker stays the one fix task, without waiting for an
-  agent to stamp markers (few ever were). A PR that closes the tracker (the
+  agent to stamp markers (few ever were). A check the pass folded into an
+  owned tracker (above) is covered by it too, for the listed PRs that share
+  that check's failure. A PR that closes the tracker (the
   fix itself) is never held on it, and an incident an agent or a person
   filed still holds PRs through the marker only, since anyone can open an
   issue with that title. The memory is not persisted: after a restart the
