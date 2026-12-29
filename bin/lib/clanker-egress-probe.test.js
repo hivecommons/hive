@@ -180,6 +180,13 @@ test('a direct target that IS reachable is reported as broken isolation', async 
   assert.match(run.stdout, /FAIL: direct connection to 127\.0\.0\.1:\d+ SUCCEEDED/);
 });
 
+test('a target whose name does not resolve is a failure, not proof of isolation', async () => {
+  const broker = await realBroker();
+  const run = await runProbe(['--broker', broker, '--no-default-targets', 'hive.invalid:443']);
+  assert.equal(run.status, 1, `stdout:\n${run.stdout}\nstderr:\n${run.stderr}`);
+  assert.match(run.stdout, /FAIL: direct connection to hive\.invalid:443 NOT TESTED: the name did not resolve/);
+});
+
 test('a broker that answers off-allowlist routes fails the probe', async () => {
   // A permissive stand-in: 200 for everything, like a misconfigured proxy.
   const server = http.createServer((req, res) => {

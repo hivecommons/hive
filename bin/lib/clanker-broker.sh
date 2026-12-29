@@ -173,6 +173,22 @@ clanker_broker_enter() {
   clanker_broker_task_env
 }
 
+# clanker_broker_agent_args BIN - fill CLANKER_BROKER_AGENT_ARGS with the flags
+# the DEFAULT agent command needs in a generated task pod. A one-shot claude
+# turn cannot ask anyone for a tool permission: without these it is denied the
+# hive commands, git and curl, and ends with no verdict (seen live, #26332).
+# Only the generated manifests set HIVE_CLANKER_AGENT_FULL_ACCESS=1: there the
+# pod is the boundary (no credential, no route but the broker). A broker URL
+# set by hand on a host gives no such boundary, so it changes nothing.
+CLANKER_BROKER_AGENT_ARGS=()
+clanker_broker_agent_args() {
+  CLANKER_BROKER_AGENT_ARGS=()
+  clanker_broker_enabled || return 0
+  [[ "${HIVE_CLANKER_AGENT_FULL_ACCESS:-}" == "1" && "$(basename "$1")" == "claude" ]] || return 0
+  # shellcheck disable=SC2034 # consumed by the entry points that source this library
+  CLANKER_BROKER_AGENT_ARGS=(--dangerously-skip-permissions --permission-mode bypassPermissions)
+}
+
 # clanker_broker_prompt_note prints the paragraph a brokered agent is told, so
 # a turn does not burn itself trying to authenticate.
 clanker_broker_prompt_note() {
