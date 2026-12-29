@@ -188,6 +188,7 @@ func TestExecUserSessionTmuxGoesThroughSuExec(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(binDir, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		waitExecutable(t, filepath.Join(binDir, name))
 	}
 	t.Setenv("PATH", binDir+":/bin:/usr/bin")
 	// The fake su-exec resolves tmux through the CHILD env's PATH.
@@ -217,6 +218,7 @@ func TestExecUserSessionPrivUsesCleanEnvironment(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(binDir, "su-exec"), []byte("#!/bin/sh\nshift\nenv\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	waitExecutable(t, filepath.Join(binDir, "su-exec"))
 	t.Setenv("PATH", binDir+":/bin:/usr/bin")
 	t.Setenv("HIVE_TERMINAL_KEY", "term-secret")
 	t.Setenv("GH_TOKEN", "ghp_secret")
