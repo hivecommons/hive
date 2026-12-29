@@ -4570,15 +4570,28 @@ PY
 printf '#!/bin/bash\nexec sleep 60\n' >"$moved_dir/slow.sh"
 chmod +x "$moved_dir/slow.sh"
 : >"$moved_dir/requests"
-python3 -I "$moved_dir/stub.py" "$moved_dir/port" "$moved_dir/requests" &
+# The hang needs a worker short of CPU: it shares one CPU with the stub and five
+# busy loops, and the timeout turns a hung worker into a failure, not a hung job.
+moved_cpu="$(awk '/^Cpus_allowed_list/ { split($2, c, /[,-]/); print c[1] }' /proc/self/status)"
+taskset -c "$moved_cpu" python3 -I "$moved_dir/stub.py" "$moved_dir/port" "$moved_dir/requests" &
 moved_stub_pid=$!
 for _ in $(seq 1 50); do [[ -s "$moved_dir/port" ]] && break; sleep 0.1; done
+moved_hogs=()
+for _ in 1 2 3 4 5; do
+  taskset -c "$moved_cpu" timeout 40 bash -c 'while :; do :; done' &
+  moved_hogs+=($!)
+done
 SECONDS=0
 env -u HIVE_REVIEWER_FARM_QUEUE_FILE -u HIVE_REVIEWER_FARM_GATE_FILE \
   HIVE_URL="http://127.0.0.1:$(cat "$moved_dir/port")" HIVE_REVIEWER_TOKEN=test-token \
   HIVE_REVIEWER_FARM_STATE="$moved_dir/state" HIVE_REVIEWER_FARM_RENEW_SEC=1 \
   HIVE_REVIEWER_FARM_AGENT_CMD="$moved_dir/slow.sh" \
-  "$FARM" worker moved1 --once >"$moved_dir/out.log" 2>&1 || true
+  taskset -c "$moved_cpu" "$FARM" worker moved1 --once >"$moved_dir/out.log" 2>&1 &
+moved_worker=$!
+for _ in $(seq 1 300); do kill -0 "$moved_worker" 2>/dev/null || break; sleep 0.1; done
+kill -9 "$moved_worker" 2>/dev/null || true
+wait "$moved_worker" 2>/dev/null || true
+kill "${moved_hogs[@]}" 2>/dev/null || true
 if (( SECONDS < 40 )) && grep -q 'a new commit replaced acme/widget#7' "$moved_dir/out.log" &&
   grep -q 'role-work/release' "$moved_dir/requests"; then
   ok "a new commit ends the review of the replaced head and frees the worker"

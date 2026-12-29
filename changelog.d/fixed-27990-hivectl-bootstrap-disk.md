@@ -1,0 +1,1 @@
+- `bin/hivectl-bootstrap.sh`, which the `just contribute-*` commands use, now deletes the Hive images it pulled earlier and no longer needs, and no longer leaves a copy of `hivectl` in `bin/.hivectl-bootstrap.*` each time, so a contributor's disk does not fill up ([#27990](https://github.com/hivecommons/hive/issues/27990)).

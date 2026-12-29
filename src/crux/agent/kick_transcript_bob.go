@@ -21,7 +21,7 @@ import (
 // task and message is a row in a SQLite store at ~/.bob/db/bob.db, written in
 // WAL mode (verified against bobshell 2.0.5 dist/bob.js):
 //
-//	tasks(id, parent_id, directory, updated_at, …)
+//	tasks(id, project_id, parent_id, updated_at, …)
 //	messages(id, task_id, role, data, created_at)
 //
 // data is the CLI's own message JSON; created_at is epoch milliseconds. The
@@ -47,14 +47,16 @@ var bobTranscriptMaxOutput = 64 << 20
 
 // bobTranscriptQueryScript prints the messages of the newest top-level task
 // recorded for the working directory (any directory when it is empty), from
-// sinceMs on, one JSON row per line. Arguments: db path, directory, sinceMs.
+// sinceMs on, one JSON row per line. bobshell records the directory as
+// project_id "file:<dir>" and leaves the directory column empty
+// (hivecommons/hive#27984). Arguments: db path, directory, sinceMs.
 const bobTranscriptQueryScript = `
 const {DatabaseSync} = require('node:sqlite');
 const [dbPath, dir, sinceArg] = process.argv.slice(-3);
 const since = Number(sinceArg) || 0;
 const db = new DatabaseSync(dbPath, {readOnly: true});
 try {
-  const task = db.prepare("SELECT id FROM tasks WHERE parent_id IS NULL AND (? = '' OR directory = ?) ORDER BY updated_at DESC, id DESC LIMIT 1").get(dir, dir);
+  const task = db.prepare("SELECT id FROM tasks WHERE parent_id IS NULL AND (? = '' OR project_id = 'file:' || ?) ORDER BY updated_at DESC, id DESC LIMIT 1").get(dir, dir);
   if (!task) { process.stderr.write('no bob task for this directory\n'); process.exit(3); }
   const rows = db.prepare('SELECT role, data, created_at FROM messages WHERE task_id = ? AND created_at >= ? ORDER BY created_at ASC, rowid ASC').all(task.id, since);
   const out = [];

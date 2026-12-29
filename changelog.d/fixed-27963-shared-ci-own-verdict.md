@@ -1,1 +1,0 @@
-- Pull requests that are red only because of their own state, such as a `needs-human` hold, no longer make the hive open a `[shared-ci]` incident or show rows as waiting on shared CI ([#27963](https://github.com/hivecommons/hive/issues/27963)).

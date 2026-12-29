@@ -8,6 +8,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN_DIR="${ROOT}/bin"
 HIVECTL_LOCAL="${BIN_DIR}/hivectl"
 SOURCE_FILE="${BIN_DIR}/.hivectl.source"
+PULLED_FILE="${BIN_DIR}/.hivectl.images"
 HIVECTL_BOOTSTRAP_REPOSITORY="ghcr.io/hivecommons/hive"
 HIVECTL_BOOTSTRAP_CHANNEL_V4="stable"
 HIVECTL_BOOTSTRAP_CHANNEL_V5="stable"
@@ -39,6 +40,8 @@ HIVECTL_SOURCE_PATHSPEC=(
 
 cleanup() {
   rm -rf "$HIVECTL_STAGING"
+  # Work folders that earlier versions of this script left behind.
+  find "$BIN_DIR" -maxdepth 1 -type d -name '.hivectl-bootstrap.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
   if [[ -n "${HIVECTL_CREATED_CONTAINER:-}" ]] && command -v podman >/dev/null 2>&1; then
     podman rm "$HIVECTL_CREATED_CONTAINER" >/dev/null 2>&1 || true
   fi
@@ -68,12 +71,50 @@ checkout_release_tag() {
   printf '%s\n' "$tag"
 }
 
+# pull_image pulls an image and records its ID when the pull brought a new image
+# to this machine, so remove_superseded_images can delete it later. An image
+# that was here before is not recorded: something else may need it.
+pull_image() {
+  local image="$1" before id
+  before="$(podman images --quiet --no-trunc 2>/dev/null || true)"
+  podman pull "$image" >/dev/null || return 1
+  id="$(podman image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)"
+  if [[ -n "$id" && "$before" != *"$id"* ]]; then
+    printf '%s\n' "$id" >>"$PULLED_FILE"
+  fi
+}
+
+# remove_superseded_images deletes the images this script pulled and no longer
+# needs. It keeps the image in use and the one for the checkout's release tag,
+# which every run inspects. Without --force podman refuses to delete an image
+# that a container uses or that has several names; those are tried again on the
+# next run.
+remove_superseded_images() {
+  local tag current release="" id left=""
+  [[ -z "${HIVECTL:-}" && -s "$PULLED_FILE" ]] || return 0
+  current="$(podman image inspect --format '{{.Id}}' "$HIVECTL_BOOTSTRAP_IMAGE" 2>/dev/null || true)"
+  [[ -n "$current" ]] || return 0
+  if tag="$(checkout_release_tag)"; then
+    release="$(podman image inspect --format '{{.Id}}' "${HIVECTL_BOOTSTRAP_REPOSITORY}:${tag}" 2>/dev/null || true)"
+  fi
+  while IFS= read -r id; do
+    if [[ "$id" == "$current" || "$id" == "$release" ]]; then
+      left+="${id}"$'\n'
+    elif podman rmi "$id" >/dev/null 2>&1 </dev/null; then
+      note "hivectl bootstrap: removed the superseded image ${id:0:12}"
+    elif podman image exists "$id" </dev/null || [[ $? -ne 1 ]]; then
+      left+="${id}"$'\n'
+    fi
+  done <"$PULLED_FILE"
+  printf '%s' "$left" >"$PULLED_FILE"
+}
+
 image_probe_succeeds() {
   local image="$1"
   command -v podman >/dev/null 2>&1 || return 1
   podman image inspect --format '{{.Digest}}' "$image" >/dev/null 2>&1 && return 0
   note "hivectl bootstrap: pulling ${image} to find the matching hivectl"
-  podman pull "$image" >/dev/null
+  pull_image "$image"
 }
 
 checkout_branch_channel() {
@@ -118,7 +159,7 @@ matching_channel_image() {
   image_probe_succeeds "$image" || return 1
   if image_is_skewed "$image"; then
     note "hivectl bootstrap: pulling ${image} again, the copy on this machine does not match this checkout"
-    podman pull "$image" >/dev/null || return 1
+    pull_image "$image" || return 1
     ! image_is_skewed "$image" || return 1
   fi
   printf '%s\n' "$image"
@@ -166,7 +207,7 @@ current_image_digest() {
   digest="$(podman image inspect --format '{{.Digest}}' "$HIVECTL_BOOTSTRAP_IMAGE" 2>/dev/null || true)"
   if [[ -z "$digest" ]]; then
     note "hivectl bootstrap: pulling ${HIVECTL_BOOTSTRAP_IMAGE} to find the matching hivectl"
-    podman pull "$HIVECTL_BOOTSTRAP_IMAGE" >/dev/null || return 1
+    pull_image "$HIVECTL_BOOTSTRAP_IMAGE" || return 1
     digest="$(podman image inspect --format '{{.Digest}}' "$HIVECTL_BOOTSTRAP_IMAGE" 2>/dev/null || true)"
   fi
   [[ -n "$digest" ]] || return 1
@@ -397,7 +438,9 @@ main() {
     refuse "usage: $0 <hivectl-args...>"
   fi
   local hivectl_bin
-  hivectl_bin="$(resolve_hivectl)"
+  # The subshell needs its own trap: it does not inherit the one above, and exec
+  # replaces this shell before that one can run.
+  hivectl_bin="$(trap cleanup EXIT; resolve_hivectl || exit; remove_superseded_images)"
   exec "$hivectl_bin" "$@"
 }
 

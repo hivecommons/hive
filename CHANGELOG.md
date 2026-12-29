@@ -11,6 +11,34 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.463.1)
+
+### Changed
+
+- The LKE wildcard certificate (`*.lke.hive.hivecommons.dev`) is issued through the delegated RFC 2136 zone instead of Cloudflare ([#27885](https://github.com/hivecommons/hive/issues/27885)). The DNS server accepts a second TSIG key that can write only that one challenge name, and the runbook has the LKE steps.
+
+### Fixed
+
+- The Activity monitor's **All labels** dialog no longer stretches: the filter box sits directly under the title with the count and **Clear** beside it, the stage chips are one compact group under **Stages**, and the labels are grouped by prefix under **Labels**, all at one chip height. The dialog is as tall as its content and only the chips scroll. Pressing a chip with the keyboard keeps the focus on it. The Overview and Activity monitor settings dialogs shared the cause (free height shared out over their rows) and lose their empty band too ([#27917](https://github.com/hivecommons/hive/issues/27917)).
+- A relay fix task that preempted the primary task never reported progress under its own id, so after a hive restart the hive did not know the task and another relay could be given the same pull request. The relay now reports it while it runs and when it reconnects ([#27941](https://github.com/hivecommons/hive/issues/27941)).
+
+## 2026-12-29 (v6.463.0)
+
+### Added
+
+- A task workflow param can set `display_name`, a readable label of up to 63 characters for its input in the **Run now** form; `name` is still what prompts, the API and trigger tokens use ([#27969](https://github.com/hivecommons/hive/issues/27969)).
+
+### Fixed
+
+- A finished task wrote the pull request's description twice at the same time, for the attribution line and for `Fixes #N`, and one write could replace the other. The hive then no longer saw the issue as covered and handed it out again. The two writes now run one after the other ([#27925](https://github.com/hivecommons/hive/issues/27925)).
+- A pull request could be handed to a second relay while the first was still working it: once the first relay's push moved the pull request out of stage 072, nothing showed that the relay still held the task. The hive now keeps the pull request from other relays until that relay reports, for up to an hour from the hand-out ([#27945](https://github.com/hivecommons/hive/issues/27945)).
+- A fix task could be credited with a pull request that another relay of the same login opened while it ran. Its report that there was nothing to push, or that it was blocked, was then dropped and the same commit was handed out again. A fix task told not to open a new pull request is now credited only with its own pull requests ([#27950](https://github.com/hivecommons/hive/issues/27950)).
+- A run could be shown in its next stage for a moment before the finished stage's receipt was recorded, so a reader (including the `runs-e2e` check) saw a completed stage with no receipt. The receipt is now recorded before the stage moves ([#27960](https://github.com/hivecommons/hive/issues/27960)).
+- Pull requests that are red only because of their own state, such as a `needs-human` hold, no longer make the hive open a `[shared-ci]` incident or show rows as waiting on shared CI ([#27963](https://github.com/hivecommons/hive/issues/27963)).
+- A pull request handed to an idle worker as rework could carry one of the merge lane's own waits, such as `base-refresh:refresh-slots-in-use`, as its only review ask, although no push ends that wait. The task now names the pull request's real defect ([#27966](https://github.com/hivecommons/hive/issues/27966)).
+- A forward-merge pull request with a failing DCO check was still offered to fix workers in the simple workflow, because the blanket `DCO waived for Copilot` status that bot-authored pull requests get counted as a passing sign-off. The hive no longer counts that status on a forward-merge ([#27970](https://github.com/hivecommons/hive/issues/27970)).
+- A pull request the lane rework had queued for a contributor relay could be handed out for a commit that had since been replaced, and the new push was then credited to the relay, which lost its blocked report and sent the pull request straight back out. Such a queued row is now dropped when the head moves ([#27972](https://github.com/hivecommons/hive/issues/27972)).
+
 ## 2026-12-29 (v6.462.6)
 
 ### Fixed
