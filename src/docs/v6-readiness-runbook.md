@@ -756,12 +756,13 @@ Evidence checklist:
 ## How to close
 
 For each surface, post the filled evidence block and that section's checklist
-as a comment on [#7563](https://github.com/hivecommons/hive/issues/7563), tick
-the corresponding live-exercise row in its **v6 readiness bar** section with a
-link to that comment, and, where the
-[live-exercise table](v6-readiness.md#3-live-exercise-per-surface) has a
-matching row, update it in a PR so the doc and the tracker stay in sync. There
-is no per-surface issue to close.
+as a comment on [#28064](https://github.com/hivecommons/hive/issues/28064)
+(the catch-up tracker for the round-trips waived at the
+[#7563](https://github.com/hivecommons/hive/issues/7563) epic close — that
+epic is closed and must not be reopened), then tick the corresponding
+live-exercise row in the
+[live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a PR so
+the doc and the tracker stay in sync. There is no per-surface issue to close.
 Leave the shared Teams / Matrix / Telegram row unticked until all three blocks
 are posted. A run that hits a blocker leaves its row unticked: post the partial
 evidence and link the blocking issue instead.
