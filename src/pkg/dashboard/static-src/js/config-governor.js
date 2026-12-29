@@ -534,7 +534,7 @@
         busy: governorScaleThreshold(base.busy, scaleRepos, activeScaling),
         surge: governorScaleThreshold(base.surge, scaleRepos, activeScaling),
       };
-      for (const key of ['quiet', 'busy', 'surge']) {
+      for (const key of GOVERNOR_THRESHOLD_KEYS) {
         if (governorThresholdIsPinned(d, key)) out[key] = base[key];
       }
       return out;
