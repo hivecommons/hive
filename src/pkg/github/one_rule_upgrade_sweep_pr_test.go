@@ -19,8 +19,8 @@ import (
 
 const sweepHead = "aaaa111"
 
-// parkedPR serves one open pull request the hive parked, acme/widget#1.
-type parkedPR struct {
+// sweptPR serves one open pull request the hive parked, acme/widget#1.
+type sweptPR struct {
 	author     string
 	conclusion string
 	noChecks   bool
@@ -32,7 +32,7 @@ type parkedPR struct {
 	removed    []string
 }
 
-func (p *parkedPR) sweep(t *testing.T, dir string) *OneRuleSweepReport {
+func (p *sweptPR) sweep(t *testing.T, dir string) *OneRuleSweepReport {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		const item = "/repos/acme/widget/issues/1"
@@ -109,26 +109,26 @@ func TestUpgradeSweepReleasesOnlyAStalePullRequestPark(t *testing.T) {
 	changeRequest := func(commit string) []map[string]any {
 		return []map[string]any{{"id": 1, "state": "CHANGES_REQUESTED", "commit_id": commit, "submitted_at": stuckAt, "user": map[string]any{"login": "alice", "type": "User"}}}
 	}
-	ready := func(p parkedPR) parkedPR {
+	ready := func(p sweptPR) sweptPR {
 		p.conclusion, p.verdict = "success", review.VerdictApprove
 		return p
 	}
 	for _, tc := range []struct {
 		name string
-		pr   parkedPR
+		pr   sweptPR
 		want string
 	}{
-		{name: "red CI", pr: parkedPR{conclusion: "failure"}, want: OneRuleSweepReleased},
-		{name: "ready for the hive to merge", pr: ready(parkedPR{}), want: OneRuleSweepReleased},
-		{name: "a change request nobody answered", pr: ready(parkedPR{reviews: changeRequest(sweepHead)}), want: OneRuleSweepReleased},
-		{name: "a fix pushed after a change request", pr: ready(parkedPR{reviews: changeRequest("0000old")}), want: OneRuleSweepKeptAsk + string(askpolicy.AskPRHiveMayNotMerge)},
-		{name: "a kind the hive may not merge", pr: ready(parkedPR{mergeKind: askpolicy.MergeKindBreakingChange}), want: OneRuleSweepKeptAsk + string(askpolicy.AskPRHiveMayNotMerge)},
-		{name: "the review asked for a person", pr: parkedPR{conclusion: "success", verdict: review.VerdictRequiresHuman}, want: OneRuleSweepKeptReview},
-		{name: "an outside author", pr: parkedPR{author: "stranger", conclusion: "failure"}, want: OneRuleSweepKeptOutside},
-		{name: "a trust hold", pr: parkedPR{conclusion: "failure", comments: []map[string]any{stuckComment(stuckBot, ReporterTrustNoticeMarker, 0)}}, want: OneRuleSweepKeptHold},
-		{name: "a hold label", pr: parkedPR{conclusion: "failure", labels: []string{"hold"}}, want: OneRuleSweepKeptHold},
-		{name: "the adjudicator has it", pr: parkedPR{conclusion: "failure", labels: []string{askpolicy.LabelAdjudicating}}, want: OneRuleSweepKeptGuard},
-		{name: "unreadable checks", pr: parkedPR{noChecks: true}, want: OneRuleSweepKeptUnread},
+		{name: "red CI", pr: sweptPR{conclusion: "failure"}, want: OneRuleSweepReleased},
+		{name: "ready for the hive to merge", pr: ready(sweptPR{}), want: OneRuleSweepReleased},
+		{name: "a change request nobody answered", pr: ready(sweptPR{reviews: changeRequest(sweepHead)}), want: OneRuleSweepReleased},
+		{name: "a fix pushed after a change request", pr: ready(sweptPR{reviews: changeRequest("0000old")}), want: OneRuleSweepKeptAsk + string(askpolicy.AskPRHiveMayNotMerge)},
+		{name: "a kind the hive may not merge", pr: ready(sweptPR{mergeKind: askpolicy.MergeKindBreakingChange}), want: OneRuleSweepKeptAsk + string(askpolicy.AskPRHiveMayNotMerge)},
+		{name: "the review asked for a person", pr: sweptPR{conclusion: "success", verdict: review.VerdictRequiresHuman}, want: OneRuleSweepKeptReview},
+		{name: "an outside author", pr: sweptPR{author: "stranger", conclusion: "failure"}, want: OneRuleSweepKeptOutside},
+		{name: "a trust hold", pr: sweptPR{conclusion: "failure", comments: []map[string]any{stuckComment(stuckBot, ReporterTrustNoticeMarker, 0)}}, want: OneRuleSweepKeptHold},
+		{name: "a hold label", pr: sweptPR{conclusion: "failure", labels: []string{"hold"}}, want: OneRuleSweepKeptHold},
+		{name: "the adjudicator has it", pr: sweptPR{conclusion: "failure", labels: []string{askpolicy.LabelAdjudicating}}, want: OneRuleSweepKeptGuard},
+		{name: "unreadable checks", pr: sweptPR{noChecks: true}, want: OneRuleSweepKeptUnread},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.pr.author == "" {
@@ -151,7 +151,7 @@ func TestUpgradeSweepStillSweepsPullRequestsAfterAnIssueOnlyRun(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, OneRuleSweepID+".done"), []byte("done\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	pr := &parkedPR{author: stuckBot, conclusion: "failure"}
+	pr := &sweptPR{author: stuckBot, conclusion: "failure"}
 	if report := pr.sweep(t, dir); report == nil || report.ByVerdict[OneRuleSweepReleased] != 1 {
 		t.Fatalf("report = %+v, want the pull request released", report)
 	}
