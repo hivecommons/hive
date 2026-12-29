@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.462.4)
+
+### Fixed
+
+- A fix for a reviewer's request that was waiting in the queue could be handed to a relay after the pull request had a new commit, with a push key, and the task was dropped seconds later. The hive now reads the current head before it hands out such a fix ([#27936](https://github.com/hivecommons/hive/issues/27936)).
+
 ## 2026-12-29 (v6.462.3)
 
 ### Fixed
