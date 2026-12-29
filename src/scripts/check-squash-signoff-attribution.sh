@@ -275,8 +275,9 @@ This repository does not land credit lines for AI tools. The squash merge
 copies them from every commit above onto the protected branch, where they
 cannot be removed. Fix it while the branch is still writable:
 
-  * On the last commit: git commit --amend, delete the Co-authored-by,
-    Assisted-by or "Generated with" line, and keep your Signed-off-by.
+  * On the last commit: git commit --amend, delete the line that credits the
+    tool (a Co-authored-by, Assisted-by or Generated-by naming it, or a
+    "Generated with" or "Made with" footer), and keep your Signed-off-by.
   * On an older commit: git rebase -i --rebase-merges <base branch>, mark the
     commit "reword" (for a merge commit, change "merge -C" to "merge -c"), and
     delete the line.

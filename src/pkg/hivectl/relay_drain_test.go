@@ -71,6 +71,75 @@ func TestDrainRelayInstanceNeedsALiveRelayWithCurrentStatus(t *testing.T) {
 	}
 }
 
+func TestDrainRelayInstanceForCountRecordsWhoAsked(t *testing.T) {
+	dir := t.TempDir()
+	withFakeRelayProcess(t, &fakeRelayProcess{alive: true})
+	writeInstanceFile(t, dir, "contributor-relay.pid", nativeRecord)
+	writeInstanceFile(t, dir, "relay-status.json", liveStatus)
+	instance := NewProfileStore(dir)
+	path := filepath.Join(dir, "relay-control.json")
+	requestedBy := func() string {
+		control, err := readRelayControl(path)
+		if err != nil {
+			t.Fatalf("read control file: %v", err)
+		}
+		return control.RequestedBy
+	}
+
+	// The count's drain names the count as the asker, and a repeated one
+	// leaves the request alone.
+	if changed, err := DrainRelayInstanceForCount(context.Background(), instance); err != nil || !changed {
+		t.Fatalf("count drain = %t, %v; want a new request", changed, err)
+	}
+	if got := requestedBy(); got != RelayDrainByStartCount {
+		t.Fatalf("requested_by = %q, want %q", got, RelayDrainByStartCount)
+	}
+	if changed, err := DrainRelayInstanceForCount(context.Background(), instance); err != nil || changed {
+		t.Fatalf("second count drain = %t, %v; want unchanged", changed, err)
+	}
+	if got := requestedBy(); got != RelayDrainByStartCount {
+		t.Fatalf("requested_by = %q, want the count to keep the request", got)
+	}
+
+	// A person's drain takes the request over, so the drain is never left
+	// credited to a count a person meant to keep.
+	if changed, err := DrainRelayInstance(context.Background(), instance); err != nil || !changed {
+		t.Fatalf("person drain over a count drain = %t, %v; want a new request", changed, err)
+	}
+	if got := requestedBy(); got != "" {
+		t.Fatalf("requested_by = %q, want the person to hold the request", got)
+	}
+
+	// The count never takes a person's request over.
+	if changed, err := DrainRelayInstanceForCount(context.Background(), instance); err != nil || changed {
+		t.Fatalf("count drain over a person drain = %t, %v; want unchanged", changed, err)
+	}
+	if got := requestedBy(); got != "" {
+		t.Fatalf("requested_by = %q, want the person to keep the request", got)
+	}
+}
+
+func TestInstanceRelayStatusNamesWhoAskedForTheDrain(t *testing.T) {
+	dir := t.TempDir()
+	withFakeRelayProcess(t, &fakeRelayProcess{alive: true})
+	writeInstanceFile(t, dir, "contributor-relay.pid", nativeRecord)
+	writeInstanceFile(t, dir, "relay-status.json", `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","subscriptions":[],"current_task":null,"drain":true}`)
+	writeInstanceFile(t, dir, "relay-control.json", `{"schema":"`+RelayControlSchemaV1+`","directive":"drain","pid":4242,"started_at":"2026-12-16T10:00:00Z","requested_at":"2026-12-16T10:01:00Z","requested_by":"`+RelayDrainByStartCount+`"}`)
+	if got := InstanceRelayStatus(context.Background(), "acme", "", NewProfileStore(dir)); got.DrainRequestedBy != RelayDrainByStartCount {
+		t.Fatalf("drain_requested_by = %q, want the count", got.DrainRequestedBy)
+	}
+
+	// A request without an asker, the launcher's among them, is reported too.
+	writeInstanceFile(t, dir, "relay-control.json", `{"schema":"`+RelayControlSchemaV1+`","directive":"drain","pid":4242,"started_at":"2026-12-16T10:00:00Z","requested_at":"2026-12-16T10:01:00Z","requested_by":"launcher-auto-update"}`)
+	if got := InstanceRelayStatus(context.Background(), "acme", "", NewProfileStore(dir)); got.DrainRequestedBy != "launcher-auto-update" {
+		t.Fatalf("drain_requested_by = %q, want the launcher", got.DrainRequestedBy)
+	}
+	writeInstanceFile(t, dir, "relay-control.json", `{"schema":"`+RelayControlSchemaV1+`","directive":"drain","pid":4242,"started_at":"2026-12-16T10:00:00Z","requested_at":"2026-12-16T10:01:00Z"}`)
+	if got := InstanceRelayStatus(context.Background(), "acme", "", NewProfileStore(dir)); got.DrainRequestedBy != "" {
+		t.Fatalf("drain_requested_by = %q, want a person's unnamed request", got.DrainRequestedBy)
+	}
+}
+
 func TestInstanceRelayStatusReportsDrain(t *testing.T) {
 	for _, tt := range []struct {
 		name, status, state, reason string
@@ -84,6 +153,11 @@ func TestInstanceRelayStatusReportsDrain(t *testing.T) {
 			name:   "a drained relay without a task is idle",
 			status: `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","subscriptions":[{"readiness":"connected"}],"current_task":null,"idle_reason":null,"drain":true}`,
 			state:  RelayStateIdle, reason: "drained",
+		},
+		{
+			name:   "a drained relay still running a review round is draining",
+			status: `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","subscriptions":[{"readiness":"connected"}],"current_task":null,"tasks":[{"id":"pr-review-1","role":"review_round","state":"running"}],"idle_reason":null,"drain":true}`,
+			state:  RelayStateDraining, reason: "drain_requested",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

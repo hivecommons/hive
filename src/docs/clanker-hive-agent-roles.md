@@ -821,7 +821,9 @@ ledger, for every role. Until that head moves the pull request is withheld from
 the fix lanes with reason `pr_superseded` or `pr_no_work_needed` (the relay's
 `no_work_verdict` key) instead of being offered to the next worker, the claim
 endpoint refuses it `not_in_lane` with that `withheld_reason`, and the
-websocket fix dispatcher skips it too (a person's reroute still goes out). A
+websocket fix dispatcher skips it too (a person's reroute still goes out, and so
+does the [base merge](simple-workflow.md#a-red-head-nobody-could-change-is-offered-again-when-its-base-moves)
+the pull request author's own relay is offered once the base moved). A
 `no_work_needed` record also lifts on the same head when a review newer than it
 asks for changes, when the pull request starts to conflict with its base, or
 when its checks settle with a different result; a re-run that ends the same way
@@ -1118,7 +1120,17 @@ status is one of:
   `review_red_ci`, `review_checks_running`, `review_own_pr`,
   `review_not_granted`) and a `reason` that
   says why. Skip the item rather than retry the claim: it comes back on its
-  own when its head or stage changes. On an issue lane, a pull request a fixer
+  own when its head or stage changes. On an issue lane, a pull request an open
+  stack pull request carries at its current head, fixing rows included, is
+  refused `not_in_lane` with `withheld_reason` `in_flight` and a `reason` that
+  names the stack pull request
+  ([#28122](https://github.com/hivecommons/hive/issues/28122)). The claim
+  endpoint refuses it to the current holder too, so claiming again does not
+  extend a claim on a pull request that has become carried. The renew endpoint
+  does not check for a carry: the holder can still extend its claim there. New
+  claims stay refused until the stack pull request closes or drops it, or its
+  head moves past the carried one. Also on an issue lane, a
+  pull request a fixer
   already released as `superseded` or `no_work_needed` answers the same way
   (and so does one on the CI lane, released as either of those, `not_writable`
   or `blocked`),
@@ -1705,7 +1717,13 @@ The check applies to a pull request into the issue's own repository. A pull
 request into another repository is not judged (it cannot be told from one
 change that spans two repositories), an open pull request from the turn's own
 head branch is left to `gh`, and a forge that cannot be read does not block
-the create.
+the create. A draft the hive named when it granted the claim is not a cover
+either: when the issue was taken back from its idle holder, the turn starts
+from that draft, so the scanner worker's wrapper skips it
+(`HIVE_PR_COVER_RELEASED`, the draft numbers, comma separated) and the relay's
+wrapper skips the drafts in the task's `released_drafts`. Only an open draft in
+the issue's own repository that the hive named counts; any other pull request
+still refuses the create.
 
 Should two pull requests for one issue be opened anyway, the duplicate-fix
 sweep still resolves them: it keeps the most ready pull request — merge

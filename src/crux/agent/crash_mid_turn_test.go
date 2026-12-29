@@ -38,7 +38,7 @@ func armMidTurnKick(agent *AgentProcess, kickedAt time.Time) {
 func TestCheckAndRestartCrashedAgents_MidTurnProducingNotRestarted(t *testing.T) {
 	m := NewManager(map[string]config.AgentConfig{"cxm": {Backend: "claude"}}, discardLogger(), ProjectContext{})
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 
 	m.mu.RLock()
@@ -67,7 +67,7 @@ func TestCheckAndRestartCrashedAgents_MidTurnProducingNotRestarted(t *testing.T)
 func TestCheckAndRestartCrashedAgents_MidTurnQuietForegroundNotRestarted(t *testing.T) {
 	m := NewManager(map[string]config.AgentConfig{"cxq": {Backend: "claude"}}, discardLogger(), ProjectContext{})
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 
 	m.mu.RLock()
@@ -138,7 +138,7 @@ func TestCheckAndRestartCrashedAgents_MidTurnDeadCLIStillRestarts(t *testing.T) 
 func TestBarePaneStillRunning_ForegroundUnknownIsNoEvidence(t *testing.T) {
 	m := NewManager(map[string]config.AgentConfig{"cxu": {Backend: "claude"}}, discardLogger(), ProjectContext{})
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 
 	m.mu.RLock()

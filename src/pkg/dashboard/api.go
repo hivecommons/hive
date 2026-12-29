@@ -835,6 +835,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Token-metering source settings, tokens.source (api_config_tokens_source.go).
 	s.registerTokensSourceRoutes()
 	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}/provenance", s.handleRepoItemProvenance)
+	s.registerWorkFlowRoutes()
 }
 
 var (

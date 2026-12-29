@@ -49,8 +49,8 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Quality report and README badges](quality-report.md) — how the generated report behind the README badges is built, where each badge value comes from, how often it refreshes, and when it reads `unknown` or `stale`.
 - [v5 GA readiness bar](v5-ga.md) — measurable release-train, migration, safety, and governance criteria that must be evidenced before v5 can be promoted beyond the active-development `edge` channel.
 - [v5 GA candidate week sequencing](v5-candidate-week.md) — dependency-ordered plan for the remaining human-gated GA-bar steps: candidate-SHA designation, candidate-pinned measurements, the two bound exercises, and the v4 freeze evaluation.
-- [v6 readiness bar](v6-readiness.md) - what the `v6` line must demonstrate before any build from it reaches operators through a release channel.
-- [v6 readiness live-exercise runbook](v6-readiness-runbook.md) - **Maintainer:** the live exercises that finish the v6 readiness bar on a real hive.
+- [v6 readiness bar](v6-readiness.md) - the `v6` line's readiness record: which live exercises passed with evidence, which the operator waived at the 2026-11-14 epic close, and the bar any new v6 surface must meet.
+- [v6 readiness live-exercise runbook](v6-readiness-runbook.md) - **Maintainer:** the procedure for re-running live exercises and for the waived / OIDC catch-up round-trips tracked in #28064.
 - [Forge operation readiness bar](forge-readiness.md) - the per-forge conformance and live-exercise checklist that separates "adapters available" from "complete hive operation", and the proving-exercise-or-adapter-only decision it feeds ([#26029](https://github.com/hivecommons/hive/issues/26029)).
 - [Stable soak and promotion policy (v6 line)](stable-soak-policy.md) — **Release maintainer:** normal promotion gates, emergency checklist, closure evidence, and per-image rollback ledger.
 - [HiveCommons migration tracker](hivecommons-migration.md) — phased org/package migration status, operator promises, and sequenced closeout checklist.

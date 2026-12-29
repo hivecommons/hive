@@ -80,7 +80,11 @@ func (m *Manager) SubmitLoginCode(name, code string) error {
 	if agent == nil {
 		return fmt.Errorf("agent %s not found", name)
 	}
-	if !m.tmuxSessionExistsForAgent(agent) {
+	exists, err := m.tmuxSessionExistsForAgent(agent)
+	if err != nil {
+		return fmt.Errorf("could not check the terminal session of agent %s, try again: %w", name, err)
+	}
+	if !exists {
 		return fmt.Errorf("agent %s has no terminal session to submit a code to", name)
 	}
 

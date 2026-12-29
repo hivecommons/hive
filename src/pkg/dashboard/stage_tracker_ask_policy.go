@@ -152,6 +152,11 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			ciOf[i] = facts.CI
 		}
 		o := settings.Resolve(facts, stageTrackerAskTried(*it))
+		if w := it.PRWait; w != nil && w.State == prWaitStuck && (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait) {
+			// The rule's facts know nothing of the lane's turn count, so it
+			// would name a step no worker is coming for.
+			o = askpolicy.Outcome{State: askpolicy.StateStuck, Stuck: &askpolicy.Stuck{Obstacle: "no worker can take it: " + w.For, Tried: []string{}}}
+		}
 		outcomes[i] = &o
 		if it.Kind == "pr" {
 			prs[key(it.Repo, it.Number)] = i
@@ -548,6 +553,11 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	if gateRecord && parkLabel {
 		f.Held = stageTrackerOnHold(it) || it.Hold != nil
+	}
+	if !f.Untrusted() && f.MergeKind == "" && everyReviewerApproved(review) {
+		// Nobody is asked about it, so nothing waits for the hive's own
+		// summary of the verdicts: the review is finished.
+		f.ReviewFinished = true
 	}
 	if f.BaseRed {
 		// The base-red wait names the tracker the head's shared failure is

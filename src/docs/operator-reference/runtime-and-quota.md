@@ -1133,6 +1133,11 @@ dashboard:
     toast_error_s: 30              # how long a failed row action's toast stays (3-120 s); editable from the Activity Monitor's ⚙ → Toasts & timing
     view: simple                   # row view a browser opens in until it picks one: simple or detailed
     merged_hold_s: 8               # ceiling on the "Merging · merge landed" bridge; celebration fires on the merged fact (min 3)
+    flow_window_m: 60              # minutes the title bar's Produced and Merged gauges count back (max 1440)
+    flow_sustained_h: 3            # hours in a row issues opened must outrun merges before Produced is marked (max 24)
+  work_flow:
+    windows_h: [24, 168, 720]      # windows Throughput's "Where the work went" chart offers, in hours (1 to 4320, at most 6); it opens on the first
+    cache_ttl_s: 300               # how long a computed chart is served before it is computed again
 ```
 
 ## `HIVE_GITHUB_TOKEN` permissions

@@ -415,6 +415,9 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
    the status click handler cannot deactivate a scope chip, and vice versa. */
 .ops-filter,.ops-scope{background:var(--surface-0);border:1px solid var(--line-strong);color:var(--text-muted);font-size:.78rem;padding:var(--sp-2) var(--sp-5);border-radius:var(--r-pill);cursor:pointer;font-family:inherit}
 .ops-filter.active,.ops-scope.active{background:var(--cc-accent-fg);border-color:var(--cc-accent-fg);color:var(--surface-2)}
+/* The number on a Fleet work button (#28148). It inherits the button's own text
+   color, and the reserved width keeps the row still when a number changes. */
+.ops-chip-count{display:inline-block;min-width:3ch;margin-left:var(--sp-1);text-align:center;font-weight:700;font-variant-numeric:tabular-nums}
 /* A hairline between the status chips and the scope chips: they are two
    independent axes, and side by side with no divider they read as one row of
    mutually exclusive choices. */
@@ -1062,6 +1065,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-who{padding:var(--sp-4) var(--sp-7);border-bottom:1px solid var(--line-subtle);font-size:var(--fs-sm);color:var(--text-muted)}
 .cc-who[hidden],.clanker-shown[hidden]{display:none}
 .cc-who b{color:var(--text);font-weight:700;font-variant-numeric:tabular-nums}
+.cc-who-count{font-variant-numeric:tabular-nums}
+.cc-who-total,.cc-who b.cc-who-zero{color:var(--text-muted)}
 .cc-who-list{display:flex;flex-wrap:wrap;gap:var(--sp-3);margin-top:var(--sp-3)}
 .cc-army{flex-wrap:wrap;gap:var(--sp-3)}
 .cc-who button,.cc-army button{display:inline-flex;align-items:center;gap:var(--sp-3);max-width:100%%;font:inherit;color:var(--text-muted);background:none;border:1px solid var(--line-strong);border-radius:var(--r-pill);padding:var(--sp-2) var(--sp-4);cursor:pointer}
@@ -2628,23 +2633,23 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <div class="ops-card" data-ops-card="work">
 <div class="ops-card-head"><button type="button" class="ops-grip" data-ops-grip aria-label="Move Fleet work card" aria-pressed="false">⠿</button><h3>Fleet work</h3><span class="ops-card-count" id="work-count"></span></div>
 <div class="ops-filters" role="tablist">
-<button class="hv-btn btn-secondary btn-sm ops-filter active" data-filter="all">All</button>
-<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="active">Active</button>
-<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="new" title="Fresh work running now: an issue a contributor agent or hive agent is working on, not a PR repair or a review">New work</button>
-<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="rework" title="PR repairs running now: a contributor agent's dispatched fix-pr or rework of its own PR, or a hive agent fixing a PR at stage/070-fixing or stage/074-adopted-by-hive">Reworking PRs</button>
-<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="review" title="Review requests, including PRs a hive reviewer is reviewing now">Review requests</button>
-<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="done">Done</button>
+<button class="hv-btn btn-secondary btn-sm ops-filter active" data-filter="all">All <span class="ops-chip-count"></span></button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="active">Active <span class="ops-chip-count"></span></button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="new" title="Fresh work running now: an issue a contributor agent or hive agent is working on, not a PR repair or a review">New work <span class="ops-chip-count"></span></button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="rework" title="PR repairs running now: a contributor agent's dispatched fix-pr or rework of its own PR, or a hive agent fixing a PR at stage/070-fixing or stage/074-adopted-by-hive">Reworking PRs <span class="ops-chip-count"></span></button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="review" title="Review requests, including PRs a hive reviewer is reviewing now">Review requests <span class="ops-chip-count"></span></button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="done">Done <span class="ops-chip-count"></span></button>
 <!-- Scope chips. A SEPARATE class from .ops-filter (they share styling, not
      wiring): the status handler deactivates every .ops-filter it finds, so
      folding these in would make picking "Mine" silently clear the status
      filter. data-scope=mine stays clickable while anonymous on purpose — the
      empty state is what tells a signed-out viewer that signing in fills it. -->
 <span class="ops-filters__sep" aria-hidden="true"></span>
-<button class="ops-scope active" data-scope="all" title="Work from every connected contributor agent and every hive agent holding an issue or PR">Everyone</button>
-<button class="ops-scope" data-scope="hive" title="Only the hive's own agents, while each holds an issue or PR">Hive</button>
-<button class="ops-scope" data-scope="contributor" title="Only contributors doing ordinary contributor work. A relay acting as one of the hive's agent roles is under Acting as agent">Contributor</button>
-<button class="ops-scope" data-scope="acting" title="Only contributor relays acting as one of the hive's agent roles, such as scanner or reviewer">Acting as agent</button>
-<button class="ops-scope" data-scope="mine" title="Only the work running under your GitHub account">Mine</button>
+<button class="ops-scope active" data-scope="all" title="Work from every connected contributor agent and every hive agent holding an issue or PR">Everyone <span class="ops-chip-count"></span></button>
+<button class="ops-scope" data-scope="hive" title="Only the hive's own agents, while each holds an issue or PR">Hive <span class="ops-chip-count"></span></button>
+<button class="ops-scope" data-scope="contributor" title="Only contributors doing ordinary contributor work. A relay acting as one of the hive's agent roles is under Acting as agent">Contributor <span class="ops-chip-count"></span></button>
+<button class="ops-scope" data-scope="acting" title="Only contributor relays acting as one of the hive's agent roles, such as scanner or reviewer">Acting as agent <span class="ops-chip-count"></span></button>
+<button class="ops-scope" data-scope="mine" title="Only the work running under your GitHub account">Mine <span class="ops-chip-count"></span></button>
 </div>
 <div class="work-list" id="work-list"><div class="ops-empty">Loading work&hellip;</div></div>
 </div>
@@ -6816,37 +6821,49 @@ function clankerView(list){
   if(f.sort==='name')out.sort(function(a,b){return clankerOwnerKey(a).localeCompare(clankerOwnerKey(b));});
   return out;
 }
-// clankerWhoHTML is the summary at the top of the card: how many people and
-// relays are connected, then one button per person, most relays first. Past
-// CLANKER_WHO_MAX people the rest sit behind "+N more"; the chosen person is
-// always shown.
+// clankerWhoHTML is the summary at the top of the card: how many people, relays
+// and busy relays there are, then one button per person showing busy/open
+// relays, most open relays first. Past CLANKER_WHO_MAX people the rest sit
+// behind "+N more"; the chosen person is always shown.
 function clankerWhoHTML(list){
-  var by={},people=[];
+  var by={},people=[],busy=0;
   (list||[]).forEach(function(c){
+    var isBusy=clankerStatus(c)!=='idle';
+    if(isBusy)busy++;
     var k=clankerOwnerKey(c);if(!k)return;
     if(!by[k]){by[k]={key:k,user:c.github_username||'',name:c.github_username||c.contributor_id,n:0,busy:0};people.push(by[k]);}
     by[k].n++;
-    if(clankerStatus(c)!=='idle')by[k].busy++;
+    if(isBusy)by[k].busy++;
   });
   if(!people.length)return '';
   people.sort(function(a,b){return b.n-a.n||a.key.localeCompare(b.key);});
   var shown=people.filter(function(p,i){return clankerFilter.allWho||i<CLANKER_WHO_MAX||p.key===clankerFilter.who;});
   var html=shown.map(function(p){
-    return '<button type="button" data-who="'+esc(p.key)+'" aria-pressed="false" title="'+esc(p.name)+': '+p.n+(p.n===1?' relay':' relays')+' open, '+p.busy+' busy">'+
-      (p.user?'<img src="https://avatars.githubusercontent.com/'+esc(p.user)+'" alt="">':'')+esc(p.name)+' <b>'+p.n+'</b></button>';
+    var words=esc(p.name)+': '+p.n+(p.n===1?' relay':' relays')+' open, '+p.busy+' busy';
+    return '<button type="button" data-who="'+esc(p.key)+'" aria-pressed="false" title="'+words+'" aria-label="'+words+'">'+
+      (p.user?'<img src="https://avatars.githubusercontent.com/'+esc(p.user)+'" alt="">':'')+esc(p.name)+
+      ' <span class="cc-who-count">'+(p.busy?'<b>':'<b class="cc-who-zero">')+p.busy+'</b><span class="cc-who-total">/'+p.n+'</span></span></button>';
   }).join('');
   if(people.length>CLANKER_WHO_MAX)html+='<button type="button" data-who-more="1">'+(clankerFilter.allWho?'Show fewer':'+'+(people.length-shown.length)+' more')+'</button>';
-  return '<div><b>'+people.length+'</b> '+(people.length===1?'person':'people')+', <b>'+list.length+'</b> '+(list.length===1?'relay':'relays')+'</div><div class="cc-who-list" role="group" aria-label="Show only one person&#39;s relays">'+html+'</div>';
+  return '<div><b>'+people.length+'</b> '+(people.length===1?'person':'people')+', <b>'+list.length+'</b> '+(list.length===1?'relay':'relays')+', <b>'+busy+'</b> busy</div><div class="cc-who-list" role="group" aria-label="Show only one person&#39;s relays">'+html+'</div>';
 }
 // clankerToolsSync updates everything above the list. The people buttons are
-// only rewritten when they changed, so the 4-second poll does not take
-// keyboard focus away from them.
+// rewritten only when they changed, and busy counts change often, so a rewrite
+// gives the focused button its keyboard focus back.
 var clankerWhoLast='';
 function clankerToolsSync(list){
   var who=document.getElementById('cc-who');
   if(who){
     var html=clankerWhoHTML(list);
-    if(html!==clankerWhoLast){who.innerHTML=html;clankerWhoLast=html;}
+    if(html!==clankerWhoLast){
+      var on=who.contains(document.activeElement)?document.activeElement:null;
+      who.innerHTML=html;clankerWhoLast=html;
+      if(on){
+        var back=on.hasAttribute('data-who-more')?who.querySelector('[data-who-more]'):
+          Array.from(who.querySelectorAll('[data-who]')).find(function(b){return b.getAttribute('data-who')===on.getAttribute('data-who');});
+        if(back)back.focus();
+      }
+    }
     who.hidden=!html;
   }
   document.querySelectorAll('#cc-who [data-who]').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-who')===clankerFilter.who?'true':'false');});
@@ -6931,13 +6948,19 @@ function ccRenderInterestRoster(list){
   }).join('');
 }
 
+// workMatchesFilter and workMatchesScope answer for the selected buttons.
+// workInFilter and workInScope answer for any button, which is what the numbers
+// on the buttons need (#28148).
 function workMatchesFilter(w){
-  if(currentFilter==='all')return true;
-  if(currentFilter==='active')return w.status==='in-progress';
-  if(currentFilter==='new')return workIsNew(w);
-  if(currentFilter==='rework')return workIsRework(w);
-  if(currentFilter==='review')return w.status==='review'||(w.who==='hive'&&w.activity==='reviewing');
-  if(currentFilter==='done')return w.status==='done';
+  return workInFilter(w,currentFilter);
+}
+function workInFilter(w,filter){
+  if(filter==='all')return true;
+  if(filter==='active')return w.status==='in-progress';
+  if(filter==='new')return workIsNew(w);
+  if(filter==='rework')return workIsRework(w);
+  if(filter==='review')return w.status==='review'||(w.who==='hive'&&w.activity==='reviewing');
+  if(filter==='done')return w.status==='done';
   return true;
 }
 // workIsRework (#22587) selects PR repairs actively running: an in-progress row
@@ -6973,10 +6996,13 @@ function workIsNew(w){
 // keeps every row. Hive rows carry no github_username, so Mine never matches
 // one.
 function workMatchesScope(w){
-  if(currentScope==='hive')return !!w&&w.who==='hive';
-  if(currentScope==='acting')return !!w&&w.who!=='hive'&&!!String(w.role||'').trim();
-  if(currentScope==='contributor')return !!w&&w.who!=='hive'&&!String(w.role||'').trim();
-  if(currentScope!=='mine')return true;
+  return workInScope(w,currentScope);
+}
+function workInScope(w,scope){
+  if(scope==='hive')return !!w&&w.who==='hive';
+  if(scope==='acting')return !!w&&w.who!=='hive'&&!!String(w.role||'').trim();
+  if(scope==='contributor')return !!w&&w.who!=='hive'&&!String(w.role||'').trim();
+  if(scope!=='mine')return true;
   if(!ccMeUsername)return false;
   var who=w&&w.github_username;
   return !!who&&String(who).toLowerCase()===String(ccMeUsername).toLowerCase();
@@ -7006,6 +7032,31 @@ function workHiveRowHTML(w){
     '<div class="work-meta">'+statusPill(w.status)+'<span class="pill pill-idle">Hive</span>'+
     (model?(' &middot; '+model):'')+(since?(' &middot; <span title="'+esc(w.started_at)+'">started '+esc(since)+'</span>'):'')+'</div></div>';
 }
+// renderWorkCounts puts a number on every Fleet work button (#28148): how many
+// rows the list holds if that button is clicked and the other group stays as it
+// is. Done counts the completed activity rows the Done list shows, not lastWork.
+// The selector is limited to this card because the Rework queue card reuses
+// .ops-scope for a different list.
+function renderWorkCounts(){
+  var done=ccCompletedWorkItems(30);
+  function count(filter,scope){
+    var rows=filter==='done'?done:lastWork.filter(function(w){return workInFilter(w,filter);});
+    return rows.filter(function(w){return workInScope(w,scope);}).length;
+  }
+  document.querySelectorAll('[data-ops-card="work"] .ops-filter,[data-ops-card="work"] .ops-scope').forEach(function(b){
+    var n=count(b.getAttribute('data-filter')||currentFilter,b.getAttribute('data-scope')||currentScope);
+    var el=b.querySelector('.ops-chip-count');
+    if(!el||el.textContent===String(n))return;
+    el.textContent=n;
+    b.setAttribute('aria-label',b.firstChild.textContent.trim()+', '+n+(n===1?' item':' items'));
+  });
+}
+// renderWorkActivity repaints after new activity events. They change the Done
+// list, and the Done number whichever filter is selected.
+function renderWorkActivity(){
+  if(currentFilter==='done')renderWork(lastWork);
+  else renderWorkCounts();
+}
 function renderWork(list){
   lastWork=list;
   // reload bridge — overwritten by the next poll, including to empty.
@@ -7022,6 +7073,7 @@ function renderWork(list){
   // carry github_username, so "Mine + Done" is as answerable as "Mine + Active".
   shown=shown.filter(workMatchesScope);
   document.getElementById('work-count').textContent=shown.length+(shown.length===1?' item':' items');
+  if(typeof renderWorkCounts==='function')renderWorkCounts();
   var el=document.getElementById('work-list');
   if(!shown.length){
     // An empty "Mine" is the one empty state that has a cause worth naming. For
@@ -9218,8 +9270,8 @@ function ccPollActivity(){
     for(var i=0;i<list.length;i++){if(ccIngestActivity(list[i]))added=true;}
     if(added)ccRebuildLogFromActivity();
     else if(!ccLogLines.length&&ccActivity.length)ccRebuildLogFromActivity();
-    // Keep the "Done" Fleet-work view current from the (now-updated) completed events.
-    if(added&&currentFilter==='done')renderWork(lastWork);
+    // Keep the "Done" Fleet-work view and number current from the (now-updated) completed events.
+    if(added)renderWorkActivity();
     // Reflect REAL connectivity: if SSE has never delivered a frame, we are running
     // on the polling fallback — say so rather than sitting on "connecting" forever.
     if(!ccSSEDelivered)ccSetLive('poll');
@@ -9238,7 +9290,7 @@ function ccOnActivity(e){
     ccRebuildLogFromActivity();
     ccMaybeAchieve(e);
     if(e.action==='picked up')ccTravel(e);
-    if(currentFilter==='done')renderWork(lastWork);
+    renderWorkActivity();
   }
 }
 
@@ -9270,7 +9322,7 @@ function ccHydrate(payload){
     // seed (no double-count of events that arrive via both paths).
     var added=false;
     payload.replay.forEach(function(e){if(ccIngestActivity(e))added=true;});
-    if(added){ccRebuildLogFromActivity();if(currentFilter==='done')renderWork(lastWork);}
+    if(added){ccRebuildLogFromActivity();renderWorkActivity();}
   }
 }
 function ccOnWallEvent(ev){

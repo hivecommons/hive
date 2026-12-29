@@ -250,8 +250,8 @@ func (m *Manager) validatePaneKickLocked(agent *AgentProcess, name string) error
 	if err := m.restartKickHoldErrLocked(agent, time.Now()); err != nil {
 		return err
 	}
-	if agent.State == StateRunning && !m.tmuxSessionExistsForAgent(agent) {
-		return fmt.Errorf("tmux session %s not found", agent.tmuxSession)
+	if agent.State == StateRunning {
+		return m.requireTmuxSession(agent)
 	}
 	return nil
 }

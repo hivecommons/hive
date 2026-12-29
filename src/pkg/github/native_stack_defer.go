@@ -110,6 +110,7 @@ func nativeLayerWorkPR(pr PullRequest, lower int) RepoWorkPR {
 		Draft:            pr.Draft,
 		AppAuthored:      pr.AppAuthored,
 		HiveAttributed:   pr.HiveAttributed,
+		WorkflowOpened:   pr.WorkflowOpened,
 		CreatedAt:        pr.CreatedAt,
 		UpdatedAt:        pr.UpdatedAt,
 		URL:              pr.URL,

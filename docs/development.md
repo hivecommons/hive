@@ -102,20 +102,22 @@ The workflow shards for wall-clock only: `pkg/hub`, `pkg/dashboard`,
 `pkg/scheduler` and `crux/agent` are each sliced across several jobs by test
 *function* (they are single packages too slow to run whole), and everything
 else from
-`go list ./pkg/... ./cmd/... ./internal/... ./crux/...` is
+`go list ./pkg/... ./cmd/... ./internal/... ./crux/... ./deploy/...` is
 partitioned into balanced buckets. Every shard also runs with `-v` and posts
 its slowest test functions to the job's step summary — look there before
 reaching for a local profile when the gate feels slow. Scheduled runs add
 `-shuffle=on` (the seed is in the log); the PR gate does not, so an
 order-dependent test shows up as a filed issue rather than as a red PR. The union of the shards is the whole of `./pkg/...`,
 `./cmd/...`, `./internal/...` (the shared test helpers in
-`internal/testutil`) and `./crux/...` (the Crux module), so what changes
+`internal/testutil`), `./crux/...` (the Crux module) and `./deploy/...`
+(the stream authproxy, `deploy/stream/authproxy`, the only Go package
+under `deploy/` — #28103), so what changes
 between your loop and the gate is the *flags*, not the coverage. To reproduce
 the gate locally in one unsharded run:
 
 ```bash
 cd src
-go test ./pkg/... ./cmd/... ./internal/... ./crux/... -short -race -count=1
+go test ./pkg/... ./cmd/... ./internal/... ./crux/... ./deploy/... -short -race -count=1
 ```
 
 What each flag changes:
@@ -143,11 +145,11 @@ What each flag changes:
 
 Two flags that appear in CI but are *not* part of the PR gate:
 
-- **`-timeout 600s`** is used only by the hourly coverage cron
+- **`-timeout 2700s`** is used only by the hourly coverage cron
   ([`.github/workflows/coverage-hourly.yml`](../.github/workflows/coverage-hourly.yml)),
-  which runs the suite unsharded. The PR shards pass no `-timeout`, so they take
-  Go's default of 10 minutes per shard binary. The practical bound on a shard is
-  therefore the same 10 minutes, applied to a much smaller slice of the suite.
+  which runs the suite unsharded. The PR gate bounds each test binary at 10
+  minutes for the sliced suites and 20 minutes for the `rest` buckets, both set
+  explicitly in `v2-tests.yml`.
 - **`-coverprofile`** is added by each shard to feed a per-package coverage
   report. Coverage is scored, but it is not the required merge gate; a failing
   test is.
