@@ -650,6 +650,26 @@ func relayStatusLine(s hivectl.RelayStatusV1) string {
 		}
 		parts = append(parts, task)
 	}
+	for _, t := range s.Tasks {
+		if s.Task != nil && s.Task.ID != "" && t.ID == s.Task.ID {
+			continue
+		}
+		held := t.Role
+		if held == "" {
+			held = "task"
+		}
+		held = strings.ReplaceAll(held, "_", " ")
+		if t.Repo != "" {
+			held += " " + t.Repo
+		}
+		if t.Number != nil {
+			held += fmt.Sprintf("#%d", *t.Number)
+		}
+		if t.State != "" {
+			held += " " + t.State
+		}
+		parts = append(parts, held)
+	}
 	if s.Isolation != nil {
 		iso := s.Isolation.Runtime
 		if s.Isolation.Mode != "" {

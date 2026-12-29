@@ -381,6 +381,11 @@ func instanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 	case control == relayDirectiveHandBack:
 		status.State, status.Reason = RelayStateIdle, "handed_back"
 		return status
+	case snap.Drain && len(status.Tasks) > 0:
+		// A review round or parallel fix still runs: the relay is not finished,
+		// whatever the primary task says (#28144).
+		status.State, status.Reason = RelayStateDraining, "drain_requested"
+		return status
 	case snap.Drain:
 		status.State, status.Reason = RelayStateIdle, "drained"
 		return status
