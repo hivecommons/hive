@@ -18,7 +18,8 @@ package hub
 //
 // The instruments sit on the global OTel providers, which are OTel's
 // delegating no-ops until the host process registers an SDK provider
-// (pkg/tracing Init, opt-in via OTEL_EXPORTER_OTLP_ENDPOINT), so recording
+// (pkg/tracing Init, opt-in via OTEL_EXPORTER_OTLP_ENDPOINT, or via
+// HIVE_METRICS_ENABLED for GET /metrics, metrics_prometheus.go), so recording
 // costs nothing by default — and the hub binary already links every piece,
 // so no new platform or dependency is involved.
 
@@ -73,6 +74,11 @@ var (
 	attrHubReason      = attribute.Key("reason")
 )
 
+// hubDurationBuckets are the OTel HTTP semantic-convention boundaries for a
+// duration in seconds, as on the dashboard; the SDK's defaults are sized for
+// milliseconds and would put almost every request in the first bucket.
+var hubDurationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10}
+
 // hubRequestMetrics holds the hub's request instruments.
 type hubRequestMetrics struct {
 	duration       metric.Float64Histogram
@@ -82,12 +88,13 @@ type hubRequestMetrics struct {
 }
 
 func newHubRequestMetrics(m metric.Meter) hubRequestMetrics {
-	// Instrument constructors only fail on an invalid name or unit; both
-	// are constants here, and the returned instrument is a usable no-op
-	// either way.
+	// Instrument constructors only fail on an invalid name, unit or bucket
+	// list; all are constants here, and the returned instrument is a usable
+	// no-op either way.
 	duration, _ := m.Float64Histogram(MetricHubRequestDuration,
 		metric.WithUnit("s"),
-		metric.WithDescription("Time the hub control plane took to answer a request."))
+		metric.WithDescription("Time the hub control plane took to answer a request."),
+		metric.WithExplicitBucketBoundaries(hubDurationBuckets...))
 	requests, _ := m.Int64Counter(MetricHubRequests,
 		metric.WithDescription("Hub control plane requests, by method, route pattern and status class."))
 	tunnelFailures, _ := m.Int64Counter(MetricHubTunnelFailures,

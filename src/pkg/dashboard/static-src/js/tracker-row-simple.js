@@ -449,8 +449,12 @@
       // says it on its "Why you" line, like every other ask.
       const reason = state.blocked && state.why && !state.answer ? `<span class="ham-simple-answer">${stageTrackerSimpleRefsHtml(state.why, subject)}</span>` : '';
       if (state.marker) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc(STAGE_TRACKER_SIMPLE_MARKERS[state.marker])}</span>${reason}`;
-      if (!state.needs_decision) return '';
+      if (!state.needs_decision && !state.rerun) return '';
       const ref = stageTrackerRefOf(subject);
+      // Only a CI re-run is missing: the run on GitHub, where the reader
+      // re-runs it as themselves, and "Let hive decide", which asks again.
+      if (!state.needs_decision) return /^https:\/\//.test(state.rerun.url)
+        ? `<a class="ham-lead-act ham-simple-act" href="${esc(state.rerun.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(state.rerun.label + ' ' + ref)}">${esc(state.rerun.label)}</a><button type="button" class="ham-lead-act ham-simple-act ham-act-secondary" data-ham-act="${esc(STAGE_TRACKER_SIMPLE_DELEGATE)}" aria-label="${esc(STAGE_TRACKER_SIMPLE_DELEGATE_LABEL + ' ' + ref)}" title="${esc(STAGE_TRACKER_SIMPLE_DELEGATE_TIP)}">${esc(STAGE_TRACKER_SIMPLE_DELEGATE_LABEL)}</button>` : '';
       const other = stageTrackerSimpleWaitsFor(state);
       if (other) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc('Waiting for ' + other)}</span>`;
       const button = ([id, label, tip], i) => `<button type="button" class="ham-lead-act ham-simple-act${i ? ' ham-act-secondary' : ''}" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}"${tip ? ` title="${esc(tip)}"` : ''}>${esc(label)}</button>`;
