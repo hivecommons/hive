@@ -101,6 +101,15 @@ type clankerLaneNoWork struct {
 	Verified bool      `json:"verified,omitempty"`
 	ParkedAt time.Time `json:"parked_at,omitzero"`
 	Asked    bool      `json:"asked,omitempty"`
+	// BaseTip is the base branch's tip when the record was first read beside
+	// one. BaseOfferedAt is when the head was offered to its author for a base
+	// merge, BaseOfferTurns how often that was handed out, and BaseOfferSpent
+	// is set on a report made after such an offer on the same head
+	// (clanker_lane_base_moved.go).
+	BaseTip        string    `json:"base_tip,omitempty"`
+	BaseOfferedAt  time.Time `json:"base_offered_at,omitzero"`
+	BaseOfferTurns int       `json:"base_offer_turns,omitempty"`
+	BaseOfferSpent bool      `json:"base_offer_spent,omitempty"`
 }
 
 // withheldReason is the lane's named reason for a head under this record.
@@ -178,6 +187,9 @@ func (st *clankerLaneClaimStore) recordNoWork(repo string, number int, rec clank
 	if prev, ok := st.noWork[key]; ok && strings.EqualFold(prev.HeadSHA, rec.HeadSHA) &&
 		prev.Outcome == clankerLaneOutcomeNoWorkNeeded && rec.Outcome == clankerLaneOutcomeNoWorkNeeded {
 		rec.Reports = max(prev.Reports, 1) + 1
+	}
+	if prev, ok := st.noWork[key]; ok && strings.EqualFold(prev.HeadSHA, rec.HeadSHA) && (prev.BaseOfferSpent || !prev.BaseOfferedAt.IsZero()) {
+		rec.BaseOfferSpent = true
 	}
 	st.noWork[key] = rec
 	// The head is withheld from now on: drop the shared lane snapshots, so

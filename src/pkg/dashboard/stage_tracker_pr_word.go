@@ -21,6 +21,9 @@ const (
 	simpleWordFixing = "fixing"
 	// simpleWordWaiting: nobody is on it and nothing is known to be owed.
 	simpleWordWaiting = "waiting"
+	// simpleWordStuck: something is owed and no worker is offered it, because
+	// one reported that it cannot do it (hivecommons/hive#27998).
+	simpleWordStuck = "stuck"
 )
 
 // stageTrackerSettlePRWords gives every row that stands at "PR in progress" its
@@ -28,11 +31,14 @@ const (
 // request's state takes that pull request's word.
 func stageTrackerSettlePRWords(items []StageTrackerItem) {
 	key := func(repo string, number int) string { return repo + "#" + strconv.Itoa(number) }
-	prs := map[string]*StageTrackerSimple{}
+	prs, drafts := map[string]*StageTrackerSimple{}, map[string]bool{}
 	for i := range items {
 		if it := &items[i]; it.Kind == "pr" && it.Simple != nil {
 			it.Simple.Word, it.Simple.Owed = stageTrackerPRWord(*it)
 			prs[key(it.Repo, it.Number)] = it.Simple
+			if drafts[key(it.Repo, it.Number)] = stageTrackerIsDraft(*it); drafts[key(it.Repo, it.Number)] {
+				stageTrackerNotChecking(it.Simple)
+			}
 		}
 	}
 	for i := range items {
@@ -45,6 +51,23 @@ func stageTrackerSettlePRWords(items []StageTrackerItem) {
 			word, owed = pr.Word, pr.Owed
 		}
 		it.Simple.Word, it.Simple.Owed = word, owed
+		if drafts[key(it.Repo, it.Simple.PR)] || word == simpleFactDraft {
+			stageTrackerNotChecking(it.Simple)
+		}
+	}
+}
+
+// stageTrackerIsDraft reports a pull request row that is a draft.
+func stageTrackerIsDraft(it StageTrackerItem) bool {
+	return slices.Contains(it.Modifiers, modDraft) || it.Simple != nil && it.Simple.Fact == simpleFactDraft
+}
+
+// stageTrackerNotChecking takes "checking" off a draft's row. The hive does not
+// read CI for a draft, so its checks stay unknown for as long as it is one: that
+// is no check in progress, and the row waits for its author whatever they say.
+func stageTrackerNotChecking(row *StageTrackerSimple) {
+	if row.Outcome != nil {
+		row.Outcome.Checking = false
 	}
 }
 
@@ -69,7 +92,7 @@ func stageTrackerPRWord(it StageTrackerItem) (word, owed string) {
 	}
 	fact, _, _ = strings.Cut(fact, ",") // "red, decision deferred"
 	conflict := fact == simpleFactConflicts || stageTrackerBaseConflict(it)
-	draft := fact == simpleFactDraft || slices.Contains(it.Modifiers, modDraft)
+	draft := fact == simpleFactDraft || stageTrackerIsDraft(it)
 	var ci, review StageTrackerActivity
 	if stageTrackerHumanGateOnHead(it.CIActivity, it.Head) {
 		ci = *it.CIActivity
@@ -104,10 +127,17 @@ func stageTrackerPRWord(it StageTrackerItem) (word, owed string) {
 	if len(owes) == 0 && fact == simpleFactFixOwed {
 		owes = append(owes, "A fix is owed.")
 	}
+	if it.baseMergeOffer != "" && len(owes) > 0 {
+		owes = append(owes, it.baseMergeOffer)
+	}
 	owed = strings.Join(owes, " ")
 	switch {
 	case it.Work != nil && it.Work.Active:
 		return simpleWordFixing, owed
+	case it.Kind == "pr" && it.workerFinding != "" && !draft:
+		// Nobody is offered it: the report is the reason, and it names what
+		// is red. A draft stays its author's.
+		return simpleWordStuck, it.workerFinding
 	case conflict:
 		return simpleFactConflicts, owed
 	case draft:
