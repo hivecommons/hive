@@ -734,6 +734,23 @@ Positioning, recorded per the #24964 member reviews:
   labels with matching semantics, and the `human_merge_paths` names, so a
   fleet can graduate from it to full Hive; it is treated as a competitor if
   it forks labels and config instead.
+- **Parity is watched, not assumed** ([#28218](https://github.com/hivecommons/hive/issues/28218)).
+  The condition above is re-checked at each tagged hive-lite release and at
+  least once a quarter (the next check is due by 2027-03-31). A Hive
+  maintainer who does not maintain the fork runs it: compare the fork's
+  agent runner against crux, its stage-label set and meanings against Hive's
+  `stage/NNN-*` labels, and its merge-gate config key against
+  `auto_merge.human_merge_paths`, then post the result on
+  [#24964](https://github.com/hivecommons/hive/issues/24964) as one comment
+  (*parity check YYYY-MM-DD: holds*, or the contract that broke). A break is
+  filed as its own issue with the `roadmap` label, titled
+  `hive-lite parity break: <contract>` and linked from #24964, and this
+  section and the roadmap row are reworded to match until the break is
+  resolved — it is not added to #26175, which tracks proven candidates
+  only. If the fork publishes its contract surface in a machine-readable
+  form, a scripted comparison wired like the fork's regression fixtures
+  ([#26209](https://github.com/hivecommons/hive/pull/26209)) replaces the
+  manual read.
 - **One home for proven upstream candidates.** Pieces of the fork that Hive
   might want back are tracked in one place,
   [#26175](https://github.com/hivecommons/hive/issues/26175): a candidate

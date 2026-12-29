@@ -46,7 +46,7 @@ func TestMergeTrainHistoryOf(t *testing.T) {
 	if h.N[len(h.N)-1] != 7 {
 		t.Fatalf("last step = %d, want the newest sample 7", h.N[len(h.N)-1])
 	}
-	if want := "Train length over 24h: now 7, min 2, max 11, rising"; h.Alt != want || !strings.HasPrefix(h.Title, want) || !strings.Contains(h.Title, "12 merged in acme/api") {
+	if want := "Merge queue length over 24h: now 7, min 2, max 11, rising"; h.Alt != want || !strings.HasPrefix(h.Title, want) || !strings.Contains(h.Title, "12 merged in acme/api") {
 		t.Fatalf("alt = %q, title = %q, want %q and the merged count", h.Alt, h.Title, want)
 	}
 	const mostBytesPerBase = 512

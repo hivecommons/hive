@@ -51,9 +51,42 @@ jobs:
     # outage does not make otherwise-mergeable PRs impossible to merge.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
+    # Which base branches count as release branches: their own scripts judge
+    # the pull request (see the `rules` checkout below). The list is not a
+    # trigger filter, so the branch-filter half of the release-line guard
+    # cannot see it; it is declared under `env_lists` in
+    # .github/release-lines.yml instead, which goes red until a newly cut
+    # release line is added here too (#28286).
+    env:
+      RELEASE_LINES: '["v5", "v6", "v7"]'
+    # Two checkouts side by side. `rules` holds the scripts that judge, from the
+    # release branch; `pr` holds the commits that are judged. GitHub runs this
+    # file as merged into the base branch, so a script it names may not exist on
+    # an older pull request branch: a step run from `pr` turned every such
+    # branch red (#28286). Judging from `rules` also means a pull request cannot
+    # weaken the check by editing or deleting a script. No step may run a file
+    # from `pr`. A pull request that changes these scripts has its own copies
+    # tested by the self-test job in dco-post-merge.yml.
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the release branch's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A stacked pull request's base is an ordinary branch, which may be
+          # old and is not an authority: use the default branch there.
+          # RELEASE_LINES above is guarded by .github/release-lines.yml.
+          ref: ${{ contains(fromJSON(env.RELEASE_LINES), github.event.pull_request.base.ref) && github.event.pull_request.base.ref || github.event.repository.default_branch }}
+          path: rules
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            bin/lib
+            src/scripts
+            testdata
+
+      - name: Check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: pr
           # Shallow on purpose: `fetch-depth: 0` fetches EVERY branch and tag
           # (`+refs/heads/*` `+refs/tags/*`). On this repo's ref count that
           # took 17-35s on a good day and, on #18482 (run 43960382195), hung
@@ -65,14 +98,15 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Self-test the attribution checker
-        run: bash src/scripts/test-check-squash-signoff-attribution.sh
+        run: bash rules/src/scripts/test-check-squash-signoff-attribution.sh
 
       # Its counterpart on push, for the merge message this check cannot see
       # (dco-push-delta.yml, which does not run on pull requests).
       - name: Self-test the push report of AI credit lines
-        run: bash .github/scripts/test-ai-credit-push-report.sh
+        run: bash rules/.github/scripts/test-ai-credit-push-report.sh
 
       - name: Fetch the PR, base and default-branch histories
+        working-directory: pr
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -118,6 +152,7 @@ jobs:
           git rev-parse --verify "refs/remotes/origin/${DEFAULT_BRANCH}^{commit}" >/dev/null
 
       - name: Check sign-off attribution across the PR's commits
+        working-directory: pr
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -148,5 +183,5 @@ jobs:
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
-          bash src/scripts/check-squash-signoff-attribution.sh \
+          bash "$GITHUB_WORKSPACE/rules/src/scripts/check-squash-signoff-attribution.sh" \
             "${BASE_SHA}" "${HEAD_SHA}" "${PR_AUTHOR_LOGIN}"

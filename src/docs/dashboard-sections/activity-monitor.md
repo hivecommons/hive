@@ -369,7 +369,8 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   *Merge queue · 2nd*, *Merge queue · testing in batch* (a member of the batch an open merge train pull request is testing now: `simple.fact` is `testing in batch`, from the row's `train_batch`, [#27656](https://github.com/hivecommons/hive/issues/27656)), *Merge queue · waiting its turn* (every refresh slot of the base is in use and the row has no place in a train of two or more;
   its hover adds where it stands among the pull requests waiting for the slot and for how long, *4th for the refresh slot on v6 · waiting 23h.*, from the row's `preparation.position` and `preparation.since`), *Soaking · 4m left*, *Merging*, *Merged*.
   A pull request row that still reads *Merge queue* alone is counted as `merge-queue-without-fact` in `consistency.by_rule`.
-  The merge train header counts the rows outside the train that wait for a slot on its base: *8 PRs · front #7 · 5 more waiting for a refresh slot*.
+  The base's line header counts everything that waits to merge on it, split into the trains its shared files form ([#28277](https://github.com/hivecommons/hive/issues/28277)): *Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 trains (2, 2)*, its hover listing each train's shared files and the pull requests in no train.
+  Where that payload is absent the header keeps the train's own form, counting the rows outside the train that wait for a slot on its base: *8 PRs · front #7 · 5 more waiting for a refresh slot*.
   What the server calls the row's fact (`simple.fact`: *draft*, *red*, *conflicts*, *fix owed*, *red, decision deferred*, *released to agents*, *owner must choose an option* and the like) is no longer on the chevron: the hover says it as a sentence (*A check is red.*, *The branch has conflicts.*, *A fix is owed.*, *Owner must choose an option.*)
   with the row's reason.
   *decided, still held: failure cooldown* reads *Actionable · hold*, with the reason in the hover.
@@ -959,7 +960,7 @@ A row that cannot be drawn is shown plain (number, title, stage) and logged in t
 the other rows are not held up by it.
 After a reload the tab draws the board it kept for at most five minutes, until the first answer.
 A list less than half as long as the one on screen, from a hive that is still starting, is held back for one minute.
-While the hive restarts, the header reads *Hive is restarting, reconnecting… (attempt N)* and the page keeps what it shows. It reloads once when another build is served. A block with a Reload button appears only when the page could not load for five minutes, or its script cannot run.
+While the hive restarts, the upgrade animation in the top bar runs, with the attempt count in its hover, and the page keeps what it shows. It reloads once when another build is served. A block with a Reload button appears only when the page could not load for five minutes, or its script cannot run.
 The spoke rebuilds at most every `dashboard.stage_tracker.cache_ttl_s` (default `governor.eval_interval_s`) from its existing snapshot and sends an `ETag`.
 The browser polls every 30 seconds;
 unchanged data can return 304.
