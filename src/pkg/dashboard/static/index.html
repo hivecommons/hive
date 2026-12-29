@@ -114434,7 +114434,7 @@ function burnAreaChart() {
             <div class="config-field"><label>Max head retries ${yamlHint('review.head_max_retries')} ${settingHelpMark('review-swarm', 'configuration', 'Max head retries', `With agents.<name>.review_heads, how many times one head's review of a perspective may be re-sent when it posts no verdict. 0 uses Max re-dispatches.`)}</label><input type="number" min="0" step="1" value="${esc(String(rv.head_max_retries || ''))}" placeholder="0" data-change-action="markDirty" data-arg0="review" data-arg1="head_max_retries" data-arg-types="s,s,N"></div>
           </div>
           <div class="config-field-row">
-            <div class="config-field"><label>Spare slots on CI-pending heads ${yamlHint('review.spare_ci_pending')} ${settingHelpMark('review-swarm', 'configuration', 'Spare slots on CI-pending heads', `Whether a reviewer slot nothing else wanted this cycle goes to a PR whose CI is still running, the head most likely to be pushed again. always (the default) spends it: a faster first verdict. never leaves those heads until their CI settles, then reviews them in the normal order. when headroom above spends it only while the lowest provider headroom (the usage gauge) is above the percentage; with no headroom reading the slot stays idle.`)}</label><select id="rv-spare-ci-pending-mode" data-change-action="markDirtyReviewSpareCIPending">${['always', 'never', 'when_headroom_above'].map(v => `<option value="${v}"${reviewSpareCIPendingParts(rv.spare_ci_pending).mode === v ? ' selected' : ''}>${v === 'when_headroom_above' ? 'when headroom above' : v}</option>`).join('')}</select></div>
+            <div class="config-field"><label>Spare slots on CI-pending heads ${yamlHint('review.spare_ci_pending')} ${settingHelpMark('review-swarm', 'configuration', 'Spare slots on CI-pending heads', `Whether a reviewer slot nothing else wanted this cycle goes to a PR whose CI is still running, the head most likely to be pushed again. never (the default) leaves those heads until their CI settles, then reviews them in the normal order; ClankeR reviewers are not offered them either. always spends the slot: a faster first verdict. when headroom above spends it only while the lowest provider headroom (the usage gauge) is above the percentage; with no headroom reading the slot stays idle.`)}</label><select id="rv-spare-ci-pending-mode" data-change-action="markDirtyReviewSpareCIPending">${['never', 'always', 'when_headroom_above'].map(v => `<option value="${v}"${reviewSpareCIPendingParts(rv.spare_ci_pending).mode === v ? ' selected' : ''}>${v === 'when_headroom_above' ? 'when headroom above' : v}</option>`).join('')}</select></div>
             <div class="config-field" id="rv-spare-ci-pending-pct-field" ${reviewSpareCIPendingParts(rv.spare_ci_pending).mode === 'when_headroom_above' ? '' : 'hidden'}><label>Headroom above (%) ${settingHelpMark('review-swarm', 'configuration', 'Headroom above', `With when headroom above: the lowest provider headroom percentage, 0 to 100, a CI-pending head needs before it may take a spare slot. Equal to it is not above. Blank uses 20.`)}</label><input type="number" id="rv-spare-ci-pending-pct" min="0" max="100" step="1" value="${esc(reviewSpareCIPendingParts(rv.spare_ci_pending).pct)}" placeholder="20" data-change-action="markDirtyReviewSpareCIPending"></div>
           </div>
           <div class="config-subgroup">Out-of-scope findings</div>
@@ -118229,19 +118229,19 @@ function burnAreaChart() {
       markDirty('review', 'fixer_fallback_agents', String(text || '').split(',').map(s => s.trim()).filter(Boolean));
     }
 
-    // review.spare_ci_pending (#21829): always (stored as unset), never, or
+    // review.spare_ci_pending (#21829): never (stored as unset), always, or
     // when_headroom_above:<pct>.
     function reviewSpareCIPendingParts(value) {
       const raw = String(value || '').trim().toLowerCase();
       const m = raw.match(/^when_headroom_above\s*:\s*([0-9.]+)$/);
       if (m) return { mode: 'when_headroom_above', pct: m[1] };
-      return { mode: raw === 'never' ? 'never' : 'always', pct: '' };
+      return { mode: raw === 'always' ? 'always' : 'never', pct: '' };
     }
     function markDirtyReviewSpareCIPending() {
       const modeEl = document.getElementById('rv-spare-ci-pending-mode');
       const pctEl = document.getElementById('rv-spare-ci-pending-pct');
       const field = document.getElementById('rv-spare-ci-pending-pct-field');
-      const mode = modeEl ? modeEl.value : 'always';
+      const mode = modeEl ? modeEl.value : 'never';
       const threshold = mode === 'when_headroom_above';
       if (field) field.hidden = !threshold;
       if (threshold && pctEl && pctEl.value === '') pctEl.value = '20';

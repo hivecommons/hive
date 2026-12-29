@@ -66,9 +66,9 @@ func TestReviewConfigPutParityBatch5RoundTrip(t *testing.T) {
 		rc.SpareCIPending != "when_headroom_above:25" {
 		t.Fatalf("partial PUT changed unrelated keys or did not reset: %+v", rc)
 	}
-	// always is the default, stored as unset.
-	if rec := doPut(s, "/api/config/review", map[string]any{"spare_ci_pending": "always"}); rec.Code != http.StatusOK || s.deps.Config.Review.SpareCIPending != "" {
-		t.Fatalf("spare_ci_pending always: %d, stored %q", rec.Code, s.deps.Config.Review.SpareCIPending)
+	// never is the default, stored as unset.
+	if rec := doPut(s, "/api/config/review", map[string]any{"spare_ci_pending": "never"}); rec.Code != http.StatusOK || s.deps.Config.Review.SpareCIPending != "" {
+		t.Fatalf("spare_ci_pending never: %d, stored %q", rec.Code, s.deps.Config.Review.SpareCIPending)
 	}
 }
 

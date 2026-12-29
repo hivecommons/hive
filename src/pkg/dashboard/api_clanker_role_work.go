@@ -1779,9 +1779,14 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		offerable := []clankerRoleWorkItem{}
 		offerableTotal := 0
 		refusal := s.reviewerLaneVerdictRefusal(username)
+		waitForChecks := s.reviewWaitsForChecks()
 		for _, entry := range queue {
 			if reason, withheld := reviewerLaneAdmission(entry, refusal); withheld {
 				withheldRows = append(withheldRows, reviewerLaneWithheldRow(entry, reason))
+				continue
+			}
+			if waitForChecks && entry.ChecksRunning {
+				withheldRows = append(withheldRows, reviewerLaneWithheldRow(entry, withheldReasonReviewChecksRunning))
 				continue
 			}
 			// A head the swarm is already reviewing is not demand either: the
@@ -2693,7 +2698,9 @@ var reviewerLaneVerdictRefusalReasons = map[ghpkg.ExternalVerdictStatus]string{
 //     would refuse this caller's verdict on this head (refusal), so the
 //     review would be run in full and recorded nowhere.
 //
-// A head whose CI is merely pending is offered: the verdict route admits it.
+// A head whose checks are still running is not this predicate's business: the
+// verdict route admits it, and whether it is offered is the operator's
+// setting (reviewWaitsForChecks), applied right after this one.
 func reviewerLaneAdmission(entry ghpkg.ReviewQueueEntry, refusal reviewerLaneVerdictRefusalFunc) (reason string, withheld bool) {
 	if !reviewerLaneHeadClaimable(entry) {
 		return withheldReasonReviewSettled, true
@@ -2762,6 +2769,9 @@ func (s *Server) claimInReviewQueueLane(login, repo string, number int) (canonic
 	// the same predicate the listing applied decides the claim.
 	if reason, out := reviewerLaneAdmission(entry, s.reviewerLaneVerdictRefusal(login)); out {
 		return "", reason, false, true, nil
+	}
+	if entry.ChecksRunning && s.reviewWaitsForChecks() {
+		return "", withheldReasonReviewChecksRunning, false, true, nil
 	}
 	// Withheld from the listing while a swarm review is in flight, so
 	// refused here too: listing and claiming must not disagree.
@@ -3295,6 +3305,9 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// counted.
 		claims.bindClaimHead(role, canonicalRepo, req.Number, holder, s.lanePRHead(r.Context(), canonicalRepo, req.Number))
 	}
+	if (status == "claimed" || status == "renewed") && lane.Kind == clankerLaneReviewQueue {
+		s.bindReviewClaimHead(claims, role, canonicalRepo, req.Number, holder)
+	}
 	if status == "claimed" && lane.Kind == clankerLaneCadence {
 		// The claim IS the turn's start (clanker_cadence_lane.go): the
 		// cadence clock restarts here, exactly as it does for an allowed
@@ -3338,6 +3351,16 @@ func (s *Server) handleClankerRoleWorkRenew(w http.ResponseWriter, r *http.Reque
 		writeClaimResult(w, "not_held", clankerLaneClaim{}, nil, map[string]any{
 			"role": role, "repo": repo, "number": req.Number,
 			"reason": "this claim showed no comment, commit or pull request on the issue for " + s.contributeHub.claimNoEvidenceWindow().String() + ", so it was released to the next worker",
+		})
+		return
+	}
+	// A review of a head that a new commit replaced is over: the verdict could
+	// not be recorded (hivecommons/hive#27819).
+	if s.releaseMovedReviewClaim(claims, role, repo, req.Number, holder) {
+		writeClaimResult(w, "not_held", clankerLaneClaim{}, nil, map[string]any{
+			"role": role, "repo": repo, "number": req.Number,
+			"withheld_reason": withheldReasonReviewHeadMoved,
+			"reason":          withheldReasonLabel(withheldReasonReviewHeadMoved),
 		})
 		return
 	}

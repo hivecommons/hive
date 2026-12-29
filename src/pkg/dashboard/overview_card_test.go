@@ -290,6 +290,8 @@ func TestDecideIssueCardEveryWithheldReason(t *testing.T) {
 		withheldReasonReviewSettled:                 cardBandDecide,
 		withheldReasonReviewStage:                   cardBandQueued,
 		withheldReasonReviewRedCI:                   cardBandQueued,
+		withheldReasonReviewChecksRunning:           cardBandQueued,
+		withheldReasonReviewHeadMoved:               cardBandQueued,
 		withheldReasonReviewOwnPR:                   cardBandNotWork,
 		withheldReasonReviewNotGranted:              cardBandNotWork,
 		fixingWithheldTaken:                         cardBandWorking,

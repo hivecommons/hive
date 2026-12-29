@@ -13,19 +13,21 @@ import (
 // planner may spend an otherwise idle slot on a PR head whose CI is still
 // running (review.ReviewPriorityCIPendingSpare). That head is the one most
 // likely to be pushed again, so on a hive that pays per token or per
-// subscription window the spare review is not free.
+// subscription window the spare review is not free. The same setting decides
+// whether ClankeR reviewers are offered such a head (hivecommons/hive#27819).
 const (
-	// SpareCIPendingAlways spends spare slots on CI-pending heads: the
-	// behaviour before the setting existed, and what unset means.
+	// SpareCIPendingAlways spends spare slots on CI-pending heads.
 	SpareCIPendingAlways = "always"
-	// SpareCIPendingNever leaves CI-pending heads until their CI settles.
+	// SpareCIPendingNever leaves CI-pending heads until their CI settles. It
+	// is the default, and what unset means: a review of a head whose checks
+	// are running is wasted when they fail or the author pushes again.
 	SpareCIPendingNever = "never"
 	// SpareCIPendingWhenHeadroomAbove spends spare slots on CI-pending heads
 	// only while the lowest provider headroom is above a percentage.
 	SpareCIPendingWhenHeadroomAbove = "when_headroom_above"
 )
 
-// SpareCIPending is review.spare_ci_pending: always (also when empty), never,
+// SpareCIPending is review.spare_ci_pending: never (also when empty), always,
 // or when_headroom_above:<pct> with pct from 0 to 100. YAML also accepts the
 // mapping form {when_headroom_above: <pct>}, stored as the compact string, so
 // JSON (dashboard, API) always carries a string.
@@ -54,11 +56,11 @@ func (s *SpareCIPending) UnmarshalYAML(value *yaml.Node) error {
 // percentage. An invalid value returns an empty mode and an error naming it.
 func (s SpareCIPending) parse() (string, float64, error) {
 	raw := strings.ToLower(strings.TrimSpace(string(s)))
-	if raw == "" || raw == SpareCIPendingAlways {
-		return SpareCIPendingAlways, 0, nil
-	}
-	if raw == SpareCIPendingNever {
+	if raw == "" || raw == SpareCIPendingNever {
 		return SpareCIPendingNever, 0, nil
+	}
+	if raw == SpareCIPendingAlways {
+		return SpareCIPendingAlways, 0, nil
 	}
 	key, val, _ := strings.Cut(raw, ":")
 	if strings.TrimSpace(key) != SpareCIPendingWhenHeadroomAbove {
@@ -73,14 +75,14 @@ func (s SpareCIPending) parse() (string, float64, error) {
 }
 
 // Validate rejects anything but always, never or when_headroom_above with a
-// percentage from 0 to 100. Empty is valid and means always.
+// percentage from 0 to 100. Empty is valid and means never.
 func (s SpareCIPending) Validate() error {
 	_, _, err := s.parse()
 	return err
 }
 
 // ParseSpareCIPending validates raw and returns the value to store: empty for
-// always (the default, so the file stays clean), never, or
+// never (the default, so the file stays clean), always, or
 // when_headroom_above:<pct>.
 func ParseSpareCIPending(raw string) (SpareCIPending, error) {
 	mode, pct, err := SpareCIPending(raw).parse()
@@ -90,8 +92,8 @@ func ParseSpareCIPending(raw string) (SpareCIPending, error) {
 	if mode == SpareCIPendingWhenHeadroomAbove {
 		return SpareCIPending(mode + ":" + strconv.FormatFloat(pct, 'f', -1, 64)), nil
 	}
-	if mode == SpareCIPendingNever {
-		return SpareCIPendingNever, nil
+	if mode == SpareCIPendingAlways {
+		return SpareCIPendingAlways, nil
 	}
 	return "", nil
 }
@@ -101,14 +103,11 @@ func ParseSpareCIPending(raw string) (SpareCIPending, error) {
 // headroomPct is negative when no provider has a reading, and a negative
 // figure is never above a 0-100 threshold: a hive that cannot see its quota
 // does not spend it on heads likely to change. An invalid value, which the
-// loader refuses, keeps the default.
+// loader refuses, withholds like the default.
 func (s SpareCIPending) AllowsSpareReview(headroomPct float64) bool {
 	mode, pct, _ := s.parse()
-	if mode == SpareCIPendingNever {
-		return false
-	}
 	if mode == SpareCIPendingWhenHeadroomAbove {
 		return headroomPct > pct
 	}
-	return true
+	return mode == SpareCIPendingAlways
 }

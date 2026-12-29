@@ -229,8 +229,13 @@ type ReviewQueueEntry struct {
 	// when nothing is pending for this head. RedispatchCount is how many
 	// times that head's pending reviews expired (review.pending_ttl) and
 	// were asked again; at review.max_redispatch the PR is held for a human.
-	PendingSince    time.Time `json:"pending_since,omitzero"`
-	RedispatchCount int       `json:"redispatch_count,omitempty"`
+	PendingSince time.Time `json:"pending_since,omitzero"`
+	// ChecksRunning is true while the head's checks have not finished
+	// (PullRequest.ReviewWaitsForChecks). Unless review.spare_ci_pending
+	// allows it, such a head is offered to no reviewer
+	// (hivecommons/hive#27819).
+	ChecksRunning   bool `json:"checks_running,omitempty"`
+	RedispatchCount int  `json:"redispatch_count,omitempty"`
 	// ReviewRequestedAt is when review of the current head was first asked
 	// for (its earliest perspective dispatch), so a client need not estimate
 	// the start from review comments. Zero when the dispatch state knows no
@@ -482,18 +487,19 @@ func BuildReviewQueue(prs []PullRequest, opts ReviewQueueOptions) []ReviewQueueE
 
 func buildReviewQueueEntry(pr PullRequest, full, key string, opts ReviewQueueOptions, now time.Time) ReviewQueueEntry {
 	e := ReviewQueueEntry{
-		Repo:         full,
-		Number:       pr.Number,
-		Title:        pr.Title,
-		Author:       pr.Author,
-		URL:          pr.URL,
-		HeadSHA:      pr.HeadSHA,
-		CreatedAt:    pr.CreatedAt,
-		Labels:       pr.Labels,
-		HiveAuthored: reviewQueueHiveAuthored(pr, opts.AIAuthor),
-		Held:         opts.Held[key],
-		CIState:      reviewCIState(pr),
-		Stage:        reviewQueueStage(opts.StageStore, full, pr.Number, opts, now),
+		Repo:          full,
+		Number:        pr.Number,
+		Title:         pr.Title,
+		Author:        pr.Author,
+		URL:           pr.URL,
+		HeadSHA:       pr.HeadSHA,
+		CreatedAt:     pr.CreatedAt,
+		Labels:        pr.Labels,
+		HiveAuthored:  reviewQueueHiveAuthored(pr, opts.AIAuthor),
+		Held:          opts.Held[key],
+		CIState:       reviewCIState(pr),
+		ChecksRunning: pr.ReviewWaitsForChecks(),
+		Stage:         reviewQueueStage(opts.StageStore, full, pr.Number, opts, now),
 	}
 	// A definitely red head is not waiting on a reviewer: it is waiting on
 	// the rework lane. Say which checks put it there.
@@ -822,6 +828,7 @@ func refreshReviewQueueHeads(prs []PullRequest, store *stagelabels.Store, org st
 		// CIStatus and FailingChecks only).
 		prs[i].CIStatus = ""
 		prs[i].FailingChecks = nil
+		prs[i].CIChecksRunning = true
 		if refreshed == nil {
 			refreshed = map[string]time.Time{}
 		}

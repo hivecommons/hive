@@ -3477,14 +3477,11 @@ func reviewCIFailing(pr github.PullRequest) (bool, []string) {
 	return len(checks) > 0, checks
 }
 
-// reviewCIPending reports a PR whose CI has real checks that have not all
-// settled. A repo with no checks at all is not pending: it has nothing to
-// wait for.
+// reviewCIPending reports a PR whose checks have not finished, the same test
+// the reviewer lane applies (github.PullRequest.ReviewWaitsForChecks). A repo
+// with no checks at all is not pending: it has nothing to wait for.
 func reviewCIPending(pr github.PullRequest) bool {
-	if pr.CIChecksRunning {
-		return true
-	}
-	return pr.CIStatus == "pending" && pr.CIRealCheckRunsKnown && pr.CIRealCheckRuns > 0
+	return pr.ReviewWaitsForChecks()
 }
 
 // reviewPlanChangeRequests is the decision ledger the review planner reads;

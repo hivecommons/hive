@@ -395,7 +395,7 @@ func withheldFilteredKey(reason string) string {
 	case withheldReasonNoProgress:
 		// Not offered at all on this head: the lane's turns on it are spent.
 		return filterExcluded
-	case withheldReasonReviewStage, withheldReasonReviewRedCI, withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
+	case withheldReasonReviewStage, withheldReasonReviewRedCI, withheldReasonReviewChecksRunning, withheldReasonReviewHeadMoved, withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
 		// Not offered to this reviewer at all: the head is out of the review
 		// lane, or a verdict on it would be refused. Same class as above.
 		return filterExcluded
@@ -495,6 +495,10 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "not in a review stage"
 	case withheldReasonReviewRedCI:
 		return "checks failing"
+	case withheldReasonReviewChecksRunning:
+		return "checks still running"
+	case withheldReasonReviewHeadMoved:
+		return "a new commit replaced this head"
 	case withheldReasonReviewOwnPR:
 		return "the reviewer's own pull request"
 	case withheldReasonReviewNotGranted:
