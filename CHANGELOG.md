@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.470.0)
+
+### Added
+
+- `apiproxy` now registers an OpenTelemetry SDK when the standard `OTEL_EXPORTER_OTLP_*` environment names an endpoint, so its request counters, duration histogram and auth-gate rejection reasons are finally observable instead of being silently discarded to OTel's no-op providers ([#28159](https://github.com/hivecommons/hive/issues/28159)). The binary shares `crux/telemetry`'s env-gated OTLP/HTTP registration (identifying as `service.name=apiproxy`), keeps the zero-cost no-op when no endpoint is set, and `SIGINT`/`SIGTERM` now drains in-flight requests and flushes the export, both bounded to 5s, before exiting cleanly.
+
+### Fixed
+
+- The hub's `hub.requests` and `hub.request.duration` metrics no longer record the `/api/tunnel` and `/api/contribute/ws` WebSockets as single requests with session-length durations ([#28071](https://github.com/hivecommons/hive/issues/28071)). A hijacked connection is now counted once on a new `hub.connections` counter keyed by method and route pattern, its server span ends at upgrade time instead of when the session closes, and the request counter and latency histogram — and any latency alert keyed on them — are left to actual requests.
+- A worker on an issue role's role-work lane, such as a scanner, is no longer offered, or granted a claim on, a pull request that an open stack pull request carries at its current head; the refusal names the stack pull request ([#28122](https://github.com/hivecommons/hive/issues/28122)).
+
 ## 2026-12-29 (v6.469.4)
 
 ### Changed
