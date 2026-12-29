@@ -43,6 +43,11 @@ func (s *Server) stageTrackerSetWorkNext(items []StageTrackerItem, now time.Time
 			}
 			if work.WaitingFor == "" && work.Next != "" && it.PRWait != nil {
 				work.WaitingFor = it.PRWait.For
+				// An outside wait's words are a clause ("CI is running
+				// again"), which cannot follow "Waiting for" on its own.
+				if it.PRWait.State == prWaitOutside {
+					work.WaitingFor = "the hive (" + strings.TrimSuffix(it.PRWait.For, ".") + ")"
+				}
 			}
 		}
 		if work.Next != it.Work.Next || work.Moving != it.Work.Moving || work.WaitingFor != it.Work.WaitingFor {
