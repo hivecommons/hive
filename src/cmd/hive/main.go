@@ -3618,6 +3618,9 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 		b.dashSrv.UpdateStatusIfFresh(payload, buildEpoch)
 	}
 
+	if deps.savedBoardPath != "" {
+		b.dashSrv.EnableStageTrackerSavedBoard(deps.savedBoardPath)
+	}
 	if data, err := deps.readLastActionable(); err == nil {
 		var cached github.ActionableResult
 		if err := json.Unmarshal(data, &cached); err == nil {
@@ -5804,6 +5807,9 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 	// is defined by bootCollectors, which runs before this phase.
 	if b.refreshDashboard != nil {
 		deps.spawn("startup-status-refresh", b.refreshDashboard)
+		// Rows the saved board has nothing current for are read now, not
+		// with the first listing (hivecommons/hive#28006).
+		deps.spawn("restart-board-refresh", func() { b.dashSrv.RunStageTrackerRestartRefresh(b.ctx) })
 	}
 	deps.spawn("agent-launch", func() {
 		agentIndex := 0

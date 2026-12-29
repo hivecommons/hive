@@ -399,7 +399,9 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   The row shows no decision pill or decision buttons until the facts are current.
   Select **Checking** in the health line to filter for these rows.
   The count appears only when there are rows to check ([#27710](https://github.com/hivecommons/hive/issues/27710)).
-  A row the hive has not read again since it restarted is not this: it carries `unread` instead of `checking`, shows its stage alone with no qualifier, and the one line above the table says why once ([below](#payload-freshness-and-stage-engine-reference), [#27873](https://github.com/hivecommons/hive/issues/27873)).
+  A row the hive has not read again since it restarted is shown as the previous process left it while its facts are within their limits;
+  past them, or when it is not on the saved board, it is this `checking` row like any stale one ([below](#payload-freshness-and-stage-engine-reference), [#28006](https://github.com/hivecommons/hive/issues/28006)).
+  Only without a usable saved board, or when none of its rows is current any more, does such a row carry `unread` instead: it shows its stage alone with no qualifier, and the one line above the table says why once ([#27873](https://github.com/hivecommons/hive/issues/27873)).
 - **Claimed means somebody is working on it** ([#27807](https://github.com/hivecommons/hive/issues/27807)).
   A claim reads plain *Claimed* only with a sign of live work: a worker's session reporting on the issue, or a comment, commit or pull request of the holder inside the no-evidence window.
   A claim just handed out, with no worker on it yet, reads *Claimed · waiting*, with the face of whoever it was handed to.
@@ -554,7 +556,8 @@ The payload's `consistency` block counts the contradicting signals that were set
 Three counts in the same block cover facts that went out of date ([#27710](https://github.com/hivecommons/hive/issues/27710)). Each should be 0:
 
 - `row-built-from-stale-fact`: rows that read *· checking*, because a fact they rely on is past its age limit.
-  A row the restored post-restart snapshot lists and this process has not read again breaks no rule: the restart, not a stale fact, is why it offers nothing, and the line above the table says so once ([#27873](https://github.com/hivecommons/hive/issues/27873)).
+  A row the saved board lists and this process has not read again breaks no rule: while part of the saved board is current it reads *· checking* like any stale one, and it is not counted here either — the consistency block is settled on the live build before the saved rows are drawn ([#28006](https://github.com/hivecommons/hive/issues/28006)).
+  Only without a usable saved board, or when none of its rows is current any more, does such a row carry `unread` instead: the restart, not a stale fact, is why it offers nothing, and the line above the table says so once ([#27873](https://github.com/hivecommons/hive/issues/27873)).
 - `ask-on-stale-row`: the rows among those that were about to ask for a decision. The hive withdraws the ask until the row is current.
 - `closed-item-still-listed`: pull requests the snapshot still listed as open after the merge ledger recorded their merge. The hive drops them before it counts anything.
 
@@ -966,9 +969,15 @@ Set a limit to `-1` to disable that age check.
 A completed check or review stays valid for its head.
 When a webhook prompts the hive to reread the item, that reading refreshes its open state, labels and head.
 
-**After a restart** the monitor shows the rows as the previous process left them until the first listing is in.
-One line above the table, in place of the health counts while it shows, says "The hive restarted at HH:MM and is reading the board again."
-Rows not read yet carry `unread`, show their stage alone and offer no decision.
+**After a restart** the monitor shows the board as it last was.
+The hive saves it to its data volume (`/data/activity-monitor-board.json`) at most every 10 seconds (`dashboard.stage_tracker.board_save_interval_s`), with the time each fact was read.
+The limits above apply to that true age, so after a short restart nearly every row shows its status at once.
+A row that named a connected worker (one fixing or reviewing it, and the issue it closes or that waits for it) is not saved, because the new process has heard from no worker yet.
+A row past a limit, or not on the saved board, reads "checking" and is read from GitHub again right away, 4 at a time (`dashboard.stage_tracker.restart_refresh_parallel`): rows that wait for you, in Review or in the merge queue first.
+This does not wait for the first listing, which takes minutes.
+A press on a saved row's button is decided on what GitHub says then, and the hive itself acts on no saved row.
+Without a usable saved board, or when all of it is past the limits, one line above the table in place of the health counts says "The hive restarted at HH:MM and is reading the board again.";
+rows not read yet then carry `unread`, show their stage alone and offer no decision.
 Agents show what the agent manager reports, independent of that first pass.
 
 ### Monitor controls and detailed reference

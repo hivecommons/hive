@@ -235,12 +235,13 @@ func TestMergedLedgerRecordsAuthorAndApprovalsAtMerge(t *testing.T) {
 	isolateMergedLedger(t)
 	s := newTestServer()
 	s.deps = testDeps(t)
-	body, _ := json.Marshal(map[string]any{"items": []StageTrackerItem{
+	rows := []StageTrackerItem{
 		{Repo: "acme/console", Number: 31, Kind: "pr", Author: "danathar", AuthorKind: "clanker", HumanApprover: "maintainer", AdmittedBy: "operator-approval:owner"},
 		{Repo: "acme/console", Number: 32, Kind: "pr", Author: "alice", AuthorKind: "human"},
-	}})
+	}
+	body, _ := json.Marshal(map[string]any{"items": rows})
 	s.stageTrackerCacheMu.Lock()
-	s.stageTrackerCache.body = body
+	s.stageTrackerCache.body, s.stageTrackerCache.items = body, rows
 	s.stageTrackerCacheMu.Unlock()
 	s.recordMergedSnapshots([]github.WebhookItemSnapshot{
 		{Repo: "acme/console", Number: 31, IsPR: true, Merged: true, MergedAt: mergedTestNow, MergedByHive: true, Author: "danathar"},
