@@ -123,6 +123,12 @@ and results of ancestor steps verbatim. Values supplied by an external caller
 are untrusted input to agent prompts: restrict who can trigger a run, and do
 not place secrets in params, prompts or results.
 
+A param may set `display_name`, at most 63 characters, to label its input in the
+**Run now** form, for example
+`{ name: cluster_url, display_name: Cluster URL }`. Without it the form shows
+`name`. It changes only that label: `{{params.<name>}}`, the API and trigger
+tokens keep using `name`.
+
 Deploy has at most three total attempts, with a two-minute wait before attempt
 2 and a four-minute wait before attempt 3. Its 30-minute timeout is per
 attempt; the six-hour timeout applies to the whole run. Test generation waits

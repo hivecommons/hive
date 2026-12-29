@@ -126,17 +126,18 @@ test('every row that needs a decision draws "You: decide" and something to press
   assert.deepEqual(acts(answered), ['Unblock']);
 });
 
-test('a security sign-off reads "Review · passed" with a security icon', () => {
+test('a security sign-off is a security icon after the Review chevron\'s words', () => {
   const app = load({ stageIconHtml: (icon, cls, label) => '<svg data-icon="' + icon + '" class="' + cls + '" role="img" aria-label="' + esc(label) + '"></svg>' });
   const icon = /<span class="ham-seg-t">Review · passed<\/span><\/span><span class="ham-simple-security" title="Security sign-off needed"><svg data-icon="shield-check" class="ham-ico ham-simple-security-ico" role="img" aria-label="Security sign-off needed"><\/svg><\/span>/;
-  // The security check flagged the head, the security perspective handed it
-  // to a person, and a hive-authored PR with the same verdict: one chevron.
-  for (const why of ['Sentinel flagged deploy/job.yaml', 'A reviewer handed this to a person: security requires human: no vulnerability found']) {
-    const html = row(app, { stage: 'Review', fact: 'passed', needs_decision: true, security: true, approve: 'decide:approve', send_back: true, why });
-    assert.deepEqual(lit(html), ['Review · passed'], why);
-    assert.match(html, icon, why);
-    assert.match(html, /<li class="ham-seg active[^>]*title="[^"]*Security sign-off needed\./, 'the hover says it too');
-  }
+  // The security check flagged a ready head.
+  const flagged = row(app, { stage: 'Review', fact: 'passed', needs_decision: true, security: true, approve: 'decide:approve', send_back: true, why: 'Sentinel flagged deploy/job.yaml' });
+  assert.deepEqual(lit(flagged), ['Review · passed']);
+  assert.match(flagged, icon);
+  assert.match(flagged, /<li class="ham-seg active[^>]*title="[^"]*Security sign-off needed\./, 'the hover says it too');
+  // The security review's own verdict is the ask: the server sends no fact.
+  const verdict = row(app, { stage: 'Review', needs_decision: true, security: true, approve: 'decide:approve', why: 'Should this page a person?' });
+  assert.deepEqual(lit(verdict), ['Review']);
+  assert.match(verdict, /class="ham-simple-security"/);
   for (const state of [
     { stage: 'Review', fact: 'passed', needs_decision: true, approve: 'decide:approve' },
     { stage: 'PR in progress', fact: 'red', needs_decision: true, security: true },

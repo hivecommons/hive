@@ -4351,6 +4351,90 @@ fi
 kill "$cad_stub_pid" 2>/dev/null || true
 wait "$cad_stub_pid" 2>/dev/null || true
 
+# ── a mounted token file reaches the review turn's own commands ───────────
+# (hivecommons/hive#27875). A generated reviewer pod mounts its token outside
+# ~/.config/hive and names it only in HIVE_REVIEWER_TOKEN_FILE. The agent here
+# reads the pull request and delivers through the REAL hive-pr-read.sh and
+# hive-review-verdict.sh, once with the token in a mounted file and once with
+# the token in the worker's environment.
+tok_dir="$tmp/token-file"
+mkdir -p "$tok_dir"
+cat >"$tok_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+port_file, log_file = sys.argv[1], sys.argv[2]
+OK_ANSWER = {"ok": True, "status": "recorded", "perspective": "correctness", "head_sha": "abc1234abc1234", "recorded": True}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, body, code=200):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def _auth(self):
+        return self.headers.get("Authorization") == "Bearer file-token"
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/api/contribute/role-trust":
+            self._send({"allowed": True, "role": "reviewer", "github_username": "tester"})
+        elif path == "/api/contribute/role-work":
+            self._send({"role": "reviewer", "lane": "review_queue", "total": 1,
+                        "items": [{"repo": "acme/widget", "number": 7, "head_sha": "abc1234abc1234", "title": "t"}]})
+        elif path == "/api/contribute/pr-read":
+            self._send({"title": "t"} if self._auth() else {"error": "bad token"}, 200 if self._auth() else 401)
+        else:
+            self._send({})
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        with open(log_file, "a") as f: f.write(self.path + " " + str(self._auth()) + " " + str(body.get("outcome", "")) + "\n")
+        if self.path.endswith("/review-verdict"):
+            self._send(OK_ANSWER if self._auth() else {"ok": False, "status": "unauthorized"}, 200 if self._auth() else 401)
+        elif self.path.endswith("/claim"):
+            self._send({"status": "claimed", "claim_ttl_s": 60, "claim": {"holder": "tester#" + body.get("instance", "")}})
+        else:
+            self._send({"ok": True, "status": "renewed"})
+srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+printf 'file-token\n' >"$tok_dir/token"
+cat >"$tok_dir/deliver.sh" <<SH
+#!/bin/bash
+[[ -z "\${HIVE_REVIEWER_TOKEN:-}" ]] || printf 'token\n' >"\$TOK_MARK.leak"
+"$TEST_DIR/hive-pr-read.sh" --repo acme/widget --number 7 >"\$TOK_MARK.read" 2>&1 || exit 1
+jq -cn '{lane:"review-swarm",kind:"review",perspective:"correctness",verdict:"approve",repo:"acme/widget",number:7,head_sha:"abc1234abc1234",summary:"fine",findings:[],prs_opened:[],beads_filed:[]}' >"\$TOK_MARK.verdict"
+HIVE_REVIEW_VERDICT_MAX_ATTEMPTS=1 HIVE_REVIEW_VERDICT_RETRY_BASE_S=0 \
+  "$TEST_DIR/hive-review-verdict.sh" --repo acme/widget --number 7 --head abc1234abc1234 --verdict-file "\$TOK_MARK.verdict" >"\$TOK_MARK.out" 2>&1 || true
+exit 0
+SH
+chmod +x "$tok_dir/deliver.sh"
+for tok_case in mounted-file environment; do
+  tok_home="$tok_dir/$tok_case"
+  mkdir -p "$tok_home/home"
+  : >"$tok_home/requests"
+  python3 -I "$tok_dir/stub.py" "$tok_home/port" "$tok_home/requests" &
+  tok_stub_pid=$!
+  for _ in $(seq 1 50); do [[ -s "$tok_home/port" ]] && break; sleep 0.1; done
+  tok_from=(HIVE_REVIEWER_TOKEN_FILE="$tok_dir/token")
+  [[ "$tok_case" == environment ]] && tok_from=(HIVE_REVIEWER_TOKEN=file-token)
+  env -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_FARM_QUEUE_FILE -u HIVE_REVIEWER_FARM_GATE_FILE \
+    "${tok_from[@]}" HOME="$tok_home/home" HIVE_URL="http://127.0.0.1:$(cat "$tok_home/port")" \
+    HIVE_REVIEWER_FARM_STATE="$tok_home/state" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$tok_dir/deliver.sh" TOK_MARK="$tok_home/agent" \
+    "$FARM" worker tok1 --once >"$tok_home/out.log" 2>&1 || true
+  if grep -q 'review-verdict True' "$tok_home/requests" && grep -q 'role-work/release True completed' "$tok_home/requests" &&
+    [[ ! -e "$tok_home/agent.leak" && ! -e "$tok_home/state/turn-token-tok1" ]]; then
+    ok "$tok_case token: the review turn delivers its verdict, without the token in its environment"
+  else
+    bad "$tok_case token: the review was not recorded: $(tail -3 "$tok_home/out.log" | tr '\n' ' ') $(tail -1 "$tok_home/agent.out" 2>/dev/null)"
+  fi
+  kill "$tok_stub_pid" 2>/dev/null || true
+  wait "$tok_stub_pid" 2>/dev/null || true
+done
+
 # ── a new commit ends the review of the replaced head (hivecommons/hive#27819)
 moved_dir="$tmp/moved"
 mkdir -p "$moved_dir"
@@ -4393,15 +4477,28 @@ PY
 printf '#!/bin/bash\nexec sleep 60\n' >"$moved_dir/slow.sh"
 chmod +x "$moved_dir/slow.sh"
 : >"$moved_dir/requests"
-python3 -I "$moved_dir/stub.py" "$moved_dir/port" "$moved_dir/requests" &
+# The hang needs a worker short of CPU: it shares one CPU with the stub and five
+# busy loops, and the timeout turns a hung worker into a failure, not a hung job.
+moved_cpu="$(awk '/^Cpus_allowed_list/ { split($2, c, /[,-]/); print c[1] }' /proc/self/status)"
+taskset -c "$moved_cpu" python3 -I "$moved_dir/stub.py" "$moved_dir/port" "$moved_dir/requests" &
 moved_stub_pid=$!
 for _ in $(seq 1 50); do [[ -s "$moved_dir/port" ]] && break; sleep 0.1; done
+moved_hogs=()
+for _ in 1 2 3 4 5; do
+  taskset -c "$moved_cpu" timeout 40 bash -c 'while :; do :; done' &
+  moved_hogs+=($!)
+done
 SECONDS=0
 env -u HIVE_REVIEWER_FARM_QUEUE_FILE -u HIVE_REVIEWER_FARM_GATE_FILE \
   HIVE_URL="http://127.0.0.1:$(cat "$moved_dir/port")" HIVE_REVIEWER_TOKEN=test-token \
   HIVE_REVIEWER_FARM_STATE="$moved_dir/state" HIVE_REVIEWER_FARM_RENEW_SEC=1 \
   HIVE_REVIEWER_FARM_AGENT_CMD="$moved_dir/slow.sh" \
-  "$FARM" worker moved1 --once >"$moved_dir/out.log" 2>&1 || true
+  taskset -c "$moved_cpu" "$FARM" worker moved1 --once >"$moved_dir/out.log" 2>&1 &
+moved_worker=$!
+for _ in $(seq 1 300); do kill -0 "$moved_worker" 2>/dev/null || break; sleep 0.1; done
+kill -9 "$moved_worker" 2>/dev/null || true
+wait "$moved_worker" 2>/dev/null || true
+kill "${moved_hogs[@]}" 2>/dev/null || true
 if (( SECONDS < 40 )) && grep -q 'a new commit replaced acme/widget#7' "$moved_dir/out.log" &&
   grep -q 'role-work/release' "$moved_dir/requests"; then
   ok "a new commit ends the review of the replaced head and frees the worker"
@@ -4418,6 +4515,8 @@ mkdir -p "$ro/home"
 printf '#!/bin/sh\necho username=worker\necho password=write-secret\n' >"$ro/helper.sh"
 chmod +x "$ro/helper.sh"
 HOME="$ro/home" git config --global credential.https://github.com.helper "$ro/helper.sh"
+printf '#!/bin/sh\necho write-secret\n' >"$ro/askpass.sh"
+chmod +x "$ro/askpass.sh"
 printf 'write-secret\n' >"$ro/write-token"
 printf 'read-secret\n' >"$ro/read-token"
 cat >"$ro/agent.sh" <<'STUB'
@@ -4444,6 +4543,7 @@ read_only_case() { # $1=case name, $2=role, $3=HIVE_REVIEW_TURN_TOKEN_FILE
   : >"$ro/$1.env"
   env HOME="$ro/home" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
     GH_TOKEN=write-secret GITHUB_TOKEN= HIVE_AGENT_TOKEN_CACHE="$ro/write-token" \
+    GIT_ASKPASS="$ro/askpass.sh" SSH_ASKPASS="$ro/askpass.sh" \
     HIVE_REVIEW_TURN_TOKEN_FILE="$3" HIVE_REVIEWER_FARM_ROLE="$2" \
     HIVE_REVIEWER_FARM_STATE="$ro/state-$1" HIVE_REVIEWER_FARM_QUEUE_FILE="$queue" \
     HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" HIVE_URL="$hive" \
@@ -4458,7 +4558,8 @@ turn_saw() { # $1=case name, then the exact lines its agent must have recorded
 
 read_only_case nologin reviewer "" || true
 if turn_saw nologin 'gh_env=' 'gh_config=review-turn-has-no-github-login' \
-  'token_cache=review-turn-has-no-github-login' 'git=' 'hive_token_file=' 'told_no_login'; then
+  'token_cache=review-turn-has-no-github-login' 'git=' \
+  "hive_token_file=$ro/state-nologin/turn-token-ro-nologin" 'told_no_login'; then
   ok "a reviewer turn gets none of the host's write login"
 else
   bad "reviewer turn credentials: $(tr '\n' ' ' <"$ro/nologin.env") $(tail -3 "$ro/nologin.log" | tr '\n' ' ')"
@@ -4533,6 +4634,36 @@ if [[ "$th_rc" == 0 && -z "$th_header" ]]; then
   ok "a header configured for one owner does not reach a review turn's git"
 else
   bad "owner header survived the review turn: rc=$th_rc header=$th_header"
+fi
+
+# git also logs in through an askpass program, and through a token written into
+# a url.<base>.insteadOf rule. The rest of the user's config stays.
+tl="$tmp/turn-env-logins"
+printf '#!/bin/sh\necho write-secret\n' >"$tl.askpass"
+chmod +x "$tl.askpass"
+git config -f "$tl.gitconfig" core.askPass "$tl.askpass"
+git config -f "$tl.gitconfig" 'url.https://worker:write-secret@github.com/.insteadOf' \
+  'https://github.com/'
+git config -f "$tl.gitconfig" hive.kept yes
+tl_rc=0
+tl_out="$(env -u HIVE_REVIEW_TURN_TOKEN_FILE GIT_CONFIG_GLOBAL="$tl.gitconfig" \
+  GIT_CONFIG_NOSYSTEM=1 GIT_ASKPASS="$tl.askpass" SSH_ASKPASS="$tl.askpass" \
+  GIT_CONFIG_COUNT=1 \
+  GIT_CONFIG_KEY_0='url.https://worker:env-secret@github.com/owner/.insteadOf' \
+  GIT_CONFIG_VALUE_0='https://github.com/owner/' bash -c '
+    source "$1"
+    review_turn_env "$2" || exit 78
+    printf "askpass=%s\n" "${GIT_ASKPASS-}${SSH_ASKPASS-}"
+    printf "url=%s\n" "$(git ls-remote --get-url https://github.com/owner/repo.git)"
+    printf "password=%s\n" "$(printf "protocol=https\nhost=github.com\n\n" |
+      git credential fill 2>/dev/null | sed -n "s/^password=//p")"
+    printf "kept=%s\n" "$(git config --get hive.kept)"
+  ' _ "$TEST_DIR/lib/review-turn-env.sh" "$tl" 2>&1)" || tl_rc=$?
+if [[ "$tl_rc" == 0 && "$tl_out" == "$(printf '%s\n' 'askpass=' \
+  'url=https://github.com/owner/repo.git' 'password=' 'kept=yes')" ]]; then
+  ok "an askpass program or a token in an insteadOf rule does not log a review turn in"
+else
+  bad "git login survived the review turn: rc=$tl_rc $(tr '\n' ' ' <<<"$tl_out")"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

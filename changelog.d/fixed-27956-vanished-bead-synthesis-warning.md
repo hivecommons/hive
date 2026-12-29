@@ -1,0 +1,1 @@
+- The bead synthesizer no longer warns when a bead is archived or removed while a synthesis cycle is still working on it; there is nothing left to mark, so hives stop self-reporting it as an unclassified error. Other failed marker writes still warn. ([#27956](https://github.com/hivecommons/hive/issues/27956))

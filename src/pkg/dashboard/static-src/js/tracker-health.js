@@ -51,14 +51,24 @@
       return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + parts.join(sep) + '</span>';
     }
 
+    // Pure: the one notice while the board shows what the hive had before it
+    // restarted (`restart` on the tracker payload, hivecommons/hive#27873).
+    function stageTrackerRestartHtml(r) {
+      const at = r && r.at ? new Date(r.at) : null;
+      if (!at || !Number.isFinite(at.getTime())) return '';
+      const time = formatDashboardTime(r.at, { hour: '2-digit', minute: '2-digit' });
+      return '<span class="ham-health" role="status">' + esc('The hive restarted at ' + time + ' and is reading the board again.') + '</span>';
+    }
+
     // Called on every payload, beside the attention line.
     function stageTrackerRenderHealth(d) {
       const el = document.getElementById('activity-monitor-health');
       if (!el) return;
       const h = d && d.health;
-      el.hidden = !h;
+      const restart = stageTrackerRestartHtml(d && d.restart);
+      el.hidden = !h && !restart;
       const active = typeof _stageTrackerFilter === 'object' && _stageTrackerFilter ? String(_stageTrackerFilter.health || '') : '';
-      const html = stageTrackerHealthHtml(h, active);
+      const html = restart || stageTrackerHealthHtml(h, active);
       if (el.innerHTML !== html) el.innerHTML = html;
     }
 
@@ -74,6 +84,8 @@
         if (entry.verb === 'send-back') a = find(['decide:direction']);
         else if (entry.verb === 'close') a = find(item.kind === 'issue' ? ['decide:close-issue', 'decide:close-wontfix', 'decide:close-superseded'] : ['decide:close-superseded', 'decide:close-wontfix']);
         else if (entry.verb === 'hold') a = find(['release', 'hold']);
+        // "Unblock" on a blocked issue is its approval, which takes `blocked` off.
+        else if (entry.verb === 'approve') a = find(['decide:approve']) || { id: 'decide:approve', enabled: true };
         if (!a) {
           out.push({ id: 'surface:' + entry.verb, label: entry.label, enabled: false, why: 'Not available on this row right now' });
           return;

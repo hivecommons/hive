@@ -1,0 +1,1 @@
+- A reviewer farm worker whose review was ended by a new commit could freeze on a busy machine, keeping the pull request and taking no more work while still showing as online; it now releases the claim and reads the lane again ([#27942](https://github.com/hivecommons/hive/issues/27942)).

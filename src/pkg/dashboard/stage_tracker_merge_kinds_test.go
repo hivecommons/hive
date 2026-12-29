@@ -85,3 +85,26 @@ func TestSetMergeKindsReadsTheHead(t *testing.T) {
 		}
 	}
 }
+
+// The waiver Copilot PR Automation posts on every [bot] author says nothing
+// about the commits a forward-merge carries (hivecommons/hive#27970). Seen
+// on hivecommons/hive#27877: DCO action_required beside this status.
+func TestSetMergeKindsIgnoresTheCopilotSignOffWaiver(t *testing.T) {
+	ci := &github.PRCIActivity{Head: "abc", Checks: []github.PRActivityCheck{
+		{Name: "DCO", State: "completed", Conclusion: "action_required"},
+		{Name: "dco", State: "completed", Conclusion: "success", Kind: "commit_status", Description: "DCO waived for Copilot"},
+	}}
+	pr := github.PullRequest{HeadRef: "sync/v6-to-v7", HeadSHA: "abc"}
+	var it StageTrackerItem
+	stageTrackerSetMergeKinds(&it, pr, ci, nil, "h1", stagelabels.Record{})
+	if !it.forwardMerge || !it.signOffRed {
+		t.Fatalf("forwardMerge=%v signOffRed=%v, want both", it.forwardMerge, it.signOffRed)
+	}
+
+	// The waiver with no failed sign-off beside it is not a red one.
+	ci.Checks = ci.Checks[1:]
+	stageTrackerSetMergeKinds(&it, pr, ci, nil, "h1", stagelabels.Record{})
+	if it.signOffRed {
+		t.Fatal("signOffRed = true with only the waiver on the head")
+	}
+}

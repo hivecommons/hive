@@ -7237,7 +7237,7 @@
                     },
                     "tokens": {
                       "type": "object",
-                      "description": "dashboard.FrontendTokens — the status-embedded token rollup (lookbackHours, sessions, totals, byAgent, byModel, byAgentModel). This is a DIFFERENT shape from GET /api/tokens, which returns tokens.AggregateSummary with snake_case keys."
+                      "description": "dashboard.FrontendTokens — the status-embedded token rollup (lookbackHours, sessions, totals, byAgent, byModel, byAgentModel, and coinsByAgent: agent name to the Bobcoins bobshell recorded, present only when there are any). This is a DIFFERENT shape from GET /api/tokens, which returns tokens.AggregateSummary with snake_case keys."
                     },
                     "budget": {
                       "type": "object",
@@ -8564,6 +8564,13 @@
                     },
                     "session_count": {
                       "type": "integer"
+                    },
+                    "bob_recorded_coins": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "number"
+                      },
+                      "description": "Agent name to the Bobcoins bobshell 2.x recorded in its task store. Omitted when there are none; these carry no token counts."
                     },
                     "status": {
                       "type": "string",
@@ -40906,6 +40913,50 @@
                       "items": {
                         "type": "object"
                       }
+                    },
+                    "tree_runs": {
+                      "type": "array",
+                      "description": "One row per backend saying which session trees ccusage read. trees is trees_scanned plus trees_failed plus trees_not_finished; complete is true only when every tree was read.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "backend": { "type": "string" },
+                          "trees": { "type": "integer" },
+                          "trees_scanned": { "type": "integer" },
+                          "trees_failed": { "type": "integer" },
+                          "trees_not_finished": { "type": "integer" },
+                          "runs_as_owner": {
+                            "type": "integer",
+                            "description": "Runs started as the tree's owner rather than as the hive server."
+                          },
+                          "runs_network_isolated": {
+                            "type": "integer",
+                            "description": "How many of runs_as_owner had no network."
+                          },
+                          "complete": { "type": "boolean" },
+                          "incomplete_reason": {
+                            "type": "string",
+                            "enum": ["trees_failed", "budget_spent", "version_check", "layout", "settings_changed"]
+                          },
+                          "failures": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "tree": {
+                                  "type": "string",
+                                  "description": "The agent owning the tree, or shared."
+                                },
+                                "reason": {
+                                  "type": "string",
+                                  "enum": ["unreadable", "start_failed", "exit", "timeout", "output_limit", "unparseable", "mismatch"]
+                                },
+                                "detail": { "type": "string" }
+                              }
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 }
@@ -44784,6 +44835,129 @@
           },
           "400": {
             "description": "Bad owner/repo/number"
+          }
+        }
+      }
+    },
+    "/api/repos/{owner}/{repo}/items/{number}/provenance": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Where an item came from: who opened it and who has been on it",
+        "description": "Fills the activity monitor's provenance icon. The *Let hive decide* plan carries the same two fields from the same function. Reads the hive's own records (review receipts, rework runs, the claim ledger and the board) and makes no GitHub request.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The item's provenance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "opened": {
+                      "type": "object",
+                      "description": "Who opened the item, from the board's row; absent when the board does not list it. Fields that are not known are absent.",
+                      "properties": {
+                        "by": {
+                          "type": "string",
+                          "description": "The login that opened it"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "description": "Who that is",
+                          "enum": [
+                            "human",
+                            "clanker",
+                            "hive"
+                          ]
+                        },
+                        "agent": {
+                          "type": "string",
+                          "description": "The hive agent that opened it"
+                        },
+                        "model": {
+                          "type": "string",
+                          "description": "The model that agent recorded"
+                        },
+                        "at": {
+                          "type": "string",
+                          "description": "When it was opened",
+                          "format": "date-time"
+                        }
+                      }
+                    },
+                    "clankers": {
+                      "type": "array",
+                      "description": "Everyone the hive recorded working on the item, one entry each with their last action, newest first",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "login": {
+                            "type": "string"
+                          },
+                          "contributorId": {
+                            "type": "string"
+                          },
+                          "initials": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "description": "The review perspective or pipeline role"
+                          },
+                          "action": {
+                            "type": "string",
+                            "enum": [
+                              "reviewed",
+                              "fixed",
+                              "claimed"
+                            ]
+                          },
+                          "head": {
+                            "type": "string",
+                            "description": "The commit the action was on, short form"
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "count": {
+                            "type": "integer",
+                            "description": "How many actions they have on the item"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

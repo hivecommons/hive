@@ -695,7 +695,8 @@ offers, in ONE order:
   refusal, an in-flight hold, a merged or open covering pull request, issue
   churn, a dependency block, a workflow label, an owner-grace window or a
   contribute filter is reported withheld rather than offered; the claim also
-  runs the live forge cover read an issue-lane claim makes.
+  runs both live forge reads an issue-lane claim makes, the cover read and then
+  the unfinished-draft read.
 
 The same fix-queue sources (`fix_ci`, `fix_review`) still reach the lane
 through the nudge/reroute path; a PR that is both a board row and a queued fix
@@ -1535,19 +1536,19 @@ nothing to GitHub: the verdict goes to the hive. So the farm starts a reviewer
 agent without the machine's or pod's GitHub login
 ([#27876](https://github.com/hivecommons/hive/issues/27876)). The turn gets its
 own `gh` config and token cache, no `GH_TOKEN`, `GITHUB_TOKEN`,
-`HIVE_GITHUB_TOKEN` or SSH agent, no `git` credential helper or auth header from
-git config, and `git@` and `ssh://` GitHub URLs are read as `https://`. Scanner
+`HIVE_GITHUB_TOKEN`, SSH agent or askpass program, no `git` credential helper,
+auth header or token-carrying `insteadOf` rule from git config, and `git@` and
+`ssh://` GitHub URLs are read as `https://`. Scanner
 turns push, so they keep the login, and the
 [brokered worker](clanker-isolation.md#the-brokered-reviewer-worker) holds no
 credential to begin with.
 
 - **Default: no login.** `gh` calls fail, and the prompt says so. The hive
-  commands the prompt names still work where the reviewer token is at
-  `~/.config/hive/reviewer-token`, and a public repository can still be
-  cloned over `https://` and read from the public API without a login. A farm
-  pod mounts its token elsewhere and the turn is not told where, so a pod
-  needs the next setting: without it the turn can neither read the PR nor
-  deliver its verdict.
+  commands the prompt names still work: the turn is told which file holds the
+  worker's token, wherever it is mounted
+  ([#27875](https://github.com/hivecommons/hive/issues/27875)). A public
+  repository can still be cloned over `https://` and read from the public API
+  without a login.
 - **With `HIVE_REVIEW_TURN_TOKEN_FILE`.** The turn's `gh`, `git` and hive
   commands use that token. Create a fine-grained token with read access only,
   signed in as the same login (the hive matches a verdict to its reviewer by
@@ -1555,10 +1556,11 @@ credential to begin with.
   missing, unreadable or empty stops the worker (and `start` refuses); the farm
   never falls back to the worker's own login.
 
-This takes the login away from what the agent's tools pick up by themselves; it
-is not a sandbox. A process of the same user can still open a token file, an
-SSH key or `~/.netrc` on disk, so make the farm's own token read-only as well,
-or use the brokered worker. A backend that signed in to its model through
+This takes the login away from what the agent's `gh` and `git` pick up from the
+environment and git config; it is not a sandbox. `git` still reads `~/.netrc`
+by itself, and a process of the same user can open a token file (without the
+setting above, the turn is told where the farm's own one is) or an SSH key. So
+make the farm's own token read-only as well, or use the brokered worker. A backend that signed in to its model through
 `GITHUB_TOKEN` or `gh`'s stored login no longer can in a reviewer turn: give
 Copilot `COPILOT_GITHUB_TOKEN` or run `copilot login`.
 
@@ -1675,6 +1677,15 @@ under one login are two workers.
   A failed read does not refuse the claim: the ladder has already judged the
   issue, and the worker checks cover once more before it opens a pull request
   (below).
+- **An unfinished hive draft refuses the claim.** When the claim ledger records
+  an open draft or do-not-merge pull request for the issue, the hub then applies
+  the relay hand-out's unfinished-draft rule. A draft another worker is
+  finishing, an ended hive task's unfinished draft, a contributor fork's draft
+  the hive may still take over, or a pull request that cannot be read answers
+  `not_in_lane` with `withheld_reason: live_gate`. A lane claim carries no
+  instruction to finish a draft; that is a relay's task. A repository on
+  another forge has no draft to read. The listing does not apply this rule and
+  the refusal is not remembered.
 - **The listing names the holder either way.** A row for an issue a relay is
   working carries that relay in `claimed_by`: on the `withheld` row the ladder
   lists it under (`in_flight`), and, with `claim_expires_at`, on an `items` row

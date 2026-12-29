@@ -12,9 +12,13 @@
 #                                token of the same login. The turn's gh, git and
 #                                hive commands use it. Unset: no GitHub login.
 #
-# This removes the login from everything the turn's tools pick up by
-# themselves. It is not a sandbox: a process of the same user can still open a
-# credential file on disk, so the worker's own token should be read-only too.
+# This removes the login from what the turn's gh and git take from the
+# environment and from the system and user git config. It is not a sandbox:
+# git still reads ~/.netrc by itself (it has no setting to ignore it), and a
+# repository's own .git/config can hold a URL with a token in it. A process of
+# the same user can also open a credential file, including the worker's token
+# file, which the turn is told about for its hive commands unless a read-only
+# one is set. So the worker's own token should be read-only too.
 
 # Stored as the turn's "token" when there is none. gh reads the OS keyring when
 # its config names no token, so the turn's config must name one.
@@ -35,6 +39,29 @@ _review_turn_git_config() {
   export "GIT_CONFIG_KEY_${n}=$1"
   export "GIT_CONFIG_VALUE_${n}=$2"
   export GIT_CONFIG_COUNT=$((n + 1))
+}
+
+# _review_turn_git_file <out> - copy the system, user and environment
+# (GIT_CONFIG_*) git config without the entries that log git in, and make the
+# copy the only one of those git reads. No later setting overrides an insteadOf
+# rule, so one that carries a token has to be left out of the file.
+# GIT_CONFIG_GLOBAL needs git 2.32.
+_review_turn_git_file() {
+  local out="$1" scope entry key value
+  : >"$out" || return 1
+  while IFS= read -r -d '' scope && IFS= read -r -d '' entry; do
+    [[ "$scope" == system || "$scope" == global || "$scope" == command ]] || continue
+    key="${entry%%$'\n'*}"
+    value=true
+    [[ "$entry" != *$'\n'* ]] || value="${entry#*$'\n'}"
+    case "$key" in
+      include.* | includeif.* | credential.* | core.askpass | http.*extraheader) continue ;;
+      url.*://*@*) continue ;;
+    esac
+    git config -f "$out" --add "$key" "$value" || return 1
+  done < <(git config --list --show-scope --includes -z 2>/dev/null)
+  export GIT_CONFIG_GLOBAL="$out" GIT_CONFIG_NOSYSTEM=1
+  unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
 }
 
 # review_turn_env <dir> - rewrite THIS process's environment for one review
@@ -61,7 +88,7 @@ review_turn_env() {
   # COPILOT_GITHUB_TOKEN stays on purpose: a copilot backend signs in to its
   # model with it, and agent-env-scrub.sh drops it from the agent's commands.
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN \
-    GITHUB_PAT HIVE_GITHUB_TOKEN SSH_AUTH_SOCK
+    GITHUB_PAT HIVE_GITHUB_TOKEN SSH_AUTH_SOCK GIT_ASKPASS SSH_ASKPASS
   export GH_CONFIG_DIR="$dir/gh"
   export GH_PROMPT_DISABLED=1
   # The gh wrapper and git-credential-hive.sh read this file, and a set path
@@ -69,8 +96,11 @@ review_turn_env() {
   export HIVE_AGENT_TOKEN_CACHE="$dir/token"
   export GIT_TERMINAL_PROMPT=0
   export GIT_SSH_COMMAND=false
+  _review_turn_git_file "$dir/gitconfig" || return 1
 
-  # Empty values clear the helpers and headers that git config files added.
+  # Empty values clear the helpers, headers and askpass program that a
+  # repository's own config added.
+  _review_turn_git_config core.askPass ""
   _review_turn_git_config credential.helper ""
   _review_turn_git_config http.extraheader ""
   # git takes a header from the narrowest matching http.<url> key, so the host

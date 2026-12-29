@@ -72,7 +72,9 @@
 #   HIVE_REVIEW_TURN_TOKEN_FILE     optional file holding a READ-ONLY GitHub
 #                                   token of the same login, for the reviewer
 #                                   agent's gh, git and hive commands. Unset,
-#                                   a reviewer turn has no GitHub login at all
+#                                   a reviewer turn's gh and git have no GitHub
+#                                   login, and its hive commands read the
+#                                   worker's token file
 #                                   (bin/lib/review-turn-env.sh)
 #   HIVE_REVIEWER_FARM_WORKERS      number of workers (default 5)
 #   HIVE_REVIEWER_FARM_ROLE         reviewer (default) or scanner; `start`
@@ -1273,6 +1275,19 @@ read_scanner_turn_outcome() {
   esac
 }
 
+# turn_token_file <worker-id> prints the file a reviewer turn reads its token
+# from: the worker's own token file, or, when the worker was given the token
+# itself, a private copy under the state directory (removed in cleanup_worker).
+turn_token_file() {
+  local copy="$STATE/turn-token-$1"
+  if [[ -z "${HIVE_REVIEWER_TOKEN:-}" ]]; then
+    printf '%s' "${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}"
+    return
+  fi
+  ( umask 077 && printf '%s' "$HIVE_REVIEWER_TOKEN" >"$copy" )
+  printf '%s' "$copy"
+}
+
 run_review() {
   local repo="$1" number="$2" sha="$3" title="$4" url="$5" source="$6" id="${7:-${WORKER_ID:-}}" prompt
   # A scanner turn's structured outcome (superseded / no_work_needed, for a
@@ -1317,6 +1332,18 @@ run_review() {
   # by an earlier turn must never count for this one. A scanner turn writes
   # nothing here — its result lands on the forge — so worker_once reads the
   # log for the reviewer role only.
+  # A reviewer turn's own commands (hive-pr-read.sh, hive-review-verdict.sh)
+  # read the token from a file. The environment never carries the token, but it
+  # must name the file: with the path stripped the commands looked only in
+  # ~/.config/hive/reviewer-token, and a worker whose token is mounted
+  # elsewhere (every generated pod) reviewed in full and could deliver nothing.
+  # A scanner turn has no such command and gets no path. A configured
+  # read-only token (HIVE_REVIEW_TURN_TOKEN_FILE) is named instead of the
+  # worker's own.
+  local -a token_env=(-u HIVE_REVIEWER_TOKEN_FILE)
+  if [[ "$ROLE" != "scanner" ]] && ! clanker_broker_enabled; then
+    token_env=("HIVE_REVIEWER_TOKEN_FILE=${HIVE_REVIEW_TURN_TOKEN_FILE:-$(turn_token_file "$id")}")
+  fi
   export HIVE_REVIEW_DELIVERY_LOG="$(review_delivery_log "$id")"
   mkdir -p "$(dirname "$HIVE_REVIEW_DELIVERY_LOG")"
   : >"$HIVE_REVIEW_DELIVERY_LOG"
@@ -1334,12 +1361,8 @@ run_review() {
   # (stop_agent). stdin is passed through as the foreground agent had it.
   local rc=0
   AGENT_PID=""
-  local turn_env=(-u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE
-    -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE)
-  # The read-only token is the one token a turn may be handed by name.
-  if (( read_only )) && [[ -n "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
-    turn_env+=("HIVE_REVIEWER_TOKEN_FILE=$HIVE_REVIEW_TURN_TOKEN_FILE")
-  fi
+  local turn_env=(-u HIVE_REVIEWER_TOKEN
+    -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE "${token_env[@]}")
   local agent_cmd
   if [[ -n "${HIVE_REVIEWER_FARM_AGENT_CMD:-}" ]]; then
     agent_cmd=("$HIVE_REVIEWER_FARM_AGENT_CMD" "$prompt")
@@ -1727,8 +1750,9 @@ worker_once() {
   presence_beat "$wid"
 
   if [[ -n "$RENEW_PID" ]]; then
-    kill "$RENEW_PID" 2>/dev/null || true
-    wait "$RENEW_PID" 2>/dev/null || true
+    if kill "$RENEW_PID" 2>/dev/null; then
+      wait "$RENEW_PID" 2>/dev/null || true
+    fi
     RENEW_PID=""
   fi
 
@@ -1868,8 +1892,9 @@ cleanup_worker() {
   local had_presence="${PRESENCE_PID:-}"
   stop_presence_loop
   if [[ -n "${RENEW_PID:-}" ]]; then
-    kill "$RENEW_PID" 2>/dev/null || true
-    wait "$RENEW_PID" 2>/dev/null || true
+    if kill "$RENEW_PID" 2>/dev/null; then
+      wait "$RENEW_PID" 2>/dev/null || true
+    fi
     RENEW_PID=""
   fi
   stop_agent
@@ -1887,7 +1912,7 @@ cleanup_worker() {
   CURRENT_REPO=""
   CURRENT_NUMBER=""
   CURRENT_HUB_CLAIMED=0
-  rm -f "${WORKER_PID_FILE:-}" 2>/dev/null || true
+  rm -f "${WORKER_PID_FILE:-}" "$STATE/turn-token-${WORKER_ID:-unknown}" 2>/dev/null || true
 }
 
 # The hive's word for a review claim it ended because a new commit replaced the

@@ -209,8 +209,10 @@ func TestRequestedChangesOnTrackerRow(t *testing.T) {
 		t.Fatalf("trusted contributor: %+v", row)
 	}
 	resp.Items[0].RequestedChanges[0].Partial = true
-	server.stageTrackerApplyAskPolicy(resp)
-	if row.Outcome.Ask != string(askpolicy.AskPRHiveMayNotMerge) || !row.Outcome.Temporary {
+	// The whole build: an ask stands only on a row drawn with its buttons.
+	server.stageTrackerApplyConsistency(resp)
+	row = resp.Items[0].Simple
+	if !row.NeedsDecision || row.Outcome.Ask != string(askpolicy.AskPRHiveMayNotMerge) || !row.Outcome.Temporary {
 		t.Fatalf("a partial read must keep the re-review ask: %+v", row)
 	}
 	resp.Items[0].RequestedChanges[1].Done = false
