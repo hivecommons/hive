@@ -110,11 +110,14 @@ func (cl SharedCICluster) key() string {
 
 // SharedCIClusters groups red PRs by repository and failing check and keeps
 // each group of at least minPRs PRs that share one failure signature, plus
-// every tripped red-main fact. repoKey normalizes a PR's repo to "owner/repo"
-// (facts are keyed that way). A failing check that only refuses fork PRs
-// (ForkGuardChecksFor) is not counted: it is red on every fork PR by design.
-// The result is sorted by PR count, then repo and check, so a capped pass
-// handles the widest failure first.
+// every tripped red-main fact. A group whose check is also red on its PRs'
+// base branch (BaseRedChecks) is kept with fewer PRs too — one is enough,
+// since the base itself proves the failure is shared — and dedupes into the
+// same tracker as the threshold and red-main paths. repoKey normalizes a PR's
+// repo to "owner/repo" (facts are keyed that way). A failing check that only
+// refuses fork PRs (ForkGuardChecksFor) is not counted: it is red on every
+// fork PR by design. The result is sorted by PR count, then repo and check,
+// so a capped pass handles the widest failure first.
 func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey func(string) string, minPRs int) []SharedCICluster {
 	if minPRs < 2 {
 		minPRs = 2
@@ -178,7 +181,10 @@ func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey
 	}
 	var out []SharedCICluster
 	for _, cl := range byKey {
-		if len(cl.PRs) >= minPRs && sharedCISignatureShared(*cl, sigPRs, minPRs) {
+		// A base-red check is shared on the base's own evidence: one PR is
+		// enough and no signature agreement is required, exactly as for a
+		// tripped red-main fact.
+		if len(cl.PRs) >= minPRs && sharedCISignatureShared(*cl, sigPRs, minPRs) || cl.BaseRed {
 			out = append(out, *cl)
 		}
 	}
@@ -282,6 +288,10 @@ func RenderSharedCIIssueBody(cl SharedCICluster) string {
 			fmt.Fprintf(&b, " (%s failing it now)", sharedCIIssuePRCount(n))
 		}
 		b.WriteString(". The hive opened this issue so the failure is looked at once, here, instead of once per pull request.\n\n")
+	case cl.BaseRed:
+		fmt.Fprintf(&b, "**Summary:** The `%s` check is red on the base branch, so pull requests opened against it are "+
+			"red too (%s failing it now). The hive opened this issue so the failure is looked at once, here, instead of "+
+			"once per pull request.\n\n", cl.Check, sharedCIIssuePRCount(len(cl.PRs)))
 	default:
 		fmt.Fprintf(&b, "**Summary:** The `%s` check is failing on %s in %s at the same time. "+
 			"When one check fails on this many pull requests, the cause is usually shared (the base branch, a workflow, "+
