@@ -2,6 +2,7 @@ package claims
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -824,5 +825,29 @@ func TestLedgerRecordsClaimTimesInUTC(t *testing.T) {
 	}
 	if _, offset := p.Claims[0].ExpiresAt.Zone(); offset != 0 {
 		t.Errorf("persisted expires_at zone offset = %d, want 0", offset)
+	}
+}
+
+func TestClaim_SkipAdmissionRecordsWithoutCheckButKeepsRank(t *testing.T) {
+	l, err := New("", DefaultPolicy(), Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.SetAdmissionCheck(func(Request) (string, error) { return "", errors.New("forge unreachable") })
+	req := Request{Repo: "o/r", Issue: 1, Holder: "w", HolderID: "id", Kind: KindContributor}
+	if _, err := l.Claim(req); err == nil {
+		t.Fatal("the failing check did not fail the claim")
+	}
+	req.SkipAdmission = true
+	if res, err := l.Claim(req); err != nil || res.Outcome != OutcomeClaimed {
+		t.Fatalf("unchecked claim: %+v %v", res, err)
+	}
+	// A person's claim still wins over a contributor's.
+	if _, err := l.Claim(Request{Repo: "o/r", Issue: 2, Holder: "alice", Kind: KindHuman}); err != nil {
+		t.Fatal(err)
+	}
+	req.Issue = 2
+	if res, _ := l.Claim(req); res.Outcome == OutcomeClaimed || res.Outcome == OutcomeTakenOver {
+		t.Fatalf("a contributor displaced a person: %+v", res)
 	}
 }

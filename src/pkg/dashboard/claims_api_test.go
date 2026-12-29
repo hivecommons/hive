@@ -598,9 +598,13 @@ func TestClaims_MissingClaimRecoveryLogsOutcome(t *testing.T) {
 	}
 	l.SetAdmissionCheck(func(claims.Request) (string, error) { return "", errRateLimited })
 	hub.renewClaimForLease(identityOf(conn), repo, issue)
-	if got := logs.String(); !strings.Contains(got, `level=WARN msg="[claims] contributor claim not recorded"`) ||
-		strings.Count(got, "level=WARN") != 1 || strings.Contains(got, "claim restored") {
-		t.Fatalf("failed recovery should emit only its failure warning, got %s", got)
+	// An unreadable forge no longer loses the claim (hivecommons/hive#28202).
+	if got := logs.String(); !strings.Contains(got, `level=WARN msg="[claims] contributor claim recorded without admission check"`) ||
+		strings.Count(got, "level=WARN") != 1 || !strings.Contains(got, "claim restored") {
+		t.Fatalf("unchecked recovery should warn once and restore the claim, got %s", got)
+	}
+	if _, ok, err := l.Release(repo, issue, "worker", claims.KindContributor, "task failed"); !ok || err != nil {
+		t.Fatalf("release: ok=%v err=%v", ok, err)
 	}
 
 	logs.Reset()
