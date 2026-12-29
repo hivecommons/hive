@@ -35,7 +35,7 @@ assert.ok(pop.indexOf('No other agent in this hive takes issues like this.') < 0
 assert.ok(pop.indexOf('>Open on GitHub ↗</button>') >= 0, pop);
 assert.ok(pop.indexOf('>More ⋯</button>') >= 0, 'More is always present, so every action stays reachable: ' + pop);
 // Details carries the stage, markers and policy text, collapsed.
-assert.ok(pop.indexOf('<details class="ham-decision-details"><summary>Details</summary>') >= 0, pop);
+assert.ok(pop.indexOf('<details class="ham-decision-details" data-keep="decision:o/r#61"><summary>Details</summary>') >= 0, pop);
 assert.ok(pop.indexOf('<dt>Stage</dt><dd>010</dd>') >= 0, pop);
 assert.ok(pop.indexOf('<dt>Policy</dt><dd>Nothing picks it up until a person acts.</dd>') >= 0, pop);
 // A lead action is the main action, drawn first.
