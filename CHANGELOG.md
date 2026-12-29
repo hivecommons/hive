@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.470.1)
+
+### Changed
+
+- The "Connected contributor agents" card on Operations now shows each person's busy and open relays as "10/37" and the total of busy relays on the line above, so you can see who is working without hovering over each name ([#28097](https://github.com/hivecommons/hive/issues/28097)).
+
+### Fixed
+
+- When a worker reported an issue as blocked on a step the hive takes itself, the hive took the step and lifted the block, but kept the old report. The issue was not offered to anyone and was then parked for a person. The report now ends with the step ([#28042](https://github.com/hivecommons/hive/issues/28042)).
+- Contribute hub `Close` now drains the activity feed's in-flight asynchronous saves before returning. A feed append's fire-and-forget save could still be writing into the contributors directory after the hub closed, which raced directory teardown and surfaced as dashboard test flakes (`TempDir RemoveAll cleanup: directory not empty`). Closes the CI failure seen on hivecommons/hive#28092.
+- An agent whose tmux session check could not run (for example because the host briefly could not start a process) is no longer reported as "agent tmux session missing" and restarted; it is checked again on the next pass, and recovery is tried only after the check has failed for 10 minutes ([#28115](https://github.com/hivecommons/hive/issues/28115)).
+- The public `/contribute` page now drops unreachable hives even when the Commons hub restarts between reachability checks ([#28124](https://github.com/hivecommons/hive/issues/28124)).
+- An enabled `otel:`/`tracing:` block now also arms the supervised `crux serve` sidecar child, not just the hive process (#28137). Hive passes the endpoint, headers, insecure flag and sample ratio to the child as the standard `OTEL_EXPORTER_OTLP_*` / `OTEL_TRACES_SAMPLER` environment its SDK reads, so the child's `crux.serve.*` metrics and spans finally reach the collector the operator already chose; `service_name` stays unforwarded (logged) so the child's telemetry remains distinguishable, and `CRUX_SUPERVISE=external` deployments still configure the env vars themselves.
+- `clanker-run.sh` could at random miss a role's cached lane, ask the hive again and, if that read failed, start the wrong entry point. The cache is now read reliably ([#28200](https://github.com/hivecommons/hive/issues/28200)).
+
 ## 2026-12-29 (v6.470.0)
 
 ### Added
