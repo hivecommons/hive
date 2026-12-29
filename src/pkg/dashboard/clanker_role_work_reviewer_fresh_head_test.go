@@ -203,6 +203,8 @@ func TestReviewerLaneKeepsTheSnapshotHeadWhenTheStoreIsNotNewer(t *testing.T) {
 // The claim path agrees with the listing: a refreshed head is claimable.
 func TestClaimInTheLaneTakesARefreshedHead(t *testing.T) {
 	s := freshHeadTestServer(t, time.Time{})
+	// The default waits for the new head's checks; this test is about the head.
+	s.deps.Config.Review.SpareCIPending = config.SpareCIPendingAlways
 	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", admissionReviewer,
 		map[string]any{"role": "reviewer", "repo": "myorg/repo1", "number": freshHeadPRReviewedOld, "instance": "w1"})
 	if rec.Code != http.StatusOK {
