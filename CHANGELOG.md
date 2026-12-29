@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.461.1)
+
+### Fixed
+
+- A merge train now holds only pull requests that wait to merge, led by the one ready longest, and a ready one no longer waits behind one back in CI; its hover lists the files exactly its members share, so the PR overlap report above the monitor is gone and its measured line is in Throughput. A pull request whose CI GitHub holds reads "CI · held": the hive starts it for a trusted author whose change touches no workflow or sensitive file, and otherwise asks with an "Allow CI to run" button. What you expand on the dashboard stays open when the page refreshes (#27841).
+- An agent that edits its own pull request's body with `gh pr edit` no longer removes the hive signature line: the proxy now looks the author up with the caller's credential (hivecommons/hive#27867).
+- A push by one of the hive's own agents to the draft pull request for an issue now counts as work, so the issue is no longer marked `needs-human` after two claims that each moved the draft (hivecommons/hive#27872).
+
 ## 2026-12-29 (v6.461.0)
 
 ### Added
