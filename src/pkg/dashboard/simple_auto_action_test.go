@@ -182,6 +182,30 @@ func TestHiveAsksWhenOnlyARerunItMayNotDoWouldHelp(t *testing.T) {
 	}
 }
 
+// A cancelled check gave no verdict, so there is nothing to push: the owner is
+// asked, and no worker is sent to "make CI green".
+func TestHiveDoesNotSendAWorkerForACancelledCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name, state string
+		checks      map[string]string
+		asks        bool
+	}{
+		{"only a cancelled check", "unstable", map[string]string{"branch-protection": "cancelled"}, true},
+		{"a failed check beside it", "unstable", map[string]string{"branch-protection": "cancelled", "unit": "failure"}, false},
+		{"only a failed check", "unstable", map[string]string{"unit": "failure"}, false},
+		{"cancelled and conflicting", "dirty", map[string]string{"branch-protection": "cancelled"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAutoActionFixture(t, &repoItemDecisionMock{prMergeState: tc.state, prChecks: tc.checks})
+			f.sweep()
+			posted, asked := f.decisions()
+			if asked != tc.asks || (len(posted) == 0) != tc.asks {
+				t.Fatalf("asked the owner = %v, decision comments = %v, want asked = %v", asked, posted, tc.asks)
+			}
+		})
+	}
+}
+
 // A conflict the workers could not resolve goes back to be rebased.
 func TestHiveSendsBackToRebaseInsteadOfAsking(t *testing.T) {
 	f := newAutoActionFixture(t, &repoItemDecisionMock{prMergeState: "dirty"})

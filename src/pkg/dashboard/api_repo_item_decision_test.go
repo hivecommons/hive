@@ -60,6 +60,9 @@ type repoItemDecisionMock struct {
 	// ci/test: a failing sign-off and one that has not concluded.
 	prDCORed     bool
 	prDCOPending bool
+	// prChecks, when set, is PR #8's head: no commit status, and one completed
+	// check run per entry, name to conclusion.
+	prChecks map[string]string
 	// priorComments are the comment bodies GET /comments lists (a prior
 	// delegated decision makes a repeat click a no-op).
 	priorComments []string
@@ -245,6 +248,8 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 			_, _ = io.WriteString(w, `{"id":1,"state":"APPROVED"}`)
 		case r.Method == http.MethodGet && strings.HasSuffix(path, "/commits/feedfacefeedfacefeedfacefeedfacefeedface/status"):
 			switch {
+			case m.prChecks != nil:
+				_, _ = io.WriteString(w, `{"state":"pending","statuses":[]}`)
 			case m.prRedCI:
 				_, _ = io.WriteString(w, `{"state":"failure","statuses":[{"context":"ci/test","state":"failure"}]}`)
 			case m.prNoCI:
@@ -266,6 +271,14 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 				m.checkRunsFailures--
 				w.WriteHeader(http.StatusInternalServerError)
 				_, _ = io.WriteString(w, `[]`)
+				return
+			}
+			if m.prChecks != nil {
+				runs := []map[string]any{}
+				for name, conclusion := range m.prChecks {
+					runs = append(runs, map[string]any{"id": len(runs) + 1, "name": name, "status": "completed", "conclusion": conclusion})
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "check_runs": runs})
 				return
 			}
 			_, _ = io.WriteString(w, `{"total_count":0,"check_runs":[]}`)

@@ -1,0 +1,1 @@
+- A pull request whose only red check was cancelled could be sent back to a worker to "make CI green", although there was nothing to push. The hive now asks the owner instead, who can re-run the check ([#28134](https://github.com/hivecommons/hive/issues/28134)).
