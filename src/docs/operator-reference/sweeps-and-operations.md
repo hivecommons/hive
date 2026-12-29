@@ -494,7 +494,10 @@ governor's own snapshot every ~15 minutes:
   a roll-up check such as `test` or `coverage` that is red because each PR
   fails a different shard or test is several PR-local failures, not one
   shared incident. When fewer than `min_prs` PRs have an annotation to
-  compare, the check-name rule stands. A red-main fact always files.
+  compare, the check-name rule stands. A red-main fact always files, and so
+  does a check red on the PRs' base branch (`BaseRedChecks`): the base's own
+  red run proves the failure is shared, so no signature agreement is
+  required.
 - A PR cluster must last 30 minutes before an issue is filed, so a burst of
   runner errors that clears on the next run files nothing. A red-main check
   is filed at once: the breaker already waited.
