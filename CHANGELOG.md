@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.460.5)
+
+### Changed
+
+- With `decisions.one_rule.mode: enforce`, a pull request handed to the adjudicator now wears `hive/adjudicating` and is called stuck only after the ruling leaves it where it is, and two parks on a decision the rule asks nobody about are no longer written. The one-time upgrade sweep can now release a pull request's stale park as well as an issue's, once it has read its CI, reviews and author ([#27747](https://github.com/hivecommons/hive/issues/27747)).
+- A review now starts only when the pull request's required checks have finished and none failed, for the hive's own reviewers and for ClankeR reviewers alike: `review.spare_ci_pending` defaults to `never` and also governs the reviewer lane and relay offers, which had ignored it. A head whose checks are running is listed as `review_checks_running` and is not counted as review demand, and a new commit during a ClankeR review ends that review. The wait ends after `review.checks_max_wait` (2 hours), so a check that never reports cannot keep a pull request from review. A hive that wants the earlier behaviour sets `review.spare_ci_pending: always` ([#27819](https://github.com/hivecommons/hive/issues/27819)).
+
+### Fixed
+
+- In the simple workflow, a pull request whose only problem is a change request is no longer handed to a worker while other reviewers are still reading the same commit. It is offered when all have answered, or 10 minutes after the last answer, so one fix covers all findings. A conflict or a failing check is still handed out at once (hivecommons/hive#27782).
+- A restart shortly after GitHub's hourly reset no longer slows every GitHub call for ten minutes while the budget is nearly full; relays were refused all work in that time, because the checks before a hand-out timed out ([#27824](https://github.com/hivecommons/hive/issues/27824)).
+- A paused repository's issues are no longer handed to contributor relays, and the review backlog block sweep no longer writes to it: relay selection, webhook re-reads and the sweep now honor the pause ([#27856](https://github.com/hivecommons/hive/issues/27856)).
+
 ## 2026-12-29 (v6.460.4)
 
 ### Fixed

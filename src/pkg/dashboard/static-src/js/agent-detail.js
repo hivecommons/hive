@@ -156,6 +156,7 @@
     }
     function openAgentCollapsedTile(name) {
       if (!name) return;
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) { oneSectionOpenAgent(name, true); return; }
       _ocSelectedAgent = name;
       history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#' + name) : '#' + name);
       ocStopPanePoll();
@@ -281,6 +282,7 @@
       showToast(`${source} hides ${label}. Showing it for this session.`, 'info', opts);
     }
     function ocNavigate(section, skipScroll) {
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) { oneSectionNavigate(section); return; }
       section = dashboardAliasSectionId(section);
       if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
       if (dashboardFeatureSectionHidden(section)) return;
@@ -477,7 +479,8 @@
 
     function ocScrollToAgentDetail(behavior) {
       const detail = document.getElementById('oc-agent-detail');
-      if (!detail) return;
+      // One section at a time: the agent is the page, already at its top.
+      if (!detail || (typeof oneSectionActive === 'function' && oneSectionActive())) return;
       const mode = behavior || 'smooth';
       const targetY = () => Math.max(0, detail.getBoundingClientRect().top + window.scrollY - OC_TOPBAR_HEIGHT);
       // Hand the detail to the settle helper as its anchor. captureScrollAnchor
@@ -497,6 +500,10 @@
     }
 
     function ocSelectAgent(name) {
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) {
+        if (name) oneSectionOpenAgent(name, true); else ocNavigate('agents-section');
+        return;
+      }
       _ocSelectedAgent = name;
       history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash(name ? '#' + name : '') : (name ? '#' + name : location.pathname));
       document.querySelectorAll('.oc-nav-item').forEach(i => i.classList.remove('active'));

@@ -1144,7 +1144,7 @@
         ? `<table class="hv-upstream-watch-table">${head}<tbody>${open.map(row).join('')}</tbody></table>`
         : `<div>${cand.last_run_at ? 'No open upstream candidates.' : 'Not checked yet — the next watch pass scans the merged fix PRs.'}</div>`);
       const recent = (Array.isArray(cand.recent) ? cand.recent : []).filter(it => !(it.status === 'candidate' && it.labeled));
-      if (recent.length) parts.push(`<details><summary>Recent checks (${recent.length})</summary><table class="hv-upstream-watch-table">${head}<tbody>${recent.map(row).join('')}</tbody></table></details>`);
+      if (recent.length) parts.push(`<details data-keep="upstream-watch:recent"><summary>Recent checks (${recent.length})</summary><table class="hv-upstream-watch-table">${head}<tbody>${recent.map(row).join('')}</tbody></table></details>`);
       return parts.join('');
     }
 

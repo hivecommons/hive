@@ -124,7 +124,9 @@ func stageTrackerMidFlightFor(it StageTrackerItem) *StageTrackerMidFlight {
 // report on its head: running, queued, or required checks not yet reported
 // — unless every pending check is stuck.
 func stageTrackerCIMidFlight(ci *StageTrackerActivity) bool {
-	if ci == nil {
+	if ci == nil || (ci.HeldRuns != nil && ci.HeldRuns.Asks) {
+		// Runs a person must allow do not finish on their own: that person is
+		// asked now.
 		return false
 	}
 	if len(ci.ChecksStuck) > 0 && len(ci.ChecksPending) <= len(ci.ChecksStuck) {

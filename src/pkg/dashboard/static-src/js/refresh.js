@@ -930,6 +930,7 @@
       dashboardRenderSection('swarm', ['repos-section'], () => renderSwarm(data.swarm || {}), data);
       var reposBadge = document.getElementById('repos-sidebar-badge');
       if (reposBadge) setSidebarCountBadge(reposBadge, (data.repos || []).length, (data.repos || []).length + ' repositories');
+      if (typeof oneSectionCounts === 'function') oneSectionCounts(data);
       renderPlatform(data.platform || null);
       if (!dashboardWarmupHoldSection('hive-advice', data)) dashboardRenderSection('hive-advice', ['advisory-section'], () => renderHiveAdvice(data.hiveAdvice || null), data);
       if (!dashboardWarmupHoldSection('fleet-report', data)) dashboardRenderSection('fleet-report', ['advisory-section'], () => renderFleetReport(data.fleetReport || null), data);
@@ -956,6 +957,9 @@
       const compactBtn = document.getElementById('agents-compact-all-btn');
       if (compactBtn) compactBtn.textContent = localStorage.getItem(ALL_AGENTS_COMPACT_KEY) === '1' ? '⊞ Expand All' : '⊟ Compact All';
       updateACMMBadge(data.acmmLevel || 0, data.acmmPackAgents || null);
+      // One section at a time: js/one-section.js has opened the page the
+      // address names and keeps its place.
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) _ocViewRestored = true;
       if (!_ocViewRestored) {
         _ocViewRestored = true;
         if (_ocSelectedAgent) {

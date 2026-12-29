@@ -43,9 +43,9 @@
         return;
       }
       stageTrackerTrainPopClose(false);
-      const m = _stageTrackerMergeTrainModes.find(e => stageTrackerMergeTrainKey(e) === key) || null;
+      const { m, train } = stageTrackerMergeTrainByKey(key);
       const tpl = document.createElement('template');
-      tpl.innerHTML = stageTrackerMergeTrainPopHtml(m);
+      tpl.innerHTML = stageTrackerMergeTrainPopHtml(m, train);
       const el = tpl.content.firstElementChild;
       document.body.appendChild(el);
       const r = trigger.getBoundingClientRect(), gap = STAGE_TRACKER_TRAIN_POP_MARGIN;

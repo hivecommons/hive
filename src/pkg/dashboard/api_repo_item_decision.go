@@ -86,6 +86,9 @@ const (
 	// tick once CI is green (soak and the self-merge ban still apply).
 	repoItemDecisionMergeNow   = "merge-now"
 	repoItemDecisionQueueMerge = "queue-merge"
+	// allow-ci approves the workflow runs GitHub holds on the head the row
+	// showed (Head, required). It approves and merges nothing.
+	repoItemDecisionAllowCI = "allow-ci"
 	// re-author is the operator's explicit choice, offered on a 090 PR
 	// whose head cannot merge as-is (unsigned commits → DCO), to have the
 	// hive re-home the commits on a hive-owned branch and open a
@@ -108,6 +111,7 @@ const (
 	auditRepoItemDecisionClose      = "repo_item_decision_close"
 	auditRepoItemDecisionAdopt      = "repo_item_decision_adopt"
 	auditRepoItemDecisionMerge      = "repo_item_decision_merge"
+	auditRepoItemDecisionAllowCI    = "repo_item_decision_allow_ci"
 	auditRepoItemDecisionQueue      = "repo_item_decision_queue_merge"
 
 	// repoItemDecisionAdoptMarker opens the attributed note an Adopt
@@ -155,7 +159,7 @@ type repoItemDecisionRequest struct {
 	// Head with decision "merge-now" is the PR head SHA the row showed when
 	// the operator clicked (StageTrackerItem.Head). When set, merge-now refuses
 	// a pull request whose head is no longer this one. Optional: "" skips only
-	// that comparison.
+	// that comparison. With decision "allow-ci" it is required.
 	Head string `json:"head,omitempty"`
 	// Chosen is the preview button the operator pressed. The handler does
 	// not act on it: recordOperatorAction reads it from the same body for
@@ -799,6 +803,12 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		s.audit.LogRecord(user, auditRepoItemDecisionAdopt, auditDetail("repo", repoFull, "number", numStr, "type", itemType, "label", delegatedecision.LabelAdoptSupersede, "decision", decision), "", repoFull, number)
 		jsonResponse(w, repoItemDecisionResponse{OK: true, Repo: repoFull, Number: number, Decision: decision, Status: "adoption-queued", Label: delegatedecision.LabelAdoptSupersede,
 			Result: repoItemDecisionResult(repoFull, number, itemType, decision, comment, "", delegatedecision.LabelAdoptSupersede, nil)})
+	case repoItemDecisionAllowCI:
+		if itemType != "pr" {
+			jsonError(w, "allow-ci applies to pull requests", http.StatusBadRequest)
+			return
+		}
+		s.handlePullRequestAllowCI(ctx, w, repoFull, number, user, strings.TrimSpace(body.Head))
 	case repoItemDecisionMergeNow, repoItemDecisionQueueMerge:
 		if itemType != "pr" {
 			jsonError(w, decision+" applies to pull requests", http.StatusBadRequest)
@@ -810,7 +820,7 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 		s.handlePullRequestMergeDecision(ctx, w, repoFull, number, user, s.dashboardActorFromRequest(r), decision, comment, strings.TrimSpace(body.Head))
 	default:
-		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, release-filed-for-help, give-back-to-agents, adopt, reroute, release-queue, re-author, merge-now or queue-merge", http.StatusBadRequest)
+		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, release-filed-for-help, give-back-to-agents, adopt, reroute, release-queue, re-author, allow-ci, merge-now or queue-merge", http.StatusBadRequest)
 	}
 }
 

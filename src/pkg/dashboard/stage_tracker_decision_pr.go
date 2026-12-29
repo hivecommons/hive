@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/rebasemerge"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
@@ -227,9 +228,8 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	case runsHeld:
 		// GitHub holds the head's workflow runs and the hive's approval
 		// policy did not approve them: a person reviews the change and
-		// lets them run. An Approve here admits this head, which the
-		// approval sweep honours when workflow auto-approval is on.
-		d.Question = "GitHub is holding " + decisionHeldRunsWords(heldRuns) + at + " for a maintainer's approval, and the hive does not approve them on its own. Review the change, then Approve here (this admits the head, and the hive approves its runs) or click Approve and run on GitHub, or close it?"
+		// lets them run. Allowing CI approves no merge.
+		d.Question = askpolicy.ReasonRunApproval + " GitHub is holding " + decisionHeldRunsWords(heldRuns) + at + " for a maintainer's approval. " + askpolicy.LabelAllowCI + " here, or click Approve and run on GitHub, or close it."
 	case forkGuarded:
 		// The guard's own message says what a maintainer does: some repos
 		// run or admit the check for the head, others want the branch in
@@ -313,7 +313,10 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	case forkGuarded:
 		d.Blocker = "Neither the author nor the hive can make CI run for this fork PR."
 	case runsHeld:
-		d.Blocker = "No required check can report until the held workflow runs are approved. The hive will not update the branch meanwhile: a new head's runs would be held again."
+		if held := stageTrackerHeldCI(it); held != nil && held.Asks {
+			d.Blocker = held.Facts + " "
+		}
+		d.Blocker += "No required check can report until the held workflow runs are approved. The hive will not update the branch meanwhile: a new head's runs would be held again."
 	case botOptionalRed:
 		d.Blocker = "The check `" + botOptionalRedCheck + "` is red" + at + ". The base branch does not require it, but this PR needs a person to merge it, the merge-request relay refuses a PR with any failed check, and the bot that opened this PR rewrites its branch, so no fix is pushed here."
 		approveOK, approveWhy = false, "Approving does not clear the red check. Merge it yourself on GitHub to take it as is."
@@ -360,6 +363,13 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		decisionOption(decisionActionCloseSuperseded, "Close as superseded", true, ""),
 		decisionOption(decisionActionCloseWontfix, "Close as won't fix", true, ""),
 		decisionHoldOption(held),
+	}
+	if runsHeld {
+		// The one answer the head needs now; approving its merge comes when
+		// its checks and review are done.
+		allow := decisionOption(decisionActionAllowCI, askpolicy.LabelAllowCI, true, "")
+		allow.Consequence = "GitHub runs this head's workflows with the repository's CI rights; nothing is approved or merged"
+		d.Options[0], d.Options[1] = allow, d.Options[0]
 	}
 	// A red contributor PR that lands in the decision park has no adopt path
 	// today: adoption is only a 074 action. When adoption is on, the
