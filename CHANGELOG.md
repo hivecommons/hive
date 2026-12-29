@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.461.1)
+
+### Fixed
+
+- A merge train now holds only pull requests that wait to merge, led by the one ready longest, and a ready one no longer waits behind one back in CI; its hover lists the files exactly its members share, so the PR overlap report above the monitor is gone and its measured line is in Throughput. A pull request whose CI GitHub holds reads "CI · held": the hive starts it for a trusted author whose change touches no workflow or sensitive file, and otherwise asks with an "Allow CI to run" button. What you expand on the dashboard stays open when the page refreshes (#27841).
+- An agent that edits its own pull request's body with `gh pr edit` no longer removes the hive signature line: the proxy now looks the author up with the caller's credential (hivecommons/hive#27867).
+- A push by one of the hive's own agents to the draft pull request for an issue now counts as work, so the issue is no longer marked `needs-human` after two claims that each moved the draft (hivecommons/hive#27872).
+
+## 2026-12-29 (v6.461.0)
+
+### Added
+
+- The dashboard can show one section at a time, chosen from the left menu, instead of one long page, with a small Overview page to start from. Turn it on with the switch in the page header or in **Settings → Appearance → Dashboard layout**; it is kept per browser and off by default ([#27845](https://github.com/hivecommons/hive/issues/27845)).
+
+### Fixed
+
+- The `acme-dns` manifests for the hub wildcard certificate now start and get a public address on a real cluster ([#18524](https://github.com/hivecommons/hive/issues/18524)). The first live run found four faults: the image name was ambiguous to the node runtime, knotd had no writable `/tmp`, the network load balancer needs an explicit subnet, and the cloud controller refuses to manage firewall rules for a UDP Service. The runbook now opens port 53 with a dedicated network security group and generates the TSIG key inside the cluster.
+- 🐛 **ClankeR isolation: four gaps found by running it on a live cluster** ([#26332](https://github.com/hivecommons/hive/issues/26332)). The brokered worker's default agent command was denied its tools, so its review was not delivered; the generated task pod now runs it without permission prompts. The credential broker can now reach its https upstreams through a proxy (`HIVE_BROKER_HTTPS_PROXY`); before, it ignored every proxy setting and could not work on a network that requires one. The isolation manifests accept an existing ServiceAccount (`HIVE_K8S_SERVICE_ACCOUNT`), without which OpenShift refuses their pods. The egress probe no longer counts a host name that does not resolve as proof that the network policy holds. The new settings are off by default, and `just contribute-k8s` without isolation emits what it did before.
+
+## 2026-12-29 (v6.460.5)
+
+### Changed
+
+- With `decisions.one_rule.mode: enforce`, a pull request handed to the adjudicator now wears `hive/adjudicating` and is called stuck only after the ruling leaves it where it is, and two parks on a decision the rule asks nobody about are no longer written. The one-time upgrade sweep can now release a pull request's stale park as well as an issue's, once it has read its CI, reviews and author ([#27747](https://github.com/hivecommons/hive/issues/27747)).
+- A review now starts only when the pull request's required checks have finished and none failed, for the hive's own reviewers and for ClankeR reviewers alike: `review.spare_ci_pending` defaults to `never` and also governs the reviewer lane and relay offers, which had ignored it. A head whose checks are running is listed as `review_checks_running` and is not counted as review demand, and a new commit during a ClankeR review ends that review. The wait ends after `review.checks_max_wait` (2 hours), so a check that never reports cannot keep a pull request from review. A hive that wants the earlier behaviour sets `review.spare_ci_pending: always` ([#27819](https://github.com/hivecommons/hive/issues/27819)).
+
+### Fixed
+
+- In the simple workflow, a pull request whose only problem is a change request is no longer handed to a worker while other reviewers are still reading the same commit. It is offered when all have answered, or 10 minutes after the last answer, so one fix covers all findings. A conflict or a failing check is still handed out at once (hivecommons/hive#27782).
+- A restart shortly after GitHub's hourly reset no longer slows every GitHub call for ten minutes while the budget is nearly full; relays were refused all work in that time, because the checks before a hand-out timed out ([#27824](https://github.com/hivecommons/hive/issues/27824)).
+- A paused repository's issues are no longer handed to contributor relays, and the review backlog block sweep no longer writes to it: relay selection, webhook re-reads and the sweep now honor the pause ([#27856](https://github.com/hivecommons/hive/issues/27856)).
+
 ## 2026-12-29 (v6.460.4)
 
 ### Fixed

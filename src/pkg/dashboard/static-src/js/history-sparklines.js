@@ -40,7 +40,12 @@
           Object.prototype.hasOwnProperty.call(DASHBOARD_TASK_SECTIONS, entry.key)) {
         return dashboardScheduleWork(entry.key, entry.fn);
       }
-      return entry.fn();
+      // One section at a time: a timer of a section that is not on screen
+      // waits; the section loads afresh when it is shown (js/one-section.js).
+      if (typeof oneSectionHoldsTimer === 'function' && oneSectionHoldsTimer(entry.key)) return undefined;
+      const ran = entry.fn();
+      if (typeof oneSectionRan === 'function') Promise.resolve(ran).then(() => oneSectionRan(entry.key), () => oneSectionRan(entry.key));
+      return ran;
     }
     document.addEventListener('visibilitychange', () => {
       for (const [key, entry] of Object.entries(DASHBOARD_INTERVALS)) {

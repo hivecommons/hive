@@ -100,7 +100,7 @@ const pop = stageTrackerDecisionPopHtml(pr, stageTrackerDecisionOptions(pr, ctx)
 assert.ok(pop.indexOf('role="dialog"') >= 0 && pop.indexOf('aria-label="Needs human on o/r#7"') >= 0, pop);
 assert.ok(pop.indexOf('o/r#7 · Raise retries') >= 0, pop);
 const at = s => { const i = pop.indexOf(s); assert.ok(i >= 0, 'missing ' + s + ' in ' + pop); return i; };
-const iW = at('Why Hive is waiting'), iQ = at('Should the retry budget go to 5?'), iC = at('What you can do'), iA = at('ham-decision-acts'), iD = at('<details class="ham-decision-details"><summary>Details</summary>'), iB = at('needs a new commit'), iS = at('Merge gate — tip');
+const iW = at('Why Hive is waiting'), iQ = at('Should the retry budget go to 5?'), iC = at('What you can do'), iA = at('ham-decision-acts'), iD = at('<details class="ham-decision-details" data-keep="decision:o/r#7"><summary>Details</summary>'), iB = at('needs a new commit'), iS = at('Merge gate — tip');
 assert.ok(iW < iQ && iQ < iC && iC < iA && iA < iD && iD < iB && iB < iS, [iW, iQ, iC, iA, iD, iB, iS].join(','));
 // Buttons: the main action (first the viewer may take), the GitHub link,
 // and "More ⋯" — always present, so every action stays reachable even when

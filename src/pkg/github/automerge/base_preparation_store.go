@@ -45,6 +45,10 @@ type preparationCandidate struct {
 	// arrival order.
 	Created  time.Time `json:"created,omitempty"`
 	Priority int       `json:"priority,omitempty"`
+	// Ready is when the pull request first asked for the slot at Head, which a
+	// lane does only once it is ready: the member that has been ready longest
+	// leads (hivecommons/hive#27841). It outlives an expired ticket.
+	Ready time.Time `json:"ready,omitempty"`
 	// Passed counts the pull requests outside this front's train that
 	// merged while it held the slot with its refresh landed, each of which
 	// sent it back for another refresh, and PassedAt is when the last one
@@ -69,6 +73,15 @@ type preparationAttempt struct {
 	Base              string    `json:"base"`
 	At                time.Time `json:"at"`
 	AuthoritativeBase bool      `json:"authoritative_base,omitempty"`
+	// Landed is the head this refresh made, once a pass verified it: CI on it
+	// is the front's own re-check before it merges.
+	Landed string `json:"landed,omitempty"`
+}
+
+// preparationReady is since when a pull request has been ready at Head.
+type preparationReady struct {
+	Head  string    `json:"head"`
+	Since time.Time `json:"since"`
 }
 
 type basePreparation struct {
@@ -84,6 +97,27 @@ type basePreparation struct {
 	Parallel []preparationCandidate `json:"parallel,omitempty"`
 	// Yields are the recent yields by pull request number.
 	Yields map[int]preparationYield `json:"yields,omitempty"`
+	// ReadySince is when each member became ready, by pull request number.
+	ReadySince map[int]preparationReady `json:"ready_since,omitempty"`
+}
+
+// noteReady returns since when number has been ready at head, starting the
+// clock on a head not seen before, and forgets members not seen for
+// preparationYieldMemory.
+func (st *basePreparation) noteReady(number int, head string, now time.Time) time.Time {
+	for n, r := range st.ReadySince {
+		if n != number && now.Sub(r.Since) >= preparationYieldMemory {
+			delete(st.ReadySince, n)
+		}
+	}
+	if r, ok := st.ReadySince[number]; ok && r.Head == head {
+		return r.Since
+	}
+	if st.ReadySince == nil {
+		st.ReadySince = map[int]preparationReady{}
+	}
+	st.ReadySince[number] = preparationReady{Head: head, Since: now}
+	return now
 }
 
 // front returns the refresh-slot record number holds, as the first front or
