@@ -80,6 +80,18 @@ func TestSimpleParkIsLiftedWhenItsFindingIsGone(t *testing.T) {
 			_ = repoItemDecisionChangeRequests().Record(review.HumanChangeRequest{Repo: "myorg/repo1", Number: 7, HeadSHA: parkedHead,
 				Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: "maintainer", Body: "rename it", RecordedAt: lift305StallAt.Add(-time.Hour)})
 		}, 0},
+		{"same head, a check is red", func(p *settledPark) {
+			p.it.Head, p.it.CIActivity.Head = parkedHead, parkedHead
+			p.pr = listedHead(parkedHead, "failure", []string{"unit"}, map[string]string{"unit": "failure"})
+		}, 0},
+		{"same head, the branch conflicts", func(p *settledPark) {
+			p.it.Head, p.it.CIActivity.Head, p.pr = parkedHead, parkedHead, listedHead(parkedHead, "failure", nil, green)
+			p.pr.MergeableState = "dirty"
+		}, 0},
+		{"a worker already reported on the new head", func(p *settledPark) {
+			p.pr = listedHead(movedHead, "failure", []string{"unit"}, map[string]string{"unit": "failure"})
+			p.report = &clankerLaneNoWork{HeadSHA: movedHead, Outcome: clankerLaneOutcomeUnmoved, Asked: true}
+		}, 0},
 		{"a person labeled needs-human again", func(p *settledPark) {
 			p.forge.timeline = []map[string]any{labeled("maintainer", "User", time.Hour)}
 		}, 0},
@@ -88,20 +100,22 @@ func TestSimpleParkIsLiftedWhenItsFindingIsGone(t *testing.T) {
 		}, 0},
 		{"needs-human was never the hive's", func(p *settledPark) { p.rec.StallAction = "" }, 0},
 		{"another reason of the stall ledger", func(p *settledPark) { p.rec.StallReason = "ci-in-flight:unit" }, 0},
+		// A new head with work left on it is a worker's or the review's, not a
+		// person's: the question was about the old one.
 		{"a check is red", func(p *settledPark) {
 			p.pr = listedHead(movedHead, "failure", []string{"unit"}, map[string]string{"unit": "failure"})
-		}, 0},
+		}, 1},
 		{"a check was cancelled", func(p *settledPark) {
 			p.pr = listedHead(movedHead, "failure", nil, map[string]string{"unit": "success", "semgrep": "cancelled"})
-		}, 0},
-		{"CI still runs", func(p *settledPark) { p.pr.CIChecksRunning = true }, 0},
-		{"the branch conflicts", func(p *settledPark) { p.pr.MergeableState = "dirty" }, 0},
+		}, 1},
+		{"CI still runs", func(p *settledPark) { p.pr.CIChecksRunning = true }, 1},
+		{"the branch conflicts", func(p *settledPark) { p.pr.MergeableState = "dirty" }, 1},
 		{"a reviewer asks for changes", func(p *settledPark) {
 			p.pr.Protection = &ghpkg.ProtectionFacts{ChangesRequestedBy: []string{"maintainer"}}
-		}, 0},
+		}, 1},
 		{"the hive review asks for changes", func(p *settledPark) {
 			p.it.ReviewActivity = &StageTrackerActivity{Head: movedHead, State: "changes_requested"}
-		}, 0},
+		}, 1},
 		{"a review perspective asks a person", func(p *settledPark) {
 			p.it.ReviewActivity = &StageTrackerActivity{Head: movedHead, Perspectives: []StageTrackerPerspective{{Name: "security", Verdict: "requires_human"}}}
 		}, 0},

@@ -613,6 +613,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		finish(&it, liveLabels, stageTrackerPRStage(labelStage(pr.Labels)), rec, ok, pr.Draft)
 		it.WorkflowPath = stageTrackerWorkflowPathHeld(it.Reason, rec, ok)
+		s.stageTrackerSetNeedsHumanMark(&it)
 		stageTrackerSetFinisher(&it, decisions, pr.Draft)
 		stageTrackerSetCIReportingStalled(&it, decisions)
 		stageTrackerSetHiveFixStalled(&it, decisions)

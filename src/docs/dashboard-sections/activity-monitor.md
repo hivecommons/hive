@@ -463,7 +463,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   | An issue parked for direction | *The issue is parked for your direction.* |
   | A blocked issue | what it waits for, in the hive's own sentence (*Waiting for you: create the certificate.*) |
   | The issue the pull request closes is held, or the one it works on is parked | *The issue it closes is on hold: #N.* / *The issue it works on waits for a decision: #N.* |
-  | `needs-human` put on by a person | *Somebody marked it needs-human.* |
+  | `needs-human` | who put it on: *The hive's loop guard marked it needs-human: workers could not move it.* / *The hive's adjudicator handed it to a person.* / *One of the hive's agents marked it needs-human.* / *sam marked it needs-human.*, and *It is marked needs-human.* until the hive has read who ([#28265](https://github.com/hivecommons/hive/issues/28265)) |
   | The commit sign-off check (`hive-signoff-attribution`) | *The commit sign-off check needs your call.* |
   | A review with no usable verdict (`review-gate:*`) | *The review left no verdict the hive can use.* |
   | A filed-for-help park | *Its issue was filed for outside help.* |
@@ -478,6 +478,8 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
 
   A head that cannot merge (it conflicts, a check is red, or its review asked for changes) never offers **Approve and merge**;
   when it asks at all it reads *PR in progress · stuck: needs you*.
+  A pull request the loop guard parked on an earlier commit asks nothing while its new head is rebased, fixed, checked or reviewed.
+  If the label is still on when that review is finished, it asks then ([#28265](https://github.com/hivecommons/hive/issues/28265)).
   When the review's question names one other person, the pill is a grey *Waiting for sam* with nothing to press;
   that person sees the ask, and so does everybody once three days have passed.
   A browser signed in without a GitHub login sees the ask too.

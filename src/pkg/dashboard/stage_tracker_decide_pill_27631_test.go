@@ -216,6 +216,11 @@ func TestStageTrackerAskingRowsShareOneGrammar(t *testing.T) {
 			Options: []StageTrackerDecisionOption{decisionOption(decisionActionApprove, "Approve", true, "")}}
 		return it
 	}
+	marked := func(m needsHumanMark, labels ...string) StageTrackerItem {
+		it := parked(simpleReasonNeedsHumanLabel)
+		it.Labels, it.needsHumanMark = append([]string{"needs-human"}, labels...), &m
+		return it
+	}
 	by := func(author, reason string) StageTrackerItem {
 		it := parked(reason)
 		it.Author = author
@@ -250,7 +255,11 @@ func TestStageTrackerAskingRowsShareOneGrammar(t *testing.T) {
 		{"a path longer than the line", deep, simpleFactPassed, ""},
 		{"a hold on the issue it closes", parked("linked-issue:hold:#27491:blocked"), simpleFactPassed, "The issue it closes is on hold: #27491."},
 		{"a park on the issue it works on", parked("linked-issue:needs-decision:#12:needs-human"), simpleFactPassed, "The issue it works on waits for a decision: #12."},
-		{"the needs-human label", parked(simpleReasonNeedsHumanLabel), simpleFactPassed, simpleWhyNeedsHuman},
+		{"the needs-human label, not read yet", parked(simpleReasonNeedsHumanLabel), simpleFactPassed, "It is marked needs-human."},
+		{"needs-human from the loop guard", marked(needsHumanMark{Head: consistencyHead}), simpleFactPassed, "The hive's loop guard marked it needs-human: workers could not move it."},
+		{"needs-human from a person", marked(needsHumanMark{By: "sam"}), simpleFactPassed, "sam marked it needs-human."},
+		{"needs-human from an agent", marked(needsHumanMark{}), simpleFactPassed, "One of the hive's agents marked it needs-human."},
+		{"handed off by the adjudicator", marked(needsHumanMark{Head: consistencyHead}, ownershipLabelReviewerHandoff), simpleFactPassed, "The hive's adjudicator handed it to a person."},
 		{"the sign-off check, before any review", notReviewed, simpleFactStuck, simpleWhySignOff},
 		{"no review verdict", parked("review-gate:no-review-bundle"), simpleFactPassed, simpleWhyNoVerdict},
 		{"a trusted author who cannot write to the repository", by("sam", humanNeedReasonAuthorPermission), simpleFactPassed, "sam has no write access to this repo: approve it to merge."},

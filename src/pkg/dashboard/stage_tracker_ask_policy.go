@@ -538,7 +538,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		reason := strings.TrimSpace(it.Reason)
 		// A review verdict's reason is read from the review itself, above,
 		// where the perspective that asked is known.
-		if reason != stagelabels.LaneReasonReviewerQuestion {
+		if reason != stagelabels.LaneReasonReviewerQuestion && !(reason == simpleReasonNeedsHumanLabel && it.guardParkOfOldHead() && !f.ReviewFinished) {
 			f = askpolicy.ApplyReason(f, reason)
 		}
 	}
