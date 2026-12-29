@@ -537,7 +537,7 @@
             showResult('Network error: ' + e.message, false);
           }
         };
-        overlay.querySelector('#litellm-setup-endpoint').focus();
+        overlay.querySelector('#litellm-setup-endpoint').focus({ preventScroll: true });
       });
     }
 

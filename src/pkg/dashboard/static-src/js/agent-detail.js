@@ -109,7 +109,9 @@
       // scrollIntoView honours the section's scroll-margin-top (sticky
       // navbar offset); the settle loop only needs the raw Y to detect drift.
       const targetY = () => el.getBoundingClientRect().top + window.scrollY;
-      ocSettleScroll(targetY, () => el.scrollIntoView({ block: 'start', behavior: 'smooth' }), OC_NAV_SETTLE_MS, el);
+      // Instant: a smooth scroll that a re-render interrupts stops short, and
+      // the reader has to click again.
+      ocSettleScroll(targetY, () => el.scrollIntoView({ block: 'start', behavior: 'instant' }), OC_NAV_SETTLE_MS, el);
       el.classList.remove('anchor-highlight');
       void el.offsetWidth;
       el.classList.add('anchor-highlight');
@@ -277,6 +279,9 @@
       const expanded = navPeekExpand(section);
       const revealed = ocEnsureSectionVisibleForNav(section);
       if (!skipScroll) {
+        // Its own scroll box first, at once: a caller that goes on to an item
+        // inside the section does so after this.
+        if (typeof sectionToTop === 'function') sectionToTop(document.getElementById(section));
         const affectedSections = [];
         if (restored && previousPeekSection) affectedSections.push(previousPeekSection);
         if (expanded) affectedSections.push(section);

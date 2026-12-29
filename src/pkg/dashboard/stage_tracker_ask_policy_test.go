@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/review"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
@@ -160,6 +161,43 @@ func ruleOnApply(items ...StageTrackerItem) StageTrackerResponse {
 	resp := StageTrackerResponse{Items: items}
 	(&Server{deps: &Dependencies{Config: testConfigForAskPolicy()}}).stageTrackerApplyConsistency(&resp)
 	return resp
+}
+
+func TestRequestedChangesOnTrackerRow(t *testing.T) {
+	it := consistencyPR(trackerNumberReviewed, "passing", reviewStateApproved)
+	it.ChangesRequestedBy = []string{"amy"}
+	it.changesRequestedOnOlderCommit = true
+	it.MergeBlocker = &StageTrackerMergeBlocker{Kind: mergeBlockerChanges}
+	it.Simple = &StageTrackerSimple{Stage: simpleStageReview, Fact: simpleFactFixPushed, NeedsDecision: true}
+	it.RequestedChanges = review.RequestedChanges{
+		{Point: "Keep the error", Done: true, Evidence: "retry.go:10"},
+		{Point: "Add a test", Done: true, Evidence: "retry_test.go:13"},
+	}
+	cfg := testConfigForAskPolicy()
+	enabled := true
+	cfg.Decisions.OneRule.DismissStaleChangeRequest = &enabled
+	server := &Server{deps: &Dependencies{Config: cfg}}
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{it}}
+	server.stageTrackerApplyAskPolicy(resp)
+	row := resp.Items[0].Simple
+	if row.RequestedChanges != "2 of 2 requested changes done" || row.Outcome.Ask != string(askpolicy.AskPRUntrustedAuthor) || row.Fact != simpleFactPassed {
+		t.Fatalf("outside contributor: %+v", row)
+	}
+	resp.Items[0].hiveAuthored = true
+	server.stageTrackerApplyAskPolicy(resp)
+	if row.NeedsDecision || row.Outcome.Step != string(askpolicy.StepDismissStaleReview) {
+		t.Fatalf("trusted contributor: %+v", row)
+	}
+	resp.Items[0].RequestedChanges[0].Partial = true
+	server.stageTrackerApplyAskPolicy(resp)
+	if row.Outcome.Ask != string(askpolicy.AskPRHiveMayNotMerge) || !row.Outcome.Temporary {
+		t.Fatalf("a partial read must keep the re-review ask: %+v", row)
+	}
+	resp.Items[0].RequestedChanges[1].Done = false
+	server.stageTrackerApplyAskPolicy(resp)
+	if row.RequestedChanges != "1 of 2 requested changes done" || row.NeedsDecision || row.Outcome.Step != string(askpolicy.StepSendToFixLane) {
+		t.Fatalf("outstanding request: %+v", row)
+	}
 }
 
 // TestPullRequestRowsUnderTheRule: what the rule answers for a pull request

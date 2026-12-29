@@ -258,7 +258,7 @@
         row.innerHTML = `<label style="display:flex;align-items:center;gap:var(--sp-4);cursor:pointer;font-weight:600;font-size:0.8rem"><input type="checkbox" class="rv-perspective-on" checked data-change-action="gh91"><code>${esc(name)}</code> <span style="font-size:var(--fs-xs);color:var(--muted);font-weight:400">custom</span><button type="button" class="hv-btn btn-secondary btn-sm btn-small btn-primary" data-action="gh93" data-arg0="${esc(name)}" data-arg-types="s">remove</button></label><textarea class="rv-perspective-focus" rows="2" style="width:100%;margin-top:var(--sp-3);font-size:0.76rem" placeholder="what should this perspective look for?" data-change-action="gh92"></textarea>`;
         anchorEl.parentElement.insertBefore(row, anchorEl);
         input.value = '';
-        row.querySelector('textarea').focus();
+        row.querySelector('textarea').focus({ preventScroll: true });
         markDirtyPerspectives();
       },
       // The recommendations block is sent to /api/config/review as ONE object,
@@ -347,7 +347,7 @@
       budgetPaceNever: function (event, A) { markDirty('budget','paceNeverOffload',this.value.split(',').map(s=>s.trim()).filter(Boolean)); },
       gh85: function (event, A) { markDirty('budget','usd',Number(this.value)); },
       gh86: function (event, A) { markDirty('budget','coinBudget',Number(this.value)); },
-      gh87: function (event, A) { const id=this.value==='coins'?'gov-budget-coin':'gov-budget-usd'; const el=document.getElementById(id); if(el) el.focus(); },
+      gh87: function (event, A) { const id=this.value==='coins'?'gov-budget-coin':'gov-budget-usd'; const el=document.getElementById(id); if(el) el.focus({ preventScroll: true }); },
       gh48: function (event, A) { markDirty('sensing','ttlSeconds',Number(this.value)); },
       gh49: function (event, A) { markDirty('sensing','pullbackSeconds',Number(this.value)); },
       gh50: function (event, A) { markDirty('logging','maxSizeMB',Number(this.value)); },

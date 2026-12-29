@@ -464,13 +464,13 @@
       if (!nodes.length) return;
       const first = nodes[0];
       const last = nodes[nodes.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus({ preventScroll: true }); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus({ preventScroll: true }); }
     }
 
     function nousFocusExperimentQuestion() {
       const q = document.getElementById('nous-ne-question');
-      if (q) q.focus();
+      if (q) q.focus({ preventScroll: true });
     }
 
     // Only one add/edit dialog at a time: a second trigger while one is open
@@ -514,7 +514,7 @@
       if (overlay) overlay.remove();
       let target = returnFocus && returnFocus.isConnected ? returnFocus : null;
       if (!target) target = editId ? document.querySelector(`.nous-exp-icon-edit[data-arg0="${editId}"]`) : document.querySelector('[data-action="nousOpenNewExperiment"]');
-      if (target && typeof target.focus === 'function') target.focus();
+      if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
     }
 
     function nousSetExperimentDialogPending(pending) {

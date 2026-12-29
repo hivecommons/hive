@@ -1,0 +1,1 @@
+- A row reads "Claimed" only when somebody is seen working on the issue: a claim just handed out, with no worker on it yet, reads "Claimed · waiting" without a face, one that showed no work inside its window reads "Actionable · releasing", and a stuck issue never reads "Claimed" ([#27807](https://github.com/hivecommons/hive/issues/27807)).

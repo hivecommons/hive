@@ -3,6 +3,7 @@ package review
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -438,7 +439,7 @@ func TestPlanDispatchAnsweredHeadsOnlyWhileReviewIsOff(t *testing.T) {
 		if len(plan.ReviewKicks) != 0 {
 			t.Fatalf("review kicks = %+v, want none while review dispatch is off", plan.ReviewKicks)
 		}
-		if len(plan.State.Pending) != 1 || plan.State.Pending[0] != other {
+		if len(plan.State.Pending) != 1 || !reflect.DeepEqual(plan.State.Pending[0], other) {
 			t.Fatalf("pending = %+v, want the other PR's row untouched", plan.State.Pending)
 		}
 		if len(plan.State.Human) != 1 || plan.State.Human[0] != otherHold {

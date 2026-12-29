@@ -38,6 +38,8 @@ const (
 	// StepCheckRequestedChanges checks each point of a change request against
 	// the author's push.
 	StepCheckRequestedChanges StepKind = "check-requested-changes"
+	// StepDismissStaleReview clears a verified request on a trusted head.
+	StepDismissStaleReview StepKind = "dismiss-stale-review"
 	// StepProposeChoice turns a decision policy reserves to a maintainer into
 	// a proposal with a recommendation.
 	StepProposeChoice StepKind = "propose-choice"
@@ -58,7 +60,7 @@ const (
 // StepKinds is the closed set, StepNone aside.
 var StepKinds = []StepKind{
 	StepRerunCI, StepRebase, StepAskAuthor, StepSendToFixLane, StepAdopt, StepRedispatch, StepReleaseClaim,
-	StepExtendClaim, StepOpenPRFromBranch, StepRecheckDependency, StepCheckRequestedChanges, StepProposeChoice,
+	StepExtendClaim, StepOpenPRFromBranch, StepRecheckDependency, StepCheckRequestedChanges, StepDismissStaleReview, StepProposeChoice,
 	StepCloseSuperseded, StepRetryRead, StepMerge, StepDispatch, StepWait, StepEscalate,
 }
 
@@ -145,7 +147,7 @@ func (l Limits) Of(k StepKind) (limit int, unbounded bool) {
 		return orDefault(l.Escalate, DefaultEscalateLimit), false
 	case StepRecheckDependency:
 		return orDefault(l.RecheckDependency, DefaultRecheckDependency), false
-	case StepReleaseClaim, StepOpenPRFromBranch, StepCheckRequestedChanges, StepProposeChoice, StepCloseSuperseded:
+	case StepReleaseClaim, StepOpenPRFromBranch, StepCheckRequestedChanges, StepDismissStaleReview, StepProposeChoice, StepCloseSuperseded:
 		return DefaultSingleAttempt, false
 	}
 	// A wait, the merge queue, an offer to workers and a claim extension end
@@ -293,6 +295,8 @@ func (s Settings) obstacleOfPR(f Facts) obstacle {
 		// Checks are running on the head: it is moving, whatever else is
 		// owed on it, and it is never stuck while they run.
 		return obstacle{why: whyCIRunning, steps: []StepKind{StepWait}}
+	case f.PersonChangeRequest && f.PushedSinceChangeRequest && f.RequestedChangesChecked && s.DismissStaleChangeRequest && !f.Untrusted():
+		return obstacle{why: "every requested change is done", steps: []StepKind{StepDismissStaleReview}}
 	case f.PersonChangeRequest && f.PushedSinceChangeRequest:
 		return obstacle{why: whyChangesPushed, steps: []StepKind{StepCheckRequestedChanges}}
 	case f.PersonChangeRequest:
