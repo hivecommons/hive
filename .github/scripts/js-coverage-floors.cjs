@@ -68,6 +68,8 @@ const FLOORS = {
       // which the tests reach through a spawned server and so score low here.
       // The floor follows the measured table: 71.86 / 86.45 on 2026-12-29.
       [ALL]: { line: 69, branch: 83 }, // 71.86 / 86.45
+      // Its own floor, because ALL is loose enough to hide a drop here.
+      'server.js': { line: 26, branch: 54 }, // 29.32 / 57.21
       'build-snapshot.mjs': { line: 95, branch: 69 }, // 98.35 / 72.22
       // No floor for ../bin/copilot-models.mjs: dashboard-lint.yml does not run on
       // bin/ changes, so a drop there would fail the next unrelated PR instead.
