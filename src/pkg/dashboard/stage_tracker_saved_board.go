@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // The board survives a restart (hivecommons/hive#28006).
@@ -301,17 +303,52 @@ func (s *Server) currentTrackerStatus() *StatusPayload {
 	return s.status
 }
 
+// stageTrackerWorkerConnected reports whether w, or its review, names a worker
+// by what this process hears from it now.
+func stageTrackerWorkerConnected(w *StageTrackerWork) bool {
+	return w != nil && (w.heartbeat || w.listed || stageTrackerWorkerConnected(w.Review))
+}
+
+// stageTrackerRowsNamingWorkers keys the rows of items that name a connected
+// worker: on the row itself, on a pull request nested under it, or on the item
+// it is blocked on.
+func stageTrackerRowsNamingWorkers(items []StageTrackerItem) map[string]bool {
+	own := map[string]bool{}
+	for _, it := range items {
+		if it.LiveHolder != nil || stageTrackerWorkerConnected(it.Work) {
+			own[stageTrackerItemKey(it.Repo, it.Number)] = true
+		}
+	}
+	out := maps.Clone(own)
+	for _, it := range items {
+		nested := slices.ContainsFunc(it.LinkedPRs, func(lp StageTrackerLinkedPR) bool {
+			return stageTrackerWorkerConnected(lp.Work) || own[stageTrackerItemKey(it.Repo, lp.Number)]
+		})
+		blocker := it.Simple != nil && it.Simple.blockerWork != "" && slices.ContainsFunc(stageTrackerBlockedRefs(it), func(ref github.BlockedRef) bool {
+			ref = ref.In(it.Repo)
+			return own[stageTrackerItemKey(ref.Repo, ref.Number)]
+		})
+		if nested || blocker {
+			out[stageTrackerItemKey(it.Repo, it.Number)] = true
+		}
+	}
+	return out
+}
+
 // stageTrackerRowsToSave is the rows of resp that show a status, each with the
 // age of what it relies on. A row that came from the previous process keeps
-// the times it came with. A row whose facts carry no time is not saved.
+// the times it came with. A row whose facts carry no time is not saved, and
+// neither is one that names a connected worker: a restarted hive has heard from
+// nobody, so such a row reads "checking" until it is read again.
 func stageTrackerRowsToSave(resp *StageTrackerResponse, previous map[string]stageTrackerSavedRow) []stageTrackerSavedRow {
 	f := resp.freshness
 	if f.now.IsZero() {
 		f.now = resp.GeneratedAt
 	}
 	out := make([]stageTrackerSavedRow, 0, len(resp.Items))
+	worked := stageTrackerRowsNamingWorkers(resp.Items)
 	for _, it := range resp.Items {
-		if it.Simple == nil || it.Simple.Checking || it.Simple.Unread {
+		if it.Simple == nil || it.Simple.Checking || it.Simple.Unread || worked[stageTrackerItemKey(it.Repo, it.Number)] {
 			continue
 		}
 		row := stageTrackerSavedRow{Item: it}

@@ -207,6 +207,42 @@ func TestSavedFactPastItsLimitIsNotCurrent(t *testing.T) {
 	}
 }
 
+// TestRestartForgetsConnectedWorkers: a restarted hive has heard from no
+// worker, so a pull request one was fixing or reviewing, and the issue it
+// closes, are read again instead of shown as they were.
+func TestRestartForgetsConnectedWorkers(t *testing.T) {
+	for _, tc := range []struct{ name, stage, role, kind string }{
+		{"fixing", "stage/070-fixing", "scanner", "fix-pr"},
+		{"reviewing", "stage/050-review-pending", trackerReviewPresenceRole, trackerReviewPresenceKind},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newSavedBoardFixture(t)
+			listedAt := fx.now.Add(-5 * time.Minute)
+			status := func(restoredAt time.Time) *StatusPayload {
+				out := fx.status(listedAt, restoredAt)
+				pr := out.Repos[0].OpenPrs[0].(github.PullRequest)
+				pr.Labels, pr.LinkedIssues = []string{tc.stage}, []github.PRLinkedIssue{{Number: 5}}
+				out.Repos[0].OpenPrs[0] = pr
+				return out
+			}
+			old, held := fx.server(t), status(time.Time{})
+			held.ClankerAgents = []FrontendClankerAgent{{Login: "bob", Role: tc.role,
+				Items: []FrontendClankerAgentItem{{Repo: "acme/console", Number: 9, Kind: tc.kind, State: "working", HeadSHA: savedBoardHead}}}}
+			was := fx.show(t, old, held, fx.now.Add(-30*time.Second))
+			if pr := trackerItem(t, was, "pr", 9); pr.LiveHolder == nil && (pr.Work == nil || pr.Work.Review == nil || !pr.Work.Review.Active) {
+				t.Fatalf("the worker is not on the row before the restart: %+v", pr)
+			}
+			old.flushStageTrackerBoard()
+			got := fx.show(t, fx.server(t), status(fx.now), fx.now)
+			for _, it := range got.Items {
+				if read := !it.Simple.Checking && !it.Simple.Unread; read != (it.Number == 6) {
+					t.Errorf("%s #%d shown as current = %v after the restart:\n%s", it.Kind, it.Number, read, savedBoardStates(got))
+				}
+			}
+		})
+	}
+}
+
 // TestSavedRowCurrent: each reason a saved row is not shown, and each limit.
 func TestSavedRowCurrent(t *testing.T) {
 	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
