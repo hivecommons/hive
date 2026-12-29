@@ -118617,7 +118617,7 @@ function burnAreaChart() {
       const dis = canEdit ? '' : ' disabled';
       const help = (label, text) => settingHelpMark('review-swarm', 'idle-scanners-review-reviewreviewersfleet', label, text);
       const field = (key, yamlPath, label, text, type, placeholder, argType) => `<div class="config-field"><label>${label} ${yamlHint(yamlPath)} ${help(label, text)}</label>
-              <input type="${type}"${type === 'number' ? ' min="0"' : ''} value="${esc(String(f[key] || ''))}" placeholder="${placeholder}" data-change-action="markDirtyReviewerFleet" data-arg0="${key}" data-arg-types="s,${argType}"${dis}></div>`;
+              <input type="${type}"${type === 'number' ? ' min="0"' : ''} value="${esc(String(f[key] || ''))}" placeholder="${placeholder}" data-ux-tier="advanced" data-change-action="markDirtyReviewerFleet" data-arg0="${key}" data-arg-types="s,${argType}"${dis}></div>`;
       const fields = on ? `
             <div class="config-field-row mt-3">
               ${field('min_scanners', 'review.reviewers.fleet.min_scanners', 'Scanners kept scanning', 'How many of each contributor&#39;s scanner workers are never asked to review.', 'number', '1', 'N')}
@@ -118626,7 +118626,7 @@ function burnAreaChart() {
             </div>` : '';
       return `<div id="review-reviewer-fleet" class="mt-4">
             <div class="config-toggle">
-              <div class="config-toggle-switch ${on ? 'on' : ''}${canEdit ? '' : ' disabled'}" data-action="toggleReviewerFleetEnabled" role="switch" aria-checked="${on ? 'true' : 'false'}"></div>
+              <div class="config-toggle-switch ${on ? 'on' : ''}${canEdit ? '' : ' disabled'}" data-ux-tier="advanced" data-action="toggleReviewerFleetEnabled" role="switch" aria-checked="${on ? 'true' : 'false'}"></div>
               <span class="config-toggle-label">Idle ClankeR scanners review while reviews wait ${yamlHint('review.reviewers.fleet.enabled')} ${help('Idle ClankeR scanners review while reviews wait', 'On by default. When pull requests wait and a contributor&#39;s reviewer workers are busy, that contributor&#39;s scanner workers with nothing to scan take reviews, and go back when the reviews are done. Only a contributor who holds the reviewer grant is asked. Owner only.')}</span>
             </div>${fields}
           </div>`;
