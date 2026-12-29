@@ -35,12 +35,21 @@ const forager137OptionTexts = "## The options (the owner's choice; none is taken
 
 const forager137Body = "Forager needs a permanent install source."
 
+// workerTestClient is menuTestClient with the contributor-provenance
+// predicate the worker fallback gates on: Danathar is the login the
+// forager#137 fixture's relay worker comments from.
+func workerTestClient() *Client {
+	c := menuTestClient()
+	c.SetParkTextContributor(func(login string) bool { return login == "Danathar" })
+	return c
+}
+
 // A decision names the option a contributor worker's comment offers
 // (hivecommons/hive#27810): the labels from the worker's inline "(a), (b)
 // and (c)", the worker's own "Recommended: (c)", and no trust — the options
 // are agent prose under a person's login.
 func TestIssueDecisionOptionsReadsAWorkersAsk(t *testing.T) {
-	c := menuTestClient()
+	c := workerTestClient()
 	person := &gh.User{Login: gh.Ptr("someone")}
 	comments := []*gh.IssueComment{
 		writeComment("clubanderson", "MEMBER", forager137OptionTexts),
@@ -94,7 +103,7 @@ func TestIssueDecisionOptionsReadsAWorkersAsk(t *testing.T) {
 // status comment that only mentions a recommendation nor the worker's own
 // repeat of it moves the ask past that disagreement or masks it.
 func TestIssueDecisionWorkerAskKeepsALaterDisagreement(t *testing.T) {
-	c := menuTestClient()
+	c := workerTestClient()
 	person := &gh.User{Login: gh.Ptr("someone")}
 	trailer := "\n\n-- hive: backend=copilot model=claude-opus-5.6 effort=medium\n"
 	for name, followUp := range map[string]string{
@@ -123,7 +132,7 @@ func TestIssueDecisionWorkerAskKeepsALaterDisagreement(t *testing.T) {
 // the worker's recommendation against it (hivecommons/hive#26502, on the
 // worker fallback of #27810).
 func TestIssueDecisionWorkerAskKeepsAnEarlierDisagreement(t *testing.T) {
-	c := menuTestClient()
+	c := workerTestClient()
 	person := &gh.User{Login: gh.Ptr("someone")}
 	for _, disagreement := range []string{"I recommend option B.", "I recommend (b) instead."} {
 		comments := []*gh.IssueComment{
@@ -153,7 +162,7 @@ func TestIssueDecisionWorkerAskKeepsAnEarlierDisagreement(t *testing.T) {
 // the same prose a list line would carry (the #27810 review): "pick one:
 // (a) delete the prod data, (b) keep it" is not approved on the inline form.
 func TestIssueDecisionWorkerAskInlineTextReachesTheRails(t *testing.T) {
-	c := menuTestClient()
+	c := workerTestClient()
 	person := &gh.User{Login: gh.Ptr("someone")}
 	ask := "Which install source should Forager get?\n\n" +
 		"Pick one: (a) delete the prod data, (b) keep it. Recommended: (a).\n\n" +
@@ -178,7 +187,7 @@ func TestIssueDecisionWorkerAskInlineTextReachesTheRails(t *testing.T) {
 // A park naming a single lettered option offers no choice, so the worker's
 // ask is still read; a withdrawn park takes the earlier ask with it.
 func TestIssueDecisionWorkerAskAfterHiveText(t *testing.T) {
-	c := menuTestClient()
+	c := workerTestClient()
 	person := &gh.User{Login: gh.Ptr("someone")}
 	ask := writeComment("Danathar", "COLLABORATOR", forager137WorkerAsk)
 
@@ -210,6 +219,7 @@ func TestSweepUnparkNoticeNamesClosedPRInWorkerAsk(t *testing.T) {
 	rec.register(unparkWireIssue{Number: 642, State: "closed", PullRequest: &unparkWirePRLink{URL: "https://example.com/pull/642"}})
 	c := newTestClient(t, server, "org", []string{"repo"})
 	c.SetAppBotLogin("hive[bot]")
+	c.SetParkTextContributor(func(login string) bool { return login == "Danathar" })
 
 	if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err != nil {
 		t.Fatalf("sweep: %v", err)
@@ -222,7 +232,7 @@ func TestSweepUnparkNoticeNamesClosedPRInWorkerAsk(t *testing.T) {
 // A worker that writes its options as a "(a)" list carries the summaries
 // too, untrusted like the rest of its prose.
 func TestIssueDecisionOptionsReadsAWorkersList(t *testing.T) {
-	c := menuTestClient()
+	c := workerTestClient()
 	person := &gh.User{Login: gh.Ptr("someone")}
 	ask := "Which install source should Forager get?\n\n" +
 		"(a) Submit to Flathub by hand.\n(b) The hivecommons Homebrew tap.\n(c) A Flatpak repository hosted by hivecommons.\n\n" +
@@ -241,7 +251,7 @@ func TestIssueDecisionOptionsReadsAWorkersList(t *testing.T) {
 // worker's trailer names options as a later voice at most, and the hive's
 // own text still wins over the worker's.
 func TestIssueDecisionOptionsWorkerAskIsTheWeakestSource(t *testing.T) {
-	c := menuTestClient()
+	c := workerTestClient()
 	person := &gh.User{Login: gh.Ptr("someone")}
 
 	// The option texts alone — a person's comment, no trailer — set nothing.
@@ -265,5 +275,69 @@ func TestIssueDecisionOptionsWorkerAskIsTheWeakestSource(t *testing.T) {
 	if opts, _ := c.IssueDecisionOptions(forager137Body, person,
 		[]*gh.IssueComment{writeComment("Danathar", "COLLABORATOR", prose)}); opts != nil {
 		t.Fatalf("an uncued enumeration set the options: %+v", opts)
+	}
+}
+
+// A worker is not body text alone (the #28152 review of #27810): the trailer
+// or footer must sit at the end of the comment, and the login must be
+// contributor provenance the embedder knows. A stranger can paste a trailer
+// wholesale, and a person with write access can quote-reply the worker's ask
+// — the quoted markers survive under "> " prefixes — or post through worker
+// tooling with a genuine trailer: none of these supplies options, and the
+// write-access disagreement stays the later voice #26502 mandates instead of
+// being silenced with the worker's own comments.
+func TestIssueDecisionWorkerAskNeedsAKnownWorker(t *testing.T) {
+	c := workerTestClient()
+	person := &gh.User{Login: gh.Ptr("someone")}
+	ask := writeComment("Danathar", "COLLABORATOR", forager137WorkerAsk)
+
+	// A stranger's pasted trailer does not make their comment the ask.
+	stranger := "The options are (a) mine, (b) yours.\n\nRecommended: (a).\n\n-- hive: backend=copilot model=claude-opus-5.6 effort=medium\n"
+	if opts, rec := c.IssueDecisionOptions(forager137Body, person,
+		[]*gh.IssueComment{writeComment("stranger", "NONE", stranger)}); opts != nil || rec != "" {
+		t.Errorf("a stranger's pasted trailer set the options: %+v rec=%q", opts, rec)
+	}
+
+	for name, disagree := range map[string]string{
+		"own trailer": "I recommend option B instead.\n\n-- hive: backend=copilot model=claude-opus-5.6 effort=medium\n",
+		// A selection quote of the ask's opening: the trailer and footer
+		// survive under "> " prefixes, exactly as a quote-reply keeps them.
+		"quote-reply": "> **Decision needed: which permanent install source should Forager get now?**\n" +
+			">\n" +
+			"> The options are (a), (b) and (c) in [this comment](https://github.com/hivecommons/forager/issues/137#issuecomment-1).\n" +
+			">\n" +
+			"> -- hive: backend=copilot model=claude-opus-5.6 effort=medium\n" +
+			">\n" +
+			"> ---\n" +
+			"> 🐝 **Hive Agent**: `contributor` | **SHA:** `72c365f`\n" +
+			"\n" +
+			"I recommend option B instead.",
+	} {
+		comments := []*gh.IssueComment{ask, writeComment("clubanderson", "MEMBER", disagree)}
+		if opts, rec := c.IssueDecisionOptions(forager137Body, person, comments); optionLabels(opts) != "A,B,C" || rec != "C" {
+			t.Errorf("%s: options = %+v rec=%q, want the worker's A,B,C recommending C", name, opts, rec)
+		}
+		if note := c.IssueDecisionConflictNote(forager137Body, person, comments); !strings.Contains(note, "recommends option B") {
+			t.Errorf("%s: conflict note = %q, want the maintainer's B disagreement to stay visible", name, note)
+		}
+	}
+}
+
+// A parenthesized letter that only a trailing recommendation names is a
+// reference to an option, not one (the #28152 review of #27810): "Pick one:
+// (a) do x, (b) do y. Recommended: (c)." reads as two options recommending
+// none, not three recommending a fabricated C, and B's summary stops before
+// the recommendation phrase.
+func TestParenEnumeratedOptionsSkipsATrailingRecommendation(t *testing.T) {
+	ask := "Pick one: (a) do x, (b) do y. Recommended: (c)."
+	labels, texts := parenEnumeratedOptions(ask)
+	if strings.Join(labels, ",") != "A,B" {
+		t.Fatalf("labels = %v, want A,B", labels)
+	}
+	if texts["B"] != "do y." {
+		t.Errorf("B's summary = %q, want %q", texts["B"], "do y.")
+	}
+	if got := unparkRecommendedOptionOnPhrase(ask, labels); got != "" {
+		t.Errorf("recommendation = %q, want none: (c) names no offered option", got)
 	}
 }

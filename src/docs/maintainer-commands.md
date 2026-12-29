@@ -113,10 +113,12 @@ option on a `Recommended: <letter>, because <reason>` line
 choosing), which `/hive approve` accepts; a `Recommended: (c)` that names a
 parenthesized option reads too. When neither the body nor Hive's own
 comments offer options, "Let hive decide" also reads the options a
-contributor worker's own comment offers (the `-- hive:` trailer or identity
-footer marks it), including a list written as `(a)`, `(b)`, `(c)` or named
-inline as "the options are (a), (b) and (c)" — its options carry no trust,
-so the decision names them by letter alone
+contributor worker's own comment offers (a login the hive knows as a
+contributor, marked by the `-- hive:` trailer or identity footer at the end
+of the comment — never by body text alone, so a pasted or quoted marker
+cannot speak for a worker), including a list written as `(a)`, `(b)`, `(c)`
+or named inline as "the options are (a), (b) and (c)" — its options carry
+no trust, so the decision names them by letter alone
 ([#27810](https://github.com/hivecommons/hive/issues/27810)).
 Each option bullet ends with `: <summary>`, the rest of the option's first
 line with whitespace collapsed, HTML comments and `@mentions` removed, and cut
