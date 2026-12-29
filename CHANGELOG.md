@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.469.3)
+
+### Fixed
+
+- A change request on a trusted author's own pull request is no longer proposed as "Send back to its author": the author is the owner the dialog asks, so the hive was asking the owner to approve a note to themselves. The delegate now posts the change request itself, in its own words and addressed to nobody, and records the direction for the author's own agent to carry — with the takeover clock as the fallback — never handing it to the author as their note (hivecommons/hive#27736).
+
+## 2026-12-29 (v6.469.2)
+
+### Fixed
+
+- A pull request that no worker is offered any more reads *PR in progress · stuck* with the worker's report, no longer *fix owed*, and a draft never reads *checking*. After a "nothing to change" report on a red head, the author's own relay is offered a base merge once the base has moved, which starts CI again. The hive now takes its own `needs-human` off after a "blocked" report about red checks when a new head is green. A person's claim that ran out of time is no longer started again by the old `/claim` comment or assignment it was read from ([#27998](https://github.com/hivecommons/hive/issues/27998)).
+- Warning-class events that were logged through Go's standard `log` package (config save refusals, deprecation and migration notices, Jev outage backoff, hub tunnel env guards) are now recorded at their real level through the leveled slog stream, so the fleet self-report feed and `log_read`/`/api/logs` filters set to `warn` finally see them ([hivecommons/hive#28110](https://github.com/hivecommons/hive/issues/28110)).
+
+## 2026-12-29 (v6.469.1)
+
+### Changed
+
+- **The activity monitor says what each pull request waits for and what happens next** ([#27710](https://github.com/hivecommons/hive/issues/27710)): a draft shows its checks' count, a row whose checks or review are running (or that was just pushed) is not dimmed, the hover names the next step and its time, a person's own pull request no longer shows a takeover time that will not happen, and a hive draft no worker will be offered again reads *stuck* instead of waiting on a time when the hive would look again.
+- Activity monitor: the header no longer shows the "engine" and "anomalies" badges. The stage engine's mode is in Settings, Labels, and the anomaly count is in `/api/status` and `/metrics`; `/api/stage-tracker` no longer repeats them as `engine` ([#28061](https://github.com/hivecommons/hive/issues/28061)).
+
+## 2026-12-29 (v6.469.0)
+
+### Added
+
+- Activity monitor: the title bar shows issues opened in the last hour (**Produced**), rows moving now (**Moving**) and pull requests merged in the last hour (**Merged**), each with a small history line, so an operator sees at a glance, with the section open or collapsed, whether work goes in, moves and comes out. A dot marks the gauge that is off. The window is `dashboard.stage_tracker.flow_window_m` ([#28085](https://github.com/hivecommons/hive/issues/28085)).
+
+### Fixed
+
+- The good-first-issue and first-pull-request welcome comments now link the docs on the default branch instead of the frozen v5 branch (#28050).
+- Reviewers get a pull request within seconds of it being opened, pushed to or marked ready, once its checks are green: the review queue applies the webhook re-reads instead of waiting for the next full listing. A pull request whose verdicts are all on file is no longer handed to another reviewer (hivecommons/hive#28079).
+- Pull requests are offered to reviewers as soon as their checks finish: the review queue reads the same live check results as the activity monitor instead of the last full listing, so the Clanker autoscaler sees waiting reviews sooner. One idle worker no longer stops a small pool from growing (`UTIL_SCALE_UP_IDLE_SLACK`), a pull request that a worker already holds no longer counts as waiting work, and the autoscaler's reviewer line names why the lane withholds the rest (hivecommons/hive#28031).
+
 ## 2026-12-29 (v6.468.0)
 
 ### Added

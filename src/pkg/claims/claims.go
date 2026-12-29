@@ -1178,6 +1178,14 @@ func (l *Ledger) expireLocked(now time.Time) []Claim {
 			dropped = append(dropped, c)
 			delete(l.claims, k)
 			l.endAttemptLocked(c, ReasonExpired, c.ExpiresAt)
+			if c.Kind == KindHuman {
+				// The comment, assignment or label the claim was read from
+				// is still on the issue. It was one claim, and that claim is
+				// over: without this the next claim check read it again and
+				// gave it another full TTL (hivecommons/hive#27998). A signal
+				// made after the end is a new claim.
+				l.handedBack[k] = HandedBack{Holder: c.Holder, At: c.ExpiresAt}
+			}
 		}
 	}
 	l.pruneLocked(now)

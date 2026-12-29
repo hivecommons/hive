@@ -127,11 +127,6 @@
     .ham-meta .ham-count { color: var(--muted); }
     .ham-meta .ham-updated.ham-stale { color: var(--amber); }
     .ham-meta .ham-updated .ham-poll-failing { font-weight: 600; }
-    .ham-engine { display: inline-flex; align-items: center; gap: var(--sp-2); font-family: var(--font-mono); }
-    .ham-engine > span { padding: 0 var(--sp-1); border: var(--line-width) solid var(--line-subtle); border-radius: var(--radius-sm); }
-    .ham-engine .ham-engine-mode { color: var(--muted); }
-    .ham-engine[data-mode="enforce"] .ham-engine-mode { color: var(--status-ok); }
-    .ham-engine .ham-engine-warn { color: var(--status-error); border-color: var(--status-error); }
     .ham-pager { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .ham-pager .ham-chip:disabled { opacity: 0.4; cursor: default; }
     /* The column header renders the same .ham-strip-row > .ham-strip grid the
