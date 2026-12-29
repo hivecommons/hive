@@ -1,21 +1,36 @@
-// Command hive-bob-guard enforces command deny rules for IBM Bob
-// (hivecommons/hive#24445).
+// Command hive-bob-guard enforces command deny rules for every backend whose
+// settings can carry a PreToolUse hook (IBM Bob since hivecommons/hive#24445,
+// Claude Code since hivecommons/hive#27900; the binary's name is historical).
 //
-//	hive-bob-guard check --deny RULE ...   Bob PreToolUse hook: reads the hook
-//	                                       payload on stdin, exits 2 to block.
-//	hive-bob-guard install --dir DIR       writes DIR/.bob/settings.json with
-//	                                       the deny rules and the hook.
+//	hive-bob-guard check --deny RULE ...      Bob PreToolUse hook: reads the
+//	                                         hook payload on stdin, exits 2 to
+//	                                         block. Applies Bob's protected
+//	                                         workspace paths.
+//	hive-bob-guard check --deny-env VAR      backend-neutral hook: reads
+//	                                         a CSV record of deny rules from
+//	                                         VAR at hook runtime (the form a
+//	                                         fleet-wide settings entry uses,
+//	                                         where per-agent rules cannot
+//	                                         ride the command line). Repeat
+//	                                         --protect PATH for settings files
+//	                                         the hook must protect from edits.
+//	hive-bob-guard install --dir DIR          writes DIR/.bob/settings.json
+//	                                         with the deny rules and the hook.
 //
-// The decision logic lives in crux/bobguard, shared with the hub-path launch.
+// The decision logic lives in crux/cmdguard; crux/bobguard applies it with
+// Bob's protected paths and renders Bob's settings.
 package main
 
 import (
+	"encoding/csv"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/hivecommons/hive/crux/bobguard"
+	"github.com/hivecommons/hive/crux/cmdguard"
 )
 
 const (
@@ -47,16 +62,43 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return bobguard.BlockExitCode
 }
 
-// runCheck never exits 0 on an error: Bob treats only exit 2 as a block.
+// runCheck never exits 0 on an error: every hook host treats only exit 2 as
+// a block.
 func runCheck(args []string, stdin io.Reader, stderr io.Writer) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var deny ruleList
 	fs.Var(&deny, "deny", "deny rule (repeatable)")
+	denyEnv := fs.String("deny-env", "", "read CSV deny rules from this environment variable at hook runtime")
+	var protected ruleList
+	fs.Var(&protected, "protect", "protect a settings path marker from edits in --deny-env mode (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return bobguard.BlockExitCode
 	}
-	d := bobguard.CheckHook(stdin, deny)
+	var d bobguard.Decision
+	if *denyEnv == "" {
+		if len(protected) != 0 {
+			fmt.Fprintln(stderr, "hive-bob-guard: --protect requires --deny-env")
+			return bobguard.BlockExitCode
+		}
+		// Bob's hook form: the rules ride the command line and Bob's
+		// protected workspace paths apply.
+		d = bobguard.CheckHook(stdin, deny)
+	} else {
+		// The backend-neutral hook form: the rules ride the environment so
+		// one fleet-wide settings entry can serve every agent.
+		reader := csv.NewReader(strings.NewReader(os.Getenv(*denyEnv)))
+		reader.TrimLeadingSpace = true
+		records, err := reader.ReadAll()
+		if err != nil || len(records) > 1 {
+			fmt.Fprintln(stderr, "hive-bob-guard: expected one CSV record of deny rules in", *denyEnv)
+			return bobguard.BlockExitCode
+		}
+		if len(records) == 1 {
+			deny = append(deny, records[0]...)
+		}
+		d = cmdguard.New(deny, cmdguard.Options{Protected: protected}).CheckHook(stdin)
+	}
 	if d.Denied {
 		fmt.Fprintf(stderr, "Blocked by Hive: %s\n", d.Reason)
 		return bobguard.BlockExitCode

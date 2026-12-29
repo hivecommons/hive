@@ -160,6 +160,16 @@ func (c *Engine) waitDestinationMergeForOwner(ctx context.Context, owner, repo, 
 	if poll <= 0 {
 		poll = preparationOwnerLeasePollDefault
 	}
+	guarded, unlock, err := c.pollDestinationMerge(ctx, owner, repo, base, wait, poll)
+	if errors.Is(err, hgithub.ErrDestinationMergeBusy) {
+		c.info("automerge base preparation owner lost its turn to the destination guard", "repo", owner+"/"+repo, "base", base, "pr", number, "waited", wait)
+	}
+	return guarded, unlock, err
+}
+
+// pollDestinationMerge retries a busy destination guard every poll until it
+// is free, wait is over (ErrDestinationMergeBusy) or ctx ends.
+func (c *Engine) pollDestinationMerge(ctx context.Context, owner, repo, base string, wait, poll time.Duration) (context.Context, func(), error) {
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 	retry := time.NewTicker(poll)
@@ -169,7 +179,6 @@ func (c *Engine) waitDestinationMergeForOwner(ctx context.Context, owner, repo, 
 		case <-ctx.Done():
 			return ctx, nil, ctx.Err()
 		case <-deadline.C:
-			c.info("automerge base preparation owner lost its turn to the destination guard", "repo", owner+"/"+repo, "base", base, "pr", number, "waited", wait)
 			return ctx, nil, hgithub.ErrDestinationMergeBusy
 		case <-retry.C:
 			guarded, unlock, err := hgithub.AcquireDestinationMerge(ctx, destinationDirectory(c), owner+"/"+repo, base)
