@@ -10,6 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/evidence"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/outputschema"
 	"github.com/hivecommons/hive/pkg/review"
 )
 
@@ -1067,6 +1068,26 @@ func trackerLatestBundleVerdicts(bundle *evidence.Bundle) []evidence.Verdict {
 	return out
 }
 
+// trackerRequestIsNotes reports that verdict is a change request the review
+// aggregate reads as notes and not as a block (review.NonBlockingChangeRequest,
+// hivecommons/hive#23644). It applies the same rule to a verdict that is newer
+// than agg (hivecommons/hive#27886).
+func trackerRequestIsNotes(verdict evidence.Verdict, agg *review.Aggregate) bool {
+	if agg == nil || !agg.HiveAuthoredKnown || verdict.Verdict != "changes_requested" {
+		return false
+	}
+	findings := make([]outputschema.Finding, 0, len(verdict.Findings))
+	for _, f := range verdict.Findings {
+		findings = append(findings, outputschema.Finding{Severity: outputschema.Severity(f.Severity)})
+	}
+	return review.NonBlockingChangeRequest(review.PerspectiveReport{
+		AgentReport:  outputschema.AgentReport{Findings: findings},
+		Perspective:  review.Perspective(verdict.Perspective),
+		Verdict:      review.VerdictChangesRequested,
+		HiveAuthored: agg.HiveAuthored,
+	}, agg.BlockAt)
+}
+
 // trackerBundleApproves reports whether the verified bundle establishes the
 // aggregate's approve. A perspective the aggregate records as carried from the
 // previous head by a scoped delta carry (Delta.CarriedPerspectives) needs no
@@ -1211,6 +1232,9 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 		}
 		if out.State == "unknown" && (agg == nil || string(agg.Verdict) != "approve") {
 			for _, verdict := range trackerLatestBundleVerdicts(bundle) {
+				if trackerRequestIsNotes(verdict, agg) {
+					continue
+				}
 				if verdict.Verdict == "changes_requested" || verdict.Verdict == "reject" {
 					out.State, out.Caption = "changes_requested", "Review findings · awaiting author"
 					if len(verdict.Findings) > 0 {
