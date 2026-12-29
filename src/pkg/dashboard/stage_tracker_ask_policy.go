@@ -117,14 +117,15 @@ func (s *Server) oneRuleSettings() askpolicy.Settings {
 
 // stageTrackerApplyAskPolicy sets every row from the one rule's answer and
 // returns, per item index, the rules the row broke. It also publishes the
-// health summary. In report mode it changes no row and still counts.
+// health summary. A row says what the rule says in report mode too: that mode
+// leaves the labels on GitHub alone, and a row GitHub still parks keeps its ask
+// (hivecommons/hive#27810).
 func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int][]string {
 	mode := s.oneRuleMode()
 	if mode == config.OneRuleModeOff {
 		return nil
 	}
 	settings := s.oneRuleSettings()
-	enforce := mode == config.OneRuleModeEnforce
 	key := func(repo string, number int) string { return repo + "#" + strconv.Itoa(number) }
 	outcomes := make([]*askpolicy.Outcome, len(resp.Items))
 	prs := map[string]int{}
@@ -220,7 +221,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 				// The row said a person was owed; say what the hive is doing.
 				it.Simple.Why, it.Simple.WhyFull = o.Line(), ""
 			}
-		} else if !o.Asks() && (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait) && stageTrackerStillParked(*it) {
+		} else if (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait || asked && o.State == askpolicy.StateHeld && !stageTrackerPersonHeld(*it)) && stageTrackerStillParked(*it) {
 			// The rule says nobody is asked, and the item is still parked on
 			// GitHub: no lane touches it until a person lifts the park. The
 			// row may stop asking only when the park is lifted, so it keeps
@@ -228,7 +229,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			parked := askpolicy.Outcome{State: askpolicy.StateParked}
 			outcomes[i] = &parked
 			it.Simple.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateParked), Line: stageTrackerParkedLine(*it, o)}
-		} else if enforce {
+		} else {
 			stageTrackerSetRowFromOutcome(it.Simple, o)
 		}
 		kind := askpolicy.KindIssue
@@ -450,6 +451,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 			f.ReviewOwnerQuestion = stageTrackerOwnerQuestion(review.Blocker)
 		}
 	}
+	f.OwnerApproved = stageTrackerOwnerApproved(it)
 	f.Superseded = stageTrackerSupersededAsks(it)
 	if reason := strings.TrimSpace(it.HumanMergeReason); reason != "" {
 		f = askpolicy.ApplyReason(f, reason)
@@ -702,6 +704,13 @@ func stageTrackerStillParked(it StageTrackerItem) bool {
 	return slices.ContainsFunc(it.Labels, askpolicy.IsParkLabel)
 }
 
+// stageTrackerPersonHeld reports a hold somebody put on the item, as opposed to
+// a park label the rule only reads as one: a row that asks under such a label
+// has a question, and nobody asked for it to be left alone.
+func stageTrackerPersonHeld(it StageTrackerItem) bool {
+	return stageTrackerOnHold(it) || it.Hold != nil || it.Simple != nil && it.Simple.Marker == simpleMarkerHold
+}
+
 // stageTrackerParkedLine says why a row still asks though the rule does not:
 // what parks it, and what the hive would do once the park is lifted.
 func stageTrackerParkedLine(it StageTrackerItem, o askpolicy.Outcome) string {
@@ -713,7 +722,7 @@ func stageTrackerParkedLine(it StageTrackerItem, o askpolicy.Outcome) string {
 	if why != "" {
 		line += " (" + why + ")"
 	}
-	if next := o.Line(); next != "" {
+	if next := o.Line(); next != "" && o.State != askpolicy.StateHeld {
 		line += ". Once the park is lifted: " + next
 	}
 	return askpolicy.PlainLogins(line)
