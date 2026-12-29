@@ -181,7 +181,6 @@
       const n = v => Math.max(0, Number(v) || 0);
       return dto ? n(dto.opened) + n(dto.merged) + n(dto.closed) : 0;
     }
-    // false: no answer to draw (js/one-section.js then keeps saying Loading).
     async function fetchPRThroughput() {
       fetchEvidenceSummary();
       fetchBuzzsawPanel();
@@ -192,7 +191,7 @@
         let url = `/api/pr-throughput?hours=${encodeURIComponent(hours)}&role=${encodeURIComponent(role)}`;
         if (repo) url += `&repo=${encodeURIComponent(repo)}`;
         const r = await fetch(url);
-        if (!r.ok) return false;
+        if (!r.ok) return false; // no answer: js/one-section.js keeps saying Loading
         const dto = await r.json();
         if (hours !== prtHours || repo !== prtRepo || role !== prtRole) return; // a newer selection is in flight
         // A hive that is still starting has counted nothing, or part: the
