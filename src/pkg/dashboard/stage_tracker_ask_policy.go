@@ -157,6 +157,11 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			ciOf[i] = facts.CI
 		}
 		o := settings.Resolve(facts, stageTrackerAskTried(*it))
+		if w := it.PRWait; w != nil && w.State == prWaitStuck && (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait) {
+			// The rule's facts know nothing of the lane's turn count, so it
+			// would name a step no worker is coming for.
+			o = askpolicy.Outcome{State: askpolicy.StateStuck, Stuck: &askpolicy.Stuck{Obstacle: "no worker can take it: " + w.For, Tried: []string{}}}
+		}
 		outcomes[i] = &o
 		if it.Kind == "pr" {
 			prs[key(it.Repo, it.Number)] = i
@@ -389,6 +394,10 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	if it.noProgress != "" {
 		f.OwnerOnlyStep = it.noProgress
 	}
+	if it.ownerWillDo {
+		// The owner took the step: nothing else about the item is asked.
+		return askpolicy.Facts{Kind: stageTrackerAskKind(it), Finished: f.Finished, Held: f.Held, OwnerOnlyStep: ownerWillDoStep}
+	}
 	if it.Kind != "pr" {
 		f.Kind = askpolicy.KindIssue
 		f.TriagePending = it.triageWaiting || it.WaitKind == waitKindTriage
@@ -399,6 +408,12 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 				f.Options = optionsWhenOffered
 			}
 			if d := it.DecisionNeeded; d != nil && strings.Contains(strings.ToLower(d.Question+" "+d.Blocker+" "+d.Detail), "recommend") {
+				f.Recommendation = true
+			}
+			if it.likelyDone || stageTrackerAsksVerifiedDone(it, it.Labels) {
+				// The hive proposes to close it: a choice with a
+				// recommendation. No worker is offered such an issue, so
+				// nothing moves it until the answer.
 				f.Recommendation = true
 			}
 			if row.Stage == simpleStageClaimed {

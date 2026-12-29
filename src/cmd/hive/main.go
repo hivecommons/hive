@@ -1308,6 +1308,7 @@ func (b *boot) wireBootClosures() {
 			BasePreparation:         b.basePreparationReader(),
 			MergeTrainStacks:        b.mergeTrainStackReader(),
 			ApplyWebhookItems:       b.applyWebhookItemsFunc(),
+			WithNewerPRs:            b.withNewerPRsFunc(),
 			WebhookDelivery:         b.webhookDeliveryFunc(),
 			EvalLoop:                b.evalLoopStatusFunc(),
 			SentinelPREvent:         b.sentinelPREventFunc(),

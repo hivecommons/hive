@@ -108,6 +108,27 @@ surface only when the live exercise is attempted, burning the attempt instead
 of producing new readiness evidence
 ([#9245](https://github.com/hivecommons/hive/issues/9245)).
 
+**Triage pass, 2026-12-29
+([#28064](https://github.com/hivecommons/hive/issues/28064)).** The pass the
+sequencing note requires has been run for all eight rows the catch-up tracker
+schedules — Slack, Discord, Teams, Matrix, Telegram, Email escalation,
+Push / on-call, and the GitHub Actions OIDC dispatch — by sweeping the open
+issue list per surface (surface names, package paths, and the exercise
+scenarios' own terms: socket mode, reconnect/backoff, notification parity,
+reply-to-act, escalation delivery, OIDC dispatch). No open bug was found that
+would visibly break any row's exercise scenario: the #9245-era backlog that
+motivated the sequencing note is fully closed (#9138, #9141, #9142, #9157,
+#9159, #9166, #9167, plus the mention-side #9135, #12982 and #12983), and no
+new surface-specific bug has been filed since. The functional limits an
+exerciser must know about are documented as runbook prerequisites rather than
+as open bugs: the Discord message-content intent (#9141) and the Teams
+five-newest-bot-posts reply window. The OIDC row's one non-bug prerequisite
+stands: the spoke the 2026-10-19 comment-relay exercise ran against has no
+`github.actions.oidc` configuration
+([#9700](https://github.com/hivecommons/hive/issues/9700)), so scheduling
+that row needs a hive with OIDC dispatch enabled and a matching `audience`
+first.
+
 Checked only with linked evidence of one real round-trip against a live hive —
 not a unit test:
 
@@ -160,7 +181,11 @@ a roster but has exactly one active hive at a time
 
 ## Tracker checklist
 
-The live tracker is the [#7563 v6 epic](https://github.com/hivecommons/hive/issues/7563), section **v6 readiness bar**.
-Keep that section's checklist in sync with the tables above. Rows are checked only with
+The live tracker for the exercises still open is the catch-up tracker
+[#28064](https://github.com/hivecommons/hive/issues/28064). The
+[#7563 v6 epic](https://github.com/hivecommons/hive/issues/7563), section
+**v6 readiness bar**, closed on 2026-11-14 and must not be reopened; it
+remains the archive for the rows that already passed. Keep the tracker's
+checklist in sync with the tables above. Rows are checked only with
 linked evidence (PR, workflow run, message screenshot/audit entry, pager
 event), never on "merged".

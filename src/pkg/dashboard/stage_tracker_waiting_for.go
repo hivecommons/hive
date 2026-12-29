@@ -205,6 +205,8 @@ func stageTrackerWaitingFor(it StageTrackerItem, others int, now time.Time) stri
 	author := strings.TrimPrefix(strings.TrimSpace(it.Author), "@")
 	draft := slices.Contains(it.Modifiers, modDraft)
 	switch {
+	case it.PRWait != nil && it.PRWait.State == prWaitStuck:
+		return "someone to push to it or close it: no worker is offered it again"
 	case stageTrackerSupersededGracePending(it):
 		ends := it.Superseded.GraceEndsAt
 		when := "at its next pass"
@@ -261,7 +263,7 @@ func stageTrackerWaitingForRelay(it StageTrackerItem, others int, now time.Time)
 	}
 	out := login + "'s relay (" + strings.Join(facts, ", ") + ")"
 	if slices.Contains(it.Modifiers, modDraft) {
-		out += " to finish this draft"
+		out += " to finish this draft and mark it ready for review"
 	}
 	if p.Next == presenceNextAdopt && p.AdoptAt != nil && p.AdoptAt.After(now) {
 		out += "; the hive takes it over in " + stageTrackerShortDuration(p.AdoptAt.Sub(now)) + " if nothing is pushed"

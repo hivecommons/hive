@@ -91,7 +91,11 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 			if agent.StartedAt != nil {
 				uptimeSeconds = time.Since(*agent.StartedAt).Seconds()
 			}
-			m.logger.Error("agent tmux session missing",
+			logMissing, message := m.logger.Error, "agent tmux session missing"
+			if !m.missingSessions.firstReport(name, agent) {
+				logMissing, message = m.logger.Debug, "agent tmux session still missing"
+			}
+			logMissing(message,
 				"name", name,
 				"session", agent.tmuxSession,
 				"restart_count", agent.RestartCount,
@@ -105,6 +109,7 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 			// consent/stall checks below cannot run for this agent.
 			continue
 		}
+		m.missingSessions.sessionSeen(name)
 		pane := m.captureVisiblePaneForAgent(agent)
 		if !paneHasCLIMarker(pane) {
 			var uptimeSeconds float64
