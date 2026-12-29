@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.462.2)
+
+### Fixed
+
+- In the simple workflow a forward-merge pull request with a red sign-off on a commit it carries was still handed to fix workers when another check was red too, again after every rebuild of its branch, although a worker's push to that branch cannot make it mergeable. It is no longer offered as rework while that sign-off is red ([#27958](https://github.com/hivecommons/hive/issues/27958)).
+
 ## 2026-12-29 (v6.462.1)
 
 ### Fixed
