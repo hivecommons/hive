@@ -108,6 +108,49 @@ const stageengineReporterTriageBucket = "reporter_triage"
 // issue's withheld pill (stageTrackerWithheldPill).
 const stageTrackerLikelyDoneCaption = "Likely done · a merged PR awaits confirmation — close it, or say what is left"
 
+// stageTrackerLikelyDoneVerifyingCaption is the same row while the hive can
+// still verify it: the verify-once kick has not made the issue's one
+// verification yet, so the row asks nobody and says what the hive is doing
+// (hivecommons/hive#27810).
+const stageTrackerLikelyDoneVerifyingCaption = "Likely done · the hive is verifying it against the merged pull request"
+
+// stageTrackerVerifyLimit is how long after the covering merge the hive may
+// still say it is verifying a likely-done issue. An issue no agent takes (it
+// is blocked, filtered out, or no agent serves the repository) is asked about
+// after it, never shown as being verified for good.
+const stageTrackerVerifyLimit = 24 * time.Hour
+
+// stageTrackerVerifyPending reports whether the one verification a
+// likely-done issue gets is still to come: no agent claim on it postdates
+// the covering merge (the verify-once gate's own test,
+// cmd/hive/verifyonce.go) and the merge is younger than
+// stageTrackerVerifyLimit. Past the limit unchecked says how long ago the
+// merge was, for the row that then asks. Both are zero when no claims ledger
+// runs or the merged-PR context is missing: no verification is coming then,
+// so the row keeps its ask instead of waiting on one.
+func (s *Server) stageTrackerVerifyPending(repo string, number int, mergedAt, now time.Time) (pending bool, unchecked string) {
+	if s == nil || mergedAt.IsZero() {
+		return false, ""
+	}
+	ledger := s.claimsLedger()
+	if ledger == nil {
+		return false, ""
+	}
+	if attempt, ok := ledger.LastAttempt(repo, number); ok && attempt.ClaimedAt.After(mergedAt) {
+		return false, ""
+	}
+	if since := now.Sub(mergedAt); since >= stageTrackerVerifyLimit {
+		return false, formatSinceWords(since)
+	}
+	return true, ""
+}
+
+// stageTrackerUncheckedSince says what happened to a likely-done issue whose
+// verification never came.
+func stageTrackerUncheckedSince(since string) string {
+	return "No agent has checked this since the pull request merged " + since + " ago"
+}
+
 // stageTrackerLikelyDoneIssue reports whether it is an issue row carrying
 // the effective hive/likely-done (ownershipLikelyDone: the label without
 // hive/verified-open). The stage engine derives no stage for such an issue
@@ -129,7 +172,10 @@ func stageTrackerLikelyDoneIssue(it StageTrackerItem) bool {
 // or sidelined row keeps its own caption. The actor is the maintainer:
 // closing the issue, or saying what is left, is a person's move, so the
 // row also carries the marker (it.likelyDone) the decision dispatch reads
-// to give it that lead (decisionForLikelyDoneIssue).
+// to give it that lead (decisionForLikelyDoneIssue). While the hive can
+// still verify the issue (it.verifyPending) the caption says so instead,
+// the actor is the hive, and no marker is set: a merged pull request to
+// verify is not an ask (hivecommons/hive#27810).
 func applyStageTrackerLikelyDone(it *StageTrackerItem, hasRec bool) {
 	if it == nil || !stageTrackerLikelyDoneIssue(*it) {
 		return
@@ -139,7 +185,14 @@ func applyStageTrackerLikelyDone(it *StageTrackerItem, hasRec bool) {
 	if !stageTrackerIsNew(unlabelled, hasRec) {
 		return
 	}
+	if it.verifyPending {
+		it.Caption, it.Actor = stageTrackerLikelyDoneVerifyingCaption, StageTrackerMoverHive
+		return
+	}
 	it.Caption, it.Actor = stageTrackerLikelyDoneCaption, StageTrackerMoverMaintainer
+	if it.verifyUnchecked != "" {
+		it.Caption = "Likely done · " + stageTrackerUncheckedSince(it.verifyUnchecked) + ": close it, or say what is left"
+	}
 	it.likelyDone = true
 }
 
@@ -164,6 +217,9 @@ func applyStageTrackerIssueNew(it *StageTrackerItem, hasRec bool, filter *config
 func decisionForLikelyDoneIssue(it StageTrackerItem, held bool) *StageTrackerDecision {
 	d := &StageTrackerDecision{Since: it.StageSince, AskedBy: decisionAskedByHiveAgent, BlockerReason: "label:" + github.LikelyDoneLabel}
 	d.Question = "The hive marked this issue likely done: a merged pull request awaits confirmation. Is it finished? Close it, or say what is left."
+	if it.verifyUnchecked != "" {
+		d.Question = stageTrackerUncheckedSince(it.verifyUnchecked) + ". Is it finished? Close it, or say what is left."
+	}
 	d.Blocker = "The stage engine leaves the issue without a stage on purpose while a person confirms it, and no agent picks it up while it waits here."
 	if held {
 		d.Blocker += " " + decisionHeldBlocker(it.Hold)
@@ -171,7 +227,10 @@ func decisionForLikelyDoneIssue(it StageTrackerItem, held bool) *StageTrackerDec
 	closeOpt := decisionOption(decisionActionCloseIssue, "Close as completed", true, "")
 	closeOpt.Lead = true
 	closeOpt.Consequence = "Closes this issue as completed, attributed to you"
-	d.Options = []StageTrackerDecisionOption{closeOpt, decisionOption(decisionActionDirection, "Say what is left…", true, ""), decisionHoldOption(held)}
+	// Every ask offers Let hive decide (hivecommons/hive#27810).
+	d.Options = []StageTrackerDecisionOption{closeOpt,
+		decisionDelegateOption(held, "The hive decides under its policy, or says why it leaves it to you"),
+		decisionOption(decisionActionDirection, "Say what is left…", true, ""), decisionHoldOption(held)}
 	return d
 }
 

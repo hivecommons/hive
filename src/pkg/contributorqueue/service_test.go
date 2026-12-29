@@ -431,6 +431,60 @@ func TestListTasksFiltersAndDescribes(t *testing.T) {
 	}
 }
 
+func TestListTasksAcceptanceAfterBlankLine(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want []string
+	}{
+		{
+			name: "plain bullets",
+			body: "## Done when\n\n- First result\n- Second result\n\nLater paragraph",
+			want: []string{"First result", "Second result"},
+		},
+		{
+			name: "paragraph before next heading",
+			body: "Background\n\n## Acceptance criteria\n\nThe task shows both results.\n## Notes\nExtra context",
+			want: []string{"The task shows both results."},
+		},
+		{
+			name: "checkboxes before and inside the section",
+			body: "- [x] Setup\n## Done when\n\n- [ ] Tests pass\n\nLater paragraph",
+			want: []string{"Setup", "Tests pass"},
+		},
+		{
+			name: "inline criterion ends at blank line",
+			body: "Done when: Tests pass\n\nLater paragraph",
+			want: []string{"Tests pass"},
+		},
+		{
+			name: "wrapped line starting with an issue number",
+			body: "## Done when\n- The row for\n  #27847 is right\n- Second result\n## Notes\nExtra context",
+			want: []string{"The row for", "#27847 is right", "Second result"},
+		},
+		{
+			name: "empty section",
+			body: "## Acceptance criteria\n\n## Notes\nExtra context",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issue := actionable(1)
+			issue.Body = tc.body
+			s, _ := newService(newStore(issue), Options{})
+			tasks, err := s.ListTasks(context.Background(), codex, repo, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(tasks) != 1 {
+				t.Fatalf("got %d tasks, want 1", len(tasks))
+			}
+			if got := tasks[0].Acceptance; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("acceptance = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestClaimIsAtomicAndIdempotent(t *testing.T) {
 	st := newStore(actionable(1), actionable(2))
 	s, ck := newService(st, Options{})

@@ -264,7 +264,7 @@ the next pass; `exclude_labels` and `repos` are YAML-only.
 | `reselect_cooldown` | `168h` | A released issue stays out this long. |
 | `exclude_labels` | built-in list | Replaces the built-in exclusions; hard-suppress labels (`needs-human`, `stage/045-needs-decision`, `stage/085-needs-decision`, `needs-spec`, retired spellings) and `hive/claimed-by-*` are always excluded. |
 | `repos` | all watched | Restrict to these `owner/repo` slugs. |
-| `docs_url` | hive's `src/docs` on `v5` | Base URL the comment links docs under. |
+| `docs_url` | hive's `src/docs` on the default branch | Base URL the comment links docs under. |
 | `comment_template` | `gfi.DefaultTemplate` | Override; must contain `{{ .Marker }}`. |
 
 ## Welcoming first-time contributors
