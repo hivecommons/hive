@@ -127,20 +127,38 @@ test('the popover leads with the length summary and lists each shared file on it
 test('the popover says when nothing is shared, caps a long list with "and N more", names unread file lists, and does not claim "none" without data', () => {
   const app = load();
   const none = app.stageTrackerMergeTrainPopHtml(one({ overlap: { members: 3, total: 0, files: [] } }));
-  assert.match(none, /Files changed by more than one PR in this train \(0\)<\/div><div class="ham-train-pop-none">No file is changed by more than one PR in this train\.<\/div>/);
+  assert.match(none, /Files changed by more than one PR in this train \(0\)<\/div><div class="ham-train-pop-none">These pull requests share no files\.<\/div>/);
   assert.doesNotMatch(none, /<ul|ham-train-pop-length/);
   const CAP = 30;
   const many = Array.from({ length: CAP + 5 }, (_, i) => ({ path: 'src/f' + i + '.go', prs: [1, 2] }));
-  const long = app.stageTrackerMergeTrainPopHtml(one({ overlap: { members: 4, pending: 1, total: CAP + 12, files: many } }));
+  const long = app.stageTrackerMergeTrainPopHtml(one({ overlap: { members: 4, unread: [{ pr: 9, why: 'GitHub answered <404>' }], total: CAP + 12, files: many } }));
   assert.equal((long.match(/<li>/g) || []).length, CAP);
-  assert.match(long, /in this train \(42\)/);
+  assert.match(long, /in this train \(42 known\)/);
   assert.match(long, /<div class="ham-train-pop-more">and 12 more<\/div>/);
-  assert.match(long, /The file lists of 1 of its 4 pull requests are not read yet\./);
+  assert.match(long, /Files of #9 not known: GitHub answered &lt;404&gt;\./);
+  // An unread member never lets the popover say that nothing is shared.
+  const unread = (members, list) => app.stageTrackerMergeTrainPopHtml(one({ overlap: { members, total: 0, files: [], unread: list } }));
+  assert.match(unread(3, [{ pr: 9, why: 'its file list is being read now' }]), /The other 2 pull requests share no files\.<\/div><div class="ham-train-pop-more">Files of #9 not known: its file list is being read now\./);
+  assert.doesNotMatch(unread(2, [{ pr: 9, why: 'x' }]), /share no files/);
   const unknown = app.stageTrackerMergeTrainPopHtml(one({ history: HISTORY }));
   assert.match(unknown, /ham-train-pop-length/);
-  assert.match(unknown, /are not known here/);
-  assert.doesNotMatch(unknown, /No file is changed/);
-  assert.match(app.stageTrackerMergeTrainPopHtml(null), /are not known here/);
+  assert.match(unknown, /come with the next refresh/);
+  assert.doesNotMatch(unknown, /share no files/);
+  assert.match(app.stageTrackerMergeTrainPopHtml(null), /come with the next refresh/);
+});
+
+test('each group has its own popover: the base\'s line, and every train of overlapping pull requests on it', () => {
+  const app = load([one({ overlap: OVERLAP, trains: [{ id: 'v6#3', overlap: { members: 2, prs: [3, 4], total: 1, files: [{ path: 'only/train.go', prs: [3, 4] }] } }] })]);
+  const h = app.stageTrackerMergeTrainHead('acme/api', 'v6', '2 PRs · front #3', 'v6#3');
+  assert.equal(h.key, 'acme/api|v6|v6#3');
+  const found = app.stageTrackerMergeTrainByKey(h.key);
+  const html = app.stageTrackerMergeTrainPopHtml(found.m, found.train);
+  assert.match(html, /only\/train\.go<\/code><span class="ham-train-pop-prs">#3 #4</);
+  assert.doesNotMatch(html, /stage_tracker_consistency/);
+  const line = app.stageTrackerMergeTrainByKey('acme/api|v6');
+  assert.match(app.stageTrackerMergeTrainPopHtml(line.m, line.train), /stage_tracker_consistency/);
+  assert.equal(app.stageTrackerMergeTrainByKey('acme/api|v5').m, null);
+  assert.equal(app.stageTrackerTrainBase({ kind: 'issue' }, 'release/1#3'), 'release/1');
 });
 
 // The popover is fixed to the viewport and appended to the body, so it

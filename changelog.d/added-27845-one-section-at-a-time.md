@@ -1,0 +1,1 @@
+- The dashboard can show one section at a time, chosen from the left menu, instead of one long page, with a small Overview page to start from. Turn it on with the switch in the page header or in **Settings → Appearance → Dashboard layout**; it is kept per browser and off by default ([#27845](https://github.com/hivecommons/hive/issues/27845)).

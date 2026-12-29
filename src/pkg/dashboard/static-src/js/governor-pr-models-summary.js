@@ -264,7 +264,7 @@
       if (parts.length < 2) return '';
       const pct = v => v == null ? '—' : `${Math.round((Number(v) || 0) * 100)}%`;
       const lines = parts.map(b => `<div class="gov-pr-model-sub" title="${escapeHtml(b.configuration || '')}">${escapeHtml(b.heading || 'unknown')} · ${escapeHtml(b.setup || 'unknown')} — ${Number(b.prs) || 0} PRs, merged ${Number(b.merged_prs) || 0} of ${Number(b.decided_prs) || 0} (${pct(b.merge_rate)})</div>`).join('');
-      return `<details class="gov-pr-verdict-breakdown"><summary title="Each harness, effort and setup behind this model, unranked: they share the model's verdict.">Setups · ${parts.length}</summary>${lines}</details>`;
+      return `<details class="gov-pr-verdict-breakdown" data-keep="${escapeHtml('pr-models:setups:' + (r.heading || r.model || ''))}"><summary title="Each harness, effort and setup behind this model, unranked: they share the model's verdict.">Setups · ${parts.length}</summary>${lines}</details>`;
     }
 
     // Same contributor, different models (#24043): the only comparison that
@@ -278,7 +278,7 @@
         const models = (Array.isArray(c.models) ? c.models : []).map(m => `${escapeHtml(m.model || 'unknown')}: ${pct(m.first_pass_rate)} first pass, merged ${Number(m.merged_prs) || 0} of ${Number(m.decided_prs) || 0}`).join(' · ');
         return `<div class="gov-pr-model-sub"><b>${escapeHtml(c.contributor || 'contributor')}</b> (${Number(c.prs) || 0} PRs) — ${models}</div>`;
       }).join('');
-      return `<details class="gov-pr-model-sub-spaced"><summary title="Each contributor who used more than one model, with their models side by side. This holds the person fixed, which the verdicts above cannot.">Same contributor, different models · ${cmp.length}</summary>${lines}</details>`;
+      return `<details class="gov-pr-model-sub-spaced" data-keep="pr-models:contributors"><summary title="Each contributor who used more than one model, with their models side by side. This holds the person fixed, which the verdicts above cannot.">Same contributor, different models · ${cmp.length}</summary>${lines}</details>`;
     }
 
     // The collapsed-header line in summary mode: how many models got each
