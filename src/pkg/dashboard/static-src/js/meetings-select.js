@@ -19,7 +19,7 @@
         return '<button type="button" class="ham-sel" role="checkbox" aria-checked="false" disabled aria-label="' + escapeHtml('Cannot select ' + name) + '" title="Hive is still in this meeting. Leave it first, then it can be deleted."></button>';
       }
       const on = _meetingsSel.has(m.id);
-      return '<span class="ham-has-sel"><button type="button" class="ham-sel" role="checkbox" aria-checked="' + on + '" data-meeting-sel="' + escapeHtml(m.id) + '" data-action="meetingsSelectClick" data-arg-types="e,t" data-stop="1"' +
+      return '<span class="ham-has-sel"><button type="button" class="ham-sel" role="checkbox" aria-checked="' + on + '" data-meeting-sel="' + escapeHtml(m.id) + '" data-ux-tier="beginner" data-action="meetingsSelectClick" data-arg-types="e,t" data-stop="1"' +
         ' aria-label="' + escapeHtml('Select ' + name + ' (Shift+click for a range)') + '"></button></span>';
     }
     // The bar stands above the list whenever something can be selected, so
@@ -27,10 +27,10 @@
     function meetingsSelectBarHtml() {
       if (!meetingsSelectable().length) return '';
       return '<div class="ham-selbar ham-has-sel" role="toolbar" aria-label="Selected meetings" id="meetings-selbar">' +
-        '<button type="button" class="ham-sel" role="checkbox" data-action="meetingsSelectAll" aria-label="Select all meetings that can be deleted"></button>' +
+        '<button type="button" class="ham-sel" role="checkbox" data-ux-tier="beginner" data-action="meetingsSelectAll" aria-label="Select all meetings that can be deleted"></button>' +
         '<span class="ham-sel-count" role="status"></span>' +
-        '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="meetingsDeleteSelected">🗑 Delete selected</button>' +
-        '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="meetingsSelectClear">Clear</button></div>';
+        '<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="meetingsDeleteSelected">🗑 Delete selected</button>' +
+        '<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="meetingsSelectClear">Clear</button></div>';
     }
     // Writes the selection into the nodes that are there: a tick never draws
     // the list again, so nothing moves and the box keeps the focus.
