@@ -211,7 +211,11 @@ Structural changes were gated by public
   placement policy
   ([#5698](https://github.com/hivecommons/hive/issues/5698),
   [RFC doc](https://github.com/hivecommons/hive/blob/v5/docs/rfc-5698-backend-capacity-model-inventory-placement.md),
-  [#5784](https://github.com/hivecommons/hive/pull/5784)).
+  [#5784](https://github.com/hivecommons/hive/pull/5784)). #5698 closed when
+  the RFC document landed. Capacity readings, hub-side aggregation and opt-in
+  failover have shipped since; tier floors, shared model inventory, placement
+  and pacing have not, and are tracked in
+  [#28191](https://github.com/hivecommons/hive/issues/28191).
 - **Capability-aware contributor task assignment.** Parked (2026-12-22,
   [#26067](https://github.com/hivecommons/hive/issues/26067)) — the design is
   written down but not adopted, and its five decisions (benchmark source and
