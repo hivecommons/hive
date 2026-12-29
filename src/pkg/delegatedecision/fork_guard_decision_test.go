@@ -310,12 +310,12 @@ func TestForkGuardPersonQuestionReturnsToAuthor(t *testing.T) {
 	in := Input{Kind: KindPR, Repo: "acme/widget", Number: 42, Author: "contributor", HumanAuthor: true,
 		Question: "is the retry bounded?", ForkGuardChecks: []string{"publish"}, RedChecks: []string{"publish"}}
 	d := Run(in)
-	want := "@contributor, the reviewer asked: is the retry bounded? Then a maintainer acts on the fork-guarded check `publish` as its own message asks, and it merges"
+	want := "contributor, the reviewer asked: is the retry bounded? Then a maintainer acts on the fork-guarded check `publish` as its own message asks, and it merges"
 	if d.Rule != RuleReturnToAuthor || d.Text != want {
 		t.Fatalf("rule %s text %q, want %s %q", d.Rule, d.Text, RuleReturnToAuthor, want)
 	}
 	d = Run(with(in, func(i *Input) { i.Question = "check the retry bound" }))
-	want = "@contributor, the reviewer asked: check the retry bound; then a maintainer acts on the fork-guarded check `publish` as its own message asks, and it merges"
+	want = "contributor, the reviewer asked: check the retry bound; then a maintainer acts on the fork-guarded check `publish` as its own message asks, and it merges"
 	if d.Rule != RuleReturnToAuthor || d.Text != want {
 		t.Fatalf("question without end punctuation: rule %s text %q, want %q", d.Rule, d.Text, want)
 	}

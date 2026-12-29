@@ -1249,7 +1249,7 @@ PY
   [[ "$parsed" == *$'\n'* ]] && reason="${parsed#*$'\n'}"
   rm -f "$result_file" "$ask_file" 2>/dev/null || true
   [[ "$allowed" = "no" ]] || return 0
-  _deny pr_open_claim_refused "the hive refused permission to open a pull request for ${task_repo}#${task_number}: ${reason}. Do NOT open the pull request, do not retry and do not work around this: stop work on this task and print 'HIVE_VERDICT: no_work_needed - the hive claim is not live for ${task_repo}#${task_number}' on its own line."
+  _deny pr_open_claim_refused "the hive refused permission to open a pull request for ${task_repo}#${task_number}: ${reason}. Do NOT open the pull request, do not retry and do not work around this. If you pushed your branch, leave it in place: the hive opens the pull request from it. Stop work on this task and print 'HIVE_VERDICT: no_work_needed - the hive claim is not live for ${task_repo}#${task_number}' on its own line."
 }
 
 # ── Mode-based enforcement (hot-reloadable via mode file) ──

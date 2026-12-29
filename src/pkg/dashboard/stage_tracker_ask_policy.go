@@ -31,7 +31,17 @@ const (
 	// no upstream derivation gave the row something to press. Counted to be
 	// seen; the row is left as it is.
 	conflictRuleRuleAsksUndrawn = "rule-asks-but-nothing-to-press"
+	// conflictRulePassedWithoutGreenCI: the row read "Review · passed", or
+	// offered an approval, without positive knowledge that the checks on its
+	// current head are green: they are running, red, missing, stale or
+	// another head's. Under enforce the row reads CI, red or checking and
+	// offers no approval (hivecommons/hive#27736). Expected to be zero.
+	conflictRulePassedWithoutGreenCI = "passed-without-green-ci"
 )
+
+// simpleFactChecking is the fact of a pull request whose checks on the
+// current head are not known: not passed, not red, not running.
+const simpleFactChecking = "checking"
 
 // simpleFactStuckHive is the fact of a row in the stuck state: the hive's
 // steps are spent. It is the hive's failure and carries no pill.
@@ -58,6 +68,14 @@ type StageTrackerOutcome struct {
 	Step string `json:"step,omitempty"`
 	// Tried lists what the hive did before a row became stuck.
 	Tried []string `json:"tried,omitempty"`
+	// Checking is true when nothing says the current head's checks are green
+	// (they are missing, stale or another head's): the chevron reads
+	// "checking" and the row offers no approval.
+	Checking bool `json:"checking,omitempty"`
+	// Unproven is true on a row that asks ahead of readiness (a security
+	// flag, a trust hold) while the checks on the current head are not known
+	// to be green: the row asks, and its chevron never reads "passed".
+	Unproven bool `json:"unproven,omitempty"`
 	// RunApproval is true when approving allows a workflow run only.
 	RunApproval bool `json:"run_approval,omitempty"`
 	// Temporary marks the one ask kept until the per-point check of requested
@@ -108,6 +126,8 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 	key := func(repo string, number int) string { return repo + "#" + strconv.Itoa(number) }
 	outcomes := make([]*askpolicy.Outcome, len(resp.Items))
 	prs := map[string]int{}
+	// ciOf is what is known of the checks on each pull request's head.
+	ciOf := map[int]askpolicy.CIState{}
 	// One check failing on several open pull requests at once is one problem,
 	// not one stuck row each: those rows wait for its fix.
 	shared := stageTrackerSharedCIFailures(resp.Items, settings.Limits.SharedCIFailureMinPRs)
@@ -122,6 +142,9 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			if facts.SharedCIFailure != "" {
 				facts.SharedCIFixRef = stageTrackerSharedCIFixRef(*it, resp.Items)
 			}
+		}
+		if it.Kind == "pr" {
+			ciOf[i] = facts.CI
 		}
 		o := settings.Resolve(facts, stageTrackerAskTried(*it))
 		outcomes[i] = &o
@@ -144,6 +167,22 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 				outcomes[i] = &o
 			}
 		}
+		// "Passed" and an approval need positive knowledge that the checks on
+		// the current head are green. The row follows the pull request it
+		// shows: its own, or the one an issue's row rides.
+		ci, isPR := ciOf[i]
+		if it.Kind == "issue" && it.Simple.PR != 0 && !it.Simple.Own {
+			if j, ok := prs[key(it.Repo, it.Simple.PR)]; ok {
+				ci, isPR = ciOf[j]
+			}
+		}
+		withheld := isPR && ci != askpolicy.CIGreen && stageTrackerClaimsPassed(*it.Simple)
+		if withheld {
+			broke[i] = append(broke[i], conflictRulePassedWithoutGreenCI)
+		}
+		// This one is a row saying something untrue, not a change of who is
+		// asked, so it is corrected in report mode too, under its own setting.
+		withheld = withheld && s.onePassedNeedsGreenCI()
 		asked := it.Simple.NeedsDecision
 		switch {
 		case asked && !o.Asks():
@@ -152,7 +191,19 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			broke[i] = append(broke[i], conflictRuleRuleAsksUndrawn)
 		}
 		it.Simple.Outcome = stageTrackerOutcomeOf(o)
-		if !o.Asks() && (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait) && stageTrackerStillParked(*it) {
+		it.Simple.Outcome.Checking = isPR && ci == askpolicy.CIUnknown && !o.Asks() && o.State == askpolicy.StateMoving
+		if withheld {
+			// Ahead of everything below, a parked row included: no approval
+			// of a review is offered on a head whose checks are not known to
+			// be green. An ask the rule itself makes ahead of readiness (a
+			// security flag, a trust hold) stays, without the word "passed".
+			stageTrackerWithholdPassed(it.Simple, ci, stageTrackerHeadCI(resp.Items, prs, key, *it), o.Asks())
+			it.Simple.Outcome.Checking, it.Simple.Outcome.Unproven = ci == askpolicy.CIUnknown, o.Asks()
+			if !o.Asks() {
+				// The row said a person was owed; say what the hive is doing.
+				it.Simple.Why, it.Simple.WhyFull = o.Line(), ""
+			}
+		} else if !o.Asks() && (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait) && stageTrackerStillParked(*it) {
 			// The rule says nobody is asked, and the item is still parked on
 			// GitHub: no lane touches it until a person lifts the park. The
 			// row may stop asking only when the park is lifted, so it keeps
@@ -313,9 +364,10 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		(row != nil && (row.Fact == simpleFactConflicts || row.stuckOn == simpleFactConflicts))
 	f.SignOffMissing = blocker == mergeBlockerSignOff
 	f.BaseRed = it.baseRedWait != ""
-	// CI is read from the checks on the head; where they say nothing, from the
-	// resolved row: no row reads Review or Merge queue while a check on its
-	// head is red or running.
+	// CI is read from the checks on the current head. Green is positive
+	// knowledge only: checks that are missing, stale or another head's leave
+	// CI unknown, whatever column the resolved row stands in. The row may
+	// still say red or running where the checks say nothing.
 	var ci *StageTrackerActivity
 	if stageTrackerHumanGateOnHead(it.CIActivity, it.Head) {
 		ci = it.CIActivity
@@ -323,7 +375,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	switch {
 	case ci != nil && stageTrackerActivityRed(*ci):
 		f.CI = askpolicy.CIRed
-	case stageTrackerCIGateState(ci) == gateCIGreen:
+	case stageTrackerCIKnownGreen(ci):
 		f.CI = askpolicy.CIGreen
 	case stageTrackerCIGateState(ci) == gateCIRunning:
 		f.CI = askpolicy.CIPending
@@ -331,8 +383,6 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		f.CI = askpolicy.CIUnknown
 	case row.Fact == simpleFactRed || row.stuckOn == simpleFactRed || strings.HasPrefix(row.Fact, simpleFactRed+","):
 		f.CI = askpolicy.CIRed
-	case row.Stage == simpleStageReview || row.Stage == simpleStageMerge:
-		f.CI = askpolicy.CIGreen
 	case row.Stage == simpleStageCI:
 		f.CI = askpolicy.CIPending
 	default:
@@ -379,7 +429,32 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	if stuckLabel && parkLabel {
 		f.Held = stageTrackerOnHold(it) || it.Hold != nil
 	}
+	if f.BaseRed {
+		// The base-red wait names the tracker the head's shared failure is
+		// filed under, the same way the shared-CI wait does.
+		f.SharedCIFixRef = stageTrackerSharedCIFixRef(it)
+	}
 	return f
+}
+
+// stageTrackerSharedCIFixRef is the open `[shared-ci]` tracker the row's head
+// is deferred to ("#N"): the incident number the stage engine recorded in the
+// row's reason, or the standing deferral's. "" when neither names one.
+func stageTrackerSharedCIFixRef(it StageTrackerItem) string {
+	n := 0
+	if !it.reasonOnOtherHead {
+		reason, _ := stagelabels.HumanApprovedReason(it.Reason)
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(reason), stageengineprstage.StageReasonSharedCIIncident); ok {
+			n, _ = strconv.Atoi(strings.TrimSpace(rest))
+		}
+	}
+	if n <= 0 && it.Deferral != nil {
+		n = it.Deferral.Incident
+	}
+	if n <= 0 {
+		return ""
+	}
+	return "#" + strconv.Itoa(n)
 }
 
 // stageTrackerAskTried is what the hive already did about the row, as far as
@@ -573,4 +648,79 @@ func stageTrackerParkedLine(it StageTrackerItem, o askpolicy.Outcome) string {
 		line += ". Once the park is lifted: " + next
 	}
 	return askpolicy.PlainLogins(line)
+}
+
+// stageTrackerClaimsPassed reports a row that says its review passed, or
+// offers an approval, at the Review column.
+func stageTrackerClaimsPassed(row StageTrackerSimple) bool {
+	return row.Stage == simpleStageReview && (row.Fact == simpleFactPassed || row.Approve != "")
+}
+
+// stageTrackerHeadCI is the CI activity on the head of the pull request a row
+// shows, nil when nothing is known of it.
+func stageTrackerHeadCI(items []StageTrackerItem, prs map[string]int, key func(string, int) string, it StageTrackerItem) *StageTrackerActivity {
+	if it.Kind == "issue" && it.Simple != nil && it.Simple.PR != 0 {
+		j, ok := prs[key(it.Repo, it.Simple.PR)]
+		if !ok {
+			return nil
+		}
+		it = items[j]
+	}
+	if !stageTrackerHumanGateOnHead(it.CIActivity, it.Head) {
+		return nil
+	}
+	return it.CIActivity
+}
+
+// stageTrackerWithholdPassed takes "passed" and the approval off a row whose
+// head is not known to be green, and makes the row say what is known: CI with
+// its count while checks run, red, or checking when nothing is known. It
+// leaves the rest of the row (its reason, its place in the list) alone.
+func stageTrackerWithholdPassed(row *StageTrackerSimple, ci askpolicy.CIState, activity *StageTrackerActivity, ruleAsks bool) {
+	if ruleAsks {
+		if row.Fact == simpleFactPassed {
+			row.Fact = ""
+			if ci == askpolicy.CIUnknown {
+				row.Fact = simpleFactChecking
+			}
+		}
+		return
+	}
+	row.NeedsDecision, row.Approve, row.SendBack, row.Security, row.WaitsFor = false, "", false, false, ""
+	row.Answer, row.Actions = "", nil
+	switch ci {
+	case askpolicy.CIPending:
+		row.Stage, row.Fact = simpleStageCI, ""
+		if activity != nil {
+			row.Fact = simpleCount(activity.ChecksPassed, activity.ChecksTotal)
+		}
+	case askpolicy.CIRed, askpolicy.CICancelled:
+		row.Stage, row.Fact = simpleStagePR, simpleFactRed
+	default:
+		row.Fact = simpleFactChecking
+	}
+}
+
+// stageTrackerCIKnownGreen reports positive knowledge that the checks on the
+// current head passed: the required set is green, or, with no required set
+// known, every check that reported passed and none is red or pending.
+// A head no CI runs on, read and found so, has nothing left to pass. Missing,
+// stale or another head's checks are not knowledge.
+func stageTrackerCIKnownGreen(ci *StageTrackerActivity) bool {
+	if ci == nil {
+		return false
+	}
+	if ci.noCI || stageTrackerCIGateState(ci) == gateCIGreen {
+		return true
+	}
+	return ci.State == "unknown" && ci.ChecksTotal > 0 && ci.ChecksPassed >= ci.ChecksTotal && ci.ChecksFailed == 0 && len(ci.ChecksPending) == 0
+}
+
+// onePassedNeedsGreenCI is decisions.one_rule.passed_needs_green_ci for this
+// server.
+func (s *Server) onePassedNeedsGreenCI() bool {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return false
+	}
+	return s.deps.Config.Decisions.OneRulePassedNeedsGreenCI()
 }

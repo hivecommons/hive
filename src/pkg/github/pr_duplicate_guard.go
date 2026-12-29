@@ -145,9 +145,16 @@ func (c *Client) findDuplicatePR(ctx context.Context, owner, repo, head, base, b
 		return nil, nil, err
 	}
 
+	hiveBots := c.hiveBotLogins()
 	var candidates []*gh.PullRequest
 	for _, pr := range open {
-		if pr == nil || pr.GetHead().GetRef() == head || pr.GetDraft() {
+		if pr == nil || pr.GetHead().GetRef() == head {
+			continue
+		}
+		// Somebody else's draft is not ready to take this work. The hive's own
+		// draft is where the work already is: on a draft-first repository every
+		// pull request it opens starts as one (hivecommons/hive#27696).
+		if pr.GetDraft() && (!isHiveBotLogin(hiveBots, pr.GetUser().GetLogin()) || c.ownPRStopLabel(pr) != "") {
 			continue
 		}
 		if n, ok := sharedIssue(mine, closingIssueRefs(pr.GetBody(), owner, repo)); ok {
@@ -222,8 +229,15 @@ func (c *Client) findDuplicatePR(ctx context.Context, owner, repo, head, base, b
 // will continue (projectbluefin/server#637). A client with no hive bot login
 // (PAT auth, nothing configured) has no agent PRs to recognise, so the check
 // does not run.
+//
+// The hive's own PR on the same finding (its body references an issue the
+// head's body also references) is a candidate even while it waits on a gate
+// label the hive put there, such as the one that parks a question for the
+// owner, and even as a draft: opening a second PR beside it would answer the
+// question behind the owner's back (hivecommons/hive#27696).
 func (c *Client) findOverlappingBotPR(ctx context.Context, owner, repo, head, base, body string, candidates []*gh.PullRequest) (found *duplicateFinding, superseded []*gh.PullRequest, err error) {
 	hiveBots := c.hiveBotLogins()
+	mine := issueReferences(body, owner, repo)
 	var bots []*gh.PullRequest
 	for _, pr := range candidates {
 		login := pr.GetUser().GetLogin()
@@ -237,7 +251,18 @@ func (c *Client) findOverlappingBotPR(ctx context.Context, owner, repo, head, ba
 			!(strings.HasSuffix(login, "[bot]") && supersedesRefRe.MatchString(body)) {
 			continue
 		}
-		if reason := c.unmergeableLabelReason(pr); reason != "" {
+		reason := c.unmergeableLabelReason(pr)
+		sameFinding := false
+		if isHiveBotLogin(hiveBots, login) {
+			_, sameFinding = sharedReference(mine, issueReferences(pr.GetBody(), owner, repo))
+		}
+		if sameFinding && reason != "" {
+			reason = c.ownPRStopLabel(pr)
+		}
+		if pr.GetDraft() && !sameFinding {
+			continue
+		}
+		if reason != "" {
 			c.logger.Info("duplicate guard: skipping held or stalled PR for the overlapping-files check",
 				slog.String("repo", owner+"/"+repo), slog.Int("number", pr.GetNumber()), slog.String("reason", reason))
 			continue
@@ -545,10 +570,31 @@ func (c *Client) closeSupersededAtCreate(ctx context.Context, owner, repo string
 // are carried by the list-pulls payload, so this runs before any per-PR fetch.
 func (c *Client) unmergeableLabelReason(pr *gh.PullRequest) string {
 	for _, l := range pr.Labels {
+		if name := l.GetName(); c.isUnmergeableLabel(name) {
+			return name
+		}
+	}
+	return ""
+}
+
+func (c *Client) isUnmergeableLabel(name string) bool {
+	lower := strings.ToLower(name)
+	return lower == "do-not-merge" || strings.HasPrefix(lower, "hive-pause/") ||
+		lower == "stage/stalled" || lower == "needs-rebase" || c.isHeld([]string{name})
+}
+
+// ownPRStopLabel returns the label that says the hive's own pr is not the
+// place to go on with its finding, or "". It is unmergeableLabelReason without
+// the labels that only say the pull request is not finished: the hive's own
+// gate labels and the mirror of the draft bit. A person's hold, any other
+// never-merge label and a stalled pull request still stop it.
+func (c *Client) ownPRStopLabel(pr *gh.PullRequest) string {
+	for _, l := range pr.Labels {
 		name := l.GetName()
-		lower := strings.ToLower(name)
-		if lower == "do-not-merge" || strings.HasPrefix(lower, "hive-pause/") ||
-			lower == "stage/stalled" || lower == "needs-rebase" || c.isHeld([]string{name}) {
+		if IsHiveGateLabel(name) || strings.EqualFold(strings.TrimSpace(name), wipMirrorLabel) {
+			continue
+		}
+		if IsNeverMergeLabel(name) || c.isUnmergeableLabel(name) {
 			return name
 		}
 	}

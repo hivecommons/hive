@@ -1,6 +1,7 @@
 package askpolicy
 
 import (
+	"strconv"
 	"strings"
 	"time"
 )
@@ -209,6 +210,7 @@ const (
 	whyBaseRed        = "its base branch is red"
 	whySharedCI       = "waiting for the CI fix: the same check fails on several pull requests: "
 	whyCIRunning      = "CI is running"
+	whyCIChecking     = "the hive is checking CI on this head"
 	whyChangesHive    = "the review asked for changes"
 	whyChangesPerson  = "a maintainer asked for changes"
 	whyChangesPushed  = "the author pushed after a change request"
@@ -224,6 +226,7 @@ const (
 	whyClaimActive    = "its claim lapsed while the holder is working"
 	whyWorkerFailed   = "a worker could not move it"
 	whyCoveredByPR    = "an open pull request covers it"
+	whyOwnOpenPR      = "the hive's own open pull request covers it: #"
 	whyOnOffer        = "it is on offer to workers"
 )
 
@@ -273,7 +276,13 @@ func (s Settings) obstacleOfPR(f Facts) obstacle {
 		}
 		return obstacle{why: why, steps: []StepKind{StepWait}}
 	case f.BaseRed:
-		return obstacle{why: whyBaseRed, steps: []StepKind{StepWait}}
+		// The base-red wait names what tracks the fix the same way the
+		// shared-CI wait does, so the row never waits on nothing named.
+		why := whyBaseRed
+		if ref := strings.TrimSpace(f.SharedCIFixRef); ref != "" {
+			why += " (" + ref + ")"
+		}
+		return obstacle{why: why, steps: []StepKind{StepWait}}
 	case (f.CI == CIRed || f.CI == CICancelled) && (f.FlakyOnly || f.CI == CICancelled):
 		return obstacle{why: whyCIFlaky, steps: with(StepRerunCI)}
 	case f.CI == CIRed:
@@ -297,16 +306,25 @@ func (s Settings) obstacleOfPR(f Facts) obstacle {
 		return obstacle{why: whyDraft, steps: fix}
 	case f.WorkflowRunNeedsApproval:
 		return obstacle{why: whyRunApproval, steps: []StepKind{StepWait}}
+	case f.CI == CIUnknown:
+		// Nothing says the head's checks are green: not known is not passed.
+		return obstacle{why: whyCIChecking, steps: []StepKind{StepWait}}
 	case f.CI != CIGreen:
 		return obstacle{why: whyCIRunning, steps: []StepKind{StepWait}}
 	case !f.ReviewFinished:
 		return obstacle{why: whyReviewRunning, steps: []StepKind{StepWait}}
+	case strings.TrimSpace(f.BlockedOn) != "":
+		// Everything on the head is done; the merge waits for the issue the
+		// pull request closes, whose own row says what that issue needs.
+		return obstacle{why: whyBlocked + strings.TrimSpace(f.BlockedOn), steps: []StepKind{StepWait}}
 	}
 	return obstacle{why: whyReady, steps: []StepKind{StepMerge}}
 }
 
 func (s Settings) obstacleOfIssue(f Facts) obstacle {
 	switch {
+	case f.OwnOpenPR > 0:
+		return obstacle{why: whyOwnOpenPR + strconv.Itoa(f.OwnOpenPR), steps: []StepKind{StepWait}}
 	case strings.TrimSpace(f.BlockedOn) != "":
 		on := strings.TrimSpace(f.BlockedOn)
 		if !f.WaitingSince.IsZero() {

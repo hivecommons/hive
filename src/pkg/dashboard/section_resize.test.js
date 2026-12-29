@@ -93,7 +93,7 @@ test('a section holds no second sized scroll box: only the section itself has a 
 });
 
 // ---- heights saved by the removed mechanism --------------------------------
-const PREFS_SRC = between('// ── Per-viewer dashboard preferences', '// ── Fixed-size dashboard sections: boot');
+const PREFS_SRC = between('// ── Per-viewer dashboard preferences', '// ── View level before the first paint');
 const BOOT_SRC = between('// ── Fixed-size dashboard sections: boot', '(function() {\n  // One section full screen');
 function bootOn(store) {
   const writes = [];
@@ -148,4 +148,73 @@ test('a size the reader already set here wins over an old one; nothing saved mea
   // Storage that is denied never throws.
   const denied = new Function('window', `${PREFS_SRC}\n${BOOT_SRC}\nreturn sectionSizeMigrateLegacy;`)({ get localStorage() { throw new Error('denied'); } });
   assert.doesNotThrow(() => denied());
+});
+
+// ---- inner fixed-height scrollers (hivecommons/hive#27779) -------------------
+// A list inside a section that caps its own height and scrolls is a scroll
+// box inside the section's box: the reader has to scroll the inner one to its
+// end before the outer one moves. A live check found four after the section
+// boxes landed: the Projects inbox list, the review queue, the review
+// pipeline columns and the lifecycle journeys list. They now grow to their
+// content and the section scrolls.
+//
+// Every rule on the page that caps a height AND scrolls is listed here. A new
+// one fails this test until it is either changed to grow with its content
+// (when it is a list inside a section) or added to the list it belongs in.
+// OVERLAYS are drawn over the page, not inside a section: menus, dialogs,
+// tooltips, popovers.
+const SCROLLER_OVERLAYS = [
+  '.oc-version-menu', '.gh-setup-modal', '.config-tooltip.ham-chevron-tip', '.ham-merged-pop', '.ham-decision-pop', '.ham-train-pop',
+  '.acmm-dialog', '.hive-dialog', '.hive-export-text', '.contributor-online-tooltip', '.model-combo-list',
+  '.gh-auth-modal, .gh-setup-modal, .config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog',
+  '#oc-help-menu, #oc-gh-user-menu', 'body.onboarding-gate-open .onboarding-gate', '.skin-coach-panel', '.skin-menu', '.skin-diff',
+  '.oc-detail-summary', '.agent-card .agent-card-details', '.ev-explainer', '.feedback-preview', '.gov-bulk-preview',
+  '.config-stats-list', '.config-pre', '.customers-picker-list', '.overview-repo-filter',
+];
+// PANES are inside a section and keep a height of their own: a block of
+// preformatted text, a transcript or a log, a detail that opens on request,
+// and the audit table (which has its own drag handle). These were not flagged
+// by the live check; any of them that turns out to be a section's main list
+// belongs with the four above, not here.
+const SCROLLER_PANES = [
+  '.kick-outcome-list', '.doing', '.gov-pr-model-prlist ol', '.repo-pill-col', '.wf-json pre', '.twf-prompt pre, .twf-result pre', '.twf-result pre',
+  '.chat-raw-details pre', '.nous-lab-principles', '.kb-fact-list', '.inbox-transcript-text', '.inbox-folders-rail', '.inbox-reading-pre',
+  '.inbox-privacy-people', '.meetings-transcript', '.meetings-intents', '#audit-panel.audit-resizable', '.run-log-pre',
+  '.run-transcript-entry pre', '.run-markdown', '.run-detail-raw', '.sessions-log',
+];
+// The section box itself, and the hidden probe that measures its scrollbar.
+const SCROLLER_SECTION = [
+  'html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden)',
+  '.sec-gutter-probe',
+];
+// A rule that caps a height (height or max-height with a real value) and scrolls.
+const capsHeight = body => {
+  const m = /(?:^|[;\s])(?:max-)?height\s*:\s*([^;]+)/.exec(body);
+  return !!m && !['auto', 'none', '100%'].includes(m[1].trim());
+};
+const cappedScrollers = () => cssRules().filter(r => scrolls(r.body) && capsHeight(r.body)).map(r => r.selector.replace(/\s+/g, ' '));
+
+test('the four lists that scrolled inside their section no longer cap their height', () => {
+  const rules = cssRules();
+  for (const sel of ['.yt-inbox-body', '.review-queue-panel', '.review-pipeline-cards', '.lc-journeys']) {
+    const own = rules.filter(r => r.selector.split(',').map(x => x.trim()).includes(sel));
+    assert.ok(own.length > 0, sel + ' still has a rule');
+    for (const r of own) {
+      assert.ok(!scrolls(r.body), sel + ' must not scroll on its own: the section is the scroll box');
+      assert.ok(!capsHeight(r.body), sel + ' must not cap its height');
+    }
+  }
+});
+
+test('every rule that caps a height and scrolls is a known overlay or pane: a new inner scroller fails here', () => {
+  const known = new Set([...SCROLLER_OVERLAYS, ...SCROLLER_PANES, ...SCROLLER_SECTION]);
+  const found = cappedScrollers();
+  const unknown = [...new Set(found.filter(sel => !known.has(sel)))];
+  assert.deepEqual(unknown, [], 'a rule caps its height and scrolls. If it is a list inside a dashboard section, let it grow (the section scrolls); if it is an overlay or a reading pane, add it to the list it belongs in');
+  // The lists stay honest: an entry whose rule is gone is removed.
+  const gone = [...known].filter(sel => !found.includes(sel));
+  assert.deepEqual(gone, [], 'listed here but no longer on the page');
+  // The checker sees the kind of rule it is for.
+  assert.ok(capsHeight(' max-height: 520px; overflow-y: auto; ') && scrolls(' max-height: 520px; overflow-y: auto; '));
+  assert.ok(capsHeight(' height: 65vh; ') && !capsHeight(' max-height: none; ') && !capsHeight(' min-height: 0; '));
 });

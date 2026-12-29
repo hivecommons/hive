@@ -49,6 +49,9 @@ func decideIssue(f Facts) *Ask {
 	if f.TriagePending {
 		return &Ask{Kind: AskIssueTriage, Reason: reasonTriage}
 	}
+	if f.OwnOpenPR > 0 {
+		return nil
+	}
 	if f.ChoiceOwed && (f.Options > 0 || f.Recommendation) {
 		return &Ask{Kind: AskIssueChoice, Reason: reasonChoice}
 	}

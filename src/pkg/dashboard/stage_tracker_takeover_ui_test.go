@@ -186,8 +186,9 @@ func TestStageTrackerTakeoverConfirmsAndPopover(t *testing.T) {
   assert.deepStrictEqual(await stageTrackerActionPayload([waiting], 'decide:reroute:bee2'), { to: 'bee2' });
   d = dialogs.pop();
   assert.strictEqual(d.kind, 'confirm'); assert.strictEqual(d.cfg.title, 'Reroute to another clanker'); assert.strictEqual(d.cfg.confirmLabel, 'Reroute');
-  assert.ok(d.cfg.message.indexOf("to @bee2's clanker") > 0, d.cfg.message);
-  assert.ok(d.cfg.message.indexOf('@Danathar is told by comment') > 0, d.cfg.message);
+  assert.ok(d.cfg.message.indexOf("to bee2's clanker") > 0, d.cfg.message);
+  assert.ok(d.cfg.message.indexOf('Danathar is told by comment') > 0, d.cfg.message);
+  assert.ok(d.cfg.message.indexOf('@') < 0, 'no at-mention in the confirm: ' + d.cfg.message);
   assert.ok(d.cfg.message.indexOf('falls back to Adopt now') > 0, d.cfg.message);
   assert.strictEqual(d.cfg.check.label, STAGE_TRACKER_CONFIRM_CHECK_LABEL);
   assert.deepStrictEqual(await stageTrackerActionPayload([waiting], 'decide:reroute:any'), { to: 'any' });
@@ -210,7 +211,7 @@ func TestStageTrackerTakeoverConfirmsAndPopover(t *testing.T) {
   assert.strictEqual(prompt.cfg.validate('@bee2'), true);
   assert.strictEqual(prompt.cfg.validate('any'), true);
   assert.strictEqual(prompt.cfg.validate(''), true);
-  assert.strictEqual(prompt.cfg.validate('stranger'), '@stranger is not online now — pick a listed clanker or "any"');
+  assert.strictEqual(prompt.cfg.validate('stranger'), 'stranger is not online now — pick a listed clanker or "any"');
   assert.strictEqual(prompt.cfg.check, undefined, 'required input: no opt-out box');
   assert.strictEqual(confirm.kind, 'confirm');
   stageTrackerSetConfirmSkip('decide:reroute', true);

@@ -967,3 +967,35 @@ func TestSelfSatisfyPassWaitsForOpenTrainPullRequest(t *testing.T) {
 		t.Fatalf("applied after the train = %d, want %d", result.Applied, len(specs))
 	}
 }
+
+// A pull request in line for a merge train (it wears the hive's hold label,
+// on a base the hive lands with trains) is not handed to Tide
+// (hivecommons/hive#27720). One the hive did not put in line keeps the pass,
+// on the same base, and so does a labelled one once trains are off.
+func TestSelfSatisfyPassLeavesAPullRequestInLineForATrainAlone(t *testing.T) {
+	const base = "v5"
+	inLine := selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage, hgithub.TrainTideHoldLabel}, Mergeable: "clean", BaseRef: base, BaseBranch: base}
+	other := selfSatisfyPRSpec{Number: 8, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean", BaseRef: base, BaseBranch: base}
+	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{inLine, other}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+	engine.trainPullRequestPolicy = func() TrainPullRequestPolicy {
+		return TrainPullRequestPolicy{Enabled: true, Repos: map[string]bool{"acme/widget": true}}
+	}
+	result, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
+	if err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	transport.mu.Lock()
+	calls := append([]selfSatisfyLabelCall(nil), transport.calls...)
+	transport.mu.Unlock()
+	if result.Applied != 1 || len(calls) != 1 || calls[0].Number != 8 {
+		t.Fatalf("applied = %d, label writes = %+v, want only #8, which is not in line for a train", result.Applied, calls)
+	}
+	engine.trainPullRequestPolicy = nil
+	result, err = engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
+	if err != nil {
+		t.Fatalf("pass error with trains off = %v", err)
+	}
+	if result.Applied != 1 {
+		t.Fatalf("applied with trains off = %d, want #7 labelled now", result.Applied)
+	}
+}

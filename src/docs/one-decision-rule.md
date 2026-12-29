@@ -29,7 +29,8 @@ A review that ends on a question for the owner (a policy call the author
 cannot answer: the reviewer's decision question) is the choice case on a pull
 request. The row's reason is the question itself, with logins written without
 an at sign. It is never turned into a change request, and "Let hive decide"
-never relays it to the author.
+never relays it to the author. The dialog does not yet draw the question as a
+choice with its options (hivecommons/hive#27736).
 
 A pull request asks only when nothing mechanical is left on it, with these
 exceptions, all deliberate:
@@ -53,15 +54,51 @@ exceptions, all deliberate:
 
 ### Still parked
 
-The stage engine and the merge lanes do not read this rule yet. Where the rule
-says nobody is asked and GitHub still parks the item (it wears a park label or
-stands at a decision stage), no lane will move it, so the row does not pretend
+The stage engine and the merge lanes do not read this rule, in any mode: every
+lane reason that derived `stage/085-needs-decision` before still does. That
+includes two the rule does not itself ask about, a merge queue that keeps
+rejecting the head and a pull request whose linked issue is parked. The merge
+relay and the merge-eligible list hold a hive or trusted author's pull request
+through that label alone, so these parks can be lifted at their source only
+once the relay runs the same gates itself (hivecommons/hive#27803). What the
+rule does settle is what the row says: a pull request whose issue waits on a
+person waits on that issue, one whose issue is on hold is held with it, and a
+head that owes a review verdict is an unfinished review, the hive's own work.
+
+When a trusted author's pull request is stopped by its linked issue and also
+owes a security decision (a sensitive path, the Sentinel flag), the lane
+reports the security decision, so the parked issue does not hide the ask.
+
+Where the rule says nobody is asked and GitHub still parks the item (it wears
+a park label or stands at a decision stage), no lane will move it, so the row does not pretend
 the hive is: it keeps its ask, its outcome reads `parked`, and the hover says
 "Still parked on GitHub (<reason>). Once the park is lifted: <the next step>".
 Such rows are counted in "Waiting for you" as "still parked N" and under the
 consistency rule `ask-outside-the-rule`. A reason the rule does not know lands
 here, so an unknown reason fails towards asking. Lifting these parks at their
-source is hivecommons/hive#27747.
+source is hivecommons/hive#27747, after hivecommons/hive#27803.
+
+### The hive's own open pull request comes first
+
+Before an issue is parked on a choice, handed to the adjudicator or called
+stuck, the park gate looks for the hive's own open pull request that closes the
+issue. When there is one, drafts included, the issue is not parked: it moves on
+that pull request, and an agent that asked for a decision is told to continue
+there. The park goes ahead as before when:
+
+- the ask is triage, a plain "Waiting for you", or any ask on a pull request;
+- the agent's question is on a risk only a person may take, or on a step only
+  the owner can do;
+- the pull request only mentions the issue (`Refs #N`), is somebody else's, is
+  stalled, or carries a person's hold or a `do-not-merge` label;
+- the open pull requests could not be read.
+
+Like every refusal it takes effect with `mode: enforce`; `report` audits it.
+
+Opening a pull request makes the same check whatever the mode is. The hive's
+own draft that closes the same issue, and its own pull request on the same
+issue with overlapping files that is waiting on the owner's answer, take the
+new work instead of a second pull request.
 
 ## Waiting for you
 
@@ -105,6 +142,11 @@ has a red check of its own is still its own to fix. The window is the open
 pull requests as they stand: a head that goes green or is pushed leaves the
 count at once. The signature of a failure is the check's name.
 
+A check red on the base branch counts the same way with a single pull
+request: the base itself proves the failure is shared, so the hive files one
+`[shared-ci]` tracker for it (after the same 30-minute settle) and the pull
+request's wait reads that its base branch is red, naming that tracker.
+
 Opening exactly one fix task for the shared failure, and re-running the check
 on every waiting pull request when the fix merges, is tracked in
 hivecommons/hive#27711.
@@ -115,7 +157,7 @@ When every step that applies has reached its bound, the item is handed to the
 hive's adjudicator, and after that it is **stuck**. Stuck is the hive's own
 failure, not a question:
 
-- the chevron reads "<stage> · stuck" in the attention colour; the hover says
+- the chevron reads "<stage> · stuck"; the hover says
   "Stuck: <what stood in the way> (tried re-ran CI 3 times, sent it to be
   fixed, handed it to the adjudicator)"; there is no decide pill, no lead
   button and no "Let hive decide", since the hive has no further step;
@@ -158,7 +200,26 @@ A row that needs nothing from the owner gives him nothing to read.
 | `CI · 53/78`, `Review · 3/5` | A progress count, where one is counted. |
 | `· hold`, `· blocked` | Held by a person; waiting on something named. |
 | `Review · passed` | Only on a row that asks. A security icon follows when the ask is a security one. |
-| `· stuck` | The stuck state, in the attention colour. |
+| `· stuck` | The stuck state. |
+| `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed". |
+
+"Passed" and an approval need positive knowledge that the checks on the pull
+request's current head are green: the required checks passed, or, where no
+required set is known, every check that reported passed and none is red or
+pending. A repository with no CI has nothing left to pass: where the hive read
+the base branch's policy and it requires no check, and read the head and found
+no check run and no commit status on it, the row reads as if CI were green.
+Checks that are running read `CI` with their count. Checks that are
+missing, stale or another head's read `checking` and the row offers no
+approval. A row an earlier derivation resolved to "Review, passed" against
+this is counted (`passed-without-green-ci`, expected to be zero) and corrected
+in the same pass, in `report` mode too (`passed_needs_green_ci`). An ask the
+rule makes ahead of readiness (a security flag, a trust hold) stays, without
+the word "passed".
+
+Every chevron label, its suffix included, is drawn in the one standard text
+colour of its state (lit or not). Meaning comes from the word, never from a
+colour: no chevron is styled by its fact or suffix.
 
 No clock time, no name and no reason is printed on the chevron. What the row
 waits for, or who has it, is one sentence on the chevron's hover, from the same
@@ -221,6 +282,7 @@ All under `decisions.one_rule` in `hive.yaml`. Unset, each has its default.
 | `mode` | `report` | `report`: nothing is refused or rewritten; every park the rule would refuse is audited (`one_rule_park_would_refuse`), every row that asks against the rule is counted, and each row carries the rule's answer. `enforce`: the rule decides. `off`: the rule is not consulted. The default is `report` so a first deploy shows what would change before anything does. |
 | `security_review_asks` | `true` | The security review perspective's "requires a person" is a security flag. Off, it is sent back like any other perspective's. |
 | `send_back_non_security_verdict` | `true` | A perspective other than security asking for a person is sent back as changes requested. |
+| `passed_needs_green_ci` | `true` | A row reads "Review, passed" and offers an approval only when the checks on the pull request's current head are known to be green. Running checks read CI; missing, stale or another head's checks read "checking". Applies in `report` mode too, since it corrects a row that says something untrue. A head the hive read and found no CI on, in a repository that requires none, counts as green. Where the branch policy cannot be read and nothing reports, the row stays "checking": set it to `false` there. |
 | `dismiss_stale_change_request` | `false` | Reserved for hivecommons/hive#27694. It has no effect yet: nothing dismisses a person's review. |
 | `upgrade_sweep` | `dry-run` | `dry-run`, `on` or `off`. See below. |
 | `limits.rerun_ci` | `3` | Re-runs of failed checks per head. |
