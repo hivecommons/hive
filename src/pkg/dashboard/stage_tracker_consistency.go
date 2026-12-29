@@ -464,6 +464,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		stageTrackerSettleClaimed(&resp.Items[i], now)
 	}
 	stageTrackerSettlePRWords(resp.Items)
+	stageTrackerSettleReviews(resp.Items)
 	stageTrackerSetChevronActors(resp.Items)
 	s.stageTrackerSayReleasedDrafts(resp.Items)
 	for i, rules := range conflicts {

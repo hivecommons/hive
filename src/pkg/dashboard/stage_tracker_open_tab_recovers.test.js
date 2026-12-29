@@ -374,18 +374,40 @@ test('an answer built before the one on screen is not drawn, unless it keeps com
   assert.deepEqual(tab.rows(), [1, 2]);
 });
 
-// ---- the header line and the one reload (hivecommons/hive#28278) ----
-test('while the stream is down the header counts the tries, and the line goes when it is back', async () => {
+// ---- the upgrade animation and the one reload (hivecommons/hive#28278, #28294) ----
+test('the upgrade animation in the top bar runs while the page reconnects, and nothing else does', async () => {
   const tab = openTab();
-  const line = [];
-  tab.ctx.window.hiveReconnectLine = n => { line.push(n); };
+  const el = tab.ctx.document.getElementById('oc-navbar-upgrade');
+  el.hidden = true;
+  const fail = async () => { tab.streams.at(-1).onerror(); await tab.pass(3000); };
   tab.run('connect()');
   tab.streams.at(-1).onopen();
-  assert.deepEqual(line, []);
-  for (let i = 0; i < 3; i++) { tab.streams.at(-1).onerror(); await tab.pass(3000); }
-  assert.deepEqual(line, [0, 1, 2], 'one lost stream is not a restart yet');
+  await fail();
+  assert.equal(el.hidden, true, 'one lost stream is not a restart yet');
+  await fail();
+  await fail();
+  assert.equal(el.hidden, false);
+  assert.match(el.innerHTML, /oc-version-hive[\s\S]*Restarting hive…[\s\S]*reconnecting/);
+  assert.match(el.title, /attempt 2 — jump to Version details$/);
+  assert.equal(tab.els.has('hive-reconnect'), false);
   tab.streams.at(-1).onopen();
-  assert.equal(line.at(-1), 0);
+  assert.equal(el.hidden, true);
+});
+
+test('an announced upgrade keeps its own words while the page reconnects', () => {
+  const tab = openTab();
+  const el = tab.ctx.document.getElementById('oc-navbar-upgrade');
+  tab.run("window._lastVersionContext = { upgradeProgress: { source: 'roll', phase: 'announced', target: 'bbbbbbb2', startedAt: Date.now() } }; versionNoteReconnecting(3)");
+  assert.match(el.innerHTML, /Upgrading hive…[\s\S]*→ bbbbbbb/);
+  assert.match(el.title, /attempt 3/);
+  tab.run('versionNoteReconnecting(0)');
+  assert.equal(el.hidden, false, 'when it ends is not decided here');
+  assert.doesNotMatch(el.title, /attempt/);
+});
+
+test('the picture in the page for a script that did not load is the one the script draws', () => {
+  const drawn = openTab().run("versionNavbarUpgradeHTML({ source: 'roll', phase: 'restarting' }, {})");
+  assert.ok(html.includes(' hidden>' + drawn + '</button>'), 'html/topbar.html differs from versionNavbarUpgradeHTML');
 });
 
 test('a new build reloads the page once, and only onto the new script', async () => {

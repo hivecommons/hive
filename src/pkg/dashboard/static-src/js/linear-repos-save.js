@@ -654,12 +654,10 @@
         block = !d.primaryRepo || !d.repos.includes(d.primaryRepo);
         why = 'Set a default repo before saving — click a ☆ star in the Repos tab.';
       }
-      // The hive is restarting or cannot store a change: Save stays off and
-      // says why (hivecommons/hive#27678).
-      const writeBlocked = typeof settingsWriteBlockedMessage === 'function' ? settingsWriteBlockedMessage() : '';
-      if (!block && writeBlocked) {
+      // A save is waiting for the hive to come back (config-save.js).
+      if (!block && typeof settingsSaveWaiting === 'function' && settingsSaveWaiting()) {
         block = true;
-        why = writeBlocked;
+        why = SETTINGS_WAIT_MESSAGE;
       }
       if (typeof settingsDecorateControls === 'function') settingsDecorateControls();
       saveBtn.disabled = block;
@@ -843,15 +841,9 @@
         return;
       }
 
-      // Guard: the hive is restarting or cannot store a change right now
-      // (hivecommons/hive#27678). Save is disabled in this state; a racy
-      // click is refused here with the reason, never sent and never toasted
-      // as saved. The server refuses it too.
-      const writeBlocked = typeof settingsWriteBlockedMessage === 'function' ? settingsWriteBlockedMessage() : '';
-      if (writeBlocked) {
-        showToast(writeBlocked, 'error', true);
-        return;
-      }
+      // Guard: the last Save is still waiting for the hive to come back. Save
+      // is disabled then; a racy click must not send the same change twice.
+      if (typeof settingsSaveWaiting === 'function' && settingsSaveWaiting()) return;
 
       // Guard: a governor config with repos must always name a default that is
       // one of them (requirement #4). The Save button is disabled in this state,
@@ -985,6 +977,7 @@
       // success path knows to repaint the governor cadence matrix even when
       // no `general` field changed (#5492).
       let savedCadences = false;
+      const dialog = _configState;
       if (typeof settingsSaveBegin === 'function') settingsSaveBegin();
       for (const [section, values] of Object.entries(dirty)) {
         // Every request of every section goes through the one settings save
@@ -1251,10 +1244,14 @@
             }
           }
         } catch (err) {
+          if (_configState !== dialog) return;
           if (typeof settingsSaveSectionFailed === 'function') settingsSaveSectionFailed(section, err);
           else showToast(`Failed to save ${section}: ${err.message}`, 'error');
           success = false;
         }
+        // A save can wait minutes for the hive. When the dialog was closed in
+        // the meantime, the rest of this one must not run on the next one.
+        if (_configState !== dialog) return;
       }
       // Persist the Prompt Template tab as part of the same click. It raises
       // its own error toast and returns false on failure, which keeps the

@@ -20,6 +20,7 @@ const stubs = {
   overviewKPIGovernorFallbackEquations: () => ({}),
   renderActionableEquationSubline: () => '',
   governorPressureBarBoundaries: () => ({ max: 30, pressurePct: 0, quietPct: 10, busyPct: 40, surgePct: 70 }),
+  GOVERNOR_MODES: ['idle', 'quiet', 'busy', 'surge'],
   GOVERNOR_MODE_COLORS: {},
   formatDashboardDateTime: () => '',
   sparkSvg: () => '',

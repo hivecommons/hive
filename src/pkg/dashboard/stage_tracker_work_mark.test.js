@@ -68,6 +68,7 @@ const cases = [
 // 'human') whichever side of the row named the person.
 const faceKind = k => ({ clanker: 'clanker', hive: 'hive' }[k] || 'human');
 function assertFill(chevron, work, line, name) {
+  if (work.finished && !work.active) return assert.match(chevron, /^<li class="ham-seg active" /, name + ': a finished review is not dimmed');
   const state = work.active ? 'working' : 'waiting';
   assert.ok(!chevron.includes('ham-work-mark') && !chevron.includes('ham-work-' + (work.active ? 'waiting' : 'working')), name + ': ' + chevron);
   assert.match(chevron, new RegExp('^<li class="ham-seg active ham-work-' + state + '"'), name);
@@ -214,11 +215,11 @@ test('Simple: PR in progress has exactly three texts, whatever the fact', () => 
   }
   assert.deepEqual([...seen].sort(), ['PR in progress', 'PR waiting', 'PR · hold']);
 });
-test('Simple: a finished review keeps its words, on the dimmed fill', () => {
-  for (const review of [{ active: false, idle: 'reviewed', finished: true, done: 5, total: 5 }, { active: false, idle: 'decision', finished: true }, { active: false, idle: 'reviewed' }]) {
+test('Simple: a finished review keeps its words, and is not dimmed', () => {
+  for (const review of [{ active: false, idle: 'reviewed', finished: true, done: 5, total: 5 }, { active: false, idle: 'decision', finished: true }]) {
     const chevron = lit(views.Simple(Object.assign({}, REVIEW, { simple: { stage: 'Review', fact: 'passed' }, work: { active: false, idle: 'nobody', review } })));
     assert.equal(textOf(chevron), 'Review · passed');
-    assert.match(chevron, /^<li class="ham-seg active ham-work-waiting"/);
+    assert.match(chevron, /^<li class="ham-seg active" /);
   }
 });
 test('Simple: the stage keeps its name in the payload; only the chevron reads "waiting"', () => {
@@ -678,7 +679,11 @@ test('the quiet chevron says the same words from the same fields, one word at mo
   assert.equal(says({ stage: 'PR in progress', word: 'surprise' }), 'PR in progress', 'only words of the vocabulary');
   assert.equal(says({ stage: 'PR in progress', word: 'fix owed', marker: 'hold' }), 'PR in progress · hold');
   assert.equal(says({ stage: 'PR in progress', word: 'fix owed', checking: true }), 'PR in progress · checking');
-  assert.equal(says({ stage: 'Review', outcome: { state: 'asks' } }), 'Review · passed');
+  for (const state of ['asks', 'parked', 'moving']) {
+    assert.equal(says({ stage: 'Review', fact: 'passed', outcome: { state } }), 'Review · passed', 'whatever the row waits for: ' + state);
+    assert.equal(says({ stage: 'Review', fact: 'changes requested', outcome: { state } }), 'Review · changes requested', state);
+    assert.equal(says({ stage: 'Review', fact: '5/5', outcome: { state } }), 'Review · 5/5');
+  }
   assert.equal(says({ stage: 'CI', fact: 'needs a re-run', outcome: { state: 'waiting-for-you' } }), 'CI · needs a re-run');
 });
 
@@ -690,7 +695,7 @@ test('Simple: a reason to act never stands without its buttons, and a row that w
   ctx.stageTrackerHeadColsHtml = (links, lead, chips) => lead + chips;
   const bare = views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'Review', outcome: { state: 'asks', line } } }));
   assert.ok(!bare.includes('Why you'), bare);
-  const asks = views.Simple(Object.assign({}, PR, { work: { active: false, review: idle }, simple: { stage: 'Review', needs_decision: true, why: line, outcome: { state: 'asks', line, unproven: true } } }));
+  const asks = views.Simple(Object.assign({}, PR, { work: { active: false, review: idle }, simple: { stage: 'Review', needs_decision: true, why: line, outcome: { state: 'asks', line } } }));
   assert.ok(asks.includes('Why you') && asks.includes('Let hive decide') && !lit(asks).includes('ham-work-waiting'), asks);
   const owner = views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'PR in progress', word: 'blocked', outcome: { state: 'waiting-for-you', line: 'Waiting for you: CI needs a re-run' } } }));
   assert.ok(!lit(owner).includes('ham-work-waiting') && owner.includes('Waiting for you: CI needs a re-run') && !owner.includes('You: decide'), owner);
@@ -759,4 +764,15 @@ test('Simple: every stage draws the face and the badge of whoever the server nam
       assert.ok(!lit(views.Simple(Object.assign({}, PR, { simple: nobody, work: { active: false, idle: 'nobody', review: { active: false, idle: 'no-reviewer' } } }))).includes('ham-claim-who'), stage + ': no face for nobody');
     }
   }
+});
+
+// "You: decide" waits for whoever reads the page: their own face, and a
+// person's mark when the page does not know them.
+test('Simple: a row that asks you wears your face', () => {
+  const row = Object.assign({}, PR, { simple: { stage: 'Review', fact: 'passed', needs_decision: true, why: 'Look.', actor: { kind: 'you', waiting: true } } });
+  const shown = () => (lit(views.Simple(row)).match(/<span class="ham-claim-who"[^]*?<\/span>/g) || []).join('');
+  ctx.window = Object.assign(ctx.window || {}, { _hiveGitHubLogin: 'ann' });
+  assert.ok(shown().includes('avatars.test/ann') && shown().includes('data-icon="human"'), shown());
+  ctx.window._hiveGitHubLogin = '';
+  assert.ok(!shown().includes('avatars.test') && shown().includes('data-icon="human"'), shown());
 });

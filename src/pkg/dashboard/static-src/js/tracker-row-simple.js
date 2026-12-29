@@ -292,10 +292,9 @@
     //   CI · held             GitHub holds the runs until somebody allows them
     //   CI · re-running a check  the hive re-runs a check that failed
     //   Review · 2/5          the review is running, or has got this far
-    //   Review                nothing is counted yet, or the review's verdict
-    //                         is that a person decides
-    //   Review · passed       the review approved; never where its own
-    //                         verdict is what asks
+    //   Review                nothing is counted yet
+    //   Review · passed       every reviewer has answered and none asked for
+    //                         changes, whoever the row then waits for
     //                         A security icon follows the chevron's words when
     //                         a security sign-off is owed
     //                         (stageTrackerSimpleSecurityHtml)
