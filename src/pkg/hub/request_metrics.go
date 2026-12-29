@@ -189,16 +189,19 @@ func instrumentRoute(fixedRoute string, next http.Handler) http.Handler {
 		req := r.WithContext(ctx)
 		// A handler panic unwinds through here (net/http recovers it
 		// further up), so record in a defer and count it as a 5xx; the
-		// panic then continues untouched. A reverse proxy also panics when
-		// the client leaves mid-response (every closed dashboard stream);
-		// that is not a hub failure, so the answered status stands.
+		// panic then continues with the same value. A reverse proxy panics
+		// with ErrAbortHandler when the client leaves mid-response (every
+		// closed dashboard stream); that is not a hub failure, so the
+		// answered status stands. Any other panic is one, client or not.
 		returned := false
 		defer func() {
+			p := recover()
 			status := rec.status
 			if status == 0 {
 				status = http.StatusOK
 			}
-			if !returned && r.Context().Err() == nil {
+			clientLeft := p == http.ErrAbortHandler && r.Context().Err() != nil
+			if !returned && !clientLeft {
 				status = http.StatusInternalServerError
 				span.SetStatus(codes.Error, "handler panic")
 			} else if status >= http.StatusInternalServerError {
@@ -222,6 +225,9 @@ func instrumentRoute(fixedRoute string, next http.Handler) http.Handler {
 			span.SetAttributes(attrs...)
 			span.End()
 			globalHubRequestMetrics().record(ctx, time.Since(start), attrs)
+			if p != nil {
+				panic(p)
+			}
 		}()
 		next.ServeHTTP(out, req)
 		returned = true

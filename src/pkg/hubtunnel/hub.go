@@ -223,7 +223,9 @@ func (r *Registry) Forward(w http.ResponseWriter, req *http.Request, hiveID, pat
 		return
 	}
 	if !r.Connected(hiveID) {
-		r.failure(req.Context(), hiveID, FailureOffline, nil)
+		if req.Context().Err() == nil {
+			r.failure(req.Context(), hiveID, FailureOffline, nil)
+		}
 		http.Error(w, "hive offline", http.StatusBadGateway)
 		return
 	}

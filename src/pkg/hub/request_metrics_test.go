@@ -205,22 +205,30 @@ func TestHubTestMetricsSwapDuringRequests(t *testing.T) {
 
 // A reverse proxy panics with ErrAbortHandler when a client leaves
 // mid-response; that keeps the answered status. With the client still there
-// the response failed, which is a 5xx.
+// the response failed, which is a 5xx, and so is any other panic even if the
+// client has left.
 func TestHubRequestClientAbortIsNotAServerError(t *testing.T) {
 	reader := useTestHubMetrics(t)
-	h := instrumentRoute("stream", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		panic(http.ErrAbortHandler)
-	}))
-	for _, clientGone := range []bool{true, false} {
+	for _, tc := range []struct {
+		clientGone bool
+		panics     any
+	}{
+		{true, http.ErrAbortHandler},
+		{false, http.ErrAbortHandler},
+		{true, "handler defect"},
+	} {
+		h := instrumentRoute("stream", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			panic(tc.panics)
+		}))
 		ctx, cancel := context.WithCancel(context.Background())
-		if clientGone {
+		if tc.clientGone {
 			cancel()
 		}
 		func() {
 			defer func() {
-				if p := recover(); p != http.ErrAbortHandler {
-					t.Errorf("panic = %v, want it to continue untouched", p)
+				if p := recover(); p != tc.panics {
+					t.Errorf("panic = %v, want %v to continue", p, tc.panics)
 				}
 			}()
 			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
@@ -228,10 +236,10 @@ func TestHubRequestClientAbortIsNotAServerError(t *testing.T) {
 		cancel()
 	}
 	counts := tdMetricCounts(t, reader)
-	for _, class := range []string{"2xx", "5xx"} {
+	for class, want := range map[string]int64{"2xx": 1, "5xx": 2} {
 		key := MetricHubRequests + "|GET|stream|" + class
-		if counts[key] != 1 {
-			t.Errorf("count for %q = %d, want 1 (all: %v)", key, counts[key], counts)
+		if counts[key] != want {
+			t.Errorf("count for %q = %d, want %d (all: %v)", key, counts[key], want, counts)
 		}
 	}
 }

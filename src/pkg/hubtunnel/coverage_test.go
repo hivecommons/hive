@@ -395,6 +395,25 @@ func TestForwardCountsUnreachableOnlyWhileClientWaits(t *testing.T) {
 	}
 }
 
+func TestForwardCountsOfflineOnlyWhileClientWaits(t *testing.T) {
+	var reasons []string
+	reg := &Registry{OnFailure: func(_ context.Context, id, reason string, _ error) {
+		reasons = append(reasons, id+":"+reason)
+	}}
+
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	reg.ProxyHandler(allow).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/h/x/a", nil).WithContext(gone))
+	if len(reasons) != 0 {
+		t.Fatalf("a client that left was counted as a tunnel failure: %v", reasons)
+	}
+
+	reg.ProxyHandler(allow).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/h/x/a", nil))
+	if want := []string{"x:" + FailureOffline}; !slices.Equal(reasons, want) {
+		t.Fatalf("failures %v, want %v", reasons, want)
+	}
+}
+
 func TestNewTunnelReplacesOldOneAndEmitsEvents(t *testing.T) {
 	reg, hub := startHub(t, allow)
 	var mu sync.Mutex
