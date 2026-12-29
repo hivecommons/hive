@@ -841,6 +841,7 @@
       currentAgentMetrics = data.agentMetrics || {};
       window._healthData = data.health || {};
       window._tokensByAgent = (data.tokens || {}).byAgent || {};
+      window._coinsByAgent = (data.tokens || {}).coinsByAgent || {};
       window._lastAgents = data.agents || [];
       // A full-status render (page load, /api/status poll, the initial SSE
       // frame, or a full status publish) carries the server-stamped Clanker

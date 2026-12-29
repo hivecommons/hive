@@ -1818,6 +1818,9 @@ type FrontendTokens struct {
 	// "running agents" badge lands on the resolved-model row where its tokens
 	// actually accrue, instead of showing nothing on that row.
 	ByAgentModel map[string]string `json:"byAgentModel"`
+	// CoinsByAgent is the Bobcoins bobshell 2.x recorded per agent. Separate
+	// from ByAgent because those agents have coins and no token counts.
+	CoinsByAgent map[string]float64 `json:"coinsByAgent,omitempty"`
 }
 
 type FrontendTokenTotals struct {

@@ -2,6 +2,7 @@ package github
 
 import (
 	"errors"
+	"log/slog"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
@@ -52,6 +53,20 @@ func (c *Client) WritebackItemForIssue(is Issue) writeback.Item {
 // record a suppressed finding for the dashboard instead of writing.
 func (c *Client) WritebackAllowed(repo string, item writeback.Item, kind writeback.Kind, preview string) writeback.Decision {
 	return c.WritebackGate().AllowedPreview(repo, item, kind, preview)
+}
+
+// writebackHoldLevel is the log level of a write the gate held. A
+// content-layer hold (burst, duplicate, rate cap) is the gate pacing writes
+// the policy allows: one sweep over several issues meets the burst window on
+// every issue after the first, each a different hold, so warning on each
+// trips the selfreport unclassified_error_repeated classifier
+// (hivecommons/hive#25698, #27992). A policy hold (the repository does not
+// allow the write) is the operator's to act on and still warns.
+func writebackHoldLevel(reason string) slog.Level {
+	if writeback.IsContentReason(reason) {
+		return slog.LevelDebug
+	}
+	return slog.LevelWarn
 }
 
 // noteWritebackOutcome feeds a real write's HTTP status to the gate so it

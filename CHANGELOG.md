@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.463.1)
+
+### Changed
+
+- The LKE wildcard certificate (`*.lke.hive.hivecommons.dev`) is issued through the delegated RFC 2136 zone instead of Cloudflare ([#27885](https://github.com/hivecommons/hive/issues/27885)). The DNS server accepts a second TSIG key that can write only that one challenge name, and the runbook has the LKE steps.
+
+### Fixed
+
+- The Activity monitor's **All labels** dialog no longer stretches: the filter box sits directly under the title with the count and **Clear** beside it, the stage chips are one compact group under **Stages**, and the labels are grouped by prefix under **Labels**, all at one chip height. The dialog is as tall as its content and only the chips scroll. Pressing a chip with the keyboard keeps the focus on it. The Overview and Activity monitor settings dialogs shared the cause (free height shared out over their rows) and lose their empty band too ([#27917](https://github.com/hivecommons/hive/issues/27917)).
+- A relay fix task that preempted the primary task never reported progress under its own id, so after a hive restart the hive did not know the task and another relay could be given the same pull request. The relay now reports it while it runs and when it reconnects ([#27941](https://github.com/hivecommons/hive/issues/27941)).
+
 ## 2026-12-29 (v6.463.0)
 
 ### Added

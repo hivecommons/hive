@@ -35,6 +35,10 @@ const (
 	// which itself waits on a person. The issue's row carries that ask; the
 	// pull request is not parked and asks nothing of its own.
 	effBlockedOnIssue
+	// effLinkedIssueHeld: the issue the pull request closes is on hold or
+	// blocked. The lanes hold the merge back for it (ReasonParksPR); the pull
+	// request itself is not on hold, it waits for that issue.
+	effLinkedIssueHeld
 )
 
 // The lane reasons a pull request carries for the open issue it closes
@@ -44,12 +48,14 @@ const (
 	reasonLinkedIssueHold     = "linked-issue:hold:"
 	reasonLinkedIssueDecision = "linked-issue:needs-decision:"
 	linkedIssueWaitLead       = "its issue"
+	linkedIssueHeldTail       = ", which is held or blocked"
 )
 
 // linkedIssueOf names the issue a linked-issue reason points at: "its issue
 // #12", or "its issue" when the reason carries no number.
 func linkedIssueOf(reason string) string {
-	rest := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(reason)), reasonLinkedIssueDecision)
+	rest := strings.ToLower(strings.TrimSpace(reason))
+	rest = strings.TrimPrefix(strings.TrimPrefix(rest, reasonLinkedIssueDecision), reasonLinkedIssueHold)
 	number, _, _ := strings.Cut(strings.TrimPrefix(rest, "#"), ":")
 	for _, r := range number {
 		if r < '0' || r > '9' {
@@ -201,8 +207,9 @@ var reasonPrefixes = []struct {
 	{"re-authoring:", reasonMeaning{effect: effProgress}},
 	{"unauthorized:", reasonMeaning{effect: effMergeKind, merge: MergeKindPolicy}},
 	{"merge-hold:", reasonMeaning{effect: effHeld}},
-	// The issue the pull request closes is on hold: so is the pull request.
-	{reasonLinkedIssueHold, reasonMeaning{effect: effHeld}},
+	// The issue the pull request closes is on hold: the pull request waits
+	// for it, and is not on hold itself.
+	{reasonLinkedIssueHold, reasonMeaning{effect: effLinkedIssueHeld}},
 	// The issue it closes waits on a person: the pull request waits on the
 	// issue, and the ask is the issue's.
 	{reasonLinkedIssueDecision, reasonMeaning{effect: effBlockedOnIssue}},
@@ -298,6 +305,10 @@ func ApplyReason(f Facts, reason string) Facts {
 		if strings.TrimSpace(f.BlockedOn) == "" {
 			f.BlockedOn = linkedIssueOf(reason)
 		}
+	case effLinkedIssueHeld:
+		if strings.TrimSpace(f.BlockedOn) == "" {
+			f.BlockedOn = linkedIssueOf(reason) + linkedIssueHeldTail
+		}
 	}
 	return f
 }
@@ -313,7 +324,7 @@ func ReasonParksPR(reason string) bool {
 		return false
 	}
 	switch m.effect {
-	case effSecurity, effUntrusted, effUnreadableFiles, effMergeKind, effOwnerOnly, effHeld, effPersonChangeRequest, effRunApproval, effAuthorHold:
+	case effSecurity, effUntrusted, effUnreadableFiles, effMergeKind, effOwnerOnly, effHeld, effLinkedIssueHeld, effPersonChangeRequest, effRunApproval, effAuthorHold:
 		return true
 	}
 	return false
