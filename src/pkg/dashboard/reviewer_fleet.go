@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -76,10 +75,6 @@ type reviewerFleetLogin struct {
 	lent   map[string]time.Time
 	seen   time.Time
 	status ReviewerFleetStatus
-	// checking is true while one caller reads the hive for this login. The
-	// read happens without the store's lock, because /api/status takes that
-	// lock and must never wait for a review queue build.
-	checking bool
 }
 
 var reviewerFleetByServer sync.Map
@@ -125,24 +120,14 @@ func (s *Server) reviewerFleetAssignment(role, login, instance string, scannerDe
 		store.logins[key] = st
 	}
 	st.seen = now
-	if !st.checking && st.fleet.Due(now, band) {
-		lent := maps.Clone(st.lent)
-		st.checking = true
-		store.mu.Unlock()
-		obs, reviewing, serving, ok := s.observeReviewerFleet(login, lent, now)
-		store.mu.Lock()
-		st.checking = false
+	if st.fleet.Due(now, band) {
+		obs, ok := s.observeReviewerFleet(login, st, band, now)
 		if !ok {
 			return nil
 		}
-		for held, asked := range st.lent {
-			if !reviewing[held] && now.Sub(asked) > fleetLentIdleChecks*band.CheckEvery {
-				delete(st.lent, held)
-			}
-		}
 		st.fleet.Observe(band, obs)
 		st.status = ReviewerFleetStatus{Login: login, Roles: []ReviewerFleetRole{
-			{Role: clankerReviewRole, Demand: obs.Waiting, Serving: serving},
+			{Role: clankerReviewRole, Demand: obs.Waiting, Serving: s.reviewersServing(login, now)},
 			{Role: fleetLendingRole, Demand: scannerDemand, Serving: obs.Scanners - obs.Reviewing},
 		}}
 	}
@@ -172,33 +157,31 @@ func (s *Server) mayServeRole(login, role string) bool {
 	return allowed
 }
 
-// observeReviewerFleet reads one login's demand and workers, and says which of
-// its lent instances hold a review and how many workers serve reviews. ok is
-// false when the review queue cannot be read: no reading is no reason to change
-// anything.
-func (s *Server) observeReviewerFleet(login string, lent map[string]time.Time, now time.Time) (obs autoscale.FleetObservation, reviewing map[string]bool, serving int, ok bool) {
+// observeReviewerFleet reads one login's demand and workers. ok is false when
+// the review queue cannot be read: no reading is no reason to change anything.
+func (s *Server) observeReviewerFleet(login string, st *reviewerFleetLogin, band autoscale.FleetBand, now time.Time) (autoscale.FleetObservation, bool) {
 	waiting, ok := s.reviewsWaitingFor(login)
 	if !ok {
-		return autoscale.FleetObservation{}, nil, 0, false
+		return autoscale.FleetObservation{}, false
 	}
 	claims := s.clankerLaneClaims()
-	obs = autoscale.FleetObservation{Now: now, Waiting: waiting, Room: -1}
-	reviewing = map[string]bool{}
-	for instance := range lent {
+	obs := autoscale.FleetObservation{Now: now, Waiting: waiting, Room: -1}
+	for instance, asked := range st.lent {
 		if claims.CountByHolder(clankerReviewRole, laneClaimHolder(login, instance)) > 0 {
-			reviewing[instance] = true
+			obs.Reviewing++
+		} else if now.Sub(asked) > fleetLentIdleChecks*band.CheckEvery {
+			delete(st.lent, instance)
 		}
 	}
-	obs.Reviewing = len(reviewing)
-	serving = s.clankerWorkerCount(login, clankerReviewRole, now)
+	reviewers, scanners := s.clankerWorkerCount(login, clankerReviewRole, now), s.clankerWorkerCount(login, fleetLendingRole, now)
 	// While it reviews, a lent worker is listed as a reviewer.
-	obs.Scanners = s.clankerWorkerCount(login, fleetLendingRole, now) + obs.Reviewing
-	own := max(0, serving-obs.Reviewing)
+	obs.Scanners = scanners + obs.Reviewing
+	own := max(0, reviewers-obs.Reviewing)
 	obs.IdleReviewers = max(0, own-(claims.CountByLogin(clankerReviewRole, login)-obs.Reviewing))
 	if limit := s.clankerGrantMaxRunners(login, clankerReviewRole); limit > 0 {
 		obs.Room = max(0, limit-own)
 	}
-	return obs, reviewing, serving, true
+	return obs, true
 }
 
 // reviewsWaitingFor counts the heads the reviewer lane would hand login now
@@ -229,6 +212,10 @@ func (s *Server) clankerWorkerCount(login, role string, now time.Time) int {
 		}
 	}
 	return n
+}
+
+func (s *Server) reviewersServing(login string, now time.Time) int {
+	return s.clankerWorkerCount(login, clankerReviewRole, now)
 }
 
 // reviewerFleetStatus is /api/status.reviewerFleet: one row per contributor

@@ -110,14 +110,6 @@ func freshHeadTestServer(t *testing.T, storeSeenAt time.Time) *Server {
 // its new head too, not at the stale one.
 func TestReviewerLaneOffersTheHeadTheStageEngineRecorded(t *testing.T) {
 	s := freshHeadTestServer(t, time.Time{})
-	// By default a new head waits until the hive has seen its checks finish
-	// (hivecommons/hive#27819), and it is not settled by the old verdict.
-	for _, row := range admissionRoleWork(t, s).Withheld {
-		if row.Reason != withheldReasonReviewChecksRunning {
-			t.Fatalf("#%d withheld as %s, want %s", row.Number, row.Reason, withheldReasonReviewChecksRunning)
-		}
-	}
-	s.deps.Config.Review.SpareCIPending = config.SpareCIPendingAlways
 	resp := admissionRoleWork(t, s)
 
 	offered := map[int]clankerRoleWorkItem{}

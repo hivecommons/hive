@@ -38,30 +38,8 @@ func (s *Server) reviewWaitsForChecks() bool {
 // renewal can tell that a new commit replaced it.
 func (s *Server) bindReviewClaimHead(claims *clankerLaneClaimStore, role, repo string, number int, holder string) {
 	if entry, found, err := s.reviewQueueEntryFor(repo, number, time.Now()); err == nil && found {
-		claims.bindReviewHead(role, repo, number, holder, entry.HeadSHA)
+		claims.bindClaimHead(role, repo, number, holder, entry.HeadSHA)
 	}
-}
-
-// bindReviewHead records head on holder's live review claim. The first head
-// stays for the life of the claim, as with bindClaimHead.
-func (st *clankerLaneClaimStore) bindReviewHead(role, repo string, number int, holder, head string) {
-	head = strings.TrimSpace(head)
-	if st == nil || head == "" {
-		return
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if unlockLedger := st.lockLedgerLocked(); unlockLedger != nil {
-		defer unlockLedger()
-	}
-	key := clankerLaneClaimKey(role, repo, number)
-	claim, ok := st.claims[key]
-	if !ok || !strings.EqualFold(claim.Holder, holder) || claim.ReviewHeadSHA != "" {
-		return
-	}
-	claim.ReviewHeadSHA = head
-	st.claims[key] = claim
-	st.persistLocked()
 }
 
 // releaseMovedReviewClaim releases holder's review claim when the pull request
@@ -73,11 +51,11 @@ func (s *Server) releaseMovedReviewClaim(claims *clankerLaneClaimStore, role, re
 		return false
 	}
 	held, ok := claims.claimRecord(role, repo, number)
-	if !ok || held.ReviewHeadSHA == "" || !strings.EqualFold(held.Holder, holder) {
+	if !ok || held.HeadSHA == "" || !strings.EqualFold(held.Holder, holder) {
 		return false
 	}
 	entry, found, err := s.reviewQueueEntryFor(repo, number, time.Now())
-	if err != nil || !found || strings.TrimSpace(entry.HeadSHA) == "" || review.SameHeadSHA(entry.HeadSHA, held.ReviewHeadSHA) {
+	if err != nil || !found || strings.TrimSpace(entry.HeadSHA) == "" || review.SameHeadSHA(entry.HeadSHA, held.HeadSHA) {
 		return false
 	}
 	return claims.releaseGone(held)

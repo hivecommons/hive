@@ -454,11 +454,11 @@ review_loan_enabled() { # <bin dir>
 # carries the hive's reason.
 review_loan_offered() {
   local answer
+  REVIEW_LOAN_REASON=""
   answer="$(printf 'header = "Authorization: Bearer %s"\n' "${LANE_CLAIMS_TOKEN:-${TOKEN:-}}" |
     curl -sS --fail --connect-timeout 5 --max-time 30 --config - \
       "${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work?role=scanner&limit=1&review_loan=${LANE_CLAIMS_INSTANCE:?}" 2>/dev/null)" || return 1
   [[ "$(printf '%s' "$answer" | jq -r '.assignment.role // ""' 2>/dev/null)" == "reviewer" ]] || return 1
-  # shellcheck disable=SC2034 # read by the scripts that source this file
   REVIEW_LOAN_REASON="$(printf '%s' "$answer" | jq -r '.assignment.reason // ""' 2>/dev/null || true)"
 }
 
