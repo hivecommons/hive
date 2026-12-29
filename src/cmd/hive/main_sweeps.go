@@ -1577,7 +1577,7 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		}
 		opts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
 			t := cfg.AutoMerge.TrainPullRequest
-			return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(), BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery()}
+			return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(), BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery(), MemberWait: t.EffectiveMemberWait()}
 		}
 	}
 	return opts

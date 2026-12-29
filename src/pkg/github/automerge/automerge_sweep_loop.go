@@ -211,6 +211,9 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 		}
 		if !c.repoAutoMergeAllowed(repo) {
 			c.info("self-authored automerge sweep skipped repo", "repo", repo, "reason", "repo-auto-merge-disabled", "observe_only", c.stagePolicy().Enabled && c.repoObservedOnly(repo))
+			// No lane lands anything here, so no merge train will: nothing
+			// may keep another merger off this repository's pull requests.
+			c.releaseTrainHoldLabels(ctx, repo, owner, repoName)
 			c.observeAutoMergeOffRepo(ctx, stageLaneSelf, repo, opts.Targets, func(ctx context.Context, oc *Engine, owner, repoName string, pr *gh.PullRequest) (string, error) {
 				if reason := oc.humanMergeRequiredUnlessHumanChangesRequested(ctx, owner, repoName, pr, oc.prefilterSelfAuthoredPRIn(owner, repoName, pr)); reason != "" {
 					return reason, nil

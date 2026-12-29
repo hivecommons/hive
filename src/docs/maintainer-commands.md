@@ -461,8 +461,18 @@ blocks the PR on every lane. On a **hive-authored** PR parked at
 escalation's ask for a person, which your approval answers — and applies the
 transition the adjudicator's hand-off prescribes: `reviewer-passed` is added
 and `reviewer-handoff` removed, so no label has to be edited by hand
-([#13309](https://github.com/hivecommons/hive/issues/13309)). This mirrors the
-issue rule of [#13075](https://github.com/hivecommons/hive/issues/13075): a
+([#13309](https://github.com/hivecommons/hive/issues/13309)). The GitHub
+**Approve** review lifts the park's labels on any PR, hive-authored or not:
+once a trusted merger approves the current head after **Hive** applied the
+`needs-human`, the next pass over the repository's pull requests takes that
+label off together with the `stage/085-needs-decision` park it answers
+([#27759](https://github.com/hivecommons/hive/issues/27759)). The hand-off
+transition stays with the reply: the review lift changes no other label. It
+fails closed: a `hold`, a standing **Request changes** review, an approval
+that is untrusted, older than the park or on another head, and a label
+removal the write-back gate or GitHub refuses all leave the labels on. Both
+paths mirror the issue rule of
+[#13075](https://github.com/hivecommons/hive/issues/13075): a
 `needs-human` a person added, or one whose applier the timeline cannot name,
 stays, no label is touched, and the reply says it still blocks the PR. CI,
 soak, `hold` / `do-not-merge` and the verdict gates are unchanged. The reply

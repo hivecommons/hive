@@ -118,8 +118,10 @@ func TestTrainPRSettingOffReleasesTheMembers(t *testing.T) {
 	if got := c.trainPRHoldReason("acme", "widget", 10, ""); got != "" {
 		t.Fatalf("a member is still held with the setting off: %q", got)
 	}
-	if len(fake.closed) != 0 {
-		t.Fatal("the open train pull request is a person's to close once the setting is off")
+	// The open train is closed, so it does not sit there for another merger
+	// to land as one squashed commit (hivecommons/hive#27720).
+	if len(fake.closed) != 1 {
+		t.Fatalf("closed = %v, want the open train pull request closed once the setting is off", fake.closed)
 	}
 }
 

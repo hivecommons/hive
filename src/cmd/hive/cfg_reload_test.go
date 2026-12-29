@@ -101,3 +101,46 @@ func TestApplyPendingReload_SaveSeqAnchoredToOldestParkedReload(t *testing.T) {
 		t.Fatalf("repos = %v, want the newest reload applied", b.cfg.Project.Repos)
 	}
 }
+
+// A reload read from disk before this process's later save is older than
+// what is in memory. Applying it put every setting saved in between back to
+// its old value and wrote that to disk (hivecommons/hive#27780). It is
+// dropped and the config is read again instead.
+func TestApplyPendingReload_DropsAReloadOlderThanALaterSave(t *testing.T) {
+	b, log, _ := newLoopBoot(t, 60, 0)
+	b.cfg.Project.Repos = []string{"saved-after-the-reload-was-read"}
+	b.reloadApply = func(newCfg *config.Config) (int, int) {
+		*b.cfg = *newCfg
+		return 0, 0
+	}
+	var seq uint64
+	b.configSaveSeq = func() uint64 { return seq }
+	saves := 0
+	b.saveConfig = func() error { saves++; return nil }
+	b.reloadSupersededFn = func(*config.Config) bool { return true }
+	fresh := &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{"alpha": {Enabled: true}}}}
+	fresh.Project.Repos = []string{"saved-after-the-reload-was-read"}
+	reads := 0
+	b.loadConfigForReload = func() (*config.Config, error) { reads++; return fresh, nil }
+
+	stale := &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{"alpha": {Enabled: true}}}}
+	stale.Project.Repos = []string{"value-from-before-the-save"}
+
+	b.lockCfg()
+	b.submitConfigReload(stale)
+	seq += 5 // settings saved while the reload was parked
+	b.unlockCfg()
+
+	if !sameStringSlice(b.cfg.Project.Repos, []string{"saved-after-the-reload-was-read"}) {
+		t.Fatalf("repos = %v: the stale reload was applied over a later save", b.cfg.Project.Repos)
+	}
+	if saves != 0 {
+		t.Fatalf("%d save(s) after the reload: the stale config was written back to disk", saves)
+	}
+	if reads != 1 {
+		t.Fatalf("the config was read again %d time(s), want once", reads)
+	}
+	if !strings.Contains(log.String(), "older than this process's later save was dropped") {
+		t.Fatalf("the drop was not logged:\n%s", log.String())
+	}
+}

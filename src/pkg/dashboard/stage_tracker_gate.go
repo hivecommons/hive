@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // The human gate's one source of truth (hivecommons/hive#18769).
@@ -73,6 +74,12 @@ func stageTrackerMergeQueueMissingLabels(labels []string) []string {
 			}
 		}
 		return false
+	}
+	// A pull request in line for a merge train is landed by the hive, not
+	// by Tide: Tide's labels are not what it waits for, and `approved` is
+	// withheld from it on purpose (hivecommons/hive#27720).
+	if has(github.TrainTideHoldLabel) {
+		return nil
 	}
 	var missing []string
 	for _, want := range []string{stageTrackerProwLgtmLabel, stageTrackerProwApprovedLabel} {
