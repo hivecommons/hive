@@ -2927,6 +2927,10 @@
     .verdict-good .gov-pr-verdict-why { color:var(--green); }
     .verdict-mixed .gov-pr-verdict-why { color:var(--amber); }
     .verdict-poor .gov-pr-verdict-why { color:var(--red); }
+    .gov-pr-verdict-score { white-space:normal; }
+    .verdict-good .gov-pr-verdict-score b { color:var(--green); }
+    .verdict-mixed .gov-pr-verdict-score b { color:var(--amber); }
+    .verdict-poor .gov-pr-verdict-score b { color:var(--red); }
     .gov-pr-verdict-reason { white-space:normal; }
     @media (max-width: 620px) {
       .gov-pr-verdict-row { grid-template-columns:1fr; }
@@ -2942,10 +2946,6 @@
     .gov-pr-model-table th, .gov-pr-model-table td { padding:5px 6px; border-bottom:1px solid var(--border); text-align:right; font-variant-numeric:tabular-nums; }
     .gov-pr-model-table th:first-child, .gov-pr-model-table td:first-child { text-align:left; }
     .gov-pr-model-table th { color:var(--muted); font-size:0.64rem; text-transform:uppercase; letter-spacing:0.08em; }
-    .gov-pr-model-sort { appearance:none; margin:0; padding:0; border:0; background:none; color:inherit; font:inherit; text-transform:inherit; letter-spacing:inherit; text-align:inherit; white-space:normal; cursor:pointer; }
-    .gov-pr-model-sort:hover, .gov-pr-model-sort.active { color:var(--text); }
-    .gov-pr-model-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .gov-pr-model-sort-arrow { display:inline-block; margin-left:var(--sp-1); }
     .gov-pr-model-reworked { margin-top:var(--sp-5); padding-top:10px; border-top:1px solid var(--border); }
     .gov-pr-model-reworked-title { color:var(--amber); font-size:var(--fs-xs); font-weight:800; letter-spacing:0.1em; text-transform:uppercase; margin-bottom:var(--sp-3); }
     .gov-pr-model-reworked ol { margin:var(--sp-0); padding-left:18px; color:var(--muted); font-size:0.74rem; }
@@ -50878,13 +50878,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const whyHtml = short
             ? `<div class="gov-pr-model-sub gov-pr-verdict-why"><b>${escapeHtml(label)}:</b> ${escapeHtml(short)}<span class="gov-pr-verdict-sr-only"> ${escapeHtml(r.verdict_why.data || '')}</span></div>`
             : '';
+          // The score the verdict compares, and what it must beat.
+          const scoreText = (r.verdict_why && r.verdict_why.score_text) || '';
+          const goodNeeds = (r.verdict_why && r.verdict_why.good_needs) || '';
+          const scoreHtml = scoreText
+            ? `<div class="gov-pr-model-sub gov-pr-verdict-score"><b>${escapeHtml(scoreText)}</b>${goodNeeds ? ` · ${escapeHtml(goodNeeds)}` : ''}</div>`
+            : '';
           const reasonHtml = short
             ? (r.numbers ? `<div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.numbers)}</div>` : '')
             : `<div class="gov-pr-model-sub gov-pr-verdict-reason">${why ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(why.replace('\n', ' '))} </span>` : ''}${escapeHtml(r.reason || '')}</div>`;
           const merged = Number(r.merged_prs) || 0;
           const sampleNote = merged < minMerged ? `Only ${merged} merged ${merged === 1 ? 'PR' : 'PRs'}. These numbers move a lot until ${minMerged}.` : '';
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
-            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div>${whyHtml}<div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div>${reasonHtml}</div>
+            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div>${whyHtml}${scoreHtml}<div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div>${reasonHtml}</div>
             <div class="gov-pr-verdict-nums">${cols.map(c => governorPRModelSummaryCell(r, c, sampleNote)).join('')}</div>
             ${sampleNote ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(sampleNote)}</span>` : ''}
           </button>${governorPRModelSummaryBreakdownHtml(r)}`;
