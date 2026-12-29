@@ -264,15 +264,13 @@ func TestChevronVocabularyIsTheSmallSet(t *testing.T) {
 }
 
 // The classes the simple view's lit chevron may carry besides "ham-seg
-// active": the merge queue's colour and the worker mark's state. Both set the
-// chevron's background; neither is derived from a fact or a suffix word.
-var chevronStateClasses = []string{"ham-simple-go", "ham-work-"}
+// active": the merge queue's colour. Who is working on a row is never one: the
+// face and the hover say it (hivecommons/hive#28323).
+var chevronStateClasses = []string{"ham-simple-go"}
 
 // chevronTextColourRules are the only colour declarations allowed on a simple
-// view chevron beyond the standard active and inactive ones, each paired with
-// a background of its own that needs it to stay readable.
-var chevronTextColourRules = map[string]string{
-}
+// view chevron beyond the standard active and inactive ones: none.
+var chevronTextColourRules = map[string]string{}
 
 // chevronWordClassRE matches a class named after a chevron word or fact.
 var chevronWordClassRE = regexp.MustCompile(`ham-simple-(stuck|hold|blocked|passed|checking|overdue|count|fact|said|red|conflicts)\b`)
