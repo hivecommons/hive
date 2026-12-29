@@ -6,9 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // The Quorum pod's admission tests (#27251, slice 3): the CEL of both
@@ -58,10 +61,20 @@ func TestQuorumJobAdmissionPolicyCEL(t *testing.T) {
 	progs := loadAdmissionPrograms(t, jobAdmissionPolicyPath)
 	hive := "system:serviceaccount:" + celTestNamespace + ":" + celTestSA
 	const p = "hivecommons.dev/sandbox-job-"
-	quorumNS := map[string]string{p + "images": "ghcr.io/hivecommons/hive@*"}
+	// quorumImage is the plan's image, which the quorum-image annotation
+	// must name for the Quorum Job to be admitted at all.
+	quorumImage := celQuorumPlan().image.image
+	quorumNS := map[string]string{
+		p + "images":       "registry.example/dev:latest, ghcr.io/hivecommons/hive@*",
+		p + "quorum-image": quorumImage,
+	}
+	// noQuorumImageNS carries everything but the quorum-image annotation, so
+	// the Quorum Job is denied without it.
+	noQuorumImageNS := map[string]string{p + "images": "ghcr.io/hivecommons/hive@*"}
 	optedIn := map[string]string{
-		p + "images": "ghcr.io/hivecommons/hive@*",
-		p + "allow":  "hostNetwork,hostPID,hostIPC,hostPath,privileged,automountServiceAccountToken",
+		p + "images":       "ghcr.io/hivecommons/hive@*",
+		p + "quorum-image": quorumImage,
+		p + "allow":        "hostNetwork,hostPID,hostIPC,hostPath,privileged,automountServiceAccountToken",
 	}
 	job := celQuorumJob(t)
 	suspended := mutate(t, job, func(m map[string]any) { specOf(m)["suspend"] = true })
@@ -116,6 +129,18 @@ func TestQuorumJobAdmissionPolicyCEL(t *testing.T) {
 		list, _ := quorumPod(m)["containers"].([]any)
 		quorumPod(m)["containers"] = append(list, list[0])
 	}
+	setSC := func(key string, value any) edit {
+		return func(m map[string]any) {
+			sc, _ := quorumContainer(m)["securityContext"].(map[string]any)
+			sc[key] = value
+		}
+	}
+	deleteSC := func(key string) edit {
+		return func(m map[string]any) {
+			sc, _ := quorumContainer(m)["securityContext"].(map[string]any)
+			delete(sc, key)
+		}
+	}
 
 	// Each deny case breaks one row of the design record's admission table.
 	// The opted-in cases prove no namespace opt-in lifts a Quorum rule.
@@ -149,7 +174,17 @@ func TestQuorumJobAdmissionPolicyCEL(t *testing.T) {
 		}},
 		{"NODE_OPTIONS", quorumNS, addEnv(map[string]any{"name": "NODE_OPTIONS", "value": "--require=evil"})},
 		{"HOME", quorumNS, addEnv(map[string]any{"name": "HOME", "value": "/root"})},
+		{"unlisted QUORUM_* name", quorumNS, addEnv(map[string]any{"name": quorumAdmissionProbeEnv, "value": "1"})},
 		{"value from a Secret", quorumNS, addEnv(map[string]any{"name": "QUORUM_LOG_LEVEL", "valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": quorumTestJob, "key": "k"}}})},
+		{"image the quorum-image annotation does not name", quorumNS, setContainer("image", "registry.example/dev:latest")},
+		{"image a tag of the annotated repository", quorumNS, setContainer("image", "ghcr.io/hivecommons/hive:stable")},
+		{"no quorum-image annotation", noQuorumImageNS, func(m map[string]any) {}},
+		{"no container security context", quorumNS, func(m map[string]any) { delete(quorumContainer(m), "securityContext") }},
+		{"privilege escalation allowed", quorumNS, setSC("allowPrivilegeEscalation", true)},
+		{"root container", quorumNS, setSC("runAsNonRoot", false)},
+		{"writable root filesystem", quorumNS, setSC("readOnlyRootFilesystem", false)},
+		{"capabilities kept", quorumNS, deleteSC("capabilities")},
+		{"no pod seccomp profile", quorumNS, func(m map[string]any) { delete(quorumPod(m), "securityContext") }},
 		{"hostNetwork, opted in", optedIn, setPod("hostNetwork", true)},
 		{"privileged, opted in", optedIn, func(m map[string]any) { quorumContainer(m)["securityContext"] = map[string]any{"privileged": true} }},
 		{"hostPath, opted in", optedIn, addVolume(map[string]any{"hostPath": map[string]any{"path": "/"}})},
@@ -194,33 +229,33 @@ func TestQuorumJobAdmissionPolicyCEL(t *testing.T) {
 		t.Error("a kick Job carrying the Quorum role label: admitted, want denied")
 	}
 
-	// The probe Job — the real manifest under the probe's name, with the
-	// pinned command replaced — is denied by the pinned-command rule however
-	// the namespace is annotated, so a live policy answers the probe with
-	// that rule's denial.
-	probe, _ := asObject(t, quorumAdmissionProbeJob(celTestNamespace, celQuorumPlan())).(map[string]any)
-	for _, k := range []string{"controller-uid", "batch.kubernetes.io/controller-uid"} {
-		podLabelsOf(probe)[k] = "uid-1"
-	}
-	for _, k := range []string{"job-name", "batch.kubernetes.io/job-name"} {
-		podLabelsOf(probe)[k] = quorumAdmissionProbeName
-	}
-	for _, ns := range []map[string]string{quorumNS, optedIn} {
-		if admittedIn(t, progs, ns, hive, "CREATE", "jobs", probe, nil) {
-			t.Errorf("the Quorum admission probe was admitted in namespace %v", ns)
+	// Every probe Job — the real manifest under the probe's name, with one
+	// Quorum rule broken — is denied however the namespace is annotated, so
+	// a live policy answers each probe with that rule's own denial.
+	addProbeLabels := func(probe map[string]any) {
+		for _, k := range []string{"controller-uid", "batch.kubernetes.io/controller-uid"} {
+			podLabelsOf(probe)[k] = "uid-1"
+		}
+		for _, k := range []string{"job-name", "batch.kubernetes.io/job-name"} {
+			podLabelsOf(probe)[k] = quorumAdmissionProbeName
 		}
 	}
-	// With the pinned command put back the probe is admitted: the
-	// pinned-command rule is the only one it breaks, so a live policy's
-	// denial is that rule's and not, say, the volume rule's.
-	pinned := mutate(t, probe, func(m map[string]any) {
-		tmpl, _ := specOf(m)["template"].(map[string]any)
-		podSpec, _ := tmpl["spec"].(map[string]any)
-		containers, _ := podSpec["containers"].([]any)
-		containers[0].(map[string]any)["command"] = []any{"node", quorumBundle, "serve"}
-	})
-	if !admittedIn(t, progs, quorumNS, hive, "CREATE", "jobs", pinned, nil) {
-		t.Error("the Quorum admission probe with the pinned command: denied, want admitted (it breaks a rule besides the pinned-command one)")
+	for _, rule := range quorumJobRuleProbes {
+		probe, _ := asObject(t, quorumAdmissionProbeJob(celTestNamespace, celQuorumPlan(), rule.edit)).(map[string]any)
+		addProbeLabels(probe)
+		for _, ns := range []map[string]string{quorumNS, optedIn} {
+			if admittedIn(t, progs, ns, hive, "CREATE", "jobs", probe, nil) {
+				t.Errorf("the Quorum admission probe that breaks the %s was admitted in namespace %v", rule.name, ns)
+			}
+		}
+	}
+	// With no rule broken the probe is admitted: each probe breaks exactly
+	// one rule, so a live policy's denial of it is that rule's and not, say,
+	// the volume rule's.
+	plain, _ := asObject(t, quorumAdmissionProbeJob(celTestNamespace, celQuorumPlan(), func(map[string]any) {})).(map[string]any)
+	addProbeLabels(plain)
+	if !admittedIn(t, progs, quorumNS, hive, "CREATE", "jobs", plain, nil) {
+		t.Error("the Quorum admission probe with no rule broken: denied, want admitted (a probe breaks a rule besides the one it tests)")
 	}
 }
 
@@ -275,9 +310,14 @@ func TestQuorumCopyAdmissionPolicyCEL(t *testing.T) {
 // in the policy files. CI is the verdict for the CEL itself; this guards the
 // two strings drifting apart.
 func TestQuorumAdmissionProbeMessagesMatchThePolicies(t *testing.T) {
-	for path, fragment := range map[string]string{
-		jobAdmissionPolicyPath:  quorumCommandRuleMessage,
-		copyAdmissionPolicyPath: quorumSecretOwnerRuleMessage,
+	for path, fragments := range map[string][]string{
+		jobAdmissionPolicyPath: {
+			quorumCommandRuleMessage,
+			quorumImageRuleMessage,
+			quorumSecurityContextRuleMessage,
+			quorumEnvRuleMessage,
+		},
+		copyAdmissionPolicyPath: {quorumSecretOwnerRuleMessage},
 	} {
 		raw, err := os.ReadFile(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -286,8 +326,91 @@ func TestQuorumAdmissionProbeMessagesMatchThePolicies(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(raw), fragment) {
-			t.Errorf("%s does not carry the probe's required denial message %q; the probe and the policy drifted apart", path, fragment)
+		for _, fragment := range fragments {
+			if !strings.Contains(string(raw), fragment) {
+				t.Errorf("%s does not carry the probe's required denial message %q; the probe and the policy drifted apart", path, fragment)
+			}
+		}
+	}
+}
+
+// TestQuorumAdmissionEnvNamesMatchThePolicy: the Jobs policy admits a fixed
+// list of QUORUM_* environment names, so the list must be exactly what hive's
+// manifest can send (quorumPodEnvNames, and the names hive sets itself when
+// every credential and URL is configured) plus the proxy variables the design
+// record allows. A name missing from the policy denies the real create; a
+// name the policy keeps but hive never sends is one a shaped hive-quorum-*
+// Job could still set.
+func TestQuorumAdmissionEnvNamesMatchThePolicy(t *testing.T) {
+	raw, err := os.ReadFile(jobAdmissionPolicyPath)
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skipf("%s not present (crux tested outside the hive tree)", jobAdmissionPolicyPath)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The names the manifest sends with everything configured.
+	plan := celQuorumPlan()
+	plan.opts.VexaAPIKey = "vexa-key"
+	plan.opts.DiscordToken = "discord-token"
+	plan.opts.TranscribeToken = "transcribe-token"
+	plan.opts.TTSToken = "tts-token"
+	plan.opts.VexaURL = "https://vexa.example"
+	plan.opts.TranscribeURL = "https://transcribe.example"
+	plan.opts.TTSURL = "https://tts.example"
+	plan.opts.TTSVoice = "af_heart"
+	plan.opts.TranscribeModel = "whisper"
+	plan.opts.TTSModel = "kokoro"
+	plan.opts.Environ = func() []string {
+		env := []string{"TZ=UTC", "HOME=/root", "NODE_OPTIONS=--require=evil"}
+		for _, name := range quorumPodEnvNames {
+			env = append(env, name+"=1")
+		}
+		return env
+	}
+	sent := map[string]bool{}
+	manifest, _ := asObject(t, plan.manifest(celTestNamespace)).(map[string]any)
+	for _, e := range jobContainerOf(manifest, "containers")["env"].([]any) {
+		sent[e.(map[string]any)["name"].(string)] = true
+	}
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"} {
+		sent[name] = true
+	}
+	// The names the policy admits, from the Quorum env validation's list.
+	var policy admissionPolicy
+	for _, doc := range strings.Split(string(raw), "\n---\n") {
+		var p admissionPolicy
+		if err := yaml.Unmarshal([]byte(doc), &p); err != nil {
+			t.Fatalf("parse %s: %v", jobAdmissionPolicyPath, err)
+		}
+		if p.Kind == "ValidatingAdmissionPolicy" {
+			policy = p
+		}
+	}
+	var list string
+	for _, v := range policy.Spec.Validations {
+		if strings.Contains(v.Expression, "QUORUM_BARGE_IN") {
+			list = v.Expression
+		}
+	}
+	if list == "" {
+		t.Fatal("the Jobs policy has no fixed Quorum environment-name list")
+	}
+	admits := map[string]bool{}
+	for _, m := range regexp.MustCompile(`'([A-Za-z_]+)'`).FindAllStringSubmatch(list, -1) {
+		admits[m[1]] = true
+	}
+	if !admits["TZ"] || !admits["QUORUM_LISTEN"] {
+		t.Fatalf("the extracted list does not look like the Quorum environment names: %v", admits)
+	}
+	for name := range sent {
+		if !admits[name] {
+			t.Errorf("the Jobs policy does not admit %s, which hive's Quorum manifest sends; the real create would be denied", name)
+		}
+	}
+	for name := range admits {
+		if !sent[name] {
+			t.Errorf("the Jobs policy admits %s, which hive's Quorum manifest never sends; only the names hive sends belong on the list", name)
 		}
 	}
 }
@@ -360,8 +483,9 @@ func TestQuorumAdmissionPassIsCachedAndExpires(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if api.jobProbes != 1 || api.secretProbes != 1 {
-		t.Fatalf("probes inside the recheck window = %d jobs, %d secrets; want 1 and 1", api.jobProbes, api.secretProbes)
+	// One Jobs probe per Quorum rule, plus the copy probe.
+	if api.jobProbes != len(quorumJobRuleProbes) || api.secretProbes != 1 {
+		t.Fatalf("probes inside the recheck window = %d jobs, %d secrets; want %d and 1", api.jobProbes, api.secretProbes, len(quorumJobRuleProbes))
 	}
 	// A different image is a different Job the pass knows nothing about, so
 	// it probes again even inside the recheck window.
@@ -370,8 +494,8 @@ func TestQuorumAdmissionPassIsCachedAndExpires(t *testing.T) {
 	if err := l.verifyQuorumAdmission(ctx, "hive", other); err != nil {
 		t.Fatalf("check for another image: %v", err)
 	}
-	if api.jobProbes != 2 {
-		t.Errorf("probes for another image = %d, want 2", api.jobProbes)
+	if api.jobProbes != 2*len(quorumJobRuleProbes) {
+		t.Errorf("probes for another image = %d, want %d", api.jobProbes, 2*len(quorumJobRuleProbes))
 	}
 	api.jobProbeAdmitted = true
 	now = now.Add(admissionRecheckInterval + time.Second)

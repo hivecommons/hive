@@ -50,6 +50,13 @@ func TestOneRuleDefaults(t *testing.T) {
 		s.Limits.Redispatch != 7 || s.Limits.SharedCIFailureMinPRs != 2 || s.Limits.BlockerWait.Hours() != 48 || s.Limits.OutsideEventWait.Hours() != 96 {
 		t.Fatalf("settings = %+v", s)
 	}
+	if !unset.OneRulePassedNeedsGreenCI() || !c.OneRulePassedNeedsGreenCI() {
+		t.Fatal("passed needs green CI by default, in report mode too")
+	}
+	if (DecisionsConfig{OneRule: &OneRuleConfig{PassedNeedsGreenCI: &no}}).OneRulePassedNeedsGreenCI() ||
+		(DecisionsConfig{OneRule: &OneRuleConfig{Mode: "off", PassedNeedsGreenCI: &yes}}).OneRulePassedNeedsGreenCI() {
+		t.Fatal("passed_needs_green_ci is off when set to false or when the rule is off")
+	}
 	off := DecisionsConfig{OneRule: &OneRuleConfig{Mode: "OFF", SendBackNonSecurityVerdict: &no}}
 	if off.OneRuleMode() != OneRuleModeOff || off.OneRuleSendBackNonSecurityVerdict() {
 		t.Fatal("off")
