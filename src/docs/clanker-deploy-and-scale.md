@@ -92,6 +92,13 @@ posture the relay's local mode gives) or behind the contributor container
 or the broker, the default is already every source and the pin changes
 nothing.
 
+A reviewer never writes to GitHub, so `reviewer-token` can be a read-only token
+of `<login>`, separate from the scanner's. The reviewer's agent turns get no
+`gh` or `git` login of their own; to give them a read-only one (a private
+repository needs it), set `HIVE_REVIEW_TURN_TOKEN_FILE` in `reviewer-farm.env`
+([what a reviewer turn can do on
+GitHub](clanker-hive-agent-roles.md#what-a-reviewer-turn-can-do-on-github)).
+
 **4. Check that the hive admits you, then start one worker of each.**
 
 ```bash
@@ -246,7 +253,11 @@ A layout that works: one Deployment per role, one worker per pod.
   on stderr — no credential passes through the generator). Each pod mounts
   only its own role's key and runs `bin/clanker-worker-entrypoint.sh` in
   front of the worker loop to stage the agent turn's GitHub credential (the
-  gh token cache, the git identity and credential helper). That staging
+  gh token cache, the git identity and credential helper). A reviewer's turns
+  do not use that login (they never write to GitHub): make `reviewer-token`
+  read-only, and to let the turn's `gh` and `git` read with it, add
+  `HIVE_REVIEW_TURN_TOKEN_FILE: /var/run/clanker-secrets/reviewer-token` to the
+  ConfigMap. That staging
   needs the login the token belongs to, and the generator does not set it:
   its ConfigMap `data` carries only `HIVE_URL`, so add
   `HIVE_CONTRIBUTOR_USERNAME` to the ConfigMap yourself — that is the

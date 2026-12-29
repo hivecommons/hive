@@ -4399,5 +4399,78 @@ fi
 kill "$moved_stub_pid" 2>/dev/null || true
 wait "$moved_stub_pid" 2>/dev/null || true
 
+# ── a review turn holds no write credential (hivecommons/hive#27876) ────────
+# The host has a write login everywhere a turn's tools would look for one.
+ro="$tmp/read-only-turn"
+mkdir -p "$ro/home"
+printf '#!/bin/sh\necho username=worker\necho password=write-secret\n' >"$ro/helper.sh"
+chmod +x "$ro/helper.sh"
+HOME="$ro/home" git config --global credential.https://github.com.helper "$ro/helper.sh"
+printf 'write-secret\n' >"$ro/write-token"
+printf 'read-secret\n' >"$ro/read-token"
+cat >"$ro/agent.sh" <<'STUB'
+#!/bin/bash
+{
+  printf 'gh_env=%s\n' "${GH_TOKEN:-}${GITHUB_TOKEN:-}"
+  printf 'gh_config=%s\n' "$(sed -n 's/^    oauth_token: //p' "${GH_CONFIG_DIR:-/nonexistent}/hosts.yml" 2>/dev/null)"
+  printf 'token_cache=%s\n' "$(cat "${HIVE_AGENT_TOKEN_CACHE:-/nonexistent}" 2>/dev/null)"
+  printf 'git=%s\n' "$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill 2>/dev/null | sed -n 's/^password=//p')"
+  printf 'hive_token_file=%s\n' "${HIVE_REVIEWER_TOKEN_FILE:-}"
+  [[ "$1" != *"No GitHub login in this turn"* ]] || echo "told_no_login"
+} >"$ENV_OUT"
+"$MARK_DELIVERED" "$1"
+STUB
+chmod +x "$ro/agent.sh"
+
+read_only_case() { # $1=case name, $2=role, $3=HIVE_REVIEW_TURN_TOKEN_FILE
+  local queue="$queue_unreviewed" hive="http://127.0.0.1:1"
+  if [[ "$2" == "scanner" ]]; then
+    queue="$ro/queue-scanner.json"
+    hive="$scanner_hive"
+    printf '{"items":[{"repo":"acme/widget","number":91,"title":"t","source":"issue_lane"}]}\n' >"$queue"
+  fi
+  : >"$ro/$1.env"
+  env HOME="$ro/home" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+    GH_TOKEN=write-secret GITHUB_TOKEN= HIVE_AGENT_TOKEN_CACHE="$ro/write-token" \
+    HIVE_REVIEW_TURN_TOKEN_FILE="$3" HIVE_REVIEWER_FARM_ROLE="$2" \
+    HIVE_REVIEWER_FARM_STATE="$ro/state-$1" HIVE_REVIEWER_FARM_QUEUE_FILE="$queue" \
+    HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" HIVE_URL="$hive" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$ro/agent.sh" ENV_OUT="$ro/$1.env" \
+    "$FARM" worker "ro-$1" --once >"$ro/$1.log" 2>&1
+}
+turn_saw() { # $1=case name, then the exact lines its agent must have recorded
+  local name="$1"
+  shift
+  [[ "$(cat "$ro/$name.env")" == "$(printf '%s\n' "$@")" ]]
+}
+
+read_only_case nologin reviewer "" || true
+if turn_saw nologin 'gh_env=' 'gh_config=review-turn-has-no-github-login' \
+  'token_cache=review-turn-has-no-github-login' 'git=' 'hive_token_file=' 'told_no_login'; then
+  ok "a reviewer turn gets none of the host's write login"
+else
+  bad "reviewer turn credentials: $(tr '\n' ' ' <"$ro/nologin.env") $(tail -3 "$ro/nologin.log" | tr '\n' ' ')"
+fi
+read_only_case readtoken reviewer "$ro/read-token" || true
+if turn_saw readtoken 'gh_env=' 'gh_config=read-secret' 'token_cache=read-secret' \
+  'git=read-secret' "hive_token_file=$ro/read-token"; then
+  ok "a configured read-only token is the only login a reviewer turn gets"
+else
+  bad "reviewer turn with a read token: $(tr '\n' ' ' <"$ro/readtoken.env") $(tail -3 "$ro/readtoken.log" | tr '\n' ' ')"
+fi
+ro_rc=0
+read_only_case missing reviewer "$ro/no-such-token" || ro_rc=$?
+if [[ "$ro_rc" == "78" && ! -s "$ro/missing.env" ]] && grep -q 'HIVE_REVIEW_TURN_TOKEN_FILE' "$ro/missing.log"; then
+  ok "an unreadable read-only token refuses the worker instead of using the write login"
+else
+  bad "unreadable read token: rc=$ro_rc $(tail -3 "$ro/missing.log" | tr '\n' ' ')"
+fi
+read_only_case scanner scanner "$ro/read-token" || true
+if grep -qx 'gh_env=write-secret' "$ro/scanner.env" && grep -qx 'git=write-secret' "$ro/scanner.env"; then
+  ok "a scanner turn keeps the login it pushes with"
+else
+  bad "scanner turn lost its login: $(tr '\n' ' ' <"$ro/scanner.env") $(tail -3 "$ro/scanner.log" | tr '\n' ' ')"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

@@ -69,6 +69,11 @@
 #   HIVE_URL                        hive base URL (default http://127.0.0.1:8080)
 #   HIVE_REVIEWER_TOKEN             GitHub token used for the gate and queue reads
 #   HIVE_REVIEWER_TOKEN_FILE        file holding that token (default ~/.config/hive/reviewer-token)
+#   HIVE_REVIEW_TURN_TOKEN_FILE     optional file holding a READ-ONLY GitHub
+#                                   token of the same login, for the reviewer
+#                                   agent's gh, git and hive commands. Unset,
+#                                   a reviewer turn has no GitHub login at all
+#                                   (bin/lib/review-turn-env.sh)
 #   HIVE_REVIEWER_FARM_WORKERS      number of workers (default 5)
 #   HIVE_REVIEWER_FARM_ROLE         reviewer (default) or scanner; `start`
 #                                   embeds the resolved role in every worker
@@ -127,7 +132,8 @@
 #
 # The token is sent to curl through --config on stdin, never on the command
 # line, and is unset for the reviewer agent process. Nothing in this script
-# writes it to a log.
+# writes it to a log. A reviewer agent also gets no gh, git or SSH login of the
+# worker's; a scanner agent keeps them, because it pushes.
 #
 # Test seams (do not set in production): HIVE_REVIEWER_FARM_GATE_FILE and
 # HIVE_REVIEWER_FARM_QUEUE_FILE make the gate and queue come from local JSON
@@ -161,6 +167,11 @@ agent_attribution_args() {
   strip_ai_coauthors_enabled || return 0
   AGENT_ATTRIBUTION_ARGS=(--settings "$HIVE_CLAUDE_NO_ATTRIBUTION_SETTINGS")
 }
+
+# A reviewer turn's GitHub environment: no write-capable login
+# (hivecommons/hive#27876).
+# shellcheck source=bin/lib/review-turn-env.sh
+source "$ROOT_DIR/bin/lib/review-turn-env.sh"
 
 CONFIG_FILE="${HIVE_REVIEWER_FARM_CONFIG:-$HOME/.config/hive/reviewer-farm.env}"
 if [[ -r "$CONFIG_FILE" ]]; then
@@ -1278,8 +1289,14 @@ run_review() {
     : >"$TURN_OUTCOME_FILE"
   fi
   prompt="$(build_prompt "$repo" "$number" "$sha" "$title" "$url" "$source")"
+  # A reviewer turn only reads GitHub. A scanner turn pushes, and a brokered
+  # one already holds no credential.
+  local read_only=0
+  [[ "$ROLE" == "scanner" ]] || clanker_broker_enabled || read_only=1
   if clanker_broker_enabled; then
     prompt+=$'\n\n'"$(clanker_broker_prompt_note)"
+  elif (( read_only )) && [[ -z "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
+    prompt+=$'\n\n'"$(review_turn_prompt_note)"
   fi
   # There is no spool on this path (hivecommons/hive#25925). The off-pod
   # reviewer delivers over HTTP and the verdict API's answer is the completion
@@ -1317,22 +1334,34 @@ run_review() {
   # (stop_agent). stdin is passed through as the foreground agent had it.
   local rc=0
   AGENT_PID=""
+  local turn_env=(-u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE
+    -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE)
+  # The read-only token is the one token a turn may be handed by name.
+  if (( read_only )) && [[ -n "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
+    turn_env+=("HIVE_REVIEWER_TOKEN_FILE=$HIVE_REVIEW_TURN_TOKEN_FILE")
+  fi
+  local agent_cmd
   if [[ -n "${HIVE_REVIEWER_FARM_AGENT_CMD:-}" ]]; then
-    env -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
-      -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
-      "$HIVE_REVIEWER_FARM_AGENT_CMD" "$prompt" <&0 &
+    agent_cmd=("$HIVE_REVIEWER_FARM_AGENT_CMD" "$prompt")
   else
     agent_attribution_args "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}"
     clanker_broker_agent_args "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}"
-    env -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
-      -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
-      "$BIN_DIR/agent-launch.sh" --exec "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}" \
-      ${CLANKER_BROKER_AGENT_ARGS[@]+"${CLANKER_BROKER_AGENT_ARGS[@]}"} \
-      ${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"} -p "$prompt" <&0 &
+    agent_cmd=("$BIN_DIR/agent-launch.sh" --exec "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}"
+      ${CLANKER_BROKER_AGENT_ARGS[@]+"${CLANKER_BROKER_AGENT_ARGS[@]}"}
+      ${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"} -p "$prompt")
   fi
+  # The subshell keeps the turn's environment out of the worker's, and both
+  # execs keep AGENT_PID the agent's own.
+  (
+    if (( read_only )); then
+      review_turn_env "$STATE/review-turn/${id:-worker}" || exit 78
+    fi
+    exec env "${turn_env[@]}" "${agent_cmd[@]}"
+  ) <&0 &
   AGENT_PID=$!
   wait "$AGENT_PID" || rc=$?
   AGENT_PID=""
+  rm -rf "$STATE/review-turn/${id:-worker}"
   return "$rc"
 }
 
@@ -1844,6 +1873,8 @@ cleanup_worker() {
     RENEW_PID=""
   fi
   stop_agent
+  # stop_agent ends the turn before run_review removes the turn's token copy.
+  rm -rf "$STATE/review-turn/${WORKER_ID:-worker}"
   if [[ -n "${CURRENT_REPO:-}" && -n "${CURRENT_NUMBER:-}" ]]; then
     "$BIN_DIR/reviewer-claim.sh" release "$CURRENT_REPO" "$CURRENT_NUMBER" "$instance" || true
     log "$instance stopping with $CURRENT_REPO#$CURRENT_NUMBER in hand; releasing the claim as $outcome"
@@ -1946,6 +1977,8 @@ run_worker() {
   trap on_review_head_moved USR1
   log "worker $id starting (role=$ROLE, once=${once:-no})"
   farm_source_log "worker-$id"
+  # Refuse here rather than claim pull requests whose turns cannot start.
+  [[ "$ROLE" == "scanner" ]] || clanker_broker_enabled || review_turn_token_ok || exit 78
   # The worker is visible to the hive for its whole life, not only while it
   # holds a claim: hive-review-verdict.sh refreshes this same instance after a
   # verdict (HIVE_WORKER_INSTANCE), and an idle farm still lists its runners.

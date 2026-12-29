@@ -1,0 +1,102 @@
+# shellcheck shell=bash
+# review-turn-env.sh - the GitHub environment of a REVIEW turn
+# (hivecommons/hive#27876). Sourced by bin/reviewer-farm.sh.
+#
+# A review turn reads a pull request whose author controls its text, and it has
+# nothing to write on GitHub: the pull request comes from hive-pr-read.sh and
+# the verdict goes to the hive. So its agent does not get the worker's GitHub
+# login (gh, the git credential helper, SSH), which could push, comment or
+# relabel.
+#
+#   HIVE_REVIEW_TURN_TOKEN_FILE  optional: a file holding a READ-ONLY GitHub
+#                                token of the same login. The turn's gh, git and
+#                                hive commands use it. Unset: no GitHub login.
+#
+# This removes the login from everything the turn's tools pick up by
+# themselves. It is not a sandbox: a process of the same user can still open a
+# credential file on disk, so the worker's own token should be read-only too.
+
+# Stored as the turn's "token" when there is none. gh reads the OS keyring when
+# its config names no token, so the turn's config must name one.
+REVIEW_TURN_NO_LOGIN="review-turn-has-no-github-login"
+
+# review_turn_token_ok - a configured read-only token must be usable. There is
+# no fallback to the worker's login.
+review_turn_token_ok() {
+  [[ -n "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]] || return 0
+  if [[ ! -r "$HIVE_REVIEW_TURN_TOKEN_FILE" || -z "$(tr -d '\r\n' <"$HIVE_REVIEW_TURN_TOKEN_FILE" 2>/dev/null)" ]]; then
+    echo "review-turn: HIVE_REVIEW_TURN_TOKEN_FILE '$HIVE_REVIEW_TURN_TOKEN_FILE' is missing, unreadable or empty" >&2
+    return 1
+  fi
+}
+
+_review_turn_git_config() {
+  local n="${GIT_CONFIG_COUNT:-0}"
+  export "GIT_CONFIG_KEY_${n}=$1"
+  export "GIT_CONFIG_VALUE_${n}=$2"
+  export GIT_CONFIG_COUNT=$((n + 1))
+}
+
+# review_turn_env <dir> - rewrite THIS process's environment for one review
+# turn, so call it only in the subshell that execs the agent. <dir> is the
+# worker's private directory for the turn's gh config and token.
+review_turn_env() {
+  local dir="$1" token="$REVIEW_TURN_NO_LOGIN" host hosts="github.com"
+  review_turn_token_ok || return 1
+  [[ -z "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]] || token="$(tr -d '\r\n' <"$HIVE_REVIEW_TURN_TOKEN_FILE")"
+  [[ -z "${GH_HOST:-}" || "$GH_HOST" == "github.com" ]] || hosts+=" $GH_HOST"
+
+  rm -rf "$dir"
+  (
+    umask 077
+    mkdir -p "$dir/gh" &&
+      printf '%s\n' "$token" >"$dir/token" &&
+      printf 'version: "1"\n' >"$dir/gh/config.yml" &&
+      for host in $hosts; do
+        printf '%s:\n    oauth_token: %s\n    user: review-turn\n    users:\n        review-turn:\n            oauth_token: %s\n' \
+          "$host" "$token" "$token"
+      done >"$dir/gh/hosts.yml"
+  ) || return 1
+
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN \
+    GITHUB_PAT HIVE_GITHUB_TOKEN SSH_AUTH_SOCK
+  export GH_CONFIG_DIR="$dir/gh"
+  export GH_PROMPT_DISABLED=1
+  # The gh wrapper and git-credential-hive.sh read this file, and a set path
+  # keeps agent-launch.sh from logging gh in with a token from the hive config.
+  export HIVE_AGENT_TOKEN_CACHE="$dir/token"
+  export GIT_TERMINAL_PROMPT=0
+  export GIT_SSH_COMMAND=false
+
+  # Empty values clear the helpers and headers that git config files added.
+  _review_turn_git_config credential.helper ""
+  _review_turn_git_config http.extraheader ""
+  for host in $hosts; do
+    _review_turn_git_config "credential.https://$host.helper" ""
+    _review_turn_git_config "http.https://$host/.extraheader" ""
+    _review_turn_git_config "url.https://$host/.insteadOf" "git@$host:"
+    _review_turn_git_config "url.https://$host/.insteadOf" "ssh://git@$host/"
+    if [[ -n "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
+      # shellcheck disable=SC2016 # git's shell expands this, not this one
+      _review_turn_git_config "credential.https://$host.helper" \
+        '!f() { test "$1" = get && printf "username=x-access-token\npassword=%s\n" "$(cat "$HIVE_AGENT_TOKEN_CACHE")"; }; f'
+    fi
+  done
+}
+
+# review_turn_prompt_note - what an agent with no GitHub login is told, so a
+# turn does not burn itself trying to authenticate.
+review_turn_prompt_note() {
+  cat <<NOTE
+No GitHub login in this turn (this overrides any instruction above about gh):
+- A review only reads, so this turn holds no GitHub login, on purpose: gh calls
+  fail and nothing can be pushed, commented or labelled. Do not try to log in
+  and do not look for a token.
+- The hive commands named above work unchanged.
+- A public repository can still be read without a login:
+    git clone https://github.com/<owner>/<repo>
+    curl -sS https://api.github.com/repos/<owner>/<repo>/...
+- If the review needs something you cannot read, say so in the review; do not
+  work around it.
+NOTE
+}

@@ -1490,6 +1490,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_URL` | `http://127.0.0.1:8080` | hive base URL |
 | `HIVE_REVIEWER_TOKEN` | unset | GitHub token used for the gate and queue reads |
 | `HIVE_REVIEWER_TOKEN_FILE` | `~/.config/hive/reviewer-token` | file holding that token |
+| `HIVE_REVIEW_TURN_TOKEN_FILE` | unset | file holding a read-only GitHub token of the same login, for the reviewer agent ([below](#what-a-reviewer-turn-can-do-on-github)) |
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
 | `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` or `ci_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator), [Point Clankers at CI work](#point-clankers-at-ci-work)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` (or `owner/*`) allowlist |
@@ -1526,6 +1527,36 @@ line, and is removed from the lane agent process's environment — both token
 names (`HIVE_REVIEWER_TOKEN` and, on a machine that also runs
 `bin/scanner-worker.sh`, `HIVE_SCANNER_TOKEN`) are stripped before the agent
 command runs.
+
+### What a reviewer turn can do on GitHub
+
+A reviewer reads a pull request whose author controls its text, and writes
+nothing to GitHub: the verdict goes to the hive. So the farm starts a reviewer
+agent without the machine's or pod's GitHub login
+([#27876](https://github.com/hivecommons/hive/issues/27876)). The turn gets its
+own `gh` config and token cache, no `GH_TOKEN`, `GITHUB_TOKEN`,
+`HIVE_GITHUB_TOKEN` or SSH agent, no `git` credential helper, and `git@` and
+`ssh://` GitHub URLs are read as `https://`. Scanner turns push, so they keep
+the login, and the
+[brokered worker](clanker-isolation.md#the-brokered-reviewer-worker) holds no
+credential to begin with.
+
+- **Default: no login.** `gh` calls fail, and the prompt says so. The hive
+  commands the prompt names still work, and a public repository can still be
+  cloned over `https://` and read from the public API without a login.
+- **With `HIVE_REVIEW_TURN_TOKEN_FILE`.** The turn's `gh`, `git` and hive
+  commands use that token. Create a fine-grained token with read access only,
+  signed in as the same login (the hive matches a verdict to its reviewer by
+  login). A reviewer of a private repository needs this. A file that is
+  missing, unreadable or empty stops the worker; the farm never falls back to
+  the worker's own login.
+
+This takes the login away from what the agent's tools pick up by themselves; it
+is not a sandbox. A process of the same user can still open a token file, an
+SSH key or `~/.netrc` on disk, so make the farm's own token read-only as well,
+or use the brokered worker. A backend that signed in to its model through
+`GITHUB_TOKEN` or `gh`'s stored login no longer can in a reviewer turn: give
+Copilot `COPILOT_GITHUB_TOKEN` or run `copilot login`.
 
 ## One pull request, one fixer
 
