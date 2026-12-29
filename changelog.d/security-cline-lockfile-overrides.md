@@ -1,0 +1,1 @@
+- Pin node-forge to 1.6.0 or newer and @opentelemetry/core to 2.8.0 or newer in the cline image lockfile, clearing the vulnerable versions the scanner flagged (#28326).
