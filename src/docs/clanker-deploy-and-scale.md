@@ -70,6 +70,7 @@ git clone --branch v6 https://github.com/hivecommons/hive.git
 cd hive
 mkdir -p ~/.config/hive
 read -rs token   # paste the GitHub token for <login>, then press Enter
+# reviewer-token may instead hold a read-only token of <login>: a reviewer never writes.
 (umask 077; printf '%s\n' "$token" > ~/.config/hive/reviewer-token)
 (umask 077; printf '%s\n' "$token" > ~/.config/hive/scanner-token)
 unset token
@@ -253,17 +254,18 @@ A layout that works: one Deployment per role, one worker per pod.
   on stderr — no credential passes through the generator). Each pod mounts
   only its own role's key and runs `bin/clanker-worker-entrypoint.sh` in
   front of the worker loop to stage the agent turn's GitHub credential (the
-  gh token cache, the git identity and credential helper). A reviewer's turns
-  do not use that login (they never write to GitHub): make `reviewer-token`
-  read-only, and to let the turn's `gh` and `git` read with it, add
-  `HIVE_REVIEW_TURN_TOKEN_FILE: /var/run/clanker-secrets/reviewer-token` to the
-  ConfigMap. That staging
+  gh token cache, the git identity and credential helper). That staging
   needs the login the token belongs to, and the generator does not set it:
   its ConfigMap `data` carries only `HIVE_URL`, so add
   `HIVE_CONTRIBUTOR_USERNAME` to the ConfigMap yourself — that is the
   identity the agent's commits and pushes carry, and a fix-turn role
   (ci-maintainer, scanner) whose ConfigMap lacks it deploys workers whose
-  agent turns have no git identity and cannot push or open their PR. The
+  agent turns have no git identity and cannot push or open their PR. A
+  reviewer's turns do not use the staged credential (they never write to
+  GitHub): make `reviewer-token` read-only, and to let the turn's `gh` and
+  `git` read with it, add
+  `HIVE_REVIEW_TURN_TOKEN_FILE: /var/run/clanker-secrets/reviewer-token` to the
+  ConfigMap. The
   ConfigMap is open for your own non-secret keys (`AGENT_BACKEND`,
   `AGENT_MODEL`, `HIVE_CONTRIBUTOR_USERNAME`); a model API key is a secret,
   so give the container an `env[].valueFrom.secretKeyRef` (or an `envFrom`

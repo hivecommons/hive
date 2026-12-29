@@ -1806,6 +1806,18 @@ PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" \
 started="$(grep -c 'new-session' "$tmp/tmux.log" || true)"
 if [[ "$started" == "3" ]]; then ok "allowed identity starts exactly N workers"; else bad "started $started workers, want 3"; fi
 
+: >"$tmp/tmux.log"
+set +e
+PATH="$tmp/fakebin:$PATH" TMUX_LOG="$tmp/tmux.log" HIVE_REVIEW_TURN_TOKEN_FILE="$tmp/no-such-token" \
+  HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" "$FARM" start --workers 2 >"$tmp/start-badtok.out" 2>&1
+rc=$?
+set -e
+if [[ "$rc" == "78" ]] && ! grep -q 'new-session' "$tmp/tmux.log" && grep -q 'HIVE_REVIEW_TURN_TOKEN_FILE' "$tmp/start-badtok.out"; then
+  ok "start refuses an unusable read-only token file before starting workers"
+else
+  bad "start with a missing read-only token: rc=$rc $(tail -3 "$tmp/start-badtok.out" | tr '\n' ' ')"
+fi
+
 # ── 9b. start propagates the role into every worker it spawns ──────────────
 # `start --role scanner` is the documented entry point for the scanner lane.
 # The role must travel IN the tmux command string: the tmux server does not

@@ -2093,6 +2093,9 @@ start_farm() {
     echo "reviewer-farm: an owner must grant role '$ROLE' to this identity in the hive's contributor settings" >&2
     exit 2
   fi
+  # A worker refuses a bad read-only token file too, but inside its tmux
+  # session, where this start would still report success.
+  [[ "$ROLE" == "scanner" ]] || clanker_broker_enabled || review_turn_token_ok || exit 78
   # A live farm cannot change role. The workers already running carry their
   # role in the tmux spawn command (worker_spawn_command), so `start --role
   # scanner` over a running reviewer farm would spawn nothing — every session

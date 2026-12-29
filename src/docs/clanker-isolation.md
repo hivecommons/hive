@@ -2,7 +2,10 @@
 
 A ClankeR worker runs a coding CLI, and that CLI executes commands the model
 wrote. By default the same process tree holds the worker's hive token, its
-GitHub token and its model API key, so model output can read all three.
+GitHub token and its model API key, so model output can read all three. A
+[reviewer farm turn](clanker-hive-agent-roles.md#what-a-reviewer-turn-can-do-on-github)
+is not handed the worker's GitHub login, but it runs as the same user, so a
+token file on disk is still readable.
 
 This page describes three **opt-in** settings for workers that run on
 Kubernetes. All are off by default; a worker that does not turn them on is
