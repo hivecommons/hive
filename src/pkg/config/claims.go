@@ -67,6 +67,16 @@ type ClaimsConfig struct {
 	// person's see pkg/dashboard/claims_person_quiet.go.
 	// 0 → DefaultClaimNoEvidenceRelease (30m); negative turns the rule off.
 	NoEvidenceReleaseS int `yaml:"no_evidence_release_s,omitempty" json:"no_evidence_release_s,omitempty"`
+	// IdleDraftReleaseS is how long, in seconds, a person's own draft pull
+	// request keeps their claim on its issue with no push to it and no comment
+	// by them on it or on the issue (hivecommons/hive#28005). Past it the claim
+	// is released and the issue is offered to other workers, with the draft
+	// named as the starting point; nobody pushes to the draft. A pull request
+	// that is ready for review keeps the claim as long as it is open. It works
+	// only while no_evidence_release_s is on.
+	// 0 → DefaultClaimIdleDraftRelease (60m); negative turns it off, and a
+	// draft then keeps the claim as long as it is open.
+	IdleDraftReleaseS int `yaml:"idle_draft_release_s,omitempty" json:"idle_draft_release_s,omitempty"`
 	// QuietAfterFraction is the part of the no_evidence_release_s window a
 	// worker's claim may show nothing before its row reads "Claimed · quiet"
 	// instead of "Claimed · starting" (hivecommons/hive#27807). Display only:
@@ -175,6 +185,21 @@ func (c ClaimsConfig) EffectiveNoEvidenceRelease() time.Duration {
 		return DefaultClaimNoEvidenceRelease
 	}
 	return time.Duration(c.NoEvidenceReleaseS) * time.Second
+}
+
+// DefaultClaimIdleDraftRelease is the idle_draft_release_s default.
+const DefaultClaimIdleDraftRelease = time.Hour
+
+// EffectiveIdleDraftRelease returns idle_draft_release_s with the default
+// applied; 0 means a draft keeps its author's claim as long as it is open.
+func (c ClaimsConfig) EffectiveIdleDraftRelease() time.Duration {
+	switch {
+	case c.IdleDraftReleaseS < 0:
+		return 0
+	case c.IdleDraftReleaseS == 0:
+		return DefaultClaimIdleDraftRelease
+	}
+	return time.Duration(c.IdleDraftReleaseS) * time.Second
 }
 
 // DefaultClaimQuietAfterFraction is the quiet_after_fraction default.

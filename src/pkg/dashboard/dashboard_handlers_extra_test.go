@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/cruxtest"
@@ -60,7 +59,12 @@ func newFullServerWithUIDMapPath(t *testing.T, uidMapPath string) *Server {
 	mgr := cruxtest.NewRuntime(cfg.Agents, logger, crux.ProjectContext{
 		Org: "testorg", Repos: []string{"testrepo"}, ACMMLevel: *cfg.ACMMLevel, PRsAllowed: true,
 	}, cruxtest.WithUIDMapPath(uidMapPath))
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// The server's lifetime context, canceled at cleanup and never on a timer,
+	// as in production. The first request in a test process hashes the SPA's
+	// inline scripts (baseScriptSrcElem), which alone can take over 10s under
+	// -race on a slow runner. A deadline here would already have expired when
+	// the handler under test derived its own timeout from this context.
+	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
 	srv := NewServer(0, logger)

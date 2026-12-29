@@ -297,7 +297,7 @@ A row that needs nothing from the owner gives him nothing to read.
 | `CI · 53/78`, `Review · 3/5`, `PR in progress · 90/95` | A progress count, where one is counted. A draft stays at "PR in progress" and shows its head's checks there. |
 | `· hold` | A person put this item on hold: its own `hold` label. A pull request never reads "hold" because the issue it closes is held or blocked; it waits for that issue, and the hover names it. |
 | `· blocked` | It waits on something named. On a pull request, for a step only the owner can take, which the second line says. |
-| `Review · passed` | Only on a row that asks, and never when what asks is the review's own verdict: that row reads `Review`. A security icon follows when the ask is a security one. |
+| `Review · passed` | Every reviewer approved, whether or not the row asks. Never when what asks is the review's own verdict: that row reads `Review`. A security icon follows when the ask is a security one. |
 | `Review` with a security icon | A security flag asks for the sign-off before the head is ready, a draft included. No merge is offered. |
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
 | `Claimed` | The holder commented, committed or opened a pull request inside the no-output window, or a person claimed it. |
@@ -310,7 +310,6 @@ A row that needs nothing from the owner gives him nothing to read.
 | `PR in progress · stuck` | Something is owed and no worker is offered it, because one reported that it cannot do it. It comes before the words in the row above, except on a draft, which reads `· draft`. The hover has the report. |
 | `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed", and never on a draft: it waits for its author whatever its checks say. |
 | `CI · held` | GitHub holds the workflow runs until the hive or a maintainer allows them. No check is on its way. |
-| `Merge queue · CI re-running on latest v6 (41 of 77 checks done)` | The front of the merge train. It was ready and first, the hive merged the latest base into it, and its checks run once more before it merges. The hover says how long ago that started and how long CI usually takes. Past that time the row says "longer than usual" and the hover names checks that still run. |
 
 "Passed" and an approval need positive knowledge that the checks on the pull
 request's current head are green: the required checks passed, or, where no

@@ -357,7 +357,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   *PR in progress* (somebody is working;
   a draft adds its head's checks as a count, *PR in progress · 90/95*), *PR waiting* (nobody is), followed, where the row carries `simple.wait`, by what it waits for and until when: *PR waiting · worker takes it at 16:27*, *PR waiting · hive takes it over from sam* (the reader's local time, with the date when it is not today, [#27632](https://github.com/hivecommons/hive/issues/27632);
   no wait shows a time already past — a row the server still sends one for, without flagging it, reads *overdue since* that time as the reader's guard), *PR · hold* and *PR · blocked*;
-  *CI · 13/30*, *CI · re-running a check* (the hive re-runs a check that failed;
+  *CI · 13/30* (a queued pull request is back here while its checks run again after the hive merged its base in), *CI · re-running a check* (the hive re-runs a check that failed;
   nobody has to push);
   *Review · 2/5* (the review is running, or has got this far), *Review · passed* (the review approved;
   a shield icon follows when the security check flagged that ready head), *Review* with a shield icon (a security sign-off is owed before the head is ready, a draft included: the security check flagged the head;
@@ -366,7 +366,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   this is the one state outside a finished review in which a pull request asks), *PR in progress · stuck* (a worker reported that it cannot do what is owed and nobody is offered it: the hover has the report, [#27998](https://github.com/hivecommons/hive/issues/27998);
   or, asking nothing, the hive's own draft that `pr_wait` calls `stuck`, described below, where the one rule would otherwise read it as moving or waiting outside;
   not while `decisions.one_rule.mode` is `off`), *PR in progress · changes requested* (a maintainer asked for changes on this head: that is the decision, so the row asks nothing and waits for the author) ([#27631](https://github.com/hivecommons/hive/issues/27631)), *Review · filed for help* (the PR's agent filed its issue for outside help, [#26992](https://github.com/hivecommons/hive/issues/26992));
-  *Merge queue · 2nd*, *Merge queue · testing in batch* (a member of the batch an open merge train pull request is testing now: `simple.fact` is `testing in batch`, from the row's `train_batch`, [#27656](https://github.com/hivecommons/hive/issues/27656)), *Merge queue · CI re-running on latest v6 (41 of 77 checks done)* (it holds its base's refresh slot: `simple.fact` contains ` latest `), *Merge queue · waiting its turn* (every refresh slot of the base is in use and the row has no place in a train of two or more;
+  *Merge queue · 2nd*, *Merge queue · testing in batch* (a member of the batch an open merge train pull request is testing now: `simple.fact` is `testing in batch`, from the row's `train_batch`, [#27656](https://github.com/hivecommons/hive/issues/27656)), *Merge queue · waiting its turn* (every refresh slot of the base is in use and the row has no place in a train of two or more;
   its hover adds where it stands among the pull requests waiting for the slot and for how long, *4th for the refresh slot on v6 · waiting 23h.*, from the row's `preparation.position` and `preparation.since`), *Soaking · 4m left*, *Merging*, *Merged*.
   A pull request row that still reads *Merge queue* alone is counted as `merge-queue-without-fact` in `consistency.by_rule`.
   The merge train header counts the rows outside the train that wait for a slot on its base: *8 PRs · front #7 · 5 more waiting for a refresh slot*.
@@ -382,6 +382,16 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   then *Merge queue*.
   *Merge queue* means nothing but its turn holds the merge: a blocked or held row, and one an old change request holds, reads *Review · passed*.
   A row still waiting for a base-refresh slot waits for its turn, so it stays at *Merge queue* (`simple.stage` is `Merge queue`, `simple.fact` is `waits for merge train slot`): it reads *Merge queue · 2nd* with its place in a train of two or more and *Merge queue · waiting its turn* without one, its hover says *Waiting for a merge train slot.*, and the *Merge queue* chip and the progress sort place it with the queue.
+- **What a *Merge queue* chevron says when more than one thing applies**: the first of these, on every row.
+
+  | Order | The chevron | Why it comes here |
+  | --- | --- | --- |
+  | 1 | *Merging*, *Merged* | It is happening or done; nothing else matters |
+  | 2 | *Merge queue · testing in batch* | Its checks run now, together with the others |
+  | 3 | *Soaking · 4m left* | A wait with a known end, which being first in the train does not shorten. Once the soak is over the next line applies |
+  | 4 | *Merge queue · 2nd* | The place in a train of two or more, in the header's order. A row that also waits for a refresh slot shows its place, since the place says when its turn comes |
+  | 5 | *Merge queue · waiting its turn* | No place in a train, and every refresh slot of the base is in use |
+
 - **Checking** (`simple.checking`) keeps the stage in its column.
   The lit chevron reads `<Stage> · checking` in the usual text colour, for example *CI · checking*.
   The hive shows it when it cannot refresh a fact past its age limit.
