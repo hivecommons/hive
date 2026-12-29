@@ -51,14 +51,25 @@
       return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + parts.join(sep) + '</span>';
     }
 
+    // Pure: the one notice while the board shows what the hive had before it
+    // restarted (`restart` on the tracker payload, hivecommons/hive#27873).
+    function stageTrackerRestartHtml(r) {
+      const at = r && r.at ? new Date(r.at) : null;
+      if (!at || !Number.isFinite(at.getTime())) return '';
+      const clock = { hour: '2-digit', minute: '2-digit' };
+      const time = typeof formatDashboardTime === 'function' ? formatDashboardTime(r.at, clock) : at.toLocaleTimeString([], clock);
+      return '<span class="ham-health" role="status">' + esc('The hive restarted at ' + time + ' and is reading the board again.') + '</span>';
+    }
+
     // Called on every payload, beside the attention line.
     function stageTrackerRenderHealth(d) {
       const el = document.getElementById('activity-monitor-health');
       if (!el) return;
       const h = d && d.health;
-      el.hidden = !h;
+      const restart = stageTrackerRestartHtml(d && d.restart);
+      el.hidden = !h && !restart;
       const active = typeof _stageTrackerFilter === 'object' && _stageTrackerFilter ? String(_stageTrackerFilter.health || '') : '';
-      const html = stageTrackerHealthHtml(h, active);
+      const html = restart || stageTrackerHealthHtml(h, active);
       if (el.innerHTML !== html) el.innerHTML = html;
     }
 

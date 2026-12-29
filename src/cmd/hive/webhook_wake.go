@@ -126,6 +126,25 @@ type evalLoopState struct {
 	webhookWakes   int
 	cachedCycles   int
 	webhookPatches int
+	// lastListingAt is when the last listing cycle started, listingEvery the
+	// time between the last two starts: on a busy hive a cycle outlasts the
+	// interval, so the configured pace is not how often items are re-read.
+	lastListingAt time.Time
+	listingEvery  time.Duration
+}
+
+// maxListingGap caps listingEvery, so one wedged cycle does not make the
+// dashboard call old readings current for hours (hivecommons/hive#27873).
+const maxListingGap = 30 * time.Minute
+
+// noteListing records that a listing cycle starts at at.
+func (s *evalLoopState) noteListing(at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.lastListingAt.IsZero() {
+		s.listingEvery = min(at.Sub(s.lastListingAt), maxListingGap)
+	}
+	s.lastListingAt = at
 }
 
 const (
@@ -148,9 +167,13 @@ func (s *evalLoopState) noteWake(b webhookWakeBatch, at time.Time) {
 	s.mu.Unlock()
 }
 
-// noteCycle counts an eval cycle by its snapshot source.
+// noteCycle counts an eval cycle that starts now by its snapshot source.
 func (s *evalLoopState) noteCycle(source evalCycleSource) {
-	if s == nil || source != evalSourceCached {
+	if s == nil {
+		return
+	}
+	if source != evalSourceCached {
+		s.noteListing(time.Now())
 		return
 	}
 	s.mu.Lock()
@@ -172,7 +195,8 @@ func (s *evalLoopState) snapshot() dashboard.EvalLoopStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := dashboard.EvalLoopStatus{Mode: s.mode, IntervalS: s.intervalS, LastWakeReason: s.lastWakeReason, WebhookWakes: s.webhookWakes,
-		CachedCycles: s.cachedCycles, WebhookPatches: s.webhookPatches, APIBudgetPacing: apiBudgetPacingStatus()}
+		CachedCycles: s.cachedCycles, WebhookPatches: s.webhookPatches, APIBudgetPacing: apiBudgetPacingStatus(),
+		ListingEveryS: int(s.listingEvery.Seconds())}
 	if out.Mode == "" {
 		out.Mode = evalModePoll
 	}

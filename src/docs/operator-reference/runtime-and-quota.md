@@ -1118,7 +1118,7 @@ dashboard:
     waiting_push_stale_h: 4        # hours without a push on a CI / Review row before the pill's age turns muted-amber
     ci_activity_stale_m: 10        # minutes a CI snapshot may still claim a check running before the head's check runs are re-listed; -1 disables
     freshness:                     # how old each kind of fact a row's outcome relies on may be before the row reads "checking" (#27710); -1 never marks that kind
-      open_state_m: 15             # the enumeration's reading of open state, labels and head
+      open_state_m: 15             # the enumeration's reading of open state, labels and head; at least two listing intervals
       ci_state_m: 10               # the head's CI reading, while it still claims a check running
       review_state_m: 60           # the head's review reading, while the review is still owed
       claim_state_m: 30            # the reading behind a row's claim, while the claim is being worked

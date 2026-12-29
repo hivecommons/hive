@@ -322,6 +322,9 @@
         const why = state.why ? stageTrackerSimpleClip(state.why) : '';
         return { words: state.stage + ' · ' + STAGE_TRACKER_SIMPLE_CHECKING, parked: '', reasons: [stageTrackerSimpleFactLine(STAGE_TRACKER_SIMPLE_CHECKING), why].filter(Boolean) };
       }
+      // Not read since the hive restarted: the stage it was at, and nothing
+      // else. The line above the table says why, once (hivecommons/hive#27873).
+      if (state && state.unread) return { words: state.stage, parked: '', reasons: state.why ? [String(state.why)] : [] };
       // A row that carries the one rule's answer is quiet: the stage, and at
       // most one word (stageTrackerQuietLabel, hivecommons/hive#27691).
       if (state && state.outcome && typeof stageTrackerQuietLabel === 'function') return stageTrackerQuietLabel(state, place, opts);
@@ -536,7 +539,7 @@
       });
       // A checking row shows no worker face either: who is on it is one of
       // the facts being read again.
-      const on = worked && !label.parked && !state.checking;
+      const on = worked && !label.parked && !state.checking && !state.unread;
       const workLine = on ? stageTrackerWorkLine(item, nowMs, review) : '';
       // "Draft." already opens the work line of a draft nobody is on.
       const reasons = label.reasons.filter(line => workLine.indexOf(line) !== 0);

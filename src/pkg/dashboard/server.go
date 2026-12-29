@@ -4657,7 +4657,12 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	// SSE frame is redundant, /api/status and the SSE replay frame must not be
 	// left serving eval-cycle-old liveness (#7526).
 	s.RefreshAgentSnapshot(payload)
+	s.sendAgentStatus(payload)
+}
 
+// sendAgentStatus sends payload, already stamped and in the cached snapshot,
+// as an SSE frame unless a full frame just went out.
+func (s *Server) sendAgentStatus(payload *AgentStatusPayload) {
 	sig := agentRunnersSignature(payload)
 	s.statusMu.Lock()
 	recentFull := time.Since(s.lastFullBroadcast) < agentSkipAfterFullBroadcastS
@@ -4694,7 +4699,12 @@ func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
 	payload.Doctors = s.contributeHub.ClankerDoctors(now)
 	// Refresh the cached snapshot immediately so /api/status stays fresh.
 	s.RefreshAgentSnapshot(payload)
+	s.sendAgentStatusNow(payload)
+}
 
+// sendAgentStatusNow sends payload, already stamped and in the cached
+// snapshot, as a debounced SSE frame.
+func (s *Server) sendAgentStatusNow(payload *AgentStatusPayload) {
 	// Debounce: if a timer is already pending, reset it to fire 200ms from now.
 	// This coalesces rapid activity (e.g., a burst of comments/labels) into one
 	// broadcast, preventing the sidebar from flickering.
@@ -6001,11 +6011,21 @@ func (s *Server) SeedTrendHistory(entries []TrendHistoryEntry) {
 	s.trendHistory = entries
 }
 
-// SetAdvisoryDigest stores the latest advisory digest for SSE broadcast.
+// SetAdvisoryDigest stores the latest advisory digest and puts it into the
+// served status, which the governor publishes before it builds the digest
+// (hivecommons/hive#27873). Copy-on-write, as RefreshAgentSnapshot.
 func (s *Server) SetAdvisoryDigest(digest any) {
 	s.advisoryMu.Lock()
-	defer s.advisoryMu.Unlock()
 	s.advisoryDigest = digest
+	s.advisoryMu.Unlock()
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	if s.status == nil {
+		return
+	}
+	patched := *s.status
+	patched.AdvisoryDigest = digest
+	s.status = &patched
 }
 
 // GetAdvisoryDigest returns the latest advisory digest.

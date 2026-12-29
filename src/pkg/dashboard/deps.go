@@ -604,8 +604,12 @@ type WebhookPatchOutcome struct {
 // governor.eval_interval_webhook_s and "poll" otherwise; LastWakeReason and
 // LastWakeAt name the most recent webhook-triggered early cycle.
 type EvalLoopStatus struct {
-	Mode           string     `json:"evalMode"`
-	IntervalS      int        `json:"evalIntervalS,omitempty"`
+	Mode      string `json:"evalMode"`
+	IntervalS int    `json:"evalIntervalS,omitempty"`
+	// ListingEveryS is the measured time between the last two listing cycles.
+	// It exceeds IntervalS when a cycle takes longer than the interval; 0
+	// until the second listing starts.
+	ListingEveryS  int        `json:"listingEveryS,omitempty"`
 	LastWakeReason string     `json:"lastWakeReason,omitempty"`
 	LastWakeAt     *time.Time `json:"lastWakeAt,omitempty"`
 	WebhookWakes   int        `json:"webhookWakes,omitempty"`

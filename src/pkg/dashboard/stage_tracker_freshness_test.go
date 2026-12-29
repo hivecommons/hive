@@ -320,8 +320,8 @@ func TestClaimedIssueReadsItsClaimFact(t *testing.T) {
 }
 
 // TestFreshnessSurvivesTheBuild: through the whole tracker build, a snapshot
-// restored from disk serves rows that read "checking", and the first
-// enumeration's fresh listing clears them.
+// restored from disk serves unread rows and one notice, and the first
+// enumeration's fresh listing clears both.
 func TestFreshnessSurvivesTheBuild(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	s, store := stageTrackerFixture(t, now)
@@ -334,8 +334,17 @@ func TestFreshnessSurvivesTheBuild(t *testing.T) {
 	s.UpdateStatus(status)
 	restored := s.buildStageTracker(s.status, store, now)
 	it := trackerItem(t, restored, "issue", 5)
-	if it.Simple == nil || !it.Simple.Checking || it.Simple.Fact != simpleFactChecking {
-		t.Fatalf("a restored row does not read checking: %+v", it.Simple)
+	if it.Simple == nil || !it.Simple.Unread || it.Simple.Checking || it.Simple.NeedsDecision || it.Simple.Fact != "" {
+		t.Fatalf("a restored row = %+v, want it unread, without the checking word and without an ask", it.Simple)
+	}
+	if restored.Restart == nil || !restored.Restart.At.Equal(now.Add(-time.Minute)) || restored.Restart.Unread != 1 {
+		t.Fatalf("restart notice = %+v, want one unread row since the restart", restored.Restart)
+	}
+	if n := restored.Consistency.ByRule[conflictRuleRowStaleFact]; n != 0 {
+		t.Fatalf("a restart counted %d rows as contradictions", n)
+	}
+	if h := restored.Health; h != nil && (h.Checking != 0 || strings.Contains(h.Line, "Checking")) {
+		t.Fatalf("health = %+v, want the notice instead of a count", *h)
 	}
 	// The first enumeration publishes a fresh listing without the restore
 	// marker: the same row stops checking.
@@ -344,8 +353,52 @@ func TestFreshnessSurvivesTheBuild(t *testing.T) {
 	s.UpdateStatus(status)
 	fresh := s.buildStageTracker(s.status, store, now)
 	it = trackerItem(t, fresh, "issue", 5)
-	if it.Simple == nil || it.Simple.Checking {
-		t.Fatalf("a row on a fresh listing still reads checking: %+v", it.Simple)
+	if it.Simple == nil || it.Simple.Checking || it.Simple.Unread || fresh.Restart != nil {
+		t.Fatalf("a fresh listing still reads as restored: %+v, notice %+v", it.Simple, fresh.Restart)
+	}
+}
+
+// TestRowAgeRunsFromTheLatestReading: a webhook re-read is remembered past the
+// next listing, and the listing read the item since.
+func TestRowAgeRunsFromTheLatestReading(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	row := freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, nil)
+	f := freshnessAt(now, now.Add(-5*time.Minute))
+	f.patchedAt[github.ItemPatchKey("acme/api", 7, true)] = now.Add(-20 * time.Minute)
+	if kind, _ := f.checkingKind(row); kind != "" {
+		t.Fatalf("a row listed five minutes ago is out of date by %q because of an older re-read", kind)
+	}
+	f.listedAt = now.Add(-25 * time.Minute)
+	if kind, _ := f.checkingKind(row); kind != freshnessKindOpen {
+		t.Fatalf("checking kind = %q, want open-state when both readings are old", kind)
+	}
+}
+
+// TestLimitFollowsTheListingPace: a row no webhook touched is read again by the
+// next listing only, so it is not out of date while that listing is due.
+func TestLimitFollowsTheListingPace(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	row := freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, nil)
+	for _, tc := range []struct {
+		name      string
+		loop      EvalLoopStatus
+		age       time.Duration
+		outOfDate bool
+	}{
+		{"webhook pace, next listing running", EvalLoopStatus{IntervalS: 900}, 20 * time.Minute, false},
+		{"webhook pace, a listing missed", EvalLoopStatus{IntervalS: 900}, 31 * time.Minute, true},
+		{"a cycle longer than the interval", EvalLoopStatus{IntervalS: 120, ListingEveryS: 680}, 19 * time.Minute, false},
+		{"a fast pace keeps the named limit", EvalLoopStatus{IntervalS: 120}, 16 * time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestServer()
+			s.deps = &Dependencies{EvalLoop: func() EvalLoopStatus { return tc.loop }}
+			status := minimalPayload()
+			status.ListedAt = now.Add(-tc.age)
+			if kind, _ := s.stageTrackerFreshnessOf(status, now).checkingKind(row); (kind != "") != tc.outOfDate {
+				t.Fatalf("checking kind = %q, want out of date = %v", kind, tc.outOfDate)
+			}
+		})
 	}
 }
 
