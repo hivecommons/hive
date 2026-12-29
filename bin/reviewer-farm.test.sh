@@ -4343,8 +4343,6 @@ wait "$cad_stub_pid" 2>/dev/null || true
 # (hivecommons/hive#27819). The stub hive's scanner lane is empty; it asks for a
 # review once, serves one head on the reviewer lane, and answers a renewal with
 # "the head moved" when the case says so.
-# The file seams of the cases above would answer instead of the stub.
-unset HIVE_REVIEWER_FARM_QUEUE_FILE HIVE_REVIEWER_FARM_GATE_FILE
 loan_dir="$tmp/loan"
 mkdir -p "$loan_dir"
 cat >"$loan_dir/stub.py" <<'PY'
