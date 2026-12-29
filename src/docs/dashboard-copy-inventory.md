@@ -318,6 +318,9 @@ The stage and at most one qualifier:
 - *Open*
 - *Open · hold*
 - *Open · blocked*
+- *Open · likely done*
+- *Open · waiting*
+- *Open · on offer*
 - *Actionable*
 - *Actionable · hold*
 - *Claimed · 7m*

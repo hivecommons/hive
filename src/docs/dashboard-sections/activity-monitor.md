@@ -352,6 +352,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
 - **One lit chevron**, named after its column, with at most one short qualifier;
   every other detail is a line of the chevron's hover, which opens with the chevron's own words.
   The whole set: *Open*, *Actionable*, *Claimed*, *CI*, *Review* and *Merge queue* alone or with *· hold* or *· blocked*;
+  *Open · likely done* (a merged pull request may have finished it and the hive is checking), *Open · waiting* (no worker is offered it, and the line says why) and *Open · on offer* (for how long, and how many workers gave it back);
   `<Stage> · checking` in any column, such as *CI · checking*;
   *Claimed · 7m* (the claim's age), or, where the row carries `work.claim`, what the holder has shown: *Claimed · starting*, *Claimed · working · updated 4m ago*, *Claimed · quiet for 25m* ([#27658](https://github.com/hivecommons/hive/issues/27658));
   *PR in progress* (somebody is working;

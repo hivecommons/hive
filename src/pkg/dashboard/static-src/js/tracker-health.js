@@ -104,7 +104,7 @@
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held', 'testing in batch', 'waiting its turn'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held', 'testing in batch', 'waiting its turn', 'likely done', 'on offer'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -125,6 +125,8 @@
       else if (state.claim === 'starting') said = 'starting';
       else if (state.claim === 'quiet') said = 'quiet';
       else if (state.claim === 'releasing') said = 'releasing';
+      // An Open issue says what it waits for (stage_tracker_open_wait.go).
+      else if (state.stage === 'Open' && ['likely done', 'on offer', 'waiting'].indexOf(fact) >= 0) said = fact;
       // Why a pull request is in progress (simple.word, stage_tracker_pr_word.go).
       // A draft's checks count stands in for "draft".
       else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word === 'draft' && /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : state.word;

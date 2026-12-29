@@ -301,6 +301,10 @@ A row that needs nothing from the owner gives him nothing to read.
 | `Review` with a security icon | A security flag asks for the sign-off before the head is ready, a draft included. No merge is offered. |
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
 | `Claimed` | The holder commented, committed or opened a pull request inside the no-output window, or a person claimed it. |
+| `Open · blocked` | The `blocked` label keeps it from every worker, whatever a worker reported. The line says until when or for what: the marker's date and reason, or the worker's own report. |
+| `Open · likely done` | The hive's own labels say a merged pull request may have finished it, and the hive is checking that before it closes the issue. Once that check has run without closing it, the row asks once whether to close. |
+| `Open · waiting` | No worker is offered it; the line says why. |
+| `Open · on offer` | A worker can take it now. The line says for how long, and how many workers gave it back. |
 | `Claimed · waiting` | Handed out, and no worker has shown up on it yet. |
 | `Claimed · starting` | Its worker's session is connected and has shown no comment, commit or pull request yet. |
 | `Claimed · quiet` | The same, for longer than `governor.claims.quiet_after_fraction` (default one third) of the no-output window `governor.claims.no_evidence_release_s`. |

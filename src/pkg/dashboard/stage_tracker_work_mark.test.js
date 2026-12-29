@@ -674,6 +674,8 @@ test('the quiet chevron says the same words from the same fields, one word at mo
   const says = state => quiet.stageTrackerQuietLabel(Object.assign({ outcome: { state: 'moving' } }, state)).words;
   for (const claim of ['waiting', 'starting', 'quiet']) assert.equal(says({ stage: 'Claimed', claim }), 'Claimed · ' + claim);
   assert.equal(says({ stage: 'Claimed' }), 'Claimed');
+  for (const fact of ['likely done', 'on offer', 'waiting']) assert.equal(says({ stage: 'Open', fact }), 'Open · ' + fact);
+  assert.equal(says({ stage: 'Actionable', fact: 'on offer' }), 'Actionable', 'the stage says so itself');
   for (const word of ['fixing', 'conflicts', 'draft', 'fix owed', 'waiting']) assert.equal(says({ stage: 'PR in progress', word, fact: 'red' }), 'PR in progress · ' + word);
   assert.equal(says({ stage: 'PR in progress', word: 'surprise' }), 'PR in progress', 'only words of the vocabulary');
   assert.equal(says({ stage: 'PR in progress', word: 'fix owed', marker: 'hold' }), 'PR in progress · hold');

@@ -85,7 +85,7 @@ func TestReconcileBlockedIssuesRelayRepeatKeepsOutsideEvent(t *testing.T) {
 	if !strings.Contains(joined, "DELETE /repos/o/r/issues/95/labels/blocked") {
 		t.Errorf("issue 95 was not lifted on the worker's recheck date: the relay's repeat hid it")
 	}
-	if got, want := c.blockedReasonFor("o/r", 96, ""), "blocked outside-event: the build run"; got != want {
+	if got, want := c.blockedReasonFor("o/r", 96, ""), "blocked outside-event: the build run (the hive checks again on "+future.UTC().Format(time.DateOnly)+")"; got != want {
 		t.Errorf("issue 96 reason = %q, want %q", got, want)
 	}
 	if strings.Contains(joined, "DELETE /repos/o/r/issues/97/labels/blocked") {
