@@ -1,1 +1,0 @@
-- When the hive drops a queued fix because the pull request moved on, that no longer uses up the model preference: the next fix on the same pull request is kept for a preferred model again instead of going to any relay for 10 minutes. ([#27684](https://github.com/hivecommons/hive/issues/27684))
