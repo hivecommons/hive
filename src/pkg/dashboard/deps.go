@@ -157,8 +157,10 @@ type Dependencies struct {
 	// (dashboard.sessions.enabled). Nil keeps the feature unavailable.
 	Sessions SessionRuntime
 	// CruxRuntimeHealth reports the agent runtime's reachability for
-	// /api/health (hivecommons/hive#14138 stage 4). nil (in-process, or a
-	// test without a runtime) leaves the field out of the body.
+	// /api/health (hivecommons/hive#14138 stage 4) and, once an outage has
+	// outlived the readiness grace window, for /api/readyz
+	// (hivecommons/hive#28024). nil (in-process, or a test without a runtime)
+	// leaves the field out of the body and readiness unchanged.
 	CruxRuntimeHealth func() CruxRuntimeHealth
 	// MutationLedgerStats reports the mutation claim ledger's load for
 	// /api/health (hivecommons/hive#26208). nil, or a nil answer (the

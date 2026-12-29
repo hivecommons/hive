@@ -1,0 +1,30 @@
+id: deep-sea
+name: Deep Sea
+description: Deep blue-green surfaces with an aqua accent.
+author: Hive contributors
+scopes:
+- dashboard
+- contributor
+dark: true
+tokens:
+  --font-ui: '''IBM Plex Sans'', -apple-system, sans-serif'
+  --font-mono: '''IBM Plex Mono'', monospace'
+  --surface-0: '#06141b'
+  --surface-1: '#0a1c26'
+  --surface-2: '#0c2430'
+  --surface-3: '#123241'
+  --line-subtle: '#1c4254'
+  --line-strong: '#2a5f76'
+  --text: '#e6f6f8'
+  --text-muted: '#9ec3cd'
+  --brand: '#ffd166'
+  --accent: '#4fd8e0'
+  --status-ok: '#7ee2a8'
+  --status-warn: '#f5c451'
+  --status-error: '#ff7a6b'
+  --status-info: '#66b8e6'
+  --acmm-level-2: '#66e0d0'
+  --acmm-level-5: '#b8a7f0'
+fonts:
+  ui: '''IBM Plex Sans'', -apple-system, sans-serif'
+  mono: '''IBM Plex Mono'', monospace'

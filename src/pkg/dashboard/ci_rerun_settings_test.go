@@ -245,3 +245,30 @@ func TestCIRerunBeforeAskingSetting(t *testing.T) {
 		t.Fatalf("switched on again: ci_rerun_before_asking = %v, want true", got)
 	}
 }
+
+// The request_workflow key of the auto_merge.ci_rerun block is on until it is
+// switched off, and switching it off leaves the other keys alone.
+func TestCIRerunRequestWorkflowSetting(t *testing.T) {
+	s, deps := apiServer(t)
+	overlay := capTestLayers(t, deps.Config)
+	if !deps.Config.AutoMerge.CIRerun.RequestsWorkflow() {
+		t.Fatal("not set: want on")
+	}
+	if rec := doPut(s, "/api/config/auto-merge", map[string]any{"ci_rerun_request_workflow": false}); rec.Code != http.StatusOK {
+		t.Fatalf("PUT: %d: %s", rec.Code, rec.Body.String())
+	}
+	live := deps.Config.AutoMerge.CIRerun
+	if live.RequestsWorkflow() || !live.ActsBeforeAsking() || live.Enabled != nil {
+		t.Fatalf("live config after the PUT: %+v, want only request_workflow switched off", live)
+	}
+	if saved := readOverlayConfig(t, overlay).AutoMerge.CIRerun; saved.RequestsWorkflow() {
+		t.Fatalf("saved config after the PUT: %+v", saved)
+	}
+	am, _ := decodeJSON(t, doOwnerGet(s, "/api/config/governor"))["auto_merge"].(map[string]any)
+	if am["ci_rerun_request_workflow"] != false {
+		t.Fatalf("GET reports %v, want false", am["ci_rerun_request_workflow"])
+	}
+	if e := lastCapAudit(t, s); !strings.Contains(e.Detail, "ci_rerun=request_workflow") {
+		t.Fatalf("audit after the PUT: %+v", e)
+	}
+}

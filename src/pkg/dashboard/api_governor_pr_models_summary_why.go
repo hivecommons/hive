@@ -41,6 +41,12 @@ type governorPRModelVerdictWhy struct {
 	// the row was compared with a baseline.
 	ScoreInterval    []float64 `json:"score_interval,omitempty"`
 	BaselineInterval []float64 `json:"baseline_interval,omitempty"`
+	// GoodAbove is the figure the whole ScoreInterval must be above for the
+	// row to be Good: the baseline's low bound at the sample size of all
+	// models together. ScoreText and GoodNeeds are the line the page shows.
+	GoodAbove float64 `json:"good_above,omitempty"`
+	ScoreText string  `json:"score_text,omitempty"`
+	GoodNeeds string  `json:"good_needs,omitempty"`
 	// Contributors and TopContributorShare are set when they took part.
 	Contributors        int     `json:"contributors,omitempty"`
 	TopContributorShare float64 `json:"top_contributor_share,omitempty"`
@@ -71,10 +77,29 @@ type prModelVerdictWhyInput struct {
 	// sampleLow is set on a row above baseLow that is Mixed because its lead
 	// could come from its larger sample alone: the low bound it did not beat.
 	sampleLow float64
+	// goodAbove is the low bound the row must beat to be Good, 0 without a
+	// usable baseline.
+	goodAbove float64
 }
 
 func prModelSummaryRange(low, high float64) string {
 	return fmt.Sprintf("%.2f–%.2f", low, high)
+}
+
+// prModelVerdictScoreLine is the row's score and what it must beat to be Good.
+// Figures that round to the same two digits get a third, so the line never
+// says that 0.64 is not above 0.64.
+func prModelVerdictScoreLine(low, high, goodAbove float64, where string) (score, needs string) {
+	digits := 2
+	limit := fmt.Sprintf("%.2f", goodAbove)
+	if fmt.Sprintf("%.2f", low) == limit || fmt.Sprintf("%.2f", high) == limit {
+		digits = 3
+	}
+	if goodAbove <= 0 {
+		return "Score " + prModelSummaryRange(low, high), ""
+	}
+	return fmt.Sprintf("Score %.*f–%.*f", digits, low, digits, high),
+		fmt.Sprintf("all of it must be above %.*f to be Good (the cautious score of the other models in %s)", digits, goodAbove, where)
 }
 
 // prModelVerdictWhyFor explains one row's verdict.
@@ -106,10 +131,12 @@ func prModelVerdictWhyFor(in prModelVerdictWhyInput) governorPRModelVerdictWhy {
 
 	w.ScoreInterval = []float64{in.low, in.high}
 	w.BaselineInterval = []float64{in.baseLow, in.baseHigh}
-	scope := "this hive"
+	scope, where := "this hive", "this hive"
 	if in.repoBaseline {
-		scope = "its repos"
+		scope, where = "its repos", "the same repos"
 	}
+	w.GoodAbove = in.goodAbove
+	w.ScoreText, w.GoodNeeds = prModelVerdictScoreLine(in.low, in.high, in.goodAbove, where)
 	var data []string
 	concentration := ""
 	if r.Concentrated {

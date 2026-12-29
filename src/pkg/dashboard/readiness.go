@@ -29,6 +29,25 @@ const readinessNotServing = "boot not complete; hive is not serving yet"
 // shutting down. Named so the message and its tests agree.
 const readinessShuttingDown = "shutting down; this hive process is exiting"
 
+// readinessCruxUnavailable is the blocker reported while the crux sidecar
+// runtime has been unreachable long enough to make the hive functionally
+// agent-dead (every agent-dependent call fails with crux.ErrRuntimeUnavailable
+// and kicks are refused). Named so the message and its tests agree.
+const readinessCruxUnavailable = "crux runtime unavailable"
+
+// cruxRuntimeUnavailableGrace is how long the sidecar runtime must report
+// !Reachable before it blocks readiness (hivecommons/hive#28024). Under
+// CRUX_SUPERVISE=child (the default) hive restarts `crux serve` with a backoff
+// that doubles from 1s to 1 minute, plus a ready wait of up to 30s per start,
+// so a single restart blip routinely lasts tens of seconds; flapping the pod
+// out of readiness for those would withdraw a pod that heals itself. One
+// minute of continuous unreachability instead means several restart attempts
+// have failed — the sustained state whose signature is the
+// crux_runtime_unavailable fleet-report condition. The kubelet's own probe
+// thresholds (periodSeconds 10, default failureThreshold 3) add further
+// damping on top of this window.
+const cruxRuntimeUnavailableGrace = time.Minute
+
 // MarkListenerBound records that the dashboard's TCP listener is bound and
 // accepting. It is separate from MarkServing because the listener is started
 // in a goroutine: MarkServing can run before net.Listen has returned.
@@ -134,6 +153,20 @@ func (s *Server) ServingBlockers() []string {
 	// turns them into 503s.
 	if s.deps == nil || s.deps.Config == nil {
 		blockers = append(blockers, "configuration unavailable")
+	}
+	// A sidecar agent runtime that has been unreachable for a sustained
+	// window leaves the hive unable to do its core job (kicks refused, agent
+	// calls fail with crux.ErrRuntimeUnavailable), so readiness must stop
+	// saying this pod can serve real requests. This reads the exact health
+	// source /api/health already reads (Dependencies.CruxRuntimeHealth); no
+	// new probe or client. The grace window keeps a restart blip from
+	// flapping the pod. A nil hook (in-process runtime, or a deployment
+	// without the sidecar) leaves readiness unchanged.
+	if s.deps != nil && s.deps.CruxRuntimeHealth != nil {
+		if rt := s.deps.CruxRuntimeHealth(); !rt.Reachable &&
+			(rt.Since.IsZero() || time.Since(rt.Since) >= cruxRuntimeUnavailableGrace) {
+			blockers = append(blockers, readinessCruxUnavailable)
+		}
 	}
 	return blockers
 }
