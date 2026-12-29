@@ -421,6 +421,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.finishedParentWhy, _ = github.FinishedParentWaits(qualifyRepo(repoName), issue.Number)
 		}
 		it.ClaimReference = issue.ClaimContext != nil && !issue.ClaimContext.MergedPR && issue.ClaimContext.Reference && issue.ClaimContext.Decision != github.ClaimDecisionReleasedRedStalePR
+		// The verify-once kick's single verification (cmd/hive/verifyonce.go):
+		// while no agent claim postdates the covering merge the hive can still
+		// verify a likely-done issue, so its row waits instead of asking
+		// (hivecommons/hive#27810).
+		if cc := issue.ClaimContext; cc != nil && cc.MergedPR && !cc.MergedAt.IsZero() && ownershipLikelyDone(labelSet(issue.Labels)) {
+			it.verifyPending, it.verifyUnchecked = s.stageTrackerVerifyPending(qualifyRepo(issue.Repo), issue.Number, cc.MergedAt, now)
+		}
 		if issue.AuthorIsHuman {
 			it.AuthorKind, it.AuthorKindSource = authorKindHuman, authorKindSrcInfer
 		} else if strings.HasSuffix(strings.ToLower(issue.Author), botLoginSuffix) {
@@ -947,6 +954,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	s.stageTrackerApplyTrainHandout(&resp, qualifyRepo, now)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))
+	resp.Flow = s.stageTrackerFlow(&resp, status, now)
 	return resp
 }
 

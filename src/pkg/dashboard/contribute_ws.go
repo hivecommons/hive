@@ -2119,11 +2119,6 @@ type ContributeWSHub struct {
 	// commit after a newer one. Taking the snapshot under this lock means the
 	// last save to commit always carries the newest feed.
 	activitySaveMu sync.Mutex
-	// activitySaves counts the saveActivity goroutines addActivity has spawned
-	// and not yet finished. Close drains it (the fixPushChecks idiom, #25017):
-	// an untracked save keeps writing into the contributors dir after its owner
-	// has stopped the hub, which in a test races t.TempDir() removal.
-	activitySaves sync.WaitGroup
 	// absorbedReconnects counts flaps collapsed by absorbReconnectFlapLocked
 	// (kubestellar/hive#5151), so a contributor bouncing stays countable after its
 	// feed rows stop being written. Guarded by activityMu alongside activity itself.
@@ -2252,7 +2247,14 @@ type ContributeWSHub struct {
 	asyncActivitySave   bool
 	persistActivity     bool
 	persistTaskLedgers  bool
-	completedMu         sync.Mutex
+	// activitySaves counts the detached activity-feed saves addActivityEntry
+	// spawns when asyncActivitySave is on. Close waits on it: a save in flight
+	// MkdirAlls the contributors directory back into existence, so a caller
+	// that tears that directory down right after Close (a test's t.TempDir
+	// cleanup, hivecommons/hive#28096) would otherwise race the save's rename
+	// and fail its own cleanup.
+	activitySaves sync.WaitGroup
+	completedMu   sync.Mutex
 	// standbyReconcileMu serializes reconcileOpenStandbyOutcomes (#9184): two
 	// reconciles that both snapshot a still-open PR before either appends would
 	// each record its closure, and one closed PR would count twice toward the
@@ -2780,11 +2782,9 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict st
 	}
 	h.activityMu.Unlock()
 	if h.asyncActivitySave {
-		// Counted before the goroutine starts, so Close's drain
-		// (h.activitySaves.Wait) covers every save this entry spawns: a save
-		// left in flight mkdirs and CreateTemps in the contributors dir after
-		// the caller has moved on — in a test, straight into a t.TempDir()
-		// whose RemoveAll cleanup then fails with "directory not empty".
+		// Tracked (activitySaves) so Close can wait the save out before the
+		// hub's data directory goes away; the synchronous leg below needs no
+		// tracking.
 		h.activitySaves.Add(1)
 		go func() {
 			defer h.activitySaves.Done()
@@ -8156,9 +8156,9 @@ func (h *ContributeWSHub) Close() {
 	// Let rework records still waiting on their GitHub push check (#25017)
 	// land before the hub, and its data directory, go away.
 	h.fixPushChecks.Wait()
-	// Same for the activity feed's async saves: an in-flight saveActivity
-	// still writes temp files into the contributors dir, which must be quiet
-	// before that directory (a t.TempDir in tests) goes away.
+	// Same for a detached activity-feed save: it recreates the contributors
+	// directory on its way to the rename, so a caller removing that directory
+	// right after Close must not race it (hivecommons/hive#28096).
 	h.activitySaves.Wait()
 	h.flushRelayRejected()
 	if h.server != nil {

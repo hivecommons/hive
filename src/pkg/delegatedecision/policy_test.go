@@ -416,6 +416,49 @@ func TestOwnerAction(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#27810, with #27251 as the fixture: the words that matched
+// the owner-only rules named no secret, and the issue carried neither label
+// the fixed sentence told the owner to remove. A fixed sentence is used only
+// where what it says is checked; otherwise the item's own question says what
+// is left.
+func TestOwnerActionCheckedSentences(t *testing.T) {
+	t.Parallel()
+	blocked := Input{Kind: KindIssue, Number: 27251, Title: "Quorum pod validation on a real cluster",
+		Question: "A worker says this issue is blocked: slice 6, a Quorum pod validation run on a real Kubernetes cluster with real Discord credentials"}
+	if !OwnerOnly(blocked) {
+		t.Fatal("the fixture must classify owner-only (its question mentions credentials)")
+	}
+	got := ownerAction(blocked)
+	if strings.Contains(got, "rotate") || strings.Contains(got, "secret") || strings.Contains(got, "remove `") {
+		t.Fatalf("ownerAction = %q, want the item's own words: no secret is named and neither parking label is on the issue", got)
+	}
+	if !strings.Contains(got, blocked.Question) {
+		t.Fatalf("ownerAction = %q, want it to state the item's own question", got)
+	}
+	// The labels it tells the owner to remove are on the item.
+	labelled := blocked
+	labelled.Labels = []string{LabelDecisionNeeded, LabelNeedsOwner}
+	if got := ownerAction(labelled); !strings.Contains(got, "`decision-needed`") || !strings.Contains(got, "`needs-owner`") {
+		t.Fatalf("ownerAction = %q, want the removal tail naming the labels the item carries", got)
+	}
+	if got := ownerAction(blocked); strings.Contains(got, "remove `") {
+		t.Fatalf("ownerAction = %q, want no removal tail: neither label is on the issue", got)
+	}
+	// A token named in a park reason keeps the checked token sentence.
+	named := Input{Kind: KindIssue, Title: "Release job cannot push", Reasons: []string{"GITHUB_TOKEN lacks packages:write for the release job"}}
+	if got := ownerAction(named); !strings.Contains(got, "rotate or re-scope the token") {
+		t.Fatalf("ownerAction = %q, want the checked token sentence for a token named in the park reason", got)
+	}
+}
+
+// A word that only contains "pat" names no token.
+func TestOwnerActionReadsWholeWords(t *testing.T) {
+	in := Input{Kind: KindIssue, Title: "Rotate the credentials", Question: "Apply the patch with real credentials?"}
+	if got := ownerAction(in); strings.Contains(got, "token") {
+		t.Fatalf("ownerAction = %q, want no token: the item names none", got)
+	}
+}
+
 func TestApplyRails(t *testing.T) {
 	t.Parallel()
 	base := Decision{Verdict: VerdictApprove, Rule: "x", Text: "approve #1", Rationale: "r",

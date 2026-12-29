@@ -410,6 +410,7 @@ func (s *Server) applyWebhookItemSnapshots(snaps []github.WebhookItemSnapshot) i
 		return 0
 	}
 	s.recordMergedSnapshots(snaps)
+	s.recordOpenedSnapshots(snaps)
 	s.forgetClosedSnapshots(snaps)
 	s.noteClosedSnapshots(snaps)
 	s.forgetClosedStageRecords(snaps)

@@ -171,5 +171,23 @@ assert.deepStrictEqual(tips(stageTrackerSimpleMarkerHtml(pr, ask())), ['decide:a
 assert.deepStrictEqual(tips(stageTrackerSimpleMarkerHtml(issue, ask({ approve: '' }))), ['decide:delegate=The hive shows what it would do and why, and does it only when you confirm.']);
 assert.strictEqual(why(ask({ blocked: true, why: 'Waiting for you: create the certificate.' }), issue), 'Why you: Waiting for you: create the certificate.', 'a blocked row that asks says what it waits for on the same line');
 for (const quiet of [{ needs_decision: false }, { marker: 'hold', needs_decision: false }, { answer: 'x' }, { why: '' }]) assert.strictEqual(why(ask(quiet)), '', JSON.stringify(quiet));
+
+// "Why you" is drawn only while the row asks, from the same freshly resolved
+// state as the pill: once the row does not ask — approved, sent back, back in
+// review, merged, moved stage — the line is gone in that same render, and it
+// is never carried over from the rule's own answer (a report-mode outcome, an
+// ask ahead of readiness whose buttons cannot act yet) or from an earlier
+// build of the row (hivecommons/hive#27810).
+const resolved = extra => Object.assign({ needs_decision: false, approve: '', send_back: false }, extra);
+assert.strictEqual(why(ask()), 'Why you: The reviewer wants your sign-off.', 'an asking row has the line');
+for (const done of [
+  resolved({ stage: 'Merge queue', fact: '', why: '' }),
+  resolved({ answer: 'Approved; the hive carries on.' }),
+  resolved({ outcome: { state: 'moving', line: 'The hive re-runs the failed checks.' } }),
+  resolved({ outcome: { state: 'asks', line: 'A security flag stands on this pull request: it needs your security sign-off.' } }),
+  resolved({ outcome: { state: 'asks', line: 'The hive could not read the reviews; a person must look.' } }),
+]) assert.strictEqual(why(ask(done)), '', 'a row without the pill has no "Why you" line: ' + JSON.stringify(done));
+// A plain wait is not an ask and keeps its one line without a pill.
+assert.strictEqual(why(ask(resolved({ outcome: { state: 'waiting-for-you', line: 'Waiting for you: create the certificate.' } }))), 'Waiting for you: create the certificate.');
 `)
 }

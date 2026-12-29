@@ -44,9 +44,12 @@ type WebhookItemSnapshot struct {
 	// MergedAt and MergedBy are GitHub's merge instant and merger login for
 	// a merged PR; MergedByHive is true when that login is the hive's own
 	// identity or App bot (the dashboard's merged ledger reads all three).
-	MergedAt       time.Time `json:"merged_at,omitzero"`
-	MergedBy       string    `json:"merged_by,omitempty"`
-	MergedByHive   bool      `json:"merged_by_hive,omitempty"`
+	MergedAt     time.Time `json:"merged_at,omitzero"`
+	MergedBy     string    `json:"merged_by,omitempty"`
+	MergedByHive bool      `json:"merged_by_hive,omitempty"`
+	// CreatedAt is when the issue was opened. A pull request re-read on its
+	// own does not carry it.
+	CreatedAt      time.Time `json:"created_at,omitzero"`
 	UpdatedAt      time.Time `json:"updated_at,omitzero"`
 	URL            string    `json:"url,omitempty"`
 	AppAuthored    bool      `json:"app_authored,omitempty"`
@@ -133,6 +136,7 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 		// (#6203), as the enumeration skips the repository.
 		if snap.Open() && !snap.Merged && !c.RepoIsPaused(repo) {
 			snap.Patch = c.classifyWebhookPR(repo, pr, labels, now)
+			c.requestUnlistedHeadCI(repo, pr)
 		}
 		return snap, nil
 	}
@@ -150,6 +154,9 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 	labels := append([]string{}, extractLabels(issue.Labels)...)
 	snap.Labels = labels
 	snap.State = issue.GetState()
+	if !snap.IsPR {
+		snap.CreatedAt = issue.GetCreatedAt().Time
+	}
 	snap.UpdatedAt = issue.GetUpdatedAt().Time
 	snap.URL = issue.GetHTMLURL()
 	// An issue number that turned out to be a PR is left unclassified: the

@@ -15,12 +15,28 @@
       if (sec < 60) return sec + 's';
       return typeof stageTrackerShortAgo === 'function' ? stageTrackerShortAgo(ageMs) : '';
     }
+    // The one statement on how old the board is (hivecommons/hive#28040): the
+    // age of the data on screen, or that it is not updating. "" with no data.
+    // After a failed draw the rows are older than the payload in hand, so the
+    // age is that of the last payload that was drawn (_stageTrackerShownAt).
+    function stageTrackerFreshWords(d, nowMs, pollError) {
+      const at = Date.parse((typeof _stageTrackerShownAt === 'string' && _stageTrackerShownAt) || (d && d.generated_at) || '') || 0;
+      if (!at) return '';
+      const age = stageTrackerFreshAgeText(at, nowMs);
+      if (!pollError) return 'updated ' + age + ' ago';
+      return 'not updating: ' + (stageTrackerSignedOut(pollError) ? 'sign in again' : 'retrying') + ' · data from ' + age + ' ago';
+    }
+    function stageTrackerSignedOut(pollError) { return pollError === 'HTTP 401' || pollError === 'HTTP 403'; }
+    function stageTrackerFreshLineHtml(d, nowMs) {
+      const failing = typeof _stageTrackerPollError === 'string' ? _stageTrackerPollError : '';
+      return (failing ? '' : '<span class="ham-fresh-dot" aria-hidden="true">●</span> ') + esc(stageTrackerFreshWords(d, nowMs, failing));
+    }
     function stageTrackerFreshHtml(d, nowMs) {
       const at = Date.parse((d && d.generated_at) || '') || 0;
       if (!at) return '';
       const density = typeof stageTrackerDensity === 'function' ? stageTrackerDensity() : 'compact';
       const comfortable = density === 'comfortable';
-      return `<div class="ham-fresh" aria-live="off"><span class="ham-fresh-age"><span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, nowMs))} ago</span><span class="ham-density" role="group" aria-label="Row density"><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-compact" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" data-ham-density-opt="compact" aria-pressed="${comfortable ? 'false' : 'true'}" title="Compact rows (default)">Compact</button><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-comfortable" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" data-ham-density-opt="comfortable" aria-pressed="${comfortable ? 'true' : 'false'}" title="Comfortable rows: larger text and taller actions">Comfortable</button></span><button type="button" class="ham-fresh-pull" data-action="hamFreshRefresh" title="Refresh the activity monitor now">pull to refresh</button></div>`;
+      return `<div class="ham-fresh" aria-live="off"><span class="ham-fresh-age">${stageTrackerFreshLineHtml(d, nowMs)}</span><span class="ham-density" role="group" aria-label="Row density"><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-compact" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" data-ham-density-opt="compact" aria-pressed="${comfortable ? 'false' : 'true'}" title="Compact rows (default)">Compact</button><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-comfortable" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" data-ham-density-opt="comfortable" aria-pressed="${comfortable ? 'true' : 'false'}" title="Comfortable rows: larger text and taller actions">Comfortable</button></span><button type="button" class="ham-fresh-pull" data-action="hamFreshRefresh" title="Refresh the activity monitor now">pull to refresh</button></div>`;
     }
     function hamFreshRefresh() {
       if (typeof fetchStageTracker === 'function') fetchStageTracker();
@@ -58,11 +74,11 @@
     // arriving or leaving, so nothing flashes (stageTrackerViewSignature).
     var _stageTrackerViewSig = '';
 
-    // "updated 12s ago · cache" — re-stamped every STAGE_TRACKER_CLOCK_MS
-    // without a fetch; amber once the payload is older than two TTLs or
-    // once the poll itself is failing (pollError = short reason, '' = ok).
-    // A failing poll also demotes "fresh" to "cache": the payload was built
-    // for a request long gone, and the server has not answered since.
+    // "updated 12s ago" — re-stamped every STAGE_TRACKER_CLOCK_MS without a
+    // fetch; amber once the payload is older than two TTLs or once the poll
+    // itself is failing (pollError = short reason, '' = ok). Where the server
+    // took the payload from (fresh, cache, or stale while it rebuilds) is not
+    // the page's own state, so it is in the hover only.
     function stageTrackerUpdatedHtml(d, nowMs, pollError, pollErrorSinceMs) {
       const at = Date.parse((d && d.generated_at) || '') || 0;
       if (!at) return '';
@@ -71,11 +87,10 @@
       const failing = !!pollError;
       const countsStale = d.open_counts_stale_reason;
       const stale = !!countsStale || failing || (ttlMs > 0 && ageMs > 2 * ttlMs);
-      const source = failing ? 'cache' : (d.source || 'cache');
-      const src = source === 'fresh' ? 'built for this request' : 'from the server cache';
-      const failTip = failing ? '. Polling is failing (' + pollError + (pollErrorSinceMs ? ', since ' + agentNowClockTime(pollErrorSinceMs, nowMs) : '') + '): the dashboard keeps showing this payload until the server answers again' : '';
-      const failTag = failing ? ` · <span class="ham-poll-failing">poll failing (${esc(pollError)})</span>` : '';
-      return `<span class="ham-updated${stale ? ' ham-stale' : ''}" title="${esc('Payload built ' + agentNowClockTime(at, nowMs) + ' ' + src + (ttlMs ? '; the server rebuilds it at most every ' + Math.round(ttlMs / 1000) + 's and makes no GitHub call per request' : '') + failTip + (countsStale ? '. ' + countsStale : ''))}">updated ${esc(stageTrackerShortAgo(ageMs) === 'now' ? Math.floor(ageMs / 1000) + 's' : stageTrackerShortAgo(ageMs))} ago · ${countsStale ? 'counts stale' : esc(source)}${failTag}</span>`;
+      const src = d.source === 'fresh' && !failing ? 'built for this request' : 'from the server cache';
+      const failTip = failing ? '. Not updating (' + pollError + (pollErrorSinceMs ? ', since ' + agentNowClockTime(pollErrorSinceMs, nowMs) : '') + '): the dashboard keeps showing this payload until the server answers again' : '';
+      const words = esc(stageTrackerFreshWords(d, nowMs, pollError));
+      return `<span class="ham-updated${stale ? ' ham-stale' : ''}" title="${esc('Payload built ' + agentNowClockTime(at, nowMs) + ' ' + src + (ttlMs ? '; the server rebuilds it at most every ' + Math.round(ttlMs / 1000) + 's and makes no GitHub call per request' : '') + failTip + (countsStale ? '. ' + countsStale : ''))}">${failing ? `<span class="ham-poll-failing">${words}</span>` : words}${countsStale ? ' · counts incomplete' : ''}</span>`;
     }
     // The ADR-0025 central stage engine's status strip: mode and admission
     // anomalies (governor.labels.stage.engine.mode). Hover text on the
@@ -97,7 +112,7 @@
       const fresh = document.querySelector('.ham-fresh-age');
       if (fresh && _stageTracker) {
         const at = Date.parse(_stageTracker.generated_at || '') || 0;
-        if (at) fresh.innerHTML = `<span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, Date.now()))} ago`;
+        if (at) fresh.innerHTML = stageTrackerFreshLineHtml(_stageTracker, Date.now());
       }
       const el = document.querySelector('#activity-monitor-meta .ham-updated');
       if (!el || !_stageTracker) return;
@@ -109,10 +124,125 @@
       if (!_stageTrackerPollError) _stageTrackerPollErrorSince = Date.now();
       _stageTrackerPollError = reason;
       stageTrackerTickClock();
+      if (!stageTrackerSignedOut(reason)) stageTrackerRetrySoon();
     }
     function stageTrackerPollOk() {
       _stageTrackerPollError = '';
       _stageTrackerPollErrorSince = 0;
+      clearTimeout(_stageTrackerRetryTimer);
+      _stageTrackerRetryTimer = _stageTrackerRetries = 0;
+    }
+    // While the read or the draw fails the page asks again by itself, sooner
+    // than the poll at first, then every last step (hivecommons/hive#28040).
+    const STAGE_TRACKER_RETRY_MS = [2000, 4000, 8000, 15000];
+    var _stageTrackerRetryTimer = 0;
+    var _stageTrackerRetries = 0;
+    function stageTrackerRetrySoon() {
+      if (_stageTrackerRetryTimer) return;
+      const wait = STAGE_TRACKER_RETRY_MS[Math.min(_stageTrackerRetries++, STAGE_TRACKER_RETRY_MS.length - 1)];
+      _stageTrackerRetryTimer = setTimeout(() => {
+        _stageTrackerRetryTimer = 0;
+        if (document.hidden) { _stageTrackerNudgeSkipped = true; return; }
+        fetchStageTracker();
+      }, wait);
+    }
+
+    // ---- Drawing a payload (hivecommons/hive#28040) ----
+    // A payload counts as shown once it is drawn. A draw that threw used to
+    // leave the old rows on screen while the next 304 said "updated 2s ago".
+    var _stageTrackerUndrawn = false;
+    // generated_at of the payload whose rows are on screen.
+    var _stageTrackerShownAt = '';
+    function stageTrackerDraw(d) {
+      try {
+        try { renderStageTracker(d); } catch (err) {
+          console.error('[hive] activity monitor: the board could not be drawn', err);
+          const plain = stageTrackerPlainBoard(_stageTracker, err);
+          renderStageTracker(plain);
+        }
+        _stageTrackerUndrawn = false;
+      } catch (err) {
+        _stageTrackerUndrawn = true;
+        stageTrackerDropGone(_stageTracker);
+        stageTrackerPollFailed('this page could not draw the board');
+        return false;
+      }
+      stageTrackerDrawn();
+      return true;
+    }
+    // The server confirmed the payload in hand. One that could not be drawn is
+    // drawn again first; only drawn rows are up to date.
+    function stageTrackerDrawn() {
+      if (_stageTrackerUndrawn) { stageTrackerDraw(_stageTracker); return; }
+      _stageTrackerShownAt = (_stageTracker && _stageTracker.generated_at) || '';
+      stageTrackerPollOk();
+      stageTrackerTickClock();
+    }
+    // The payload with each row that cannot be drawn replaced by a plain one:
+    // its number, title and stage, without the parts that may be malformed. A
+    // row that fails even so is left out. Both are logged. Throws `err` again
+    // when no single row is the cause.
+    function stageTrackerPlainBoard(d, err) {
+      let found = 0;
+      const items = [];
+      for (const it of (d && Array.isArray(d.items) ? d.items : [])) {
+        let bad = stageTrackerRowFault(it, d);
+        if (!bad) { items.push(it); continue; }
+        found++;
+        console.error('[hive] activity monitor: drew a plain row for ' + (it && it.repo) + '#' + (it && it.number), bad);
+        const plain = stageTrackerPlainItem(it);
+        bad = plain ? stageTrackerRowFault(plain, d) : bad;
+        if (bad) console.error('[hive] activity monitor: left the row out', bad); else items.push(plain);
+      }
+      if (!found) throw err;
+      return Object.assign({}, d, { items });
+    }
+    function stageTrackerPlainItem(it) {
+      if (!it || typeof it !== 'object' || !it.repo || !Number(it.number)) return null;
+      const out = {};
+      for (const k of Object.keys(it)) if (it[k] === null || typeof it[k] !== 'object') out[k] = it[k];
+      return Object.assign(out, { repo: String(it.repo), title: String(it.title || ''), modifiers: [], linked_prs: [] });
+    }
+    // What a row throws on its way through the filters, the sort and the row
+    // itself, on its own; null when it draws.
+    function stageTrackerRowFault(it, d) {
+      try {
+        const nowMs = Date.now(), stages = d.stages || [], one = Object.assign({}, d, { items: [it] });
+        const f = stageTrackerNormalizeFilter(_stageTrackerFilter);
+        (it.linked_prs || []).forEach(lp => stageTrackerItemKey(stageTrackerLinkedPRItem(it, lp)));
+        stageTrackerMergeState(one, null);
+        stageTrackerColMap([it], stages);
+        stageTrackerTerminalView(one, nowMs);
+        const ctx = Object.assign({}, _stageTrackerFilterCtx, {
+          nowMs, stages, moves: {}, viewerLogin: window._hiveGitHubLogin || '', workflows: d.workflows || null,
+          workers: stageTrackerWorkers(window._lastStatus), events: _stageTrackerEvents, noteTuck: stageTrackerNoteTuckSetting(),
+          sharedPRs: stageTrackerSharedPRs([it]), items: [it], starred: _hamStars,
+        });
+        for (const only of [f, { attention: true }, stageTrackerDefaultFilter()]) stageTrackerVisible([it], only, ctx);
+        stageTrackerSort([it, it], stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows });
+        stageTrackerRowCount([it], ctx);
+        stageTrackerLabelFacets([it], f, 0, _hamStars, ctx);
+        const simple = stageTrackerSimpleOn();
+        if (simple) { stageTrackerSimpleSort([it, it], [it], f.dir); stageTrackerPRGroups([it]); }
+        (simple ? stageTrackerSimpleRowHtml : stageTrackerRowHtml)(it, stages, Object.assign({}, ctx, { prevRow: null, nextRow: null, trains: 0, trainIndex: {} }));
+        return null;
+      } catch (err) { return err || new Error('unknown'); }
+    }
+    // Rows the server no longer lists leave even when the board cannot be
+    // drawn. A pull request named on another row is still listed.
+    function stageTrackerDropGone(d) {
+      const el = document.getElementById('activity-monitor-panel');
+      if (!el || !d || !Array.isArray(d.items)) return;
+      const listed = new Set();
+      for (const it of d.items) {
+        if (!it) continue;
+        listed.add(stageTrackerItemKey(it));
+        for (const lp of (Array.isArray(it.linked_prs) ? it.linked_prs : [])) if (lp) listed.add(stageTrackerPRKey(lp.repo || it.repo, lp.number));
+      }
+      for (const row of Array.from(el.querySelectorAll('[data-ham-key]'))) {
+        const key = row.getAttribute('data-ham-key') || '';
+        if (/\/(issue|pr)#\d+$/.test(key) && !listed.has(key)) row.remove();
+      }
     }
 
     function renderStageTracker(data, countRefresh = false) {
@@ -147,7 +277,7 @@
       }
       // The monitor is not on screen (js/one-section.js): the counts, "Your
       // turn" and the toasts stay live, the rows are drawn when it is shown.
-      if (typeof oneSectionDefer === 'function' && oneSectionDefer('activity-monitor-section', 'tracker', () => renderStageTracker())) {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('activity-monitor-section', 'tracker', () => stageTrackerDraw())) {
         oneSectionTrackerCounts(d, nowMs, !!data || countRefresh);
         return;
       }
@@ -281,6 +411,7 @@
       if (typeof stageTrackerFreshHtml === 'function' && (attnLine || phoneFresh)) freshHtml = stageTrackerFreshHtml(d, nowMs);
       if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, phoneFresh ? '' : freshHtml));
       if (typeof stageTrackerRenderHealth === 'function') stageTrackerRenderHealth(d);
+      if (typeof stageTrackerRenderFlow === 'function') stageTrackerRenderFlow(d);
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');

@@ -1,1 +1,0 @@
-- Activity monitor: **Copy link** is back in the row menu, as its first entry. A right-click on an issue number or the row's ⋯ button copies the row's own item, and a right-click on a pull request number copies that pull request. Where the browser does not allow copying, the link is shown to copy by hand ([#28014](https://github.com/hivecommons/hive/issues/28014)).
