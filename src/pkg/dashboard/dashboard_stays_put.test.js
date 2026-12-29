@@ -422,7 +422,7 @@ test('a status frame does not re-insert sections that are already in order', () 
 // One load of the dashboard in a tab whose sessionStorage outlives it.
 function loadPage(tab, opts) {
   opts = opts || {};
-  const page = { viewH: 900, docH: opts.docH || 7000, y: 0, frames: [], on: {}, docOn: {}, populated: null, sections: {}, saves: 0, ys: [] };
+  const page = { viewH: 900, docH: opts.docH || 7000, y: 0, frames: [], on: {}, docOn: {}, populated: null, sections: {}, saves: 0, ys: [], hidden: opts.hidden || [] };
   // each section sits in the document below the notices slot, whose height differs between loads
   page.notices = opts.notices || 0;
   const sec = (id, clientH, contentH, docTop) => {
@@ -451,7 +451,8 @@ function loadPage(tab, opts) {
     dashboardSetInterval: () => {},
     sectionSizeOn: () => opts.sized !== false,
     sectionSizeIds: () => Object.keys(page.sections),
-    sectionScrollerOf: s => s,
+    sectionScrollerOf: s => (page.hidden.includes(s.id) ? null : s),
+    ocSectionHiddenByView: id => page.hidden.includes(id),
     sectionAnchorOf: () => null,
     sectionAnchorRestore: (s, stored) => { s.anchored = stored.top; if (Math.abs(s.scrollTop - stored.top) >= 1) s.scrollTop = stored.top; return Math.abs(s.scrollTop - stored.top) < 1; },
     dashboardWhenPopulated: fn => { page.populated = fn; },
@@ -524,6 +525,19 @@ test('a reload lands on the same scroll position at once and holds it while the 
   p.populated();
   assert.strictEqual(p.api.holding(), false, 'everything in place and the page populated: the hold ends');
   assert.ok(!p.ys.some(y => y < 1485), 'the window was never anywhere else: ' + p.ys.join(','));
+});
+
+test('a stored section the view hides does not keep the hold on for good', () => {
+  const tab = newTab();
+  const first = loadPage(tab, { sections: [['pr-throughput-section', 640, 4400]] });
+  first.api.init();
+  first.y = 1485; first.sections['pr-throughput-section'].scrollTop = 2297;
+  first.api.save();
+  const p = loadPage(tab, { sections: [['pr-throughput-section', 640, 4400]], hidden: ['pr-throughput-section'] });
+  p.api.init();
+  assert.strictEqual(p.api.holding(), true);
+  p.populated();
+  assert.strictEqual(p.api.holding(), false, 'the hidden section must not keep the hold on');
 });
 
 test('a page that shrinks under a held place is put back as soon as it has its height again', () => {
