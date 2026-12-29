@@ -452,6 +452,21 @@ class RequiredCheckConcurrency(unittest.TestCase):
                          f"{name}-{PR_NUMBER}-{HEAD_SHA}-labeled-7")
         self.assertIs(data["concurrency"]["cancel-in-progress"], False)
 
+    def test_squash_attribution_runs_no_file_of_the_pull_request(self):
+        # hivecommons/hive#28286: the workflow file is the base branch's, so a
+        # script it runs from the pull request's checkout is missing on every
+        # older branch, and a pull request could edit the script that judges it.
+        data, _ = load(WORKFLOWS / "dco-squash-attribution.yml")
+        steps = data["jobs"]["squash-attribution"]["steps"]
+        paths = [s["with"]["path"] for s in steps if "actions/checkout" in s.get("uses", "")]
+        self.assertEqual(paths, ["rules", "pr"])
+        rules = next(s["with"] for s in steps if s.get("with", {}).get("path") == "rules")
+        self.assertNotIn("head", rules["ref"])
+        ran = [w for s in steps for w in s.get("run", "").replace('"', " ").split() if w.endswith((".sh", ".py", ".cjs"))]
+        self.assertGreaterEqual(len(ran), 3)
+        for script in ran:
+            self.assertRegex(script, r"^(\$GITHUB_WORKSPACE/)?rules/")
+
     def test_evaluator_rejects_what_it_cannot_model(self):
         with self.assertRaises(ExprError):
             evaluate("${{ hashFiles('x') }}", context_for("w", "pull_request", "opened", 1))
