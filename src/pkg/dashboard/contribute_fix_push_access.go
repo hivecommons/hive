@@ -453,6 +453,11 @@ func (h *ContributeWSHub) takeableFixesCtx(ctx context.Context, target *Contribu
 			// neither mark the draft ready nor close it.
 			continue
 		}
+		if t == fixTakeOwn && relayCannotPushWorkflows(target) {
+			if _, needs := h.fixNeedsWorkflows(repo, it.Number, it.HeadSHA); needs {
+				continue
+			}
+		}
 		if t != fixTakeNo {
 			take(it.Key(), t)
 		}

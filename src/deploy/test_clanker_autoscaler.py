@@ -15,7 +15,8 @@ live fleet on 2026-12-22 (#26122):
 One test class per rule: single owner, lane sanity bound, hold on a bad read,
 bounded steps, utilisation, busy workers are demand (#26731), the adjudicator's
 lane, shipped defaults, "every line names its input",
-a fresh service-account token per request, and least-privilege manifests.
+a fresh service-account token per request, least-privilege manifests, and the
+liveness heartbeat (#28189).
 No network and no cluster: the hive and the Kubernetes API are fakes.
 """
 
@@ -1169,6 +1170,53 @@ class ShippedDefaults(unittest.TestCase):
         self.assertGreater(len(read), 20)
         for key in sorted(read):
             self.assertIn("`%s`" % key, doc, "%s is read by the script but not documented" % key)
+
+
+class Deadman(unittest.TestCase):
+    """#28189: a hung loop leaves the process Running; only a stale heartbeat
+    tells the livenessProbe to restart it."""
+
+    def autoscaler(self, **env):
+        mod = load(env)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        mod.HEARTBEAT_FILE = os.path.join(tmp.name, "heartbeat")
+        return mod
+
+    def alive_at_age(self, mod, age):
+        mod.beat()
+        with redirect_stdout(io.StringIO()):
+            return mod.alive(now=os.path.getmtime(mod.HEARTBEAT_FILE) + age)
+
+    def test_the_probe_fails_without_a_recent_heartbeat(self):
+        mod = self.autoscaler()
+        with redirect_stdout(io.StringIO()):
+            self.assertFalse(mod.alive(), "no heartbeat yet")
+        self.assertTrue(self.alive_at_age(mod, 269))
+        self.assertFalse(self.alive_at_age(mod, 271))
+
+    def test_the_limit_follows_a_long_poll_and_has_a_floor_on_a_short_one(self):
+        self.assertTrue(self.alive_at_age(self.autoscaler(POLL_INTERVAL_SECONDS="200"), 599))
+        self.assertTrue(self.alive_at_age(self.autoscaler(POLL_INTERVAL_SECONDS="10"), 269))
+
+    def test_a_request_that_ends_in_an_error_still_beats(self):
+        mod = self.autoscaler()
+        kube = mod.Kube.__new__(mod.Kube)
+        kube.ctx = None
+        kube._token = lambda: "t"
+
+        def refuse(*args, **kwargs):
+            raise urllib.error.URLError("timed out")
+
+        real = urllib.request.urlopen
+        urllib.request.urlopen = refuse
+        self.addCleanup(setattr, urllib.request, "urlopen", real)
+        for request in (lambda: mod.http_json("http://hive.invalid/api/status"),
+                        lambda: kube._request("GET", "/api")):
+            if os.path.exists(mod.HEARTBEAT_FILE):
+                os.remove(mod.HEARTBEAT_FILE)
+            self.assertRaises(urllib.error.URLError, request)
+            self.assertTrue(os.path.exists(mod.HEARTBEAT_FILE))
 
 
 class LeastPrivilege(unittest.TestCase):

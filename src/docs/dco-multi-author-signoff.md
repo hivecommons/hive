@@ -41,8 +41,9 @@ For every non-merge, non-exempt commit that carries a `Signed-off-by:`:
    backstop, and it judges that shape even when the worker-side switches are
    off.
 
-In this repository the check also fails an AI tool's `Co-authored-by:` or
-`Assisted-by:` line, a "Generated with" footer, and a commit authored under a
+In this repository the check also fails an AI tool's `Co-authored-by:`,
+`Assisted-by:` or `Generated-by:` line, a line that is only a footer crediting
+one ("Generated with", "Made with" and the like), and a commit authored under a
 tool's own address (`ai-attribution`), merge commits included: Tide's squash
 would copy each of them onto the protected branch. The workflow sets
 `AI_TRAILER_CHECK_MODE=fail` for this; `warn` only annotates, and unset, the
@@ -55,7 +56,7 @@ script's default, says nothing about them.
 | Only a bot's `Signed-off-by:` (including a bot signing its own commit) | `bot-signoff` |
 | A `Signed-off-by:` naming an AI tool or model beside a real human sign-off (standing alone, it was already failed as `bot-signoff` or `foreign-signoff`) | `tool-signoff` |
 | A human sign-off tied to no commit author, PR author or co-author in the PR (impersonation guard) | `foreign-signoff` |
-| An AI tool's `Co-authored-by:`, `Assisted-by:` or "Generated with" line, or a commit authored under a tool's own address | `ai-attribution` |
+| An AI tool's `Co-authored-by:`, `Assisted-by:` or `Generated-by:` line, a footer crediting one ("Generated with", "Made with" and the like), or a commit authored under a tool's own address | `ai-attribution` |
 | No sign-off at all | Reported by the DCO app, not this gate |
 
 Unchanged exemptions: the automated release commit (bot-authored, self-signed,

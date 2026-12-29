@@ -12,6 +12,10 @@ package hub
 // /api/saas/hives/{id} must not mint a label per hive) and the status
 // class. Never a concrete path, token, hive id or body.
 //
+// Requests for a tunnelled hive's dashboard host never reach the mux; they are
+// instrumented the same way under the fixed route "tunnel_dashboard". Tunnel
+// requests the hub refuses or cannot deliver are also counted by reason.
+//
 // The instruments sit on the global OTel providers, which are OTel's
 // delegating no-ops until the host process registers an SDK provider
 // (pkg/tracing Init, opt-in via OTEL_EXPORTER_OTLP_ENDPOINT), so recording
@@ -42,14 +46,18 @@ const (
 	MetricHubRequests = "hub.requests"
 	// MetricHubRequestDuration records hub request latency in seconds.
 	MetricHubRequestDuration = "hub.request.duration"
+	// MetricHubTunnelFailures counts tunnel requests the hub refused or could
+	// not deliver, by reason.
+	MetricHubTunnelFailures = "hub.tunnel.failures"
 	// MetricHubConnections counts hijacked (WebSocket) connections by
 	// method and route pattern. A hijacked connection is a session, not a
 	// request (#28071): it never touches the request counter or the
 	// duration histogram.
 	MetricHubConnections = "hub.connections"
 
-	hubRouteUnmatched = "unmatched"
-	hubMethodOther    = "_OTHER"
+	hubRouteUnmatched       = "unmatched"
+	hubRouteTunnelDashboard = "tunnel_dashboard"
+	hubMethodOther          = "_OTHER"
 
 	hubStatus1xx = "1xx"
 	hubStatus2xx = "2xx"
@@ -62,13 +70,15 @@ var (
 	attrHubMethod      = attribute.Key("method")
 	attrHubRoute       = attribute.Key("route")
 	attrHubStatusClass = attribute.Key("status_class")
+	attrHubReason      = attribute.Key("reason")
 )
 
 // hubRequestMetrics holds the hub's request instruments.
 type hubRequestMetrics struct {
-	duration    metric.Float64Histogram
-	requests    metric.Int64Counter
-	connections metric.Int64Counter
+	duration       metric.Float64Histogram
+	requests       metric.Int64Counter
+	tunnelFailures metric.Int64Counter
+	connections    metric.Int64Counter
 }
 
 func newHubRequestMetrics(m metric.Meter) hubRequestMetrics {
@@ -80,9 +90,11 @@ func newHubRequestMetrics(m metric.Meter) hubRequestMetrics {
 		metric.WithDescription("Time the hub control plane took to answer a request."))
 	requests, _ := m.Int64Counter(MetricHubRequests,
 		metric.WithDescription("Hub control plane requests, by method, route pattern and status class."))
+	tunnelFailures, _ := m.Int64Counter(MetricHubTunnelFailures,
+		metric.WithDescription("Tunnel requests the hub refused or could not deliver, by reason."))
 	connections, _ := m.Int64Counter(MetricHubConnections,
 		metric.WithDescription("Hub hijacked (WebSocket) connections, by method and route pattern."))
-	return hubRequestMetrics{duration: duration, requests: requests, connections: connections}
+	return hubRequestMetrics{duration: duration, requests: requests, tunnelFailures: tunnelFailures, connections: connections}
 }
 
 var defaultHubRequestMetrics = sync.OnceValue(func() hubRequestMetrics {
@@ -196,6 +208,12 @@ func hubBoundedMethod(method string) string {
 // session's lifetime never enters hub.requests or hub.request.duration
 // (#28071).
 func instrumentRequests(next http.Handler) http.Handler {
+	return instrumentRoute("", next)
+}
+
+// instrumentRoute is instrumentRequests for a handler outside the mux:
+// fixedRoute, when set, is the route label in place of the matched pattern.
+func instrumentRoute(fixedRoute string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		ctx, span := otel.Tracer(hubInstrumentationScope).Start(r.Context(), "hub", trace.WithSpanKind(trace.SpanKindServer))
@@ -213,7 +231,10 @@ func instrumentRequests(next http.Handler) http.Handler {
 		// on its own instrument, so neither the span nor the metrics
 		// report a multi-hour "request" (#28071).
 		rec.onHijack = func() {
-			route := req.Pattern
+			route := fixedRoute
+			if route == "" {
+				route = req.Pattern
+			}
 			if route == "" {
 				route = hubRouteUnmatched
 			}
@@ -228,20 +249,26 @@ func instrumentRequests(next http.Handler) http.Handler {
 		}
 		// A handler panic unwinds through here (net/http recovers it
 		// further up), so record in a defer and count it as a 5xx; the
-		// panic then continues untouched.
+		// panic then continues with the same value. A reverse proxy panics
+		// with ErrAbortHandler when the client leaves mid-response (every
+		// closed dashboard stream); that is not a hub failure, so the
+		// answered status stands. Any other panic is one, client or not.
 		returned := false
 		defer func() {
 			if rec.hijacked {
 				// onHijack already ended the span at upgrade time and
 				// counted the connection; a hijacked session is not a
-				// request.
+				// request. This returns before recover, so a panic
+				// continues untouched.
 				return
 			}
+			p := recover()
 			status := rec.status
 			if status == 0 {
 				status = http.StatusOK
 			}
-			if !returned {
+			clientLeft := p == http.ErrAbortHandler && r.Context().Err() != nil
+			if !returned && !clientLeft {
 				status = http.StatusInternalServerError
 				span.SetStatus(codes.Error, "handler panic")
 			} else if status >= http.StatusInternalServerError {
@@ -249,7 +276,10 @@ func instrumentRequests(next http.Handler) http.Handler {
 				// only; 4xx is the client's fault and stays unset.
 				span.SetStatus(codes.Error, "")
 			}
-			route := req.Pattern
+			route := fixedRoute
+			if route == "" {
+				route = req.Pattern
+			}
 			if route == "" {
 				route = hubRouteUnmatched
 			}
@@ -262,6 +292,9 @@ func instrumentRequests(next http.Handler) http.Handler {
 			span.SetAttributes(attrs...)
 			span.End()
 			globalHubRequestMetrics().record(ctx, time.Since(start), attrs)
+			if p != nil {
+				panic(p)
+			}
 		}()
 		next.ServeHTTP(out, req)
 		returned = true

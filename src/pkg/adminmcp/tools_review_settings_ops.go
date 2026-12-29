@@ -61,7 +61,7 @@ const (
 type reviewSettingsField struct {
 	// key is the body path. A dotted key is a field of a sub-object the
 	// endpoint applies field by field (severity, backlog, reviewer_autoscale,
-	// contributor_prs, own_threads, review_bots).
+	// contributor_prs, operator_approval_labels, own_threads, review_bots).
 	key string
 	// read is where the settings_read section reports the field, dotted;
 	// empty means the same path as key.
@@ -97,6 +97,10 @@ var reviewSettingsFields = []reviewSettingsField{
 	{key: "all_authors", kind: rsBool},
 	{key: "fix_human_prs", kind: rsTriBool},
 	{key: "contributor_prs.base_sync", kind: rsBool},
+	// The owner's confirmation that the hive may write Prow's approval
+	// labels itself on a person's dashboard approval (#27979). Off by
+	// default: the ruled option B checks the approver and refuses plainly.
+	{key: "operator_approval_labels.label_write", kind: rsBool},
 	{key: "own_threads.resolve_fixed_blocking", kind: rsBool},
 	{key: "acknowledge_no_findings", kind: rsBool},
 	{key: "human_decision_label", kind: rsString},
@@ -220,7 +224,7 @@ func reviewSettingsGroupKeys(group string) []string {
 
 func (reviewSettingsOp) Name() string { return WriteOpReviewSettings }
 func (reviewSettingsOp) Description() string {
-	return "Change review settings (the review block, Settings → Review Gate) through PUT " + reviewSettingsPath + ", the endpoint the dashboard's Review Gate controls save with. Owner only. Pass only what changes, shaped like the endpoint's body, for example {\"reviewer_autoscale\": {\"enabled\": true, \"max\": 2}}; only those fields are sent and every other review setting keeps its value. severity, backlog, reviewer_autoscale, contributor_prs, own_threads and review_bots are changed field by field. A list or perspective_prompts is replaced by the value given. verdict_labels and recommendations are replaced whole by the endpoint, so a key left out of them is cleared (recommendations.labels is kept). An unknown field is refused and the refusal lists the accepted ones; null is refused, because the endpoint reads it as no change. The preview reads the current settings and shows each named field before and after. write_confirm refuses if any of them changed after the preview, then reads them back and reports what the hive now holds. The endpoint's own checks (an autoscale min above its max and the like) come back as its error."
+	return "Change review settings (the review block, Settings → Review Gate) through PUT " + reviewSettingsPath + ", the endpoint the dashboard's Review Gate controls save with. Owner only. Pass only what changes, shaped like the endpoint's body, for example {\"reviewer_autoscale\": {\"enabled\": true, \"max\": 2}}; only those fields are sent and every other review setting keeps its value. severity, backlog, reviewer_autoscale, contributor_prs, operator_approval_labels, own_threads and review_bots are changed field by field. A list or perspective_prompts is replaced by the value given. verdict_labels and recommendations are replaced whole by the endpoint, so a key left out of them is cleared (recommendations.labels is kept). An unknown field is refused and the refusal lists the accepted ones; null is refused, because the endpoint reads it as no change. The preview reads the current settings and shows each named field before and after. write_confirm refuses if any of them changed after the preview, then reads them back and reports what the hive now holds. The endpoint's own checks (an autoscale min above its max and the like) come back as its error."
 }
 
 func (reviewSettingsOp) InputSchema() map[string]any {
@@ -770,6 +774,10 @@ func reviewSettingsDisclosure(rows []reviewSettingsRow) string {
 		case "trusted_approval_satisfies":
 			if row.before == false && row.after == true {
 				notes = append(notes, "trusted_approval_satisfies turns on: a trusted merger's APPROVED review on a pull request's current head then stands in for the review swarm's missing verdict, so such a head can pass the review gate without a swarm verdict.")
+			}
+		case "operator_approval_labels.label_write":
+			if row.before == false && row.after == true {
+				notes = append(notes, "operator_approval_labels.label_write turns on: on a person's dashboard approval, the hive itself then writes Prow's lgtm and approved labels on the pull request for an approver its checks take, and Prow counts such a label as approval without asking again, so the write is merge authority under the hive's account.")
 			}
 		case "severity.block_at":
 			if b, a := reviewSettingsBlockRank(row.before), reviewSettingsBlockRank(row.after); a > 0 && a < b {

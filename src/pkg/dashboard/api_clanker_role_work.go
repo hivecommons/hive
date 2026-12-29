@@ -3339,6 +3339,11 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// counted.
 		claims.bindClaimHead(role, canonicalRepo, req.Number, holder, s.lanePRHead(r.Context(), canonicalRepo, req.Number))
 	}
+	if (status == "claimed" || status == "renewed") && lane.Kind == clankerLaneIssues {
+		if rel, released := s.claimsLedger().IdleDraftRelease(canonicalRepo, req.Number); released {
+			extra["released_drafts"], extra["released_drafts_note"] = rel.Drafts, releasedDraftPromptSection(canonicalRepo, req.Number, rel)
+		}
+	}
 	if (status == "claimed" || status == "renewed") && lane.Kind == clankerLaneReviewQueue {
 		s.bindReviewClaimHead(claims, role, canonicalRepo, req.Number, holder)
 	}

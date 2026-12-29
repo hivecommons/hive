@@ -98,15 +98,15 @@ func TestFleetWorkScopeAxesAreIndependent(t *testing.T) {
 func TestFleetWorkScopeMatchesViewerCaseInsensitively(t *testing.T) {
 	body := renderContributePage(t)
 
-	fn := jsFunc(t, body, "workMatchesScope")
+	fn := jsFunc(t, body, "workInScope")
 	if !strings.Contains(fn, "toLowerCase()") || strings.Count(fn, "toLowerCase()") < 2 {
-		t.Errorf("workMatchesScope does not compare case-insensitively; body was:\n%s", fn)
+		t.Errorf("workInScope does not compare case-insensitively; body was:\n%s", fn)
 	}
 	if !strings.Contains(fn, "ccMeUsername") {
-		t.Errorf("workMatchesScope does not key off the resolved viewer; body was:\n%s", fn)
+		t.Errorf("workInScope does not key off the resolved viewer; body was:\n%s", fn)
 	}
 	if !strings.Contains(fn, "github_username") {
-		t.Errorf("workMatchesScope does not read the row's contributor; body was:\n%s", fn)
+		t.Errorf("workInScope does not read the row's contributor; body was:\n%s", fn)
 	}
 	// Anonymous matches nothing rather than everything: a "Mine" list that fell
 	// back to fleet-wide would reproduce the exact defect this issue reports.
@@ -114,7 +114,7 @@ func TestFleetWorkScopeMatchesViewerCaseInsensitively(t *testing.T) {
 		t.Errorf("anonymous viewers do not match zero rows under Mine; body was:\n%s", fn)
 	}
 	// 'all' short-circuits, so the default scope cannot drop rows.
-	if !strings.Contains(fn, "if(currentScope!=='mine')return true;") {
+	if !strings.Contains(fn, "if(scope!=='mine')return true;") {
 		t.Errorf("the All scope does not short-circuit; body was:\n%s", fn)
 	}
 }

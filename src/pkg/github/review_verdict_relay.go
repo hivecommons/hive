@@ -165,6 +165,7 @@ func (c *Client) recordReviewVerdict(ctx context.Context, req ReviewRequest, dir
 	if wake {
 		c.notifyReviewVerdict(req.Repo, req.Number)
 	}
+	c.notifyReviewSettled(req.Repo, req.Number, recorded, dir)
 	return recorded
 }
 

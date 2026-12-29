@@ -177,14 +177,15 @@ func (c Config) tlsConfig() (*tls.Config, error) {
 	return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: r.get}, nil
 }
 
-// Run serves SMTP and the health endpoints until ctx ends.
+// Run serves SMTP and the health and metrics endpoints until ctx ends.
 func Run(ctx context.Context, c Config, log *slog.Logger) error {
 	tlsCfg, err := c.tlsConfig()
 	if err != nil {
 		return err
 	}
 	hub := &HubClient{BaseURL: c.HubURL, TokenFile: c.HubTokenFile}
-	hosts := &HostSet{}
+	metrics := NewMetrics()
+	hosts := &HostSet{Metrics: metrics}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go hosts.Refresh(ctx, hub, c.HostsRefresh, log)
@@ -196,6 +197,7 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 		DomainLimiter: NewRateLimiter(c.DomainPerHour, time.Hour, max(1, c.DomainPerHour/rateBurstDivisor), nil),
 		HiveBudget:    NewByteBudget(c.HiveDailyBytes, hiveBudgetWindow, nil),
 		SpoolDir:      c.SpoolDir, MaxConcurrentData: c.MaxConcurrentData, DeliverTimeout: c.DeliverTimeout,
+		Metrics: metrics,
 	})
 	ln, err := net.Listen("tcp", c.Listen)
 	if err != nil {
@@ -212,6 +214,7 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
+	mux.Handle("GET "+metricsPath, metrics)
 	health := &http.Server{Addr: c.HealthListen, Handler: mux, ReadHeaderTimeout: healthReadHeaderTimout}
 	hln, err := net.Listen("tcp", c.HealthListen)
 	if err != nil {

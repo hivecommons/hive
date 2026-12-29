@@ -1,0 +1,58 @@
+package config
+
+import (
+	"slices"
+	"time"
+)
+
+// WorkFlowMaxRangeDays is the longest range the chart accepts, picked or
+// configured: the issue record it reads forgets closed issues after this long.
+const WorkFlowMaxRangeDays = 180
+
+const (
+	hoursPerDay = 24
+	// workFlowMaxWindows bounds how many windows the chart offers.
+	workFlowMaxWindows = 6
+	// defaultWorkFlowCacheTTL is the default dashboard.work_flow.cache_ttl_s.
+	defaultWorkFlowCacheTTL = 5 * time.Minute
+)
+
+// defaultWorkFlowWindowDays is the default dashboard.work_flow.windows_h, in days.
+var defaultWorkFlowWindowDays = []int{1, 7, 30}
+
+// DashboardWorkFlowConfig is dashboard.work_flow.
+type DashboardWorkFlowConfig struct {
+	// WindowsH is the windows the chart offers, in hours; the first is the one
+	// it opens with. Values below 1 or above 180 days are ignored. Empty means
+	// 24, 168 and 720.
+	WindowsH []int `yaml:"windows_h,omitempty" json:"windows_h,omitempty"`
+	// CacheTTLS is how long, in seconds, a computed chart is served before it
+	// is computed again. 0 means the default (300).
+	CacheTTLS int `yaml:"cache_ttl_s,omitempty" json:"cache_ttl_s,omitempty"`
+}
+
+// WorkFlowWindowHours is the effective dashboard.work_flow.windows_h.
+func (c *Config) WorkFlowWindowHours() []int {
+	var out []int
+	if c != nil {
+		for _, h := range c.Dashboard.WorkFlow.WindowsH {
+			if h >= 1 && h <= WorkFlowMaxRangeDays*hoursPerDay && !slices.Contains(out, h) && len(out) < workFlowMaxWindows {
+				out = append(out, h)
+			}
+		}
+	}
+	if len(out) == 0 {
+		for _, d := range defaultWorkFlowWindowDays {
+			out = append(out, d*hoursPerDay)
+		}
+	}
+	return out
+}
+
+// WorkFlowCacheTTL is the effective dashboard.work_flow.cache_ttl_s.
+func (c *Config) WorkFlowCacheTTL() time.Duration {
+	if c == nil || c.Dashboard.WorkFlow.CacheTTLS <= 0 {
+		return defaultWorkFlowCacheTTL
+	}
+	return time.Duration(c.Dashboard.WorkFlow.CacheTTLS) * time.Second
+}

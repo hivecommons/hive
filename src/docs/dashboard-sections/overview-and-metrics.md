@@ -281,13 +281,27 @@ How many pull requests were opened, merged and closed over a chosen time window,
 - The default window is 24 hours. You can choose from 1 hour up to all time, and filter by repository.
 - **Measured: overlapping and solo pull requests** compares the pull requests merged in the last 14 days that changed the same code as another open one with the rest: pushed commits (heads) per pull request, sibling rebases (new heads after one changing the same lines merged), and minutes from the first head to the merge. It follows the repository filter, not the window.
 
+**Where the work went.** The first card follows the issues opened in a chosen time to where each stands now. On the left is who opened them: each agent role, Hive's own self-reports, maintainers, outside contributors. On the right is what became of them: merged, still in flight, held in review, stuck on red CI, in need of a person, or closed without a merge and why. Every issue is counted once, so both sides add up to the same total.
+
+![Where the work went, with made-up numbers](../images/throughput/where-the-work-went.png)
+
+- **Day**, **Week** and **Month** end when Hive last read the issue record, which the caption states. **Custom** takes a from and a to date, both included, in UTC, up to 180 days.
+- **All repos** opens a list to pick one or several repositories.
+- **By stage** shows the same issues moving from Open to Merged, and how many stopped at each step.
+- Click a source on the left to follow only its issues. Click any other band to list its issues with their age and state, and to show the open ones in the Activity monitor. Click again, or press Escape, to let go.
+- **Compare** adds the change against the period before. The earlier issues are read as they stood at the same age, because a week-old issue has had more time to merge than a new one. Hive does not know what an open issue waited for back then, so the open bands show no change of their own.
+- **Copy link** copies the address of the chart with its filters. **Download SVG** saves the picture with counts and category names only: it counts repositories and does not name them.
+- Up to five issues are listed instead of drawn. On a narrow screen the same numbers are a list of bars, and **Show as a table** lists them all.
+
+The card says so when Hive's records do not reach back to the start of the chosen time. Hive reads the issue record once an hour and starts it with up to 42 days of history, less on a very busy repository. It keeps the link from an issue to its pull requests and stages from 14 days before the first reading on.
+
 **What it is good for.** Watch it over a week. If merged stays well below opened, work is piling up in review.
 
 **Example.** In 24 hours, 12 pull requests opened and 9 merged. The median time to merge is 2 hours. Review is keeping up.
 
 **When it appears.** Always. On v5 and v6 it is a top-level section of its own.
 
-**Settings that change it.** The window, repository and role controls are in the section. How far back data goes depends on how long the audit log keeps events. See [Throughput](../dashboard.md#throughput).
+**Settings that change it.** The window, repository and role controls are in the section. `dashboard.work_flow.windows_h` sets the windows the **Where the work went** card offers. How far back data goes depends on how long the audit log keeps events. See [Throughput](../dashboard.md#throughput).
 
 ## Tokens
 

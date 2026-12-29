@@ -5826,6 +5826,24 @@ test('per-task control reaches a parallel fix session and leaves the primary alo
   } finally { console.log = log; teardown(t.relay); }
 });
 
+test('a revoked parallel fix leaves the status file at once, so a drained relay reads idle (#28180)', () => {
+  const t = pauseTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const fix = { task_id: 'fx-9', task_gen: 3, kind: 'fix-pr', repo: 'x/y', number: 9, title: 'f' };
+    const child = { pid: 5555, killed: false, kill() { this.killed = true; } };
+    t.relay.parallelFixes.set('fx-9', { task: fix, hub: t.hub, child, mode: 'spawn', startedAt: Date.now(), timer: null });
+    t.relay.writeRelayStatus();
+    assert.deepStrictEqual(t.read().tasks.map(r => r.task_id), ['fx-9']);
+    t.relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'fx-9', task_gen: 3, reason: 'test' }), t.hub);
+    assert.strictEqual(child.killed, true);
+    assert.strictEqual(t.relay.parallelFixes.has('fx-9'), false);
+    assert.deepStrictEqual(t.read().tasks, [], 'the status file must not keep the revoked fix');
+  } finally { console.log = log; teardown(t.relay); }
+});
+
 test('time spent paused does not count against the absolute task deadline (#24535)', () => {
   const t = pauseTestRelay();
   const log = console.log; console.log = () => {};
@@ -17026,7 +17044,12 @@ test('#10457 contributor review repairs fork base drift before review feedback',
     const prompt = relay.buildReviewPrompt(['foo/bar'], ['foo/bar'], 'ct-bot');
     assert.match(prompt, /--json number,url,headRefName,baseRefName,mergeStateStatus/);
     assert.match(prompt, /Before review work, repair your own PRs/);
-    assert.match(prompt, /DIRTY or BEHIND, including fork PRs/);
+    assert.match(prompt, /mergeStateStatus is DIRTY, including fork PRs/);
+    assert.match(prompt, /merge or rebase your PR branch onto its current tip; resolve conflicts/);
+    // hivecommons/hive#28198: behind without a conflict is the hive's to update.
+    assert.doesNotMatch(prompt, /DIRTY or BEHIND/);
+    assert.match(prompt, /only BEHIND needs nothing from you/);
+    assert.match(prompt, /only when a failing check on it is already fixed on the base/);
     assert.match(prompt, /Do not push new work onto a known-DIRTY head before repairing it/);
     assert.match(prompt, /hive-base-moved note naming the base commit/);
     assert.ok(prompt.indexOf('Before review work') < prompt.indexOf('For each PR with review comments'));
