@@ -104,8 +104,9 @@ func TestStripAISignoffsKeepsPeople(t *testing.T) {
 }
 
 // The worker git hooks, the relay's lent push and the pull request check read
-// the match list from bin/lib/ai-trailers.sh. Every identity the Go lists
-// name must be a tool there too, and the people must stay people.
+// the match list from bin/lib/ai-trailers.sh. This holds a sample of identities
+// to one verdict in both copies; TestShellAITrailerTwinIsExhaustive compares
+// the lists themselves.
 func TestShellAITrailerListMatchesGo(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
