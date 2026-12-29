@@ -912,27 +912,11 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// access caches make that cheap.
 		queued := sched.Queued("")
 		takeable := h.takeableFixes(target, queued)
-		// One PR, one fixer (hivecommons/hive#25978): a PR a role-work lane
-		// worker is fixing right now is not this relay's to take, so the
-		// preview skips to the next candidate. Read from the live claim
-		// ledger, not the tracker payload; bookFixDispatch decides again
-		// under the exclusion lock.
-		takeable = h.withoutLaneHeldFixes(takeable, queued)
-		// A PR whose fix task an earlier hub handed out is kept for that
-		// task's relay just after a restart (hivecommons/hive#27757).
-		var ready *ContributorConnection
-		if boundary {
-			ready = target
-		}
-		takeable = h.withoutRecordedFixes(ready, takeable)
-		// One PR, one fixer, the resident fixer included
-		// (hivecommons/hive#26253): a PR the hive's own fix kick holds a
-		// pending fix on is not this relay's to take either, so the preview
-		// skips to the next candidate while the pending fix stands.
-		takeable = h.withoutResidentHeldFixes(takeable, queued)
-		// One PR, one fixer: a relay still holding a fix task for it keeps
-		// it from the others (contribute_fix_held_elsewhere.go).
-		takeable = h.withoutFixesHeldElsewhere(target, takeable, queued, time.Now())
+		// One PR, one fixer (hivecommons/hive#25978): a PR somebody is
+		// fixing already is not this relay's to take, so the preview skips to
+		// the next candidate. bookFixDispatch decides again under the
+		// exclusion lock.
+		takeable = h.withoutHeldFixes(target, boundary, takeable, queued)
 		// Fixes outside merge trains first; a waiting train member is not
 		// taken for rework that is only its base (hivecommons/hive#26263).
 		takeable = h.withoutTrainWaitingFixes(takeable, queued, time.Now())
@@ -978,7 +962,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 			// The queue changed under the preview: look again.
 			continue
 		}
-		d := h.bookFixDispatch(sched, cap, atBoundary, next, accept)
+		d := h.bookFixDispatch(sched, cap, atBoundary, next, accept, fixerAsker{relay: target, idle: boundary})
 		if d == nil {
 			continue // A concurrent nudge or dispatch changed the preview.
 		}
@@ -1019,7 +1003,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 // connection holds the dispatch (hivecommons/hive#24085). accept is the same
 // filter NextFor previewed with (hivecommons/hive#25016). nil also means a
 // lane worker claimed one of the previewed PRs in the meantime.
-func (h *ContributeWSHub) bookFixDispatch(sched *fixqueue.Scheduler, cap fixqueue.Capacity, boundary bool, next []fixqueue.Item, accept fixqueue.Accept) *fixqueue.Dispatch {
+func (h *ContributeWSHub) bookFixDispatch(sched *fixqueue.Scheduler, cap fixqueue.Capacity, boundary bool, next []fixqueue.Item, accept fixqueue.Accept, asker fixerAsker) *fixqueue.Dispatch {
 	// The fix queue's half of "one PR, one fixer" (hivecommons/hive#25978),
 	// decided here because this is the only place a dispatch is booked: the
 	// lane is re-read and the items popped under fixerExclusionMu, which a
@@ -1027,7 +1011,7 @@ func (h *ContributeWSHub) bookFixDispatch(sched *fixqueue.Scheduler, cap fixqueu
 	// worker claimed since the preview is not booked; the pass looks again
 	// and its filter then skips it. Taken before fixSendMu
 	// (fixer_exclusivity.go has the order).
-	unlockFixers, free := h.lockFixersForDispatch(next)
+	unlockFixers, free := h.lockFixersForDispatch(next, asker)
 	defer unlockFixers()
 	if !free {
 		return nil
@@ -1561,8 +1545,10 @@ func (h *ContributeWSHub) fixHolderLiveAt(now time.Time, holder string) bool {
 	if h == nil || holder == "" {
 		return false
 	}
-	p := h.presenceAt(now, holder)
-	return p.Registered && p.Online
+	// Read from the connections alone: whoIsFixing asks under
+	// fixerExclusionMu, where Presence's profile file must not be read.
+	_, online := h.liveConnectionsFor(holder, now)
+	return online
 }
 
 // fixDispatchOwned builds the sweep's ownership predicate from a snapshot of

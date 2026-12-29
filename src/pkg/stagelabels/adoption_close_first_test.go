@@ -32,6 +32,18 @@ func TestStoreCloseFirstSupersession(t *testing.T) {
 		t.Fatalf("zero copy recorded: %+v", r)
 	}
 
+	// An owed close is dropped once the copy merges and settles it.
+	for _, held := range []bool{true, false, true} {
+		st.MarkCloseFirstHeld(key, held)
+		if r, _ := st.Get(key); r.CloseFirstHeld != held {
+			t.Fatalf("held = %v: %+v", held, r)
+		}
+	}
+	st.MarkSuperseded(key, 15123, false, now)
+	if r, _ := st.Get(key); r.CloseFirstHeld {
+		t.Fatalf("merged copy left a close owed: %+v", r)
+	}
+
 	st.MarkSupersededClosedFirst(key, 15123, false, now)
 	r, _ := st.Get(key)
 	if !r.SupersededClosedFirst || r.SupersededBy != 15123 || !r.SupersededAt.Equal(now) || r.SupersededOpen || !r.Superseded() || r.AdoptionCopyFailed() {

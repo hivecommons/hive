@@ -151,9 +151,9 @@ func personClaimClock(c claims.Claim, ruleSince time.Time) time.Time {
 // claim would otherwise be released. A failed read is an error: no answer is
 // not "no pull request".
 //
-// A draft for the issue that has been idle for governor.claims.idle_draft_release_s
-// is not work any more (claims_idle_draft.go): it does not count, and is in
-// idle.Drafts.
+// A draft that has been idle for governor.claims.idle_draft_release_s is not
+// work any more, wherever it is and whichever of these issues it links
+// (claims_idle_draft.go): it does not count, and is named in idle.
 func (h *ContributeWSHub) personOpenPullRequest(ctx context.Context, c claims.Claim, now time.Time) (behind bool, idle idleDrafts, err error) {
 	read := h.itemActivity
 	if read == nil {
@@ -170,20 +170,33 @@ func (h *ContributeWSHub) personOpenPullRequest(ctx context.Context, c claims.Cl
 	if err != nil {
 		return false, idle, err
 	}
-	open := map[int]bool{}
-	for _, e := range events {
-		if !openPR(e) {
-			continue
+	open := map[draftKey]bool{}
+	// add collects the claimant's open pull requests that timeline links from an
+	// issue of repo.
+	add := func(timeline []ghpkg.IssueEvent, repo string, blocker bool) {
+		for _, e := range timeline {
+			if !openPR(e) {
+				continue
+			}
+			key := draftKey{repo: repo, number: e.SourcePR}
+			if e.SourceRepo != "" && !sameRepoSpelling(e.SourceRepo, repo) {
+				key.repo = e.SourceRepo
+			}
+			if sameRepoSpelling(key.repo, c.Repo) {
+				key.repo = c.Repo
+			}
+			if !open[key] {
+				key.blocker = blocker
+				open[key] = true
+			}
 		}
-		if h.claimIdleDraftWindow() <= 0 || (e.SourceRepo != "" && !sameRepoSpelling(e.SourceRepo, c.Repo)) {
-			return true, idle, nil
-		}
-		open[e.SourcePR] = true
 	}
-	if len(open) > 0 {
-		if idle, err = h.idleDraftsOf(ctx, c, open, events, now); err != nil || len(idle.Drafts) < len(open) {
-			return err == nil, idle, err
-		}
+	add(events, c.Repo, false)
+	if len(open) > 0 && h.claimIdleDraftWindow() <= 0 {
+		return true, idle, nil
+	}
+	if behind, idle, err = h.idleDraftsOf(ctx, c, open, events, now); err != nil || behind {
+		return behind, idle, err
 	}
 	var blockers []ghpkg.BlockerIssue
 	for _, e := range events {
@@ -199,16 +212,21 @@ func (h *ContributeWSHub) personOpenPullRequest(ctx context.Context, c claims.Cl
 	if len(blockers) > personClaimBlockersRead {
 		blockers = blockers[:personClaimBlockersRead]
 	}
+	own := len(open)
 	for _, b := range blockers {
-		events, err := read(ctx, b.Repo, b.Number, time.Time{})
+		timeline, err := read(ctx, b.Repo, b.Number, time.Time{})
 		if err != nil {
 			return false, idle, err
 		}
-		if slices.ContainsFunc(events, openPR) {
-			return true, idle, nil
-		}
+		add(timeline, b.Repo, true)
 	}
-	return false, idle, nil
+	if len(open) == own {
+		return false, idle, nil
+	}
+	if h.claimIdleDraftWindow() <= 0 {
+		return true, idle, nil
+	}
+	return h.idleDraftsOf(ctx, c, open, events, now)
 }
 
 // personPRBehind reports a claim personOpenPullRequest kept, for the row.
@@ -291,7 +309,7 @@ func (h *ContributeWSHub) releaseQuietPersonClaim(ledger *claims.Ledger, c claim
 				Attrs: map[string]string{"issue": strconv.Itoa(c.Issue), "holder": c.Holder, "kind": string(c.Kind)}})
 		}
 	}
-	h.withdrawPersonClaim(c, idle.Drafts, !announced && h.personClaimReleaseComments())
+	h.withdrawPersonClaim(c, idle, !announced && h.personClaimReleaseComments())
 	return true
 }
 
@@ -314,7 +332,7 @@ func (h *ContributeWSHub) personClaimReleaseComments() bool {
 // posted. A failure is logged and not retried: the ledger already remembers
 // the release, so the old signal claims nothing either way, and a comment
 // posted twice is worse than one that is missing.
-func (h *ContributeWSHub) withdrawPersonClaim(c claims.Claim, drafts []int, comment bool) {
+func (h *ContributeWSHub) withdrawPersonClaim(c claims.Claim, idle idleDrafts, comment bool) {
 	run := h.personClaimWithdraw
 	if run != nil {
 		// A test's stand-in runs in line, so the test reads what it did.
@@ -332,8 +350,8 @@ func (h *ContributeWSHub) withdrawPersonClaim(c claims.Claim, drafts []int, comm
 		defer cancel()
 		notice := ""
 		switch {
-		case comment && len(drafts) > 0:
-			notice = ghpkg.PersonClaimReleasedForDraftsComment(c.Holder, c.ClaimedAt, drafts, h.claimIdleDraftWindow())
+		case comment && len(idle.Drafts)+len(idle.Elsewhere) > 0:
+			notice = ghpkg.PersonClaimReleasedForDraftsComment(c.Holder, c.ClaimedAt, idle.Drafts, idle.Elsewhere, h.claimIdleDraftWindow())
 		case comment:
 			notice = ghpkg.PersonClaimReleasedComment(c.Holder, c.ClaimedAt)
 		}

@@ -213,6 +213,40 @@ func TestWorkflowApplyOutOfScopeDiffIsRefused(t *testing.T) {
 	}
 }
 
+func TestWorkflowApplyOrdinaryCodeDiff(t *testing.T) {
+	code := "diff --git a/src/main.go b/src/main.go\n--- a/src/main.go\n+++ b/src/main.go\n@@ -1 +1 @@\n-a\n+b\n"
+	issues := []unparkWireIssue{
+		parkedIssue(14,
+			workflowDiffComment(20, "maintainer", code),
+			humanComment(21, "maintainer", "/hive approve")),
+		// A later code diff must not silence the refusal for a workflow diff
+		// that will not be dispatched, nor get the earlier one dispatched.
+		parkedIssue(15,
+			workflowDiffComment(30, "maintainer", inScopeWorkflowDiff),
+			workflowDiffComment(31, "maintainer", code),
+			humanComment(32, "maintainer", "/hive approve")),
+	}
+	server, rec, front := newWorkflowApplyServer(t, issues, map[string]string{"maintainer": "write"})
+	c := newTestClient(t, server, "org", []string{"repo"})
+
+	result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{})
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if len(result.Unparked) != 2 {
+		t.Fatalf("both approvals still apply, got %+v", result.Unparked)
+	}
+	if len(front.dispatches) != 0 {
+		t.Fatalf("expected no dispatch, got %d", len(front.dispatches))
+	}
+	if replies := workflowApplyReplies(rec.posted[14]); len(replies) != 0 {
+		t.Fatalf("an ordinary code diff gets no workflow-apply reply, got %v", replies)
+	}
+	if replies := workflowApplyReplies(rec.posted[15]); len(replies) != 1 || !strings.Contains(replies[0], "`src/main.go`") {
+		t.Fatalf("expected one refusal naming src/main.go, got %v", replies)
+	}
+}
+
 func TestWorkflowApplyWithoutDiffOrApplierDoesNotDispatch(t *testing.T) {
 	issues := []unparkWireIssue{
 		parkedIssue(10, humanComment(21, "maintainer", "/hive approve")),

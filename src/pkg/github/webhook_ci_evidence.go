@@ -698,7 +698,7 @@ func (c *Client) refetchHeadCI(ctx context.Context, t ciRefetchTarget) error {
 	if mode, _ := c.APIBudgetMode(); mode == APIBudgetCritical {
 		return ErrAPIBudgetCritical
 	}
-	if RateLimitCautionEngaged() {
+	if rateLimitRefusalCaution() {
 		return ErrRateLimitCaution
 	}
 	owner, name := c.splitRepo(firstNonEmpty(t.fullName, t.repo))
