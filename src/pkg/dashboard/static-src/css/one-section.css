@@ -53,7 +53,7 @@
     html.hive-one-section[data-one-part="lifecycle-section"] #advisory-section .advisory-subsection:not(#lifecycle-section),
     html.hive-one-section[data-one-part="lifecycle-section"] #advisory-section > .section-header-toggle,
     html.hive-one-section:not([data-one-part="lifecycle-section"]) #lifecycle-section { display: none !important; }
-    .oc-nav-item.one-nav-off, .oc-bottom-bar-item.one-nav-off { display: none !important; }
+    .oc-nav-item.one-nav-off, .oc-bottom-bar-item.one-nav-off, .oc-nav-expandable:has(> .oc-nav-row > .one-nav-off) { display: none !important; }
     html.hive-one-section .oc-nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
     /* What stands in for a section with nothing to show yet, and the bars

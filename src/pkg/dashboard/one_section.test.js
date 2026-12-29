@@ -453,6 +453,9 @@ test('the page is served with no menu entry marked: only the script knows which 
   assert.deepEqual(marked(await open({ at: '#section-cost-panel' })), ['cost-panel']);
   assert.deepEqual(marked(await open({ on: false })), ['overview-section'], 'the long page opens at its top');
 });
+test('a menu entry this layout hides takes its disclosure button along (hivecommons/hive#27995)', () => {
+  assert.match(css, /\.oc-nav-expandable:has\(> \.oc-nav-row > \.one-nav-off\)[^{]*\{ display: none !important; \}/);
+});
 test('text for a screen reader does not make the window taller than the screen (hivecommons/hive#27995)', () => {
   // An absolute box with no positioned box around it belongs to the window. The body, which clips, has to hold it.
   const body = css.match(/^\s*html\.hive-one-section body \{([^}]*)\}/m)[1];

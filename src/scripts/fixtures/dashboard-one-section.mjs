@@ -63,6 +63,11 @@ export async function oneSectionProbe({ dedicatedPreview = false } = {}) {
     if (marked !== page) fail(page, 'the left menu marks ' + (marked || 'nothing'));
   }
   deep.remove();
+  // A section the skin or the view level hides leaves nothing of its menu row behind.
+  const row = document.querySelector('.oc-nav-expandable[data-nav-expandable="inbox-section"]');
+  row.querySelector('.oc-nav-item').classList.add('one-nav-off');
+  if (row.getClientRects().length) fail('menu', 'a hidden entry leaves its disclosure button');
+  row.querySelector('.oc-nav-item').classList.remove('one-nav-off');
 
   // Overview: a tile per section, readable.
   ocNavigate('overview-section');
