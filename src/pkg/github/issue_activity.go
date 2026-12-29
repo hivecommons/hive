@@ -122,7 +122,7 @@ func (c *Client) IssueActivitySince(ctx context.Context, repo string, since time
 // ListIssueActivity is IssueActivitySince that also says how far back the
 // listing really reaches.
 func (c *Client) ListIssueActivity(ctx context.Context, repo string, since time.Time) (IssueActivityListing, error) {
-	return c.listIssueActivity(ctx, repo, since, 1, issueActivityMaxPages)
+	return c.listIssueActivity(ctx, repo, since, 0, issueActivityMaxPages)
 }
 
 // MoreIssueActivity is the next few pages of a listing the cap cut short. The
@@ -132,6 +132,7 @@ func (c *Client) MoreIssueActivity(ctx context.Context, repo string, since time.
 	return c.listIssueActivity(ctx, repo, since, page, issueActivityMorePages)
 }
 
+// listIssueActivity reads pages pages from page on; page 0 is the start.
 func (c *Client) listIssueActivity(ctx context.Context, repo string, since time.Time, page, pages int) (IssueActivityListing, error) {
 	listing := IssueActivityListing{Repo: repo, CompleteSince: since.UTC()}
 	if c == nil || c.client == nil {
