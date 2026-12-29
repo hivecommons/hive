@@ -23,7 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test, after } = require('node:test');
 
-const { createBroker, loadConfig, leakGuard, HIVE_ROUTES, isLoopbackAddress, parsePushCommands } = require('../clanker-broker.js');
+const { createBroker, loadConfig, leakGuard, HIVE_ROUTES, isLoopbackAddress, parsePushCommands, parseProxy, nodeSupportsProxyEnv } = require('../clanker-broker.js');
 
 const BIN = path.join(__dirname, '..');
 // The task-side library under test (bin/lib/clanker-broker.sh): sourced by
@@ -509,6 +509,76 @@ test('leak guard: a secret split across chunks is caught before its first byte i
   const clean = leakGuard(['SECRETVALUE']);
   const out = Buffer.concat([clean.push(Buffer.from('abc SECRET')), clean.push(Buffer.from('IVE def')), clean.flush()]);
   assert.equal(out.toString(), 'abc SECRETIVE def');
+});
+
+// A CONNECT proxy that records what it is asked for and the first bytes sent
+// through the tunnel, then closes it.
+async function connectProxy() {
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    seen.push({ connect: null, url: req.url, bytes: JSON.stringify(req.headers) });
+    res.writeHead(502);
+    res.end();
+  });
+  server.on('connect', (req, socket) => {
+    const entry = { connect: req.url, bytes: JSON.stringify(req.headers) };
+    seen.push(entry);
+    socket.on('error', () => {});
+    socket.write('HTTP/1.1 200 Connection established\r\n\r\n');
+    socket.once('data', (chunk) => {
+      entry.tls = chunk[0] === 0x16; // a TLS handshake record
+      entry.bytes += chunk.toString('latin1');
+      socket.destroy();
+    });
+  });
+  return { url: await listen(server), seen };
+}
+
+test('proxy: https upstreams go through the configured proxy, which sees TLS and no credential', { skip: !nodeSupportsProxyEnv() }, async () => {
+  const proxy = await connectProxy();
+  const { broker, hive } = await fixture({
+    HIVE_BROKER_HTTPS_PROXY: proxy.url,
+    // .invalid never resolves: only the proxy can have been asked for it.
+    HIVE_BROKER_MODEL_URL: 'https://model.invalid',
+    HIVE_BROKER_GITHUB_API_URL: 'https://api.invalid',
+  });
+  assert.equal((await call(broker.url, 'GET', '/model/v1/models')).status, 502);
+  assert.equal((await call(broker.url, 'GET', '/github/repos/acme/widget/pulls')).status, 502);
+  assert.deepEqual(proxy.seen.map((s) => s.connect), ['model.invalid:443', 'api.invalid:443']);
+  for (const entry of proxy.seen) {
+    assert.equal(entry.tls, true);
+    noFake(entry.bytes, 'what the proxy saw');
+  }
+  // A plain-http upstream would show the proxy its credential: never sent there.
+  assert.equal((await call(broker.url, 'GET', '/hive/api/contribute/role-trust?role=reviewer')).status, 200);
+  assert.equal(hive.seen.length, 1);
+  assert.equal(proxy.seen.length, 2);
+});
+
+test('proxy: a host on HIVE_BROKER_NO_PROXY is not sent to the proxy', { skip: !nodeSupportsProxyEnv() }, async () => {
+  const proxy = await connectProxy();
+  const { broker } = await fixture({
+    HIVE_BROKER_HTTPS_PROXY: proxy.url,
+    HIVE_BROKER_NO_PROXY: 'model.invalid',
+    HIVE_BROKER_MODEL_URL: 'https://model.invalid',
+  });
+  assert.equal((await call(broker.url, 'GET', '/model/v1/models')).status, 502);
+  assert.equal(proxy.seen.length, 0);
+});
+
+test('proxy: off by default, and a setting the broker cannot honour stops it', () => {
+  assert.equal(parseProxy({}), null);
+  assert.equal(parseProxy({ HTTPS_PROXY: 'http://proxy.example:3128' }), null);
+  assert.throws(() => parseProxy({ HIVE_BROKER_HTTPS_PROXY: 'http://user:pw@proxy.example:3128' }), /must not carry credentials/);
+  assert.throws(() => parseProxy({ HIVE_BROKER_HTTPS_PROXY: 'socks5://proxy.example:1080' }), /must be http or https/);
+  assert.throws(() => parseProxy({ HIVE_BROKER_HTTPS_PROXY: 'http://proxy.example/path' }), /must not carry a path/);
+  assert.throws(() => parseProxy({ HIVE_BROKER_NO_PROXY: 'a.example' }), /without HIVE_BROKER_HTTPS_PROXY/);
+  assert.throws(() => parseProxy({ HIVE_BROKER_HTTPS_PROXY: 'http://proxy.example:3128' }, false), /needs Node/);
+  assert.equal(nodeSupportsProxyEnv('22.20.0'), false);
+  assert.equal(nodeSupportsProxyEnv('22.21.0'), true);
+  assert.equal(nodeSupportsProxyEnv('24.4.1'), false);
+  assert.equal(nodeSupportsProxyEnv('24.5.0'), true);
+  assert.equal(nodeSupportsProxyEnv('25.0.0'), true);
 });
 
 test('configuration: an unknown role, a credential in a URL or a bad repository entry stops the broker', () => {
