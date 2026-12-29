@@ -22,7 +22,7 @@ func TestHealthAndUnmatchedRoutes(t *testing.T) {
 }
 
 func TestRouteOfAndBounds(t *testing.T) {
-	if got := routeOf("POST /v1/advise"); got != "/v1/decide" {
+	if got := routeOf("POST /v1/advise"); got != AdvisePath {
 		t.Fatalf("routeOf = %q", got)
 	}
 	if got := routeOf(""); got != routeUnmatched {
