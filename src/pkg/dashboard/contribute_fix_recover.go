@@ -275,6 +275,15 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 		}
 		// In the global queue model, push-held checks are done at dispatch time.
 		head := ai.Record.TakeoverClock().Head
+		// A trust gate is no work of a worker's: only a defect on the head
+		// is, and without one nothing is booked (hivecommons/hive#28149).
+		// A base merge is work of its own.
+		defects := ""
+		if !baseMerge && fixReasonIsTrustGate(ai.Record.Reason) {
+			if defects, _ = h.fixHeadDefects(repo, number); defects == "" {
+				continue
+			}
+		}
 		if !baseMerge && !h.takeFixRecovery(ai.Key, head, now) { // a base merge has its own bound
 			continue
 		}
@@ -289,6 +298,9 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			Summary: strings.Join(append(checks, asks...), "; "),
 			// The stage record keeps the PR's author (#24967).
 			Author: ai.Record.Author,
+		}
+		if defects != "" {
+			item.Cause.Check, item.Summary = "", defects
 		}
 		if !sched.Enqueue("", item) {
 			continue

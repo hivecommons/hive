@@ -1171,6 +1171,19 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 				h.noteReleaseDropped(it, stale)
 				h.logger.Info("[contribute-ws] fix queue: dropped a PR whose queued reason no longer holds", "pr", it.Key(), "reason", it.Cause.Signature, "why", stale, "head", shortSHA(it.HeadSHA))
 				dropped = true
+				continue
+			}
+			if fresh, owed := h.currentFixAsk(it); !owed {
+				sched.RemoveFor("", it.Repo, it.Number, fixRemoveOnlyTrustGate)
+				h.forgetFixOwner("", it.Key())
+				h.rotationUnkeepFix(it)
+				h.noteReleaseDropped(it, fixRemoveOnlyTrustGate)
+				h.logger.Info("[contribute-ws] fix queue: dropped a PR with only a trust gate and no defect on its head", "pr", it.Key(), "reason", it.Cause.Signature, "head", shortSHA(it.HeadSHA))
+				dropped = true
+			} else if fresh != it {
+				// Enqueue updates the queued item in place.
+				sched.Enqueue("", fresh)
+				dropped = true
 			}
 			continue
 		}
