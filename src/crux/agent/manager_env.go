@@ -298,6 +298,16 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 		}
 		vars = append(vars, agentEnvPair{"HIVE_CLINE_CONFIG_DIR", source, false})
 	}
+	if backend == "claude" {
+		// The per-agent deny rules for the fleet-wide PreToolUse command
+		// guard hook (claude_command_guard.go, hivecommons/hive#27900). The
+		// hook reads them from the inherited session env at runtime; an
+		// absent variable (no rules, operator opted out of the host-state
+		// floor) still leaves the hook's sensitive-path floor enforced.
+		if value := claudeGuardDenyValue(agent.Config.Tools); value != "" {
+			vars = append(vars, agentEnvPair{claudeCmdGuardDenyEnv, value, false})
+		}
+	}
 	if hiveID := os.Getenv("HIVE_ID"); hiveID != "" {
 		vars = append(vars, agentEnvPair{"HIVE_ID", hiveID, false})
 	}
