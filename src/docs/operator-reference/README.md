@@ -295,7 +295,7 @@ Spans:
 | `governor.stage_labels` | child of `eval_cycle` | `hive.stage_labels.items`, `hive.stage_labels.writes` |
 | `governor.kick` | child of `eval_cycle` | `hive.kicks.assembled`, `hive.kicks.review_delivered`; `agent.kick` children per dispatched agent |
 | `governor.automerge` | Sibling of `eval_cycle` (the sweep runs on its own cadence) | `hive.automerge.seen`, `hive.automerge.merged`, `hive.automerge.skipped` |
-| `dashboard.request` | One per request the dashboard serves, while the request log is open (`pkg/dashboard/request_log.go`) | `http.request.method`, `url.path` (query excluded), `http.response.status_code`, `hive.component` (`dashboard`); error status on 5xx. Any span started while serving (GitHub REST calls, governor work) parents to it |
+| `dashboard.request` | One server span per request the dashboard serves, whether or not the request log could be opened (`pkg/dashboard/request_log.go`) | `http.request.method`, `url.path` (query excluded), `http.route` (matched route pattern, or `unmatched`), `http.response.status_code`, `hive.component` (`dashboard`); error status on 5xx. Any span started while serving (GitHub REST calls, governor work) parents to it |
 
 GitHub calls made inside those spans attach as `github.request` children, so a
 trace answers "which stage of which cycle spent the quota".
@@ -310,6 +310,8 @@ Metrics (OTLP, exported on the SDK's periodic reader):
 | `forgestate.staleness_s` | observable gauge | `repo` | Seconds since each cached repo was last reconciled or patched. |
 | `forgestate.drift` | counter | `repo`, `kind` (`issue`, `pr`) | Entries the reconcile pass found differing between cache and API. |
 | `webhook.event_to_patch_ms` | histogram | `repo`, `writer` (`forgestate`, `cache_invalidate`) | Latency from webhook receipt to the cache patch being applied. |
+| `dashboard.requests` | counter | `method`, `route`, `status_class` | Every request the dashboard serves, including those the sign-in check refuses. `route` is the matched route pattern (never the concrete path) or `unmatched`; `method` is a standard HTTP method or `_OTHER`; `status_class` is `1xx` to `5xx`. |
+| `dashboard.request.duration` | histogram (s) | `method`, `route`, `status_class` | Time to answer a request. A stream or websocket is recorded once, when it closes. |
 
 Adaptive reconcile: `forgestate.reconcile_interval_s` is the base cadence. The
 store stretches it from the latest `core` bucket observation
