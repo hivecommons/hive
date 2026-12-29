@@ -407,9 +407,6 @@ type Server struct {
 	stallFallbackMu      sync.Mutex
 	stallFallbackRunning bool
 	stallFallbackLastAt  time.Time
-	// needsHumanMarks is who added needs-human, per stage-record key
-	// (stage_tracker_needs_human_mark.go).
-	needsHumanMarks sync.Map
 	// operatorActionStore is the owner row-action ledger behind the
 	// activity monitor's ✓ badge (operator_actions.go), opened on first use.
 	operatorActionStore            *operatorActionStore

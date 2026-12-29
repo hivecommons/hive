@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -27,6 +28,16 @@ type needsHumanMark struct {
 // read once and kept while the label is on.
 const needsHumanMarkReadsPerSweep = 5
 
+// needsHumanMarkBooks is who added needs-human, per stage-record key, keyed by
+// server so that Server needs no new field (its line numbers are cited by the
+// API reference). One hive runs one.
+var needsHumanMarkBooks sync.Map
+
+func (s *Server) needsHumanMarks() *sync.Map {
+	v, _ := needsHumanMarkBooks.LoadOrStore(s, &sync.Map{})
+	return v.(*sync.Map)
+}
+
 // readNeedsHumanMarks reads who added needs-human to the rows that wear it and
 // forgets the mark of a row that lost the label. A failed read is made again by
 // the next sweep.
@@ -35,10 +46,10 @@ func (s *Server) readNeedsHumanMarks(ctx context.Context, items []StageTrackerIt
 	for _, it := range items {
 		key := stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number)
 		if !escalation.HasNeedsHumanLabel(it.Labels) {
-			s.needsHumanMarks.Delete(key)
+			s.needsHumanMarks().Delete(key)
 			continue
 		}
-		if _, known := s.needsHumanMarks.Load(key); known || reads >= needsHumanMarkReadsPerSweep || ctx.Err() != nil {
+		if _, known := s.needsHumanMarks().Load(key); known || reads >= needsHumanMarkReadsPerSweep || ctx.Err() != nil {
 			continue
 		}
 		reads++
@@ -49,7 +60,7 @@ func (s *Server) readNeedsHumanMarks(ctx context.Context, items []StageTrackerIt
 		}
 		rec, _ := store.Get(key)
 		if mark, ok := needsHumanMarkOf(events, strings.TrimSpace(s.deps.GHClient.AppBotLogin()), rec); ok {
-			s.needsHumanMarks.Store(key, mark)
+			s.needsHumanMarks().Store(key, mark)
 		}
 	}
 }
@@ -85,7 +96,7 @@ func (s *Server) stageTrackerSetNeedsHumanMark(it *StageTrackerItem) {
 	if !escalation.HasNeedsHumanLabel(it.Labels) {
 		return
 	}
-	if v, ok := s.needsHumanMarks.Load(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number)); ok {
+	if v, ok := s.needsHumanMarks().Load(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number)); ok {
 		mark := v.(needsHumanMark)
 		it.needsHumanMark = &mark
 	}
