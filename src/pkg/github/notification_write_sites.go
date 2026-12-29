@@ -64,7 +64,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"dashboard.(*Server).mirrorPlanWith":                      {Class: NotificationClassStatus},
 	"github.(*Client).CloseIssueForConfiguredLinePR":          {Class: NotificationClassStatus},
 	"github.(*Client).ReleaseFiledForHelpByOperator":          {Class: NotificationClassStatus},
-	"github.(*Client).WithdrawPersonClaim":                    {Class: NotificationClassStatus},
+	"github.(*Client).WithdrawPersonClaimNoting":              {Class: NotificationClassStatus},
 	"github.codeScanningForge.CloseIssue":                     {Class: NotificationClassStatus},
 	"github.(*Client).ApproveIssueRelease":                    {Class: NotificationClassStatus},
 	"github.(*Client).DropAlreadyDoneForFailingCheck":         {Class: NotificationClassStatus},

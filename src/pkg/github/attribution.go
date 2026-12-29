@@ -151,7 +151,11 @@ const (
 	// the hive did not create these PRs — a contributor's relay did, under the
 	// contributor's own identity — and the audit log's create→merge loop (issue
 	// created → PR created → PR merged) would otherwise count every reconciled
-	// contributor PR as a hive PR creation that never happened.
+	// contributor PR as a hive PR creation that never happened. The relay path
+	// calls it only for a PR the hub verified on GitHub (the task's repo, the
+	// contributor's login or the hive's App), so a contributor cannot cause an
+	// entry for someone else's PR; the backend and model are the relay's own
+	// report. Who wrote the PR is AuditActionPRAuthorRecorded.
 	AuditActionPRAttributionReconciled = "pr_attribution_reconciled"
 	// AuditActionIssueClaimed is recorded when an agent claims an issue — the
 	// issue-request watcher applies a `hive/claimed-by-<agent>` label (App bots
@@ -491,7 +495,12 @@ func (m InvocationMeta) Trailer() string {
 // first (extra pairs, e.g. "repo", "org/x", "number", "12", "url", …), then
 // the invocation metadata.
 func (m InvocationMeta) AuditDetail(extra ...string) string {
-	kv := append(append([]string{}, extra...), m.pairs()...)
+	kv := append([]string{}, extra...)
+	for _, v := range m.pairs() {
+		// A relay reports its own model and version text; a comma in one
+		// would read back as another pair.
+		kv = append(kv, strings.ReplaceAll(v, ",", ";"))
+	}
 	parts := make([]string, 0, len(kv)/2)
 	for i := 0; i+1 < len(kv); i += 2 {
 		parts = append(parts, kv[i]+"="+kv[i+1])
@@ -1084,6 +1093,9 @@ func (c *Client) attributionMeta(agent string) InvocationMeta {
 	}
 	return m
 }
+
+// AttributionMeta is the launch metadata recorded for agent's writes.
+func (c *Client) AttributionMeta(agent string) InvocationMeta { return c.attributionMeta(agent) }
 
 // attributionTrailerOn reports whether the visible trailer should be stamped.
 // Default ON when no hook is wired, matching the config default.

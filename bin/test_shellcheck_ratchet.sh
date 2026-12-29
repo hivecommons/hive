@@ -11,7 +11,8 @@
 # "The supervisor scripts have no Go test lane; shellcheck them").
 #
 # This is the gate over the class. Every .sh file under bin/, dashboard/,
-# scripts/ and src/scripts/ plus the root install.sh/uninstall.sh is linted
+# scripts/, src/scripts/ and hack/ (which joined in #28216) plus the root
+# install.sh/uninstall.sh is linted
 # by shellcheck at warning severity on every change to those trees
 # (.github/workflows/shell-gate.yml). src/scripts/ joined in #28039: its 83
 # shell scripts are production code (CI gate scripts, release tooling,
@@ -79,9 +80,9 @@ files=()
 shopt -s nullglob
 for f in *.sh; do files+=("$f"); done
 shopt -u nullglob
-while IFS= read -r f; do files+=("$f"); done < <(find bin dashboard scripts src/scripts -name '*.sh' | sort)
+while IFS= read -r f; do files+=("$f"); done < <(find bin dashboard scripts src/scripts hack -name '*.sh' -not -path '*/node_modules/*' | sort)
 if [ "${#files[@]}" -eq 0 ]; then
-  echo "::error::no shell scripts found under bin/ dashboard/ scripts/ src/scripts/ — passing here would assert nothing"
+  echo "::error::no shell scripts found under bin/ dashboard/ scripts/ src/scripts/ hack/ — passing here would assert nothing"
   exit 1
 fi
 echo "${#files[@]} script(s) in scope"

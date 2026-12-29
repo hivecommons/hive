@@ -214,7 +214,7 @@ check_off() {
 }
 check_off "DisableDNS" "aardvark-dns is what makes 'hive' resolve for the gateway; with DNS off nginx cannot find its upstream and :3001 serves 502s"
 check_off "Internal" "Hive's agents have to reach GitHub and the model APIs; an internal network has no route off the host"
-check_off "IPv6" "the forced-proxy egress gate in src/deploy/entrypoint.sh is iptables-nft only and has zero ip6tables rules, so an IPv6-enabled network is a measured egress bypass — see src/docs/podman-ipv6-egress-bypass.md"
+check_off "IPv6" "IPv6 stays off for this unit: an IPv6-enabled network was a measured egress bypass before the gate added ip6tables rules — see src/docs/podman-ipv6-egress-bypass.md"
 
 # --- Readiness ordering ------------------------------------------------------
 

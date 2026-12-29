@@ -5359,6 +5359,36 @@ test('#26510 the relay stores the push key exactly as the hub sends it', () => {
   } finally { teardown(relay); }
 });
 
+test('#28004 the relay passes on the hub\'s word that commit messages may be rewritten, and assumes no', () => {
+  for (const [sent, want] of [[{ message_rewrite: true, base_ref: 'v6' }, true], [{ base_ref: 'v6' }, false], [{ message_rewrite: 'yes' }, false]]) {
+    const relay = loadRelay({ backend: 'claude', mode: 'headless' });
+    try {
+      const { task, frame } = goldenLentPush();
+      Object.assign(task.fix_prs[0], sent);
+      relay.setCurrentTask(task);
+      relay.handleMessage(JSON.stringify(frame), relay.getHubs()[0]);
+      const stored = JSON.parse(fs.readFileSync(path.join(relay.FIX_PUSH_DIR, `hive-fix-push-${task.task_id}.json`), 'utf8'));
+      assert.strictEqual(stored.message_rewrite, want);
+      assert.strictEqual(stored.base_ref, sent.base_ref);
+    } finally { teardown(relay); }
+  }
+});
+
+test('#28004 a fix pushed with the own login gets the checked repair, for the marked pull requests only', () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless' });
+  try {
+    assert.ok(!relay.RELAY_CAPABILITIES.includes('fix_lent_push_v1') || relay.RELAY_CAPABILITIES.includes('fix_message_rewrite_v1'));
+    const marked = { repo: 'org/r', number: 7, head_repo: 'me/r', head_ref: 'feat', head_sha: 'a'.repeat(40), base_ref: 'v6', message_rewrite: true };
+    const prompt = relay.resolveTaskPrompt({
+      kind: 'fix-pr', task_id: 'own-7', host: 'github.com', prompt: 'Run $HIVE_FIX_PUSH --pr org/r#7 --drop-ai-credit',
+      fix_prs: [marked, { ...marked, number: 8, message_rewrite: false }],
+    });
+    const [, json] = /HIVE_FIX_OWN_PRS='([^']*)' .*fix-push\.js' --pr org\/r#7 --drop-ai-credit/.exec(prompt) || [];
+    assert.deepEqual(JSON.parse(json), [{ host: 'github.com', ...marked }]);
+    assert.ok(!prompt.includes('HIVE_FIX_PUSH_DIR'), 'no lent key is named');
+  } finally { teardown(relay); }
+});
+
 test('#26510 a push key the relay cannot use hands the task back and names only the field', () => {
   for (const waiting of [false, true]) {
     const relay = loadRelay({ backend: 'claude', mode: 'headless' });
@@ -5823,6 +5853,24 @@ test('per-task control reaches a parallel fix session and leaves the primary alo
     assert.ok(t.sent.some(m => m.type === 'task_release' && m.task_id === 'fx-1'));
     assert.ok(!t.sent.some(m => m.type === 'task_failed' && m.task_id === 'fx-1'), 'a hand-back books no failure');
     assert.strictEqual(t.read().tasks.length, 1);
+  } finally { console.log = log; teardown(t.relay); }
+});
+
+test('a revoked parallel fix leaves the status file at once, so a drained relay reads idle (#28180)', () => {
+  const t = pauseTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const fix = { task_id: 'fx-9', task_gen: 3, kind: 'fix-pr', repo: 'x/y', number: 9, title: 'f' };
+    const child = { pid: 5555, killed: false, kill() { this.killed = true; } };
+    t.relay.parallelFixes.set('fx-9', { task: fix, hub: t.hub, child, mode: 'spawn', startedAt: Date.now(), timer: null });
+    t.relay.writeRelayStatus();
+    assert.deepStrictEqual(t.read().tasks.map(r => r.task_id), ['fx-9']);
+    t.relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'fx-9', task_gen: 3, reason: 'test' }), t.hub);
+    assert.strictEqual(child.killed, true);
+    assert.strictEqual(t.relay.parallelFixes.has('fx-9'), false);
+    assert.deepStrictEqual(t.read().tasks, [], 'the status file must not keep the revoked fix');
   } finally { console.log = log; teardown(t.relay); }
 });
 
@@ -17026,7 +17074,12 @@ test('#10457 contributor review repairs fork base drift before review feedback',
     const prompt = relay.buildReviewPrompt(['foo/bar'], ['foo/bar'], 'ct-bot');
     assert.match(prompt, /--json number,url,headRefName,baseRefName,mergeStateStatus/);
     assert.match(prompt, /Before review work, repair your own PRs/);
-    assert.match(prompt, /DIRTY or BEHIND, including fork PRs/);
+    assert.match(prompt, /mergeStateStatus is DIRTY, including fork PRs/);
+    assert.match(prompt, /merge or rebase your PR branch onto its current tip; resolve conflicts/);
+    // hivecommons/hive#28198: behind without a conflict is the hive's to update.
+    assert.doesNotMatch(prompt, /DIRTY or BEHIND/);
+    assert.match(prompt, /only BEHIND needs nothing from you/);
+    assert.match(prompt, /only when a failing check on it is already fixed on the base/);
     assert.match(prompt, /Do not push new work onto a known-DIRTY head before repairing it/);
     assert.match(prompt, /hive-base-moved note naming the base commit/);
     assert.ok(prompt.indexOf('Before review work') < prompt.indexOf('For each PR with review comments'));
@@ -27963,13 +28016,13 @@ test('login_hold_v1: relay status names the expired login while held', () => {
   } finally { console.warn = warn; teardown(relay); }
 });
 
-// copilot without an allowance never has a reading and has a reader, so it
-// holds; pi has no reader and takes work (src/pkg/dashboard/contribute_quota_no_reader_test.go).
+// Every backend holds without a reading, also one hive has no quota reader for,
+// such as pi (#28257; src/pkg/dashboard/contribute_quota_no_reader_test.go).
 test('#24538 no quota reading holds by default as quota_unmeasurable, and the opt-out admits', () => {
   const none = { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' };
   const warn = console.warn; console.warn = () => {};
   const log = console.log; console.log = () => {};
-  const held = loadRelay({ backend: 'copilot', env: { ...none, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '' } });
+  const held = loadRelay({ backend: 'pi', env: { ...none, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '' } });
   try {
     const d = held.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
     assert.deepStrictEqual([d.admit, d.reason], [false, 'quota_unmeasurable']);
@@ -28040,7 +28093,7 @@ test('#25051 H20 budget kind and cap decide the unprovisioned guard', () => {
       if (c.spend !== undefined) {
         fs.writeFileSync(path.join(dir, 'budget-state.json'), JSON.stringify({ month: c.month || month, spend_usd: c.spend, cap_usd: 40 }));
       }
-      const relay = loadRelay({ backend: 'copilot', env: { ...none, ...c.env, HIVE_CONTRIBUTOR_CONFIG_DIR: dir } });
+      const relay = loadRelay({ backend: 'pi', env: { ...none, ...c.env, HIVE_CONTRIBUTOR_CONFIG_DIR: dir } });
       try {
         const d = relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
         assert.deepStrictEqual([d.admit, d.reason], c.want, c.name);

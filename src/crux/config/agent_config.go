@@ -670,7 +670,7 @@ type GatewayModelPrice struct {
 
 // RotationConfig configures automatic provider failover (RFC #3958). When a
 // provider's subscription or credit is exhausted, agents are rotated onto a
-// different provider at the same capability tier.
+// different provider. Capability tiers do not constrain that choice yet.
 type RotationConfig struct {
 	// Enabled turns the rotation loop on. Default false — opt-in.
 	Enabled bool `yaml:"enabled" json:"enabled"`
@@ -688,7 +688,7 @@ type RotationConfig struct {
 	// Default 1800 (30 min). Protects weekly subscription budgets.
 	HighVolumeCadenceS int `yaml:"high_volume_cadence_s,omitempty" json:"high_volume_cadence_s,omitempty"`
 	// AgentTiers maps agent name → capability tier ("T1","T2","T3").
-	// Rotation stays within tiers; drops only when nothing has headroom.
+	// Saved and editable in Settings, but rotation does not enforce it (#28191).
 	AgentTiers map[string]string `yaml:"agents,omitempty" json:"agents,omitempty"`
 	// AuthFailover configures opt-in, authentication-triggered backend
 	// failover (#21110). It is independent of Enabled above: quota rotation

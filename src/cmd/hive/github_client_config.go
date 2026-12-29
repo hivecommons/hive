@@ -248,6 +248,7 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// live-config contract.
 	client.SetMentionNeutralizeFunc(b.cfg.WriteSurfaceNeutralizesMentions)
 	client.SetPRDetailTTLFunc(b.cfg.GitHubPRDetailTTL)
+	client.SetListedItemsHook(func(snaps []github.WebhookItemSnapshot) { b.dashSrv.ShowListedItems(snaps) })
 	client.SetGraphQLPRBatchConfig(
 		b.cfg.GitHubGraphQLPRBatchEnabled,
 		b.cfg.GitHubGraphQLPRBatchPageSize,
@@ -805,6 +806,9 @@ func (b *boot) applyGitHubClientDashboardHooks(client *github.Client) {
 	// hivecommons/hive#14705: a recorded dispatched verdict frees its head,
 	// so the governor re-plans now instead of at the next eval cycle.
 	client.SetReviewVerdictHook(b.wakeForReviewVerdict)
+	// hivecommons/hive#28109: the head's last verdict goes straight to the
+	// merge lanes, not to their next pass over every pull request.
+	client.SetReviewSettledHook(b.sweepSettledReview)
 	// PR follow-up session resume (#9583, default off): remember which live
 	// CLI session authored this PR, and the PR's handoff note, so its
 	// follow-ups can resume that conversation or brief a fresh one. The

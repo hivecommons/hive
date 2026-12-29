@@ -188,11 +188,7 @@ func (c *Engine) behindOnlyByChangelog(ctx context.Context, owner, repo, baseBra
 // merge base, a file list that may be truncated on either side, an API error
 // or an unexpected compare status all read as stale.
 func (c *Engine) behindOnlyByDisjointBaseDelta(ctx context.Context, owner, repo, baseBranch string, headSide *gh.CommitsComparison, pr *gh.PullRequest) bool {
-	if c == nil || c.gh == nil || headSide == nil || pr == nil || !c.mergeTrainPolicyNow().SkipDisjointRefresh {
-		return false
-	}
-	if strings.EqualFold(strings.TrimSpace(pr.GetMergeableState()), "behind") || c.strictBaseObserved(owner+"/"+repo) ||
-		c.requireCurrentBaseStrictFor(owner+"/"+repo) {
+	if c == nil || c.gh == nil || headSide == nil || !c.disjointBaseMoveAllowed(owner, repo, pr) {
 		return false
 	}
 	mergeBase := strings.TrimSpace(headSide.GetMergeBaseCommit().GetSHA())
@@ -225,6 +221,15 @@ func (c *Engine) behindOnlyByDisjointBaseDelta(ctx context.Context, owner, repo,
 		}
 	}
 	return true
+}
+
+// disjointBaseMoveAllowed reports whether a base move that touches none of
+// pr's files may be passed over at all on this repository: the owner's
+// switch is on and nothing requires an up-to-date branch.
+func (c *Engine) disjointBaseMoveAllowed(owner, repo string, pr *gh.PullRequest) bool {
+	return pr != nil && c.mergeTrainPolicyNow().SkipDisjointRefresh &&
+		!strings.EqualFold(strings.TrimSpace(pr.GetMergeableState()), "behind") &&
+		!c.strictBaseObserved(owner+"/"+repo) && !c.requireCurrentBaseStrictFor(owner+"/"+repo)
 }
 
 // requireCurrentBaseFor reports whether repo's merges wait for a head that
@@ -364,15 +369,6 @@ func (c *Engine) currentBaseGate(ctx context.Context, displayRepo, owner, repo s
 		// does not take the base's refresh slot.
 		return AutoMergeSweepEvent{}, hold, true, nil
 	}
-	if c.trainPRBypassCurrentBase(ctx, owner, repo, baseBranch, number) {
-		// The train pull request (hivecommons/hive#26268) merges this
-		// head onto the current base tip itself and tests the combined
-		// tree, so a behind member of its batch needs no refresh: the
-		// refresh would spend a CI run and a new head to prove the same
-		// thing.
-		c.info("automerge head treated as current", "repo", displayRepo, "pr", number, "base", baseBranch, "behind_by", cmp.GetBehindBy(), "reason", "train-pull-request")
-		return AutoMergeSweepEvent{}, "", false, nil
-	}
 	// GitHub refuses a behind head on a base that requires up-to-date
 	// branches whatever the base move touched, so a changelog-only move
 	// still needs the refresh there.
@@ -389,6 +385,16 @@ func (c *Engine) currentBaseGate(ctx context.Context, displayRepo, owner, repo s
 		// base gained nothing in the files this head changes, so the head
 		// merges as it was tested instead of paying a CI run for a refresh.
 		c.info("automerge head treated as current", "repo", displayRepo, "pr", number, "base", baseBranch, "behind_by", cmp.GetBehindBy(), "reason", currentBaseDisjointOnlyReason)
+		return AutoMergeSweepEvent{}, "", false, nil
+	}
+	if c.trainPRBypassCurrentBase(ctx, owner, repo, baseBranch, number) {
+		// The train pull request (hivecommons/hive#26268) merges this
+		// head onto the current base tip itself and tests the combined
+		// tree, so a behind member of its batch needs no refresh: the
+		// refresh would spend a CI run and a new head to prove the same
+		// thing. Asked after the two rules above, so a head they call current
+		// is not marked as one only a train pull request may land.
+		c.info("automerge head treated as current", "repo", displayRepo, "pr", number, "base", baseBranch, "behind_by", cmp.GetBehindBy(), "reason", "train-pull-request")
 		return AutoMergeSweepEvent{}, "", false, nil
 	}
 	if !branchUpdateAllowed {

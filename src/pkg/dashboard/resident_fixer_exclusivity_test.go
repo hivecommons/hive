@@ -135,14 +135,14 @@ func TestResidentFixerHoldsFixQueueDispatch(t *testing.T) {
 func TestResidentFixerRefusesBooking(t *testing.T) {
 	_, hub := oneFixerTestServer(t)
 	residentFixerTestState(t, residentFixerPendingAt(oneFixerPR, "scanner", "head-resident"))
-	unlock, free := hub.lockFixersForDispatch([]fixqueue.Item{{Repo: oneFixerRepo, Number: oneFixerPR, HeadSHA: "head-resident"}})
+	unlock, free := hub.lockFixersForDispatch([]fixqueue.Item{{Repo: oneFixerRepo, Number: oneFixerPR, HeadSHA: "head-resident"}}, fixerAsker{})
 	unlock()
 	if free {
 		t.Fatal("a previewed PR with a pending resident fix was reported free to book")
 	}
 	// The same kick does not hold a head that moved since: the queue's item
 	// is for a newer head, which the fixer is not working.
-	unlock, free = hub.lockFixersForDispatch([]fixqueue.Item{{Repo: oneFixerRepo, Number: oneFixerPR, HeadSHA: "a-newer-head"}})
+	unlock, free = hub.lockFixersForDispatch([]fixqueue.Item{{Repo: oneFixerRepo, Number: oneFixerPR, HeadSHA: "a-newer-head"}}, fixerAsker{})
 	unlock()
 	if !free {
 		t.Fatal("a pending fix for an older head refused the booking of the PR's new head")

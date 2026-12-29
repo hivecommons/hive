@@ -1902,6 +1902,9 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// push is withheld from its page with the reason: a lane worker is
 		// lent no credential (hivecommons/hive#26253).
 		resp.Items, resp.Withheld = s.withoutUnpushableHiveRework(username, resp.Items, resp.Withheld)
+		// Nor is a row offered to the login that reported it cannot push it
+		// (hivecommons/hive#28233).
+		resp.Items, resp.Withheld = s.withoutOwnCannotPushRework(username, resp.Items, resp.Withheld)
 		resp.LaneSnapshotAt = snap.builtAt.UTC()
 		resp.OfferableTotal = len(snap.items)
 		resp.ActionableTotal = snap.actionableTotal
@@ -2139,6 +2142,7 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	// names that fixer the same way, so the listing never offers what the
 	// claim refuses as held (hivecommons/hive#26253).
 	s.markResidentFixerHolders(items)
+	s.markFixers(items)
 	return items, withheld
 }
 
@@ -3154,7 +3158,14 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// (hivecommons/hive#26253). Read before the exclusion lock is taken.
 		// An issue is never a rework row, so it pays no tracker read.
 		if !s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
-			reason := s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number)
+			reason := s.ownCannotPushRefusal(canonicalRepo, req.Number, "", username)
+			if reason != "" {
+				// The head is read only when a report stands: a new one lifts it.
+				reason = s.ownCannotPushRefusal(canonicalRepo, req.Number, s.lanePRHead(r.Context(), canonicalRepo, req.Number), username)
+			}
+			if reason == "" {
+				reason = s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number)
+			}
 			if reason == "" && s.simpleWorkflow() {
 				// Any worker is offered any pull request that needs a fix, so
 				// the push check covers every author.
@@ -3338,6 +3349,11 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// reviewer and CI lanes record their results elsewhere and are not
 		// counted.
 		claims.bindClaimHead(role, canonicalRepo, req.Number, holder, s.lanePRHead(r.Context(), canonicalRepo, req.Number))
+	}
+	if (status == "claimed" || status == "renewed") && lane.Kind == clankerLaneIssues {
+		if rel, released := s.claimsLedger().IdleDraftRelease(canonicalRepo, req.Number); released {
+			extra["released_drafts"], extra["released_drafts_note"] = rel.Drafts, releasedDraftPromptSection(canonicalRepo, req.Number, rel)
+		}
 	}
 	if (status == "claimed" || status == "renewed") && lane.Kind == clankerLaneReviewQueue {
 		s.bindReviewClaimHead(claims, role, canonicalRepo, req.Number, holder)

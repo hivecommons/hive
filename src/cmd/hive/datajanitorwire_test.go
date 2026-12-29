@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,6 +65,26 @@ func TestDataVolumeReportCarriesUsageAndLastRun(t *testing.T) {
 	st.Usage.RelabelApplies = true
 	if r = dataVolumeReport(st); r.RelabelApplies == nil || !*r.RelabelApplies {
 		t.Fatalf("relabel_applies = %v, want true", r.RelabelApplies)
+	}
+}
+
+// TestWireDataJanitorDisabledNamesSessionPruneLoop pins that the standalone
+// session-prune loop a disabled janitor falls back to spawns through the
+// named panic guard (#28086) instead of a bare goroutine. The prunes
+// themselves are disabled (no copilot sessions dir), so the loop parks on
+// its ticker until b.ctx is cancelled at cleanup.
+func TestWireDataJanitorDisabledNamesSessionPruneLoop(t *testing.T) {
+	cfg := &config.Config{}
+	disabled := false
+	cfg.Data.Janitor = &config.DataJanitorConfig{Enabled: &disabled}
+	b, log := newDepsTestBoot(t, cfg)
+
+	b.wireDataJanitor(func(context.Context, *datajanitor.Janitor) {
+		t.Fatal("start must not run with the janitor disabled")
+	})
+
+	if out := log.String(); !strings.Contains(out, "background loop started") || !strings.Contains(out, "session-prune") {
+		t.Fatalf("the disabled-janitor session prunes must run under the named panic guard:\n%s", out)
 	}
 }
 

@@ -44,7 +44,11 @@ const (
 	simpleWhyOldRequest    = "A change request stands and the author pushed a fix: look again."
 	simpleWhyLinkedHold    = "The issue it closes is on hold: #"
 	simpleWhyLinkedPark    = "The issue it works on waits for a decision: #"
-	simpleWhyNeedsHuman    = "Somebody marked it needs-human."
+	simpleWhyNeedsHuman    = "It is marked needs-human."
+	simpleWhyGuardMarked   = "The hive's loop guard marked it needs-human: workers could not move it."
+	simpleWhyHiveMarked    = "One of the hive's agents marked it needs-human."
+	simpleWhyHandedOff     = "The hive's adjudicator handed it to a person."
+	simpleWhyMarkedTail    = " marked it needs-human."
 	simpleWhySignOff       = "The commit sign-off check needs your call."
 	simpleWhyNoVerdict     = "The review left no verdict the hive can use."
 	simpleWhyFiledForHelp  = "Its issue was filed for outside help."
@@ -54,6 +58,7 @@ const (
 	simpleWhyLikelyDone    = "A merged pull request may have finished this: close it, or say what is left."
 	simpleWhyVerifiedDone  = "The hive verified this is done but could not close it: close it?"
 	simpleWhyParkedBare    = "It is parked and no reason was recorded: approve it, or send it back."
+	simpleWhyApproveAuthor = ": approve it to merge."
 	simpleWhyParkedAs      = "Nothing says what this needs. It was parked as "
 )
 
@@ -208,8 +213,10 @@ func simpleWhySentence(it StageTrackerItem, s StageTrackerSimple) string {
 		return simpleWhyNoVerdict
 	case strings.HasPrefix(reason, simpleReasonContributorLane):
 		return simpleWhyLane
+	case reason == humanNeedReasonAuthorPermission, reason == humanNeedReasonForkNonMember:
+		return simpleWhyAuthor(reason, it.Author)
 	case reason == simpleReasonNeedsHumanLabel || it.NeedsHumanWhy != nil && it.NeedsHumanWhy.Source == needsHumanSourceMarker:
-		return simpleWhyNeedsHuman
+		return needsHumanMarkWhy(it)
 	case it.Kind == "issue" && it.Stage == trackerNumberIssueDecision:
 		return simpleWhyIssueParked
 	case s.nextStep != nil:
@@ -285,6 +292,21 @@ func simpleWhyNaming(lead, name string, more int) string {
 		name = "…" + string(runes[len(runes)-room+1:])
 	}
 	return lead + name + tail
+}
+
+// simpleWhyAuthor is a parked author's line: the sentence the row's tooltip
+// already says (stageTrackerUntrustedAuthorWhy), without the "@", and the one
+// thing that settles it. A login too long for the line gives way.
+func simpleWhyAuthor(reason, author string) string {
+	why := askpolicy.PlainLogins(stageTrackerUntrustedAuthorWhy(reason, author)) + simpleWhyApproveAuthor
+	if utf8.RuneCountInString(why) > simpleWhyMax {
+		author = ""
+		why = stageTrackerUntrustedAuthorWhy(reason, author) + simpleWhyApproveAuthor
+	}
+	if author = strings.TrimSpace(author); author != "" && strings.HasPrefix(why, author) {
+		return why
+	}
+	return strings.ToUpper(why[:1]) + why[1:]
 }
 
 // simpleWhyCut is a sentence the hive wrote, cut at a word to simpleWhyMax.

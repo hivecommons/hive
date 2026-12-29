@@ -75,7 +75,7 @@ func TestForkDraftWhoseIssueIsBeingWorkedIsNotHandedOut(t *testing.T) {
 	if got := hub.withoutLaneHeldFixes(takeable(), queued); len(got) != 0 {
 		t.Errorf("a relay is working issue #%d, but its queued draft #%d is still offered to a second relay: takeable = %v", issue, oneFixerPR, got)
 	}
-	unlock, free := hub.lockFixersForDispatch(queued)
+	unlock, free := hub.lockFixersForDispatch(queued, fixerAsker{})
 	unlock()
 	if free {
 		t.Errorf("a relay is working issue #%d, but its queued draft #%d was free to book", issue, oneFixerPR)
@@ -92,7 +92,7 @@ func TestForkDraftWhoseIssueIsBeingWorkedIsNotHandedOut(t *testing.T) {
 	if got := hub.withoutLaneHeldFixes(takeable(), queued); len(got) != 1 {
 		t.Errorf("after the issue's task ended the draft is still withheld: takeable = %v", got)
 	}
-	unlock, free = hub.lockFixersForDispatch(queued)
+	unlock, free = hub.lockFixersForDispatch(queued, fixerAsker{})
 	unlock()
 	if !free {
 		t.Error("after the issue's task ended the draft cannot be booked")
