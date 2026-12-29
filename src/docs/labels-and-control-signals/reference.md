@@ -892,7 +892,7 @@ Default contributor skip labels/patterns.
 
 **Release or override.** Remove label or config
 
-**Configuration and implementation.** `hub.contribute_skip_labels`, `HIVE_CONTRIBUTE_SKIP_LABELS` (`src/pkg/config/hub_config.go:951`, where `DefaultContributeSkipLabels` appears)
+**Configuration and implementation.** `hub.contribute_skip_labels`, `HIVE_CONTRIBUTE_SKIP_LABELS` (`src/pkg/config/hub_config.go:980`, where `DefaultContributeSkipLabels` appears)
 
 #### Contributor allow/deny label filters
 
@@ -906,7 +906,7 @@ Hive-wide label filters can run in deny mode (skip if any label matches) or allo
 
 **Release or override.** Edit filter mode/list or per-repo filter
 
-**Configuration and implementation.** `hub.contribute_labels_mode`, `contribute_deny_labels`, `contribute_allow_labels`, `contribute_repo_filters` (`src/pkg/config/hub_config.go:426-438`, where `ContributeLabelsMode` appears; `src/pkg/config/contribute_repo_filter.go:9-17`, where `ContributeRepoFilter` appears; `src/pkg/config/contribute_repo_filter.go:74-94`, where `EvaluateContributeFilters` appears)
+**Configuration and implementation.** `hub.contribute_labels_mode`, `contribute_deny_labels`, `contribute_allow_labels`, `contribute_repo_filters` (`src/pkg/config/hub_config.go:455-467`, where `ContributeLabelsMode` appears; `src/pkg/config/contribute_repo_filter.go:9-17`, where `ContributeRepoFilter` appears; `src/pkg/config/contribute_repo_filter.go:74-94`, where `EvaluateContributeFilters` appears)
 
 #### `1-triage`, `2-discussing`, stage labels
 
@@ -1056,7 +1056,7 @@ The supersession sweep does this for a contributor PR that touches files the mer
 
 **Release or override.** Human removes after root cause or reviewer un-escalates; on a hive-authored PR the escalation ledger sweeps, the ledger removes it when the head goes green, and removes one the hive App added itself once every required check on the head passed, only optional checks are red, the required set the hive resolved (rulesets, classic protection, or declared `auto_merge.required_checks`) is known, GitHub reports the PR mergeable and `unstable`, and no `reviewer-recommend-close` or `reviewer-handoff` verdict is on it; budget resets after grace; auto-merge reconsiders on the next tick because no persisted hold state is kept; the stall fallback lifts its own `needs-human` (stall ledger `needs-human`) once the hive's reviewer adjudication opens with `Reviewer adjudication: DE-ESCALATE` or `REPAIR` on the current head, every required check is green, `reviewer-passed` is on the PR, no `reviewer-recommend-close` or `reviewer-handoff` verdict or hold is on it, the park reason is `label:needs-human` or a red check outside branch protection (`check-failing:` / `ci-failed-run:`), repository writes are not paused, and `needs-human` was not labeled again after the fallback's own labeling (by anyone, including an agent through the label relay; the marker is honoured only in a review from a reviewer-role lane, and `src/policies/reviewer-lane.md` must keep it as the review body's first line, pinned by a test; `src/pkg/dashboard/stage_tracker_stall_fallback_lift.go`); the supersession sweep removes only the `needs-human` it applied itself (label timeline actor is a hive account) when it takes a hive PR's resolution over
 
-The simple workflow also takes back the `needs-human` it added itself (stall ledger reason `workers could not move this`) without an adjudication, once the worker's report no longer stands on the head, or says nothing is left to change and nothing blocks the head, and every check seen on it passed — but only for the outcomes a green head answers (`no_work_needed`, `unmoved`, `not_writable`); a `superseded` or `blocked` report keeps the label until a person decides — and only when nobody labeled it again or sent it to a human from the dashboard and no `hive/supersession-pending` is on it (`src/pkg/dashboard/simple_park_settled.go`).
+The simple workflow also takes back the `needs-human` it added itself (stall ledger reason `workers could not move this`) without an adjudication, once the worker's report no longer stands on the head, or says nothing is left to change and nothing blocks the head, and every check seen on it passed, or at once when the head it was about is gone — but only for the outcomes a green head answers (`no_work_needed`, `unmoved`, `not_writable`); a `superseded` or `blocked` report keeps the label until a person decides — and only when nobody labeled it again or sent it to a human from the dashboard and no `hive/supersession-pending` is on it (`src/pkg/dashboard/simple_park_settled.go`).
 
 **Configuration and implementation.** Fixed label (`src/pkg/escalation/escalation.go:405-475`, `src/pkg/escalation/escalation.go:1190-1210`)
 

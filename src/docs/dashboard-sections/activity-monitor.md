@@ -463,7 +463,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   | An issue parked for direction | *The issue is parked for your direction.* |
   | A blocked issue | what it waits for, in the hive's own sentence (*Waiting for you: create the certificate.*) |
   | The issue the pull request closes is held, or the one it works on is parked | *The issue it closes is on hold: #N.* / *The issue it works on waits for a decision: #N.* |
-  | `needs-human` put on by a person | *Somebody marked it needs-human.* |
+  | `needs-human` | who put it on: *The hive's loop guard marked it needs-human: workers could not move it.* / *The hive's adjudicator handed it to a person.* / *One of the hive's agents marked it needs-human.* / *sam marked it needs-human.*, and *It is marked needs-human.* until the hive has read who ([#28265](https://github.com/hivecommons/hive/issues/28265)) |
   | The commit sign-off check (`hive-signoff-attribution`) | *The commit sign-off check needs your call.* |
   | A review with no usable verdict (`review-gate:*`) | *The review left no verdict the hive can use.* |
   | A filed-for-help park | *Its issue was filed for outside help.* |
@@ -478,6 +478,8 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
 
   A head that cannot merge (it conflicts, a check is red, or its review asked for changes) never offers **Approve and merge**;
   when it asks at all it reads *PR in progress · stuck: needs you*.
+  A pull request the loop guard parked on an earlier commit asks nothing while its new head is rebased, fixed, checked or reviewed.
+  If the label is still on when that review is finished, it asks then ([#28265](https://github.com/hivecommons/hive/issues/28265)).
   When the review's question names one other person, the pill is a grey *Waiting for sam* with nothing to press;
   that person sees the ask, and so does everybody once three days have passed.
   A browser signed in without a GitHub login sees the ask too.
@@ -973,8 +975,13 @@ When a webhook prompts the hive to reread the item, that reading refreshes its o
 The hive saves it to its data volume (`/data/activity-monitor-board.json`) at most every 10 seconds (`dashboard.stage_tracker.board_save_interval_s`), with the time each fact was read.
 The limits above apply to that true age, so after a short restart nearly every row shows its status at once.
 A row that named a connected worker (one fixing or reviewing it, and the issue it closes or that waits for it) is not saved, because the new process has heard from no worker yet.
-A row past a limit, or not on the saved board, reads "checking" and is read from GitHub again right away, 4 at a time (`dashboard.stage_tracker.restart_refresh_parallel`): rows that wait for you, in Review or in the merge queue first.
+A row past a limit, or not on the saved board, reads "checking" and is read from GitHub again right away, 4 at a time (`dashboard.stage_tracker.restart_refresh_parallel`): the most urgent first.
+The merge queue goes with the rows that wait for you, then Review, then CI, then the rest, and a read the hive's own budget guards hold back is asked for again.
 This does not wait for the first listing, which takes minutes.
+Each row is replaced on its own when its data arrives: a webhook, its own re-read, or its repository's part of the listing.
+Until then it stays as restored, carries `restored_from`, and its hover says when it was last read, unless the row asks something, is held or is blocked ([#28250](https://github.com/hivecommons/hive/issues/28250)).
+A pull request a listing names keeps its restored status until its checks are read, unless its head, title, labels or draft state changed.
+An issue shows its pull request's state as soon as every open one of its pull requests was read, unless the issue asks something itself or its own facts are past their limit.
 A press on a saved row's button is decided on what GitHub says then, and the hive itself acts on no saved row.
 Without a usable saved board, or when all of it is past the limits, one line above the table in place of the health counts says "The hive restarted at HH:MM and is reading the board again.";
 rows not read yet then carry `unread`, show their stage alone and offer no decision.

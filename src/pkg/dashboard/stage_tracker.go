@@ -541,6 +541,9 @@ type StageTrackerItem struct {
 	// it drops the needs-triage chip and the triage question on a trusted
 	// author's issue (hivecommons/hive#13298).
 	authorTrusted bool
+	// needsHumanMark is who put needs-human on the row, nil while unread
+	// (stage_tracker_needs_human_mark.go).
+	needsHumanMark *needsHumanMark
 	// fromSavedBoard: the row is the previous process's, shown until this one
 	// has read it (stage_tracker_saved_board.go).
 	fromSavedBoard bool

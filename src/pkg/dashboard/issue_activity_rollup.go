@@ -55,6 +55,10 @@ type IssueActivityRollup struct {
 	// JourneySince is from when on every issue's Merged and Stage are stamped;
 	// before it they may be missing. Zero until the first stamp.
 	JourneySince time.Time `json:"journey_since,omitzero"`
+	// Fill is, per lower-cased repository, the listing page the background
+	// fill reads next (fillIssueActivity), or issueActivityFilled. It is on
+	// disk so that a restart goes on where the last process stopped.
+	Fill map[string]int `json:"fill,omitempty"`
 	// Issues is keyed by ghpkg.IssueActivityKey.
 	Issues map[string]ghpkg.IssueActivity `json:"issues"`
 }
@@ -104,7 +108,46 @@ func loadIssueActivityRollup(path string) IssueActivityRollup {
 	if f.Issues == nil {
 		f.Issues = map[string]ghpkg.IssueActivity{}
 	}
+	f.coverOlderReads()
 	return f
+}
+
+// coverOlderReads gives the reads of earlier versions, which did not note what
+// they covered, their coverage (hivecommons/hive#28271). They read every hour
+// too, each back over days, so together they hold every issue since the first
+// of them. Only the last lookback is claimed: a repository added later was read
+// that far back, and no further.
+func (r *IssueActivityRollup) coverOlderReads() {
+	if r.Since.IsZero() || r.FetchedAt.IsZero() {
+		return
+	}
+	first := r.Since.Add(issueActivityLookback)
+	reach := func(last time.Time) time.Time {
+		if since := last.Add(-issueActivityLookback); since.After(first) {
+			return since
+		}
+		return first
+	}
+	if len(r.Covered) == 0 {
+		r.Covered = map[string]IssueActivityCoverage{}
+		for _, repo := range r.Repos {
+			r.Covered[strings.ToLower(repo)] = IssueActivityCoverage{Since: reach(r.FetchedAt).UTC(), At: r.FetchedAt.UTC()}
+		}
+		return
+	}
+	if r.JourneySince.IsZero() {
+		return
+	}
+	// The first version that noted coverage began it at its own first read. The
+	// first stamp was made in that read; it continued the older ones unless
+	// coverage has started again since.
+	noted := r.JourneySince.Add(ghpkg.IssuePRHistoryRetention())
+	for key, c := range r.Covered {
+		if since := reach(noted); c.Since.Before(noted) && since.Before(c.Since) {
+			c.Since = since.UTC()
+			r.Covered[key] = c
+		}
+	}
 }
 
 // mergeIssueActivity folds a fresh fetch into the rollup: newer records win
@@ -154,10 +197,11 @@ func saveIssueActivityRollup(path string, r IssueActivityRollup) error {
 }
 
 // issueActivityDue reports whether the rollup at path is old enough to
-// refresh.
+// refresh, or was last written by a version that did not know the fill: such a
+// hive reads at once after its upgrade.
 func issueActivityDue(path string, now time.Time) bool {
 	r := loadIssueActivityRollup(path)
-	return r.FetchedAt.IsZero() || now.Sub(r.FetchedAt) >= issueActivityRefresh
+	return r.FetchedAt.IsZero() || len(r.Fill) == 0 || now.Sub(r.FetchedAt) >= issueActivityRefresh
 }
 
 // collectIssueActivity refreshes the durable issue rollup from GitHub for
@@ -173,6 +217,7 @@ func (mc *MetricsCollector) collectIssueActivity(ctx context.Context) {
 	path := mc.issueActivityPath()
 	now := time.Now()
 	if !issueActivityDue(path, now) {
+		mc.fillIssueActivity(ctx, gh.MoreIssueActivity, repos, now)
 		return
 	}
 	since := now.Add(-issueActivityLookback)
@@ -196,13 +241,81 @@ func (mc *MetricsCollector) collectIssueActivity(ctx context.Context) {
 		return
 	}
 	r := mergeIssueActivity(loadIssueActivityRollup(path), fetched, covered, now)
-	r.Covered = coverIssueActivity(r.Covered, listings, repos, now)
+	before := r.Covered
+	r.Covered = coverIssueActivity(before, listings, repos, now)
+	r.Fill = planIssueActivityFill(r.Fill, before, listings, repos)
 	mc.stampIssueJourneys(&r, now)
 	if err := saveIssueActivityRollup(path, r); err != nil {
 		mc.logger.Warn("issue activity rollup not saved", "path", path, "error", err)
 		return
 	}
 	mc.logger.Info("issue activity rollup refreshed", "repos", len(covered), "fetched", len(fetched), "known", len(r.Issues))
+}
+
+// issueActivityFilled marks a repository whose listing was read to its end.
+const issueActivityFilled = -1
+
+// planIssueActivityFill notes, for each listing the page cap cut short, where
+// the background fill goes on. A repository read to its end once needs no
+// other fill: the hourly reads continue it. A gap in those starts it again.
+func planIssueActivityFill(prev map[string]int, before map[string]IssueActivityCoverage, listings []ghpkg.IssueActivityListing, configured []string) map[string]int {
+	out := map[string]int{}
+	for _, repo := range configured {
+		if page, ok := prev[strings.ToLower(repo)]; ok {
+			out[strings.ToLower(repo)] = page
+		}
+	}
+	for _, l := range listings {
+		key := strings.ToLower(l.Repo)
+		if l.NextPage == 0 {
+			out[key] = issueActivityFilled
+			continue
+		}
+		c, known := before[key]
+		if gap := known && l.CompleteSince.After(c.At); out[key] == 0 || gap {
+			out[key] = l.NextPage
+		}
+	}
+	return out
+}
+
+// fillIssueActivity reads a few more pages of one repository whose listing the
+// page cap cut short, between two hourly reads. It completes the records of an
+// earlier version, which name no producer and no close reason, and the first
+// days of a busy repository. Nothing waits for it: the chart draws what is on
+// record. A failed read leaves the page for the next pass.
+func (mc *MetricsCollector) fillIssueActivity(ctx context.Context, more func(context.Context, string, time.Time, int) (ghpkg.IssueActivityListing, error), repos []string, now time.Time) {
+	path := mc.issueActivityPath()
+	r := loadIssueActivityRollup(path)
+	for _, repo := range repos {
+		key := strings.ToLower(repo)
+		if r.Fill[key] <= 0 {
+			continue
+		}
+		since := now.Add(-issueActivityLookback)
+		got, err := more(ctx, repo, since, r.Fill[key])
+		if err != nil {
+			mc.logger.Warn("issue activity fill skipped", "repo", repo, "page", r.Fill[key], "error", err)
+			return
+		}
+		fetchedAt, read := r.FetchedAt, r.Repos
+		r = mergeIssueActivity(r, got.Issues, read, now)
+		r.FetchedAt = fetchedAt // the hourly read keeps its own clock
+		if r.Fill[key] = got.NextPage; got.NextPage == 0 {
+			r.Fill[key] = issueActivityFilled
+			if c, ok := r.Covered[key]; ok && since.Before(c.Since) {
+				c.Since = since.UTC()
+				r.Covered[key] = c
+			}
+		}
+		mc.stampIssueJourneys(&r, now)
+		if err := saveIssueActivityRollup(path, r); err != nil {
+			mc.logger.Warn("issue activity rollup not saved", "path", path, "error", err)
+			return
+		}
+		mc.logger.Info("issue activity fill", "repo", repo, "fetched", len(got.Issues), "next_page", r.Fill[key])
+		return
+	}
 }
 
 // issueJourney is what the hive's shorter-lived records say about one issue.

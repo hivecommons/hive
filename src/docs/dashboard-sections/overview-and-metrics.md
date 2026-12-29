@@ -293,7 +293,7 @@ How many pull requests were opened, merged and closed over a chosen time window,
 - **Copy link** copies the address of the chart with its filters. **Download SVG** saves the picture with counts and category names only: it counts repositories and does not name them.
 - Up to five issues are listed instead of drawn. On a narrow screen the same numbers are a list of bars, and **Show as a table** lists them all.
 
-The card says so when Hive's records do not reach back to the start of the chosen time. Hive reads the issue record once an hour and starts it with up to 42 days of history, less on a very busy repository. It keeps the link from an issue to its pull requests and stages from 14 days before the first reading on.
+The chart is drawn from records on disk, so it is there right after a restart. The card says so when those records do not reach back to the start of the chosen time. Hive reads the issue record from GitHub once an hour, with up to 42 days of history the first time. On a very busy repository one read does not reach that far, so Hive goes on in the background, a few pages every 5 minutes. Older records may not say who filed an issue or why it closed: those issues have bands of their own until the background read has completed them. The link from an issue to its pull requests and stages is kept from 14 days before the first reading on.
 
 **What it is good for.** Watch it over a week. If merged stays well below opened, work is piling up in review.
 
