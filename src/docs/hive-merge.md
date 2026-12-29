@@ -1768,7 +1768,7 @@ later passes it. Its priority class does not count while that lasts, so two
 priority items cannot keep the slot between them; a priority item that has not
 yielded still leads. A new head clears that. The order among
 ready members is one comparator (`preparationTicketLess` in
-`automerge_merge_train_front.go`), the priority class first, then the oldest
+`automerge_merge_train_front.go`), the priority class first, then the one ready longest at its current head, then the oldest
 pull request, then arrival, then the lowest number. The priority class is
 one call site, `mergeTrainPriorityClass`: a pull request that is a priority
 item under `hub.priority_items` (starred by a user whose role counts,
