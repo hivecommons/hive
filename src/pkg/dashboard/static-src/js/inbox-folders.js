@@ -188,11 +188,12 @@
     let _inboxReadingKey = '';
     function inboxOpenReading(src, id) {
       _inboxReadingKey = src + '/' + id;
-      renderInbox();
-      // The pane starts beside the first item: shown if that is off screen.
+      // Opening an item reads it, like every mail client. Marking it draws
+      // the Inbox, so a click draws it once.
+      if (!(typeof inboxMailMarkRead === 'function' && inboxMailMarkRead(src, id))) renderInbox();
+      // The pane stays beside the rows on screen (css/inbox.css); on a phone
+      // it takes the list's place, and is shown if that is off screen.
       if (typeof sectionReveal === 'function') sectionReveal(document.getElementById('inbox-reading'));
-      // Opening an item reads it, like every mail client.
-      if (typeof inboxMailMarkRead === 'function') inboxMailMarkRead(src, id);
       const cached = _inboxContent[_inboxReadingKey];
       if (!cached || cached.error) inboxLoadContent(src, id);
     }

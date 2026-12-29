@@ -1227,10 +1227,12 @@
       html += '<div id="kb-effective-panel" class="kb-effective"></div>';
       html += '<div id="kb-advisor-panel" class="kb-effective"></div>';
       const paint = () => {
+        const list = document.getElementById('kb-fact-list');
         panel.innerHTML = html;
-        // The facts already loaded stand in until the reload below answers, so
-        // the list is never empty and keeps its scroll position.
-        if (!_kbGraphView && _kbFacts.length) renderKnowledgeFacts();
+        // The list already drawn stays, with its rows, until the reload below
+        // answers: it is never empty, and never at placeholder height.
+        const fresh = document.getElementById('kb-fact-list');
+        if (list && fresh && fresh !== list && typeof fresh.replaceWith === 'function') fresh.replaceWith(list);
       };
       if (typeof sectionPaintKeep === 'function') sectionPaintKeep(panel, paint); else paint();
       renderKbEffective();
@@ -1516,7 +1518,9 @@
         html += '<span> Page ' + (Math.floor(_kbPageOffset / _kbPageSize) + 1) + ' </span>';
         html += '<button class="hv-btn btn-secondary btn-sm" data-action="kbNextPage"' + (!hasNext ? ' disabled' : '') + '>Next</button></div>';
       }
-      el.innerHTML = html;
+      // Row by row on its key, so a kept row keeps its height (see morphAlignKeys).
+      if (typeof morphInnerHtml === 'function' && typeof el.cloneNode === 'function') morphInnerHtml(el, html);
+      else el.innerHTML = html;
     }
 
     function kbIsAutoMemory(f) {

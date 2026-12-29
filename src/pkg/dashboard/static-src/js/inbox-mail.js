@@ -93,9 +93,12 @@
       if (onDone) onDone(true);
       fetchInbox();
     }
+    // True when it marked the item, and so has drawn the Inbox already.
     function inboxMailMarkRead(src, id) {
       const it = inboxFind(src, id);
-      if (it && it.read === false) inboxMailSetState([src + '/' + id], { read: true });
+      if (!it || it.read !== false || !inboxMailCanWrite()) return false;
+      inboxMailSetState([src + '/' + id], { read: true });
+      return true;
     }
     function inboxMailFlag(src, id) {
       if (!inboxMailCanWrite()) return;

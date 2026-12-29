@@ -6411,6 +6411,8 @@
     .inbox-toolbar .hv-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
     .inbox-toggle { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .inbox-list { max-height: none; }
+    .inbox-item { contain-intrinsic-size: auto 170px; }
+    #inbox-section .dash-card-body:not(.collapsed) { overflow: clip; }
     .inbox-item { cursor: default; position: relative; }
     .inbox-item-focus { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r); }
     .inbox-check { display: flex; align-items: flex-start; padding-top: var(--sp-1); }
@@ -6561,6 +6563,10 @@
     .inbox-mail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 3; grid-row: 2; }
     .inbox-mail.no-rail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 2; }
     .inbox-reading { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); }
+    @media (min-width: 721px) {
+      .inbox-reading { position: sticky; top: calc(var(--navbar-sticky-height) + var(--sp-2)); max-height: calc(100svh - var(--navbar-sticky-height) - var(--sp-9)); overflow-y: auto; }
+      html.hive-sec-sized #inbox-section .inbox-reading { top: var(--sp-2); max-height: calc(var(--sec-h) - var(--sp-9)); }
+    }
     .inbox-reading-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
     .inbox-reading-title-label { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
     .inbox-reading-item { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
@@ -48514,12 +48520,44 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const bar = Array.from(from.childNodes).find(isResizeBar);
       const fromKids = Array.from(from.childNodes).filter(k => k !== bar);
       const toKids = Array.from(to.childNodes);
+      if (typeof morphAlignKeys === 'function') morphAlignKeys(from, fromKids, toKids);
       const n = Math.max(fromKids.length, toKids.length);
       for (let i = 0; i < n; i++) {
         const f = fromKids[i], t = toKids[i];
         if (!t) { f.remove(); continue; }
         if (!f) { if (bar) from.insertBefore(t, bar); else from.appendChild(t); continue; }
         morphDomNode(f, t);
+      }
+    }
+
+    // Rows that name an item (an Inbox item, a Knowledge fact) are patched
+    // from their own row, not from whichever stands at the same place. A row
+    // that uses content-visibility must stay the same element: the height the
+    // browser remembers for it belongs to the element, and a new one falls back
+    // to its placeholder, which shortens the list and pulls its scroll position
+    // back (hivecommons/hive#27798). Rearranges fromKids to stand where toKids
+    // wants them.
+    function morphKey(node) {
+      if (!node || node.nodeType !== 1) return '';
+      const inbox = node.getAttribute('data-inbox-key');
+      if (inbox) return 'inbox ' + inbox;
+      return (' ' + (node.getAttribute('class') || '') + ' ').indexOf(' kb-fact-item ') >= 0 && node.getAttribute('data-arg0') ? 'fact ' + node.getAttribute('data-arg0') + ' ' + (node.getAttribute('data-arg1') || '') : '';
+    }
+    function morphAlignKeys(from, fromKids, toKids) {
+      if (!fromKids.some(morphKey) || !toKids.some(morphKey)) return;
+      const wanted = new Set(toKids.map(morphKey).filter(Boolean));
+      for (let i = 0; i < toKids.length; i++) {
+        const key = morphKey(toKids[i]), have = fromKids[i], haveKey = morphKey(have);
+        if (key === haveKey) continue;
+        // This row is gone: taken out, so the rows after it need not move.
+        if (key && haveKey && !wanted.has(haveKey)) { have.remove(); fromKids.splice(i, 1); i--; continue; }
+        const at = key ? fromKids.findIndex((k, j) => j > i && morphKey(k) === key) : -1;
+        // A place held by a row that is still wanted, or by one that is not
+        // this one, is never patched into another row.
+        if (at < 0 && !key && !wanted.has(haveKey)) continue;
+        const node = at >= 0 ? fromKids.splice(at, 1)[0] : toKids[i].cloneNode(false);
+        if (have) from.insertBefore(node, have); else from.appendChild(node);
+        fromKids.splice(i, 0, node);
       }
     }
 
@@ -67216,10 +67254,12 @@ function burnAreaChart() {
       html += '<div id="kb-effective-panel" class="kb-effective"></div>';
       html += '<div id="kb-advisor-panel" class="kb-effective"></div>';
       const paint = () => {
+        const list = document.getElementById('kb-fact-list');
         panel.innerHTML = html;
-        // The facts already loaded stand in until the reload below answers, so
-        // the list is never empty and keeps its scroll position.
-        if (!_kbGraphView && _kbFacts.length) renderKnowledgeFacts();
+        // The list already drawn stays, with its rows, until the reload below
+        // answers: it is never empty, and never at placeholder height.
+        const fresh = document.getElementById('kb-fact-list');
+        if (list && fresh && fresh !== list && typeof fresh.replaceWith === 'function') fresh.replaceWith(list);
       };
       if (typeof sectionPaintKeep === 'function') sectionPaintKeep(panel, paint); else paint();
       renderKbEffective();
@@ -67505,7 +67545,9 @@ function burnAreaChart() {
         html += '<span> Page ' + (Math.floor(_kbPageOffset / _kbPageSize) + 1) + ' </span>';
         html += '<button class="hv-btn btn-secondary btn-sm" data-action="kbNextPage"' + (!hasNext ? ' disabled' : '') + '>Next</button></div>';
       }
-      el.innerHTML = html;
+      // Row by row on its key, so a kept row keeps its height (see morphAlignKeys).
+      if (typeof morphInnerHtml === 'function' && typeof el.cloneNode === 'function') morphInnerHtml(el, html);
+      else el.innerHTML = html;
     }
 
     function kbIsAutoMemory(f) {
@@ -70281,13 +70323,17 @@ function burnAreaChart() {
       }
     }
 
-    // The reader's place in the message list across a re-render: the list's
-    // own scroll position and its rows' positions on screen, plus the scroll
-    // position around it for when an open item covers the list (phones).
+    // The reader's place in the message list across a re-render. The list
+    // scrolls with its section (or with the page, where sections have no fixed
+    // height). A re-render that made the content shorter for a moment had its
+    // scroll position pulled back by the browser: new rows start at their
+    // content-visibility placeholder height, less than half of a real row
+    // (hivecommons/hive#27798). Rows are patched in place now, and whatever is
+    // still lost is put back here, before the frame is painted.
     let _inboxPlace = null;
     let _inboxPlaceView = '';
-    // Which list is shown. Another folder, search or order is another list,
-    // and starts at its top.
+    // Which list is shown: rows are only followed within the same one, not to
+    // where another folder, search or order puts them.
     function inboxPlaceView() {
       return JSON.stringify([
         typeof _inboxFolderSel !== 'undefined' ? _inboxFolderSel : '',
@@ -70302,36 +70348,32 @@ function burnAreaChart() {
     }
     function inboxKeepPlace(panel, render) {
       const sec = typeof sectionScrollerOf === 'function' ? sectionScrollerOf(panel) : null;
+      const pos = () => (sec ? sec.scrollTop : window.scrollY);
+      const top = () => (sec ? sec.getBoundingClientRect().top : 0);
+      const scrollBy = d => { if (Math.abs(d) >= 1) { if (typeof sectionScrollBy === 'function') sectionScrollBy(panel, d); else window.scrollBy(0, d); } };
       const before = inboxPlaceList(panel);
       if (before) {
-        const box = before.getBoundingClientRect();
-        _inboxPlace = { view: _inboxPlaceView, top: before.scrollTop, around: sec ? sec.scrollTop : window.scrollY, covered: false,
+        const y = top(), end = y + (sec ? sec.clientHeight : window.innerHeight);
+        _inboxPlace = { view: _inboxPlaceView, at: pos(), covered: false,
           rows: Array.from(before.querySelectorAll('[data-inbox-key]')).map(el => ({ key: el.getAttribute('data-inbox-key'), r: el.getBoundingClientRect() }))
-            .filter(x => x.r.bottom > box.top && x.r.top < box.bottom).map(x => ({ key: x.key, off: x.r.top - box.top })) };
+            .filter(x => x.r.bottom > y && x.r.top < end).map(x => ({ key: x.key, off: x.r.top - y })) };
       }
       render();
       _inboxPlaceView = inboxPlaceView();
       const place = _inboxPlace, list = inboxPlaceList(panel);
       if (!place) return;
+      // On a phone an open item covers the list: the place is kept for when
+      // it is closed.
       if (!list) { place.covered = true; return; }
-      const same = place.view === _inboxPlaceView;
-      list.scrollTop = same ? place.top : 0;
-      // Rows that arrived or left above: the first row still listed goes back
-      // to where it was. A list at its top stays there and shows new items.
-      if (same && place.top > 0) {
-        const now = new Map(Array.from(list.querySelectorAll('[data-inbox-key]')).map(el => [el.getAttribute('data-inbox-key'), el]));
-        const row = place.rows.find(x => now.has(x.key));
-        if (row) {
-          const delta = now.get(row.key).getBoundingClientRect().top - list.getBoundingClientRect().top - row.off;
-          if (Math.abs(delta) >= 1) list.scrollTop += delta;
-        }
-      }
-      // The item that covered the list was closed: back to where it was opened.
-      if (place.covered) {
-        if (sec) sectionScrollBy(panel, place.around - sec.scrollTop);
-        else window.scrollTo(window.scrollX, place.around);
-      }
       _inboxPlace = null;
+      if (!(place.at > 0)) { if (place.covered) scrollBy(-pos()); return; }
+      scrollBy(place.at - pos());
+      if (place.view !== _inboxPlaceView) return;
+      // Rows that arrived, left or changed height above: the first row that
+      // was on screen and is still listed goes back to where it was.
+      const now = new Map(Array.from(list.querySelectorAll('[data-inbox-key]')).map(el => [el.getAttribute('data-inbox-key'), el]));
+      const row = place.rows.find(x => now.has(x.key));
+      if (row) scrollBy(now.get(row.key).getBoundingClientRect().top - top() - row.off);
     }
 
     function renderInbox() {
@@ -70410,10 +70452,12 @@ function burnAreaChart() {
         const inner = mailMain !== null ? mailMain : inboxListHtml(shown);
         html += typeof inboxMailShellHtml === 'function' ? inboxMailShellHtml(inner) : inner;
       }
-      // Patched in place, not replaced: the message list is a scroll box of
-      // its own, and a new one would start at its top on every selection.
+      // Patched in place, not replaced, row by row on its key: a kept row has
+      // the height the browser remembers for it, a new one only a placeholder.
+      // A refresh that changes nothing does not touch the page.
+      if (panel._inboxHtml === html && panel.querySelector && panel.querySelector('.inbox-toolbar')) { inboxApplyFocus(panel); return; }
       const paint = () => {
-        if (typeof morphInnerHtml === 'function' && typeof panel.cloneNode === 'function') morphInnerHtml(panel, html);
+        if (typeof morphInnerHtml === 'function' && typeof panel.cloneNode === 'function') { morphInnerHtml(panel, html); panel._inboxHtml = html; }
         else panel.innerHTML = html;
       };
       const redraw = () => inboxPreserveAudio(panel, typeof inboxNoteKeepFocus === 'function' ? () => inboxNoteKeepFocus(paint) : paint);
@@ -71495,11 +71539,12 @@ function burnAreaChart() {
     let _inboxReadingKey = '';
     function inboxOpenReading(src, id) {
       _inboxReadingKey = src + '/' + id;
-      renderInbox();
-      // The pane starts beside the first item: shown if that is off screen.
+      // Opening an item reads it, like every mail client. Marking it draws
+      // the Inbox, so a click draws it once.
+      if (!(typeof inboxMailMarkRead === 'function' && inboxMailMarkRead(src, id))) renderInbox();
+      // The pane stays beside the rows on screen (css/inbox.css); on a phone
+      // it takes the list's place, and is shown if that is off screen.
       if (typeof sectionReveal === 'function') sectionReveal(document.getElementById('inbox-reading'));
-      // Opening an item reads it, like every mail client.
-      if (typeof inboxMailMarkRead === 'function') inboxMailMarkRead(src, id);
       const cached = _inboxContent[_inboxReadingKey];
       if (!cached || cached.error) inboxLoadContent(src, id);
     }
@@ -72235,9 +72280,12 @@ function burnAreaChart() {
       if (onDone) onDone(true);
       fetchInbox();
     }
+    // True when it marked the item, and so has drawn the Inbox already.
     function inboxMailMarkRead(src, id) {
       const it = inboxFind(src, id);
-      if (it && it.read === false) inboxMailSetState([src + '/' + id], { read: true });
+      if (!it || it.read !== false || !inboxMailCanWrite()) return false;
+      inboxMailSetState([src + '/' + id], { read: true });
+      return true;
     }
     function inboxMailFlag(src, id) {
       if (!inboxMailCanWrite()) return;

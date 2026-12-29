@@ -1,11 +1,15 @@
 // A click inside a dashboard section never moves its scroll position
 // (hivecommons/hive#27798).
 //
-// Selecting an item in a scrolled Inbox re-rendered the panel with innerHTML:
-// the message list, a scroll box of its own, was replaced by a new one that
-// starts at its top. The code is lifted out of the generated index.html and
-// run against a small DOM with just enough layout: boxes that scroll and clamp,
-// and rows of a known height.
+// Selecting an item in a scrolled Inbox re-rendered the panel with innerHTML.
+// Every row became a new element, and a new row that uses content-visibility
+// stands at its placeholder height until it is drawn. Measured in Chrome: rows
+// of 153 to 197px at 80px shortened the section from 2177 to 1555px, and the
+// browser pulled its scroll position from 1418 back to 995. The code is lifted
+// out of the generated index.html and run against a small DOM with just enough
+// layout: boxes that scroll and clamp, and rows that are at placeholder height
+// until they have been painted once. That layout is a model: the real clamp
+// needs a browser.
 // Run: node --test src/pkg/dashboard/section_click_keeps_scroll.test.js
 const test = require('node:test');
 const assert = require('node:assert');
@@ -33,7 +37,7 @@ const between = (head, tail) => {
 const escapeHtml = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // ---- a small DOM -----------------------------------------------------------
-const LIST_H = 500, ROW_H = 100, EXPANDED_H = 180, SECTION_H = 640, SECTION_TOP = 100, HEAD_H = 60;
+const LIST_H = 500, PLACEHOLDER_H = 80, ROW_H = 170, EXPANDED_H = 250, SECTION_H = 640, SECTION_TOP = 100, HEAD_H = 60;
 const VOID = ['INPUT', 'IMG', 'BR'];
 const layout = { phone: false };
 class Node {
@@ -55,7 +59,7 @@ class Node {
   insertBefore(n, ref) { this.adopt(n); this.childNodes.splice(this.childNodes.indexOf(ref), 0, n); return n; }
   remove() { const p = this.parentElement; if (p) { p.childNodes.splice(p.childNodes.indexOf(this), 1); this.parentElement = null; } }
   replaceWith(n) { const p = this.parentElement; p.insertBefore(n, this); this.remove(); }
-  cloneNode() { const c = new Node(1, this.tagName); Object.assign(c.attrs, this.attrs); return c; }
+  cloneNode() { if (this.nodeType === 3) return new Node(3, undefined, this.nodeValue); const c = new Node(1, this.tagName); Object.assign(c.attrs, this.attrs); return c; }
   get textContent() { return this.nodeType === 3 ? this.nodeValue : this.childNodes.map(n => n.textContent).join(''); }
   get innerHTML() { return this.childNodes.map(n => n.outerHTML).join(''); }
   get outerHTML() {
@@ -103,15 +107,15 @@ class Node {
   focus() {}
   // layout
   get shown() { return this.isConnected && !(layout.phone && this.closest('.inbox-mail-main') && this.closest('.has-reading')); }
-  get clientHeight() { return this.classList.contains('kb-fact-list') ? LIST_H : this.id === 'inbox-section' ? SECTION_H : this.height; }
+  get clientHeight() { return this.classList.contains('kb-fact-list') && !this.classList.contains('inbox-list') ? LIST_H : this.id === 'inbox-section' ? SECTION_H : this.height; }
   get height() {
     if (!this.shown) return 0;
-    if (this.classList.contains('kb-fact-item')) return this.hasAttribute('data-open') ? EXPANDED_H : ROW_H;
+    if (this.classList.contains('kb-fact-item')) return !this._painted ? PLACEHOLDER_H : this.hasAttribute('data-open') ? EXPANDED_H : ROW_H;
     if (this.id === 'inbox-reading') return 300;
     return this.children.reduce((n, c) => n + c.height, 0);
   }
   get scrollHeight() {
-    if (this.id === 'inbox-section') return HEAD_H + (this.querySelectorAll('.inbox-list').some(l => l.shown) ? 1200 : SECTION_H);
+    if (this.id === 'inbox-section') return HEAD_H + (this.querySelectorAll('.inbox-list').filter(l => l.shown).map(l => l.height)[0] || SECTION_H);
     return this.children.reduce((n, c) => n + c.height, 0);
   }
   get scrollTop() { this._top = Math.max(0, Math.min(this._top, this.scrollHeight - this.clientHeight)); return this._top; }
@@ -125,7 +129,9 @@ class Node {
       for (const c of list.children) { if (c === this) break; top += c.height; }
     } else if (this.id === 'inbox-section') top = SECTION_TOP;
     else top = SECTION_TOP + HEAD_H - (this.closest('#inbox-section') || { scrollTop: 0 }).scrollTop;
-    const h = this.classList.contains('kb-fact-list') || this.id === 'inbox-section' ? this.clientHeight : this.height;
+    // position: sticky, beside the list
+    if (this.id === 'inbox-reading' && !layout.phone) top = Math.max(top, SECTION_TOP);
+    const h = (this.classList.contains('kb-fact-list') && !this.classList.contains('inbox-list')) || this.id === 'inbox-section' ? this.clientHeight : this.height;
     return { top, bottom: top + h, height: h, left: 0, width: 800 };
   }
 }
@@ -140,7 +146,7 @@ const CSSStub = { escape: s => String(s).replace(/[^\w-]/g, '\\$&') };
 
 // ---- the Inbox, with its real render, list and reading pane ----------------
 const INBOX_FNS = ['renderInbox', 'inboxPreserveAudio', 'inboxToggleSelect', 'inboxToggleSummary', 'inboxShownItems', 'inboxPruneSelection', 'inboxItemKey', 'inboxKeyRef', 'inboxFind',
-  'inboxOpenReading', 'inboxCloseReading', 'inboxMailShellHtml', 'inboxApplyFocus', 'morphDomNode', 'morphDomAttributes', 'morphInnerHtml',
+  'inboxOpenReading', 'inboxCloseReading', 'inboxMailShellHtml', 'inboxApplyFocus', 'morphDomNode', 'morphDomAttributes', 'morphInnerHtml', 'morphKey', 'morphAlignKeys',
   'inboxPlaceView', 'inboxPlaceList', 'inboxKeepPlace'].filter(has);
 function inbox({ phone = false } = {}) {
   layout.phone = phone;
@@ -166,66 +172,98 @@ function inbox({ phone = false } = {}) {
     return { ${INBOX_FNS.concat(SIZE_NAMES).join(', ')}, folder: v => { _inboxFolderSel = v; } };`)(
     document, window, { now: () => now.t }, () => 1, CSSStub, escapeHtml, cache, content, () => {});
   api.renderInbox();
+  const paint = () => { root.querySelectorAll('.kb-fact-item').forEach(r => { r._painted = true; }); };
+  paint();
   const sec = root.querySelector('#inbox-section');
-  return { api, cache, sec, now, list: () => root.querySelector('.inbox-list'),
+  return { api, cache, sec, now, paint, rows: () => root.querySelectorAll('[data-inbox-key]'), list: () => root.querySelector('.inbox-list'),
     offset: key => root.querySelector('[data-inbox-key="' + key + '"]').getBoundingClientRect().top };
 }
 
 for (const [what, act] of [
-  ['ticking', h => h.api.inboxToggleSelect('plaud', 'n14')],
-  ['expanding', h => h.api.inboxToggleSummary('plaud', 'n14')],
-  ['opening', h => h.api.inboxOpenReading('plaud', 'n14')],
+  ['ticking', h => h.api.inboxToggleSelect('plaud', 'n38')],
+  ['expanding', h => h.api.inboxToggleSummary('plaud', 'n38')],
+  ['opening', h => h.api.inboxOpenReading('plaud', 'n38')],
 ]) {
-  test(what + ' an item in a scrolled Inbox leaves the list and the item where they are', () => {
+  test(what + ' an item in a scrolled Inbox leaves the section and the item where they are', () => {
     const h = inbox();
-    h.list().scrollTop = 1230;
-    h.sec.scrollTop = 40;
-    const before = h.offset('plaud/n14');
+    h.sec.scrollTop = 6000; // the end of the list, where a shorter list takes the position away
+    const at = h.sec.scrollTop, before = h.offset('plaud/n38'), rows = h.rows();
     act(h);
-    assert.strictEqual(h.list().scrollTop, 1230, 'the list went elsewhere');
-    assert.strictEqual(h.offset('plaud/n14'), before, 'the selected item moved on screen');
-    assert.strictEqual(h.sec.scrollTop, 40, 'the section went elsewhere');
-    // and once more: the second selection, and undoing the first
-    act(h);
-    assert.strictEqual(h.list().scrollTop, 1230);
-    assert.strictEqual(h.offset('plaud/n14'), before);
+    assert.strictEqual(h.sec.scrollTop, at, 'the section went elsewhere');
+    assert.strictEqual(h.offset('plaud/n38'), before, 'the selected item moved on screen');
+    assert.deepStrictEqual(h.rows().map((r, i) => r === rows[i]), rows.map(() => true), 'no row is replaced: a new one is at placeholder height');
+    h.paint();
+    act(h); // once more: undoing it, or opening it again
+    assert.strictEqual(h.sec.scrollTop, at);
+    assert.strictEqual(h.offset('plaud/n38'), before);
   });
 }
 
-test('items that arrive above the reader do not move the item they are on; a list at its top shows them', () => {
+test('one click draws the Inbox once, and a refresh that changes nothing not at all', () => {
   const h = inbox();
-  h.list().scrollTop = 1230;
-  const before = h.offset('plaud/n14');
-  h.cache.items.unshift({ source: 'plaud', id: 'new', title: 'New' });
+  let marked = 0, drawn = 0;
+  const open = new Function('renderInbox', 'inboxMailMarkRead', '_inboxContent', 'inboxLoadContent', "let _inboxReadingKey = '';\n" + fnSrc('inboxOpenReading') + '\nreturn inboxOpenReading;');
+  open(() => { drawn++; }, () => { marked++; return true; }, { 'plaud/a': {} }, () => {})('plaud', 'a');
+  assert.deepStrictEqual([marked, drawn], [1, 0], 'marking an unread item draws it');
+  open(() => { drawn++; }, () => false, { 'plaud/a': {} }, () => {})('plaud', 'a');
+  assert.strictEqual(drawn, 1, 'an item already read is drawn here');
+  const first = h.rows()[0], attrs = first.attrs;
+  let writes = 0;
+  first.setAttribute = (k, v) => { writes++; attrs[k] = v; };
+  first.replaceWith = () => { writes++; };
   h.api.renderInbox();
-  assert.strictEqual(h.offset('plaud/n14'), before);
-  assert.strictEqual(h.list().scrollTop, 1330);
-  h.list().scrollTop = 0;
-  h.cache.items.unshift({ source: 'plaud', id: 'newer', title: 'Newer' });
-  h.api.renderInbox();
-  assert.strictEqual(h.list().scrollTop, 0);
+  assert.strictEqual(writes, 0);
 });
 
-test('another folder is another list: it starts at its top', () => {
+test('items that arrive or leave above the reader do not move the item they are on; a section at its top shows them', () => {
   const h = inbox();
-  h.list().scrollTop = 1230;
-  h.api.folder('specs');
+  h.sec.scrollTop = 2500;
+  const key = 'plaud/n20', before = h.offset(key), node = h.rows()[20];
+  h.cache.items.unshift({ source: 'plaud', id: 'new', title: 'New' });
   h.api.renderInbox();
-  assert.strictEqual(h.list().scrollTop, 0);
+  assert.strictEqual(h.offset(key), before);
+  assert.strictEqual(h.rows()[21], node, 'its row is the same element');
+  h.cache.items.splice(3, 2);
+  h.api.renderInbox();
+  assert.strictEqual(h.offset(key), before);
+  assert.strictEqual(h.rows()[19], node);
+  h.sec.scrollTop = 0;
+  h.cache.items.unshift({ source: 'plaud', id: 'newer', title: 'Newer' });
+  h.api.renderInbox();
+  assert.strictEqual(h.sec.scrollTop, 0);
 });
 
 test('on a phone the open item covers the list; closing it returns to the same place', () => {
   const h = inbox({ phone: true });
-  h.list().scrollTop = 1230;
-  h.sec.scrollTop = 200;
+  h.sec.scrollTop = 2500;
   const before = h.offset('plaud/n14');
   h.api.inboxOpenReading('plaud', 'n14');
   assert.deepStrictEqual(h.list().getClientRects(), [], 'the list is covered');
-  h.list()._top = 0; // a box that is not drawn may lose its position
   h.api.renderInbox(); // the item's text arrived
   h.api.inboxCloseReading();
-  assert.strictEqual(h.list().scrollTop, 1230);
+  assert.strictEqual(h.sec.scrollTop, 2500);
   assert.strictEqual(h.offset('plaud/n14'), before);
+});
+
+test('rows that skip drawing off screen keep their height through a re-render', () => {
+  const css = (html.match(/<style[^>]*>[\s\S]*?<\/style>/g) || []).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = Array.from(css.matchAll(/([^{}]+)\{([^{}]*)\}/g), m => [m[1].trim(), m[2]]);
+  const auto = rules.filter(r => /content-visibility:\s*auto/.test(r[1]));
+  assert.deepStrictEqual(auto.map(r => r[0]), ['.kb-fact-item'], 'another list that uses content-visibility: auto must be patched by key (morphKey) and listed here');
+  // "auto" is what makes the browser use a drawn row's own height
+  const sizes = rules.filter(r => /contain-intrinsic-(size|height|block-size)/.test(r[1]));
+  assert.ok(sizes.length >= 2);
+  for (const [sel, body] of sizes) assert.match(body, /contain-intrinsic-(size|height|block-size):\s*auto \d+px/, sel);
+  // both lists that use the class are patched row by row
+  assert.match(fnSrc('renderInbox'), /morphInnerHtml\(panel, html\)/);
+  assert.match(fnSrc('renderKnowledgeFacts'), /morphInnerHtml\(el, html\)/);
+  const key = new Function(fnSrc('morphKey') + '\nreturn morphKey;')();
+  const row = a => Object.assign(new Node(1, 'DIV'), { attrs: a });
+  assert.ok(key(row({ class: 'kb-fact-item inbox-item', 'data-inbox-key': 'plaud/a' })));
+  assert.ok(key(row({ class: 'kb-fact-item', 'data-arg0': 'slug' })));
+  // the reading pane stays beside the rows, so opening one far down needs no scroll
+  assert.match(css, /\.inbox-reading \{ position: sticky;/);
+  assert.match(css, /#inbox-section \.dash-card-body:not\(\.collapsed\) \{ overflow: clip; \}/);
 });
 
 test('a click is not scrolling: a position the browser resets for the click\'s own redraw is undone', () => {

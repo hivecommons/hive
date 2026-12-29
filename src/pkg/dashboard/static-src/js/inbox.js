@@ -943,13 +943,17 @@
       }
     }
 
-    // The reader's place in the message list across a re-render: the list's
-    // own scroll position and its rows' positions on screen, plus the scroll
-    // position around it for when an open item covers the list (phones).
+    // The reader's place in the message list across a re-render. The list
+    // scrolls with its section (or with the page, where sections have no fixed
+    // height). A re-render that made the content shorter for a moment had its
+    // scroll position pulled back by the browser: new rows start at their
+    // content-visibility placeholder height, less than half of a real row
+    // (hivecommons/hive#27798). Rows are patched in place now, and whatever is
+    // still lost is put back here, before the frame is painted.
     let _inboxPlace = null;
     let _inboxPlaceView = '';
-    // Which list is shown. Another folder, search or order is another list,
-    // and starts at its top.
+    // Which list is shown: rows are only followed within the same one, not to
+    // where another folder, search or order puts them.
     function inboxPlaceView() {
       return JSON.stringify([
         typeof _inboxFolderSel !== 'undefined' ? _inboxFolderSel : '',
@@ -964,36 +968,32 @@
     }
     function inboxKeepPlace(panel, render) {
       const sec = typeof sectionScrollerOf === 'function' ? sectionScrollerOf(panel) : null;
+      const pos = () => (sec ? sec.scrollTop : window.scrollY);
+      const top = () => (sec ? sec.getBoundingClientRect().top : 0);
+      const scrollBy = d => { if (Math.abs(d) >= 1) { if (typeof sectionScrollBy === 'function') sectionScrollBy(panel, d); else window.scrollBy(0, d); } };
       const before = inboxPlaceList(panel);
       if (before) {
-        const box = before.getBoundingClientRect();
-        _inboxPlace = { view: _inboxPlaceView, top: before.scrollTop, around: sec ? sec.scrollTop : window.scrollY, covered: false,
+        const y = top(), end = y + (sec ? sec.clientHeight : window.innerHeight);
+        _inboxPlace = { view: _inboxPlaceView, at: pos(), covered: false,
           rows: Array.from(before.querySelectorAll('[data-inbox-key]')).map(el => ({ key: el.getAttribute('data-inbox-key'), r: el.getBoundingClientRect() }))
-            .filter(x => x.r.bottom > box.top && x.r.top < box.bottom).map(x => ({ key: x.key, off: x.r.top - box.top })) };
+            .filter(x => x.r.bottom > y && x.r.top < end).map(x => ({ key: x.key, off: x.r.top - y })) };
       }
       render();
       _inboxPlaceView = inboxPlaceView();
       const place = _inboxPlace, list = inboxPlaceList(panel);
       if (!place) return;
+      // On a phone an open item covers the list: the place is kept for when
+      // it is closed.
       if (!list) { place.covered = true; return; }
-      const same = place.view === _inboxPlaceView;
-      list.scrollTop = same ? place.top : 0;
-      // Rows that arrived or left above: the first row still listed goes back
-      // to where it was. A list at its top stays there and shows new items.
-      if (same && place.top > 0) {
-        const now = new Map(Array.from(list.querySelectorAll('[data-inbox-key]')).map(el => [el.getAttribute('data-inbox-key'), el]));
-        const row = place.rows.find(x => now.has(x.key));
-        if (row) {
-          const delta = now.get(row.key).getBoundingClientRect().top - list.getBoundingClientRect().top - row.off;
-          if (Math.abs(delta) >= 1) list.scrollTop += delta;
-        }
-      }
-      // The item that covered the list was closed: back to where it was opened.
-      if (place.covered) {
-        if (sec) sectionScrollBy(panel, place.around - sec.scrollTop);
-        else window.scrollTo(window.scrollX, place.around);
-      }
       _inboxPlace = null;
+      if (!(place.at > 0)) { if (place.covered) scrollBy(-pos()); return; }
+      scrollBy(place.at - pos());
+      if (place.view !== _inboxPlaceView) return;
+      // Rows that arrived, left or changed height above: the first row that
+      // was on screen and is still listed goes back to where it was.
+      const now = new Map(Array.from(list.querySelectorAll('[data-inbox-key]')).map(el => [el.getAttribute('data-inbox-key'), el]));
+      const row = place.rows.find(x => now.has(x.key));
+      if (row) scrollBy(now.get(row.key).getBoundingClientRect().top - top() - row.off);
     }
 
     function renderInbox() {
@@ -1072,10 +1072,12 @@
         const inner = mailMain !== null ? mailMain : inboxListHtml(shown);
         html += typeof inboxMailShellHtml === 'function' ? inboxMailShellHtml(inner) : inner;
       }
-      // Patched in place, not replaced: the message list is a scroll box of
-      // its own, and a new one would start at its top on every selection.
+      // Patched in place, not replaced, row by row on its key: a kept row has
+      // the height the browser remembers for it, a new one only a placeholder.
+      // A refresh that changes nothing does not touch the page.
+      if (panel._inboxHtml === html && panel.querySelector && panel.querySelector('.inbox-toolbar')) { inboxApplyFocus(panel); return; }
       const paint = () => {
-        if (typeof morphInnerHtml === 'function' && typeof panel.cloneNode === 'function') morphInnerHtml(panel, html);
+        if (typeof morphInnerHtml === 'function' && typeof panel.cloneNode === 'function') { morphInnerHtml(panel, html); panel._inboxHtml = html; }
         else panel.innerHTML = html;
       };
       const redraw = () => inboxPreserveAudio(panel, typeof inboxNoteKeepFocus === 'function' ? () => inboxNoteKeepFocus(paint) : paint);

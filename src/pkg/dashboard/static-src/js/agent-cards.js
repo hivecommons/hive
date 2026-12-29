@@ -1458,12 +1458,44 @@
       const bar = Array.from(from.childNodes).find(isResizeBar);
       const fromKids = Array.from(from.childNodes).filter(k => k !== bar);
       const toKids = Array.from(to.childNodes);
+      if (typeof morphAlignKeys === 'function') morphAlignKeys(from, fromKids, toKids);
       const n = Math.max(fromKids.length, toKids.length);
       for (let i = 0; i < n; i++) {
         const f = fromKids[i], t = toKids[i];
         if (!t) { f.remove(); continue; }
         if (!f) { if (bar) from.insertBefore(t, bar); else from.appendChild(t); continue; }
         morphDomNode(f, t);
+      }
+    }
+
+    // Rows that name an item (an Inbox item, a Knowledge fact) are patched
+    // from their own row, not from whichever stands at the same place. A row
+    // that uses content-visibility must stay the same element: the height the
+    // browser remembers for it belongs to the element, and a new one falls back
+    // to its placeholder, which shortens the list and pulls its scroll position
+    // back (hivecommons/hive#27798). Rearranges fromKids to stand where toKids
+    // wants them.
+    function morphKey(node) {
+      if (!node || node.nodeType !== 1) return '';
+      const inbox = node.getAttribute('data-inbox-key');
+      if (inbox) return 'inbox ' + inbox;
+      return (' ' + (node.getAttribute('class') || '') + ' ').indexOf(' kb-fact-item ') >= 0 && node.getAttribute('data-arg0') ? 'fact ' + node.getAttribute('data-arg0') + ' ' + (node.getAttribute('data-arg1') || '') : '';
+    }
+    function morphAlignKeys(from, fromKids, toKids) {
+      if (!fromKids.some(morphKey) || !toKids.some(morphKey)) return;
+      const wanted = new Set(toKids.map(morphKey).filter(Boolean));
+      for (let i = 0; i < toKids.length; i++) {
+        const key = morphKey(toKids[i]), have = fromKids[i], haveKey = morphKey(have);
+        if (key === haveKey) continue;
+        // This row is gone: taken out, so the rows after it need not move.
+        if (key && haveKey && !wanted.has(haveKey)) { have.remove(); fromKids.splice(i, 1); i--; continue; }
+        const at = key ? fromKids.findIndex((k, j) => j > i && morphKey(k) === key) : -1;
+        // A place held by a row that is still wanted, or by one that is not
+        // this one, is never patched into another row.
+        if (at < 0 && !key && !wanted.has(haveKey)) continue;
+        const node = at >= 0 ? fromKids.splice(at, 1)[0] : toKids[i].cloneNode(false);
+        if (have) from.insertBefore(node, have); else from.appendChild(node);
+        fromKids.splice(i, 0, node);
       }
     }
 
