@@ -669,6 +669,17 @@ class Utilisation(Harness):
             want, _ = mod.apply_utilisation("reviewer", 5, 13, mod.role_cfg("reviewer"), rows)
             self.assertEqual(want, expected, "slack %s" % slack)
 
+    def test_items_a_worker_holds_are_not_demand_for_more_workers(self):
+        def item(expires):
+            return {"claimed_by": "farm#1", "claim_expires_at": expires} if expires else {}
+        soon, past = "2099-01-01T00:00:00Z", "2020-01-01T00:00:00Z"
+        for items, expected in (([soon] * 4, 0), ([soon] * 4 + [None] * 3, 3), ([past, None], 2)):
+            hive = self.hive(reviewer=(4, 4), reviewer_lane=len(items))
+            hive.lanes["reviewer"]["items"] = [item(e) for e in items]
+            sig, _ = self.sense(hive)
+            self.assertEqual(sig["offerable"]["reviewer"], expected)
+            self.assertEqual(self.mod.want_for("reviewer", sig)[0], 4 + expected, "busy plus the unclaimed offers")
+
     def test_reviewer_line_names_why_the_lane_withholds(self):
         hive = self.hive(reviewer=(0, 1), reviewer_lane=0)
         hive.lanes["reviewer"]["withheld"] = [

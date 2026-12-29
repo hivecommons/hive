@@ -174,6 +174,13 @@ refused lane is also never widened by `LANE_STAGE_TAKE_MAX`: the stage-tracker
 count is printed on the refused line, marked `seen but not used`, because
 workers of a role the hive will not serve a lane for can never claim it.
 
+**Items a worker already holds are not counted twice.** The reviewer lane keeps
+a claimed head in its listing, and in `offerable_total`, so the holder can renew
+it. The autoscaler subtracts items with a live claim, because their holders are
+already counted as busy workers. The board's review-pending count is printed and
+not used: it includes heads whose checks still run and heads that are already
+reviewed, and no worker can claim those.
+
 **The lane sanity bound is relative to the board.** An `offerable_total` is
 valid from 0 up to
 

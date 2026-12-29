@@ -526,6 +526,24 @@ def lane_depth(lane, board_total, now):
     return depth
 
 
+def claimed_items(lane, now):
+    """How many listed items a worker holds right now. The reviewer lane keeps
+    them in its listing, and in offerable_total, so their holder can renew."""
+    held = 0
+    for row in lane.get("items") or []:
+        if isinstance(row, dict) and row.get("claimed_by"):
+            expires = parse_ts(row.get("claim_expires_at"))
+            held += expires is None or expires > now
+    return held
+
+
+def waiting_depth(lane, board_total, now):
+    """The demand for more workers: what the lane offers, less what a worker
+    already holds. Those holders are counted as busy workers, so counting
+    their items here as well would size the pool at twice its work."""
+    return max(0, lane_depth(lane, board_total, now) - claimed_items(lane, now))
+
+
 def withheld_note(lane):
     """Why the lane holds rows back, as "review_checks_running=8,
     review_settled=3", most first; "" when it withholds none. It explains an
@@ -633,7 +651,7 @@ def sense(now=None):
             # held. The depth sized on is the offerable one - what a worker
             # can claim now - not the raw lane size: "total" also counts
             # withheld rows, which no worker can ever claim.
-            lanes[role] = lane_depth(lane, board_total, now)
+            lanes[role] = waiting_depth(lane, board_total, now)
         except urllib.error.HTTPError as exc:
             if exc.code in LANE_REFUSED_STATUSES:
                 # A refused lane (role not runnable by a Clanker) is not a bad
@@ -651,6 +669,7 @@ def sense(now=None):
     refused = set()
     lane_reasons = {}
     withheld = {}
+    claimed = {}
     for role in LANE_DRIVEN_ROLES:
         if role not in ROLES:
             continue
@@ -664,7 +683,8 @@ def sense(now=None):
                 offerable[role] = 0
                 refused.add(role)
                 continue
-            offerable[role] = lane_depth(lane, board_total, now)
+            offerable[role] = waiting_depth(lane, board_total, now)
+            claimed[role] = claimed_items(lane, now)
             withheld[role] = withheld_note(lane)
             # A lane that is real but idle says why (a dormant adjudication
             # lane names the hive's level); the decision line repeats it.
@@ -712,6 +732,7 @@ def sense(now=None):
         "refused": refused,
         "lane_reasons": lane_reasons,
         "withheld": withheld,
+        "claimed": claimed,
         "hold": hold,
         "hive_hold": hive_hold,
         "roster": roster_from_status(status),
@@ -870,6 +891,9 @@ def want_for(role, sig):
             demand = stage_demand
         basis = "lane offerable_total=%d /%d per replica; stage-tracker needs_review=%d; took %d" % (
             lane_demand, cfg["per"], stage_demand, demand)
+        in_hand = (sig.get("claimed") or {}).get(role)
+        if in_hand:
+            basis += "; %d more offered but already claimed" % in_hand
         held_back = (sig.get("withheld") or {}).get(role)
         if held_back:
             basis += "; lane withholds %s" % held_back
