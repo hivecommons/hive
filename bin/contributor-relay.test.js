@@ -28016,13 +28016,13 @@ test('login_hold_v1: relay status names the expired login while held', () => {
   } finally { console.warn = warn; teardown(relay); }
 });
 
-// copilot without an allowance never has a reading and has a reader, so it
-// holds; pi has no reader and takes work (src/pkg/dashboard/contribute_quota_no_reader_test.go).
+// Every backend holds without a reading, also one hive has no quota reader for,
+// such as pi (#28257; src/pkg/dashboard/contribute_quota_no_reader_test.go).
 test('#24538 no quota reading holds by default as quota_unmeasurable, and the opt-out admits', () => {
   const none = { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' };
   const warn = console.warn; console.warn = () => {};
   const log = console.log; console.log = () => {};
-  const held = loadRelay({ backend: 'copilot', env: { ...none, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '' } });
+  const held = loadRelay({ backend: 'pi', env: { ...none, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '' } });
   try {
     const d = held.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
     assert.deepStrictEqual([d.admit, d.reason], [false, 'quota_unmeasurable']);
@@ -28093,7 +28093,7 @@ test('#25051 H20 budget kind and cap decide the unprovisioned guard', () => {
       if (c.spend !== undefined) {
         fs.writeFileSync(path.join(dir, 'budget-state.json'), JSON.stringify({ month: c.month || month, spend_usd: c.spend, cap_usd: 40 }));
       }
-      const relay = loadRelay({ backend: 'copilot', env: { ...none, ...c.env, HIVE_CONTRIBUTOR_CONFIG_DIR: dir } });
+      const relay = loadRelay({ backend: 'pi', env: { ...none, ...c.env, HIVE_CONTRIBUTOR_CONFIG_DIR: dir } });
       try {
         const d = relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
         assert.deepStrictEqual([d.admit, d.reason], c.want, c.name);

@@ -3866,8 +3866,9 @@ run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
 write, the hive asks the repository's `ci-rerun-request.yml` workflow for the
 re-run (`auto_merge.ci_rerun.request_workflow`, on by default). That workflow
-allows two re-runs of one run, whatever `max_per_head` says. Without it, or when
-it has not started the re-run within 10 minutes, the pull request is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
+allows two re-runs of one run, whatever `max_per_head` says. A request that
+failed, or that has not started the re-run within 10 minutes, is made again, at
+most three in all. Without the workflow, or after the third, the pull request is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
 once an hour per repository. A run that ended `failure` on a head nobody called
 "nothing to change" is re-run this way only in the two cases below, and the hive never pushes a commit
 or updates a branch to restart CI: a new head voids the approvals on the old

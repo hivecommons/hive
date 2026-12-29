@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -564,6 +565,12 @@ func (c *Client) trySharedCIRerun(ctx context.Context, repo, owner, repoName str
 			break
 		}
 		if err := c.rerunSharedCIRun(ctx, owner, repoName, pr.GetNumber(), run); err != nil {
+			if errors.Is(err, errCIRerunRequestRetry) {
+				// Neither accepted nor refused: a later pass asks again.
+				c.logger.Info("shared-ci rerun: request to the repository's workflow failed; asked again on a later pass", "repo", repo, "pr", pr.GetNumber(), "run", run.GetID(), "error", err)
+				blocked = true
+				break
+			}
 			if isWriteForbiddenError(err) {
 				// The App installation lacks the Actions write permission for
 				// rerun-failed-jobs: a permanent gap, so stop this pass and
