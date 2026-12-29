@@ -6776,7 +6776,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// A task told to finish an earlier task's draft is credited
 				// with that pull request, whoever opened it.
 				prDetail, msg.PRURL = h.acceptFinishedDraftPR(completedTask, prDetail, msg.PRURL, s.contributor.profile.GitHubUsername,
-					normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, ""))
+					reportedVerdict)
 				// #17300: the scan ledger has usually not seen a PR the relay
 				// just opened with its own token, so record the verified PR
 				// before the revoke below decides whether the claim is kept.
