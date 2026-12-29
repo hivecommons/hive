@@ -86,7 +86,7 @@ func ciRerunNoWayFix(why ghpkg.CIRerunNoWay) string {
 	case ghpkg.CIRerunNoWayWorkflowDisabled:
 		return "enable its ci-rerun-request.yml workflow"
 	case ghpkg.CIRerunNoWayRequestsOff:
-		return "turn on auto_merge.ci_rerun.request_workflow"
+		return "set request_workflow to true under ci_rerun in hive.yaml"
 	case ghpkg.CIRerunNoWayRequestRefused:
 		return "grant the App Contents write"
 	case ghpkg.CIRerunNoWayUnanswered:
