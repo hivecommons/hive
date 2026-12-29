@@ -4120,6 +4120,33 @@ test('#22390 precedence: explicit override beats observed, observed beats inferr
   } finally { teardown(relay); }
 });
 
+test('#28114 a headless reconnect arms no progress lease for this task or the next, and progress continues', () => {
+  const t = pauseTestRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true } });
+  const log = console.log; console.log = () => {};
+  const progress = id => t.sent.filter(m => m.type === 'task_progress' && m.task_id === id).length;
+  try {
+    const first = { task_id: 'hl-28114-a', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'first', _hub: t.hub };
+    t.relay.setCurrentTask(first);
+    t.relay.runHeadlessTask(first);
+
+    t.auth([]); // the hive restarted and the relay reconnected
+    assert.strictEqual(t.relay.getTaskTimeoutHandle(), null,
+      'a reconnect must not give a headless task the pane progress lease');
+    const afterReconnect = progress(first.task_id);
+    t.relay.headlessProgressTick(first);
+    assert.strictEqual(progress(first.task_id), afterReconnect + 1, 'the hive must keep hearing progress');
+
+    t.relay.__completeDeferredExecFile(null, 'HIVE_VERDICT: complete — done', '');
+    assert.ok(t.sent.some(m => m.type === 'task_complete' && m.task_id === first.task_id), 'setup: first task completed');
+
+    const second = { task_id: 'hl-28114-b', task_gen: 1, kind: 'issue', repo: 'x/y', number: 2, title: 'second', _hub: t.hub };
+    t.relay.setCurrentTask(second);
+    t.relay.runHeadlessTask(second);
+    assert.strictEqual(t.relay.getTaskTimeoutHandle(), null,
+      'no timer from the reconnect may be left to end a later task');
+  } finally { console.log = log; teardown(t.relay); }
+});
+
 test('#7778 a headless task arms the progress timer and renews the hub lease while its child runs', () => {
   const relay = loadRelay({ backend: 'codex', mode: 'headless', execFileResult: { defer: true } });
   const log = console.log; console.log = () => {};

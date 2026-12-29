@@ -19385,9 +19385,14 @@ function handleMessage(data, hub) {
           // hub keeps the first pause's hold, and leave the clocks stopped.
           sendTaskPaused(hub);
           writeRelayStatus();
-        } else {
+        } else if (CONTRIBUTOR_MODE !== MODE_HEADLESS) {
           startProgressReporting();
         }
+        // hivecommons/hive#28114: nothing to restart for a headless task. The
+        // socket close leaves its headlessProgressTick loop running, and its
+        // limits are its own timers. startProgressReporting() would swap in
+        // the pane tick and arm a progress lease that nothing here renews or
+        // clears, so it would fail whatever task is current 30 minutes on.
       } else if (STANDBY_MODE) {
         console.log('Authenticated in standby mode — staying connected without requesting ordinary work');
       } else if (!currentTask && hub === hubs[activeHubIndex]) {
