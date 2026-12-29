@@ -67,7 +67,7 @@ Your review is an answer too. When you leave a *changes requested* review on the
 
 With `auto_merge.ci_rerun` on, a `no_work_needed` report on a red head does not ask you at once. The hive re-runs the red runs first and asks an hour after the report if the head is still red or the re-run has not finished.
 
-#### A red head nobody could change is offered again when its base moves
+### A red head nobody could change is offered again when its base moves
 
 A `no_work_needed` report on a red head used to stand until somebody re-ran CI by hand, because the hive's App may not start a re-run. Merging the base in starts CI again and brings in what was fixed there. So once the base branch has a new commit after the report, the head is offered again for one job: *Base merge only* ([#27998](https://github.com/hivecommons/hive/issues/27998)).
 
