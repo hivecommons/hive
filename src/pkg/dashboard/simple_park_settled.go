@@ -154,10 +154,16 @@ func (s *Server) simpleParkSettled(it StageTrackerItem, rec stagelabels.Record, 
 	}
 	// The park asked about a worker report. A new green head answers "nothing
 	// to change", "could not move it" and "cannot push to the branch"; it does
-	// not answer "close it?" (superseded) or a wait on another item (blocked),
-	// and a park from before the outcome was recorded is not lifted either.
+	// not answer "close it?" (superseded) or a wait on another item (blocked)
+	// unless the wait was for red checks (simpleParkBlockedOnCI), and a park from before the outcome was recorded is not lifted either.
 	switch rec.StallOutcome {
 	case clankerLaneOutcomeNoWorkNeeded, clankerLaneOutcomeUnmoved, clankerLaneOutcomeNotWritable:
+	case simpleParkBlockedOnCI:
+		// What it waited for reached the branch with a new commit. The head
+		// it was reported on turning green says less, so that keeps asking.
+		if rec.StallHead == "" || strings.EqualFold(rec.StallHead, it.Head) {
+			return false
+		}
 	default:
 		return false
 	}
@@ -179,6 +185,25 @@ func (s *Server) simpleParkSettled(it StageTrackerItem, rec stagelabels.Record, 
 	pr, listed := s.listedPR(repo, it.Number)
 	return listed && strings.EqualFold(pr.HeadSHA, it.Head) && simpleParkHeadGreen(it, pr, now) &&
 		!s.changesRequestedSince(repo, it.Number, it.Head, rec.StallAt) && s.simpleReworkUnheld(it, now)
+}
+
+// simpleParkBlockedOnCI is the StallOutcome of a park on a "blocked" report
+// whose head had nothing wrong but red checks: the worker waited for a fix of
+// CI elsewhere. hivecommons/hive#27870 waited for such a fix, got it with a
+// merge of its base, and stayed parked for seven hours, green and approved,
+// because a plain "blocked" is never lifted (hivecommons/hive#27998).
+const simpleParkBlockedOnCI = "blocked_on_ci"
+
+// simpleParkOutcome is the outcome a park on rec is recorded with.
+func simpleParkOutcome(rec clankerLaneNoWork) string {
+	seen := rec.Seen
+	if rec.Outcome != clankerLaneOutcomeBlocked || seen == nil || seen.Conflict || len(seen.ChangesRequestedBy) > 0 {
+		return rec.Outcome
+	}
+	if len(seen.FailedSoFar) > 0 || len(seen.Checks) > 0 && seen.Checks[0] == "failure" {
+		return simpleParkBlockedOnCI
+	}
+	return rec.Outcome
 }
 
 // simpleParkOtherQuestion reports that somebody else's question stands on the

@@ -306,7 +306,8 @@ A row that needs nothing from the owner gives him nothing to read.
 | `Actionable · releasing` | A claim that showed no work inside its window; the hive is taking it back. |
 | `PR in progress · fixing` | A worker is on it. |
 | `PR in progress · conflicts`, `· draft`, `· fix owed`, `· waiting` | Nobody is on it: it conflicts with its base; its author has not marked it ready; a red check or requested changes need a fix; nothing is known to be owed. The first that applies is shown. A draft whose checks are counted shows the count in place of `draft`. |
-| `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed". |
+| `PR in progress · stuck` | Something is owed and no worker is offered it, because one reported that it cannot do it. It comes before the words in the row above, except on a draft, which reads `· draft`. The hover has the report. |
+| `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed", and never on a draft: it waits for its author whatever its checks say. |
 | `CI · held` | GitHub holds the workflow runs until the hive or a maintainer allows them. No check is on its way. |
 
 "Passed" and an approval need positive knowledge that the checks on the pull

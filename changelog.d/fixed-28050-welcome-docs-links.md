@@ -1,1 +1,0 @@
-- The good-first-issue and first-pull-request welcome comments now link the docs on the default branch instead of the frozen v5 branch (#28050).
