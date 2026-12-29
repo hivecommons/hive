@@ -441,7 +441,8 @@ func (h *ContributeWSHub) takeableFixesCtx(ctx context.Context, target *Contribu
 			// still goes out, and so does the base merge the head's author
 			// is offered once the base moved. Another login's "may not
 			// push" says nothing about this relay, so the push check below
-			// decides (hivecommons/hive#27988).
+			// decides (hivecommons/hive#27988), until the head's turns are
+			// spent (hivecommons/hive#28233).
 			if _, open := h.baseMergeFor(login, it.Repo, it.Number, it.HeadSHA); !open {
 				continue
 			}
