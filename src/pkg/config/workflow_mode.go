@@ -109,6 +109,18 @@ func (h HubConfig) EffectivePRWaitRecheck() time.Duration {
 	return parseDurationOr(h.PRWaitRecheck, DefaultPRWaitRecheck)
 }
 
+// DefaultPRTakeoverLimit is hub.pr_takeover_limit.
+const DefaultPRTakeoverLimit = 1
+
+// EffectivePRTakeoverLimit resolves hub.pr_takeover_limit. A negative value
+// reads as 0: no takeover, the owner is asked at once.
+func (h HubConfig) EffectivePRTakeoverLimit() int {
+	if h.PRTakeoverLimit == nil {
+		return DefaultPRTakeoverLimit
+	}
+	return max(*h.PRTakeoverLimit, 0)
+}
+
 // OfferView is the config the offer and withhold rules read. In detailed mode
 // it is c itself. In simple mode it is a shallow copy with the existing
 // settings that keep work from a worker switched to their off values: the

@@ -83,3 +83,16 @@ func TestSimpleParkedFixEnabled(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#28269: unset is one takeover, and 0 is a choice, not unset.
+func TestEffectivePRTakeoverLimit(t *testing.T) {
+	limit := func(n int) *int { return &n }
+	for _, tc := range []struct {
+		in   *int
+		want int
+	}{{nil, 1}, {limit(0), 0}, {limit(3), 3}, {limit(-1), 0}} {
+		if got := (HubConfig{PRTakeoverLimit: tc.in}).EffectivePRTakeoverLimit(); got != tc.want {
+			t.Errorf("EffectivePRTakeoverLimit(%v) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}

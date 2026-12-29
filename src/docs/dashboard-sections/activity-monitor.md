@@ -549,7 +549,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
 Toasts are one line (*crux#299: approved*) with the rest behind **details**.
 
 The server settles each row once, in `simple` (`stage`, `needs_decision`, `checking`, `unread`, `fact`, `marker`, `blocked`, `why`, `approve`, `send_back`, `waits_for`, `answer` and `actions` once the hive said it cannot decide, and on an issue the `pr` it speaks for, with `own` when the decision or marker is the issue's).
-`waiting_on_you` and the *Your turn* list follow it, so a pull request that waits on a fix is not listed there, unless the hive gave up on the fix or its contributor went offline.
+`waiting_on_you` and the *Your turn* list follow it, so a pull request that waits on a fix is not listed there, unless the hive gave up on the fix or its contributor went offline and [nobody else takes it over](../simple-workflow.md#an-abandoned-pull-request-is-taken-over-first).
 Nor is a pull request the adjudicator still has: it reads *Review*, with *Waiting for the adjudicator (escalated 19:49Z);
 your turn at 23:49Z if it doesn't act* in the hover of a finished review, and asks once that time is up.
 The payload's `consistency` block counts the contradicting signals that were settled (`rows`, `resolved`, `by_rule`;

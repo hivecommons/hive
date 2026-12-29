@@ -672,6 +672,10 @@ type StageTrackerItem struct {
 	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
 	// worker will be offered again: the sentence the owner is asked with.
 	workerFinding string
+	// takeoverDue is set by stageTrackerCoverAbandoned on a row whose worker or
+	// contributor is gone while somebody else takes it over: it asks nobody
+	// (simple_takeover.go).
+	takeoverDue bool
 	// baseMergeNote says the head is on offer to its author's own relay for a
 	// base merge (clanker_lane_base_moved.go).
 	baseMergeNote string

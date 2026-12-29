@@ -234,6 +234,9 @@ type authorOwnedLaneVerdict struct {
 	// baseMerge: withheld from this worker because the head is on offer to its
 	// author's own relay for a base merge (clanker_lane_base_moved.go).
 	baseMerge string
+	// takeover: withheld for a decision, but the hive takes the head over
+	// first and asks nobody meanwhile (simple_takeover.go).
+	takeover simpleTakeover
 }
 
 func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {

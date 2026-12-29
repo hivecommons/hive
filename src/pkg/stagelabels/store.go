@@ -761,6 +761,9 @@ type Record struct {
 	// changes a workflow file, which a lent key cannot push
 	// (SetLentPushWorkflows, hivecommons/hive#28151). omitzero, as above.
 	LentPushWorkflows LentPushWorkflows `json:"lent_push_workflows,omitzero"`
+	// WorkerTakeover counts the takeovers of a head its workers gave up on
+	// (NoteWorkerTakeover, hivecommons/hive#28269). omitzero, as above.
+	WorkerTakeover WorkerTakeover `json:"worker_takeover,omitzero"`
 	// AuthorDirection is the hub's budget for handing a recorded author
 	// direction to the author's relay while the PR is parked at
 	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is

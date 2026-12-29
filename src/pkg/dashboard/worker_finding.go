@@ -503,7 +503,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		finding, done := "", false
 		switch it.Kind {
 		case "pr":
-			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && s.simpleReworkUnheld(*it, now) && !s.simpleAwaitsCIRerun(*it, now) {
+			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && v.takeover == takeoverNone && s.simpleReworkUnheld(*it, now) && !s.simpleAwaitsCIRerun(*it, now) {
 				finding = v.detail
 			}
 		case "issue":

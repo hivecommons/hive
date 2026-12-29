@@ -291,7 +291,7 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 	case it.noChangeWait == noChangeWaitRunning || it.noChangeWait == noChangeWaitRerun:
 		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, it.noChangeWait
 		out.Deadline, out.Then = recheckAt(), "the hive looks at it again"
-	case author != "" && it.AuthorKind != authorKindHive && it.Adoption != nil && it.Adoption.BlockedBy != "":
+	case author != "" && it.AuthorKind != authorKindHive && it.Adoption != nil && it.Adoption.BlockedBy != "" && !it.takeoverDue:
 		// The engine holds the adoption on this head, and the lane offers
 		// the row to no worker (an offered row never reaches this case):
 		// the takeover the wait would promise will not come while the hold
@@ -407,6 +407,10 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	f.ownDraftAt, f.ownDraft = s.simpleOwnDraftOfferAt(it)
 	v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims())
 	f.offered = v.admitted
+	if v.takeover != takeoverNone {
+		// Nobody is asked: the next sweep hands it to somebody else.
+		v.withheldReason, v.detail = withheldReasonInFlight, simpleHeldTakeover
+	}
 	inFlight := v.withheldReason == withheldReasonInFlight || v.withheldReason == withheldReasonSettledAfterPush
 	f.noWorker = !v.admitted && v.withheldReason == completionVerdictNeedsDecision
 	if !v.admitted && !v.skip && !inFlight {

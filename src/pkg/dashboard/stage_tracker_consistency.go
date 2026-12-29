@@ -1027,7 +1027,7 @@ func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocke
 		// author has nothing left to push, so a person answers it.
 		return true
 	}
-	if blocked != "" {
+	if blocked != "" || it.takeoverDue {
 		return false
 	}
 	return it.NeedsHuman || (it.WaitingOnYou && it.WaitKind != waitKindReturned && (it.WaitKind != waitKindReturnedOffline || it.DecisionNeeded != nil))

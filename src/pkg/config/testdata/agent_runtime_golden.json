@@ -709,6 +709,7 @@
     "PRWaitOwnDraftIdle": "",
     "PRWaitOfferLimit": "",
     "PRWaitRecheck": "",
+    "PRTakeoverLimit": null,
     "CloseOnVerifiedReport": null,
     "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,

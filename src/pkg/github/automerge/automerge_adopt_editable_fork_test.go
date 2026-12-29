@@ -3,6 +3,8 @@ package automerge
 import (
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // hivecommons/hive#24311: the adopt engine refused every fork head at the
@@ -93,5 +95,31 @@ func TestOperatorAdoptEditableForkDefersToWorkflowFence(t *testing.T) {
 	}
 	if rec, _ := store.Get(key); rec.AdoptedBy != 0 || rec.AdoptEscalatedReason != adoptionWorkflowRefusedReason {
 		t.Fatalf("workflow fence not recorded for the editable fork: %+v", rec)
+	}
+}
+
+// hivecommons/hive#28269: no worker may push to the fork, so the dashboard asks
+// for the takeover in the hive's own name. It opens the copy like an operator's
+// Adopt, but under the automatic takeover's guards: a reviewer's hand-off to a
+// person or a sentinel alert still refuses it.
+func TestAbandonedForkIsSupersededUnderTheAutomaticGuards(t *testing.T) {
+	if reason := forcedAdoptReason(stagelabels.AdoptForcedByAbandoned); reason != AdoptReasonForkRefusedRehome || operatorAdoptRequest(reason) {
+		t.Fatalf("reason = %q, want the guarded fork takeover and never an operator's request", reason)
+	}
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "spawn", Online: false}, adoptPolicy())
+	defer done()
+	h.adopt.allowMaintainerEdits(7, true)
+	key := stageKey("acme", "widget", 7)
+	store := h.e.stageStoreOrShared()
+	h.observe(forkPR(7, "aaa"), "check-failing:unit")
+	store.NoteAdoptionForced(key, stagelabels.AdoptForcedByAbandoned, h.clock.now())
+	h.api.reset()
+	h.clock.advance(time.Second)
+	h.observe(forkPR(7, "aaa", "stage/072-returned-to-contributor", "role/contributor", "author/clanker", "adoption/supersede"), "check-failing:unit")
+	if len(h.adopt.pulls) != 1 || h.adopt.refs["refs/heads/hive/adopt-7"] != "aaa" {
+		t.Fatalf("the fork was not superseded on its own commits: pulls=%v refs=%v", h.adopt.pulls, h.adopt.refs)
+	}
+	if rec, _ := store.Get(key); rec.AdoptedHead != "aaa" || rec.AdoptReason != AdoptReasonForkRefusedRehome {
+		t.Fatalf("record after the takeover: %+v", rec)
 	}
 }

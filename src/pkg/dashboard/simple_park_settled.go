@@ -209,9 +209,7 @@ func (s *Server) simpleParkHeadGone(it StageTrackerItem) bool {
 	if simpleParkOtherQuestion(it) {
 		return false
 	}
-	if a := it.ReviewActivity; stageTrackerHumanGateOnHead(a, it.Head) && (a.State == reviewStateHumanDecision || slices.ContainsFunc(a.Perspectives, func(p StageTrackerPerspective) bool {
-		return p.Verdict == reviewVerdictRequiresHuman
-	})) {
+	if simpleReviewAsksPerson(it) {
 		return false
 	}
 	pr, listed := s.listedPR(s.canonicalLaneRepo(it.Repo), it.Number)
@@ -275,7 +273,7 @@ func (s *Server) simpleParkSentBack(it StageTrackerItem, rec stagelabels.Record,
 // simpleParkSettled or simpleParkSentBack and nobody labeled it again since. Any
 // failed read leaves the label on. It reports whether it removed the label.
 func (s *Server) liftSettledSimplePark(ctx context.Context, it StageTrackerItem, rec stagelabels.Record, store *stagelabels.Store, now time.Time) bool {
-	why := ""
+	why, takeover := "", takeoverNone
 	switch {
 	case s.simpleParkSettled(it, rec, now):
 		why = "the finding is gone and the head is green"
@@ -285,7 +283,11 @@ func (s *Server) liftSettledSimplePark(ctx context.Context, it StageTrackerItem,
 	case s.simpleParkSentBack(it, rec, now):
 		why = "a person asked for changes on this head"
 	default:
-		return false
+		// Nobody took this head over before its owner was asked.
+		if takeover = s.simpleParkTakeover(it, rec, now); takeover != takeoverWorkers && takeover != takeoverFork {
+			return false
+		}
+		why = "the hive takes it over"
 	}
 	gh := s.deps.GHClient
 	appLogin := strings.TrimSpace(gh.AppBotLogin())
@@ -329,6 +331,10 @@ func (s *Server) liftSettledSimplePark(ctx context.Context, it StageTrackerItem,
 	}
 	store.NoteStallFallback(stagelabels.Key(it.Repo, it.Number), rec.StallReason, rec.StallHead,
 		stagelabels.StallActionNeedsHumanLifted, "", rec.StallCycles, rec.StallAt)
+	if takeover != takeoverNone {
+		report, _ := s.standingNoWork(s.clankerLaneClaims(), it.Repo, it.Number, it.Head)
+		s.simpleTakeOver(ctx, it, report, takeover, store, now)
+	}
 	if s.audit != nil {
 		s.audit.LogRecord(s.delegateHiveID(), auditStallFallbackLift, auditDetail(
 			"repo", it.Repo,

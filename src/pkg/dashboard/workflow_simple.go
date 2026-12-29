@@ -166,7 +166,7 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		if offer, open := s.baseMergeOffered(claims, it.Repo, it.Number, it.Head); open {
 			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: offer.detail(), baseMerge: offer.detail()}
 		}
-		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix}
+		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding + s.simpleTakeoversTried(it), parkedFix: parkedFix, takeover: s.simpleTakeoverComing(it, claims)}
 	}
 	if finishDraft && s.simpleOwnDraftSpent(it) {
 		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: simpleUnmovedFinding("push or a close")}
@@ -434,6 +434,11 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		// (hivecommons/hive#28151).
 		if s.simpleWorkflowsFinding(it) == "" && s.simpleActBeforeAsking(ctx, it, rec, standing, store, now) {
 			return true
+		}
+		// Nor does it ask while another worker, or the hive itself, may still
+		// take the pull request over (simple_takeover.go).
+		if v.takeover != takeoverNone {
+			return s.simpleTakeOver(ctx, it, rec, v.takeover, store, now)
 		}
 		if !s.parkUnmoved(ctx, it, v.detail) {
 			return false
