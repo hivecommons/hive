@@ -12,6 +12,7 @@ const calls = [];
 let currentTask = null, currentTaskStartedAt = null, taskForgeBaseline = null, taskAssignedAt = 0;
 let progressInterval = null, taskTimeoutHandle = null;
 let tasksCompletedCount = 0, prsShippedSinceReview = 0, reposShippedSinceReview = [];
+const relayOpenedPRs = new Set(), FIX_PR_KIND = 'fix-pr';
 let relayDrained = false, shuttingDown = false, quotaHold = false, loginHold = false, quota = { admit: true };
 let relayIntakeAll = false, relayIntakeHives = new Set();
 let logged = '';
