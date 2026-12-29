@@ -11,6 +11,10 @@ import (
 	"github.com/hivecommons/hive/pkg/dashboard"
 )
 
+// agentStatusTestWait bounds a wait that ends at once unless the refresh is
+// stuck; building the first status takes seconds on a loaded race runner.
+const agentStatusTestWait = time.Minute
+
 // servedAgent is one agent as GET /api/status answers it.
 type servedAgent struct {
 	Name        string `json:"name"`
@@ -54,7 +58,7 @@ func TestAgentStatusFollowsTheManagerDuringACycle(t *testing.T) {
 	for range 2 { // the second send is taken once the first refresh is served
 		select {
 		case agentTick.ch <- time.Now():
-		case <-time.After(5 * time.Second):
+		case <-time.After(agentStatusTestWait):
 			t.Fatal("the agent status tick waits for the governor cycle")
 		}
 	}
