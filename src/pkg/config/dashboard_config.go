@@ -3,7 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/netip"
 	"net/url"
 	"os"
@@ -485,7 +485,7 @@ func validateSnapshotURL(raw string, allowLegacyQueryFragment bool) (string, err
 		legacySnapshotURLWarned[v] = struct{}{}
 		legacySnapshotURLWarnedMu.Unlock()
 		if !seen {
-			log.Printf("[config] warning: hub.snapshot_url contains a legacy query or fragment; remove it before updating this field through the dashboard")
+			slog.Default().Warn("[config] warning: hub.snapshot_url contains a legacy query or fragment; remove it before updating this field through the dashboard")
 		}
 		// Preserve path and suffix semantics rather than normalizing a legacy URL.
 		return u.String(), nil
