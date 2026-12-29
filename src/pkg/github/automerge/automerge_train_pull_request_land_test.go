@@ -100,6 +100,16 @@ func TestTrainPRLetsADisjointPullRequestMergeBesideIt(t *testing.T) {
 			if (reason == "") != tc.beside || (!tc.beside && !strings.HasPrefix(reason, "train-pr:open#")) {
 				t.Fatalf("reason = %q, want merged beside the train = %v", reason, tc.beside)
 			}
+			if tc.bypassed {
+				return
+			}
+			// A refresh slot owner's turn reaches the merge point with no
+			// lane plan and gets the same answer.
+			outsider.Base.Repo = &gh.Repository{Name: gh.Ptr("widget"), FullName: gh.Ptr("acme/widget"), Owner: &gh.User{Login: gh.Ptr("acme")}}
+			reason, err = c.tryTrainPullRequest(t.Context(), outsider)
+			if err != nil || (reason == "") != tc.beside {
+				t.Fatalf("without a plan: reason/err = %q/%v, want merged beside the train = %v", reason, err, tc.beside)
+			}
 		})
 	}
 	t.Run("a member never does", func(t *testing.T) {
