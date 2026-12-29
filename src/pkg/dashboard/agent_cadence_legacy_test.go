@@ -36,8 +36,8 @@ assertEqual('idle preserved as explicit continuous', _configState.data.cadences.
 assertEqual('quiet untouched', _configState.data.cadences.quiet, 7200);
 assertEqual('rerendered tab', renderedTab, 'Cadences');
 assertEqual('dirty writes', dirty, [
-  {section:'cadences', key:'busy', value:'continuous'},
   {section:'cadences', key:'idle', value:'continuous'},
+  {section:'cadences', key:'busy', value:'continuous'},
   {section:'general', key:'continuous', value:false},
   {section:'cadences', key:'surge', value:3600},
 ]);
@@ -52,8 +52,8 @@ assertEqual('busy idle fallback preserved continuous', _configState.data.cadence
 assertEqual('idle requested off applied', _configState.data.cadences.idle, 0);
 assertEqual('quiet still untouched after idle edit', _configState.data.cadences.quiet, 7200);
 assertEqual('idle fallback dirty writes', dirty, [
-  {section:'cadences', key:'surge', value:'continuous'},
   {section:'cadences', key:'busy', value:'continuous'},
+  {section:'cadences', key:'surge', value:'continuous'},
   {section:'general', key:'continuous', value:false},
   {section:'cadences', key:'idle', value:0},
 ]);
@@ -117,9 +117,9 @@ switchToPerModeCadences();
 assertEqual('switch action disables legacy flag', _configState.data.general.continuous, false);
 assertEqual('switch action preserves active rows as continuous', _configState.data.cadences, { surge: 'continuous', busy: 'continuous', quiet: 7200, idle: 'continuous' });
 assertEqual('switch action dirty writes', dirty, [
-  {section:'cadences', key:'surge', value:'continuous'},
-  {section:'cadences', key:'busy', value:'continuous'},
   {section:'cadences', key:'idle', value:'continuous'},
+  {section:'cadences', key:'busy', value:'continuous'},
+  {section:'cadences', key:'surge', value:'continuous'},
   {section:'general', key:'continuous', value:false},
 ]);
 assertEqual('rerendered tab after switch action', renderedTab, 'Cadences');
@@ -151,7 +151,7 @@ func TestCadenceLegacyToggleAndHintsShareConfigFlag(t *testing.T) {
 		`const _dirtyGeneral = (_configState.dirty && _configState.dirty.general) || {};`,
 		`: _general.enabled !== false;`,
 		`: _general.continuous === true;`,
-		`renderCadenceBuilder('quiet', c.quiet, _continuous)`,
+		`GOVERNOR_MODES.map(mode => renderCadenceBuilder(mode, c[mode], _continuous))`,
 	} {
 		if !strings.Contains(html, snippet) {
 			t.Fatalf("index.html is missing %q — cadence render state is not tied to config source of truth", snippet)
