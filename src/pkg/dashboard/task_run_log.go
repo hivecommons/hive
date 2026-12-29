@@ -205,6 +205,13 @@ type TaskRunRecord struct {
 	// claude-sonnet-4-5-20250929. Informational only: rows are never split
 	// by version. Empty when the relay reported none; never guessed.
 	ModelVersion string `json:"model_version,omitempty"`
+	// DifficultyLevel / DifficultyModel are the difficulty the relay rated
+	// the task at and the model its map chose for that level
+	// (hivecommons/hive#27901). Informational only: they say why a run used
+	// its model. Empty on records written before the field existed or by
+	// relays that do not route by difficulty; never guessed.
+	DifficultyLevel string `json:"difficulty_level,omitempty"`
+	DifficultyModel string `json:"difficulty_model,omitempty"`
 	// HarnessName, HarnessVersion, HiveVersion, and IssueQuality record the
 	// contributor CLI harness name/version, hub hive version, and the
 	// coarse issue-specification grade ("code_given", "specified", "partial",

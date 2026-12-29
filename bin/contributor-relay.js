@@ -139,6 +139,7 @@ const quotaWindowScope = require('./lib/quota-window-scope.js');
 const relayBudget = require('./lib/relay-budget.js');
 const relayReexec = require('./lib/contributor-relay-reexec.js');
 const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
+const { parseDifficultyModels, difficultyModelFor } = require('./lib/task-difficulty.js');
 
 const RELAY_ONLY_ENV = fs.readFileSync(path.join(__dirname, 'lib/contributor-relay-only-env.txt'), 'utf8').trim().split(/\s+/);
 
@@ -213,10 +214,16 @@ function markModelRotationDispatched() {
   if (!MODEL_ROTATION || !MODEL_ROTATION.size) return;
   modelRotationUsed = true;
 }
-function setRotationModel(next) {
-  if (next === MODEL) return;
+// setTaskModel swaps the active model everywhere it is tracked (the headless
+// argv, the pi selection, every report to the hub), so a rotation step and a
+// difficulty route (#27901) cannot drift apart.
+function setTaskModel(next) {
   MODEL = next;
   if (BACKEND === 'pi') PI_SELECTION = parsePiModelSelection(MODEL);
+}
+function setRotationModel(next) {
+  if (next === MODEL) return;
+  setTaskModel(next);
   console.log(`Model rotation: next model ${MODEL}`);
 }
 // selectRotationModelForReady picks the rotation entry a `ready` to hub names:
@@ -512,6 +519,85 @@ const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush', 'd
 const CONTRIBUTOR_MODE = HEADLESS_ONLY_BACKENDS.has(BACKEND) || process.env.CONTRIBUTOR_MODE === MODE_HEADLESS
   ? MODE_HEADLESS
   : MODE_INTERACTIVE;
+// --- Difficulty routing (hivecommons/hive#27901) ----------------------------
+//
+// AGENT_MODEL_DIFFICULTY maps each difficulty level to a concrete model
+// (simple=…,medium=…,complex=…). At headless dispatch the task is rated from
+// the hub's complexity tier, the issue's labels (the same ones
+// bin/issue-classifier.sh reads) and its title (bin/lib/task-difficulty.js),
+// and the mapped model runs the task. A task that rates nothing, a level with
+// no entry, and a map the hub's refusals emptied all fall back to the current
+// model — rotation when AGENT_MODEL_ROTATION is set, else the backend default.
+// An explicit AGENT_MODEL pins one model and disables routing, the same
+// explicit-intent rule that disables rotation; interactive sessions are never
+// rerouted (the launch line governs there, and a session pinned to a model
+// keeps it), so routing applies only to headless dispatches.
+const DIFFICULTY_MODELS = process.env.AGENT_MODEL ? {} : parseDifficultyModels(process.env.AGENT_MODEL_DIFFICULTY);
+if (process.env.AGENT_MODEL_DIFFICULTY) {
+  if (process.env.AGENT_MODEL) {
+    console.log('Model difficulty routing: ignored — AGENT_MODEL pins one model');
+  } else if (CONTRIBUTOR_MODE !== MODE_HEADLESS) {
+    console.log('Model difficulty routing: ignored in interactive mode — the launch line pins the session model; CONTRIBUTOR_MODE=headless routes per task');
+  } else {
+    const mapped = Object.keys(DIFFICULTY_MODELS).map((level) => `${level}=${DIFFICULTY_MODELS[level]}`).join(', ');
+    console.log(`Model difficulty routing: ${mapped || 'no valid level=model entries'} from AGENT_MODEL_DIFFICULTY`);
+  }
+}
+// The routing choice for the task in flight: { level, model, restore } while a
+// difficulty-routed task runs, else null. `restore` is the model to return to
+// when the task ends — the rotation's entry, kept across back-to-back tasks
+// (a deferred fix can dispatch without a `ready` between them) so the relay
+// always returns to its un-routed base, never to the previous task's pick.
+let taskDifficulty = null;
+// applyDifficultyModelForTask routes the model for a task about to dispatch.
+// Called at the one point every headless dispatch passes through, before the
+// argv is built, so the model the child runs with is the model every report
+// names. Never throws and never blocks a task: every miss is a fall-back to
+// the current model.
+function applyDifficultyModelForTask(task) {
+  if (!Object.keys(DIFFICULTY_MODELS).length) return;
+  if (CONTRIBUTOR_MODE !== MODE_HEADLESS) return;
+  const hub = task && task._hub;
+  const choice = difficultyModelFor(task, DIFFICULTY_MODELS);
+  if (!choice) {
+    // Rating failed or the level is unmapped: fall back to the current
+    // model now, so a back-to-back task does not inherit this task's pick.
+    if (taskDifficulty) restoreDifficultyModel('rating fell back to the current model');
+    return;
+  }
+  if (hub && hub.refusedModels && hub.refusedModels.has(choice.model)) {
+    console.log(`Model difficulty: ${choice.level} → ${choice.model} skipped (${hiveShortName(hub)} refused it); keeping ${MODEL}`);
+    if (taskDifficulty) restoreDifficultyModel('the mapped model is refused');
+    return;
+  }
+  // Keep the ORIGINAL base as the restore value when routing back-to-back.
+  taskDifficulty = { level: choice.level, model: choice.model, restore: (taskDifficulty && taskDifficulty.restore) || MODEL };
+  if (choice.model === MODEL) {
+    console.log(`Model difficulty: ${taskDisplay(task)} rated ${choice.level} → ${choice.model} (already current)`);
+    return;
+  }
+  setTaskModel(choice.model);
+  console.log(`Model difficulty: ${taskDisplay(task)} rated ${choice.level} → ${choice.model}`);
+}
+// restoreDifficultyModel returns to the un-routed base model once a
+// difficulty-routed task is done, so the next `ready` names a model the next
+// task can actually run on. A no-op when no routing is active.
+function restoreDifficultyModel(why) {
+  if (!taskDifficulty) return;
+  const restore = taskDifficulty.restore;
+  taskDifficulty = null;
+  if (restore && restore !== MODEL) {
+    setTaskModel(restore);
+    console.log(`Model difficulty: restored ${MODEL}${why ? ` (${why})` : ''}`);
+  }
+}
+// difficultyFields rides the frames of a difficulty-routed task (#27901), so
+// a reviewer sees the level and the model it picked in the run record. Empty
+// on every other task; an older hub ignores the fields.
+function difficultyFields() {
+  if (!taskDifficulty) return {};
+  return { difficulty_level: taskDifficulty.level, difficulty_model: taskDifficulty.model };
+}
 // Pane-host transport. The interactive path historically assumed tmux owns
 // the pane. When the relay itself runs inside Herdr (HERDR_ENV=1 and
 // HERDR_PANE_ID set by the host), capture, send, foreground and liveness go
@@ -5259,6 +5345,10 @@ function sendTo(hub, msg) {
   // hivecommons/hive#24191: the rotation entry is chosen here, at the one
   // point every `ready` passes through, so the model the hub checks is the one
   // the next task runs on and an entry the hub refused is never offered again.
+  // #27901: a difficulty-routed task displaced that entry for its run; put it
+  // back BEFORE the ready names a model, so the model the hub checks is one
+  // the next task can actually run on.
+  if (msg && msg.type === 'ready') restoreDifficultyModel('asking for work again');
   if (msg && msg.type === 'ready' && msg.model === undefined && !selectRotationModelForReady(hub)) return;
   if (hub && hub.ws && hub.ws.readyState === WebSocket.OPEN) {
     if (msg && msg.type === 'ready' && msg.model === undefined) msg = { ...msg, ...readyModelFields() };
@@ -10340,6 +10430,7 @@ function writeHeadlessStatus(state, extra) {
     mode: MODE_HEADLESS,
     backend: BACKEND,
     ...effectiveSelectionFields(),
+    ...difficultyFields(),
     ...(BACKEND === 'pi' ? piReadiness(PI_SELECTION, !!detectCapabilities().agent_cli_version, piInvocationState, PI_ENV) : {}),
     state,
     updated_at: new Date().toISOString(),
@@ -10383,7 +10474,7 @@ function createBoundedOutputCapture(maxBytes) {
 // as the hub's lease model needs ("still reporting" means "still alive").
 function headlessProgressFrame(task) {
   refreshDetectedModel();
-  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields() };
+  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...difficultyFields() };
 }
 
 function taskDisplay(task) {
@@ -12459,6 +12550,10 @@ function runHeadlessTask(task) {
     return;
   }
 
+  // #27901: route the model by task difficulty before the argv is built, so
+  // the one-shot child runs on the mapped model and every report names it. A
+  // miss inside falls back to the current (rotation) model.
+  applyDifficultyModelForTask(task);
   markModelRotationDispatched();
   let built;
   try {
@@ -12651,7 +12746,7 @@ function runHeadlessTask(task) {
       // was given stays valid for the rest of wsTokenTTL. Drop it with the
       // task, so a credential never outlives the assignment it belongs to.
       stopAgentForTaskExit();
-      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...usageFields() });
+      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...difficultyFields(), ...usageFields() });
       currentTask = null;
       currentTaskStartedAt = null;
       writeRelayStatus();
@@ -17275,6 +17370,8 @@ function failCurrentTask(reason, opts) {
     ...modelSourceFields(),
     // #25038: every model this task's session used, subagents included.
     ...modelsUsedFields(),
+    // #27901: the difficulty level a routed task was rated at, and its model.
+    ...difficultyFields(),
     ...usageFields(),
   });
   // #7779: a prompt still queued for this task must not be typed into the
@@ -20539,6 +20636,13 @@ if (CHECK_ADMISSION) {
     progressTick,
     markModelRotationDispatched,
     selectRotationModelForReady,
+    // Difficulty routing (hivecommons/hive#27901): exported so the level→model
+    // choice, its fall-backs and the restore are tested behaviourally.
+    applyDifficultyModelForTask,
+    restoreDifficultyModel,
+    difficultyFields,
+    getTaskDifficulty: () => taskDifficulty,
+    difficultyModels: () => DIFFICULTY_MODELS,
     // Local-only (synthetic pr-review) task surface — kubestellar/hive#5715.
     // PR_REVIEW_EVERY_N is exported so a test can enter the REAL cycle rather
     // than hand-build the task it is meant to be asserting about.

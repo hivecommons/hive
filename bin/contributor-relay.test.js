@@ -26646,6 +26646,127 @@ test('#24191 a relay whose rotation the hub refuses entirely stops asking for wo
   }
 });
 
+// hivecommons/hive#27901: route the model by task difficulty. A headless
+// relay with AGENT_MODEL_DIFFICULTY set runs each task on the model its
+// level maps to, reports the level and model on the run's frames, and falls
+// back to the rotation entry whenever the rating or the map comes up short.
+function difficultyRelay({ difficulty = 'simple=small-model,medium=mid-model,complex=big-model', rotation = 'rot-a,rot-b', model = '' } = {}) {
+  const relay = loadRelay({
+    backend: 'fakeclaude',
+    backendBinary: 'fake-claude',
+    backendPerm: '',
+    mode: 'headless',
+    model,
+    execFileResult: { defer: true },
+    env: {
+      AGENT_MODEL_DIFFICULTY: difficulty,
+      AGENT_MODEL_ROTATION: rotation,
+      HIVE_CONTAINER_NAME: 'hive-difficulty-27901',
+    },
+  });
+  const hub = relay.getHubs()[0];
+  const sent = [];
+  hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+  relay.setCliReady(true);
+  relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hub);
+  return { relay, hub, sent };
+}
+
+function runOneHeadlessTask(relay, task) {
+  relay.setCurrentTask(task);
+  relay.runHeadlessTask(task);
+  const calls = relay.__execFileCalls;
+  const last = calls[calls.length - 1];
+  assert.ok(last, 'a headless child was spawned');
+  relay.__completeDeferredExecFile(null, 'one-shot output: all done\n', '');
+}
+
+test('#27901 a rated task runs on its mapped model and reports the level, then the rotation returns', () => {
+  const { relay, hub, sent } = difficultyRelay();
+  try {
+    const task = { task_id: 'diff-1', task_gen: 1, kind: 'issue', repo: 'o/r', number: 7, title: 'Rewrite the scheduler', labels: ['epic'] };
+    runOneHeadlessTask(relay, task);
+    // The one-shot argv carried the mapped complex model, not the rotation entry.
+    const calls = relay.__execFileCalls;
+    const argv = calls[calls.length - 1].args;
+    assert.ok(argv.includes('big-model'), `headless argv runs the mapped model: ${JSON.stringify(argv)}`);
+    // The run record says why: level and model on the terminal frame.
+    const complete = sent.filter(m => m.type === 'task_complete').at(-1);
+    assert.strictEqual(complete.difficulty_level, 'complex');
+    assert.strictEqual(complete.difficulty_model, 'big-model');
+    assert.strictEqual(complete.model, 'big-model');
+    // The next ready names the rotation entry again, not the difficulty pick.
+    const ready = sent.filter(m => m.type === 'ready').at(-1);
+    assert.ok(ready.model, 'the ready names a model');
+    assert.notStrictEqual(ready.model, 'big-model');
+    assert.strictEqual(relay.getTaskDifficulty(), null, 'the routing choice is cleared once work is asked for again');
+  } finally { teardown(relay); }
+});
+
+test('#27901 an unrated task and an unmapped level fall back to the rotation model', () => {
+  // This map leaves medium unmapped: a medium-rated task must fall back.
+  const { relay, sent } = difficultyRelay({ difficulty: 'simple=small-model,complex=big-model' });
+  try {
+    // No tier, no labels, no title: nothing to rate from.
+    runOneHeadlessTask(relay, { task_id: 'diff-2', task_gen: 1, kind: 'issue', repo: 'o/r', number: 8 });
+    let argv = relay.__execFileCalls[relay.__execFileCalls.length - 1].args;
+    assert.ok(!argv.includes('big-model') && !argv.includes('small-model') && !argv.includes('mid-model'), `unrated task keeps the rotation model: ${JSON.stringify(argv)}`);
+    let complete = sent.filter(m => m.type === 'task_complete').at(-1);
+    assert.strictEqual(complete.difficulty_level, undefined, 'no level is reported for a fallback run');
+
+    // Rates medium, which this map does not carry.
+    runOneHeadlessTask(relay, { task_id: 'diff-3', task_gen: 1, kind: 'issue', repo: 'o/r', number: 9, title: 'Adjust the retry backoff' });
+    argv = relay.__execFileCalls[relay.__execFileCalls.length - 1].args;
+    assert.ok(!argv.includes('small-model') && !argv.includes('big-model'), `unmapped level keeps the rotation model: ${JSON.stringify(argv)}`);
+    complete = sent.filter(m => m.type === 'task_complete').at(-1);
+    assert.strictEqual(complete.difficulty_level, undefined);
+  } finally { teardown(relay); }
+});
+
+test('#27901 a model the hub refused is never difficulty-routed onto a task', () => {
+  const { relay, hub, sent } = difficultyRelay();
+  try {
+    // The hub refused big-model for this relay (model_not_accepted on ready).
+    if (!hub.refusedModels) hub.refusedModels = new Set();
+    hub.refusedModels.add('big-model');
+    const task = { task_id: 'diff-4', task_gen: 1, kind: 'issue', repo: 'o/r', number: 10, title: 'Refactor everything', labels: ['architecture'] };
+    runOneHeadlessTask(relay, task);
+    const argv = relay.__execFileCalls[relay.__execFileCalls.length - 1].args;
+    assert.ok(!argv.includes('big-model'), `a refused model is not routed onto the task: ${JSON.stringify(argv)}`);
+    const complete = sent.filter(m => m.type === 'task_complete').at(-1);
+    assert.strictEqual(complete.difficulty_level, undefined, 'a skipped route reports no level');
+  } finally { teardown(relay); }
+});
+
+test('#27901 an explicit AGENT_MODEL pins the model and disables difficulty routing', () => {
+  const { relay, sent } = difficultyRelay({ model: 'pinned-model' });
+  try {
+    assert.deepStrictEqual(relay.difficultyModels(), {}, 'AGENT_MODEL disables the difficulty map');
+    const task = { task_id: 'diff-5', task_gen: 1, kind: 'issue', repo: 'o/r', number: 11, title: 'Rewrite the scheduler', labels: ['epic'] };
+    runOneHeadlessTask(relay, task);
+    const argv = relay.__execFileCalls[relay.__execFileCalls.length - 1].args;
+    assert.ok(argv.includes('pinned-model'), `the pinned model runs the task: ${JSON.stringify(argv)}`);
+    const complete = sent.filter(m => m.type === 'task_complete').at(-1);
+    assert.strictEqual(complete.difficulty_level, undefined);
+  } finally { teardown(relay); }
+});
+
+test('#27901 difficulty routing never reroutes an interactive session', () => {
+  const relay = loadRelay({
+    backend: 'claude',
+    mode: 'interactive',
+    model: '',
+    env: { AGENT_MODEL_DIFFICULTY: 'simple=small-model,complex=big-model', AGENT_MODEL_ROTATION: 'rot-a,rot-b' },
+  });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_INTERACTIVE);
+    const before = relay.progressModelFields().model;
+    relay.applyDifficultyModelForTask({ task_id: 'diff-6', kind: 'issue', repo: 'o/r', number: 12, title: 'Rewrite the scheduler', labels: ['epic'] });
+    assert.strictEqual(relay.progressModelFields().model, before, 'the interactive session keeps its model');
+    assert.deepStrictEqual(relay.difficultyFields(), {});
+  } finally { teardown(relay); }
+});
+
 test('#23358 a litellm route is router_alias and its recorded response model is resolved_model', () => {
   const fx = makeClaudeFixture([assistantTurn('claude-opus-5-20260101')]);
   const later = new Date(Date.now() + 60000);
