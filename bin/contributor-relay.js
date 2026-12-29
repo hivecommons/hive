@@ -14936,7 +14936,7 @@ function verifyTaskPR(url, opts) {
     // two kinds of failure are told apart, and the only place it goes is the
     // catch below.
     const raw = execSync(
-      `gh pr view ${shellQuote(url)} --json url,author,createdAt,mergedAt,state,headRefOid,commits`,
+      `gh pr view ${shellQuote(url)} --json url,author,createdAt,mergedAt,state,isDraft,headRefOid,commits`,
       { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] }
     );
     meta = JSON.parse(raw);
@@ -14958,7 +14958,19 @@ function verifyTaskPR(url, opts) {
   if (evidence.status === PR_ATTRIBUTION_CONFIRMED && meta && meta.headRefOid) {
     evidence.headSha = String(meta.headRefOid).trim().toLowerCase();
   }
+  if (evidence.status === PR_ATTRIBUTION_CONFIRMED && yieldsToBlocked(meta, opts)) evidence.yieldsToBlocked = true;
   return evidence;
+}
+
+// yieldsToBlocked says whether a blocked report stands beside this pull
+// request: an issue task's draft is unfinished work, and a pull request that
+// was there before the task started is not one the task opened
+// (hivecommons/hive#27924).
+function yieldsToBlocked(meta, opts) {
+  const o = opts || {};
+  if (!meta || meta.mergedAt || (o.task && o.task.kind === FIX_PR_KIND)) return false;
+  const startedAt = Number(o.taskStartedAt) || 0;
+  return meta.isDraft === true || (startedAt > 0 && Date.parse(meta.createdAt) < startedAt);
 }
 
 // resolveTaskPR turns a pane scrape into the two decisions the completion site
@@ -15021,7 +15033,8 @@ function resolveTaskPR(lines, opts) {
       return { url: candidate, evidence, suppressesVerdict: false };
     }
     console.log(`Detected PR for ${o.taskId || 'task'}: ${candidate}`);
-    return { url: candidate, evidence, suppressesVerdict: true };
+    const verdict = evidence.yieldsToBlocked ? detectCompletionVerdict(lines) : null;
+    return { url: candidate, evidence, suppressesVerdict: !(verdict && verdict.verdict === HIVE_VERDICT_BLOCKED) };
   }
   if (candidates.length > budget) {
     console.warn(`Stopped verifying PR candidates for ${o.taskId || 'task'} after ${budget} refutations; ` +
