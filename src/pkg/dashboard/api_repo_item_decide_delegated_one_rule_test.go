@@ -68,7 +68,16 @@ func TestDelegatedPlanReadsTheRowsOutcome(t *testing.T) {
 	if why, refused := s.delegatedDecideRefusal(repo, 5, "pr"); refused || why != "" {
 		t.Fatalf("deciding a row that asks: refused=%v why=%q", refused, why)
 	}
-	// Reporting changes nothing: the dialog answers as before.
+	// A direct approval is refused only where the hive is moving the item.
+	if why, refused := s.approveRefusal(repo, 1, "pr"); !refused || !strings.Contains(why, "The hive is re-running CI") {
+		t.Fatalf("approving a row the hive is moving: refused=%v why=%q", refused, why)
+	}
+	for _, number := range []int{2, 3, 5, 6, 7, 99} {
+		if why, refused := s.approveRefusal(repo, number, "pr"); refused {
+			t.Fatalf("#%d: an approval was refused: %q", number, why)
+		}
+	}
+	// With the rule off the dialog answers as before.
 	upstreamOfTheOneRule(s)
 	if plan := s.delegatedPlanFromOutcome(repo, 1, "pr"); plan != nil {
 		t.Fatalf("with the rule off: %+v", plan)

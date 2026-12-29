@@ -8,10 +8,11 @@ import (
 )
 
 // TestStageTrackerUpdatedChipReportsPollFailure executes the "updated … ago"
-// chip renderer under node. A payload that arrived as "fresh" must stop
-// claiming so once the 30s poll fails: the chip goes amber, says "cache" and
-// names the failure, so "updated 8m ago · fresh" can no longer be mistaken
-// for a quiet hive when the server has stopped answering (#14416).
+// chip renderer under node. The chip makes one statement: the age of the data
+// on screen, or, once the 30s poll fails, that it is not updating, in amber,
+// with the failure in the hover (#14416). Where the server took the payload
+// from is never printed beside the age: "updated 2s ago · stale" read as two
+// claims that contradict each other (#28040).
 func TestStageTrackerUpdatedChipReportsPollFailure(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -25,6 +26,9 @@ func TestStageTrackerUpdatedChipReportsPollFailure(t *testing.T) {
 		jsFunc(t, html, "esc"),
 		jsFunc(t, html, "agentNowClockTime"),
 		jsFunc(t, html, "stageTrackerShortAgo"),
+		jsFunc(t, html, "stageTrackerFreshAgeText"),
+		jsFunc(t, html, "stageTrackerFreshWords"),
+		jsFunc(t, html, "stageTrackerSignedOut"),
 		jsFunc(t, html, "stageTrackerUpdatedHtml"),
 		`const now = Date.parse('2026-10-26T19:34:00Z');`,
 		`const d = { generated_at: '2026-10-26T19:26:00Z', cache_ttl_s: 120, source: 'fresh' };`,
@@ -46,37 +50,36 @@ func TestStageTrackerUpdatedChipReportsPollFailure(t *testing.T) {
 		t.Fatalf("decode: %v\n%s", err, out)
 	}
 
-	// Healthy: a young fresh payload reads as before.
-	if h := got["healthy"]; !strings.Contains(h, "updated 30s ago · fresh") || strings.Contains(h, "ham-stale") || strings.Contains(h, "poll failing") {
+	// Healthy: the age and nothing else.
+	if h := got["healthy"]; !strings.Contains(h, ">updated 30s ago</span>") || strings.Contains(h, "ham-stale") || strings.Contains(h, "not updating") {
 		t.Errorf("healthy chip = %s", h)
 	}
-	if h := got["incomplete"]; !strings.Contains(h, "ham-stale") || !strings.Contains(h, "counts stale") || !strings.Contains(h, "Repository scan incomplete.") || strings.Contains(h, "· fresh") {
+	if h := got["incomplete"]; !strings.Contains(h, "ham-stale") || !strings.Contains(h, "updated 30s ago · counts incomplete") || !strings.Contains(h, "Repository scan incomplete.") {
 		t.Errorf("incomplete scan chip = %s", h)
 	}
-	// Polls succeeding but the payload is older than two TTLs: amber, still
-	// honest about its source, no failure tag.
-	if h := got["staleOk"]; !strings.Contains(h, "ham-stale") || !strings.Contains(h, "updated 8m ago · fresh") || strings.Contains(h, "poll failing") {
+	// Polls succeeding but the payload is older than two TTLs: amber, no
+	// failure.
+	if h := got["staleOk"]; !strings.Contains(h, "ham-stale") || !strings.Contains(h, ">updated 8m ago</span>") || strings.Contains(h, "not updating") {
 		t.Errorf("stale-but-polling chip = %s", h)
 	}
-	// Polls failing: amber, "fresh" demoted to "cache", failure named with
-	// its start time, and the tooltip explains the payload is being held.
+	// Polls failing: amber, one plain statement with the age of the data, and
+	// the tooltip names the failure, its start time and that the payload is held.
 	h := got["failing"]
 	for _, want := range []string{
 		"ham-stale",
-		"updated 8m ago · cache",
-		`<span class="ham-poll-failing">poll failing (HTTP 504)</span>`,
-		"Polling is failing (HTTP 504, since 07:27 PM UTC)",
+		`<span class="ham-poll-failing">not updating: retrying · data from 8m ago</span>`,
+		"Not updating (HTTP 504, since 07:27 PM UTC)",
 		"until the server answers again",
 	} {
 		if !strings.Contains(h, want) {
 			t.Errorf("failing chip lacks %q: %s", want, h)
 		}
 	}
-	if strings.Contains(h, "· fresh") {
-		t.Errorf("failing chip must not claim the payload is fresh: %s", h)
+	if strings.Contains(h, "updated 8m ago") {
+		t.Errorf("failing chip must not claim the board was updated: %s", h)
 	}
 	// A network failure on a young payload is still flagged immediately.
-	if h := got["unreachable"]; !strings.Contains(h, "ham-stale") || !strings.Contains(h, "poll failing (unreachable)") || !strings.Contains(h, "updated 10s ago · cache") {
+	if h := got["unreachable"]; !strings.Contains(h, "ham-stale") || !strings.Contains(h, "Not updating (unreachable)") || !strings.Contains(h, "not updating: retrying · data from 10s ago") {
 		t.Errorf("unreachable chip = %s", h)
 	}
 
@@ -86,7 +89,7 @@ func TestStageTrackerUpdatedChipReportsPollFailure(t *testing.T) {
 	for _, want := range []string{
 		`if (!r.ok) { stageTrackerPollFailed('HTTP ' + r.status); return; }`,
 		`stageTrackerPollFailed('unreachable');`,
-		`stageTrackerPollOk();`,
+		`stageTrackerDrawn();`,
 	} {
 		if !strings.Contains(fetchFn, want) {
 			t.Errorf("fetchStageTracker lacks %q", want)

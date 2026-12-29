@@ -1878,22 +1878,30 @@
       }
       window.location.reload();
     }
+    // Asked every VERSION_CHECK_INTERVAL_MS and when the event stream comes
+    // back (sse-bootstrap.js): a page of another build reloads itself.
+    var _versionReloadRetry = 0;
+    function versionReloadCheck() {
+      return fetch('/api/version').then(function(r) { return r.json(); }).then(function(d) {
+        var current = d.hash || d.short || '';
+        // The first read failed: this is the build to compare with from now on.
+        if (!_initialVersionHash) { _initialVersionHash = current; return; }
+        if (!current || current === _initialVersionHash) return;
+        if (versionRollReloadDeferred(versionReadUpgradeProgress())) {
+          if (!_versionReloadRetry) _versionReloadRetry = setTimeout(function() { _versionReloadRetry = 0; versionReloadCheck(); }, VERSION_ROLL_TOAST_MS);
+          return;
+        }
+        console.log('[hive] version changed from', _initialVersionHash, 'to', current, '— reloading');
+        reloadForNewVersion();
+      }).catch(function() {});
+    }
     function startVersionCheck() {
       fetch('/api/version').then(function(r) { return r.json(); }).then(function(d) {
         _initialVersionHash = d.hash || d.short || '';
         setDashboardDocsLine(d.branch);
         releaseNotesBannerInit(_initialVersionHash);
       }).catch(function() {});
-      dashboardSetInterval('version-reload-check', function() {
-        fetch('/api/version').then(function(r) { return r.json(); }).then(function(d) {
-          var current = d.hash || d.short || '';
-          if (versionRollReloadDeferred(versionReadUpgradeProgress())) return;
-          if (_initialVersionHash && current && current !== _initialVersionHash) {
-            console.log('[hive] version changed from', _initialVersionHash, 'to', current, '— reloading');
-            reloadForNewVersion();
-          }
-        }).catch(function() {});
-      }, VERSION_CHECK_INTERVAL_MS);
+      dashboardSetInterval('version-reload-check', versionReloadCheck, VERSION_CHECK_INTERVAL_MS);
       if (versionDemoRequested(window.location && window.location.search)) {
         setTimeout(versionPreviewUpgradeDemo, VERSION_ROLL_DEMO_START_MS);
       }

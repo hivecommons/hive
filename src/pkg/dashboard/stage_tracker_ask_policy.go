@@ -384,6 +384,10 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	if it.noProgress != "" {
 		f.OwnerOnlyStep = it.noProgress
 	}
+	if it.ownerWillDo {
+		// The owner took the step: nothing else about the item is asked.
+		return askpolicy.Facts{Kind: stageTrackerAskKind(it), Finished: f.Finished, Held: f.Held, OwnerOnlyStep: ownerWillDoStep}
+	}
 	if it.Kind != "pr" {
 		f.Kind = askpolicy.KindIssue
 		f.TriagePending = it.triageWaiting || it.WaitKind == waitKindTriage
@@ -394,6 +398,12 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 				f.Options = optionsWhenOffered
 			}
 			if d := it.DecisionNeeded; d != nil && strings.Contains(strings.ToLower(d.Question+" "+d.Blocker+" "+d.Detail), "recommend") {
+				f.Recommendation = true
+			}
+			if it.likelyDone || stageTrackerAsksVerifiedDone(it, it.Labels) {
+				// The hive proposes to close it: a choice with a
+				// recommendation. No worker is offered such an issue, so
+				// nothing moves it until the answer.
 				f.Recommendation = true
 			}
 			if row.Stage == simpleStageClaimed {
