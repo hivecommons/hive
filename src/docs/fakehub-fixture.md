@@ -25,7 +25,7 @@ drives the contributor relay can use them to test end to end — against the
 
 | Surface | Endpoint | Behaviour |
 | --- | --- | --- |
-| Relay WebSocket | `ws://host/contribute` (also `/api/contribute/ws`) | The relay handshake (`auth_challenge` → `auth_ok`), task assignment on `ready`, `ping`/`pong`, and the advisory frames a modern relay sends (`quota_hold`, `busy_elsewhere`, `standby_declare`, `repo_scope`). |
+| Relay WebSocket | `ws://host/contribute` (also `/api/contribute/ws`) | The relay handshake (`auth_challenge` → `auth_ok`), task assignment on `ready`, `ping`/`pong`, and the advisory frames a modern relay sends (`quota_hold`, `busy_elsewhere`, `review_round`, `standby_declare`, `repo_scope`). |
 | Federation | `GET /api/hives` | The fixture's hive list, the shape `hivectl` discovery reads. |
 | Status | `GET /api/contribute/status` | Fixture counts plus the live authenticated-connection count. |
 | Admission preview | `GET /api/contribute/check` | Fixture's answer (`{"allowed":true}` by default). |

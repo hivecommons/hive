@@ -187,6 +187,13 @@ type ContributorConnection struct {
 	// holds no task), and it dies with the connection. A relay that never sends
 	// busy_elsewhere leaves it false, which is today's reading.
 	busyElsewhere bool
+	// reviewRound is the relay's own report (review_round, capability
+	// review_round_v1) that it is running its PR review round, which this hub
+	// never assigned; reviewRoundAt is when the round began. Display only
+	// (FleetClanker.ReviewRound). Set and cleared by the relay, cleared by its
+	// next `ready` like busyElsewhere, and gone with the connection.
+	reviewRound   bool
+	reviewRoundAt time.Time
 	// quotaHeld is the relay's own report (quota_hold, capability
 	// quota_hold_v1) that its contributor quota guard or provider quota hold
 	// is withholding `ready`: the socket stays up and heartbeats, but the
@@ -4133,6 +4140,8 @@ func (s *wsSession) dispatch(msg WSMessage) (stop bool) {
 		s.handleTaskUnpark(msg)
 	case "busy_elsewhere":
 		s.handleBusyElsewhere(msg)
+	case "review_round":
+		s.handleReviewRound(msg)
 	case "knowledge_state":
 		s.handleKnowledgeState(msg)
 	case "console_sharing":
@@ -5102,6 +5111,39 @@ func (s *wsSession) logBusyElsewhereChange(busy bool, since, source string) {
 		"source", source)
 }
 
+// handleReviewRound records the relay's report that its own PR review round has
+// started ("active") or ended (any other State), capability review_round_v1
+// (hivecommons/hive#28138). The round is no task of this hub's, so this only
+// feeds the fleet card: it changes no lease, claim, assignment, coverage or
+// offer. Since is client-supplied; one that is missing, malformed or in the
+// future falls back to the time of receipt.
+func (s *wsSession) handleReviewRound(msg WSMessage) {
+	if s.contributor == nil {
+		return
+	}
+	active := strings.EqualFold(strings.TrimSpace(msg.State), "active")
+	var since time.Time
+	if active {
+		since = time.Now()
+		if at, err := time.Parse(time.RFC3339, strings.TrimSpace(msg.Since)); err == nil && at.Before(since) {
+			since = at
+		}
+	}
+	s.contributor.mu.Lock()
+	changed := s.contributor.reviewRound != active
+	if changed {
+		s.contributor.reviewRound = active
+		s.contributor.reviewRoundAt = since
+	}
+	s.contributor.mu.Unlock()
+	if changed {
+		s.h.logger.Info("[contribute-ws] contributor relay review round changed",
+			"id", s.contributor.connID,
+			"username", contributorUsername(s.contributor),
+			"active", active)
+	}
+}
+
 func normalizeStandbyLanes(lanes []string) []string {
 	if len(lanes) == 0 {
 		return []string{"all"}
@@ -5521,6 +5563,9 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 	if !keepTask {
 		wasBusyElsewhere = s.contributor.busyElsewhere
 		s.contributor.busyElsewhere = false
+		// Likewise its own review round: a relay in one asks for nothing.
+		s.contributor.reviewRound = false
+		s.contributor.reviewRoundAt = time.Time{}
 		abandoned = s.contributor.currentTask
 	}
 	// #7317: captured under the same lock as currentTask so the run record

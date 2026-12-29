@@ -116,6 +116,12 @@ const (
 	// not busy elsewhere, exactly as before, and a relay only sends it to a hub
 	// that advertises this token.
 	capBusyElsewhereV1 = "busy_elsewhere_v1"
+	// capReviewRoundV1: the hub accepts review_round messages (State "active"
+	// or "clear") telling it the relay is running its own PR review round,
+	// which no hub assigned or leased (hivecommons/hive#28138). Display only:
+	// the fleet card shows the relay as reviewing, and nothing is offered,
+	// covered, leased or claimed on it. Purely additive, like busy_elsewhere_v1.
+	capReviewRoundV1 = "review_round_v1"
 	// capFixOnlyReadyV1: the hub honours `fix_only` on a `ready`
 	// (hivecommons/hive#22785). Such a ready is answered with a queued fix-pr
 	// task or task_unavailable "fix_only_no_fix", never with an issue, so a
@@ -196,6 +202,7 @@ func serverCapabilities() []string {
 		capQuotaHoldV1,
 		capLoginHoldV1,
 		capBusyElsewhereV1,
+		capReviewRoundV1,
 		capFixOnlyReadyV1,
 		capEvalTaskV1,
 		capConsoleDiagnosticsV1,

@@ -24719,6 +24719,86 @@ test('busy_elsewhere_v1: a hive that does not advertise the token never sees the
 });
 
 // ---------------------------------------------------------------------------
+// review_round_v1 (hivecommons/hive#28138): the relay's own PR review round is
+// no hub's task, so the hub showed the relay as idle for the whole round. The
+// relay says when a round starts and ends, without claiming a task.
+// ---------------------------------------------------------------------------
+
+function reviewRoundFrames(sent) {
+  return sent.filter(m => m.type === 'review_round');
+}
+
+test('#28138 a review round is reported when it starts, restated on reconnect and cleared when it finishes', () => {
+  let pane = REVIEW_PANE;
+  const relay = loadRelay({ backend: 'copilot', paneText: () => pane });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    busyAuth(relay, hub, ['review_round_v1']);
+    assert.deepStrictEqual(reviewRoundFrames(relay.__sent), [], 'a relay outside a round reports nothing');
+
+    const review = enterReviewCycle(relay);
+    const frames = reviewRoundFrames(relay.__sent);
+    assert.deepStrictEqual(frames.map(m => m.state), ['active'], 'the round must be reported once');
+    assert.deepStrictEqual(Object.keys(frames[0]).sort(), ['seq', 'since', 'state', 'type'],
+      'the frame claims no task and names no repository or pull request');
+    assert.ok(!Number.isNaN(Date.parse(frames[0].since)), `since must be a timestamp: ${frames[0].since}`);
+
+    // A hive restart: the new connection knows nothing, so restate the round.
+    pane = IDLE_PANE;
+    busyAuth(relay, hub, ['review_round_v1']);
+    assert.strictEqual(relay.getCurrentTask(), review, 'precondition: the round survives the reconnect');
+    assert.deepStrictEqual(reviewRoundFrames(relay.__sent).map(m => m.state), ['active', 'active']);
+    assert.deepStrictEqual(ownershipClaims(relay, review.task_id), [], 'the round is still never claimed as a hub task');
+
+    pane = `HIVE_VERDICT: complete — no PR comments to address\n${IDLE_PANE}`;
+    relay.__stallTick();
+    assert.strictEqual(relay.getCurrentTask(), null, 'precondition: the round ended');
+    assert.deepStrictEqual(reviewRoundFrames(relay.__sent).map(m => m.state), ['active', 'active', 'clear']);
+  } finally { console.log = log; relay.setCurrentTask(null); teardown(relay); }
+});
+
+test('#28138 a review round that fails clears the report', () => {
+  const relay = loadRelay({ backend: 'copilot', paneText: REVIEW_PANE });
+  const log = console.log; const error = console.error;
+  console.log = () => {}; console.error = () => {};
+  try {
+    busyAuth(relay, relay.getHubs()[0], ['review_round_v1']);
+    enterReviewCycle(relay);
+    relay.failCurrentTask('the agent stalled');
+    assert.deepStrictEqual(reviewRoundFrames(relay.__sent).map(m => m.state), ['active', 'clear']);
+  } finally { console.log = log; console.error = error; relay.setCurrentTask(null); teardown(relay); }
+});
+
+test('#28138 every hive that knows the token hears about the round, and an older hive never sees the frame', () => {
+  const relay = loadRelay({ env: MULTI_HUB_ENV });
+  const log = console.log; const warn = console.warn;
+  console.log = () => {}; console.warn = () => {};
+  try {
+    const { hubs, sentA, sentB } = attachHubSinks(relay);
+    relay.setCurrentTask({ ...reviewTask(), synthetic: true });
+    busyAuth(relay, hubs[0], ['busy_elsewhere_v1']);
+    busyAuth(relay, hubs[1], ['busy_elsewhere_v1', 'review_round_v1']);
+    assert.deepStrictEqual(reviewRoundFrames(sentA), [], 'an old hub must see exactly today\'s traffic');
+    assert.deepStrictEqual(reviewRoundFrames(sentB).map(m => m.state), ['active']);
+    assert.ok(!JSON.stringify(reviewRoundFrames(sentB)).includes('foo/bar'), 'the repository must not reach another hive');
+    assert.deepStrictEqual(busyElsewhereFrames([...sentA, ...sentB]), [], 'a review round is not another hive\'s task');
+  } finally { console.log = log; console.warn = warn; relay.setCurrentTask(null); teardown(relay); }
+});
+
+test('#28138 a task the hub assigned is not reported as a review round', () => {
+  const relay = loadRelay({ backend: 'copilot' });
+  const log = console.log; console.log = () => {};
+  try {
+    const hub = relay.getHubs()[0];
+    busyAuth(relay, hub, ['review_round_v1']);
+    dispatchTask(relay, 'ct-foo/bar-421-1', 421);
+    busyAuth(relay, hub, ['review_round_v1']);
+    assert.deepStrictEqual(reviewRoundFrames(relay.__sent), []);
+  } finally { console.log = log; relay.setCurrentTask(null); teardown(relay); }
+});
+
+// ---------------------------------------------------------------------------
 // projectbluefin/utah-packages#972 (2026-11-09): the projectbluefin hive sent
 // Karibhou's relay a fix-pr preempt for its own PR at 14:42:58Z while the
 // relay was busy. The relay accepted it and deferred it behind the headless
