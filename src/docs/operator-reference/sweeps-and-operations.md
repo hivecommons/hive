@@ -501,7 +501,11 @@ governor's own snapshot every ~15 minutes:
 
 - It groups open PRs (held ones included) by repository, failing check and
   error signature. It skips fork-publication guard checks, which fail on
-  every fork PR by design.
+  every fork PR by design. It also skips a check whose failure annotation says
+  the red is that PR's own: `PR state, not a CI failure` (held, draft, head or
+  base moved) or `not a shared CI incident` (a provider verdict), the two
+  phrases `hive-baseline-check.sh` excuses. The dashboard's shared-CI wait
+  skips the same checks.
 - For each check, the largest group must reach `min_prs` (default 3, the same
   threshold the baseline helper uses). The signature is the check's first
   failure message in the annotations, lower-cased and with each run of

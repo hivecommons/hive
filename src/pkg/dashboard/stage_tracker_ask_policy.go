@@ -7,7 +7,6 @@ import (
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
-	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -548,57 +547,6 @@ func stageTrackerCountBeyondDecisions(resp *StageTrackerResponse) {
 	if resp.YourTurn != nil {
 		resp.YourTurn.OwnerWaits, resp.YourTurn.Stuck = waits, resp.Health.Stuck
 	}
-}
-
-// stageTrackerFailingSignatures is the error signature of each check the
-// listing saw red on the pull request's head: askpolicy.FailureSignature
-// over the failure annotations read for it, "" per check that carried none.
-func stageTrackerFailingSignatures(pr github.PullRequest) map[string]string {
-	if len(pr.FailingChecks) == 0 || strings.TrimSpace(pr.CIFailureAnnotations) == "" {
-		return nil
-	}
-	out := make(map[string]string, len(pr.FailingChecks))
-	for _, name := range pr.FailingChecks {
-		out[name] = askpolicy.FailureSignature(name, pr.CIFailureAnnotations)
-	}
-	return out
-}
-
-// stageTrackerFailingChecks is the checks red on the row's current head,
-// each with the signature of the error it printed.
-func stageTrackerFailingChecks(it StageTrackerItem) []askpolicy.SharedCIFailureCheck {
-	if it.Kind != "pr" || it.CIActivity == nil || !stageTrackerHumanGateOnHead(it.CIActivity, it.Head) {
-		return nil
-	}
-	checks := make([]askpolicy.SharedCIFailureCheck, 0, len(it.CIActivity.ChecksFailing))
-	for _, name := range it.CIActivity.ChecksFailing {
-		checks = append(checks, askpolicy.SharedCIFailureCheck{Check: name, Signature: it.CIFailingSignatures[name]})
-	}
-	return checks
-}
-
-// stageTrackerSharedCIFailures is the checks red on at least min open pull
-// requests of one repository in this build, keyed by check plus error
-// signature (askpolicy.SharedCIFailures).
-func stageTrackerSharedCIFailures(items []StageTrackerItem, min int) map[string]int {
-	byRepo := map[string][][]askpolicy.SharedCIFailureCheck{}
-	for _, it := range items {
-		if it.Kind != "pr" || it.Stage >= stageTrackerHumanGateTerminal || slices.Contains(it.Modifiers, "merged") {
-			continue
-		}
-		if failing := stageTrackerFailingChecks(it); len(failing) > 0 {
-			byRepo[it.Repo] = append(byRepo[it.Repo], failing)
-		}
-	}
-	shared := map[string]int{}
-	for _, failing := range byRepo {
-		for key, n := range askpolicy.SharedCIFailures(failing, min) {
-			if n > shared[key] {
-				shared[key] = n
-			}
-		}
-	}
-	return shared
 }
 
 // stageTrackerSharedCIIncident is the open [shared-ci] incident the row's

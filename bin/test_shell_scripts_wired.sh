@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Every production shell script outside the Go module must be run by
-# something, or be a written-down exception (#26040).
+# Every production shell or Python script in the guarded trees must be run
+# by something, or be a written-down exception (#26040, #27919).
 #
 # This is the production-script sibling of test_bin_suites_wired.sh (#4363).
 # That guard closes the hole where a TEST SUITE exists and nothing runs it;
@@ -11,7 +11,7 @@
 # the gh reaper that systemd units ExecStart — all shipped green because
 # nothing FAILS when a script is simply never named by anything that runs.
 #
-# The rule: a production shell script under bin/, dashboard/ or scripts/, or
+# The rule: a production .sh or .py under bin/, dashboard/ or scripts/, or
 # the root install.sh/uninstall.sh, must be named by at least one workflow,
 # the Justfile, a hook, or a test suite in those trees — or carry an entry in
 # UNWIRED_ON_PURPOSE with a reason. The list is the point, not an apology:
@@ -86,6 +86,8 @@ UNWIRED_ON_PURPOSE=(
   "bin/supervisor-kick.sh|operator tool; drives live Copilot tmux sessions"
   "bin/supervisor.sh|host runtime: ExecStart of hive.service; manages live agent tmux sessions (#26040)"
   "bin/token-collector.sh|runtime collector; reads live beads and token metrics into /var/run/hive-metrics"
+  "bin/token-usage.py|operator report over personal Claude and Copilot CLI session JSONL under ~/.claude/projects and ~/.copilot/session-state"
+  "dashboard/agent-activity.py|legacy dashboard/server.js collector; tails local Claude sessions and maintains offsets and caches in /var/run/hive-metrics"
   "dashboard/agent-metrics.sh|dashboard runtime collector on a live host; reads project config and live GitHub state"
   "dashboard/agent-summaries.sh|dashboard runtime collector; reads live bead and status files"
   "dashboard/api-collector.sh|dashboard runtime collector; one live GitHub API fetch into the shared cache"
@@ -122,7 +124,7 @@ exempt_reason() {
   printf 'no reason recorded'
 }
 
-printf '=== production shell scripts are wired or declared (#26040) ===\n\n'
+printf '=== production shell and Python scripts are wired or declared (#26040, #27919) ===\n\n'
 
 # ── The corpus: every place that can legitimately run a script. ────────────
 # Full-line comments are stripped, URL-carrying lines are dropped, and the
@@ -193,23 +195,17 @@ if [[ ! -s "$tokens" ]]; then
 fi
 printf 'corpus: %d source(s), %d reference token(s)\n\n' "$stripped" "$(wc -l <"$tokens")"
 
-# ── The inventory: every production shell script in the guarded trees. ─────
+# ── The inventory: every production script in the guarded trees. ───────────
 # Recursive, because bin/lib/ holds sourced production libraries; testdata
-# fixtures are not production. Test suites are recognized by name wherever
-# they sit.
+# fixtures are not production. Skip bin's shell suites and Python test files.
 production=()
 while IFS= read -r f; do
-  case "$(basename "$f")" in
-    test_*.sh|*.test.sh) continue ;;
+  case "$f" in
+    bin/test_*.sh|bin/*/test_*.sh|bin/*.test.sh|*/test_*.py|*/*_test.py) continue ;;
   esac
   production+=("$f")
-done < <(cd "${ROOT}" && find bin -name '*.sh' -not -path 'bin/testdata/*' | sort)
-while IFS= read -r f; do
-  production+=("$f")
-done < <(cd "${ROOT}" && find dashboard -name '*.sh' -not -path 'dashboard/test/*' | sort)
-while IFS= read -r f; do
-  production+=("$f")
-done < <(cd "${ROOT}" && find scripts -name '*.sh' | sort)
+done < <(cd "${ROOT}" && find bin dashboard scripts \( -name '*.sh' -o -name '*.py' \) \
+  -not -path '*/testdata/*' -not -path 'dashboard/test/*' | sort)
 shopt -s nullglob
 for f in "${ROOT}"/*.sh; do
   production+=("$(basename "$f")")

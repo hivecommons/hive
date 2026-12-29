@@ -28,10 +28,13 @@
 //     every viewport: each section alone and filling the window, back and
 //     forward, its scroll place, and its overlays; one-section-<viewport>-
 //     overview.png shots.
+//   labels-dialog.json               the Activity monitor's "All labels" dialog
+//     (#27917) at every viewport: chips of one height, content at the top,
+//     nothing past the edge, keyboard; labels-dialog-<viewport>.png shots.
 //
 // General overflow findings remain reporting-only. Top-bar chip overlaps
-// (#20787) and preparation/activity acceptance violations exit 1; the existing
-// workflow remains non-required/reporting-only.
+// (#20787), labels-dialog and preparation/activity acceptance violations exit 1;
+// the existing workflow remains non-required/reporting-only.
 // Chrome missing is a local SKIP but a canonical CI failure.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -40,6 +43,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { preparationRailLayoutFixture } from './fixtures/dashboard-preparation-rail.mjs';
 import { activityDensityFixture } from './fixtures/dashboard-activity-density.mjs';
+import { labelsDialogProbe } from './fixtures/dashboard-labels-dialog.mjs';
 import { oneSectionProbe } from './fixtures/dashboard-one-section.mjs';
 import { topbarChipOverlapFixture } from './fixtures/dashboard-topbar-chips.mjs';
 import { waitForDashboardPaint, waitForDashboardAuth, resetDashboardFixtureOverlays } from './fixtures/dashboard-browser-readiness.mjs';
@@ -299,6 +303,8 @@ async function main() {
   const oneSectionReport = [];
   const oneSectionFailures = [];
   const topbarFailures = [];
+  const labelsDialogReport = [];
+  const labelsDialogFailures = [];
   const fixtureRoot = path.join(process.cwd(), 'src/pkg/dashboard/webstatic/testdata');
   const density = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'tracker-activity-density.json'), 'utf8'));
   const probes = ['tracker-header-geometry', 'tracker-decision-interaction', 'tracker-phone-chrome', 'tracker-phone-pill', 'tracker-phone-ergonomics', 'tracker-phone-card', 'tracker-text-floor', 'tracker-phone-attention-first'].map(name => ({
@@ -638,6 +644,36 @@ async function main() {
       }
     }
 
+    // The "All labels" dialog (#27917), at every viewport above, light and dark
+    // alternating: its layout does not depend on the theme.
+    for (const [index, vp] of viewports.entries()) {
+      const landscape = vp.width > vp.height;
+      const theme = themes[index % themes.length];
+      await send('Emulation.setDeviceMetricsOverride', {
+        width: vp.width, height: vp.height, deviceScaleFactor: vp.dpr, mobile: vp.mobile,
+        screenOrientation: { type: landscape ? 'landscapePrimary' : 'portraitPrimary', angle: landscape ? 90 : 0 },
+      });
+      await send('Emulation.setUserAgentOverride', { userAgent: vp.ua });
+      await send('Emulation.setTouchEmulationEnabled', { enabled: vp.mobile });
+      const probe = (options) => evaluate('(' + labelsDialogProbe.toString() + ')(' + JSON.stringify({ dedicatedPreview: true, ...options }) + ')');
+      let result;
+      try {
+        await loadDashboard();
+        await evaluate(setThemeJS(theme));
+        await renderReady();
+        result = await probe();
+        await probe({ keepOpen: true });
+        await sleep(STATE_SETTLE_MS);
+        await screenshot(`labels-dialog-${vp.name}.png`.replace(/[^A-Za-z0-9._@-]/g, '_'), true);
+        await evaluate(`closeStageTrackerLabelDialog(); hamFilter('labelsClear'); true`);
+      } catch (error) {
+        result = { ...result, failures: [...(result?.failures || []), String(error.stack || error)] };
+      }
+      labelsDialogReport.push({ viewport: vp.name, theme, provenance, ...result });
+      if (result.failures.length) labelsDialogFailures.push(vp.name + ': ' + result.failures.join('; '));
+      console.log(`labels-dialog ${vp.name}: ${result.failures.length} failure(s)`);
+    }
+
     // The one-section layout, at every viewport above: the same page loaded
     // with the setting on. Everything before and after this block runs with
     // it off, which is the default.
@@ -760,6 +796,7 @@ async function main() {
     fs.writeFileSync(path.join(opts.out, 'overflow-report.json'), JSON.stringify(report, null, 2) + '\n');
     fs.writeFileSync(path.join(opts.out, 'preparation-rail-layout.json'), JSON.stringify(preparationRailReport, null, 2) + '\n');
     fs.writeFileSync(path.join(opts.out, 'activity-layout.json'), JSON.stringify({ provenance, runs: activityReport }, null, 2) + '\n');
+    fs.writeFileSync(path.join(opts.out, 'labels-dialog.json'), JSON.stringify(labelsDialogReport, null, 2) + '\n');
     fs.writeFileSync(path.join(opts.out, 'one-section.json'), JSON.stringify(oneSectionReport, null, 2) + '\n');
     fs.writeFileSync(path.join(opts.out, 'topbar-chips.json'), JSON.stringify(topbarReport, null, 2) + '\n');
     await cleanup();
@@ -767,9 +804,11 @@ async function main() {
   console.log(`wrote ${report.length} finding(s) to ${path.join(opts.out, 'overflow-report.json')}`);
   if (topbarFailures.length) console.error('Top-bar chip overlap failed: ' + topbarFailures.join(' | '));
   if (oneSectionFailures.length) console.error('One-section layout failed: ' + oneSectionFailures.join(' | '));
+  if (labelsDialogFailures.length) console.error('Labels dialog layout failed: ' + labelsDialogFailures.join(' | '));
   if (activityFailures.length) throw new Error('Activity browser acceptance failed: ' + activityFailures.join('; '));
   if (topbarFailures.length) throw new Error('Top-bar chip overlap failed: ' + topbarFailures.join(' | '));
   if (oneSectionFailures.length) throw new Error('One-section layout failed: ' + oneSectionFailures.join(' | '));
+  if (labelsDialogFailures.length) throw new Error('Labels dialog layout failed: ' + labelsDialogFailures.join(' | '));
 }
 
 main().catch((err) => {
