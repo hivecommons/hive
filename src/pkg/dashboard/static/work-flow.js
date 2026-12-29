@@ -56,6 +56,7 @@
     if (count < total && pct > 99) return '>99%';
     return Math.round(pct) + '%';
   }
+  function stopLabel(stage, part) { return (part === 'waiting' ? 'Waiting at ' : 'Closed at ') + stage; }
   function issues(n) { return n + (n === 1 ? ' issue' : ' issues'); }
   function windowWord(h) { return h % HOURS_PER_DAY || h === HOURS_PER_DAY ? h + (h === 1 ? ' hour' : ' hours') : h / HOURS_PER_DAY + ' days'; }
   function when(iso) {
@@ -160,7 +161,7 @@
       var line = from + STAGE_DROP_PX + (h - gone) + ROW_GAP_PX * (exits.length - 1) + LINE_PX + 2;
       exits.forEach(function (e, n) {
         var eh = e[1] * scale, yEnd = from + STAGE_DROP_PX + ROW_GAP_PX * n, ec = color(e[2]);
-        svg += bandOpen('stage ' + i + ' ' + e[0], s.label + ', ' + e[0], e[1], total, live) +
+        svg += bandOpen('stage ' + i + ' ' + e[0], stopLabel(s.label, e[0]), e[1], total, live) +
           bandPath(ribbon(x + NODE_PX, from, xEnd, yEnd, eh), eh, ec, true, live) + node(xEnd, yEnd, eh, ec) +
           text(x + NODE_PX, line + LINE_PX * n, 'start', color('text'), '<tspan font-weight="600">' + e[1] + '</tspan> ' + e[0] + ' <tspan fill="' + color('muted') + '">' + esc(share(e[1], total)) + '</tspan>') + '</g>';
         from += eh;
@@ -232,10 +233,10 @@
       var items = [];
       (dto.stages || []).forEach(function (s, i) {
         if (i === dto.stages.length - 1) { if (s.entered) items.push({ n: s.entered, html: bar('stage ' + i + ' entered', s.label, s.entered, 'good') }); return; }
-        if (s.waiting) items.push({ n: s.waiting, html: bar('stage ' + i + ' waiting', s.label + ', waiting', s.waiting, 'waiting') });
-        if (s.closed) items.push({ n: s.closed, html: bar('stage ' + i + ' closed', s.label + ', closed', s.closed, 'lost') });
+        if (s.waiting) items.push({ n: s.waiting, html: bar('stage ' + i + ' waiting', stopLabel(s.label, 'waiting'), s.waiting, 'waiting') });
+        if (s.closed) items.push({ n: s.closed, html: bar('stage ' + i + ' closed', stopLabel(s.label, 'closed'), s.closed, 'lost') });
       });
-      return list('Where issues stopped', items.sort(function (a, b) { return b.n - a.n; }).map(function (x) { return x.html; }));
+      return list('Where they are, or where they left', items.sort(function (a, b) { return b.n - a.n; }).map(function (x) { return x.html; }));
     }
     return list('Where they came from', ranked(dto.sources).map(function (b) { return bar('source ' + b.key, b.label, b.count, 'source'); })) +
       list('Where they went', ranked(dto.outcomes).map(function (b) { return bar('outcome ' + b.key, b.label, b.count, b.group); }));
@@ -264,7 +265,7 @@
       if (!s) return null;
       if (at[2] === 'entered') return { label: s.label, count: s.entered, definition: 'Merged: a merged pull request worked on it.', examples: [] };
       var waiting = at[2] === 'waiting', n = waiting ? s.waiting : s.closed;
-      return n ? { label: s.label + ', ' + at[2], count: n, examples: (waiting ? s.waiting_examples : s.closed_examples) || [],
+      return n ? { label: stopLabel(s.label, at[2]), count: n, examples: (waiting ? s.waiting_examples : s.closed_examples) || [],
         definition: waiting ? 'Open, and standing at ' + s.label + ' now.' : 'Closed without a merge. ' + s.label + ' is the last stage on record.' } : null;
     }
     var key = String(id || '').slice(at[0].length + 1);
@@ -285,7 +286,7 @@
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ── The card ──────────────────────────────────────────────────────────────
-  var state = { view: VIEW_FLOW, hours: 0, repo: '', dto: null, at: 0, pinned: '', shown: '', failed: false, width: 0 };
+  var state = { view: VIEW_FLOW, hours: 0, repo: '', dto: null, at: 0, pinned: '', shown: '', failed: false, width: 0, tight: 0 };
   try {
     var kept = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
     if (kept.view === VIEW_STAGES) state.view = VIEW_STAGES;
@@ -307,7 +308,7 @@
     if (!dto.total) return controls + caption + '<p class="wtw-caption">No issues were opened in it.</p>';
     return controls + caption + '<p class="wtw-summary">' + esc(summary(dto, state.view)) + '</p>' +
       '<div class="wtw-detail" data-wtw-detail>' + detailHtml(dto, state.pinned || state.shown, !!state.pinned) + '</div>' +
-      (width < NARROW_PX ? barsHtml(dto, state.view) : chartSvg(dto, state.view, width)) +
+      (width < NARROW_PX || width === state.tight ? barsHtml(dto, state.view) : chartSvg(dto, state.view, width)) +
       '<details class="wtw-data"' + (state.table ? ' open' : '') + '><summary>Show as a table</summary>' + tableHtml(dto, state.view) + '</details>';
   }
   function mark() {
@@ -320,6 +321,14 @@
   function contentWidth(el) {
     var cs = getComputedStyle(el);
     return Math.min(MAX_WIDTH_PX, Math.floor(el.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0)));
+  }
+  // A skin's font can be wider than the room beside the bands. A name that
+  // would be cut off gives this width the bars instead.
+  function cutOff(el) {
+    var svg = el.querySelector('.wtw-svg');
+    if (!svg) return false;
+    var box = svg.getBoundingClientRect();
+    return Array.prototype.some.call(svg.querySelectorAll('text'), function (t) { var r = t.getBoundingClientRect(); return r.left < box.left - 1 || r.right > box.right + 1; });
   }
   var drawnHtml = '';
   function draw() {
@@ -343,6 +352,7 @@
       el.innerHTML = drawnHtml = html;
       if (attr) el.querySelectorAll('[' + attr + ']').forEach(function (n) { if (n.getAttribute(attr) === value) n.focus({ preventScroll: true }); });
     }
+    if (cutOff(el)) { state.tight = width; draw(); return; }
     mark();
   }
   function load() {

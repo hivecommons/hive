@@ -15,8 +15,8 @@ function workFlowFixture() {
     ],
     outcomes: [
       band('merged', 'Merged', 31, 'good'), band('closed-done', 'Closed as done, no merge on record', 3, 'other'), band('in-flight', 'Still in flight', 10, 'other'),
-      band('in-review', 'Held in review', 5, 'waiting'), band('red-ci', 'Stuck on red CI', 4, 'waiting'), band('waiting-security', 'Waiting for a person: security', 1, 'waiting'),
-      band('waiting-untrusted-author', 'Waiting for a person: untrusted author', 1, 'waiting'), band('waiting-person', 'Waiting for a person: other', 2, 'waiting'),
+      band('in-review', 'Held in review', 5, 'waiting'), band('red-ci', 'Stuck on red CI', 4, 'waiting'), band('waiting-security', 'Needs a person: security', 1, 'waiting'),
+      band('waiting-untrusted-author', 'Needs a person: untrusted author', 1, 'waiting'), band('waiting-person', 'Needs a person: other', 2, 'waiting'),
       band('superseded', 'Superseded', 0, 'lost'), band('closed-duplicate', 'Closed as duplicate', 4, 'lost'), band('closed-not-planned', 'Closed as not planned', 3, 'lost'),
     ],
     stages: [stage('Open', 64, 5, 8), stage('Claimed', 51, 3, 0), stage('PR in progress', 48, 3, 1), stage('CI', 44, 4, 0), stage('Review', 40, 6, 1), stage('Merge queue', 33, 2, 0), stage('Merged', 31, 0, 0)],
