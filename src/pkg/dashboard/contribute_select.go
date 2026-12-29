@@ -749,14 +749,16 @@ func (h *ContributeWSHub) bestIssueRank(c *ContributorConnection) (unclaimedRank
 		role = normalizeAgentRole(c.role)
 	}
 	var disabled []string
+	var cfg *config.Config
 	if h.server.deps != nil && h.server.deps.Config != nil {
-		disabled = h.server.deps.Config.HubView().DisabledRepos
+		cfg = h.server.deps.Config
+		disabled = cfg.HubView().DisabledRepos
 	}
 	matcher := &ContributeWSHub{server: h.server}
 	best := unclaimedRank{}
 	found := false
 	for _, repo := range status.Repos {
-		if len(repo.ActionableIssues) == 0 || config.RepoMatchesAny(repo.Full, repo.Name, disabled) {
+		if len(repo.ActionableIssues) == 0 || repoSwitchedOff(cfg, repo.Full, repo.Name, disabled) {
 			continue
 		}
 		forEachActionableIssue(nil, "", repo.Full, repo.ActionableIssues, func(issue map[string]any, _ worksource.Ref) {
@@ -1344,14 +1346,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		if len(repo.ActionableIssues) == 0 {
 			continue
 		}
-		if config.RepoMatchesAny(repo.Full, repo.Name, disabledRepos) {
-			issuesSeen += len(repo.ActionableIssues)
-			filtered[filterDisabledRepo] += len(repo.ActionableIssues)
-			continue
-		}
 		var cfg *config.Config
 		if h.server.deps != nil {
 			cfg = h.server.deps.Config
+		}
+		if repoSwitchedOff(cfg, repo.Full, repo.Name, disabledRepos) {
+			issuesSeen += len(repo.ActionableIssues)
+			filtered[filterDisabledRepo] += len(repo.ActionableIssues)
+			continue
 		}
 		forge, host, forgeURL, eligible := contributorRepoIdentity(cfg, repo.Full)
 		onGitHub := cfg == nil || cfg.RepoOnGitHub(repo.Full)

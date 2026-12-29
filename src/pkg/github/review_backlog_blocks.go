@@ -261,6 +261,11 @@ func ReconcileReviewBacklogBlocks(ctx context.Context, c *Client, logger *slog.L
 	lookups := 0
 	changed := false
 	for _, repo := range repos {
+		// A paused repository gets no hive write (#6203). Its records stay
+		// blocked, so the first pass after a resume settles them.
+		if _, paused := c.repoPausedError(repo); paused {
+			continue
+		}
 		fps := make([]string, 0, len(ledger.Fingerprints[repo]))
 		for fp := range ledger.Fingerprints[repo] {
 			fps = append(fps, fp)
