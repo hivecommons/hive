@@ -59,9 +59,10 @@ const RelayDrainByStartCount = "hivectl-start-count"
 // asking for new work; its current task runs to completion and it stays
 // connected. It reports whether it wrote a new request: draining a relay that
 // is already drained succeeds with false. A person's drain takes the request
-// over from one an earlier `relay start --count` recorded, so the drain is
-// never left credited to a count. A relay that is not running is
-// ErrRelayNotRunning.
+// over from any asker the file names — one an earlier `relay start --count`
+// recorded, or the launcher's image update (whose pending restart then waits
+// for the person's `relay resume`) — so the drain is never left credited to a
+// count. A relay that is not running is ErrRelayNotRunning.
 func DrainRelayInstance(ctx context.Context, instance *ProfileStore) (bool, error) {
 	changed, _, err := requestRelayControl(ctx, instance, relayDirectiveDrain, "")
 	return changed, err
