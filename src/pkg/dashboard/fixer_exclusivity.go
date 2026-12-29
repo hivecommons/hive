@@ -360,6 +360,11 @@ func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, numbe
 			rec := hub.fixDispatchHolderClaim(d, repo, number)
 			return &rec, true, unlock
 		}
+		// The fix queue drops a task when its PR leaves stage 072, but the
+		// relay goes on working it (contribute_fix_held_elsewhere.go).
+		if rec, ok := hub.relayFixHolder(repo, number, time.Now()); ok {
+			return &rec, true, unlock
+		}
 		if worker, ok := hub.draftIssueWorker(repo, number); ok {
 			return &worker, false, unlock
 		}
@@ -413,6 +418,9 @@ func (s *Server) markFixQueueHolders(items []clankerRoleWorkItem) {
 		}
 		if d, ok := hub.liveFixDispatchFor(items[i].Repo, items[i].Number, now); ok {
 			rec := hub.fixDispatchHolderClaim(d, items[i].Repo, items[i].Number)
+			items[i].ClaimedBy = rec.Holder
+			items[i].ClaimExpiresAt = rec.ExpiresAt
+		} else if rec, ok := hub.relayFixHolder(items[i].Repo, items[i].Number, now); ok {
 			items[i].ClaimedBy = rec.Holder
 			items[i].ClaimExpiresAt = rec.ExpiresAt
 		}
