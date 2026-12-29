@@ -15,21 +15,24 @@
     // opens the same one in whatever is drawn next, and keeps that in this
     // browser (hivePrefs), so a reload keeps it too.
     // stage_tracker_disclosure.test.js fails on a <details> with no name.
-    const DISCLOSURE_PREFS_KEY = 'hive.dashboard.disclosures';
-    const DISCLOSURE_VERSION = 1;
-    const DISCLOSURE_MOST = 200; // the oldest choice is forgotten past this
-    const DISCLOSURE_SELECTOR = 'details[data-keep]';
-    var _disclosures = null;
+    // Each function stands alone: every painted region goes through them, and
+    // the page's own tests lift the paint path function by function.
+    function disclosureRules() {
+      // most: the oldest choice is forgotten past this many.
+      return { prefs: 'hive.dashboard.disclosures', version: 1, most: 200, selector: 'details[data-keep]' };
+    }
     // [{ key, ids, open }], oldest first. ids is empty for a plain key.
     function disclosureStore() {
-      if (_disclosures) return _disclosures;
-      const saved = typeof hivePrefs !== 'undefined' && hivePrefs ? hivePrefs.get(DISCLOSURE_PREFS_KEY, null) : null;
-      _disclosures = saved && saved.v === DISCLOSURE_VERSION && Array.isArray(saved.items) ? saved.items.filter(e => e && e.key && Array.isArray(e.ids)) : [];
-      return _disclosures;
+      if (disclosureStore.items) return disclosureStore.items;
+      const rules = disclosureRules();
+      const saved = typeof hivePrefs !== 'undefined' && hivePrefs ? hivePrefs.get(rules.prefs, null) : null;
+      disclosureStore.items = saved && saved.v === rules.version && Array.isArray(saved.items) ? saved.items.filter(e => e && e.key && Array.isArray(e.ids)) : [];
+      return disclosureStore.items;
     }
     function disclosureSave() {
-      while (_disclosures.length > DISCLOSURE_MOST) _disclosures.shift();
-      if (typeof hivePrefs !== 'undefined' && hivePrefs) hivePrefs.set(DISCLOSURE_PREFS_KEY, { v: DISCLOSURE_VERSION, items: _disclosures });
+      const rules = disclosureRules(), items = disclosureStore();
+      while (items.length > rules.most) items.shift();
+      if (typeof hivePrefs !== 'undefined' && hivePrefs) hivePrefs.set(rules.prefs, { v: rules.version, items });
     }
     // Pure: the choice on file for a key, or, with ids, the one of that key
     // that shares most of them; null when the reader never touched it.
@@ -58,8 +61,8 @@
     // expander drawn open by default is marked, so closing it counts.
     function disclosureRestore(root) {
       if (!root || typeof root.querySelectorAll !== 'function') return;
-      const list = Array.from(root.querySelectorAll(DISCLOSURE_SELECTOR));
-      if (typeof root.matches === 'function' && root.matches(DISCLOSURE_SELECTOR)) list.unshift(root);
+      const list = Array.from(root.querySelectorAll(disclosureRules().selector));
+      if (typeof root.matches === 'function' && root.matches(disclosureRules().selector)) list.unshift(root);
       let moved = false;
       for (const el of list) {
         if (el._disclosureSeen) continue;
@@ -78,7 +81,7 @@
     // been delivered yet still counts.
     function disclosureCapture(root) {
       if (!root || typeof root.querySelectorAll !== 'function') return;
-      root.querySelectorAll(DISCLOSURE_SELECTOR).forEach(el => { if (el._disclosureSeen) disclosureNote(el); });
+      root.querySelectorAll(disclosureRules().selector).forEach(el => { if (el._disclosureSeen) disclosureNote(el); });
     }
     // Pure: markup without what this file and the reader add to a <details>,
     // so an opened expander is not read as changed data.
@@ -91,7 +94,7 @@
       if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
       document.addEventListener('toggle', e => {
         const el = e.target;
-        if (el && el._disclosureSeen && typeof el.matches === 'function' && el.matches(DISCLOSURE_SELECTOR)) disclosureNote(el);
+        if (el && el._disclosureSeen && typeof el.matches === 'function' && el.matches(disclosureRules().selector)) disclosureNote(el);
       }, true);
       if (typeof MutationObserver !== 'function' || !document.documentElement) return;
       new MutationObserver(records => {
