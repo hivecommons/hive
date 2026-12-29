@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.474.0)
+
+### Added
+
+- On the Operations tab, the left column with the Connected contributor agents card can be dragged wider or narrower by its right edge, like Live Activity, so relay titles and controls get more room on a wide screen. The width is remembered per browser, and double-click or **Reset layout** restores the default ([#28099](https://github.com/hivecommons/hive/issues/28099)).
+- The hive now has one answer to "is someone already fixing this pull request", read from every place a fixer leaves a trace. By default it only compares: a caller whose own check would put a second worker on the pull request is logged and counted in `fixerAuthority` on `/api/status`. Set `contribute.fixer_authority: enforce` to let the one answer decide ([#28120](https://github.com/hivecommons/hive/issues/28120)).
+
+### Fixed
+
+- With the contributor round-robin off, an item kept for one preferred relay is now offered to other idle relays on an equally preferred model instead of waiting out the 90-second hold and going to a less preferred one ([#28223](https://github.com/hivecommons/hive/issues/28223)).
+- Approving an issue whose suggested `diff` changes only ordinary code no longer gets a "Workflow diff refused" reply, which made an accepted approval look like a failure ([hivecommons/hive#28249](https://github.com/hivecommons/hive/issues/28249)).
+- After a restart each row of the Activity monitor is updated on its own as soon as its data arrives: a webhook, a re-read, or its repository's part of the listing. Before, all rows waited for the whole listing. The restored rows say when they were last read. The hive now spaces its GitHub calls after a restart by what is left of the hourly budget instead of a fixed 2 to 3 seconds, and it no longer refuses to re-read a single item during that time ([#28250](https://github.com/hivecommons/hive/issues/28250)).
+- An idle draft in another repository, or one that only links an issue the claimed issue is blocked on, no longer keeps a person's claim for as long as it is open. It follows the same 60 minutes as a draft for the issue itself, and the release comment names it ([#28256](https://github.com/hivecommons/hive/issues/28256)).
+- A pull request the hive parked with `needs-human` on an earlier commit no longer asks its owner while the new one is rebased, fixed or reviewed; the hive takes that label off itself, and the row says who put `needs-human` on (hivecommons/hive#28265).
+- Throughput's "Where the work went" chart is there right after a restart or an upgrade: it draws from the issue record already on disk, for every window and repository, instead of waiting up to an hour for the next GitHub read, and completes older records in the background (#28271).
+
+### Security
+
+- **🔒 A reviewer turn no longer holds a credential that can write to GitHub** ([#27876](https://github.com/hivecommons/hive/issues/27876)): `bin/reviewer-farm.sh` starts a reviewer agent without the worker's `gh`, `git` or SSH login and without the path of its token, so a pull request that misleads it cannot push, comment or relabel. With nothing set up, the turn reads the repository and delivers its verdict through a read-only broker the worker runs for that turn; `HIVE_REVIEW_TURN_TOKEN_FILE` gives it a read-only token instead. A reviewer farm now needs git 2.32 or newer, and `node` unless that token is set. A Copilot reviewer that signed in through `GITHUB_TOKEN` or `gh` needs `COPILOT_GITHUB_TOKEN` or `copilot login`, and refuses to start without one.
+
 ## 2026-12-29 (v6.473.1)
 
 ### Fixed

@@ -136,10 +136,10 @@ func TestMergeTrainFrontEjectedOnHeadMoved(t *testing.T) {
 	}
 }
 
-// TestMergeTrainEjectedReentersAtBack: the ejected PR turns green and
-// reviewed again and takes the seat at the back, behind the members that
-// kept theirs; its ejection record clears.
-func TestMergeTrainEjectedReentersAtBack(t *testing.T) {
+// TestMergeTrainEjectedReentersByAge: the ejected PR turns green and
+// reviewed again and takes the seat its age gives it
+// (hivecommons/hive#28277); its ejection record clears.
+func TestMergeTrainEjectedReentersByAge(t *testing.T) {
 	t0 := time.Date(2026, 10, 30, 16, 0, 0, 0, time.UTC)
 	api := &mergeTrainAPI{
 		files: map[int][]string{15748: {"a.go"}, 15757: {"a.go"}, 15804: {"a.go"}},
@@ -168,22 +168,18 @@ func TestMergeTrainEjectedReentersAtBack(t *testing.T) {
 		t.Fatalf("pushed front is a candidate: %+v", plan.groups)
 	}
 	// Green and reviewed again on the new head: the lane would merge it,
-	// but it is a candidate of the train — held, then seated at the back.
+	// but it is a candidate of the train — held, then seated by its age.
 	now = now.Add(10 * time.Minute)
 	plan := plan0(c, prs)
 	c.noteMergeTrainOutcome("self", "acme", "widget", 15748, "sha15748b", c.mergeTrainCandidateReason(plan, 15748))
 	plan = plan0(c, prs)
 	g, ok := plan.group(15748)
-	if !ok || g.Front() != 15757 || g.Position(15804) != 2 || g.Position(15748) != 3 {
-		t.Fatalf("re-entry order = %v, want [15757 15804 15748]", plan.groups)
+	if !ok || g.Front() != 15748 || g.Position(15757) != 2 || g.Position(15804) != 3 {
+		t.Fatalf("re-entry order = %v, want [15748 15757 15804]", plan.groups)
 	}
 	rec, _ := c.stageStore.Get(stagelabels.Key("acme/widget", 15748))
 	if _, _, _, ejected := rec.TrainEjected(); ejected {
 		t.Fatal("a seated member carries no ejection")
-	}
-	// Age alone never beats a seat: #15748 is the oldest and still last.
-	if g.Order[0] != 15757 {
-		t.Fatalf("front = %d, want 15757", g.Order[0])
 	}
 }
 

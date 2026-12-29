@@ -1,1 +1,0 @@
-- On the Operations tab, the left column with the Connected contributor agents card can be dragged wider or narrower by its right edge, like Live Activity, so relay titles and controls get more room on a wide screen. The width is remembered per browser, and double-click or **Reset layout** restores the default ([#28099](https://github.com/hivecommons/hive/issues/28099)).

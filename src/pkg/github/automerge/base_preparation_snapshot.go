@@ -20,12 +20,16 @@ type BasePreparationMember struct {
 // BasePreparationSnapshot is authoritative persisted lifecycle evidence.
 // Consumers must distinguish stale/mismatched tickets from live eligibility.
 type BasePreparationSnapshot struct {
-	Enabled    bool
-	Present    bool
-	Repo       string
-	BaseRef    string
-	Owner      *BasePreparationMember
-	Waiting    []BasePreparationMember
+	Enabled bool
+	Present bool
+	Repo    string
+	BaseRef string
+	Owner   *BasePreparationMember
+	Waiting []BasePreparationMember
+	// Refreshing are the pull requests holding a refresh slot, the first
+	// front leading, and Slots how many may hold one side by side.
+	Refreshing []int
+	Slots      int
 	ObservedAt time.Time
 	// History is the train's length over time, oldest first
 	// (automerge_train_length_history.go).
@@ -54,7 +58,12 @@ func (c *Engine) BasePreparationSnapshot(repo, base string) (BasePreparationSnap
 		return BasePreparationMember{Number: candidate.Number, HeadSHA: candidate.Head,
 			Since: candidate.Since, ExpiresAt: candidate.Since.Add(c.preparationWindow())}
 	}
+	out.Slots = c.mergeTrainMaxConcurrentRefreshes(repo)
 	if snapshot.Owner.Number != 0 {
+		out.Refreshing = append(out.Refreshing, snapshot.Owner.Number)
+		for _, p := range snapshot.Parallel {
+			out.Refreshing = append(out.Refreshing, p.Number)
+		}
 		current := member(snapshot.Owner)
 		current.RefreshedHead = snapshot.Attempt.Landed
 		out.Owner = &current
