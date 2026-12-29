@@ -230,10 +230,9 @@ var authoritySituations = []authoritySituation{
 		},
 		today: "held held free free free free free",
 		// The relay has not been told to stop, so it is still a second worker.
-		// The next lease sweep tells it and frees the pull request; the listing
-		// runs that sweep first.
+		// The next lease sweep tells it and frees the pull request.
 		source:   fixerSourceRelayTask,
-		enforced: "held held held free held held held",
+		enforced: "held held held held held held held",
 	},
 	{
 		name: "the relay with the task went quiet",
