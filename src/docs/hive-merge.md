@@ -2854,7 +2854,10 @@ closed with a comment that says so.
 setting covers, `train pull request: pass`, with `served` and
 `not_served_why`, the `front`, the `ready` members and the `decision`, for
 example `not built: fewer than two pull requests passed every gate of this
-lane`.
+lane`. A front that meets the merge guard another lane
+holds waits for it up to 20 seconds, since only the front builds the train, and
+so does the check on an open train; when the guard stays busy the line says so
+([#28301](https://github.com/hivecommons/hive/issues/28301)).
 
 **Cost.** One CI run per batch when green (`ceil(N/k)` for a train of N),
 plus about log2(k) per broken batch; one pull request and one merge
