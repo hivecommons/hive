@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.462.1)
+
+### Fixed
+
+- A worker that reported blocked had its report thrown away when a draft, or a pull request opened just before the task, was credited to it: the run was booked as shipped and the issue was handed out again. The blocked report now stands ([#27924](https://github.com/hivecommons/hive/issues/27924)).
+
+## 2026-12-29 (v6.462.0)
+
+### Added
+
+- Activity monitor: every row now starts with a small provenance icon. Hover it, focus it with the keyboard or tap it to see who opened the item and who has worked on it, the same facts the "Let hive decide" dialog shows, which now also names who opened it ([#27916](https://github.com/hivecommons/hive/issues/27916)).
+
+## 2026-12-29 (v6.461.5)
+
+### Fixed
+
+- After a restart the activity monitor uses the hive's first listing as soon as it is in, says once that the hive restarted instead of "checking" on every row, and shows running agents as running while the first governor cycle is still working — with every manager-reported card fact (the next-kick line, the nudge counters, the watchdog conditions, the continuous stats), not just the state line, kept fresh while a cycle holds the config lock; kicks no longer wait for the advisory digest, and rows no longer turn to "checking" on a hive whose listings are further apart than the age limit (a fact read only with the listing, CI, review and claims included, now waits for the next one) ([#27873](https://github.com/hivecommons/hive/issues/27873)).
+
 ## 2026-12-29 (v6.461.4)
 
 ### Fixed

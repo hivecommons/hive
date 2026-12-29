@@ -113,11 +113,12 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		// verdict carries no parkedFix and the row keeps asking its question.
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldFork}
 	}
-	if simpleOnlySignOffRed(it) {
+	if simpleForwardMergeSignOffRed(it) {
 		// A forward-merge carries other people's commits, which no fix lane may
 		// rewrite (stage_tracker_merge_kinds.go), and its branch is rebuilt on
 		// every push to its source, so a worker's answer never outlives a head
-		// (hivecommons/hive#27899). No parkedFix: the row keeps asking its
+		// (hivecommons/hive#27899). Another red check does not change that
+		// (hivecommons/hive#27958). No parkedFix: the row keeps asking its
 		// question.
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldSignOff}
 	}
@@ -167,21 +168,16 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 	return authorOwnedLaneVerdict{admitted: true, parkedFix: parkedFix, finishDraft: finishDraft}
 }
 
-// simpleOnlySignOffRed reports a forward-merge whose one problem is a red
-// sign-off on a commit it carries: no conflict, no changes requested, and no
-// red check other than the sign-off itself and native-queue-policy, which
-// repeats it. A row whose checks were not all read is not one.
-func simpleOnlySignOffRed(it StageTrackerItem) bool {
-	a := it.CIActivity
-	if !it.forwardMerge || !it.signOffRed || a == nil || a.ChecksFailed > len(a.ChecksFailing) {
+// simpleForwardMergeSignOffRed reports a forward-merge with a red sign-off on a
+// commit it carries, no conflict and no changes requested. No worker's push can
+// make it mergeable, whatever else is red: the sign-off needs a person, and the
+// branch is rebuilt from its base on every push to its source.
+func simpleForwardMergeSignOffRed(it StageTrackerItem) bool {
+	if !it.forwardMerge || !it.signOffRed {
 		return false
 	}
-	if d := stageTrackerReworkDefects(it); d.Conflicting || d.ChangesRequested {
-		return false
-	}
-	return !slices.ContainsFunc(a.ChecksFailing, func(name string) bool {
-		return !ghpkg.IsDCOContext(name) && !strings.EqualFold(strings.TrimSpace(name), ghpkg.NativeQueuePolicyCheck)
-	})
+	d := stageTrackerReworkDefects(it)
+	return !d.Conflicting && !d.ChangesRequested
 }
 
 // simpleLaneNow is the lane's clock: the claim store's, so a test that moves

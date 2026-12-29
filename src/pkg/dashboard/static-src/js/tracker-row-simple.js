@@ -515,7 +515,7 @@
       const refs = slot.soft ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : '';
       const lead = `<div class="ham-head-main">${icon}${chip}${ref}${refs}</div>`;
       const links = base ? [stageTrackerPRRef(base.number, base.url, base.author_kind || '', base.author, base.title, base.title || '', issue)].concat(issue ? stageTrackerSimpleOtherPRs(item, base) : []) : [];
-      return stageTrackerHeadColsHtml(links, lead, chips, '', stageTrackerTitleHtml(item.title || ''));
+      return stageTrackerHeadColsHtml(links, (typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(item) : '') + lead, chips, '', stageTrackerTitleHtml(item.title || ''));
     }
     // The chevrons and the age, once per row (or per pull request group).
     function stageTrackerSimpleStripRowHtml(item, subject, state, train, key, open, nowMs) {
