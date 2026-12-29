@@ -255,18 +255,16 @@ type Server struct {
 	// rerouteCandidates overrides the contribute hub as the tracker's
 	// online-clanker source for the Reroute submenu; tests only.
 	rerouteCandidates func(author string) []RerouteCandidate
-	// mergeAttempts overrides the process-wide merge-attempt registry for
-	// the tracker's "Merging" rows (stage_tracker_merge_gate.go); tests only.
+	// mergeAttempts overrides the registry for "Merging" rows in tests (stage_tracker_merge_gate.go).
 	mergeAttempts func() []github.MergeAttempt
 	// stageTrackerCache is the last /api/stage-tracker payload, served until its TTL lapses (stage_tracker_build.go).
 	stageTrackerCache   stageTrackerCache
 	stageTrackerCacheMu sync.Mutex
 	savedBoard          stageTrackerBoardStore // stage_tracker_saved_board.go
-	workFlow            workFlowCache // GET /api/work-flow answers (api_work_flow.go)
-	// prMergeOperators remembers who asked for a direct dashboard merge
-	// between the click and the pr_merged audit line (pr_transition_hook.go):
-	// the merge's own audit entry is written by the merge call, before the
-	// repo_item_decision_merge row that names the operator.
+	workFlow            workFlowCache          // GET /api/work-flow answers (api_work_flow.go)
+	// prMergeOperators remembers who requested a direct merge until the pr_merged
+	// audit line (pr_transition_hook.go), which precedes the repo_item_decision_merge
+	// entry that names the operator.
 	prMergeOperatorMu sync.Mutex
 	prMergeOperators  map[string]prMergeOperatorNote
 	// stageTrackerBuild is the one rebuild in flight, nil when none; it is
