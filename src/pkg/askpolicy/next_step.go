@@ -81,6 +81,9 @@ const (
 	DefaultBlockerWait       = 14 * 24 * time.Hour
 	DefaultOutsideEventWait  = 60 * 24 * time.Hour
 	DefaultRecheckDependency = 2
+	// DefaultAdjudicatorWait is how long a hand-off to the adjudicator waits
+	// for a ruling.
+	DefaultAdjudicatorWait = 4 * time.Hour
 	// DefaultSharedCIFailureMinPRs is how many open pull requests must fail
 	// the same check on their current heads before the failure is one shared
 	// problem (decisions.one_rule.limits.shared_ci_failure_min_prs). The

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Every lane reason that derives a person's stage, or rides a stage as a held
@@ -25,10 +26,9 @@ func TestPersonStageReasonsAreKnownToTheOneRule(t *testing.T) {
 }
 
 // The reasons the rule says are the hive's own work, though the stage engine
-// still derives the decision stage for them, are listed here so the number is
-// seen and can only go down: the tracker row does not ask for them
-// (stageTrackerApplyAskPolicy), and each is to move to a fix or progress
-// stage in the engine.
+// still derives the decision stage for them without one_rule enforce, are
+// listed here so the number is seen and can only go down. Under enforce each
+// must be lifted to a fix or progress stage (oneRuleLiftedParkStage).
 func TestPersonStageReasonsTheOneRuleDoesNotPark(t *testing.T) {
 	want := map[string]bool{
 		"native-merge-queue-rejected-repeatedly": true,
@@ -47,6 +47,10 @@ func TestPersonStageReasonsTheOneRuleDoesNotPark(t *testing.T) {
 	for reason := range want {
 		if !got[reason] {
 			t.Errorf("%q no longer derives a person's stage against the rule: remove it from this list", reason)
+		}
+		o := stageObservation{Lane: stageLaneSelf, Reason: reason, HeadSHA: "abc1234", OneRuleEnforced: true}
+		if v := ClassifyStage(o); v.Stage == stagelabels.NeedsDecision {
+			t.Errorf("%q still derives the decision stage under one_rule enforce", reason)
 		}
 	}
 }

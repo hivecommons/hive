@@ -46,11 +46,17 @@ const (
 	relayLaneReasonHead     = "head-changed-since-request"
 )
 
+// The queue rejected this head again on the same base tip.
+const relayQueueRejectedDetail = " (the merge queue rejected this head again on the same base; push a fix or wait for the retry)"
+
 // RelayMergeRefusal decides whether the merge-request relay may land
 // displayRepo#number at expectSHA under the lane policy the auto-merge
 // sweeps apply. It returns "" when the merge may proceed, a refusal naming
 // the gate otherwise, and an error when the evidence could not be read (the
 // relay fails closed on it through its bounded retry path).
+//
+// A head the merge queue rejected repeatedly is refused whoever wrote it, as
+// every lane holds it until the slow retry, a new head or an approval.
 //
 // When the PR author is the App itself, an operator-listed trusted bot, or
 // holds the trusted-author role in the dashboard allowlist, the merge may
@@ -87,6 +93,9 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 		}
 	}
 	author := hgithub.SafeGetLogin(pr.GetUser())
+	if r, ok := c.nativeQueueRejection(owner+"/"+repo, number, pr.GetHead().GetSHA()); ok && r.repeated {
+		return RelayMergeRefusalPrefix + " for @" + author + "'s PR: " + nativeQueueReasonRejectedRepeatedly + relayQueueRejectedDetail, nil
+	}
 	// CI awareness (auto_merge.ci_awareness) applies to every author: a
 	// relay merge of the hive's own or a trusted author's PR must not land
 	// while a workflow run on the head is running or failed either.
