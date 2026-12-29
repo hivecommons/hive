@@ -431,16 +431,19 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	if f.BaseRed {
 		// The base-red wait names the tracker the head's shared failure is
-		// filed under, the same way the shared-CI wait does.
-		f.SharedCIFixRef = stageTrackerSharedCIFixRef(it)
+		// filed under, the same way the shared-CI wait does. It has no rows
+		// beside it to read a fix pull request from, so it names the tracker
+		// alone.
+		f.SharedCIFixRef = stageTrackerBaseRedFixRef(it)
 	}
 	return f
 }
 
-// stageTrackerSharedCIFixRef is the open `[shared-ci]` tracker the row's head
-// is deferred to ("#N"): the incident number the stage engine recorded in the
-// row's reason, or the standing deferral's. "" when neither names one.
-func stageTrackerSharedCIFixRef(it StageTrackerItem) string {
+// stageTrackerBaseRedFixRef is the open `[shared-ci]` tracker a base-red
+// row's head is deferred to ("#N"): the incident number the stage engine
+// recorded in the row's reason, or the standing deferral's. "" when neither
+// names one.
+func stageTrackerBaseRedFixRef(it StageTrackerItem) string {
 	n := 0
 	if !it.reasonOnOtherHead {
 		reason, _ := stagelabels.HumanApprovedReason(it.Reason)
