@@ -22,6 +22,23 @@ import (
 // parking label on them. Let hive decide posted its comment and released
 // neither, and the next click said the decision had not taken effect.
 
+// seedTrackerBuild plants the served body beside the rows the hive's own
+// readers act on (stageTrackerCache.items), the way one build leaves them.
+// Since the saved board, a seed that sets only the body leaves the acting
+// lookups (stageTrackerItemFor and friends) with no rows at all.
+func seedTrackerBuild(t *testing.T, srv *Server, body []byte) {
+	t.Helper()
+	var seeded struct {
+		Items []StageTrackerItem `json:"items"`
+	}
+	if err := json.Unmarshal(body, &seeded); err != nil {
+		t.Fatal(err)
+	}
+	srv.stageTrackerCacheMu.Lock()
+	srv.stageTrackerCache.body, srv.stageTrackerCache.items, srv.stageTrackerCache.generatedAt = body, seeded.Items, time.Now()
+	srv.stageTrackerCacheMu.Unlock()
+}
+
 // seedIssueDecisionRow serves the tracker row of issue #7.
 func seedIssueDecisionRow(t *testing.T, srv *Server, needsDecision bool) {
 	t.Helper()
@@ -32,9 +49,7 @@ func seedIssueDecisionRow(t *testing.T, srv *Server, needsDecision bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.stageTrackerCacheMu.Lock()
-	srv.stageTrackerCache.body, srv.stageTrackerCache.generatedAt = body, time.Now()
-	srv.stageTrackerCacheMu.Unlock()
+	seedTrackerBuild(t, srv, body)
 }
 
 func partiallyAddressedMock() *repoItemDecisionMock {
@@ -291,7 +306,7 @@ func TestDelegatedDecisionClosesVerifiedDoneIssue(t *testing.T) {
 		t.Run(label, func(t *testing.T) {
 			mock := &repoItemDecisionMock{issueLabels: []string{"roadmap", label}}
 			srv := newDelegatedServer(t, mock)
-			seedVerifiedDoneRow(srv, label)
+			seedVerifiedDoneRow(t, srv, label)
 			job := decideIssue7(t, srv)
 			if job.Decision.Rule != delegatedecision.RuleVerifiedDone || job.Result.Action != rowActionClosed {
 				t.Fatalf("decision=%+v result=%+v", job.Decision, job.Result)
@@ -305,14 +320,15 @@ func TestDelegatedDecisionClosesVerifiedDoneIssue(t *testing.T) {
 
 // seedVerifiedDoneRow serves issue #7's row asking to close a verified-done
 // issue that still carries label.
-func seedVerifiedDoneRow(srv *Server, label string) {
-	body, _ := json.Marshal(map[string]any{"items": []map[string]any{{
+func seedVerifiedDoneRow(t *testing.T, srv *Server, label string) {
+	body, err := json.Marshal(map[string]any{"items": []map[string]any{{
 		"repo": "testorg/testrepo", "kind": "issue", "number": 7, "labels": []string{label},
 		"decision_needed": map[string]any{"question": "Close it?", "blocker_reason": "label:" + label},
 	}}})
-	srv.stageTrackerCacheMu.Lock()
-	srv.stageTrackerCache.body, srv.stageTrackerCache.generatedAt = body, time.Now()
-	srv.stageTrackerCacheMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedTrackerBuild(t, srv, body)
 }
 
 func TestApproveClosesVerifiedDoneIssue(t *testing.T) {
@@ -321,7 +337,7 @@ func TestApproveClosesVerifiedDoneIssue(t *testing.T) {
 			mock := &repoItemDecisionMock{issueLabels: []string{label}}
 			srv := newRepoItemDecisionServer(t, mock)
 			srv.status = &StatusPayload{}
-			seedVerifiedDoneRow(srv, label)
+			seedVerifiedDoneRow(t, srv, label)
 			w := postRepoItemDecision(t, srv, 7, "writer", `{"decision":"approve"}`)
 			if w.Code != http.StatusOK || len(mock.edits) != 1 || mock.edits[0]["state"] != "closed" {
 				t.Fatalf("code=%d body=%s edits=%+v", w.Code, w.Body.String(), mock.edits)
@@ -392,9 +408,7 @@ func TestApproveOnStaleVerifiedDoneRowRecordsDirection(t *testing.T) {
 		"simple":          map[string]any{"stage": "Ready", "needs_decision": true},
 		"decision_needed": map[string]any{"question": "Close it?", "blocker_reason": "label:" + ownershipLabelAlreadyDone},
 	}}})
-	srv.stageTrackerCacheMu.Lock()
-	srv.stageTrackerCache.body, srv.stageTrackerCache.generatedAt = body, time.Now()
-	srv.stageTrackerCacheMu.Unlock()
+	seedTrackerBuild(t, srv, body)
 	w := postRepoItemDecision(t, srv, 7, "writer", `{"decision":"approve"}`)
 	if w.Code != http.StatusOK || len(mock.edits) != 0 {
 		t.Fatalf("code=%d body=%s edits=%+v, want no close", w.Code, w.Body.String(), mock.edits)

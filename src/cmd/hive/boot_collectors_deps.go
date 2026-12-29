@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"os"
 
 	"github.com/hivecommons/hive/pkg/dashboard"
@@ -17,6 +18,7 @@ const (
 	activityPersistPath   = "/data/activity.json"
 	repoCostPersistPath   = "/data/repo-cost.json"
 	launchCostPersistPath = "/data/launch-cost.json"
+	savedBoardPath        = "/data/activity-monitor-board.json"
 )
 
 // ctxCollector is the shape shared by every ctx-bound dashboard collector
@@ -39,16 +41,29 @@ type bootCollectorsDeps struct {
 	startContributeMetrics func(ctx context.Context, srv *dashboard.Server)
 	startCompliancePosture func(ctx context.Context, srv *dashboard.Server)
 	readLastActionable     func() ([]byte, error)
+	// savedBoardPath is where the activity monitor is saved for the next
+	// process. Empty (as in tests) saves and shows nothing.
+	savedBoardPath string
 	// startDataJanitor runs the /data janitor loop. Nil (as in tests) wires
 	// the janitor for /api/status but never starts a loop over the real /data.
 	startDataJanitor func(ctx context.Context, j *datajanitor.Janitor)
 }
 
-func defaultBootCollectorsDeps() bootCollectorsDeps {
+// defaultBootCollectorsDeps takes the daemon's logger so the loops it
+// starts are named and panic-attributed (#26055, extended to every spawn
+// path in #28086): a panic in a collector or the data janitor is logged
+// with the loop's name, panic value and stack before the process dies as
+// it always did. startContributeMetrics and startCompliancePosture spawn
+// inside the dashboard package, which carries its own guard.
+func defaultBootCollectorsDeps(logger *slog.Logger) bootCollectorsDeps {
 	return bootCollectorsDeps{
-		startTokenCollector: func(c *tokens.Collector, stop <-chan struct{}) { go c.Start(stop) },
-		startCollector:      func(ctx context.Context, _ string, c ctxCollector) { go c.Start(ctx) },
-		enablePersistence:   func(_ string, p pvcPersister, path string) { p.EnablePersistence(path) },
+		startTokenCollector: func(c *tokens.Collector, stop <-chan struct{}) {
+			spawnBackgroundLoop(logger, "token-collector", func() { c.Start(stop) })
+		},
+		startCollector: func(ctx context.Context, name string, c ctxCollector) {
+			spawnBackgroundLoop(logger, name, func() { c.Start(ctx) })
+		},
+		enablePersistence: func(_ string, p pvcPersister, path string) { p.EnablePersistence(path) },
 		lookupTokenLogin: func(token, apiURL string) (string, error) {
 			botUser, err := github.ValidateToken(token, apiURL)
 			if err != nil {
@@ -59,6 +74,9 @@ func defaultBootCollectorsDeps() bootCollectorsDeps {
 		startContributeMetrics: func(ctx context.Context, srv *dashboard.Server) { srv.StartContributeMetrics(ctx) },
 		startCompliancePosture: func(ctx context.Context, srv *dashboard.Server) { srv.StartCompliancePosture(ctx) },
 		readLastActionable:     func() ([]byte, error) { return os.ReadFile(lastActionablePath) },
-		startDataJanitor:       func(ctx context.Context, j *datajanitor.Janitor) { go j.Start(ctx) },
+		savedBoardPath:         savedBoardPath,
+		startDataJanitor: func(ctx context.Context, j *datajanitor.Janitor) {
+			spawnBackgroundLoop(logger, "data-janitor", func() { j.Start(ctx) })
+		},
 	}
 }

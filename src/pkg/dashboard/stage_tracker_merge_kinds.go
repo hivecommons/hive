@@ -26,6 +26,15 @@ func stageTrackerSetMergeKinds(it *StageTrackerItem, pr github.PullRequest, ci *
 	it.levelGateOnly = it.Hold == nil && stageTrackerLevelGateOnly(labels, hiveID)
 }
 
+// mergeLaneTrustsAuthor asks the merge lanes' own rule about a pull request's
+// author. The lanes note their answer per head as well (LaneAcceptsAuthor), but
+// a head they have not evaluated yet, or could not for as long as another merge
+// to its base was in flight, carries no note; the author is no outsider for it
+// (hivecommons/hive#28236).
+func (s *Server) mergeLaneTrustsAuthor(repo, author string) bool {
+	return s != nil && s.deps != nil && s.deps.MergeLaneTrustsAuthor != nil && author != "" && s.deps.MergeLaneTrustsAuthor(repo, author)
+}
+
 // stageTrackerSignOffWaiver is the sentence on the "dco" success status that
 // Copilot PR Automation posts on every pull request a [bot] opened.
 const stageTrackerSignOffWaiver = "DCO waived for Copilot"

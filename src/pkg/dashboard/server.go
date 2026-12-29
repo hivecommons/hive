@@ -261,11 +261,11 @@ type Server struct {
 	// stageTrackerCache is the last /api/stage-tracker payload, served until its TTL lapses (stage_tracker_build.go).
 	stageTrackerCache   stageTrackerCache
 	stageTrackerCacheMu sync.Mutex
-	workFlow            workFlowCache // GET /api/work-flow answers (api_work_flow.go)
-	// prMergeOperators remembers who asked for a direct dashboard merge
-	// between the click and the pr_merged audit line (pr_transition_hook.go):
-	// the merge's own audit entry is written by the merge call, before the
-	// repo_item_decision_merge row that names the operator.
+	savedBoard          stageTrackerBoardStore // stage_tracker_saved_board.go
+	workFlow            workFlowCache          // GET /api/work-flow answers (api_work_flow.go)
+	// prMergeOperators remembers who requested a direct merge until the pr_merged
+	// audit line (pr_transition_hook.go), which precedes the repo_item_decision_merge
+	// entry that names the operator.
 	prMergeOperatorMu sync.Mutex
 	prMergeOperators  map[string]prMergeOperatorNote
 	// stageTrackerBuild is the one rebuild in flight, nil when none; it is
@@ -4106,6 +4106,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// body so the next GET rebuilds from this payload instead of serving the
 	// previous one for the rest of its TTL.
 	nudgeTracker := s.invalidateStageTrackerCache()
+	s.buildStageTrackerBoardSoon()
 	// Backstop for closed items whose delivery never arrived or whose
 	// confirming read was refused (hivecommons/hive#14159, #14064).
 	s.maybeSweepClosedRows(time.Now().UTC())

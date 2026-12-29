@@ -285,6 +285,7 @@ For contributors:
 - Which sections exist, their order and which are hidden is read from the section elements and the left menu, where the skin, the view level, the feature flags and the viewer's own hiding write it. There is no list to add a new section to. A section without a left menu entry gets one in this layout.
 - A loader or a draw is tied to its sections in `DASHBOARD_TASK_SECTIONS` (`static-src/js/progressive.js`) and by the second argument of `dashboardRenderSection()`; it waits while none of them is on screen. A timer of its own is listed in `ONE_SECTION_TIMERS`. A draw that a loader calls directly asks `oneSectionDefer()` first. A loader that something outside its section depends on (the "Your turn" count, the upgrade banner) is listed in `ONE_SECTION_ALWAYS`.
 - The window itself never scrolls in this layout. The body clips and is positioned, so an absolute box with no positioned parent (text for a screen reader) does not make the window taller than the screen.
+- A section that stays `hidden` until it has data says "Loading" until each of its loaders has had an answer. A loader that got an error, or sets its answer aside, returns `false`; anything else counts as an answer.
 - Each section's scroll place is kept under `hive.dashboard.oneSectionPlaces`, and the sections of the last visit under `hive.dashboard.oneSectionLast`.
 
 ## Arrange sidebar groups

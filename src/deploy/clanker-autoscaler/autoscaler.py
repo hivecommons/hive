@@ -114,6 +114,12 @@ with it, in this order.
   * a round whose board read fails is skipped ENTIRELY: replicas and the
     producer cap are left exactly as they were, and the failure is logged
 
+LIVENESS:
+  the loop touches a heartbeat file after every finished request.
+  `autoscaler.py --liveness` (the Deployment's livenessProbe) fails when it is
+  older than max(3 x POLL_INTERVAL_SECONDS, 270 s), so a hung loop is
+  restarted.
+
 SINGLE OWNER:
   a Deployment has exactly one scaler. Every round the autoscaler lists the
   namespace's KEDA ScaledObjects and HorizontalPodAutoscalers; a Deployment
@@ -149,6 +155,7 @@ import urllib.error
 import urllib.request
 from collections import Counter
 from datetime import datetime
+from pathlib import Path
 
 
 def env_int(name, default):
@@ -163,6 +170,14 @@ HIVE_URL = os.environ.get("HIVE_URL", "").rstrip("/")
 TOKEN = os.environ.get("HIVE_REVIEWER_TOKEN", "").strip()
 POLL = env_int("POLL_INTERVAL_SECONDS", 90)
 ROLES = [r.strip() for r in os.environ.get("ROLES", "scanner,reviewer,adjudicator").split(",") if r.strip()]
+
+# Deadman (#28189): a round that raises is logged, but one that hangs (DNS
+# resolution is outside every urlopen timeout) leaves the process alive and
+# silent. Every finished request touches this file, so a slow round is not
+# mistaken for a hung one; the floor covers one slow request on a short poll.
+HEARTBEAT_FILE = "/tmp/autoscaler-heartbeat"
+HEARTBEAT_POLLS = 3
+HEARTBEAT_FLOOR_SECONDS = 270
 
 COOLDOWN_UP = env_int("COOLDOWN_UP_SECONDS", 180)
 COOLDOWN_DOWN = env_int("COOLDOWN_DOWN_SECONDS", 600)
@@ -316,6 +331,27 @@ def log(msg):
     print("%s [clanker-autoscaler] %s" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), msg), flush=True)
 
 
+def beat():
+    try:
+        Path(HEARTBEAT_FILE).touch()
+    except OSError as exc:
+        log("heartbeat not written (%s)" % exc)
+
+
+def alive(now=None):
+    """The livenessProbe's verdict: has the loop made progress recently?"""
+    max_age = max(HEARTBEAT_POLLS * POLL, HEARTBEAT_FLOOR_SECONDS)
+    try:
+        age = (time.time() if now is None else now) - os.path.getmtime(HEARTBEAT_FILE)
+    except OSError as exc:
+        log("LIVENESS FAILED: no heartbeat (%s)" % exc)
+        return False
+    if age > max_age:
+        log("LIVENESS FAILED: no heartbeat for %ds (limit %ds); the loop is hung" % (age, max_age))
+        return False
+    return True
+
+
 def role_cfg(role):
     """Per-role knob lookup: <ROLE>_MIN, <ROLE>_MAX, <ROLE>_ITEMS_PER_REPLICA
     (REVIEWER_PRS_PER_REPLICA for reviewer). Hyphens in a role name (e.g.
@@ -343,8 +379,11 @@ def http_json(url, token=None, timeout=45):
     req = urllib.request.Request(url)
     if token:
         req.add_header("Authorization", "Bearer %s" % token)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    finally:
+        beat()
 
 
 def hive_get(path):
@@ -777,9 +816,12 @@ class Kube:
         req.add_header("Authorization", "Bearer %s" % self._token())
         if data is not None:
             req.add_header("Content-Type", content_type)
-        with urllib.request.urlopen(req, timeout=30, context=self.ctx) as resp:
-            payload = resp.read().decode("utf-8")
-            return json.loads(payload) if payload else {}
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=self.ctx) as resp:
+                payload = resp.read().decode("utf-8")
+                return json.loads(payload) if payload else {}
+        finally:
+            beat()
 
     def deployment(self, name):
         return self._request(
@@ -1286,6 +1328,7 @@ def main():
     if not HIVE_URL or not TOKEN:
         log("FATAL: HIVE_URL and HIVE_REVIEWER_TOKEN must be set")
         sys.exit(1)
+    beat()
     kube = Kube()
     log("starting: hive=%s roles=%s poll=%ds namespace=%s bp_high=%d merge_target=%d producer_caps=%d/%d shared_ci=%s" % (
         HIVE_URL, ROLES, POLL, kube.namespace, BP_HIGH_THRESHOLD, MERGE_TARGET_PER_HR,
@@ -1313,4 +1356,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--liveness"]:
+        sys.exit(0 if alive() else 1)
     main()

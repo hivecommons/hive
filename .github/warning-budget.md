@@ -16,4 +16,6 @@ not zero; unbaselined tools are reported separately. The command reports rises
 as GitHub warnings and always exits successfully, including on invalid input.
 It does not run analyzers, change budgets, or enforce a gate.
 
-Regression tests: `python3 .github/scripts/test-warning-budget.py`.
+Regression tests: `python3 .github/scripts/test-warning-budget.py`. CI runs
+them in the `warning-budget-selftest` job of
+`.github/workflows/warning-budget-ratchet.yml`, which fails when a test fails.
