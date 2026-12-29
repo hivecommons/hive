@@ -181,7 +181,11 @@ a roster but has exactly one active hive at a time
 
 ## Tracker checklist
 
-The live tracker is the [#7563 v6 epic](https://github.com/hivecommons/hive/issues/7563), section **v6 readiness bar**.
-Keep that section's checklist in sync with the tables above. Rows are checked only with
+The live tracker for the exercises still open is the catch-up tracker
+[#28064](https://github.com/hivecommons/hive/issues/28064). The
+[#7563 v6 epic](https://github.com/hivecommons/hive/issues/7563), section
+**v6 readiness bar**, closed on 2026-11-14 and must not be reopened; it
+remains the archive for the rows that already passed. Keep the tracker's
+checklist in sync with the tables above. Rows are checked only with
 linked evidence (PR, workflow run, message screenshot/audit entry, pager
 event), never on "merged".
