@@ -424,10 +424,6 @@ type clankerRoleWorkResponse struct {
 	// registered the caller's worker as waiting, and how soon to list
 	// again. Absent when the round-robin is off and on the CI lane.
 	Rotation *clankerRoleWorkRotation `json:"rotation,omitempty"`
-	// Assignment asks the calling worker to take one turn of another role
-	// (reviewer_fleet.go). Sent only to a worker that said its own lane had
-	// nothing for it (review_loan=<instance>).
-	Assignment *clankerRoleAssignment `json:"assignment,omitempty"`
 }
 
 // clankerRoleClaimRequest is the body shared by claim / renew / release.
@@ -448,9 +444,6 @@ type clankerRoleClaimRequest struct {
 	// capacity bounds one instance. Optional: a caller that sends none keeps
 	// today's one-holder-per-login behaviour.
 	Instance string `json:"instance,omitempty"`
-	// Lent says the claim uses a loan (reviewer_fleet.go): a scanner worker
-	// the hive asked for one review. It only adds rules to the claim.
-	Lent bool `json:"lent,omitempty"`
 	// Model is the model the worker runs, on a claim: its place in
 	// hub.contribute_model_preference. Optional; without it the worker comes
 	// after every listed model. It admits and rejects nobody.
@@ -1791,7 +1784,6 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		offerableTotal := 0
 		refusal := s.reviewerLaneVerdictRefusal(username)
 		waitForChecks := s.reviewWaitsForChecks()
-		lent := r.URL.Query().Get("lent") == "1"
 		for _, entry := range queue {
 			if reason, withheld := reviewerLaneAdmission(entry, refusal); withheld {
 				withheldRows = append(withheldRows, reviewerLaneWithheldRow(entry, reason))
@@ -1800,14 +1792,6 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 			if waitForChecks && entry.ChecksRunning {
 				withheldRows = append(withheldRows, reviewerLaneWithheldRow(entry, withheldReasonReviewChecksRunning))
 				continue
-			}
-			if lent {
-				if why := s.lentReviewRefusal(r.Context(), username, entry); why != "" {
-					row := reviewerLaneWithheldRow(entry, withheldReasonReviewOwnPR)
-					row.Detail = why
-					withheldRows = append(withheldRows, row)
-					continue
-				}
 			}
 			// A head the swarm is already reviewing is not demand either: the
 			// local farm and the relay both pass it over, so counting it would
@@ -1925,7 +1909,6 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// names the lane sources it takes (default: all of them).
 		q := r.URL.Query()
 		resp.Rotation = s.laneRotationAsk(role, username, q.Get("instance"), q.Get("sources"), q.Get("model"), time.Now())
-		resp.Assignment = s.reviewerFleetAssignment(r.Context(), role, username, q.Get("review_loan"), resp.OfferableTotal, time.Now())
 	}
 	jsonResponse(w, resp)
 }
@@ -3124,14 +3107,6 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, extra)
 		return
 	}
-	if lane.Kind == clankerLaneReviewQueue {
-		if why := s.lentClaimRefusal(r.Context(), req.Lent, username, req.Instance, canonicalRepo, req.Number); why != "" {
-			writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
-				"role": role, "repo": canonicalRepo, "number": req.Number, "reason": why,
-			})
-			return
-		}
-	}
 	// The adjudication lane's work file lags the forge by minutes: the pull
 	// request itself says whether it is still open and unruled.
 	if lane.Kind == clankerLaneAdjudication && s.refuseAdjudicationClaim(w, r, role, canonicalRepo, req.Number) {
@@ -3341,7 +3316,6 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	}
 	if (status == "claimed" || status == "renewed") && lane.Kind == clankerLaneReviewQueue {
 		s.bindReviewClaimHead(claims, role, canonicalRepo, req.Number, holder)
-		s.noteLentClaim(username, req.Instance)
 	}
 	if status == "claimed" && lane.Kind == clankerLaneCadence {
 		// The claim IS the turn's start (clanker_cadence_lane.go): the
@@ -3448,9 +3422,6 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		adjudicated = delivered
 	}
 	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, holder, req.Outcome, req.Reason, req.HeadSHA)
-	if status == "released" && releaseLane.Kind == clankerLaneReviewQueue {
-		s.finishLentClaim(username, req.Instance, repo, req.Number, req.Outcome)
-	}
 	if status == "released" && releaseLane.Kind == clankerLaneCadence {
 		// The release ends the turn the claim started
 		// (clanker_cadence_lane.go): the outcome becomes the turn's status

@@ -44,9 +44,6 @@ type ReviewersConfig struct {
 	// Autoscale lets the reviewer lane grow and shrink with the review
 	// backlog instead of running a fixed replica count.
 	Autoscale ReviewerAutoscaleConfig `yaml:"autoscale,omitempty" json:"autoscale,omitzero"`
-	// Fleet lets idle ClankeR scanner workers review while pull requests
-	// wait for a reviewer; see reviewer_fleet.go. Off by default.
-	Fleet ReviewerFleetConfig `yaml:"fleet,omitempty" json:"fleet,omitzero"`
 }
 
 // ReviewerAutoscaleConfig is review.reviewers.autoscale

@@ -83,8 +83,7 @@ lane_claims_role() { printf '%s' "${LANE_CLAIMS_ROLE:-${ROLE:-}}"; }
 lane_claims_claim_body() { # <repo> <number>
   jq -cn --arg role "$(lane_claims_role)" --arg repo "$1" --argjson number "$2" \
     --arg instance "${LANE_CLAIMS_INSTANCE:?LANE_CLAIMS_INSTANCE must be set}" \
-    --arg lent "${HIVE_REVIEW_LOAN:-}" \
-    '{role:$role,repo:$repo,number:$number,instance:$instance} + (if $lent == "1" then {lent:true} else {} end)'
+    '{role:$role,repo:$repo,number:$number,instance:$instance}'
 }
 
 lane_claims_release_body() { # <repo> <number> <outcome> [superseded-by] [reason] [next-step] [head-sha] [issues-filed] [issues-verified]
@@ -432,90 +431,4 @@ lane_claims_order() {
              | map(.items | sort_by(lane_rank($mine)))
              | add // []))
     else . end' 2>/dev/null || printf '%s\n' "$lane"
-}
-
-# ── one review turn by an idle scanner worker (hivecommons/hive#27875) ─────
-# A scanner worker whose lane had nothing for it asks the hive whether reviews
-# are waiting. The hive answers with an assignment only when this login may
-# review and its own reviewers are busy; the worker then runs ONE pass of
-# reviewer-farm.sh as a reviewer, which takes its own gate check, hub claim and
-# verdict delivery, and goes back to its own lane.
-#
-# HIVE_CLANKER_REVIEW_LOAN=0 keeps a worker on its own role. A brokered worker
-# never asks: its broker admits one role.
-REVIEW_LOAN_PID=""
-
-# review_loan_policy <root dir> prints the reviewer policy a lent turn reads:
-# the checkout's, or the one the contributor image ships. A lent worker's own
-# HIVE_REVIEWER_FARM_POLICY is the scanner's, so it is not used.
-review_loan_policy() {
-  local f
-  for f in "${HIVE_CLANKER_REVIEW_LOAN_POLICY:-}" "$1/src/policies/reviewer-queue.md" "$1/share/hive/policies/reviewer-queue.md"; do
-    if [[ -n "$f" && -r "$f" ]]; then
-      printf '%s' "$f"
-      return 0
-    fi
-  done
-  return 1
-}
-
-# REVIEW_LOAN_STOPPED is set after a lent review that was not delivered:
-# whatever kept the verdict from the hive would keep the next one too.
-REVIEW_LOAN_STOPPED=0
-
-review_loan_enabled() { # <root dir>
-  [[ "$(lane_claims_role)" == "scanner" && "${HIVE_CLANKER_REVIEW_LOAN:-1}" != "0" ]] || return 1
-  [[ "$REVIEW_LOAN_STOPPED" == "0" && -z "${HIVE_CLANKER_BROKER_URL:-}" && -x "$1/bin/reviewer-farm.sh" ]] || return 1
-  review_loan_policy "$1" >/dev/null
-}
-
-# review_loan_offered asks the hive; 0 means take one review turn. Anything
-# but a clear yes (an older hive, no answer) is a no. REVIEW_LOAN_REASON
-# carries the hive's reason.
-review_loan_offered() {
-  local answer
-  answer="$(printf 'header = "Authorization: Bearer %s"\n' "${LANE_CLAIMS_TOKEN:-${TOKEN:-}}" |
-    curl -sS --fail --connect-timeout 5 --max-time 30 --config - \
-      "${HIVE_URL:?HIVE_URL must be set}/api/contribute/role-work?role=scanner&limit=1&review_loan=${LANE_CLAIMS_INSTANCE:?}" 2>/dev/null)" || return 1
-  [[ "$(printf '%s' "$answer" | jq -r '.assignment.role // ""' 2>/dev/null)" == "reviewer" ]] || return 1
-  # shellcheck disable=SC2034 # read by the scripts that source this file
-  REVIEW_LOAN_REASON="$(printf '%s' "$answer" | jq -r '.assignment.reason // ""' 2>/dev/null || true)"
-}
-
-# review_loan_turn <root dir> <worker id> <state dir> <repos> — one reviewer
-# pass, in a child process the caller's stop trap can end (review_loan_stop).
-# The caller exports the token and agent settings under the farm's names. The
-# scanner's own prompt and lane source settings do not apply to a review.
-# Returns 0 when a review was delivered. A review that ran and was not
-# delivered ends loans for this worker.
-review_loan_turn() {
-  local root="$1" id="$2" state="$3/review-loan" repos="$4" result
-  mkdir -p "$state"
-  rm -f "$state/result"
-  env HIVE_REVIEW_LOAN=1 HIVE_REVIEW_LOAN_RESULT_FILE="$state/result" \
-    HIVE_REVIEWER_FARM_CONFIG=/dev/null HIVE_REVIEWER_FARM_ROLE=reviewer \
-    HIVE_REVIEWER_FARM_STATE="$state" HIVE_REVIEWER_FARM_REPOS="$repos" \
-    HIVE_REVIEWER_FARM_POLICY="$(review_loan_policy "$root")" HIVE_REVIEWER_FARM_SOURCES="" \
-    HIVE_REVIEWER_FARM_SOURCES_EXCLUDE="" HIVE_REVIEWER_FARM_PREFER_SOURCES="" \
-    HIVE_REVIEWER_FARM_START_JITTER_SEC=0 HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=0 \
-    "$root/bin/reviewer-farm.sh" worker "$id" --once </dev/null &
-  REVIEW_LOAN_PID=$!
-  wait "$REVIEW_LOAN_PID" || true
-  REVIEW_LOAN_PID=""
-  result="$(cat "$state/result" 2>/dev/null || true)"
-  if [[ "$result" == "failed" ]]; then
-    REVIEW_LOAN_STOPPED=1
-    log "the lent review was not delivered to the hive; this worker takes no more reviews until it restarts (see the reviewer-farm lines above)"
-  fi
-  [[ "$result" == "delivered" ]]
-}
-
-# review_loan_stop ends a review turn in progress; the child releases its claim
-# and signs off by itself.
-review_loan_stop() {
-  local pid="$REVIEW_LOAN_PID"
-  [[ -n "$pid" ]] || return 0
-  REVIEW_LOAN_PID=""
-  kill -TERM "$pid" 2>/dev/null || true
-  wait "$pid" 2>/dev/null || true
 }

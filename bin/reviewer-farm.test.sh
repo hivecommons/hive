@@ -4339,21 +4339,19 @@ fi
 kill "$cad_stub_pid" 2>/dev/null || true
 wait "$cad_stub_pid" 2>/dev/null || true
 
-# ── an idle scanner worker takes one review ───────────────────────
-# (hivecommons/hive#27875). The stub hive's scanner lane is empty, it asks for a
-# review on every request, and serves one head on the reviewer lane. The agent
-# delivers through the REAL hive-pr-read.sh and hive-review-verdict.sh, with the
-# only token in a file outside ~/.config/hive, as generated pods have it.
-# The file seams of the cases above would answer instead of the stub.
-unset HIVE_REVIEWER_FARM_QUEUE_FILE HIVE_REVIEWER_FARM_GATE_FILE
-loan_dir="$tmp/loan"
-mkdir -p "$loan_dir"
-cat >"$loan_dir/stub.py" <<'PY'
+# ── a mounted token file reaches the review turn's own commands ───────────
+# (hivecommons/hive#27875). A generated reviewer pod mounts its token outside
+# ~/.config/hive and names it only in HIVE_REVIEWER_TOKEN_FILE. The agent here
+# reads the pull request and delivers through the REAL hive-pr-read.sh and
+# hive-review-verdict.sh, once with the token in a mounted file and once with
+# the token in the worker's environment.
+tok_dir="$tmp/token-file"
+mkdir -p "$tok_dir"
+cat >"$tok_dir/stub.py" <<'PY'
 import json, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
-port_file, log_file, refuse = sys.argv[1], sys.argv[2], sys.argv[3] == "refuse"
-state = {"reviewed": False}
+from urllib.parse import urlparse
+port_file, log_file = sys.argv[1], sys.argv[2]
 OK_ANSWER = {"ok": True, "status": "recorded", "perspective": "correctness", "head_sha": "abc1234abc1234", "recorded": True}
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -4364,36 +4362,25 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
-    def _note(self, line):
-        with open(log_file, "a") as f: f.write(line + "\n")
+    def _auth(self):
+        return self.headers.get("Authorization") == "Bearer file-token"
     def do_GET(self):
-        url = urlparse(self.path); q = parse_qs(url.query); role = q.get("role", [""])[0]
-        self._note("GET " + self.path)
-        if url.path == "/api/contribute/role-trust":
-            self._send({"allowed": True, "role": role, "github_username": "tester"})
-        elif url.path == "/api/contribute/role-work" and role == "scanner":
-            body = {"role": "scanner", "lane": "issues", "total": 0, "offerable_total": 0, "items": []}
-            if "review_loan" in q and not state["reviewed"]:
-                body["assignment"] = {"role": "reviewer", "reason": "1 waiting"}
-            self._send(body)
-        elif url.path == "/api/contribute/role-work":
-            items = [] if state["reviewed"] else [{"repo": "acme/widget", "number": 7, "head_sha": "abc1234abc1234", "title": "t"}]
-            self._send({"role": "reviewer", "lane": "review_queue", "total": len(items), "items": items})
-        elif url.path == "/api/contribute/pr-read":
-            ok = self.headers.get("Authorization") == "Bearer file-token"
-            self._send({"title": "t"} if ok else {"error": "bad token"}, 200 if ok else 401)
+        path = urlparse(self.path).path
+        if path == "/api/contribute/role-trust":
+            self._send({"allowed": True, "role": "reviewer", "github_username": "tester"})
+        elif path == "/api/contribute/role-work":
+            self._send({"role": "reviewer", "lane": "review_queue", "total": 1,
+                        "items": [{"repo": "acme/widget", "number": 7, "head_sha": "abc1234abc1234", "title": "t"}]})
+        elif path == "/api/contribute/pr-read":
+            self._send({"title": "t"} if self._auth() else {"error": "bad token"}, 200 if self._auth() else 401)
         else:
             self._send({})
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        with open(log_file, "a") as f: f.write(self.path + " " + str(self._auth()) + " " + str(body.get("outcome", "")) + "\n")
         if self.path.endswith("/review-verdict"):
-            ok = self.headers.get("Authorization") == "Bearer file-token" and not refuse
-            self._note("VERDICT " + str(ok))
-            state["reviewed"] = state["reviewed"] or ok
-            self._send(OK_ANSWER if ok else {"ok": False, "status": "unauthorized", "reason": "no grant"}, 200 if ok else 403)
-            return
-        self._note("POST " + self.path + " " + str(body.get("role", "")) + " " + str(body.get("outcome", "")) + (" lent" if body.get("lent") else ""))
-        if self.path.endswith("/claim"):
+            self._send(OK_ANSWER if self._auth() else {"ok": False, "status": "unauthorized"}, 200 if self._auth() else 401)
+        elif self.path.endswith("/claim"):
             self._send({"status": "claimed", "claim_ttl_s": 60, "claim": {"holder": "tester#" + body.get("instance", "")}})
         else:
             self._send({"ok": True, "status": "renewed"})
@@ -4401,132 +4388,40 @@ srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
 open(port_file, "w").write(str(srv.server_address[1]))
 srv.serve_forever()
 PY
-printf 'file-token\n' >"$loan_dir/token"
-cat >"$loan_dir/deliver.sh" <<SH
+printf 'file-token\n' >"$tok_dir/token"
+cat >"$tok_dir/deliver.sh" <<SH
 #!/bin/bash
-printf 'x\n' >>"\$LOAN_AGENT_MARK"
-printf '%s\n' "\$1" >"\$LOAN_AGENT_MARK.prompt"
-[[ -z "\${HIVE_REVIEWER_TOKEN:-}\${HIVE_SCANNER_TOKEN:-}\${HIVE_SCANNER_TOKEN_FILE:-}" ]] || printf 'token\n' >>"\$LOAN_AGENT_MARK.leak"
-"$TEST_DIR/hive-pr-read.sh" --repo acme/widget --number 7 >"\$LOAN_AGENT_MARK.read" 2>&1 || exit 1
-jq -cn '{lane:"review-swarm",kind:"review",perspective:"correctness",verdict:"approve",repo:"acme/widget",number:7,head_sha:"abc1234abc1234",summary:"fine",findings:[],prs_opened:[],beads_filed:[]}' >"\$LOAN_AGENT_MARK.verdict"
+[[ -z "\${HIVE_REVIEWER_TOKEN:-}" ]] || printf 'token\n' >"\$TOK_MARK.leak"
+"$TEST_DIR/hive-pr-read.sh" --repo acme/widget --number 7 >"\$TOK_MARK.read" 2>&1 || exit 1
+jq -cn '{lane:"review-swarm",kind:"review",perspective:"correctness",verdict:"approve",repo:"acme/widget",number:7,head_sha:"abc1234abc1234",summary:"fine",findings:[],prs_opened:[],beads_filed:[]}' >"\$TOK_MARK.verdict"
 HIVE_REVIEW_VERDICT_MAX_ATTEMPTS=1 HIVE_REVIEW_VERDICT_RETRY_BASE_S=0 \
-  "$TEST_DIR/hive-review-verdict.sh" --repo acme/widget --number 7 --head abc1234abc1234 --verdict-file "\$LOAN_AGENT_MARK.verdict" >"\$LOAN_AGENT_MARK.out" 2>&1 || true
+  "$TEST_DIR/hive-review-verdict.sh" --repo acme/widget --number 7 --head abc1234abc1234 --verdict-file "\$TOK_MARK.verdict" >"\$TOK_MARK.out" 2>&1 || true
 exit 0
 SH
-chmod +x "$loan_dir/deliver.sh"
-
-loan_stub() { # <case> <accept|refuse> -> sets loan_url, loan_stub_pid
-  mkdir -p "$loan_dir/$1"
-  : >"$loan_dir/$1/requests"
-  python3 -I "$loan_dir/stub.py" "$loan_dir/$1/port" "$loan_dir/$1/requests" "$2" &
-  loan_stub_pid=$!
-  for _ in $(seq 1 50); do [[ -s "$loan_dir/$1/port" ]] && break; sleep 0.1; done
-  loan_url="http://127.0.0.1:$(cat "$loan_dir/$1/port")"
-}
-loan_wait() { # <file> <pattern>
-  for _ in $(seq 1 150); do grep -q -- "$2" "$1" 2>/dev/null && return 0; sleep 0.1; done
-  return 1
-}
-
-loan_worker() { # <case> <farm|scanner> -> starts the worker, sets loan_pid, loan_out
-  local dir="$loan_dir/$1"
-  loan_out="$dir/out.log"
-  mkdir -p "$dir/home"
-  if [[ "$2" == farm ]]; then
-    env -u HIVE_REVIEWER_TOKEN HIVE_REVIEWER_TOKEN_FILE="$loan_dir/token" HOME="$dir/home" \
-      HIVE_URL="$loan_url" HIVE_REVIEWER_FARM_ROLE=scanner \
-      HIVE_REVIEWER_FARM_STATE="$dir/state" HIVE_REVIEWER_FARM_POLL_SEC=1 \
-      HIVE_REVIEWER_FARM_AGENT_CMD="$loan_dir/deliver.sh" LOAN_AGENT_MARK="$dir/agent" \
-      "$FARM" worker loan1 >"$loan_out" 2>&1 &
+chmod +x "$tok_dir/deliver.sh"
+for tok_case in mounted-file environment; do
+  tok_home="$tok_dir/$tok_case"
+  mkdir -p "$tok_home/home"
+  : >"$tok_home/requests"
+  python3 -I "$tok_dir/stub.py" "$tok_home/port" "$tok_home/requests" &
+  tok_stub_pid=$!
+  for _ in $(seq 1 50); do [[ -s "$tok_home/port" ]] && break; sleep 0.1; done
+  tok_from=(HIVE_REVIEWER_TOKEN_FILE="$tok_dir/token")
+  [[ "$tok_case" == environment ]] && tok_from=(HIVE_REVIEWER_TOKEN=file-token)
+  env -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_FARM_QUEUE_FILE -u HIVE_REVIEWER_FARM_GATE_FILE \
+    "${tok_from[@]}" HOME="$tok_home/home" HIVE_URL="http://127.0.0.1:$(cat "$tok_home/port")" \
+    HIVE_REVIEWER_FARM_STATE="$tok_home/state" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$tok_dir/deliver.sh" TOK_MARK="$tok_home/agent" \
+    "$FARM" worker tok1 --once >"$tok_home/out.log" 2>&1 || true
+  if grep -q 'review-verdict True' "$tok_home/requests" && grep -q 'role-work/release True completed' "$tok_home/requests" &&
+    [[ ! -e "$tok_home/agent.leak" && ! -e "$tok_home/state/turn-token-tok1" ]]; then
+    ok "$tok_case token: the review turn delivers its verdict, without the token in its environment"
   else
-    env -u HIVE_REVIEWER_TOKEN HIVE_SCANNER_TOKEN_FILE="$loan_dir/token" HOME="$dir/home" \
-      HIVE_URL="$loan_url" HIVE_SCANNER_CONFIG=/dev/null \
-      HIVE_SCANNER_WORKER_STATE="$dir/state" HIVE_SCANNER_LEDGER="$dir/ledger" \
-      HIVE_SCANNER_WORKER_ID=loan1 HIVE_SCANNER_POLL_SEC=1 \
-      HIVE_SCANNER_AGENT_CMD="$loan_dir/deliver.sh" LOAN_AGENT_MARK="$dir/agent" \
-      "$TEST_DIR/scanner-worker.sh" run >"$loan_out" 2>&1 &
+    bad "$tok_case token: the review was not recorded: $(tail -3 "$tok_home/out.log" | tr '\n' ' ') $(tail -1 "$tok_home/agent.out" 2>/dev/null)"
   fi
-  loan_pid=$!
-}
-loan_end() {
-  kill "$loan_pid" 2>/dev/null || true
-  wait "$loan_pid" 2>/dev/null || true
-  kill "$loan_stub_pid" 2>/dev/null || true
-  wait "$loan_stub_pid" 2>/dev/null || true
-}
-# loan_polls <case> <n> waits until the worker read the scanner lane n more times.
-loan_polls() {
-  local log="$loan_dir/$1/requests" from
-  from="$(grep -c 'role-work?role=scanner' "$log" || true)"
-  for _ in $(seq 1 300); do
-    (( $(grep -c 'role-work?role=scanner' "$log" || true) >= from + $2 )) && return 0
-    sleep 0.1
-  done
-  return 1
-}
-
-for loan_script in farm scanner; do
-  loan_stub "$loan_script" accept
-  loan_worker "$loan_script" "$loan_script"
-  if loan_wait "$loan_dir/$loan_script/requests" 'role-work/release reviewer completed' &&
-    grep -q '^VERDICT True' "$loan_dir/$loan_script/requests" && grep -q 'role-work/claim reviewer .*lent' "$loan_dir/$loan_script/requests"; then
-    ok "$loan_script: a lent scanner worker delivers its verdict through the real client and releases as completed"
-  else
-    bad "$loan_script: the lent review was not delivered: $(tail -4 "$loan_out" | tr '\n' ' ') $(tail -1 "$loan_dir/$loan_script/agent.out" 2>/dev/null)"
-  fi
-  if grep -q 'policies/reviewer-queue.md' "$loan_dir/$loan_script/agent.prompt" 2>/dev/null && [[ ! -e "$loan_dir/$loan_script/agent.leak" ]]; then
-    ok "$loan_script: the review turn got the reviewer policy and no token in its environment"
-  else
-    bad "$loan_script: the review turn's prompt or token handling is wrong"
-  fi
-  loan_polls "$loan_script" 3 || true
-  if [[ "$(wc -l <"$loan_dir/$loan_script/agent" | tr -d ' ')" == "1" ]]; then
-    ok "$loan_script: after its review the worker is back on the scanner lane"
-  else
-    bad "$loan_script: the worker did not go back to scanning after its review"
-  fi
-  loan_end
-
-  # The hive refuses the verdict and keeps asking: one spent review, not one a poll.
-  loan_stub "$loan_script-refused" refuse
-  loan_worker "$loan_script-refused" "$loan_script"
-  loan_wait "$loan_dir/$loan_script-refused/requests" 'role-work/release reviewer not_delivered' || true
-  loan_polls "$loan_script-refused" 3 || true
-  if grep -q 'role-work/release reviewer not_delivered' "$loan_dir/$loan_script-refused/requests" &&
-    [[ "$(wc -l <"$loan_dir/$loan_script-refused/agent" | tr -d ' ')" == "1" ]] &&
-    grep -rq 'takes no more reviews' "$loan_out" "$loan_dir/$loan_script-refused/state"; then
-    ok "$loan_script: a review the hive did not record is reported and ends loans for that worker"
-  else
-    bad "$loan_script: an unrecorded review was not reported, or was repeated ($(wc -l <"$loan_dir/$loan_script-refused/agent") runs)"
-  fi
-  loan_end
+  kill "$tok_stub_pid" 2>/dev/null || true
+  wait "$tok_stub_pid" 2>/dev/null || true
 done
-
-# An image ships the policy under share/hive/policies, not src/policies.
-loan_root="$loan_dir/image"
-mkdir -p "$loan_root/share/hive/policies" "$loan_root/bin"
-: >"$loan_root/share/hive/policies/reviewer-queue.md"
-if [[ "$(source "$TEST_DIR/lib/lane-claims.sh"; review_loan_policy "$loan_root")" == "$loan_root/share/hive/policies/reviewer-queue.md" ]] &&
-  ! (source "$TEST_DIR/lib/lane-claims.sh"; review_loan_policy "$loan_dir/nowhere" >/dev/null); then
-  ok "a lent worker finds the image's reviewer policy, and does not ask without one"
-else
-  bad "the lent worker's reviewer policy lookup is wrong"
-fi
-
-loan_stub off accept
-env -u HIVE_REVIEWER_FARM_QUEUE_FILE -u HIVE_REVIEWER_FARM_GATE_FILE \
-  HIVE_CLANKER_REVIEW_LOAN=0 HIVE_URL="$loan_url" HIVE_REVIEWER_FARM_ROLE=scanner HIVE_REVIEWER_TOKEN=test-token \
-  HIVE_REVIEWER_FARM_STATE="$loan_dir/off/state" HIVE_REVIEWER_FARM_POLL_SEC=1 "$FARM" worker loan1 >"$loan_dir/off/out.log" 2>&1 &
-loan_pid=$!
-loan_wait "$loan_dir/off/out.log" 'found no reviewable' || true
-sleep 2
-if grep -q 'role-work?role=scanner' "$loan_dir/off/requests" && ! grep -q 'review_loan=' "$loan_dir/off/requests"; then
-  ok "HIVE_CLANKER_REVIEW_LOAN=0 keeps a scanner worker on its own lane"
-else
-  bad "a worker with HIVE_CLANKER_REVIEW_LOAN=0 asked for a review"
-fi
-kill "$loan_pid" "$loan_stub_pid" 2>/dev/null || true
-wait "$loan_pid" "$loan_stub_pid" 2>/dev/null || true
 
 # ── a new commit ends the review of the replaced head (hivecommons/hive#27819)
 moved_dir="$tmp/moved"
