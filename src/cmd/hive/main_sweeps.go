@@ -3496,9 +3496,9 @@ func reviewCIFailing(pr github.PullRequest) (bool, []string) {
 
 // reviewCheckWait is whether a PR's review waits for its checks, by the same
 // test and limits the reviewer lane applies
-// (github.PullRequest.ReviewCheckWait).
+// (github.PullRequest.LiveReviewCheckWait).
 func reviewCheckWait(cfg *config.Config, pr github.PullRequest) github.ReviewCheckWait {
-	return pr.ReviewCheckWait(github.ReviewCheckLimits{Max: cfg.Review.EffectiveChecksMaxWait(), NoChecks: cfg.Review.EffectiveNoChecksWait()}, time.Now())
+	return pr.LiveReviewCheckWait(fullRepoName(pr.Repo, cfg.Project.Org), github.ReviewCheckLimits{Max: cfg.Review.EffectiveChecksMaxWait(), NoChecks: cfg.Review.EffectiveNoChecksWait()}, time.Now())
 }
 
 // reviewCIPending reports a PR whose review waits for its checks.

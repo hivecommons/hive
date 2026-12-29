@@ -133,6 +133,7 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 		// (#6203), as the enumeration skips the repository.
 		if snap.Open() && !snap.Merged && !c.RepoIsPaused(repo) {
 			snap.Patch = c.classifyWebhookPR(repo, pr, labels, now)
+			c.requestUnlistedHeadCI(repo, pr)
 		}
 		return snap, nil
 	}
