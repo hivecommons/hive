@@ -1130,7 +1130,7 @@ dashboard:
       review_state_m: 60           # the head's review reading, while the review is still owed
       claim_state_m: 30            # the reading behind a row's claim, while the claim is being worked
     board_save_interval_s: 10      # save the shown board to /data/activity-monitor-board.json at most this often, for the next process to show (#28006); -1 neither saves nor shows it
-    restart_refresh_parallel: 4    # after a restart, rows with no current saved status are read this many at a time (at most 16); -1 leaves them to the first listing
+    restart_refresh_parallel: 4    # after a restart, rows with no current saved status are read this many at a time (at most 16); -1 leaves them to the first listing; the reads go through the webhook re-read, so webhook_refresh: false turns this off too
     toast_info_s: 15               # how long the tracker's result / waiting-on-you toasts stay (3-120 s); the merge banner stays twice as long
     toast_error_s: 30              # how long a failed row action's toast stays (3-120 s); editable from the Activity Monitor's ⚙ → Toasts & timing
     view: simple                   # row view a browser opens in until it picks one: simple or detailed

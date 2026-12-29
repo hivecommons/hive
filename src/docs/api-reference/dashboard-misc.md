@@ -53,7 +53,7 @@ shows its stage alone and offers nothing. The response then carries top-level `r
 again), and the line above the table says the hive restarted and is reading the board again
 ([#27873](https://github.com/hivecommons/hive/issues/27873)). Both appear only when the saved
 board has no row that is still current: otherwise the rows are served as they last were, and
-the ones past a limit carry `checking`
+the ones past a limit or not on the saved board carry `checking`
 ([#28006](https://github.com/hivecommons/hive/issues/28006)). `own` is true on an issue riding `pr` when the
 decision or the marker is the issue's own: its hold, or, when `pr` covers two or
 more issues, its question or its blocker. `send_back` says the decision can be sent back with a note
