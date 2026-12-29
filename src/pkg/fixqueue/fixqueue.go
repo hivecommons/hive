@@ -64,6 +64,10 @@ type Item struct {
 	HumanChangesRequested bool
 	// Summary is the diagnosis text shipped to the contributor.
 	Summary string
+	// LaneRework marks a row the role-work lane queued for an idle relay. Its
+	// head comes from a snapshot, so the queue compares it with the live head
+	// before a relay gets the row, whatever the row's reason says.
+	LaneRework bool
 	// EnqueuedAt is when the item entered the queue (set by Enqueue; read by
 	// Overflow).
 	EnqueuedAt time.Time
