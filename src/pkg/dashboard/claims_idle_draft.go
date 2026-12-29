@@ -174,7 +174,9 @@ func draftRefs(drafts []int) string {
 }
 
 // releasedDraftPromptSection tells the worker who is handed such an issue where
-// to start. Like the rest of the prompt it holds no credential.
+// to start. Like the rest of the prompt it holds no credential. The drafts it names
+// go out with the task as well (WSMessage.ReleasedDrafts, the lane claim's
+// released_drafts), which is what the worker's pre-create cover check reads.
 func releasedDraftPromptSection(repo string, issue int, rel claims.HandedBack) string {
 	first := rel.Drafts[0]
 	return fmt.Sprintf("\n\nSTART FROM AN IDLE DRAFT. %[1]s held this issue and left %[2]s, which nobody has moved since. "+

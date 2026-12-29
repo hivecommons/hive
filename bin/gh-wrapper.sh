@@ -1045,14 +1045,15 @@ PY
 #   - a forge that cannot be read: the create goes ahead (fail open), because
 #     the hive already judged the assignment and an outage must not stop every
 #     pull request;
-#   - a draft the hive's own comment on the issue released for being idle
-#     (hive:person-claim-released draft=N): it is where this task starts;
+#   - a draft the hive names in the task it handed out (released_drafts): the
+#     issue was taken back from its idle holder and this task starts from that
+#     draft. Only the hive's own message counts, never a comment on the issue;
 #   - HIVE_PR_COVER_CHECK=off, for an operator who has to switch it off.
 #
 # bin/hive-pr-cover-gh.sh carries the same check for a lane worker's turn.
 # Keep the query and the row format of the two in step.
-_PR_COVER_QUERY='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){closedByPullRequestsReferences(first:20,includeClosedPrs:false){nodes{number url state isDraft headRefName repository{nameWithOwner}}}comments(last:100){nodes{body}}}}}'
-_PR_COVER_ROWS='.data.repository.issue | [.comments.nodes[]?.body | capture("hive:person-claim-released draft=(?<n>[0-9,]+)")? | .n | split(",")[]] as $released | .closedByPullRequestsReferences.nodes[]? | select(.state == "OPEN") | select((.isDraft == true and (.number | tostring | IN($released[]))) | not) | [.repository.nameWithOwner, (.number|tostring), .url, (.headRefName // "")] | @tsv'
+_PR_COVER_QUERY='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){closedByPullRequestsReferences(first:20,includeClosedPrs:false){nodes{number url state isDraft headRefName repository{nameWithOwner}}}}}}'
+_PR_COVER_ROWS='.data.repository.issue.closedByPullRequestsReferences.nodes[]? | select(.state == "OPEN") | [.repository.nameWithOwner, (.number|tostring), .url, (.headRefName // ""), (.isDraft|tostring)] | @tsv'
 
 _contributor_pr_create_cover_check() {
   _contributor_mode || return 0
@@ -1082,9 +1083,10 @@ _contributor_pr_create_cover_check() {
     esac
   done
 
-  # The task's issue, as "<owner/repo> <number>"; nothing for a task that is
-  # not an issue (a fix-pr task pushes to an existing pull request).
-  local task task_repo task_number
+  # The task's issue, as "<owner/repo> <number> <released drafts>"; nothing for
+  # a task that is not an issue (a fix-pr task pushes to an existing pull
+  # request).
+  local task task_repo task_number task_released
   task="$(python3 - "$task_file" <<'PY' 2>/dev/null || true
 import json
 import sys
@@ -1097,10 +1099,12 @@ except Exception:
     raise SystemExit
 repo = str(task.get("repo", "")).strip()
 if task.get("kind") == "issue" and number > 0 and repo.count("/") == 1:
-    print(repo, number)
+    drafts = task.get("released_drafts")
+    drafts = [str(n) for n in drafts if type(n) is int and n > 0] if isinstance(drafts, list) else []
+    print(repo, number, ",".join(drafts))
 PY
 )"
-  read -r task_repo task_number <<<"$task" || true
+  read -r task_repo task_number task_released <<<"$task" || true
   [[ -n "${task_repo:-}" && "${task_number:-}" =~ ^[0-9]+$ ]] || return 0
   if [[ -n "$repo" && "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" != "$(printf '%s' "$task_repo" | tr '[:upper:]' '[:lower:]')" ]]; then
     return 0
@@ -1117,10 +1121,13 @@ PY
     echo "gh-wrapper: could not read the pull requests that close ${task_repo}#${task_number}; opening the pull request without the cover check" >&2
     return 0
   fi
-  local pr_repo pr_number pr_url pr_head
-  while IFS=$'\t' read -r pr_repo pr_number pr_url pr_head; do
+  local pr_repo pr_number pr_url pr_head pr_draft
+  while IFS=$'\t' read -r pr_repo pr_number pr_url pr_head pr_draft; do
     [[ "$pr_number" =~ ^[0-9]+$ ]] || continue
     if [[ -n "$head" && "$pr_head" == "$head" && "$(printf '%s' "$pr_repo" | tr '[:upper:]' '[:lower:]')" == "$(printf '%s' "$task_repo" | tr '[:upper:]' '[:lower:]')" ]]; then
+      continue
+    fi
+    if [[ "$pr_draft" == "true" && ",${task_released:-}," == *",$pr_number,"* && "$(printf '%s' "$pr_repo" | tr '[:upper:]' '[:lower:]')" == "$(printf '%s' "$task_repo" | tr '[:upper:]' '[:lower:]')" ]]; then
       continue
     fi
     _deny issue_covered_by_open_pr "an open pull request already closes ${task_repo}#${task_number}: ${pr_repo}#${pr_number} ${pr_url}. Do NOT open a second pull request, do not retry and do not push to that pull request: stop work on this task and print 'HIVE_VERDICT: no_work_needed - already covered by ${pr_url}' on its own line."

@@ -1118,26 +1118,29 @@ else
   _body_fail "the cover refusal names the pull request and the verdict to report" "stderr: $(cat "${CAPTURE_DIR}/stderr")"
 fi
 
-# A draft the hive's comment on the issue released for being idle is where the
-# task starts (hivecommons/hive#28005): it is no cover. Every other open pull
-# request still is. Both scripts carry the same filter.
-_cover_doc() { # $1: a comment on the issue
-  jq -n --arg c "$1" '{data:{repository:{issue:{comments:{nodes:[{body:"hello"},{body:$c}]},closedByPullRequestsReferences:{nodes:[
-    {number:81,url:"u81",state:"OPEN",isDraft:true,headRefName:"a",repository:{nameWithOwner:"o/r"}},
-    {number:82,url:"u82",state:"OPEN",isDraft:false,headRefName:"b",repository:{nameWithOwner:"o/r"}},
-    {number:83,url:"u83",state:"OPEN",isDraft:true,headRefName:"c",repository:{nameWithOwner:"o/r"}}]}}}}}'
+# A draft the hive names in the task is where the task starts
+# (hivecommons/hive#28005): it is no cover, as the prompt promises. Every other
+# open pull request still is, and so is that one once it is ready for review.
+RELEASED_TASK="${WORK_DIR}/released-draft-task.json"
+printf '%s\n' '{"kind":"issue","repo":"test/repo","number":7,"released_drafts":[81,"82"]}' >"$RELEASED_TASK"
+_cover_row() { # <repo> <number> <is a draft>
+  printf '%s\\t%s\\thttps://github.com/%s/pull/%s\\tfix/idle\\t%s\\n' "$1" "$2" "$1" "$2" "$3"
 }
-for cover_script in gh-wrapper.sh hive-pr-cover-gh.sh; do
-  cover_filter="$(sed -n "s/^_\{0,1\}\(PR_\)\{0,1\}COVER_ROWS='\(.*\)'\$/\2/p" "$(dirname "${BASH_SOURCE[0]}")/${cover_script}")"
-  released="$(_cover_doc '<!-- hive:person-claim-released draft=81,82 -->' | jq -r "$cover_filter" 2>&1 | cut -f2 | paste -sd, -)"
-  untouched="$(_cover_doc 'nothing was released' | jq -r "$cover_filter" 2>&1 | cut -f2 | paste -sd, -)"
-  if [[ "$released" == "82,83" && "$untouched" == "81,82,83" ]]; then
-    echo "PASS: ${cover_script}: only a released draft is no cover"
-    PASSED=$((PASSED + 1))
-  else
-    _body_fail "${cover_script}: only a released draft is no cover" "released: ${released}; untouched: ${untouched}"
-  fi
-done
+_released_run() { # <task file> <cover rows>
+  CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=$1" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_ROWS=$2")
+  _capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+}
+_released_run "$RELEASED_TASK" "$(_cover_row test/repo 81 true)"
+_expect_created "a draft the hive released the issue from does not refuse the pull request"
+_released_run "$AUTOCLOSE_TASK" "$(_cover_row test/repo 81 true)"
+_expect_refused "the same draft refuses it when the task does not name it" issue_covered_by_open_pr pr create
+_released_run "$RELEASED_TASK" "$(_cover_row test/repo 81 false)"
+_expect_refused "a released draft that is ready for review refuses it" issue_covered_by_open_pr pr create
+_released_run "$RELEASED_TASK" "$(_cover_row test/repo 81 true)$(_cover_row test/repo 82 true)"
+_expect_refused "another draft beside the released one refuses it" issue_covered_by_open_pr pr create
+_released_run "$RELEASED_TASK" "$(_cover_row test/docs 81 true)"
+_expect_refused "the same number in another repository refuses it" issue_covered_by_open_pr pr create
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_ROWS=${COVER_ROW}")
 
 # With no --repo the create targets the clone's repository, the task's.
 _capture_run /dev/null pr create --title 'Fix' --body 'Fixes #7'

@@ -114,7 +114,7 @@ The hive's own agents follow the same 30 minutes. For them a claim, a start comm
 - The hive's own comments and labels on the draft do not count as work on it, also where the hive posts under the claimant's login. A push counts by the date of the draft's newest commit, so pushing only older commits does not start the time again; a comment does.
 - This applies to claims the hive already holds: a draft that is idle when a hive gets the rule is released on one of its first passes.
 - `idle_draft_release_s: -1` (or `off` in the settings) restores the earlier rule, where a draft keeps the claim as long as it is open. The rule needs `no_evidence_release_s` to be on.
-- Where the hive posts no claim comments (`governor.claims.comment: false`), nothing on the issue names the draft, so a worker whose pull request closes the issue is still refused while the draft also closes it.
+- The hive tells the worker which drafts it starts from with the task itself, so a comment on the issue cannot switch the check off that refuses a second pull request. A draft that was marked ready again since refuses it like any other. A worker on a relay image from before this rule is still refused until it updates.
 
 For a worker's claim, a draft pull request does not stop the 30 minutes, because a draft can be left behind. Each commit the holder pushes to the draft starts them again.
 

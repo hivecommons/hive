@@ -926,6 +926,10 @@ type WSMessage struct {
 	StandbyLane string `json:"standby_lane,omitempty"`
 	StandbyTier string `json:"standby_tier,omitempty"`
 	Prompt      string `json:"prompt,omitempty"`
+	// ReleasedDrafts are the idle drafts the issue was taken back from: the task
+	// starts from them, and the relay's pre-create cover check does not refuse
+	// its pull request for them (hivecommons/hive#28005).
+	ReleasedDrafts []int `json:"released_drafts,omitempty"`
 	// PlainTextAgentFooter is the assigning hub's setting for this task.
 	PlainTextAgentFooter bool `json:"plain_text_agent_footer,omitempty"`
 	// BaseBranch and PushToFork tell the relay which branch the task's work

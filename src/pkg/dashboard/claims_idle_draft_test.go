@@ -2,8 +2,12 @@ package dashboard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -179,5 +183,119 @@ func TestIdleDraftReleaseIsAFeaturesSetting(t *testing.T) {
 	}
 	if code := put("1m"); code != http.StatusBadRequest || *got != 0 {
 		t.Fatalf("PUT 1m: status %d, idle_draft_release_s = %d, want 400 and no change", code, *got)
+	}
+}
+
+// releasedFromDraft makes the ledger of s remember that alice's claim on
+// myorg/repo1#issue ended for her idle draft.
+func releasedFromDraft(t *testing.T, s *Server, issue, draft int) {
+	t.Helper()
+	if s.deps.IssueClaims == nil {
+		l, err := claims.New(filepath.Join(t.TempDir(), "claims.json"), claims.DefaultPolicy(), claims.Hooks{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.deps.IssueClaims = l
+	}
+	ended := claims.Claim{Repo: "myorg/repo1", Issue: issue, Holder: "alice", Kind: claims.KindHuman}
+	s.deps.IssueClaims.NoteHandedBack(ended)
+	s.deps.IssueClaims.NoteIdleDrafts(ended, []int{draft}, time.Hour)
+}
+
+// The prompt promises that `gh pr create` is not refused for the draft. The
+// worker's cover check keeps that promise from released_drafts, so a hand-out
+// carries both or neither (bin/gh-wrapper.test.sh and
+// bin/scanner-worker.test.sh hold the other half).
+func TestAReleasedDraftGoesOutWithTheTask(t *testing.T) {
+	const promise = "'gh pr create' is not refused for that draft"
+	for _, released := range []bool{true, false} {
+		facts := unfinishedDraftTestFacts(time.Now().Add(-2 * time.Hour))
+		facts.Body = "alice's own draft"
+		hub, _ := unfinishedDraftTestHub(t, facts)
+		if released {
+			releasedFromDraft(t, hub.server, 101, 202)
+		}
+		msg := hub.selectTask(unfinishedDraftTestRelay("myorg", "c-released"))
+		if got := unfinishedDraftTestType(msg); got != "task_assign" {
+			t.Fatalf("released=%v: got %s, want task_assign", released, got)
+		}
+		data, err := json.Marshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(msg.Prompt, promise) != released || strings.Contains(string(data), `"released_drafts":[202]`) != released {
+			t.Errorf("relay task, released=%v: promise in the prompt %v, released_drafts %v", released, strings.Contains(msg.Prompt, promise), msg.ReleasedDrafts)
+		}
+
+		s := roleWorkTestServer(t, map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1",
+			"labels": []any{"stage/010-actionable"}})
+		if released {
+			releasedFromDraft(t, s, 1, 9)
+		}
+		rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice", map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 1, "instance": "farm-1"})
+		var claim struct {
+			Status string `json:"status"`
+			Drafts []int  `json:"released_drafts"`
+			Note   string `json:"released_drafts_note"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &claim); err != nil || claim.Status != "claimed" {
+			t.Fatalf("lane claim: %d %s (%v)", rec.Code, rec.Body.String(), err)
+		}
+		if slices.Equal(claim.Drafts, []int{9}) != released || strings.Contains(claim.Note, promise) != released {
+			t.Errorf("lane claim, released=%v: drafts %v, note %q", released, claim.Drafts, claim.Note)
+		}
+	}
+}
+
+// What moves a draft, as GitHub answers it: its newest commit or the claimant's
+// own words, not the hive's comment that bumped it.
+func TestReadDraftActivity(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	since, opened := now.Add(-time.Hour), now.Add(-5*time.Hour)
+	at := func(ago time.Duration) string { return now.Add(-ago).Format(time.RFC3339) }
+	for name, tc := range map[string]struct {
+		draft            bool
+		updated, commit  time.Duration
+		commenter, words string
+		status           int
+		want             time.Time
+	}{
+		"nothing happened on it":       {draft: true, updated: 3 * time.Hour, want: opened},
+		"a push":                       {draft: true, updated: time.Minute, commit: 20 * time.Minute, want: now.Add(-20 * time.Minute)},
+		"their comment":                {draft: true, updated: time.Minute, commit: 4 * time.Hour, commenter: "alice", words: "still on it", want: now.Add(-10 * time.Minute)},
+		"only the hive wrote on it":    {draft: true, updated: time.Minute, commit: 4 * time.Hour, commenter: "alice", words: "<!-- hive:status -->", want: now.Add(-4 * time.Hour)},
+		"only somebody else commented": {draft: true, updated: time.Minute, commit: 4 * time.Hour, commenter: "bob", words: "any news?", want: now.Add(-4 * time.Hour)},
+		"it is ready for review":       {updated: time.Minute, want: opened},
+		"its commit could not be read": {draft: true, updated: time.Minute, status: http.StatusInternalServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hub, s, _, _ := personClaimHub(t)
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/repos/myorg/repo1/pulls/9":
+					fmt.Fprintf(w, `{"number":9,"state":"open","draft":%v,"created_at":%q,"updated_at":%q,"head":{"sha":"abc"}}`, tc.draft, opened.Format(time.RFC3339), at(tc.updated))
+				case "/repos/myorg/repo1/commits/abc":
+					if tc.status != 0 {
+						w.WriteHeader(tc.status)
+						return
+					}
+					fmt.Fprintf(w, `{"sha":"abc","commit":{"committer":{"date":%q}}}`, at(tc.commit))
+				case "/repos/myorg/repo1/issues/9/timeline":
+					fmt.Fprintf(w, `[{"event":"commented","created_at":%q,"user":{"login":%q},"actor":{"login":%q},"body":%q}]`, at(10*time.Minute), tc.commenter, tc.commenter, tc.words)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(api.Close)
+			s.deps.GHClient = ghpkg.NewClientForTest(api.URL, "myorg", []string{"repo1"}, s.logger)
+			got, err := hub.readDraftActivity(context.Background(), "myorg/repo1", 9, "alice", since)
+			if (err != nil) != (tc.status != 0) {
+				t.Fatalf("error = %v", err)
+			}
+			if err == nil && (got.Draft != tc.draft || !got.MovedAt.Equal(tc.want)) {
+				t.Fatalf("read %+v, want draft %v moved at %v", got, tc.draft, tc.want)
+			}
+		})
 	}
 }

@@ -2653,10 +2653,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	hints.RemainderAsk = h.partialRemainderAsk(chosen.repoFull, chosen.number, chosen.labels)
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 		chosen.targetBranch, chosen.labels, canPush, guide, hints)
+	var releasedDrafts []int
 	if chosenDraft != nil {
 		prompt += unfinishedDraftPromptSection(chosen.repoFull, *chosenDraft)
 	} else if rel, released := h.claimsLedger().IdleDraftRelease(chosen.repoFull, chosen.number); released {
 		prompt += releasedDraftPromptSection(chosen.repoFull, chosen.number, rel)
+		releasedDrafts = rel.Drafts
 	}
 	if chosen.bundle != nil {
 		prompt += bundleTaskPromptSection(chosen.repoFull, chosen.number, *chosen.bundle)
@@ -2761,6 +2763,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// on is authenticated until the task's source has been accepted under the
 		// operator/contributor policy.
 		Prompt:               prompt,
+		ReleasedDrafts:       releasedDrafts,
 		PlainTextAgentFooter: h.plainTextAgentFooter(),
 		// The chosen issue's own labels — the Labels envelope field was declared
 		// but never populated, so a client reading it got nothing (kubestellar/

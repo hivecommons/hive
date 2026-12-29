@@ -54,28 +54,19 @@ func PersonClaimReleasedComment(login string, claimedAt time.Time) string {
 		strings.TrimPrefix(strings.TrimSpace(login), "@"), claimedAt.UTC().Format(personClaimReleasedTimeLayout))
 }
 
-// personClaimReleasedMarkerPrefix opens both markers of a release notice.
-const personClaimReleasedMarkerPrefix = "<!-- hive:person-claim-released"
-
-// personClaimReleasedDraftMarker opens the hidden line of a release for idle
-// drafts; their numbers follow it, comma separated. The pre-create cover checks
-// (bin/gh-wrapper.sh, bin/hive-pr-cover-gh.sh) read it: such a draft is where
-// the next worker starts and does not refuse that worker's pull request.
-const personClaimReleasedDraftMarker = "<!-- hive:person-claim-released draft="
-
 // PersonClaimReleasedForDraftsComment is PersonClaimReleasedComment for a claim
 // that ended because its drafts were idle.
 func PersonClaimReleasedForDraftsComment(login string, claimedAt time.Time, drafts []int, idle time.Duration) string {
-	numbers, refs := make([]string, len(drafts)), make([]string, len(drafts))
+	refs := make([]string, len(drafts))
 	for i, n := range drafts {
-		numbers[i], refs[i] = strconv.Itoa(n), "#"+strconv.Itoa(n)
+		refs[i] = "#" + strconv.Itoa(n)
 	}
 	what, them := "draft "+refs[0]+" had", "it"
 	if len(refs) > 1 {
 		what, them = "drafts "+strings.Join(refs, " and ")+" had", "them"
 	}
 	login = strings.TrimPrefix(strings.TrimSpace(login), "@")
-	return personClaimReleasedDraftMarker + strings.Join(numbers, ",") + " -->\n" + fmt.Sprintf("Released: %s held this issue since %s, and %s no push or comment from %s for %s. Another worker may take the issue and start from %s, on a branch and pull request of their own. Comment /claim to take it again.",
+	return personClaimReleasedMarker + "\n" + fmt.Sprintf("Released: %s held this issue since %s, and %s no push or comment from %s for %s. Another worker may take the issue and start from %s, on a branch and pull request of their own. Comment /claim to take it again.",
 		login, claimedAt.UTC().Format(personClaimReleasedTimeLayout), what, login, idleWords(idle), them)
 }
 
@@ -106,15 +97,16 @@ func (c *Client) WithdrawPersonClaim(ctx context.Context, repo string, number in
 }
 
 // WithdrawPersonClaimNoting is WithdrawPersonClaim with the notice to post, ""
-// for none. The notice carries one of the release markers.
+// for none. A notice without the release marker is refused before anything is
+// done.
 func (c *Client) WithdrawPersonClaimNoting(ctx context.Context, repo string, number int, login, notice string) error {
 	if c == nil || c.client == nil {
 		return ErrNoGitHubClient
 	}
-	c.ForgetHumanClaim(repo, number)
-	if notice != "" && !strings.HasPrefix(notice, personClaimReleasedMarkerPrefix) {
+	if notice != "" && !strings.HasPrefix(notice, personClaimReleasedMarker) {
 		return fmt.Errorf("the release notice for %s#%d carries no marker; not posting it", repo, number)
 	}
+	c.ForgetHumanClaim(repo, number)
 	login = strings.TrimSpace(login)
 	if login == "" {
 		return nil
