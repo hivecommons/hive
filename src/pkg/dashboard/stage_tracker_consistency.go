@@ -275,6 +275,10 @@ type StageTrackerSimple struct {
 	WaitOverdue bool                       `json:"wait_overdue,omitempty"`
 	Answer      string                     `json:"answer,omitempty"`
 	Actions     []StageTrackerSimpleAction `json:"actions,omitempty"`
+	// Rerun is set on a row that waits only for a CI re-run the hive may not
+	// start: the button that opens the failed run on GitHub, drawn with "Let
+	// hive decide" (stage_tracker_rerun_refused.go).
+	Rerun *StageTrackerRerun `json:"rerun,omitempty"`
 	// nextStep is set on a decision the early-stage rule asks for
 	// (stage_tracker_next_step.go).
 	nextStep *trackerNextStep

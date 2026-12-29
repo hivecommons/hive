@@ -1,1 +1,0 @@
-- Pull requests that land in a merge train are recorded as merges by the hive, in the audit log, the merged ledger and the merge counts. The hive looked a moment before GitHub marked them merged and skipped the record. The train's own pull request is no longer counted as a merge ([#28301](https://github.com/hivecommons/hive/issues/28301)).

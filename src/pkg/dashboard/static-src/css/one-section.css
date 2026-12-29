@@ -30,6 +30,8 @@
     /* Several banners at once never leave the section without room
        (oneSectionNoticesFit, js/one-section.js). */
     html.hive-one-section #dash-notices.one-notices-tall { max-height: 40dvh; overflow-y: auto; }
+    /* The release channel bar belongs to the Overview page (#28335). */
+    html.hive-one-section:not([data-one-section="overview-section"]) #release-status { display: none; }
     /* The Getting started page takes the place of the sections. */
     html.hive-one-section #hive-dashboard-root > .onboarding-gate { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
     /* js/one-section-boot.js gives the section on screen the rest. */

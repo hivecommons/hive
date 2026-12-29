@@ -259,6 +259,14 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			outcomes[i] = &unready
 			it.Simple.Outcome = &StageTrackerOutcome{State: string(unready.State), Line: unready.Line()}
 		}
+		shown := *it
+		if it.Kind == "issue" && it.Simple.PR != 0 && !it.Simple.Own {
+			if j, ok := prs[key(it.Repo, it.Simple.PR)]; ok {
+				shown = resp.Items[j]
+			}
+		}
+		stageTrackerSayPermission(it.Simple, s.stageTrackerPermissionBlock(shown))
+		s.stageTrackerSayRerun(it.Simple, shown)
 		kind := askpolicy.KindIssue
 		if it.Kind == "pr" || it.Simple.PR != 0 {
 			kind = askpolicy.KindPR

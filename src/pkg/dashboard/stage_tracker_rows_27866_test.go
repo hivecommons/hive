@@ -108,7 +108,8 @@ func TestARefusedRerunIsNotACodeDecision(t *testing.T) {
 	if s.rerunRefusedOnHead(it) {
 		t.Fatal("no refusal was recorded for this head")
 	}
-	ghpkg.NoteCIRerunRefused("acme/api", 27825, sha)
+	t.Cleanup(func() { ghpkg.ClearCIRerunRefused("acme/api", 27825) })
+	ghpkg.NoteCIRerunRefused("acme/api", 27825, sha, ghpkg.CIRerunNoWayNoWorkflow, 0)
 	conflicting := it
 	conflicting.baseConflict, conflicting.Modifiers = true, []string{modNeedsRebase}
 	pushed := it
@@ -131,8 +132,8 @@ func TestARefusedRerunIsNotACodeDecision(t *testing.T) {
 	it.workerFinding = simpleUnmovedFinding("new commit")
 	it.DecisionNeeded = decisionForWorkerFinding(it, it.workerFinding, false)
 	eachRuleMode(t, "the row", it, func(s StageTrackerSimple) string {
-		if s.NeedsDecision || s.Approve != "" || s.Outcome.State != string(askpolicy.StateOwnerWait) || !strings.Contains(s.Outcome.Line, rerunRefusedStep) || s.Word != simpleFactBlocked {
-			return "want a plain wait for the owner that names the re-run"
+		if s.NeedsDecision || s.Approve != "" || s.Outcome.State != string(askpolicy.StateOwnerWait) || !strings.Contains(s.Outcome.Line, "not allowed to re-run CI on acme/api") || s.Stage != simpleStageCI || s.Fact != simpleFactNeedsRerun || s.Word != "" {
+			return "want a wait for the owner in the CI stage that names the permission and the repository"
 		}
 		return ""
 	})

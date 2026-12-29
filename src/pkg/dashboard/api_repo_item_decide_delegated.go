@@ -688,6 +688,10 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 	if mf := s.delegatedMidFlight(repoFull, number, in); mf != nil {
 		return s.delegatedMidFlightOutcome(repoFull, number, itemType, user, mf)
 	}
+	// Only a CI re-run is missing: ask for it again, and decide nothing.
+	if out, ok := s.delegatedRerunOutcome(ctx, in, user); ok {
+		return out
+	}
 	// Consult the applied native decision BEFORE invoking any paid decider.
 	// A posted AI verdict alone is not proof of durable application.
 	if in.Kind == delegatedecision.KindPR && !req.Force {

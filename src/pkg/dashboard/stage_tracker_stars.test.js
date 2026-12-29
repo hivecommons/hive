@@ -77,6 +77,59 @@ test('row tools render without browser globals and use the same canonical star k
   assert.match(signedIn, /data-ham-star-key="owner\/repo#7" aria-pressed="true"/);
 });
 
+const STAR_STATE = 'var _hamStars = new Set(); var _hamStarsPending = Promise.resolve(); var _hamStarsWanted = new Map(); var _hamStarsSaved = [];';
+const SAVE_RETRY = fs.readFileSync(path.join(__dirname, 'static-src/js/save-retry.js'), 'utf8') + '\nHIVE_SAVE_RETRY_MS = [0, 0];';
+
+// A page whose star saves are answered by `reply(call)`: a status, or null for
+// a connection that drops.
+function starPage(reply) {
+  const calls = [];
+  const saved = new Set();
+  const toasts = [];
+  const fetch = async (url, opts) => {
+    const { key, starred } = JSON.parse(opts.body);
+    calls.push([key, starred]);
+    const status = reply(calls.length);
+    if (status === null) throw new TypeError('Failed to fetch');
+    if (status !== 200) return { ok: false, status, json: async () => ({ error: 'refused' }) };
+    if (starred) saved.add(key); else saved.delete(key);
+    return { ok: true, status, json: async () => ({ stars: [...saved] }) };
+  };
+  const page = new Function('renderStageTracker', 'fetch', 'showToast', [
+    STAR_STATE, SAVE_RETRY, fnSrc('hamStarsAdopt'), fnSrc('hamStarToggle'),
+    'return { toggle: hamStarToggle, pending: () => _hamStarsPending, stars: () => [..._hamStars] };',
+  ].join('\n'))(() => {}, fetch, (message, kind) => toasts.push([kind, message]));
+  return { calls, toasts, stars: page.stars, pending: page.pending, click: key => page.toggle(null, { closest: () => ({ getAttribute: () => key }) }) };
+}
+
+test('a star clicked while the hive is starting is saved without an error', async () => {
+  const p = starPage(call => [503, null][call - 1] === undefined ? 200 : [503, null][call - 1]);
+  p.click('a/b#1');
+  assert.deepStrictEqual(p.stars(), ['a/b#1'], 'it shows at once');
+  p.click('a/b#2');
+  assert.deepStrictEqual(p.stars(), ['a/b#1', 'a/b#2'], 'so does the next one, while the first is retried');
+  await p.pending();
+  assert.deepStrictEqual(p.stars(), ['a/b#1', 'a/b#2']);
+  assert.deepStrictEqual(p.calls.map(c => c[0]), ['a/b#1', 'a/b#1', 'a/b#1', 'a/b#2']);
+  assert.deepStrictEqual(p.toasts, []);
+});
+
+test('stars the hive never saved go back, a refused one without a retry', async () => {
+  const down = starPage(() => 503);
+  down.click('a/b#1');
+  down.click('a/b#1');
+  down.click('a/b#1');
+  await down.pending();
+  assert.deepStrictEqual(down.stars(), []);
+  assert.match(down.toasts[0][1], /did not answer/);
+  const refused = starPage(() => 400);
+  refused.click('a/b#1');
+  await refused.pending();
+  assert.strictEqual(refused.calls.length, 1);
+  assert.deepStrictEqual(refused.toasts, [['error', 'Could not save star: refused']]);
+  assert.deepStrictEqual(refused.stars(), []);
+});
+
 test('star queue keeps working after a render or toast throws', async () => {
   let renders = 0;
   let writes = 0;
@@ -91,8 +144,8 @@ test('star queue keeps working after a render or toast throws', async () => {
     return { ok: true, json: async () => ({ stars: starred ? [key] : [] }) };
   };
   const toggle = new Function('renderStageTracker', 'fetch', 'showToast', 'console', [
-    'var _hamStars = new Set(); var _hamStarsPending = Promise.resolve();',
-    fnSrc('hamStarToggle'),
+    STAR_STATE, SAVE_RETRY,
+    fnSrc('hamStarsAdopt'), fnSrc('hamStarToggle'),
     'return { toggle: hamStarToggle, pending: () => _hamStarsPending, stars: () => [..._hamStars] };',
   ].join('\n'))(render, fetch, () => { throw new Error('toast failed'); }, { error: (...args) => errors.push(args) });
   const key = 'a/b#1';

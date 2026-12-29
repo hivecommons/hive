@@ -175,6 +175,31 @@ test('no section in the address, an unknown one and a short name', async () => {
   assert.deepEqual((await open({ at: '#settings/project.description' })).shown(), ['overview-section'], 'an address that opens a dialog opens it over Overview');
   assert.deepEqual((await open({ at: '?filter=waiting-on-you' })).shown(), ['activity-monitor-section'], 'a notification link');
 });
+test('the release channel bar is on Overview and on no other page (hivecommons/hive#28335)', async () => {
+  // The rule as the generated page has it, asked of the real bar.
+  const rule = /([^{}]*#release-status) \{ display: none; \}/.exec(html.replace(/\/\*[\s\S]*?\*\//g, ''));
+  assert.ok(rule, 'no rule hides the bar');
+  const visible = p => {
+    const bar = p.$('release-status');
+    bar.hidden = false; // renderReleaseStatus has drawn it
+    return !bar.matches(rule[1].trim());
+  };
+  for (const at of ['', '#section-overview-section', '#settings/project.description']) assert.equal(visible(await open({ at })), true, 'opened at "' + at + '"');
+  for (const at of ['#section-activity-monitor-section', '#section-governor', '#section-pr-throughput-section', '#section-lifecycle-section', '?filter=waiting-on-you']) assert.equal(visible(await open({ at })), false, 'a direct link to ' + at);
+  assert.equal(visible(page({ at: '#section-runs-section' })), false, 'from the first paint');
+  const p = await open();
+  for (const id of ['governor', 'activity-monitor-section', 'runs-section']) {
+    p.navigate(id);
+    assert.equal(visible(p), false, id);
+    p.navigate('overview-section');
+    assert.equal(visible(p), true, 'Overview after ' + id);
+  }
+  p.history.back();
+  assert.equal(visible(p), false, 'back to Runs');
+  p.history.forward();
+  assert.equal(visible(p), true, 'forward to Overview');
+  assert.equal(visible(await open({ on: false, at: '#section-governor' })), true, 'the long page has no pages to hide it on');
+});
 test('back and forward go between sections; a followed link opens at the top', async () => {
   const p = await open({ at: '#section-inbox-section' });
   p.$('inbox-section').scrollTop = 300;

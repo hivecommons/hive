@@ -60,6 +60,9 @@ func (s *Server) delegatedPlanFromOutcome(repoFull string, number int, itemType 
 	if row == nil {
 		return nil
 	}
+	if row.Rerun != nil {
+		return delegatedRerunPlan(repoFull, number, itemType, row)
+	}
 	o, line := row.Outcome, strings.TrimSpace(row.Outcome.Line)
 	if why := strings.TrimSpace(row.wholeWhy()); why != "" && row.Marker == simpleMarkerBlocked && o.State == string(askpolicy.StateOutsideWait) {
 		// The row's own sentence names what the block waits for and who is on
@@ -89,7 +92,7 @@ func (s *Server) delegatedPlanFromOutcome(repoFull string, number int, itemType 
 // sentence is the preview's, naming the step the hive is on.
 func (s *Server) delegatedDecideRefusal(repoFull string, number int, itemType string) (string, bool) {
 	plan := s.delegatedPlanFromOutcome(repoFull, number, itemType)
-	if plan == nil {
+	if plan == nil || plan.Would == delegatedWouldRerun {
 		return "", false
 	}
 	return plan.Summary, true

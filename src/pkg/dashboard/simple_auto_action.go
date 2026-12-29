@@ -277,7 +277,12 @@ func (s *Server) autoActionWriteAllowed(repo string, in delegatedecision.Input) 
 // ciRerunRefused reports that GitHub refuses the hive a workflow re-run on the
 // row's repository: the stage pass parked the head for it, or the client was
 // refused within the last hour.
+// A head whose checks failed again after a re-run is a worker's whatever the
+// repository allows: another re-run would not answer it.
 func (s *Server) ciRerunRefused(it StageTrackerItem, repo string) bool {
+	if len(ghpkg.CIFailedAgainAt(repo, it.Number, it.Head)) > 0 {
+		return false
+	}
 	if strings.TrimSpace(it.Reason) == prstage.StageReasonUnauthorizedPrefix+prstage.UnauthorizedStepRerunCI {
 		return true
 	}
