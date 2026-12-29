@@ -121,7 +121,7 @@ func TestCheckAndRestartCrashedAgents_InferenceHealthy(t *testing.T) {
 func TestCheckAndRestartCrashedAgents_ConsentStuck(t *testing.T) {
 	m := NewManager(map[string]config.AgentConfig{"cxa": {Backend: "vllm"}}, discardLogger(), ProjectContext{})
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 
 	m.mu.RLock()
@@ -153,7 +153,7 @@ func TestCheckAndRestartCrashedAgents_ConsentStuck(t *testing.T) {
 func TestCheckAndRestartCrashedAgents_ClaudeConsentStuck(t *testing.T) {
 	m := NewManager(map[string]config.AgentConfig{"cxc": {Backend: "claude"}}, discardLogger(), ProjectContext{})
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 
 	m.mu.RLock()

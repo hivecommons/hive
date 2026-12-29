@@ -1413,6 +1413,9 @@ notifications:
 # OpenTelemetry trace export (optional, off by default). When enabled, Hive
 # exports governor eval cycles, agent kicks, and recorded lifecycle
 # events as OTLP/HTTP spans with GenAI semantic convention attributes for model/backend usage.
+# In sidecar mode with a supervised `crux serve` child, these settings (except
+# service_name) are also passed to the child via the standard OTEL_* env vars,
+# so its crux.serve.* metrics and spans export to the same collector.
 # otel:
 #   enabled: false
 #   endpoint: https://otel-collector.example.com/v1/traces

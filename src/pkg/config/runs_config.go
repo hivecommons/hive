@@ -2,7 +2,7 @@ package config
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -659,7 +659,7 @@ func (c *Config) WarnDeprecatedSpektacularRecheck() bool {
 		return false
 	}
 	spektacularRecheckDeprecationLogOnce.Do(func() {
-		log.Printf("[config] runs.spektacular.recheck is deprecated and has no effect: campaign recheck was retired with inception campaigns. Remove it from hive.yaml.")
+		slog.Default().Warn("[config] runs.spektacular.recheck is deprecated and has no effect: campaign recheck was retired with inception campaigns. Remove it from hive.yaml.")
 	})
 	return true
 }

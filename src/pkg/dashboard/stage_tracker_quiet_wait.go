@@ -140,6 +140,9 @@ func blockedCycleSentence(repo string, ref github.BlockedRef) string {
 	return "Waiting for " + ref.From(repo) + ", which waits for this issue. Neither moves until one is unblocked."
 }
 
+// blockerAsksFirst ends the line of a row whose blocker waits for a decision.
+const blockerAsksFirst = " needs a decision first."
+
 // stageTrackerPointAtAskingBlocker names, on a row that waits quietly, the
 // item in front of it that needs a decision: the wait cannot end before that
 // answer, and the answer is given on that item's row, not on every issue
@@ -179,7 +182,7 @@ func stageTrackerPointAtAskingBlocker(items []StageTrackerItem) {
 				}
 			}
 			if asking != "" {
-				s.Why = strings.TrimSpace(s.Why + " " + asking + " needs a decision first.")
+				s.Why = strings.TrimSpace(s.Why + " " + asking + blockerAsksFirst)
 				break
 			}
 			if next == nil || len(refs) != 1 {

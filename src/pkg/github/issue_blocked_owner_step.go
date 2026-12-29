@@ -308,6 +308,10 @@ func (c *Client) takeBlockedOwnerStep(ctx context.Context, t blockedIssueTarget,
 	// removal must still be able to lift it.
 	rememberBlockedOwnerStep(t.repo, t.number, step, target)
 	c.forgetBlockedOwner(t.repo, t.number)
+	// The step answers the worker's report, as a closed blocker does. Without
+	// this the dashboard parks the issue for its owner on the same report
+	// (hivecommons/hive#28042).
+	c.noteBlockerClosedAt(t.repo, t.number, time.Now())
 	note := blockedUnblockedMarker + "\nUnblocked: " + what +
 		". A worker reported this as needing a person (\"" + cleanBlockedOwnerReason(reason) +
 		"\"); that is a step the hive takes itself, not an owner action."

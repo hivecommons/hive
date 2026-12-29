@@ -41,6 +41,7 @@
       // confirmation-settings name.
       'decide:release-filed-for-help': 'Let the filer work on it',
       'decide:give-back-to-agents': 'Give it back to agents',
+      'decide:owner-will-do': 'I will do it',
       'open:filed-for-help-setting': 'Release such issues after a wait…',
       'wf-dispatch': 'Send to agent',
       // Both decision ids are the one adopt offer; they share the one word
@@ -349,8 +350,8 @@
       // The server may rule delegation out for this row (a capability gap
       // no decision closes — hivecommons/docs#612); its reason wins.
       const served = stageTrackerServerDelegate(item);
-      const delegateOff = !!served && served.enabled === false;
-      out.push({ id: 'decide:delegate', label: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', item) : '') || 'Let hive decide', hint: item.sentinel_alert && !item.sentinel_notice ? 'records its view only; you press Confirm safe' : 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? (served.reason_if_disabled || 'The hive cannot decide this one') : why });
+      const delegateOff = (!!served && served.enabled === false) || !!(item.simple && item.simple.no_delegate);
+      out.push({ id: 'decide:delegate', label: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', item) : '') || 'Let hive decide', hint: item.sentinel_alert && !item.sentinel_notice ? 'records its view only; you press Confirm safe' : 'delegate', enabled: enabled && !delegateOff, why: delegateOff ? ((served && served.reason_if_disabled) || 'The hive cannot decide this one') : why });
       if (item.kind === 'pr') {
         out.push({ id: 'decide:approve', label: 'Approve (/lgtm + /approve)', enabled, why });
         out.push({ id: 'decide:close-superseded', label: 'Close as superseded by…', enabled, why, danger: true });
@@ -1970,7 +1971,7 @@
       if (id.indexOf('decide:') === 0) {
         const body = { decision: id.slice('decide:'.length), comment: payload.comment || '', type };
         if (payload.supersededBy) body.superseded_by = payload.supersededBy;
-        if ((id === 'decide:merge-now' || id === 'decide:allow-ci') && item.head) body.head = String(item.head);
+        if ((id === 'decide:merge-now' || id === 'decide:allow-ci' || id === 'decide:owner-will-do') && item.head) body.head = String(item.head);
         if (payload.chosen) body.chosen = payload.chosen;
         return { url: '/api/repos/' + seg + '/items/' + n + '/decision', body };
       }
@@ -2355,7 +2356,7 @@
     const STAGE_TRACKER_PLAN_EYEBROW_CANNOT = 'Hive cannot do this; you need to';
     // Owner steps that run as they are; the click in the dialog confirmed
     // them. A direction needs its words, so it and the rest open a dialog.
-    const STAGE_TRACKER_PLAN_DIRECT_ACTIONS = ['decide:approve', 'decide:close-wontfix', 'release'];
+    const STAGE_TRACKER_PLAN_DIRECT_ACTIONS = ['decide:approve', 'decide:close-wontfix', 'decide:owner-will-do', 'decide:give-back-to-agents', 'release'];
     const STAGE_TRACKER_PLAN_NEXT_MAX = 2;
     // Rendered size of a Clanker face in the preview, in CSS pixels. Same
     // visual language as the activity monitor's rows (13px) but a touch larger:
@@ -2477,6 +2478,8 @@
         cannot: !!pl.cannot,
         sentence: stageTrackerPlanSentence(pl),
         why: pl.why ? String(pl.why).trim() : '',
+        question: pl.question ? String(pl.question).trim() : '',
+        choices: (pl.choices || []).filter(c => c && c.text).map(c => ({ text: String(c.text), recommended: !!c.recommended, evidence: c.recommended && c.evidence ? String(c.evidence) : '' })),
         unchecked: pl.unchecked ? String(pl.unchecked).trim() : '',
         next: (pl.consequences || []).slice(0, STAGE_TRACKER_PLAN_NEXT_MAX).map(String),
         saw: (pl.saw || []).filter(f => f && f.label).map(f => ({ label: String(f.label), value: String(f.value || ''), state: f.state === 'ok' || f.state === 'blocks' ? f.state : 'info' })),
@@ -2491,10 +2494,14 @@
         : ((pl.ladder && pl.ladder.ruled_out) || [])));
       const mergeable = stageTrackerDelegatePlanMergeable(plans);
       const ownerAction = plans.length === 1 && plans[0].cannot && plans[0].owner_action && plans[0].owner_action.action ? plans[0].owner_action : null;
+      // The other ways out of something only a person can do: hand it to an
+      // agent, hold it, close without it (hivecommons/hive#27810).
+      const ownerSteps = ownerAction ? (plans[0].alternatives || []).filter(a => a && a.action && a.enabled !== false && STAGE_TRACKER_PLAN_MERGE_ACTIONS.indexOf(a.action) < 0).map(a => ({ action: String(a.action), label: String(a.label || a.action) })) : [];
       return {
         title: copy.title || STAGE_TRACKER_PLAN_TITLE,
         primary: ownerAction ? ownerAction.label : (plans.length === 1 && plans[0].primary) || copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE,
         ownerAction,
+        ownerSteps,
         // The nudge is never a merge: no merge button rides beside it.
         nudge: !!copy.nudge,
         subject,
@@ -2515,6 +2522,22 @@
         danger: !!finding,
       };
     }
+    // Pure: the item's question and every way to answer it, the one the hive
+    // recommends named with what that rests on (hivecommons/hive#27736). The
+    // question is left out where the sentence above already states it.
+    function stageTrackerPlanChoicesHtml(d, esc) {
+      return (d.question && !d.sentence.includes(d.question) ? '<p class="ham-plan-why ham-plan-question"><span class="ham-plan-label">The question</span> ' + esc(d.question) + '</p>' : '')
+        + '<div class="ham-plan-label">Your options</div><ul class="ham-plan-next">'
+        + d.choices.map(c => '<li' + (c.recommended ? ' data-recommended="true"' : '') + '>' + esc(c.text)
+          + (c.recommended ? ' <strong>(recommended)</strong>' : '')
+          + (c.evidence ? '<br><span class="muted-xs">' + esc(c.evidence) + '</span>' : '') + '</li>').join('') + '</ul>';
+    }
+    // Pure: one owner-step button — a way out of something only a person can
+    // do (hivecommons/hive#27810). The static dialog build and the preview's
+    // re-wire share this one template, so the two cannot drift apart.
+    function stageTrackerOwnerStepButtonHtml(s, esc) {
+      return '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-owner-step" data-owner-step="' + esc(s.action) + '">' + esc(s.label) + '</button>';
+    }
     // Pure: the dialog's inner HTML from the view model. The Details
     // disclosure is the only place the finding, the rails and the ruled-out
     // rungs appear; it is collapsed by default.
@@ -2527,6 +2550,7 @@
           + '<div class="ham-plan-eyebrow">' + esc(d.cannot ? STAGE_TRACKER_PLAN_EYEBROW_CANNOT : STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
           + '<p class="ham-plan-sentence">' + esc(d.sentence) + '</p>'
           + (d.why ? '<p class="ham-plan-why"><span class="ham-plan-label">Why</span> ' + esc(d.why) + '</p>' : '')
+          + ((d.choices || []).length ? stageTrackerPlanChoicesHtml(d, esc) : '')
           + (d.unchecked ? '<p class="ham-plan-why ham-plan-unchecked">' + esc(d.unchecked) + '</p>' : '')
           + (d.next.length ? '<div class="ham-plan-label">Then</div><ol class="ham-plan-next">' + d.next.map(n => '<li>' + esc(n) + '</li>').join('') + '</ol>' : '')
           + '</div>';
@@ -2557,6 +2581,7 @@
         + '<div class="hive-dialog-buttons">'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
         + (view.showMerge ? '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-merge"' + (view.mergeable ? '' : ' aria-disabled="true" disabled title="' + esc(view.mergeWhy) + '"') + '>' + esc(view.mergeLabel || STAGE_TRACKER_PLAN_BUTTON_MERGE) + '</button>' : '')
+        + (view.ownerSteps || []).map(s => stageTrackerOwnerStepButtonHtml(s, esc)).join('')
         + '<button type="button" class="hv-btn ' + (view.danger ? 'btn-danger' : 'btn-primary') + ' hive-dialog-btn primary" data-initial-focus>' + esc(view.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + '</button>'
         + '</div>';
     }
@@ -2756,6 +2781,7 @@
         + STAGE_TRACKER_PLAN_BUTTONS_OPEN
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel" data-initial-focus>Cancel</button>'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-merge" hidden>' + esc(STAGE_TRACKER_PLAN_BUTTON_MERGE) + '</button>'
+        + '<span class="ham-plan-owner-steps" hidden></span>'
         + '<button type="button" class="hv-btn ' + (sentinel ? 'btn-danger' : 'btn-primary') + ' hive-dialog-btn primary" disabled aria-disabled="true">' + esc(copy.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + '</button>'
         + '</div>';
     }
@@ -2871,6 +2897,19 @@
           if (view) done(Object.assign({ chosen: (view.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + ' · previewed ' + would }, view.ownerAction ? { owner: view.ownerAction } : {}));
         });
         if (merge) merge.addEventListener('click', () => { if (view && view.mergeable) close({ chosen: view.mergeLabel + ' · previewed ' + would, merge: view.mergeAction }); });
+        // The other ways out of something only a person can do
+        // (hivecommons/hive#27810): each runs as the owner's step, like the
+        // primary.
+        const steps = overlay.querySelector('.ham-plan-owner-steps');
+        const wireOwnerSteps = () => {
+          if (!steps) return;
+          const list = (view && view.ownerSteps) || [];
+          steps.innerHTML = list.map(s => stageTrackerOwnerStepButtonHtml(s, hiveDialogEscape)).join('');
+          steps.hidden = !list.length;
+          steps.querySelectorAll('[data-owner-step]').forEach(b => b.addEventListener('click', () => {
+            close({ chosen: b.textContent + ' · owner step', owner: { action: b.getAttribute('data-owner-step'), label: b.textContent } });
+          }));
+        };
         content.addEventListener('click', e => { if (e.target.closest && e.target.closest('.ham-plan-retry')) { e.preventDefault(); run(); } });
         async function run() {
           if (loading || view) return;
@@ -2894,6 +2933,7 @@
           }
           view = result.view;
           would = result.would;
+          wireOwnerSteps();
           if (merge && view.showMerge) {
             merge.hidden = false;
             merge.textContent = view.mergeLabel || STAGE_TRACKER_PLAN_BUTTON_MERGE;
@@ -3184,7 +3224,7 @@
     const STAGE_TRACKER_ACTING_CAPTIONS = {
       'hold': 'Holding…', 'release': 'Releasing hold…', 'watch': 'Watching…', 'unwatch': 'Unwatching…', 'sha-waive': 'Waiving SHA requirement…', 'sha-restore': 'Restoring SHA requirement…', 'retry': 'Re-evaluating…', 'wf-dispatch': 'Sending to the agent…', 'needs-human': 'Marking needs-human…', 'accept-triage': 'Accepting triage…', 'claim:release': 'Releasing claim…',
       'blocker:handoff': 'Handing to workflows lane…', 'blocker:recheck': 'Checking App permissions…', 'blocker:close-partial': 'Closing as partial…',
-      'decide:delegate': 'Hive deciding…', 'decide:delegate:preview': 'Asking the hive…', 'decide:delegate-all': 'Hive deciding each PR…', 'decide:delegate:rerun': 'Hive deciding again…', 'decide:approve': 'Approving…', 'decide:direction': 'Recording direction…', 'decide:close-superseded': 'Closing…', 'decide:close-wontfix': 'Closing…', 'decide:close-read': 'Closing…', 'decide:close-deferred': 'Closing…', 'decide:close-issue': 'Closing…', 'decide:release-filed-for-help': 'Handing back to its filer…', 'decide:give-back-to-agents': 'Giving it back to agents…',
+      'decide:delegate': 'Hive deciding…', 'decide:delegate:preview': 'Asking the hive…', 'decide:delegate-all': 'Hive deciding each PR…', 'decide:delegate:rerun': 'Hive deciding again…', 'decide:approve': 'Approving…', 'decide:direction': 'Recording direction…', 'decide:close-superseded': 'Closing…', 'decide:close-wontfix': 'Closing…', 'decide:close-read': 'Closing…', 'decide:close-deferred': 'Closing…', 'decide:close-issue': 'Closing…', 'decide:release-filed-for-help': 'Handing back to its filer…', 'decide:give-back-to-agents': 'Giving it back to agents…', 'decide:owner-will-do': 'Recording it…',
       'decide:merge-now': 'Merging…', 'decide:queue-merge': 'Recording approval…', 'decide:allow-ci': 'Allowing CI…',
       'decide:adopt': 'Adopting…', 'decide:adopt-now': 'Adopting now…', 'decide:reroute': 'Rerouting…', 'decide:release-queue': 'Releasing to the queue…',
       'gate:decide': 'Sending your decision…', 'gate:request-changes': 'Requesting changes…', 'gate:confirm-sentinel': 'Confirming safe…',
@@ -3205,7 +3245,7 @@
     }
     // The ledger name of a row action id (the inverse of the badge's
     // STAGE_TRACKER_ACTED_OPTION_ID), for a failure noted on the client.
-    const STAGE_TRACKER_ACTION_LEDGER_NAME = { 'decide:delegate': 'let-hive-decide', 'decide:approve': 'approve', 'decide:direction': 'give-direction', 'decide:close-superseded': 'close-superseded', 'decide:close-wontfix': 'wontfix', 'decide:close-deferred': 'wontfix', 'decide:close-read': 'close-read', 'decide:close-issue': 'close-issue', 'decide:release-filed-for-help': 'release-filed-for-help', 'decide:give-back-to-agents': 'give-back-to-agents', 'accept-triage': 'accept-triage', hold: 'hold', release: 'release', watch: 'watch', unwatch: 'unwatch', 'needs-human': 'mark-needs-human', 'decide:merge-now': 'merge-now', 'decide:queue-merge': 'queue-merge', 'decide:allow-ci': 'allow-ci', 'decide:adopt': 'adopt', 'decide:adopt-now': 'adopt-now', 'decide:reroute': 'reroute', 'decide:release-queue': 'release-queue', 'gate:decide': 'give-direction', 'gate:request-changes': 'give-direction', 'gate:confirm-sentinel': 'confirm-sentinel' };
+    const STAGE_TRACKER_ACTION_LEDGER_NAME = { 'decide:delegate': 'let-hive-decide', 'decide:approve': 'approve', 'decide:direction': 'give-direction', 'decide:close-superseded': 'close-superseded', 'decide:close-wontfix': 'wontfix', 'decide:close-deferred': 'wontfix', 'decide:close-read': 'close-read', 'decide:close-issue': 'close-issue', 'decide:release-filed-for-help': 'release-filed-for-help', 'decide:give-back-to-agents': 'give-back-to-agents', 'decide:owner-will-do': 'owner-will-do', 'accept-triage': 'accept-triage', hold: 'hold', release: 'release', watch: 'watch', unwatch: 'unwatch', 'needs-human': 'mark-needs-human', 'decide:merge-now': 'merge-now', 'decide:queue-merge': 'queue-merge', 'decide:allow-ci': 'allow-ci', 'decide:adopt': 'adopt', 'decide:adopt-now': 'adopt-now', 'decide:reroute': 'reroute', 'decide:release-queue': 'release-queue', 'gate:decide': 'give-direction', 'gate:request-changes': 'give-direction', 'gate:confirm-sentinel': 'confirm-sentinel' };
     // A failed or refused action is noted on the row at once, so the
     // history badge turns red and its hover's first line names the reason
     // — the server's ledger only sees 5xx and refused answers, and a

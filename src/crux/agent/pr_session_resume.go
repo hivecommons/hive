@@ -107,7 +107,11 @@ func (m *Manager) SendResumeKick(name, message, sessionID string) error {
 	if err := m.restartKickHoldErrLocked(agent, now); err != nil {
 		return fmt.Errorf("%w: %v", ErrResumeBusy, err)
 	}
-	if !m.tmuxSessionExistsForAgent(agent) {
+	exists, err := m.tmuxSessionExistsForAgent(agent)
+	if err != nil {
+		return fmt.Errorf("%w: could not check the tmux session of agent %s: %v", ErrResumeBusy, name, err)
+	}
+	if !exists {
 		return fmt.Errorf("%w: tmux session for %s not found", ErrResumeSessionGone, name)
 	}
 	pane := m.captureVisiblePaneForAgent(agent)

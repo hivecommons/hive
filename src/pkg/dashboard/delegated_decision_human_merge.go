@@ -160,6 +160,8 @@ func delegatedHumanMergeDecidedPath(rule string) string {
 		return "adopt · DCO sign-off missing"
 	case delegatedecision.RuleReturnToAuthor:
 		return "return to author · a person pushed this PR; the hive asked them, not adopted it"
+	case delegatedecision.RuleTrustedAuthorChangeRequest:
+		return "post the change request · a trusted author's own PR; the hive never asks them to approve a note to themselves"
 	}
 	return ""
 }

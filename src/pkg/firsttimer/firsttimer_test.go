@@ -322,3 +322,18 @@ func TestTemplateParseAndRender(t *testing.T) {
 		t.Fatal("nil template must fail")
 	}
 }
+
+func TestRenderCommentLinksDefaultBranchDocs(t *testing.T) {
+	tmpl, err := ParseTemplate("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := RenderComment(tmpl, Vars{Links: Links{Origin: "https://hive.example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "https://github.com/hivecommons/hive/blob/HEAD/src/docs/contributor-relay.md"
+	if !strings.Contains(out, want) {
+		t.Fatalf("comment does not link %s:\n%s", want, out)
+	}
+}

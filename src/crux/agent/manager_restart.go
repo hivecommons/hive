@@ -56,6 +56,12 @@ func (m *Manager) SetDeadSessionRecoveryOwner(ownedElsewhere bool) {
 // When SetDeadSessionRecoveryOwner(true) has been called, the restart half is
 // the watchdog's; this loop still observes and logs, and still performs the
 // consent/stall work that is nobody else's.
+//
+// An agent whose session check could not run is left alone and checked again
+// on the next pass. Once the check has failed on every pass for
+// sessionCheckGrace, missing-session recovery is tried whoever owns recovery:
+// the watchdog cannot observe such an agent either, and tmux refuses to
+// replace a session that is still there (#28115).
 func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 	m.runCopilotCacheJanitor()
 
@@ -63,8 +69,10 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 	type crashCandidate struct {
 		name           string
 		missingSession bool
+		detail         string
 	}
 	var crashed []crashCandidate
+	var uncheckedSessions []string
 	var consentStuck, consentCleared []string
 	var stallChecks []inferencePaneCheck
 	type sessionRestart struct {
@@ -86,12 +94,22 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 		if m.agentSandboxEnabledLocked(agent) {
 			continue
 		}
-		if !m.tmuxSessionExistsForAgent(agent) {
+		sessionExists, err := m.tmuxSessionExistsForAgent(agent)
+		if err != nil {
+			// Unknown, not missing. The probe already logged the failure.
+			uncheckedSessions = append(uncheckedSessions, name)
+			continue
+		}
+		if !sessionExists {
 			var uptimeSeconds float64
 			if agent.StartedAt != nil {
 				uptimeSeconds = time.Since(*agent.StartedAt).Seconds()
 			}
-			m.logger.Error("agent tmux session missing",
+			logMissing, message := m.logger.Error, "agent tmux session missing"
+			if !m.missingSessions.firstReport(name, agent) {
+				logMissing, message = m.logger.Debug, "agent tmux session still missing"
+			}
+			logMissing(message,
 				"name", name,
 				"session", agent.tmuxSession,
 				"restart_count", agent.RestartCount,
@@ -99,12 +117,13 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 				"recovery_owner", deadSessionRecoveryOwner(m.deadSessionRecoveryOwnedElsewhere),
 			)
 			if !m.deadSessionRecoveryOwnedElsewhere {
-				crashed = append(crashed, crashCandidate{name: name, missingSession: true})
+				crashed = append(crashed, crashCandidate{name: name, missingSession: true, detail: "tmux session disappeared"})
 			}
 			// Either way there is no session to capture a pane from, so the
 			// consent/stall checks below cannot run for this agent.
 			continue
 		}
+		m.missingSessions.sessionSeen(name)
 		pane := m.captureVisiblePaneForAgent(agent)
 		if !paneHasCLIMarker(pane) {
 			var uptimeSeconds float64
@@ -198,6 +217,12 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 	}
 	m.mu.RUnlock()
 
+	for _, name := range m.sessionChecks.overdue(uncheckedSessions, time.Now()) {
+		m.logger.Warn("agent tmux session could not be checked for too long; trying to recover it",
+			"name", name, "grace", sessionCheckGrace.String())
+		crashed = append(crashed, crashCandidate{name: name, missingSession: true, detail: "tmux session check kept failing"})
+	}
+
 	crashedNames := make([]string, 0, len(crashed))
 	for _, c := range crashed {
 		crashedNames = append(crashedNames, c.name)
@@ -251,7 +276,7 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 		var didRestart bool
 		var err error
 		if crash.missingSession {
-			didRestart, err = m.recoverMissingSessionWithStormBreaker(ctx, name, "crashed agent recovery", "tmux session disappeared")
+			didRestart, err = m.recoverMissingSessionWithStormBreaker(ctx, name, "crashed agent recovery", crash.detail)
 		} else {
 			didRestart, err = m.restartWithStormBreaker(ctx, name, "crashed agent recovery", "agent CLI crashed or tmux session disappeared")
 		}
@@ -485,9 +510,6 @@ func (m *Manager) RestartMissingSessionWithReason(ctx context.Context, name, rea
 	if err := m.applyAgentSpec(agent); err != nil {
 		return false, err
 	}
-	if agent.cancel != nil {
-		agent.cancel()
-	}
 	agent.forceRelaunch = true
 	if err := m.ensureTmuxSession(agent); err != nil {
 		if isTmuxDuplicateSessionError(err) {
@@ -499,6 +521,11 @@ func (m *Manager) RestartMissingSessionWithReason(ctx context.Context, name, rea
 			return false, nil
 		}
 		return false, err
+	}
+	// Only now: when no session could be created, the old one may still be
+	// alive and must keep its pane monitors.
+	if agent.cancel != nil {
+		agent.cancel()
 	}
 
 	m.recordRestartLocked(agent, reason)
@@ -733,36 +760,6 @@ func (m *Manager) restoreExistingSessionMonitorLocked(ctx context.Context, agent
 	go m.pollTmuxOutputForAgent(agent, agentCtx)
 	if backendHasBlockingPrompts(agent.effectiveBackend()) {
 		go m.watchForTrustPromptForAgent(agent, agentCtx)
-	}
-}
-
-func (m *Manager) ResetRestartCount(name string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	agent, ok := m.agents[name]
-	if !ok {
-		return fmt.Errorf("agent %s not found", name)
-	}
-
-	agent.RestartCount = 0
-	agent.RestartEvents = nil
-	agent.LastRestartReason = "operator"
-	agent.restartStormBackoffUntil = time.Time{}
-	agent.clearTokenRestartCap()
-	// Resetting the counter is the operator saying "I have looked at this";
-	// lift the restart/kick breaker with it (#7363) so a deliberate kick
-	// need not wait out the hold.
-	agent.kickHoldUntil = time.Time{}
-	agent.kickHoldReason = ""
-	return nil
-}
-
-func (m *Manager) SeedRestartCount(name string, count int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if agent, ok := m.agents[name]; ok {
-		agent.RestartCount = count
 	}
 }
 

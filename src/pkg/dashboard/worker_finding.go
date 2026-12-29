@@ -56,7 +56,8 @@ var workerFindingLinkRE = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
 var workerFindingURLRE = regexp.MustCompile(`(?i)<?\b(?:https?://|www\.)[^\s>]+>?`)
 
 // workerFindingText makes a worker's sentence safe to show: one line, bounded,
-// no mention that would notify anybody, no closing punctuation.
+// no mention that would notify anybody, no closing punctuation. A sentence over
+// the bound is cut between words and ends in "...".
 func workerFindingText(raw string) string {
 	text := strings.Join(strings.Fields(raw), " ")
 	text = workerFindingURLRE.ReplaceAllString(workerFindingLinkRE.ReplaceAllString(text, "$1"), "(link removed)")
@@ -215,8 +216,8 @@ func (h *ContributeWSHub) simpleIssueFinding(itemKey string, now time.Time) (noW
 }
 
 // simpleBlockerClosed reports a "blocked" report that is answered: what the
-// issue waited on closed after the worker wrote it. Without it
-// hivecommons/forager#391 was unblocked by the hive and then parked for its
+// issue waited on closed, or the hive dealt with it, after the report. Without
+// it hivecommons/forager#391 was unblocked by the hive and then parked for its
 // owner with the report about the very blocker that had closed.
 func (h *ContributeWSHub) simpleBlockerClosed(itemKey string, rec noWorkVerdictRecord) bool {
 	ref, ok := worksource.ParseKey(itemKey)
@@ -477,6 +478,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		if it.LiveHolder != nil {
 			continue
 		}
+		it.baseMergeNote = v.baseMerge
 		if it.Kind == "pr" && v.withheldReason == fixingWithheldBaseRed && !simpleParked(*it) {
 			// Red only because its base is: the row says what it waits for. A
 			// pull request parked on a person keeps its own question, and one
