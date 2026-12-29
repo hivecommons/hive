@@ -53,14 +53,17 @@ type ciRerunRequestState struct {
 	enabled bool
 	// refused is GitHub's last refusal of a direct re-run per "owner/repo", so
 	// that each re-run does not start with a call that cannot succeed.
-	refused map[string]ciRerunRefusal
+	refused map[string]ciRerunRequestRefusal
 	// workflow is whether "owner/repo" has the workflow, active.
 	workflow map[string]ciRerunWorkflowSeen
 	// asked is when each run attempt was requested.
 	asked map[ciRerunAttempt]time.Time
 }
 
-type ciRerunRefusal struct {
+// ciRerunRequestRefusal is GitHub's refusal of a direct re-run, kept per
+// "owner/repo" while requests are on. It is not ciRerunRefusal in
+// ci_rerun_refused.go, the package-level note that a head needs only a re-run.
+type ciRerunRequestRefusal struct {
 	err error
 	at  time.Time
 }
@@ -117,9 +120,9 @@ func (c *Client) rerunOrRequest(ctx context.Context, owner, repo string, number 
 	defer c.sharedCIRerunMu.Unlock()
 	if _, ok := c.ciRerunRequest.refused[full]; !ok {
 		if c.ciRerunRequest.refused == nil {
-			c.ciRerunRequest.refused = map[string]ciRerunRefusal{}
+			c.ciRerunRequest.refused = map[string]ciRerunRequestRefusal{}
 		}
-		c.ciRerunRequest.refused[full] = ciRerunRefusal{err: refusal, at: time.Now()}
+		c.ciRerunRequest.refused[full] = ciRerunRequestRefusal{err: refusal, at: time.Now()}
 	}
 	return nil
 }
