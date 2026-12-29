@@ -120,18 +120,17 @@ func TestLaneHandsOutAnOfferPastItsLimitFirst27710(t *testing.T) {
 // so that is no reason to read the offer stuck.
 func TestOfferNoTakerFollowsTheConnectedRelays27710(t *testing.T) {
 	s, hub := laneReworkTestServer(t, nil)
-	const reason = "no relay that can be handed lane rework is connected"
-	if got := s.stageTrackerOfferNoTaker(); got != reason {
-		t.Fatalf("no relay connected: %q, want %q", got, reason)
+	if !s.stageTrackerOfferNoTaker() {
+		t.Fatal("no relay connected: want no taker")
 	}
 	laneReworkScanner(hub, laneReworkAuthor)
-	if got := s.stageTrackerOfferNoTaker(); got != "" {
-		t.Fatalf("a scanner relay is connected: %q, want no reason", got)
+	if s.stageTrackerOfferNoTaker() {
+		t.Fatal("a scanner relay is connected: want a taker")
 	}
 	off := false
 	s.deps.Config.Contribute.RelayLaneRework = &off
-	if got := s.stageTrackerOfferNoTaker(); got != "" {
-		t.Fatalf("the hand-out is off: %q, want no reason (a lane worker can still take the row)", got)
+	if s.stageTrackerOfferNoTaker() {
+		t.Fatal("the hand-out is off: want no reason (a lane worker can still take the row)")
 	}
 }
 
@@ -150,7 +149,7 @@ func TestOfferWithNoRelayToHandItToReadsStuck27710(t *testing.T) {
 	if !f.offered {
 		t.Fatalf("facts = %+v, want the lane to offer the red rework row", f)
 	}
-	if f.noTaker == "" {
+	if !f.noTaker {
 		t.Fatal("no relay is connected: want the no-taker reason")
 	}
 	w := stageTrackerPRWaitOf(it, StageTrackerSimple{Stage: simpleStagePR}, f)

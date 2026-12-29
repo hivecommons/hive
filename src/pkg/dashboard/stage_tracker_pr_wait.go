@@ -205,11 +205,11 @@ type prWaitFacts struct {
 	// ownAuthor: the pull request is a person's own, or an owner's, which no
 	// automatic takeover touches.
 	ownAuthor bool
-	// noTaker is why no relay can be handed a row the lane offers ("" when
-	// one can). An offer past its limit then has nobody to run its take, so
-	// the row is stuck with this reason instead of resting as a bare offer
-	// the count carries (hivecommons/hive#27710).
-	noTaker string
+	// noTaker: no relay can be handed a row the lane offers. An offer past
+	// its limit then has nobody to run its take, so the row is stuck with
+	// prWaitForNoTaker instead of resting as a bare offer the count carries
+	// (hivecommons/hive#27710).
+	noTaker bool
 }
 
 // stageTrackerPRWaits reports the rows the invariant is about: a pull request
@@ -268,13 +268,11 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 	case f.offered:
 		out.State, out.Owner, out.For = prWaitOffered, prWaitOwnerWorker, "a worker to take it; it is on offer now"
 		out.Deadline, out.Then = until(f.offerLimit), "it is counted as work no worker took"
-		if f.ownDraft && f.ownDraftAt.After(quiet) {
-			// It went on offer when its idle limit ran out, not when it
-			// last moved.
-			at := f.ownDraftAt.Add(f.offerLimit)
+		if out.Deadline != nil {
+			at := prWaitOfferDueAt(quiet, f.offerLimit, f.ownDraftAt, f.ownDraft)
 			out.Deadline = &at
 		}
-		if f.noTaker != "" && out.Deadline != nil && !f.now.Before(*out.Deadline) {
+		if f.noTaker && out.Deadline != nil && !f.now.Before(*out.Deadline) {
 			// Overdue is never a resting state (hivecommons/hive#27710): the
 			// offer's take has nobody to be handed to, so the row is stuck
 			// with that reason instead of resting as a bare offer. The state
@@ -444,19 +442,30 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	return f
 }
 
-// stageTrackerOfferNoTaker is why no relay can be handed a row the lane
-// offers, "" when one can. With the relay hand-out switched off there is no
-// reason either: a lane worker polling the lane can still take the row, so
-// the offer stays the honest reading (hivecommons/hive#27710).
-func (s *Server) stageTrackerOfferNoTaker() string {
+// prWaitOfferDueAt is when an offer's limit runs out: the limit after the row
+// last moved, or after the hive's own draft went on offer when that is later
+// (it went on offer when its idle limit ran out, not when it last moved). The
+// one place the offer deadline is computed: pr_wait's deadline and the lane's
+// offer_past_limit mark both read it, so the board and the lane cannot name
+// different times (hivecommons/hive#27710).
+func prWaitOfferDueAt(quiet time.Time, limit time.Duration, ownDraftAt time.Time, ownDraft bool) time.Time {
+	if ownDraft && ownDraftAt.After(quiet) {
+		return ownDraftAt.Add(limit)
+	}
+	return quiet.Add(limit)
+}
+
+// stageTrackerOfferNoTaker reports whether no relay can be handed a row the
+// lane offers (the reason is prWaitForNoTaker). With the relay hand-out
+// switched off there is none either: a lane worker polling the lane can still
+// take the row, so the offer stays the honest reading
+// (hivecommons/hive#27710).
+func (s *Server) stageTrackerOfferNoTaker() bool {
 	hub := s.contributeHub
 	if hub == nil || !hub.relayLaneReworkEnabled() {
-		return ""
+		return false
 	}
-	if hub.laneReworkTakers() > 0 {
-		return ""
-	}
-	return "no relay that can be handed lane rework is connected"
+	return hub.laneReworkTakers() == 0
 }
 
 // stageTrackerSetPRWait sets `pr_wait` on a waiting pull request and reports

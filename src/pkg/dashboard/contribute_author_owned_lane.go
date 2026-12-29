@@ -164,8 +164,10 @@ func authorOwnedLaneAgeMinutes(it StageTrackerItem, now time.Time) int {
 }
 
 // stageTrackerOfferPastLimit reports a row the lane offers whose offer limit
-// (hub.pr_wait_offer_limit, the same deadline `pr_wait` names) has passed with
-// no worker on it. The take is due, so the lane hands the row out first
+// (hub.pr_wait_offer_limit, the same deadline `pr_wait` names, computed by
+// prWaitOfferDueAt) has passed. A row a lane worker already holds is marked
+// too: it is listed first, but the claim gates still refuse a second worker,
+// so nothing is handed out twice. The take is due, so the lane hands the row out first
 // (arrangeLanePriority) and the row says the step that runs instead of resting
 // as a bare offer (hivecommons/hive#27710).
 func (s *Server) stageTrackerOfferPastLimit(it StageTrackerItem, now time.Time) bool {
@@ -183,13 +185,8 @@ func (s *Server) stageTrackerOfferPastLimit(it StageTrackerItem, now time.Time) 
 	if limit <= 0 {
 		return false
 	}
-	at := quiet.Add(limit)
-	if ownDraftAt, own := s.simpleOwnDraftOfferAt(it); own && ownDraftAt.After(quiet) {
-		// The hive's own draft went on offer when its idle limit ran out, not
-		// when it last moved — the same rule pr_wait reads its deadline with.
-		at = ownDraftAt.Add(limit)
-	}
-	return now.After(at)
+	ownDraftAt, own := s.simpleOwnDraftOfferAt(it)
+	return now.After(prWaitOfferDueAt(quiet, limit, ownDraftAt, own))
 }
 
 // claimInAuthorOwnedReworkLane re-reads the tracker at CLAIM time: the item

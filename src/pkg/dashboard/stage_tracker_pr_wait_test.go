@@ -154,12 +154,12 @@ func TestPRWaitHasAnOwnerAndADeadline(t *testing.T) {
 			state: prWaitOffered, owner: prWaitOwnerWorker, deadline: now.Add(-90 * time.Minute), unowned: true},
 		{name: "an offer past its limit that no relay can be handed is stuck, not a resting offer",
 			item: row(2*time.Hour, nil), simple: waiting, facts: facts(func(f *prWaitFacts) {
-				f.offered, f.noTaker = true, "no relay that can be handed lane rework is connected"
+				f.offered, f.noTaker = true, true
 			}),
 			state: prWaitStuck, owner: prWaitOwnerPerson},
 		{name: "an offer inside its limit keeps reading offered even with no relay connected",
 			item: row(10*time.Minute, nil), simple: waiting, facts: facts(func(f *prWaitFacts) {
-				f.offered, f.noTaker = true, "no relay that can be handed lane rework is connected"
+				f.offered, f.noTaker = true, true
 			}),
 			state: prWaitOffered, owner: prWaitOwnerWorker, deadline: now.Add(20 * time.Minute)},
 		{name: "replaced by a merged pull request, grace window running: the hive closes it when the window ends",
