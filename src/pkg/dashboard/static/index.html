@@ -113121,7 +113121,7 @@ function burnAreaChart() {
       const d = _twf.def;
       const params = (d && d.workflow && d.workflow.spec && d.workflow.spec.params) || [];
       const paramInputs = params.map(p => {
-        const label = esc(p.name) + (p.required ? ' *' : '');
+        const label = esc(p.display_name || p.name) + (p.required ? ' *' : '');
         if (Array.isArray(p.enum) && p.enum.length) {
           const opts = p.enum.map(v => `<option value="${esc(v)}"${v === p.default ? ' selected' : ''}>${esc(v)}</option>`).join('');
           return `<label class="config-field">${label}<select class="twf-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${p.default ? '' : '<option value="">(default)</option>'}${opts}</select></label>`;
