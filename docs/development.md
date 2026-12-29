@@ -143,11 +143,10 @@ What each flag changes:
 
 Two flags that appear in CI but are *not* part of the PR gate:
 
-- **`-timeout 600s`** is used only by the hourly coverage cron
+- **`-timeout 2700s`** is used only by the hourly coverage cron
   ([`.github/workflows/coverage-hourly.yml`](../.github/workflows/coverage-hourly.yml)),
-  which runs the suite unsharded. The PR shards pass no `-timeout`, so they take
-  Go's default of 10 minutes per shard binary. The practical bound on a shard is
-  therefore the same 10 minutes, applied to a much smaller slice of the suite.
+  which runs the suite unsharded. The PR shards are bounded at 10 minutes per
+  test binary (Go's default), applied to a much smaller slice of the suite.
 - **`-coverprofile`** is added by each shard to feed a per-package coverage
   report. Coverage is scored, but it is not the required merge gate; a failing
   test is.
