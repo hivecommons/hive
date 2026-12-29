@@ -46,6 +46,10 @@ type IssueActivity struct {
 	Stage  string `json:"stage,omitempty"`
 }
 
+// Detailed reports a record that carries the work flow chart's facts. Every
+// issue has a title, so a record without one was written before they were kept.
+func (a IssueActivity) Detailed() bool { return a.Title != "" }
+
 // DuplicateLabel marks an issue or pull request closed as a duplicate.
 const DuplicateLabel = "duplicate"
 
@@ -63,6 +67,9 @@ type IssueActivityListing struct {
 	Repo          string
 	Issues        []IssueActivity
 	CompleteSince time.Time
+	// NextPage is where the page cap stopped the listing, 0 when it did not.
+	// MoreIssueActivity goes on from there.
+	NextPage int
 }
 
 // IssueActivityKey is the owner/repo#number key the durable rollup uses.
@@ -73,6 +80,8 @@ func IssueActivityKey(repo string, number int) string {
 const (
 	issueActivityPerPage  = 100
 	issueActivityMaxPages = 20
+	// issueActivityMorePages is how far one MoreIssueActivity call goes.
+	issueActivityMorePages = 10
 	// Author kinds; the same vocabulary as evidence.Author.Kind.
 	issueActivityKindHuman = "human"
 	issueActivityKindAgent = "agent"
@@ -113,6 +122,17 @@ func (c *Client) IssueActivitySince(ctx context.Context, repo string, since time
 // ListIssueActivity is IssueActivitySince that also says how far back the
 // listing really reaches.
 func (c *Client) ListIssueActivity(ctx context.Context, repo string, since time.Time) (IssueActivityListing, error) {
+	return c.listIssueActivity(ctx, repo, since, 1, issueActivityMaxPages)
+}
+
+// MoreIssueActivity is the next few pages of a listing the cap cut short. The
+// list is sorted by update time, newest first, so whatever changes between two
+// calls only pushes rows down it: a row can come twice, never be skipped.
+func (c *Client) MoreIssueActivity(ctx context.Context, repo string, since time.Time, page int) (IssueActivityListing, error) {
+	return c.listIssueActivity(ctx, repo, since, page, issueActivityMorePages)
+}
+
+func (c *Client) listIssueActivity(ctx context.Context, repo string, since time.Time, page, pages int) (IssueActivityListing, error) {
 	listing := IssueActivityListing{Repo: repo, CompleteSince: since.UTC()}
 	if c == nil || c.client == nil {
 		return listing, fmt.Errorf("github client not configured")
@@ -126,10 +146,10 @@ func (c *Client) ListIssueActivity(ctx context.Context, repo string, since time.
 		Since:       since.UTC(),
 		Sort:        "updated",
 		Direction:   "desc",
-		ListOptions: gh.ListOptions{PerPage: issueActivityPerPage},
+		ListOptions: gh.ListOptions{Page: page, PerPage: issueActivityPerPage},
 	}
 	var oldest time.Time
-	for page := 0; page < issueActivityMaxPages; page++ {
+	for range pages {
 		issues, resp, err := c.client.Issues.ListByRepo(ctx, owner, name, opts)
 		if err != nil {
 			return listing, fmt.Errorf("listing issues for %s since %s: %w", repo, since.Format(time.RFC3339), err)
@@ -169,6 +189,7 @@ func (c *Client) ListIssueActivity(ctx context.Context, repo string, since time.
 		}
 		opts.ListOptions.Page = resp.NextPage
 	}
+	listing.NextPage = opts.ListOptions.Page
 	// The page cap ended the listing: it is complete only down to its last row.
 	if oldest.After(listing.CompleteSince) {
 		listing.CompleteSince = oldest

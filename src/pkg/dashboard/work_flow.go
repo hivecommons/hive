@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/evidence"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -44,6 +45,7 @@ const (
 	workFlowOutcomeNotPlanned = "closed-not-planned"
 	workFlowOutcomeSuperseded = "superseded"
 	workFlowOutcomeDoneNoPR   = "closed-done"
+	workFlowOutcomeUnread     = "closed-unread"
 	workFlowOutcomeSecurity   = "waiting-security"
 	workFlowOutcomeUntrusted  = "waiting-untrusted-author"
 	workFlowOutcomePerson     = "waiting-person"
@@ -59,6 +61,7 @@ const (
 	workFlowSourceOutside    = "outside"
 	workFlowSourceBot        = "bots"
 	workFlowSourceUnnamed    = "unnamed"
+	workFlowSourceUnread     = "unread"
 
 	issueClosedDuplicate = "duplicate"
 )
@@ -68,6 +71,7 @@ const (
 var workFlowOutcomes = []WorkFlowBand{
 	{Key: workFlowOutcomeMerged, Group: workFlowGroupGood, Label: "Merged", Definition: "Closed, and a merged pull request worked on it."},
 	{Key: workFlowOutcomeDoneNoPR, Group: workFlowGroupOther, Label: "Closed as done, no merge on record", Definition: "Closed as completed. The hive has no merged pull request on record for it: somebody closed it by hand, or the link is older than the hive keeps."},
+	{Key: workFlowOutcomeUnread, Group: workFlowGroupOther, Label: "Closed, reason not on record", Definition: "Closed without a merge on record, in an older record that does not say why."},
 	{Key: workFlowOutcomeInFlight, Group: workFlowGroupOther, Label: "Still in flight", Definition: "Open, and nothing below holds it: not started, being worked on, on hold, or on its way to a merge."},
 	{Key: workFlowOutcomeReview, Group: workFlowGroupWaiting, Label: "Held in review", Definition: "Open. Its pull request waits for a review or for an answer to one."},
 	{Key: workFlowOutcomeRedCI, Group: workFlowGroupWaiting, Label: "Stuck on red CI", Definition: "Open. The checks on its pull request are red."},
@@ -318,6 +322,9 @@ func buildWorkFlow(in workFlowInputs) WorkFlow {
 
 	know := newWorkFlowRecords(in)
 	placed := know.place(from, to, time.Time{})
+	if note := workFlowUnreadNote(placed, in.Rollup.Fill); note != "" {
+		out.Notes = append(out.Notes, note)
+	}
 	sources, outcomes := map[string]*WorkFlowBand{}, map[string]*WorkFlowBand{}
 	for i := range workFlowOutcomes {
 		b := workFlowOutcomes[i]
@@ -420,7 +427,7 @@ func workFlowCompare(out *WorkFlow, know *workFlowRecords, sc workFlowScope, ask
 
 func workFlowIsClosed(outcome string) bool {
 	switch outcome {
-	case workFlowOutcomeMerged, workFlowOutcomeDuplicate, workFlowOutcomeNotPlanned, workFlowOutcomeSuperseded, workFlowOutcomeDoneNoPR:
+	case workFlowOutcomeMerged, workFlowOutcomeDuplicate, workFlowOutcomeNotPlanned, workFlowOutcomeSuperseded, workFlowOutcomeDoneNoPR, workFlowOutcomeUnread:
 		return true
 	}
 	return false
@@ -431,10 +438,18 @@ type workFlowRecords struct {
 	in          workFlowInputs
 	issues, prs map[string]*StageTrackerItem
 	merged      map[string]bool
+	// trusted is, per repository and login, whether the hive trusts a person,
+	// from the records that say so.
+	trusted map[string]bool
 }
 
 func newWorkFlowRecords(in workFlowInputs) *workFlowRecords {
-	k := &workFlowRecords{in: in, issues: map[string]*StageTrackerItem{}, prs: map[string]*StageTrackerItem{}, merged: map[string]bool{}}
+	k := &workFlowRecords{in: in, issues: map[string]*StageTrackerItem{}, prs: map[string]*StageTrackerItem{}, merged: map[string]bool{}, trusted: map[string]bool{}}
+	for _, a := range in.Rollup.Issues {
+		if a.Detailed() && a.Human {
+			k.trusted[workFlowPerson(a)] = a.Trusted
+		}
+	}
 	for i := range in.Board {
 		it := &in.Board[i]
 		rows := k.issues
@@ -451,6 +466,22 @@ func newWorkFlowRecords(in workFlowInputs) *workFlowRecords {
 	return k
 }
 
+func workFlowPerson(a ghpkg.IssueActivity) string {
+	return strings.ToLower(a.Repo + " " + a.Author)
+}
+
+// recall completes a record of an earlier version with what the newer ones say
+// about the same person. ok is false when who filed it stays unknown.
+func (k *workFlowRecords) recall(a ghpkg.IssueActivity) (ghpkg.IssueActivity, bool) {
+	if a.Detailed() {
+		return a, true
+	}
+	a.Human = a.Kind == evidence.AuthorHuman
+	trusted, known := k.trusted[workFlowPerson(a)]
+	a.Trusted = trusted
+	return a, a.Human && known
+}
+
 // linksSince is from when on a merge is certain to be linked to its issue.
 func (k *workFlowRecords) linksSince() time.Time {
 	live := k.in.Now.Add(-ghpkg.IssuePRHistoryRetention())
@@ -463,7 +494,13 @@ func (k *workFlowRecords) linksSince() time.Time {
 type workFlowPlaced struct {
 	item   WorkFlowItem
 	source WorkFlowBand
+	// unread is an issue whose record is an earlier version's.
+	unread bool
 }
+
+// workFlowUnreadSource holds the issues of older records whose filer cannot be
+// told. Guessing one would hide that.
+var workFlowUnreadSource = WorkFlowBand{Key: workFlowSourceUnread, Label: "Filer not on record", Definition: "From an older record that does not say which agent role, or which kind of person, filed the issue."}
 
 // place gives every issue opened in [from, to) its one source, one outcome and
 // one stage, newest first. With at set, an issue closed after it is still
@@ -476,6 +513,7 @@ func (k *workFlowRecords) place(from, to, at time.Time) []workFlowPlaced {
 		if _, covered := in.Rollup.Covered[strings.ToLower(a.Repo)]; !covered || a.CreatedAt.Before(from) || !a.CreatedAt.Before(to) {
 			continue
 		}
+		a, named := k.recall(a)
 		a.Repo = in.Qualify(a.Repo)
 		key := workFlowKey(a.Repo, a.Number)
 		if seen[key] || !in.selected(a.Repo) {
@@ -486,7 +524,10 @@ func (k *workFlowRecords) place(from, to, at time.Time) []workFlowPlaced {
 			a.ClosedAt = time.Time{}
 		}
 		row := k.issues[key]
-		p := workFlowPlaced{source: workFlowSource(a, row, in.IsClankerOwner)}
+		p := workFlowPlaced{unread: !a.Detailed(), source: workFlowUnreadSource}
+		if named || row != nil {
+			p.source = workFlowSource(a, row, in.IsClankerOwner)
+		}
 		var outcome string
 		var stage int
 		if a.ClosedAt.IsZero() {
@@ -619,4 +660,27 @@ func workFlowAddExample(list []WorkFlowExample, e WorkFlowExample) []WorkFlowExa
 		return list
 	}
 	return append(list, e)
+}
+
+// workFlowUnreadNote says how much of the chart rests on older records, and
+// whether the hive is completing them.
+func workFlowUnreadNote(placed []workFlowPlaced, fill map[string]int) string {
+	n := 0
+	for _, p := range placed {
+		if p.unread {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	note := fmt.Sprintf("%d of these issues come from older records that do not say which role filed them or why they closed.", n)
+	reading := len(fill) == 0
+	for _, page := range fill {
+		reading = reading || page > 0
+	}
+	if reading {
+		note += " The hive is reading that from GitHub in the background, a few pages every 5 minutes, and they move to their own bands as it does."
+	}
+	return note
 }
