@@ -92,6 +92,14 @@ EOF
 if ai_trailer_line_matches "> ${TOOL_SIGNOFF}"; then bad "a quoted trailer matched"; else ok "a quoted trailer is left alone"; fi
 if ai_trailer_line_matches "Generated with care by the release script" attribution; then bad "a sentence matched as a footer"; else ok "a sentence starting with Generated with is not a footer"; fi
 
+echo "the shared table of credit lines"
+while IFS='|' read -r kind line; do
+  case "$kind" in tool|person) ;; *) continue ;; esac
+  found=person
+  if ai_trailer_line_matches "$line" attribution; then found=tool; fi
+  if [[ "$found" == "$kind" ]]; then ok "${kind}: ${line}"; else bad "the table says ${kind}, the matcher ${found}: ${line}"; fi
+done < "${LIB}/../../testdata/ai-credit-lines.txt"
+
 echo "the two kinds of line"
 if ai_trailer_line_matches "$TOOL_SIGNOFF"; then ok "a model's Signed-off-by matches by default"; else bad "a model's Signed-off-by did not match"; fi
 for line in "$TOOL_COAUTHOR" "$TOOL_ASSISTED" "$TOOL_FOOTER"; do

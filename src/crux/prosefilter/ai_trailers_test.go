@@ -109,7 +109,7 @@ func TestShellAITrailerListMatchesGo(t *testing.T) {
 	}
 
 	var ids []string
-	for name := range aiCoauthorNames {
+	for _, name := range []string{"claude code", "anthropic", "copilot", "github copilot", "codex", "openai codex", "openai", "chatgpt", "gemini", "gemini cli", "gemini code assist", "cursor", "cursor agent", "aider", "goose", "opencode", "claude-opus-5-5", "gpt-5 via codex"} {
 		ids = append(ids, name, strings.ToUpper(name)+" <person@example.com>")
 	}
 	for addr := range aiCoauthorAddresses {
@@ -153,5 +153,50 @@ done`
 		if verdicts[i] != want {
 			t.Errorf("%q: bin/lib/ai-trailers.sh says %s, attribution.go says %s; keep the two lists in step", id, verdicts[i], want)
 		}
+	}
+}
+
+// Every spelling in the shared table gets the verdict it names, here and in
+// the shell copy (hivecommons/hive#28004).
+func TestAICreditLineTable(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	data, err := os.ReadFile(filepath.Join(root, "testdata", "ai-credit-lines.txt"))
+	if err != nil {
+		t.Skipf("the shared table is not in this checkout: %v", err)
+	}
+	var lines []string
+	tool := map[string]bool{}
+	for _, row := range strings.Split(string(data), "\n") {
+		kind, line, ok := strings.Cut(row, "|")
+		if !ok || strings.HasPrefix(row, "#") {
+			continue
+		}
+		lines = append(lines, line)
+		tool[line] = kind == "tool"
+		if got := IsAIAttributionLine(line); got != tool[line] {
+			t.Errorf("IsAIAttributionLine(%q) = %v, the table says %s", line, got, kind)
+		}
+	}
+	if len(lines) < 60 {
+		t.Fatalf("read only %d rows from the table", len(lines))
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not installed")
+	}
+	cmd := exec.Command(bash, filepath.Join(root, "bin", "lib", "ai-trailers.sh"), "lines", "attribution")
+	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, line := range lines {
+		if tool[line] {
+			want = append(want, line)
+		}
+	}
+	if got := strings.TrimSpace(string(out)); got != strings.Join(want, "\n") {
+		t.Errorf("bin/lib/ai-trailers.sh disagrees with the table:\n%s", got)
 	}
 }

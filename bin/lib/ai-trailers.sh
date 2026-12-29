@@ -18,11 +18,13 @@
 #     (AI_TRAILER_COAUTHORS_ENV) to false, 0, off or no
 #     (hivecommons/hive#28004): a squash merge copies these lines onto the
 #     protected branch, where they cannot be removed.
-# A tool is known by its exact name (AI_TRAILER_TOOL_NAMES), a Claude model
-# name (AI_TRAILER_MODEL_NAME_RE), its own address (AI_TRAILER_TOOL_ADDRESSES)
-# or its GitHub account in a noreply address (AI_TRAILER_TOOL_LOGINS). A person
-# is never matched by a word in their name: "Claude Dupont", "Gemini Rossi" and
-# somebody at an AI vendor's domain are people.
+# A tool is known by its name read as a whole phrase (_ai_trailer_name_kind),
+# its own address (AI_TRAILER_TOOL_ADDRESSES) or its GitHub account in a
+# noreply address (AI_TRAILER_TOOL_LOGINS). Every word of the name must be a
+# tool's name, a word tools put beside it or a version, so a person is never
+# matched by one word: "Claude Dupont", "Gemini Rossi" and somebody at an AI
+# vendor's domain are people. A tool name that is also a given name (Claude)
+# stands for the tool when it has no address, which a person's credit has.
 #
 # Sourced for the functions, or run:
 #   ai-trailers.sh lines              print the lines of the message on stdin
@@ -43,12 +45,22 @@
 #   ai-trailers.sh is-tool <id>       exit 0 when "<name> <<email>>" is a tool
 # Written for bash 3.2 (the macOS system bash) on purpose.
 
-# Names that are a tool whatever the address, lower case, "|" separated. A
-# name that is also a given name (Claude, Devin) is left to the address rules.
-AI_TRAILER_TOOL_NAMES="claude code|anthropic|copilot|github copilot|codex|openai codex|openai|chatgpt|gemini|gemini cli|gemini code assist|cursor|cursor agent|aider|goose|opencode"
+# Words that name a tool wherever they stand in a name made only of the words
+# below ("GPT-5 via Codex CLI").
+AI_TRAILER_TOOL_WORD_RE='^(anthropic|copilot|codex|openai|(chat)?gpt[0-9a-z.]*|gemini|cursor|aider|goose|opencode|claudecode|cline|codewhale|grok|kiro|litellm|openclaw|openhands|qwen[0-9.]*|windsurf)$'
 
-# A Claude model as a name: "Claude Opus 5.5", "Claude Sonnet 4".
-AI_TRAILER_MODEL_NAME_RE='^claude[[:space:]]+(opus|sonnet|haiku|fable|instant)([^a-z0-9_]|$)'
+# Tool names that are also given names. Alone beside an address they are a
+# person ("Claude <claude@example.com>").
+AI_TRAILER_GIVEN_NAMES="claude|devin|jules"
+
+# Words that beside a given name mean the tool, address or not ("Claude Code").
+AI_TRAILER_PRODUCT_WORDS="code|cli|ai|agent|assistant|opus|sonnet|haiku|fable|instant"
+
+# Words that say nothing alone but may stand in a tool's name.
+AI_TRAILER_FILLER_WORDS="assist|bot|app|chat|desktop|web|model|llm|github|google|microsoft|amazon|aws|pro|flash|ultra|nano|mini|max|turbo|preview|latest|low|medium|high|xhigh|thinking|reasoning|sol|swe|coding|developer|action|actions|autofix|powered|a|an|and|by|in|the|using|via|with"
+
+# A version or a model number: 5, 5.5, v2, 4o, 1m, o3, 20251001.
+AI_TRAILER_VERSION_RE='^(v?[0-9]+([.][0-9]+)*[a-z]?|o[0-9]+)$'
 
 # The exact addresses tools sign with. Whole vendor domains are not matched.
 AI_TRAILER_TOOL_ADDRESSES="noreply@anthropic.com|claude@anthropic.com|noreply@openai.com|codex@openai.com|cursoragent@cursor.com|noreply@cursor.com|noreply@aider.chat|aider@aider.chat"
@@ -58,9 +70,12 @@ AI_TRAILER_TOOL_LOGINS="copilot|copilot-swe-agent|copilot-swe-agent[bot]|copilot
 
 AI_TRAILER_GITHUB_NOREPLY_DOMAIN="users.noreply.github.com"
 
+# The trailers that credit somebody.
+AI_TRAILER_CREDIT_RE='^(co-?authored|assisted|generated)[- ]by[[:space:]]*:(.*)$'
+
 # A "Generated with <tool>" footer: the whole line, with or without a leading
-# emoji and a Markdown link.
-AI_TRAILER_GENERATED_WITH_RE='^[^[:alnum:][]*generated[[:space:]]+with[[:space:]]+\[?[[:space:]]*(claude[[:space:]]+code|claude|github[[:space:]]+copilot|copilot([[:space:]]+cli)?|openai[[:space:]]+codex|codex([[:space:]]+cli)?|gemini([[:space:]]+cli)?|cursor|aider)[[:space:]]*\]?(\([^[:space:]]*\))?[[:space:]]*\.?$'
+# emoji, a Markdown link or "This commit was". A quoted line is not one.
+AI_TRAILER_FOOTER_RE='^[^[:alnum:]`">]*((this|the)[[:space:]]+(commit|change|patch|code|message|pr|pull[[:space:]]+request)[[:space:]]+(was|is)[[:space:]]+)?(generated|created|made|written|built|authored)[[:space:]]+(with|by|using|via)[[:space:]]+(.*)$'
 
 # The switch the hub's own filters read (src/docs/outbound-prose.md): on
 # unless set to one of these. Off turns every match here off as well.
@@ -111,29 +126,69 @@ _ai_trailer_trim() {
   AI_TRAILER_TRIMMED="${s%"${s##*[![:space:]]}"}"
 }
 
-# ai_trailer_is_tool "<name> <<email>>": exit 0 when the identity is a coding
-# tool. The address is optional ("Claude Code" alone is a tool).
+# _ai_trailer_name_kind <name>: sets AI_TRAILER_NAME_KIND to tool, given (a
+# tool name that is also a given name, nothing else beside it that decides) or
+# nothing (a person, or no tool at all). The caller has nocasematch on.
+_ai_trailer_name_kind() {
+  local name="$1" word prev="" given=0 tool=0 product=0 c
+  local -a words
+  AI_TRAILER_NAME_KIND=""
+  # A Markdown link keeps its text; its target and a bare URL say nothing.
+  while [[ "$name" =~ \]\([^\)]*\) ]]; do name="${name/"${BASH_REMATCH[0]}"/ }"; done
+  while [[ "$name" =~ https?://[^[:space:]\)]* ]]; do name="${name/"${BASH_REMATCH[0]}"/ }"; done
+  for c in '🤖' '(' ')' '[' ']' '{' '}' '/' ',' ':' ';' '+' '_' '-' '*' '|' '&' '@'; do
+    name="${name//"$c"/ }"
+  done
+  read -r -a words <<< "$name" || true
+  [[ "${#words[@]}" -gt 0 ]] || return 0
+  for word in "${words[@]}"; do
+    while [[ "$word" == *. ]]; do word="${word%.}"; done
+    [[ -n "$word" ]] || continue
+    if [[ "$word" =~ $AI_TRAILER_TOOL_WORD_RE ]]; then
+      tool=1
+    elif _ai_trailer_in "$word" "$AI_TRAILER_GIVEN_NAMES"; then
+      given=1
+    elif [[ "$word" == q && "$prev" == amazon ]]; then
+      tool=1
+    elif [[ "$word" =~ $AI_TRAILER_VERSION_RE ]] || _ai_trailer_in "$word" "$AI_TRAILER_PRODUCT_WORDS"; then
+      product=1
+    elif ! _ai_trailer_in "$word" "$AI_TRAILER_FILLER_WORDS"; then
+      return 0
+    fi
+    prev="$word"
+  done
+  if [[ "$tool" == 1 || ( "$given" == 1 && "$product" == 1 ) ]]; then
+    AI_TRAILER_NAME_KIND="tool"
+  elif [[ "$given" == 1 ]]; then
+    AI_TRAILER_NAME_KIND="given"
+  fi
+}
+
+# ai_trailer_is_tool "<name> <<email>>" [assisted|footer]: exit 0 when the
+# identity is a coding tool. The address is optional. "assisted" is for a
+# trailer people do not credit each other with (Assisted-by, Generated-by):
+# "Claude" there is the tool even with an address. "footer" is for free text,
+# where only a name that is all tool counts.
 ai_trailer_is_tool() {
-  local value="$1" name email="" login had=0 rc=1
+  local value="$1" context="${2:-}" name email="" login had=0 rc=1
+  local address_re='<([^<>]*)>' claude_re='^claude[[:space:]]+(code|opus|sonnet|haiku|fable|instant)([^a-z0-9_]|$)'
   shopt -q nocasematch && had=1
   shopt -s nocasematch
   value="${value//$'\t'/ }"
   value="${value//$'\r'/}"
-  _ai_trailer_trim "$value"
-  value="$AI_TRAILER_TRIMMED"
-  if [[ "$value" == *"<"*">" ]]; then
-    email="${value##*<}"
-    email="${email%>}"
-    name="${value%<*}"
-  else
-    name="$value"
+  name="$value"
+  if [[ "$value" =~ $address_re ]]; then
+    email="${BASH_REMATCH[1]}"
+    name="${value/"${BASH_REMATCH[0]}"/ }"
   fi
-  _ai_trailer_trim "$name"
-  name="$AI_TRAILER_TRIMMED"
-  while [[ "$name" == *"  "* ]]; do name="${name//  / }"; done
   _ai_trailer_trim "$email"
   email="$AI_TRAILER_TRIMMED"
-  if [[ "$name" =~ $AI_TRAILER_MODEL_NAME_RE ]] || _ai_trailer_in "$name" "$AI_TRAILER_TOOL_NAMES"; then
+  _ai_trailer_trim "$name"
+  name="$AI_TRAILER_TRIMMED"
+  _ai_trailer_name_kind "$name"
+  if [[ "$AI_TRAILER_NAME_KIND" == tool ]] || [[ "$context" != footer && "$name" =~ $claude_re ]]; then
+    rc=0
+  elif [[ "$AI_TRAILER_NAME_KIND" == given ]] && [[ "$email" != *@* || ( "$context" == assisted && "$name" == claude ) ]]; then
     rc=0
   elif [[ "$email" == *@* ]]; then
     if _ai_trailer_in "$email" "$AI_TRAILER_TOOL_ADDRESSES"; then
@@ -151,20 +206,27 @@ ai_trailer_is_tool() {
 # ai_trailer_line_kind <line>: sets AI_TRAILER_KIND to signoff, attribution
 # or nothing, whatever the settings.
 ai_trailer_line_kind() {
-  local line="${1//$'\r'/}" had=0
+  local line="${1//$'\r'/}" had=0 context="" value verb
+  local signoff_re='^signed-off-by[[:space:]]*:(.*)$'
   AI_TRAILER_KIND=""
   shopt -q nocasematch && had=1
   shopt -s nocasematch
   _ai_trailer_trim "$line"
   line="$AI_TRAILER_TRIMMED"
-  case "$line" in
-    signed-off-by:*)
-      ai_trailer_is_tool "${line#*:}" && AI_TRAILER_KIND="$AI_TRAILER_KIND_SIGNOFF" ;;
-    co-authored-by:*|assisted-by:*)
-      ai_trailer_is_tool "${line#*:}" && AI_TRAILER_KIND="$AI_TRAILER_KIND_ATTRIBUTION" ;;
-    *generated*)
-      [[ "$line" =~ $AI_TRAILER_GENERATED_WITH_RE ]] && AI_TRAILER_KIND="$AI_TRAILER_KIND_ATTRIBUTION" ;;
-  esac
+  if [[ "$line" =~ $signoff_re ]]; then
+    ai_trailer_is_tool "${BASH_REMATCH[1]}" && AI_TRAILER_KIND="$AI_TRAILER_KIND_SIGNOFF"
+  elif [[ "$line" =~ $AI_TRAILER_CREDIT_RE ]]; then
+    value="${BASH_REMATCH[2]}"
+    [[ "${BASH_REMATCH[1]}" == co* ]] || context="assisted"
+    ai_trailer_is_tool "$value" "$context" && AI_TRAILER_KIND="$AI_TRAILER_KIND_ATTRIBUTION"
+  elif [[ "$line" =~ $AI_TRAILER_FOOTER_RE ]]; then
+    verb="${BASH_REMATCH[5]}"
+    value="${BASH_REMATCH[7]}"
+    if ai_trailer_is_tool "$value" footer; then
+      # "Written by Claude" can be a person; "Generated with Claude" is not.
+      [[ "$AI_TRAILER_NAME_KIND" == given && "$verb" != generated ]] || AI_TRAILER_KIND="$AI_TRAILER_KIND_ATTRIBUTION"
+    fi
+  fi
   [[ "$had" == 1 ]] || shopt -u nocasematch
   return 0
 }
