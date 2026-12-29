@@ -1,0 +1,1 @@
+- The clanker autoscaler now has a liveness probe that restarts a hung scaling loop, and the opt-in monitoring component alerts on its restarts (`HiveClankerAutoscalerRestarting`), so worker pools no longer stop following demand unnoticed ([#28189](https://github.com/hivecommons/hive/issues/28189)).
