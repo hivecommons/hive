@@ -500,6 +500,13 @@ func (h *ContributeWSHub) rotationUnkeep(key string) {
 	}
 }
 
+// rotationUnkeepFix ends what is kept of a queued fix the dispatch check
+// dropped: it was not on offer to anybody, so no preferred model left it
+// untaken.
+func (h *ContributeWSHub) rotationUnkeepFix(it fixqueue.Item) {
+	h.rotationUnkeep(fixqueue.Key(h.canonicalRepoKey(it.Repo), it.Number))
+}
+
 // rotationRelaySettle closes the rotation's record of one `ready` once its
 // answer is known, and returns the answer (with a retry hint and the turn's
 // reason when the connection is waiting on other contributors).

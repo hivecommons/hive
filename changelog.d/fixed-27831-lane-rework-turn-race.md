@@ -1,0 +1,1 @@
+- When several idle relays asked for work in the same second, one hand-out of a pull request could use up all its worker turns, and the hive then asked a person instead of offering it to another worker; now only the relay that gets the pull request uses a turn ([#27831](https://github.com/hivecommons/hive/issues/27831)).
