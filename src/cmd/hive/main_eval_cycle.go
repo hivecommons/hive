@@ -804,7 +804,7 @@ func runEvalCycle(
 		// already-claimed issue being re-offered.
 		applyReadOnlyClaimGuards(cfg, actionable, logger)
 	}
-	buildStatus := func(state governor.State, listed *github.ActionableResult, agents map[string]*crux.Process, verdicts map[string]github.MergeVerdict) *dashboard.StatusPayload {
+	buildStatus := func(state governor.State, listed *github.ActionableResult, agents map[string]*crux.Process, mergeVerdicts map[string]github.MergeVerdict) *dashboard.StatusPayload {
 		return dashboard.BuildFrontendStatus(
 			state,
 			listed,
@@ -818,7 +818,7 @@ func runEvalCycle(
 			metricsCollector,
 			dashboard.WithContributeHub(dashSrv.ContributeHub()),
 			dashSrv.SupersessionStatusOption(),
-			dashboard.WithMergeVerdicts(verdicts),
+			dashboard.WithMergeVerdicts(mergeVerdicts),
 			dashboard.WithMergeLaneTakesAuthor(mergeLaneTakesAuthorFunc(cfg, ghClient)),
 			dashboard.WithTrustedBotReviewAdvisory(trustedBotReviewAdvisoryFunc(cfg, ghClient)),
 		)

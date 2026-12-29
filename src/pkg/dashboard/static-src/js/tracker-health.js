@@ -56,8 +56,7 @@
     function stageTrackerRestartHtml(r) {
       const at = r && r.at ? new Date(r.at) : null;
       if (!at || !Number.isFinite(at.getTime())) return '';
-      const clock = { hour: '2-digit', minute: '2-digit' };
-      const time = typeof formatDashboardTime === 'function' ? formatDashboardTime(r.at, clock) : at.toLocaleTimeString([], clock);
+      const time = formatDashboardTime(r.at, { hour: '2-digit', minute: '2-digit' });
       return '<span class="ham-health" role="status">' + esc('The hive restarted at ' + time + ' and is reading the board again.') + '</span>';
     }
 
