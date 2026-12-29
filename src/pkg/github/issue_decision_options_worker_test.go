@@ -200,7 +200,11 @@ func TestIssueDecisionWorkerAskAfterHiveText(t *testing.T) {
 // worker's (hivecommons/hive#26502).
 func TestSweepUnparkNoticeNamesClosedPRInWorkerAsk(t *testing.T) {
 	ask := "(a) Merge alongside PR #642.\n(b) Document only.\n\nRecommended: (a).\n\n-- hive: backend=copilot model=claude-opus-5.6 effort=medium\n"
-	issue := parkedIssue(36, unparkWireComment{ID: 1, Body: ask, User: wireUser{Login: "Danathar"}, AuthorAssociation: "COLLABORATOR"})
+	// humanComment stamps created_at/updated_at: an empty created_at does not
+	// unmarshal, which fails the comment listing and skips the issue.
+	workerAsk := humanComment(1, "Danathar", ask)
+	workerAsk.AuthorAssociation = "COLLABORATOR"
+	issue := parkedIssue(36, workerAsk)
 	issue.Body = forager137Body
 	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, nil)
 	rec.register(unparkWireIssue{Number: 642, State: "closed", PullRequest: &unparkWirePRLink{URL: "https://example.com/pull/642"}})
