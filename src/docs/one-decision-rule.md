@@ -42,8 +42,8 @@ cannot answer: the reviewer's decision question) is the choice case on a pull
 request. The row's reason is the question itself, with logins written without
 an at sign. It is never turned into a change request, and "Let hive decide"
 never relays it to the author. The dialog shows the question with its options
-and offers "Answer the question"; no answer is marked as recommended
-(hivecommons/hive#27736).
+and offers "Answer the question"; an answer is marked as recommended only
+when the question itself names one (hivecommons/hive#27736).
 
 A pull request asks only when nothing mechanical is left on it, with these
 exceptions, all deliberate:

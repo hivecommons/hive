@@ -32,7 +32,7 @@ function load() {
     window: { open: url => calls.push(['open', url]) },
   };
   vm.createContext(ctx);
-  vm.runInContext(consts + '\n' + ['stageTrackerPlanSentence', 'stageTrackerDelegatePlanView', 'stageTrackerPlanChoicesHtml', 'stageTrackerDelegatePlanHtml', 'stageTrackerRunOwnerStep'].map(fn).join('\n'), ctx);
+  vm.runInContext(consts + '\n' + ['stageTrackerPlanSentence', 'stageTrackerDelegatePlanView', 'stageTrackerPlanChoicesHtml', 'stageTrackerOwnerStepButtonHtml', 'stageTrackerDelegatePlanHtml', 'stageTrackerRunOwnerStep'].map(fn).join('\n'), ctx);
   return ctx;
 }
 
@@ -98,6 +98,25 @@ test('I will do it and the hand-over run from the dialog', async () => {
   await app.stageTrackerRunOwnerStep([{}], { action: 'decide:owner-will-do' }, 'I will do it');
   await app.stageTrackerRunOwnerStep([{}], { action: 'decide:give-back-to-agents' }, 'Hand it over');
   assert.deepEqual(JSON.parse(JSON.stringify(app.calls)), [['run', 'decide:owner-will-do', 'I will do it'], ['run', 'decide:give-back-to-agents', 'Hand it over']]);
+});
+
+// The owner-step button is one template: the static dialog build and the
+// preview's re-wire must not drift apart (review of hivecommons/hive#27826).
+test('the owner-step button markup is written once', () => {
+  const app = load();
+  const builds = source.match(/ham-plan-owner-step" data-owner-step="/g) || [];
+  assert.equal(builds.length, 1, 'the button markup must exist only in stageTrackerOwnerStepButtonHtml');
+  assert.ok(source.includes('stageTrackerOwnerStepButtonHtml(s, esc)'), 'the static build uses the shared template');
+  assert.ok(source.includes('stageTrackerOwnerStepButtonHtml(s, hiveDialogEscape)'), 'the re-wire uses the shared template');
+  const step = { action: 'decide:give-back-to-agents', label: 'Hand it to an agent with access' };
+  const html = app.stageTrackerDelegatePlanHtml(app.stageTrackerDelegatePlanView([{
+    ref: 'hivecommons/hive#251',
+    summary: 'Do what it asks, yourself: x',
+    cannot: true,
+    owner_action: { action: 'decide:owner-will-do', label: 'I will do it' },
+    alternatives: [step],
+  }], ''));
+  assert.ok(html.includes(app.stageTrackerOwnerStepButtonHtml(step, app.hiveDialogEscape)));
 });
 
 // hivecommons/hive#27736: the question, its options, the recommended one with

@@ -41497,6 +41497,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           + (c.recommended ? ' <strong>(recommended)</strong>' : '')
           + (c.evidence ? '<br><span class="muted-xs">' + esc(c.evidence) + '</span>' : '') + '</li>').join('') + '</ul>';
     }
+    // Pure: one owner-step button — a way out of something only a person can
+    // do (hivecommons/hive#27810). The static dialog build and the preview's
+    // re-wire share this one template, so the two cannot drift apart.
+    function stageTrackerOwnerStepButtonHtml(s, esc) {
+      return '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-owner-step" data-owner-step="' + esc(s.action) + '">' + esc(s.label) + '</button>';
+    }
     // Pure: the dialog's inner HTML from the view model. The Details
     // disclosure is the only place the finding, the rails and the ruled-out
     // rungs appear; it is collapsed by default.
@@ -41540,7 +41546,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + '<div class="hive-dialog-buttons">'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
         + (view.showMerge ? '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-merge"' + (view.mergeable ? '' : ' aria-disabled="true" disabled title="' + esc(view.mergeWhy) + '"') + '>' + esc(view.mergeLabel || STAGE_TRACKER_PLAN_BUTTON_MERGE) + '</button>' : '')
-        + (view.ownerSteps || []).map(s => '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-owner-step" data-owner-step="' + esc(s.action) + '">' + esc(s.label) + '</button>').join('')
+        + (view.ownerSteps || []).map(s => stageTrackerOwnerStepButtonHtml(s, esc)).join('')
         + '<button type="button" class="hv-btn ' + (view.danger ? 'btn-danger' : 'btn-primary') + ' hive-dialog-btn primary" data-initial-focus>' + esc(view.primary || STAGE_TRACKER_PLAN_BUTTON_DELEGATE) + '</button>'
         + '</div>';
     }
@@ -41863,7 +41869,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const wireOwnerSteps = () => {
           if (!steps) return;
           const list = (view && view.ownerSteps) || [];
-          steps.innerHTML = list.map(s => '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-owner-step" data-owner-step="' + hiveDialogEscape(s.action) + '">' + hiveDialogEscape(s.label) + '</button>').join('');
+          steps.innerHTML = list.map(s => stageTrackerOwnerStepButtonHtml(s, hiveDialogEscape)).join('');
           steps.hidden = !list.length;
           steps.querySelectorAll('[data-owner-step]').forEach(b => b.addEventListener('click', () => {
             close({ chosen: b.textContent + ' · owner step', owner: { action: b.getAttribute('data-owner-step'), label: b.textContent } });
