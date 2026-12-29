@@ -295,7 +295,7 @@ A row that needs nothing from the owner gives him nothing to read.
 | `PR in progress · conflicts`, `· draft`, `· fix owed`, `· waiting` | Nobody is on it: it conflicts with its base; its author has not marked it ready; a red check or requested changes need a fix; nothing is known to be owed. The first that applies is shown. |
 | `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed". |
 | `CI · held` | GitHub holds the workflow runs until the hive or a maintainer allows them. No check is on its way. |
-| `Merge queue · refreshing` | The front of the merge train. It was ready and first, the hive brought it up to date with the base, and its checks run once more before it merges. |
+| `Merge queue · CI re-running on latest v6 (41 of 77 checks done)` | The front of the merge train. It was ready and first, the hive merged the latest base into it, and its checks run once more before it merges. The hover says how long ago that started and how long CI usually takes. Past that time the row says "longer than usual" and the hover names checks that still run. |
 
 "Passed" and an approval need positive knowledge that the checks on the pull
 request's current head are green: the required checks passed, or, where no

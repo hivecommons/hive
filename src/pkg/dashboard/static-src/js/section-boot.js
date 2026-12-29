@@ -1,18 +1,11 @@
 // ── Fixed-size dashboard sections: boot ─────────────────────────────
-// Every dashboard section is a box of a fixed height whose content scrolls
-// inside it (hivecommons/hive#27640). Data arriving, growing, shrinking or
-// failing therefore never changes the height of the page, so nothing the
-// reader is looking at moves, and a reload can put the page back exactly
-// where it was. This part runs before the sections are parsed, so the first
-// paint already has every box at its final size:
-//   - the recommended height of each section (SECTION_SIZE_DEFAULT_PX) and
-//     the reader's own height where they dragged one (js/section-size.js);
-//   - the boxes as they were when the page was last seen: which sections
-//     were shown, and how tall a collapsed one was. A section that only
-//     appears once its data has loaded is held open as an empty placeholder
-//     until it does, instead of pushing everything below it down later.
-// Kiosk, pop-out, display and reader views show one section full screen and
-// keep their own layout.
+// Every section of the long page is a box of a fixed height whose content
+// scrolls inside it (hivecommons/hive#27640), so arriving data never moves
+// what the reader looks at. This runs before the sections are parsed: the
+// first paint has the recommended heights (SECTION_SIZE_DEFAULT_PX), the
+// reader's own (js/section-size.js), and the boxes of the last visit, a
+// placeholder for a section that only appears with its data included. Kiosk,
+// pop-out, display and reader views keep their own layout.
 var SECTION_SIZE_KEY = 'hive.dashboard.sectionSizes';
 var SECTION_BOX_KEY = 'hive.dashboard.sectionBoxes';
 var SECTION_SIZE_VERSION = 1;
@@ -117,11 +110,10 @@ function sectionBoxParse(text) {
   return out;
 }
 // Pure: the style sheet that holds the boxes as they were until the page
-// has its data. `released` lists the sections that no longer need it. A
-// section that was shown is held open at its size whatever hides it for now
-// (no data yet, a feature flag or an experience level not known yet); one
-// that was collapsed keeps its header-only height; one that was not shown
-// stays out. notices is the height of the notices slot above the sections.
+// has its data. `released` lists the sections that no longer need it. One
+// that was shown is held open whatever hides it for now, a collapsed one
+// keeps its header, one that was not shown stays out. notices is the height
+// of the notices slot above the sections.
 function sectionBoxCSS(boxes, released, notices) {
   var css = '', root = 'html.' + SECTION_SIZED_CLASS + ' ';
   Object.keys(boxes || {}).forEach(function(id) {
@@ -150,12 +142,8 @@ function sectionSizeStyleEl(id) {
 function sectionSizeStored(key) {
   return hivePrefs.text(key);
 }
-// Heights saved by the first fixed-height sections (hivecommons/hive#27668),
-// which sized the card body inside a section and kept { id: px } under this
-// key. That sizing code is gone (two scroll boxes, one inside the other, and
-// two drag bars were the result of having both); a reader who had dragged a
-// section then keeps the size. Read once, carried into the reader's own
-// sizes, never written.
+// Heights saved by the first fixed-height sections (hivecommons/hive#27668)
+// as { id: px }. Read once into the reader's own sizes, never written.
 var SECTION_SIZE_LEGACY_KEY = 'hive.dashboard.section-heights';
 var SECTION_SIZE_MIGRATED_KEY = 'hive.dashboard.sectionSizesMigrated';
 // What a section has around its card body: the card's padding and borders,

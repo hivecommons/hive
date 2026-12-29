@@ -1,1 +1,0 @@
-- Settings → Review Gate → Scanner lane and the new admin MCP operation `scanner.dedupe_findings` can turn `scanner.act_on_dedupe_findings` on or off, so letting the hive close verified duplicates no longer needs an edit of the config file ([#28019](https://github.com/hivecommons/hive/issues/28019)).

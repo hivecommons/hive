@@ -4,14 +4,21 @@
     // starts cold. The server payload and API are untouched.
     const STAGE_TRACKER_CACHE_KEY = 'hive.tracker.payload';
     function stageTrackerCacheSave(text) {
-      try { if (text) sessionStorage.setItem(STAGE_TRACKER_CACHE_KEY, text); } catch (e) { /* private mode / quota */ }
+      try { if (text) sessionStorage.setItem(STAGE_TRACKER_CACHE_KEY, text); } catch (e) {
+        // Too large to keep: the older payload goes too, or a reload would
+        // draw rows the hive dropped since.
+        try { sessionStorage.removeItem(STAGE_TRACKER_CACHE_KEY); } catch (err) { /* private mode */ }
+      }
     }
+    // Older than this, what the tab kept is not drawn after a reload.
+    const STAGE_TRACKER_CACHE_MAX_AGE_MS = 300000;
     function stageTrackerCacheLoad() {
       try {
         const text = sessionStorage.getItem(STAGE_TRACKER_CACHE_KEY);
         if (!text) return null;
         const d = JSON.parse(text);
-        return d && Array.isArray(d.items) ? d : null;
+        if (!d || !Array.isArray(d.items)) return null;
+        return Date.now() - Date.parse(d.generated_at) > STAGE_TRACKER_CACHE_MAX_AGE_MS ? null : d;
       } catch (e) { return null; }
     }
     // True once this tab has loaded its saved filter. A forced re-read (a row
@@ -35,7 +42,32 @@
       if (!next || next.status === 'initializing' || !Array.isArray(next.items)) return true;
       return !!warming && next.items.length < have * STAGE_TRACKER_WARMING_KEEP_RATIO;
     }
+    // A read that has no answer by now is given up, so a request a restart left
+    // hanging frees its place and the next one is asked (hivecommons/hive#28040).
+    const STAGE_TRACKER_READ_TIMEOUT_MS = 45000;
+    // Reads can overlap (the poll, an event, a retry). Only an answer to the
+    // newest one answered so far counts: a late older one is dropped.
+    var _stageTrackerReadSeq = 0;
+    var _stageTrackerReadDone = 0;
+    // A short list from a starting hive is held back this long, then drawn: a
+    // row the hive stopped listing must not stay for a whole warm-up.
+    const STAGE_TRACKER_WARMING_HOLD_MS = 60000;
+    var _stageTrackerHeldSince = 0;
+    // During a rollout two pods answer behind one address. An answer built
+    // before the one on screen is not drawn, unless it keeps coming (a server
+    // clock that was set back).
+    const STAGE_TRACKER_OLDER_MAX = 3;
+    var _stageTrackerOlder = 0;
+    function stageTrackerOlderAnswer(next) {
+      const older = !!_stageTracker && Date.parse(next.generated_at) < Date.parse(_stageTracker.generated_at);
+      _stageTrackerOlder = older ? _stageTrackerOlder + 1 : 0;
+      return older && _stageTrackerOlder <= STAGE_TRACKER_OLDER_MAX;
+    }
     async function fetchStageTracker() {
+      const read = ++_stageTrackerReadSeq;
+      const late = () => { if (read < _stageTrackerReadDone) return true; _stageTrackerReadDone = read; return false; };
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), STAGE_TRACKER_READ_TIMEOUT_MS);
       try {
         const firstLoad = !_stageTrackerFilterLoaded;
         _stageTrackerFilterLoaded = true;
@@ -44,9 +76,11 @@
         if (firstLoad) stageTrackerApplyUrlFilter();
         if (firstLoad && typeof hamReloadPlacePage === 'function') hamReloadPlacePage();
         if (firstLoad && typeof dashboardPlacePage === 'function') dashboardPlacePage();
+        if (firstLoad) dashboardSetInterval('stage-tracker-clock', stageTrackerTickClock, STAGE_TRACKER_CLOCK_MS);
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
-        const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
+        const r = await fetch('/api/stage-tracker', Object.assign({ signal: abort.signal }, _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : null));
         if (r.status === 304) {
+          if (late()) return;
           // A 304 carries no body, so take generated_at/source from the headers or the "updated" chip goes amber on a quiet hive.
           const at = r.headers.get('X-Hive-Stage-Tracker-Generated-At');
           const src = r.headers.get('X-Hive-Stage-Tracker-Source');
@@ -54,37 +88,44 @@
             if (at) _stageTracker.generated_at = at;
             if (src) _stageTracker.source = src;
           }
-          stageTrackerPollOk();
-          stageTrackerTickClock();
+          stageTrackerDrawn();
           return;
         }
+        if (!r.ok && late()) return;
         if (!r.ok) { stageTrackerPollFailed('HTTP ' + r.status); return; }
         const etag = r.headers.get('ETag') || '';
         const text = await r.text();
-        if (text === _stageTrackerSig) { _stageTrackerEtag = etag; stageTrackerPollOk(); stageTrackerTickClock(); return; }
+        if (late()) return;
+        if (text === _stageTrackerSig) { _stageTrackerEtag = etag; stageTrackerDrawn(); return; }
         const next = JSON.parse(text);
         // The hive restarted and has not caught up: keep the rows on screen
         // (and the cached payload a reload draws from) and ask again, without
         // the etag, so the full list is read as soon as it is there.
         // Right after a reload nothing is drawn yet: what the tab cached counts.
         const shown = _stageTracker && Array.isArray(_stageTracker.items) ? _stageTracker : (typeof stageTrackerCacheLoad === 'function' ? stageTrackerCacheLoad() : null);
-        if (typeof stageTrackerKeepLastGood === 'function' && stageTrackerKeepLastGood(shown, next, typeof hiveWarmingUp === 'function' && hiveWarmingUp())) {
+        const listed = Array.isArray(next.items);
+        const held = typeof stageTrackerKeepLastGood === 'function' && stageTrackerKeepLastGood(shown, next, typeof hiveWarmingUp === 'function' && hiveWarmingUp());
+        if (!held || !listed) _stageTrackerHeldSince = 0;
+        else if (!_stageTrackerHeldSince) _stageTrackerHeldSince = Date.now();
+        if (held && (!listed || Date.now() - _stageTrackerHeldSince < STAGE_TRACKER_WARMING_HOLD_MS)) {
           _stageTrackerEtag = '';
-          if (shown !== _stageTracker) renderStageTracker(shown);
+          if (shown !== _stageTracker) stageTrackerDraw(shown);
           stageTrackerPollFailed('starting');
           return;
         }
+        if (next.status === 'initializing') { renderStageTracker(next); stageTrackerPollFailed('starting'); return; }
+        if (stageTrackerOlderAnswer(next)) { _stageTrackerEtag = ''; stageTrackerRetrySoon(); return; }
         _stageTrackerEtag = etag;
-        stageTrackerPollOk();
         _stageTrackerSig = text;
         stageTrackerCacheSave(text);
-        renderStageTracker(next);
+        stageTrackerDraw(next);
         if (!_hamNotesLoaded && typeof hamNotesLoad === 'function') hamNotesLoad();
-        dashboardSetInterval('stage-tracker-clock', stageTrackerTickClock, STAGE_TRACKER_CLOCK_MS);
       } catch (e) {
         // Network failure or an aborted body: keep the previous render but
         // say so in the "updated" chip instead of letting it read "fresh".
-        stageTrackerPollFailed('unreachable');
+        if (!late()) stageTrackerPollFailed('unreachable');
+      } finally {
+        clearTimeout(timer);
       }
     }
 

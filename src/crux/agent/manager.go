@@ -600,6 +600,7 @@ type Manager struct {
 	cliMemory             cliMemoryState         // shared-store warning and drain hook, see cli_memory_drain.go
 	strayGitIdentity      strayGitIdentityWarned // warn-once state, see git_identity_warn_dedupe.go
 	claudeFirstRunSkip    claudeFirstRunSkipLog  // warn-once state, see claude_first_run_seed.go
+	missingSessions       missingSessionLog      // error-once state, see missing_session_log.go
 	firstRunNoticeLogged  sync.Map               // agents whose first-run notice was logged; never under m.mu (claude_first_run.go)
 
 	// thrashMu guards thrash — its own mutex, NEVER m.mu: the breaker runs on

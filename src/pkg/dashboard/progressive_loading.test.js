@@ -367,3 +367,21 @@ for (const readyState of ['loading', 'interactive', 'complete']) {
     assert.equal(classes.has('is-scrollable-more'), true);
   });
 }
+
+test('a job a restart left hanging gives its slot back, so the other refreshes go on', async () => {
+  const e = environment();
+  e.api.dashboardScheduleWork('hung-1', () => new Promise(() => {}));
+  e.api.dashboardScheduleWork('hung-2', () => new Promise(() => {}));
+  const ran = [];
+  e.api.dashboardScheduleWork('next', () => ran.push('next'));
+  e.start();
+  await e.turn();
+  await e.turn();
+  assert.equal(e.turns.length, 0, 'both slots are taken');
+  const limits = e.timers.filter(t => t.ms === 60000);
+  assert.equal(limits.length, 2);
+  limits[0].fn();
+  await flush();
+  await e.turn();
+  assert.deepEqual(ran, ['next']);
+});
