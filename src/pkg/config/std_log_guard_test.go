@@ -94,8 +94,9 @@ func TestProductionCodeLogsThroughSlogNotStdLog(t *testing.T) {
 				return rerr
 			}
 			for i, line := range strings.Split(string(data), "\n") {
+				trimmed := strings.TrimSpace(line)
 				// A pure comment line cannot be a call; it may quote one.
-				if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "//") {
+				if strings.HasPrefix(trimmed, "//") {
 					continue
 				}
 				if stdLogCallRe.MatchString(line) {
