@@ -70,6 +70,9 @@ type Options struct {
 	DeliverTimeout time.Duration
 	Logger         *slog.Logger
 	Now            func() time.Time
+	// Metrics counts refusals, messages, authentication results and hub
+	// deliveries; nil counts nothing.
+	Metrics *Metrics
 }
 
 // Defaults.
@@ -329,6 +332,7 @@ func (s *session) Logout() error {
 func (s *session) refuse(e *smtp.SMTPError, reason, stage, rcptHost, from string) error {
 	s.o.Logger.Info("hive-mx: command refused", "outcome", outcomeOf(e), "code", e.Code, "reason", reason, "stage", stage,
 		"rcpt_host", logHost(rcptHost), "sender_domain", logHost(domainOf(from)), "tls", s.tls, "remote_ip", ipString(s.ip))
+	s.o.Metrics.refusal(stage, outcomeOf(e), reason)
 	return e
 }
 
@@ -500,6 +504,7 @@ func (s *session) Data(r io.Reader) error {
 		"helo", logHost(s.helo), "deliveries", rec.deliveries, "tls", s.tls, "remote_ip", ipString(s.ip),
 	}
 	s.o.Logger.Info("hive-mx: message "+outcomeOf(se), attrs...)
+	s.o.Metrics.message(outcomeOf(se), rec.reason, rec.kind)
 	if se != nil && reportable(rec.reason) {
 		s.report(rcpts, rec, se.Code)
 	}
@@ -611,6 +616,7 @@ func (s *session) receive(r io.Reader, from string, rcpts []string, rec *message
 	}
 	ctx := context.Background()
 	auth := Authenticate(ctx, s.o.Resolver, Envelope{RemoteIP: s.ip, HELO: s.helo, MailFrom: from}, io.NewSectionReader(f, 0, size), header)
+	s.o.Metrics.auth(auth)
 	rec.dmarc, rec.spf, rec.spfDomain, rec.aligned = auth.DMARC, auth.SPF, auth.SPFDomain, auth.Aligned
 	for _, d := range auth.DKIM {
 		rec.dkim = append(rec.dkim, logHost(d.Domain)+":"+d.Result)
@@ -638,6 +644,7 @@ func (s *session) receive(r io.Reader, from string, rcpts []string, rec *message
 		dctx, cancel := context.WithTimeout(ctx, s.o.DeliverTimeout)
 		err := s.o.Hub.Deliver(dctx, d)
 		cancel()
+		s.o.Metrics.hubDelivery(err)
 		switch {
 		case err == nil:
 		case errors.Is(err, ErrRejected):

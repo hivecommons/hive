@@ -203,7 +203,11 @@ Only the hive owner can send hive to a meeting.
 
 Voice is fixed when the bot joins: Vexa only lets a bot speak if it was started with voice. Hive starts every bot able to speak while `meetings.voice_on_address` is true (and when you tick **Voice**), so the toggle can turn speaking on later; with `meetings.voice_on_address` false and **Voice** unticked, turning voice on later has no effect and hive keeps answering in chat (the panel says so).
 
-**🗑 Delete** (owner only) removes a meeting for good: a meeting that ended, failed, was blocked, declined or left, or a join request still waiting (deleting it declines it). It deletes the meeting record, its transcript, notes and live state on this hive, erases the meeting in Vexa with Quorum's `meeting.delete`, and removes its Calendar entry when that entry existed only for this meeting. If Vexa cannot confirm the erase, the meeting is still removed here and the dashboard says so. A meeting hive is still joining, waiting in the lobby of or live in cannot be deleted: **Leave** it first. **Clear finished** deletes every finished meeting after one confirm; live meetings and pending join requests stay. Knowledge facts and drafts already made from a meeting are not touched. Each delete is audited as `meeting_delete`.
+**🗑 Delete** (owner only) removes a meeting for good: a meeting that ended, failed, was blocked, declined or left, or a join request still waiting (deleting it declines it). It deletes the meeting record, its transcript, notes and live state on this hive, erases the meeting in Vexa with Quorum's `meeting.delete`, and removes its Calendar entry when that entry existed only for this meeting. If Vexa cannot confirm the erase, the meeting is still removed here and the dashboard says so. A meeting hive is still joining, waiting in the lobby of or live in cannot be deleted: **Leave** it first. The meeting's Inbox item goes with it, because it is read from the same record. Knowledge facts, drafts and follow-ups already made from a meeting are not touched, and the hourly and daily token totals keep what it used. **Clear finished** deletes every finished meeting; live meetings and pending join requests stay.
+
+**Several at once** (owner only): tick the box on each meeting, or the one in the bar above the list for all that can be deleted; Shift+click takes a range. A meeting hive is still in cannot be ticked. **Delete selected** deletes them one after the other. If some cannot be deleted, a message names them with the reason and they stay selected.
+
+Every delete, **Clear finished** and **Remove** under *Always approved on Discord* asks first, says what goes and what stays, and starts on Cancel. Each delete is audited as `meeting_delete`.
 
 If the meeting platform's chat is unavailable, hive cannot post the consent notice. It retries a few times and posts nothing else into the meeting until the notice is out; with voice on it speaks the notice instead, and otherwise it leaves (`consent_undelivered`). Until the notice is delivered the panel shows no transcript, notes or research: those lines are discarded, not held back.
 
@@ -317,7 +321,7 @@ or the hive could not be reached; the sender retries), `unknown_recipient`
 `host_list_not_loaded`, `rate_limited_ip`, `rate_limited_domain`,
 `receiver_busy`, `receiver_storage` and `transfer_aborted`.
 
-A `host list refresh failed` line that repeats means hive-mx is still serving the last list it loaded. `/readyz` stays ready, because mail for every hive on that list is still delivered. A hive registered since that list loaded is not on it, so its mail is refused `550` with `reason=unknown_recipient`, and that refusal is permanent: the sending server does not retry. Check that the hub at `HIVE_MX_HUB_URL` answers and that the token in `HIVE_MX_HUB_TOKEN_FILE` is current (it is read on every call, so a rotated token needs no restart). Repeated `delivery failed` lines point at the same hub, but lose no mail while they last, because those senders retry.
+A `host list refresh failed` line that repeats means hive-mx is still serving the last list it loaded. `/readyz` stays ready, because mail for every hive on that list is still delivered. A hive registered since that list loaded is not on it, so its mail is refused `550` with `reason=unknown_recipient`, and that refusal is permanent: the sending server does not retry. Check that the hub at `HIVE_MX_HUB_URL` answers and that the token in `HIVE_MX_HUB_TOKEN_FILE` is current (it is read on every call, so a rotated token needs no restart). Repeated `delivery failed` lines point at the same hub, but lose no mail while they last, because those senders retry. The same condition can be alerted on without reading the log: `time() - hive_mx_host_list_last_success_timestamp_seconds > 600` (see [hive-mx metrics](#hive-mx-metrics)).
 
 `remote_ip` is the sending server's own address: the receiver's Service keeps the client address (`externalTrafficPolicy: Local`, no proxy protocol), and SPF is evaluated against it. A `dmarc` of `fail` with `spf` not `pass` and no `dkim` entry for the `From` domain means the mail left through a server its domain does not authorize.
 
@@ -334,6 +338,29 @@ keeps the last 50 in the Inbox's **Recent mail** list
 ([inbox-voice-sources.md](inbox-voice-sources.md#when-a-mail-does-not-show-up)).
 Reports are best effort: a hub or hive that does not take them yet changes
 nothing for the sender.
+
+### hive-mx metrics
+
+The health listener (`HIVE_MX_HEALTH_LISTEN`, default `:8080`) serves
+`/metrics` in the Prometheus text format
+([#28235](https://github.com/hivecommons/hive/issues/28235)). It has no
+authentication and holds counts only, with no sender, recipient host, address
+or IP. Keep the port off the public mail Service. The counts restart from zero
+with the process.
+
+| Series | Labels | Counts |
+|---|---|---|
+| `hive_mx_messages_total` | `outcome` (`accepted`, `rejected`, `deferred`), `reason` (the list above, or `none`), `kind` (`invite`, `files`, `proof`, or `none` when the message gave no kind) | Messages received with DATA |
+| `hive_mx_command_refusals_total` | `stage` (`mail_from`, `rcpt_to`), `outcome`, `reason` | Refusals before DATA, such as `unknown_recipient` and the rate limits |
+| `hive_mx_auth_total` | `check` (`spf`, `dkim`, `dmarc`), `result` | One result per check for each authenticated message; `dkim` is `pass` when any signature passed and `none` when there is no signature |
+| `hive_mx_hub_delivery_total` | `result` (`ok`, `rejected`, `failed`) | Deliveries posted to the hub, one per recipient |
+| `hive_mx_host_list_refreshes_total` | `result` (`ok`, `failed`) | Host list refreshes |
+| `hive_mx_host_list_last_success_timestamp_seconds` | none | When the host list last loaded, `0` before the first load |
+| `hive_mx_host_list_hosts` | none | Hosts in the list being served |
+
+A session that sends no DATA and is refused by the SMTP library itself (a
+declared size over the limit) is in none of these. The repository ships no
+scrape config or alert rules for `hive-mx`; add them where it is deployed.
 
 ### Replies to the sender (off by default)
 

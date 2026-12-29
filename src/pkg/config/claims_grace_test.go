@@ -86,3 +86,18 @@ func TestClaimQuietAfter(t *testing.T) {
 		}
 	}
 }
+
+func TestEffectiveIdleDraftRelease(t *testing.T) {
+	for name, tc := range map[string]struct {
+		s    int
+		want time.Duration
+	}{
+		"unset uses the default": {0, time.Hour},
+		"a configured limit":     {5400, 90 * time.Minute},
+		"negative is off":        {-1, 0},
+	} {
+		if got := (ClaimsConfig{IdleDraftReleaseS: tc.s}).EffectiveIdleDraftRelease(); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}

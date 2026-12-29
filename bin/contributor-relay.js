@@ -2472,7 +2472,7 @@ function ownsGitHubCredential(env = process.env) {
 // rework a push key or leaves it queued instead of handing out work the relay
 // could never push.
 const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1', 'clanker_review_v1', 'work_question_v1'];
-if (!CHECK_ADMISSION && fixPush.supportsGit() && !REMOTE_TASKS) RELAY_CAPABILITIES.push('fix_lent_push_v1');
+if (!CHECK_ADMISSION && fixPush.supportsGit() && !REMOTE_TASKS) RELAY_CAPABILITIES.push('fix_lent_push_v1', 'fix_message_rewrite_v1');
 if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.push('no_own_github_credential_v1');
 // Remote-task mode (#26330) runs every CLI in a task pod, so the
 // capabilities whose work this process would run LOCALLY are not advertised:
@@ -2486,7 +2486,7 @@ if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.pus
 // a remote-task relay, and the handlers below decline one that arrives
 // anyway from an older hub.
 if (REMOTE_TASKS) {
-  for (const cap of ['clanker_review_v1', 'fix_lent_push_v1', 'forgejo_contributor_v1']) {
+  for (const cap of ['clanker_review_v1', 'fix_lent_push_v1', 'fix_message_rewrite_v1', 'forgejo_contributor_v1']) {
     const i = RELAY_CAPABILITIES.indexOf(cap);
     if (i >= 0) RELAY_CAPABILITIES.splice(i, 1);
   }
@@ -3497,6 +3497,7 @@ function handBackParallelFix(entry) {
   entry.released = true;
   if (entry.timer) entry.timer.clear();
   parallelFixes.delete(entry.task.task_id);
+  writeRelayStatus();
   sendTo(hub, { type: 'task_release', seq: nextSeq(), task_id: entry.task.task_id, task_gen: entry.task.task_gen, reason: 'contributor_hand_back' });
   if (entry.child && !entry.child.killed) entry.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   console.log(`Handed ${taskKey(entry.task)} (parallel session) back to the hive.`);
@@ -10572,7 +10573,7 @@ function resolveTaskPrompt(task) {
   }
   if (task.kind !== FIX_PR_KIND) return resolved;
   const withPush = lentFixPR(task) ? resolved.replace(/\$HIVE_FIX_PUSH\b/g, () =>
-    `HIVE_FIX_PUSH_DIR=${shellQuote(FIX_PUSH_DIR)} HIVE_FIX_PUSH_TASK=${shellQuote(task.task_id)} ${shellQuote(process.execPath)} ${shellQuote(path.join(__dirname, 'lib', 'fix-push.js'))}`) : resolved;
+    `HIVE_FIX_PUSH_DIR=${shellQuote(FIX_PUSH_DIR)} HIVE_FIX_PUSH_TASK=${shellQuote(task.task_id)} ${shellQuote(process.execPath)} ${shellQuote(path.join(__dirname, 'lib', 'fix-push.js'))}`) : resolved.replace(/\$HIVE_FIX_PUSH\b/g, () => ownRepairCommand(task));
   return `${withPush}\n\n${FIX_PR_SIGNOFF_REQUIREMENT}`;
 }
 
@@ -10769,6 +10770,17 @@ function fixPRHeldTask(taskId) {
   return null;
 }
 
+// ownRepairCommand is $HIVE_FIX_PUSH for a fix this relay pushes with its own
+// login (hivecommons/hive#28004): it can only make the message-only repair, and
+// only on the pull requests the hub marked for it.
+function ownRepairCommand(task) {
+  const prs = (Array.isArray(task.fix_prs) ? task.fix_prs : []).filter(pr => pr?.message_rewrite === true).map(pr => ({
+    host: task.host, repo: pr.repo, number: pr.number, head_repo: pr.head_repo, head_ref: pr.head_ref,
+    head_sha: pr.head_sha, base_ref: pr.base_ref, message_rewrite: true,
+  }));
+  return `HIVE_FIX_OWN_PRS=${shellQuote(JSON.stringify(prs))} ${shellQuote(process.execPath)} ${shellQuote(path.join(__dirname, 'lib', 'fix-push.js'))}`;
+}
+
 function lentFixPR(task) {
   const prs = task?.fix_prs;
   return task?.kind === FIX_PR_KIND && Array.isArray(prs) && prs.length === 1 &&
@@ -10802,6 +10814,8 @@ function receiveFixPushCredential(hub, msg) {
     task_id: msg.task_id, task_gen: msg.task_gen, host: assignment.task.host,
     repo: pr.repo, number: pr.number,
     head_repo: pr.head_repo, head_ref: pr.head_ref, head_sha: pr.head_sha,
+    // hivecommons/hive#28004: the hub allows the message-only repair.
+    message_rewrite: pr.message_rewrite === true, base_ref: pr.base_ref,
     token: msg.github_token, expires_at: msg.token_expires_at,
   };
   // What went wrong, by name only: a rejected value may be the key itself.
@@ -10852,6 +10866,7 @@ function stopLentFixBesidePrimary(assignment, notice) {
     parallel.released = true;
     parallel.timer?.clear();
     parallelFixes.delete(task.task_id);
+    writeRelayStatus();
     parallel.child?.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
     if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
     return true;
@@ -11003,6 +11018,7 @@ function spawnParallelFix(msg, hub) {
   const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
   const entry = { task: msg, hub, child: null, mode: 'spawn', startedAt: Date.now() };
   parallelFixes.set(msg.task_id, entry);
+  writeRelayStatus();
   // The hub takes a fix back when it hears no task_progress for one lease
   // (15 minutes), so a parallel session reports on the same timer a headless
   // task does (#7778). A paused session is frozen and reports nothing.
@@ -11020,6 +11036,7 @@ function spawnParallelFix(msg, hub) {
     clearInterval(progress);
     parallelFixes.delete(msg.task_id);
     pausedTasks.delete(msg.task_id);
+    writeRelayStatus();
     if (entry.released) return;
     // Tokens can appear in agent output; redact before the tail leaves the host,
     // as the one-shot headless path does (and so the verdict reason parsed from
@@ -17275,7 +17292,7 @@ function buildReviewPrompt(shippedRepos, authorized, login, openedPRs = null) {
     : '';
 
   return 'Check the open PRs you have filed, in the repositories this hive has assigned you work in, ' +
-    'for base drift first, then review comments. Start by listing them with:\n' +
+    'for base conflicts first, then review comments. Start by listing them with:\n' +
     commands + '\n' + ownScope +
     'After a push, do not wait for CI: the hive hands out a failed check as a new task. ' +
     'Those repositories are the whole scope of this task. Within them you may run whatever gh and git ' +
@@ -17286,7 +17303,9 @@ function buildReviewPrompt(shippedRepos, authorized, login, openedPRs = null) {
     'Do not search across your account, ' +
     'and do not read, comment on, or push to a PR in any other repository — a PR outside that list ' +
     'was not opened on this hive\'s behalf, even if you have access to it. ' +
-    'Before review work, repair your own PRs whose mergeStateStatus is DIRTY or BEHIND, including fork PRs. ' +
+    'Before review work, repair your own PRs whose mergeStateStatus is DIRTY, including fork PRs. ' +
+    'A PR that is only BEHIND needs nothing from you: the hive updates it when a merge needs that, and every base merge you push is a full CI run. ' +
+    'Merge the base into a PR without a conflict only when a failing check on it is already fixed on the base. ' +
     'Fetch the named base branch and merge or rebase your PR branch onto its current tip; resolve conflicts preserving the PR intent. ' +
     'Do not push new work onto a known-DIRTY head before repairing it, and never rewrite someone else\'s branch. ' +
     'Reply on each repaired PR with a short hive-base-moved note naming the base commit. ' +

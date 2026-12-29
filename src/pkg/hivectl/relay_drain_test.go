@@ -154,6 +154,11 @@ func TestInstanceRelayStatusReportsDrain(t *testing.T) {
 			status: `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","subscriptions":[{"readiness":"connected"}],"current_task":null,"idle_reason":null,"drain":true}`,
 			state:  RelayStateIdle, reason: "drained",
 		},
+		{
+			name:   "a drained relay still running a review round is draining",
+			status: `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","subscriptions":[{"readiness":"connected"}],"current_task":null,"tasks":[{"id":"pr-review-1","role":"review_round","state":"running"}],"idle_reason":null,"drain":true}`,
+			state:  RelayStateDraining, reason: "drain_requested",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()

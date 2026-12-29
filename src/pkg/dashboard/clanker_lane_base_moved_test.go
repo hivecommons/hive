@@ -178,3 +178,28 @@ func TestABaseMoveRightAfterTheReportIsNotMissed(t *testing.T) {
 		t.Fatal("a base move before the first read after the report opened no offer")
 	}
 }
+
+// native-queue-policy is often red on a merge commit for its own reasons. That
+// does not hold back the offer on a head where only needs-human keeps it red
+// (hivecommons/hive#28170).
+func TestTheLabelsOwnRedOnTheBaseHoldsBackNoOffer(t *testing.T) {
+	const heldBy = "native-queue-policy: Unhandled error: Error: #1 is held by label needs-human; not eligible for admission"
+	for message, want := range map[string]bool{heldBy: true, "native-queue-policy: DCO: failure on abc123": false} {
+		p := newBaseMovePR(t)
+		p.base += message[:26] // its own base branch
+		fixConn(p.hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+		status := minimalPayload()
+		status.Repos = []FrontendRepo{{Name: "r", Full: "org/r", OpenPrs: []any{FrontendPR{PullRequest: github.PullRequest{Repo: "org/r", Number: 1, Author: "alice",
+			HeadSHA: baseMoveHead, BaseRef: p.base, CIStatus: "failure", Labels: []string{"needs-human"},
+			FailingChecks: []string{"unit", github.NativeQueuePolicyCheck}, CIFailureAnnotations: message}}}}}
+		p.srv.statusMu.Lock()
+		p.srv.status = status
+		p.srv.statusMu.Unlock()
+		p.tip("base1", github.NativeQueuePolicyCheck)
+		p.offered()
+		p.tip("base2", github.NativeQueuePolicyCheck)
+		if got := p.offered(); got != want {
+			t.Errorf("%s: offered = %v, want %v", message, got, want)
+		}
+	}
+}
