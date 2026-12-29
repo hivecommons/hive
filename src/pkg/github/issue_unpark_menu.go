@@ -3,6 +3,7 @@ package github
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -94,7 +95,7 @@ type unparkMenu struct {
 	numberedOptionText map[string]string
 	// workerOptions are the labels ("A"…"F") of the options a contributor
 	// worker's own comment offers when neither the park text nor the numbered
-	// fallback has any (hivecommons/hive#27810) — the weakest source: agent
+	// fallback offers a choice (hivecommons/hive#27810) — the weakest source: agent
 	// prose under a person's login, never quoted into hive-authored text and
 	// named by label alone in a decision. workerRecommended is the option the
 	// worker's own recommendation names; workerOptionText its list-line
@@ -155,29 +156,30 @@ func (v *unparkLaterVoice) differsFrom(m unparkMenu) bool {
 
 // parkOptionLabels are the option labels the park text offers: the lettered
 // options when it lists any, else the numbered ones (the
-// IssueDecisionOptions fallback for parks without lettered options), else a
-// contributor worker's own (the second fallback, hivecommons/hive#27810).
+// IssueDecisionOptions fallback for parks without lettered options). A
+// contributor worker's own (the second fallback, hivecommons/hive#27810) are
+// read only when the park text offers no choice, so they come first here: a
+// park naming a single lettered option does not hide them.
 func (m unparkMenu) parkOptionLabels() []string {
+	if len(m.workerOptions) > 0 {
+		return m.workerOptions
+	}
 	if len(m.options) > 0 {
 		return m.options
 	}
-	if len(m.numberedOptions) > 0 {
-		return m.numberedOptions
-	}
-	return m.workerOptions
+	return m.numberedOptions
 }
 
-// parkRecommended is the option label the park text recommends: the lettered
-// recommendation when it lists lettered options, else the numbered one, else
-// the one a contributor worker's own recommendation names.
+// parkRecommended is the option label recommended for parkOptionLabels, from
+// the same source.
 func (m unparkMenu) parkRecommended() string {
+	if len(m.workerOptions) > 0 {
+		return m.workerRecommended
+	}
 	if len(m.options) > 0 {
 		return m.recommended
 	}
-	if len(m.numberedOptions) > 0 {
-		return m.numberedRecommended
-	}
-	return m.workerRecommended
+	return m.numberedRecommended
 }
 
 // sameUnparkOptionLabels reports whether a and b list the same option labels.
@@ -397,12 +399,13 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 	}
 	m.recommended = unparkRecommendedOption(recommendationSource, m.options)
 	m.ownerStep = ownerStep
-	if len(m.options) == 0 {
+	if len(m.options) < 2 {
 		// The numbered fallback, as IssueDecisionOptions reads it: without
 		// it the later-voice comparison would be lettered-only and "Let
 		// hive decide" would keep approving an outdated recommendation on a
 		// numbered park (hivecommons/hive#26502).
-		if src, _, at := c.numberedParkSource(issueBody, comments); src != "" {
+		src, _, at := c.numberedParkSource(issueBody, comments)
+		if len(m.options) == 0 && src != "" {
 			if opts := numberedDecisionOptions(src); len(opts) >= 2 {
 				m.numberedOptions = numberedOptionLabels(src)
 				m.numberedRecommended = numberedRecommendedOption(src, opts)
@@ -420,7 +423,7 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 				readAt = at
 			}
 		}
-		if len(m.numberedOptions) == 0 {
+		if src == "" {
 			// The worker fallback (hivecommons/hive#27810): a contributor
 			// worker's own comment asked with options neither the body nor
 			// the hive's own text offers. It is not park text — the notice
@@ -432,6 +435,11 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 				if at > readAt {
 					readAt = at
 				}
+				// The worker's own comments are the ask, never a later
+				// voice that could mask a person's disagreement with it.
+				laterCandidates = slices.DeleteFunc(laterCandidates, func(cand unparkLaterCandidate) bool {
+					return c.workerDecisionComment(comments[cand.index])
+				})
 			}
 		}
 	}
@@ -472,7 +480,7 @@ func laterVoiceFrom(candidates []unparkLaterCandidate, readAt int, m unparkMenu)
 		// longer works, so I recommend B" recommends B, not the first
 		// offered letter on the line.
 		if unparkMentionsRecommendation(cand.body) {
-			if v.recommended = unparkRecommendedOptionOnPhrase(cand.body, append(append([]string(nil), m.options...), cand.letters...)); v.recommended == "" {
+			if v.recommended = unparkRecommendedOptionOnPhrase(cand.body, slices.Concat(m.options, m.workerOptions, cand.letters)); v.recommended == "" {
 				offered := append(append([]string(nil), m.numberedOptions...), cand.numbers...)
 				v.recommended = numberedRecommendedOptionLabel(cand.body, offered)
 			}
@@ -848,12 +856,12 @@ func unparkMentionsRecommendation(text string) bool {
 	return strings.Contains(strings.ToLower(text), "recommend")
 }
 
-// unparkRecommendationParenRE names a parenthesized lettered option on a
-// recommendation line: "Recommended: (c)", "**Recommended: (b)**". The
-// parenthesis makes the letter a reference to a listed option, so a
-// lowercase "(c)" reads where a bare lowercase word never would — a worker
-// writes "Recommended: (c)" (hivecommons/hive#27810).
-var unparkRecommendationParenRE = regexp.MustCompile(`(?i)\(([a-f])\)`)
+// unparkParenLetterRE is one parenthesized lettered option, "(a)" or "(B)",
+// in an inline enumeration or on a recommendation line. The parenthesis makes
+// the letter a reference to a listed option, so a lowercase "(c)" reads where
+// a bare lowercase word never would — a worker writes "Recommended: (c)"
+// (hivecommons/hive#27810).
+var unparkParenLetterRE = regexp.MustCompile(`(?i)\(([a-f])\)`)
 
 // unparkRecommendedOption returns the option letter named on the first line
 // of text that mentions a recommendation, e.g. "Recommendation: option A.",
@@ -871,12 +879,18 @@ func unparkRecommendedOption(text string, options []string) string {
 		if !unparkMentionsRecommendation(line) {
 			continue
 		}
+		// "Recommended: (c). A smaller change" names C, not the article.
+		if unparkParenLetterRE.MatchString(line) {
+			if letter := unparkRecommendedOptionOnPhrase(line, options); letter != "" {
+				return letter
+			}
+		}
 		for _, tok := range strings.FieldsFunc(line, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 			if offered[tok] {
 				return tok
 			}
 		}
-		for _, m := range unparkRecommendationParenRE.FindAllStringSubmatch(line, -1) {
+		for _, m := range unparkParenLetterRE.FindAllStringSubmatch(line, -1) {
 			if letter := strings.ToUpper(m[1]); offered[letter] {
 				return letter
 			}
@@ -921,6 +935,8 @@ func unparkRecommendedOptionOnPhrase(text string, options []string) string {
 		if !unparkMentionsRecommendation(line) {
 			continue
 		}
+		// "I recommend (b)" names B the way "I recommend B" does.
+		line = unparkParenLetterRE.ReplaceAllStringFunc(line, func(s string) string { return strings.ToUpper(s[1:2]) })
 		matches := unparkRecommendationLetterRE.FindAllStringSubmatchIndex(line, -1)
 		for _, m := range matches {
 			if m[4] >= 0 && offered[line[m[4]:m[5]]] {

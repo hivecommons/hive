@@ -90,6 +90,7 @@ func TestUnparkRecommendedOptionReadsParenthesisedLetter(t *testing.T) {
 		"Recommended: (b), because it is smaller":                           "B",
 		"I recommend option A (and (a) too)":                                "A",
 		"Recommendation: (d) is not offered":                                "",
+		"Recommended: (c). A smaller change.":                               "C",
 		"I recommend a pause":                                               "",
 	} {
 		if got := unparkRecommendedOption(text, options); got != want {

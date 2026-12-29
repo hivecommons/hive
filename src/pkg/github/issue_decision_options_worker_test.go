@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -86,6 +87,73 @@ func TestIssueDecisionOptionsReadsAWorkersAsk(t *testing.T) {
 	}
 	if !strings.Contains(d.Text, "option C") {
 		t.Fatalf("decision text %q must name option C", d.Text)
+	}
+}
+
+// A disagreement posted after the worker's ask stays visible: neither a
+// status comment that only mentions a recommendation nor the worker's own
+// repeat of it moves the ask past that disagreement or masks it.
+func TestIssueDecisionWorkerAskKeepsALaterDisagreement(t *testing.T) {
+	c := menuTestClient()
+	person := &gh.User{Login: gh.Ptr("someone")}
+	trailer := "\n\n-- hive: backend=copilot model=claude-opus-5.6 effort=medium\n"
+	for name, followUp := range map[string]string{
+		"status ping":     "Waiting on a recommendation. A reply from the owner would unblock this." + trailer,
+		"worker restates": "I still recommend (c)." + trailer,
+	} {
+		for _, disagreement := range []string{"I recommend option B.", "I recommend (b) instead."} {
+			comments := []*gh.IssueComment{
+				writeComment("Danathar", "COLLABORATOR", forager137WorkerAsk),
+				writeComment("clubanderson", "MEMBER", disagreement),
+				writeComment("Danathar", "COLLABORATOR", followUp),
+			}
+			if opts, rec := c.IssueDecisionOptions(forager137Body, person, comments); optionLabels(opts) != "A,B,C" || rec != "C" {
+				t.Errorf("%s: options = %+v rec=%q, want A,B,C recommending C", name, opts, rec)
+			}
+			if note := c.IssueDecisionConflictNote(forager137Body, person, comments); !strings.Contains(note, "recommends option B") {
+				t.Errorf("%s after %q: conflict note = %q, want the B disagreement", name, disagreement, note)
+			}
+		}
+	}
+}
+
+// A park naming a single lettered option offers no choice, so the worker's
+// ask is still read; a withdrawn park takes the earlier ask with it.
+func TestIssueDecisionWorkerAskAfterHiveText(t *testing.T) {
+	c := menuTestClient()
+	person := &gh.User{Login: gh.Ptr("someone")}
+	ask := writeComment("Danathar", "COLLABORATOR", forager137WorkerAsk)
+
+	opts, rec := c.IssueDecisionOptions(forager137Body, person, []*gh.IssueComment{
+		ghComment("hive[bot]", "Option A: keep the bundles."), ask,
+	})
+	if optionLabels(opts) != "A,B,C" || rec != "C" {
+		t.Errorf("one-option park: options = %+v rec=%q, want the worker's A,B,C recommending C", opts, rec)
+	}
+
+	if opts, _ := c.IssueDecisionOptions(forager137Body, person, []*gh.IssueComment{
+		ask, ghComment("hive[bot]", parkWithdrawnMarker("scanner")),
+	}); opts != nil {
+		t.Errorf("withdrawn park kept the worker's options: %+v", opts)
+	}
+}
+
+// The closed-PR caution reaches the notice when the recommended option is a
+// worker's (hivecommons/hive#26502).
+func TestSweepUnparkNoticeNamesClosedPRInWorkerAsk(t *testing.T) {
+	ask := "(a) Merge alongside PR #642.\n(b) Document only.\n\nRecommended: (a).\n\n-- hive: backend=copilot model=claude-opus-5.6 effort=medium\n"
+	issue := parkedIssue(36, unparkWireComment{ID: 1, Body: ask, User: wireUser{Login: "Danathar"}, AuthorAssociation: "COLLABORATOR"})
+	issue.Body = forager137Body
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, nil)
+	rec.register(unparkWireIssue{Number: 642, State: "closed", PullRequest: &unparkWirePRLink{URL: "https://example.com/pull/642"}})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	c.SetAppBotLogin("hive[bot]")
+
+	if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if joined := strings.Join(rec.posted[36], "\n"); !strings.Contains(joined, "the recommended option names PR #642, which is closed") {
+		t.Fatalf("notice must name the closed PR from the worker's option, got %v", rec.posted[36])
 	}
 }
 

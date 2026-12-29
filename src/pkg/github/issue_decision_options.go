@@ -72,32 +72,35 @@ func (c *Client) workerDecisionComment(cm *gh.IssueComment) bool {
 // workerDecisionAsk reads the ask a contributor worker stated in its own
 // comments (hivecommons/hive#27810, the forager#137 shape): the options of
 // the newest worker comment that offers any, the recommendation of the
-// newest one that states one (they may be different comments), and at the
-// index of the newest worker comment read, -1 when the worker asked
+// newest one that names one of them (they may be different comments), and at
+// the index of the comment the options came from, -1 when the worker asked
 // nothing, so the later-voice comparison does not count comments read with
-// the ask as coming after it. A worker's comment is not park text — the
+// the ask as coming after it. Only options move at, so a later status
+// comment cannot hide a disagreement posted after the ask. A withdrawn park
+// takes the earlier ask with it. A worker's comment is not park text — the
 // notice keeps quoting the park's own words — and its options carry no
 // trust: they are agent prose under a person's login.
 func (c *Client) workerDecisionAsk(comments []*gh.IssueComment) (labels []string, texts map[string]string, recommended string, at int) {
 	at = -1
-	optionsSrc, recommendationSrc := "", ""
+	withdrawnAt := -1
 	for i, cm := range comments {
+		if cm != nil && c.isHiveAccount(cm.GetUser()) && strings.Contains(cm.GetBody(), parkWithdrawnMarkerPrefix) {
+			labels, texts, at, withdrawnAt = nil, nil, -1, i
+			continue
+		}
 		if !c.workerDecisionComment(cm) {
 			continue
 		}
-		body := cm.GetBody()
-		if l, t := workerCommentOptions(body); len(l) >= 2 {
-			optionsSrc, labels, texts, at = body, l, t, i
-		}
-		if unparkMentionsRecommendation(body) {
-			recommendationSrc, at = body, i
+		if l, t := workerCommentOptions(cm.GetBody()); len(l) >= 2 {
+			labels, texts, at = l, t, i
 		}
 	}
-	if optionsSrc == "" {
-		return nil, nil, "", -1
-	}
-	if recommendationSrc != "" {
-		recommended = unparkRecommendedOption(recommendationSrc, labels)
+	for i := len(comments) - 1; i > withdrawnAt && recommended == ""; i-- {
+		if c.workerDecisionComment(comments[i]) {
+			// Anchored on the phrase: in free agent prose the article in
+			// "waiting on a recommendation. A reply…" is not option A.
+			recommended = unparkRecommendedOptionOnPhrase(comments[i].GetBody(), labels)
+		}
 	}
 	return labels, texts, recommended, at
 }
@@ -115,10 +118,6 @@ func workerCommentOptions(body string) (labels []string, texts map[string]string
 	return parenEnumeratedOptions(body), nil
 }
 
-// parenEnumOptionRE is one parenthesized letter in an inline option
-// enumeration: "(a)", "(B)".
-var parenEnumOptionRE = regexp.MustCompile(`\(([a-fA-F])\)`)
-
 // parenEnumeratedOptions reads parenthesized lettered options enumerated
 // inline on one line that offers them as alternatives: "The options are (a),
 // (b) and (c)", "pick one: (A) keep it, (B) drop it, or (C) defer it"
@@ -131,7 +130,7 @@ func parenEnumeratedOptions(text string) []string {
 			continue
 		}
 		var labels []string
-		for _, m := range parenEnumOptionRE.FindAllStringSubmatch(line, -1) {
+		for _, m := range unparkParenLetterRE.FindAllStringSubmatch(line, -1) {
 			if letter := strings.ToUpper(m[1]); letter == string(rune('A'+len(labels))) { // #nosec G115 -- len(labels) counts letters parsed from one line; the rune is only compared with the captured letter
 				labels = append(labels, letter)
 			}
