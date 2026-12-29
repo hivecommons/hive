@@ -173,18 +173,62 @@ clanker_broker_enter() {
   clanker_broker_task_env
 }
 
+# clanker_broker_in_cluster_url URL - true when URL names a Service the way
+# bin/clanker-brokered-k8s.sh writes it: http://<name>.<namespace>.svc, with
+# an optional .cluster.local and port.
+clanker_broker_in_cluster_url() {
+  local label='[a-z0-9]([-a-z0-9]*[a-z0-9])?'
+  local shape="^http://${label}\\.${label}\\.svc(\\.cluster\\.local)?(:[0-9]+)?\$"
+  [[ "$1" =~ $shape ]]
+}
+
+# clanker_broker_isolation_checked runs the egress probe in this pod until it
+# passes once in this process, so an unenforced NetworkPolicy is found by
+# attempt. On failure it returns 1 with the reason in
+# CLANKER_BROKER_ISOLATION_FAILURE; the next turn tries again (a policy can
+# take a moment to apply to a new pod). The result is reset on source and
+# never read from the environment.
+CLANKER_BROKER_PROBE="$(dirname "${BASH_SOURCE[0]}")/clanker-egress-probe.js"
+CLANKER_BROKER_ISOLATION_OK=0
+CLANKER_BROKER_ISOLATION_FAILURE=""
+clanker_broker_isolation_checked() {
+  local out
+  [[ "$CLANKER_BROKER_ISOLATION_OK" != "1" ]] || return 0
+  if out="$(node "$CLANKER_BROKER_PROBE" --broker "$(clanker_broker_url)" </dev/null 2>&1)"; then
+    CLANKER_BROKER_ISOLATION_OK=1
+    return 0
+  fi
+  CLANKER_BROKER_ISOLATION_FAILURE="$(grep -m1 '^FAIL: ' <<<"$out" || true)"
+  : "${CLANKER_BROKER_ISOLATION_FAILURE:=the probe did not run}"
+  return 1
+}
+
 # clanker_broker_agent_args BIN - fill CLANKER_BROKER_AGENT_ARGS with the flags
 # the DEFAULT agent command needs in a generated task pod. A one-shot claude
 # turn cannot ask anyone for a tool permission: without these it is denied the
 # hive commands, git and curl, and ends with no verdict (seen live, #26332).
-# Only the generated manifests set HIVE_CLANKER_AGENT_FULL_ACCESS=1: there the
-# pod is the boundary (no credential, no route but the broker). A broker URL
-# set by hand on a host gives no such boundary, so it changes nothing.
+# The generated manifests set HIVE_CLANKER_AGENT_FULL_ACCESS=1, but the
+# variable alone is not enough: the pod is the boundary, so the broker must be
+# an in-cluster Service, this must be a pod (the kubelet sets
+# KUBERNETES_SERVICE_HOST even with enableServiceLinks: false), and the egress
+# probe must have passed here. Anything else keeps the prompts and says why.
 CLANKER_BROKER_AGENT_ARGS=()
 clanker_broker_agent_args() {
+  local why=""
   CLANKER_BROKER_AGENT_ARGS=()
   clanker_broker_enabled || return 0
   [[ "${HIVE_CLANKER_AGENT_FULL_ACCESS:-}" == "1" && "$(basename "$1")" == "claude" ]] || return 0
+  if ! clanker_broker_in_cluster_url "$(clanker_broker_url)"; then
+    why="HIVE_CLANKER_BROKER_URL is not an in-cluster service address (http://<name>.<namespace>.svc)"
+  elif [[ -z "${KUBERNETES_SERVICE_HOST:-}" ]]; then
+    why="this process is not in a Kubernetes pod (KUBERNETES_SERVICE_HOST is not set)"
+  elif ! clanker_broker_isolation_checked; then
+    why="the egress probe did not pass in this pod ($CLANKER_BROKER_ISOLATION_FAILURE)"
+  fi
+  if [[ -n "$why" ]]; then
+    echo "clanker-broker: HIVE_CLANKER_AGENT_FULL_ACCESS=1 is ignored, the agent keeps its permission prompts: $why" >&2
+    return 0
+  fi
   # shellcheck disable=SC2034 # consumed by the entry points that source this library
   CLANKER_BROKER_AGENT_ARGS=(--dangerously-skip-permissions --permission-mode bypassPermissions)
 }
