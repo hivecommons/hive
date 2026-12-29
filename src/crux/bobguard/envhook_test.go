@@ -47,7 +47,7 @@ func TestWithoutGuardHookRemovesOnlyHivesEntry(t *testing.T) {
 	only := map[string]any{"hooks": map[string]any{
 		preToolUseEvent: []any{map[string]any{"hooks": []any{map[string]any{"command": EnvHookCommand("/bin/"+GuardBinaryName, "X")}}}},
 	}}
-	got := WithoutGuardHook(only)
+	got = WithoutGuardHook(only)
 	if _, present := got["hooks"]; present {
 		t.Errorf("empty hooks object must be removed, got %v", got)
 	}
