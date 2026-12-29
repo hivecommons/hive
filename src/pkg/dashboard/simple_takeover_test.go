@@ -142,6 +142,31 @@ func TestTakeoverStopsWhereAPersonHasToAct(t *testing.T) {
 	}
 }
 
+// A worker that reported it cannot push is not the one that takes over
+// (hivecommons/hive#28233), also when another report came after its own.
+func TestATakeoverIsNotForTheWorkerThatCannotPush(t *testing.T) {
+	for _, later := range []string{"", clankerLaneOutcomeUnmoved} {
+		s, it, key := simpleTakeoverServer(t, &stallFallbackGH{})
+		claims, now := s.clankerLaneClaims(), time.Now()
+		claims.recordNoWork(it.Repo, it.Number, clankerLaneNoWork{HeadSHA: it.Head, Outcome: clankerLaneOutcomeNotWritable, Holder: "bob#1"})
+		if later != "" {
+			claims.recordNoWork(it.Repo, it.Number, clankerLaneNoWork{HeadSHA: it.Head, Outcome: later})
+		}
+		s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, now)
+		if v := s.simpleReworkLaneVerdict(it, claims); !v.admitted {
+			t.Fatalf("later report %q: verdict = %+v, want on offer to the others", later, v)
+		}
+		if s.ownCannotPushRefusal(it.Repo, it.Number, it.Head, "bob") == "" || s.ownCannotPushRefusal(it.Repo, it.Number, it.Head, "alice") != "" {
+			t.Fatalf("later report %q: want bob refused and alice not", later)
+		}
+		// The next round moves nothing either: the owner is asked.
+		spendTurns(s, key, it.Head, now.Add(time.Minute))
+		if v := s.simpleReworkLaneVerdict(it, claims); v.admitted || v.takeover != takeoverNone {
+			t.Fatalf("later report %q: after the second round = %+v, want the question", later, v)
+		}
+	}
+}
+
 // No worker may push to the fork, so the hive asks its adoption engine to open
 // its own pull request, and asks the owner only when nothing came of that.
 func TestAForkNobodyMayPushToIsTakenOverByTheHive(t *testing.T) {

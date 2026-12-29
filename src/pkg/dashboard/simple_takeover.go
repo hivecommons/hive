@@ -180,7 +180,7 @@ func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec cl
 			s.deps.SweepNudge(repo, it.Number)
 		}
 	} else {
-		s.clankerLaneClaims().liftNoWork(repo, it.Number, rec)
+		s.clankerLaneClaims().takeOverNoWork(repo, it.Number, rec)
 	}
 	if s.audit != nil {
 		s.audit.LogRecord(s.delegateHiveID(), auditAutoAction, auditDetail("repo", repo, "number", strconv.Itoa(it.Number), "head", it.Head,
@@ -189,6 +189,21 @@ func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec cl
 	s.invalidateStageTrackerCache()
 	s.logger.Info("simple workflow: abandoned pull request taken over", "repo", repo, "number", it.Number, "head", it.Head, "what", what, "after", rec.Outcome, "count", count, "max", s.prTakeoverLimit())
 	return true
+}
+
+// takeOverNoWork answers rec with a takeover by other workers. The logins that
+// reported they cannot push the head are kept, so it goes to another one
+// (hivecommons/hive#28233); without any the report is simply gone.
+func (st *clankerLaneClaimStore) takeOverNoWork(repo string, number int, rec clankerLaneNoWork) {
+	st.changeNoWork(repo, number, rec, func(key string, cur clankerLaneNoWork) {
+		logins := cur.cannotPushLogins()
+		if len(logins) == 0 {
+			delete(st.noWork, key)
+			return
+		}
+		st.noWork[key] = clankerLaneNoWork{HeadSHA: cur.HeadSHA, At: cur.At, Outcome: clankerLaneOutcomeNotWritable,
+			Holder: logins[len(logins)-1], EarlierCannotPush: logins[:len(logins)-1], TakenOver: true}
+	})
 }
 
 // requestForkTakeover puts the adoption request on repo#number that Adopt now
