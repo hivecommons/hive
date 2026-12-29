@@ -10954,6 +10954,9 @@ function preemptedTaskLabel(task) {
 // preemptingFixProgressFrame is the task_progress for a fix preempting the
 // primary. It names the fix's own task: the primary's reports do not cover it,
 // and after a reconnect only this frame tells the hub about it (#27941).
+// The model fields headlessProgressFrame sends are left out on purpose: the hub
+// reads none from a fix that is not its current task, and modelsUsedFields()
+// counts from the primary's start.
 function preemptingFixProgressFrame(task) {
   return {
     type: 'task_progress',
