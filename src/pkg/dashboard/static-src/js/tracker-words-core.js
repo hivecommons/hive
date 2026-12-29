@@ -993,8 +993,15 @@
       const mt = rt.mt;
       const files = Array.isArray(mt.overlap_files) ? mt.overlap_files.filter(Boolean) : [];
       const tip = stageTrackerTrainLines(item.kind === 'pr' ? item : { merge_train: mt }, true).join('\n');
-      return `<div class="ham-train-head${stageTrackerTrainAccentClass(idx)}" data-ham-train="${esc(stageTrackerTrainKey(item))}" role="row" title="${esc(tip)}">
-        <span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon')} ${esc(stageTrackerTrainHeaderText(mt, shown, where))}</span>${files.length ? `<span class="ham-train-files">overlapping: ${esc(files.join(', '))}</span>` : ''}
+      const icon = stageTrackerTrainIconHtml('ham-train-icon'), text = stageTrackerTrainHeaderText(mt, shown, where);
+      // The pill owns the shared-files popover where the server compared the
+      // train; the row's own hover then steps aside.
+      const m = typeof stageTrackerMergeTrainMode === 'function' ? stageTrackerMergeTrainMode(item.repo, stageTrackerTrainBase(item, mt.id)) : null;
+      const pop = m && stageTrackerMergeTrainOverlap(m, mt.id);
+      const chip = pop ? stageTrackerMergeTrainPillHtml({ key: stageTrackerMergeTrainKey(m, mt.id), text, label: [stageTrackerMergeTrainLabel(m, text, mt.id)].concat(tip.split('\n')).join(', '), spark: '', link: '' }, icon)
+        : `<span class="ham-train-chip">${icon} ${esc(text)}</span>`;
+      return `<div class="ham-train-head${stageTrackerTrainAccentClass(idx)}" data-ham-train="${esc(stageTrackerTrainKey(item))}" role="row"${pop ? '' : ` title="${esc(tip)}"`}>
+        ${chip}${files.length ? `<span class="ham-train-files">overlapping: ${esc(files.join(', '))}</span>` : ''}
       </div>`;
     }
     // Row classes for a train member: the rail, whether it leads / ends

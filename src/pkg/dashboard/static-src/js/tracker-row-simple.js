@@ -554,15 +554,20 @@
     // group (tracker-preparation.js). size, front and place come from one list
     // of the members the train has now, so the header counts the places the
     // rows show and names the one marked 1st. place is 1-based, 0 unknown.
+    // The header is keyed by the train's own repository and base: the first
+    // row is often an issue, which has no base (hivecommons/hive#27841).
     function stageTrackerSimpleTrain(item, stages) {
       const rt = stageTrackerRowTrain(item);
-      if (rt) return { key: stageTrackerTrainKey(item), size: Number(rt.mt.size) || 0, front: Number((rt.mt.members || [])[0] || rt.mt.front) || 0, place: Number(rt.mt.position) || 0 };
+      if (rt) return { key: stageTrackerTrainKey(item), size: Number(rt.mt.size) || 0, front: Number((rt.mt.members || [])[0] || rt.mt.front) || 0, place: Number(rt.mt.position) || 0,
+        repo: item.repo, base: '', train: String(rt.mt.id || '') };
       const info = stageTrackerPreparationRowInfo(item, stages);
       if (!info) return { key: '', size: 0, front: 0, place: 0 };
       // Tickets that expired or whose PR closed are not in group.members; one
       // whose PR this payload does not carry has no row to be counted with.
-      const riders = _stageTrackerPreparationInline[info.groupIndex].members.filter(m => m.row);
-      return { key: 'preparation:' + info.groupIndex, size: riders.length, front: Number(riders[0].ticket.number), place: riders.indexOf(info.members[0]) + 1 };
+      const group = _stageTrackerPreparationInline[info.groupIndex];
+      const riders = group.members.filter(m => m.row);
+      return { key: 'preparation:' + info.groupIndex, size: riders.length, front: Number(riders[0].ticket.number), place: riders.indexOf(info.members[0]) + 1,
+        repo: group.queue.repo, base: group.queue.base_ref, train: '' };
     }
     // Rows with one header line above each run of train members. rowOf draws
     // entry i; its third argument is the rail class for a member.
@@ -580,11 +585,11 @@
           // The header always names how the train merges
           // (stageTrackerMergeTrainHead, hivecommons/hive#27656).
           const it = e && e.group ? e.item : e;
-          const more = stageTrackerSimpleSlotWaiters(entries, trains, it);
+          const more = stageTrackerSimpleSlotWaiters(entries, trains, { repo: it && it.repo, base_ref: t.base || it && it.base_ref });
           const rest = t.size + ' PRs · front #' + t.front + (more ? ' · ' + more + ' more waiting for a refresh slot' : '');
           const icon = stageTrackerTrainIconHtml('ham-train-icon');
           const pill = typeof stageTrackerMergeTrainHead === 'function'
-            ? stageTrackerMergeTrainPillHtml(stageTrackerMergeTrainHead(it && it.repo, it && it.base_ref, rest), icon)
+            ? stageTrackerMergeTrainPillHtml(stageTrackerMergeTrainHead(t.repo, t.base || stageTrackerTrainBase(it, t.train), rest, t.train), icon)
             : `<span class="ham-train-chip">${icon} ${esc('Merge train · ' + rest)}</span>`;
           out.push({ key: 'simple-train:' + t.key + ':' + runs[t.key], html: `<div class="ham-train-head" role="row">${pill}</div>` });
         }

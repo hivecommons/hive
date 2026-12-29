@@ -41,6 +41,10 @@ type StageTrackerPreparationQueue struct {
 	Message    string                    `json:"message,omitempty"`
 	Owner      *StageTrackerPreparation  `json:"owner,omitempty"`
 	Waiting    []StageTrackerPreparation `json:"waiting,omitempty"`
+	// Train is the merge train the page draws for the base: the tickets whose
+	// pull request waits to merge, front first (stageTrackerLineMembers). A
+	// ticket whose checks still run, or are red, is not in it.
+	Train []int `json:"train"`
 	// history is the train's length over time as the engine sampled it; the
 	// merge train mode of the base carries it (stage_tracker_merge_train_history.go).
 	history []automerge.TrainLengthSample

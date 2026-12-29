@@ -884,7 +884,6 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	})
 	resp.MergeTrainModes = s.stageTrackerMergeTrainModes(resp.Items)
 	stageTrackerAttachTrainHistory(resp.MergeTrainModes, resp.BasePreparation, resp.Merged24h, now)
-	stageTrackerAttachTrainOverlap(resp.MergeTrainModes, resp.BasePreparation, resp.Items, s.trainSharedFilesSource(), qualifyRepo)
 	unclaimedPRs := s.stageTrackerLinkUnclaimedPRs(resp.Items, qualifyRepo)
 	stageTrackerResolveLinkedPRs(resp.Items, func(repo string, number int) bool {
 		return prOpen(repo, number) || unclaimedPRs[repo+"#"+strconv.Itoa(number)]
@@ -915,6 +914,8 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveMergeBlockers(resp.Items)
 	s.stageTrackerApplyWork(resp.Items, status, now)
 	s.stageTrackerApplyConsistency(&resp)
+	// On the settled rows: who is drawn in a train follows what each row says.
+	stageTrackerSettleTrains(resp.MergeTrainModes, resp.BasePreparation, resp.Items, s.trainSharedFilesSource(), qualifyRepo)
 	s.stageTrackerLogMergeQueueBlockers(resp.Items)
 	resp.People = stageTrackerPeople(resp.Items, s.mergedLedger().Since(now.Add(-mergedLedgerRetention), now), isClankerOwner, now)
 	// Identity facts (relay id, tier, live role/admission, current load) are

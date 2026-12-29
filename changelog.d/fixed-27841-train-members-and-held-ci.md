@@ -1,0 +1,1 @@
+- A merge train on the Activity Monitor now holds only pull requests that wait to merge, and its hover lists the files exactly those pull requests share; a pull request whose CI GitHub holds for approval reads "CI · held", and the hive starts it itself for a trusted author or asks with an "Allow CI to run" button (#27841).

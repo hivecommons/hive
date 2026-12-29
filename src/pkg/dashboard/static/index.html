@@ -27349,8 +27349,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const mt = rt.mt;
       const files = Array.isArray(mt.overlap_files) ? mt.overlap_files.filter(Boolean) : [];
       const tip = stageTrackerTrainLines(item.kind === 'pr' ? item : { merge_train: mt }, true).join('\n');
-      return `<div class="ham-train-head${stageTrackerTrainAccentClass(idx)}" data-ham-train="${esc(stageTrackerTrainKey(item))}" role="row" title="${esc(tip)}">
-        <span class="ham-train-chip">${stageTrackerTrainIconHtml('ham-train-icon')} ${esc(stageTrackerTrainHeaderText(mt, shown, where))}</span>${files.length ? `<span class="ham-train-files">overlapping: ${esc(files.join(', '))}</span>` : ''}
+      const icon = stageTrackerTrainIconHtml('ham-train-icon'), text = stageTrackerTrainHeaderText(mt, shown, where);
+      // The pill owns the shared-files popover where the server compared the
+      // train; the row's own hover then steps aside.
+      const m = typeof stageTrackerMergeTrainMode === 'function' ? stageTrackerMergeTrainMode(item.repo, stageTrackerTrainBase(item, mt.id)) : null;
+      const pop = m && stageTrackerMergeTrainOverlap(m, mt.id);
+      const chip = pop ? stageTrackerMergeTrainPillHtml({ key: stageTrackerMergeTrainKey(m, mt.id), text, label: [stageTrackerMergeTrainLabel(m, text, mt.id)].concat(tip.split('\n')).join(', '), spark: '', link: '' }, icon)
+        : `<span class="ham-train-chip">${icon} ${esc(text)}</span>`;
+      return `<div class="ham-train-head${stageTrackerTrainAccentClass(idx)}" data-ham-train="${esc(stageTrackerTrainKey(item))}" role="row"${pop ? '' : ` title="${esc(tip)}"`}>
+        ${chip}${files.length ? `<span class="ham-train-files">overlapping: ${esc(files.join(', '))}</span>` : ''}
       </div>`;
     }
     // Row classes for a train member: the rail, whether it leads / ends
@@ -33636,15 +33643,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // group (tracker-preparation.js). size, front and place come from one list
     // of the members the train has now, so the header counts the places the
     // rows show and names the one marked 1st. place is 1-based, 0 unknown.
+    // The header is keyed by the train's own repository and base: the first
+    // row is often an issue, which has no base (hivecommons/hive#27841).
     function stageTrackerSimpleTrain(item, stages) {
       const rt = stageTrackerRowTrain(item);
-      if (rt) return { key: stageTrackerTrainKey(item), size: Number(rt.mt.size) || 0, front: Number((rt.mt.members || [])[0] || rt.mt.front) || 0, place: Number(rt.mt.position) || 0 };
+      if (rt) return { key: stageTrackerTrainKey(item), size: Number(rt.mt.size) || 0, front: Number((rt.mt.members || [])[0] || rt.mt.front) || 0, place: Number(rt.mt.position) || 0,
+        repo: item.repo, base: '', train: String(rt.mt.id || '') };
       const info = stageTrackerPreparationRowInfo(item, stages);
       if (!info) return { key: '', size: 0, front: 0, place: 0 };
       // Tickets that expired or whose PR closed are not in group.members; one
       // whose PR this payload does not carry has no row to be counted with.
-      const riders = _stageTrackerPreparationInline[info.groupIndex].members.filter(m => m.row);
-      return { key: 'preparation:' + info.groupIndex, size: riders.length, front: Number(riders[0].ticket.number), place: riders.indexOf(info.members[0]) + 1 };
+      const group = _stageTrackerPreparationInline[info.groupIndex];
+      const riders = group.members.filter(m => m.row);
+      return { key: 'preparation:' + info.groupIndex, size: riders.length, front: Number(riders[0].ticket.number), place: riders.indexOf(info.members[0]) + 1,
+        repo: group.queue.repo, base: group.queue.base_ref, train: '' };
     }
     // Rows with one header line above each run of train members. rowOf draws
     // entry i; its third argument is the rail class for a member.
@@ -33662,11 +33674,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // The header always names how the train merges
           // (stageTrackerMergeTrainHead, hivecommons/hive#27656).
           const it = e && e.group ? e.item : e;
-          const more = stageTrackerSimpleSlotWaiters(entries, trains, it);
+          const more = stageTrackerSimpleSlotWaiters(entries, trains, { repo: it && it.repo, base_ref: t.base || it && it.base_ref });
           const rest = t.size + ' PRs · front #' + t.front + (more ? ' · ' + more + ' more waiting for a refresh slot' : '');
           const icon = stageTrackerTrainIconHtml('ham-train-icon');
           const pill = typeof stageTrackerMergeTrainHead === 'function'
-            ? stageTrackerMergeTrainPillHtml(stageTrackerMergeTrainHead(it && it.repo, it && it.base_ref, rest), icon)
+            ? stageTrackerMergeTrainPillHtml(stageTrackerMergeTrainHead(t.repo, t.base || stageTrackerTrainBase(it, t.train), rest, t.train), icon)
             : `<span class="ham-train-chip">${icon} ${esc('Merge train · ' + rest)}</span>`;
           out.push({ key: 'simple-train:' + t.key + ':' + runs[t.key], html: `<div class="ham-train-head" role="row">${pill}</div>` });
         }
@@ -36729,34 +36741,62 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // that change it. Opening and closing it is tracker-train-pop.js; this
     // file only makes its words.
     const STAGE_TRACKER_TRAIN_POP_FILES = 30;
-    const STAGE_TRACKER_TRAIN_POP_NONE = 'No file is changed by more than one PR in this train.';
-    function stageTrackerMergeTrainKey(m) {
-      return String((m && m.repo) || '').toLowerCase() + '|' + String((m && m.base_ref) || '');
+    const STAGE_TRACKER_TRAIN_POP_NONE = 'These pull requests share no files.';
+    // train is the id of a train of overlapping pull requests; without it the
+    // key names the base's own line.
+    function stageTrackerMergeTrainKey(m, train) {
+      return String((m && m.repo) || '').toLowerCase() + '|' + String((m && m.base_ref) || '') + (train ? '|' + train : '');
+    }
+    // Pure: the base branch of a row's train; the train's id opens with it
+    // ("<base>#<front>") where the row is an issue.
+    function stageTrackerTrainBase(item, id) {
+      return item && item.kind === 'pr' && item.base_ref ? item.base_ref : String(id || '').replace(/#\d+$/, '');
+    }
+    // Pure: the shared files of the group a key names: the base's line, or one
+    // train on it. The server compared exactly the members it drew.
+    function stageTrackerMergeTrainOverlap(m, train) {
+      if (!train) return (m && m.overlap) || null;
+      const t = (m && Array.isArray(m.trains) ? m.trains : []).find(e => e && e.id === train);
+      return (t && t.overlap) || null;
+    }
+    // Pure: { m, train } behind a pill's key; m is null when no entry matches.
+    function stageTrackerMergeTrainByKey(key) {
+      for (const m of _stageTrackerMergeTrainModes) {
+        if (stageTrackerMergeTrainKey(m) === key) return { m, train: '' };
+        const t = (Array.isArray(m && m.trains) ? m.trains : []).find(e => e && stageTrackerMergeTrainKey(m, e.id) === key);
+        if (t) return { m, train: t.id };
+      }
+      return { m: null, train: '' };
     }
     // Pure: what a screen reader hears for the pill: the mode, the size of
     // the line, how many files more than one member changes, and the length
     // summary.
-    function stageTrackerMergeTrainLabel(m, text) {
-      const o = m && m.overlap;
+    function stageTrackerMergeTrainLabel(m, text, train) {
+      const o = stageTrackerMergeTrainOverlap(m, train);
       const parts = o ? ['Merge train', String(m.text || ''), Number(o.members) + ' pull requests', Number(o.total) + ' files changed by more than one pull request'] : [String(text || 'Merge train').replace(/ · /g, ', ')];
       if (m && m.history && m.history.alt) parts.push(String(m.history.alt));
       return parts.filter(Boolean).join(', ');
     }
-    // Pure: the popover's content for a mode entry.
-    function stageTrackerMergeTrainPopHtml(m) {
-      const h = m && m.history, o = m && m.overlap;
+    // Pure: the popover's content for a mode entry, or for one train on it.
+    function stageTrackerMergeTrainPopHtml(m, train) {
+      const h = m && m.history, o = stageTrackerMergeTrainOverlap(m, train);
       const top = h && (h.title || h.alt) ? `<div class="ham-train-pop-length">${esc(h.title || h.alt)}</div>` : '';
       let body;
       if (!o) {
-        body = `<div class="ham-train-pop-none">The files this train's pull requests share are not known here.</div>`;
+        body = '<div class="ham-train-pop-none">This train changed since the page loaded; its files come with the next refresh.</div>';
       } else {
         const files = (Array.isArray(o.files) ? o.files : []).filter(f => f && f.path).slice(0, STAGE_TRACKER_TRAIN_POP_FILES);
         const total = Math.max(Number(o.total) || 0, files.length);
         const rows = files.map(f => `<li><code class="ham-train-pop-path">${esc(f.path)}</code><span class="ham-train-pop-prs">${esc((Array.isArray(f.prs) ? f.prs : []).map(n => '#' + Number(n)).join(' '))}</span></li>`).join('');
-        body = `<div class="ham-train-pop-head">Files changed by more than one PR in this train (${total})</div>`
+        // A member the hive could not read is named with the reason; "share
+        // no files" is then said of the others only, if two are left.
+        const unread = (Array.isArray(o.unread) ? o.unread : []).filter(u => u && u.pr);
+        const read = Number(o.members) - unread.length;
+        const none = !unread.length ? STAGE_TRACKER_TRAIN_POP_NONE : read >= 2 ? 'The other ' + read + ' pull requests share no files.' : '';
+        body = `<div class="ham-train-pop-head">Files changed by more than one PR in this train (${total}${unread.length ? ' known' : ''})</div>`
           + (total ? `<ul class="ham-train-pop-files">${rows}</ul>` + (total > files.length ? `<div class="ham-train-pop-more">and ${total - files.length} more</div>` : '')
-            : `<div class="ham-train-pop-none">${esc(STAGE_TRACKER_TRAIN_POP_NONE)}</div>`)
-          + (Number(o.pending) > 0 ? `<div class="ham-train-pop-more">The file lists of ${Number(o.pending)} of its ${Number(o.members)} pull requests are not read yet.</div>` : '');
+            : none ? `<div class="ham-train-pop-none">${esc(none)}</div>` : '')
+          + unread.map(u => `<div class="ham-train-pop-more">Files of #${Number(u.pr)} not known: ${esc(u.why || 'no reason given')}.</div>`).join('');
       }
       return `<div class="ham-train-pop" role="dialog" aria-label="Merge train: length and shared files" tabindex="-1">${top}${body}</div>`;
     }
@@ -36769,11 +36809,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // the train pull request where its combined CI run reports, and the
     // length sparkline. rest is the count and front of a one-at-a-time train
     // ("8 PRs · front #7"); a batch names its own members instead.
-    function stageTrackerMergeTrainHead(repo, base, rest) {
+    // train names a train of overlapping pull requests on the base.
+    function stageTrackerMergeTrainHead(repo, base, rest, train) {
       const m = stageTrackerMergeTrainMode(repo, base);
       const batch = m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH;
       const text = 'Merge train · ' + m.text + (!batch && rest ? ' · ' + rest : '');
-      return { text, key: stageTrackerMergeTrainKey({ repo, base_ref: base }), label: stageTrackerMergeTrainLabel(m, text),
+      return { text, key: stageTrackerMergeTrainKey({ repo, base_ref: base }, train), label: stageTrackerMergeTrainLabel(m, text, train),
         spark: stageTrackerMergeTrainSparkHtml(m),
         link: batch && /^https:\/\//.test(String(m.url || ''))
           ? ` <a class="ham-train-link" href="${esc(m.url)}" target="_blank" rel="noopener" data-stop="1">${esc(STAGE_TRACKER_TRAIN_BATCH_LINK)}</a>` : '' };
@@ -36850,6 +36891,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         let position = 0;
         const member = (p, role) => {
           if (!p || p.state === 'inactive') { if (p) out.inactive++; return null; }
+          // The server lists the tickets that wait to merge (train): one still
+          // in CI holds a ticket and is no member (hivecommons/hive#27841).
+          if (Array.isArray(q.train) && !q.train.includes(p.number)) { out.inactive++; return null; }
           const key = stageTrackerPreparationKey(q.repo, p.number);
           const found = known.get(key);
           const here = page.get(key);
@@ -37009,7 +37053,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const q = group.queue;
       const count = group.unverified.length ? current.length + ' confirmed PRs'
         : shown.length === current.length ? current.length + ' PRs' : shown.length + ' of ' + current.length + ' PRs here';
-      const front = q.owner && q.owner.state !== 'inactive'
+      const front = q.owner && q.owner.state !== 'inactive' && (!Array.isArray(q.train) || q.train.includes(q.owner.number))
         ? ' · ' + (group.owner ? 'front: #' : 'recorded front: #') + q.owner.number
         : current.length && current[0].place === 1 ? ' · front: #' + current[0].ticket.number : '';
       const head = q.state !== 'observed' ? { text: 'Merge train · unavailable', link: '', spark: stageTrackerMergeTrainSparkHtml(null), key: '', label: 'Merge train, unavailable' }
@@ -37168,9 +37212,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return;
       }
       stageTrackerTrainPopClose(false);
-      const m = _stageTrackerMergeTrainModes.find(e => stageTrackerMergeTrainKey(e) === key) || null;
+      const { m, train } = stageTrackerMergeTrainByKey(key);
       const tpl = document.createElement('template');
-      tpl.innerHTML = stageTrackerMergeTrainPopHtml(m);
+      tpl.innerHTML = stageTrackerMergeTrainPopHtml(m, train);
       const el = tpl.content.firstElementChild;
       document.body.appendChild(el);
       const r = trigger.getBoundingClientRect(), gap = STAGE_TRACKER_TRAIN_POP_MARGIN;
