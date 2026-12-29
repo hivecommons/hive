@@ -565,6 +565,7 @@ for bad_env in "HIVE_URL= HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REP
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKERED_ROLE=fixer" \
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_K8S_SERVICE_ACCOUNT=Bad_Name" \
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKER_HTTPS_PROXY=http://user:pw@proxy.example:3128" \
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKER_HTTPS_PROXY=http://proxy.example:3128/path" \
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKERED_ROLE=scanner HIVE_BROKER_PUSH_PREFIX=main" \
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKER_PUSH_PREFIX=clanker/" \
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_K8S_EGRESS_FQDN_POLICY=calico" \
