@@ -62,7 +62,6 @@
     }
     const STAGE_TRACKER_SIMPLE_BATCH_OVER = ['Merging', 'Merged'];
     const STAGE_TRACKER_SIMPLE_MARKERS = { hold: 'On hold', blocked: 'Blocked' };
-    const STAGE_TRACKER_SIMPLE_RELEASE = 'claim:release';
     const STAGE_TRACKER_SIMPLE_DECISION_WORD = 'Needs decision';
     // The longest clipped hover line. The "Why you" sentence is the server's
     // (simple.why, at most simpleWhyMax characters) and is never cut here.
@@ -80,7 +79,6 @@
     const STAGE_TRACKER_SIMPLE_DELEGATE_TIP = 'The hive shows what it would do and why, and does it only when you confirm.';
     const STAGE_TRACKER_SIMPLE_APPROVE_PR_TIP = 'Records your approval. The hive merges the pull request once its checks pass.';
     const STAGE_TRACKER_SIMPLE_APPROVE_ISSUE_TIP = 'Records your approval. The hive carries on with the issue.';
-    const STAGE_TRACKER_SIMPLE_ASK_RELEASE = 'You: release the claim';
     // The icon after "Review · passed" on a row that waits for a security
     // sign-off (simple.security), and what it says to a pointer or a reader.
     const STAGE_TRACKER_SIMPLE_SECURITY_ICON = 'shield-check';
@@ -411,10 +409,6 @@
     function stageTrackerSimpleWaitsWhy(who) {
       return who ? 'Waiting for ' + who + ': ' + STAGE_TRACKER_SIMPLE_NAMED_WHY + '.' : '';
     }
-    // Pure: what the row wants: to decide, or to release a claim.
-    function stageTrackerSimpleAskWord(state) {
-      return state.approve === STAGE_TRACKER_SIMPLE_RELEASE ? STAGE_TRACKER_SIMPLE_ASK_RELEASE : STAGE_TRACKER_SIMPLE_ASK;
-    }
     // Pure: the lead button's words for the item it acts on.
     function stageTrackerSimpleApproveWord(subject) {
       return subject && subject.kind === 'pr' ? STAGE_TRACKER_SIMPLE_APPROVE_PR : STAGE_TRACKER_SIMPLE_APPROVE_ISSUE;
@@ -442,11 +436,10 @@
       const other = stageTrackerSimpleWaitsFor(state);
       if (other) return `<span class="ham-badge ham-simple-marker" title="${why}">${esc('Waiting for ' + other)}</span>`;
       const button = ([id, label, tip], i) => `<button type="button" class="ham-lead-act ham-simple-act${i ? ' ham-act-secondary' : ''}" data-ham-act="${esc(id)}" aria-label="${esc(label + ' ' + ref)}"${tip ? ` title="${esc(tip)}"` : ''}>${esc(label)}</button>`;
-      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(stageTrackerSimpleAskWord(state))}</span>`;
+      const pill = `<span class="ham-badge ham-simple-marker ham-simple-decision" title="${why}">${esc(STAGE_TRACKER_SIMPLE_ASK)}</span>`;
       // The hive answered and could not decide: its sentence, and what the
       // owner can do. "Let hive decide" would only repeat the answer.
       if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(state.answer), subject)}</span>${(state.actions || []).map(a => [a.id, a.label]).map(button).join('')}`;
-      if (state.approve === STAGE_TRACKER_SIMPLE_RELEASE) return pill + button([state.approve, 'Release'], 0);
       const pr = subject && subject.kind === 'pr';
       const offers = [state.approve && [state.approve, stageTrackerSimpleApproveWord(subject), pr ? STAGE_TRACKER_SIMPLE_APPROVE_PR_TIP : STAGE_TRACKER_SIMPLE_APPROVE_ISSUE_TIP],
         !state.no_delegate && [STAGE_TRACKER_SIMPLE_DELEGATE, STAGE_TRACKER_SIMPLE_DELEGATE_LABEL, STAGE_TRACKER_SIMPLE_DELEGATE_TIP]].filter(Boolean);
@@ -477,7 +470,7 @@
         // and no icon: it is as wide as they are (.ham-simple, tracker.css),
         // so it takes no short form. The other columns are their icon.
         if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${stageTrackerIcon(c.icon, 'ham-ico', c.name)}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}${state.outcome && state.outcome.state === 'stuck' ? ' ham-simple-stuck' : ''}${state.checking ? ' ham-simple-checking' : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}${state.checking ? ' ham-simple-checking' : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${typeof stageTrackerRowDetailsIconHtml === 'function' ? stageTrackerRowDetailsIconHtml(open) : stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;

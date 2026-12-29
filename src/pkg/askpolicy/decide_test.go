@@ -571,6 +571,60 @@ func TestAReviewersQuestionForTheOwnerIsAChoice(t *testing.T) {
 	}
 }
 
+// Checks nobody has read on the current head are not checks that passed: the
+// hive says it is checking, and nobody is asked on the strength of them.
+func TestUnknownCIIsCheckingNeverReady(t *testing.T) {
+	s := DefaultSettings()
+	for _, author := range []Trust{TrustHive, TrustTrusted, TrustUntrusted} {
+		f := with(readyPR(author), func(f *Facts) { f.CI = CIUnknown })
+		o := s.Resolve(f, Tried{})
+		if o.Asks() || o.State != StateMoving || o.Step == nil || o.Step.Kind != StepWait {
+			t.Fatalf("author %v: outcome = %+v, want the hive waiting", author, o)
+		}
+		if line := o.Line(); !strings.Contains(line, whyCIChecking) || strings.Contains(line, whyCIRunning) {
+			t.Fatalf("author %v: line = %q, want it to say the hive is checking", author, line)
+		}
+	}
+}
+
+// A pull request whose issue waits on a person waits on the issue; one whose
+// issue is on hold is held; a head that owes a review is the hive's work.
+func TestLinkedIssueAndReviewGateReasons(t *testing.T) {
+	s := DefaultSettings()
+	waits := s.Resolve(ApplyReason(readyPR(TrustHive), "linked-issue:needs-decision:#12:needs-human"), Tried{})
+	if waits.Asks() || waits.State != StateOutsideWait || !strings.Contains(waits.Line(), "its issue #12") {
+		t.Fatalf("issue waits on a person: outcome = %+v (%q)", waits, waits.Line())
+	}
+	if got := ApplyReason(readyPR(TrustHive), "linked-issue:needs-decision:12").BlockedOn; got != "its issue #12" {
+		t.Fatalf("a number without its sign: %q", got)
+	}
+	if got := ApplyReason(readyPR(TrustHive), "linked-issue:needs-decision:").BlockedOn; got != "its issue" {
+		t.Fatalf("no number: %q", got)
+	}
+	if got := ApplyReason(readyPR(TrustHive), "linked-issue:needs-decision:#x1:label").BlockedOn; got != "its issue" {
+		t.Fatalf("not a number: %q", got)
+	}
+	named := with(readyPR(TrustHive), func(f *Facts) { f.BlockedOn = "an upstream release" })
+	if got := ApplyReason(named, "linked-issue:needs-decision:#12:x").BlockedOn; got != "an upstream release" {
+		t.Fatalf("a caller's own fact is kept: %q", got)
+	}
+	if ReasonParksPR("linked-issue:needs-decision:#12:needs-human") || !ReasonParksPR("linked-issue:hold:#12:hold") {
+		t.Fatal("only an issue on hold holds its pull request")
+	}
+	if held := s.Resolve(ApplyReason(readyPR(TrustHive), "linked-issue:hold:#12:hold"), Tried{}); held.State != StateHeld {
+		t.Fatalf("issue on hold: outcome = %+v", held)
+	}
+	for _, reason := range []string{"review-gate:no-review-bundle", "review-gate:awaiting-review-approval"} {
+		f := ApplyReason(with(readyPR(TrustHive), func(f *Facts) { f.ReviewFinished = false }), reason)
+		if f.ReviewRequiresPerson || ReasonParksPR(reason) {
+			t.Fatalf("%s: an unfinished review is the hive's work: %+v", reason, f)
+		}
+		if o := s.Resolve(f, Tried{}); o.Asks() || o.State != StateMoving {
+			t.Fatalf("%s: outcome = %+v", reason, o)
+		}
+	}
+}
+
 func TestPlainLogins(t *testing.T) {
 	for in, want := range map[string]string{
 		"@sam should decide":           "sam should decide",

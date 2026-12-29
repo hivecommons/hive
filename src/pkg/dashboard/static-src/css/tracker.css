@@ -110,7 +110,6 @@
     .ham-health__part { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
     .ham-health__part[aria-pressed="true"] { text-decoration: underline; color: var(--text); }
     .ham-health__part--attention { color: var(--status-attention); font-weight: 600; }
-    .ham-seg.active.ham-simple-stuck { color: var(--status-attention); }
     /* A row whose facts are past their limit (hivecommons/hive#27710): the
        one muted "checking" state — words on the muted field, still, no
        pulse — until a fresh fact lands. */

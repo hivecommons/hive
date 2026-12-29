@@ -35,6 +35,9 @@ type StageTrackerActivity struct {
 	// askedQuestion is reviewDeciderQuestion of the head's verdict: the only
 	// text that may name who is asked. Blocker can be a reviewer's summary.
 	askedQuestion string
+	// noCI: the base's policy was read and requires no check, and the head
+	// has no check run and no commit status (stageTrackerHeadHasNoCI).
+	noCI bool
 	// Check counts on the current head for the CI track (hivecommons/hive#16484):
 	// over the required checks when branch protection is known, otherwise
 	// over every check run observed on the head. ChecksTotal == 0 means no
@@ -173,6 +176,7 @@ func stageTrackerCIActivity(pr github.PullRequest, now time.Time) *StageTrackerA
 	if !a.RequiredKnown || a.RequiredSource == "" || len(a.RequiredChecks) == 0 || len(a.Required) == 0 {
 		stageTrackerCountHeadChecks(out, a, now)
 		out.Active = out.State == "running" && !stageTrackerAllChecksStuck(out)
+		out.noCI = stageTrackerHeadHasNoCI(full)
 		return out
 	}
 	type requiredObservation struct {
@@ -706,6 +710,17 @@ func stageTrackerUnknownSetAdmissible(a *github.PRCIActivity) bool {
 // red when a real check is red, green when all of them passed.
 func stageTrackerNoRequiredChecks(a *github.PRCIActivity) bool {
 	return a != nil && a.RequiredKnown && a.RequiredSource != "" && len(a.Required) == 0
+}
+
+// stageTrackerHeadHasNoCI reports a head no CI runs on: the base's policy was
+// read and requires no check, the check runs and commit statuses on the head
+// were both read, and there is none. Nothing is then left to wait for, so a
+// finished pull request there is not "checking" (hivecommons/hive#27736). A
+// read that is missing, or a run GitHub holds or refused to start, is not
+// this: the head's CI is then unknown.
+func stageTrackerHeadHasNoCI(a *github.PRCIActivity) bool {
+	return stageTrackerNoRequiredChecks(stageTrackerCITestActivity(a)) && a.StatusesKnown && len(stageTrackerCITestActivity(a).Checks) == 0 &&
+		(a.WorkflowApproval == nil || a.WorkflowApproval.Pending == 0) && !a.WorkflowApprovalUnknown && len(a.WorkflowStartupFailures) == 0
 }
 
 // stageTrackerRealRedChecks are the red check names that are a CI failure: a

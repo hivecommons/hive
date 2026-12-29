@@ -32,10 +32,6 @@ import (
 // instead of waiting for the first full enumeration — the closed item the
 // owner saw still listed sixteen minutes after it closed, across a restart.
 
-// simpleFactChecking is the one word a not-current row's chevron carries
-// after its stage name: "CI · checking".
-const simpleFactChecking = "checking"
-
 // The consistency rules of this layer (StageTrackerConsistency.ByRule),
 // counted and expected to be zero beside wait-deadline-in-the-past
 // (hivecommons/hive#27691).
