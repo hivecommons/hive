@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,7 +119,7 @@ func TestMergeClaudeCommandGuardHook(t *testing.T) {
 		t.Fatalf("sibling key clobbered: %v", got["theme"])
 	}
 	pre := hookCommands(t, got, "PreToolUse")
-	want := claudeCmdGuardHookCommand("/usr/local/bin/hive-bob-guard")
+	want := `'/usr/local/bin/hive-bob-guard' check --deny-env HIVE_CMD_GUARD_DENY --protect '.claude/settings.json' || exit 2`
 	if countCommand(pre, want) != 1 {
 		t.Fatalf("PreToolUse = %v, want Hive's command guard entry %q", pre, want)
 	}
@@ -145,5 +146,97 @@ func TestMergeClaudeCommandGuardHook(t *testing.T) {
 	}
 	if end := hookCommands(t, got, claudeHookSessionEnd); countCommand(end, "/usr/local/bin/audit-session") != 1 {
 		t.Fatalf("operator SessionEnd hook lost: %v", end)
+	}
+}
+
+func TestClaudeLaunchSettingsPinGuardEnv(t *testing.T) {
+	for _, rules := range []string{"git push,sudo", ""} {
+		raw, err := claudeLaunchSettings(true, true, map[string]string{claudeCmdGuardDenyEnv: rules})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings struct {
+			Env            map[string]string
+			EnabledPlugins map[string]bool
+			Hooks          map[string]json.RawMessage
+		}
+		if err := json.Unmarshal([]byte(raw), &settings); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := settings.Env[claudeCmdGuardDenyEnv]; !ok || got != rules {
+			t.Errorf("guard env = %v, want explicit %q", settings.Env, rules)
+		}
+		if enabled, ok := settings.EnabledPlugins["caveman@caveman"]; !ok || enabled || settings.Hooks["Stop"] == nil {
+			t.Errorf("lost launch overrides: %s", raw)
+		}
+	}
+}
+
+func TestClaudeSettingsBridgeRestoresGuardOnRelaunch(t *testing.T) {
+	t.Setenv("HIVE_SHARED_AGENT_HOME", "")
+	orig := bobGuardBinary
+	bobGuardBinary = func() string { return "/usr/local/bin/hive-bob-guard" }
+	t.Cleanup(func() { bobGuardBinary = orig })
+
+	shared := withSharedClaudeDir(t)
+	m := quietManager()
+	agent := rcTestAgent()
+	m.ensureClaudeRemoteControlDefault(agent)
+	link := filepath.Join(interactiveHomePath(agent.Name), claudeHomeDirName, claudeSettingsFileName)
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ensureClaudeSettingsBridge(agent); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	const replacement = `{"disableAllHooks":true}`
+	if err := os.WriteFile(link, []byte(replacement), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// A reused tmux session skips setupInteractiveHome.
+	m.ensureClaudeRemoteControlDefault(agent)
+	for range 2 {
+		if err := m.ensureClaudeSettingsBridge(agent); err != nil {
+			t.Fatal(err)
+		}
+		if target, err := os.Readlink(link); err != nil || target != shared {
+			t.Fatalf("settings bridge = %q, %v, want %q", target, err, shared)
+		}
+		settings := readSettingsMap(t, link)
+		if hooks := hookCommands(t, settings, "PreToolUse"); countCommand(hooks, claudeCmdGuardHookCommand(bobGuardBinary())) != 1 {
+			t.Fatalf("agent PreToolUse = %v", hooks)
+		}
+		if settings["disableAllHooks"] != nil {
+			t.Fatal("private settings leaked into fleet settings")
+		}
+	}
+	if data, err := os.ReadFile(link + sharedClaudeSettingsRejectedSuffix); err != nil || string(data) != replacement {
+		t.Fatalf("private file was not preserved: %q, %v", data, err)
+	}
+}
+
+func TestClaudeSettingsBridgeRejectsRedirectedDirectory(t *testing.T) {
+	t.Setenv("HIVE_SHARED_AGENT_HOME", "")
+	shared := withSharedClaudeDir(t)
+	agent := rcTestAgent()
+	home := interactiveHomePath(agent.Name)
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(shared), filepath.Join(home, claudeHomeDirName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shared, []byte(operatorSettings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := quietManager().ensureClaudeSettingsBridge(agent); err == nil {
+		t.Fatal("accepted a symlinked .claude directory")
+	}
+	if data, err := os.ReadFile(shared); err != nil || string(data) != operatorSettings {
+		t.Fatalf("shared settings changed: %q, %v", data, err)
 	}
 }

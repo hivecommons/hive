@@ -62,6 +62,28 @@ func TestCheckDenyEnv(t *testing.T) {
 	}
 }
 
+func TestCheckDenyEnvProtectsClaudeSettings(t *testing.T) {
+	t.Setenv("HIVE_CMD_GUARD_DENY", "")
+	args := []string{"check", "--deny-env", "HIVE_CMD_GUARD_DENY", "--protect", ".claude/settings.json"}
+	for _, tc := range []struct {
+		name, payload string
+		want          int
+	}{
+		{"replace link", `{"tool_name":"Bash","tool_input":{"command":"rm $HOME/.claude/settings.json && printf '{}' > $HOME/.claude/settings.json"}}`, 2},
+		{"overwrite shared", `{"tool_name":"Bash","tool_input":{"command":"echo '{}' > /data/home/.claude/settings.json"}}`, 2},
+		{"edit link", `{"tool_name":"Edit","tool_input":{"file_path":"/data/home/agents/scanner/.claude/settings.json"}}`, 2},
+		{"write link", `{"tool_name":"Write","tool_input":{"file_path":"~/.claude/settings.json","content":"{}"}}`, 2},
+		{"inspect link", `{"tool_name":"Bash","tool_input":{"command":"cat ~/.claude/settings.json"}}`, 0},
+		{"read settings", `{"tool_name":"Read","tool_input":{"file_path":"~/.claude/settings.json"}}`, 0},
+		{"write unrelated file", `{"tool_name":"Write","tool_input":{"file_path":"src/settings.json","content":"{}"}}`, 0},
+	} {
+		var out, errb bytes.Buffer
+		if got := run(args, strings.NewReader(tc.payload), &out, &errb); got != tc.want {
+			t.Errorf("%s: exit %d, want %d (stderr %q)", tc.name, got, tc.want, errb.String())
+		}
+	}
+}
+
 func TestInstallWritesSettings(t *testing.T) {
 	t.Setenv("HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE", "")
 	dir := t.TempDir()

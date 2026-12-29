@@ -2,7 +2,9 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -23,21 +25,42 @@ import (
 // ride the hook command line the way Bob's do. They ride the session env
 // instead: the launch path exports the agent's rules as a comma-separated
 // list (the same one-argv-word spelling claudeHostStateDenyTools uses) and
-// the hook reads them at runtime. An agent cannot tamper with the variable:
-// it is inherited from the tmux session environment, not read from any
-// agent-owned file.
+// the hook reads them at runtime. The built-in launcher also pins that
+// variable in --settings because Claude can override shell exports with
+// env values from a trusted project.
 //
 // The guard is a command-name floor, not a boundary — the same posture as
 // the Bob wiring and the --disallowed-tools prefix flags it hardens. What it
 // adds over those flags is shell awareness: `bash -c sudo ...`, `xargs`,
 // `env` prefixes and command chaining are parsed before the rules apply, and
 // the sensitive-path floor (crux/cmdguard.SensitivePathMarkers) refuses
-// credential files and token stores by any route.
+// literal credential and token paths in commands and file-tool inputs.
 
 // claudeCmdGuardDenyEnv carries an interactive claude agent's command deny
 // rules to the fleet-wide PreToolUse guard hook. Comma-separated in one
 // value, like claudeHostStateDenyTools.
 const claudeCmdGuardDenyEnv = "HIVE_CMD_GUARD_DENY"
+
+// claudeLaunchSettings combines the interactive launch overrides. Claude's
+// --settings env wins over a trusted project's env, including when the
+// operator explicitly opted out and the deny list is empty.
+func claudeLaunchSettings(advisor, disableCaveman bool, guardEnv map[string]string) (string, error) {
+	settings := map[string]any{}
+	if advisor {
+		settings = claudeAdvisorSettings()
+	}
+	if disableCaveman {
+		settings["enabledPlugins"] = map[string]bool{"caveman@caveman": false}
+	}
+	if guardEnv != nil {
+		settings["env"] = guardEnv
+	}
+	if len(settings) == 0 {
+		return "", nil
+	}
+	data, err := json.Marshal(settings)
+	return string(data), err
+}
 
 // claudeGuardDenyRules returns the command rules the guard hook enforces for
 // a claude agent: the host-state floor (unless the operator opted out with
@@ -71,15 +94,88 @@ func claudeGuardDenyRules(tools *config.ToolsConfig) []string {
 
 // claudeCmdGuardHookCommand is the fleet-wide PreToolUse entry's command.
 func claudeCmdGuardHookCommand(bin string) string {
-	return bobguard.EnvHookCommand(bin, claudeCmdGuardDenyEnv)
+	// Protect both the shared file and the agent's replaceable symlink,
+	// even when the operator opts out of the host-state deny rules.
+	return bobguard.EnvHookCommand(bin, claudeCmdGuardDenyEnv, claudeHomeDirName+"/"+claudeSettingsFileName)
+}
+
+// ensureClaudeSettingsBridge runs before a fresh interactive CLI starts,
+// including when ensureTmuxSession reused an existing session. Unlike the
+// ordinary home bridges, this one carries enforcement. A private replacement
+// must never become the settings for the next session or be merged into the
+// fleet file.
+func (m *Manager) ensureClaudeSettingsBridge(agent *AgentProcess) error {
+	home, ok := perAgentXDGHome(agent.Name, agent.UID, "claude")
+	if !ok {
+		return nil
+	}
+	target := sharedClaudeSettingsFile()
+	// The shared seeder is best-effort. A dangling link would silently
+	// launch without the hook even if the link itself were correct.
+	if exists, err := lstatNoFollow(filepath.Dir(target)); err != nil || !exists {
+		return fmt.Errorf("unavailable shared Claude settings directory: %s", filepath.Dir(target))
+	}
+	info, err := os.Lstat(target)
+	if err != nil {
+		return err
+	}
+	if reason := untrustedSharedClaudeSettingsReason(info); reason != "" {
+		return fmt.Errorf("invalid shared Claude settings: %s", reason)
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("shared Claude settings are writable by agents: %s", target)
+	}
+	// Keep all mutations inside the agent's own directory. The agent can
+	// replace .claude, so check the opened directory against the entry itself.
+	homes, err := os.OpenRoot(interactiveHomeRoot())
+	if err != nil {
+		return err
+	}
+	defer homes.Close()
+	rel := filepath.Join(agent.Name, claudeHomeDirName)
+	info, err = homes.Lstat(rel)
+	if err != nil {
+		return err
+	}
+	dir, err := homes.OpenRoot(rel)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	opened, err := dir.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || !os.SameFile(info, opened) {
+		return fmt.Errorf("unsafe Claude settings directory for %s", agent.Name)
+	}
+
+	if link, err := dir.Readlink(claudeSettingsFileName); err == nil && link == target {
+		return nil
+	}
+	entry, err := dir.Lstat(claudeSettingsFileName)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if entry != nil {
+		if !entry.Mode().IsRegular() && entry.Mode()&os.ModeSymlink == 0 {
+			return fmt.Errorf("unexpected Claude settings entry for %s: %s", agent.Name, entry.Mode())
+		}
+		rejected := claudeSettingsFileName + sharedClaudeSettingsRejectedSuffix
+		if err := dir.Rename(claudeSettingsFileName, rejected); err != nil {
+			return err
+		}
+		m.logger.Warn("moved aside private Claude settings before restoring the shared hook",
+			"agent", agent.Name, "rejected", filepath.Join(home, claudeHomeDirName, rejected))
+	}
+	return dir.Symlink(target, claudeSettingsFileName)
 }
 
 // mergeClaudeCommandGuardHook adds Hive's PreToolUse command-guard entry to
 // the Claude settings file at path, or removes it when the guard binary is
 // not installed (a left-behind entry would fail every tool call closed, since
-// the hook command ends in `|| exit 2`). The shared file is seeded on every
-// claude launch, so this self-heals both directions. Operator- and
-// repository-defined hooks are always kept.
+// the hook command ends in `|| exit 2`). Launch also checks the per-agent
+// bridge to this file. Operator- and repository-defined hooks are kept.
 func (m *Manager) mergeClaudeCommandGuardHook(agentName, path string) {
 	data, err := readInferenceConfigFile(path)
 	if err != nil {

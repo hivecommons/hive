@@ -127,10 +127,14 @@ func HookCommand(binary string, denied []string) string {
 // settings file is shared by every agent (Claude Code's user settings): the
 // per-agent deny rules cannot ride the command line, so they travel in the
 // named environment variable and the guard reads them at hook runtime. Like
-// HookCommand it fails closed.
-func EnvHookCommand(binary, denyEnv string) string {
-	return strings.Join([]string{shellQuote(binary), "check", "--deny-env", denyEnv}, " ") +
-		fmt.Sprintf(" || exit %d", BlockExitCode)
+// HookCommand it fails closed. The caller can also protect the settings
+// files that carry the hook, independently of the agent's deny rules.
+func EnvHookCommand(binary, denyEnv string, protected ...string) string {
+	parts := []string{shellQuote(binary), "check", "--deny-env", denyEnv}
+	for _, marker := range protected {
+		parts = append(parts, "--protect", shellQuote(marker))
+	}
+	return strings.Join(parts, " ") + fmt.Sprintf(" || exit %d", BlockExitCode)
 }
 
 func isGuardHook(h any) bool {

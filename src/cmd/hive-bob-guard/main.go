@@ -11,7 +11,9 @@
 //	                                         VAR at hook runtime (the form a
 //	                                         fleet-wide settings entry uses,
 //	                                         where per-agent rules cannot
-//	                                         ride the command line).
+//	                                         ride the command line). Repeat
+//	                                         --protect PATH for settings files
+//	                                         the hook must protect from edits.
 //	hive-bob-guard install --dir DIR          writes DIR/.bob/settings.json
 //	                                         with the deny rules and the hook.
 //
@@ -66,12 +68,18 @@ func runCheck(args []string, stdin io.Reader, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var deny ruleList
 	fs.Var(&deny, "deny", "deny rule (repeatable)")
-	denyEnv := fs.String("deny-env", "", "read comma-separated deny rules from this environment variable at hook runtime (the backend-neutral form: no backend-specific protected paths apply)")
+	denyEnv := fs.String("deny-env", "", "read comma-separated deny rules from this environment variable at hook runtime")
+	var protected ruleList
+	fs.Var(&protected, "protect", "protect a settings path marker from edits in --deny-env mode (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return bobguard.BlockExitCode
 	}
 	var d bobguard.Decision
 	if *denyEnv == "" {
+		if len(protected) != 0 {
+			fmt.Fprintln(stderr, "hive-bob-guard: --protect requires --deny-env")
+			return bobguard.BlockExitCode
+		}
 		// Bob's hook form: the rules ride the command line and Bob's
 		// protected workspace paths apply.
 		d = bobguard.CheckHook(stdin, deny)
@@ -83,7 +91,7 @@ func runCheck(args []string, stdin io.Reader, stderr io.Writer) int {
 				deny = append(deny, r)
 			}
 		}
-		d = cmdguard.CheckHook(stdin, deny)
+		d = cmdguard.New(deny, cmdguard.Options{Protected: protected}).CheckHook(stdin)
 	}
 	if d.Denied {
 		fmt.Fprintf(stderr, "Blocked by Hive: %s\n", d.Reason)

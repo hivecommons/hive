@@ -30,16 +30,14 @@ var editToolMarkers = []string{"write", "edit", "replace", "patch", "create", "d
 
 // pathInputKeys are the tool_input keys that carry a filesystem path for the
 // file-access tools (Read, Write, Edit, NotebookEdit, Grep, Glob). A payload
-// with no command key is checked through them, so a credential file cannot be
-// reached by switching tools.
+// with no command key is checked through them for literal sensitive paths.
 var pathInputKeys = []string{"file_path", "path", "notebook_path"}
 
 // SensitivePathMarkers are substrings that name credential files and token
 // stores: the fleet's shared CLI logins under the shared agent home, and the
-// hive's own key material. One rule refuses every route to them — a `cat`, a
-// file-read tool, a `python -c "open(...)"` — because the check is on the
-// path text itself, not on the tool that carries it. The list is a floor:
-// it is compiled in, not configurable, and has no opt-out.
+// hive's own key material. The same literal match applies to command text
+// (including `python -c "open(...)"`) and file-tool paths. The list is
+// compiled in and has no opt-out.
 var SensitivePathMarkers = []string{
 	// Fleet CLI logins (the same set the contributor session homes copy).
 	".claude/.credentials.json",

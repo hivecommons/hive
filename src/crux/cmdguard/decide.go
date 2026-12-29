@@ -1,8 +1,8 @@
 // Package cmdguard is the backend-neutral shell-aware command guard. It
 // parses a command the way a shell would (`bash -c`, `xargs`, `$(...)`,
 // chained commands, env prefixes) and applies per-agent deny rules before the
-// command runs, plus a sensitive-path floor that refuses credential files and
-// token stores by any route (hivecommons/hive#27900).
+// command runs. It also checks command text and file-tool path inputs for
+// literal credential and token paths (hivecommons/hive#27900).
 //
 // The guard is a command-name floor, not a boundary: matching is lexical, so
 // an indirect reference a rule does not spell out stays outside its reach.
@@ -389,11 +389,7 @@ var readOnlyCommands = map[string]bool{
 // enforce the deny rules; reading them stays allowed. It applies only the
 // markers the backend passed in Options.Protected.
 func (g *Guard) checkProtectedPaths(raw string, p parsed) Decision {
-	hit := false
-	for _, m := range g.protected {
-		hit = hit || strings.Contains(raw, m)
-	}
-	if !hit {
+	if !g.touchesProtected(raw) {
 		return Decision{}
 	}
 	if !strings.Contains(raw, ">") {

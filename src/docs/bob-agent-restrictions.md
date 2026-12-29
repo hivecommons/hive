@@ -175,11 +175,15 @@ missing or crashing guard binary blocks through `|| exit 2`, an unwritable
 settings file refuses the launch, and commands that edit `.bob/settings*` or
 `.bob/hooks` are denied so the agent cannot remove its own guard.
 
-Known limits: it inspects the command line only. `bash script.sh`, a shell fed
-over stdin from a file, interpreters (`python -c`) and long-option aliases such
-as `rm --recursive --force` are not parsed. Workspace hooks load only in
-trusted folders; with `security.folderTrust` on and the folder marked untrusted
-Bob silently skips them. It is a command-name floor, not a filesystem boundary.
+The guard also checks command text and the `file_path`, `path` and
+`notebook_path` inputs of file tools for literal credential and token paths.
+This includes paths written directly in `python -c` source. The guard cannot
+resolve globs, paths assembled at runtime or paths relative to a preceding
+`cd`. It does not parse interpreter code, scripts passed to `bash`, stdin
+from a file or long-option aliases such as `rm --recursive --force`.
+Workspace hooks load only in trusted folders. With `security.folderTrust` on,
+Bob silently skips them in untrusted folders. The guard is a command-name
+floor, not a filesystem boundary.
 None of this has been run against a live Bob by Hive: see
 [Bob guard validation](bob-guard-validation.md).
 
