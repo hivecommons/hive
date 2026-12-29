@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
@@ -31,15 +32,27 @@ func TestCompletionKeepsBothPullRequestDescriptionWrites(t *testing.T) {
 
 	var mu sync.Mutex
 	description := "the fix"
-	writes := 0
-	// A read answers half a second later with the text as it was when the read
-	// arrived, so two writers that run at once both start from the same text.
+	writes, arrived := 0, 0
 	read := func() string {
 		mu.Lock()
-		snapshot := description
+		defer mu.Unlock()
+		return description
+	}
+	// A write is held until the other one has been sent too, so two writers
+	// that run at once have both read the original text. Writers that run one
+	// after the other never meet here, and the first write lands on timeout.
+	bothSent := make(chan struct{})
+	holdWrite := func() {
+		mu.Lock()
+		arrived++
+		if arrived == 2 {
+			close(bothSent)
+		}
 		mu.Unlock()
-		time.Sleep(500 * time.Millisecond)
-		return snapshot
+		select {
+		case <-bothSent:
+		case <-time.After(2 * time.Second):
+		}
 	}
 
 	mux := http.NewServeMux()
@@ -50,6 +63,7 @@ func TestCompletionKeepsBothPullRequestDescriptionWrites(t *testing.T) {
 				Body string `json:"body"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&patch)
+			holdWrite()
 			mu.Lock()
 			description, current = patch.Body, patch.Body
 			writes++
@@ -113,19 +127,11 @@ func TestCompletionKeepsBothPullRequestDescriptionWrites(t *testing.T) {
 		CompletionSignal: completionSignalVerdict,
 	})
 
-	deadline := time.Now().Add(15 * time.Second)
-	for {
+	testutil.Eventually(t, 15*time.Second, func() bool {
 		mu.Lock()
-		done := writes >= 2
-		mu.Unlock()
-		if done {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the completion did not write the description twice")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		defer mu.Unlock()
+		return writes >= 2
+	}, "the completion did not write the description twice")
 	mu.Lock()
 	got := description
 	mu.Unlock()

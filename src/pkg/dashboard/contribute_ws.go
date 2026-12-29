@@ -6839,20 +6839,14 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					// read; wsHeartbeatTimeout is 90s, so a slow GitHub could
 					// push a perfectly healthy contributor to `Stale` in the
 					// fleet view for the sake of a PR-body edit.
-					// Both calls rewrite the PR's description, so they run one
-					// after the other in one goroutine: side by side, the later
-					// write dropped the earlier one (hivecommons/hive#27925).
-					// The second makes the PR↔issue link durable so the claim
-					// ledger sees the issue as covered (hivecommons/hive#14763).
-					var linkTask *WSTaskAssign
+					go h.reconcilePRAttribution(msg.PRURL, s.contributor)
+					// Same detachment, same reasoning: make the PR↔issue link
+					// durable so the claim ledger and the issue list see the
+					// dispatched issue as covered (hivecommons/hive#14763).
 					if completedTask != nil {
 						taskCopy := *completedTask
-						linkTask = &taskCopy
+						go h.linkReportedPRToIssue(&taskCopy, msg.PRURL, s.contributor.profile.GitHubUsername)
 					}
-					go func(prURL, username string, contributor *ContributorConnection) {
-						h.reconcilePRAttribution(prURL, contributor)
-						h.linkReportedPRToIssue(linkTask, prURL, username)
-					}(msg.PRURL, s.contributor.profile.GitHubUsername, s.contributor)
 					// Draft-first (hivecommons/hive#22937): the verified
 					// completion is the contributor's "done", so a draft PR
 					// on a draft_first repo is marked ready for review now.
