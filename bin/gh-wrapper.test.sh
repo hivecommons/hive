@@ -1118,6 +1118,30 @@ else
   _body_fail "the cover refusal names the pull request and the verdict to report" "stderr: $(cat "${CAPTURE_DIR}/stderr")"
 fi
 
+# A draft the hive names in the task is where the task starts
+# (hivecommons/hive#28005): it is no cover, as the prompt promises. Every other
+# open pull request still is, and so is that one once it is ready for review.
+RELEASED_TASK="${WORK_DIR}/released-draft-task.json"
+printf '%s\n' '{"kind":"issue","repo":"test/repo","number":7,"released_drafts":[81,"82"]}' >"$RELEASED_TASK"
+_cover_row() { # <repo> <number> <is a draft>
+  printf '%s\\t%s\\thttps://github.com/%s/pull/%s\\tfix/idle\\t%s\\n' "$1" "$2" "$1" "$2" "$3"
+}
+_released_run() { # <task file> <cover rows>
+  CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=$1" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_ROWS=$2")
+  _capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Fixes #7'
+}
+_released_run "$RELEASED_TASK" "$(_cover_row test/repo 81 true)"
+_expect_created "a draft the hive released the issue from does not refuse the pull request"
+_released_run "$AUTOCLOSE_TASK" "$(_cover_row test/repo 81 true)"
+_expect_refused "the same draft refuses it when the task does not name it" issue_covered_by_open_pr pr create
+_released_run "$RELEASED_TASK" "$(_cover_row test/repo 81 false)"
+_expect_refused "a released draft that is ready for review refuses it" issue_covered_by_open_pr pr create
+_released_run "$RELEASED_TASK" "$(_cover_row test/repo 81 true)$(_cover_row test/repo 82 true)"
+_expect_refused "another draft beside the released one refuses it" issue_covered_by_open_pr pr create
+_released_run "$RELEASED_TASK" "$(_cover_row test/docs 81 true)"
+_expect_refused "the same number in another repository refuses it" issue_covered_by_open_pr pr create
+CAPTURE_EXTRA_ENV=("HIVE_TASK_FILE=${AUTOCLOSE_TASK}" "MOCK_GH_DEFAULT_BRANCH=main" "MOCK_GH_COVER_ROWS=${COVER_ROW}")
+
 # With no --repo the create targets the clone's repository, the task's.
 _capture_run /dev/null pr create --title 'Fix' --body 'Fixes #7'
 _expect_refused "pr create with no --repo is judged by the task issue's cover" \

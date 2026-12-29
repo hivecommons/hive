@@ -1129,10 +1129,17 @@ dashboard:
       ci_state_m: 10               # the head's CI reading, while it still claims a check running; without a CI reading of its own, the listing's bound applies (review and claim too)
       review_state_m: 60           # the head's review reading, while the review is still owed
       claim_state_m: 30            # the reading behind a row's claim, while the claim is being worked
+    board_save_interval_s: 10      # save the shown board to /data/activity-monitor-board.json at most this often, for the next process to show (#28006); -1 neither saves nor shows it
+    restart_refresh_parallel: 4    # after a restart, rows with no current saved status are read this many at a time (at most 16); -1 leaves them to the first listing; the reads go through the webhook re-read, so webhook_refresh: false turns this off too
     toast_info_s: 15               # how long the tracker's result / waiting-on-you toasts stay (3-120 s); the merge banner stays twice as long
     toast_error_s: 30              # how long a failed row action's toast stays (3-120 s); editable from the Activity Monitor's ⚙ → Toasts & timing
     view: simple                   # row view a browser opens in until it picks one: simple or detailed
     merged_hold_s: 8               # ceiling on the "Merging · merge landed" bridge; celebration fires on the merged fact (min 3)
+    flow_window_m: 60              # minutes the title bar's Produced and Merged gauges count back (max 1440)
+    flow_sustained_h: 3            # hours in a row issues opened must outrun merges before Produced is marked (max 24)
+  work_flow:
+    windows_h: [24, 168, 720]      # windows Throughput's "Where the work went" chart offers, in hours (1 to 4320, at most 6); it opens on the first
+    cache_ttl_s: 300               # how long a computed chart is served before it is computed again
 ```
 
 ## `HIVE_GITHUB_TOKEN` permissions

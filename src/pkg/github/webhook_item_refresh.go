@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/forgestate"
 )
 
@@ -44,13 +45,17 @@ type WebhookItemSnapshot struct {
 	// MergedAt and MergedBy are GitHub's merge instant and merger login for
 	// a merged PR; MergedByHive is true when that login is the hive's own
 	// identity or App bot (the dashboard's merged ledger reads all three).
-	MergedAt       time.Time `json:"merged_at,omitzero"`
-	MergedBy       string    `json:"merged_by,omitempty"`
-	MergedByHive   bool      `json:"merged_by_hive,omitempty"`
+	MergedAt     time.Time `json:"merged_at,omitzero"`
+	MergedBy     string    `json:"merged_by,omitempty"`
+	MergedByHive bool      `json:"merged_by_hive,omitempty"`
+	// CreatedAt is when the issue was opened. A pull request re-read on its
+	// own does not carry it.
+	CreatedAt      time.Time `json:"created_at,omitzero"`
 	UpdatedAt      time.Time `json:"updated_at,omitzero"`
 	URL            string    `json:"url,omitempty"`
 	AppAuthored    bool      `json:"app_authored,omitempty"`
 	HiveAttributed bool      `json:"hive_attributed,omitempty"`
+	WorkflowOpened bool      `json:"workflow_opened,omitempty"`
 	// AuthorTrusted is issueAuthorTrusted's verdict for an issue (always
 	// false for a PR), so a row rebuilt from the snapshot alone does not
 	// ask for triage on a trusted author's issue (hivecommons/hive#13298).
@@ -89,7 +94,7 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 	if mode, _ := c.APIBudgetMode(); mode == APIBudgetCritical {
 		return WebhookItemSnapshot{}, ErrAPIBudgetCritical
 	}
-	if RateLimitCautionEngaged() {
+	if rateLimitRefusalCaution() {
 		return WebhookItemSnapshot{}, ErrRateLimitCaution
 	}
 	owner, repoName := c.splitRepo(repo)
@@ -129,10 +134,12 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 		snap.HeadSHA = prHeadSHA(pr)
 		snap.AppAuthored = c.appBotLogin != "" && strings.EqualFold(author, c.appBotLogin)
 		snap.HiveAttributed = hasAttr
+		snap.WorkflowOpened = authorkind.WorkflowRun(pr.GetBody(), pr.GetHTMLURL())
 		// A paused repository's item is read but never classified as work
 		// (#6203), as the enumeration skips the repository.
 		if snap.Open() && !snap.Merged && !c.RepoIsPaused(repo) {
 			snap.Patch = c.classifyWebhookPR(repo, pr, labels, now)
+			c.requestUnlistedHeadCI(repo, pr)
 		}
 		return snap, nil
 	}
@@ -150,6 +157,9 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 	labels := append([]string{}, extractLabels(issue.Labels)...)
 	snap.Labels = labels
 	snap.State = issue.GetState()
+	if !snap.IsPR {
+		snap.CreatedAt = issue.GetCreatedAt().Time
+	}
 	snap.UpdatedAt = issue.GetUpdatedAt().Time
 	snap.URL = issue.GetHTMLURL()
 	// An issue number that turned out to be a PR is left unclassified: the

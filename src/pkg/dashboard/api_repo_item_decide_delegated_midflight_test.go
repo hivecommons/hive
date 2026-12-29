@@ -8,20 +8,25 @@ import (
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 )
 
-// seedTrackerPR plants a PR row in the last served tracker body, the way
-// delegatedMidFlight reads the review track.
+// seedTrackerPR plants a PR row in the last served tracker build, the way
+// delegatedMidFlight reads the review track: the body the page is served and
+// the rows the hive's own readers act on, kept as one build left them.
 func seedTrackerPR(t *testing.T, srv *Server, number int, item map[string]any) {
 	t.Helper()
 	item["repo"], item["kind"], item["number"] = "testorg/testrepo", "pr", number
+	raw, err := json.Marshal(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var planted StageTrackerItem
+	if err := json.Unmarshal(raw, &planted); err != nil {
+		t.Fatal(err)
+	}
 	srv.stageTrackerCacheMu.Lock()
 	defer srv.stageTrackerCacheMu.Unlock()
-	var cur struct {
-		Items []map[string]any `json:"items"`
-	}
-	_ = json.Unmarshal(srv.stageTrackerCache.body, &cur)
-	items := []map[string]any{item}
-	for _, other := range cur.Items {
-		if n, _ := other["number"].(float64); int(n) != number {
+	items := []StageTrackerItem{planted}
+	for _, other := range srv.stageTrackerCache.items {
+		if other.Number != number {
 			items = append(items, other)
 		}
 	}
@@ -29,20 +34,23 @@ func seedTrackerPR(t *testing.T, srv *Server, number int, item map[string]any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.stageTrackerCache.body = body
+	srv.stageTrackerCache.body, srv.stageTrackerCache.items = body, items
 }
 
 // seedSettledTrackerPRs serves tracker rows whose review is approved and CI
 // passing, with no head recorded so they match any head.
 func seedSettledTrackerPRs(srv *Server, numbers ...int) {
-	items := make([]map[string]any, 0, len(numbers))
+	items := make([]StageTrackerItem, 0, len(numbers))
 	for _, n := range numbers {
-		items = append(items, map[string]any{"repo": "testorg/testrepo", "kind": "pr", "number": n, "stage": 85,
+		raw, _ := json.Marshal(map[string]any{"repo": "testorg/testrepo", "kind": "pr", "number": n, "stage": 85,
 			"review_activity": map[string]any{"state": "approved"}, "ci_activity": map[string]any{"state": "passing"}})
+		var it StageTrackerItem
+		_ = json.Unmarshal(raw, &it)
+		items = append(items, it)
 	}
 	body, _ := json.Marshal(map[string]any{"items": items})
 	srv.stageTrackerCacheMu.Lock()
-	srv.stageTrackerCache.body = body
+	srv.stageTrackerCache.body, srv.stageTrackerCache.items = body, items
 	srv.stageTrackerCacheMu.Unlock()
 }
 
@@ -148,12 +156,15 @@ func TestDelegatedDecisionAllPRsSkipsMidFlight(t *testing.T) {
 }
 
 // A PR whose review state cannot be read at all (no tracker body served, the
-// PR not in a built tracker) is not decided on: the guard fails closed.
+// PR not in a built tracker) is not decided on: the guard fails closed. The
+// built rows must go too (stageTrackerCache.items): the row readers consult
+// them, not the served body, so a body-only reset would leave the settled row
+// newDelegatedServer seeds and read as a settled review.
 func TestDelegatedDecisionUnreadableReviewStateFailsClosed(t *testing.T) {
 	mock := &repoItemDecisionMock{}
 	srv := newDelegatedServer(t, mock)
 	srv.stageTrackerCacheMu.Lock()
-	srv.stageTrackerCache.body = nil
+	srv.stageTrackerCache.body, srv.stageTrackerCache.items = nil, nil
 	srv.stageTrackerCacheMu.Unlock()
 	w := postDelegated(t, srv, 8, "writer", `{"type":"pr"}`, nil)
 	assertMidFlightNoEffect(t, mock, decodeDelegatedJob(t, w), "review state not yet loaded")

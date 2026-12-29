@@ -372,7 +372,10 @@ func (h *ContributeWSHub) fixQueueRowClaimableBy(ctx context.Context, login, rep
 //     prompt already says to open a replacement PR when the branch cannot
 //     be pushed. A relay that holds no GitHub credential of its own can do
 //     neither, so it takes one only lent a key (hivecommons/hive#26397);
-//  4. otherwise the relay's contributor must be able to push to the PR's
+//  4. a PR whose sign-off check failed is offered to its author's relay or,
+//     when the hive opened it, to a contributor hive_pr_rewrite_logins names:
+//     no added commit clears that check, and nobody else may rewrite the branch (hivecommons/hive#28004);
+//  5. otherwise the relay's contributor must be able to push to the PR's
 //     head branch, or the hive must be willing to lend the relay a push key
 //     for it (fixTakeFor, hivecommons/hive#25022). A relay that holds no
 //     GitHub credential of its own can never cash an own-login push, so for
@@ -435,20 +438,34 @@ func (h *ContributeWSHub) takeableFixesCtx(ctx context.Context, target *Contribu
 			// A fixer already reported nothing to push on this head
 			// (hivecommons/hive#25979): it stays queued, unoffered, until
 			// the head moves. A reroute above is a person's choice and
-			// still goes out. Another login's "may not push" says nothing
-			// about this relay, so the push check below decides
-			// (hivecommons/hive#27988).
-			continue
+			// still goes out, and so does the base merge the head's author
+			// is offered once the base moved. Another login's "may not
+			// push" says nothing about this relay, so the push check below
+			// decides (hivecommons/hive#27988), until the head's turns are
+			// spent (hivecommons/hive#28233).
+			if _, open := h.baseMergeFor(login, it.Repo, it.Number, it.HeadSHA); !open {
+				continue
+			}
 		}
 		author := ""
 		if rec, ok := h.stageStoreOrShared().Get(it.Key()); ok {
 			author = rec.Author
+		}
+		if h.fixNeedsBranchOwner(it, login, nonEmpty(author, it.Author)) {
+			// Only a rewrite of the branch repairs it, and it is not this
+			// contributor's branch (hivecommons/hive#28004).
+			continue
 		}
 		t := h.fixTakeFor(ctx, target, login, repo, it.Number, author)
 		if t == fixTakeLent && it.Cause.Signature == finishDraftReason {
 			// A lent key pushes the branch and nothing else: the worker could
 			// neither mark the draft ready nor close it.
 			continue
+		}
+		if t == fixTakeOwn && relayCannotPushWorkflows(target) {
+			if _, needs := h.fixNeedsWorkflows(repo, it.Number, it.HeadSHA); needs {
+				continue
+			}
 		}
 		if t != fixTakeNo {
 			take(it.Key(), t)

@@ -556,6 +556,9 @@ type clankerLaneClaimStore struct {
 	// request heads (clanker_lane_no_work.go), keyed on the pull request. The
 	// fix lanes withhold a head that carries one until the head moves.
 	noWork map[string]clankerLaneNoWork
+	// baseOffers are the times each pull request was offered to its author for
+	// a base merge in the last day (clanker_lane_base_moved.go).
+	baseOffers map[string][]time.Time
 	// rulings holds the adjudication verdict delivered on each pull request's
 	// head (clanker_adjudication_ruling.go). The adjudication lane withholds
 	// a head that carries one.
@@ -1899,6 +1902,9 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// push is withheld from its page with the reason: a lane worker is
 		// lent no credential (hivecommons/hive#26253).
 		resp.Items, resp.Withheld = s.withoutUnpushableHiveRework(username, resp.Items, resp.Withheld)
+		// Nor is a row offered to the login that reported it cannot push it
+		// (hivecommons/hive#28233).
+		resp.Items, resp.Withheld = s.withoutOwnCannotPushRework(username, resp.Items, resp.Withheld)
 		resp.LaneSnapshotAt = snap.builtAt.UTC()
 		resp.OfferableTotal = len(snap.items)
 		resp.ActionableTotal = snap.actionableTotal
@@ -1988,6 +1994,7 @@ func (s *Server) clankerUnclaimedLane(ctx context.Context, role string) (items [
 		}
 		withheld = append(withheld, w)
 	}
+	items, withheld = s.withholdStackCarried(items, withheld)
 	// The operator's explicit queue pin is the top key on both surfaces
 	// (#queue-reorder), then the shared end-user/priority/age order. The
 	// shared order runs FIRST and the pin re-sort runs LAST: the pin sort is
@@ -2135,6 +2142,7 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	// names that fixer the same way, so the listing never offers what the
 	// claim refuses as held (hivecommons/hive#26253).
 	s.markResidentFixerHolders(items)
+	s.markFixers(items)
 	return items, withheld
 }
 
@@ -2674,8 +2682,15 @@ func (s *Server) reviewerLaneVerdictRefusal(login string) reviewerLaneVerdictRef
 	}
 	s.installExternalReviewerGrant()
 	client := s.deps.GHClient
+	onFile := client.ExternalVerdictsOnFile()
 	return func(entry ghpkg.ReviewQueueEntry) (ghpkg.ExternalVerdictStatus, bool) {
-		return client.ExternalVerdictHeadRefusal(login, entry)
+		if status, refused := client.ExternalVerdictHeadRefusal(login, entry); refused {
+			return status, true
+		}
+		if onFile(entry.Repo, entry.Number, entry.HeadSHA) {
+			return ghpkg.ExternalVerdictRefusedDuplicate, true
+		}
+		return "", false
 	}
 }
 
@@ -2686,6 +2701,7 @@ var reviewerLaneVerdictRefusalReasons = map[ghpkg.ExternalVerdictStatus]string{
 	ghpkg.ExternalVerdictRefusedRedCI:        withheldReasonReviewRedCI,
 	ghpkg.ExternalVerdictRefusedAuthor:       withheldReasonReviewOwnPR,
 	ghpkg.ExternalVerdictRefusedUnauthorized: withheldReasonReviewNotGranted,
+	ghpkg.ExternalVerdictRefusedDuplicate:    withheldReasonReviewSettled,
 }
 
 // reviewerLaneAdmission is the ONE predicate the reviewer lane lists, counts
@@ -2693,7 +2709,8 @@ var reviewerLaneVerdictRefusalReasons = map[ghpkg.ExternalVerdictStatus]string{
 // the withheld reason for a head the lane must not offer the caller:
 //
 //   - review_settled: a settled aggregate verdict already answers this head
-//     (reviewerLaneHeadClaimable).
+//     (reviewerLaneHeadClaimable), or every perspective's report is on file
+//     and the aggregate has not been collected yet (ExternalVerdictsOnFile).
 //   - review_stage: the stage engine has the PR in a stage that does not wait
 //     on a reviewer (070 fixing, 071 needs-author, 072
 //     returned-to-contributor, 085 needs-decision). A PR with no stage yet is
@@ -3057,6 +3074,18 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			"the "+role+" lane could not be read, so the claim was neither taken nor refused; the cause is in the hive's log", laneErr.Error(), 0)
 		return
 	}
+	// Ahead of the not-in-lane answers, so the refusal of a carried pull
+	// request always names the stack (hivecommons/hive#28122).
+	if lane.Kind == clankerLaneIssues && !s.laneItemIsActionableIssue(s.canonicalLaneRepo(req.Repo), req.Number) {
+		if detail, carried := s.stackCarriedClaimHold(r.Context(), req.Repo, req.Number); carried {
+			writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
+				"role": role, "repo": s.canonicalLaneRepo(req.Repo), "number": req.Number,
+				"withheld_reason": withheldReasonInFlight,
+				"reason":          "item is withheld from the " + role + " lane: " + detail,
+			})
+			return
+		}
+	}
 	if !inLane {
 		reason := "item is not in the " + role + " lane"
 		if lane.Kind == clankerLaneCIQueue {
@@ -3129,7 +3158,14 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// (hivecommons/hive#26253). Read before the exclusion lock is taken.
 		// An issue is never a rework row, so it pays no tracker read.
 		if !s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
-			reason := s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number)
+			reason := s.ownCannotPushRefusal(canonicalRepo, req.Number, "", username)
+			if reason != "" {
+				// The head is read only when a report stands: a new one lifts it.
+				reason = s.ownCannotPushRefusal(canonicalRepo, req.Number, s.lanePRHead(r.Context(), canonicalRepo, req.Number), username)
+			}
+			if reason == "" {
+				reason = s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number)
+			}
 			if reason == "" && s.simpleWorkflow() {
 				// Any worker is offered any pull request that needs a fix, so
 				// the push check covers every author.
@@ -3313,6 +3349,11 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// reviewer and CI lanes record their results elsewhere and are not
 		// counted.
 		claims.bindClaimHead(role, canonicalRepo, req.Number, holder, s.lanePRHead(r.Context(), canonicalRepo, req.Number))
+	}
+	if (status == "claimed" || status == "renewed") && lane.Kind == clankerLaneIssues {
+		if rel, released := s.claimsLedger().IdleDraftRelease(canonicalRepo, req.Number); released {
+			extra["released_drafts"], extra["released_drafts_note"] = rel.Drafts, releasedDraftPromptSection(canonicalRepo, req.Number, rel)
+		}
 	}
 	if (status == "claimed" || status == "renewed") && lane.Kind == clankerLaneReviewQueue {
 		s.bindReviewClaimHead(claims, role, canonicalRepo, req.Number, holder)

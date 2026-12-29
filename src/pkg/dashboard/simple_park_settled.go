@@ -149,15 +149,28 @@ func simpleParkHeadGreen(it StageTrackerItem, pr ghpkg.PullRequest, now time.Tim
 func (s *Server) simpleParkSettled(it StageTrackerItem, rec stagelabels.Record, now time.Time) bool {
 	if it.Kind != "pr" || it.Head == "" || it.OnHold || rec.StallAt.IsZero() ||
 		rec.StallAction != stagelabels.StallActionNeedsHuman || rec.StallReason != simpleUnmovedReason ||
-		it.Reason != "label:"+config.DefaultNeedsHumanLabel || !escalation.HasNeedsHumanLabel(it.Labels) {
+		!escalation.HasNeedsHumanLabel(it.Labels) {
 		return false
 	}
 	// The park asked about a worker report. A new green head answers "nothing
 	// to change", "could not move it" and "cannot push to the branch"; it does
-	// not answer "close it?" (superseded) or a wait on another item (blocked),
-	// and a park from before the outcome was recorded is not lifted either.
-	switch rec.StallOutcome {
-	case clankerLaneOutcomeNoWorkNeeded, clankerLaneOutcomeUnmoved, clankerLaneOutcomeNotWritable:
+	// not answer "close it?" (superseded) or a wait on another item (blocked)
+	// unless the wait was for red checks (simpleParkBlockedOnCI), and a park from before the outcome was recorded is not lifted either.
+	aboutHead := slices.Contains([]string{clankerLaneOutcomeNoWorkNeeded, clankerLaneOutcomeUnmoved, clankerLaneOutcomeNotWritable}, rec.StallOutcome)
+	if aboutHead && rec.StallHead != "" && !strings.EqualFold(rec.StallHead, it.Head) && s.simpleParkHeadGone(it) {
+		return true
+	}
+	if it.Reason != "label:"+config.DefaultNeedsHumanLabel {
+		return false
+	}
+	switch {
+	case aboutHead:
+	case rec.StallOutcome == simpleParkBlockedOnCI:
+		// What it waited for reached the branch with a new commit. The head
+		// it was reported on turning green says less, so that keeps asking.
+		if rec.StallHead == "" || strings.EqualFold(rec.StallHead, it.Head) {
+			return false
+		}
 	default:
 		return false
 	}
@@ -171,14 +184,57 @@ func (s *Server) simpleParkSettled(it StageTrackerItem, rec stagelabels.Record, 
 		return false
 	}
 	repo := s.canonicalLaneRepo(it.Repo)
-	if _, onHead := s.clankerLaneClaims().noWorkAtHead(repo, it.Number, it.Head); onHead {
+	if _, onHead := s.clankerLaneClaims().noWorkAtHead(repo, it.Number, it.Head); onHead && !s.simpleNothingLeftToFix(it, s.clankerLaneClaims()) {
 		return false
 	}
-	// No report stands on this head: it is a new head, or a check the worker
-	// reported about changed. What is left is that the head needs nothing.
+	// No report stands on this head, or the one that does says that nothing is
+	// left to change and the listing agrees: it is a new head, a check the
+	// worker reported about changed, or it was parked on an older reading.
+	// What is left is that the head needs nothing.
 	pr, listed := s.listedPR(repo, it.Number)
 	return listed && strings.EqualFold(pr.HeadSHA, it.Head) && simpleParkHeadGreen(it, pr, now) &&
 		!s.changesRequestedSince(repo, it.Number, it.Head, rec.StallAt) && s.simpleReworkUnheld(it, now)
+}
+
+// simpleParkHeadGone reports a park about a commit that is no longer the head,
+// with nobody else's question beside it. What the new head still needs is a
+// worker's or the review's: a conflict, a red check and a change request do not
+// keep it (hivecommons/hive#28265). A worker's own finding on the new head does,
+// or the next sweep would only ask again.
+func (s *Server) simpleParkHeadGone(it StageTrackerItem) bool {
+	if reason := strings.TrimSpace(it.Reason); reason != "label:"+config.DefaultNeedsHumanLabel &&
+		!stageTrackerReworkDefects(StageTrackerItem{Head: it.Head, Reason: reason, ReasonHead: it.ReasonHead}).any() {
+		return false
+	}
+	if simpleParkOtherQuestion(it) {
+		return false
+	}
+	if a := it.ReviewActivity; stageTrackerHumanGateOnHead(a, it.Head) && (a.State == reviewStateHumanDecision || slices.ContainsFunc(a.Perspectives, func(p StageTrackerPerspective) bool {
+		return p.Verdict == reviewVerdictRequiresHuman
+	})) {
+		return false
+	}
+	pr, listed := s.listedPR(s.canonicalLaneRepo(it.Repo), it.Number)
+	return listed && strings.EqualFold(pr.HeadSHA, it.Head) && s.simplePRFinding(it, s.clankerLaneClaims()) == ""
+}
+
+// simpleParkBlockedOnCI is the StallOutcome of a park on a "blocked" report
+// whose head had nothing wrong but red checks: the worker waited for a fix of
+// CI elsewhere. hivecommons/hive#27870 waited for such a fix, got it with a
+// merge of its base, and stayed parked for seven hours, green and approved,
+// because a plain "blocked" is never lifted (hivecommons/hive#27998).
+const simpleParkBlockedOnCI = "blocked_on_ci"
+
+// simpleParkOutcome is the outcome a park on rec is recorded with.
+func simpleParkOutcome(rec clankerLaneNoWork) string {
+	seen := rec.Seen
+	if rec.Outcome != clankerLaneOutcomeBlocked || seen == nil || seen.Conflict || len(seen.ChangesRequestedBy) > 0 {
+		return rec.Outcome
+	}
+	if len(seen.FailedSoFar) > 0 || len(seen.Checks) > 0 && seen.Checks[0] == "failure" {
+		return simpleParkBlockedOnCI
+	}
+	return rec.Outcome
 }
 
 // simpleParkOtherQuestion reports that somebody else's question stands on the
@@ -223,6 +279,9 @@ func (s *Server) liftSettledSimplePark(ctx context.Context, it StageTrackerItem,
 	switch {
 	case s.simpleParkSettled(it, rec, now):
 		why = "the finding is gone and the head is green"
+		if !strings.EqualFold(rec.StallHead, it.Head) {
+			why = "the head it was about is gone"
+		}
 	case s.simpleParkSentBack(it, rec, now):
 		why = "a person asked for changes on this head"
 	default:

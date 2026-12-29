@@ -1076,6 +1076,7 @@ func (c *Client) backfillAttributedPRPages(ctx context.Context, h *attributedPRH
 		var recs []PullRequest
 		reached := false
 		registered := c.registeredContributorLookup()
+		authors := OpenPRAuthorLookup("")
 		for _, pr := range prs {
 			if pr == nil {
 				continue
@@ -1084,10 +1085,8 @@ func (c *Client) backfillAttributedPRPages(ctx context.Context, h *attributedPRH
 				reached = true
 				break
 			}
-			if meta, ok := ParseAttributionTrailer(pr.GetBody()); ok {
-				recs = append(recs, pullRequestAttributionRecord(repo, pr, meta))
-			} else if registered(safeGetLogin(pr.GetUser())) {
-				recs = append(recs, outsideQueuePRRecord(repo, pr))
+			if rec, ok := c.attributedPRRecordFor(repo, pr, authors, registered); ok {
+				recs = append(recs, rec)
 			}
 		}
 		next := 0

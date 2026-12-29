@@ -78,8 +78,8 @@ type Record struct {
 	// StallAction "needs-human" park asked about, as the dashboard's
 	// clankerLaneOutcome* value the park recorded with itself. The settled
 	// lift reads it to tell a finding a new green head answers (no work
-	// needed, unmoved, not writable) from one only a person can (superseded,
-	// blocked). Empty on every other fallback and on records written before
+	// needed, unmoved, not writable, blocked on red checks alone) from one
+	// only a person can (superseded, blocked). Empty on every other fallback and on records written before
 	// the field existed.
 	StallOutcome string `json:"stall_outcome,omitempty"`
 	// StallActionsByReason maps every reason class that has already spent
@@ -96,9 +96,9 @@ type Record struct {
 	// stage-label pass stages the issue; the dashboard ages the row from
 	// StageSinceAt so "since" restarts at the lift, not at issue creation.
 	UnblockedAt time.Time `json:"unblocked_at,omitempty"`
-	// BlockerClosedAt is when the newest closed blocker of this issue closed
-	// (NoteBlockerClosed, hivecommons/hive#26805). It outlives the stage
-	// like UnblockedAt.
+	// BlockerClosedAt is when a block here was last answered: a blocker closed
+	// (hivecommons/hive#26805), a recheck-after date passed or the hive took a
+	// step (NoteBlockerClosed). It outlives the stage like UnblockedAt.
 	BlockerClosedAt time.Time `json:"blocker_closed_at,omitempty"`
 	// Author is the item's author login, lower-cased, as the lane saw it
 	// (hivecommons/hive#12502). It lets the dashboard answer "which of this
@@ -203,6 +203,10 @@ type Record struct {
 	AdoptCopyRedHeads     []string  `json:"adopt_copy_red_heads,omitempty"`
 	AdoptReopenedAt       time.Time `json:"adopt_reopened_at,omitempty"`
 	AdoptReopenedFrom     int       `json:"adopt_reopened_from,omitempty"`
+	// CloseFirstHeld is true while a close-first close is owed: the
+	// write-back gate held it for a content reason (burst, duplicate, rate
+	// cap), so the original is still open and a later pass may ask again.
+	CloseFirstHeld bool `json:"close_first_held,omitempty"`
 	// AdoptCopyConflicting is set when the hive's copy (AdoptedBy) opened
 	// conflicting with its base because the contributor head could not be
 	// replayed onto it and the fixer's rebase-resolve episode owns the
@@ -757,6 +761,10 @@ type Record struct {
 	// its head changes. omitempty, so a PR never lent persists exactly the
 	// bytes it did before.
 	LentPushRefusedHead string `json:"lent_push_refused_head,omitempty"`
+	// LentPushWorkflows is a worker's report that the fix for one head
+	// changes a workflow file, which a lent key cannot push
+	// (SetLentPushWorkflows, hivecommons/hive#28151). omitzero, as above.
+	LentPushWorkflows LentPushWorkflows `json:"lent_push_workflows,omitzero"`
 	// AuthorDirection is the hub's budget for handing a recorded author
 	// direction to the author's relay while the PR is parked at
 	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is
@@ -2737,6 +2745,7 @@ func (s *Store) MarkAdopted(key, head string, by int, now time.Time) {
 	}
 	r.AdoptedHead, r.AdoptedBy, r.AdoptedAt, r.AdoptCheckedAt = head, by, now, now
 	r.AdoptMode = AdoptModeSupersede
+	r.CloseFirstHeld = false
 	r.AdoptCopyConflicting = false
 	r.AdoptBlockedHead, r.AdoptBlockedBy, r.AdoptBlockedAt = "", "", time.Time{}
 	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = "", time.Time{}, ""
@@ -3362,6 +3371,7 @@ func (s *Store) MarkSuperseded(key string, by int, open bool, now time.Time) {
 		r.SupersededAt = now
 	}
 	r.SupersededBy, r.SupersededOpen = by, open
+	r.CloseFirstHeld = false
 	s.items[key] = r
 	s.dirty = true
 }
@@ -3481,7 +3491,21 @@ func (s *Store) MarkSupersededClosedFirst(key string, by int, open bool, now tim
 		r.SupersededAt = now
 	}
 	r.SupersededBy, r.SupersededOpen, r.SupersededClosedFirst = by, open, true
+	r.CloseFirstHeld = false
 	r.AdoptCopyRedHeads = nil
+	s.items[key] = r
+	s.dirty = true
+}
+
+// MarkCloseFirstHeld sets or clears the owed-close flag (CloseFirstHeld).
+func (s *Store) MarkCloseFirstHeld(key string, held bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.CloseFirstHeld == held {
+		return
+	}
+	r.CloseFirstHeld = held
 	s.items[key] = r
 	s.dirty = true
 }

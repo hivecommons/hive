@@ -114,11 +114,11 @@ type Client struct {
 	forgeMu                sync.RWMutex
 	forge                  *forgestate.Store
 	prDetailTTL            func() time.Duration
+	listedItems            func([]WebhookItemSnapshot)
 	graphQLPRBatchEnabled  func() bool
 	graphQLPRBatchPageSize func() int
 	prBatchMu              sync.Mutex
-	// ciRefetch coalesces the check-run re-reads CI webhook deliveries ask
-	// for on heads no listing has covered (webhook_ci_evidence.go).
+	// ciRefetch coalesces check-run re-reads of unlisted heads (webhook_ci_evidence.go).
 	ciRefetchOnce          sync.Once
 	ciRefetch              *ciRefetcher
 	prBatchCheckRuns       map[prBatchCheckRunKey][]*gh.CheckRun
@@ -637,6 +637,9 @@ type Client struct {
 	// reviewVerdictHook is told when the relay records a verdict bound to a
 	// review dispatch (review_verdict_hook.go).
 	reviewVerdictHook atomic.Pointer[ReviewVerdictHook]
+	// reviewSettledHook is told when the last verdict a head owes was
+	// recorded, whoever wrote it (review_verdict_hook.go).
+	reviewSettledHook atomic.Pointer[ReviewVerdictHook]
 	// mergeAuthz gates merge requests from the merge-request watcher against the
 	// per-agent ACMM merge-policy (CanMerge) + forge-resistance AND the merge
 	// TARGET (pinned SHA + governor merge-eligible membership; see
@@ -1567,6 +1570,10 @@ type PullRequest struct {
 	// (hivecommons/hive#7638). Derived from the list payload at enumeration
 	// time; the body itself is not kept, so the queue snapshot stays small.
 	HiveAttributed bool `json:"hive_attributed,omitempty"`
+	// WorkflowOpened is true when the PR body says a workflow of this
+	// repository opened it (authorkind.WorkflowRun): it is not its author's
+	// own, whatever login it carries (hivecommons/hive#17450).
+	WorkflowOpened bool `json:"workflow_opened,omitempty"`
 	// OutsideQueue marks a PR a registered contributor opened without a
 	// hive attribution trailer: it bypassed the queue, so it carries no
 	// model. It is never HiveAttributed, and it exists so the attributed PR
@@ -2772,7 +2779,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 	// #9839: the list call keeps GitHub's issue_dependencies_summary so only
 	// issues that report an open "blocked by" count pay for a per-issue
 	// dependency fetch below.
-	allIssues, blockedCounts, subIssueSummaries, err := c.listOpenIssuesForEnumeration(ctx, owner, repoName)
+	allIssues, blockedCounts, subIssueSummaries, err := c.listOpenIssuesForEnumeration(ctx, owner, repoName, repo)
 	if err != nil {
 		return nil, nil, 0, RepoIssueBreakdown{}, nil, fmt.Errorf("listing issues for %s/%s: %w", owner, repoName, err)
 	}
@@ -3185,7 +3192,7 @@ func (c *Client) fetchPRs(ctx context.Context, repo string, clankerBudget *repor
 func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBudget *reporterTrustWaitBudget) (actionable []PullRequest, held []HoldItem, heldPRs []PullRequest, staleDrafts []PullRequest, attributed []PullRequest, totalPRs int, breakdown RepoPRBreakdown, sidelined []RepoWorkPR, err error) {
 	now := time.Now()
 	owner, repoName := c.splitRepo(repo)
-	allPRs, err := c.listOpenPRsForEnumeration(ctx, owner, repoName)
+	allPRs, err := c.listOpenPRsForEnumeration(ctx, owner, repoName, repo)
 	if err != nil {
 		return nil, nil, nil, nil, nil, 0, RepoPRBreakdown{}, nil, err
 	}
@@ -3288,6 +3295,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 					URL:                            pr.GetHTMLURL(),
 					ReviewClass:                    ClassifyReviewClass(pr.GetTitle(), labels),
 					HiveAttributed:                 hasAttr,
+					WorkflowOpened:                 authorkind.WorkflowRun(pr.GetBody(), pr.GetHTMLURL()),
 					HiveAgent:                      attrMeta.Agent,
 					HiveBackend:                    attrMeta.Backend,
 					HiveModel:                      attrMeta.Model,
@@ -3440,6 +3448,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 			// The list payload carries the body, so the hive-mediated test
 			// costs no extra call (hivecommons/hive#7638).
 			HiveAttributed:                 hasAttr,
+			WorkflowOpened:                 authorkind.WorkflowRun(pr.GetBody(), pr.GetHTMLURL()),
 			HiveAgent:                      attrMeta.Agent,
 			HiveBackend:                    attrMeta.Backend,
 			HiveModel:                      attrMeta.Model,
@@ -3524,24 +3533,19 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 	return actionable, held, heldPRs, staleDrafts, attributed, totalPRs, breakdown, sidelined, nil
 }
 
-// collectAttributedPRsFromList keeps every trailer-attributed PR plus, when
-// the hub's registered-contributor predicate is installed, the trailer-less
-// PRs a registered contributor opened outside the queue. Those carry no
-// model: the trailer is what says which model wrote a PR, and an
-// outside-queue PR has none (hivecommons/hive#24053).
+// collectAttributedPRsFromList keeps every PR whose author the audit log or
+// the trailer names plus, when the hub's registered-contributor predicate is
+// installed, the PRs a registered contributor opened outside the queue. Those
+// carry no model: nothing says which model wrote them (hivecommons/hive#24053,
+// #28260).
 func (c *Client) collectAttributedPRsFromList(repo string, prs []*gh.PullRequest) []PullRequest {
 	var out []PullRequest
 	registered := c.registeredContributorLookup()
+	authors := OpenPRAuthorLookup("")
 	for _, pr := range prs {
-		meta, ok := ParseAttributionTrailer(pr.GetBody())
-		if !ok {
-			if !registered(safeGetLogin(pr.GetUser())) {
-				continue
-			}
-			out = append(out, outsideQueuePRRecord(repo, pr))
-			continue
+		if rec, ok := c.attributedPRRecordFor(repo, pr, authors, registered); ok {
+			out = append(out, rec)
 		}
-		out = append(out, pullRequestAttributionRecord(repo, pr, meta))
 	}
 	return out
 }
@@ -3593,6 +3597,7 @@ func (c *Client) fetchAttributedClosedPRs(ctx context.Context, owner, repoName, 
 	}
 	var out []PullRequest
 	registered := c.registeredContributorLookup()
+	authors := OpenPRAuthorLookup("")
 	for page := 0; page < attributedClosedPRMaxPages; page++ {
 		prs, resp, err := c.client.PullRequests.List(ctx, owner, repoName, opts)
 		if err != nil {
@@ -3609,10 +3614,8 @@ func (c *Client) fetchAttributedClosedPRs(ctx context.Context, owner, repoName, 
 			if updated := pr.GetUpdatedAt().Time; !updated.IsZero() && updated.Before(oldest) {
 				oldest = updated
 			}
-			if meta, ok := ParseAttributionTrailer(pr.GetBody()); ok {
-				out = append(out, pullRequestAttributionRecord(repo, pr, meta))
-			} else if registered(safeGetLogin(pr.GetUser())) {
-				out = append(out, outsideQueuePRRecord(repo, pr))
+			if rec, ok := c.attributedPRRecordFor(repo, pr, authors, registered); ok {
+				out = append(out, rec)
 			}
 		}
 		if pastWindow {
@@ -4678,10 +4681,15 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	// setting went off, the lanes stopped, the hive restarted and has not
 	// passed yet) is taken off first, so an approval always frees the pull
 	// request for the merger that will actually land it.
+	//
+	// A member of the train that is open now is in line without the label:
+	// the hive may not label every pull request it may merge
+	// (hivecommons/hive#28243).
 	labels := []string{label}
 	inLine := issueHasLabel(labelNames(pr.Labels), TrainTideHoldLabel)
+	_, riding := c.TrainHold(full, number)
 	switch {
-	case inLine && c.TrainLandsBase(full, pr.GetBase().GetRef()):
+	case (inLine || riding) && c.TrainLandsBase(full, pr.GetBase().GetRef()):
 		res.LandsWithTrain = true
 	case inLine:
 		if err := c.RemoveLabelsFresh(ctx, full, number, TrainTideHoldLabel); err != nil { // writeback:solicited the approver's own approval of this pull request; the label is the hive's own
@@ -6735,6 +6743,7 @@ type RepoWorkPR struct {
 	Draft          bool      `json:"draft,omitempty"`
 	AppAuthored    bool      `json:"app_authored,omitempty"`
 	HiveAttributed bool      `json:"hive_attributed,omitempty"`
+	WorkflowOpened bool      `json:"workflow_opened,omitempty"`
 	CreatedAt      time.Time `json:"created_at,omitzero"`
 	UpdatedAt      time.Time `json:"updated_at,omitzero"`
 	URL            string    `json:"url,omitempty"`
@@ -6781,6 +6790,7 @@ func (c *Client) repoWorkPR(repo string, pr *gh.PullRequest, labels []string, hi
 		Draft:          pr.GetDraft(),
 		AppAuthored:    c.appBotLogin != "" && strings.EqualFold(author, c.appBotLogin),
 		HiveAttributed: hiveAttributed,
+		WorkflowOpened: authorkind.WorkflowRun(pr.GetBody(), pr.GetHTMLURL()),
 		CreatedAt:      pr.GetCreatedAt().Time,
 		UpdatedAt:      pr.GetUpdatedAt().Time,
 		URL:            pr.GetHTMLURL(),

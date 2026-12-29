@@ -39,7 +39,7 @@ func TestSendKickDismissesCopilotQuestionFormBeforeTyping(t *testing.T) {
 	}()
 
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	defer func() { tmuxSessionExists = origExists }()
 
 	agent := &AgentProcess{

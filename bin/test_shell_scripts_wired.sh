@@ -11,12 +11,17 @@
 # the gh reaper that systemd units ExecStart — all shipped green because
 # nothing FAILS when a script is simply never named by anything that runs.
 #
-# The rule: a production .sh or .py under bin/, dashboard/ or scripts/, or
-# the root install.sh/uninstall.sh, must be named by at least one workflow,
-# the Justfile, a hook, or a test suite in those trees — or carry an entry in
-# UNWIRED_ON_PURPOSE with a reason. The list is the point, not an apology:
-# "not in CI" becomes a decision someone wrote down rather than something
-# that happened, and every entry is a place a future suite can land.
+# The rule: a production .sh or .py under bin/, dashboard/, scripts/,
+# src/scripts/ or hack/, or the root install.sh/uninstall.sh, must be named by
+# at least one workflow, the Justfile, a hook, or a test suite —
+# or carry an entry in UNWIRED_ON_PURPOSE with a reason. The list is the
+# point, not an apology: "not in CI" becomes a decision someone wrote down
+# rather than something that happened, and every entry is a place a future
+# suite can land. src/scripts/ joined in #28039: until then its production
+# scripts were invisible to every census — test-scripts-suites-wired.sh
+# (#26015) covers only test-* suites there, so a non-test script named by
+# nothing that runs shipped green silently. hack/ joined in #28216: it holds
+# operator tooling that acts on the live repository.
 #
 # What counts as "named" is deliberately stricter than the suite guard's
 # grep, because a production script is mentioned everywhere without being
@@ -52,9 +57,11 @@ TRIGGER_PATH_ITEM="^[[:space:]]*-[[:space:]]+[\"']?[!A-Za-z0-9_.*/-]+[\"']?[[:sp
 # healthy state is an empty list; every entry names why, specifically enough
 # that a reviewer can judge whether it still holds. Format: path|reason.
 #
-# The entries below are the initial census (#26040): scripts that run only on
-# a deployed hive or an operator's host, where CI has nothing to drive them
-# against. They are the backlog this guard now keeps visible.
+# The entries below are the census (#26040 for the root trees, #28039 for
+# src/scripts/, #28216 for hack/): scripts that run only on a deployed hive or an operator's
+# host, where CI has nothing to drive them against, plus sourced libraries
+# with no standalone behaviour. They are the backlog this guard now keeps
+# visible.
 UNWIRED_ON_PURPOSE=(
   "bin/agent-healthcheck.sh|runtime: watches a live agent log and kills/respawns its tmux session; needs a deployed supervisor stack"
   "bin/architecture-detector.sh|pre-kick pipeline stage on a live hive; reads /var/run/hive-metrics/actionable.json"
@@ -96,10 +103,16 @@ UNWIRED_ON_PURPOSE=(
   "dashboard/publish-snapshot-v2.sh|multi-instance snapshot publisher on deployed v2 hives; opens and merges a real docs PR (#26040)"
   "dashboard/publish-snapshot.sh|systemd-timer runtime; clones the docs repo with an App token and opens/merges a real PR (#26040)"
   "dashboard/token-collector.sh|runtime; scans live ~/.claude session JSONL on the host"
+  "hack/dashboard-stillness/record.sh|manual only; records a live hive's data for the stillness harness, which needs browsers (hack/dashboard-stillness/README.md); the causes it found are covered by src/pkg/dashboard/dashboard_stays_put.test.js, which CI runs"
   "scripts/betty-live-smoke.sh|manual only; needs a real meetings model — CI runs the deterministic suite in pkg/meetings/betty against fakes"
   "scripts/bob-guard-validate.sh|validation kit that needs a real Bob client (#24445); manual only"
   "scripts/bump-litellm-catalog.sh|maintainer bump tool; rewrites the pinned catalog and fixture against the live GitHub API"
   "scripts/gocacheprog-bench.sh|benchmark; needs the remote Go build cache and runs minutes-long builds (#24164)"
+  "src/scripts/betty-latency-report.sh|runtime: measures Betty's live-meeting answer latency against a deployed hive's dashboard API; needs a dashboard token (src/docs/meetings.md, #28039)"
+  "src/scripts/lib-dco-identity.sh|sourced DCO identity library for check-dco-trailers.sh and check-squash-signoff-attribution.sh (both wired); no standalone behaviour, like bin/notify.sh"
+  "src/scripts/outcome-benchmark.sh|operator regeneration tool; drives hivectl evidence benchmark over a stored evidence tree; pkg/outcomebench (TestCommittedReportAssets) guards the committed artifacts it regenerates"
+  "src/scripts/render-compliance-tables.py|operator regeneration tool; rewrites the generated tables in src/docs/compliance.md from src/pkg/compliance/profiles; TestComplianceDocTablesMatchProfiles (pkg/compliance) fails CI when the doc drifts"
+  "src/scripts/twitch-channel-cta.sh|runtime: sets a Twitch channel's title/category/tags through the Twitch API with per-broadcaster user tokens (src/docs/streaming-the-activity-monitor.md, #28039)"
 )
 
 failures=0
@@ -149,6 +162,12 @@ corpus_sources=(
   "${ROOT}"/bin/lib/*.test.sh
   "${ROOT}"/bin/lib/*.test.js
   "${ROOT}/dashboard/test"/*
+  # src/scripts suites run in CI too, each wired by name into a workflow
+  # (enforced by src/scripts/test-scripts-suites-wired.sh, #26015), and a
+  # suite that runs in CI is a place a script is legitimately run from —
+  # exactly as for bin/ above.
+  "${ROOT}"/src/scripts/test-*.sh
+  "${ROOT}"/src/scripts/test-*.py
 )
 # bin/lib/ suites are corpus sources for the same reason the production
 # inventory recurses into bin/lib/: CI runs `node --test bin/lib/*.test.js`
@@ -197,15 +216,16 @@ printf 'corpus: %d source(s), %d reference token(s)\n\n' "$stripped" "$(wc -l <"
 
 # ── The inventory: every production script in the guarded trees. ───────────
 # Recursive, because bin/lib/ holds sourced production libraries; testdata
-# fixtures are not production. Skip bin's shell suites and Python test files.
+# fixtures are not production. Skip bin's shell suites and Python test files,
+# and src/scripts' test-* suites (their wiring is #26015's guard's job).
 production=()
 while IFS= read -r f; do
   case "$f" in
-    bin/test_*.sh|bin/*/test_*.sh|bin/*.test.sh|*/test_*.py|*/*_test.py) continue ;;
+    bin/test_*.sh|bin/*/test_*.sh|bin/*.test.sh|*/test_*.py|*/*_test.py|src/scripts/test-*) continue ;;
   esac
   production+=("$f")
-done < <(cd "${ROOT}" && find bin dashboard scripts \( -name '*.sh' -o -name '*.py' \) \
-  -not -path '*/testdata/*' -not -path 'dashboard/test/*' | sort)
+done < <(cd "${ROOT}" && find bin dashboard scripts src/scripts hack \( -name '*.sh' -o -name '*.py' \) \
+  -not -path '*/testdata/*' -not -path '*/node_modules/*' -not -path 'dashboard/test/*' | sort)
 shopt -s nullglob
 for f in "${ROOT}"/*.sh; do
   production+=("$(basename "$f")")

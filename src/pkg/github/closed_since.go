@@ -74,7 +74,7 @@ func (c *Client) ListClosedSince(ctx context.Context, repo string, since time.Ti
 			}
 			snap := WebhookItemSnapshot{Repo: repo, Number: issue.GetNumber(), IsPR: issue.IsPullRequest(),
 				Title: issue.GetTitle(), Author: safeGetLogin(issue.GetUser()), Labels: append([]string{}, extractLabels(issue.Labels)...),
-				State: issue.GetState(), UpdatedAt: issue.GetUpdatedAt().Time, URL: issue.GetHTMLURL(), FetchedAt: now}
+				State: issue.GetState(), CreatedAt: issue.GetCreatedAt().Time, UpdatedAt: issue.GetUpdatedAt().Time, URL: issue.GetHTMLURL(), FetchedAt: now}
 			if snap.State == "" {
 				snap.State = "closed"
 			}

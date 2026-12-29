@@ -101,6 +101,21 @@ type clankerLaneNoWork struct {
 	Verified bool      `json:"verified,omitempty"`
 	ParkedAt time.Time `json:"parked_at,omitzero"`
 	Asked    bool      `json:"asked,omitempty"`
+	// BaseTip is the base branch's tip when the report was made, or the first
+	// one read after it when none was known. BaseOfferedAt is when the head was offered to its author for a base
+	// merge, BaseOfferTurns how often that was handed out, and BaseOfferSpent
+	// is set on a report made after such an offer on the same head
+	// (clanker_lane_base_moved.go).
+	BaseTip        string    `json:"base_tip,omitempty"`
+	BaseOfferedAt  time.Time `json:"base_offered_at,omitzero"`
+	BaseOfferTurns int       `json:"base_offer_turns,omitempty"`
+	BaseOfferSpent bool      `json:"base_offer_spent,omitempty"`
+	// EarlierCannotPush are the other logins that reported "may not push" on
+	// this head before Holder did. TurnsSpent is set once the head's worker
+	// turns ran out under such a report: from then on it binds every login
+	// (worker_finding.go).
+	EarlierCannotPush []string `json:"earlier_cannot_push,omitempty"`
+	TurnsSpent        bool     `json:"turns_spent,omitempty"`
 }
 
 // withheldReason is the lane's named reason for a head under this record.
@@ -178,6 +193,19 @@ func (st *clankerLaneClaimStore) recordNoWork(repo string, number int, rec clank
 	if prev, ok := st.noWork[key]; ok && strings.EqualFold(prev.HeadSHA, rec.HeadSHA) &&
 		prev.Outcome == clankerLaneOutcomeNoWorkNeeded && rec.Outcome == clankerLaneOutcomeNoWorkNeeded {
 		rec.Reports = max(prev.Reports, 1) + 1
+	}
+	if prev, ok := st.noWork[key]; ok && strings.EqualFold(prev.HeadSHA, rec.HeadSHA) && (prev.BaseOfferSpent || !prev.BaseOfferedAt.IsZero()) {
+		rec.BaseOfferSpent = true
+	}
+	if prev, ok := st.noWork[key]; ok && strings.EqualFold(prev.HeadSHA, rec.HeadSHA) {
+		// Kept across a different report in between, so a login that said it
+		// cannot push is not forgotten on the same head.
+		rec.TurnsSpent = prev.TurnsSpent
+		for _, login := range prev.cannotPushLogins() {
+			if !rec.reportedCannotPush(login) {
+				rec.EarlierCannotPush = append(rec.EarlierCannotPush, login)
+			}
+		}
 	}
 	st.noWork[key] = rec
 	// The head is withheld from now on: drop the shared lane snapshots, so
@@ -369,7 +397,7 @@ func (s *Server) recordLaneNoWorkOutcome(ctx context.Context, role, repo string,
 	}
 	if pr, ok := s.listedPR(repo, req.Number); ok && strings.EqualFold(pr.HeadSHA, rec.HeadSHA) {
 		seen := clankerLaneHeadSignalsOf(pr)
-		rec.Seen = &seen
+		rec.Seen, rec.BaseTip = &seen, baseTipSHA(repo, pr.BaseRef)
 	}
 	out := map[string]any{"outcome": outcome}
 	if outcome == clankerLaneOutcomeSuperseded {

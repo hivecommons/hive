@@ -926,6 +926,10 @@ type WSMessage struct {
 	StandbyLane string `json:"standby_lane,omitempty"`
 	StandbyTier string `json:"standby_tier,omitempty"`
 	Prompt      string `json:"prompt,omitempty"`
+	// ReleasedDrafts are the idle drafts the issue was taken back from: the task
+	// starts from them, and the relay's pre-create cover check does not refuse
+	// its pull request for them (hivecommons/hive#28005).
+	ReleasedDrafts []int `json:"released_drafts,omitempty"`
 	// PlainTextAgentFooter is the assigning hub's setting for this task.
 	PlainTextAgentFooter bool `json:"plain_text_agent_footer,omitempty"`
 	// BaseBranch and PushToFork tell the relay which branch the task's work
@@ -1834,6 +1838,9 @@ type ContributeWSHub struct {
 	// personClaimWithdraw overrides the forge half of a person's released
 	// claim (github.Client.WithdrawPersonClaim) in tests.
 	personClaimWithdraw func(ctx context.Context, repo string, number int, login string, claimedAt time.Time, comment bool) error
+	// idleDraftHook replaces readDraftActivity's GitHub reads of a claimant's
+	// draft pull request; a test hook.
+	idleDraftHook func(ctx context.Context, repo string, number int, login string, since time.Time) (draftActivity, error)
 	// workQuestions is what the hive asked quiet workers (work_question.go).
 	workQuestions workQuestionState
 
@@ -1916,6 +1923,12 @@ type ContributeWSHub struct {
 	// else is taken under it.
 	fixRecordsMu sync.Mutex
 	fixRecords   map[string]bool
+	// fixRecordsRead is the last read of the task files, for the readers that
+	// may reuse it (earlierHubFixTasks). fixHandoverOver is set once their
+	// window after boot is past.
+	fixRecordsRead   []fixTaskRecord
+	fixRecordsReadAt time.Time
+	fixHandoverOver  atomic.Bool
 	// fixDispatchMu serializes a whole fix dispatch pass — reading the target
 	// connection's held count, previewing, booking and sending — because that
 	// count is derived, not authoritative: a dispatch occupies its
@@ -2247,7 +2260,14 @@ type ContributeWSHub struct {
 	asyncActivitySave   bool
 	persistActivity     bool
 	persistTaskLedgers  bool
-	completedMu         sync.Mutex
+	// activitySaves counts the detached activity-feed saves addActivityEntry
+	// spawns when asyncActivitySave is on. Close waits on it: a save in flight
+	// MkdirAlls the contributors directory back into existence, so a caller
+	// that tears that directory down right after Close (a test's t.TempDir
+	// cleanup, hivecommons/hive#28096) would otherwise race the save's rename
+	// and fail its own cleanup.
+	activitySaves sync.WaitGroup
+	completedMu   sync.Mutex
 	// standbyReconcileMu serializes reconcileOpenStandbyOutcomes (#9184): two
 	// reconciles that both snapshot a still-open PR before either appends would
 	// each record its closure, and one closed PR would count twice toward the
@@ -2442,6 +2462,7 @@ type ContributeWSHub struct {
 	evalJudgeLogFile string
 	stopCh           chan struct{}
 	doneCh           chan struct{}
+	stopStageRunner  func()
 	stopOnce         sync.Once
 }
 
@@ -2775,7 +2796,14 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict st
 	}
 	h.activityMu.Unlock()
 	if h.asyncActivitySave {
-		go h.saveActivity()
+		// Tracked (activitySaves) so Close can wait the save out before the
+		// hub's data directory goes away; the synchronous leg below needs no
+		// tracking.
+		h.activitySaves.Add(1)
+		go func() {
+			defer h.activitySaves.Done()
+			h.saveActivity()
+		}()
 	} else {
 		h.saveActivity()
 	}
@@ -3026,11 +3054,10 @@ func (h *ContributeWSHub) closeAdvisoryForMergedPR(prTitle string, prMergedAt ti
 const prAttributionReconcileTimeout = 90 * time.Second
 
 // reconcilePRAttribution reconciles the attribution trailer on a verified PR
-// reported by a contributor relay (kubestellar/hive#4083). It uses the hub's own
-// record of the connection (cliBackend, model, reasoningEffort) rather than
-// self-reported metadata.
-func (h *ContributeWSHub) reconcilePRAttribution(prURL string, contributor *ContributorConnection) {
-	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil || contributor == nil {
+// reported by a contributor relay (kubestellar/hive#4083). meta is the hub's own
+// record of the connection (relayRunMeta).
+func (h *ContributeWSHub) reconcilePRAttribution(prURL string, meta ghpkg.InvocationMeta, username string) {
+	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
 		return
 	}
 	ctx := h.server.deps.Ctx
@@ -3043,26 +3070,6 @@ func (h *ContributeWSHub) reconcilePRAttribution(prURL string, contributor *Cont
 	// for as long as the hub runs.
 	ctx, cancel := context.WithTimeout(ctx, prAttributionReconcileTimeout)
 	defer cancel()
-	contributor.mu.Lock()
-	meta := ghpkg.InvocationMeta{
-		Agent:         contributor.role,
-		Backend:       contributor.cliBackend,
-		Model:         ghpkg.RequestedModel(contributor.cliBackend, contributor.model),
-		Effort:        contributor.reasoningEffort,
-		FusionTier:    contributor.fusionTier,
-		AdvisorModel:  contributor.advisorModel,
-		AdvisorEffort: contributor.advisorEffort,
-	}
-	if contributor.capabilities != nil && contributor.capabilities.AgentCLIVersion != "" {
-		meta.Tool = contributor.cliBackend
-		meta.ToolVersion = contributor.capabilities.AgentCLIVersion
-	}
-	username := ""
-	if contributor.profile != nil {
-		username = contributor.profile.GitHubUsername
-	}
-	contributor.mu.Unlock()
-
 	if err := h.server.deps.GHClient.ReconcilePRAttribution(ctx, prURL, meta); err != nil {
 		h.logger.Warn("[contribute-ws] PR attribution reconciliation failed",
 			"pr_url", prURL,
@@ -6860,10 +6867,16 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 						taskCopy := *completedTask
 						linkTask = &taskCopy
 					}
-					go func(prURL, username string, contributor *ContributorConnection) {
-						h.reconcilePRAttribution(prURL, contributor)
+					// Who wrote the PR goes to the audit log first, whatever
+					// happens to the description edit (hivecommons/hive#28260).
+					runMeta, runUser := relayRunMeta(s.contributor)
+					openedByRun := h.recordRelayPRAuthor(msg.PRURL, prDetail.CreatedAt, runStart, runMeta, runUser)
+					go func(prURL, username string) {
+						if openedByRun {
+							h.reconcilePRAttribution(prURL, runMeta, username)
+						}
 						h.linkReportedPRToIssue(linkTask, prURL, username)
-					}(msg.PRURL, s.contributor.profile.GitHubUsername, s.contributor)
+					}(msg.PRURL, runUser)
 					// Draft-first (hivecommons/hive#22937): the verified
 					// completion is the contributor's "done", so a draft PR
 					// on a draft_first repo is marked ready for review now.
@@ -7946,30 +7959,12 @@ func (h *ContributeWSHub) blockedClaimsLoop(interval time.Duration) {
 }
 
 func (h *ContributeWSHub) cleanupLoop() {
-	go h.blockedClaimsLoop(5 * time.Minute)
-	// The rework call (claims_rework.go) has its own, finer clock: the
-	// acceptance window's documented floor is 15s, so the 1-5 minute cleanup
-	// ticks below could miss a whole window.
-	go h.reworkOfferLoop(reworkOfferTickInterval)
-	go h.authorReplyReleaseLoop(authorReplyReleaseInterval)
-	go h.unverifiedAlreadyDoneCleanupLoop(unverifiedAlreadyDoneCleanupInterval)
-	go h.heldTaskReconcileLoop(heldTaskReconcileInterval)
 	if h.doneCh != nil {
 		defer close(h.doneCh)
 	}
-	// The stage worker has its own clock: CLI latency must not stall cleanup.
-	ctx, cancel := context.WithCancel(context.Background())
-	stageTicker := time.NewTicker(30 * time.Second)
-	stageDone := make(chan struct{})
-	go func() {
-		defer close(stageDone)
-		stageRunnerLoop(ctx, stageTicker.C, func() *Server { return h.server })
-	}()
-	defer func() {
-		cancel()
-		stageTicker.Stop()
-		<-stageDone
-	}()
+	if h.stopStageRunner != nil {
+		defer h.stopStageRunner()
+	}
 	ticker := time.NewTicker(cleanupTickInterval())
 	defer ticker.Stop()
 	for {
@@ -8142,6 +8137,10 @@ func (h *ContributeWSHub) Close() {
 	// Let rework records still waiting on their GitHub push check (#25017)
 	// land before the hub, and its data directory, go away.
 	h.fixPushChecks.Wait()
+	// Same for a detached activity-feed save: it recreates the contributors
+	// directory on its way to the rename, so a caller removing that directory
+	// right after Close must not race it (hivecommons/hive#28096).
+	h.activitySaves.Wait()
 	h.flushRelayRejected()
 	if h.server != nil {
 		if stopper, ok := h.server.StageExecutor().(interface{ Stop() }); ok {

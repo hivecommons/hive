@@ -292,7 +292,7 @@ func (fakeMintIssuer) Enabled() bool                                            
 func (fakeMintIssuer) MintAgentToken(string, agentmode.TokenTier) (string, error) { return "tok", nil }
 
 func TestDefaultBootAgentsDeps_IsFullyWired(t *testing.T) {
-	d := defaultBootAgentsDeps()
+	d := defaultBootAgentsDeps(restoreTestLogger())
 	if d.startAgentLoops == nil || d.prepareRequestDirs == nil || d.startTokenAccessAudit == nil ||
 		d.startRequestRelays == nil || d.startSelfAuthoredSweep == nil || d.buildMinter == nil ||
 		d.startPermissionsWatcher == nil || d.superviseRuntime == nil || d.startForgeRequestRelay == nil {

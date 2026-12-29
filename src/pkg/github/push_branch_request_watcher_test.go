@@ -757,7 +757,7 @@ func TestUnsignedHiveCommitLogArgs(t *testing.T) {
 
 // The agent_branch_pushed entry both push relays record (#19960).
 func TestAgentBranchPushedAuditRecord(t *testing.T) {
-	rec := AgentBranchPushedAuditRecord("worker", "acme/widgets", "fix-1", "abc123", true)
+	rec := AgentBranchPushedAuditRecord(InvocationMeta{Agent: "worker"}, "acme/widgets", "fix-1", "abc123", true)
 	if rec.Action != AuditActionAgentBranchPushed || rec.Agent != "worker" || rec.Repo != "acme/widgets" || rec.Target != 0 {
 		t.Errorf("record = %+v", rec)
 	}
