@@ -2674,8 +2674,15 @@ func (s *Server) reviewerLaneVerdictRefusal(login string) reviewerLaneVerdictRef
 	}
 	s.installExternalReviewerGrant()
 	client := s.deps.GHClient
+	onFile := client.ExternalVerdictsOnFile()
 	return func(entry ghpkg.ReviewQueueEntry) (ghpkg.ExternalVerdictStatus, bool) {
-		return client.ExternalVerdictHeadRefusal(login, entry)
+		if status, refused := client.ExternalVerdictHeadRefusal(login, entry); refused {
+			return status, true
+		}
+		if onFile(entry.Repo, entry.Number, entry.HeadSHA) {
+			return ghpkg.ExternalVerdictRefusedDuplicate, true
+		}
+		return "", false
 	}
 }
 
@@ -2686,6 +2693,7 @@ var reviewerLaneVerdictRefusalReasons = map[ghpkg.ExternalVerdictStatus]string{
 	ghpkg.ExternalVerdictRefusedRedCI:        withheldReasonReviewRedCI,
 	ghpkg.ExternalVerdictRefusedAuthor:       withheldReasonReviewOwnPR,
 	ghpkg.ExternalVerdictRefusedUnauthorized: withheldReasonReviewNotGranted,
+	ghpkg.ExternalVerdictRefusedDuplicate:    withheldReasonReviewSettled,
 }
 
 // reviewerLaneAdmission is the ONE predicate the reviewer lane lists, counts
@@ -2693,7 +2701,8 @@ var reviewerLaneVerdictRefusalReasons = map[ghpkg.ExternalVerdictStatus]string{
 // the withheld reason for a head the lane must not offer the caller:
 //
 //   - review_settled: a settled aggregate verdict already answers this head
-//     (reviewerLaneHeadClaimable).
+//     (reviewerLaneHeadClaimable), or every perspective's report is on file
+//     and the aggregate has not been collected yet (ExternalVerdictsOnFile).
 //   - review_stage: the stage engine has the PR in a stage that does not wait
 //     on a reviewer (070 fixing, 071 needs-author, 072
 //     returned-to-contributor, 085 needs-decision). A PR with no stage yet is

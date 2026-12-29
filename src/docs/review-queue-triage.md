@@ -105,8 +105,10 @@ Where it shows up:
 
 - **`GET /api/review/queue?limit=N&offset=M`** - the ranked queue with
   reasons, paged (`limit` 1-200, default 50; `total` and `has_more` for
-  walking it). Reads the last enumeration snapshot, the verdict artifact and
-  the stage-label store; never calls GitHub. Each row's head is the freshest
+  walking it). Reads the last enumeration snapshot, the pull requests webhook
+  deliveries have re-read since
+  ([#28079](https://github.com/hivecommons/hive/issues/28079)), the verdict
+  artifact and the stage-label store; never calls GitHub. Each row's head is the freshest
   the hive knows ([#25983](https://github.com/hivecommons/hive/issues/25983)):
   a PR the stage engine booked a push for after the snapshot was generated
   (`LastPushSha` at `LastPushAt`) is re-headed to that push, its CI reads

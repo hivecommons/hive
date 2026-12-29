@@ -734,6 +734,23 @@ func (c *Client) refetchHeadCI(ctx context.Context, t ciRefetchTarget) error {
 	return nil
 }
 
+// requestUnlistedHeadCI asks once for the check runs of a pull request that is
+// open for review and whose head nothing has listed. Check deliveries ask for
+// it too, but none comes for a draft marked ready after its checks finished,
+// or for a head whose checks ran before the hive started.
+func (c *Client) requestUnlistedHeadCI(repo string, pr *gh.PullRequest) {
+	head := prHeadSHA(pr)
+	if head == "" || pr.GetDraft() {
+		return
+	}
+	owner, name := c.splitRepo(repo)
+	full := owner + "/" + name
+	if sharedCIEvidence().hasListed(full, head) {
+		return
+	}
+	c.ciRefetcher().enqueue(ciRefetchTarget{repo: repo, fullName: full, head: head, number: pr.GetNumber(), baseRef: prBaseRef(pr)})
+}
+
 // FlushWebhookCIRefetch runs any pending head re-reads now, synchronously,
 // instead of waiting out the debounce. The governor calls it before a
 // webhook-wake cycle; tests use it in place of a timer.

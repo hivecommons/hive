@@ -2011,13 +2011,15 @@ fail_claims = int(sys.argv[5]) if len(sys.argv) > 5 else 0
 # environment: STUB_FAIL_NUMBERS answer the claim HTTP 500, STUB_DROP_NUMBERS
 # close the connection without answering (the worker's curl reports HTTP 000,
 # an unreachable endpoint), STUB_HELD_NUMBERS answer 409 held by another
-# worker. STUB_LANE_FILE, when set, is the role-work listing served instead of
+# worker, STUB_WITHHELD_NUMBERS answer 409 because every verdict for the head is
+# already on file. STUB_LANE_FILE, when set, is the role-work listing served instead of
 # the two-row default.
 def numbers(name):
     return {int(n) for n in os.environ.get(name, "").split(",") if n.strip()}
 fail_numbers = numbers("STUB_FAIL_NUMBERS")
 drop_numbers = numbers("STUB_DROP_NUMBERS")
 held_numbers = numbers("STUB_HELD_NUMBERS")
+withheld_numbers = numbers("STUB_WITHHELD_NUMBERS")
 lane_file = os.environ.get("STUB_LANE_FILE", "")
 # mode "hang": the claim works, then the release and the presence sign-off
 # hold the connection open for this long without answering.
@@ -2096,6 +2098,11 @@ class Handler(BaseHTTPRequestHandler):
             if asked in fail_numbers:
                 self._event("claim_failed", body)
                 self._json(500, {"error": "claim store unavailable"})
+                return
+            if asked in withheld_numbers:
+                self._event("conflict", body)
+                self._json(409, {"ok": False, "status": "not_in_lane",
+                                 "withheld_reason": "review_settled"})
                 return
             if asked in held_numbers:
                 self._event("conflict", body)
@@ -3793,6 +3800,20 @@ if STUB_DROP_NUMBERS=7 STUB_HELD_NUMBERS=8 hub_stub "$h_events"; then
     ok "a 409 is not counted with the unconfirmed claims of its pass"
   else
     bad "a 409 was counted as an unconfirmed claim: $(cat "$tmp/h-mixed.log")"
+  fi
+  hub_stub_stop
+fi
+
+# 12m2. A head that was fully reviewed after the lane was read is refused by the
+#       claim, which comes right before the turn: no review starts on it.
+if STUB_WITHHELD_NUMBERS=7,8 hub_stub "$h_events"; then
+  : >"$INVOCATIONS"
+  rm -rf "$h_state"
+  hub_worker 87 "$h_state" "$lane_agent" "$tmp/h-settled.log"
+  if grep -q 'skipped acme/widget#7: the hive no longer offers it (review_settled)' "$tmp/h-settled.log" && [[ ! -s "$INVOCATIONS" ]]; then
+    ok "a head whose verdicts are all on file is skipped before the turn starts"
+  else
+    bad "a reviewed head was not skipped: $(cat "$tmp/h-settled.log")"
   fi
   hub_stub_stop
 fi

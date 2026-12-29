@@ -260,6 +260,19 @@ func (b *boot) applyWebhookItemsFunc() func([]github.WebhookItemSnapshot) {
 	return func(snaps []github.WebhookItemSnapshot) { b.snapshotPatch.apply(snaps) }
 }
 
+// withNewerPRsFunc is the dashboard.Dependencies.WithNewerPRs hook. Items the
+// workflow model owns are withheld again, as the cycle withholds them from the
+// listing it hands over: a re-read does not know about that.
+func (b *boot) withNewerPRsFunc() func(*github.ActionableResult) *github.ActionableResult {
+	return func(last *github.ActionableResult) *github.ActionableResult {
+		newer := github.WithNewerPRs(last, b.lastActionable.Load())
+		if newer == last {
+			return last
+		}
+		return withholdWorkflowOwnedForKicks(b.cfg, b.ghClient, newer, nil)
+	}
+}
+
 // publishEnumeratedSnapshot makes a reconcile pass's result the governor's
 // stored snapshot. Webhook re-reads that patched the previous snapshot after
 // this enumeration started are replayed onto the result first
