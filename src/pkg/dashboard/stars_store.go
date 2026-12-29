@@ -3,6 +3,7 @@ package dashboard
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,6 +35,9 @@ type starStore struct {
 	mu     sync.Mutex
 	path   string
 	loaded bool
+	// unread is set while the file cannot be read, so that is logged once and
+	// not on every read of the store.
+	unread bool
 	items  map[string][]string
 	// roles is the role the request path last established for each starring
 	// user (priority_items.go); it decides whose stars reorder the hive's
@@ -68,9 +72,13 @@ func (st *starStore) load() error {
 	}
 	data, err := os.ReadFile(st.path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if !st.unread {
+			slog.Warn("saved stars or dismissals cannot be read; showing none until they can", "path", st.path, "error", err)
+		}
+		st.unread = true
 		return err
 	}
-	st.loaded = true
+	st.loaded, st.unread = true, false
 	var items map[string][]string
 	if json.Unmarshal(data, &items) == nil && items != nil {
 		st.items = items
@@ -100,7 +108,7 @@ func (st *starStore) persist() error {
 func (st *starStore) List(login string) []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	_ = st.load() // unread, it lists nothing; the next call reads again
+	_ = st.load() // load logged it: this lists nothing, and the next call reads again
 	out := append([]string{}, st.items[strings.ToLower(login)]...)
 	sort.Strings(out)
 	return out
