@@ -58,7 +58,7 @@ func TestStageTrackerHandedOffPRAtFixingAsksAPerson(t *testing.T) {
 	if !pr.Simple.NeedsDecision || !pr.WaitingOnYou {
 		t.Fatalf("handed-off pull request: needs_decision=%v waiting_on_you=%v, want true and true", pr.Simple.NeedsDecision, pr.WaitingOnYou)
 	}
-	if s := pr.Simple; s.Stage != simpleStageReview || s.Why != simpleWhyDefault || s.WhyFull != adjudicatorHandoffReason {
+	if s := pr.Simple; s.Stage != simpleStageReview || s.Why != simpleWhyCut(adjudicatorHandoffReason) || s.WhyFull != adjudicatorHandoffReason {
 		t.Errorf("handed-off pull request = %+v, want Review with the hand-off reason", *s)
 	}
 	if w := resp.WaitingOnHuman; w.Count != 1 || w.Items[0].Number != 7 {

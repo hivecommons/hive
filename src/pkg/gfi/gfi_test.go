@@ -878,3 +878,18 @@ func TestSweepRefreshesMaintainerReasons(t *testing.T) {
 		t.Fatalf("stale maintainer endorsement in comment: %s", body)
 	}
 }
+
+func TestRenderCommentLinksDefaultBranchDocs(t *testing.T) {
+	tmpl, err := ParseTemplate("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := RenderComment(tmpl, Vars{Candidate: good(), Links: Links{Origin: "https://hive.example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "https://github.com/hivecommons/hive/blob/HEAD/src/docs/contributor-relay.md"
+	if !strings.Contains(out, want) {
+		t.Fatalf("comment does not link %s:\n%s", want, out)
+	}
+}

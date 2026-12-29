@@ -2,7 +2,7 @@ package config
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -339,7 +339,7 @@ func (c *Config) applyDefaults() {
 	c.Hub.ContributeLabelsMode = NormalizeFilterMode(c.Hub.ContributeLabelsMode)
 	c.Hub.NormalizeContributeRepoFilters()
 	if floor, err := NormalizeContributeMinReasoningEffort(c.Hub.ContributeMinReasoningEffort); err != nil {
-		log.Printf("WARNING: hub.%v — ignoring the floor", err)
+		slog.Default().Warn(fmt.Sprintf("WARNING: hub.%v — ignoring the floor", err))
 		c.Hub.ContributeMinReasoningEffort = ""
 	} else {
 		c.Hub.ContributeMinReasoningEffort = floor
@@ -449,7 +449,7 @@ func (c *Config) applyDefaults() {
 	// treat it as "default": drop it and let the corrected defaults apply. A
 	// list that differs in ANY way is an operator's, and stays verbatim.
 	if IsLegacyDefaultLoginPatterns(c.Governor.Sensing.LoginPatterns) {
-		log.Printf("[config] migrating login_patterns: persisted list matches the pre-#3959 defaults verbatim — dropping it so the corrected defaults apply (customized lists are never touched)")
+		slog.Default().Warn("[config] migrating login_patterns: persisted list matches the pre-#3959 defaults verbatim — dropping it so the corrected defaults apply (customized lists are never touched)")
 		c.Governor.Sensing.LoginPatterns = nil
 	}
 	if len(c.Governor.Sensing.LoginPatterns) == 0 {
@@ -494,9 +494,9 @@ func (c *Config) applyDefaults() {
 	// consistent" by promoting this to an error; the asymmetry is the fix.
 	// TestBelowFloorBudgetStillLoads pins it.
 	if msg := SuggestBudgetUnitMistake(c.Governor.Budget.TotalTokens); msg != "" {
-		log.Printf("WARNING: governor.budget.total_tokens: %s "+
+		slog.Default().Warn(fmt.Sprintf("WARNING: governor.budget.total_tokens: %s "+
 			"— agents will exhaust this budget on their first model call and stop working; "+
-			"config loaded unchanged, correct it in the dashboard (Governor → Budget)", msg)
+			"config loaded unchanged, correct it in the dashboard (Governor → Budget)", msg))
 	}
 	if c.Governor.Logging.Dir == "" {
 		c.Governor.Logging.Dir = c.Data.LogsDir

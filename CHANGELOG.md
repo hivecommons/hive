@@ -11,6 +11,72 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.469.2)
+
+### Fixed
+
+- A pull request that no worker is offered any more reads *PR in progress · stuck* with the worker's report, no longer *fix owed*, and a draft never reads *checking*. After a "nothing to change" report on a red head, the author's own relay is offered a base merge once the base has moved, which starts CI again. The hive now takes its own `needs-human` off after a "blocked" report about red checks when a new head is green. A person's claim that ran out of time is no longer started again by the old `/claim` comment or assignment it was read from ([#27998](https://github.com/hivecommons/hive/issues/27998)).
+- Warning-class events that were logged through Go's standard `log` package (config save refusals, deprecation and migration notices, Jev outage backoff, hub tunnel env guards) are now recorded at their real level through the leveled slog stream, so the fleet self-report feed and `log_read`/`/api/logs` filters set to `warn` finally see them ([hivecommons/hive#28110](https://github.com/hivecommons/hive/issues/28110)).
+
+## 2026-12-29 (v6.469.1)
+
+### Changed
+
+- **The activity monitor says what each pull request waits for and what happens next** ([#27710](https://github.com/hivecommons/hive/issues/27710)): a draft shows its checks' count, a row whose checks or review are running (or that was just pushed) is not dimmed, the hover names the next step and its time, a person's own pull request no longer shows a takeover time that will not happen, and a hive draft no worker will be offered again reads *stuck* instead of waiting on a time when the hive would look again.
+- Activity monitor: the header no longer shows the "engine" and "anomalies" badges. The stage engine's mode is in Settings, Labels, and the anomaly count is in `/api/status` and `/metrics`; `/api/stage-tracker` no longer repeats them as `engine` ([#28061](https://github.com/hivecommons/hive/issues/28061)).
+
+## 2026-12-29 (v6.469.0)
+
+### Added
+
+- Activity monitor: the title bar shows issues opened in the last hour (**Produced**), rows moving now (**Moving**) and pull requests merged in the last hour (**Merged**), each with a small history line, so an operator sees at a glance, with the section open or collapsed, whether work goes in, moves and comes out. A dot marks the gauge that is off. The window is `dashboard.stage_tracker.flow_window_m` ([#28085](https://github.com/hivecommons/hive/issues/28085)).
+
+### Fixed
+
+- The good-first-issue and first-pull-request welcome comments now link the docs on the default branch instead of the frozen v5 branch (#28050).
+- Reviewers get a pull request within seconds of it being opened, pushed to or marked ready, once its checks are green: the review queue applies the webhook re-reads instead of waiting for the next full listing. A pull request whose verdicts are all on file is no longer handed to another reviewer (hivecommons/hive#28079).
+- Pull requests are offered to reviewers as soon as their checks finish: the review queue reads the same live check results as the activity monitor instead of the last full listing, so the Clanker autoscaler sees waiting reviews sooner. One idle worker no longer stops a small pool from growing (`UTIL_SCALE_UP_IDLE_SLACK`), a pull request that a worker already holds no longer counts as waiting work, and the autoscaler's reviewer line names why the lane withholds the rest (hivecommons/hive#28031).
+
+## 2026-12-29 (v6.468.0)
+
+### Added
+
+- Admin MCP: the new owner-only operation `hive.upgrade` upgrades a self-hosted Podman/Quadlet hive to the newest image of the channel it already follows, through the existing host bridge; Kubernetes and Docker Compose hives still refuse it ([#28020](https://github.com/hivecommons/hive/issues/28020)).
+
+### Changed
+
+- The dashboard shows one section at a time, chosen in the left menu, for everyone who has not chosen a layout. **Settings → Appearance → Dashboard layout**, or the ▣ button in the page header, goes back to one long page. In this layout the window no longer scrolls into blank space under Governor or Customers, and the left menu no longer marks Governor while the page loads ([#27995](https://github.com/hivecommons/hive/issues/27995)).
+
+### Fixed
+
+- Every ask on the activity monitor now says what it asks, and every ask in the "Let hive decide" dialog is shown as a choice: the question, each way to answer it, and the one the hive recommends with its evidence (a reviewer's question for the owner is listed the same way and never sent to the author). An issue a merged pull request marked likely done is no longer a person's decision while the hive's verify-once kick can still check it against the merged diff (the row says the hive is verifying, for at most a day, and only a spent or missing verification asks, with its own question and Close leading), a row's "Why you" line is drawn only while the row asks, from the same freshly resolved answer as its pill and buttons, the dialog on something only a person can do states the item's own question and offers I will do it, hand it to an agent with access, hold it and close without it — and the first two now do what they say — a blocked row names who works on its blocker or that it is stalled and no longer offers a decision the hive cannot make, and the history names what a person has to confirm (hivecommons/hive#27810, hivecommons/hive#27736).
+- A dashboard tab that is open or reloaded while the hive restarts recovers by itself: it reads the board again within seconds, drops rows the hive no longer lists, and is not held up by one row it cannot draw. The header says "updated Ns ago" or "not updating: retrying" instead of "updated 2s ago · stale", and a page whose script is not served yet says the hive is updating and reloads when it is (#28040).
+- A missing agent tmux session is now logged at ERROR once per death instead of on every eval tick while the restart is held back, so one dead session no longer adds up to an `agent_lifecycle_repeated` self-report ([#28059](https://github.com/hivecommons/hive/issues/28059)).
+- A pull request that conflicts with its base is no longer given to a worker with a lent push key when the base has changed workflow files. The merge brings those files in and a lent key may not push them, so the worker's run was always lost. The pull request waits for a worker that can push with its own login ([#28060](https://github.com/hivecommons/hive/issues/28060)).
+- Contributor MCP's `list_tasks` now returns bullets and prose under “Done when” and “Acceptance criteria” headings even when a blank line precedes the criteria ([#28075](https://github.com/hivecommons/hive/issues/28075)).
+- A fix run that pushed nothing is no longer recorded as pushed when the same contributor pushed to that pull request in a task just before it, so model rankings credit each run only with its own push ([hivecommons/hive#28094](https://github.com/hivecommons/hive/issues/28094)).
+
+## 2026-12-29 (v6.467.0)
+
+### Added
+
+- New "Deep Sea" dark dashboard theme, selectable in Settings → Appearance (#28052).
+
+### Changed
+
+- The Activity monitor row of a pull request the hive has just brought up to date says what is happening and how far it is, "Merge queue · CI re-running on latest v6 (41 of 77 checks done)", instead of "Merge queue · refreshing". Its hover says when that started and how long CI usually takes, and the row says "longer than usual" when it is slow (hivecommons/hive#28018).
+
+### Fixed
+
+- The Activity monitor no longer asks the owner about a pull request whose author the merge lane has already accepted. The row takes the lane's own answer, and one that waits for a refresh slot reads "Merge queue · waiting its turn" with no buttons (hivecommons/hive#27991).
+- A review that wants a person's sign-off is no longer read as a commit without its sign-off, which hid the question (hivecommons/hive#27991).
+- An issue's row that shows a parked pull request carries that pull request's reason and buttons instead of a bare "Review · passed" (hivecommons/hive#27991).
+- "Let hive decide" says a reviewer question was answered only when a reviewer asked one (hivecommons/hive#27991).
+- A relay that fixed a pull request in a parallel session told the hive only that the session had ended. Its "nothing to change" or "blocked" answer was dropped, so the hive handed the same commit to another worker. The relay now sends the answer with the completion, and the session's output tail is scrubbed of tokens before it leaves the host, as the one-shot path's already is ([#28008](https://github.com/hivecommons/hive/issues/28008)).
+- Activity monitor: **Copy link** is back in the row menu, as its first entry. A right-click on an issue number or the row's ⋯ button copies the row's own item, and a right-click on a pull request number copies that pull request. Where the browser does not allow copying, the link is shown to copy by hand ([#28014](https://github.com/hivecommons/hive/issues/28014)).
+- The dashboard theme guide's example now has every required colour, names the CSS generation step and describes the light-mode fallback correctly (#28051).
+- The Fleet page now shows each hive's effective charter and whether it came from the spoke or a hub override. Owners and hub admins can also see who set the override ([#28063](https://github.com/hivecommons/hive/issues/28063)).
+
 ## 2026-12-29 (v6.466.0)
 
 ### Added
