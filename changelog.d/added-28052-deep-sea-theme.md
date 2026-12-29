@@ -1,1 +1,0 @@
-- New "Deep Sea" dark dashboard theme, selectable in Settings → Appearance (#28052).

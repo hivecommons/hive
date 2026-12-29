@@ -1,7 +1,8 @@
 package config
 
 import (
-	"log"
+	"fmt"
+	"log/slog"
 )
 
 // deprecatedHealthcheckWarned ensures the deprecation notice is logged once per
@@ -53,8 +54,8 @@ func (c *Config) migrateDeprecatedHealthSettings() {
 
 	if !deprecatedHealthcheckWarned {
 		deprecatedHealthcheckWarned = true
-		log.Printf("[config] governor.health.healthcheck_interval is deprecated and no longer read; "+
+		slog.Default().Warn(fmt.Sprintf("[config] governor.health.healthcheck_interval is deprecated and no longer read; "+
 			"migrated its value (%ds) to governor.watchdog.probe_interval_s. "+
-			"governor.health.restart_cooldown is also removed — the watchdog restart backoff ladder supersedes it. See #7251.", legacy)
+			"governor.health.restart_cooldown is also removed — the watchdog restart backoff ladder supersedes it. See #7251.", legacy))
 	}
 }

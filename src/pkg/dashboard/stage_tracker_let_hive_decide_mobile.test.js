@@ -49,7 +49,7 @@ const PLAN_CONSTS = [
 const PLAN_FUNCS = [
   'stageTrackerIsPhoneSheet', 'stageTrackerPlanSentence', 'stageTrackerDelegatePlanView',
   'stageTrackerPlanClankers', 'stageTrackerPlanActorFacts', 'stageTrackerPlanActorTitle', 'stageTrackerPlanActorFace',
-  'stageTrackerPlanClankersHtml', 'stageTrackerDelegatePlanHtml', 'stageTrackerDelegatePlanMergeAction', 'stageTrackerDelegatePlanOffersMerge',
+  'stageTrackerPlanClankersHtml', 'stageTrackerOwnerStepButtonHtml', 'stageTrackerDelegatePlanHtml', 'stageTrackerDelegatePlanMergeAction', 'stageTrackerDelegatePlanOffersMerge',
   'stageTrackerDelegatePlanMergeLabel', 'stageTrackerDelegatePlanMergeable', 'stageTrackerDelegatePlanMergeReason',
   'stageTrackerDelegatePlanSkeletonContent', 'stageTrackerDelegatePlanSkeletonHtml', 'stageTrackerDelegatePlanHiveLabel',
   'stageTrackerDelegatePlanFailureLines', 'stageTrackerDelegatePlanRetryable', 'stageTrackerDelegatePlanErrorContent',
