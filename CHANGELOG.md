@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.462.4)
+
+### Fixed
+
+- A fix for a reviewer's request that was waiting in the queue could be handed to a relay after the pull request had a new commit, with a push key, and the task was dropped seconds later. The hive now reads the current head before it hands out such a fix ([#27936](https://github.com/hivecommons/hive/issues/27936)).
+
+## 2026-12-29 (v6.462.3)
+
+### Fixed
+
+- A relay's parallel fix session never reported progress, so the hive took the fix back after 15 minutes, and the relay ignored the revoke: the first session kept running while another worker was given the same pull request. The session now reports progress while it runs and stops when the hive revokes it ([#27910](https://github.com/hivecommons/hive/issues/27910)).
+- A check that had passed could show as failed again when an older run of it was cancelled afterwards, and a worker was then sent to fix it. The newer run of a check now wins, whichever finished first ([#27934](https://github.com/hivecommons/hive/issues/27934)).
+
+## 2026-12-29 (v6.462.2)
+
+### Fixed
+
+- In the simple workflow a forward-merge pull request with a red sign-off on a commit it carries was still handed to fix workers when another check was red too, again after every rebuild of its branch, although a worker's push to that branch cannot make it mergeable. It is no longer offered as rework while that sign-off is red ([#27958](https://github.com/hivecommons/hive/issues/27958)).
+
 ## 2026-12-29 (v6.462.1)
 
 ### Fixed

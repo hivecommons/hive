@@ -1,0 +1,128 @@
+package dashboard
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// A fix task that reaches a relay while it has other work runs as a parallel
+// fix session. The script loads the real bin/contributor-relay.js with every
+// child process and socket faked, gives a busy relay one fix task and then
+// runs one check against it. Observed 2026-12-29 on hivecommons/hive#27888
+// (hive v6): the hive revoked such a session after 15 minutes without a
+// progress report, the relay ignored the revoke, and a second relay was given
+// the same pull request while the first session still ran.
+const relayParallelFixScript = `
+const { EventEmitter } = require('events');
+const Module = require('module');
+const children = [];
+const fakeSpawn = () => {
+  const child = new EventEmitter();
+  child.pid = 4242;
+  child.killed = false;
+  child.stdin = Object.assign(new EventEmitter(), { end() {} });
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.kill = () => { child.killed = true; };
+  children.push(child);
+  return child;
+};
+const stubs = {
+  child_process: {
+    spawn: fakeSpawn,
+    execSync: () => '',
+    execFileSync: () => '',
+    spawnSync: () => ({ status: 0, stdout: '' }),
+    execFile: (...args) => {
+      const done = args[args.length - 1];
+      if (typeof done === 'function') done(null, '', '');
+      return new EventEmitter();
+    },
+  },
+  ws: class { static get OPEN() { return 1; } on() {} send() {} close() {} },
+};
+const load = Module._load;
+Module._load = function (request) {
+  return Object.prototype.hasOwnProperty.call(stubs, request) ? stubs[request] : load.apply(this, arguments);
+};
+const say = process.stdout.write.bind(process.stdout);
+console.log = console.warn = console.error = () => {};
+const relay = require(process.argv[1]);
+const hub = relay.getHubs()[0];
+const sent = [];
+hub.ws = { readyState: 1, send: payload => sent.push(JSON.parse(payload)) };
+relay.setCliReady(true);
+relay.setCurrentTask({ task_id: 'primary', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 'primary', _hub: hub });
+relay.handleMessage(JSON.stringify({
+  type: 'task_assign', task_id: 'fix-1', task_gen: 7, kind: 'fix-pr', priority: 'interrupt', mode: 'spawn',
+  repo: 'foo/bar', number: 99, title: 'red pr', url: 'https://github.com/foo/bar/pull/99',
+  fix_prs: [{ repo: 'foo/bar', number: 99, head_sha: 'abc', failing_checks: ['build'] }],
+  prompt: 'Fix PR foo/bar#99 on its existing branch',
+}), hub);
+const end = (problem) => {
+  say(problem || 'ok');
+  process.exit(problem ? 1 : 0);
+};
+if (!relay.parallelFixes.has('fix-1') || children.length !== 1) end('setup: no parallel fix session started');
+const check = process.argv[2];
+if (check === 'progress') {
+  // HIVE_RELAY_TEST_TIMING makes the progress interval 100 ms.
+  setTimeout(() => {
+    const reports = sent.filter(m => m.type === 'task_progress' && m.task_id === 'fix-1' && m.task_gen === 7);
+    end(reports.length ? '' : 'no task_progress was sent for the running parallel fix session');
+  }, 600);
+} else {
+  relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'fix-1', reason: 'fix lease expired with no progress reported' }), hub);
+  if (!children[0].killed || relay.parallelFixes.has('fix-1')) end('the revoked parallel fix session is still running');
+  if (sent.some(m => m.type === 'task_failed' && m.task_id === 'fix-1')) end('a revoked session was reported as failed');
+  end('');
+}
+`
+
+func runRelayParallelFix(t *testing.T, check string) {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node unavailable: the relay's parallel fix session was not executed")
+	}
+	relay, err := filepath.Abs("../../../bin/contributor-relay.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	cmd := exec.Command(node, "-e", relayParallelFixScript, relay, check)
+	cmd.Env = append(os.Environ(),
+		"HOME="+home,
+		"HIVE_WORKSPACE_DIR="+home,
+		"HIVE_TASK_FILE="+filepath.Join(home, "task.json"),
+		"HIVE_RELAY_PR_DIR="+home,
+		"HIVE_GH_TOKEN_CACHE="+filepath.Join(home, "gh-token"),
+		"HIVE_CONTRIBUTOR_FOOTER_FILE="+filepath.Join(home, "footer"),
+		"HIVE_RELAY_ACTIVITY_FILE="+filepath.Join(home, "activity.jsonl"),
+		"HIVE_RELAY_STATUS_FILE="+filepath.Join(home, "status.json"),
+		"HIVE_RELAY_AUDIT_DIR="+filepath.Join(home, "audit"),
+		"HIVE_RELAY_TEST_MODE=1",
+		"HIVE_RELAY_TEST_TIMING=1",
+		"HIVE_RELAY_VERSION=v6.0.0",
+		"HIVE_REGISTRATION_TOKEN=test-token",
+		"HIVE_HUB=",
+		"AGENT_BACKEND=claude",
+		"HIVE_MAX_PARALLEL_FIXES=1",
+		"HIVE_CONTRIBUTOR_QUOTA_GUARD=off",
+		"HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s", strings.TrimSpace(string(out)))
+	}
+}
+
+func TestRelayParallelFixSessionReportsProgress(t *testing.T) {
+	runRelayParallelFix(t, "progress")
+}
+
+func TestRelayStopsARevokedParallelFixSession(t *testing.T) {
+	runRelayParallelFix(t, "revoke")
+}
