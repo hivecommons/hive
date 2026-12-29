@@ -85624,6 +85624,7 @@ function burnAreaChart() {
     // The long page opens at its top. The menu says so until something is
     // chosen: the markup marks no entry, because the script knows which.
     function oneSectionLongPageMenu() {
+      if (typeof oneSectionOn !== 'function') return; // the main script by itself
       const home = oneSectionNavItem(ONE_SECTION_HOME);
       if (home && !document.querySelector('.oc-nav-item.active')) home.classList.add('active');
     }
