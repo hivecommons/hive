@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -317,40 +318,71 @@ func stageTrackerApplyFreshness(resp *StageTrackerResponse) map[int][]string {
 }
 
 // stageTrackerDropClosedRows removes the listed pull requests the merged
-// ledger reports merged after the snapshot's knowledge of them and returns
-// how many it dropped (conflictRuleClosedStillListed, one per row). The
+// ledger reports merged after the snapshot's knowledge of them and
+// records them in resp.droppedClosed (conflictRuleClosedStillListed, one per
+// row). It runs before the build counts or links anything. The
 // ledger is durable, so this is the cheap state check that drops a row a
 // restart would otherwise serve until the first full enumeration. A row
 // whose knowledge time is unknown is left to the webhook path and the
 // closed sweep — a snapshot that does not say when it listed an item does
 // not say the ledger's merge is newer — and a webhook re-read newer than
 // the merge is a reopen GitHub has since reported, which stays.
-func (s *Server) stageTrackerDropClosedRows(resp *StageTrackerResponse) int {
+func (s *Server) stageTrackerDropClosedRows(resp *StageTrackerResponse) {
 	f := resp.freshness
 	ledger := s.mergedLedger()
 	if ledger == nil || len(resp.Items) == 0 {
-		return 0
+		return
 	}
 	qualify := s.mergedRepoQualifier()
 	kept := resp.Items[:0]
-	dropped := 0
+	dropped := map[string]bool{}
 	for _, it := range resp.Items {
 		if it.Kind == "pr" && it.Number > 0 {
 			known := f.observedAt(it.Repo, it.Number, true)
 			if !known.IsZero() {
 				if entry, ok := ledger.Entry(qualify(it.Repo), it.Number); ok && entry.MergedAt.After(known) {
-					dropped++
+					dropped[stageTrackerItemKey(it.Repo, it.Number)] = true
 					continue
 				}
 			}
 		}
 		kept = append(kept, it)
 	}
-	if dropped == 0 {
-		return 0
+	resp.Items, resp.droppedClosed = kept, dropped
+}
+
+// stageTrackerItemKey keys one item, whatever the case of its repository.
+func stageTrackerItemKey(repo string, number int) string {
+	return strings.ToLower(repo) + "#" + strconv.Itoa(number)
+}
+
+// stageTrackerAsksUnderChecking is the pull requests, by index in items, whose
+// question has no row to be drawn on while the hive is checking: the pull
+// request is nested, and the one issue row that speaks for it reads
+// "checking". The question comes back with the row. Two or more issues on one
+// pull request are drawn under a heading that is the pull request's own state,
+// so its question stays.
+func stageTrackerAsksUnderChecking(items []StageTrackerItem) map[int]bool {
+	drawn := map[int]bool{}
+	riders := map[string][]*StageTrackerItem{}
+	for _, i := range stageTrackerRowIndices(items) {
+		drawn[i] = true
+		if it := &items[i]; it.Kind == "issue" && it.Simple != nil && it.Simple.PR != 0 {
+			key := stageTrackerItemKey(it.Repo, it.Simple.PR)
+			riders[key] = append(riders[key], it)
+		}
 	}
-	resp.Items = kept
-	return dropped
+	out := map[int]bool{}
+	for i := range items {
+		pr := &items[i]
+		if pr.Kind != "pr" || drawn[i] || pr.Simple == nil || !pr.Simple.NeedsDecision {
+			continue
+		}
+		if on := riders[stageTrackerItemKey(pr.Repo, pr.Number)]; len(on) > 0 && len(on) < stageTrackerPRGroupMin && on[0].Simple.Checking {
+			out[i] = true
+		}
+	}
+	return out
 }
 
 // stageTrackerFreshnessLimitsFor is the effective limits for a server. The

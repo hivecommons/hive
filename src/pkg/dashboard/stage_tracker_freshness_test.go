@@ -232,6 +232,7 @@ func TestMergedLedgerDropsClosedRow(t *testing.T) {
 		f := freshnessAt(now, listedAt)
 		f.patchedAt = patches
 		resp := &StageTrackerResponse{Items: []StageTrackerItem{row(7), row(8), row(9)}, freshness: f}
+		s.stageTrackerDropClosedRows(resp)
 		s.stageTrackerApplyConsistency(resp)
 		return resp
 	}
@@ -346,4 +347,116 @@ func TestFreshnessSurvivesTheBuild(t *testing.T) {
 	if it.Simple == nil || it.Simple.Checking {
 		t.Fatalf("a row on a fresh listing still reads checking: %+v", it.Simple)
 	}
+}
+
+// TestDroppedMergedPRLeavesNoTrace: the whole build of a snapshot that still
+// lists two merged pull requests. The one that was waiting for a decision is in
+// no header count and no waiting list, and the issue the other one fixes no
+// longer rides it.
+func TestDroppedMergedPRLeavesNoTrace(t *testing.T) {
+	const asking, fixes, fixed = 104, 103, 8
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	s, store := stageTrackerFixture(t, now)
+	s.status.ListedAt = now.Add(-10 * time.Minute)
+	before := s.buildStageTracker(s.status, store, now)
+	if !trackerItem(t, before, "pr", asking).NeedsHuman || len(trackerItem(t, before, "issue", fixed).LinkedPRs) != 1 {
+		t.Fatalf("fixture: #%d must need a person and #%d must ride #%d", asking, fixed, fixes)
+	}
+	for _, number := range []int{asking, fixes} {
+		s.mergedLedger().Record(MergedLedgerEntry{Repo: "acme/console", Number: number, MergedAt: now.Add(-5 * time.Minute)}, now)
+	}
+
+	after := s.buildStageTracker(s.status, store, now)
+	if got := after.Consistency.ByRule[conflictRuleClosedStillListed]; got != 2 {
+		t.Fatalf("closed-item-still-listed = %d, want 2", got)
+	}
+	if after.NeedsHuman != before.NeedsHuman-1 {
+		t.Fatalf("needs_human = %d, want %d: the merged #%d is still counted", after.NeedsHuman, before.NeedsHuman-1, asking)
+	}
+	if after.OpenPRs != before.OpenPRs-2 {
+		t.Fatalf("open PRs = %d, want %d", after.OpenPRs, before.OpenPRs-2)
+	}
+	for _, w := range append(after.WaitingOnHuman.Items, after.YourTurn.Items...) {
+		if w.Type == "pr" && (w.Number == asking || w.Number == fixes) {
+			t.Fatalf("the merged #%d still waits on a person: %+v", w.Number, w)
+		}
+	}
+	if linked := trackerItem(t, after, "issue", fixed).LinkedPRs; len(linked) != 0 {
+		t.Fatalf("#%d still rides a merged pull request: %+v", fixed, linked)
+	}
+}
+
+// TestCheckingIssueStaysCheckingOnACurrentPR: an issue whose own facts are out
+// of date takes its pull request's column and nothing else, and the pull
+// request's question, which only that row can draw, is not counted as waiting
+// until the row is current.
+func TestCheckingIssueStaysCheckingOnACurrentPR(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	build := func(listedAt time.Time) *StageTrackerResponse {
+		pr := consistencyPR(85, "passing", "human_decision")
+		pr.NestedUnder, pr.HumanGate = 3, &StageTrackerHumanGate{Reasons: []string{gateReasonReview}}
+		issue := StageTrackerItem{Repo: "acme/api", Number: 3, Kind: "issue", Stage: 40, Mirrored: true,
+			LinkedPRs: []StageTrackerLinkedPR{{Number: 7, Stage: 85, DrawnUnder: 3}}}
+		f := freshnessAt(now, listedAt)
+		f.patchedAt[github.ItemPatchKey("acme/api", 7, true)] = now.Add(-time.Minute)
+		resp := &StageTrackerResponse{GeneratedAt: now, Items: []StageTrackerItem{issue, pr}, freshness: f,
+			WaitingOnHuman: StageTrackerWaitingOnHuman{Count: 1, Items: []StageTrackerWaitingItem{{Repo: "acme/api", Number: 7, Type: "pr"}}}}
+		(&Server{}).stageTrackerApplyConsistency(resp)
+		return resp
+	}
+
+	current := build(now.Add(-time.Minute))
+	if s := current.Items[0].Simple; s.Checking || !s.NeedsDecision || current.WaitingOnHuman.Count != 1 {
+		t.Fatalf("a current issue reads %+v with %d waiting, want its pull request's question", *s, current.WaitingOnHuman.Count)
+	}
+
+	stale := build(now.Add(-20 * time.Minute))
+	s := stale.Items[0].Simple
+	if !s.Checking || s.Fact != simpleFactChecking || s.NeedsDecision || s.PR != 7 || s.Stage != simpleStageReview {
+		t.Fatalf("a stale issue on a current pull request reads %+v, want Review and checking, with no question", *s)
+	}
+	if stale.Items[1].Simple.Checking {
+		t.Fatalf("the current pull request reads checking: %+v", *stale.Items[1].Simple)
+	}
+	if stale.WaitingOnHuman.Count != 0 || stale.YourTurn.Count != 0 || stale.Items[1].WaitingOnYou {
+		t.Fatalf("waiting = %+v, want nothing: no row draws the question", stale.WaitingOnHuman.Items)
+	}
+}
+
+// TestLaterPassesKeepCheckingRows: the passes that give a row a question or a
+// claim line of its own leave a checking row as it is.
+func TestLaterPassesKeepCheckingRows(t *testing.T) {
+	checking := func(number, pr int, stage string) StageTrackerItem {
+		it := StageTrackerItem{Repo: "acme/api", Number: number, Kind: "issue", Simple: &StageTrackerSimple{Stage: stage, PR: pr}}
+		stageTrackerMarkChecking(&it)
+		return it
+	}
+	unchanged := func(t *testing.T, it StageTrackerItem) {
+		t.Helper()
+		if s := it.Simple; !s.Checking || s.NeedsDecision || s.Fact != simpleFactChecking || s.Why != simpleWhyChecking || s.Claim != "" {
+			t.Fatalf("#%d reads %+v, want it to stay checking and ask nothing", it.Number, *s)
+		}
+	}
+	t.Run("its own question in a group", func(t *testing.T) {
+		items := []StageTrackerItem{checking(3, 7, simpleStageCI), checking(4, 7, simpleStageCI)}
+		asks := StageTrackerSimple{Stage: simpleStageActionable, NeedsDecision: true, Why: "The owner must choose."}
+		stageTrackerKeepOwnAsks(items, map[int]StageTrackerSimple{0: asks, 1: asks})
+		unchanged(t, items[0])
+		unchanged(t, items[1])
+	})
+	t.Run("the question of a pull request nested elsewhere", func(t *testing.T) {
+		pr := consistencyPR(85, "passing", "human_decision")
+		pr.NestedUnder, pr.Simple = 3, &StageTrackerSimple{Stage: simpleStageReview, NeedsDecision: true}
+		items := []StageTrackerItem{checking(3, 9, simpleStageCI), checking(4, 7, simpleStageReview), pr}
+		stageTrackerDrawNestedAsks(items)
+		unchanged(t, items[1])
+	})
+	t.Run("the claim line", func(t *testing.T) {
+		it := checking(3, 0, simpleStageClaimed)
+		stageTrackerSettleClaimed(&it)
+		unchanged(t, it)
+		if it.Simple.Stage != simpleStageClaimed {
+			t.Fatalf("stage = %q, want %q", it.Simple.Stage, simpleStageClaimed)
+		}
+	})
 }

@@ -785,6 +785,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	// A row the operator just closed from the dashboard leaves at once,
 	// before GitHub's list catches up (hivecommons/hive#15436).
 	resp.Items = stageTrackerDropOperatorClosed(resp.Items, now, operatorActionClosedGrace())
+	// So does one the merged ledger knows is merged (hivecommons/hive#27710).
+	// Here, before anything is counted or linked, so no header count, waiting
+	// list or issue row keeps a trace of it.
+	s.stageTrackerDropClosedRows(&resp)
 	resp.OpenIssues, resp.OpenPRs = stageTrackerOpenCounts(resp.Items)
 	s.applyDecidedProjection(resp.Items, now)
 	applyRebaseAttempts(resp.Items, now)
@@ -877,6 +881,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerAttachTrainOverlap(resp.MergeTrainModes, resp.BasePreparation, resp.Items, s.trainSharedFilesSource(), qualifyRepo)
 	unclaimedPRs := s.stageTrackerLinkUnclaimedPRs(resp.Items, qualifyRepo)
 	stageTrackerResolveLinkedPRs(resp.Items, func(repo string, number int) bool {
+		if resp.droppedClosed[stageTrackerItemKey(repo, number)] {
+			// The snapshot still lists it as open; the ledger knows better.
+			return false
+		}
 		return prOpen(repo, number) || unclaimedPRs[repo+"#"+strconv.Itoa(number)]
 	})
 	// The 2026-12-20 role-work incident: an issue the ONE admission ladder
