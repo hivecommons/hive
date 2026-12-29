@@ -573,7 +573,8 @@ the stream fails to reconnect five times in a row, the display reloads
 itself after 30 s, doubling on each further reload up to 10 minutes; it also
 reloads once after a hive upgrade finishes. A reload keeps the URL, so the
 view survives. The ordinary Activity Monitor and `?kiosk=1` do not dim, and
-the "updated … ago" chip behaves as before everywhere.
+the "updated … ago" chip says how old the data is, or "not updating:
+retrying", everywhere.
 
 Two wall-screen options apply only together with `display=1` and are ignored
 otherwise:

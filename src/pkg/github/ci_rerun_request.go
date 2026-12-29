@@ -1,0 +1,225 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	gh "github.com/google/go-github/v72/github"
+)
+
+// CI re-runs on request (hivecommons/hive#27894).
+//
+// Re-running a workflow needs Actions write, and an operator may not want the
+// hive's App to have it: a leaked App token could then start, cancel, delete
+// and disable workflows. Where GitHub refuses the hive's own re-run, the hive
+// asks the repository's ci-rerun-request.yml workflow instead, which holds the
+// permission in its own short-lived token and re-runs one red pull request run.
+// The request is a repository_dispatch, which needs only Contents write.
+//
+// Every re-run the hive makes goes through rerunOrRequest, after the caller's
+// own write-back gate, budget and queue checks. Only when the request cannot
+// be made either does the caller see GitHub's refusal, and a person is asked.
+
+const (
+	// CIRerunRequestEventType is the repository_dispatch type
+	// ci-rerun-request.yml listens for.
+	CIRerunRequestEventType = "hive.ci-rerun.v1"
+	// ciRerunRequestWorkflow is the workflow's file name. A repository
+	// without it, or with it disabled, gets no request.
+	ciRerunRequestWorkflow = "ci-rerun-request.yml"
+	// ciRerunRequestMaxPerRun is the workflow's own default bound
+	// (HIVE_CI_RERUN_MAX): it refuses a run re-run this often already.
+	ciRerunRequestMaxPerRun = 2
+	// ciRerunRequestAnswerWait is how long the workflow may take to start the
+	// re-run. A request older than this whose run did not move was refused or
+	// lost, and a person is asked.
+	ciRerunRequestAnswerWait = 10 * time.Minute
+	// ciRerunRequestWorkflowTTL is how long the answer to "does the repository
+	// have the workflow" is kept.
+	ciRerunRequestWorkflowTTL = time.Hour
+
+	workflowStateActive = "active"
+)
+
+// errCIRerunRequestLimit: the run was re-run as often as the workflow allows.
+var errCIRerunRequestLimit = errors.New("the run was already re-run as often as " + ciRerunRequestWorkflow + " allows")
+
+// ciRerunRequestState is what the client remembers about requested re-runs.
+// Guarded by Client.sharedCIRerunMu.
+type ciRerunRequestState struct {
+	enabled bool
+	// refused is GitHub's last refusal of a direct re-run per "owner/repo", so
+	// that each re-run does not start with a call that cannot succeed.
+	refused map[string]ciRerunRequestRefusal
+	// workflow is whether "owner/repo" has the workflow, active.
+	workflow map[string]ciRerunWorkflowSeen
+	// asked is when each run attempt was requested.
+	asked map[ciRerunAttempt]time.Time
+}
+
+// ciRerunRequestRefusal is GitHub's refusal of a direct re-run, kept per
+// "owner/repo" while requests are on. It is not ciRerunRefusal in
+// ci_rerun_refused.go, the package-level note that a head needs only a re-run.
+type ciRerunRequestRefusal struct {
+	err error
+	at  time.Time
+}
+
+type ciRerunWorkflowSeen struct {
+	installed bool
+	at        time.Time
+}
+
+type ciRerunAttempt struct {
+	repo    string
+	run     int64
+	attempt int
+}
+
+// SetCIRerunRequestEnabled applies auto_merge.ci_rerun.request_workflow.
+func (c *Client) SetCIRerunRequestEnabled(on bool) {
+	if c == nil {
+		return
+	}
+	c.sharedCIRerunMu.Lock()
+	defer c.sharedCIRerunMu.Unlock()
+	c.ciRerunRequest.enabled = on
+}
+
+// RerunOrRequest is rerunOrRequest for a caller outside this package that
+// makes its own re-run call.
+func (c *Client) RerunOrRequest(ctx context.Context, owner, repo string, number int, run *gh.WorkflowRun, direct func() error) error {
+	return c.rerunOrRequest(ctx, owner, repo, number, run, direct)
+}
+
+// rerunOrRequest re-runs run, a red run on the head of pull request number,
+// through direct. Where GitHub refuses that for want of Actions write, it asks
+// the repository's workflow. nil means the re-run was accepted or asked for.
+// The refusal itself is returned when it could not be asked for.
+func (c *Client) rerunOrRequest(ctx context.Context, owner, repo string, number int, run *gh.WorkflowRun, direct func() error) error {
+	full := owner + "/" + repo
+	refusal := c.ciRerunLastRefusal(full)
+	if refusal == nil {
+		err := direct()
+		if !isWriteForbiddenError(err) {
+			return err
+		}
+		refusal = err
+	}
+	requested, err := c.requestCIRerun(ctx, owner, repo, number, run)
+	if err != nil {
+		return err
+	}
+	if !requested {
+		return refusal
+	}
+	c.sharedCIRerunMu.Lock()
+	defer c.sharedCIRerunMu.Unlock()
+	if _, ok := c.ciRerunRequest.refused[full]; !ok {
+		if c.ciRerunRequest.refused == nil {
+			c.ciRerunRequest.refused = map[string]ciRerunRequestRefusal{}
+		}
+		c.ciRerunRequest.refused[full] = ciRerunRequestRefusal{err: refusal, at: time.Now()}
+	}
+	return nil
+}
+
+// ciRerunLastRefusal is GitHub's refusal of a direct re-run in repo within the
+// last hour, or nil. It is only kept while requests are on, so without them
+// the callers' own cooldown (sharedCIRerunRefused) stays the only one.
+func (c *Client) ciRerunLastRefusal(repo string) error {
+	c.sharedCIRerunMu.Lock()
+	defer c.sharedCIRerunMu.Unlock()
+	last, ok := c.ciRerunRequest.refused[repo]
+	if !ok || !c.ciRerunRequest.enabled || time.Since(last.at) >= sharedCIRerunForbiddenTTL {
+		delete(c.ciRerunRequest.refused, repo)
+		return nil
+	}
+	return last.err
+}
+
+// requestCIRerun asks repo's workflow to re-run run. It reports true when the
+// request was sent, now or within ciRerunRequestAnswerWait, and false when the
+// re-run cannot be asked for: requests are off, the workflow is not there,
+// GitHub refused the request, or an earlier one was not answered.
+func (c *Client) requestCIRerun(ctx context.Context, owner, repo string, number int, run *gh.WorkflowRun) (bool, error) {
+	full := owner + "/" + repo
+	key := ciRerunAttempt{repo: full, run: run.GetID(), attempt: run.GetRunAttempt()}
+	now := time.Now()
+	c.sharedCIRerunMu.Lock()
+	enabled := c.ciRerunRequest.enabled
+	at, asked := c.ciRerunRequest.asked[key]
+	if asked && now.Sub(at) >= sharedCIRerunForbiddenTTL {
+		// Asked again once the repository's cooldown is over.
+		asked = false
+	}
+	c.sharedCIRerunMu.Unlock()
+	if !enabled || number <= 0 || run.GetHeadSHA() == "" {
+		return false, nil
+	}
+	if asked {
+		return now.Sub(at) < ciRerunRequestAnswerWait, nil
+	}
+	if !c.hasCIRerunWorkflow(ctx, owner, repo) {
+		return false, nil
+	}
+	if run.GetRunAttempt() > ciRerunRequestMaxPerRun {
+		return false, errCIRerunRequestLimit
+	}
+	body := map[string]any{"event_type": CIRerunRequestEventType, "client_payload": map[string]any{
+		"pr": number, "head_sha": run.GetHeadSHA(), "run_id": run.GetID(),
+	}}
+	req, err := c.client.NewRequest(http.MethodPost, "repos/"+full+"/dispatches", body) // writeback:gated: every caller consulted WritebackAllowed(KindCIRerun) or its own gate
+	if err != nil {
+		return false, fmt.Errorf("asking %s in %s for a re-run: %w", ciRerunRequestWorkflow, full, err)
+	}
+	if _, err := c.client.Do(ctx, req, nil); err != nil {
+		if isWriteForbiddenError(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("asking %s in %s for a re-run: %w", ciRerunRequestWorkflow, full, err)
+	}
+	c.sharedCIRerunMu.Lock()
+	defer c.sharedCIRerunMu.Unlock()
+	if c.ciRerunRequest.asked == nil {
+		c.ciRerunRequest.asked = map[ciRerunAttempt]time.Time{}
+	}
+	for k, t := range c.ciRerunRequest.asked {
+		if now.Sub(t) >= sharedCIRerunForbiddenTTL {
+			delete(c.ciRerunRequest.asked, k)
+		}
+	}
+	c.ciRerunRequest.asked[key] = now
+	if c.logger != nil {
+		c.logger.Info("CI re-run requested from the repository's workflow: the App may not re-run it",
+			"repo", full, "pr", number, "run", run.GetID(), "attempt", run.GetRunAttempt(), "workflow", ciRerunRequestWorkflow)
+	}
+	return true, nil
+}
+
+// hasCIRerunWorkflow reports whether repo has ci-rerun-request.yml, active. A
+// read that fails counts as no and is not remembered.
+func (c *Client) hasCIRerunWorkflow(ctx context.Context, owner, repo string) bool {
+	full := owner + "/" + repo
+	c.sharedCIRerunMu.Lock()
+	seen, ok := c.ciRerunRequest.workflow[full]
+	c.sharedCIRerunMu.Unlock()
+	if ok && time.Since(seen.at) < ciRerunRequestWorkflowTTL {
+		return seen.installed
+	}
+	wf, resp, err := c.client.Actions.GetWorkflowByFileName(ctx, owner, repo, ciRerunRequestWorkflow)
+	if err != nil && (resp == nil || resp.StatusCode != http.StatusNotFound) {
+		return false
+	}
+	installed := err == nil && wf.GetState() == workflowStateActive
+	c.sharedCIRerunMu.Lock()
+	defer c.sharedCIRerunMu.Unlock()
+	if c.ciRerunRequest.workflow == nil {
+		c.ciRerunRequest.workflow = map[string]ciRerunWorkflowSeen{}
+	}
+	c.ciRerunRequest.workflow[full] = ciRerunWorkflowSeen{installed: installed, at: time.Now()}
+	return installed
+}

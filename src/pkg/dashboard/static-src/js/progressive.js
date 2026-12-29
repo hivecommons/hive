@@ -1,4 +1,7 @@
     const DASHBOARD_BACKGROUND_CONCURRENCY = 2;
+    // A job still running after this gives its slot back: two requests that a
+    // restart left hanging must not stop every other refresh (#28040).
+    const DASHBOARD_BACKGROUND_JOB_MAX_MS = 60000;
     const DASHBOARD_IDLE_TIMEOUT_MS = 1000;
     const DASHBOARD_YIELD_MS = 32;
     const DASHBOARD_BACKGROUND_DELAY_MS = 350;
@@ -86,7 +89,12 @@
         if (!job) return;
         job.running = true;
         _dashboardBackgroundRunning++;
+        let done = false;
+        const overdue = setTimeout(function() { finished(); job.resolve(); }, DASHBOARD_BACKGROUND_JOB_MAX_MS);
         function finished() {
+          if (done) return;
+          done = true;
+          clearTimeout(overdue);
           _dashboardBackgroundJobs.delete(job.key);
           _dashboardBackgroundRunning--;
           if (typeof oneSectionRan === 'function') oneSectionRan(job.key);
