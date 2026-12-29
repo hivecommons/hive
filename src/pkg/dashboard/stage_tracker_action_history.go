@@ -64,6 +64,7 @@ var actionHistoryLabels = map[string]actionHistoryWords{
 	operatorActionCloseIssue:          {"Closed the issue", "Close the issue"},
 	operatorActionReleaseFiledForHelp: {"Let the filer work on it", "Let the filer work on it"},
 	operatorActionGiveBackToAgents:    {"Gave it back to agents", "Give it back to agents"},
+	operatorActionOwnerWillDo:         {"Said: I will do it", "Say: I will do it"},
 	operatorActionLetHiveDecide:       {"Let hive decide", "Let hive decide"},
 	operatorActionHold:                {"Put on hold", "Put on hold"},
 	operatorActionRelease:             {"Released hold", "Release hold"},
@@ -84,6 +85,10 @@ var actionHistoryLabels = map[string]actionHistoryWords{
 // actionHistoryTypedNote lists the actions whose stored note is text a
 // person typed for the item; other notes name the button they pressed.
 var actionHistoryTypedNote = []string{operatorActionGiveDirection, operatorActionMarkNeedsHuman, operatorActionReleaseClaim}
+
+// actionHistoryKeptVerdicts are the verdicts that change nothing and leave the
+// step to a person.
+var actionHistoryKeptVerdicts = []string{string(delegatedecision.VerdictRecommendOnly), string(delegatedecision.VerdictOwnerOnly), string(delegatedecision.VerdictRefused)}
 
 // actionHistoryByPerson reports whether a ledger record is something a
 // person did. Following or unfollowing a pull request is a private bookmark,
@@ -162,6 +167,17 @@ func actionHistoryEntry(a OperatorAction, kind delegatedecision.Kind, before tim
 			e.Action, e.Note = words.asked, "no change: it would be the same decision again"
 			if !before.IsZero() {
 				e.Note = "no change: same decision as " + before.UTC().Format(noProgressDay)
+			}
+		case delegatedecision.IsCannotDecide(a.Rule):
+			// Nothing was decided or recommended: say why.
+			e.Action = words.asked
+			e.Note = "not decided: " + strings.TrimPrefix(a.Detail, delegatedecision.CannotDecidePrefix)
+		case slices.Contains(actionHistoryKeptVerdicts, a.Verdict):
+			// "A person confirms" is followed by the thing to confirm, or it
+			// is not written (hivecommons/hive#27736).
+			e.Note = "left to a person"
+			if a.Ask != "" {
+				e.Note += ": " + a.Ask
 			}
 		case kind == delegatedecision.KindIssue && a.Verdict == string(delegatedecision.VerdictApprove):
 			e.Note = "sent back to workers"

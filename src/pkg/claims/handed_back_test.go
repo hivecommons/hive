@@ -83,3 +83,37 @@ func TestPersonRuleStartIsRecordedOnceAndSurvivesARestart(t *testing.T) {
 		t.Fatal("the start was not forgotten")
 	}
 }
+
+// A claim whose time ran out is over: the `/claim` it was read from does not
+// start another one. hivecommons/hive#27875 expired after four hours and was
+// claimed again nine minutes later, dated by the same old comment.
+func TestAnExpiredPersonsClaimIsNotReadAgain(t *testing.T) {
+	start := time.Now()
+	now := start
+	path := filepath.Join(t.TempDir(), "claims.json")
+	l, err := New(path, DefaultPolicy(), Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.SetNow(func() time.Time { return now })
+	if _, err := l.Claim(Request{Repo: "acme/repo", Issue: 3, Holder: "alice", Kind: KindHuman, ClaimedAt: start.Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if l.HandedBackSince("acme/repo", 3, "alice", start.Add(-time.Minute)) {
+		t.Fatal("a live claim reads as ended")
+	}
+	now = start.Add(DefaultHumanTTL + time.Minute)
+	l.Expire()
+	again, err := New(path, DefaultPolicy(), Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, led := range map[string]*Ledger{"this process": l, "after a restart": again} {
+		if !led.HandedBackSince("acme/repo", 3, "alice", start.Add(-time.Minute)) {
+			t.Errorf("%s: the old /claim still counts after its claim expired", name)
+		}
+		if led.HandedBackSince("acme/repo", 3, "alice", now) {
+			t.Errorf("%s: a /claim made after the expiry does not count", name)
+		}
+	}
+}

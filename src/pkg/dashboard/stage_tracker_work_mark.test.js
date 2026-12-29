@@ -617,6 +617,32 @@ test('Simple: a claim without a worker reads "Claimed · waiting" with no face, 
     assert.equal(simpleWords(row({ stage: 'Claimed', claim: 'waiting', marker: 'hold' })), 'Claimed · hold');
   }
 });
+// hivecommons/hive#27710: a draft shows its checks' count, a row whose checks
+// run or that was just pushed is not dimmed, and the hover says what happens
+// next and when.
+test('Simple: a moving row is not dimmed, a draft shows its checks, and the hover says what happens next', () => {
+  lift('tracker-health', 'stageTrackerQuietLabel');
+  vm.runInContext(/const STAGE_TRACKER_QUIET_WORDS = [^\n]*/.exec(src('tracker-health'))[0], ctx);
+  const next = 'the hive takes it over in 10m if nothing is pushed';
+  const work = { active: false, idle: 'nobody', waiting_for: 'the author (sam) to push', next, moving: 'checks are running on this head' };
+  for (const outcome of [undefined, { state: 'moving', line: 'moving' }]) {
+    const item = Object.assign({}, PR, { modifiers: ['draft'], simple: { stage: 'PR in progress', fact: 'draft', word: 'draft', checks: '90/95', outcome }, work });
+    const moving = lit(views.Simple(item));
+    assert.equal(textOf(moving), 'PR in progress · 90/95');
+    const conflicted = Object.assign({}, item, { simple: Object.assign({}, item.simple, { word: 'conflicts' }) });
+    assert.equal(textOf(lit(views.Simple(conflicted))), 'PR in progress · conflicts', 'the count stands in for "draft" only');
+    assert.ok(moving.includes('ham-work-moving') && !moving.includes('ham-work-waiting'), moving);
+    assert.equal(ctx.stageTrackerWorkLine(item, NOW), 'Moving: checks are running on this head. Draft. Waiting for the author (sam) to push. The hive takes it over in 10m if nothing is pushed.');
+    assert.ok(moving.includes('aria-label="Moving: checks'), moving);
+    assert.ok(!lit(views.Detailed(item)).includes('ham-work-idle'), 'a moving row does not wear the pause mark');
+  }
+  const pushed = Object.assign({}, PR, { work: { active: false, idle: 'nobody', moving: 'pushed 5m ago', last_push_at: ago(0.1) } });
+  assert.equal(ctx.stageTrackerWorkLine(pushed, NOW), 'Moving: pushed 5m ago. Waiting for a worker: no one is working on this.');
+  const held = Object.assign({}, PR, { modifiers: ['draft'], work: { active: true, kind: 'clanker', login: 'sam', next } });
+  assert.equal(ctx.stageTrackerWorkLine(held, NOW), 'Working on it now: sam (clanker). The hive takes it over in 10m if nothing is pushed.');
+  // Later tests draw rows without the quiet label.
+  ctx.stageTrackerQuietLabel = undefined;
+});
 
 test('Simple: a claim whose worker is connected but has shown nothing says so, with its face', () => {
   const claimant = { kind: 'clanker', login: 'sam', source: 'claim-ledger', since: ago(0) };

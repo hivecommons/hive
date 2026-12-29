@@ -1,8 +1,7 @@
 package stageengine
 
-// Status is the stageEngine block of GET /api/status and the activity
-// tracker's status strip (ADR-0025 §Rollout). Counts are process totals
-// from the Counters.
+// Status is the stageEngine block of GET /api/status (ADR-0025 §Rollout).
+// Counts are process totals from the Counters.
 type Status struct {
 	// Mode is the reconciler's current mode (shadow, enforce).
 	Mode string `json:"mode"`

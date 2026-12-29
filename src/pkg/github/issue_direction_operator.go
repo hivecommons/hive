@@ -59,6 +59,10 @@ func (e *DirectionHeldError) Error() string {
 // clears a label, never touches `hold`, and submits no stage fact: a claimed
 // or in-progress issue keeps its stage and its holder reads the direction.
 func (c *Client) RecordOperatorIssueDirection(ctx context.Context, repo string, number int, actor, direction string) (IssueUnparkEvent, error) {
+	return c.recordOperatorIssueDirection(ctx, repo, number, actor, direction, asWritten)
+}
+
+func (c *Client) recordOperatorIssueDirection(ctx context.Context, repo string, number int, actor, direction string, wording func(string) string) (IssueUnparkEvent, error) {
 	if c == nil || c.client == nil {
 		return IssueUnparkEvent{}, ErrNoGitHubClient
 	}
@@ -104,7 +108,7 @@ func (c *Client) RecordOperatorIssueDirection(ctx context.Context, repo string, 
 			WriteTarget{Repo: owner + "/" + name, Number: number}, "label", HumanAckLabel)
 	}
 	body := renderOperatorDirectionReply(actor, direction, c.unparkIssueFilterNote(labels, nil))
-	if err := c.postIssueDecisionReply(ctx, owner, name, number, operatorDecisionMarkerID, body); err != nil {
+	if err := c.postIssueDecisionReply(ctx, owner, name, number, operatorDecisionMarkerID, wording(body)); err != nil {
 		// Without the reply the direction is not on record: the label alone
 		// would read as a decision nobody can find, so it comes back off.
 		if ackAdded {

@@ -254,6 +254,17 @@ func (s *ciEvidenceStore) touch(repo, head string) {
 	s.pruneLocked(now)
 }
 
+// listedEvidence is merged plus whether a listing of the head is behind it.
+// Without one the result names only the checks that were delivered.
+func (s *ciEvidenceStore) listedEvidence(repo, head string, base *PRCIActivity) (*PRCIActivity, bool) {
+	if strings.TrimSpace(head) == "" {
+		return base, false
+	}
+	listed := (base != nil && strings.EqualFold(base.Head, head)) || s.hasListed(repo, head)
+	out := s.merged(repo, head, base)
+	return out, listed && out != nil
+}
+
 // merged returns the head's evidence: the newest listing (the store's or the
 // caller's base, whichever observed later) with the delivered checks laid
 // over it. Nil when neither exists.
@@ -721,6 +732,23 @@ func (c *Client) refetchHeadCI(ctx context.Context, t ciRefetchTarget) error {
 		hook(owner+"/"+name, t.head)
 	}
 	return nil
+}
+
+// requestUnlistedHeadCI asks once for the check runs of a pull request that is
+// open for review and whose head nothing has listed. Check deliveries ask for
+// it too, but none comes for a draft marked ready after its checks finished,
+// or for a head whose checks ran before the hive started.
+func (c *Client) requestUnlistedHeadCI(repo string, pr *gh.PullRequest) {
+	head := prHeadSHA(pr)
+	if head == "" || pr.GetDraft() {
+		return
+	}
+	owner, name := c.splitRepo(repo)
+	full := owner + "/" + name
+	if sharedCIEvidence().hasListed(full, head) {
+		return
+	}
+	c.ciRefetcher().enqueue(ciRefetchTarget{repo: repo, fullName: full, head: head, number: pr.GetNumber(), baseRef: prBaseRef(pr)})
 }
 
 // FlushWebhookCIRefetch runs any pending head re-reads now, synchronously,

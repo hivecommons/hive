@@ -98,7 +98,7 @@
 
     // The chevron's whole vocabulary on a row that carries the one rule's
     // answer (hivecommons/hive#27691): the stage name, plus at most one of
-    // these words, or a progress count in CI and Review. A row that needs
+    // these words, or a progress count in CI, Review and on a draft. A row that needs
     // nothing from the owner gives him nothing to read: no clock times, no
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
@@ -129,9 +129,12 @@
       else if (state.claim === 'quiet') said = 'quiet';
       else if (state.claim === 'releasing') said = 'releasing';
       // Why a pull request is in progress (simple.word, stage_tracker_pr_word.go).
-      else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word;
+      // A draft's checks count stands in for "draft".
+      else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word === 'draft' && /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : state.word;
       else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
+      // A draft stays at "PR in progress" and shows its checks' count there.
+      else if (/^\d+\/\d+$/.test(String(state.checks || ''))) said = state.checks;
       const hover = (rerun && state.why) || o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       return { words: state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };

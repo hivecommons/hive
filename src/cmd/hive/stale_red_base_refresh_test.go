@@ -419,3 +419,18 @@ func TestStaleRedRefreshSkip(t *testing.T) {
 		})
 	}
 }
+
+// The tip a pass read is published for the dashboard, which offers a head no
+// worker could change to its author once the base moved (hivecommons/hive#27998).
+func TestRefreshStaleRedBehindPRs_PublishesTheBaseTip(t *testing.T) {
+	resetStaleRedRefresh(t)
+	f := &fakeStaleRedRefresher{bases: map[string]github.StaleRedBaseState{"acme/widgets@tip-test": {
+		SHA: "tip1", Completed: map[string]bool{"unit": true}, Red: map[string]bool{"unit": true},
+	}}}
+	pr := staleRedPR(1, "h1")
+	pr.BaseRef = "tip-test"
+	refreshStaleRedBehindPRs(context.Background(), escalationTestConfig(), f, actionableWith(pr), nil, discardLogger(), time.Now())
+	if tip, ok := github.BaseTipOf("acme/widgets", "tip-test"); !ok || tip.SHA != "tip1" || !tip.Red["unit"] {
+		t.Fatalf("published tip = %+v, %v; want tip1 with unit red", tip, ok)
+	}
+}

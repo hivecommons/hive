@@ -1,1 +1,0 @@
-- The Activity monitor row of a pull request the hive has just brought up to date says what is happening and how far it is, "Merge queue · CI re-running on latest v6 (41 of 77 checks done)", instead of "Merge queue · refreshing". Its hover says when that started and how long CI usually takes, and the row says "longer than usual" when it is slow (hivecommons/hive#28018).

@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"log"
+	"log/slog"
 	"reflect"
 	"sort"
 	"strings"
@@ -273,12 +273,12 @@ func preserveOverlayBlock(carry *overlayCarryState, key string, raw *yaml.Node, 
 	if raw == nil {
 		// Only possible when env expansion created the key; there is no raw
 		// text to keep, and writing the expanded text could leak a secret.
-		logOverlayOnce("unkept:"+key, nil, "[config] WARNING: dashboard overlay %s block %q is not loaded (%s) and cannot be kept on save", DashboardOverlayFile, key, why)
+		logOverlayOnce("unkept:"+key, nil, slog.LevelWarn, "[config] WARNING: dashboard overlay %s block %q is not loaded (%s) and cannot be kept on save", DashboardOverlayFile, key, why)
 		return
 	}
 	carry.preserved = append(carry.preserved, preservedOverlayBlock{key: key, value: raw})
 	b, _ := yaml.Marshal(raw)
-	logOverlayOnce("kept:"+key, b, "[config] WARNING: dashboard overlay %s block %q is not loaded (%s); it is kept as written and saves will not erase it", DashboardOverlayFile, key, why)
+	logOverlayOnce("kept:"+key, b, slog.LevelWarn, "[config] WARNING: dashboard overlay %s block %q is not loaded (%s); it is kept as written and saves will not erase it", DashboardOverlayFile, key, why)
 }
 
 // overlayWarned dedupes the loud overlay warnings per key and content, so a
@@ -288,7 +288,7 @@ var (
 	overlayWarned   = map[string]contentSum{}
 )
 
-func logOverlayOnce(id string, content []byte, format string, args ...any) {
+func logOverlayOnce(id string, content []byte, level slog.Level, format string, args ...any) {
 	sum := sumBytes(content)
 	overlayWarnedMu.Lock()
 	last, seen := overlayWarned[id]
@@ -297,7 +297,7 @@ func logOverlayOnce(id string, content []byte, format string, args ...any) {
 	if seen && last == sum {
 		return
 	}
-	log.Printf(format, args...)
+	slog.Default().Log(context.Background(), level, fmt.Sprintf(format, args...))
 }
 
 // Which layer holds the latest edit (hivecommons/hive#20066).
@@ -427,19 +427,19 @@ func adoptOverlayBlocksGeneric(cfg *Config, path string, primaryData []byte, ov 
 		content, _ := yaml.Marshal(e.expanded)
 		if overlayHandledKeys[key] {
 			if overlayCurrent {
-				logOverlayOnce("handled:"+key, content, "[config] dashboard overlay %s block %q differs from %s; only the parts with their own reload rules are adopted from it (see loadWithDashboardOverlay), other changes in this block are not", DashboardOverlayFile, key, path)
+				logOverlayOnce("handled:"+key, content, slog.LevelInfo, "[config] dashboard overlay %s block %q differs from %s; only the parts with their own reload rules are adopted from it (see loadWithDashboardOverlay), other changes in this block are not", DashboardOverlayFile, key, path)
 			}
 			continue
 		}
 		if why, owned := overlaySeedOwnedKeys[key]; owned {
-			logOverlayOnce("owned:"+key, content, "[config] dashboard overlay %s block %q differs from %s and is not adopted: %s", DashboardOverlayFile, key, path, why)
+			logOverlayOnce("owned:"+key, content, slog.LevelWarn, "[config] dashboard overlay %s block %q differs from %s and is not adopted: %s", DashboardOverlayFile, key, path, why)
 			continue
 		}
 		if !overlayCurrent {
 			// The config file changed since the overlay was written (or the
 			// overlay predates the header), so it holds the latest edit,
 			// including the removal of a block.
-			logOverlayOnce("older:"+key, content, "[config] dashboard overlay %s block %q differs from %s, which changed after the overlay was saved (or the overlay has no hive-overlay-base line); keeping the config file's version (a block missing there counts as removed), and the next save writes it to the overlay", DashboardOverlayFile, key, path)
+			logOverlayOnce("older:"+key, content, slog.LevelInfo, "[config] dashboard overlay %s block %q differs from %s, which changed after the overlay was saved (or the overlay has no hive-overlay-base line); keeping the config file's version (a block missing there counts as removed), and the next save writes it to the overlay", DashboardOverlayFile, key, path)
 			continue
 		}
 		// The overlay block wins whole, the same rule as review and
@@ -457,7 +457,7 @@ func adoptOverlayBlocksGeneric(cfg *Config, path string, primaryData []byte, ov 
 		}
 		if err := cfg.validateWithOptions(opts); err != nil {
 			field.Set(orig)
-			logOverlayOnce("invalid:"+key, content, "[config] WARNING: dashboard overlay %s block %q is not adopted: it does not validate (%v); the config file's version is kept and the next save writes it to the overlay", DashboardOverlayFile, key, err)
+			logOverlayOnce("invalid:"+key, content, slog.LevelWarn, "[config] WARNING: dashboard overlay %s block %q is not adopted: it does not validate (%v); the config file's version is kept and the next save writes it to the overlay", DashboardOverlayFile, key, err)
 			continue
 		}
 		adopted = append(adopted, key)
@@ -466,7 +466,7 @@ func adoptOverlayBlocksGeneric(cfg *Config, path string, primaryData []byte, ov 
 		return false
 	}
 	sort.Strings(adopted)
-	logOverlayOnce("adopted", []byte(strings.Join(adopted, ",")), "[config] reload: adopted dashboard overlay blocks %v (hivecommons/hive#19740)", adopted)
+	logOverlayOnce("adopted", []byte(strings.Join(adopted, ",")), slog.LevelInfo, "[config] reload: adopted dashboard overlay blocks %v (hivecommons/hive#19740)", adopted)
 	return true
 }
 
