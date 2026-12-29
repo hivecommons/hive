@@ -323,6 +323,9 @@
         const why = state.why ? stageTrackerSimpleClip(state.why) : '';
         return { words: state.stage + ' · ' + STAGE_TRACKER_SIMPLE_CHECKING, parked: '', reasons: [stageTrackerSimpleFactLine(STAGE_TRACKER_SIMPLE_CHECKING), why].filter(Boolean) };
       }
+      // Not read since the hive restarted: the stage it was at, and nothing
+      // else. The line above the table says why, once (hivecommons/hive#27873).
+      if (state && state.unread) return { words: state.stage, parked: '', reasons: state.why ? [String(state.why)] : [] };
       // A row that carries the one rule's answer is quiet: the stage, and at
       // most one word (stageTrackerQuietLabel, hivecommons/hive#27691).
       if (state && state.outcome && typeof stageTrackerQuietLabel === 'function') return stageTrackerQuietLabel(state, place, opts);
@@ -517,7 +520,7 @@
       const refs = slot.soft ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : '';
       const lead = `<div class="ham-head-main">${icon}${chip}${ref}${refs}</div>`;
       const links = base ? [stageTrackerPRRef(base.number, base.url, base.author_kind || '', base.author, base.title, base.title || '', issue)].concat(issue ? stageTrackerSimpleOtherPRs(item, base) : []) : [];
-      return stageTrackerHeadColsHtml(links, lead, chips, '', stageTrackerTitleHtml(item.title || ''));
+      return stageTrackerHeadColsHtml(links, (typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(item) : '') + lead, chips, '', stageTrackerTitleHtml(item.title || ''));
     }
     // The chevrons and the age, once per row (or per pull request group).
     function stageTrackerSimpleStripRowHtml(item, subject, state, train, key, open, nowMs) {
@@ -547,7 +550,7 @@
       });
       // A checking row shows no worker face either: who is on it is one of
       // the facts being read again.
-      const on = worked && !label.parked && !state.checking;
+      const on = worked && !label.parked && !state.checking && !state.unread;
       const workLine = on ? stageTrackerWorkLine(item, nowMs, review) : '';
       // "Draft." already opens the work line of a draft nobody is on.
       const reasons = label.reasons.filter(line => workLine.indexOf(line) !== 0);

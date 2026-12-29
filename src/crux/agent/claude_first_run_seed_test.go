@@ -52,6 +52,31 @@ func readJSONObject(t *testing.T, path string) map[string]json.RawMessage {
 	return out
 }
 
+// A file hive may not read ends the seed before the workspace is walked for its
+// repos, which happens under the lock every agent status read waits for
+// (hivecommons/hive#27873).
+func TestClaudeFirstRunFileDenied(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".claude.json")
+	if err := claudeFirstRunFileDenied(path); err != nil {
+		t.Fatalf("a missing file is created by the seed, not denied: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := claudeFirstRunFileDenied(path); err != nil {
+		t.Fatalf("a readable file was denied: %v", err)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := claudeFirstRunFileDenied(path); err == nil {
+		t.Fatal("an unreadable file was not denied")
+	}
+}
+
 // assertFirstRunSeeded checks onboarding and every dir's trust answer.
 func assertFirstRunSeeded(t *testing.T, path string, dirs []string) map[string]json.RawMessage {
 	t.Helper()
