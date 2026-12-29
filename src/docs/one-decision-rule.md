@@ -149,7 +149,9 @@ closed set: `rerun-ci`, `rebase`, `ask-author`, `send-to-fix-lane`, `adopt`,
 When the same check is red on several open pull requests of a repository at
 once (three by default, `limits.shared_ci_failure_min_prs`), that is one
 problem, not one stuck row each. A pull request whose every red check is such
-a check waits: "waiting for the CI fix", naming the check. It is not sent to a
+a check waits: "waiting for the CI fix", naming the check — and, once the
+failure is tracked, the `[shared-ci]` tracker and its fix pull request
+("build (#12, fix in #15)"). It is not sent to a
 fix lane, it never counts as stuck and it never asks. A pull request that also
 has a red check of its own is still its own to fix. The window is the open
 pull requests as they stand: a head that goes green or is pushed leaves the

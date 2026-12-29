@@ -530,8 +530,11 @@ governor's own snapshot every ~15 minutes:
   fix itself) is never held on it, and an incident an agent or a person
   filed still holds PRs through the marker only, since anyone can open an
   issue with that title. The memory is not persisted: after a restart the
-  next sweep pass (~15 minutes) rebuilds it, and setting
-  `shared_ci_issues.enabled: false` stops the filing and the hold together.
+  next sweep pass (~15 minutes) rebuilds it. Setting
+  `shared_ci_issues.enabled: false` stops the filing at once but the hold
+  only with the next start: the toggle stops the sweep, and nothing clears
+  what the last pass remembered, so the pull requests a remembered tracker
+  lists stay held until the process restarts or the tracker closes.
 - A row waiting on a shared CI failure names what tracks the fix: the
   `[shared-ci]` tracker the head is deferred to, and the fix pull request
   when the tracker's row carries an open one ("waiting for the CI fix: the
