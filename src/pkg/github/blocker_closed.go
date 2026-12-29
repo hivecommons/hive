@@ -14,7 +14,7 @@ import (
 // whether a report is older than the answer to it: an old marker that names a
 // long-closed blocker lifts the label off a new report too.
 
-// noteBlockerClosedAt records when a blocker of repo#number closed.
+// noteBlockerClosedAt records when repo#number's block was answered.
 func (c *Client) noteBlockerClosedAt(repo string, number int, at time.Time) {
 	owner, name := c.splitRepo(repo)
 	stagelabels.Shared().NoteBlockerClosed(stagelabels.Key(owner+"/"+name, number), at)
