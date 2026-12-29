@@ -263,7 +263,7 @@ v5 → v6 movement is cherry-pick-only — see
 [#26399](https://github.com/hivecommons/hive/issues/26399).
 The epic that tracked the whole line,
 [#7563](https://github.com/hivecommons/hive/issues/7563), closed as completed
-on 2026-11-14 (with the operator waiving the remaining live exercises — see
+on 2026-11-14 (with the operator waiving several live exercises — see
 the release-bar note below).
 
 **Priority relative to v5 GA — resolved.** This gate is satisfied: the v5
@@ -277,10 +277,10 @@ evidence. The line's own release bar is
 the epic that tracked it
 ([#7563](https://github.com/hivecommons/hive/issues/7563) §v6 readiness bar)
 closed as completed on 2026-11-14 with every guard-invariant conformance row
-checked and the remaining live exercises waived by the operator ("not
-exercised live, closing anyway": Slack, Discord reconnect, Teams / Matrix /
-Telegram, Email reply-to-act, Push / on-call). The un-exercised round-trips
-are scheduled in
+checked and these live exercises waived by the operator ("Not exercised live,
+closing anyway per operator"): Slack, Discord reconnect, Teams / Matrix /
+Telegram, Email reply-to-act, Push / on-call. Those round-trips, and the
+GitHub Actions OIDC dispatch that was skipped as optional, are scheduled in
 [#28064](https://github.com/hivecommons/hive/issues/28064) now that `v6` owns
 the `stable` promotion.
 (Original sequencing decision: [#7577](https://github.com/hivecommons/hive/issues/7577);
@@ -486,12 +486,13 @@ the line's promotion bar
 records guard-invariant conformance rows checked for every shipped surface,
 live exercises passed with linked evidence for GitHub @-mention, GitHub
 Actions trigger (comment relay), dashboard chat, operator admin MCP, runs via
-chat and the serialized merge lane, and the remaining per-surface live
-exercises **waived by the operator at the 2026-11-14 epic close** ("not
-exercised live, closing anyway" — Slack, Discord reconnect, Teams / Matrix /
+chat and the serialized merge lane, and the other chat and escalation live
+exercises **waived by the operator at the 2026-11-14 epic close** ("Not
+exercised live, closing anyway per operator" — Slack, Discord reconnect, Teams / Matrix /
 Telegram, Email reply-to-act, Push / on-call;
 [#7563](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)),
-with the un-exercised round-trips scheduled in
+with those round-trips, plus the still-open GitHub Actions OIDC dispatch,
+scheduled in
 [#28064](https://github.com/hivecommons/hive/issues/28064).
 
 **Known gap, since closed by the re-cut: `v6` was not yet a release line
@@ -580,7 +581,7 @@ v7 adopts the same shape from here on:
   1. **v6's own graduation holds.** v7's content is v6's content plus the
      Crux substitution, so v7 cannot graduate past a bar v6 has not itself
      passed ([v6 readiness bar](src/docs/v6-readiness.md), which records the
-     passed live exercises, the operator's 2026-11-14 waiver of the rest, and
+     passed live exercises, the operator's 2026-11-14 waiver, and
      the catch-up tracker
      [#28064](https://github.com/hivecommons/hive/issues/28064)).
   2. **The substitution is proven, not assumed.** The sync's per-run
