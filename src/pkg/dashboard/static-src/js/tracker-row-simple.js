@@ -30,11 +30,9 @@
     const STAGE_TRACKER_SIMPLE_IN_BATCH = 'testing in batch';
     // The fact of a pull request that waits for one of its base's refresh
     // slots (simpleFactTrainSlot), what the chevron says for it when the row
-    // has no place in a train, and what the fact of the one that holds a slot
-    // contains (stageTrackerRerunWords: "CI re-running on latest v6").
+    // has no place in a train.
     const STAGE_TRACKER_SIMPLE_SLOT = 'waits for merge train slot';
     const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting its turn';
-    const STAGE_TRACKER_SIMPLE_REFRESHING = ' latest ';
     // Pure: where a row that waits for a refresh slot stands among the pull
     // requests waiting for one on its base, and for how long it has waited:
     // "4th for the refresh slot on v6 · waiting 23h." From the row's ticket
@@ -168,11 +166,10 @@
       if (state.fact === STAGE_TRACKER_SIMPLE_IN_BATCH && !STAGE_TRACKER_SIMPLE_BATCH_OVER.includes(word)) return state.stage + ' · ' + state.fact;
       const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : stageTrackerSoakLeft(subject).replace(/^\W+/, '');
       // A row at the merge queue says what stands between it and its merge:
-      // the soak left, that it holds the base's refresh slot, its place in its
-      // train, or that it waits for a refresh slot (hivecommons/hive#27656).
+      // the soak left, its place in its train, or that it waits its turn
+      // (hivecommons/hive#27656).
       const said = String(state.fact || '');
-      const queued = word ? '' : said.indexOf(STAGE_TRACKER_SIMPLE_REFRESHING) > 0 ? said
-        : place ? stageTrackerOrdinal(place) : said === STAGE_TRACKER_SIMPLE_SLOT ? STAGE_TRACKER_SIMPLE_SLOT_WORDS : '';
+      const queued = word ? '' : place ? stageTrackerOrdinal(place) : said === STAGE_TRACKER_SIMPLE_SLOT ? STAGE_TRACKER_SIMPLE_SLOT_WORDS : '';
       const fact = soak || queued;
       return (word || state.stage) + (fact ? ' · ' + fact : '');
     }
@@ -307,8 +304,7 @@
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     //   Merge queue · testing in batch  a merge train pull request is testing
     //                         it together with other pull requests
-    //   Merge queue · CI re-running on latest v6  it holds the base's refresh slot
-    //   Merge queue · waiting for a refresh slot  every slot of the base is in
+    //   Merge queue · waiting its turn  every slot of the base is in
     //                         use and the row has no place in a train
     // opts: age (a claim's), claim (what its holder has shown, in place of the
     // age), slot (the hover's line for a row waiting for a refresh slot), parked ('hold' / 'blocked' from the row's marker), work ('working'

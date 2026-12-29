@@ -259,7 +259,7 @@ test('a ticket still in CI is not drawn in the train, and the header counts the 
 });
 
 test('a front being re-checked is not called the front: the header says so and names the ready one after it', () => {
-  const seen = refreshTrain({ number: 27852, refreshing: true }, [{ number: 27860 }], { 27852: { fact: 'CI re-running on latest v6 (41 of 77 checks done)' } }, [27852, 27860]);
+  const seen = refreshTrain({ number: 27852, refreshing: true }, [{ number: 27860 }], { 27852: { stage: 'CI', fact: '41/77' } }, [27852, 27860]);
   assert.deepEqual(seen.head, ['Merge train · one at a time · 2 PRs · #27852 re-checked before it merges · next #27860']);
   assert.match(seen.detailed, /2 PRs · #27852 re-checked before it merges · next #27860$/);
 });
@@ -291,23 +291,13 @@ test('held CI reads "CI · held" and asks with its own button and the facts; wit
   assert.ok(!bare.includes('Why you:'), 'never a why line with nothing to press');
 });
 
-test('a finished review says it passed and what comes next, not a bare count', () => {
+test('a finished review reads "Review · passed", asked or not', () => {
   const app = load({ stageTrackerOrdinal: n => n + 'th' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
-  const line = 'Waiting: every reviewer approved, and the hive merges it when its turn comes';
-  const words = fact => app.stageTrackerQuietLabel({ stage: 'Review', fact, outcome: { state: 'moving', line } }).words;
-  assert.equal(words('passed, merging when its turn comes'), 'Review · passed, merging when its turn comes');
-  assert.equal(words('3/5'), 'Review · 3/5');
-  assert.equal(words('draft'), 'Review');
-});
-
-test('the front the hive just updated says its CI is running once more', () => {
-  const app = load({ stageTrackerOrdinal: n => n + 'th' });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
-  const why = 'The hive is bringing it up to date with v6. Its checks run once more, and then it merges.';
-  const label = app.stageTrackerQuietLabel({ stage: 'Merge queue', fact: 'CI re-running on latest v6 (41 of 77 checks done)', why, outcome: { state: 'moving', line: 'Waiting: CI is running' } }, 1);
-  assert.equal(label.words, 'Merge queue · CI re-running on latest v6 (41 of 77 checks done)');
-  assert.equal(label.reasons[0], why);
+  const words = (stage, fact) => app.stageTrackerQuietLabel({ stage, fact, outcome: { state: 'moving', line: 'x' } }).words;
+  assert.equal(words('Review', 'passed'), 'Review · passed');
+  assert.equal(words('Review', '4/5'), 'Review · 4/5');
+  assert.equal(words('CI', '99/106'), 'CI · 99/106');
 });
 
 test('a train the lane orders names its first listed member', () => {

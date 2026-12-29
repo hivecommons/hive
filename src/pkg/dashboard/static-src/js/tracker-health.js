@@ -110,17 +110,13 @@
       const fact = String(state.fact || '');
       const held = opts.parked === 'hold' || fact === 'hold' || state.marker === 'hold' || o.state === 'held';
       const blocked = opts.parked === 'blocked' || fact === 'blocked' || state.marker === 'blocked';
-      const count = /^\d+\/|^passed,/.test(fact) && fact;
-      const rerun = state.stage === 'Merge queue' && fact.indexOf(' latest ') > 0;
+      const count = /^\d+\/\d+$/.test(fact) ? fact : '';
       let said = '';
       if (state.checking) said = 'checking';
       else if (o.state === 'stuck') said = 'stuck';
       else if (held) said = 'hold';
       else if (blocked) said = 'blocked';
       else if (state.stage === 'CI' && fact === 'held') said = 'held';
-      // The front of the train on the hive's own merge of its base: the checks
-      // run once more before it merges (hivecommons/hive#27841).
-      else if (rerun) said = fact;
       else if (o.checking) said = 'checking';
       else if (o.temporary && state.stage === 'Review') said = 'fix pushed';
       // A claim with nothing to show yet (simple.claim, hivecommons/hive#27807).
@@ -130,9 +126,9 @@
       else if (state.claim === 'releasing') said = 'releasing';
       // Why a pull request is in progress (simple.word, stage_tracker_pr_word.go).
       else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word;
-      else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
+      else if (state.stage === 'Review' && (fact === 'passed' || (o.state === 'asks' && !o.unproven))) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
-      const hover = (rerun && state.why) || o.line || state.why || '';
+      const hover = o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       return { words: state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }

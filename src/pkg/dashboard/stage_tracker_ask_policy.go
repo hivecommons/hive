@@ -252,7 +252,6 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		} else if o.Asks() && it.Simple.Fact != simpleFactPassed {
 			it.Simple.Outcome.Unproven = true
 		}
-		stageTrackerSayReviewDone(it.Simple, o)
 		kind := askpolicy.KindIssue
 		if it.Kind == "pr" || it.Simple.PR != 0 {
 			kind = askpolicy.KindPR
@@ -539,6 +538,11 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	if gateRecord && parkLabel {
 		f.Held = stageTrackerOnHold(it) || it.Hold != nil
+	}
+	if !f.Untrusted() && f.MergeKind == "" && everyReviewerApproved(review) {
+		// Nobody is asked about it, so nothing waits for the hive's own
+		// summary of the verdicts: the review is finished.
+		f.ReviewFinished = true
 	}
 	if f.BaseRed {
 		// The base-red wait names the tracker the head's shared failure is

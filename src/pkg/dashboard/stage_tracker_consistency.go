@@ -761,16 +761,12 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		out.Stage, out.Fact = simpleStagePR, simpleFactFixOwed
 	case pr && slices.Contains(it.Modifiers, modDraft):
 		out.Stage, out.Fact = simpleStagePR, simpleFactDraft
-	case pr && stageTrackerReChecked(it) && (ci.State == "running" || ci.State == "queued" || flight == midFlightKindCI):
-		// Not a pull request still in CI: it was ready and first, the hive
-		// updated it, and these checks are the last step of its merge.
-		out.Stage = simpleStageMerge
 	case pr && (ci.State == "running" || ci.State == "queued" || flight == midFlightKindCI || flight == midFlightKindHead):
 		out.Stage, out.Fact = simpleStageCI, simpleCount(ci.ChecksPassed, ci.ChecksTotal)
 	case pr && !parked && !parkedBeforeReview && (slices.Contains(simpleReviewOwed, review.State) || flight == midFlightKindReview || (pushed && review.State != reviewStateApproved && review.State != reviewStateHumanDecision && question == "")):
 		out.Stage, out.Fact = simpleStageReview, simpleCount(review.PerspectivesDone, review.PerspectivesTotal)
-		if done := stageTrackerReviewDone(it, review, &ci); done != "" {
-			out.Fact = done
+		if everyReviewerApproved(review) && stageTrackerCIKnownGreen(&ci) {
+			out.Fact = simpleFactPassed
 		}
 	case pr:
 		ready = true
@@ -844,14 +840,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			// Its turn has come: the train pull request carries it through
 			// the combined CI run, so it waits for no slot.
 			out.Fact = simpleFactTestingInBatch
-		case stageTrackerWaitsForTrainSlot(it):
+		case stageTrackerWaitsForTrainSlot(it), stageTrackerHoldsRefreshSlot(it):
 			out.Fact = simpleFactTrainSlot
-		case stageTrackerHoldsRefreshSlot(it):
-			fact, why := stageTrackerRerunWords(it, ci)
-			out.Fact = fact
-			if out.Why == "" {
-				out.Why = why
-			}
 		}
 	}
 
