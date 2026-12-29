@@ -1,0 +1,142 @@
+package dashboard
+
+import (
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/github/automerge"
+)
+
+// A row that is not moving says what it waits for and until when; a row that
+// is moving does not look idle (hivecommons/hive#27710). work.waiting_for
+// names who or what (stage_tracker_waiting_for.go); work.next adds what
+// happens next and when, and work.moving why a row nobody holds is not idle.
+
+// stageTrackerOwnAuthored reports a pull request under one of the hive's
+// owners' or authorized users' logins: the adoption engine treats it as a
+// person's own and takes it over only when an operator asks
+// (automerge.personAuthored).
+func (s *Server) stageTrackerOwnAuthored(it StageTrackerItem) bool {
+	author := strings.TrimPrefix(strings.TrimSpace(it.Author), "@")
+	return author != "" && s.delegatedOwnerLogin(author)
+}
+
+// stageTrackerSetWorkNext runs after stageTrackerSetWaitingFor, on the
+// resolved rows.
+func (s *Server) stageTrackerSetWorkNext(items []StageTrackerItem, now time.Time) {
+	for i := range items {
+		it := &items[i]
+		if it.Kind != "pr" || it.Simple == nil || it.Simple.Stage != simpleStagePR || it.Simple.NeedsDecision || it.Simple.parked() || it.Work == nil {
+			continue
+		}
+		// Each row gets its own copy: a nested mirror may share the pointer.
+		work := *it.Work
+		if work.Active {
+			work.Next = s.stageTrackerHeldDraftNext(*it, now)
+		} else {
+			work.Next = stageTrackerWaitNext(*it, work.WaitingFor, now)
+			if it.PRWait == nil || it.PRWait.State != prWaitStuck {
+				work.Moving = stageTrackerMoving(*it, now)
+			}
+			if work.WaitingFor == "" && work.Next != "" && it.PRWait != nil {
+				work.WaitingFor = it.PRWait.For
+			}
+		}
+		it.Work = &work
+	}
+}
+
+// stageTrackerWaitNext is when the wait on a row nobody holds ends, from its
+// pr_wait. "" when waiting already says it, or nothing is known.
+func stageTrackerWaitNext(it StageTrackerItem, waiting string, now time.Time) string {
+	w := it.PRWait
+	if w == nil || stageTrackerSupersededGracePending(it) {
+		return ""
+	}
+	var left, late string
+	if w.Deadline != nil {
+		if w.Deadline.After(now) {
+			left = stageTrackerShortDuration(w.Deadline.Sub(now))
+		} else {
+			late = stageTrackerShortDuration(now.Sub(*w.Deadline))
+		}
+	}
+	switch w.State {
+	case prWaitContributorOnline, prWaitContributorOffline:
+		switch {
+		case w.Then == prWaitThenOwnAuthor:
+			return "the hive does not take it over"
+		case strings.Contains(waiting, "the hive takes it over"):
+			return ""
+		case left != "":
+			return "the hive takes it over in " + left + " if nothing is pushed"
+		case late != "":
+			return "the hive's takeover of it is " + late + " overdue"
+		case it.PersonTakeover != nil:
+			return w.Then
+		}
+	case prWaitOutside:
+		switch {
+		case left != "":
+			return "the hive looks at it again in " + left
+		case late != "":
+			return "the hive was due to look at it again " + late + " ago"
+		}
+	case prWaitOffered:
+		switch {
+		case w.For == prWaitWordsOwnDraftFor && left != "":
+			return "a hive worker takes it in " + left
+		case w.Overdue:
+			return "no worker has taken it, " + late + " past the limit"
+		default:
+			return "it is on offer to workers now"
+		}
+	}
+	return ""
+}
+
+// stageTrackerHeldDraftNext is the takeover time of a contributor's draft that
+// a live session holds. Such a row has no pr_wait, and the engine's clock runs
+// all the same (automerge.DraftAdoption), so the row names it.
+func (s *Server) stageTrackerHeldDraftNext(it StageTrackerItem, now time.Time) string {
+	if s == nil || s.deps == nil || s.deps.Config == nil || !slices.Contains(it.Modifiers, modDraft) || it.AuthorKind != authorKindClanker {
+		return ""
+	}
+	clock := s.stageTrackerAdoptionClock()
+	if !clock.Enabled || !s.deps.Config.HubView().DraftTakeoverEnabled() || s.stageTrackerOwnAuthored(it) ||
+		it.OnHold || stageTrackerOnHold(it) || slices.Contains(it.Modifiers, modNeedsHuman) || stageTrackerSentinelHeld(it) {
+		return ""
+	}
+	var presence automerge.ContributorPresence
+	if lookup := s.stageTrackerPresence(); lookup != nil {
+		presence, _ = lookup(strings.TrimPrefix(strings.TrimSpace(it.Author), "@"))
+	}
+	v := automerge.DraftAdoption(nonEmpty(it.Head, "draft"), stageTrackerQuietSince(it), clock.AdoptionClock, now, presence, true)
+	if !v.Running || !v.At.After(now) {
+		return ""
+	}
+	return "the hive takes it over in " + stageTrackerShortDuration(v.At.Sub(now)) + " if nothing is pushed"
+}
+
+// stageTrackerMoving says why a pull request nobody holds is still moving:
+// its checks or a review are running on this head, or it was pushed inside the
+// activity window. "" when none of those.
+func stageTrackerMoving(it StageTrackerItem, now time.Time) string {
+	if stageTrackerHumanGateOnHead(it.CIActivity, it.Head) && stageTrackerCIGateState(it.CIActivity) == gateCIRunning {
+		return "checks are running on this head"
+	}
+	if stageTrackerHumanGateOnHead(it.ReviewActivity, it.Head) && it.ReviewActivity != nil &&
+		slices.Contains(simpleReviewRunning, it.ReviewActivity.State) {
+		return "a review is running"
+	}
+	push := it.Work.LastPushAt
+	if push != nil && !push.After(now) && now.Sub(*push) <= stageTrackerPersonPushFresh {
+		return "pushed " + stageTrackerShortDuration(now.Sub(*push)) + " ago"
+	}
+	return ""
+}
+
+// simpleReviewRunning are the review states in which a reviewer is at this
+// head now.
+var simpleReviewRunning = []string{"reviewing", "adjudicating"}

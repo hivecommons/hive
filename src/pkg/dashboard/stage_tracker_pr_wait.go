@@ -17,8 +17,8 @@ import (
 // bot's red pull request waited for a run that was never asked for, and a
 // finished head waited for a person nobody had told.
 //
-// Every such row is therefore in exactly one of five states. Four have a
-// deadline, and the fifth is a person's hold:
+// Every such row is therefore in exactly one of six states. Four have a
+// deadline, the fifth is a person's hold and the sixth is stuck:
 //
 //  1. offered: a hive worker may take it now, or from its deadline on (the
 //     hive's own draft still inside its idle limit).
@@ -30,6 +30,9 @@ import (
 //     run, a run in progress, a rebase the hive already started); the
 //     deadline is when the hive looks again.
 //  5. hold: a person held it on purpose. No deadline.
+//  6. stuck: the hive's own draft that the lane will offer to no worker again
+//     on this head. No deadline; the row reads stuck with the lane's reason
+//     (hivecommons/hive#27710).
 //
 // conflictRulePRWaitUnowned counts the rows in none of them, and the rows
 // whose deadline passed with the row still waiting. It must be zero.
@@ -45,7 +48,13 @@ const (
 	prWaitContributorOffline = "contributor-offline"
 	prWaitOutside            = "outside"
 	prWaitHold               = "hold"
+	prWaitStuck              = "stuck"
 )
+
+// prWaitThenOwnAuthor is Then on a wait that no takeover ends: the adoption
+// engine never takes a person's own pull request over on its own
+// (automerge.personAuthored).
+const prWaitThenOwnAuthor = "nothing: no takeover runs on this author's own pull request"
 
 // prWaitOverdueSlack is how long past its deadline a row may still wait
 // before it is counted: the sweeps that act on a deadline run every few
@@ -62,7 +71,7 @@ const (
 // StageTrackerPRWait is the `pr_wait` field of a pull request in progress
 // that nobody works on.
 type StageTrackerPRWait struct {
-	// State is one of the five states, or empty when the row is in none.
+	// State is one of the six states, or empty when the row is in none.
 	State string `json:"state,omitempty"`
 	// Owner is who has the row meanwhile: a login, "a hive worker", "the
 	// hive" or "a person".
@@ -144,9 +153,10 @@ func (w *StageTrackerPRWait) words() (text string, until *time.Time) {
 	return prWaitWordsUnowned, nil
 }
 
-// unowned reports the rows the consistency rule counts.
+// unowned reports the rows the consistency rule counts. A stuck row is not
+// one: it says so itself.
 func (w *StageTrackerPRWait) unowned() bool {
-	return w != nil && w.State != prWaitHold && (w.State == "" || w.Overdue)
+	return w != nil && w.State != prWaitHold && w.State != prWaitStuck && (w.State == "" || w.Overdue)
 }
 
 // prWaitFacts is what the classification reads besides the row.
@@ -173,6 +183,13 @@ type prWaitFacts struct {
 	// flight on it: its base is red, a worker left a finding, its turns are
 	// spent. "" when the lane offers it or skips it.
 	withheld string
+	// noWorker: the lane withholds the row for a person's answer (its turns
+	// are spent, or a worker left a finding), so no worker will be offered
+	// this head again.
+	noWorker bool
+	// ownAuthor: the pull request is a person's own, or an owner's, which no
+	// automatic takeover touches.
+	ownAuthor bool
 }
 
 // stageTrackerPRWaits reports the rows the invariant is about: a pull request
@@ -219,11 +236,17 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 			at := f.ownDraftAt.Add(f.offerLimit)
 			out.Deadline = &at
 		}
-	case f.ownDraft && !f.now.Before(f.ownDraftAt) && f.withheld != "":
+	case f.ownDraft && !f.now.Before(f.ownDraftAt) && f.withheld != "" && f.noWorker:
+		// Overdue is not a resting state: no worker will be offered this
+		// head, so the row is stuck and says why (hivecommons/hive#27710).
+		out.State, out.Owner, out.For = prWaitStuck, prWaitOwnerPerson, f.withheld
+		out.Then = "nothing: no worker is offered it until someone pushes to it or closes it"
+	case f.ownDraft && !f.now.Before(f.ownDraftAt) && nonEmpty(f.withheld, f.inFlight) != "":
 		// Its idle limit ran out and the lane still does not offer it. The
 		// promise "a worker takes it at <time>" is over: say what holds it
-		// and when the hive looks again (hivecommons/hive#27691).
-		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, f.withheld
+		// and when the hive looks again (hivecommons/hive#27691,
+		// hivecommons/hive#27710).
+		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, nonEmpty(f.withheld, f.inFlight)
 		at := f.now.Add(f.recheck)
 		out.Deadline, out.Then = &at, "the hive looks at it again"
 	case f.ownDraft:
@@ -281,6 +304,19 @@ func stageTrackerPRWaitContributor(it StageTrackerItem, author string, draft boo
 		out.Deadline = &at
 		return
 	}
+	// A repository opted into the takeover timer for a person's pull request
+	// (hivecommons/hive#19395): its time is the notice's, once posted.
+	if pt := it.PersonTakeover; pt != nil {
+		out.Deadline = pt.At
+		if pt.At == nil {
+			out.Then = "the hive posts a takeover notice after " + pt.After + " with no activity on work it can do, and takes it over " + pt.Grace + " later"
+		}
+		return
+	}
+	if f.ownAuthor || it.AuthorKind == authorKindHuman {
+		out.Then = prWaitThenOwnAuthor
+		return
+	}
 	if draft {
 		if f.draftTakeoverOff {
 			// As with adoption off: no takeover will come, so no deadline.
@@ -319,6 +355,7 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	f.offerLimit, f.recheck = s.deps.Config.HubView().EffectivePRWaitOfferLimit(), s.deps.Config.HubView().EffectivePRWaitRecheck()
 	f.clock = s.stageTrackerAdoptionClock()
 	f.draftTakeoverOff = !s.deps.Config.HubView().DraftTakeoverEnabled()
+	f.ownAuthor = s.stageTrackerOwnAuthored(it)
 	if !s.simpleWorkflow() {
 		// The own-draft offer is the simple workflow's lane (detailed mode
 		// offers no draft), so pr_wait must not name an offer that does not
@@ -332,6 +369,7 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims())
 	f.offered = v.admitted
 	inFlight := v.withheldReason == withheldReasonInFlight || v.withheldReason == withheldReasonSettledAfterPush
+	f.noWorker = !v.admitted && v.withheldReason == completionVerdictNeedsDecision
 	if !v.admitted && !v.skip && !inFlight {
 		f.withheld = strings.TrimSpace(v.detail)
 		if f.withheld == "" {

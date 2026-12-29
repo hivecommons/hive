@@ -1879,7 +1879,8 @@
     /* PR in progress and Review in the Simple row say it with the fill
        (stageTrackerWorkState): solid while somebody is on it, with their face
        (.ham-claim-who); dimmed, with the stage colour kept on its edges, and
-       the word "waiting" when nobody is. The words are in the text colour on
+       the word "waiting" when nobody is. A row that is moving (work.moving)
+       is not dimmed either. The words are in the text colour on
        the dimmed fill, so they read in the dark and the light theme alike.
        .ham-work-say is what a screen reader hears in place of the fill.
        The fill sets only its colour, longhand: the in-flight stripes

@@ -76,6 +76,12 @@ type StageTrackerWork struct {
 	// draft ready for review" (stage_tracker_waiting_for.go). Empty when
 	// nothing recorded names it.
 	WaitingFor string `json:"waiting_for,omitempty"`
+	// Next is what happens next on the row and when, as a sentence without
+	// its full stop: "the hive takes it over in 3h if nothing is pushed".
+	// Moving is why a pull request nobody holds is not idle: its checks or a
+	// review are running, or it was just pushed (stage_tracker_work_next.go).
+	Next   string `json:"next,omitempty"`
+	Moving string `json:"moving,omitempty"`
 	// Claim is, on a claimed issue with no pull request, what the holder has
 	// shown since taking it (stage_tracker_claim_progress.go).
 	Claim *StageTrackerClaimProgress `json:"claim,omitempty"`

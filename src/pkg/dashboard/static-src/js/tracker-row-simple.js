@@ -344,6 +344,7 @@
       else if (stage === STAGE_TRACKER_SIMPLE_PR) {
         name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
         if (waiting) said = stageTrackerSimpleWaitWords(state, opts.now);
+        else if (/^\d+\/\d+$/.test(String(state.checks || ''))) said = state.checks;
       }
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
       return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(seat) };

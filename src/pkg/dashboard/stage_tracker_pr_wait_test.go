@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	automerge "github.com/hivecommons/hive/pkg/github/automerge"
@@ -95,10 +96,33 @@ func TestPRWaitHasAnOwnerAndADeadline(t *testing.T) {
 				it.Presence = &StageTrackerPresence{Login: "sam", Kind: presenceKindClanker, State: presenceStateOffline, LastSeen: seen}
 			}), simple: waiting, facts: facts(nil),
 			state: prWaitContributorOffline, owner: "sam", deadline: now.Add(5 * time.Minute)},
-		{name: "a person's draft with no relay here counts as offline",
+		{name: "a person's own draft is never taken over, so it names no takeover time",
 			item:   row(5*time.Minute, func(it *StageTrackerItem) { draft(it); it.AuthorKind = authorKindHuman }),
 			simple: waiting, facts: facts(nil),
-			state: prWaitContributorOffline, owner: "sam", deadline: now.Add(10 * time.Minute)},
+			state: prWaitContributorOffline, owner: "sam"},
+		{name: "an owner's own pull request is not taken over either",
+			item: row(96*time.Hour, draft), simple: waiting, facts: facts(func(f *prWaitFacts) { f.ownAuthor = true }),
+			state: prWaitContributorOffline, owner: "sam"},
+		{name: "a person's pull request in a repository with the takeover timer keeps the notice's time",
+			item: row(3*time.Hour, func(it *StageTrackerItem) {
+				at := now.Add(22 * time.Hour)
+				it.AuthorKind = authorKindHuman
+				it.PersonTakeover = &StageTrackerPersonTakeover{After: "24h", Grace: "24h", At: &at}
+			}), simple: waiting, facts: facts(nil),
+			state: prWaitContributorOffline, owner: "sam", deadline: now.Add(22 * time.Hour)},
+		{name: "the hive's own draft whose worker turns are spent is stuck, not promised or overdue",
+			item: row(4*time.Hour, func(it *StageTrackerItem) { draft(it); it.Author, it.AuthorKind = "owner", authorKindHive }), simple: waiting,
+			facts: facts(func(f *prWaitFacts) {
+				f.ownDraft, f.ownDraftAt, f.ownAuthor = true, now.Add(-time.Hour), true
+				f.withheld, f.noWorker = "3 worker turns ended here without a push or a close", true
+			}),
+			state: prWaitStuck, owner: prWaitOwnerPerson},
+		{name: "the hive's own stale draft with a step in flight says so instead of going overdue",
+			item: row(4*time.Hour, func(it *StageTrackerItem) { draft(it); it.Author, it.AuthorKind = "owner", authorKindHive }), simple: waiting,
+			facts: facts(func(f *prWaitFacts) {
+				f.ownDraft, f.ownDraftAt, f.inFlight = true, now.Add(-time.Hour), stageTrackerAdoptHeldCI
+			}),
+			state: prWaitOutside, owner: prWaitOwnerHive, deadline: now.Add(config.DefaultPRWaitRecheck)},
 		{name: "a returned pull request keeps the engine's own adoption time",
 			item: row(3*time.Hour, func(it *StageTrackerItem) {
 				at := now.Add(25 * time.Minute)
@@ -282,6 +306,89 @@ func TestPRWaitWordsForTheChevron(t *testing.T) {
 		if words != tc.words || (until != nil) != tc.timed {
 			t.Fatalf("%s: %q, time %v; want %q, timed %v", tc.name, words, until, tc.words, tc.timed)
 		}
+	}
+}
+
+// hivecommons/hive#27710: a row nobody holds says what happens next and when;
+// one whose checks run or that was just pushed does not look idle; a stuck one
+// is not said to be moving.
+func TestWaitingRowSaysWhatHappensNextAndWhetherItMoves27710(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	soon, pushed := now.Add(10*time.Minute), now.Add(-5*time.Minute)
+	row := func(wait StageTrackerPRWait, edit func(*StageTrackerItem)) StageTrackerItem {
+		it := consistencyPR(0, "passing", reviewStateNotStarted)
+		it.PRWait, it.Simple = &wait, &StageTrackerSimple{Stage: simpleStagePR}
+		it.Work = &StageTrackerWork{Idle: workIdleNobody, WaitingFor: "the author (sam) to push"}
+		if edit != nil {
+			edit(&it)
+		}
+		return it
+	}
+	clocked := StageTrackerPRWait{State: prWaitContributorOffline, Owner: "sam", Deadline: &soon}
+	running := func(it *StageTrackerItem) { it.CIActivity = consistencyActivity("running") }
+	cases := []struct {
+		name         string
+		item         StageTrackerItem
+		next, moving string
+	}{
+		{"takeover clock", row(clocked, nil), "the hive takes it over in 10m if nothing is pushed", ""},
+		{"just pushed", row(clocked, func(it *StageTrackerItem) { it.Work.LastPushAt = &pushed }),
+			"the hive takes it over in 10m if nothing is pushed", "pushed 5m ago"},
+		{"a person's own, checks running",
+			row(StageTrackerPRWait{State: prWaitContributorOffline, Owner: "sam", Then: prWaitThenOwnAuthor}, running),
+			"the hive does not take it over", "checks are running on this head"},
+		{"stuck", row(StageTrackerPRWait{State: prWaitStuck, Owner: prWaitOwnerPerson}, running), "", ""},
+	}
+	for _, tc := range cases {
+		items := []StageTrackerItem{tc.item}
+		(&Server{}).stageTrackerSetWorkNext(items, now)
+		if w := items[0].Work; w.Next != tc.next || w.Moving != tc.moving {
+			t.Errorf("%s: next %q moving %q, want %q %q", tc.name, w.Next, w.Moving, tc.next, tc.moving)
+		}
+	}
+}
+
+// A live session holding a contributor's draft does not stop the takeover
+// clock, so the row names it; a person's draft has none.
+func TestHeldContributorDraftNamesItsTakeoverTime27710(t *testing.T) {
+	s, _ := hiveReworkTestServer(t, nil)
+	simpleMode(s, true)
+	s.presenceLookup = func(string) (automerge.ContributorPresence, bool) {
+		return automerge.ContributorPresence{Registered: true}, true
+	}
+	now := time.Now()
+	moved := now.Add(-5 * time.Minute)
+	it := StageTrackerItem{Kind: "pr", Repo: oneFixerRepo, Number: 26991, Head: "ddd", Author: "sam", AuthorKind: authorKindClanker,
+		Modifiers: []string{modDraft}, UpdatedAt: &moved}
+	if got, want := s.stageTrackerHeldDraftNext(it, now), "the hive takes it over in 10m if nothing is pushed"; got != want {
+		t.Fatalf("held draft: %q, want %q", got, want)
+	}
+	it.AuthorKind = authorKindHuman
+	if got := s.stageTrackerHeldDraftNext(it, now); got != "" {
+		t.Fatalf("a person's draft: %q, want no takeover time", got)
+	}
+}
+
+// A draft at "PR in progress" carries its checks' count, and one no worker is
+// offered again reads stuck under the one rule.
+func TestDraftRowShowsItsChecksAndSaysStuck27710(t *testing.T) {
+	it := consistencyPR(0, "running", reviewStateNotStarted)
+	it.Modifiers = []string{modDraft}
+	it.CIActivity.ChecksPassed, it.CIActivity.ChecksTotal = 90, 95
+	row, _ := stageTrackerResolveRow(it)
+	if row.Stage != simpleStagePR || row.Checks != "90/95" {
+		t.Fatalf("draft row = %+v, want PR in progress with 90/95", row)
+	}
+
+	const spent = "3 worker turns ended here without a push or a close"
+	it.Simple = &row
+	it.PRWait = &StageTrackerPRWait{State: prWaitStuck, Owner: prWaitOwnerPerson, For: spent}
+	s := &Server{deps: &Dependencies{Config: testConfigForAskPolicy()}}
+	resp := StageTrackerResponse{Items: []StageTrackerItem{it}}
+	s.stageTrackerApplyAskPolicy(&resp)
+	got := resp.Items[0].Simple.Outcome
+	if got == nil || got.State != string(askpolicy.StateStuck) || !strings.Contains(got.Line, spent) {
+		t.Fatalf("outcome = %+v, want stuck, naming the lane's reason", got)
 	}
 }
 

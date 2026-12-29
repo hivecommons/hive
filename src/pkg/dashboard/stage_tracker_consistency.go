@@ -204,6 +204,10 @@ type StageTrackerSimple struct {
 	// "passed", "12/14".
 	Fact             string `json:"fact,omitempty"`
 	RequestedChanges string `json:"requested_changes,omitempty"`
+	// Checks is, on a draft at "PR in progress", how many of the head's
+	// checks have passed, as "90/95": a draft's chevron stays in its column
+	// and shows its CI all the same (hivecommons/hive#27710).
+	Checks string `json:"checks,omitempty"`
 	// Marker is "hold" or "blocked" on a row that waits on neither the hive
 	// nor an answer.
 	Marker string `json:"marker,omitempty"`
@@ -399,6 +403,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		conflicts[i] = append(conflicts[i], rules...)
 	}
 	stageTrackerSetWaitingFor(resp.Items, now)
+	s.stageTrackerSetWorkNext(resp.Items, now)
 	own := map[int]StageTrackerSimple{}
 	for i := range resp.Items {
 		if it := &resp.Items[i]; it.Kind == "issue" {
@@ -842,6 +847,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	stageTrackerKeepUnmergeableOutOfReview(&out, review, pr, red, conflict, terminal)
 	stageTrackerReviewVocabulary(it, review, &out)
 	stageTrackerAskOnlyWhereAllowed(it, &out)
+	if pr && !terminal && out.Stage == simpleStagePR && slices.Contains(it.Modifiers, modDraft) {
+		out.Checks = simpleCount(ci.ChecksPassed, ci.ChecksTotal)
+	}
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string

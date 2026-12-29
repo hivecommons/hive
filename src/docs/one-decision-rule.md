@@ -218,7 +218,7 @@ A row that needs nothing from the owner gives him nothing to read.
 | chevron | when |
 |---|---|
 | `Open`, `Actionable`, `Claimed`, `PR in progress`, `CI`, `Review`, `Merge queue` | The stage alone, for anything moving normally. A pull request not yet in CI or review is "PR in progress"; there is no "PR waiting" or "Review waiting". |
-| `CI · 53/78`, `Review · 3/5` | A progress count, where one is counted. |
+| `CI · 53/78`, `Review · 3/5`, `PR in progress · 90/95` | A progress count, where one is counted. A draft stays at "PR in progress" and shows its head's checks there. |
 | `· hold`, `· blocked` | Held by a person; waiting on something named. |
 | `Review · passed` | Only on a row that asks. A security icon follows when the ask is a security one. |
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
@@ -245,10 +245,10 @@ colour of its state (lit or not). Meaning comes from the word, never from a
 colour: no chevron is styled by its fact or suffix.
 
 No clock time, no name and no reason is printed on the chevron. What the row
-waits for, or who has it, is one sentence on the chevron's hover, from the same
-answer the row is drawn from. The second line under the title ("Why you: ...",
-"Waiting for you: ...") appears only on a row that asks one of the five
-decisions or shows a plain wait.
+waits for, who has it and what happens next are sentences on the chevron's
+hover, from the same answer the row is drawn from. The second line under the
+title ("Why you: ...", "Waiting for you: ...") appears only on a row that asks
+one of the five decisions or shows a plain wait.
 
 A time the hive names is a promise it keeps or restates in the pass in which
 the time passes. A row that would show a time already past is counted
@@ -258,8 +258,12 @@ still does not offer now says what holds it and when the hive looks again.
 
 Only a draft the hive's own App opened is offered to a worker once it rests. A
 draft under a person's login (an owner's account, a maintainer's relay) is its
-author's: it waits for the author and follows the takeover clock every
-contributor's pull request does.
+author's: it waits for the author. Another contributor's relay draft follows the
+takeover clock; no takeover runs by itself on a person's own draft, or on one
+under an owner's or authorized user's login, so its row names no time (except
+where the repository opted into the person takeover timer). A hive draft that
+the lane will offer to no worker again on this head reads "stuck", with the
+lane's reason.
 
 The hive withholds the decision and its buttons when it cannot refresh a fact
 within its [age limit](dashboard-sections/activity-monitor.md#payload-freshness-and-stage-engine-reference).
