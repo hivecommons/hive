@@ -13340,6 +13340,10 @@ function sectionSizeMigrateLegacy() {
       };
     })();
 
+    // The governor's modes from the least load to the most: the order every
+    // list of them is shown in.
+    const GOVERNOR_MODES = ['idle', 'quiet', 'busy', 'surge'];
+
     (function initBootPerfSummary() {
       var params;
       try { params = new URLSearchParams(window.location.search); } catch (e) { return; }
@@ -15699,7 +15703,7 @@ function sectionSizeMigrateLegacy() {
         const mode = String(gov.mode || text.split(/\s+/)[0] || 'idle').toLowerCase();
         const pressure = Number(gov.pressure || gov.total || ((gov.issues || 0) + (gov.prs || 0)) || 0) || 0;
         const max = Number(gov.surgeThreshold || gov.surge_threshold || gov.thresholds?.surge || 10) || 10;
-        inner = miniDial(mode, ['idle','quiet','busy','surge'], text) + miniGauge(pressure, max, 'var(--yellow)', text);
+        inner = miniDial(mode, GOVERNOR_MODES, text) + miniGauge(pressure, max, 'var(--yellow)', text);
       } else if (sectionId === 'advisory-section') {
         return advisoryCollapsedAdviceHtml(title || text);
       } else if (sectionId === 'hive-advice-section') {
@@ -20011,7 +20015,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
       const gov = window._lastStatus?.governor || {};
       const govMode = (gov.mode || 'unknown').toLowerCase();
-      const govModeClass = 'mode-' + (['idle','quiet','busy','surge'].includes(govMode) ? govMode : 'quiet');
+      const govModeClass = 'mode-' + (GOVERNOR_MODES.includes(govMode) ? govMode : 'quiet');
       const govActionable = (window._lastStatus?.repos || []).reduce((n, r) => n + (r.actionableIssues || []).length, 0);
       const govPrs = (window._lastStatus?.repos || []).reduce((n, r) => n + (r.openPrs || []).length, 0);
 
@@ -52662,7 +52666,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const issueEquationTitle = issueEquation?.title || issueEquationText || 'ACTIONABLE ISSUES — issue work that can move without waiting.';
       const prEquationTitle = prEquation?.title || prEquationText || 'ACTIONABLE PRS — pull requests that can move without waiting.';
       const currentMode = gov.mode || 'idle';
-      const modes = ['idle', 'quiet', 'busy', 'surge'];
+      const modes = GOVERNOR_MODES;
 
       // Gauge bar — thresholds from governor.env (dynamic via status API)
       const _gt = gov.thresholds || {};
@@ -52887,10 +52891,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const templateBar = `<div class="gov-matrix-templates-bar">
         <span class="gov-matrix-templates-label">Cadence templates:</span>
         <div class="gov-matrix-templates-buttons">
-          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="testing" title="New Level testing: sets conservative cadence (surge: pause, busy: 2h, quiet: 4h, idle: 8h) for all agents to reduce risk of token over-consumption">New Level testing</button>
-          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="weekly" title="Weekly sprint: sets moderate cadence (surge: 1h, busy: 2h, quiet: 4h, idle: 8h) for all agents">Weekly sprint</button>
-          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="biweekly" title="Biweekly sprint: sets relaxed cadence (surge: 2h, busy: 4h, quiet: 8h, idle: 16h) for all agents">Biweekly sprint</button>
-          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="daily" title="Daily cadence: sets active daily cadence (surge: 30m, busy: 1h, quiet: 2h, idle: 4h) for all agents">Daily cadence</button>
+          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="testing" title="New Level testing: sets conservative cadence (idle: 8h, quiet: 4h, busy: 2h, surge: pause) for all agents to reduce risk of token over-consumption">New Level testing</button>
+          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="weekly" title="Weekly sprint: sets moderate cadence (idle: 8h, quiet: 4h, busy: 2h, surge: 1h) for all agents">Weekly sprint</button>
+          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="biweekly" title="Biweekly sprint: sets relaxed cadence (idle: 16h, quiet: 8h, busy: 4h, surge: 2h) for all agents">Biweekly sprint</button>
+          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="daily" title="Daily cadence: sets active daily cadence (idle: 4h, quiet: 2h, busy: 1h, surge: 30m) for all agents">Daily cadence</button>
         </div>
       </div>`;
       return `${templateBar}<div class="gov-matrix-wrap" tabindex="0" role="region" aria-label="Agent cadence table"><p class="mobile-table-hint">Scroll horizontally for more columns.</p><table class="gov-matrix">
@@ -93591,6 +93595,19 @@ function burnAreaChart() {
       return phase === 'announced' || phase === 'restarting';
     }
 
+    // The hive's own word that an upgrade is under way. It leaves "announced"
+    // for "draining" or "pulling" (which carry no phase) before it restarts.
+    function versionRollServerActive(sp) {
+      return !!sp && (versionRollPhaseActive(sp.phase) || ['draining', 'pulling', 'rolling'].indexOf(sp.state) !== -1);
+    }
+
+    // The new build answers before this page is back on it: while it still
+    // starts, or until the event stream reconnects, the upgrade is not over
+    // for the person watching.
+    function versionRollStillReconnecting(v) {
+      return !!(v && v.startupPhase) || (typeof _sseWasDown !== 'undefined' && _sseWasDown);
+    }
+
     function versionRollRecordFromEvent(ev, current, now) {
       ev = ev || {};
       current = current || {};
@@ -93636,9 +93653,11 @@ function burnAreaChart() {
     // that was missed). Mirror it into the record once.
     function versionAdoptServerRollProgress(v, now) {
       const sp = v && v.upgradeProgress;
-      if (!sp || !versionRollPhaseActive(sp.phase)) return null;
+      // A pull without a phase is a self-upgrade's marker, which has its own
+      // record (versionAdoptHubUpgradeProgress).
+      if (!sp || !(versionRollPhaseActive(sp.phase) || sp.state === 'draining')) return null;
       return versionRollRecordFromEvent({
-        phase: sp.phase, source: sp.source, target: sp.target, from: sp.from,
+        phase: sp.phase || 'announced', source: sp.source, target: sp.target, from: sp.from,
         reason: sp.reason, startedAt: sp.startedAt, processStartedAt: v.startedAt
       }, v, now);
     }
@@ -93668,7 +93687,7 @@ function burnAreaChart() {
       if (st.startedFrom && running && !versionSameCommit(running, st.startedFrom)) return 'upgraded';
       if (st.fromStartedAt && v.startedAt && String(v.startedAt) !== String(st.fromStartedAt)) return 'restarted';
       const sp = v.upgradeProgress;
-      if (sp && versionRollPhaseActive(sp.phase)) return 'pending';
+      if (versionRollServerActive(sp)) return 'pending';
       if (st.phase === 'restarting') return 'pending';
       return 'aborted';
     }
@@ -93692,6 +93711,9 @@ function burnAreaChart() {
         _upgradeInProgress = true;
         _upgradeTargetHash = st.target || null;
         return st;
+      }
+      if (versionRollStillReconnecting(v)) {
+        return versionWriteUpgradeProgress(Object.assign({}, st, { phase: 'restarting' })) || st;
       }
       const done = versionRollComplete(st, outcome, v, now);
       versionRollNotify(done);
@@ -93741,6 +93763,8 @@ function burnAreaChart() {
         const startup = versionRollStartupLabel(v);
         return 'restarting' + (target ? ' → ' + target : '') + ' · ' + (startup || 'reconnecting') + (elapsed ? ' · ' + elapsed : '');
       }
+      const sp = v && v.upgradeProgress;
+      if (sp && sp.state === 'draining' && sp.detail) return sp.detail + (elapsed ? ' · ' + elapsed : '');
       const who = versionRollWho(st);
       return 'roll announced' + (who ? ' by ' + who : '') + (target ? ' → ' + target : '') + (st.reason ? ' — ' + st.reason : '') + (elapsed ? ' · ' + elapsed : '');
     }
@@ -95362,7 +95386,9 @@ function burnAreaChart() {
         // The first read failed: this is the build to compare with from now on.
         if (!_initialVersionHash) { _initialVersionHash = current; return; }
         if (!current || current === _initialVersionHash) return;
-        if (versionRollReloadDeferred(versionReadUpgradeProgress())) {
+        // A save waiting for the hive lives in this page only (config-save.js).
+        const saving = typeof settingsSaveWaiting === 'function' && settingsSaveWaiting();
+        if (saving || versionRollReloadDeferred(versionReadUpgradeProgress())) {
           if (!_versionReloadRetry) _versionReloadRetry = setTimeout(function() { _versionReloadRetry = 0; versionReloadCheck(); }, VERSION_ROLL_TOAST_MS);
           return;
         }
@@ -96837,6 +96863,7 @@ function burnAreaChart() {
 
     function closeConfigDialog() {
       _configModalOpen = false;
+      if (typeof settingsStopFooterWait === 'function') settingsStopFooterWait();
       if (typeof webhookSetupReset === 'function') webhookSetupReset();
       // Invalidate any in-flight load so a late reply cannot repopulate a
       // dialog the operator has already dismissed.
@@ -103499,7 +103526,7 @@ function burnAreaChart() {
       const legacyContinuous = ((_configState.data && _configState.data.general) || {}).continuous === true;
       if (legacyContinuous && mode !== 'quiet' && (kind === 'interval' || kind === 'off')) {
         if (!_configState.data.general) _configState.data.general = {};
-        for (const otherMode of ['surge', 'busy', 'idle']) {
+        for (const otherMode of GOVERNOR_MODES.filter(m => m !== 'quiet')) {
           if (otherMode === mode) continue;
           const otherCurrent = Object.prototype.hasOwnProperty.call(_configState.data.cadences, otherMode)
             ? _configState.data.cadences[otherMode]
@@ -103530,10 +103557,10 @@ function burnAreaChart() {
     }
     async function applyCadenceTemplate(templateKey) {
       const templateDescriptions = {
-        'testing': 'New Level testing (surge: pause, busy: 2h, quiet: 4h, idle: 8h)',
-        'weekly': 'Weekly sprint (surge: 1h, busy: 2h, quiet: 4h, idle: 8h)',
-        'biweekly': 'Biweekly sprint (surge: 2h, busy: 4h, quiet: 8h, idle: 16h)',
-        'daily': 'Daily cadence (surge: 30m, busy: 1h, quiet: 2h, idle: 4h)'
+        'testing': 'New Level testing (idle: 8h, quiet: 4h, busy: 2h, surge: pause)',
+        'weekly': 'Weekly sprint (idle: 8h, quiet: 4h, busy: 2h, surge: 1h)',
+        'biweekly': 'Biweekly sprint (idle: 16h, quiet: 8h, busy: 4h, surge: 2h)',
+        'daily': 'Daily cadence (idle: 4h, quiet: 2h, busy: 1h, surge: 30m)'
       };
       const desc = templateDescriptions[templateKey] || templateKey;
       if (!(await hiveConfirm(`Apply global cadence template "${desc}" to all configured agents across all governor modes? This replaces existing interval, schedule and on-demand cadences; continuous cadences are kept.`))) return;
@@ -103559,7 +103586,7 @@ function burnAreaChart() {
       if (!_configState.data.general) _configState.data.general = {};
       if (!_configState.data.cadences) _configState.data.cadences = {};
       _configState.data.general.continuous = false;
-      for (const mode of ['surge', 'busy', 'idle']) {
+      for (const mode of GOVERNOR_MODES.filter(m => m !== 'quiet')) {
         if (!Object.prototype.hasOwnProperty.call(_configState.data.cadences, mode)) {
           _configState.data.cadences[mode] = 'continuous';
           markDirty('cadences', mode, 'continuous');
@@ -103685,7 +103712,7 @@ function burnAreaChart() {
           </span>
         </div>
         ${_continuous ? `<div class="cadence-legacy-notice">
-          <b>Legacy continuous is on.</b> SURGE, BUSY, and IDLE are using the old "continuous in all active modes" shortcut until you save per-mode cadences.
+          <b>Legacy continuous is on.</b> IDLE, BUSY, and SURGE are using the old "continuous in all active modes" shortcut until you save per-mode cadences.
           The row buttons below are editable; choosing Off or Interval automatically switches this agent to per-mode cadences.
           <button class="hv-btn btn-secondary btn-sm cadence-legacy-action" type="button" data-action="switchToPerModeCadences">Switch to per-mode cadences</button>
         </div>` : ''}
@@ -103697,10 +103724,7 @@ function burnAreaChart() {
           <b>How to configure.</b> Pick Off, Interval, or Continuous for each mode. Continuous mode cells in the Governor cadence table are read-only; edit them here.
         </div>
         <div class="cadence-mode-list">
-          ${renderCadenceBuilder('surge', c.surge, _continuous)}
-          ${renderCadenceBuilder('busy', c.busy, _continuous)}
-          ${renderCadenceBuilder('quiet', c.quiet, _continuous)}
-          ${renderCadenceBuilder('idle', c.idle, _continuous)}
+          ${GOVERNOR_MODES.map(mode => renderCadenceBuilder(mode, c[mode], _continuous)).join('')}
         </div>
         <div class="cadence-continuous-fields">
           <span class="config-inline-field">cool-down (seconds)
@@ -105218,7 +105242,7 @@ function burnAreaChart() {
         busy: governorScaleThreshold(base.busy, scaleRepos, activeScaling),
         surge: governorScaleThreshold(base.surge, scaleRepos, activeScaling),
       };
-      for (const key of ['quiet', 'busy', 'surge']) {
+      for (const key of GOVERNOR_THRESHOLD_KEYS) {
         if (governorThresholdIsPinned(d, key)) out[key] = base[key];
       }
       return out;
@@ -119461,7 +119485,7 @@ function burnAreaChart() {
     function operabilityAgentStatusRow(name, status) {
       status = status || {};
       const cadences = status.cadences || {};
-      const modes = Object.keys(cadences).sort();
+      const modes = Object.keys(cadences).sort((a, b) => GOVERNOR_MODES.indexOf(a) - GOVERNOR_MODES.indexOf(b));
       let detail;
       if (!status.configured) {
         detail = 'not configured on this hive';
@@ -121956,21 +121980,16 @@ function burnAreaChart() {
     // does the server hold now?
     //
     //   settingsSaveFetch    every section's request goes through it; it
-    //                        records what the server said it did not apply
-    //                        and notices a hive that is restarting.
+    //                        records what the server said it did not apply.
+    //   settingsSend         keeps a change while the hive is changing over
+    //                        and saves it when the hive is back.
     //   settingsVerifySaved  reads the settings back and compares them with
     //                        what was sent; anything that did not move is
     //                        named in a "Not saved: <label>" message and the
     //                        form goes back to the stored values.
-    //   settingsSyncWriteStatus  shows "The hive is restarting. Changes
-    //                        cannot be saved right now." at the top of the
-    //                        dialog, keeps Save disabled, and reads the
-    //                        settings again once the hive can save.
     var SETTINGS_UNAPPLIED_HEADER = 'X-Hive-Settings-Unapplied';
     var SETTINGS_CODE_RESTARTING = 'hive_restarting';
-    var SETTINGS_RESTARTING_MESSAGE = 'The hive is restarting. Changes cannot be saved right now.';
-    var SETTINGS_STATUS_POLL_MS = 5000;
-    var SETTINGS_WRITE_BANNER_ID = 'config-write-banner';
+    var SETTINGS_CODE_NOT_ANSWERED = 'hive_not_answering';
     var SETTINGS_NOTE_CLASS = 'settings-save-note';
     var SETTINGS_BLOCKED_CLASS = 'settings-writes-blocked';
     var SETTINGS_ANY_SECTION = '*';
@@ -121993,7 +122012,8 @@ function burnAreaChart() {
       restartPending: {},  // 'section\u0000key' -> true, saved this session, needs a restart
       status: null,        // settings_write block of the last settings read
       labels: {},          // 'section\u0000key' -> the words shown beside the control, kept as tabs are drawn
-      pollTimer: 0,
+      waiting: 0,          // saves waiting for the hive to come back
+      footerWait: 0,       // goes up when the dialog closes, which ends its footer Save's wait
     };
 
     function settingsControlId(section, key) { return section + '\u0000' + key; }
@@ -122010,121 +122030,95 @@ function burnAreaChart() {
       _settingsSave.loaded = settingsClone(data);
       _settingsSave.notSaved = {};
       settingsClearProblemToasts(SETTINGS_LOAD_PROBLEM_WORDS);
-      // Only the governor read carries the hive's write status. An agent
-      // read says nothing about it, so a block that is up stays up (the poll
-      // lifts it).
-      if (type === 'governor') settingsApplyWriteStatus((data || {}).settings_write);
-      else settingsRenderWriteBanner();
+      // Only the governor read carries the settings_write block.
+      if (type === 'governor') _settingsSave.status = (data || {}).settings_write || null;
     }
 
-    // settingsWriteBlockedMessage is why a save cannot be accepted right now,
-    // or '' when it can.
-    function settingsWriteBlockedMessage() {
-      var st = _settingsSave.status;
-      if (!st || st.writable !== false) return '';
-      return st.message || SETTINGS_RESTARTING_MESSAGE;
-    }
+    // ── A save made while the hive is changing over (hivecommons/hive#28292) ──
+    // The hive accepts saves while an upgrade is only announced. For the swap
+    // itself it refuses them, or does not answer. The change is then kept in
+    // this page and sent again until the hive takes it. The upgrade animation
+    // in the top bar is what says an upgrade is under way; here there is one
+    // toast when the wait starts and one when it ends.
+    // The wait covers the 90 seconds a stopped instance can still count as
+    // running (auditLeaseTTL) and the start of the new one.
+    var SETTINGS_WAIT_MAX_MS = 5 * 60 * 1000;
+    var SETTINGS_WAIT_RETRY_MS = 3000;
+    var SETTINGS_WAIT_MESSAGE = 'Saving when the hive is back. Keep this page open.';
+    var SETTINGS_WAIT_DONE_MESSAGE = 'The hive is back and the change was saved.';
+    var SETTINGS_WAIT_FAILED_MESSAGE = 'The hive did not come back in time. Save the change again.';
+    var SETTINGS_WAIT_CLOSED_MESSAGE = 'Not saved: Settings was closed before the hive was back.';
+    var SETTINGS_GATEWAY_STATUSES = [502, 503, 504];
+    var SETTINGS_GATEWAY_ERROR = 'hive unavailable'; // error-pages.yaml, error.json
+    var SETTINGS_ORIGINAL_STATUS_HEADER = 'X-Hive-Status'; // hosted_gateway_status.go
 
-    function settingsApplyWriteStatus(status) {
-      _settingsSave.status = settingsIsObject(status) ? status : null;
-      settingsRenderWriteBanner();
-      if (settingsWriteBlockedMessage()) settingsStartStatusPoll();
-      else settingsStopStatusPoll();
-    }
+    // settingsSaveWaiting is true while a save waits for the hive. The page
+    // must not reload itself then (versionReloadCheck): the change is only here.
+    function settingsSaveWaiting() { return _settingsSave.waiting > 0; }
 
-    function settingsRenderWriteBanner() {
-      if (typeof document === 'undefined') return;
-      var msg = settingsWriteBlockedMessage();
-      var banner = document.getElementById(SETTINGS_WRITE_BANNER_ID);
-      var body = document.getElementById('config-body');
-      // Sections with their own Save button have no footer button to turn
-      // off: while saves are blocked every control in the dialog is.
-      if (body) body.classList.toggle(SETTINGS_BLOCKED_CLASS, !!msg);
-      if (!msg) {
-        if (banner) banner.remove();
-        return;
-      }
-      if (!body || !body.parentNode) return;
-      if (!banner) {
-        banner = document.createElement('div');
-        banner.id = SETTINGS_WRITE_BANNER_ID;
-        banner.className = 'cmp-banner';
-        banner.setAttribute('role', 'alert');
-        body.parentNode.insertBefore(banner, body);
-      }
-      banner.textContent = '';
-      var strong = document.createElement('strong');
-      strong.textContent = msg;
-      banner.appendChild(strong);
-      var detail = document.createElement('div');
-      detail.className = 'cmp-banner-detail';
-      detail.textContent = 'Save is turned off until the hive can store changes again. The settings are read again as soon as it can.';
-      banner.appendChild(detail);
-    }
+    // settingsStopFooterWait ends the wait of a footer Save: its dialog closed.
+    function settingsStopFooterWait() { _settingsSave.footerWait++; }
 
-    function settingsStopStatusPoll() {
-      if (_settingsSave.pollTimer) { clearTimeout(_settingsSave.pollTimer); _settingsSave.pollTimer = 0; }
-    }
-
-    // While saves are blocked the settings are read again every few seconds.
-    // The first read that says the hive can save replaces what the dialog
-    // shows, so no edit is ever made on top of values from before a restart.
-    function settingsStartStatusPoll() {
-      if (_settingsSave.pollTimer) return;
-      _settingsSave.pollTimer = setTimeout(settingsStatusPollTick, SETTINGS_STATUS_POLL_MS);
-    }
-
-    // One read per tick, and the next tick is set only while saves are still
-    // blocked, so the poll ends by itself.
-    function settingsStatusPollTick() {
-      _settingsSave.pollTimer = 0;
-      // Whatever dialog is open (or none): the governor read carries the
-      // hive's write status, and a block raised by one refused save must be
-      // lifted for an agent dialog as well.
-      _settingsBaseFetch.call(globalThis, '/api/config/governor').then(function(res) {
-        if (!res.ok) return null;
-        return res.json();
-      }).then(function(data) {
-        var st = data && data.settings_write;
-        if (!data || (st && st.writable === false)) {
-          if (st) settingsApplyWriteStatus(st);
-          else settingsStartStatusPoll();
-          settingsSyncSaveGuard();
-          return;
-        }
-        settingsApplyWriteStatus(st || null);
-        settingsSyncSaveGuard();
-        if (typeof _configModalOpen === 'undefined' || !_configModalOpen || !_configState.type || _configState.isCreate) return;
-        var hadEdits = Object.keys(_configState.dirty || {}).length > 0;
-        var announce = function() {
-          showToast(hadEdits
-            ? 'The hive can save again. The settings were read again; changes that were not saved have to be made again.'
-            : 'The hive can save again. The settings were read again.', hadEdits ? 'warning' : 'info');
-        };
-        if (_configState.type === 'governor') {
-          _configState.data = data;
-          _configState.dirty = {};
-          settingsNoteLoaded('governor', data);
-          if (_configState.tab) renderConfigTab(_configState.tab);
-          announce();
-          return;
-        }
-        // An agent dialog: its own read is taken again before any edit.
-        var tab = _configState.tab;
-        loadConfigData(_configState.type, _configState.agent).then(function(current) {
-          if (!current || !_configModalOpen || _configState.loadError) return;
-          _configState.dirty = {};
-          if (tab) renderConfigTab(tab);
-          announce();
-        }).catch(function() { /* the dialog keeps what it shows */ });
-      }).catch(function() {
-        // Still restarting: ask again on the next tick.
-        settingsStartStatusPoll();
-      });
-    }
-
-    function settingsSyncSaveGuard() {
+    function settingsWaitChanged(by) {
+      _settingsSave.waiting += by;
+      var body = typeof document !== 'undefined' && document.getElementById('config-body');
+      if (body) body.classList.toggle(SETTINGS_BLOCKED_CLASS, settingsSaveWaiting());
       if (typeof syncRepoSaveGuard === 'function') syncRepoSaveGuard();
+    }
+
+    // settingsHiveAway: the hive did not take this write because it is changing
+    // over. Its own refusal changed nothing, so any write may be sent again. A
+    // gateway error or a dropped connection does not say whether the write
+    // arrived, so only one that may arrive twice (PUT) is.
+    async function settingsHiveAway(res, err, method) {
+      if (err) return method === 'PUT' && err.name !== 'AbortError';
+      if (res.ok) return false;
+      var body = null;
+      try { body = await res.clone().json(); } catch (e) { /* not JSON: a gateway's page */ }
+      if (body && body.code === SETTINGS_CODE_RESTARTING) return true;
+      return method === 'PUT' && SETTINGS_GATEWAY_STATUSES.indexOf(res.status) !== -1 && (!body || body.error === SETTINGS_GATEWAY_ERROR);
+    }
+
+    // settingsSend sends one write, and keeps sending it while the hive is away.
+    async function settingsSend(base, url, opts, method) {
+      var footer = !!(opts && opts.__settingsFooter);
+      var report = footer ? _settingsSave.report : null;
+      var until = 0, footerWait = 0, toast = null;
+      try {
+        for (;;) {
+          var res = null, err = null;
+          try { res = await base(url, opts); } catch (e) { err = e; }
+          if (!(await settingsHiveAway(res, err, method))) {
+            if (err) throw err;
+            // The footer Save names what it saved once it has read it back.
+            if (until && res.ok && !footer) showToast(SETTINGS_WAIT_DONE_MESSAGE, 'success');
+            return res;
+          }
+          if (footer && until && footerWait !== _settingsSave.footerWait) {
+            showToast(SETTINGS_WAIT_CLOSED_MESSAGE, 'error', true);
+            return settingsFailedResponse(SETTINGS_HTTP_CONFLICT, SETTINGS_CODE_NOT_ANSWERED, SETTINGS_WAIT_CLOSED_MESSAGE, []);
+          }
+          // One Save waits once: after a wait that ran out, its other sections
+          // are not each waited for again.
+          if ((report && report.gaveUp) || (until && Date.now() >= until)) {
+            // The edit stays in the form, so Save can be pressed again.
+            if (report) { report.gaveUp = true; report.keepEdits = true; }
+            return settingsFailedResponse(SETTINGS_HTTP_CONFLICT, SETTINGS_CODE_NOT_ANSWERED, SETTINGS_WAIT_FAILED_MESSAGE, []);
+          }
+          if (!until) {
+            until = Date.now() + SETTINGS_WAIT_MAX_MS;
+            footerWait = _settingsSave.footerWait;
+            settingsWaitChanged(1);
+            toast = showToast(SETTINGS_WAIT_MESSAGE, 'info', false, SETTINGS_WAIT_MAX_MS);
+          }
+          await new Promise(function(next) { setTimeout(next, SETTINGS_WAIT_RETRY_MS); });
+        }
+      } finally {
+        if (until) {
+          settingsWaitChanged(-1);
+          if (toast && typeof dismissToast === 'function') dismissToast(toast, null, null, true);
+        }
+      }
     }
 
     // settingsSaveBegin starts the record of one footer Save.
@@ -122501,8 +122495,7 @@ function burnAreaChart() {
       _configState.data = fresh;
       _configState.dirty = {};
       _settingsSave.loaded = settingsClone(fresh);
-      var freshStatus = (fresh || {}).settings_write;
-      settingsApplyWriteStatus(_configState.type === 'governor' && freshStatus !== undefined ? freshStatus : _settingsSave.status);
+      if (_configState.type === 'governor' && fresh.settings_write) _settingsSave.status = fresh.settings_write;
       _settingsSave.notSaved = notSaved;
       if (_configState.tab) renderConfigTab(_configState.tab);
     }
@@ -122675,7 +122668,8 @@ function burnAreaChart() {
     //     caller as a failed response that says "Not saved: <setting>", so
     //     the caller's own error path runs and no success message is shown;
     //   - the open Settings dialog is drawn again from what the hive holds;
-    //   - a refusal because the hive is restarting raises the banner.
+    //   - a write the hive cannot take while it is changing over is kept
+    //     and sent when the hive is back.
     //
     // A section added later is covered without doing anything.
     var SETTINGS_WRITE_PREFIX = '/api/config/';
@@ -122704,7 +122698,7 @@ function burnAreaChart() {
     ];
     var SETTINGS_ACTION_SUFFIXES = ['/test', '/validate', '/discover', '/check-access', '/reset'];
     var SETTINGS_CODE_NOT_CHANGED = 'settings_not_changed';
-    var SETTINGS_SERVER_CODES = ['hive_restarting', 'settings_not_saved', 'settings_changed_on_disk'];
+    var SETTINGS_SERVER_CODES = [SETTINGS_CODE_NOT_ANSWERED, 'settings_not_saved', 'settings_changed_on_disk'];
     var SETTINGS_AGENT_SECTION_RE = /^\/api\/config\/agent\/([^/]+)\/([^/]+)$/;
     var SETTINGS_GOVERNOR_SECTION_RE = /^\/api\/config\/governor\/([^/]+)$/;
 
@@ -122828,7 +122822,7 @@ function burnAreaChart() {
       var compare = !footerSection && !isAction && (target.method === 'PUT' || target.method === 'PATCH') && settingsIsObject(body);
       var reader = compare ? await settingsReaderFor(base, target.path) : null;
 
-      var res = await base(url, opts);
+      var res = await settingsSend(base, url, opts, target.method);
 
       var unapplied = (res.headers && res.headers.get && res.headers.get(SETTINGS_UNAPPLIED_HEADER)) || '';
       var unappliedList = unapplied.split(',').map(function(f) { return f.trim(); }).filter(Boolean);
@@ -122841,18 +122835,15 @@ function burnAreaChart() {
         try { errBody = await res.clone().json(); } catch (e) { /* non-JSON body */ }
         var code = errBody && errBody.code;
         if (footerSection && _settingsSave.report) {
-          var refusedValue = res.status >= SETTINGS_HTTP_BAD_REQUEST && res.status < SETTINGS_HTTP_SERVER_ERROR && res.status !== SETTINGS_HTTP_CONFLICT;
+          var status = Number(res.headers && res.headers.get && res.headers.get(SETTINGS_ORIGINAL_STATUS_HEADER)) || res.status;
+          var refusedValue = status >= SETTINGS_HTTP_BAD_REQUEST && status < SETTINGS_HTTP_SERVER_ERROR && status !== SETTINGS_HTTP_CONFLICT;
           if (refusedValue) _settingsSave.report.keepEdits = true;
-        }
-        if (code === SETTINGS_CODE_RESTARTING) {
-          settingsApplyWriteStatus({ writable: false, code: code, message: errBody.error || SETTINGS_RESTARTING_MESSAGE });
-          settingsSyncSaveGuard();
         }
         // A save the hive refused for one of its own reasons is never
         // silent, whatever the caller does with the response.
         if (!footerSection && code && SETTINGS_SERVER_CODES.indexOf(code) !== -1) {
-          settingsToastOnce(errBody.error || 'Not saved.', 'error');
-          if (code !== SETTINGS_CODE_RESTARTING) settingsShowStoredAfterWrite([], '');
+          settingsToastOnce(code === SETTINGS_CODE_NOT_ANSWERED ? 'Not saved: ' + errBody.error : (errBody.error || 'Not saved.'), 'error');
+          if (code !== SETTINGS_CODE_NOT_ANSWERED) settingsShowStoredAfterWrite([], '');
         }
         return settingsNamedByLabel(res, errBody);
       }
@@ -123565,12 +123556,10 @@ function burnAreaChart() {
         block = !d.primaryRepo || !d.repos.includes(d.primaryRepo);
         why = 'Set a default repo before saving — click a ☆ star in the Repos tab.';
       }
-      // The hive is restarting or cannot store a change: Save stays off and
-      // says why (hivecommons/hive#27678).
-      const writeBlocked = typeof settingsWriteBlockedMessage === 'function' ? settingsWriteBlockedMessage() : '';
-      if (!block && writeBlocked) {
+      // A save is waiting for the hive to come back (config-save.js).
+      if (!block && typeof settingsSaveWaiting === 'function' && settingsSaveWaiting()) {
         block = true;
-        why = writeBlocked;
+        why = SETTINGS_WAIT_MESSAGE;
       }
       if (typeof settingsDecorateControls === 'function') settingsDecorateControls();
       saveBtn.disabled = block;
@@ -123754,15 +123743,9 @@ function burnAreaChart() {
         return;
       }
 
-      // Guard: the hive is restarting or cannot store a change right now
-      // (hivecommons/hive#27678). Save is disabled in this state; a racy
-      // click is refused here with the reason, never sent and never toasted
-      // as saved. The server refuses it too.
-      const writeBlocked = typeof settingsWriteBlockedMessage === 'function' ? settingsWriteBlockedMessage() : '';
-      if (writeBlocked) {
-        showToast(writeBlocked, 'error', true);
-        return;
-      }
+      // Guard: the last Save is still waiting for the hive to come back. Save
+      // is disabled then; a racy click must not send the same change twice.
+      if (typeof settingsSaveWaiting === 'function' && settingsSaveWaiting()) return;
 
       // Guard: a governor config with repos must always name a default that is
       // one of them (requirement #4). The Save button is disabled in this state,
@@ -123896,6 +123879,7 @@ function burnAreaChart() {
       // success path knows to repaint the governor cadence matrix even when
       // no `general` field changed (#5492).
       let savedCadences = false;
+      const dialog = _configState;
       if (typeof settingsSaveBegin === 'function') settingsSaveBegin();
       for (const [section, values] of Object.entries(dirty)) {
         // Every request of every section goes through the one settings save
@@ -124162,10 +124146,14 @@ function burnAreaChart() {
             }
           }
         } catch (err) {
+          if (_configState !== dialog) return;
           if (typeof settingsSaveSectionFailed === 'function') settingsSaveSectionFailed(section, err);
           else showToast(`Failed to save ${section}: ${err.message}`, 'error');
           success = false;
         }
+        // A save can wait minutes for the hive. When the dialog was closed in
+        // the meantime, the rest of this one must not run on the next one.
+        if (_configState !== dialog) return;
       }
       // Persist the Prompt Template tab as part of the same click. It raises
       // its own error toast and returns false on failure, which keeps the

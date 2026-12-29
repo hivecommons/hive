@@ -14,6 +14,7 @@ func TestCadenceSetKindConvertsLegacyContinuousToPerMode(t *testing.T) {
 	html := indexHTML(t)
 	script := strings.Join([]string{
 		"const SECONDS_PER_HOUR = 3600;",
+		"const GOVERNOR_MODES = ['idle', 'quiet', 'busy', 'surge'];",
 		"const dirty = [];",
 		"let renderedTab = null;",
 		"const _configState = { tab: 'Cadences', data: { general: { continuous: true }, cadences: { surge: 3600, busy: 1800, quiet: 7200, idle: 900 } } };",
@@ -84,6 +85,7 @@ func TestCadenceButtonsPassModeAndKindThroughDispatcher(t *testing.T) {
 	}
 	script := strings.Join([]string{
 		"const SECONDS_PER_HOUR = 3600;",
+		"const GOVERNOR_MODES = ['idle', 'quiet', 'busy', 'surge'];",
 		"const dirty = [];",
 		"let renderedTab = null;",
 		"const _configState = { tab: 'Cadences', data: { general: { continuous: true }, cadences: { surge: 'continuous', busy: 'continuous', quiet: 7200, idle: 'continuous' } } };",
@@ -157,6 +159,7 @@ func TestCadenceLegacyToggleAndHintsShareConfigFlag(t *testing.T) {
 	}
 	script := strings.Join([]string{
 		"const SECONDS_PER_MIN = 60, SECONDS_PER_HOUR = 3600, SECONDS_PER_DAY = 86400;",
+		"const GOVERNOR_MODES = ['idle', 'quiet', 'busy', 'surge'];",
 		"const window = { _lastAgents: [{ name: 'scanner', enabled: false }] };",
 		"function esc(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }",
 		"function browserTimeZone() { return 'UTC'; }",

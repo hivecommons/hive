@@ -137,6 +137,19 @@
       return phase === 'announced' || phase === 'restarting';
     }
 
+    // The hive's own word that an upgrade is under way. It leaves "announced"
+    // for "draining" or "pulling" (which carry no phase) before it restarts.
+    function versionRollServerActive(sp) {
+      return !!sp && (versionRollPhaseActive(sp.phase) || ['draining', 'pulling', 'rolling'].indexOf(sp.state) !== -1);
+    }
+
+    // The new build answers before this page is back on it: while it still
+    // starts, or until the event stream reconnects, the upgrade is not over
+    // for the person watching.
+    function versionRollStillReconnecting(v) {
+      return !!(v && v.startupPhase) || (typeof _sseWasDown !== 'undefined' && _sseWasDown);
+    }
+
     function versionRollRecordFromEvent(ev, current, now) {
       ev = ev || {};
       current = current || {};
@@ -182,9 +195,11 @@
     // that was missed). Mirror it into the record once.
     function versionAdoptServerRollProgress(v, now) {
       const sp = v && v.upgradeProgress;
-      if (!sp || !versionRollPhaseActive(sp.phase)) return null;
+      // A pull without a phase is a self-upgrade's marker, which has its own
+      // record (versionAdoptHubUpgradeProgress).
+      if (!sp || !(versionRollPhaseActive(sp.phase) || sp.state === 'draining')) return null;
       return versionRollRecordFromEvent({
-        phase: sp.phase, source: sp.source, target: sp.target, from: sp.from,
+        phase: sp.phase || 'announced', source: sp.source, target: sp.target, from: sp.from,
         reason: sp.reason, startedAt: sp.startedAt, processStartedAt: v.startedAt
       }, v, now);
     }
@@ -214,7 +229,7 @@
       if (st.startedFrom && running && !versionSameCommit(running, st.startedFrom)) return 'upgraded';
       if (st.fromStartedAt && v.startedAt && String(v.startedAt) !== String(st.fromStartedAt)) return 'restarted';
       const sp = v.upgradeProgress;
-      if (sp && versionRollPhaseActive(sp.phase)) return 'pending';
+      if (versionRollServerActive(sp)) return 'pending';
       if (st.phase === 'restarting') return 'pending';
       return 'aborted';
     }
@@ -238,6 +253,9 @@
         _upgradeInProgress = true;
         _upgradeTargetHash = st.target || null;
         return st;
+      }
+      if (versionRollStillReconnecting(v)) {
+        return versionWriteUpgradeProgress(Object.assign({}, st, { phase: 'restarting' })) || st;
       }
       const done = versionRollComplete(st, outcome, v, now);
       versionRollNotify(done);
@@ -287,6 +305,8 @@
         const startup = versionRollStartupLabel(v);
         return 'restarting' + (target ? ' → ' + target : '') + ' · ' + (startup || 'reconnecting') + (elapsed ? ' · ' + elapsed : '');
       }
+      const sp = v && v.upgradeProgress;
+      if (sp && sp.state === 'draining' && sp.detail) return sp.detail + (elapsed ? ' · ' + elapsed : '');
       const who = versionRollWho(st);
       return 'roll announced' + (who ? ' by ' + who : '') + (target ? ' → ' + target : '') + (st.reason ? ' — ' + st.reason : '') + (elapsed ? ' · ' + elapsed : '');
     }
@@ -1908,7 +1928,9 @@
         // The first read failed: this is the build to compare with from now on.
         if (!_initialVersionHash) { _initialVersionHash = current; return; }
         if (!current || current === _initialVersionHash) return;
-        if (versionRollReloadDeferred(versionReadUpgradeProgress())) {
+        // A save waiting for the hive lives in this page only (config-save.js).
+        const saving = typeof settingsSaveWaiting === 'function' && settingsSaveWaiting();
+        if (saving || versionRollReloadDeferred(versionReadUpgradeProgress())) {
           if (!_versionReloadRetry) _versionReloadRetry = setTimeout(function() { _versionReloadRetry = 0; versionReloadCheck(); }, VERSION_ROLL_TOAST_MS);
           return;
         }
