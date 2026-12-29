@@ -5359,6 +5359,36 @@ test('#26510 the relay stores the push key exactly as the hub sends it', () => {
   } finally { teardown(relay); }
 });
 
+test('#28004 the relay passes on the hub\'s word that commit messages may be rewritten, and assumes no', () => {
+  for (const [sent, want] of [[{ message_rewrite: true, base_ref: 'v6' }, true], [{ base_ref: 'v6' }, false], [{ message_rewrite: 'yes' }, false]]) {
+    const relay = loadRelay({ backend: 'claude', mode: 'headless' });
+    try {
+      const { task, frame } = goldenLentPush();
+      Object.assign(task.fix_prs[0], sent);
+      relay.setCurrentTask(task);
+      relay.handleMessage(JSON.stringify(frame), relay.getHubs()[0]);
+      const stored = JSON.parse(fs.readFileSync(path.join(relay.FIX_PUSH_DIR, `hive-fix-push-${task.task_id}.json`), 'utf8'));
+      assert.strictEqual(stored.message_rewrite, want);
+      assert.strictEqual(stored.base_ref, sent.base_ref);
+    } finally { teardown(relay); }
+  }
+});
+
+test('#28004 a fix pushed with the own login gets the checked repair, for the marked pull requests only', () => {
+  const relay = loadRelay({ backend: 'claude', mode: 'headless' });
+  try {
+    assert.ok(!relay.RELAY_CAPABILITIES.includes('fix_lent_push_v1') || relay.RELAY_CAPABILITIES.includes('fix_message_rewrite_v1'));
+    const marked = { repo: 'org/r', number: 7, head_repo: 'me/r', head_ref: 'feat', head_sha: 'a'.repeat(40), base_ref: 'v6', message_rewrite: true };
+    const prompt = relay.resolveTaskPrompt({
+      kind: 'fix-pr', task_id: 'own-7', host: 'github.com', prompt: 'Run $HIVE_FIX_PUSH --pr org/r#7 --drop-ai-credit',
+      fix_prs: [marked, { ...marked, number: 8, message_rewrite: false }],
+    });
+    const [, json] = /HIVE_FIX_OWN_PRS='([^']*)' .*fix-push\.js' --pr org\/r#7 --drop-ai-credit/.exec(prompt) || [];
+    assert.deepEqual(JSON.parse(json), [{ host: 'github.com', ...marked }]);
+    assert.ok(!prompt.includes('HIVE_FIX_PUSH_DIR'), 'no lent key is named');
+  } finally { teardown(relay); }
+});
+
 test('#26510 a push key the relay cannot use hands the task back and names only the field', () => {
   for (const waiting of [false, true]) {
     const relay = loadRelay({ backend: 'claude', mode: 'headless' });

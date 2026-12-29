@@ -72,6 +72,13 @@ already reachable from the default branch.
   tool does not sign off. Keep your own sign-off
   (`git commit --amend`, delete the line, then
   `git push --force-with-lease`).
+- A line that credits an AI tool (`ai-attribution`): on your own branch, run
+  `git fetch https://github.com/hivecommons/hive v6`, then
+  `git show FETCH_HEAD:bin/lib/ai-trailers.sh | bash -s -- rewrite FETCH_HEAD`,
+  then `git push --force-with-lease`. It changes commit messages only. For a PR
+  the hive opened, or when your relay is connected, the hive's fix task does
+  this. A commit written under a tool's own address needs
+  `git commit --amend --reset-author -s` instead.
 - An agent commit made for you: add your `Signed-off-by:` and remove any line
   that credits the tool.
 - A bot's commit you started your branch from (a hive candidate branch, a
