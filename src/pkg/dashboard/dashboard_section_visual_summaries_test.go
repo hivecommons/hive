@@ -27,6 +27,7 @@ func TestDashboardVisualSummaryWidgets(t *testing.T) {
 	block := html[start : start+end]
 
 	script := `
+const GOVERNOR_MODES = ['idle', 'quiet', 'busy', 'surge'];
 const store = new Map();
 var _factHistory = [{t: 1000, count: 1500}, {t: 2000, count: 1526}];
 var lastSparkSeries;

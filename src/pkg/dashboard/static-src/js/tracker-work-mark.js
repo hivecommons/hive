@@ -30,7 +30,7 @@
     // What holds an item, in words, by the server's work.via / simple.actor.kind
     // (stage_tracker_chevron_actor.go), and the badge its face wears. A session
     // under somebody's login cannot be told from the person, so it wears theirs.
-    const STAGE_TRACKER_VIA_WORDS = { agent: 'hive agent', worker: 'ClankeR worker', relay: 'contributor relay', session: 'person, or a session under their login', person: 'person', clanker: 'clanker' };
+    const STAGE_TRACKER_VIA_WORDS = { agent: 'hive agent', worker: 'ClankeR worker', relay: 'contributor relay', session: 'person, or a session under their login', person: 'person', clanker: 'clanker', you: 'person' };
     const STAGE_TRACKER_VIA_BADGES = { agent: 'hive', worker: 'clanker', clanker: 'clanker', relay: 'relay', session: 'human', person: 'human' };
     const STAGE_TRACKER_CLAIM_KINDS = { person: 'person', clanker: 'clanker', 'hive-agent': 'hive agent' };
     // Pure: { who, kind, age }: age counts from when the claim was taken
@@ -103,7 +103,11 @@
     // server names there (simple.actor), at work or waited for. '' for nobody.
     function stageTrackerChevronFaceHtml(state) {
       const a = (state && state.actor) || {};
-      const who = String(a.login || '').trim().replace(/^@/, '');
+      // "You" is the reader: their own face, or a person's mark when the page
+      // does not know them.
+      const you = a.kind === 'you', me = typeof window !== 'undefined' ? window._hiveGitHubLogin : '';
+      const who = String((you ? me : a.login) || '').trim().replace(/^@/, '');
+      if (you && !who) return `<span class="ham-claim-who" data-claim-kind="human">${stageTrackerIcon('human', 'ham-ico', 'You (waiting for your decision)')}</span>`;
       return who ? stageTrackerWhoFaceHtml(STAGE_TRACKER_VIA_BADGES[a.kind] || 'human', who, (a.waiting ? 'waiting for this ' : '') + (STAGE_TRACKER_VIA_WORDS[a.kind] || 'person')) : '';
     }
     // The face itself, the one component behind every chevron's. kind is its
@@ -128,10 +132,11 @@
       const w = item && item.work && (review ? item.work.review : item.work);
       return !w || stageTrackerParkedWord(item) ? null : w;
     }
-    // Pure: 'working', 'moving', 'waiting', or '' when there is no answer.
+    // Pure: 'working', 'moving', 'waiting', or '' when there is no answer. A
+    // finished review waits for no reviewer, so its chevron is never dimmed.
     function stageTrackerWorkState(item, review) {
       const w = stageTrackerWorkAnswer(item, review);
-      return !w ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : w.moving ? STAGE_TRACKER_WORK_MOVING : STAGE_TRACKER_WORK_WAITING;
+      return !w || (review && !w.active && w.finished) ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : w.moving ? STAGE_TRACKER_WORK_MOVING : STAGE_TRACKER_WORK_WAITING;
     }
     // The face of whoever is working, as the Claimed chevron draws its holder;
     // '' when nobody is, or when the server named nobody.

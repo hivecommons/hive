@@ -15,7 +15,7 @@ import (
 )
 
 // Meter returns a named meter from the global MeterProvider. Until Init has
-// installed the OTLP metrics pipeline this is OTel's global delegating
+// installed a metrics pipeline this is OTel's global delegating
 // no-op provider: instruments created from it cost nothing and never export,
 // and they transparently start recording once a real provider is set. Passing
 // an empty name uses the package default instrumentation scope.
@@ -46,12 +46,19 @@ func initMetrics(ctx context.Context, cfg Config, res *resource.Resource) (func(
 	if err != nil {
 		return noopShutdown, err
 	}
-	mp := sdkmetric.NewMeterProvider(
+	mpOpts := []sdkmetric.Option{
 		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exporter)),
 		sdkmetric.WithResource(res),
-	)
+	}
+	if !cfg.Prometheus {
+		mp := sdkmetric.NewMeterProvider(mpOpts...)
+		otel.SetMeterProvider(mp)
+		return mp.Shutdown, nil
+	}
+	reader, activate := newPrometheusReader(cfg)
+	mp := sdkmetric.NewMeterProvider(append(mpOpts, sdkmetric.WithReader(reader))...)
 	otel.SetMeterProvider(mp)
-	return mp.Shutdown, nil
+	return joinShutdown(activate(), mp.Shutdown), nil
 }
 
 // joinShutdown runs every shutdown and returns their combined error. The

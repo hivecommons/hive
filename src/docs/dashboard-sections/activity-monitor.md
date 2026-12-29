@@ -359,9 +359,9 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   no wait shows a time already past — a row the server still sends one for, without flagging it, reads *overdue since* that time as the reader's guard), *PR · hold* and *PR · blocked*;
   *CI · 13/30* (a queued pull request is back here while its checks run again after the hive merged its base in), *CI · re-running a check* (the hive re-runs a check that failed;
   nobody has to push);
-  *Review · 2/5* (the review is running, or has got this far), *Review · passed* (the review approved;
-  a shield icon follows when the security check flagged that ready head), *Review* with a shield icon (a security sign-off is owed before the head is ready, a draft included: the security check flagged the head;
-  the icon reads *Security sign-off needed*, no merge is offered there, and the row is never worded "passed"), *Review* alone or with the shield icon above a reviewer's question (the review's own verdict is that a person decides: the row says that question, whole, with *High risk* when the reviewer marked it so, and never "passed"), *Review · changes requested* (the review asked for changes), *Review · fix pushed* (a change request stands and the author pushed since: its reviewer is asked to look again, unless `dismiss_stale_change_request` is on and the review found every requested point done;
+  *Review · 2/5* (the review is running, or has got this far), *Review · passed* (every reviewer has answered and none asked for changes;
+  it reads the same whether the row asks you, waits for someone else or is on its way to merge),
+  *Review · changes requested* (the review's verdict asks for changes; until the hive has taken the verdicts together the row reads their count, *Review · 5/5*), *Review · fix pushed* (a change request stands and the author pushed since: its reviewer is asked to look again, unless `dismiss_stale_change_request` is on and the review found every requested point done;
   a read that could not account for every standing request — a second maintainer's request still unanswered — keeps the ask even then, and the row's count names only the points the hive could read in full), *PR in progress · stuck: needs you* (the hive has no move left on a head that is not through its review: red or conflicting with no worker offered it again, parked by a gate before its review ended, or left by a contributor who went offline;
   this is the one state outside a finished review in which a pull request asks), *PR in progress · stuck* (a worker reported that it cannot do what is owed and nobody is offered it: the hover has the report, [#27998](https://github.com/hivecommons/hive/issues/27998);
   or, asking nothing, the hive's own draft that `pr_wait` calls `stuck`, described below, where the one rule would otherwise read it as moving or waiting outside;
@@ -393,6 +393,9 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   | 4 | *Merge queue · 2nd* | The place in a train of two or more, in the header's order. A row that also waits for a refresh slot shows its place, since the place says when its turn comes |
   | 5 | *Merge queue · waiting its turn* | No place in a train, and every refresh slot of the base is in use |
 
+- **A shield icon follows *Review · passed*, a review's count (*Review · 2/5*) and a bare *Review* while nothing is counted yet** when a security sign-off is what the row waits for: it reads *Security sign-off needed*.
+  No merge is offered while the head is not ready, a draft included.
+  When the review's own verdict is that a person decides, the row says that question, whole, with *High risk* when the reviewer marked it so.
 - **Checking** (`simple.checking`) keeps the stage in its column.
   The lit chevron reads `<Stage> · checking` in the usual text colour, for example *CI · checking*.
   The hive shows it when it cannot refresh a fact past its age limit.
@@ -409,7 +412,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   One whose window ran out stands at *Actionable · releasing* while the hive takes it back, and a stuck issue stands at *Actionable · stuck*.
   The payload says which in `simple.claim` (`waiting` or `releasing`).
 - **A Claimed row somebody works on shows who holds it and for how long** in both views when the hive has current information: *Claimed · 3h* with the holder's face.
-  Every stage shows the face of whoever is on the row or whom it waits for, and none when nobody is named;
+  Every stage shows the face of whoever is on the row or whom it waits for: yours when it waits for you, the hive's mark when the hive has the next move, and none when nobody is known;
   the badge on it says what they are: a robot for a ClankeR worker, a mast for a contributor's relay, a person for a person or a session under their login (the hive cannot tell those two apart), and the hive's mark for its own agent ([#27918](https://github.com/hivecommons/hive/issues/27918)).
   The time counts from when the claim was taken, so a renewal does not reset it.
   The hover reads *Claimed by sam (clanker) 3h ago.
@@ -447,7 +450,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   The first button drawn is the filled one.
   There is no **Send back** button: *Give direction*, the closes, *Hold* and *Adopt* are in the row menu, and the menu of a blocked issue that does not ask opens with *Unblock*.
   A pull request that is listed under one issue while that issue's row speaks for a different pull request has its pill and buttons on the row of the other issue it names.
-  A pull request asks only at *Review · passed* (*Review · filed for help* is that state under its policy's name), *Review · fix pushed*, *Review* with the shield icon or carrying a reviewer's question (a security sign-off, or a verdict that a person decides — also on a draft, which offers no merge) and *PR in progress · stuck: needs you*: the resolver moves every other ask to the stuck state, so a pill never stands beside a chevron that says work is in progress, waiting or running.
+  A pull request asks only at *Review · passed* (*Review · filed for help* is that state under its policy's name), *Review · fix pushed*, *Review* with the shield icon, whether a count stands (*Review · 2/5*) or nothing is counted yet (a security sign-off owed before the review has passed, also on a draft, which offers no merge) and *PR in progress · stuck: needs you*: the resolver moves every other ask to the stuck state, so a pill never stands beside a chevron that says work is in progress, waiting or running.
   The payload's `consistency.by_rule` counts what does not fit: `ask-outside-allowed-stage` (always zero), `approve-offered-not-mergeable`, `chevron-text-not-in-vocabulary`, `asking-row-off-grammar` (a reason that is missing or too long, a lead button that is not an approval), `needs-decision-but-nothing-to-press` (no row can draw the ask), and, for visibility and not as a fault, `stuck-needs-you`.
   A row whose review checked a maintainer's requested changes also carries a line such as *2 of 2 requested changes done*, with each point and its evidence on hover.
   One line under the title says why, always as one sentence of at most 90 characters from a fixed set (a reviewer's own question is shown whole instead), picked by what parked the row (`stage_tracker_simple_why.go`);
@@ -551,7 +554,7 @@ Toasts are one line (*crux#299: approved*) with the rest behind **details**.
 
 The server settles each row once, in `simple` (`stage`, `needs_decision`, `checking`, `unread`, `fact`, `marker`, `blocked`, `why`, `approve`, `send_back`, `waits_for`, `answer` and `actions` once the hive said it cannot decide, and on an issue the `pr` it speaks for, with `own` when the decision or marker is the issue's).
 `waiting_on_you` and the *Your turn* list follow it, so a pull request that waits on a fix is not listed there, unless the hive gave up on the fix or its contributor went offline.
-Nor is a pull request the adjudicator still has: it reads *Review*, with *Waiting for the adjudicator (escalated 19:49Z);
+Nor is a pull request the adjudicator still has: it reads *Review · passed*, with *Waiting for the adjudicator (escalated 19:49Z);
 your turn at 23:49Z if it doesn't act* in the hover of a finished review, and asks once that time is up.
 The payload's `consistency` block counts the contradicting signals that were settled (`rows`, `resolved`, `by_rule`;
 `early-stage-stuck-without-control` counts issues nobody is moving that offer nothing to press), and one INFO line per rebuild logs the same numbers.
@@ -667,9 +670,9 @@ A row on hold or blocked gives no work signal.
 The Simple row answers with the chevron itself and carries no dot, pause bars or other icon for it.
 On *PR in progress* and *Review* a solid chevron followed by the face of whoever is on it (with the badge of what they are) means somebody is working, and a dimmed chevron means nobody is, with the face of whom it waits for when that is known (a row that is moving with nobody on it, `work.moving`, is not dimmed;
 see *What happens next, and is it moving?*
-above): it reads *PR waiting*, or, in Review, what the review did so far (*Review*, *Review · 2/5*), never *waiting* ([#27631](https://github.com/hivecommons/hive/issues/27631)).
+above): it reads *PR waiting*, or, in Review, what the review did so far (*Review · 2/5*), never *waiting* ([#27631](https://github.com/hivecommons/hive/issues/27631)).
 The dimmed chevron keeps the stage colour on its top and bottom edge and its words in the text colour, so it still reads as the row's current stage in the dark and the light theme, and the word *waiting* says it without colour.
-A review that is finished keeps its words (*Review · passed*, *Review · changes requested*) on the dimmed chevron.
+A review that is finished is never dimmed, so *Review · passed* looks the same on every row.
 A row that waits for you, one with the *You: decide* pill or a *Waiting for you* line, is never dimmed.
 *Claimed* is always solid, with its holder's face when one is named.
 Only the chevron's words change: the stage is still *PR in progress* or *Review* in `simple.stage`, the filters, the sort order and the counts.
@@ -960,7 +963,7 @@ A row that cannot be drawn is shown plain (number, title, stage) and logged in t
 the other rows are not held up by it.
 After a reload the tab draws the board it kept for at most five minutes, until the first answer.
 A list less than half as long as the one on screen, from a hive that is still starting, is held back for one minute.
-While the hive restarts, the header reads *Hive is restarting, reconnecting… (attempt N)* and the page keeps what it shows. It reloads once when another build is served. A block with a Reload button appears only when the page could not load for five minutes, or its script cannot run.
+While the hive restarts, the upgrade animation in the top bar runs, with the attempt count in its hover, and the page keeps what it shows. It reloads once when another build is served. A block with a Reload button appears only when the page could not load for five minutes, or its script cannot run.
 The spoke rebuilds at most every `dashboard.stage_tracker.cache_ttl_s` (default `governor.eval_interval_s`) from its existing snapshot and sends an `ETag`.
 The browser polls every 30 seconds;
 unchanged data can return 304.

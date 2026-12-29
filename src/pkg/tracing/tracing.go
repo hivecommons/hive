@@ -100,6 +100,10 @@ type Config struct {
 	// when known at runtime, recorded as hive.image. Empty outside a cluster;
 	// an empty value omits the attribute rather than recording "".
 	Image string
+	// Prometheus attaches the reader WritePrometheus renders on /metrics. It is
+	// independent of Enabled and Endpoint: a hive with no collector still
+	// serves its request metrics to an authenticated scrape (#28204).
+	Prometheus bool
 }
 
 // noopShutdown is returned whenever tracing is disabled or fails to initialize;
@@ -109,14 +113,16 @@ func noopShutdown(context.Context) error { return nil }
 // Init sets up the global TracerProvider from cfg and returns a shutdown
 // function that flushes and stops the exporter. When cfg.Enabled is false it
 // leaves the global provider as OTel's built-in no-op and returns a no-op
-// shutdown with a nil error — the zero-overhead default path.
+// shutdown with a nil error — the zero-overhead default path. cfg.Prometheus
+// installs a metrics-only provider on that path, and is honoured when the OTLP
+// setup fails as well.
 //
 // Init never panics: any exporter/provider construction error is returned to
 // the caller alongside a safe no-op shutdown, and the global provider is left
 // untouched so StartSpan keeps working (as a no-op).
 func Init(ctx context.Context, cfg Config) (func(context.Context) error, error) {
 	if !cfg.Enabled {
-		return noopShutdown, nil
+		return initPrometheusOnly(cfg), nil
 	}
 
 	opts := []otlptracehttp.Option{}
@@ -129,7 +135,7 @@ func Init(ctx context.Context, cfg Config) (func(context.Context) error, error) 
 		// Neither config nor env named an endpoint. The exporter would default
 		// to localhost:4318, which is almost never right and would spew
 		// connection errors. Fail closed to a no-op instead of guessing.
-		return noopShutdown, nil
+		return initPrometheusOnly(cfg), nil
 	}
 	if len(cfg.Headers) > 0 {
 		opts = append(opts, otlptracehttp.WithHeaders(cfg.Headers))
@@ -140,7 +146,7 @@ func Init(ctx context.Context, cfg Config) (func(context.Context) error, error) 
 
 	exporter, err := otlptracehttp.New(ctx, opts...)
 	if err != nil {
-		return noopShutdown, err
+		return initPrometheusOnly(cfg), err
 	}
 
 	res := newResource(cfg)
@@ -164,7 +170,7 @@ func Init(ctx context.Context, cfg Config) (func(context.Context) error, error) 
 	// no-op delegate unless this installs the OTLP pipeline.
 	metricShutdown, merr := initMetrics(ctx, cfg, res)
 	if merr != nil {
-		return tp.Shutdown, merr
+		return joinShutdown(tp.Shutdown, initPrometheusOnly(cfg)), merr
 	}
 	return joinShutdown(tp.Shutdown, metricShutdown), nil
 }
