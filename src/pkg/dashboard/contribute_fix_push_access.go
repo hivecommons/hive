@@ -426,11 +426,13 @@ func (h *ContributeWSHub) takeableFixesCtx(ctx context.Context, target *Contribu
 			}
 			continue
 		}
-		if _, held := h.server.laneNoWorkWithheld(h.server.clankerLaneClaims(), it.Repo, it.Number, it.HeadSHA, "", ""); held {
+		if rec, held := h.server.standingNoWork(h.server.clankerLaneClaims(), it.Repo, it.Number, it.HeadSHA); held && !notWritableByAnother(rec, login) {
 			// A fixer already reported nothing to push on this head
 			// (hivecommons/hive#25979): it stays queued, unoffered, until
 			// the head moves. A reroute above is a person's choice and
-			// still goes out.
+			// still goes out. Another login's "may not push" says nothing
+			// about this relay, so the push check below decides
+			// (hivecommons/hive#27988).
 			continue
 		}
 		author := ""

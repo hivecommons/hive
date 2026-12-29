@@ -17,6 +17,9 @@ import (
 	"github.com/google/uuid"
 )
 
+// ErrNotFound is wrapped by the error a Store returns for an ID it does not hold.
+var ErrNotFound = errors.New("not found")
+
 type Status string
 
 const (
@@ -475,7 +478,7 @@ func (s *Store) update(id string, fn func(b *Bead) error) error {
 
 	b, ok := s.beads[id]
 	if !ok {
-		return fmt.Errorf("bead %s not found", id)
+		return fmt.Errorf("bead %s %w", id, ErrNotFound)
 	}
 
 	// Copy-on-write: Get/List hand out the live *Bead, and readers hold it
@@ -585,7 +588,7 @@ func (s *Store) Get(id string) (*Bead, error) {
 
 	b, ok := s.beads[id]
 	if !ok {
-		return nil, fmt.Errorf("bead %s not found", id)
+		return nil, fmt.Errorf("bead %s %w", id, ErrNotFound)
 	}
 	return b, nil
 }
@@ -1180,7 +1183,7 @@ func (s *Store) Archive(id string) error {
 
 	b, ok := s.beads[id]
 	if !ok {
-		return fmt.Errorf("bead %s not found", id)
+		return fmt.Errorf("bead %s %w", id, ErrNotFound)
 	}
 
 	data, err := json.Marshal(newArchivedBead(b))
