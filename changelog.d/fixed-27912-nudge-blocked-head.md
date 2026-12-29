@@ -1,0 +1,1 @@
+- A pull request commit that a worker had reported blocked was handed to another worker when one of its checks then finished red, because the contributor nudge queued it without reading that report. The fix queue now drops such a commit before any hand-out, unless a person asked for it after the report ([#27912](https://github.com/hivecommons/hive/issues/27912)).
