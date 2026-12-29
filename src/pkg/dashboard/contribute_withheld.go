@@ -118,6 +118,13 @@ const (
 	// withheldReasonReviewRedCI: a gating check on the head failed, which the
 	// verdict route refuses as red_ci. It re-enters at the next green head.
 	withheldReasonReviewRedCI = "review_red_ci"
+	// withheldReasonReviewChecksRunning: the head's checks have not finished
+	// and review.spare_ci_pending does not allow a review before they do
+	// (hivecommons/hive#27819). It re-enters when they pass.
+	withheldReasonReviewChecksRunning = "review_checks_running"
+	// withheldReasonReviewHeadMoved is not a listing reason: a renewal
+	// answers it when a new commit replaced the head the claim was taken at.
+	withheldReasonReviewHeadMoved = "review_head_moved"
 	// withheldReasonReviewOwnPR: the caller authored the PR and is not a hive
 	// owner, which the verdict route refuses as author_self_review. Withheld
 	// from that caller only.
@@ -235,6 +242,8 @@ var withheldReasonLabels = withLaneReasons(map[string]string{
 	withheldReasonReviewSettled:                 "Already reviewed: an aggregate verdict for this head is recorded, so no reviewer can claim it again",
 	withheldReasonReviewStage:                   "Not in a review stage: the pull request is being fixed, was returned to its author or is parked on a decision, so it does not wait on a reviewer",
 	withheldReasonReviewRedCI:                   "A required check failed on this head: a verdict on it would be refused (red_ci), so review waits for a green head",
+	withheldReasonReviewChecksRunning:           "The head's checks are still running: review starts when they pass (review.spare_ci_pending)",
+	withheldReasonReviewHeadMoved:               "A new commit replaced the head under review: the pull request returns to the review lane when the new head's checks pass",
 	withheldReasonReviewOwnPR:                   "The reviewer authored this pull request: a verdict on its own work would be refused (author_self_review)",
 	withheldReasonReviewNotGranted:              "The reviewer's grant does not cover this repository: a verdict on it would be refused (review.external_verdicts). Add the repository to the grant's repos, or set repos to [\"@managed\"] so the grant follows every repository this hive manages",
 	fixingWithheldSharedCI:                      "Fixing: the red is an open shared-CI incident, which no push to this pull request can repair",
@@ -313,6 +322,8 @@ var withheldReasonTags = withLaneReasons(map[string]string{
 	withheldReasonReviewSettled:                 "Reviewed",
 	withheldReasonReviewStage:                   "Not in review",
 	withheldReasonReviewRedCI:                   "Checks failing",
+	withheldReasonReviewChecksRunning:           "Checks running",
+	withheldReasonReviewHeadMoved:               "New commit",
 	withheldReasonReviewOwnPR:                   "Reviewer's own PR",
 	withheldReasonReviewNotGranted:              "Repo not granted",
 	fixingWithheldSharedCI:                      "Shared CI incident",
