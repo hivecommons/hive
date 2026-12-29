@@ -724,6 +724,64 @@ func TestResolveNudgeReportsReviewedWhileItsCheckStillRuns(t *testing.T) {
 	(&Engine{}).resolveNudge(context.Background(), reviewed("check-pending"), true, stagelabels.Reviewed, stageObservation{})
 }
 
+// An approval withdrawn while the check still runs drops the PR from 060 back
+// to 050, where the sink keeps the failed-check task. The later passes start
+// from a 050 record whose last hop came from 060, so they must report too, up
+// to the one that sees the wait end, or the task rides out the worker's lease
+// over a green head (review of hivecommons/hive#27830).
+func TestResolveNudgeReportsAfterTheApprovalIsWithdrawn(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)}
+	sink := &fakeNudgeSink{}
+	e := newNudgeEngine(t, apiURLOf(t, api), clock, sink, StageLabelPolicy{Enabled: true})
+	store := e.stageStoreOrShared()
+	key := stageKey("acme", "widget", 7)
+	store.ObserveHead(key, "aaa", stagelabels.ReviewPending, "check-pending")
+	store.ObserveHead(key, "aaa", stagelabels.Reviewed, "check-pending")
+	for i, tc := range []struct {
+		reason   string
+		reported int
+	}{
+		{"check-pending", 1},                        // the move 060 → 050
+		{"check-pending", 2},                        // still waiting at 050
+		{"review-gate:awaiting-review-approval", 3}, // the wait ends
+		{"review-gate:awaiting-review-approval", 3}, // nothing left to report
+	} {
+		contributorStagePass(t, e, api, nudgePR(7, "aaa"), tc.reason)
+		if rec, _ := store.Get(key); rec.Stage != stagelabels.ReviewPending {
+			t.Fatalf("pass %d: record = %s, want 050", i+1, rec.Stage)
+		}
+		if len(sink.resolved) != tc.reported {
+			t.Fatalf("pass %d (%s): reports = %d, want %d", i+1, tc.reason, len(sink.resolved), tc.reported)
+		}
+	}
+}
+
+// The same kept task at 060 ends when a red check sends a person's PR to 071
+// (review of hivecommons/hive#27830).
+func TestKeptTaskEndsWhenTheReviewedPullRequestMovedToNeedsAuthor(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)}
+	sink := &fakeNudgeSink{}
+	e := newNudgeEngine(t, apiURLOf(t, api), clock, sink, StageLabelPolicy{Enabled: true})
+	store := e.stageStoreOrShared()
+	key := stageKey("acme", "widget", 7)
+	store.ObserveHead(key, "aaa", stagelabels.ReviewPending, "check-pending")
+	store.ObserveHead(key, "aaa", stagelabels.Reviewed, "check-pending")
+	pr := stagePR(7, "author/human")
+	pr.Head.SHA = gh.Ptr("aaa")
+	pr.User = &gh.User{Login: gh.Ptr("someone")}
+	contributorStagePass(t, e, api, pr, "check-failing:unit")
+	if rec, _ := store.Get(key); rec.Stage != stagelabels.NeedsAuthor {
+		t.Fatalf("record = %s, want 071 for a person's red head", rec.Stage)
+	}
+	if len(sink.resolved) != 1 || sink.resolved[0] != 7 {
+		t.Fatalf("the move from 060 to 071 did not report the leave: resolved=%v", sink.resolved)
+	}
+}
+
 // contributorStagePass observes acme/widget#7 once through the contributor
 // lane and runs the stage pass, the way a sweep does.
 func contributorStagePass(t *testing.T, e *Engine, api *stageAPI, pr *gh.PullRequest, reason string) {

@@ -719,11 +719,13 @@ func (h *ContributeWSHub) fixRunsForReviewAsk(repo string, number int, now time.
 // failed on repo#number's own head while other checks of that head still run.
 // The reviewers can approve the head meanwhile, which moves the PR to
 // reviewed, but the failed check is still there and the rework lane would
-// offer the same head again at once. A new head, or checks that all finished,
-// does not count, and the task ends: the stage pass reports from a reviewed
-// record on every pass while its reason still waits on a check
-// (resolveNudge's reviewedWaitsOnCheck), so this keep is re-judged each pass
-// and ends when its wait does instead of riding out the worker's lease.
+// offer the same head again at once. Review-pending counts too: the PR is
+// there before the approval, and again if the approval is withdrawn. A new
+// head, or checks that all finished, does not count, and the task ends: the
+// stage pass reports from a reviewed record, or one that fell from reviewed
+// back to review-pending, on every pass while its reason still waits on a
+// check (resolveNudge's reviewedWaitsOnCheck), so this keep is re-judged each
+// pass and ends when its wait does instead of riding out the worker's lease.
 func (h *ContributeWSHub) fixRunsForFailedCheck(repo string, number int, now time.Time) bool {
 	rec, ok := h.stageStoreOrShared().Get(stagelabels.Key(repo, number))
 	if !ok || rec.ActivityHead == "" || !cistatus.ReasonAwaitsCheck(rec.Reason) ||
