@@ -35,14 +35,14 @@ var reviewFinishedStates = []string{reviewStateApproved, reviewStateChangesReque
 // claim that names no head counts when it was taken after the last push.
 func (s *Server) stageTrackerReviewersOf(it StageTrackerItem, status *StatusPayload, workers map[string]stageTrackerWorker, now time.Time) []stageTrackerHolder {
 	var out []stageTrackerHolder
-	add := func(kind, login, head string, since time.Time) {
+	add := func(kind, via, login, head string, since time.Time) {
 		login = strings.TrimSpace(login)
 		onHead := since.IsZero() || !since.Before(it.lastPushAt)
 		if strings.TrimSpace(head) != "" {
 			onHead = review.SameHeadSHA(head, it.Head)
 		}
 		if login != "" && onHead {
-			out = append(out, stageTrackerHolder{kind: kind, login: login, since: since})
+			out = append(out, stageTrackerHolder{kind: kind, via: via, login: login, since: since})
 		}
 	}
 	// A heartbeat names the head; the lane claim beside it does not.
@@ -58,13 +58,13 @@ func (s *Server) stageTrackerReviewersOf(it StageTrackerItem, status *StatusPayl
 					since = rec.Since
 				}
 				heads[strings.ToLower(rec.Login)] = item.HeadSHA
-				add(workKindClanker, rec.Login, item.HeadSHA, since)
+				add(workKindClanker, actorViaWorker, rec.Login, item.HeadSHA, since)
 			}
 		}
 	}
 	for _, c := range s.clankerLaneClaims().liveReviewClaims(it.Repo, it.Number) {
-		login, _ := splitLaneClaimHolder(c.Holder)
-		add(workKindClanker, login, heads[strings.ToLower(login)], c.ClaimedAt)
+		login, instance := splitLaneClaimHolder(c.Holder)
+		add(workKindClanker, s.stageTrackerLaneHolderVia(login, instance), login, heads[strings.ToLower(login)], c.ClaimedAt)
 	}
 	if status != nil {
 		for _, a := range status.ClankerAgents {
@@ -76,7 +76,7 @@ func (s *Server) stageTrackerReviewersOf(it StageTrackerItem, status *StatusPayl
 					continue
 				}
 				since, _ := time.Parse(time.RFC3339, nonEmpty(item.ClaimedAt, item.Since))
-				add(workKindClanker, a.Login, item.HeadSHA, since)
+				add(workKindClanker, actorViaRelay, a.Login, item.HeadSHA, since)
 			}
 		}
 	}
@@ -86,10 +86,10 @@ func (s *Server) stageTrackerReviewersOf(it StageTrackerItem, status *StatusPayl
 		if a.Since != nil {
 			since = *a.Since
 		}
-		add(workKindHive, a.Actor, a.Head, since)
+		add(workKindHive, actorViaAgent, a.Actor, a.Head, since)
 	}
 	if w, ok := stageTrackerWorkerOn(workers, it.Repo, it.Number); ok && strings.Contains(strings.ToLower(w.Agent), workReviewRole) {
-		add(workKindHive, w.Agent, "", w.At)
+		add(workKindHive, actorViaAgent, w.Agent, "", w.At)
 	}
 	if p := it.personReview; p.login != "" && !strings.EqualFold(p.login, it.Author) && !p.since.After(now) && now.Sub(p.since) <= stageTrackerPersonPushFresh {
 		out = append(out, p)
@@ -105,7 +105,7 @@ func stageTrackerPersonReview(pr github.PullRequest) stageTrackerHolder {
 	if f == nil || f.LastHumanReviewCommit == "" || !review.SameHeadSHA(f.LastHumanReviewCommit, pr.HeadSHA) {
 		return stageTrackerHolder{}
 	}
-	return stageTrackerHolder{kind: workKindPerson, login: f.LastHumanReviewBy, since: f.LastHumanReviewAt}
+	return stageTrackerHolder{kind: workKindPerson, via: actorViaPerson, login: f.LastHumanReviewBy, since: f.LastHumanReviewAt}
 }
 
 // stageTrackerReviewWorkOf is `work.review` before the row is resolved: the
@@ -115,7 +115,7 @@ func stageTrackerReviewWorkOf(reviewers []stageTrackerHolder) *StageTrackerWork 
 		return &StageTrackerWork{Idle: workIdleNoReviewer}
 	}
 	r := reviewers[0]
-	return &StageTrackerWork{Active: true, Kind: r.kind, Login: r.login, Since: timePtr(r.since)}
+	return &StageTrackerWork{Active: true, Kind: r.kind, Login: r.login, Via: r.via, Since: timePtr(r.since)}
 }
 
 // stageTrackerReviewIdle says why nobody is reviewing a resolved PR row.
