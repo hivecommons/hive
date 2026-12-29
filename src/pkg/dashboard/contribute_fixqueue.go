@@ -1201,18 +1201,12 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 // stack PR as of the governor's last enumeration (hivecommons/hive#22615).
 // No client means "not carried": the fix dispatches as before.
 func (h *ContributeWSHub) fixCarriedIn(repo string, number int, head string) (int, bool) {
-	repo = h.canonicalRepoKey(repo)
-	if h.fixCarriedHook != nil {
-		return h.fixCarriedHook(repo, number, head)
+	if h.fixCarriedHook == nil && h.server != nil && h.server.deps != nil && h.server.deps.GHClient != nil {
+		if train, held := h.server.deps.GHClient.TrainHold(h.canonicalRepoKey(repo), number); held {
+			return train, true
+		}
 	}
-	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
-		return 0, false
-	}
-	if train, held := h.server.deps.GHClient.TrainHold(repo, number); held {
-		return train, true
-	}
-	cp, ok := h.server.deps.GHClient.CarriedIn(repo, number, head)
-	return cp.Stack, ok
+	return h.stackCarriedIn(repo, number, head)
 }
 
 // fixPRStateOf answers whether the queued PR is still open, from the state

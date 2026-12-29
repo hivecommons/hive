@@ -1,0 +1,1 @@
+- The "Connected contributor agents" card on Operations now shows each person's busy and open relays as "10/37" and the total of busy relays on the line above, so you can see who is working without hovering over each name ([#28097](https://github.com/hivecommons/hive/issues/28097)).

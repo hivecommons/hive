@@ -11,6 +11,47 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.470.0)
+
+### Added
+
+- `apiproxy` now registers an OpenTelemetry SDK when the standard `OTEL_EXPORTER_OTLP_*` environment names an endpoint, so its request counters, duration histogram and auth-gate rejection reasons are finally observable instead of being silently discarded to OTel's no-op providers ([#28159](https://github.com/hivecommons/hive/issues/28159)). The binary shares `crux/telemetry`'s env-gated OTLP/HTTP registration (identifying as `service.name=apiproxy`), keeps the zero-cost no-op when no endpoint is set, and `SIGINT`/`SIGTERM` now drains in-flight requests and flushes the export, both bounded to 5s, before exiting cleanly.
+
+### Fixed
+
+- The hub's `hub.requests` and `hub.request.duration` metrics no longer record the `/api/tunnel` and `/api/contribute/ws` WebSockets as single requests with session-length durations ([#28071](https://github.com/hivecommons/hive/issues/28071)). A hijacked connection is now counted once on a new `hub.connections` counter keyed by method and route pattern, its server span ends at upgrade time instead of when the session closes, and the request counter and latency histogram — and any latency alert keyed on them — are left to actual requests.
+- A worker on an issue role's role-work lane, such as a scanner, is no longer offered, or granted a claim on, a pull request that an open stack pull request carries at its current head; the refusal names the stack pull request ([#28122](https://github.com/hivecommons/hive/issues/28122)).
+
+## 2026-12-29 (v6.469.4)
+
+### Changed
+
+- A waiting pull request never rests on an overdue promise: a takeover past its deadline reads that the hive takes it over on its next sweep, an offer past its limit reads that it is on offer now (the miss stays counted), a bot's or in-flight recheck restates its time in the pass that reads it, and a contributor pull request whose adoption the engine holds reads stuck with the hold's reason instead of promising a takeover time that will not come (hivecommons/hive#27710).
+
+### Fixed
+
+- `hivectl relay start --count` no longer silently cancels a drain it did not ask for: copies drained by `relay drain` or the launcher's image update keep running, take no new work and count towards the count, while the drains an earlier, lower count caused are resumed — the command's warnings and the `hivectl mcp` `relay_start` preview name the copies put back to work and the ones left drained (#28143).
+
+## 2026-12-29 (v6.469.3)
+
+### Fixed
+
+- A change request on a trusted author's own pull request is no longer proposed as "Send back to its author": the author is the owner the dialog asks, so the hive was asking the owner to approve a note to themselves. The delegate now posts the change request itself, in its own words and addressed to nobody, and records the direction for the author's own agent to carry — with the takeover clock as the fallback — never handing it to the author as their note (hivecommons/hive#27736).
+
+## 2026-12-29 (v6.469.2)
+
+### Fixed
+
+- A pull request that no worker is offered any more reads *PR in progress · stuck* with the worker's report, no longer *fix owed*, and a draft never reads *checking*. After a "nothing to change" report on a red head, the author's own relay is offered a base merge once the base has moved, which starts CI again. The hive now takes its own `needs-human` off after a "blocked" report about red checks when a new head is green. A person's claim that ran out of time is no longer started again by the old `/claim` comment or assignment it was read from ([#27998](https://github.com/hivecommons/hive/issues/27998)).
+- Warning-class events that were logged through Go's standard `log` package (config save refusals, deprecation and migration notices, Jev outage backoff, hub tunnel env guards) are now recorded at their real level through the leveled slog stream, so the fleet self-report feed and `log_read`/`/api/logs` filters set to `warn` finally see them ([hivecommons/hive#28110](https://github.com/hivecommons/hive/issues/28110)).
+
+## 2026-12-29 (v6.469.1)
+
+### Changed
+
+- **The activity monitor says what each pull request waits for and what happens next** ([#27710](https://github.com/hivecommons/hive/issues/27710)): a draft shows its checks' count, a row whose checks or review are running (or that was just pushed) is not dimmed, the hover names the next step and its time, a person's own pull request no longer shows a takeover time that will not happen, and a hive draft no worker will be offered again reads *stuck* instead of waiting on a time when the hive would look again.
+- Activity monitor: the header no longer shows the "engine" and "anomalies" badges. The stage engine's mode is in Settings, Labels, and the anomaly count is in `/api/status` and `/metrics`; `/api/stage-tracker` no longer repeats them as `engine` ([#28061](https://github.com/hivecommons/hive/issues/28061)).
+
 ## 2026-12-29 (v6.469.0)
 
 ### Added
