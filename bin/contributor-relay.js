@@ -545,9 +545,9 @@ if (process.env.AGENT_MODEL_DIFFICULTY) {
 }
 // The routing choice for the task in flight: { level, model, restore } while a
 // difficulty-routed task runs, else null. `restore` is the model to return to
-// when the task ends — the rotation's entry, kept across back-to-back tasks
-// (a deferred fix can dispatch without a `ready` between them) so the relay
-// always returns to its un-routed base, never to the previous task's pick.
+// when the task ends — the rotation's entry or '' for the backend default.
+// Keep that base across back-to-back tasks because a deferred fix can
+// dispatch without a `ready` between them.
 let taskDifficulty = null;
 // applyDifficultyModelForTask routes the model for a task about to dispatch.
 // Called at the one point every headless dispatch passes through, before the
@@ -566,18 +566,19 @@ function applyDifficultyModelForTask(task) {
     return;
   }
   if (hub && hub.refusedModels && hub.refusedModels.has(choice.model)) {
-    console.log(`Model difficulty: ${choice.level} → ${choice.model} skipped (${hiveShortName(hub)} refused it); keeping ${MODEL}`);
     if (taskDifficulty) restoreDifficultyModel('the mapped model is refused');
+    console.log(`Model difficulty: ${choice.level} → ${choice.model} skipped (${hiveShortName(hub)} refused it); keeping ${MODEL || 'the backend default'}`);
     return;
   }
   // Keep the ORIGINAL base as the restore value when routing back-to-back.
-  taskDifficulty = { level: choice.level, model: choice.model, restore: (taskDifficulty && taskDifficulty.restore) || MODEL };
+  taskDifficulty = { level: choice.level, model: choice.model, restore: taskDifficulty?.restore ?? MODEL };
+  const display = sanitizeHubText(taskDisplay(task));
   if (choice.model === MODEL) {
-    console.log(`Model difficulty: ${taskDisplay(task)} rated ${choice.level} → ${choice.model} (already current)`);
+    console.log(`Model difficulty: ${display} rated ${choice.level} → ${choice.model} (already current)`);
     return;
   }
   setTaskModel(choice.model);
-  console.log(`Model difficulty: ${taskDisplay(task)} rated ${choice.level} → ${choice.model}`);
+  console.log(`Model difficulty: ${display} rated ${choice.level} → ${choice.model}`);
 }
 // restoreDifficultyModel returns to the un-routed base model once a
 // difficulty-routed task is done, so the next `ready` names a model the next
@@ -586,9 +587,9 @@ function restoreDifficultyModel(why) {
   if (!taskDifficulty) return;
   const restore = taskDifficulty.restore;
   taskDifficulty = null;
-  if (restore && restore !== MODEL) {
+  if (restore !== MODEL) {
     setTaskModel(restore);
-    console.log(`Model difficulty: restored ${MODEL}${why ? ` (${why})` : ''}`);
+    console.log(`Model difficulty: restored ${MODEL || 'the backend default'}${why ? ` (${why})` : ''}`);
   }
 }
 // difficultyFields rides the frames of a difficulty-routed task (#27901), so

@@ -26673,6 +26673,11 @@ function difficultyRelay({ difficulty = 'simple=small-model,medium=mid-model,com
 }
 
 function runOneHeadlessTask(relay, task) {
+  // Mirror task_assign before dispatching directly: the assignment answers
+  // the hub's ready and carries its refusals via the non-enumerable _hub.
+  const hub = relay.getHubs()[0];
+  hub.readyOutstanding = false;
+  Object.defineProperty(task, '_hub', { value: hub });
   relay.setCurrentTask(task);
   relay.runHeadlessTask(task);
   const calls = relay.__execFileCalls;
@@ -26696,10 +26701,38 @@ test('#27901 a rated task runs on its mapped model and reports the level, then t
     assert.strictEqual(complete.difficulty_model, 'big-model');
     assert.strictEqual(complete.model, 'big-model');
     // The next ready names the rotation entry again, not the difficulty pick.
-    const ready = sent.filter(m => m.type === 'ready').at(-1);
-    assert.ok(ready.model, 'the ready names a model');
-    assert.notStrictEqual(ready.model, 'big-model');
+    const readies = sent.filter(m => m.type === 'ready');
+    assert.strictEqual(readies.length, 2, 'completion requests the next task');
+    assert.ok(readies[1].model, 'the ready names a model');
+    assert.notStrictEqual(readies[1].model, 'big-model');
     assert.strictEqual(relay.getTaskDifficulty(), null, 'the routing choice is cleared once work is asked for again');
+  } finally { teardown(relay); }
+});
+
+test('#27901 without rotation the next ready and unrated task use the backend default', () => {
+  const { relay, sent } = difficultyRelay({ rotation: '' });
+  try {
+    runOneHeadlessTask(relay, { task_id: 'diff-default', task_gen: 1, kind: 'issue', repo: 'o/r', number: 13, labels: ['epic'] });
+    assert.ok(relay.__execFileCalls.at(-1).args.includes('big-model'));
+    const readies = sent.filter(m => m.type === 'ready');
+    assert.strictEqual(readies.length, 2);
+    assert.strictEqual(readies[1].model, undefined);
+
+    runOneHeadlessTask(relay, { task_id: 'diff-unrated', task_gen: 1, kind: 'issue', repo: 'o/r', number: 14 });
+    assert.ok(!relay.__execFileCalls.at(-1).args.includes('--model'));
+    assert.strictEqual(sent.filter(m => m.type === 'task_complete').at(-1).model, undefined);
+  } finally { teardown(relay); }
+});
+
+test('#27901 back-to-back routes preserve the backend default across deferred work', () => {
+  const { relay } = difficultyRelay({ rotation: '' });
+  try {
+    relay.applyDifficultyModelForTask({ title: 'Rewrite the scheduler' });
+    assert.strictEqual(relay.progressModelFields().model, 'big-model');
+    relay.applyDifficultyModelForTask({ title: 'Fix a typo' });
+    assert.strictEqual(relay.progressModelFields().model, 'small-model');
+    relay.restoreDifficultyModel();
+    assert.strictEqual(relay.progressModelFields().model, undefined);
   } finally { teardown(relay); }
 });
 
