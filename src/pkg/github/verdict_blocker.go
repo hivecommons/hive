@@ -243,11 +243,17 @@ func recordRefusedVerdictBlocker(ctx context.Context, client *Client, t blockedI
 	return true
 }
 
+// verdictBlockerCommentLead opens the text of the hive's own blocked-on PR
+// comment; relayRepeatsOutsideEvent recognises the comment by it, so a PR the
+// report only mentions does not replace the worker's outside-event wait
+// (hivecommons/hive#28211).
+const verdictBlockerCommentLead = "Hive: a contributor's agent reported this issue blocked on"
+
 // verdictBlockerMarkerComment is the comment that carries the blocked-on
 // marker for a PR a blocked verdict named.
 func verdictBlockerMarkerComment(prRepo string, pr int) string {
 	return BlockedOnMarker(prRepo, pr) + "\n" +
-		fmt.Sprintf("Hive: a contributor's agent reported this issue blocked on %s#%d, an open pull request. The `%s` label is lifted when it merges or closes.", prRepo, pr, BlockedLabel)
+		fmt.Sprintf(verdictBlockerCommentLead+" %s#%d, an open pull request. The `%s` label is lifted when it merges or closes.", prRepo, pr, BlockedLabel)
 }
 
 // postBlockedOnPRMarker posts comment, which must carry BlockedOnMarker(prRepo,

@@ -26,7 +26,8 @@ const relayRepeatWindow = 10 * time.Minute
 // hivecommons/hive#26504 do not post the second marker, but an older relay
 // does, and the hub cannot tell its version.
 func relayRepeatsOutsideEvent(comments []*gh.IssueComment, i int) bool {
-	if !strings.Contains(comments[i].GetBody(), relayMarkerFooter) {
+	body := comments[i].GetBody()
+	if !strings.Contains(body, relayMarkerFooter) && !strings.Contains(body, verdictBlockerCommentLead) {
 		return false
 	}
 	for j := i - 1; j >= 0; j-- {
