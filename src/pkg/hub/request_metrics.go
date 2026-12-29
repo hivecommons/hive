@@ -128,10 +128,9 @@ func (w *hubStatusRecorder) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// Unwrap lets http.ResponseController find interfaces (Flusher, Hijacker)
-// on the writers this wraps — the contribute WebSocket proxy and the mail
-// relay's streaming rely on it, and the robots guard outside us does the
-// same.
+// Unwrap lets http.ResponseController find interfaces (Flusher, ...) on the
+// writers this wraps — the mail relay's streaming relies on it, and the
+// robots guard outside us does the same. Hijacking goes through Hijack below.
 func (w *hubStatusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // Hijack forwards a WebSocket upgrade's hijack through the wrapper and marks
