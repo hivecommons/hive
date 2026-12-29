@@ -50776,7 +50776,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const baseline = d.baseline_unavailable || !(d.baseline_interval?.[0] > 0)
         ? 'unavailable'
         : `first pass ${governorPRModelSummaryPercent(d.baseline_first_pass)}% · effectiveness ${Number(d.baseline).toFixed(3)}${perRepo}`;
-      return `<span class="gov-pr-models-subtitle" title="${escapeHtml(d.rule || '')}">Baseline: ${baseline}</span>`;
+      // The full verdict rule (d.rule) is several hundred words, which a
+      // browser tooltip cuts off: keep this short, the "?" opens the rest.
+      const help = escapeHtml('How this hive’s models do on average. First pass: the share of merged PRs that needed no fixes. Effectiveness: first pass, lowered by runs that failed or shipped nothing. It goes from 0 to 1, and higher is better.');
+      const mark = settingHelpMark('model-rankings', 'the-baseline-line', 'Baseline', `${help} <span class="section-help-tip-action">${DASHBOARD_HELP_CLICK_LINE}</span>`);
+      return `<span class="gov-pr-models-subtitle"><span title="${help}">Baseline: ${baseline}</span>${mark}</span>`;
     }
 
     function governorPRModelsSummaryHtml() {
