@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.460.4)
+
+### Fixed
+
+- A pull request red on several checks that share one `[shared-ci]` tracking issue now waits on that issue and names it, instead of being sent to a fix lane because the issue is titled after only one of the checks ([#27711](https://github.com/hivecommons/hive/issues/27711)).
+- The Claimed and PR in progress chevrons say what is happening: `Claimed · starting` and `Claimed · quiet` for a connected worker that has shown nothing yet, and `PR in progress · fixing`, `· fix owed`, `· conflicts`, `· draft` or `· waiting`. The hover gives the last visible output, what is owed, who has it and when the hive takes it back. New setting `governor.claims.quiet_after_fraction` (default one third of `no_evidence_release_s`); no existing default changes. (#27807)
+- A row the one rule asks about always has its pill, "Approve and merge", "Let hive decide" and its sentence, in `report` mode as in `enforce`. An outside contributor's ready pull request showed only the sentence. A row the rule does not ask about no longer asks in `report` mode either, unless GitHub still parks the item, and a pull request a person approved is not asked about again. "Approve and merge" is not offered before the review passed. (#27810)
+- The Overview card no longer lists a PR or issue of a paused repository under No rule matched (hive bug); it shows as Human placed on hold until the repository is resumed (#27846).
+- The Claude usage scan now lists an agent-owned session tree with one process instead of forking a `stat` per transcript, so a host near its process limit no longer fails every tree with `Cannot fork`; when the helper cannot be started at all, the hive logs one warning for the stretch instead of one per tree ([#27850](https://github.com/hivecommons/hive/issues/27850)).
+
+## 2026-12-29 (v6.460.3)
+
+### Changed
+
+- A ready pull request that only a person may merge now asks for it by name in three more cases: a forward-merge, an ADOPTERS-file change and the level gate. With `decisions.one_rule.mode: enforce`, a stuck item also goes back to the lanes when a person comments on it or pushes to it, and a restart no longer announces an already stuck item again ([#27747](https://github.com/hivecommons/hive/issues/27747)).
+
+### Fixed
+
+- Discord meetings work again on hives with per-agent UID isolation: Quorum's own user reaches the internet only through hive's egress proxy, but hive started Quorum before that proxy was listening, so its one Discord login was refused and Discord stayed unavailable. Hive now starts Quorum once the proxy accepts connections ([#27834](https://github.com/hivecommons/hive/issues/27834)).
+
 ## 2026-12-29 (v6.460.2)
 
 ### Changed

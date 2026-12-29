@@ -1623,7 +1623,14 @@ worker_once() {
           # was ever asked — the lease would lapse and another machine take
           # the PR over mid-turn. The hub claim is what serializes the
           # fleet; the local ledger only adds same-machine locking.
-          lane_claims_renew "$chosen_repo" "$chosen_number" || exit 0
+          if ! lane_claims_renew "$chosen_repo" "$chosen_number"; then
+            # A new commit replaced the head under review: the verdict could
+            # no longer be recorded, so end the turn instead of finishing it.
+            if [[ "$(printf '%s' "${LANE_CLAIMS_BODY:-}" | jq -r '.withheld_reason // ""' 2>/dev/null)" == "$REVIEW_HEAD_MOVED" ]]; then
+              kill -USR1 "$parent" 2>/dev/null || true
+            fi
+            exit 0
+          fi
         fi
         if ! "$BIN_DIR/reviewer-claim.sh" renew "$chosen_repo" "$chosen_number" "$wid" >/dev/null 2>&1; then
           # The local ledger claim is gone (with CLAIM_TTL=0, another
@@ -1848,6 +1855,19 @@ cleanup_worker() {
   rm -f "${WORKER_PID_FILE:-}" 2>/dev/null || true
 }
 
+# The hive's word for a review claim it ended because a new commit replaced the
+# head (GET /api/contribute/role-work/renew, withheld_reason).
+REVIEW_HEAD_MOVED="review_head_moved"
+
+# on_review_head_moved ends the agent turn in progress and leaves the worker
+# running: worker_once sees a failed turn, releases the claim and reads the lane
+# again.
+on_review_head_moved() {
+  [[ -n "${AGENT_PID:-}" ]] || return 0
+  log "worker ${WORKER_ID:-unknown}: a new commit replaced $CURRENT_REPO#$CURRENT_NUMBER's head; stopping this review, the pull request returns to the lane when its checks pass"
+  stop_agent
+}
+
 # A signal must actually stop the worker. Releasing the claim without exiting
 # would leave the loop running after `stop`.
 on_worker_signal() {
@@ -1919,6 +1939,7 @@ run_worker() {
   printf '%s\n' "$$" >"$WORKER_PID_FILE"
   trap cleanup_worker EXIT
   trap on_worker_signal INT TERM
+  trap on_review_head_moved USR1
   log "worker $id starting (role=$ROLE, once=${once:-no})"
   farm_source_log "worker-$id"
   # The worker is visible to the hive for its whole life, not only while it

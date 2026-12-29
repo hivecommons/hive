@@ -59,6 +59,7 @@ func FactsFromPRObservations(list []stageObservation) Facts {
 		if pr.SharedCIIncident == 0 {
 			pr.SharedCIIncident = o.SharedCIIncident
 		}
+		pr.OneRuleEnforced = pr.OneRuleEnforced || o.OneRuleEnforced
 		if len(pr.BaseRedChecks) == 0 {
 			pr.BaseRedChecks = append([]string(nil), o.BaseRedChecks...)
 		}
@@ -208,6 +209,7 @@ func ObservationsFromPRFacts(f Facts) []stageObservation {
 			AuthorKind:       f.Author.Kind,
 			BaseRef:          pr.BaseRef,
 			SharedCIIncident: pr.SharedCIIncident,
+			OneRuleEnforced:  pr.OneRuleEnforced,
 			BaseRedChecks:    append([]string(nil), pr.BaseRedChecks...),
 			ForkGuardChecks:  append([]string(nil), pr.ForkGuardChecks...),
 			HeldWorkflowRuns: append([]int64(nil), pr.HeldWorkflowRuns...),

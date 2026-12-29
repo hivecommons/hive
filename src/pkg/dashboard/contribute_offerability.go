@@ -70,6 +70,13 @@ type repoOfferRefusal struct {
 	Until  time.Time
 }
 
+// repoSwitchedOff reports whether a repository is offered to no relay: it is
+// in hub.disabled_repos, or the operator paused it. The pause is asked here
+// too because the status payload can still list a paused repository's issues.
+func repoSwitchedOff(cfg *config.Config, full, name string, disabled []string) bool {
+	return config.RepoMatchesAny(full, name, disabled) || cfg.IsRepoPaused(full)
+}
+
 // repoRefusal names why the whole repository's issues are withheld from
 // offer, or nil when they may be offered. It is the connection-independent
 // subset of selectTask's repository gates: a disabled repository, a
@@ -84,7 +91,7 @@ func (lc *admissionLadder) repoRefusal(repo FrontendRepo) *repoOfferRefusal {
 	if h == nil {
 		return nil
 	}
-	if config.RepoMatchesAny(repo.Full, repo.Name, lc.disabledRepo) {
+	if repoSwitchedOff(lc.cfg, repo.Full, repo.Name, lc.disabledRepo) {
 		return &repoOfferRefusal{Reason: withheldReasonDisabledRepo}
 	}
 	if _, _, _, eligible := contributorRepoIdentity(lc.cfg, repo.Full); !eligible {
@@ -395,7 +402,7 @@ func withheldFilteredKey(reason string) string {
 	case withheldReasonNoProgress:
 		// Not offered at all on this head: the lane's turns on it are spent.
 		return filterExcluded
-	case withheldReasonReviewStage, withheldReasonReviewRedCI, withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
+	case withheldReasonReviewStage, withheldReasonReviewRedCI, withheldReasonReviewChecksRunning, withheldReasonReviewHeadMoved, withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
 		// Not offered to this reviewer at all: the head is out of the review
 		// lane, or a verdict on it would be refused. Same class as above.
 		return filterExcluded
@@ -495,6 +502,10 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "not in a review stage"
 	case withheldReasonReviewRedCI:
 		return "checks failing"
+	case withheldReasonReviewChecksRunning:
+		return "checks still running"
+	case withheldReasonReviewHeadMoved:
+		return "a new commit replaced this head"
 	case withheldReasonReviewOwnPR:
 		return "the reviewer's own pull request"
 	case withheldReasonReviewNotGranted:

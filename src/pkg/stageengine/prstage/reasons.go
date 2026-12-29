@@ -175,7 +175,9 @@ const (
 
 // AutoMergeReasonNativeQueueRejectedRepeatedly: GitHub's merge queue failed
 // the hive's entry for one head with failed_checks more than once on the
-// same base tip. The PR waits at stage 085 so a person sees it; the hive
+// same base tip. The PR waits at stage 085 so a person sees it, or, under
+// decisions.one_rule.mode: enforce, at its fixing stage as red CI
+// (hivecommons/hive#27747). Either way the hive
 // retries the head on a slow backoff (NativeQueueRepeatedRecheckFirst, then
 // NativeQueueRepeatedRecheck), at once when the head or the base tip
 // changes, and at once when a person approves the head after the failure.

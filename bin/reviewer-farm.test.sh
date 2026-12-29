@@ -4339,5 +4339,65 @@ fi
 kill "$cad_stub_pid" 2>/dev/null || true
 wait "$cad_stub_pid" 2>/dev/null || true
 
+# ── a new commit ends the review of the replaced head (hivecommons/hive#27819)
+moved_dir="$tmp/moved"
+mkdir -p "$moved_dir"
+cat >"$moved_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+port_file, log_file = sys.argv[1], sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, body, code=200):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/api/contribute/role-trust":
+            self._send({"allowed": True, "role": "reviewer", "github_username": "tester"})
+        elif path == "/api/contribute/role-work":
+            self._send({"role": "reviewer", "lane": "review_queue", "total": 1,
+                        "items": [{"repo": "acme/widget", "number": 7, "head_sha": "abc1234", "title": "t"}]})
+        else:
+            self._send({})
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        with open(log_file, "a") as f: f.write("POST " + self.path + " " + str(body.get("outcome", "")) + "\n")
+        if self.path.endswith("/claim"):
+            self._send({"status": "claimed", "claim_ttl_s": 60, "claim": {"holder": "tester#" + body.get("instance", "")}})
+        elif self.path.endswith("/renew"):
+            self._send({"status": "not_held", "withheld_reason": "review_head_moved"}, 409)
+        else:
+            self._send({"ok": True})
+srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+printf '#!/bin/bash\nexec sleep 60\n' >"$moved_dir/slow.sh"
+chmod +x "$moved_dir/slow.sh"
+: >"$moved_dir/requests"
+python3 -I "$moved_dir/stub.py" "$moved_dir/port" "$moved_dir/requests" &
+moved_stub_pid=$!
+for _ in $(seq 1 50); do [[ -s "$moved_dir/port" ]] && break; sleep 0.1; done
+SECONDS=0
+env -u HIVE_REVIEWER_FARM_QUEUE_FILE -u HIVE_REVIEWER_FARM_GATE_FILE \
+  HIVE_URL="http://127.0.0.1:$(cat "$moved_dir/port")" HIVE_REVIEWER_TOKEN=test-token \
+  HIVE_REVIEWER_FARM_STATE="$moved_dir/state" HIVE_REVIEWER_FARM_RENEW_SEC=1 \
+  HIVE_REVIEWER_FARM_AGENT_CMD="$moved_dir/slow.sh" \
+  "$FARM" worker moved1 --once >"$moved_dir/out.log" 2>&1 || true
+if (( SECONDS < 40 )) && grep -q 'a new commit replaced acme/widget#7' "$moved_dir/out.log" &&
+  grep -q 'role-work/release' "$moved_dir/requests"; then
+  ok "a new commit ends the review of the replaced head and frees the worker"
+else
+  bad "the review of a replaced head ran on (${SECONDS}s): $(tail -4 "$moved_dir/out.log" | tr '\n' ' ')"
+fi
+kill "$moved_stub_pid" 2>/dev/null || true
+wait "$moved_stub_pid" 2>/dev/null || true
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

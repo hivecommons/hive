@@ -264,11 +264,17 @@ func (h *ContributeWSHub) offerClankerReviewTaskInTurn(c *ContributorConnection,
 	if rot, _ := h.rotationOn(c); rot != nil {
 		prio = h.server.priorityClassifier()
 	}
+	waitForChecks := h.server.reviewWaitsForChecks()
 	withheld := 0
 	var chosen *ghpkg.ReviewQueueEntry
 	for i := range queue {
 		entry := queue[i]
 		if entry.Reviewed || !entry.PendingSince.IsZero() || entry.Held || entry.HeadSHA == "" {
+			continue
+		}
+		// Red heads are rework, and a head whose checks are running waits
+		// for them (hivecommons/hive#27819).
+		if entry.ReworkRequired() || (waitForChecks && entry.ChecksRunning) {
 			continue
 		}
 		if strings.EqualFold(entry.Author, login) {

@@ -30,7 +30,7 @@ Send `"detailed"` to go back. Simple mode does not change any other setting, so 
 | The author's clanker is online, the author is not an owner, or the pull request waits at `stage/071-needs-author` | Any worker may take the fix |
 | The author's first refusal, `contribute.rework_takeover: false`, another contributor's turn | Off |
 | `contribute.rework_requeue_interval` and `contribute.relay_rework_max_handouts` on lane rework | Off; the loop guard below replaces them |
-| A pushed head that is red or has changes requested | On offer |
+| A pushed head that is red or has changes requested | On offer. When the change request is its only problem and other reviewers have not answered yet, it waits for them, at most 10 minutes after the last answer |
 | A conflicting pull request, at any stage | On offer |
 | A head deferred to an incident | On offer; the turn is counted |
 | A waiting member of a merge train | On offer |

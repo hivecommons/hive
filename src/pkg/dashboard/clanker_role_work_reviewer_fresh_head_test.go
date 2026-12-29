@@ -110,6 +110,14 @@ func freshHeadTestServer(t *testing.T, storeSeenAt time.Time) *Server {
 // its new head too, not at the stale one.
 func TestReviewerLaneOffersTheHeadTheStageEngineRecorded(t *testing.T) {
 	s := freshHeadTestServer(t, time.Time{})
+	// By default a new head waits until the hive has seen its checks finish
+	// (hivecommons/hive#27819), and it is not settled by the old verdict.
+	for _, row := range admissionRoleWork(t, s).Withheld {
+		if row.Reason != withheldReasonReviewChecksRunning {
+			t.Fatalf("#%d withheld as %s, want %s", row.Number, row.Reason, withheldReasonReviewChecksRunning)
+		}
+	}
+	s.deps.Config.Review.SpareCIPending = config.SpareCIPendingAlways
 	resp := admissionRoleWork(t, s)
 
 	offered := map[int]clankerRoleWorkItem{}
@@ -195,6 +203,8 @@ func TestReviewerLaneKeepsTheSnapshotHeadWhenTheStoreIsNotNewer(t *testing.T) {
 // The claim path agrees with the listing: a refreshed head is claimable.
 func TestClaimInTheLaneTakesARefreshedHead(t *testing.T) {
 	s := freshHeadTestServer(t, time.Time{})
+	// The default waits for the new head's checks; this test is about the head.
+	s.deps.Config.Review.SpareCIPending = config.SpareCIPendingAlways
 	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", admissionReviewer,
 		map[string]any{"role": "reviewer", "repo": "myorg/repo1", "number": freshHeadPRReviewedOld, "instance": "w1"})
 	if rec.Code != http.StatusOK {
