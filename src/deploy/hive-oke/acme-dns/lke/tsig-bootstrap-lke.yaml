@@ -1,0 +1,47 @@
+# One-shot Job, run on the HUB cluster, that generates the LKE cluster's own TSIG
+# key into the Secret acme-dns/acme-dns-tsig-lke (README.md, step 1). Apply it
+# once, wait for it to complete, then delete it. The service account may only
+# create Secrets; it cannot read any. The Job fails if the Secret exists.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: tsig-bootstrap-lke, namespace: acme-dns}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: tsig-bootstrap-lke, namespace: acme-dns}
+rules: [{apiGroups: [""], resources: [secrets], verbs: [create]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: tsig-bootstrap-lke, namespace: acme-dns}
+subjects: [{kind: ServiceAccount, name: tsig-bootstrap-lke, namespace: acme-dns}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: tsig-bootstrap-lke}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: tsig-bootstrap-lke, namespace: acme-dns}
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: tsig-bootstrap-lke
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, fsGroup: 65534, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: gen
+          image: docker.io/alpine/kubectl:1.34.2@sha256:96a7d245a74d461925a56e3024d2f027c2a7a822b3e9e0117ec558db42de9c35
+          env: [{name: HOME, value: /work}]
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              umask 077
+              cd /work
+              head -c 32 /dev/urandom | base64 | tr -d '\n' > tsig-secret
+              [ "$(wc -c < tsig-secret)" -eq 44 ]
+              { printf 'key:\n  - id: acme-dns-tsig-lke\n    algorithm: hmac-sha256\n    secret: '; cat tsig-secret; printf '\n'; } > tsig-key.conf
+              kubectl -n acme-dns create secret generic acme-dns-tsig-lke --from-file=tsig-key.conf --from-file=tsig-secret
+              rm -f tsig-secret tsig-key.conf
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: work, mountPath: /work}]
+      volumes: [{name: work, emptyDir: {medium: Memory, sizeLimit: 1Mi}}]
