@@ -29,7 +29,7 @@ func workflowRunsHeldOwnership(reason string) (Ownership, bool) {
 	if !ok {
 		return Ownership{}, false
 	}
-	return yourTurn(OwnershipReasonWorkflowRunsHeld, "GitHub is holding "+decisionHeldRunsWords(ids)+" on this head for a maintainer's approval, and the hive does not approve them on its own. Review the change, then click Approve and run on GitHub (or approve it on the Activity monitor), or close it."), true
+	return yourTurn(OwnershipReasonWorkflowRunsHeld, "GitHub is holding "+decisionHeldRunsWords(ids)+" on this head for a maintainer's approval, and the hive does not approve them on its own. Review the change, then press Allow CI to run on the Activity monitor (or Approve and run on GitHub), or close it."), true
 }
 
 // prWorkflowRunsHeldOwnership decides a non-draft PR carrying the 085

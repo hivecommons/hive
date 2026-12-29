@@ -203,6 +203,7 @@ type Step struct {
 const (
 	whySuperseded     = "a merged pull request replaced it"
 	whyUnreadable     = "the hive could not read "
+	whyRunHeld        = "GitHub holds the CI runs until the hive or a maintainer allows them"
 	whyRunApproval    = "CI waits for a maintainer to allow the run"
 	whyConflict       = "it conflicts with its base branch"
 	whyBehind         = "its base branch moved"
@@ -291,6 +292,8 @@ func (s Settings) obstacleOfPR(f Facts) obstacle {
 		return obstacle{why: whyCIRed, steps: fix}
 	case f.BehindBase:
 		return obstacle{why: whyBehind, steps: with(StepRebase)}
+	case f.WorkflowRunHeld && !f.WorkflowRunNeedsApproval:
+		return obstacle{why: whyRunHeld, steps: []StepKind{StepWait}}
 	case f.CI == CIPending:
 		// Checks are running on the head: it is moving, whatever else is
 		// owed on it, and it is never stuck while they run.

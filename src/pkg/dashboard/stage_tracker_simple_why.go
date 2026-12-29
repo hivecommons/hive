@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
@@ -119,6 +120,8 @@ func simpleWhySentence(it StageTrackerItem, s StageTrackerSimple) string {
 		review = *it.ReviewActivity
 	}
 	switch {
+	case s.Approve == decisionActionAllowCI:
+		return askpolicy.ReasonRunApproval
 	case s.Fact == simpleFactFixPushed:
 		return simpleWhyOldRequest
 	case s.Blocked:
@@ -233,7 +236,7 @@ func simpleWhyIssueRef(lead, reason, prefix string) string {
 }
 
 // The row actions a pull request's lead button may run.
-var simpleAskingApprovals = []string{"", decisionActionApprove, decisionActionQueueMerge, decisionActionMergeNow}
+var simpleAskingApprovals = []string{"", decisionActionApprove, decisionActionQueueMerge, decisionActionMergeNow, decisionActionAllowCI}
 
 // The facts on which a head cannot merge.
 var simpleUnmergeableFacts = []string{simpleFactRed, simpleFactConflicts, simpleFactChangesRequested}
@@ -258,13 +261,14 @@ func stageTrackerAskOffGrammar(it StageTrackerItem) []string {
 	if !simpleAsksInGrammar(*s) {
 		return rules
 	}
-	if it.Kind == "pr" && it.MidFlight != nil {
+	heldCI := s.Stage == simpleStageCI && s.Fact == simpleFactHeld && s.Approve == decisionActionAllowCI
+	if it.Kind == "pr" && it.MidFlight != nil && !heldCI {
 		rules = append(rules, conflictRuleEndpointRefuses)
 	}
 	if pr {
 		passed := s.Stage == simpleStageReview && (s.Fact == simpleFactPassed || s.Fact == simpleFactFixPushed || s.Fact == simpleFactFiledForHelp)
 		stuck := s.Stage == simpleStagePR && s.Fact == simpleFactStuck
-		if !passed && !stuck {
+		if !passed && !stuck && !heldCI {
 			rules = append(rules, conflictRuleAskOutsideStage)
 		}
 		if stuck {

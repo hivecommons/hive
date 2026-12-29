@@ -609,6 +609,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			role, ok := cfg.Dashboard.AuthorizedRole(pr.Author)
 			it.authorTrusted = ok && config.RoleAtLeast(role, config.RoleMerger) && s.deps.GHClient.KnownReviewRepoWriter(qualifyRepo(repoName), pr.Author)
 		}
+		if cfg != nil && !pr.FromFork && cfg.AutoMerge.TrustedBotAuthorSet()[strings.ToLower(strings.TrimSpace(pr.Author))] {
+			// A trusted bot on a branch of this repository is not an outside
+			// contributor (hivecommons/hive#27841).
+			it.authorTrusted = true
+		}
 		// A stage/* label is written by the hive, but a hand-applied or
 		// stale one must not cross kinds either: only PR stages survive.
 		liveLabels, rebaseStale := stageTrackerLiveLabels(pr)
@@ -706,6 +711,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		activityPR.CIActivity = github.HeadCIActivity(activityPR.Repo, pr.HeadSHA, pr.CIActivity)
 		s.stageTrackerRelistStaleCI(activityPR, now)
 		it.CIActivity = stageTrackerCIActivity(activityPR, now)
+		if it.CIActivity != nil {
+			allowed := s.deps != nil && s.deps.GHClient.HeldRunsAllowed(activityPR.Repo, pr.Number, pr.HeadSHA)
+			it.CIActivity.HeldRuns = stageTrackerHeldRunsOf(activityPR, it.authorTrusted, allowed)
+		}
 		var bundle *evidence.Bundle
 		if evidenceVerifier != nil && pr.HeadSHA != "" {
 			bundle, _ = github.LoadVerifiedReviewEvidence(github.ReviewEvidencePath("", activityPR.Repo, pr.Number, pr.HeadSHA), *evidenceVerifier)

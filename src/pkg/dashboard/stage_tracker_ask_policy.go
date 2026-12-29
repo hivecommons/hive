@@ -217,6 +217,9 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			kind = askpolicy.KindPR
 		}
 		surface := askpolicy.RowActions(kind, it.Simple.NeedsDecision)
+		if it.Simple.Approve == decisionActionAllowCI {
+			surface = askpolicy.RunApprovalActions()
+		}
 		it.Simple.Surface = &surface
 	}
 	var rows []askpolicy.Outcome
@@ -434,6 +437,13 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		if reason != stagelabels.LaneReasonReviewerQuestion {
 			f = askpolicy.ApplyReason(f, reason)
 		}
+	}
+	// What GitHub was seen holding outranks the lane's reason, which can be
+	// a pass old: the runs may have started since.
+	f.WorkflowRunNeedsApproval = false
+	if held := stageTrackerHeldCI(it); held != nil {
+		f.WorkflowRunHeld = true
+		f.WorkflowRunNeedsApproval, f.WorkflowRunIsPersons = held.Asks, held.Asks
 	}
 	if stuckLabel && parkLabel {
 		f.Held = stageTrackerOnHold(it) || it.Hold != nil

@@ -122,6 +122,12 @@ type workflowApprovalFixture struct {
 	approvalStatus int
 	// transientFailures fails that many approve POSTs with a 502 first.
 	transientFailures int
+	// files the pull request changes, or filesStatus a failed read; runs is
+	// what the head's run listing answers.
+	files       []string
+	filesStatus int
+	fileReads   int
+	runs        []*gh.WorkflowRun
 }
 
 func (f *workflowApprovalFixture) counts() (int, int) {
@@ -146,6 +152,23 @@ func newWorkflowApprovalFixture(t *testing.T) (*Client, *workflowApprovalFixture
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/pulls/7":
 			f.freshReads++
 			_ = json.NewEncoder(w).Encode(f.fresh)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/pulls/7/files":
+			f.fileReads++
+			if f.filesStatus != 0 {
+				http.Error(w, `{"message":"no"}`, f.filesStatus)
+				return
+			}
+			files := f.files
+			if files == nil {
+				files = []string{"docs/a.md"}
+			}
+			var list []*gh.CommitFile
+			for _, p := range files {
+				list = append(list, &gh.CommitFile{Filename: gh.Ptr(p), Status: gh.Ptr("modified")})
+			}
+			_ = json.NewEncoder(w).Encode(list)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/actions/runs":
+			_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": f.runs})
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/approve"):
 			f.posts = append(f.posts, r.URL.Path)
 			if f.transientFailures > 0 {

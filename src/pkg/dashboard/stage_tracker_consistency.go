@@ -215,6 +215,10 @@ type StageTrackerSimple struct {
 	// WhyFull is then the whole reason, for the hover and the opened row.
 	Why     string `json:"why,omitempty"`
 	WhyFull string `json:"why_full,omitempty"`
+	// Facts is, on a row that asks to allow a held CI run, what the person
+	// needs to know to answer: the author, the files, whether a workflow file
+	// is among them. The page draws it under Why.
+	Facts string `json:"facts,omitempty"`
 	// Security is true on a pull request whose review found nothing to change
 	// and that waits for a person's security sign-off: the security check
 	// flagged it, or the review's security perspective handed it to a person.
@@ -811,6 +815,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	stageTrackerKeepUnmergeableOutOfReview(&out, review, pr, red, conflict, terminal)
 	stageTrackerReviewVocabulary(it, review, &out)
 	stageTrackerAskOnlyWhereAllowed(it, &out)
+	stageTrackerApplyHeldCI(it, &out, red, conflict, fixOwed, terminal)
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string

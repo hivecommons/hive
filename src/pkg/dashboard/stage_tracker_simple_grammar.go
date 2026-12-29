@@ -133,7 +133,9 @@ func stageTrackerReviewVocabulary(it StageTrackerItem, review StageTrackerActivi
 // other: "Review · passed" (the review found nothing to change and something
 // is reserved to a person; "Review · filed for help" is that state under its
 // policy's name), "Review · fix pushed" (a person's change request stands and
-// the author has pushed since), and "PR in progress · stuck: needs you". Every other ask the signals produce (a red or conflicting head no
+// the author has pushed since), and "PR in progress · stuck: needs you". The
+// one ask ahead of all of them, "CI · held", is set after this
+// (stageTrackerApplyHeldCI). Every other ask the signals produce (a red or conflicting head no
 // worker is offered again, a gate that parked the head before its review
 // ended, a contributor who went offline) is moved to the stuck state, so a
 // chevron that says work is in progress, waiting or running never carries a
