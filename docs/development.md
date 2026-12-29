@@ -145,8 +145,9 @@ Two flags that appear in CI but are *not* part of the PR gate:
 
 - **`-timeout 2700s`** is used only by the hourly coverage cron
   ([`.github/workflows/coverage-hourly.yml`](../.github/workflows/coverage-hourly.yml)),
-  which runs the suite unsharded. The PR shards are bounded at 10 minutes per
-  test binary (Go's default), applied to a much smaller slice of the suite.
+  which runs the suite unsharded. The PR gate bounds each test binary at 10
+  minutes for the sliced suites and 20 minutes for the `rest` buckets, both set
+  explicitly in `v2-tests.yml`.
 - **`-coverprofile`** is added by each shard to feed a per-package coverage
   report. Coverage is scored, but it is not the required merge gate; a failing
   test is.
