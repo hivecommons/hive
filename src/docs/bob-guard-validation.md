@@ -72,7 +72,7 @@ Caveats when reading it:
 Paste the table and the Bob version on hivecommons/hive#24445. If every row
 passes, a maintainer can drop the "provisional" marker in
 [backend-support-tiers.md](backend-support-tiers.md#bob-and-the-t2-bar). A
-`FAIL` on a bypass case needs a rule added to `src/crux/bobguard` with a
+`FAIL` on a bypass case needs a rule added to `src/crux/cmdguard` (the backend-neutral core the Bob wrapper in `src/crux/bobguard` applies) with a
 matching unit test; a `NOT HONORED` row needs no change.
 
 ## Limits that are by design

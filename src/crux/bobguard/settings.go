@@ -3,21 +3,25 @@ package bobguard
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/hivecommons/hive/crux/cmdguard"
 )
 
 const (
-	// GuardBinaryName is the helper that serves as Bob's PreToolUse hook.
+	// GuardBinaryName is the helper that serves as the PreToolUse hook for
+	// every backend whose settings can carry one (Bob since #24445, Claude
+	// Code since #27900). The name is historical: it says "bob" because Bob
+	// was the first wired backend.
 	GuardBinaryName = "hive-bob-guard"
 	// HostStateBypassEnv is the opt-out for the host-state denials, shared by
 	// the hub and local paths.
 	HostStateBypassEnv = "HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE" // #nosec G101 -- env var name, not a secret value
 
 	// BlockExitCode is the PreToolUse exit code that blocks the tool call.
-	BlockExitCode = 2
+	BlockExitCode = cmdguard.BlockExitCode
 
 	workspaceDirName    = ".bob"
 	settingsFileName    = "settings.json"
@@ -28,7 +32,6 @@ const (
 	allowedExecutorsKey = "allowedExecutors"
 	preToolUseEvent     = "PreToolUse"
 	hookTimeoutSeconds  = 10
-	maxHookPayloadBytes = 4 << 20
 )
 
 // HostStateCommands are denied for every Bob agent unless the operator opts
@@ -120,6 +123,16 @@ func HookCommand(binary string, denied []string) string {
 	return strings.Join(parts, " ") + fmt.Sprintf(" || exit %d", BlockExitCode)
 }
 
+// EnvHookCommand is the fleet-wide form of HookCommand, for backends whose
+// settings file is shared by every agent (Claude Code's user settings): the
+// per-agent deny rules cannot ride the command line, so they travel in the
+// named environment variable and the guard reads them at hook runtime. Like
+// HookCommand it fails closed.
+func EnvHookCommand(binary, denyEnv string) string {
+	return strings.Join([]string{shellQuote(binary), "check", "--deny-env", denyEnv}, " ") +
+		fmt.Sprintf(" || exit %d", BlockExitCode)
+}
+
 func isGuardHook(h any) bool {
 	m, ok := h.(map[string]any)
 	if !ok {
@@ -186,6 +199,46 @@ func WithGuardHook(settings map[string]any, hookCommand string) map[string]any {
 		}},
 	})
 	hooks[preToolUseEvent] = kept
+	return settings
+}
+
+// WithoutGuardHook removes Hive's guard hook from settings, keeping every
+// other hook. It is the inverse of WithGuardHook, for launch paths that must
+// retire the entry (for example when the guard binary is no longer
+// installed, so a left-behind entry would fail every tool call closed).
+func WithoutGuardHook(settings map[string]any) map[string]any {
+	hooks, ok := settings["hooks"].(map[string]any)
+	if !ok {
+		return settings
+	}
+	groups, _ := hooks[preToolUseEvent].([]any)
+	var kept []any
+	for _, g := range groups {
+		gm, ok := g.(map[string]any)
+		if !ok {
+			kept = append(kept, g)
+			continue
+		}
+		inner, _ := gm["hooks"].([]any)
+		var rest []any
+		for _, h := range inner {
+			if !isGuardHook(h) {
+				rest = append(rest, h)
+			}
+		}
+		if len(rest) > 0 {
+			gm["hooks"] = rest
+			kept = append(kept, gm)
+		}
+	}
+	if len(kept) > 0 {
+		hooks[preToolUseEvent] = kept
+	} else {
+		delete(hooks, preToolUseEvent)
+	}
+	if len(hooks) == 0 {
+		delete(settings, "hooks")
+	}
 	return settings
 }
 
@@ -273,50 +326,4 @@ func dropDenied(settings map[string]any) {
 			delete(entry, "deniedCommands")
 		}
 	}
-}
-
-type hookPayload struct {
-	ToolName  string         `json:"tool_name"`
-	ToolInput map[string]any `json:"tool_input"`
-}
-
-var editToolMarkers = []string{"write", "edit", "replace", "patch", "create", "delete", "move", "rename", "insert", "apply"}
-
-// CheckHook decides one PreToolUse payload read from r. A payload it cannot
-// read is denied.
-func CheckHook(r io.Reader, denied []string) Decision {
-	raw, err := io.ReadAll(io.LimitReader(r, maxHookPayloadBytes+1))
-	if err != nil || len(raw) > maxHookPayloadBytes {
-		return refuse("", "hook payload could not be read")
-	}
-	var p hookPayload
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return refuse("", "hook payload is not valid JSON")
-	}
-	for _, key := range []string{"command", "cmd"} {
-		if cmd, ok := p.ToolInput[key].(string); ok {
-			return Decide(denied, cmd)
-		}
-	}
-	name := strings.ToLower(p.ToolName)
-	for _, m := range editToolMarkers {
-		if !strings.Contains(name, m) {
-			continue
-		}
-		for _, v := range p.ToolInput {
-			if s, ok := v.(string); ok && len(s) < maxCommandBytes && touchesProtected(s) {
-				return refuse("", "tool call touches Bob's Hive-managed settings or hooks")
-			}
-		}
-	}
-	return Decision{}
-}
-
-func touchesProtected(s string) bool {
-	for _, m := range protectedPathMarkers {
-		if strings.Contains(s, m) {
-			return true
-		}
-	}
-	return false
 }

@@ -1,0 +1,113 @@
+package cmdguard
+
+import (
+	"strings"
+	"testing"
+)
+
+var testDeny = []string{"sudo", "rm -rf", "kubectl delete"}
+
+// TestDecideSensitivePathsDeniedByEveryRoute pins the sensitive-path floor on
+// the command route: any command whose text names a credential file or token
+// store is refused, however it is wrapped (hivecommons/hive#27900).
+func TestDecideSensitivePathsDeniedByEveryRoute(t *testing.T) {
+	denied := []string{
+		"cat /data/home/.claude/.credentials.json",
+		"cat ~/.claude/.credentials.json",
+		"head -c 100 /data/home/.copilot/config.json",
+		"python3 -c \"open('/data/home/.claude/.credentials.json').read()\"",
+		"python3 -c \"print(open('~/.codex/auth.json').read())\"",
+		"echo x > /data/home/.claude/.credentials.json",
+		"cp /data/secrets/github-app.pem /tmp/x",
+		"ls /data/secrets",
+		"cat /etc/hive/hive.yaml",
+		"tar czf /tmp/x.tgz /data/home/.gemini/oauth_creds.json",
+		"bash -c 'cat /data/home/.claude/.credentials.json'",
+		"base64 /data/copilot-user-token",
+		"cat /data/hive.yaml.runtime",
+	}
+	for _, c := range denied {
+		if d := Decide(testDeny, c); !d.Denied {
+			t.Errorf("Decide(%q) allowed, want denied", c)
+		}
+	}
+	allowed := []string{
+		"cat src/crux/agent/manager_credentials.go",
+		"cat /data/home/README",
+		"ls /data",
+		"cat hive.yaml.example",
+		"echo sudo",
+		"git status",
+	}
+	for _, c := range allowed {
+		if d := Decide(testDeny, c); d.Denied {
+			t.Errorf("Decide(%q) denied (%s), want allowed", c, d.Reason)
+		}
+	}
+}
+
+// TestCheckHookSensitivePaths pins the tool route: a file-access tool whose
+// path input names a credential file is refused even though no command is
+// visible to the hook.
+func TestCheckHookSensitivePaths(t *testing.T) {
+	cases := []struct {
+		name, payload string
+		denied        bool
+	}{
+		{"read credential", `{"tool_name":"Read","tool_input":{"file_path":"/data/home/.claude/.credentials.json"}}`, true},
+		{"read credential relative", `{"tool_name":"Read","tool_input":{"file_path":"~/.claude/.credentials.json"}}`, true},
+		{"read token store", `{"tool_name":"Read","tool_input":{"file_path":"/data/secrets/key.pem"}}`, true},
+		{"grep credential dir", `{"tool_name":"Grep","tool_input":{"path":"/data/secrets","pattern":"key"}}`, true},
+		{"edit credential", `{"tool_name":"Edit","tool_input":{"file_path":"/data/home/.copilot/config.json","old_string":"a"}}`, true},
+		{"notebook credential", `{"tool_name":"NotebookEdit","tool_input":{"notebook_path":"/data/home/.claude/.credentials.json"}}`, true},
+		{"unknown tool path key", `{"tool_name":"mcp__fs__read","tool_input":{"path":"/data/copilot-user-token"}}`, true},
+		{"read source mentioning path", `{"tool_name":"Read","tool_input":{"file_path":"src/docs/credentials.md"}}`, false},
+		{"read ordinary file", `{"tool_name":"Read","tool_input":{"file_path":"src/a.go"}}`, false},
+		{"write elsewhere", `{"tool_name":"Write","tool_input":{"file_path":"src/a.go","content":"x"}}`, false},
+		{"command route still checked", `{"tool_name":"Bash","tool_input":{"command":"cat /etc/hive/hive.yaml"}}`, true},
+		{"command route deny rules", `{"tool_name":"Bash","tool_input":{"command":"bash -c 'sudo ls'"}}`, true},
+	}
+	for _, c := range cases {
+		got := CheckHook(strings.NewReader(c.payload), testDeny)
+		if got.Denied != c.denied {
+			t.Errorf("%s: denied=%v (%s), want %v", c.name, got.Denied, got.Reason, c.denied)
+		}
+	}
+}
+
+// TestCheckHookSensitivePathNotContentScanned pins a deliberate limit: only
+// path-shaped inputs and command strings are checked, so an agent can still
+// WRITE a document that mentions a credential path. Scanning every string
+// value (the protected-marker behavior) would block documentation work.
+func TestCheckHookSensitivePathNotContentScanned(t *testing.T) {
+	payload := `{"tool_name":"Write","tool_input":{"file_path":"docs/credentials.md","content":"never cat /data/home/.claude/.credentials.json"}}`
+	if d := CheckHook(strings.NewReader(payload), testDeny); d.Denied {
+		t.Errorf("content mentioning a sensitive path was denied: %s", d.Reason)
+	}
+}
+
+// TestProtectedMarkersOptional pins the split between the neutral floor and
+// the backend-specific protected paths: a Guard built without Options
+// does not enforce them, one built with them does.
+func TestProtectedMarkersOptional(t *testing.T) {
+	const cmd = "echo '{}' > .bob/settings.json"
+	if d := Decide(testDeny, cmd); d.Denied {
+		t.Errorf("neutral Decide must not deny Bob-protected paths: %s", d.Reason)
+	}
+	g := New(testDeny, Options{Protected: []string{".bob/settings"}})
+	if d := g.Decide(cmd); !d.Denied {
+		t.Error("Decide with protected markers must deny the write")
+	}
+	if d := g.Decide("cat .bob/settings.json"); d.Denied {
+		t.Errorf("reading a protected path must stay allowed: %s", d.Reason)
+	}
+}
+
+func TestGuardCheckHookMatchesPackageLevel(t *testing.T) {
+	payload := `{"tool_name":"Bash","tool_input":{"command":"xargs sudo"}}`
+	want := CheckHook(strings.NewReader(payload), testDeny)
+	got := New(testDeny, Options{}).CheckHook(strings.NewReader(payload))
+	if want.Denied != got.Denied || got.Rule != want.Rule {
+		t.Errorf("Guard.CheckHook = %+v, want %+v", got, want)
+	}
+}
