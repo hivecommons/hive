@@ -539,6 +539,10 @@ type StageTrackerItem struct {
 	// it drops the needs-triage chip and the triage question on a trusted
 	// author's issue (hivecommons/hive#13298).
 	authorTrusted bool
+	// What a pull request row knows about the merge kinds nothing else
+	// states (stage_tracker_merge_kinds.go). Server-side only.
+	forwardMerge, signOffRed, levelGateOnly bool
+	laneMergeKind                           askpolicy.MergeKind
 	// Tier is the author/<tier> admission label without its prefix.
 	Tier string `json:"tier,omitempty"`
 	// Origin is the origin/<source> provenance label without its prefix:

@@ -472,7 +472,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		// alone.
 		f.SharedCIFixRef = stageTrackerBaseRedFixRef(it)
 	}
-	return f
+	return stageTrackerHeldKinds(it, f)
 }
 
 // stageTrackerBaseRedFixRef is the open `[shared-ci]` tracker a base-red

@@ -222,6 +222,7 @@ func wireMeetings(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 		opts.ExecUser = spec
 		opts.ExecHome = quorumHomeDir
 		opts.RuntimeDir = quorumRuntimeDir
+		opts.BeforeStart = waitForQuorumEgress(quorumEgressProxyAddr, logger)
 	}
 	sup, err := newQuorumSupervisor(opts)
 	if err != nil {
