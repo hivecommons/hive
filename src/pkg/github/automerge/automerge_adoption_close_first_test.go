@@ -692,3 +692,68 @@ func TestAdoptionCauseTextPerReason(t *testing.T) {
 		}
 	}
 }
+
+// A close-first close the gate's content layer held (a burst of the same
+// note on another PR inside burst_window) is owed, not refused: a later
+// pass closes the original with its one note while the copy is open.
+func TestAdoptionCloseFirstBurstHoldRetried(t *testing.T) {
+	adoptedLabels := []string{"stage/074-adopted-by-hive", "role/contributor", "author/clanker"}
+	// adoptInBurst is adoptCloseFirst with another original's identical
+	// note written just before the adopting pass.
+	adoptInBurst := func(h *closeFirstHarness, gate *writeback.Gate) {
+		t.Helper()
+		h.observe(adoptPR(7, "aaa"), "check-failing:unit")
+		labels := []string{"stage/072-returned-to-contributor", "role/contributor", "author/clanker"}
+		h.clock.advance(time.Hour)
+		h.api.reset()
+		h.writes = nil
+		other := stageObservation{Owner: "acme", Repo: "widget", Display: "acme/widget", Number: 99, HeadSHA: "aaa", AuthorKind: authorkind.Clanker}
+		item, _ := closeFirstGateItem(other, closeFirstPolicy(), 100)
+		body := AdoptionCloseFirstComment(other, "hive", 100, AdoptReasonGrace, "")
+		if d := gate.AllowedPreview("acme/widget", item, writeback.KindContributorAdopt, body); !d.Allowed {
+			t.Fatalf("priming write refused: %+v", d)
+		}
+		h.observe(adoptPR(7, "aaa", labels...), "check-failing:unit")
+	}
+	t.Run("closes on a later pass once the burst window passed", func(t *testing.T) {
+		h, done := newCloseFirstHarness(t, closeFirstPolicy())
+		defer done()
+		gate := h.installWritebackGate(&closeFirstGateState{})
+		adoptInBurst(h, gate)
+		if len(h.adopt.prEdits) != 0 {
+			t.Fatalf("closed inside the burst: %v", h.adopt.prEdits)
+		}
+		if s := suppressedFor(gate, 7, writeback.KindContributorAdopt); len(s) != 1 || s[0].Reason != writeback.ReasonBurst {
+			t.Fatalf("suppressed = %+v", gate.Recent())
+		}
+		if !h.record().CloseFirstHeld {
+			t.Fatalf("held close not recorded: %+v", h.record())
+		}
+		h.clock.advance(adoptCheckInterval)
+		h.observe(adoptPR(7, "aaa", adoptedLabels...), "check-failing:unit")
+		if len(h.adopt.prEdits) != 1 || h.adopt.prEdits[0] != "7:closed" {
+			t.Fatalf("original not closed on retry: %v", h.adopt.prEdits)
+		}
+		if c := adoptionComments(h.api); len(c) != 1 || !strings.Contains(c[0], "close_first=true") {
+			t.Fatalf("comments: %v", h.api.comments)
+		}
+		if rec := h.record(); !rec.SupersededClosedFirst || rec.CloseFirstHeld || rec.SupersededBy != 90 {
+			t.Fatalf("record = %+v", rec)
+		}
+		// No second note on a later pass.
+		h.clock.advance(adoptCheckInterval)
+		h.sweep()
+		if c := adoptionComments(h.api); len(c) != 1 {
+			t.Fatalf("note posted twice: %v", h.api.comments)
+		}
+	})
+	t.Run("a policy refusal is not retried", func(t *testing.T) {
+		h, done := newCloseFirstHarness(t, closeFirstPolicy())
+		defer done()
+		h.installWritebackGate(&closeFirstGateState{adoptOff: true})
+		h.adoptCloseFirst()
+		if h.record().CloseFirstHeld {
+			t.Fatalf("policy refusal marked as owed: %+v", h.record())
+		}
+	})
+}

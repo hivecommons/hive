@@ -165,7 +165,9 @@ func closeFirstGateItem(obs stageObservation, policy StageLabelPolicy, supersedi
 // A close GitHub refuses leaves the original open with the note (as the
 // merge-time close does); any other close failure leaves the record on
 // the keep-open path, where settleSuperseder closes it when the copy merges.
-// A write-back gate refusal writes nothing and leaves it on that path too.
+// A write-back gate refusal writes nothing and leaves it on that path too,
+// except a content-layer hold (burst, duplicate, rate cap), which marks the
+// close as owed: retryHeldCloseFirst asks again once the copy poll runs.
 func (c *Engine) closeSupersededOriginalFirst(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy, superseding int, reason, forcedBy, fence string, now time.Time) (int, error) {
 	owner, repo, number := obs.Owner, obs.Repo, obs.Number
 	logArgs := []any{"repo", obs.Display, "pr", number, "head", obs.HeadSHA, "superseded_by", superseding, "reason", reason}
@@ -176,13 +178,23 @@ func (c *Engine) closeSupersededOriginalFirst(ctx context.Context, store *stagel
 		return 0, nil
 	}
 	if d := c.writebackAllowed(obs.Display, item, writeback.KindContributorAdopt, body); !d.Allowed {
-		c.info("stage labels: close-first adoption suppressed by the write-back gate; original left open on the keep-open path", append(logArgs, "writeback_reason", d.Reason, "writeback_detail", d.Detail)...)
+		// A content-layer hold (burst, duplicate, rate cap) is "later": the
+		// copy poll in settleSuperseder asks again. A policy refusal is not.
+		held := writeback.IsContentReason(d.Reason)
+		store.MarkCloseFirstHeld(key, held)
+		msg := "stage labels: close-first adoption suppressed by the write-back gate; original left open on the keep-open path"
+		if held {
+			msg = "stage labels: close-first adoption held by the write-back gate; retried on a later pass while the copy is open"
+		}
+		c.info(msg, append(logArgs, "writeback_reason", d.Reason, "writeback_detail", d.Detail)...)
 		return 0, nil
 	}
 	if _, _, err := c.gh.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(body)}); err != nil { // writeback:gated
 		c.warn("stage labels: close-first adoption note failed; original left open on the keep-open path", append(logArgs, "error", err)...)
 		return 0, err
 	}
+	// The note is out: never post it twice, whatever the close does below.
+	store.MarkCloseFirstHeld(key, false)
 	if _, _, err := c.gh.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{hgithub.SupersededLabel}); err != nil { // writeback:gated
 		c.warn("stage labels: close-first adoption label failed", append(logArgs, "label", hgithub.SupersededLabel, "error", err)...)
 	}

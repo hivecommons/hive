@@ -200,6 +200,10 @@ type Record struct {
 	// and the copy that failed, so one original is reopened at most once
 	// per AdoptionReopenWindow.
 	SupersededClosedFirst bool      `json:"superseded_closed_first,omitempty"`
+	// CloseFirstHeld is true while a close-first close is owed: the
+	// write-back gate held it for a content reason (burst, duplicate, rate
+	// cap), so the original is still open and a later pass asks again.
+	CloseFirstHeld bool `json:"close_first_held,omitempty"`
 	AdoptCopyRedHeads     []string  `json:"adopt_copy_red_heads,omitempty"`
 	AdoptReopenedAt       time.Time `json:"adopt_reopened_at,omitempty"`
 	AdoptReopenedFrom     int       `json:"adopt_reopened_from,omitempty"`
@@ -2737,6 +2741,7 @@ func (s *Store) MarkAdopted(key, head string, by int, now time.Time) {
 	}
 	r.AdoptedHead, r.AdoptedBy, r.AdoptedAt, r.AdoptCheckedAt = head, by, now, now
 	r.AdoptMode = AdoptModeSupersede
+	r.CloseFirstHeld = false
 	r.AdoptCopyConflicting = false
 	r.AdoptBlockedHead, r.AdoptBlockedBy, r.AdoptBlockedAt = "", "", time.Time{}
 	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = "", time.Time{}, ""
@@ -3481,7 +3486,21 @@ func (s *Store) MarkSupersededClosedFirst(key string, by int, open bool, now tim
 		r.SupersededAt = now
 	}
 	r.SupersededBy, r.SupersededOpen, r.SupersededClosedFirst = by, open, true
+	r.CloseFirstHeld = false
 	r.AdoptCopyRedHeads = nil
+	s.items[key] = r
+	s.dirty = true
+}
+
+// MarkCloseFirstHeld sets or clears the owed-close flag (CloseFirstHeld).
+func (s *Store) MarkCloseFirstHeld(key string, held bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.CloseFirstHeld == held {
+		return
+	}
+	r.CloseFirstHeld = held
 	s.items[key] = r
 	s.dirty = true
 }

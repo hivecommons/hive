@@ -2226,6 +2226,11 @@ func (c *Engine) settleSuperseder(ctx context.Context, store *stagelabels.Store,
 	case strings.EqualFold(sup.GetState(), "closed"):
 		return c.recoverOrphanedAdoption(ctx, store, key, obs, rec, policy, now)
 	}
+	if rec.CloseFirstHeld && policy.AdoptSupersedeCloseFirst {
+		// The copy is still open and its close-first close was held by the
+		// gate's content layer only: ask again, through the gate.
+		return c.closeSupersededOriginalFirst(ctx, store, key, obs, policy, rec.AdoptedBy, rec.AdoptReason, rec.AdoptForcedBy, rec.AdoptDiffFence, now)
+	}
 	c.settleAdoptionCopyConflict(store, key, obs, rec, sup)
 	return 0, nil
 }
