@@ -14,7 +14,7 @@ that a person is asked.
 | kind | when |
 |---|---|
 | `pr-security` | A security flag stands on a pull request: the Sentinel flag or the sensitive-path decision gate, as soon as it stands, whatever else the head still needs; or the hive's own security review perspective returning "requires a person" on a head that is otherwise ready. Also a pull request whose changed files or reviews the hive could not read at all, so it cannot tell whether the change is security-relevant. |
-| `pr-untrusted-author` | The author is an outside contributor and the pull request is otherwise ready: its review finished with no change request, CI is green, it merges cleanly, it is signed off. An author without write access is this case. A trust hold on the person behind the work (the reporter-trust hold, a self-authorization hold) is this case too and asks as soon as it stands. |
+| `pr-untrusted-author` | The author is an outside contributor and the pull request is otherwise ready: its review finished with no change request, CI is green, it merges cleanly, it is signed off. An author without write access is this case. A trust hold on the person behind the work (the reporter-trust hold, a self-authorization hold) is this case too and asks as soon as it stands. Once a person approved the head, it is not asked again. |
 | `issue-triage` | The issue's triage has not been accepted. |
 | `issue-choice` | The hive proposed options or a recommendation and a choice is owed. A decision that policy reserves to a maintainer (a sign-off waiver, branch protection, repository governance) arrives as a proposal with a recommendation, never as a bare "a person must decide". |
 | `pr-hive-may-not-merge` | The pull request is ready and is of a kind the hive may not merge by itself. The row reads "Ready: the hive may not merge this kind" and offers the merge. |
@@ -190,9 +190,15 @@ request: the base itself proves the failure is shared, so the hive files one
 `[shared-ci]` tracker for it (after the same 30-minute settle) and the pull
 request's wait reads that its base branch is red, naming that tracker.
 
-Opening exactly one fix task for the shared failure, and re-running the check
-on every waiting pull request when the fix merges, is tracked in
-hivecommons/hive#27711.
+The tracker is the one fix task. Checks that fail on the same pull requests
+share one, and a different error in the same check gets its own after the first
+closes. When the fix closes the tracker, or its check passes on the base again,
+the hive re-runs the failed jobs on the waiting pull requests, a few per pass.
+If the fix changed the build files, the hive updates its own pull requests from
+their base instead. See
+[shared-CI tracking issues](operator-reference/sweeps-and-operations.md#shared-ci-tracking-issues-shared_ci_issues)
+and the
+[rerun sweep](operator-reference/sweeps-and-operations.md#shared-ci-rerun-sweep-shared_ci_rerun).
 
 ### Stuck
 
@@ -254,8 +260,13 @@ A row that needs nothing from the owner gives him nothing to read.
 | `· hold`, `· blocked` | Held by a person; waiting on something named. |
 | `Review · passed` | Only on a row that asks. A security icon follows when the ask is a security one. |
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
-| `Claimed · waiting` | Handed out, and no worker has shown up on it yet. Plain `Claimed` means somebody is seen working on it. |
+| `Claimed` | The holder commented, committed or opened a pull request inside the no-output window, or a person claimed it. |
+| `Claimed · waiting` | Handed out, and no worker has shown up on it yet. |
+| `Claimed · starting` | Its worker's session is connected and has shown no comment, commit or pull request yet. |
+| `Claimed · quiet` | The same, for longer than `governor.claims.quiet_after_fraction` (default one third) of the no-output window `governor.claims.no_evidence_release_s`. |
 | `Actionable · releasing` | A claim that showed no work inside its window; the hive is taking it back. |
+| `PR in progress · fixing` | A worker is on it. |
+| `PR in progress · conflicts`, `· draft`, `· fix owed`, `· waiting` | Nobody is on it: it conflicts with its base; its author has not marked it ready; a red check or requested changes need a fix; nothing is known to be owed. The first that applies is shown. |
 | `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed". |
 
 "Passed" and an approval need positive knowledge that the checks on the pull
@@ -271,6 +282,11 @@ this is counted (`passed-without-green-ci`, expected to be zero) and corrected
 in the same pass, in `report` mode too (`passed_needs_green_ci`). An ask the
 rule makes ahead of readiness (a security flag, a trust hold) stays, without
 the word "passed".
+
+The hover of a claim says who holds it, how long ago the holder last showed
+anything (or "none yet") and when the hive takes it back. The hover of a pull
+request in progress says what it owes, who has it or who it is offered to, and
+when the hive takes it over.
 
 Every chevron label, its suffix included, is drawn in the one standard text
 colour of its state (lit or not). Meaning comes from the word, never from a
@@ -338,7 +354,7 @@ All under `decisions.one_rule` in `hive.yaml`. Unset, each has its default.
 
 | setting | default | meaning |
 |---|---|---|
-| `mode` | `report` | `report`: nothing is refused or rewritten; every park the rule would refuse is audited (`one_rule_park_would_refuse`), every row that asks against the rule is counted, and each row carries the rule's answer. `enforce`: the rule decides. `off`: the rule is not consulted. The default is `report` so a first deploy shows what would change before anything does. |
+| `mode` | `report` | `report`: nothing on GitHub is refused or rewritten; every park the rule would refuse is audited (`one_rule_park_would_refuse`). The rows already say what the rule says, in `report` as in `enforce`: an ask has its pill, its buttons and its sentence, a row the rule does not ask about has none, and an item GitHub still parks keeps its ask until the park is lifted. `enforce`: the rule decides. `off`: the rule is not consulted. The default is `report` so a first deploy shows what would change before anything does. |
 | `security_review_asks` | `true` | The security review perspective's "requires a person" is a security flag. Off, it is sent back like any other perspective's. |
 | `send_back_non_security_verdict` | `true` | A perspective other than security asking for a person is sent back as changes requested. |
 | `passed_needs_green_ci` | `true` | A row reads "Review, passed" and offers an approval only when the checks on the pull request's current head are known to be green. Running checks read CI; missing, stale or another head's checks read "checking". Applies in `report` mode too, since it corrects a row that says something untrue. A head the hive read and found no CI on, in a repository that requires none, counts as green. Where the branch policy cannot be read and nothing reports, the row stays "checking": set it to `false` there. |

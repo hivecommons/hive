@@ -292,6 +292,9 @@ type Collector struct {
 	// persistent failure (an unreadable per-UID tree, #19307) is logged once
 	// when it starts and once when it clears, not on every 30s scan.
 	claudeTreeErrs map[string]string
+	// claudeScanStarved is set while the host cannot start the su-exec helper
+	// (isProcessStartFailure). Only the scan goroutine uses it.
+	claudeScanStarved bool
 	// codexScanErr is the last codex rollout scan error logged, and
 	// codexSinceMs the cached codex metering start (codex_scanner.go). Both
 	// are used only by the scan goroutine.
@@ -469,15 +472,17 @@ func (c *Collector) scan() {
 		// Shared tree plus every per-agent ~/.claude/projects: since
 		// hivecommons/hive#17031 each agent's transcripts live under its own
 		// HOME, so the shared path alone would miss every new session.
+		starved := false
 		for _, tree := range ClaudeSessionTrees(c.claudeSessionsDir) {
 			claudeAgg, err := claudeTreeSource{tree: tree}.Scan()
-			c.noteClaudeTreeErr(tree.Dir, err)
+			starved = c.noteClaudeTreeErr(tree.Dir, err) || starved
 			if err != nil {
 				diag.LastClaudeScanError = err.Error()
 			} else {
 				mergeSourceUsage(agg, claudeAgg)
 			}
 		}
+		c.claudeScanStarved = starved
 	}
 
 	if c.copilotSessionsDir != "" {
@@ -620,9 +625,22 @@ func (c *Collector) scan() {
 }
 
 // noteClaudeTreeErr logs a Claude session tree's scan error when it differs
-// from the last one logged for that tree, and logs recovery once. Only the
-// scan goroutine calls it.
-func (c *Collector) noteClaudeTreeErr(dir string, err error) {
+// from the last one logged for that tree, and logs recovery once. It reports
+// whether err is the host refusing to start the helper: that is one host
+// condition, so a stretch of it is one WARN (INFO after that) and not one per
+// tree, which self-reported as unclassified_error_repeated
+// (hivecommons/hive#27850). Only the scan goroutine calls it.
+func (c *Collector) noteClaudeTreeErr(dir string, err error) bool {
+	if isProcessStartFailure(err) {
+		const msg = "claude session scan: host cannot start a process"
+		if !c.claudeScanStarved {
+			c.claudeScanStarved = true
+			c.logger.Warn(msg, "dir", dir, "error", err)
+		} else {
+			c.logger.Info(msg, "dir", dir, "error", err)
+		}
+		return true
+	}
 	if c.claudeTreeErrs == nil {
 		c.claudeTreeErrs = make(map[string]string)
 	}
@@ -632,12 +650,13 @@ func (c *Collector) noteClaudeTreeErr(dir string, err error) {
 			delete(c.claudeTreeErrs, dir)
 			c.logger.Info("claude session scan recovered", "dir", dir)
 		}
-		return
+		return false
 	}
 	if msg := err.Error(); !had || msg != prev {
 		c.claudeTreeErrs[dir] = msg
 		c.logger.Warn("claude session scan failed", "dir", dir, "error", err)
 	}
+	return false
 }
 
 func (c *Collector) Diagnostics() Diagnostics {

@@ -88,6 +88,15 @@ func (h *ContributeWSHub) claimNoEvidenceWindow() time.Duration {
 	return h.server.deps.Config.Governor.Claims.EffectiveNoEvidenceRelease()
 }
 
+// claimQuietAfter is how long a worker's claim may show nothing before its row
+// says "quiet" (governor.claims.quiet_after_fraction of the window above).
+func (h *ContributeWSHub) claimQuietAfter() time.Duration {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return config.ClaimsConfig{}.EffectiveQuietAfter()
+	}
+	return h.server.deps.Config.Governor.Claims.EffectiveQuietAfter()
+}
+
 // claimEvidenceRetry is how long a claim is kept after the forge could not be
 // asked about it: unknown is not a verdict.
 const claimEvidenceRetry = 5 * time.Minute

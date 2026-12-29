@@ -50,11 +50,16 @@ const (
 	ownerStderrLimit = 512
 )
 
-// ownerListScript prints "size mtime path" for every transcript the direct
-// scan's glob patterns would match (<dir>/*/*.jsonl and
-// <dir>/*/subagents/*.jsonl), skipping symlinks. $1 is the tree. It always
-// exits 0: an unmatched glob stays literal and fails the -f test.
-const ownerListScript = `for f in "$1"/*/*.jsonl "$1"/*/subagents/*.jsonl; do [ -f "$f" ] && [ ! -L "$f" ] && stat -c '%s %Y %n' "$f"; done; exit 0`
+// ownerListScript prints "size mtime path" for every transcript in
+// <dir>/*/*.jsonl and <dir>/*/subagents/*.jsonl, skipping symlinked and
+// hidden files. $1 is the tree. The shell picks the directories with builtins
+// only and then execs one find, so a listing never forks: a stat per
+// transcript failed every tree with "Cannot fork" on a host at its process
+// limit (hivecommons/hive#27850).
+const ownerListScript = `root=$1; shift
+for d in "$root"/*/ "$root"/*/subagents/; do [ -d "$d" ] && [ -r "$d" ] && [ -x "$d" ] && set -- "$@" "$d"; done
+[ "$#" -gt 0 ] || exit 0
+exec find "$@" -ignore_readdir_race -maxdepth 1 -type f -name '*.jsonl' ! -name '.*' -printf '%s %Ts %p\n'`
 
 // ownerFile is one transcript in an owner listing.
 type ownerFile struct {
@@ -192,6 +197,13 @@ func ownerHelperErr(spec string, err error, stderr []byte) error {
 		return fmt.Errorf("%s %s: %w", suExecBinary, spec, err)
 	}
 	return fmt.Errorf("%s %s: %w: %s", suExecBinary, spec, err, msg)
+}
+
+// isProcessStartFailure reports whether err is the host refusing to start a
+// process (fork/exec failing with EAGAIN or ENOMEM). It says nothing about
+// the tree being read and clears when the host's load does.
+func isProcessStartFailure(err error) bool {
+	return errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.ENOMEM)
 }
 
 // parseOwnerListing parses ownerListScript output. Malformed lines are
