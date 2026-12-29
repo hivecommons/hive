@@ -70,4 +70,12 @@ func TestAReviewThatPassedReadsPassed(t *testing.T) {
 	if s.Fact != simpleFactPassed || s.Security {
 		t.Fatalf("answered: %+v", s)
 	}
+	// The rule's own stuck state is not a word about the review: the payload
+	// keeps it, so it says what the chevron renders.
+	stuck := StageTrackerSimple{Stage: simpleStageReview, Fact: simpleFactStuckHive,
+		Outcome: &StageTrackerOutcome{State: string(askpolicy.StateStuck)}}
+	stageTrackerSettleReview(&stuck, row(reviewStateHumanDecision, security, asked))
+	if stuck.Fact != simpleFactStuckHive {
+		t.Fatalf("stuck: %+v", stuck)
+	}
 }

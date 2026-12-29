@@ -21,9 +21,9 @@ import (
 //   - the shield is there when a security sign-off is what it waits for.
 //
 // A row that says something else in that place (on hold, blocked, checking,
-// fix pushed, filed for help) is left as it came: its shield is still the one
-// stageTrackerReviewVocabulary set. A change to when the shield shows belongs
-// in both.
+// fix pushed, filed for help, stuck) is left as it came: its shield is still
+// the one stageTrackerReviewVocabulary set. A change to when the shield shows
+// belongs in both.
 //
 // stageTrackerChevronActorOf says whose face is on it, and the page draws it
 // dimmed only while reviewers are still owed and nobody is reviewing.
@@ -49,7 +49,7 @@ func stageTrackerSettleReviews(items []StageTrackerItem) {
 
 func stageTrackerSettleReview(row *StageTrackerSimple, pr StageTrackerItem) {
 	if pr.Kind != "pr" || row.Stage != simpleStageReview || row.parked() || row.Checking ||
-		slices.Contains([]string{simpleFactChecking, simpleFactFixPushed, simpleFactFiledForHelp}, row.Fact) {
+		slices.Contains([]string{simpleFactChecking, simpleFactFixPushed, simpleFactFiledForHelp, simpleFactStuckHive}, row.Fact) {
 		return
 	}
 	review, ci := StageTrackerActivity{}, (*StageTrackerActivity)(nil)
