@@ -387,8 +387,19 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			filtered[why]++
 			continue
 		}
+		// giveBack returns the turn booked above: no worker had it.
+		giveBack := func() {
+			if !hasRec {
+				s.ownDraftTurns().unbook(s.canonicalLaneRepo(repo), row.Number, head, now)
+			} else {
+				h.returnLaneReworkHandout(stagelabels.Key(repo, row.Number), head, now)
+			}
+		}
 		handouts++
 		if !sched.Enqueue("", item) {
+			// Another relay queued the row after inQueue was read. That relay
+			// booked the turn; this one hands out nothing.
+			giveBack()
 			continue
 		}
 		h.rememberFixOwner("", item.Key())
@@ -400,11 +411,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		if !h.fixQueueHolds(item.Key()) {
 			// The dispatch dropped the row (its conflict cleared, its head
 			// moved, it closed): no worker got it.
-			if !hasRec {
-				s.ownDraftTurns().unbook(s.canonicalLaneRepo(repo), row.Number, head, now)
-			} else {
-				h.returnLaneReworkHandout(stagelabels.Key(repo, row.Number), head, now)
-			}
+			giveBack()
 		}
 		if msg != nil {
 			return msg, nil
