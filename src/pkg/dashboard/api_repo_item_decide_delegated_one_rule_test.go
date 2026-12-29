@@ -104,3 +104,24 @@ func TestDialogPlanCarriesNoAtMention(t *testing.T) {
 		t.Fatalf("an empty plan grew fields: %+v", bare)
 	}
 }
+
+// The lane a direction went to is named in the dialog and in the hive's
+// follow-up without an at-mention, for an agent's and for a person's pull
+// request.
+func TestDirectionLaneCarriesNoAtMention(t *testing.T) {
+	for _, tc := range []struct {
+		author string
+		labels []string
+		want   string
+	}{
+		{"sam", []string{"author/clanker"}, "sam's clanker"},
+		{"@sam", []string{"author/clanker"}, "sam's clanker"},
+		{"sam", nil, "sam"},
+		{"@sam", nil, "sam"},
+	} {
+		in := delegatedecision.Input{Kind: delegatedecision.KindPR, Author: tc.author, Labels: tc.labels}
+		if lane, reached := delegatedDirectionLane(in); !reached || lane != tc.want {
+			t.Errorf("author %q labels %v: lane = %q reached %v, want %q", tc.author, tc.labels, lane, reached, tc.want)
+		}
+	}
+}

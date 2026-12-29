@@ -41441,10 +41441,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const tail = authorOnline ? ' The author\'s clanker is online: the adoption comment tells it, politely, that the maintainer took the PR over.' : '';
       return { title: STAGE_TRACKER_ADOPT_LABEL, message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: STAGE_TRACKER_ADOPT_LABEL, danger: true };
     }
+    // Pure: the Reroute confirm. Logins carry no at sign (hivecommons/hive#27736).
     function stageTrackerRerouteConfirm(refs, who, target, tk) {
       const any = !target || target === STAGE_TRACKER_REROUTE_ANY;
-      const toWho = any ? 'any available clanker' : '@' + target + '\'s clanker';
-      const author = tk && tk.author ? '@' + tk.author : 'the author';
+      const toWho = any ? 'any available clanker' : target + '\'s clanker';
+      const author = tk && tk.author ? String(tk.author).replace(/^@/, '') : 'the author';
       return { title: stageTrackerActionLabel('decide:reroute'), message: 'Hand the reviewer\'s requested changes on ' + refs + ' to ' + toWho + ' as ' + who + '? ' + author + ' is told by comment; the target fixes the PR or opens a replacement carrying ' + author + '\'s commits and sign-off. If nobody picks it up within the pickup window the hive falls back to Adopt now.', confirmLabel: 'Reroute' };
     }
     // Pure: a reroute target is "any" or a clanker the row lists as online.
@@ -41452,7 +41453,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const t = String(v || '').replace(/^@/, '').trim();
       if (!t || t === STAGE_TRACKER_REROUTE_ANY) return true;
       const list = tk && Array.isArray(tk.clankers) ? tk.clankers : [];
-      return list.some(c => String(c.login || '').toLowerCase() === t.toLowerCase()) ? true : '@' + t + ' is not online now — pick a listed clanker or "any"';
+      return list.some(c => String(c.login || '').toLowerCase() === t.toLowerCase()) ? true : t + ' is not online now — pick a listed clanker or "any"';
     }
     /* Every menu item goes through runRowAction(action, row): it asks what
        the action needs (in-app dialogs, each skippable per action), marks
