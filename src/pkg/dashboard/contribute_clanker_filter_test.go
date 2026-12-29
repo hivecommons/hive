@@ -82,8 +82,8 @@ console.log('fleet order kept: ' + fleet.map(c => c.id).join(','));
 	}
 }
 
-// The summary at the top of the card counts people and relays, and lists each
-// person with their relay count, most relays first.
+// The summary at the top of the card counts people, relays and busy relays, and
+// lists each person as busy/open relays, most open relays first.
 func TestClankerCardPeopleSummary(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node is required")
@@ -104,7 +104,18 @@ clankerFilter.who = 'j';
 console.log(text(many));
 clankerFilter.allWho = true;
 console.log(text(many));
-console.log((clankerWhoHTML([relay('Alice'), relay('Alice', {in_flight: [{}]})]).match(/title="[^"]*"/) || [''])[0]);
+clankerFilter = {q: '', who: '', status: '', sort: 'oldest', allWho: false};
+const mixed = [
+  relay('Carol', {in_flight: [{}, {}]}),
+  relay('bob', {current_task: {repo: 'o/r', number: 2, kind: 'review'}}),
+  relay('Alice'),
+  relay('Alice')
+];
+console.log(text(mixed));
+console.log((clankerWhoHTML(mixed).match(/<b class="cc-who-zero">\d+<\/b>/g) || []).join(','));
+const pair = clankerWhoHTML([relay('Alice'), relay('Alice', {in_flight: [{}]})]);
+console.log((pair.match(/title="[^"]*"/) || [''])[0]);
+console.log((pair.match(/aria-label="Alice[^"]*"/) || [''])[0]);
 console.log(clankerWhoHTML([{contributor_id: '"><img src=x onerror=1>'}]).includes('<img src=x'));
 `
 	out, err := exec.Command("node", "-e", script).CombinedOutput()
@@ -113,13 +124,16 @@ console.log(clankerWhoHTML([{contributor_id: '"><img src=x onerror=1>'}]).includ
 	}
 	got := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
 	want := []string{
-		"2 people, 3 relays|Alice 2|bob 1|",
-		"1 person, 1 relay|bob 1|",
+		"2 people, 3 relays, 1 busy|Alice 1/2|bob 0/1|",
+		"1 person, 1 relay, 0 busy|bob 0/1|",
 		"",
-		"10 people, 10 relays|a 1|b 1|c 1|d 1|e 1|f 1|g 1|h 1|+2 more|",
-		"10 people, 10 relays|a 1|b 1|c 1|d 1|e 1|f 1|g 1|h 1|j 1|+1 more|",
-		"10 people, 10 relays|a 1|b 1|c 1|d 1|e 1|f 1|g 1|h 1|i 1|j 1|Show fewer|",
+		"10 people, 10 relays, 0 busy|a 0/1|b 0/1|c 0/1|d 0/1|e 0/1|f 0/1|g 0/1|h 0/1|+2 more|",
+		"10 people, 10 relays, 0 busy|a 0/1|b 0/1|c 0/1|d 0/1|e 0/1|f 0/1|g 0/1|h 0/1|j 0/1|+1 more|",
+		"10 people, 10 relays, 0 busy|a 0/1|b 0/1|c 0/1|d 0/1|e 0/1|f 0/1|g 0/1|h 0/1|i 0/1|j 0/1|Show fewer|",
+		"3 people, 4 relays, 2 busy|Alice 0/2|bob 1/1|Carol 1/1|",
+		`<b class="cc-who-zero">0</b>`,
 		`title="Alice: 2 relays open, 1 busy"`,
+		`aria-label="Alice: 2 relays open, 1 busy"`,
 		"false",
 	}
 	if len(got) != len(want) {
@@ -129,6 +143,57 @@ console.log(clankerWhoHTML([{contributor_id: '"><img src=x onerror=1>'}]).includ
 		if got[i] != want[i] {
 			t.Errorf("people summary: got %q, want %q", got[i], want[i])
 		}
+	}
+}
+
+// Busy counts change on the 4-second poll, so the buttons are rewritten under a
+// keyboard user. The focused one keeps its focus.
+func TestClankerCardRewriteKeepsFocus(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is required")
+	}
+	body := opsPageBody(t)
+	script := `
+var clankerFilter = {q: '', who: '', status: '', sort: 'oldest', allWho: false}, CLANKER_WHO_MAX = 1;
+var clankerWhoLast = '', buttons = [];
+var document = {activeElement: null};
+function button(name, value) {
+  return {name: name, value: value,
+    hasAttribute: n => n === name, getAttribute: n => n === name ? value : null,
+    setAttribute() {}, focus() { document.activeElement = this; }};
+}
+const who = {
+  set innerHTML(h) {
+    buttons = [...h.matchAll(/<button type="button" (data-who(?:-more)?)="([^"]*)"/g)].map(m => button(m[1], m[2]));
+    document.activeElement = null;
+  },
+  contains: el => buttons.includes(el),
+  querySelector: () => buttons.find(b => b.name === 'data-who-more'),
+  querySelectorAll: () => buttons.filter(b => b.name === 'data-who')
+};
+document.getElementById = id => id === 'cc-who' ? who : null;
+document.querySelectorAll = s => s === '#cc-who [data-who]' ? who.querySelectorAll() : [];
+` + jsFunc(t, body, "esc") + "\n" +
+		clankerFilterJS(t, body) + jsFunc(t, body, "clankerToolsSync") + `
+const fleet = busy => [{github_username: 'Alice', in_flight: busy ? [{}] : []}, {github_username: 'Alice'}, {github_username: 'bob'}];
+const focused = () => document.activeElement ? document.activeElement.name + '=' + document.activeElement.value : 'none';
+clankerToolsSync(fleet(false));
+for (const [i, b] of [0, 1].entries()) {
+  buttons[b].focus();
+  clankerToolsSync(fleet(i === 0));
+  console.log(focused());
+}
+document.activeElement = null;
+clankerToolsSync(fleet(true));
+console.log(focused());
+`
+	out, err := exec.Command("node", "-e", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("running the card rewrite in node: %v\n%s", err, out)
+	}
+	want := "data-who=alice\ndata-who-more=1\nnone\n"
+	if string(out) != want {
+		t.Errorf("focus after a rewrite: got %q, want %q", out, want)
 	}
 }
 

@@ -157,6 +157,9 @@ type DashboardConfig struct {
 	// StageTracker tunes the Hive activity monitor's server-side payload cache
 	// (hivecommons/hive#12682).
 	StageTracker DashboardStageTrackerConfig `yaml:"stage_tracker,omitempty" json:"stage_tracker,omitempty"`
+	// WorkFlow tunes the Throughput section's "Where the work went" chart
+	// (hivecommons/hive#28087).
+	WorkFlow DashboardWorkFlowConfig `yaml:"work_flow,omitempty" json:"work_flow,omitempty"`
 	// Sessions configures the interactive Sessions terminals (default off).
 	Sessions DashboardSessionsConfig `yaml:"sessions,omitempty" json:"sessions,omitempty"`
 	// EffectiveModels is the minimum sample before a model is ranked (#21606).

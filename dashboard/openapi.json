@@ -41668,6 +41668,494 @@
         }
       }
     },
+    "/api/work-flow": {
+      "get": {
+        "tags": [
+          "History"
+        ],
+        "summary": "Get where the work went",
+        "description": "The issues opened in a window, sorted by source, by outcome and by the last stage reached, from the hive's own records.",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "One of dashboard.work_flow.windows_h; default its first."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Start of a picked range, RFC3339 or YYYY-MM-DD (UTC). Issues opened at this instant are included."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "End of a picked range. An instant is not included; a date takes that whole UTC day. At most 180 days after from."
+          },
+          {
+            "name": "repo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "owner/name; repeat for several. Default all."
+          },
+          {
+            "name": "compare",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Adds the period before, read as it stood at the same age."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "WorkFlow DTO",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "hours": {
+                      "type": "integer"
+                    },
+                    "custom": {
+                      "type": "boolean"
+                    },
+                    "windows": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "watched": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "asked_from": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "asked_to": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "from": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "to": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "as_of": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "complete": {
+                      "type": "boolean",
+                      "description": "False when the issue record starts after asked_from or misses a repository."
+                    },
+                    "ready": {
+                      "type": "boolean"
+                    },
+                    "notes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Equal to the sum of sources[].count and the sum of outcomes[].count."
+                    },
+                    "sources": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "group": {
+                            "type": "string",
+                            "enum": [
+                              "good",
+                              "waiting",
+                              "lost",
+                              "other"
+                            ],
+                            "description": "Outcomes only."
+                          },
+                          "definition": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          },
+                          "median_h": {
+                            "type": "number",
+                            "description": "Merged and closed bands: median hours from opened to closed. Others: median age."
+                          },
+                          "previous": {
+                            "type": "integer",
+                            "description": "The same band one period earlier; omitted when it is not on record."
+                          },
+                          "examples": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "outcomes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "group": {
+                            "type": "string",
+                            "enum": [
+                              "good",
+                              "waiting",
+                              "lost",
+                              "other"
+                            ],
+                            "description": "Outcomes only."
+                          },
+                          "definition": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          },
+                          "median_h": {
+                            "type": "number",
+                            "description": "Merged and closed bands: median hours from opened to closed. Others: median age."
+                          },
+                          "previous": {
+                            "type": "integer",
+                            "description": "The same band one period earlier; omitted when it is not on record."
+                          },
+                          "examples": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "stages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string"
+                          },
+                          "entered": {
+                            "type": "integer"
+                          },
+                          "waiting": {
+                            "type": "integer"
+                          },
+                          "closed": {
+                            "type": "integer"
+                          },
+                          "waiting_examples": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "closed_examples": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "flows": {
+                      "type": "object",
+                      "description": "Issues per source key and outcome key."
+                    },
+                    "source_stages": {
+                      "type": "object",
+                      "description": "The stages of each source key alone."
+                    },
+                    "previous": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "to": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "known": {
+                          "type": "boolean"
+                        },
+                        "outcomes": {
+                          "type": "boolean"
+                        },
+                        "total": {
+                          "type": "integer"
+                        },
+                        "open": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid window, range, repository or band"
+          }
+        }
+      }
+    },
+    "/api/work-flow/items": {
+      "get": {
+        "tags": [
+          "History"
+        ],
+        "summary": "List the issues behind a band",
+        "description": "The issues behind one band of /api/work-flow for the same selection, newest first, at most 200.",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "One of dashboard.work_flow.windows_h; default its first."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Start of a picked range, RFC3339 or YYYY-MM-DD (UTC). Issues opened at this instant are included."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "End of a picked range. An instant is not included; a date takes that whole UTC day. At most 180 days after from."
+          },
+          {
+            "name": "repo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "owner/name; repeat for several. Default all."
+          },
+          {
+            "name": "compare",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Adds the period before, read as it stood at the same age."
+          },
+          {
+            "name": "band",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "all, source:<key>, outcome:<key>, or stage:<n>:waiting|closed|entered."
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Keep one source key's issues."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "WorkFlowItems DTO",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "repo": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "opened_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "closed_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "source": {
+                            "type": "string"
+                          },
+                          "outcome": {
+                            "type": "string"
+                          },
+                          "stage": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid window, range, repository or band"
+          }
+        }
+      }
+    },
     "/api/pr-throughput": {
       "get": {
         "tags": [

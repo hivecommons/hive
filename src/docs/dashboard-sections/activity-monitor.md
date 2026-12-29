@@ -456,6 +456,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   | A review with no usable verdict (`review-gate:*`) | *The review left no verdict the hive can use.* |
   | A filed-for-help park | *Its issue was filed for outside help.* |
   | A contributor-lane refusal | *The hive may not merge this one by itself.* |
+  | The author has the trusted role but no write access on GitHub (`author-permission-missing`), or is outside the org (`fork-non-member`) | *sam has no write access to this repo: approve it to merge.* / *It comes from a fork and sam isn't a member of the org: approve it to merge.* |
   | A change request stands and the author pushed a fix | *A change request stands and the author pushed a fix: look again.* |
   | The contributor went offline | *The contributor is offline and nobody else will fix it.* |
   | A merged pull request replaced it / every part is done | *A merged pull request replaced this one.* / *Every part of it is done: close it?* |
@@ -2026,6 +2027,13 @@ when Prow rejects them ("restricted to collaborators" / "NOT APPROVED") the resp
 Prow's reply stays on the PR, so a later Approve records the decision without posting the two comments again and says so (`commands_skipped: prow-rejects-bot-commands`, and the toast reads *Approval recorded;
 `/lgtm` + `/approve` not posted*).
 A new head carries no answer: pushing to the PR re-asks.
+A person's approval is also checked the way Prow's own plugins would: the approver has write access, re-read at the check, is an OWNERS approver of every changed path and is not the pull request's author.
+An approver Prow's rules do not count is told so plainly — the answer reads *Approval of #N recorded in the hive;
+it changes nothing on GitHub: sam is not an OWNERS approver for src/a.go* — and the row keeps asking for a reviewer Prow's rules count.
+Who approves a path is decided as Prow decides it (every OWNERS file from the path up to the root, `no_parent_owners`, `filters` by pattern, aliases), and a file the hive cannot read with certainty is neither read nor guessed at: the approval is recorded, the action is reported as not applied on GitHub, and the row asks to approve again — a failed action, not a plain refusal naming the approver.
+OWNERS and OWNERS_ALIASES are read on the base branch, so a pull request that edits them does not decide who may approve it.
+With `review.operator_approval_labels.label_write` on — the owner's confirmation that the hive may write Prow's labels itself, off by default — an approver the checks take also ends with `lgtm` and `approved` on the pull request (the toast names them), pinned to the head approved: a head that moved under the write takes them back off, and when they cannot be written the action is recorded as failed and the row asks again.
+A delegated decision never writes them, nor does an approval of a pull request a merge train lands.
 
 The delegated *Let hive decide* path still posts the comments only — it recommends and never clears a sentinel alert — *Close as superseded by…* (a picker listing the other open PRs in the repo, or type `#458` / `owner/repo#458` / a URL;
 then an optional comment, then the sweep's labelled close), *Won't fix…* (a comment naming you, then a not-planned close) and *Give direction…* (your text is recorded as `/hive decision <text>` against the head, so the author agent pushes a new head;
@@ -2521,7 +2529,7 @@ Other reason codes name their own remedy:
 | Reason | Where to check |
 | --- | --- |
 | `untrusted-author-role` | Merger role under ⚙ Security / `dashboard.authorized_users`. |
-| `author-permission-missing` | `auto_merge.trusted_authors.require_github_permission`. |
+| `author-permission-missing` | `auto_merge.trusted_authors.require_github_permission`. Approving the pull request releases it for that head; it is not shown when the contributor lane trusts the author ([#28162](https://github.com/hivecommons/hive/issues/28162)). |
 | `fork-non-member` | The fork author's membership restriction described by the tooltip. |
 | Claim-tier / no-claim / unverified-claim family | The tier under 👥 Contributors. |
 

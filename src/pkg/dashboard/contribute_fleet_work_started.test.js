@@ -28,7 +28,7 @@ const context = {
 };
 const functions = [
   'rel', 'ccIssueURL', 'ccIssueLinkHTML', 'workIsRework', 'workMatchesFilter',
-  'workMatchesScope', 'statusPill', 'renderWork', 'clankerWorkRef',
+  'workMatchesScope', 'workInFilter', 'workInScope', 'statusPill', 'renderWork', 'clankerWorkRef',
   'workRepairLabel', 'clankerInFlightLines', 'clankerReworkDetailLine',
 ];
 const esc = source.slice(source.indexOf('function esc(s)'), source.indexOf('function socialShareAbsolute('));

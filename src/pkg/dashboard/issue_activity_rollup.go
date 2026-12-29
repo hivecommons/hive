@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -46,8 +47,46 @@ type IssueActivityRollup struct {
 	// FetchedAt is the last successful fetch; Repos the repos it covered.
 	FetchedAt time.Time `json:"fetched_at"`
 	Repos     []string  `json:"repos,omitempty"`
+	// Covered is, per lower-cased repository, from when to when the rollup
+	// holds every issue (coverIssueActivity). Unlike Since it survives a page
+	// cap or a gap in the fetches honestly. Missing until the first fetch
+	// that records it.
+	Covered map[string]IssueActivityCoverage `json:"covered,omitempty"`
+	// JourneySince is from when on every issue's Merged and Stage are stamped;
+	// before it they may be missing. Zero until the first stamp.
+	JourneySince time.Time `json:"journey_since,omitzero"`
 	// Issues is keyed by ghpkg.IssueActivityKey.
 	Issues map[string]ghpkg.IssueActivity `json:"issues"`
+}
+
+// IssueActivityCoverage is one repository's complete stretch: every issue
+// opened or closed in [Since, At] is in the rollup.
+type IssueActivityCoverage struct {
+	Since time.Time `json:"since"`
+	At    time.Time `json:"at"`
+}
+
+// coverIssueActivity extends each listed repository's coverage by a listing
+// started at now. A listing that reaches back to the previous one continues
+// it; one that does not leaves a gap, so coverage starts again at the listing.
+// A repository no longer configured is dropped; one whose fetch failed keeps
+// what it had.
+func coverIssueActivity(prev map[string]IssueActivityCoverage, listings []ghpkg.IssueActivityListing, configured []string, now time.Time) map[string]IssueActivityCoverage {
+	out := map[string]IssueActivityCoverage{}
+	for _, repo := range configured {
+		if c, ok := prev[strings.ToLower(repo)]; ok {
+			out[strings.ToLower(repo)] = c
+		}
+	}
+	for _, l := range listings {
+		key := strings.ToLower(l.Repo)
+		next := IssueActivityCoverage{Since: l.CompleteSince.UTC(), At: now.UTC()}
+		if c, ok := out[key]; ok && !l.CompleteSince.After(c.At) && c.Since.Before(next.Since) {
+			next.Since = c.Since
+		}
+		out[key] = next
+	}
+	return out
 }
 
 // loadIssueActivityRollup reads the rollup at path; a missing or unreadable
@@ -80,7 +119,12 @@ func mergeIssueActivity(r IssueActivityRollup, fetched []ghpkg.IssueActivity, re
 		r.Since = coverage
 	}
 	for _, a := range fetched {
-		r.Issues[ghpkg.IssueActivityKey(a.Repo, a.Number)] = a
+		key := ghpkg.IssueActivityKey(a.Repo, a.Number)
+		// GitHub does not know the hive's own stamps: a re-read keeps them.
+		if prev, ok := r.Issues[key]; ok {
+			a.Merged, a.Stage = prev.Merged, prev.Stage
+		}
+		r.Issues[key] = a
 	}
 	cutoff := now.Add(-issueActivityRetention)
 	for k, a := range r.Issues {
@@ -134,27 +178,72 @@ func (mc *MetricsCollector) collectIssueActivity(ctx context.Context) {
 	since := now.Add(-issueActivityLookback)
 	var fetched []ghpkg.IssueActivity
 	var covered []string
+	var listings []ghpkg.IssueActivityListing
 	for i, repo := range repos {
 		if i > 0 && !mc.pauseBetweenRepos(ctx) {
 			break
 		}
-		got, err := gh.IssueActivitySince(ctx, repo, since)
+		got, err := gh.ListIssueActivity(ctx, repo, since)
 		if err != nil {
 			mc.logger.Warn("issue activity fetch skipped", "repo", repo, "error", err)
 			continue
 		}
-		fetched = append(fetched, got...)
+		fetched = append(fetched, got.Issues...)
+		listings = append(listings, got)
 		covered = append(covered, repo)
 	}
 	if len(covered) == 0 {
 		return
 	}
 	r := mergeIssueActivity(loadIssueActivityRollup(path), fetched, covered, now)
+	r.Covered = coverIssueActivity(r.Covered, listings, repos, now)
+	mc.stampIssueJourneys(&r, now)
 	if err := saveIssueActivityRollup(path, r); err != nil {
 		mc.logger.Warn("issue activity rollup not saved", "path", path, "error", err)
 		return
 	}
 	mc.logger.Info("issue activity rollup refreshed", "repos", len(covered), "fetched", len(fetched), "known", len(r.Issues))
+}
+
+// issueJourney is what the hive's shorter-lived records say about one issue.
+type issueJourney func(a ghpkg.IssueActivity) (merged bool, stage string)
+
+// SetIssueJourneyProvider lets the collector stamp each issue with whether a
+// merged pull request worked on it and how far it came, while the records that
+// know are still there (hivecommons/hive#28087). fn is asked once per pass.
+func (mc *MetricsCollector) SetIssueJourneyProvider(fn func() issueJourney) {
+	if mc == nil {
+		return
+	}
+	mc.scopeMu.Lock()
+	defer mc.scopeMu.Unlock()
+	mc.issueJourneyFn = fn
+}
+
+// stampIssueJourneys stamps every issue the short-lived records may still
+// know. A stamp is only ever added to: a record that has since forgotten the
+// issue takes nothing away.
+func (mc *MetricsCollector) stampIssueJourneys(r *IssueActivityRollup, now time.Time) {
+	mc.scopeMu.RLock()
+	provider := mc.issueJourneyFn
+	mc.scopeMu.RUnlock()
+	if provider == nil {
+		return
+	}
+	journey := provider()
+	reach := now.Add(-ghpkg.IssuePRHistoryRetention())
+	for key, a := range r.Issues {
+		if !a.ClosedAt.IsZero() && a.ClosedAt.Before(reach) {
+			continue
+		}
+		merged, stage := journey(a)
+		a.Merged = a.Merged || merged
+		a.Stage = workFlowFurther(a.Stage, stage)
+		r.Issues[key] = a
+	}
+	if r.JourneySince.IsZero() {
+		r.JourneySince = reach.UTC()
+	}
 }
 
 func (mc *MetricsCollector) issueActivityPath() string {
