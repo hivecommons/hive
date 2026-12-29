@@ -2462,12 +2462,14 @@ and does not run review turns, although the agent's `role` is `reviewer`.
 kick: pull requests that are escalated, authored by the hive, and carry none of
 `reviewer-passed`, `reviewer-recommend-close` or `reviewer-handoff`, oldest
 first. `GET /api/contribute/role-work?role=adjudicator` lists them.
-`offerable_total` is the lane's demand and the number to size a pool on: every
+`offerable_total` is the lane's whole demand: every
 pull request waiting for a farm adjudicator, including the ones another
 adjudicator holds a claim on at that moment (each still needs the worker that
 holds it) but not the ones a fixing lane, a relay, the hive's own fixer or a
 reviewer holds — those are withheld as `in_flight` under "One pull request,
-one worker" below. It is a count of lane items, not a match on board text.
+one worker" below. To size a pool, take the adjudicators holding a claim plus
+the offers nobody holds; adding `offerable_total` to the busy workers counts the
+held ones twice. It is a count of lane items, not a match on board text.
 `lane_total` adds the withheld rows.
 
 After a restart the lane is empty, with a `reason` that says so, until the

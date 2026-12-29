@@ -526,6 +526,15 @@ def lane_depth(lane, board_total, now):
     return depth
 
 
+# The largest page the role-work route serves. offerable_total counts the whole
+# lane, so claims must be read from as much of it as the route will list.
+LANE_PAGE_LIMIT = 200
+
+
+def lane_path(role):
+    return "/api/contribute/role-work?role=%s&limit=%d" % (role, LANE_PAGE_LIMIT)
+
+
 def claimed_items(lane, now):
     """How many listed items a worker holds right now. The reviewer lane keeps
     them in its listing, and in offerable_total, so their holder can renew."""
@@ -645,12 +654,12 @@ def sense(now=None):
         if role in (ROLE_REVIEWER, ROLE_SCANNER, ROLE_ADJUDICATOR):
             continue
         try:
-            lane = hive_get("/api/contribute/role-work?role=%s" % role)
+            lane = hive_get(lane_path(role))
             # The same read rule as reviewer and scanner: the listing must be
             # fresh and its depth plausible for this board, or the role is
-            # held. The depth sized on is the offerable one - what a worker
-            # can claim now - not the raw lane size: "total" also counts
-            # withheld rows, which no worker can ever claim.
+            # held. The depth sized on is what waits for a worker: the
+            # offerable count less the items a worker already holds. "total"
+            # also counts withheld rows, which no worker can ever claim.
             lanes[role] = waiting_depth(lane, board_total, now)
         except urllib.error.HTTPError as exc:
             if exc.code in LANE_REFUSED_STATUSES:
@@ -674,7 +683,7 @@ def sense(now=None):
         if role not in ROLES:
             continue
         try:
-            lane = hive_get("/api/contribute/role-work?role=%s" % role)
+            lane = hive_get(lane_path(role))
             if role == ROLE_ADJUDICATOR and lane.get("lane") != ADJUDICATION_LANE_KIND:
                 # Not the adjudication lane: its depth is another pool's work.
                 # No measurable demand, so the pool sits at its floor.

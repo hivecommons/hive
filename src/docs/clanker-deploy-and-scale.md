@@ -282,8 +282,9 @@ A layout that works: one Deployment per role, one worker per pod.
 
 ### Autoscaling
 
-Size a role on the lane's `offerable_total` (the items a worker can take now),
-never on the size of the backlog. See
+Size a role on its busy workers plus the lane's unclaimed offers, never on the
+size of the backlog. The unclaimed offers are `offerable_total` less the listed
+items with a live claim (`claimed_by` set, `claim_expires_at` ahead). See
 [Work lanes](clanker-hive-agent-roles.md#work-lanes-what-a-role-may-take).
 
 **One scaler per Deployment.** If two scalers own the same Deployment (for
@@ -296,9 +297,10 @@ kubectl get scaledobject,hpa -n <namespace>
 
 The repository ships a Clanker autoscaler with its manifests and a reference
 page: see [Clanker autoscaler](clanker-autoscaler.md). It runs as one pod next
-to the workers and sizes each role's Deployment from its lane's
-`offerable_total` plus the role's workers holding a live claim (busy + the
-offered share, so a pool never shrinks under in-flight work), clamped to a
+to the workers and sizes each role's Deployment from the
+role's workers holding a live claim plus its lane's unclaimed offers (busy + the
+share still waiting, so a pool never shrinks under in-flight work and never
+counts a held item twice), clamped to a
 `<ROLE>_MIN` and `<ROLE>_MAX` replica count per
 role (for example `REVIEWER_MIN`, `SCANNER_MAX`). If you run it, it is the one
 scaler for every Deployment it manages.

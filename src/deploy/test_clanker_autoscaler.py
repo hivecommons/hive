@@ -680,6 +680,20 @@ class Utilisation(Harness):
             self.assertEqual(sig["offerable"]["reviewer"], expected)
             self.assertEqual(self.mod.want_for("reviewer", sig)[0], 4 + expected, "busy plus the unclaimed offers")
 
+    def test_claims_are_read_from_the_largest_page(self):
+        asked = []
+        hive = self.hive()
+
+        def record(path):
+            asked.append(path)
+            return hive(path)
+
+        self.sense(record)
+        lanes = [p for p in asked if "role-work" in p]
+        self.assertTrue(lanes)
+        for path in lanes:
+            self.assertTrue(path.endswith("&limit=200"), path)
+
     def test_reviewer_line_names_why_the_lane_withholds(self):
         hive = self.hive(reviewer=(0, 1), reviewer_lane=0)
         hive.lanes["reviewer"]["withheld"] = [

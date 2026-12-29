@@ -99,10 +99,9 @@ busy, sizing on its lane alone. The roster is role-wide, so the busy term
 counts workers of the role wherever they run, bounded by the role's max.
 
 For reviewer and scanner the lane is the demand figure for the offered share:
-it counts what a worker can claim right now, with in-flight claims already
-withheld. The same is true
+it counts what waits for a worker right now. The same is true
 of every other role's lane: the depth sized on is the lane's `offerable_total`
-— what the dispatcher would hand out — never the raw `total`, which also
+less the listed items a worker already holds, never the raw `total`, which also
 counts withheld rows no worker can claim. For
 reviewer and scanner, with `LANE_STAGE_TAKE_MAX=1` (the script default), a board that shows more waiting
 work than the lane offers widens the figure to the larger of the two; the
@@ -177,7 +176,11 @@ workers of a role the hive will not serve a lane for can never claim it.
 **Items a worker already holds are not counted twice.** The reviewer lane keeps
 a claimed head in its listing, and in `offerable_total`, so the holder can renew
 it. The autoscaler subtracts items with a live claim, because their holders are
-already counted as busy workers. The board's review-pending count is printed and
+already counted as busy workers. It reads up to 200 lane items, the largest page
+the hive serves; claims beyond that are not subtracted. The reviewer's log line
+names the difference, for example `4 more offered but already claimed`, and why
+the lane holds the other heads back, for example
+`lane withholds review_checks_running=8, review_settled=3`. The board's review-pending count is printed and
 not used: it includes heads whose checks still run and heads that are already
 reviewed, and no worker can claim those.
 
