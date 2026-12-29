@@ -30,6 +30,7 @@
 REVIEW_TURN_NO_LOGIN="review-turn-has-no-github-login"
 REVIEW_TURN_BROKER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/clanker-broker.js"
 REVIEW_TURN_BROKER_WAIT_TENTHS=100
+REVIEW_TURN_PROBE_TIMEOUT_SEC=60
 REVIEW_TURN_BROKER_PID=""
 REVIEW_TURN_BROKER_PORT=""
 
@@ -48,7 +49,9 @@ review_turn_scopes() {
 }
 
 # review_turn_token_ok - what a review turn is given must exist and be unable
-# to write, as far as GitHub tells. There is no fallback to the worker's login.
+# to write. GitHub reports the scopes of every token but a fine-grained one, so
+# only that kind is taken on the operator's word: any other token without an
+# answer is refused. There is no fallback to the worker's login.
 review_turn_token_ok() {
   local scopes scope
   if [[ -z "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
@@ -63,8 +66,12 @@ review_turn_token_ok() {
     return 1
   fi
   if ! scopes="$(review_turn_scopes "$HIVE_REVIEW_TURN_TOKEN_FILE")"; then
-    echo "review-turn: GitHub did not say what the token in HIVE_REVIEW_TURN_TOKEN_FILE may do (a fine-grained token never says); using it as the read-only token it is set as" >&2
-    return 0
+    if [[ "$(tr -d '\r\n' <"$HIVE_REVIEW_TURN_TOKEN_FILE")" == github_pat_* ]]; then
+      echo "review-turn: the token in HIVE_REVIEW_TURN_TOKEN_FILE is fine-grained, and GitHub does not say what those may do; using it as the read-only token it is set as" >&2
+      return 0
+    fi
+    echo "review-turn: GitHub did not say what the token in HIVE_REVIEW_TURN_TOKEN_FILE may do, so it may be able to write; not using it. Try again when GitHub answers, or unset the variable to use the read-only broker" >&2
+    return 1
   fi
   while IFS= read -r scope; do
     case "$scope" in
@@ -80,16 +87,30 @@ review_turn_token_ok() {
 # review_turn_ready - whether this machine can start a review turn at all.
 review_turn_ready() { review_turn_git_ok && review_turn_token_ok; }
 
-# review_turn_backend_warning <agent-bin> - Copilot can sign in to its model
-# through the GitHub login a review turn does not get. Say what it needs.
-review_turn_backend_warning() {
-  [[ "$(basename "${1:-}")" == copilot* && -z "${COPILOT_GITHUB_TOKEN:-}" && ! -s /data/copilot-token-pat ]] || return 0
-  echo "WARNING: a review turn does not get GITHUB_TOKEN, GH_TOKEN or the worker's gh login, so Copilot cannot sign in with them. Set COPILOT_GITHUB_TOKEN to a fine-grained token with only the 'Copilot Requests' permission, or run 'copilot login' once as this user. Without either, every review turn fails at sign-in."
+# review_turn_backend_ready <agent-bin> - whether the backend can sign in to its
+# model from a review turn. Copilot can use the GitHub login a review turn does
+# not get, so without a token of its own it is asked one small question here,
+# in the turn's environment (call it after review_turn_env): with no login it
+# exits non-zero at once.
+review_turn_backend_ready() {
+  local bin="${1:-}" pid watchdog rc=0
+  [[ "$(basename "$bin")" == copilot* && -z "${COPILOT_GITHUB_TOKEN:-}" && ! -s /data/copilot-token-pat ]] || return 0
+  "$bin" -p 'Reply with OK.' </dev/null >/dev/null 2>&1 &
+  pid=$!
+  (sleep "$REVIEW_TURN_PROBE_TIMEOUT_SEC" && kill -KILL "$pid") >/dev/null 2>&1 &
+  watchdog=$!
+  wait "$pid" 2>/dev/null || rc=$?
+  kill "$watchdog" 2>/dev/null || true
+  [[ "$rc" != 0 ]] || return 0
+  echo "review-turn: Copilot cannot sign in from a review turn, which does not get GITHUB_TOKEN, GH_TOKEN or the worker's gh login. Set COPILOT_GITHUB_TOKEN to a fine-grained token with only the 'Copilot Requests' permission, or run 'copilot login' once as this user" >&2
+  return 1
 }
 
 # review_turn_broker_start <dir> <owner/repo> <worker-token-file> - run the
 # read-only broker for one turn. Sets REVIEW_TURN_BROKER_PID and _PORT, and
-# leaves the turn's key for it in <dir>/key.
+# leaves the turn's key for it in <dir>/key, and as a header line for curl in
+# <dir>/header. The key must stay out of every URL and command line: any local
+# user can read those with ps.
 review_turn_broker_start() {
   local dir="$1" repo="$2" token_file="$3" tenths=0 api="" git_url="" proxy no_proxy_hosts=""
   if [[ -n "${GH_HOST:-}" && "$GH_HOST" != "github.com" ]]; then
@@ -102,7 +123,8 @@ review_turn_broker_start() {
   rm -rf "$dir"
   (
     umask 077
-    mkdir -p "$dir" && od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$dir/key" && : >"$dir/log"
+    mkdir -p "$dir" && od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$dir/key" &&
+      printf 'Authorization: Bearer %s\n' "$(cat "$dir/key")" >"$dir/header" && : >"$dir/log"
   ) || return 1
   [[ -s "$dir/key" ]] || return 1
   env -u HIVE_REVIEWER_TOKEN -u HIVE_BROKER_HIVE_TOKEN -u HIVE_BROKER_GITHUB_TOKEN \
@@ -196,18 +218,19 @@ _review_turn_git_file() {
 # and token. <broker-dir> names the broker started for the turn; the caller
 # passes it whenever no read-only token is set.
 review_turn_env() {
-  local dir="$1" broker_dir="${2:-}" repo="${3:-}" token="$REVIEW_TURN_NO_LOGIN" host hosts="github.com"
+  local dir="$1" broker_dir="${2:-}" repo="${3:-}" broker_url="" token="$REVIEW_TURN_NO_LOGIN" host hosts="github.com"
   review_turn_git_ok || return 1
   if [[ -n "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
     [[ -s "$HIVE_REVIEW_TURN_TOKEN_FILE" && -r "$HIVE_REVIEW_TURN_TOKEN_FILE" ]] || return 1
     export HIVE_REVIEWER_TOKEN_FILE="$HIVE_REVIEW_TURN_TOKEN_FILE"
   else
     # Nothing to read or deliver with: refuse, never name the worker's token.
-    [[ -s "$broker_dir/key" && -n "$REVIEW_TURN_BROKER_PORT" ]] || return 1
+    [[ -s "$broker_dir/key" && -s "$broker_dir/header" && -n "$REVIEW_TURN_BROKER_PORT" ]] || return 1
+    broker_url="http://127.0.0.1:$REVIEW_TURN_BROKER_PORT"
     export HIVE_REVIEWER_TOKEN_FILE="$broker_dir/key"
-    export HIVE_URL="http://127.0.0.1:$REVIEW_TURN_BROKER_PORT/hive"
-    HIVE_REVIEW_GITHUB_API="http://review:$(cat "$broker_dir/key")@127.0.0.1:$REVIEW_TURN_BROKER_PORT/github"
-    export HIVE_REVIEW_GITHUB_API
+    export HIVE_URL="$broker_url/hive"
+    export HIVE_REVIEW_GITHUB_API="$broker_url/github"
+    export HIVE_REVIEW_GITHUB_HEADER="$broker_dir/header"
     # curl must reach the broker itself, whatever proxy the turn uses.
     export NO_PROXY="127.0.0.1${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1${no_proxy:+,$no_proxy}"
   fi
@@ -268,11 +291,12 @@ review_turn_env() {
       # one can be read. Its name ends in .git here: a rule matches a prefix,
       # and a bare name would also match a sibling such as <repo>-docs.
       for key in "https://$host/$repo.git" "git@$host:$repo.git" "ssh://git@$host/$repo.git"; do
-        _review_turn_git_config \
-          "url.http://review:$(cat "$broker_dir/key")@127.0.0.1:$REVIEW_TURN_BROKER_PORT/git/$repo.git.insteadOf" "$key"
+        _review_turn_git_config "url.$broker_url/git/$repo.git.insteadOf" "$key"
       done
     fi
   done
+  # From the environment, so the key is in no URL git passes to its helpers.
+  [[ -z "$broker_url" ]] || _review_turn_git_config "http.$broker_url/.extraheader" "$(cat "$broker_dir/header")"
 }
 
 # review_turn_prompt_note [<owner/repo>] - what the agent is told about its
@@ -294,7 +318,7 @@ No GitHub login in this turn (this overrides any instruction above about gh):
 - The hive commands named above work unchanged.
 - The repository under review can be read, also when it is private:
     git clone https://github.com/${1:-<owner>/<repo>}.git     (keep the .git)
-    curl -sS "\$HIVE_REVIEW_GITHUB_API/repos/${1:-<owner>/<repo>}/..."
+    curl -sS -H @"\$HIVE_REVIEW_GITHUB_HEADER" "\$HIVE_REVIEW_GITHUB_API/repos/${1:-<owner>/<repo>}/..."
 - Any other public repository can be cloned without a login.
 - If the review needs something you cannot read, say so in the review; do not
   work around it.

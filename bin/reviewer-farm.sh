@@ -1279,6 +1279,29 @@ read_scanner_turn_outcome() {
 # reviewer turn's credentials.
 review_turn_dir() { printf '%s/review-turn/%s' "$STATE" "${1:-worker}"; }
 
+# review_turn_check <worker-id> - whether a reviewer turn could start here and
+# sign in to its model: asked before any pull request is claimed. Builds the
+# turn's environment once, for no repository, and removes it again.
+review_turn_check() {
+  local dir broker_dir="" rc=0
+  dir="$(review_turn_dir "$1")"
+  review_turn_ready || return 1
+  if [[ -z "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
+    broker_dir="$dir-broker"
+    review_turn_broker_start "$broker_dir" hive/startup-check "$(turn_token_file "$1")" || rc=1
+  fi
+  if [[ "$rc" == 0 && -z "${HIVE_REVIEWER_FARM_AGENT_CMD:-}" ]]; then
+    (
+      unset HIVE_REVIEWER_TOKEN HIVE_SCANNER_TOKEN HIVE_SCANNER_TOKEN_FILE
+      review_turn_env "$dir" "$broker_dir" hive/startup-check || exit 1
+      review_turn_backend_ready "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}"
+    ) || rc=1
+  fi
+  rm -rf "$dir" "$STATE/turn-token-$1"
+  [[ -z "$broker_dir" ]] || review_turn_broker_stop "$broker_dir"
+  return "$rc"
+}
+
 # turn_token_file <worker-id> prints the file a review turn's broker reads the
 # worker's token from: the worker's own token file, or, when the worker was
 # given the token itself, a private copy under the state directory (removed in
@@ -2007,7 +2030,7 @@ hand_over_to_lane_worker() {
 }
 
 run_worker() {
-  local id="$1" once="${2:-}" backend_warning=""
+  local id="$1" once="${2:-}"
   FARM_WORKER_ONCE="$once"
   WORKER_ID="$id"
   WORKER_PID_FILE="$PID_DIR/worker-$id.pid"
@@ -2032,16 +2055,10 @@ run_worker() {
   if [[ "$ROLE" == "reviewer" ]] && ! clanker_broker_enabled; then
     # A worker that was killed can have left its last turn's broker running.
     review_turn_broker_stop "$(review_turn_dir "$id")-broker"
-    review_turn_ready || exit 78
+    review_turn_check "$id" || exit 78
     if [[ -z "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
-      # Start the broker once now, so a setting it refuses is found before a
-      # pull request is claimed.
-      review_turn_broker_start "$(review_turn_dir "$id")-broker" hive/startup-check "$(turn_token_file "$id")" || exit 78
-      review_turn_broker_stop "$(review_turn_dir "$id")-broker"
       log "WARNING: no read-only token is set (HIVE_REVIEW_TURN_TOKEN_FILE). Review turns read and deliver through a read-only broker instead, and gh has no login in them"
     fi
-    backend_warning="$(review_turn_backend_warning "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}")"
-    [[ -z "$backend_warning" ]] || log "$backend_warning"
   fi
   # The worker is visible to the hive for its whole life, not only while it
   # holds a claim: hive-review-verdict.sh refreshes this same instance after a
@@ -2160,7 +2177,7 @@ start_farm() {
   # A worker refuses this too, but inside its tmux session, where this start
   # would still report success. It is reviewer-only there as here; `start`
   # itself admits only the reviewer and scanner roles.
-  [[ "$ROLE" != "reviewer" ]] || clanker_broker_enabled || review_turn_ready || exit 78
+  [[ "$ROLE" != "reviewer" ]] || clanker_broker_enabled || review_turn_check start || exit 78
   # A live farm cannot change role. The workers already running carry their
   # role in the tmux spawn command (worker_spawn_command), so `start --role
   # scanner` over a running reviewer farm would spawn nothing — every session

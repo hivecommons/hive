@@ -100,8 +100,9 @@ runs for each turn. To give them a read-only login for `gh` instead, set
 `HIVE_REVIEW_TURN_TOKEN_FILE` in `reviewer-farm.env`
 ([what a reviewer turn can do on
 GitHub](clanker-hive-agent-roles.md#what-a-reviewer-turn-can-do-on-github), which
-also says what a Copilot reviewer needs). The reviewer farm needs `node` and git
-2.32 or newer, and refuses to start without them.
+also says what a Copilot reviewer needs). The reviewer farm needs git 2.32 or
+newer, and `node` unless that variable is set, and refuses to start without
+them.
 
 **4. Check that the hive admits you, then start one worker of each.**
 

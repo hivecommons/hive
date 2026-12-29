@@ -284,6 +284,8 @@ the [brokered scanner worker](#the-brokered-scanner-worker), or `relay` for the
 brokered contributor relay's task pod), `HIVE_BROKER_RELAY_URL` (relay role only,
 required: the relay's task API, e.g. `http://127.0.0.1:8388`; the broker refuses to
 start without it),
+`HIVE_BROKER_TASK_KEY` (a key every request must present; unset in a pod, set by a
+[reviewer farm](clanker-hive-agent-roles.md#what-a-reviewer-turn-can-do-on-github) for the broker it runs itself),
 `HIVE_BROKER_PUSH_PREFIX` (scanner only), `HIVE_BROKER_LISTEN_HOST` / `HIVE_BROKER_LISTEN_PORT`
 (`0.0.0.0:8377`), `HIVE_BROKER_HIVE_URL`, `HIVE_BROKER_MODEL_URL`,
 `HIVE_BROKER_MODEL_AUTH`, `HIVE_BROKER_GITHUB_API_URL`
