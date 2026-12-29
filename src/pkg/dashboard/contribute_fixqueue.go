@@ -819,7 +819,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		if _, quotaHeld := h.contributorQuotaHoldActive(identityOf(c), time.Now()); quotaHeld {
 			continue
 		}
-		if target == nil || pong.After(targetPong) {
+		if target == nil || h.betterFixTarget(c, target, pong.After(targetPong)) {
 			target, targetPong = c, pong
 		}
 	}
@@ -924,6 +924,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 			// A relay handed a fix outside a `ready` is busy now: it no
 			// longer waits for a turn in the round-robin.
 			h.rotationRelayForget(target)
+			h.logPushedFix(target, msg)
 		}
 		if first == nil {
 			first = &msg

@@ -274,6 +274,12 @@ type Facts struct {
 	BranchPushedNoPR bool
 	// HasOpenPR: an open pull request covers the issue; the issue follows it.
 	HasOpenPR bool
+	// OwnOpenPR is the number of the hive's own open pull request that closes
+	// the issue, 0 for none. The question, or whatever the hive could not
+	// move, belongs on that pull request: the issue neither asks for a choice
+	// nor counts as stuck beside it. It never answers a triage ask or a plain
+	// wait for the owner.
+	OwnOpenPR int
 
 	// --- both ---
 

@@ -2178,6 +2178,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				continue
 			}
 		}
+		blockedFor := assignGateBlockedTTL
 		reason, err := h.assignGateRefusal(gateCtx, cand.repoFull, cand.number, cand.ref)
 		if err == nil && reason == "" {
 			// An ended hive task's draft is unfinished work, not fresh work
@@ -2207,6 +2208,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				reason = unfinishedDraftTakeoverReason(*draft)
 			default:
 				reason = unfinishedDraftFreshReason(*draft)
+				if !draft.QuietAt.IsZero() {
+					// Not refused any longer than the draft is too fresh.
+					blockedFor = min(blockedFor, max(time.Until(draft.QuietAt), 0))
+				}
 			}
 		}
 		if errors.Is(err, ghpkg.ErrNoGitHubClient) {
@@ -2228,7 +2233,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				"repo", cand.repoFull, "number", cand.number, "error", err)
 			continue
 		}
-		h.markAssignBlocked(cand.ref.Key(), time.Now(), assignGateBlockedTTL, reason)
+		h.markAssignBlocked(cand.ref.Key(), time.Now(), blockedFor, reason)
 		if liveGateFirst == "" {
 			liveGateFirst = reason
 		}

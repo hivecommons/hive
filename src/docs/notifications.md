@@ -712,6 +712,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).UpsertIssueMarkerComment` | `status` | passthrough wrapper; attributed to its caller |
 | `github.(*Client).editIssueMarkerComment` | `status` | passthrough wrapper behind `EditIssueMarkerComment` (budgeted) and `EditOperatorMarkerComment` (dashboard actor notes, unbudgeted); attributed to its caller |
 | `automerge.(*engineStatusForge).CreateComment` | `status` | passthrough wrapper shared by normal-mode stage notes and the quiet-mode status-comment forge under `prstatus.Write`; attributed to its caller |
+| `automerge.(*Engine).trainPRVoid` | `status` | the one comment on a train pull request the hive closes without merging, saying why ([hive-merge.md](hive-merge.md)) |
 | `github.(*clientStatusForge).CreateComment` | `status` | passthrough wrapper (status-comment forge under `prstatus.Write`); attributed to its caller |
 | `github.(*Client).PostIssueNote` | `status` | passthrough wrapper (issue status card, `attention_pilot`); attributed to its caller |
 | `github.(*Client).PostInformationalIssueNote` | `status` | passthrough wrapper (issue status card in quiet mode or under `attention_pilot`, for notes nobody acts on); attributed to its caller |
@@ -753,6 +754,7 @@ without a class. Review submissions and review requests are always counted as
 | `mention.(*StageCommenter).Post` | `status` | deduplicated stage transition note |
 | `mergelane.(*RESTGitHub).CreateIssueComment` | `status` | passthrough wrapper; attributed to its caller |
 | `dashboard.(*ContributeWSHub).parkWrongBase` | `attention` |  |
+| `automerge.(*Engine).trainPRSendBack` | `attention` | tells a pull request it left the merge train because a check failed on the combined tree, with the check and the train named ([hive-merge.md](hive-merge.md)) |
 | `dashboard.(*ContributeWSHub).noteAlreadyDoneUnverified` | `attention` | asks a maintainer to verify an unsupported already-done claim |
 | `dashboard.(*ContributeWSHub).needsDecisionParkPost` | `attention` | the question a contributor's needs-decision park was left without |
 | `dashboard.(*Server).applyStallFallback` | `attention` | the terminating fallback for a reason that kept returning an item: adoption or reroute requested, or the escalation to a person when the cycle budget is spent |

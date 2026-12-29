@@ -161,6 +161,9 @@ type TrainLive struct {
 	NotServedWhy string
 	BatchSize    int
 	ReportedAt   time.Time
+	// Stale is true when the engine's last report is older than
+	// TrainServingTTL; Served is then false.
+	Stale bool
 	// Train is the open train pull request, 0 when none is under test, and
 	// Members the pull requests it carries, lowest number first.
 	Train   int
@@ -236,6 +239,17 @@ func (c *Client) TrainLiveAll() []TrainLive {
 func (c *Client) trainLiveLocked(key, base string, live TrainLive) TrainLive {
 	if sv, ok := c.stacked.serving[key][base]; ok {
 		live.Reported, live.Served, live.NotServedWhy, live.BatchSize, live.ReportedAt = true, sv.served, sv.why, sv.batch, sv.at
+		// The engine reports on every lane pass. A report older than
+		// TrainServingTTL means the lanes stopped (the repository's
+		// auto-merge went off, the hive is paused, a pass hangs): nothing
+		// lands by train then, whatever the last report said, so it is not
+		// read as serving (hivecommons/hive#27720).
+		if age := trainServingNow().Sub(sv.at); age > TrainServingTTL {
+			live.Stale = true
+			if live.Served {
+				live.Served, live.NotServedWhy = false, fmt.Sprintf("the merge engine has not passed over this base for %s", age.Round(time.Minute))
+			}
+		}
 	}
 	if t, ok := c.stacked.trains[key][base]; ok {
 		live.Train = t.number
@@ -245,4 +259,34 @@ func (c *Client) trainLiveLocked(key, base string, live TrainLive) TrainLive {
 		sort.Ints(live.Members)
 	}
 	return live
+}
+
+// TrainTideHoldLabel is the label a pull request wears while a merge train
+// will land it (hivecommons/hive#27720). Prow Tide's query for the
+// repository lists it under missingLabels, so Tide does not merge a pull
+// request that wears it, whatever other labels it has. It is deliberately
+// not a `do-not-merge/*` label: the hive reads every label of that family as
+// a person's hold and would park the pull request it is trying to land.
+const TrainTideHoldLabel = "lands-with-merge-train"
+
+// TrainServingTTL is how long the merge engine's last word on a base is
+// believed. The engine reports on every lane pass, a few minutes apart at
+// most; past this the lanes are taken to have stopped.
+const TrainServingTTL = 15 * time.Minute
+
+// trainServingNow is the clock the serving reports are aged against; tests
+// replace it.
+var trainServingNow = time.Now
+
+// TrainLandsBase reports whether the merge engine lands repo's base with
+// train pull requests right now: its last report is recent, and it serves
+// the base or has a train pull request open there. With no recent report
+// (a restart before the first lane pass, lanes that stopped) nothing lands
+// by train and the answer is no.
+func (c *Client) TrainLandsBase(repo, base string) bool {
+	if strings.TrimSpace(base) == "" {
+		return false
+	}
+	live := c.TrainLive(repo, base)
+	return live.Reported && !live.Stale && (live.Served || live.Train > 0)
 }
