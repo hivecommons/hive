@@ -7,10 +7,10 @@ import (
 )
 
 // A forward-merge carries other people's commits, which no fix lane may
-// rewrite. When its only red is the sign-off on one of them, no push turns it
-// green, so no worker is offered it. Observed 2026-12-29 on
-// hivecommons/hive#27877 (hive v6): four fix turns in 13 minutes, one for each
-// rebuild of the sync branch.
+// rewrite. While the sign-off on one of them is red no worker's push can make it
+// mergeable, whatever else is red, so no worker is offered it. Observed
+// 2026-12-29 on hivecommons/hive#27877 (hive v6): a fix turn after each rebuild
+// of the sync branch, also once a test was red beside the sign-off.
 func TestSimpleWorkflowForwardMergeSignOffIsNotRework(t *testing.T) {
 	s, _ := hiveReworkTestServer(t, nil)
 	simpleMode(s, true)
@@ -26,7 +26,7 @@ func TestSimpleWorkflowForwardMergeSignOffIsNotRework(t *testing.T) {
 	}{
 		{"only the policy check is red beside the sign-off", func(it *StageTrackerItem) { sync(it, policy) }, false},
 		{"the sign-off is in the failing list too", func(it *StageTrackerItem) { sync(it, "DCO", policy) }, false},
-		{"another check is red too", func(it *StageTrackerItem) { sync(it, policy, "unit") }, true},
+		{"another check is red too", func(it *StageTrackerItem) { sync(it, policy, "unit") }, false},
 		{"it conflicts with its base", func(it *StageTrackerItem) {
 			sync(it, policy)
 			it.Modifiers = []string{modNeedsRebase}
@@ -37,6 +37,10 @@ func TestSimpleWorkflowForwardMergeSignOffIsNotRework(t *testing.T) {
 		}, true},
 		{"a forward-merge with a green sign-off", func(it *StageTrackerItem) {
 			sync(it, policy)
+			it.signOffRed = false
+		}, true},
+		{"a forward-merge with a green sign-off and a red test", func(it *StageTrackerItem) {
+			sync(it, "unit")
 			it.signOffRed = false
 		}, true},
 	} {
