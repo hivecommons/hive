@@ -278,7 +278,7 @@ var stageTrackerEjectionCaptions = map[string]string{
 	"head-moved":   "left the merge train — new push, CI re-running after push; review re-run owed",
 	"ci-pending":   "left the merge train — CI re-running on this head",
 	"ci-red":       "left the merge train — a required check is red on this head",
-	"verdict-owed": "left the merge train — review re-run owed for this head",
+	"verdict-owed": "left the merge train — review owed for this head",
 	"conflicting":  "left the merge train — conflicting with the base",
 	"under-repair": "left the merge train — being fixed; rejoins when green",
 	"human-merge":  "left the merge train — a person merges this one",
