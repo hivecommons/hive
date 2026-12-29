@@ -238,7 +238,6 @@
     /* A granted role with no live instance: visible, quiet, and never counted
        as a live agent. */
     .oc-clanker-unregistered { cursor: default; opacity: 0.8; }
-    .oc-clanker-unregistered-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px dashed currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
     /* LIVE BUT NOT AUTHORIZED: a runner whose role the hub would refuse
        today. A lock pill in the status-error colour — visually distinct from
        both the ClankeR badge (a normal runner) and the dashed unregistered
@@ -481,31 +480,6 @@
     }
     .oc-qe-chip-drain {
       color: var(--yellow);
-    }
-    .oc-effect-badge {
-      flex-shrink: 0;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 14px;
-      height: 14px;
-      border-radius: var(--r-pill);
-      font-size: var(--fs-2xs);
-      font-weight: 700;
-      line-height: 1;
-      color: var(--muted);
-      border: 1px solid var(--border);
-    }
-    .oc-effect-badge.oc-effect-produces {
-      color: var(--yellow);
-      border-color: var(--yellow);
-    }
-    .oc-effect-badge.oc-effect-resolves {
-      color: var(--green);
-      border-color: var(--green);
-    }
-    .oc-effect-badge.oc-effect-gates {
-      color: var(--muted);
     }
 
     /* ── Expandable nav rows ─────────────────────────────────────────────
