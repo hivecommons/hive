@@ -621,7 +621,7 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 	if sched == nil || len(owners) == 0 {
 		return
 	}
-	if now := time.Now(); h.fixRunsWhileChecksPending(full, number, now) || h.fixRunsForReviewAsk(full, number, now) {
+	if now := time.Now(); h.fixRunsWhileChecksPending(full, number, now) || h.fixRunsForReviewAsk(full, number, now) || h.fixRunsForFailedCheck(full, number, now) {
 		return
 	}
 	// Global queue uses empty string as the scheduler's user key, but Nudge
@@ -710,6 +710,39 @@ func (h *ContributeWSHub) fixRunsForReviewAsk(repo string, number int, now time.
 	for _, it := range d.Items {
 		if it.Number == number && sameLaneRepo(it.Repo, repo) {
 			return strings.EqualFold(it.HeadSHA, rec.ActivityHead) && strings.Contains(it.Summary, laneReworkReviewLead)
+		}
+	}
+	return false
+}
+
+// fixRunsForFailedCheck reports that a live fix dispatch works on a check that
+// failed on repo#number's own head while other checks of that head still run.
+// The reviewers can approve the head meanwhile, which moves the PR to
+// reviewed, but the failed check is still there and the rework lane would
+// offer the same head again at once. Review-pending counts too: the PR is
+// there before the approval, and again if the approval is withdrawn. A new
+// head, or checks that all finished, does not count, and the task ends: the
+// stage pass reports from a reviewed record, or one that fell from reviewed
+// back to review-pending, on every pass while its reason still waits on a
+// check (resolveNudge's reviewedWaitsOnCheck), so this keep is re-judged each
+// pass and ends when its wait does instead of riding out the worker's lease.
+func (h *ContributeWSHub) fixRunsForFailedCheck(repo string, number int, now time.Time) bool {
+	rec, ok := h.stageStoreOrShared().Get(stagelabels.Key(repo, number))
+	if !ok || rec.ActivityHead == "" || !cistatus.ReasonAwaitsCheck(rec.Reason) ||
+		(rec.Stage != stagelabels.ReviewPending && rec.Stage != stagelabels.Reviewed) {
+		return false
+	}
+	d, live := h.liveFixDispatchFor(repo, number, now)
+	if !live {
+		return false
+	}
+	for _, it := range d.Items {
+		if it.Number == number && sameLaneRepo(it.Repo, repo) {
+			// A dispatch built from the stage reason names the check in
+			// Cause and lists bare check names; the lane's own ask for a
+			// waiting head clears Cause.Check and opens with a lead.
+			return strings.EqualFold(it.HeadSHA, rec.ActivityHead) &&
+				(it.Cause.Check != "" || strings.HasPrefix(it.Summary, laneReworkChecksLead) || strings.HasPrefix(it.Summary, laneReworkCheckAsk))
 		}
 	}
 	return false
@@ -1091,6 +1124,7 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 		if state == fixPRStateHeadMoved {
 			if sched.RemoveQueued("", it, fixRemoveReasonCleared) {
 				h.forgetFixOwner("", it.Key())
+				h.rotationUnkeepFix(it)
 				h.noteReleaseDropped(it, releaseDroppedHeadMoved)
 				h.logger.Info("[contribute-ws] fix queue: dropped a check failure from a superseded head", "pr", it.Key(), "queued_head", shortSHA(it.HeadSHA), "current_head", shortSHA(reason))
 			}
@@ -1103,6 +1137,7 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 				// the one to fix, so no fix-pr for the constituent.
 				sched.RemoveFor("", it.Repo, it.Number, fixRemoveCarried)
 				h.forgetFixOwner("", it.Key())
+				h.rotationUnkeepFix(it)
 				h.noteReleaseDropped(it, fixRemoveCarried)
 				h.logger.Info("[contribute-ws] fix queue: dropped a PR carried by an open stack PR", "pr", it.Key(), "stack", stack, "head", shortSHA(it.HeadSHA))
 				dropped = true
@@ -1111,6 +1146,7 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 			if stale := h.fixReasonStale(context.Background(), it); stale != "" {
 				sched.RemoveFor("", it.Repo, it.Number, fixRemoveReasonCleared)
 				h.forgetFixOwner("", it.Key())
+				h.rotationUnkeepFix(it)
 				h.noteReleaseDropped(it, stale)
 				h.logger.Info("[contribute-ws] fix queue: dropped a PR whose queued reason no longer holds", "pr", it.Key(), "reason", it.Cause.Signature, "why", stale, "head", shortSHA(it.HeadSHA))
 				dropped = true
@@ -1119,6 +1155,7 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 		}
 		sched.RemoveFor("", it.Repo, it.Number, fixRemovePRClosed)
 		h.forgetFixOwner("", it.Key())
+		h.rotationUnkeepFix(it)
 		h.noteReleaseDropped(it, fixRemovePRClosed)
 		h.logger.Info("[contribute-ws] fix queue: dropped a PR that is no longer open", "pr", it.Key(), "state", reason, "head", shortSHA(it.HeadSHA))
 		dropped = true

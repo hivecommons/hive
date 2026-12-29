@@ -10,6 +10,13 @@ import (
 // blocking perspective puts the row on offer before the review is posted.
 const laneReworkReviewLead = "the hive's reviewers requested changes on this head (their review may not be posted on the pull request yet)"
 
+// A failed check opens the ask with one of these two: the first is followed by
+// the names of the checks, the second stands alone when no name is known.
+const (
+	laneReworkChecksLead = "failing checks: "
+	laneReworkCheckAsk   = "a check on this head is failing: read its log and fix the cause"
+)
+
 // laneReworkAsk names what a worker must repair on the row's current head, or
 // "" when the row shows no defect. It reads the same defects the lane offered
 // the row for (stageTrackerReworkDefects).
@@ -17,9 +24,9 @@ func laneReworkAsk(it StageTrackerItem) string {
 	d := stageTrackerReworkDefects(it)
 	var asks []string
 	if d.CheckFailing {
-		ask := "a check on this head is failing: read its log and fix the cause"
+		ask := laneReworkCheckAsk
 		if names := stageTrackerFixingChecks(it); len(names) > 0 {
-			ask = "failing checks: " + strings.Join(names, ", ")
+			ask = laneReworkChecksLead + strings.Join(names, ", ")
 		}
 		asks = append(asks, ask)
 	}

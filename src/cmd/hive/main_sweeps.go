@@ -2265,6 +2265,13 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg,
 	} else if len(released) > 0 {
 		logger.Info("workflows blocker re-check released items", "released", len(released))
 	}
+	// A push or a person's comment since an item got stuck lifts its stuck
+	// record (hivecommons/hive#27747).
+	if lifted, err := ghClient.SweepStuckLifts(ctx, ""); err != nil {
+		logger.Warn("one rule: some stuck items could not be checked for a lift", "lifted", len(lifted), "error", err)
+	} else if len(lifted) > 0 {
+		logger.Info("one rule: stuck records lifted", "items", lifted)
+	}
 	// `/hive approve` on a PR is answered with what the merge lane will do
 	// with it (hivecommons/hive#13087); the engine here only reads policy.
 	approveOpts := automerge.Options{

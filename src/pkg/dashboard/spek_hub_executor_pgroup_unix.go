@@ -37,9 +37,10 @@ func spekHubKillProcessGroup(c *exec.Cmd, userSpec string) {
 
 // spekHubKillGroup SIGKILLs process group pgid. The hive uid cannot signal a
 // stage CLI running as the executor user, so that kill goes through su-exec.
+// `sh` there is dash on the image, which rejects `kill -KILL -- -pgid`.
 func spekHubKillGroup(pgid int, userSpec string) error {
 	if userSpec == "" {
 		return syscall.Kill(-pgid, syscall.SIGKILL)
 	}
-	return exec.Command("su-exec", userSpec, "sh", "-c", `kill -KILL -- "-$1"`, "sh", strconv.Itoa(pgid)).Run()
+	return exec.Command("su-exec", userSpec, "sh", "-c", `kill -s KILL -- "-$1"`, "sh", strconv.Itoa(pgid)).Run()
 }

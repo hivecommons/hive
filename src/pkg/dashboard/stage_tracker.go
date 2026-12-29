@@ -539,6 +539,10 @@ type StageTrackerItem struct {
 	// it drops the needs-triage chip and the triage question on a trusted
 	// author's issue (hivecommons/hive#13298).
 	authorTrusted bool
+	// What a pull request row knows about the merge kinds nothing else
+	// states (stage_tracker_merge_kinds.go). Server-side only.
+	forwardMerge, signOffRed, levelGateOnly bool
+	laneMergeKind                           askpolicy.MergeKind
 	// Tier is the author/<tier> admission label without its prefix.
 	Tier string `json:"tier,omitempty"`
 	// Origin is the origin/<source> provenance label without its prefix:
@@ -785,6 +789,14 @@ type StageTrackerItem struct {
 	// runs, none failed and the status is success. Unexported: the "nothing
 	// to change" wording reads it (hivecommons/hive#27329).
 	ciGreen bool
+	// CIFailingSignatures maps each check the listing saw red on the current
+	// head to the signature of the error it printed
+	// (askpolicy.FailureSignature over the failure annotations read for the
+	// head), "" per check that carried none. The shared-CI count keys on it,
+	// so two heads red on one check with two different errors are two
+	// problems, not one shared failure (hivecommons/hive#27771). Kept out
+	// of the JSON: only the ask policy reads it.
+	CIFailingSignatures map[string]string `json:"-"`
 	// baseConflict is GitHub's conflict with the base (or the needs-rebase
 	// label); noChangeWait is what a row withheld as "nothing to change" waits
 	// for (stage_tracker_real_blocker.go).

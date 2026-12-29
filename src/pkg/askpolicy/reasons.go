@@ -17,7 +17,6 @@ const (
 	effSecurity
 	effUntrusted
 	effUnreadableFiles
-	effUnreadableReview
 	effMergeKind
 	effOwnerOnly
 	effHeld
@@ -76,7 +75,6 @@ const (
 	ownerStepReopen     = "close and reopen the pull request: GitHub shows an older commit than its branch has"
 	ownerStepForkGuard  = "run the check that is guarded against forks"
 	unreadableFilesText = "the changed files"
-	unreadableReviews   = "the reviews"
 )
 
 // reasonMeanings maps exact reason strings. The strings are the values of the
@@ -96,7 +94,9 @@ var reasonMeanings = map[string]reasonMeaning{
 	"human-merge-path-evidence":       {effect: effUnreadableFiles},
 	"contributor-lane:files-evidence": {effect: effUnreadableFiles},
 	"intent-evidence":                 {effect: effUnreadableFiles},
-	"contributor-lane:no-verdict":     {effect: effUnreadableReview},
+	// No approving verdict on this head yet: an unfinished review, not a read
+	// that failed (hivecommons/hive#27793).
+	"contributor-lane:no-verdict": {effect: effProgress},
 
 	// An author the hive may not merge for without a person.
 	"author-permission-missing":              {effect: effUntrusted},
@@ -259,8 +259,6 @@ func ApplyReason(f Facts, reason string) Facts {
 		}
 	case effUnreadableFiles:
 		f.Unreadable, f.SecurityUnknown = unreadableFilesText, true
-	case effUnreadableReview:
-		f.Unreadable, f.SecurityUnknown = unreadableReviews, true
 	case effMergeKind:
 		if f.MergeKind == "" {
 			f.MergeKind = m.merge
@@ -314,7 +312,7 @@ func ReasonParksPR(reason string) bool {
 		return false
 	}
 	switch m.effect {
-	case effSecurity, effUntrusted, effUnreadableFiles, effUnreadableReview, effMergeKind, effOwnerOnly, effHeld, effPersonChangeRequest, effRunApproval, effAuthorHold:
+	case effSecurity, effUntrusted, effUnreadableFiles, effMergeKind, effOwnerOnly, effHeld, effPersonChangeRequest, effRunApproval, effAuthorHold:
 		return true
 	}
 	return false

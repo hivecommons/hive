@@ -5,6 +5,7 @@ package dashboard
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,52 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 )
+
+// The kill for another user's group runs in `sh`, which is dash on the image.
+// The fake su-exec drops the user spec and runs that shell command under dash.
+func TestSpekHubKillGroupThroughSuExecUnderDash(t *testing.T) {
+	dash, err := exec.LookPath("dash")
+	if err != nil {
+		t.Skip("no dash")
+	}
+	bin := t.TempDir()
+	shim := "#!/bin/sh\nshift 2\nexec " + dash + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "su-exec"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	child := exec.Command(dash, "-c", "sleep 300 & echo ready; wait")
+	child.Stdout = w
+	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	err = child.Start()
+	w.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = syscall.Kill(-child.Process.Pid, syscall.SIGKILL)
+		_ = child.Wait()
+	})
+	if err := r.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(r, make([]byte, len("ready\n"))); err != nil {
+		t.Fatalf("child never became ready: %v", err)
+	}
+	if err := spekHubKillGroup(child.Process.Pid, "hive-spek"); err != nil {
+		t.Fatalf("spekHubKillGroup: %v", err)
+	}
+	// EOF only once every holder of the pipe, leader and grandchild, is dead.
+	if _, err := io.ReadAll(r); err != nil {
+		t.Fatalf("process group survived the kill: %v", err)
+	}
+}
 
 // A `sh -c` stage that forks a grandchild holding the output pipe: without
 // group kill + WaitDelay, cancelling the context kills only sh and Wait blocks

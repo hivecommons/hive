@@ -33374,6 +33374,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SIMPLE_CLAIM_STARTING = 'starting';
     const STAGE_TRACKER_SIMPLE_CLAIM_WORKING = 'working';
     const STAGE_TRACKER_SIMPLE_CLAIM_QUIET = 'quiet';
+    // The states of simple.claim in which the worker's session is connected.
+    const STAGE_TRACKER_SIMPLE_CLAIM_ON = [STAGE_TRACKER_SIMPLE_CLAIM_STARTING, STAGE_TRACKER_SIMPLE_CLAIM_QUIET];
     function stageTrackerSimpleClaimWords(item, nowMs, age) {
       const claim = item && item.work && item.work.claim;
       const state = String((claim && claim.state) || '');
@@ -33456,7 +33458,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       const seat = place ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };
-      if (state.claim) return { words: stage + ' · ' + state.claim, parked: '', reasons: dropped(state.claim).concat(why && !fact ? [why] : [], seat) };
+      if (state.claim) return { words: stage + ' · ' + state.claim, parked: '', reasons: dropped(state.claim).concat(!fact && state.why ? [String(state.why)] : [], seat) };
+      // Why the pull request is in progress, whether or not anybody is on it.
+      // A draft's checks count stands in for "draft"; the hover still says it is one.
+      const checks = /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : '';
+      if (stage === STAGE_TRACKER_SIMPLE_PR && state.word && fact !== STAGE_TRACKER_SIMPLE_STUCK) return { words: stage + ' · ' + (state.word === 'draft' && checks || state.word), parked: '', reasons: (why ? [why] : []).concat(seat) };
       const waiting = opts.work === 'waiting';
       let name = stage, said = '';
       if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.claim || opts.age || '';
@@ -33464,10 +33470,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (stage === STAGE_TRACKER_SIMPLE_PR) {
         name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
         if (waiting) said = stageTrackerSimpleWaitWords(state, opts.now);
-        else if (/^\d+\/\d+$/.test(String(state.checks || ''))) said = state.checks;
+        else said = checks;
       }
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
-      return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(seat) };
+      // Who holds a claim, what it last showed and when it ends, whole.
+      const held = stage === STAGE_TRACKER_SIMPLE_CLAIMED && !fact && !state.needs_decision && state.why ? [String(state.why)] : [];
+      return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(held, seat) };
     }
     // Pure: one plain line, cut at a word, without the login it opens with.
     function stageTrackerSimpleClip(text, max) {
@@ -33629,7 +33637,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
       // A Claimed row shows who holds it and for how long, once somebody is
       // seen working on it: before that it has nobody's face (simple.claim).
-      const claim = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED && !state.claim && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
+      // Its session is connected in "starting" and "quiet", so those keep it.
+      const held = !state.claim || STAGE_TRACKER_SIMPLE_CLAIM_ON.indexOf(state.claim) >= 0;
+      const claim = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED && held && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
       // Is somebody on it? Asked of Claimed, PR in progress and Review, and
       // answered with no icon: PR in progress and Review are solid with the
       // worker's face, or dimmed and reading "waiting"; Claimed is solid with
@@ -33654,7 +33664,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // "Draft." already opens the work line of a draft nobody is on.
       const reasons = label.reasons.filter(line => workLine.indexOf(line) !== 0);
       const words = label.words;
-      const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', workLine].concat(reasons, stageTrackerSimpleSecurityHtml(state) ? [STAGE_TRACKER_SIMPLE_SECURITY_LABEL + '.'] : [], state.needs_decision ? [stageTrackerSimpleWaitsWhy(stageTrackerSimpleWaitsFor(state))] : []), parked: label.parked,
+      // One line for a pull request in progress: what it owes, then who has it
+      // or who it is offered to, with the time the hive takes it over.
+      const offer = state.word && !(answer && answer.active) ? stageTrackerSimpleWaitWords(state, nowMs) : '';
+      const having = offer ? offer.charAt(0).toUpperCase() + offer.slice(1) + '.' : workLine;
+      const owing = state.word && !label.parked ? [state.owed, having].filter(Boolean).join(' ') : workLine;
+      const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', owing].concat(reasons, stageTrackerSimpleSecurityHtml(state) ? [STAGE_TRACKER_SIMPLE_SECURITY_LABEL + '.'] : [], state.needs_decision ? [stageTrackerSimpleWaitsWhy(stageTrackerSimpleWaitsFor(state))] : []), parked: label.parked,
         face: (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
         state: on && !claimed ? stageTrackerWorkState(item, review) : state.claim === 'waiting' && !label.parked ? state.claim : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
       return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${typeof stageTrackerRowHistoryHtml === 'function' ? stageTrackerRowHistoryHtml(item, nowMs) : ''}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
@@ -46290,7 +46305,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'releasing'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -46305,9 +46320,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (blocked) said = 'blocked';
       else if (o.checking) said = 'checking';
       else if (o.temporary && state.stage === 'Review') said = 'fix pushed';
-      // A claim nobody is seen working on (simple.claim, hivecommons/hive#27807).
+      // A claim with nothing to show yet (simple.claim, hivecommons/hive#27807).
       else if (state.claim === 'waiting') said = 'waiting';
+      else if (state.claim === 'starting') said = 'starting';
+      else if (state.claim === 'quiet') said = 'quiet';
       else if (state.claim === 'releasing') said = 'releasing';
+      // Why a pull request is in progress (simple.word, stage_tracker_pr_word.go).
+      // A draft's checks count stands in for "draft".
+      else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word === 'draft' && /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : state.word;
       else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
       // A draft stays at "PR in progress" and shows its checks' count there.

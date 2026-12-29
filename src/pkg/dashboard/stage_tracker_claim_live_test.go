@@ -50,9 +50,9 @@ func TestClaimedNeedsLiveWork(t *testing.T) {
 		{"the relay's last report is from the task before this one",
 			claimedRow(now, claimProgressFacts{claimedAt: ago(time.Minute), report: ago(5 * time.Minute), window: window}), simpleStageClaimed, simpleClaimWaiting, "no worker has started"},
 		{"its session reports on the task",
-			claimedRow(now, claimProgressFacts{claimedAt: ago(5 * time.Minute), report: ago(time.Minute), window: window}), simpleStageClaimed, "", ""},
+			claimedRow(now, claimProgressFacts{claimedAt: ago(5 * time.Minute), report: ago(time.Minute), window: window}), simpleStageClaimed, simpleClaimStarting, "Last visible output: none yet."},
 		{"a worker's own heartbeat names the issue",
-			claimedRow(now, claimProgressFacts{claimedAt: ago(5 * time.Minute), window: window}, stageTrackerHolder{kind: workKindClanker, login: "sam", live: true}), simpleStageClaimed, "", ""},
+			claimedRow(now, claimProgressFacts{claimedAt: ago(5 * time.Minute), window: window}, stageTrackerHolder{kind: workKindClanker, login: "sam", live: true}), simpleStageClaimed, simpleClaimStarting, "Held by sam."},
 		{"the holder commented inside the window",
 			claimedRow(now, claimProgressFacts{claimedAt: ago(time.Hour), sign: ago(4 * time.Minute), signKind: claimSignComment, window: window}), simpleStageClaimed, "", ""},
 		{"a person who just claimed it",
@@ -80,7 +80,7 @@ func TestClaimedNeedsLiveWork(t *testing.T) {
 func TestAStuckItemNeverReadsClaimed(t *testing.T) {
 	stuck := &StageTrackerOutcome{State: string(askpolicy.StateStuck), Line: "Stuck: a worker could not move it"}
 	it := StageTrackerItem{Kind: "issue", Work: &StageTrackerWork{heartbeat: true}, Simple: &StageTrackerSimple{Stage: simpleStageClaimed, Outcome: stuck}}
-	stageTrackerSettleClaimed(&it)
+	stageTrackerSettleClaimed(&it, time.Now())
 	if it.Simple.Stage != simpleStageActionable || it.Simple.Claim != "" || it.Simple.Outcome.Line != stuck.Line {
 		t.Fatalf("a stuck item reads %+v", *it.Simple)
 	}
@@ -107,12 +107,12 @@ func TestClaimShownWithoutALedgerClaim(t *testing.T) {
 		}
 	}
 	held := StageTrackerItem{Kind: "issue", Simple: &StageTrackerSimple{Stage: simpleStageClaimed, Marker: simpleMarkerHold}}
-	stageTrackerSettleClaimed(&held)
+	stageTrackerSettleClaimed(&held, now)
 	if held.Simple.Claim != "" || held.Simple.Stage != simpleStageClaimed {
 		t.Fatalf("a held row says its hold: %+v", *held.Simple)
 	}
 	asking := StageTrackerItem{Kind: "issue", Simple: &StageTrackerSimple{Stage: simpleStageClaimed, NeedsDecision: true, Why: "the ask"}}
-	stageTrackerSettleClaimed(&asking)
+	stageTrackerSettleClaimed(&asking, now)
 	if asking.Simple.Why != "the ask" || asking.Simple.Claim != simpleClaimWaiting {
 		t.Fatalf("a row that asks keeps its words: %+v", *asking.Simple)
 	}
@@ -121,5 +121,46 @@ func TestClaimShownWithoutALedgerClaim(t *testing.T) {
 	}
 	if who := stageTrackerClaimHolder(StageTrackerItem{}); who != "a worker" {
 		t.Fatalf("holder = %q", who)
+	}
+}
+
+// The four rows that all read plain "Claimed" at 01:59 UTC on 2026-12-29, on a
+// hive whose no-evidence window was 45 minutes.
+func TestClaimedSaysWhatTheClaimHasShown(t *testing.T) {
+	const window = 45 * time.Minute
+	now := time.Date(2026, 12, 29, 1, 59, 0, 0, time.UTC)
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	quietAfter := config.ClaimsConfig{NoEvidenceReleaseS: int(window / time.Second)}.EffectiveQuietAfter()
+	for _, tc := range []struct {
+		name  string
+		facts claimProgressFacts
+		claim string
+		line  string
+	}{
+		{"buzzsaw 424: a commit 8 minutes ago", claimProgressFacts{claimedAt: ago(time.Hour), sign: ago(8 * time.Minute), signKind: claimSignCommit, report: ago(time.Minute)},
+			"", "Held by sam. Last visible output: 8m ago. The hive takes it back at 02:36 UTC unless more appears."},
+		{"hive 27710: just started", claimProgressFacts{claimedAt: ago(3 * time.Minute), report: ago(2 * time.Minute)},
+			simpleClaimStarting, "Held by sam. Last visible output: none yet. The hive takes it back at 02:41 UTC unless more appears."},
+		{"hive 27747: 8 minutes in, nothing yet", claimProgressFacts{claimedAt: ago(8 * time.Minute), report: ago(time.Minute)},
+			simpleClaimStarting, "Held by sam. Last visible output: none yet. The hive takes it back at 02:36 UTC unless more appears."},
+		{"hive 27827: 32 minutes of silence, relay still reporting", claimProgressFacts{claimedAt: ago(32 * time.Minute), report: ago(time.Minute)},
+			simpleClaimQuiet, "Held by sam. Last visible output: none yet. The hive takes it back at 02:12 UTC unless more appears."},
+	} {
+		tc.facts.window, tc.facts.quietAfter = window, quietAfter
+		for _, mode := range []string{config.OneRuleModeOff, config.OneRuleModeReport, config.OneRuleModeEnforce} {
+			row := settledRow(mode, now, claimedRow(now, tc.facts))
+			if row.Stage != simpleStageClaimed || row.Claim != tc.claim || row.Why != tc.line {
+				t.Errorf("%s, %s: %q, claim %q, %q; want claim %q, %q", tc.name, mode, row.Stage, row.Claim, row.Why, tc.claim, tc.line)
+			}
+		}
+	}
+	for want, p := range map[string]*StageTrackerClaimProgress{
+		" Last visible output: a branch or pull request. The hive does not take it back while that stands.": claimProgressOf(claimProgressFacts{claimedAt: now, hasPR: true, window: window}, now),
+		" Last visible output: none yet. The hive sets no time to take it back.":                            claimProgressOf(claimProgressFacts{claimedAt: now}, now),
+		" Last visible output: none yet.": claimProgressOf(claimProgressFacts{claimedAt: ago(time.Hour), window: window}, now),
+	} {
+		if got := stageTrackerClaimFactsLine(StageTrackerItem{Work: &StageTrackerWork{Claim: p}}, now); got != want {
+			t.Errorf("facts = %q, want %q", got, want)
+		}
 	}
 }

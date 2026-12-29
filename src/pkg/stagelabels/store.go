@@ -228,6 +228,12 @@ type Record struct {
 	// head red on nothing else as the same guard instead of handing it back
 	// to its author (projectbluefin/utah-packages#862, #869).
 	ForkGuardChecks []string `json:"fork_guard_checks,omitempty"`
+	// MergeKind is what a merge lane named when it left MergeKindHead to a
+	// person as a kind the hive may not merge by itself
+	// (hivecommons/hive#27747). Display evidence only: the tracker reads it
+	// for the head it was named on.
+	MergeKind     string `json:"merge_kind,omitempty"`
+	MergeKindHead string `json:"merge_kind_head,omitempty"`
 	// DCOHead, DCOTotal and DCOUnsigned cache the commit check for one head
 	// (hivecommons/hive#12542): how many non-merge commits the PR carried
 	// and how many lacked a Signed-off-by trailer. DCOUnsignedHive /
@@ -865,6 +871,28 @@ func (r Record) DCOFor(head string) (total, unsigned int, ok bool) {
 		return 0, 0, false
 	}
 	return r.DCOTotal, r.DCOUnsigned, true
+}
+
+// MergeKindFor returns the merge kind a lane named for head, "" for none.
+func (r Record) MergeKindFor(head string) string {
+	if head == "" || r.MergeKindHead != head {
+		return ""
+	}
+	return r.MergeKind
+}
+
+// SetMergeKind records the merge kind a lane named for key's head; "" clears
+// it. A missing record is left missing.
+func (s *Store) SetMergeKind(key, head, kind string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.MergeKindFor(head) == kind {
+		return
+	}
+	r.MergeKind, r.MergeKindHead = kind, head
+	s.items[key] = r
+	s.dirty = true
 }
 
 // DCOSignoffFor returns the cached sign-off attribution split for head: how

@@ -199,9 +199,12 @@ type Facts struct {
 	BaseRed bool
 	// SharedCIFailure names a check that fails the same way on several open
 	// pull requests at once (SharedCIFailures), when every red check on this
-	// head is such a check. That is one problem, not one per pull request:
-	// the head waits for the fix and is never stuck and never an ask for it.
-	// SharedCIFixRef is the issue or pull request that tracks the fix.
+	// head is such a check. "The same way" is the error the annotations
+	// print (FailureSignature), not just the check's name: two different
+	// errors in one check are two problems. That is one problem, not one per
+	// pull request: the head waits for the fix and is never stuck and never
+	// an ask for it. SharedCIFixRef is the issue or pull request that tracks
+	// the fix.
 	SharedCIFailure string
 	SharedCIFixRef  string
 	SignOffMissing  bool
@@ -250,6 +253,9 @@ type Facts struct {
 	// MergeKind is set when the pull request is of a kind the hive may not
 	// merge by itself.
 	MergeKind MergeKind
+	// OwnerApproved: a person already approved this head, so neither the
+	// author nor the kind of merge is asked about again.
+	OwnerApproved bool
 	// Superseded: a merged pull request already did this work.
 	Superseded bool
 
