@@ -28,6 +28,10 @@ func takeoverServer(t *testing.T, mock *repoItemDecisionMock) (*Server, *stagela
 	srv.stageStore = store
 	srv.adoptNowWait = 50 * time.Millisecond
 	srv.contributeHub.fixAckGrace = 10 * time.Millisecond
+	// A dispatch books a "picked up" activity row. Save it before the dispatch
+	// returns: a background save can write into the test's temp directory
+	// while the test's cleanup removes it.
+	srv.contributeHub.asyncActivitySave = false
 	return srv, store
 }
 
