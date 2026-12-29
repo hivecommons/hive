@@ -535,6 +535,7 @@
     "stage_tracker": {
       "freshness": {}
     },
+    "work_flow": {},
     "sessions": {},
     "effective_models": {}
   },
@@ -882,6 +883,7 @@
     "severity": {},
     "backlog": {},
     "contributor_prs": {},
+    "operator_approval_labels": {},
     "own_threads": {},
     "preflight": {},
     "recommendations": {},

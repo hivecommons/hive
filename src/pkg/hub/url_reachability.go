@@ -1,9 +1,13 @@
 package hub
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +46,9 @@ const (
 	// the first healthy/ambiguous evaluation.
 	urlUnreachableMinAlertEvaluations = 3
 )
+
+// urlHealthStatePath is where probe results are kept across hub restarts.
+var urlHealthStatePath = "/data/saas/hub-url-health.json"
 
 // urlHealthyStatus reports whether an HTTP status from a spoke's dashboard URL
 // means the URL is genuinely serving.
@@ -89,6 +96,9 @@ type urlProbeResult struct {
 // converged long ago and is still failing.
 type urlHealthState struct {
 	mu sync.Mutex
+	// path is the file load and save use. Empty means memory only. Set once,
+	// before the state is shared.
+	path string
 	// consecutiveFailures[hiveID] counts probes in a row that came back
 	// unhealthy. Reset to zero by any healthy probe.
 	consecutiveFailures map[string]int
@@ -105,6 +115,80 @@ func newURLHealthState() *urlHealthState {
 		consecutiveFailures: map[string]int{},
 		lastStatus:          map[string]int{},
 		criticalEvaluations: map[string]int{},
+	}
+}
+
+// persistedURLHealth is the JSON shape of urlHealthStatePath. The alert
+// hysteresis (criticalEvaluations) is deliberately left out: it counts
+// evaluations of one hub process.
+type persistedURLHealth struct {
+	ConsecutiveFailures map[string]int `json:"consecutiveFailures,omitempty"`
+	LastStatus          map[string]int `json:"lastStatus,omitempty"`
+}
+
+// save writes the probe results atomically (tmp+rename). Without it every hub
+// restart forgets the first of the two failures that hide a hive, so a hub that
+// restarts about as often as it probes never hides one (#28124). Only the audit
+// loop calls it, so writers need no lock of their own.
+func (u *urlHealthState) save() error {
+	if u == nil || u.path == "" {
+		return nil
+	}
+	failures, statuses := u.snapshot()
+	data, err := json.MarshalIndent(persistedURLHealth{ConsecutiveFailures: failures, LastStatus: statuses}, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal url health: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(u.path), 0o755); err != nil {
+		return fmt.Errorf("create url health dir: %w", err)
+	}
+	tmpPath := u.path + ".tmp"
+	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+		return fmt.Errorf("write url health tmp file: %w", err)
+	}
+	if err := os.Rename(tmpPath, u.path); err != nil {
+		return fmt.Errorf("rename url health file: %w", err)
+	}
+	return nil
+}
+
+// load restores what save wrote. A missing file is normal; a corrupt one is
+// quarantined so the hub starts fresh instead of failing on every boot.
+func (u *urlHealthState) load() error {
+	if u == nil || u.path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(u.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read url health: %w", err)
+	}
+	var stored persistedURLHealth
+	if err := json.Unmarshal(data, &stored); err != nil {
+		quarantine := u.path + alertAcksQuarantineSuffix
+		if renameErr := os.Rename(u.path, quarantine); renameErr != nil {
+			return fmt.Errorf("quarantine corrupt url health file: %w (parse error: %v)", renameErr, err)
+		}
+		return fmt.Errorf("url health file was corrupt, moved to %s: %w", quarantine, err)
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for id, n := range stored.ConsecutiveFailures {
+		u.consecutiveFailures[id] = n
+	}
+	for id, status := range stored.LastStatus {
+		u.lastStatus[id] = status
+	}
+	return nil
+}
+
+// loadURLHealth points urlHealth at its file and restores the last results.
+func (s *HubServer) loadURLHealth() {
+	s.urlHealth.path = urlHealthStatePath
+	if err := s.urlHealth.load(); err != nil {
+		s.logger.Error("failed to load persisted url health, starting fresh", "error", err)
 	}
 }
 

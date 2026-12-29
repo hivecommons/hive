@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -21,13 +22,15 @@ import (
 //
 // Only two kinds of line are matched, and nothing else is touched:
 //
-//   - a Co-authored-by or Assisted-by trailer whose name or address identifies an AI tool
-//     (aiCoauthorAddresses, aiCoauthorLogins, aiCoauthorNames, or a Claude
-//     model name); a human co-author, including one whose first name is
+//   - a Co-authored-by, Assisted-by or Generated-by trailer whose name or
+//     address identifies an AI tool
+//     (aiCoauthorAddresses, aiCoauthorLogins, or a name read as a whole by
+//     aiNameKindOf); a human co-author, including one whose first name is
 //     Claude or who works at an AI vendor, is kept;
-//   - a "Generated with <AI tool>" footer line: the line is the footer alone
-//     (an optional emoji and Markdown link), never a sentence that happens
-//     to start with those words.
+//   - a line that is only a footer crediting an AI tool ("Generated with
+//     <AI tool>" and the like): the line is the footer alone
+//     (an optional emoji, Markdown link or "This commit was"), never a
+//     sentence that says more than that.
 //
 // Signed-off-by is never matched, so DCO trailers always survive, with one
 // exception: in a commit a hive lane wrote itself, a Signed-off-by naming an
@@ -89,52 +92,141 @@ var aiCoauthorLogins = map[string]bool{
 	"copilot-pull-request-reviewer[bot]": true,
 }
 
-// aiCoauthorNames are trailer names that are an AI tool, whatever the address.
-// A name that is also a given name (Claude, Devin) is left to the address
-// rules, so a person is never stripped by first name alone.
-var aiCoauthorNames = map[string]bool{
-	"claude code":        true,
-	"anthropic":          true,
-	"copilot":            true,
-	"github copilot":     true,
-	"codex":              true,
-	"openai codex":       true,
-	"openai":             true,
-	"chatgpt":            true,
-	"gemini":             true,
-	"gemini cli":         true,
-	"gemini code assist": true,
-	"cursor":             true,
-	"cursor agent":       true,
-	"aider":              true,
-	"goose":              true,
-	"opencode":           true,
+// The words an AI tool's name is read from (hivecommons/hive#28004). Every
+// word of a name must be one of these or a version, so one word never makes a
+// person a tool ("Claude Dupont", "Gemini Rossi").
+var (
+	// aiToolWordRE is a word that names a tool wherever it stands in such a
+	// name ("GPT-5 via Codex CLI").
+	aiToolWordRE = regexp.MustCompile(`^(anthropic|copilot|codex|openai|(chat)?gpt[0-9a-z.]*|gemini|cursor|aider|goose|opencode|claudecode|cline|codewhale|grok|kiro|litellm|openclaw|openhands|qwen[0-9.]*|windsurf)$`)
+	// aiVersionRE is a version or a model number: 5, 5.5, v2, 4o, 1m, o3.
+	aiVersionRE = regexp.MustCompile(`^(v?[0-9]+(\.[0-9]+)*[a-z]?|o[0-9]+)$`)
+	// aiGivenNames are tool names that are also given names. Alone beside an
+	// address they are a person ("Claude <claude@example.com>").
+	aiGivenNames = wordSet("claude devin jules")
+	// aiProductWords beside a given name mean the tool, address or not.
+	aiProductWords = wordSet("code cli ai agent assistant opus sonnet haiku fable instant")
+	// aiFillerWords say nothing alone but may stand in a tool's name.
+	aiFillerWords = wordSet("assist bot app chat desktop web model llm github google microsoft amazon aws " +
+		"pro flash ultra nano mini max turbo preview latest low medium high xhigh thinking reasoning sol swe " +
+		"coding developer action actions autofix powered a an and by in the using via with")
+
+	// aiToolPairs are word pairs that name a tool only together ("Amazon Q"):
+	// neither word alone does, so the pair is matched as one unit. The shell
+	// twin (bin/lib/ai-trailers.sh) reads the same pairs.
+	aiToolPairs = map[string]bool{"amazon q": true}
+
+	// aiNameLinkRE and aiNameURLRE are a Markdown link's target and a bare
+	// URL, which say nothing about the name.
+	aiNameLinkRE = regexp.MustCompile(`\]\([^)]*\)`)
+	aiNameURLRE  = regexp.MustCompile(`(?i)https?://[^\s)]*`)
+	// aiNameSeparators stand between the words of a name.
+	aiNameSeparators = strings.NewReplacer("🤖", " ", "(", " ", ")", " ", "[", " ", "]", " ", "{", " ", "}", " ",
+		"/", " ", ",", " ", ":", " ", ";", " ", "+", " ", "_", " ", "-", " ", "*", " ", "|", " ", "&", " ", "@", " ")
+)
+
+func wordSet(words string) map[string]bool {
+	set := map[string]bool{}
+	for _, w := range strings.Fields(words) {
+		set[w] = true
+	}
+	return set
+}
+
+// aiNameKind is what a trailer name, read as a whole, stands for.
+type aiNameKind int
+
+const (
+	aiNameNone  aiNameKind = iota // a person, or no tool at all
+	aiNameGiven                   // a tool name that is also a given name, alone
+	aiNameTool
+)
+
+func aiNameKindOf(name string) aiNameKind {
+	name = aiNameURLRE.ReplaceAllString(aiNameLinkRE.ReplaceAllString(name, " "), " ")
+	var given, tool, product bool
+	prev := ""
+	for _, word := range strings.Fields(aiNameSeparators.Replace(strings.ToLower(name))) {
+		word = strings.TrimRight(word, ".")
+		switch {
+		case word == "":
+			continue
+		case aiToolWordRE.MatchString(word), aiToolPairs[prev+" "+word]:
+			tool = true
+		case aiGivenNames[word]:
+			given = true
+		case aiVersionRE.MatchString(word), aiProductWords[word]:
+			product = true
+		case !aiFillerWords[word]:
+			return aiNameNone
+		}
+		prev = word
+	}
+	switch {
+	case tool, given && product:
+		return aiNameTool
+	case given:
+		return aiNameGiven
+	}
+	return aiNameNone
 }
 
 var (
-	// coauthorTrailerRE matches one Co-authored-by or Assisted-by trailer
-	// line (the second since hivecommons/hive#28004), capturing
-	// the name and the address. The address is optional: a model also writes
-	// the bare "Co-Authored-By: Claude Code" (hivecommons/hive#26730).
-	coauthorTrailerRE = regexp.MustCompile(`(?i)^\s*(?:co-authored|assisted)-by:\s*(.*?)\s*(?:<([^>]*)>)?\s*$`)
+	// creditTrailerRE matches a trailer that credits somebody, capturing its
+	// kind and the identity. The address is optional: a model also writes the
+	// bare "Co-Authored-By: Claude Code" (hivecommons/hive#26730).
+	creditTrailerRE = regexp.MustCompile(`(?i)^\s*(co-?authored|assisted|generated)[- ]by\s*:(.*)$`)
 	// signoffTrailerRE matches one Signed-off-by trailer line, capturing the
-	// name and the optional address.
-	signoffTrailerRE = regexp.MustCompile(`(?i)^\s*signed-off-by:\s*(.*?)\s*(?:<([^>]*)>)?\s*$`)
-	// claudeModelNameRE matches a Claude model as a trailer name, such as
-	// "Claude Opus 5.5" or "Claude Sonnet 4".
-	claudeModelNameRE = regexp.MustCompile(`(?i)^claude\s+(opus|sonnet|haiku|fable|instant)\b`)
-	// generatedWithRE matches a "Generated with <AI tool>" footer line, with
-	// or without the leading emoji and the Markdown link.
-	generatedWithRE = regexp.MustCompile(`(?i)^[^\pL\pN\[]*generated\s+with\s+\[?\s*(claude\s+code|claude|github\s+copilot|copilot(\s+cli)?|openai\s+codex|codex(\s+cli)?|gemini(\s+cli)?|cursor|aider)\s*\]?(\(\S*\))?\s*\.?$`)
+	// identity.
+	signoffTrailerRE = regexp.MustCompile(`(?i)^\s*signed-off-by\s*:(.*)$`)
+	// identityAddressRE is the first address of an identity.
+	identityAddressRE = regexp.MustCompile(`<([^<>]*)>`)
+	// claudeProductRE matches a name that starts as a Claude product, whatever
+	// follows, such as "Claude Opus 5.5 running overnight".
+	claudeProductRE = regexp.MustCompile(`(?i)^claude\s+(code|opus|sonnet|haiku|fable|instant)\b`)
+	// footerRE matches a "Generated with <AI tool>" footer line, with or
+	// without a leading emoji, a Markdown link or "This commit was", capturing
+	// the verb and what follows. A quoted line is not one.
+	footerRE = regexp.MustCompile("(?i)^[^\\pL\\pN`\">]*(?:(?:this|the)\\s+(?:commit|change|patch|code|message|pr|pull\\s+request)\\s+(?:was|is)\\s+)?(generated|created|made|written|built|authored)\\s+(?:with|by|using|via)\\s+(.*)$")
 )
 
-// IsAIAttributionLine reports whether line is a Co-authored-by or Assisted-by trailer naming
-// an AI tool or a "Generated with <AI tool>" footer.
+// IsAIAttributionLine reports whether line is a Co-authored-by, Assisted-by or
+// Generated-by trailer naming an AI tool, or a "Generated with <AI tool>"
+// footer.
 func IsAIAttributionLine(line string) bool {
-	if m := coauthorTrailerRE.FindStringSubmatch(line); m != nil {
-		return isAICoauthor(m[1], m[2])
+	line = strings.TrimSpace(line)
+	if m := creditTrailerRE.FindStringSubmatch(line); m != nil {
+		name, email := splitIdentity(m[2])
+		if isAICoauthor(name, email) {
+			return true
+		}
+		// People do not credit each other with the other two trailers, so
+		// "Claude" there is the tool even with an address.
+		return !strings.HasPrefix(strings.ToLower(m[1]), "co") && strings.EqualFold(name, "claude")
 	}
-	return generatedWithRE.MatchString(strings.TrimSpace(line))
+	if m := footerRE.FindStringSubmatch(line); m != nil {
+		name, email := splitIdentity(m[2])
+		switch aiNameKindOf(name) {
+		case aiNameTool:
+			return true
+		case aiNameGiven:
+			// "Written by Claude" can be a person; "Generated with Claude"
+			// is not.
+			return strings.EqualFold(m[1], "generated") && (!strings.Contains(email, "@") || isAIAddress(email))
+		}
+		return isAIAddress(email)
+	}
+	return false
+}
+
+// splitIdentity splits "<name> <<email>>" into its name and address; the
+// address is optional.
+func splitIdentity(identity string) (name, email string) {
+	if at := identityAddressRE.FindStringSubmatchIndex(identity); at != nil {
+		email = strings.TrimSpace(identity[at[2]:at[3]])
+		identity = identity[:at[0]] + " " + identity[at[1]:]
+	}
+	return strings.TrimSpace(identity), email
 }
 
 // isLaneAttributionLine is IsAIAttributionLine plus a Signed-off-by naming an
@@ -143,17 +235,29 @@ func IsAIAttributionLine(line string) bool {
 // other people's commits or on squash messages, where that line can be the
 // only sign-off.
 func isLaneAttributionLine(line string) bool {
-	if m := signoffTrailerRE.FindStringSubmatch(line); m != nil {
-		return isAICoauthor(m[1], m[2])
+	if signoffTrailerRE.MatchString(strings.TrimSpace(line)) {
+		return IsAISignoffLine(line)
 	}
 	return IsAIAttributionLine(line)
 }
 
 func isAICoauthor(name, email string) bool {
-	name = strings.ToLower(strings.Join(strings.Fields(name), " "))
-	if aiCoauthorNames[name] || claudeModelNameRE.MatchString(name) {
+	name = strings.TrimSpace(name)
+	kind := aiNameKindOf(name)
+	if kind == aiNameTool || claudeProductRE.MatchString(name) {
 		return true
 	}
+	if !strings.Contains(email, "@") {
+		// A person's credit carries an address, so a given name without one is
+		// the tool.
+		return kind == aiNameGiven
+	}
+	return isAIAddress(email)
+}
+
+// isAIAddress reports whether email is a tool's own address or the GitHub
+// noreply address of a tool's account.
+func isAIAddress(email string) bool {
 	local, domain, ok := strings.Cut(strings.ToLower(strings.TrimSpace(email)), "@")
 	if !ok {
 		return false
@@ -183,10 +287,17 @@ func LaneAttributionLines(s string) []string {
 
 // IsAISignoffLine reports whether line is a Signed-off-by trailer naming an
 // AI tool. A tool cannot certify the DCO; a person's sign-off, including one
-// whose name holds a tool's word, is never matched.
+// whose name holds a tool's word, is never matched. The line is trimmed
+// first: callers hand it the raw match of a multiline "find all" regex, whose
+// last line can keep the newline the match drank (a sign-off followed by a
+// blank line), and `$` alone would refuse that.
 func IsAISignoffLine(line string) bool {
+	line = strings.TrimSpace(line)
 	m := signoffTrailerRE.FindStringSubmatch(line)
-	return m != nil && isAICoauthor(m[1], m[2])
+	if m == nil {
+		return false
+	}
+	return isAICoauthor(splitIdentity(m[1]))
 }
 
 // AIAttributionLines returns the lines of s StripAIAttribution would remove,
@@ -307,11 +418,17 @@ func walkAttributionIndexed(s string, match func(line string) bool, fn func(i in
 	}
 }
 
+// attributionWords holds one word of every line creditTrailerRE, footerRE and
+// signoffTrailerRE can match. A word added to one of those patterns has to be
+// added here too, or the strip functions never look at the line
+// (hivecommons/hive#28004); TestAICreditLineTableStrips holds them together.
+var attributionWords = []string{"authored", "assisted", "generated", "created", "made", "written", "built", "signed-off-by"}
+
 // mayHoldAttribution is the cheap pre-check: every matched line kind carries
-// one of these words.
+// one of attributionWords.
 func mayHoldAttribution(s string) bool {
 	lower := strings.ToLower(s)
-	return strings.Contains(lower, "co-authored-by") || strings.Contains(lower, "signed-off-by") || strings.Contains(lower, "generated")
+	return slices.ContainsFunc(attributionWords, func(word string) bool { return strings.Contains(lower, word) })
 }
 
 // StripAIAttributionJSON removes AI attribution lines, at any depth of a JSON

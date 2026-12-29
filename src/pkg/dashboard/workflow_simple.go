@@ -160,6 +160,9 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		return authorOwnedLaneVerdict{withheldReason: fixingWithheldBaseRed, detail: wait}
 	}
 	if finding := s.simplePRFinding(it, claims); finding != "" {
+		if offer, open := s.baseMergeOffered(claims, it.Repo, it.Number, it.Head); open {
+			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: offer.detail(), baseMerge: offer.detail()}
+		}
 		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix}
 	}
 	if finishDraft && s.simpleOwnDraftSpent(it) {
@@ -423,7 +426,9 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		// The hive does not ask for a step it may take itself: where "Let
 		// hive decide" would only send the pull request back to be rebased
 		// or to get CI green, it does that now (simple_auto_action.go).
-		if s.simpleActBeforeAsking(ctx, it, rec, standing, store, now) {
+		// Neither step delivers a workflow change no worker can push
+		// (hivecommons/hive#28151).
+		if s.simpleWorkflowsFinding(it) == "" && s.simpleActBeforeAsking(ctx, it, rec, standing, store, now) {
 			return true
 		}
 		if !s.parkUnmoved(ctx, it, v.detail) {
@@ -433,7 +438,7 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		// adjudicator's clearance can lift it (liftStallFallbackNeedsHuman).
 		// The outcome rides along, so the settled lift can tell a finding a
 		// new green head answers from one only a person can.
-		store.NoteStallFallback(key, simpleUnmovedReason, it.Head, string(simpleUnmovedAction), rec.Outcome, config.SimpleWorkflowMaxUnmovedTurns, now)
+		store.NoteStallFallback(key, simpleUnmovedReason, it.Head, string(simpleUnmovedAction), simpleParkOutcome(rec), config.SimpleWorkflowMaxUnmovedTurns, now)
 		store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
 		if standing {
 			claims.changeNoWork(repo, it.Number, rec, func(k string, cur clankerLaneNoWork) {

@@ -201,6 +201,10 @@ type StageTrackerSimple struct {
 	// "passed", "12/14".
 	Fact             string `json:"fact,omitempty"`
 	RequestedChanges string `json:"requested_changes,omitempty"`
+	// Checks is, on a draft at "PR in progress", how many of the head's
+	// checks have passed, as "90/95": a draft's chevron stays in its column
+	// and shows its CI all the same (hivecommons/hive#27710).
+	Checks string `json:"checks,omitempty"`
 	// Marker is "hold" or "blocked" on a row that waits on neither the hive
 	// nor an answer.
 	Marker string `json:"marker,omitempty"`
@@ -424,6 +428,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		conflicts[i] = append(conflicts[i], rules...)
 	}
 	stageTrackerSetWaitingFor(resp.Items, now)
+	s.stageTrackerSetWorkNext(resp.Items, now)
 	own := map[int]StageTrackerSimple{}
 	for i := range resp.Items {
 		if it := &resp.Items[i]; it.Kind == "issue" {
@@ -453,6 +458,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	}
 	stageTrackerSettlePRWords(resp.Items)
 	stageTrackerSetChevronActors(resp.Items)
+	s.stageTrackerSayReleasedDrafts(resp.Items)
 	for i, rules := range conflicts {
 		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
 			rules = append(rules, rule)
@@ -767,14 +773,13 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		out.Stage, out.Fact = simpleStagePR, simpleFactFixOwed
 	case pr && slices.Contains(it.Modifiers, modDraft):
 		out.Stage, out.Fact = simpleStagePR, simpleFactDraft
-	case pr && stageTrackerReChecked(it) && (ci.State == "running" || ci.State == "queued" || flight == midFlightKindCI):
-		// Not a pull request still in CI: it was ready and first, the hive
-		// updated it, and these checks are the last step of its merge.
-		out.Stage = simpleStageMerge
 	case pr && (ci.State == "running" || ci.State == "queued" || flight == midFlightKindCI || flight == midFlightKindHead):
 		out.Stage, out.Fact = simpleStageCI, simpleCount(ci.ChecksPassed, ci.ChecksTotal)
 	case pr && !parked && !parkedBeforeReview && (slices.Contains(simpleReviewOwed, review.State) || flight == midFlightKindReview || (pushed && review.State != reviewStateApproved && review.State != reviewStateHumanDecision && question == "")):
 		out.Stage, out.Fact = simpleStageReview, simpleCount(review.PerspectivesDone, review.PerspectivesTotal)
+		if everyReviewerApproved(review) && stageTrackerCIKnownGreen(&ci) {
+			out.Fact = simpleFactPassed
+		}
 	case pr:
 		ready = true
 		switch review.State {
@@ -847,14 +852,8 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			// Its turn has come: the train pull request carries it through
 			// the combined CI run, so it waits for no slot.
 			out.Fact = simpleFactTestingInBatch
-		case stageTrackerWaitsForTrainSlot(it):
+		case stageTrackerWaitsForTrainSlot(it), stageTrackerHoldsRefreshSlot(it):
 			out.Fact = simpleFactTrainSlot
-		case stageTrackerHoldsRefreshSlot(it):
-			fact, why := stageTrackerRerunWords(it, ci)
-			out.Fact = fact
-			if out.Why == "" {
-				out.Why = why
-			}
 		}
 	}
 
@@ -882,6 +881,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	stageTrackerReviewVocabulary(it, review, &out)
 	stageTrackerAskOnlyWhereAllowed(it, &out)
 	stageTrackerApplyHeldCI(it, &out, red, conflict, fixOwed, terminal)
+	if pr && !terminal && out.Stage == simpleStagePR && slices.Contains(it.Modifiers, modDraft) {
+		out.Checks = simpleCount(ci.ChecksPassed, ci.ChecksTotal)
+	}
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string

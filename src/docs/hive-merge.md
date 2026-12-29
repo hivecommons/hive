@@ -769,6 +769,16 @@ which the cycle knows). Settled outcomes (`approved`,
 `changes-requested:<perspectives>`, `requires-human`) are never re-collected
 by the gate.
 
+**The last verdict starts a lane pass.** When the last verdict a head owes is
+recorded, by a resident reviewer or through the off-pod route, the merge lanes
+evaluate that one pull request about two seconds later. The pass runs beside
+the regular passes instead of waiting for the one in flight, which takes
+minutes when many pull requests are open. It applies every gate a regular pass
+applies, and waits up to 30 seconds for a busy merge lock instead of dropping
+the pull request. If it is missed, a regular pass picks the pull request up as
+before. The log line is `automerge verdict pass complete`
+([#28109](https://github.com/hivecommons/hive/issues/28109)).
+
 The gate finds a head's aggregate with the lookup the review queue and the
 reviewer lane use (`review.Artifact.AggregateFor`: newest aggregate for the
 head, abbreviated and differently cased SHAs compared as the same head, then
@@ -3051,6 +3061,16 @@ Operators can set `require_github_permission: false` only when the
 `authorized_users` role list is the desired authority, but fork PRs still need a
 successful GitHub permission check so non-member forks do not merge through
 this tier.
+
+The permission is this tier's own requirement
+([#28162](https://github.com/hivecommons/hive/issues/28162)). When it is
+missing, an operator's approval of the current head stands in for it, as it
+does for the role, and the merge is attributed to that operator; a new push
+needs a new approval. Otherwise, if the contributor lane serves the repository
+and admits the author by registry tier, this tier steps aside
+(`trusted-author:left-to-contributor-lane`) and the pull request merges only
+through the contributor lane's own gates. With neither, it waits for a person
+as `author-permission-missing` or `fork-non-member`.
 
 The same block is editable from the dashboard: **Settings → Features → Auto
 Merge → Trusted-author auto-merge** writes `auto_merge.trusted_authors` through

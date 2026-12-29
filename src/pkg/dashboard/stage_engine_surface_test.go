@@ -112,16 +112,12 @@ func TestStatusStageEngineBlock(t *testing.T) {
 	}
 }
 
-// The activity tracker payload carries the engine block and the page renders
-// it as a .ham-engine strip (mode / anomalies) with hover text on the
-// items only — no inline style, no raw hex.
-func TestStageTrackerEngineStrip(t *testing.T) {
+// The activity monitor's header carries no engine or anomaly badge
+// (hivecommons/hive#28061), and its payload no longer repeats the counts:
+// they are on /api/status and /metrics, and the mode is in Settings.
+func TestStageTrackerHeaderHasNoEngineBadges(t *testing.T) {
 	now := time.Date(2026, 10, 17, 11, 0, 0, 0, time.UTC)
 	s, store := stageTrackerFixture(t, now)
-	resp := s.buildStageTracker(nil, store, now)
-	if resp.Engine != nil {
-		t.Fatal("engine block present without a status source")
-	}
 	if s.deps == nil {
 		s.deps = &Dependencies{}
 	}
@@ -129,43 +125,21 @@ func TestStageTrackerEngineStrip(t *testing.T) {
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
-	resp = s.buildStageTracker(status, store, now)
-	if resp.Engine == nil || resp.Engine.Mode != "shadow" || resp.Engine.Anomalies != 1 {
-		t.Fatalf("engine = %+v", resp.Engine)
-	}
-	raw, err := json.Marshal(resp)
+	raw, err := json.Marshal(s.buildStageTracker(status, store, now))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"engine":{"mode":"shadow"`) {
-		t.Fatalf("payload lacks engine block: %s", raw)
+	if containsJSONKey(t, raw, "engine") {
+		t.Fatalf("the tracker payload still carries the engine block: %s", raw)
 	}
 
 	html := indexHTML(t)
-	fn := extractJSFunction(t, html, "stageTrackerEngineHtml")
-	for _, want := range []string{
-		`<span class="ham-engine" data-mode="${esc(e.mode)}">`,
-		`class="ham-engine-mode" title=`,
-		`class="ham-engine-anomaly${anomalies ? ' ham-engine-warn' : ''}" title=`,
-	} {
-		if !strings.Contains(fn, want) {
-			t.Errorf("stageTrackerEngineHtml lacks %q", want)
-		}
+	if want := `</span>${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}`; !strings.Contains(html, want) {
+		t.Errorf("the header line is not the count followed by the update time: %q", want)
 	}
-	if strings.Contains(fn, "mismatch") {
-		t.Error("the engine strip must not render the retired shadow-mismatch item")
-	}
-	if strings.Contains(fn, "style=") || strings.Contains(fn, "#") {
-		t.Error("the engine strip must not carry inline style or raw colours")
-	}
-	for _, want := range []string{
-		"${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}",
-		".ham-engine {",
-		`.ham-engine[data-mode="enforce"] .ham-engine-mode { color: var(--status-ok); }`,
-		".ham-engine .ham-engine-warn { color: var(--status-error);",
-	} {
-		if !strings.Contains(html, want) {
-			t.Errorf("tracker page lacks %q", want)
+	for _, gone := range []string{"stageTrackerEngineHtml", "ham-engine", "Transition anomalies:"} {
+		if strings.Contains(html, gone) {
+			t.Errorf("tracker page still carries %q", gone)
 		}
 	}
 }

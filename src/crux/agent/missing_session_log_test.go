@@ -19,7 +19,7 @@ func TestCheckAndRestartCrashedAgents_MissingSessionLogsErrorOncePerDeath(t *tes
 
 	sessionExists := false
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return sessionExists }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return sessionExists, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 	termSeams(m).captureVisiblePane = func(*AgentProcess) string { return "❯ " }
 

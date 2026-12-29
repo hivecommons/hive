@@ -69,12 +69,23 @@ export async function oneSectionProbe({ dedicatedPreview = false } = {}) {
   if (row.getClientRects().length) fail('menu', 'a hidden entry leaves its disclosure button');
   row.querySelector('.oc-nav-item').classList.remove('one-nav-off');
 
-  // Overview: a tile per section, readable.
+  // Overview opens on its own content; the sections are in the left menu (#28178).
   ocNavigate('overview-section');
   await frames();
-  const tiles = [...document.querySelectorAll('#one-overview-tiles .one-tile')];
-  if (tiles.length !== pages.length - 1) fail('Overview', tiles.length + ' tiles for ' + (pages.length - 1) + ' sections');
-  if (tiles.some(t => t.scrollWidth > t.clientWidth + TOLERANCE_PX)) fail('Overview', 'a tile is cut off');
+  if (document.querySelector('#one-overview nav, .one-tile')) fail('Overview', 'lists the sections');
+  if (!document.getElementById('one-overview').getClientRects().length) fail('Overview', 'does not start with the health line');
+
+  // The line that stands in for a section and the section are never both there, wherever a skin put them.
+  const slow = document.getElementById('pr-throughput-section'), line = document.getElementById('one-section-note');
+  if (pages.includes('pr-throughput-section')) {
+    ocNavigate('pr-throughput-section');
+    line.hidden = false;
+    for (const hidden of [true, false]) {
+      slow.hidden = hidden;
+      if (slow.getClientRects().length > 0 === hidden || line.getClientRects().length > 0 !== hidden) fail('Throughput', 'the line and the section: hidden ' + hidden);
+    }
+    await frames();
+  }
 
   // Its own scroll place: back returns to it, the menu goes to the top.
   const sec = document.getElementById('activity-monitor-section');

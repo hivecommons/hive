@@ -258,14 +258,14 @@ type Server struct {
 	// mergeAttempts overrides the process-wide merge-attempt registry for
 	// the tracker's "Merging" rows (stage_tracker_merge_gate.go); tests only.
 	mergeAttempts func() []github.MergeAttempt
-	// stageTrackerCache is the last /api/stage-tracker payload built from
-	// the status snapshot, served until its TTL lapses (stage_tracker_build.go).
+	// stageTrackerCache is the last /api/stage-tracker payload, served until its TTL lapses (stage_tracker_build.go).
 	stageTrackerCache   stageTrackerCache
 	stageTrackerCacheMu sync.Mutex
-	// prMergeOperators remembers who asked for a direct dashboard merge
-	// between the click and the pr_merged audit line (pr_transition_hook.go):
-	// the merge's own audit entry is written by the merge call, before the
-	// repo_item_decision_merge row that names the operator.
+	savedBoard          stageTrackerBoardStore // stage_tracker_saved_board.go
+	workFlow            workFlowCache          // GET /api/work-flow answers (api_work_flow.go)
+	// prMergeOperators remembers who requested a direct merge until the pr_merged
+	// audit line (pr_transition_hook.go), which precedes the repo_item_decision_merge
+	// entry that names the operator.
 	prMergeOperatorMu sync.Mutex
 	prMergeOperators  map[string]prMergeOperatorNote
 	// stageTrackerBuild is the one rebuild in flight, nil when none; it is
@@ -317,10 +317,10 @@ type Server struct {
 	actionsJWKSUntil       time.Time
 	actionsJWKSLastRefetch time.Time
 	actionsJWKSKeys        map[string]interface{}
-	// merged is the persistent record of merged PRs behind the tracker's
-	// "Merged" chip (merged_ledger.go); built lazily by mergedLedger.
+	// Built on first use: the record of merged PRs (merged_ledger.go) and the title bar's history (flow_history.go).
 	merged     *MergedLedger
 	mergedOnce sync.Once
+	flow       flowHistoryOnce
 	// clanker is the clanker MTTR / rework ledger (clanker_resolution.go,
 	// hivecommons/hive#20604); built lazily by clankerLedger.
 	clanker     *clankerLedger
@@ -412,10 +412,10 @@ type Server struct {
 	stallFallbackLastAt  time.Time
 	// operatorActionStore is the owner row-action ledger behind the
 	// activity monitor's ✓ badge (operator_actions.go), opened on first use.
-	operatorActionStore *operatorActionStore
-	operatorActionsOnce sync.Once
-	starStoreInst       *starStore
-	starsOnce           sync.Once
+	operatorActionStore            *operatorActionStore
+	operatorActionsOnce            sync.Once
+	starStoreInst, noticeStoreInst *starStore
+	starsOnce, noticesOnce         sync.Once
 	// acmmLinearBaseURL overrides the Linear GraphQL endpoint the ACMM
 	// "Open Issue" path posts issueCreate to. Empty = production; tests
 	// point it at an httptest server.
@@ -4113,6 +4113,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// body so the next GET rebuilds from this payload instead of serving the
 	// previous one for the rest of its TTL.
 	nudgeTracker := s.invalidateStageTrackerCache()
+	s.buildStageTrackerBoardSoon()
 	// Backstop for closed items whose delivery never arrived or whose
 	// confirming read was refused (hivecommons/hive#14159, #14064).
 	s.maybeSweepClosedRows(time.Now().UTC())
@@ -4297,6 +4298,11 @@ func (s *Server) handleBannerDismissed(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID == "" {
 		jsonError(w, "missing banner id", http.StatusBadRequest)
+		return
+	}
+	// The dashboard's own notices are remembered per viewer; a hub banner is not.
+	if body.ID == noticeHiveDescription {
+		s.dismissNotice(w, r, body.ID)
 		return
 	}
 

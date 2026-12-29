@@ -100,7 +100,7 @@ func stageTrackerWaitsForPerson(it *StageTrackerItem) bool {
 // running or red. A base-refresh ticket alone does not make one: the lane
 // gives tickets to pull requests that are still in CI
 // (hivecommons/hive#27841). The one exception is the front the hive just
-// updated onto the base, whose checks run as the last step of its merge. A
+// updated onto the base: it is in CI again and keeps its place. A
 // pull request that waits for a person is not one either: the train is not
 // what it waits for.
 func stageTrackerWaitsToMerge(it *StageTrackerItem) bool {
@@ -108,7 +108,7 @@ func stageTrackerWaitsToMerge(it *StageTrackerItem) bool {
 		return false
 	}
 	return it.Kind == "pr" && it.Stage < stageTrackerMergedStage && it.Hold == nil && !it.OnHold && !stageTrackerOnHold(*it) &&
-		!it.ciRed && (!stageTrackerChecksRunning(it) || stageTrackerReChecked(*it)) && it.Simple.Stage == simpleStageMerge
+		!it.ciRed && (it.Simple.Stage == simpleStageMerge && !stageTrackerChecksRunning(it) || it.Simple.Stage == simpleStageCI && stageTrackerReChecked(*it))
 }
 
 // stageTrackerLineMembers is the merge train drawn for one base: the front

@@ -1,0 +1,172 @@
+package dashboard
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
+)
+
+// The Activity monitor's title bar: Produced, Moving and Merged
+// (hivecommons/hive#28085).
+
+func flowTestPath(t *testing.T) string {
+	t.Helper()
+	old := flowHistoryPath
+	flowHistoryPath = filepath.Join(t.TempDir(), "flow-history.json")
+	t.Cleanup(func() { flowHistoryPath = old })
+	return flowHistoryPath
+}
+
+func flowIssue(number int, at time.Time) flowOpenedIssue {
+	return flowOpenedIssue{Repo: "acme/console", Number: number, OpenedAt: at}
+}
+
+// Produced counts each issue once, by when it was opened, and survives a
+// restart; the hourly line has the merge line's shape.
+func TestFlowHistoryProducedSurvivesRestart(t *testing.T) {
+	path := flowTestPath(t)
+	now := mergedTestNow
+	h := newFlowHistory(path)
+	issues := []flowOpenedIssue{
+		flowIssue(1, now.Add(-59*time.Minute)), flowIssue(2, now.Add(-time.Minute)),
+		flowIssue(3, now.Add(-90*time.Minute)), flowIssue(4, now.Add(-flowHistoryRetention-time.Hour)),
+	}
+	if n := h.RecordOpened(issues, now); n != 3 {
+		t.Fatalf("new issues = %d, want 3 (the one past the retention is left out)", n)
+	}
+	if n := h.RecordOpened(issues, now); n != 0 {
+		t.Fatalf("the same issues counted again: %d", n)
+	}
+	if !h.SampleMoving(7, now) || h.SampleMoving(9, now.Add(flowMovingSampleInterval-time.Second)) {
+		t.Fatal("Moving must be sampled once per interval")
+	}
+	count, series := newFlowHistory(path).Produced(now, time.Hour)
+	if count != 2 || len(series) != hourlySeriesBuckets || series[hourlySeriesBuckets-1] != 2 || series[hourlySeriesBuckets-2] != 1 {
+		t.Fatalf("after a restart: count = %d series = %v, want 2 in the last hour and 1 in the hour before", count, series)
+	}
+	if got := newFlowHistory(path).MovingSince(now.Add(-time.Hour)); len(got) != 1 || got[0].Moving != 7 {
+		t.Fatalf("moving samples after a restart = %+v", got)
+	}
+	if err := os.WriteFile(path, []byte("{torn"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if count, _ := newFlowHistory(path).Produced(now, time.Hour); count != 0 {
+		t.Fatalf("a torn file gave %d issues", count)
+	}
+}
+
+// The tracker's flow block: Produced from the snapshot's open issues and the
+// closed sweep, Merged from the merged ledger, Moving sampled from the
+// health line's own count.
+func TestStageTrackerFlowBlock(t *testing.T) {
+	flowTestPath(t)
+	s := closedRowsFixture(t)
+	now := closedRowsViewedAt
+	oldNow := mergedLedgerNow
+	mergedLedgerNow = func() time.Time { return now }
+	t.Cleanup(func() { mergedLedgerNow = oldNow })
+	issue := s.status.Repos[0].ActionableIssues[0].(github.Issue)
+	issue.CreatedAt = now.Add(-10 * time.Minute)
+	s.status.Repos[0].ActionableIssues[0] = issue
+	work := s.status.Repos[0].NonActionableIssues[0].(github.RepoWorkIssue)
+	work.CreatedAt = now.Add(-20 * time.Minute)
+	s.status.Repos[0].NonActionableIssues[0] = work
+	s.closedSweep.list = func(context.Context, string, time.Time) ([]github.WebhookItemSnapshot, error) {
+		return []github.WebhookItemSnapshot{
+			{Repo: "hivecommons/hive", Number: 14200, State: "closed", CreatedAt: now.Add(-30 * time.Minute), UpdatedAt: now},
+			{Repo: "hivecommons/hive", Number: 14201, State: "closed", IsPR: true, Merged: true, MergedAt: now.Add(-5 * time.Minute), CreatedAt: now.Add(-30 * time.Minute)},
+		}, nil
+	}
+	if _, err := s.sweepClosedRows(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	resp := s.buildStageTracker(s.status, s.stageStore, now)
+	if resp.Flow == nil {
+		t.Fatal("no flow block")
+	}
+	if resp.Flow.Produced != 3 {
+		t.Errorf("produced = %d, want 3: two open issues and one already closed, no pull request", resp.Flow.Produced)
+	}
+	if resp.Flow.WindowMinutes != 60 || resp.Merged.VelocityPerHour == nil || float64(resp.Flow.Merged) != *resp.Merged.VelocityPerHour || resp.Flow.Merged != 1 {
+		t.Errorf("merged = %d over %d min, want the ledger's own %v", resp.Flow.Merged, resp.Flow.WindowMinutes, resp.Merged.VelocityPerHour)
+	}
+	if resp.Health != nil && (len(resp.Flow.MovingSeries) != 1 || resp.Flow.MovingSeries[0] != float64(resp.Health.Moving)) {
+		t.Errorf("moving series = %v, want one sample of health.moving %d", resp.Flow.MovingSeries, resp.Health.Moving)
+	}
+	raw, err := json.Marshal(resp)
+	if err != nil || !strings.Contains(string(raw), `"flow":{"window_minutes":60,"produced":3,"merged":1,"produced_series":[`) {
+		t.Errorf("payload lacks the flow block (%v)", err)
+	}
+	if s.buildStageTracker(nil, s.stageStore, now).Flow != nil {
+		t.Error("without a snapshot nothing is known, so nothing may read 0")
+	}
+}
+
+func TestStageTrackerFlowAttention(t *testing.T) {
+	flowTestPath(t)
+	now := mergedTestNow
+	build := func(moving []int, health int, produced []float64, merged []float64, ledger int) string {
+		s := newTestServer()
+		s.flow.once.Do(func() { s.flow.history = newFlowHistory("") })
+		s.mergedOnce.Do(func() { s.merged = newMergedLedger("") })
+		number := 0
+		for i, n := range produced {
+			for range int(n) {
+				number++
+				s.flowHistory().RecordOpened([]flowOpenedIssue{flowIssue(number, now.Add(-time.Duration(len(produced)-i)*time.Hour+time.Minute))}, now)
+			}
+		}
+		for i := range ledger {
+			s.merged.Record(mergedEntry("acme/console", i+1, now.Add(-time.Minute)), now)
+		}
+		for i, n := range moving {
+			s.flowHistory().SampleMoving(n, now.Add(-time.Duration(len(moving)-i)*flowMovingSampleInterval))
+		}
+		resp := &StageTrackerResponse{Health: &askpolicy.Health{Moving: health}, Merged: StageTrackerMergedSummary{VelocitySeries: merged}}
+		return s.stageTrackerFlow(resp, minimalPayload(), now).Attention
+	}
+	busy := []int{20, 20, 20, 20}
+	for name, c := range map[string]struct {
+		moving           []int
+		health           int
+		produced, merged []float64
+		ledger           int
+		want             string
+	}{
+		"healthy":                       {busy, 20, []float64{5, 5, 5}, []float64{5, 6, 5}, 5, ""},
+		"much moves, nothing lands":     {busy, 20, nil, make([]float64, 24), 0, FlowAttentionMergesStalled},
+		"moving only since a moment":    {[]int{0, 0, 0, 20}, 20, nil, make([]float64, 24), 0, ""},
+		"little moves, nothing lands":   {[]int{3, 3, 3, 3}, 3, nil, make([]float64, 24), 0, ""},
+		"produced ahead for 3 hours":    {busy, 20, []float64{9, 9, 9}, []float64{2, 2, 2}, 5, FlowAttentionProducedAhead},
+		"produced ahead for one hour":   {busy, 20, []float64{2, 2, 25}, []float64{2, 2, 2}, 5, ""},
+		"produced ahead, but only just": {busy, 20, []float64{3, 3, 3}, []float64{2, 2, 2}, 5, ""},
+	} {
+		if got := build(c.moving, c.health, c.produced, c.merged, c.ledger); got != c.want {
+			t.Errorf("%s: attention = %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+func TestStageTrackerFlowConfig(t *testing.T) {
+	var none *config.Config
+	if none.StageTrackerFlowWindow() != time.Hour || none.StageTrackerFlowSustainedHours() != 3 {
+		t.Fatal("defaults are the last hour and three hours")
+	}
+	c := &config.Config{}
+	c.Dashboard.StageTracker.FlowWindowM, c.Dashboard.StageTracker.FlowSustainedH = 30, 5
+	if c.StageTrackerFlowWindow() != 30*time.Minute || c.StageTrackerFlowSustainedHours() != 5 {
+		t.Fatal("the configured values are not used")
+	}
+	c.Dashboard.StageTracker.FlowWindowM, c.Dashboard.StageTracker.FlowSustainedH = 99999, 999
+	if c.StageTrackerFlowWindow() != 24*time.Hour || c.StageTrackerFlowSustainedHours() != 24 {
+		t.Fatal("a value past a day is capped at a day")
+	}
+}

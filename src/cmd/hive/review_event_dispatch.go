@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/review/eventdispatch"
 )
@@ -29,6 +30,9 @@ func (b *boot) installReviewEvents() {
 			func() time.Duration { return 0 },
 			func() time.Duration { return b.cfg.WebhookWakeMinGap() },
 		)
+	}
+	if b.verdictTrigger == nil {
+		b.verdictTrigger = automerge.NewSweepTrigger(nil)
 	}
 	activeReviewEvents.Store(b.reviewEvents)
 }
@@ -68,6 +72,15 @@ func (b *boot) wakeForReviewVerdict(repo string, number int) {
 		return
 	}
 	b.verdictWaker.Request(fmt.Sprintf("%s#%d", repo, number))
+}
+
+// sweepSettledReview hands a pull request whose review just finished to the
+// merge lanes' verdict pass.
+func (b *boot) sweepSettledReview(repo string, number int) {
+	if b == nil {
+		return
+	}
+	b.verdictTrigger.NotifyPullRequests(repo, number)
 }
 
 // verdictWakeChan is the loop's receive side; nil when the waker is not

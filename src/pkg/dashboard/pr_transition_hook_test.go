@@ -127,6 +127,13 @@ func TestPRTransitionAttributesClosedFillsFromTracker(t *testing.T) {
 	}
 	s := &Server{}
 	s.stageTrackerCache.body = body
+	var seeded struct {
+		Items []StageTrackerItem `json:"items"`
+	}
+	if err := json.Unmarshal(body, &seeded); err != nil {
+		t.Fatal(err)
+	}
+	s.stageTrackerCache.items = seeded.Items
 
 	facts, ok := s.PRTransitionAttributes(AuditEntry{
 		Timestamp: "2026-12-18T12:00:00Z",
