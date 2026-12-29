@@ -665,6 +665,9 @@ type StageTrackerItem struct {
 	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
 	// worker will be offered again: the sentence the owner is asked with.
 	workerFinding string
+	// baseMergeNote says the head is on offer to its author's own relay for a
+	// base merge (clanker_lane_base_moved.go).
+	baseMergeNote string
 	// baseRedWait is set by the same pass on a pull request that is red only
 	// because its base branch is: what it waits for
 	// (workflow_simple_base_red.go).

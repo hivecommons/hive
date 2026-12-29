@@ -22,11 +22,13 @@ import (
 //
 // Only two kinds of line are matched, and nothing else is touched:
 //
-//   - a Co-authored-by or Assisted-by trailer whose name or address identifies an AI tool
+//   - a Co-authored-by, Assisted-by or Generated-by trailer whose name or
+//     address identifies an AI tool
 //     (aiCoauthorAddresses, aiCoauthorLogins, or a name read as a whole by
 //     aiNameKindOf); a human co-author, including one whose first name is
 //     Claude or who works at an AI vendor, is kept;
-//   - a "Generated with <AI tool>" footer line: the line is the footer alone
+//   - a line that is only a footer crediting an AI tool ("Generated with
+//     <AI tool>" and the like): the line is the footer alone
 //     (an optional emoji, Markdown link or "This commit was"), never a
 //     sentence that says more than that.
 //

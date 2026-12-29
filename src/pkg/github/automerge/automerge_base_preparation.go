@@ -484,7 +484,7 @@ func preparationKeepsOwner(reason string, err error) bool {
 		return true
 	}
 	// Another lane declining authorship is not the owning lane withdrawing.
-	return reason == "not-app-authored" || reason == trustedAuthorReasonAppAuthored || reason == contributorLaneReasonAppAuthored || reason == trustedBotLaneSkipReason || reason == promotionLaneSkipReason
+	return reason == "not-app-authored" || reason == trustedAuthorReasonAppAuthored || reason == trustedAuthorReasonLeftToContributor || reason == contributorLaneReasonAppAuthored || reason == trustedBotLaneSkipReason || reason == promotionLaneSkipReason
 }
 
 // preparationKeepsTicket reports whether a waiting pull request keeps its place

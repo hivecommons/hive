@@ -12,8 +12,9 @@
 #     sign-off certifies origin under the DCO and a tool cannot do that
 #     (CONTRIBUTING.md, "Multi-author and agent PRs": never add a bot
 #     Signed-off-by).
-#   - attribution: a Co-authored-by or Assisted-by naming a tool or a model,
-#     or a line that is only a "Generated with <tool>" footer. Matched unless
+#   - attribution: a Co-authored-by, Assisted-by or Generated-by naming a
+#     tool or a model, or a line that is only a footer crediting one
+#     ("Generated with <tool>" and the like). Matched unless
 #     the operator sets HIVE_AGENT_STRIP_AI_COAUTHORS
 #     (AI_TRAILER_COAUTHORS_ENV) to false, 0, off or no
 #     (hivecommons/hive#28004): a squash merge copies these lines onto the
@@ -24,7 +25,9 @@
 # tool's name, a word tools put beside it or a version, so a person is never
 # matched by one word: "Claude Dupont", "Gemini Rossi" and somebody at an AI
 # vendor's domain are people. A tool name that is also a given name (Claude)
-# stands for the tool when it has no address, which a person's credit has.
+# stands for the tool when it has no address, which a person's credit has -
+# except in a trailer people do not credit each other with (Assisted-by,
+# Generated-by), where "Claude" is the tool even with one.
 #
 # Sourced for the functions, or run:
 #   ai-trailers.sh lines              print the lines of the message on stdin

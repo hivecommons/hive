@@ -11,7 +11,7 @@ import (
 // the evaluation errored), and still loses it when the PR is really out of the
 // line.
 func TestPreparationKeepsOwnerTransientReasons(t *testing.T) {
-	for _, reason := range []string{prstage.StageReasonMergeableUnknown, releaseInProgressStatusContext} {
+	for _, reason := range []string{prstage.StageReasonMergeableUnknown, releaseInProgressStatusContext, trustedAuthorReasonLeftToContributor} {
 		if !preparationKeepsOwner(reason, nil) {
 			t.Errorf("reason %q released the base-preparation owner", reason)
 		}

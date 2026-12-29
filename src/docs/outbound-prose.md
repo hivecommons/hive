@@ -96,7 +96,8 @@ straight to GitHub, past the hub's broker and egress proxy, so the container
 entrypoint installs `bin/lib/contributor-commit-msg.sh` as the `commit-msg`
 hook of every repository it clones from launch on (through
 `init.templateDir`, so a repository's own hooks keep working). The hook
-removes a `Co-authored-by:` naming a coding tool and every `Signed-off-by:`
+removes a `Co-authored-by:`, `Assisted-by:` or `Generated-by:` naming a coding
+tool, a line that is only a footer crediting one, and every `Signed-off-by:`
 except the committer's own, and refuses a commit made as a coding tool or one
 whose only sign-off is somebody else's. It is skipped by `git commit
 --no-verify`, by a clone that existed before the container started, by a
@@ -144,9 +145,12 @@ landed.
 
 **Agent co-authors are removed by default**
 ([#28004](https://github.com/hivecommons/hive/issues/28004)). The hooks and the
-lent push treat a `Co-authored-by:` or `Assisted-by:` naming a tool, and a
-"Generated with" footer, like the sign-off: removed at commit time, refused at
-push and lent push. A local worker also starts Claude Code with its attribution
+lent push treat a `Co-authored-by:`, `Assisted-by:` or `Generated-by:`
+naming a tool, and a line that is only a footer crediting one ("Generated
+with", "Made with" and the like), like the sign-off: removed at commit time,
+refused at push and lent push. The name is read as a whole, however the tool
+spells it; `testdata/ai-credit-lines.txt` is the table of spellings. A local
+worker also starts Claude Code with its attribution
 keys off (`--settings`), and the container seeds `includeCoAuthoredBy: false`
 into the Copilot CLI's `settings.json` when the key is absent. A human's
 `Co-authored-by:` is never touched. `HIVE_AGENT_STRIP_AI_COAUTHORS=false` (also

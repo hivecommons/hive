@@ -54,8 +54,8 @@ exit 1
 	agent := m.agents["guide"]
 	m.mu.RUnlock()
 
-	if m.tmuxSessionExistsForAgent(agent) {
-		t.Fatal("tmuxSessionExistsForAgent = true, want false")
+	if exists, err := m.tmuxSessionExistsForAgent(agent); exists || err == nil {
+		t.Fatalf("tmuxSessionExistsForAgent = %v, %v; want false and an error: the check gave no answer", exists, err)
 	}
 	logs := logBuf.String()
 	if !strings.Contains(logs, "tmux has-session failed") || !strings.Contains(logs, "probe stderr says permission denied") {
@@ -75,8 +75,8 @@ exit 1
 	agent := m.agents["guide"]
 	m.mu.RUnlock()
 
-	if m.tmuxSessionExistsForAgent(agent) {
-		t.Fatal("tmuxSessionExistsForAgent = true, want false")
+	if exists, err := m.tmuxSessionExistsForAgent(agent); exists || err != nil {
+		t.Fatalf("tmuxSessionExistsForAgent = %v, %v; want false, nil", exists, err)
 	}
 	if logs := logBuf.String(); strings.Contains(logs, "WARN") {
 		t.Fatalf("missing server logged a warning: %s", logs)
@@ -86,7 +86,7 @@ exit 1
 func TestCrashRestartDuplicateSessionDoesNotIncrementRestartCount(t *testing.T) {
 	writeFakeTmux(t, `#!/bin/sh
 case "$*" in
-  *has-session*) echo "transient probe failure" >&2; exit 1 ;;
+  *has-session*) echo "can't find session: hive-guide" >&2; exit 1 ;;
   *kill-session*) echo "kill failed but server stayed alive" >&2; exit 1 ;;
   *new-session*) echo "duplicate session: hive-guide" >&2; exit 1 ;;
 esac

@@ -181,7 +181,9 @@ dashboard shows "A kick is already being delivered".
 Error text: `tmux session <name> not found`, `agent <name> CLI did not become
 ready after restart`, or `failed to restart crashed agent`. The agent's CLI is
 gone, sits at a bare shell, or is stuck on a consent screen, and the hive's
-attempt to restart it before the kick did not work.
+attempt to restart it before the kick did not work. `could not check tmux
+session <name>` means the check itself failed to run (for example the host could
+not start a process); the session may be fine, so retry the kick first.
 
 - **What to do:** use the `↻ restart` action on the agent card, then follow
   [Inspecting the session](troubleshooting.md#inspecting-the-session) if it

@@ -3,7 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/netip"
 	"net/url"
 	"os"
@@ -157,6 +157,9 @@ type DashboardConfig struct {
 	// StageTracker tunes the Hive activity monitor's server-side payload cache
 	// (hivecommons/hive#12682).
 	StageTracker DashboardStageTrackerConfig `yaml:"stage_tracker,omitempty" json:"stage_tracker,omitempty"`
+	// WorkFlow tunes the Throughput section's "Where the work went" chart
+	// (hivecommons/hive#28087).
+	WorkFlow DashboardWorkFlowConfig `yaml:"work_flow,omitempty" json:"work_flow,omitempty"`
 	// Sessions configures the interactive Sessions terminals (default off).
 	Sessions DashboardSessionsConfig `yaml:"sessions,omitempty" json:"sessions,omitempty"`
 	// EffectiveModels is the minimum sample before a model is ranked (#21606).
@@ -485,7 +488,7 @@ func validateSnapshotURL(raw string, allowLegacyQueryFragment bool) (string, err
 		legacySnapshotURLWarned[v] = struct{}{}
 		legacySnapshotURLWarnedMu.Unlock()
 		if !seen {
-			log.Printf("[config] warning: hub.snapshot_url contains a legacy query or fragment; remove it before updating this field through the dashboard")
+			slog.Default().Warn("[config] warning: hub.snapshot_url contains a legacy query or fragment; remove it before updating this field through the dashboard")
 		}
 		// Preserve path and suffix semantics rather than normalizing a legacy URL.
 		return u.String(), nil

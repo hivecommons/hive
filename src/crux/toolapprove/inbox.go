@@ -6,9 +6,12 @@ package toolapprove
 // frequently, so an in-memory pending list would be silently wiped by the very
 // machinery it is meant to outlive. This follows the persistence idiom the
 // fleet already uses for hub upgrade-pause and the contribute ledger: one small
-// JSON file on the durable data dir, loaded lazily on first use, written
-// atomically via a temp file + rename so a crash mid-write cannot leave a
-// truncated inbox.
+// JSON file on the durable data dir, written atomically via a temp file +
+// rename so a crash mid-write cannot leave a truncated inbox. A roll runs two
+// pods over that one file for its whole length, so every read and write merges
+// the peer pod's state in (inbox_xprocess.go) rather than trusting this
+// process's snapshot — a recorded decision survives whatever the other pod
+// writes next.
 //
 // THE THROUGHPUT CONTRACT (#4000 comment 5321778076, requirement 1):
 // "A request the policy resolves to auto-approve never enters a queue and never
@@ -135,10 +138,9 @@ type inboxState struct {
 // Inbox is the durable operator-lane store. The zero value is not usable;
 // construct with NewInbox.
 type Inbox struct {
-	mu     sync.Mutex
-	path   string
-	loaded bool
-	state  inboxState
+	mu    sync.Mutex
+	path  string
+	state inboxState
 	// now is injectable so tests can exercise retention pruning deterministically.
 	now func() time.Time
 	// ttl is how long a pending item stays approvable. Zero or negative means
@@ -231,7 +233,7 @@ func (i *Inbox) livePendingLocked() []PendingItem {
 func (i *Inbox) Sweep() (int, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.ensureLoadedLocked()
+	i.mergeFromDiskLocked()
 	n := i.sweepLocked()
 	if n == 0 {
 		return 0, nil
@@ -275,35 +277,38 @@ func DeriveIdempotencyKey(req Request) string {
 	return hex.EncodeToString(h.Sum(nil))[:32]
 }
 
-// ensureLoadedLocked reads the persisted state exactly once per process.
-// Callers must hold i.mu. A missing file means an empty inbox — the safe
-// default and the pre-feature behavior. A corrupt file is treated the same way
-// rather than wedging the hive; the operator sees the warning and the inbox
-// refills from live traffic.
-func (i *Inbox) ensureLoadedLocked() {
-	if i.loaded {
-		return
-	}
-	i.loaded = true
-	data, err := os.ReadFile(i.path)
-	if err != nil {
-		return
-	}
-	var st inboxState
-	if err := json.Unmarshal(data, &st); err != nil {
-		return
-	}
-	i.state = st
-}
-
-// persistLocked writes the state atomically: temp file in the same directory,
-// then rename. A crash mid-write leaves either the old file or the new one,
-// never a truncated inbox. Callers must hold i.mu.
+// persistLocked writes the state atomically and cross-process safe. Callers
+// must hold i.mu. In order:
+//
+//   - sweep and prune first, so a stale copy this process still holds cannot
+//     resurrect an item that was dropped on purpose — an expired pending row,
+//     a journal record past retention — when the file is rewritten;
+//   - take the file's cross-process lock (best effort: on a volume where it
+//     cannot be taken the write still proceeds with the merged state,
+//     because refusing to write would drop this pod's decisions during
+//     every pod roll);
+//   - fold in whatever the peer pod persisted since this process last read
+//     or wrote the file (mergeFromDiskLocked, inbox_xprocess.go);
+//   - replace the file through a unique temp file that is fsynced before the
+//     rename, and fsync the directory after it, so a crash leaves either the
+//     old file or the new one and the rename itself is durable.
 func (i *Inbox) persistLocked() error {
+	i.sweepLocked()
+	i.pruneJournalLocked()
+	if len(i.state.Pending) > maxInboxEntries {
+		i.state.Pending = i.state.Pending[len(i.state.Pending)-maxInboxEntries:]
+	}
+	if len(i.state.Resolved) > maxJournalEntries {
+		i.state.Resolved = i.state.Resolved[len(i.state.Resolved)-maxJournalEntries:]
+	}
 	dir := filepath.Dir(i.path)
 	if err := os.MkdirAll(dir, inboxDirMode); err != nil {
 		return fmt.Errorf("create approvals dir: %w", err)
 	}
+	if unlock := i.lockInbox(); unlock != nil {
+		defer unlock()
+	}
+	i.mergeFromDiskLocked()
 	data, err := json.MarshalIndent(i.state, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal inbox: %w", err)
@@ -319,6 +324,10 @@ func (i *Inbox) persistLocked() error {
 		tmp.Close()
 		return fmt.Errorf("write temp inbox: %w", err)
 	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("sync temp inbox: %w", err)
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp inbox: %w", err)
 	}
@@ -327,6 +336,10 @@ func (i *Inbox) persistLocked() error {
 	}
 	if err := os.Rename(tmpName, i.path); err != nil {
 		return fmt.Errorf("rename inbox into place: %w", err)
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
 	}
 	return nil
 }
@@ -348,7 +361,7 @@ func (i *Inbox) Enqueue(req Request, v Verdict) (string, error) {
 
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.ensureLoadedLocked()
+	i.mergeFromDiskLocked()
 
 	id := DeriveIdempotencyKey(req)
 
@@ -407,10 +420,12 @@ func verdictWord(approved bool) string {
 
 // List returns the pending items that have not expired, newest last (queue
 // order). The returned slice is a copy: callers cannot mutate inbox state.
+// The state is merged from disk first, so a decision another pod recorded is
+// already reflected: its item no longer shows as pending here (#28116).
 func (i *Inbox) List() []PendingItem {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.ensureLoadedLocked()
+	i.mergeFromDiskLocked()
 	return i.livePendingLocked()
 }
 
@@ -419,7 +434,7 @@ func (i *Inbox) List() []PendingItem {
 func (i *Inbox) Count() int {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.ensureLoadedLocked()
+	i.mergeFromDiskLocked()
 	n := 0
 	for _, p := range i.state.Pending {
 		if !i.expiredLocked(p) {
@@ -433,7 +448,7 @@ func (i *Inbox) Count() int {
 func (i *Inbox) Get(id string) (PendingItem, bool) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.ensureLoadedLocked()
+	i.mergeFromDiskLocked()
 	for _, p := range i.state.Pending {
 		if p.ID == id {
 			if i.expiredLocked(p) {
@@ -452,6 +467,9 @@ func (i *Inbox) Get(id string) (PendingItem, bool) {
 // ErrAlreadyResolved along with the ORIGINAL record, and does not journal a
 // second time. A granted verdict re-delivered therefore cannot double-execute —
 // the caller sees the error, reads Executed on the returned record, and skips.
+// That includes a decision another pod recorded: Resolve merges the peer's
+// state first, so the second pod asked about the same item returns the first
+// pod's record instead of journalling a divergent one (#28116).
 //
 // Expiry: an item older than the inbox's TTL cannot be resolved. Resolve drops
 // it (and any other expired item) without journaling and returns ErrExpired,
@@ -459,7 +477,7 @@ func (i *Inbox) Get(id string) (PendingItem, bool) {
 func (i *Inbox) Resolve(id string, approved bool, operator, rationale string) (ResolvedRecord, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.ensureLoadedLocked()
+	i.mergeFromDiskLocked()
 
 	for _, r := range i.state.Resolved {
 		if r.ID == id {
@@ -520,7 +538,7 @@ func (i *Inbox) Resolve(id string, approved bool, operator, rationale string) (R
 func (i *Inbox) MarkExecuted(id string) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.ensureLoadedLocked()
+	i.mergeFromDiskLocked()
 
 	for n := range i.state.Resolved {
 		if i.state.Resolved[n].ID == id {
@@ -540,7 +558,7 @@ func (i *Inbox) MarkExecuted(id string) error {
 func (i *Inbox) ResolvedRecordFor(id string) (ResolvedRecord, bool) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.ensureLoadedLocked()
+	i.mergeFromDiskLocked()
 	for _, r := range i.state.Resolved {
 		if r.ID == id {
 			return r, true

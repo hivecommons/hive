@@ -146,7 +146,7 @@ func TestSendKickAsync_MissingTmuxSessionFails(t *testing.T) {
 	setAgentRunning(t, m, "kasync-nosession", "hive-kasync-does-not-exist")
 
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return false }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return false, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 
 	started, err := m.SendKickAsync("kasync-nosession", "hello")
@@ -173,7 +173,7 @@ func TestSendKickAsync_DedupesWhileInFlight(t *testing.T) {
 	setAgentRunning(t, m, "kasync-dedupe", "hive-kasync-dedupe")
 
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 
 	// Claim the in-flight slot as a running delivery would have.

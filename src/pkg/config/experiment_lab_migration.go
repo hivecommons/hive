@@ -1,6 +1,9 @@
 package config
 
-import "log"
+import (
+	"fmt"
+	"log/slog"
+)
 
 // deprecatedStrategyLabWarned ensures the deprecation notice is logged once
 // per process rather than on every applyDefaults call (config is re-applied
@@ -26,7 +29,7 @@ func (c *Config) migrateDeprecatedStrategyLab() {
 
 	if !deprecatedStrategyLabWarned {
 		deprecatedStrategyLabWarned = true
-		log.Printf("[config] dashboard.strategy_lab is deprecated and will be removed in the next release; " +
-			"set dashboard.experiment_lab: true instead (Strategy Lab was renamed Experiment Lab, see #11695).")
+		slog.Default().Warn(fmt.Sprintf("[config] dashboard.strategy_lab is deprecated and will be removed in the next release; " +
+			"set dashboard.experiment_lab: true instead (Strategy Lab was renamed Experiment Lab, see #11695)."))
 	}
 }
