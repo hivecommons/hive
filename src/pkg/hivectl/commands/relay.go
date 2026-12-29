@@ -170,9 +170,10 @@ func newRelayStatusCommand(env *commandEnv) *cobra.Command {
 	var watch bool
 	cmd := &cobra.Command{
 		Use:   "status <name>",
-		Short: "Show a relay's state, task and isolation",
-		Long: "Print one snapshot of the relay's status. With --watch, print a new one each time it changes, " +
-			"one JSON object per line with -o json, until interrupted.",
+		Short: "Show a relay's state, tasks and isolation",
+		Long: "Print one snapshot of the relay's status. The one-line form names the primary task and any other " +
+			"work the relay holds, a review round or parallel fix included. With --watch, print a new one " +
+			"each time it changes, one JSON object per line with -o json, until interrupted.",
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return env.runRelayStatus(cmd, args[0], watch)
