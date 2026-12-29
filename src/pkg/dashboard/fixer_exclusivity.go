@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -181,27 +182,70 @@ func (h *ContributeWSHub) withoutLaneHeldFixes(takeable map[string]fixTake, queu
 // the dispatch state file BEFORE the lock, so no file read runs under it
 // (hivecommons/hive#26253); a fix kicked since that read is seen all the
 // same, through the hold its kick took under this lock (ReserveResidentFix).
-func (h *ContributeWSHub) lockFixersForDispatch(next []fixqueue.Item) (unlock func(), free bool) {
+func (h *ContributeWSHub) lockFixersForDispatch(next []fixqueue.Item, asker fixerAsker) (unlock func(), free bool) {
 	if h == nil || h.server == nil {
 		return func() {}, true
 	}
-	residentState := h.server.residentFixState()
-	residentTTL, now := h.server.residentFixTTL(), time.Now()
+	e := h.fixerStores(asker, time.Now())
 	h.server.clankerLaneClaims().fixerExclusionMu.Lock()
 	unlock = h.server.clankerLaneClaims().fixerExclusionMu.Unlock
 	claims := h.liveLaneFixClaims()
+	e.readLive()
 	for _, it := range next {
-		if _, held := laneFixClaimOn(claims, it.Repo, it.Number); held {
-			return unlock, false
+		_, own := laneFixClaimOn(claims, it.Repo, it.Number)
+		if !own {
+			_, own = h.draftIssueWorker(it.Repo, it.Number)
 		}
-		if _, worked := h.draftIssueWorker(it.Repo, it.Number); worked {
-			return unlock, false
+		if !own {
+			_, own = h.server.residentFixerOn(e.resident, it.Repo, it.Number, it.HeadSHA, e.residentTTL, e.now)
 		}
-		if _, pending := h.server.residentFixerOn(residentState, it.Repo, it.Number, it.HeadSHA, residentTTL, now); pending {
+		hold, held := e.whoIsFixing(it.Repo, it.Number, it.HeadSHA)
+		if h.server.takesFixerHold(fixerCallerBooking, it.Repo, it.Number, own, hold, held) {
+			own = held
+		}
+		if own {
 			return unlock, false
 		}
 	}
 	return unlock, true
+}
+
+// withoutHeldFixes drops from takeable every queued PR somebody is fixing
+// already, so the dispatch pass previews the next candidate instead. The item
+// stays queued and goes out once its holder is done. ready says target asked
+// for work itself, so it runs nothing.
+func (h *ContributeWSHub) withoutHeldFixes(target *ContributorConnection, ready bool, takeable map[string]fixTake, queued []fixqueue.Item) map[string]fixTake {
+	offered := maps.Clone(takeable)
+	takeable = h.withoutLaneHeldFixes(takeable, queued)
+	var idle *ContributorConnection
+	if ready {
+		idle = target
+	}
+	takeable = h.withoutRecordedFixes(idle, takeable)
+	takeable = h.withoutResidentHeldFixes(takeable, queued)
+	takeable = h.withoutFixesHeldElsewhere(target, takeable, queued, time.Now())
+	if h.server == nil || len(offered) == 0 {
+		return takeable
+	}
+	e := h.fixerStores(fixerAsker{relay: target, idle: ready}, time.Now())
+	e.readLive()
+	for _, it := range queued {
+		take, ok := offered[it.Key()]
+		if !ok {
+			continue
+		}
+		_, free := takeable[it.Key()]
+		hold, held := e.whoIsFixing(it.Repo, it.Number, it.HeadSHA)
+		if !h.server.takesFixerHold(fixerCallerHandOut, it.Repo, it.Number, !free, hold, held) {
+			continue
+		}
+		if held {
+			delete(takeable, it.Key())
+		} else {
+			takeable[it.Key()] = take
+		}
+	}
+	return takeable
 }
 
 // liveFixDispatchFor returns the fix dispatch that is working repo#number
@@ -339,10 +383,12 @@ func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, numbe
 	// (hivecommons/hive#26253).
 	// The head is the one the lanes list for the PR: a pending fix for an
 	// older head is history, not the fixer working it.
-	state, ttl, head := s.residentFixState(), s.residentFixTTL(), ""
+	normRole := normalizeAgentRole(role)
+	e := s.fixerStores(repo, number, fixerAsker{role: normRole, laneHolder: holder}, time.Now())
+	head := ""
 	// Any head first: only a PR that has a live row at all pays the tracker
 	// read for its current head.
-	if _, any := s.residentFixerOn(state, repo, number, "", ttl, time.Now()); any {
+	if _, any := s.residentFixerOn(e.resident, repo, number, "", e.residentTTL, e.now); any {
 		head = s.lanePRHead(context.Background(), repo, number)
 	}
 	// Never nil for a non-nil server: clankerLaneClaims builds it on first use.
@@ -355,22 +401,6 @@ func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, numbe
 	if own, ok := claims.liveClaim(role, repo, number); ok && strings.EqualFold(own.Holder, holder) {
 		return nil, false, unlock
 	}
-	if hub := s.contributeHub; hub != nil {
-		if d, ok := hub.liveFixDispatchFor(repo, number, time.Now()); ok {
-			rec := hub.fixDispatchHolderClaim(d, repo, number)
-			return &rec, true, unlock
-		}
-		if worker, ok := hub.draftIssueWorker(repo, number); ok {
-			return &worker, false, unlock
-		}
-	}
-	// Asked under the lock: a fix kick that took its hold since the reads
-	// above is seen here, and one that comes after this claim sees the claim
-	// (ReserveResidentFix).
-	if resident, held := s.residentFixerOn(state, repo, number, head, ttl, time.Now()); held {
-		rec := s.residentFixHolderClaim(resident, repo, number)
-		return &rec, false, unlock
-	}
 	if kind == clankerLaneIssues && s.laneItemIsActionableIssue(repo, number) {
 		// One issue, one worker (hivecommons/hive#26157): a relay working the
 		// issue from task selection holds it. Selection commits its task under
@@ -381,7 +411,38 @@ func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, numbe
 		}
 		return nil, false, unlock
 	}
-	normRole := normalizeAgentRole(role)
+	blocked, viaQueue = s.laneFixBlockerLocked(claims, e, normRole, repo, number, head)
+	e.readLive()
+	hold, held := e.whoIsFixing(repo, number, head)
+	if s.takesFixerHold(fixerCallerLaneClaim, repo, number, blocked != nil, hold, held) {
+		if !held {
+			return nil, false, unlock
+		}
+		return &hold.claim, hold.throughRelay(), unlock
+	}
+	return blocked, viaQueue, unlock
+}
+
+// laneFixBlockerLocked is the lane claim's own reading of who fixes pull
+// request repo#number, compared with whoIsFixing by lockLaneFixClaim, which
+// holds fixerExclusionMu.
+func (s *Server) laneFixBlockerLocked(claims *clankerLaneClaimStore, e *fixerEvidence, normRole, repo string, number int, head string) (blocked *clankerLaneClaim, viaQueue bool) {
+	if hub := s.contributeHub; hub != nil {
+		if d, ok := hub.liveFixDispatchFor(repo, number, time.Now()); ok {
+			rec := hub.fixDispatchHolderClaim(d, repo, number)
+			return &rec, true
+		}
+		if worker, ok := hub.draftIssueWorker(repo, number); ok {
+			return &worker, false
+		}
+	}
+	// Asked under the lock: a fix kick that took its hold since the reads
+	// above is seen here, and one that comes after this claim sees the claim
+	// (ReserveResidentFix).
+	if resident, held := s.residentFixerOn(e.resident, repo, number, head, e.residentTTL, time.Now()); held {
+		rec := s.residentFixHolderClaim(resident, repo, number)
+		return &rec, false
+	}
 	var other []clankerLaneClaim
 	for _, claim := range claims.liveFixClaims() {
 		if claim.Role != normRole {
@@ -389,9 +450,9 @@ func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, numbe
 		}
 	}
 	if rec, ok := laneFixClaimOn(other, repo, number); ok {
-		return &rec, false, unlock
+		return &rec, false
 	}
-	return nil, false, unlock
+	return nil, false
 }
 
 // markFixQueueHolders names the relay working a listed rework row from the fix
@@ -415,6 +476,33 @@ func (s *Server) markFixQueueHolders(items []clankerRoleWorkItem) {
 			rec := hub.fixDispatchHolderClaim(d, items[i].Repo, items[i].Number)
 			items[i].ClaimedBy = rec.Holder
 			items[i].ClaimExpiresAt = rec.ExpiresAt
+		}
+	}
+}
+
+// markFixers names, on every listed pull request row, whoever is fixing it, so
+// the listing never offers what the claim refuses. A row that already names a
+// live holder is left as it is. It decides nothing and takes no lock.
+func (s *Server) markFixers(items []clankerRoleWorkItem) {
+	if s == nil {
+		return
+	}
+	var e *fixerEvidence
+	now := time.Now()
+	for i := range items {
+		it := &items[i]
+		if it.Source == clankerLaneSourceIssue {
+			continue
+		}
+		if e == nil {
+			e = s.fixerStores("", 0, fixerAsker{display: true}, now)
+			e.readLive()
+		}
+		own := it.ClaimedBy != "" && it.ClaimExpiresAt.After(now)
+		hold, held := e.whoIsFixing(it.Repo, it.Number, it.HeadSHA)
+		if s.takesFixerHold(fixerCallerListing, it.Repo, it.Number, own, hold, held) && held && !own {
+			it.ClaimedBy, it.ClaimExpiresAt = hold.claim.Holder, laneClaimWireTime(hold.claim.ExpiresAt)
+			it.residentFixer = hold.source == fixerSourceResident
 		}
 	}
 }

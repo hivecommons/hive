@@ -9,13 +9,20 @@
     function noteSSEFrame() {
       _sseLastFrameAtMs = _sseEverFrameAtMs = Date.now();
       if (typeof hiveNoteStream === 'function') hiveNoteStream(false);
-      if (_sseWasDown) { _sseWasDown = false; sseRecovered(); }
+      if (_sseWasDown) { _sseWasDown = false; sseNoteFailures(0); sseRecovered(); }
       if (typeof stageTrackerDisplayNoteFrame === 'function') stageTrackerDisplayNoteFrame();
     }
     // The stream is back after it dropped or fell silent: the hive may have
     // restarted, on another build. Read the board, the status and the version
     // now instead of on their next ticks (hivecommons/hive#28040).
     var _sseWasDown = false;
+    // The upgrade animation runs while the stream is down. The first failure is
+    // not shown: a proxy that closed an idle stream is back at the next try.
+    var _sseFailures = 0;
+    function sseNoteFailures(failures) {
+      _sseFailures = failures;
+      if (typeof versionNoteReconnecting === 'function') versionNoteReconnecting(Math.max(0, failures - 1));
+    }
     function sseRecovered() {
       refreshStatus();
       if (_stageTracker) stageTrackerNudge();
@@ -197,6 +204,7 @@
         // Ask the board once: with the hive gone the header says so now.
         if (!_sseWasDown && _stageTracker) stageTrackerNudge();
         _sseWasDown = true;
+        sseNoteFailures(_sseFailures + 1);
         if (typeof hiveNoteStream === 'function') hiveNoteStream(true);
         if (conn) {
           const roll = typeof versionReadUpgradeProgress === 'function' ? versionReadUpgradeProgress() : null;

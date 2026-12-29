@@ -288,6 +288,7 @@ func (h *ContributeWSHub) appendFixTaskRun(rec TaskRunRecord) {
 		return
 	}
 	h.writeTaskRunLine(h.fixTaskRunLogPath(), data, "fix-task run log")
+	h.auditFixPushed(rec)
 }
 
 // writeTaskRunLine appends one JSON line to the run log at path, rotating it

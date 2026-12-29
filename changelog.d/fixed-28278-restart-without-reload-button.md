@@ -1,0 +1,1 @@
+- An error in a running dashboard no longer replaces it with "Dashboard could not finish loading". While the hive restarts, the page stays, the upgrade animation in the top bar runs, and the page reloads once by itself when a new build is served; the block with the Reload button appears only after five minutes, or for a script that cannot run, in the style of the skin (#28278).

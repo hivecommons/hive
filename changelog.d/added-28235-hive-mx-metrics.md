@@ -1,1 +1,0 @@
-- The mail receiver `hive-mx` now serves Prometheus metrics at `/metrics` on its health port: messages and refusals by reason, SPF/DKIM/DMARC results, hub deliveries and the age of the host list, so a stale list or a failing mail path can be alerted on instead of found in the logs ([#28235](https://github.com/hivecommons/hive/issues/28235)).

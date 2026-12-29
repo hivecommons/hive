@@ -796,7 +796,7 @@
         const mode = String(gov.mode || text.split(/\s+/)[0] || 'idle').toLowerCase();
         const pressure = Number(gov.pressure || gov.total || ((gov.issues || 0) + (gov.prs || 0)) || 0) || 0;
         const max = Number(gov.surgeThreshold || gov.surge_threshold || gov.thresholds?.surge || 10) || 10;
-        inner = miniDial(mode, ['idle','quiet','busy','surge'], text) + miniGauge(pressure, max, 'var(--yellow)', text);
+        inner = miniDial(mode, GOVERNOR_MODES, text) + miniGauge(pressure, max, 'var(--yellow)', text);
       } else if (sectionId === 'advisory-section') {
         return advisoryCollapsedAdviceHtml(title || text);
       } else if (sectionId === 'hive-advice-section') {

@@ -35,6 +35,8 @@ func TestHostedGatewayPassthroughStatus(t *testing.T) {
 		{"self-hosted keeps 502", jsonFail(http.StatusBadGateway), "/api/meetings/mtg-1/approve", false, http.StatusBadGateway, ""},
 		{"non-API path keeps 502", jsonFail(http.StatusBadGateway), "/snapshot", true, http.StatusBadGateway, ""},
 		{"non-JSON 502 keeps 502", htmlFail, "/api/x", true, http.StatusBadGateway, ""},
+		{"settings write 503 passes through", jsonFail(http.StatusServiceUnavailable), "/api/config/agent/scanner/cadences", true, hostedGatewayPassthroughStatus, "503"},
+		{"self-hosted settings write keeps 503", jsonFail(http.StatusServiceUnavailable), "/api/config/agent/scanner/cadences", false, http.StatusServiceUnavailable, ""},
 		{"503 is left alone", jsonFail(http.StatusServiceUnavailable), "/api/meetings", true, http.StatusServiceUnavailable, ""},
 		{"other errors unchanged", jsonFail(http.StatusConflict), "/api/meetings", true, http.StatusConflict, ""},
 		{"implicit 200 unchanged", implicitOK, "/api/meetings", true, http.StatusOK, ""},

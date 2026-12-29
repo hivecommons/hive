@@ -82,7 +82,8 @@ const (
 	filterReworkNoRecord = "rework_no_stage_record"
 	// filterReworkCannotPush: the relay's contributor cannot push the PR's
 	// branch and the hive does not lend this relay a key for it, or the
-	// relay is push-held from it.
+	// relay is push-held from it. Also names a lane row or claim withheld
+	// from a login that reported it cannot push the head.
 	filterReworkCannotPush = "rework_cannot_push"
 	// filterReworkNoLongerOffered: the lane withdrew the row since it was
 	// listed (held, settling, owner working, judged to need no work).
@@ -98,6 +99,9 @@ const (
 	// filterReworkQueuedCannotPush: fixes waiting in the fix queue that this
 	// relay may not take.
 	filterReworkQueuedCannotPush = "rework_queued_cannot_push"
+	// filterReworkOnlyTrustGate: the recorded reason waits for a person to
+	// trust the author and the head shows no defect.
+	filterReworkOnlyTrustGate = "rework_only_trust_gate"
 )
 
 const (
@@ -171,17 +175,45 @@ func (h *ContributeWSHub) laneReworkRole(c *ContributorConnection) string {
 	if c == nil || c.profile == nil || !relaySupportsFixPR(c) {
 		return ""
 	}
-	role := normalizeAgentRole(c.role)
+	// Copied under c.mu, which a live role assignment writes them under; the
+	// gate below takes it itself.
+	c.mu.Lock()
+	role, clankerAgent := normalizeAgentRole(c.role), c.clankerAgent
+	c.mu.Unlock()
 	if role == "" {
 		return ""
 	}
-	if ok, _ := h.roleClaimAllowedForRunner(c, role, c.clankerAgent); !ok {
+	if ok, _ := h.roleClaimAllowedForRunner(c, role, clankerAgent); !ok {
 		return ""
 	}
 	if resolveClankerLane(h.server.deps.Config, role).Kind != clankerLaneIssues {
 		return ""
 	}
 	return role
+}
+
+// laneReworkTakers is how many connected relays the hive can hand lane rework
+// to: the same gate selectLaneReworkTask applies per relay, counted over the
+// live connections. The relay hand-out must be on for any to count.
+func (h *ContributeWSHub) laneReworkTakers() int {
+	if h == nil || !h.relayLaneReworkEnabled() {
+		return 0
+	}
+	h.mu.RLock()
+	conns := make([]*ContributorConnection, 0, len(h.connections))
+	for _, c := range h.connections {
+		conns = append(conns, c)
+	}
+	h.mu.RUnlock()
+	// Classified outside the hub lock: laneReworkRole asks the claim gates,
+	// which take their own.
+	n := 0
+	for _, c := range conns {
+		if h.laneReworkRole(c) != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // selectLaneReworkTask hands c one lane rework row as a fix-pr task, or
@@ -346,6 +378,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		}
 		// A parked row's recorded reason is the person's question, never the
 		// worker's job.
+		gated := fixReasonIsTrustGate(rec.Reason)
 		switch {
 		case row.FinishDraft:
 			item.Cause, item.Summary = fixqueue.Cause{Signature: finishDraftReason}, finishDraftAsk
@@ -353,10 +386,13 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			item.Cause.Check, item.Summary = "", rebaseOnlyAsk
 		case row.CIOnly:
 			item.Cause.Check, item.Summary = "", ciOnlyAsk
-		case row.reworkAsk != "" && laneReworkReasonIsWait(rec.Reason):
+		case row.reworkAsk != "" && (gated || laneReworkReasonIsWait(rec.Reason)):
 			// The record still says what the PR waited for; the row knows
 			// the defect it is offered for.
 			item.Cause.Check, item.Summary = "", row.reworkAsk
+		case gated:
+			filtered[filterReworkOnlyTrustGate]++
+			continue
 		}
 		if _, cached := h.fixCachedPushAccess(login, repo, row.Number); !cached && h.fixPushAccessHook == nil {
 			if accessReads >= laneReworkMaxAccessReads {

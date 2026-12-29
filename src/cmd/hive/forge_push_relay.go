@@ -204,6 +204,14 @@ func (r *forgeRequestRelay) withPushAudit(audit func(github.AuditRecord)) *forge
 	return r
 }
 
+// launchMeta is agent's launch metadata for an audit entry.
+func (r *forgeRequestRelay) launchMeta(agent string) github.InvocationMeta {
+	if r.agentMeta == nil {
+		return github.InvocationMeta{Agent: agent}
+	}
+	return r.agentMeta(agent)
+}
+
 // withPushRelay turns on the push-branch queue with authz, the manager's push
 // authorizer. A relay without it still answers push requests, and denies
 // every one (fail closed).
@@ -443,7 +451,7 @@ func (r *forgeRequestRelay) handlePushBranch(ctx context.Context, path string) {
 		return
 	}
 	if r.pushAudit != nil {
-		r.pushAudit(github.AgentBranchPushedAuditRecord(req.Agent, req.Repo, branch, sha, req.ForceWithLease))
+		r.pushAudit(github.AgentBranchPushedAuditRecord(r.launchMeta(req.Agent), req.Repo, branch, sha, req.ForceWithLease))
 	}
 	result(github.PushBranchResponse{OK: true, Branch: branch, SHA: sha, Attempts: attempt})
 	r.settle(path, "", false)

@@ -75,3 +75,16 @@ func TestContributeHiveAuthoredReworkSettings(t *testing.T) {
 		t.Fatal("an explicit true must switch the setting on")
 	}
 }
+
+// hivecommons/hive#28004: nobody may rewrite a hive pull request until named.
+func TestContributeMayRewriteHivePR(t *testing.T) {
+	if (ContributeConfig{}).MayRewriteHivePR("alice") {
+		t.Fatal("an unset hive_pr_rewrite_logins must name nobody")
+	}
+	c := ContributeConfig{HivePRRewriteLogins: []string{" @Alice ", "*", ""}}
+	for login, want := range map[string]bool{"alice": true, "bob": false, "*bob": false, "": false} {
+		if got := c.MayRewriteHivePR(login); got != want {
+			t.Errorf("MayRewriteHivePR(%q) = %v, want %v", login, got, want)
+		}
+	}
+}

@@ -254,6 +254,11 @@ type clankerRoleWorkItem struct {
 	// priorityLabels are the item's forge labels as the lane build knew
 	// them, kept only to classify the item; they are not served.
 	priorityLabels []string
+	// offerOverdue marks a rework row the lane offers whose offer limit has
+	// passed with no worker on it: the take is due, so the lane hands the
+	// row out first (arrangeLanePriority, hivecommons/hive#27710). It is
+	// not served; the priority_reasons entry it becomes is.
+	offerOverdue bool
 	// OwnerDirection is the standing owner direction on an issue-lane item
 	// (github.Issue.UnparkDecision: the text of the newest accepted
 	// `/hive decision` / `/hive approve`), so a worker reading the lane
@@ -1902,6 +1907,9 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// push is withheld from its page with the reason: a lane worker is
 		// lent no credential (hivecommons/hive#26253).
 		resp.Items, resp.Withheld = s.withoutUnpushableHiveRework(username, resp.Items, resp.Withheld)
+		// Nor is a row offered to the login that reported it cannot push it
+		// (hivecommons/hive#28233).
+		resp.Items, resp.Withheld = s.withoutOwnCannotPushRework(username, resp.Items, resp.Withheld)
 		resp.LaneSnapshotAt = snap.builtAt.UTC()
 		resp.OfferableTotal = len(snap.items)
 		resp.ActionableTotal = snap.actionableTotal
@@ -2139,6 +2147,7 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	// names that fixer the same way, so the listing never offers what the
 	// claim refuses as held (hivecommons/hive#26253).
 	s.markResidentFixerHolders(items)
+	s.markFixers(items)
 	return items, withheld
 }
 
@@ -3154,7 +3163,14 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// (hivecommons/hive#26253). Read before the exclusion lock is taken.
 		// An issue is never a rework row, so it pays no tracker read.
 		if !s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
-			reason := s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number)
+			reason := s.ownCannotPushRefusal(canonicalRepo, req.Number, "", username)
+			if reason != "" {
+				// The head is read only when a report stands: a new one lifts it.
+				reason = s.ownCannotPushRefusal(canonicalRepo, req.Number, s.lanePRHead(r.Context(), canonicalRepo, req.Number), username)
+			}
+			if reason == "" {
+				reason = s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number)
+			}
 			if reason == "" && s.simpleWorkflow() {
 				// Any worker is offered any pull request that needs a fix, so
 				// the push check covers every author.

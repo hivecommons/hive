@@ -205,8 +205,8 @@ func DirectWriteRefusedAuditRecord(agent, kind, method, path, repo string) Audit
 // relay records once it has published branch at sha to repo. The GitHub push
 // watcher and the forge push relay (hivecommons/hive#19960) both record it, so
 // a forge push is audited the same way as a GitHub one.
-func AgentBranchPushedAuditRecord(agent, repo, branch, sha string, forceWithLease bool) AuditRecord {
-	return writeAuditRecord(AuditActionAgentBranchPushed, InvocationMeta{Agent: agent},
+func AgentBranchPushedAuditRecord(m InvocationMeta, repo, branch, sha string, forceWithLease bool) AuditRecord {
+	return writeAuditRecord(AuditActionAgentBranchPushed, m,
 		WriteTarget{Repo: repo},
 		"branch", branch,
 		"sha", sha,
@@ -223,8 +223,8 @@ func AgentBranchPushedAuditRecord(agent, repo, branch, sha string, forceWithLeas
 // AgentPRCreatedAuditRecord builds the agent_pr_created entry the forge
 // request relay records for a pull request it opened (hivecommons/hive#22074),
 // with the agent attribution the review author rule reads.
-func AgentPRCreatedAuditRecord(agent, repo string, number int, url string, alreadyExisted bool) AuditRecord {
-	return writeAuditRecord(AuditActionAgentPRCreated, InvocationMeta{Agent: agent},
+func AgentPRCreatedAuditRecord(m InvocationMeta, repo string, number int, url string, alreadyExisted bool) AuditRecord {
+	return writeAuditRecord(AuditActionAgentPRCreated, m,
 		WriteTarget{Repo: repo, Number: number},
 		"url", url,
 		"reused", strconv.FormatBool(alreadyExisted))

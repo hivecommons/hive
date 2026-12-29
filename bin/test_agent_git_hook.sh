@@ -488,6 +488,79 @@ else
   bad "a contributor launch path lost the hooks or the switch"
 fi
 
+# ai-trailers.sh rewrite (hivecommons/hive#28004): the message-only repair of a
+# branch whose commits already credit a tool.
+echo "rewrite"
+raw_commit() { git -C "$1" -c core.hooksPath=/dev/null "${@:2}"; }
+repo="$(new_repo rewrite)"
+echo base > "${repo}/base.txt"
+git -C "$repo" add base.txt
+raw_commit "$repo" commit -q -m "landed
+
+${TOOL_COAUTHOR}
+${OWN}"
+git -C "$repo" branch base
+raw_commit "$repo" checkout -q -b side
+echo side > "${repo}/side.txt"
+git -C "$repo" add side.txt
+raw_commit "$repo" -c user.name=dana -c user.email=dana@example.com commit -q -m "fix: side
+
+${HUMAN}
+${TOOL_COAUTHOR}
+Signed-off-by: dana <dana@example.com>"
+raw_commit "$repo" checkout -q work
+echo one > "${repo}/one.txt"
+git -C "$repo" add one.txt
+raw_commit "$repo" commit -q -m "fix: clean first" -m "$OWN"
+first="$(git -C "$repo" rev-parse HEAD)"
+raw_commit "$repo" merge -q --no-ff side -m "merge side
+
+${TOOL_ASSISTED}
+${OWN}"
+echo two > "${repo}/two.txt"
+git -C "$repo" add two.txt
+raw_commit "$repo" commit -q -m "fix: clean last" -m "$OWN"
+before="$(git -C "$repo" rev-parse HEAD)"
+facts() { git -C "$repo" log --topo-order --format='%s|%T|%an|%ae|%at|%cn|%ce|%ct' "base..$1"; }
+if (cd "$repo" && bash "${LIB}/ai-trailers.sh" rewrite base) >"${WORK}/rewrite.out" 2>&1; then ok "rewrite succeeds"; else bad "rewrite failed: $(cat "${WORK}/rewrite.out")"; fi
+after="$(git -C "$repo" rev-parse work)"
+if [[ "$before" != "$after" && "$(facts "$before")" == "$(facts "$after")" && -z "$(git -C "$repo" status --porcelain)" ]]; then
+  ok "every commit keeps its files, author, committer and dates, merge included, and the checkout stays clean"
+else
+  bad "the rewrite changed more than messages"
+fi
+if ! git -C "$repo" log --format=%B base..work | grep -qi claude && git -C "$repo" log --format=%B base..work | grep -qF "$HUMAN" \
+  && git -C "$repo" log --format=%B base..work | grep -qF "Signed-off-by: dana <dana@example.com>"; then
+  ok "the tool lines are gone; the human co-author and every sign-off stay"
+else
+  bad "messages after the rewrite: $(git -C "$repo" log --format=%B base..work | tr '\n' '|')"
+fi
+if git -C "$repo" merge-base --is-ancestor base work && git -C "$repo" merge-base --is-ancestor "$first" work; then
+  ok "the base and the commits before the first credited one keep their ids"
+else
+  bad "the rewrite replaced commits it had no reason to touch"
+fi
+out="$(cd "$repo" && bash -s -- rewrite base < "${LIB}/ai-trailers.sh" 2>&1)"
+if [[ "$(git -C "$repo" rev-parse work)" == "$after" ]] && grep -qF "nothing changed" <<<"$out"; then
+  ok "run again, from stdin, it changes nothing"
+else
+  bad "the second run: $out"
+fi
+refused() { # refused <name> <author name> <author email> <message> <expected words>
+  local dir out
+  dir="$(new_repo "$1")"
+  git -C "$dir" branch base
+  raw_commit "$dir" commit -q --allow-empty --author "$2 <$3>" -m "$4"
+  if out="$(cd "$dir" && bash "${LIB}/ai-trailers.sh" rewrite base 2>&1)"; then bad "$1 was rewritten"; return; fi
+  if grep -qF -- "$5" <<<"$out"; then ok "$1 is refused: rewording cannot repair it"; else bad "$1: $out"; fi
+}
+refused "a commit written as a tool" "Claude Code" "noreply@anthropic.com" "fix: a
+
+${OWN}" "--reset-author"
+refused "a commit only a tool signed" "octo" "123+octo@users.noreply.github.com" "fix: a
+
+${TOOL_SIGNOFF}" "own Signed-off-by"
+
 echo
 echo "passed: ${PASS}, failed: ${FAIL}"
 [[ "$FAIL" -eq 0 ]]

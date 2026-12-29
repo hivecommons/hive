@@ -566,14 +566,13 @@ without a credential in every mode the proxy boots in — if it ever needed one,
 this probe could never pass and every start would hang for `TimeoutStartSec`
 (#4476).
 
-**Do not enable IPv6 on `hive.network`.** The forced-proxy egress gate that
-`src/deploy/entrypoint.sh` installs is `iptables-nft` only — the file contains
-zero `ip6tables` references — so on a network with working IPv6 the gate
-installs, reports success, and simply does not exist for half the traffic. That
-was measured, not inferred: 5 of 5 IPv4 connections to `:443` from the agent UID
-hit the redirect and 0 of 5 IPv6 connections did, in the same run against the
-same endpoint (see [the IPv6 egress
-bypass](podman-ipv6-egress-bypass.md)). `IPv6=` is therefore left off, and
+**Do not enable IPv6 on `hive.network`.** The forced-proxy egress gate was
+measured here when it covered IPv4 only: 5 of 5 IPv4 connections to `:443` from
+the agent UID hit the redirect and 0 of 5 IPv6 connections did, in the same run
+against the same endpoint (see [the IPv6 egress
+bypass](podman-ipv6-egress-bypass.md)). `src/deploy/entrypoint.sh` now also
+gates routable IPv6 with `ip6tables`, rejecting outbound `:443` because the
+proxy has no IPv6 listener. `IPv6=` is still left off, and
 `src/deploy/test_quadlet_port_boundary.sh` fails the build if it is turned on.
 The same test guards `Internal=` (an internal network has no route off the host,
 and Hive's agents have to reach GitHub) and `DisableDNS=` (aardvark-dns is what

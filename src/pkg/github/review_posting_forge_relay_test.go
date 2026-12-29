@@ -403,7 +403,7 @@ func TestForgeRelayExportedHelpers(t *testing.T) {
 		}
 	})
 	t.Run("audit records", func(t *testing.T) {
-		rec := AgentPRCreatedAuditRecord("worker", "o/r", 7, "u", true)
+		rec := AgentPRCreatedAuditRecord(InvocationMeta{Agent: "worker"}, "o/r", 7, "u", true)
 		if rec.Action != AuditActionAgentPRCreated || rec.Agent != "worker" || rec.Target != 7 || !strings.Contains(rec.Detail, "repo=o/r") {
 			t.Errorf("AgentPRCreatedAuditRecord = %+v", rec)
 		}

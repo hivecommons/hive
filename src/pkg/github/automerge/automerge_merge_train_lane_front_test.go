@@ -61,9 +61,9 @@ func TestMergeTrainLeadsWithTheSerializedLaneFront(t *testing.T) {
 	}
 }
 
-// Without a lane front in the train, and on a direct repository, the order of
-// the seats stands.
-func TestMergeTrainKeepsSeatOrderWithoutALaneFront(t *testing.T) {
+// Without a lane front in the train, and on a direct repository, the merge
+// order stands: the older pull request leads.
+func TestMergeTrainKeepsItsOrderWithoutALaneFront(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		strategy  string
@@ -71,7 +71,7 @@ func TestMergeTrainKeepsSeatOrderWithoutALaneFront(t *testing.T) {
 	}{
 		{"empty lane", config.MergeStrategyHiveSerialized, 0},
 		{"lane front outside the train", config.MergeStrategyHiveSerialized, 999},
-		{"lane front already leads", config.MergeStrategyHiveSerialized, 877},
+		{"lane front already leads", config.MergeStrategyHiveSerialized, 872},
 		{"direct repository", config.MergeStrategyDirect, 872},
 	} {
 		plan, g := laneFrontTrain(t, tc.strategy, tc.laneFront)
@@ -79,8 +79,8 @@ func TestMergeTrainKeepsSeatOrderWithoutALaneFront(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: #872 has no train seat: %+v", tc.name, plan.groups)
 		}
-		if !reflect.DeepEqual(group.Order, []int{877, 872}) {
-			t.Errorf("%s: train order = %v, want [877 872]", tc.name, group.Order)
+		if !reflect.DeepEqual(group.Order, []int{872, 877}) {
+			t.Errorf("%s: train order = %v, want [872 877]", tc.name, group.Order)
 		}
 		if tc.strategy == config.MergeStrategyDirect && len(g.reqs) != 0 {
 			t.Errorf("%s: the lane was asked: %+v", tc.name, g.reqs)

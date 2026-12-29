@@ -71,6 +71,11 @@ type Dependencies struct {
 	// the hub's list dropped moments ago still counts as an owner
 	// (hivecommons/hive#25018). Nil falls back to dashboard.authorized_users.
 	OwnerLogin func(login string) bool
+	// MergeLaneTrustsAuthor reports whether a merge lane trusts pull requests
+	// by author in repo, by the lanes' own rule
+	// (automerge.Engine.MergeLaneTrustsAuthor). It makes no GitHub call. Nil
+	// leaves the board the lanes' per-head notes only.
+	MergeLaneTrustsAuthor func(repo, author string) bool
 	// WorkflowStore serves the workflow-model library (hivecommons/hive#17620).
 	// Nil disables the /api/workflows endpoints.
 	WorkflowStore *wfstore.Store

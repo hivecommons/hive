@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // dashboardStarsPath is where per-user Activity Monitor stars persist; tests
@@ -44,6 +45,9 @@ type starStore struct {
 	// github.PriorityItemKey (priority_items.go). It is replaced whole and
 	// never changed after it is stored.
 	inherited map[string][]string
+	// issueOpened is the same build's index of when the oldest open issue each
+	// pull request closes was opened.
+	issueOpened map[string]time.Time
 }
 
 func newStarStore(path string) *starStore {

@@ -65,7 +65,10 @@ and turns cutting `v5` into one edit that CI enforces.
 2. Add it to the trigger block of every workflow listed under `pinned`, or
    write down a `-name` exclusion with the reason.
 3. Add it to every list under `env_lists` — today that is `docker.yml`'s
-   `LONG_LIVED`, without which the new line builds but never publishes.
+   `LONG_LIVED`, without which the new line builds but never publishes, and
+   `dco-squash-attribution.yml`'s `RELEASE_LINES`, without which the squash
+   sign-off check judges the new line's pull requests with the default
+   branch's scripts.
 Those three steps are what the guard enforces. They are not the whole cut: a
 release line also cuts `vN.x.y` tags and, when it becomes the stable line,
 owns the `candidate`/`latest`/`stable` channels. The v4→v5 cut
