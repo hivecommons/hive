@@ -114,11 +114,11 @@ type Client struct {
 	forgeMu                sync.RWMutex
 	forge                  *forgestate.Store
 	prDetailTTL            func() time.Duration
+	listedItems            func([]WebhookItemSnapshot)
 	graphQLPRBatchEnabled  func() bool
 	graphQLPRBatchPageSize func() int
 	prBatchMu              sync.Mutex
-	// ciRefetch coalesces the check-run re-reads CI webhook deliveries ask
-	// for on heads no listing has covered (webhook_ci_evidence.go).
+	// ciRefetch coalesces check-run re-reads of unlisted heads (webhook_ci_evidence.go).
 	ciRefetchOnce          sync.Once
 	ciRefetch              *ciRefetcher
 	prBatchCheckRuns       map[prBatchCheckRunKey][]*gh.CheckRun
@@ -2779,7 +2779,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 	// #9839: the list call keeps GitHub's issue_dependencies_summary so only
 	// issues that report an open "blocked by" count pay for a per-issue
 	// dependency fetch below.
-	allIssues, blockedCounts, subIssueSummaries, err := c.listOpenIssuesForEnumeration(ctx, owner, repoName)
+	allIssues, blockedCounts, subIssueSummaries, err := c.listOpenIssuesForEnumeration(ctx, owner, repoName, repo)
 	if err != nil {
 		return nil, nil, 0, RepoIssueBreakdown{}, nil, fmt.Errorf("listing issues for %s/%s: %w", owner, repoName, err)
 	}
@@ -3192,7 +3192,7 @@ func (c *Client) fetchPRs(ctx context.Context, repo string, clankerBudget *repor
 func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBudget *reporterTrustWaitBudget) (actionable []PullRequest, held []HoldItem, heldPRs []PullRequest, staleDrafts []PullRequest, attributed []PullRequest, totalPRs int, breakdown RepoPRBreakdown, sidelined []RepoWorkPR, err error) {
 	now := time.Now()
 	owner, repoName := c.splitRepo(repo)
-	allPRs, err := c.listOpenPRsForEnumeration(ctx, owner, repoName)
+	allPRs, err := c.listOpenPRsForEnumeration(ctx, owner, repoName, repo)
 	if err != nil {
 		return nil, nil, nil, nil, nil, 0, RepoPRBreakdown{}, nil, err
 	}

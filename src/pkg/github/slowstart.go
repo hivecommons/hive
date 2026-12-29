@@ -145,6 +145,8 @@ type slowStartState struct {
 	// it. coldStartChecked is set once the cold-start rule has been applied.
 	ownBucket        bool
 	coldStartChecked bool
+	// coldStartGap is the spacing while cautionKind is "cold-start".
+	coldStartGap time.Duration
 }
 
 type slowStartTransport struct {
@@ -274,6 +276,7 @@ func ResetRateLimitPacingForTest() {
 		st.nextSearch = time.Time{}
 		st.cautionKind = ""
 		st.coldStartChecked = false
+		st.coldStartGap = 0
 		st.mu.Unlock()
 	}
 	resetPacingShedLogForTest()
@@ -325,6 +328,20 @@ func SetSearchMinGapForTest(gap time.Duration) func() {
 		}
 	}
 }
+
+// spacingLocked is the gap between request starts in the current caution
+// window, and the jitter added to it. After a refusal both are fixed. A cold
+// start was refused nothing, so its gap follows from what is left to spend.
+func (st *slowStartState) spacingLocked() (gap, jitter time.Duration) {
+	if st.cautionKind == pacingReasonColdStart && st.coldStartGap > 0 {
+		return st.coldStartGap, min(st.jitter, st.coldStartGap/coldStartJitterShare)
+	}
+	return st.gap, st.jitter
+}
+
+// coldStartJitterShare is the part of a cold-start gap that may be added to it
+// as jitter: one tenth, so the calls still go out at the pace of the budget.
+const coldStartJitterShare = 10
 
 func (st *slowStartState) claimSlotLocked(now time.Time) (time.Time, bool) {
 	for len(st.abandonedSlots) > 0 && st.abandonedSlots[0].Before(now) {
@@ -420,7 +437,8 @@ func (t *slowStartTransport) RoundTrip(req *http.Request) (*http.Response, error
 	st.mu.Lock()
 	now := time.Now()
 	if now.Before(st.cautiousUntil) {
-		gap := st.gap + time.Duration(rand.Int63n(int64(st.jitter)+1)) // #nosec G404 -- request-spacing jitter, not security-sensitive
+		gap, jitter := st.spacingLocked()
+		gap += time.Duration(rand.Int63n(int64(jitter) + 1)) // #nosec G404 -- request-spacing jitter, not security-sensitive
 		var fromAbandoned bool
 		slot, fromAbandoned = st.claimSlotLocked(now)
 		// Priority ladder (pacing_priority.go): a request whose class may
@@ -540,6 +558,11 @@ func (t *slowStartTransport) RoundTrip(req *http.Request) (*http.Response, error
 				st.cautiousUntil = until
 				st.cautionKind = kind
 				st.logCautionLocked(now, kind, until, req)
+			} else if st.cautionKind == pacingReasonColdStart {
+				// GitHub refused during the cold start: the rest of the
+				// window is paced as after any refusal.
+				st.cautionKind = kind
+				st.logCautionLocked(now, kind, st.cautiousUntil, req)
 			}
 			st.mu.Unlock()
 		}
