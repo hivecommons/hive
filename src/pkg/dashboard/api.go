@@ -413,7 +413,6 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Owner row actions are wrapped so the ledger behind the activity
 	// monitor's ✓ badge remembers them (operator_actions.go).
 	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}", s.handleRepoItemDetail)
-	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}/provenance", s.handleRepoItemProvenance)
 	s.mux.HandleFunc("POST /api/repos/{owner}/{repo}/items/{number}/hold", s.recordOperatorAction(s.handleRepoItemHold))
 	// Operator PR notifications (#25216): the owner's hive-wide switch and
 	// tuning, each operator's own event preferences, and per-viewer follows.
@@ -835,6 +834,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/contribute/review-verdict", s.handleContributeReviewVerdictCapabilities)
 	// Token-metering source settings, tokens.source (api_config_tokens_source.go).
 	s.registerTokensSourceRoutes()
+	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}/provenance", s.handleRepoItemProvenance)
 }
 
 var (
