@@ -108,6 +108,9 @@ type StageTrackerResponse struct {
 	// drawn from (stageTrackerApplyAskPolicy), so the line and the rows
 	// cannot disagree. nil when decisions.one_rule.mode is off.
 	Health *askpolicy.Health `json:"health,omitempty"`
+	// Restart is set while the board shows the previous process's snapshot
+	// (stage_tracker_freshness.go).
+	Restart *StageTrackerRestart `json:"restart,omitempty"`
 	// WaitingOnHuman lists the items parked on the operator / maintainers
 	// (stage_tracker_waiting.go): the sidebar badge, topbar pill and
 	// toast read it so a human wait is never silent.

@@ -131,7 +131,7 @@
       const marks = (state.own ? stageTrackerSimpleMarkerHtml(item, state) : '') + stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
       return `<li class="ham-sub ham-pr-group-issue" tabindex="-1" data-ham-sub-key="${esc(stageTrackerItemKey(item))}"${state.own ? ' data-ham-own="1"' : ''}>
           ${stageTrackerRowToolsHtml(item)}
-          <div class="ham-row-head">${stageTrackerIssueLeadIcon(item)}${chips}<a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>${refs}${stageTrackerTitleHtml(item.title || '')}${stageTrackerSimpleOtherPRs(item, subject).join('')}<span class="ham-pr-group-marks">${marks}</span></div>
+          <div class="ham-row-head">${typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(item, true) : ''}${stageTrackerIssueLeadIcon(item)}${chips}<a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>${refs}${stageTrackerTitleHtml(item.title || '')}${stageTrackerSimpleOtherPRs(item, subject).join('')}<span class="ham-pr-group-marks">${marks}</span></div>
           ${state.own ? stageTrackerSimpleWhyHtml(item, state) : ''}
           ${stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
         </li>`;
@@ -150,7 +150,7 @@
       const starred = unit.issues.some(it => stageTrackerItemStarred(it, ctx.starred));
       return `<div class="ham-row ham-simple ham-pr-group${ctx.simpleTrain || ''}" role="group" aria-label="${esc('Pull request #' + number + ' ' + says)}" tabindex="0" data-ham-kind="pr" data-ham-repo="${esc(subject.repo || '')}" data-ham-stage="${Number(subject.stage) || 0}" data-ham-prs="${esc(stageTrackerPRKey(subject.repo, number))}">
         ${stageTrackerPRGroupToolsHtml(subject, starred, stageTrackerItemStarred(subject, ctx.starred))}
-        <div class="ham-row-head ham-train-head"><span class="ham-train-chip">Pull request ${link} · ${esc(says)}</span>${stageTrackerTitleHtml(subject.title || '')}<span class="ham-pr-group-marks">${stageTrackerSimpleMarkerHtml(subject, state)}${notes}</span></div>
+        <div class="ham-row-head ham-train-head">${typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(subject) : ''}<span class="ham-train-chip">Pull request ${link} · ${esc(says)}</span>${stageTrackerTitleHtml(subject.title || '')}<span class="ham-pr-group-marks">${stageTrackerSimpleMarkerHtml(subject, state)}${notes}</span></div>
         ${stageTrackerSimpleWhyHtml(subject, state)}
         ${stageTrackerSimpleStripRowHtml(subject, subject, state, stageTrackerSimpleTrain(lead, stages), unit.group.key, open, nowMs)}
         <ul class="ham-pr-group-list" role="list" aria-label="${esc((here < all ? here + ' of ' + all : all) + ' issues fixed by pull request #' + number)}">${unit.issues.map(it => stageTrackerPRGroupIssueHtml(it, subject, ctx)).join('')}</ul>

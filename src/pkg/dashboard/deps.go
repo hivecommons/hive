@@ -604,11 +604,16 @@ type WebhookPatchOutcome struct {
 // governor.eval_interval_webhook_s and "poll" otherwise; LastWakeReason and
 // LastWakeAt name the most recent webhook-triggered early cycle.
 type EvalLoopStatus struct {
-	Mode           string     `json:"evalMode"`
-	IntervalS      int        `json:"evalIntervalS,omitempty"`
-	LastWakeReason string     `json:"lastWakeReason,omitempty"`
-	LastWakeAt     *time.Time `json:"lastWakeAt,omitempty"`
-	WebhookWakes   int        `json:"webhookWakes,omitempty"`
+	Mode      string `json:"evalMode"`
+	IntervalS int    `json:"evalIntervalS,omitempty"`
+	// ListingStartedAt is when the last listing cycle started and ListingGap
+	// the time between the last two starts (zero before the second). Read by
+	// the tracker's freshness limits, not served.
+	ListingStartedAt time.Time     `json:"-"`
+	ListingGap       time.Duration `json:"-"`
+	LastWakeReason   string        `json:"lastWakeReason,omitempty"`
+	LastWakeAt       *time.Time    `json:"lastWakeAt,omitempty"`
+	WebhookWakes     int           `json:"webhookWakes,omitempty"`
 	// CachedCycles counts eval cycles that planned from the cached snapshot
 	// (webhook and re-kick wakes) instead of re-listing; WebhookPatches
 	// counts items webhook re-reads upserted into that snapshot.
