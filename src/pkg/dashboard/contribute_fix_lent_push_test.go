@@ -360,6 +360,20 @@ func TestFixLentPushNeedsWorkflowFiles(t *testing.T) {
 	}
 }
 
+// Only a reason that begins with the marker is a report: one that quotes it
+// later, as the lent instruction does, is not.
+func TestFixLentWorkflowsReportNeedsLeadingMarker(t *testing.T) {
+	quoted := "the task says to use `" + fixNeedsWorkflowsMarker + ": <file>`, which does not apply"
+	if _, ok := fixLentWorkflowsReport(WSMessage{VerdictReason: quoted}); ok {
+		t.Fatalf("%q read as a report", quoted)
+	}
+	backquoted := "`" + fixNeedsWorkflowsMarker + ":` .github/workflows/ci.yml"
+	note, ok := fixLentWorkflowsReport(WSMessage{Reason: backquoted})
+	if !ok || note != ".github/workflows/ci.yml" {
+		t.Fatalf("report of %q = %q, %v; want the file", backquoted, note, ok)
+	}
+}
+
 // With no connected relay that can push a workflow file, the simple workflow
 // asks with that reason instead of keeping the PR queued; a connected pusher
 // or a person's decision ends the question.

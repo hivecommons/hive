@@ -21,7 +21,9 @@ const fixNeedsWorkflowsMarker = "needs-workflow-files"
 // commit that changes a workflow file (bin/lib/fix-push.js).
 const fixLentPushWorkflowFiles = "workflow-files"
 
-var fixNeedsWorkflowsRE = regexp.MustCompile(`(?i)\b` + fixNeedsWorkflowsMarker + `\s*:\s*(.*)`)
+// The marker counts only at the start of a reason, so text that merely quotes
+// the instruction is no report. Backquotes are how the instruction shows it.
+var fixNeedsWorkflowsRE = regexp.MustCompile("(?i)^[\\s`]*" + fixNeedsWorkflowsMarker + "\\s*:[\\s`]*(.*)")
 
 // fixLentWorkflowsReport reads a lent task's terminal frame for "this fix
 // needs a workflow file": the worker's marked reason, or the push command's
