@@ -164,6 +164,7 @@ js/tracker-queue.js
 js/tracker-sound.js
 js/tracker-waiting.js
 js/tracker-health.js
+js/tracker-flow.js
 js/tracker-popout.js
 js/tracker-display.js
 js/agent-cards.js

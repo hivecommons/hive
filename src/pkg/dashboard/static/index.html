@@ -1630,6 +1630,13 @@
     .ham-health__part { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
     .ham-health__part[aria-pressed="true"] { text-decoration: underline; color: var(--text); }
     .ham-health__part--attention { color: var(--status-attention); font-weight: 600; }
+    .dash-card-badges:has(> .ham-flow) { flex: none; }
+    .ham-flow { gap: var(--sp-4); }
+    .ham-flow > span { display: inline-flex; align-items: center; gap: var(--sp-2); }
+    .ham-flow .sparkline { margin: 0; pointer-events: none; }
+    @container hive-section (max-width: 66rem) { .ham-flow .sparkline { display: none; } }
+    @container hive-section (max-width: 52rem) { .ham-flow__word { display: none; } }
+    @container hive-section (max-width: 30rem) { #activity-monitor-section .dash-card-summary { display: none; } }
     .ham-your-turn-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
     .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
@@ -6079,12 +6086,6 @@
     .kb-sources-section > .row { flex-wrap: wrap; }
     .kb-sources-note { font-size: var(--fs-sm); color: var(--text-muted); line-height: 1.5; margin-bottom: var(--sp-6); }
     .kb-sources-section .empty-dashed { padding: var(--sp-8) var(--sp-6); }
-    .kb-gs-error-main { min-width: 0; flex: 1; }
-    .kb-gs-error-title { font-size: var(--fs-base); font-weight: 600; color: var(--fg); display: flex; align-items: center; gap: var(--sp-3); white-space: nowrap; overflow: hidden; }
-    .kb-gs-error-title > .status-dot { width: 7px; height: 7px; min-width: 7px; }
-    .kb-gs-error-name { overflow: hidden; text-overflow: ellipsis; }
-    .kb-gs-error-meta { font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .kb-gs-error-reason { font-size: var(--fs-xs); color: var(--red); white-space: normal; overflow-wrap: anywhere; }
     .kb-sources-add { margin-top: var(--sp-7); }
     .kb-sources-add > summary { padding: var(--sp-2) var(--sp-0); }
     .kb-sources-form { gap: var(--sp-5); margin-top: var(--sp-5); }
@@ -15119,6 +15120,10 @@ function sectionSizeMigrateLegacy() {
     // A cold load has no count yet: the pill starts as a skeleton (no "0"),
     // and navCountBind clears data-ham-skeleton on the first real payload.
     const STAGE_TRACKER_HEADER_COUNT_HTML = '<span id="activity-monitor-header-badge" class="badge-count ham-header-count" data-zero data-ham-skeleton="1" title="Open items in the hive activity monitor" aria-label="Loading open items"></span>';
+    // Produced, Moving and Merged (hivecommons/hive#28085), filled by
+    // js/tracker-flow.js. In the header, not the body, so a collapsed monitor
+    // still shows them.
+    const STAGE_TRACKER_HEADER_FLOW_HTML = '<span id="activity-monitor-flow" class="ham-flow" role="group" aria-label="Produced, moving and merged"></span>';
     // Display controls (hivecommons/hive#15929): the overlay
     // stageTrackerDisplayControlsInit() appends to the body in display mode
     // only. Full screen and Keep awake are explicit clicks; their disabled /
@@ -15181,7 +15186,7 @@ function sectionSizeMigrateLegacy() {
       'logs-section': { title: '📋 Agent Logs', summary: 'logs' },
       'agents-section': { title: '🎛 Control panel', summary: '0 running / 0 total' },
       'agent-activity-section': { title: '📡 Activity', summary: '0 working / 0 total' },
-      'activity-monitor-section': { title: '📍 Hive activity monitor', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML },
+      'activity-monitor-section': { title: '📍 Hive activity monitor', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML, badgeHtml: STAGE_TRACKER_HEADER_FLOW_HTML },
       'faq-section': { title: '❓ FAQ', summary: 'questions' },
     });
     // Section help marks (#10915). Each entry's help sentence is word for word
@@ -38652,6 +38657,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerFreshHtml === 'function' && (attnLine || phoneFresh)) freshHtml = stageTrackerFreshHtml(d, nowMs);
       if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, phoneFresh ? '' : freshHtml));
       if (typeof stageTrackerRenderHealth === 'function') stageTrackerRenderHealth(d);
+      if (typeof stageTrackerRenderFlow === 'function') stageTrackerRenderFlow(d);
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
@@ -46915,6 +46921,74 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       return { words: state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }
+    // Produced, Moving, Merged in the monitor's title bar
+    // (hivecommons/hive#28085), so a glance says whether work goes in, moves
+    // and comes out, with the section open or collapsed. This file counts
+    // nothing: Produced and the window are the payload's `flow`, Moving is the
+    // health line's own number (`health.moving`), and Merged is the merged
+    // ledger's (`flow.merged`, with the Merged chip's hourly line).
+    // The lines are drawn muted: the accent is red in some skins, and the only
+    // thing here that may look like an alarm is the attention dot.
+    const STAGE_TRACKER_FLOW_SPARK_W = 48;
+    const STAGE_TRACKER_FLOW_SPARK_H = 14;
+    // How many of the latest values the hover lists.
+    const STAGE_TRACKER_FLOW_TIP_VALUES = 6;
+    const STAGE_TRACKER_FLOW_HOUR_MINUTES = 60;
+
+    // Pure: the three gauges of one payload. A count the payload does not
+    // carry is null, never 0.
+    function stageTrackerFlowGauges(d) {
+      const flow = (d && d.flow) || null;
+      const count = v => (Number.isSafeInteger(v) && v >= 0 ? v : null);
+      const series = v => (Array.isArray(v) ? v.map(Number).filter(Number.isFinite) : []);
+      const minutes = (flow && Number(flow.window_minutes)) || STAGE_TRACKER_FLOW_HOUR_MINUTES;
+      const last = minutes === STAGE_TRACKER_FLOW_HOUR_MINUTES ? 'the last hour' : 'the last ' + minutes + ' minutes';
+      const moving = count(d && d.health && d.health.moving);
+      const off = (flow && flow.attention) || '';
+      const hours = (flow && Number(flow.sustained_hours)) || 0;
+      return [
+        { word: 'Produced', value: count(flow && flow.produced), series: series(flow && flow.produced_series),
+          what: 'issues opened in ' + last + ' in the watched repositories, open or closed since', list: 'Per hour',
+          off: off === 'produced-ahead' ? 'Needs attention: for ' + hours + (hours === 1 ? ' hour' : ' hours in a row') + ' far more issues were opened than pull requests merged' : '' },
+        { word: 'Moving', value: moving, series: series(flow && flow.moving_series).concat(moving == null ? [] : [moving]),
+          what: 'rows moving right now, the same number as Moving in the health line', list: 'Samples', off: '' },
+        { word: 'Merged', value: count(flow && flow.merged), series: series(flow && d.merged && d.merged.velocity_series),
+          what: 'pull requests merged in ' + last + ' in the watched repositories, by anyone', list: 'Per hour',
+          off: off === 'merges-stalled' ? 'Needs attention: many rows are moving and almost nothing merged in ' + last : '' },
+      ];
+    }
+
+    // Pure: one gauge's hover, which is also its text for a screen reader.
+    function stageTrackerFlowTip(g) {
+      const values = g.series.slice(-STAGE_TRACKER_FLOW_TIP_VALUES);
+      return g.word + ': ' + (g.value == null ? 'not known yet' : g.value) + ' ' + g.what + '.'
+        + (g.off ? '\n' + g.off + '.' : '')
+        + (values.length ? '\n' + g.list + ', newest last: ' + values.join(', ') + '.' : '');
+    }
+
+    function stageTrackerFlowHtml(d) {
+      return stageTrackerFlowGauges(d).map(g => {
+        const tip = esc(stageTrackerFlowTip(g));
+        const spark = g.series.length > 1 ? renderSparkline(null, g.series, {
+          width: STAGE_TRACKER_FLOW_SPARK_W, height: STAGE_TRACKER_FLOW_SPARK_H, min: 0,
+          color: 'var(--muted)', strokeWidth: 1.2, dot: false, id: 'ham-flow:' + g.word,
+        }) : '';
+        return `<span role="img" aria-label="${tip}" title="${tip}">`
+          + (g.off ? '<span class="ham-health__part--attention">●</span>' : '')
+          + `<span class="ham-flow__word">${g.word}</span><span>${g.value == null ? '–' : g.value}</span>${spark}</span>`;
+      }).join('');
+    }
+
+    // Called on every payload, beside the health line.
+    function stageTrackerRenderFlow(d) {
+      const el = document.getElementById('activity-monitor-flow');
+      if (!el) return;
+      const html = stageTrackerFlowHtml(d);
+      if (el._hamFlowHtml === html) return;
+      el._hamFlowHtml = html;
+      el.innerHTML = html;
+    }
+
     /* ---- Pop out & full screen -------------------------------------------
        Two header buttons next to the settings gear (hivecommons/hive#15829)
        for an operator who wants the activity monitor on another monitor
