@@ -1,0 +1,1 @@
+- The Cline lockfile shipped in both images now overrides `node-forge` to 1.6.0 and `@opentelemetry/core` to 2.12.2, closing the open Dependabot alerts for those two packages ([#28326](https://github.com/hivecommons/hive/issues/28326)).
