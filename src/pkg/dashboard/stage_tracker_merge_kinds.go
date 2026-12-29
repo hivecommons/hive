@@ -24,8 +24,13 @@ func stageTrackerSetMergeKinds(it *StageTrackerItem, pr github.PullRequest, ci *
 	it.levelGateOnly = it.Hold == nil && stageTrackerLevelGateOnly(labels, hiveID)
 }
 
-// stageTrackerSignOffRed reports a red sign-off verdict on head, read the way
-// the merge lanes read it: a DCO context failed and none succeeded.
+// stageTrackerSignOffWaiver is the sentence on the "dco" success status that
+// Copilot PR Automation posts on every pull request a [bot] opened.
+const stageTrackerSignOffWaiver = "DCO waived for Copilot"
+
+// stageTrackerSignOffRed reports a red sign-off verdict on head: a DCO context
+// failed and none succeeded, not counting the blanket waiver. Only
+// forward-merges read it.
 func stageTrackerSignOffRed(ci *github.PRCIActivity, head string) bool {
 	if ci == nil || head == "" || !strings.EqualFold(ci.Head, head) {
 		return false
@@ -36,6 +41,11 @@ func stageTrackerSignOffRed(ci *github.PRCIActivity, head string) bool {
 			continue
 		}
 		if check.Conclusion == "success" {
+			// The blanket waiver says nothing about the commits this head
+			// carries (hivecommons/hive#27970).
+			if check.Description == stageTrackerSignOffWaiver {
+				continue
+			}
 			return false
 		}
 		red = red || github.CheckConclusionIsRed(check.Conclusion)
