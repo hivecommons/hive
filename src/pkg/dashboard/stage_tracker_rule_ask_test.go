@@ -95,3 +95,21 @@ func TestAnIssueShowsItsPullRequestsRuleAsk(t *testing.T) {
 		t.Error("the ask is not in the count of decisions")
 	}
 }
+
+// An issue the hive parked with a worker's question keeps the question until
+// the park is lifted: nobody put it on hold (hivecommons/forager#137).
+func TestAParkedQuestionIsNotAHold(t *testing.T) {
+	park := stagelabels.IssueNeedsDecision.Label()
+	parked := StageTrackerItem{Repo: "acme/api", Number: 137, Kind: "issue", Stage: stagelabels.IssueNeedsDecision.Number(), Labels: []string{park},
+		DecisionNeeded: &StageTrackerDecision{Question: "A worker says this issue is blocked: the submission is maintainer-only. Say what to do next, or close it?"}}
+	held := parked
+	held.Hold = &StageTrackerHold{Pill: "On hold"}
+	for _, mode := range ruleModes {
+		if s := settledRow(mode, time.Now(), parked); !s.NeedsDecision || s.NoDelegate || s.Marker != "" || s.Outcome.State != string(askpolicy.StateParked) {
+			t.Errorf("%s: %+v (outcome %+v), want the question with its buttons", mode, s, s.Outcome)
+		}
+		if s := settledRow(mode, time.Now(), held); s.NeedsDecision || s.Marker != simpleMarkerHold {
+			t.Errorf("%s: %+v, want a person's hold to stay a hold", mode, s)
+		}
+	}
+}

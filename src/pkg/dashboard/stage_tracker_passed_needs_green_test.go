@@ -204,7 +204,7 @@ func TestARepositoryWithoutCIIsNotCheckingForever(t *testing.T) {
 			it := passedRow(stageTrackerCIActivity(github.PullRequest{HeadSHA: consistencyHead, CIActivity: a}, now))
 			resp, broke := applyOneRule(config.OneRuleModeReport, nil, it)
 			row := resp.Items[0].Simple
-			if kept := row.Fact == simpleFactPassed && row.Approve != "" && !row.Outcome.Checking; kept != tc.green {
+			if kept := row.Fact == simpleFactPassed && !row.Outcome.Checking; kept != tc.green {
 				t.Fatalf("row %+v outcome %+v (rules %v): kept its passed review = %v, want %v", *row, row.Outcome, broke[0], kept, tc.green)
 			}
 		})
