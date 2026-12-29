@@ -373,6 +373,14 @@ type reviewConfigPutBody struct {
 		CPUPerReviewer           *float64 `json:"cpu_per_reviewer"`
 		MemPerReviewerMB         *int     `json:"mem_per_reviewer_mb"`
 	} `json:"reviewer_autoscale"`
+	// ReviewerFleet is review.reviewers.fleet (hivecommons/hive#27819), with
+	// the same "absent means unchanged" contract.
+	ReviewerFleet *struct {
+		Enabled         *bool   `json:"enabled"`
+		MinScanners     *int    `json:"min_scanners"`
+		MaxSharePercent *int    `json:"max_share_percent"`
+		CheckEvery      *string `json:"check_every"`
+	} `json:"reviewer_fleet"`
 }
 
 // handleReviewConfigPut updates the review-swarm merge-gate settings from the
@@ -500,6 +508,26 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	// Validate the loader runs, so the error names the field and a bad value
 	// rejects the whole request before anything is mutated.
 	severity, backlog := cfg.Review.Severity, cfg.Review.Backlog
+	fleetCfg := cfg.Review.Reviewers.Fleet
+	if f := body.ReviewerFleet; f != nil {
+		if f.Enabled != nil {
+			on := *f.Enabled
+			fleetCfg.Enabled = &on
+		}
+		if f.MinScanners != nil {
+			fleetCfg.MinScanners = *f.MinScanners
+		}
+		if f.MaxSharePercent != nil {
+			fleetCfg.MaxSharePercent = *f.MaxSharePercent
+		}
+		if f.CheckEvery != nil {
+			fleetCfg.CheckEvery = sanitizeString(*f.CheckEvery)
+		}
+		if err := fleetCfg.Validate(); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
 	autoscaleCfg := cfg.Review.Reviewers.Autoscale
 	if a := body.ReviewerAutoscale; a != nil {
 		if a.Enabled != nil {
@@ -856,6 +884,7 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	cfg.Review.Severity = severity
 	cfg.Review.Backlog = backlog
 	cfg.Review.Reviewers.Autoscale = autoscaleCfg
+	cfg.Review.Reviewers.Fleet = fleetCfg
 
 	// Written into hive.yaml's review_bots block only; EffectiveReviewBots
 	// lets it override the project file's threshold without copying the

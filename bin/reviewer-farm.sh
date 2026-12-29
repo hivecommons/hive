@@ -1454,6 +1454,7 @@ rotation_poll_sec() {
 worker_once() {
   local id="$1" wid="worker-$1"
   TURN_FINISHED=0
+  PASS_IDLE=0
   NEXT_POLL_SEC="$POLL_SEC"
   if ! gate_check; then
     log "$wid refused: $GATE_REASON"
@@ -1559,6 +1560,7 @@ worker_once() {
       log "$wid confirmed no hub claim this pass ($pass_unconfirmed unconfirmed); backing off, then reading the lane again"
       return "$CLAIM_UNCONFIRMED"
     fi
+    PASS_IDLE=1
     log "$wid found no reviewable $ITEM_NOUN"
     return 0
   fi
@@ -1832,6 +1834,7 @@ cleanup_worker() {
     kill "$NAP_PID" 2>/dev/null || true
     NAP_PID=""
   fi
+  review_loan_stop
   local had_presence="${PRESENCE_PID:-}"
   stop_presence_loop
   if [[ -n "${RENEW_PID:-}" ]]; then
@@ -2001,6 +2004,9 @@ run_worker() {
     cycle_rc=0
     worker_once "$id" || cycle_rc=$?
     if [[ -n "$once" ]]; then
+      if [[ "$TURN_FINISHED" == "1" && "$cycle_rc" == "0" && -n "${HIVE_REVIEWER_FARM_DELIVERED_FILE:-}" ]]; then
+        : >"$HIVE_REVIEWER_FARM_DELIVERED_FILE"
+      fi
       log "worker $id exiting after one cycle"
       return 0
     fi
@@ -2025,8 +2031,36 @@ run_worker() {
       log "worker $id finished a turn; reading the lane again without waiting"
       continue
     fi
+    if [[ "$PASS_IDLE" == "1" ]] && review_loan_enabled "$BIN_DIR" && review_loan_offered; then
+      # The scanner lane had nothing: one review turn, then the lane again.
+      if lend_worker_for_review "$id"; then
+        continue
+      fi
+    fi
     nap "${NEXT_POLL_SEC:-$POLL_SEC}"
   done
+}
+
+# lend_worker_for_review <id> runs one reviewer pass in this scanner worker's
+# place (review_loan_turn). The scanner's presence row leaves first, so the
+# hive counts the worker once; the loop above registers it again. Returns 0
+# when a review was delivered.
+lend_worker_for_review() {
+  local id="$1"
+  log "worker $id: the scanner lane is empty and the hive asked for a review ($REVIEW_LOAN_REASON)"
+  stop_presence_loop
+  PRESENCE_PID=""
+  presence_leave "worker-$id" || true
+  # A value from the config file is not exported, and the child reads no
+  # config file: hand over the token and the agent settings by name.
+  if [[ -n "${HIVE_REVIEWER_TOKEN:-}" ]]; then
+    export HIVE_REVIEWER_TOKEN
+  else
+    export HIVE_REVIEWER_TOKEN_FILE="${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}"
+  fi
+  export HIVE_REVIEWER_FARM_AGENT_CMD="${HIVE_REVIEWER_FARM_AGENT_CMD:-}"
+  export HIVE_REVIEWER_FARM_AGENT_BIN="${HIVE_REVIEWER_FARM_AGENT_BIN:-}"
+  review_loan_turn "$BIN_DIR" "$id" "$STATE" "$REPOS"
 }
 
 # worker_spawn_command <worker-id> <log-file> — the command tmux runs for one

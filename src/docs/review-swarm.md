@@ -733,6 +733,30 @@ A pause is not counted, so pausing the lane's agent does not move the lane. If n
 
 **Replica identities.** The container entrypoint provisions the lane agent's `hive-<name>-N` users, private groups and token caches up to the replica cap (5) whether or not autoscale is on at boot, so turning it on later or raising `max` needs no restart ([#21682](https://github.com/hivecommons/hive/issues/21682)). If a replica's identity is missing anyway, the hive does not launch it: it writes one `replica_identity_unprovisioned agent=<name>` audit row per replica and lists it in `/api/status.reviewerAutoscale.unprovisioned` with a `restartReason`; restart the hive container to provision it.
 
+### Idle scanners review (`review.reviewers.fleet`)
+
+`review.reviewers.autoscale` sizes the hive's own reviewer replicas. It does not touch [ClankeR](clanker-hive-agent-roles.md) workers, whose role is fixed when they start. `review.reviewers.fleet` ([#27819](https://github.com/hivecommons/hive/issues/27819)) lets a contributor's idle scanner workers review while pull requests wait for a reviewer, and return to scanning when none do. It is on by default and needs no worker count from a person.
+
+```yaml
+review:
+  reviewers:
+    fleet:
+      enabled: true           # default
+      min_scanners: 1         # scanner workers of each contributor never asked to review
+      max_share_percent: 50   # largest share of them that may review at once
+      check_every: 1m         # one cycle
+```
+
+**Demand.** Once per `check_every`, for each contributor whose idle scanners ask for work, the hive counts the pull requests the reviewer lane would offer that contributor and nobody is reviewing. Heads whose checks are running, the contributor's own pull requests, and repositories outside its verdict grant are not in that count, because the lane does not offer them.
+
+**How many review.** The number wanted is the scanner workers already reviewing, plus one for each `target_backlog_per_reviewer` waiting pull requests beyond what the contributor's free reviewers cover. It is limited by `min_scanners`, `max_share_percent` and the reviewer grant's `max_runners`. An increase must be wanted for `scale_up_cycles` cycles. A decrease must be wanted for `scale_down_cycles` cycles and waits for `cooldown` after the last change, and an increase right after a decrease waits for it too. Those four numbers are the ones under `review.reviewers.autoscale`; they apply here whether or not that autoscaler is on, and its `min` and `max` do not.
+
+**What the worker does.** A scanner worker reads its own lane first. Only when that lane has nothing for it does it ask, and if the answer carries `assignment.role: reviewer` it runs one reviewer pass and then reads the scanner lane again. The pass is an ordinary reviewer turn: the reviewer role gate, the hub claim, `max_runners` and the verdict route all apply. A contributor without the reviewer grant is never asked. A brokered worker and a worker whose turns run in Claude's native sandbox do not ask, and `HIVE_CLANKER_REVIEW_LOAN=0` keeps any worker on scanning. Workers started from scripts older than this change do not ask until they are restarted with the new ones.
+
+**Observability.** `/api/status.reviewerFleet` has one row per contributor: `roles` (demand and serving workers for reviewer and scanner), `target`, `lent`, and `lastDecision` with its reason, for example `5 waiting, 0 reviewers idle, 27 scanners`. The settings are under **Settings → Features → Review gate → Reviewers**.
+
+This moves workers between roles; it starts no new ones. To change the number of worker pods with demand, run the [Clanker autoscaler](clanker-autoscaler.md).
+
 ### Scanner autoscale (`scanner.autoscale`)
 
 An owner can change these settings through the admin MCP operation

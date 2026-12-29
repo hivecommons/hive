@@ -1226,6 +1226,11 @@ governor:
 #     authoritative_files: [] # source of truth for people and roles; default MAINTAINERS, OWNERS, CODEOWNERS, .project/maintainers.yaml, GOVERNANCE.md
 #     rubric: ""          # extra domain guidance for the reviewer (where the scoring rubric lives, etc.)
 #   reviewers:
+#     fleet:            # idle ClankeR scanners review while reviews wait (#27819); on by default
+#       enabled: true
+#       min_scanners: 1       # scanner workers of each contributor never asked to review
+#       max_share_percent: 50 # largest share of them that may review at once
+#       check_every: 1m
 #     autoscale:        # size the reviewer lane to its backlog (#14685); off by default
 #       enabled: false
 #       agent: ""       # base reviewer to scale; must be an agent the swarm dispatches reviews to.

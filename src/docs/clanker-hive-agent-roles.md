@@ -1527,6 +1527,16 @@ names (`HIVE_REVIEWER_TOKEN` and, on a machine that also runs
 `bin/scanner-worker.sh`, `HIVE_SCANNER_TOKEN`) are stripped before the agent
 command runs.
 
+### Idle scanner workers review
+
+When a scanner worker's lane has nothing for it, it asks the hive whether
+reviews are waiting (`GET /api/contribute/role-work?role=scanner&review_loan=<instance>`).
+If the answer carries `assignment.role: reviewer`, the worker runs one reviewer
+pass and then reads the scanner lane again. This needs the reviewer grant
+beside the scanner grant, and `HIVE_CLANKER_REVIEW_LOAN=0` turns it off for a
+worker. The hive's side is
+[`review.reviewers.fleet`](review-swarm.md#idle-scanners-review-reviewreviewersfleet).
+
 ## One pull request, one fixer
 
 Pull request fix work reaches a scanner through two channels that keep
