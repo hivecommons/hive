@@ -247,7 +247,8 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 		return true, ""
 	case out.Skipped == hgithub.CIRerunSkippedForbidden:
 		action := fmt.Sprintf("A person with write access re-runs the failed jobs from https://github.com/%s/pull/%d/checks . "+
-			"To let the hive do it, the App owner grants the App Actions read and write and the installation owner accepts the update. "+
+			"To let the hive do it, either add the workflow .github/workflows/ci-rerun-request.yml from hivecommons/hive to this repository's default branch, "+
+			"or the App owner grants the App Actions read and write and the installation owner accepts the update. "+
 			"The hive asks GitHub again at most once an hour and does not push a commit to restart CI, because a new head voids the approvals on this one.",
 			fullRepo, obs.Number)
 		return false, c.markUnauthorized(ctx, obs.Display, obs.Owner, obs.Repo, observationPR(obs), obs.Number, obs.HeadSHA,

@@ -225,7 +225,12 @@ that timed out, heads whose every red run was cut off, and red runs on a head a
 worker found nothing to change on; only with `enabled: true`: red runs on
 another bot's pull request and an optional run that ended `failure` only because
 GitHub never gave its jobs a runner; never a run that somebody cancelled, see
-[hive-merge](hive-merge.md)) needs the same permission.
+[hive-merge](hive-merge.md)) needs the same permission, or the workflow
+`ci-rerun-request.yml` from `hivecommons/hive` on the repository's default
+branch: where GitHub refuses the App a re-run, the hive asks that workflow for
+it with a `repository_dispatch`, which needs only Contents write
+(`auto_merge.ci_rerun.request_workflow`, on by default). What follows is for a
+repository without either.
 Without it a person re-runs the jobs, and the pull request is parked as
 `unauthorized:rerun-ci` with one note where `enabled` is `true` or a worker
 asked for the re-run; a head re-run only because every red run was cut off stays
@@ -238,8 +243,9 @@ be re-run, so a refusal there does park it as `unauthorized:rerun-ci`.
 
 The shared-CI rerun sweep (`shared_ci_rerun.enabled`, default on) can inspect
 failed runs with Actions read, but `rerun-failed-jobs` requires **Actions: Read
-and write** on the repository's recovery identity. This is optional, not a new
-baseline permission for every Hive App. A refusal is an operator handoff, not
+and write** on the repository's recovery identity, or the
+`ci-rerun-request.yml` workflow described above. This is optional, not a new
+baseline permission for every Hive App. With neither, a refusal is an operator handoff, not
 a source-code defect: Hive records `unauthorized:rerun-shared-ci`, posts one
 head-scoped actionable note using the existing unauthorized mechanism, and
 retries no more than once per repository per permission cooldown (one hour).

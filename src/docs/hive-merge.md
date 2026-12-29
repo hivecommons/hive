@@ -3790,7 +3790,8 @@ whose mode allows no comment gets none. The step is counted in the operator
 action ledger before it is taken, and is not taken when that write fails. What
 it posts says the hive decided with nobody asked and mentions nobody for it.
 Where a worker reported that the head only needs a re-run and GitHub refuses
-the hive that re-run (the App has no Actions write), nothing is sent back: the
+the hive that re-run (the App has no Actions write, and the repository has no
+`ci-rerun-request.yml` workflow to ask), nothing is sent back: the
 owner is asked, because only a person can re-run it. Each step is in the audit log as
 `hive_auto_action`, a send-back is also in the pull request's operator action
 history as the hive's own *Let hive decide*, and the row carries the newest one
@@ -3836,7 +3837,10 @@ change"; after a re-run only `before_asking` allows, the row stays the red head
 or unfinished run it was. If the
 run is still not green once its re-runs are spent, the pull request is
 parked at 085 as `ci-rerun-exhausted:<workflow>`. Where the App lacks Actions
-write it is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
+write, the hive asks the repository's `ci-rerun-request.yml` workflow for the
+re-run (`auto_merge.ci_rerun.request_workflow`, on by default). That workflow
+allows two re-runs of one run, whatever `max_per_head` says. Without it, or when
+it has not started the re-run within 10 minutes, the pull request is parked as `unauthorized:rerun-ci`, and GitHub is asked again at most
 once an hour per repository. A run that ended `failure` on a head nobody called
 "nothing to change" is re-run this way only in the two cases below, and the hive never pushes a commit
 or updates a branch to restart CI: a new head voids the approvals on the old

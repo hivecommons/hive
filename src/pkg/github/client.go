@@ -487,6 +487,9 @@ type Client struct {
 	// a repo (403 "Resource not accessible by integration"), keyed
 	// "owner/repo". Guarded by sharedCIRerunMu.
 	sharedCIRerunForbidden map[string]time.Time
+	// ciRerunRequest is the re-run asked of the repository's own workflow
+	// (ci_rerun_request.go). Guarded by sharedCIRerunMu.
+	ciRerunRequest ciRerunRequestState
 	// combinedPerspectivesFn / maxReviewsPerHeadFn feed the per-head review
 	// backstop (perHeadReviewRefusal); read live so a dashboard change applies
 	// without a client rebuild. maxReviewsPerHeadFn returning 0 means derive;

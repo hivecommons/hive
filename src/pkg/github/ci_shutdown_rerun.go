@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -359,7 +360,11 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	}
 	out := CIShutdownRerunOutcome{Detail: detail}
 	for _, run := range runs {
-		if err := c.rerunSharedCIRun(WithRESTCaller(ctx, cause.caller), owner, name, run); err != nil {
+		if err := c.rerunSharedCIRun(WithRESTCaller(ctx, cause.caller), owner, name, number, run); err != nil {
+			if errors.Is(err, errCIRerunRequestLimit) {
+				out.Skipped = CIRerunSkippedExhausted
+				return out, nil
+			}
 			if isWriteForbiddenError(err) {
 				c.markSharedCIRerunForbidden(repo)
 				out.Skipped = "rerun-forbidden"
