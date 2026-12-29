@@ -14686,6 +14686,13 @@ const PR_ATTRIBUTION_CONFIRMED = 'confirmed';
 const PR_ATTRIBUTION_REFUTED = 'refuted';
 const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 
+// fixTaskMayOpenPR says whether a fix-pr task was allowed to open a pull
+// request: only one that carries another author's work (a reroute or a release)
+// may. Every other fix-pr prompt says "Do not open a new PR".
+function fixTaskMayOpenPR(task) {
+  return Array.isArray(task.fix_prs) && task.fix_prs.some(p => p && p.rerouted_from);
+}
+
 // prAttributionEvidence decides whether PR metadata is consistent with "this
 // task opened it". PURE — it takes the already-fetched metadata, so the rules
 // are testable without a network or a gh binary.
@@ -14796,6 +14803,15 @@ function prAttributionEvidence(meta, opts) {
     return {
       status: PR_ATTRIBUTION_REFUTED,
       reason: `authored by ${author}, not ${knownLogin}`,
+    };
+  }
+
+  // Another session of this login can open a pull request while this task
+  // runs. A fix-pr task told not to open one did not open it.
+  if (o.task && o.task.kind === FIX_PR_KIND && !fixTaskMayOpenPR(o.task)) {
+    return {
+      status: PR_ATTRIBUTION_REFUTED,
+      reason: 'this fix-pr task pushes to its own pull request and was told not to open a new one',
     };
   }
 
