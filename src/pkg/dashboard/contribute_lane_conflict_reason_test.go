@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -109,6 +110,21 @@ func TestLaneRenewalIsNotRefusedWhenTheConflictClears(t *testing.T) {
 	}
 }
 
+// A row another worker holds is refused as held, whatever its conflict: nothing
+// is handed out, so the claim does not read GitHub.
+func TestLaneClaimOnAHeldRowDoesNotRecheckTheConflict(t *testing.T) {
+	s, hub := hiveReworkTestServer(t, nil)
+	simpleMode(s, true)
+	livePR(hub, "dirty", nil)
+	if code, body := oneFixerLaneClaim(t, s, oneFixerWorker, hiveReworkConflict); code != http.StatusOK {
+		t.Fatalf("claim = %d %v", code, body)
+	}
+	livePR(hub, "clean", nil)
+	if code, body := oneFixerLaneClaim(t, s, "farm-w2", hiveReworkConflict); code != http.StatusConflict || body["status"] != "held" {
+		t.Fatalf("second worker's claim = %d %v, want held", code, body)
+	}
+}
+
 // A conflict that clears during the turn leaves the worker nothing to do. Its
 // report is no finding about the pull request, so nobody is asked about it.
 func TestNothingToChangeIsNoFindingOnceTheConflictCleared(t *testing.T) {
@@ -121,6 +137,11 @@ func TestNothingToChangeIsNoFindingOnceTheConflictCleared(t *testing.T) {
 		{name: "still conflicts", after: "dirty", recorded: true},
 		{name: "a check went red", after: "unstable", recorded: true, edit: func(pr *ghpkg.PullRequest) {
 			pr.CIStatus, pr.FailingChecks = "failure", []string{"unit"}
+		}},
+		{name: "a check was cut off", after: "clean", recorded: true, edit: func(pr *ghpkg.PullRequest) {
+			pr.CIActivity = &ghpkg.PRCIActivity{Head: pr.HeadSHA, Checks: []ghpkg.PRActivityCheck{
+				{Name: "unit", State: "completed", Conclusion: "cancelled"},
+			}}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,6 +164,18 @@ func TestNothingToChangeIsNoFindingOnceTheConflictCleared(t *testing.T) {
 			}
 			if _, got := s.clankerLaneClaims().noWorkAtHead(oneFixerRepo, hiveReworkConflict, hiveReworkHead(hiveReworkConflict)); got != tc.recorded {
 				t.Fatalf("finding recorded = %v, want %v", got, tc.recorded)
+			}
+			if tc.recorded {
+				return
+			}
+			var body struct {
+				NoWork map[string]any `json:"no_work"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode release answer: %v", err)
+			}
+			if got := body.NoWork; got["resolution"] != laneRefusalConflictCleared || got["withheld"] != false || got["head_sha"] != hiveReworkHead(hiveReworkConflict) {
+				t.Fatalf("no_work = %v, want %s at the head read, not withheld", got, laneRefusalConflictCleared)
 			}
 		})
 	}
