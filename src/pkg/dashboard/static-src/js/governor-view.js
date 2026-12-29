@@ -244,7 +244,7 @@
         </div>`;
       }).join('');
       const history = finishedRuns.length
-        ? `<details style="grid-column:1/-1;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;padding:10px"><summary style="cursor:pointer">Run history (${finishedRuns.length})</summary><div style="margin-top:8px">${finishedRuns.map(run => `<div style="font-size:0.8rem;padding:4px 0;border-top:1px solid var(--border)"><button class="btn" data-action="openRunDetail" data-arg0="${escapeHtml(run.key || '')}" style="font-size:0.68rem;padding:2px 6px">detail</button> ${escapeHtml(run.key || run.title || 'run')} <span class="status-badge">${escapeHtml(run.outcome || run.status || 'finished')}</span>${run.stage ? ` <span class="status-badge" title="Last completed stage (gen ${escapeHtml(String(run.gen || ''))})">${escapeHtml(run.stage)}</span>` : ''}${run.completed_at ? ` <span style="color:var(--muted)" title="${escapeHtml(run.completed_at)}">${escapeHtml(formatRunDurationSince(run.completed_at))} ago</span>` : ''}</div>`).join('')}</div></details>`
+        ? `<details data-keep="runs:history" style="grid-column:1/-1;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;padding:10px"><summary style="cursor:pointer">Run history (${finishedRuns.length})</summary><div style="margin-top:8px">${finishedRuns.map(run => `<div style="font-size:0.8rem;padding:4px 0;border-top:1px solid var(--border)"><button class="btn" data-action="openRunDetail" data-arg0="${escapeHtml(run.key || '')}" style="font-size:0.68rem;padding:2px 6px">detail</button> ${escapeHtml(run.key || run.title || 'run')} <span class="status-badge">${escapeHtml(run.outcome || run.status || 'finished')}</span>${run.stage ? ` <span class="status-badge" title="Last completed stage (gen ${escapeHtml(String(run.gen || ''))})">${escapeHtml(run.stage)}</span>` : ''}${run.completed_at ? ` <span style="color:var(--muted)" title="${escapeHtml(run.completed_at)}">${escapeHtml(formatRunDurationSince(run.completed_at))} ago</span>` : ''}</div>`).join('')}</div></details>`
         : '';
       setIfChanged(el, (cards || '<div style="color:var(--muted);font-size:0.85rem">No active runs.</div>') + history);
     }
@@ -1208,7 +1208,7 @@
             `<td class="gov-pr-model-metric">${escapeHtml(governorPRModelComparisonCellHtml(r.tokens_per_merged_pr))}</td>` +
             `<td>${escapeHtml(vsSolo)}</td></tr>`;
         }).join('');
-        return `<details class="gov-pr-model-compare"><summary>${escapeHtml(g.model || 'unknown')}${g.effort ? ` · effort ${escapeHtml(g.effort)}` : ''}</summary>` +
+        return `<details class="gov-pr-model-compare" data-keep="${escapeHtml('pr-models:compare:' + (g.model || '') + '|' + (g.effort || ''))}"><summary>${escapeHtml(g.model || 'unknown')}${g.effort ? ` · effort ${escapeHtml(g.effort)}` : ''}</summary>` +
           `<table class="gov-pr-model-compare-table"><thead><tr><th>Configuration</th><th>PRs</th><th>Merged</th><th>Merge rate</th><th>Review rounds</th><th>Runs</th><th>Tokens / merged PR</th><th>vs solo</th></tr></thead><tbody>${rows}</tbody></table></details>`;
       }).join('');
       return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Prewalk and advisor by executor</div>${groups}`;

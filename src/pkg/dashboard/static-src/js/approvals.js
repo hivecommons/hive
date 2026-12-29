@@ -526,9 +526,21 @@
     // Skip innerHTML assignment when content hasn't changed — prevents
     // DOM reflow that causes scroll position to jump on SSE updates.
     // Returns whether it wrote, so callers can skip post-render DOM work.
+    // An expander the reader opened is not a change, and markup the browser
+    // spells differently (an entity, a quote) is compared with what it was
+    // painted from (_painted). What is painted opens the same expanders
+    // (disclosure.js).
+    var _painted;
     function setIfChanged(el, html) {
       if (el.innerHTML === html) return false;
-      const paint = () => { el.innerHTML = html; };
+      const keeps = typeof disclosureBare === 'function';
+      const live = () => keeps ? disclosureBare(el.innerHTML) : el.innerHTML;
+      _painted = _painted || new WeakMap();
+      const last = _painted.get(el);
+      if (keeps && live() === disclosureBare(html)) return false;
+      if (last && last.html === html && last.live === live()) return false;
+      if (keeps) disclosureCapture(el);
+      const paint = () => { el.innerHTML = html; if (keeps) disclosureRestore(el); _painted.set(el, { html, live: live() }); };
       if (typeof sectionPaintKeep === 'function') sectionPaintKeep(el, paint); else paint();
       return true;
     }

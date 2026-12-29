@@ -13564,7 +13564,7 @@ function sectionSizeMigrateLegacy() {
       // needs the SVG.
       function hcDataTable(head, rows) {
         if (!rows.length) return '';
-        return '<details class="hc-data"><summary>Show data</summary><table>' +
+        return '<details class="hc-data" data-keep=""><summary>Show data</summary><table>' +
           '<thead><tr>' + head.map(function (h) { return '<th scope="col">' + hcEsc(h) + '</th>'; }).join('') + '</tr></thead>' +
           '<tbody>' + rows.map(function (r) {
             return '<tr>' + r.map(function (c) { return '<td>' + hcEsc(c) + '</td>'; }).join('') + '</tr>';
@@ -13586,6 +13586,10 @@ function sectionSizeMigrateLegacy() {
           '" role="img" aria-label="' + hcEsc(aria) + '"' + (extra || '') + '>';
       }
       function hcWrap(kind, inner, table, opts) {
+        // The table's expander is kept per chart (disclosure.js); a chart with
+        // no name of its own cannot be told apart and is not.
+        var name = opts && (opts.widget || opts.id || opts.label);
+        if (name && table) table = table.replace('class="hc-data" data-keep=""', 'class="hc-data" data-keep="' + hcEsc('chart:' + kind + ':' + name) + '"');
         return '<span class="hc-chart hc-' + kind + (opts && opts.className ? ' ' + hcEsc(opts.className) : '') + '"' +
           (opts && opts.widget ? ' data-hc-widget="' + hcEsc(opts.widget) + '"' : '') +
           (kind === 'table' && opts && opts.ariaLabel ? ' role="img" aria-label="' + hcEsc(opts.ariaLabel) + '"' : '') +
@@ -37377,6 +37381,106 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return rows.filter(it => top.has(it)).concat(rows.filter(it => !top.has(it)));
     }
+    // ---- expanders that stay as the reader left them ----
+    // A region the dashboard redraws while it polls is new markup each time,
+    // and a <details> in it came back closed: the reader opened the PR overlap
+    // report and it closed again at once (hivecommons/hive#27841). Whether an
+    // expander is open is the reader's, not the data's. A <details> in such a
+    // region names itself:
+    //
+    //   data-keep="runs:history"            one expander, by a key that does
+    //                                       not change with the data
+    //   data-keep="overlap:acme/api|v6"     one of several of a kind whose
+    //   data-keep-ids="12 14 20"            contents change: the one that
+    //                                       shares most ids with what was open
+    //
+    // and this file does the rest: it notes what the reader opens or closes,
+    // opens the same one in whatever is drawn next, and keeps that in this
+    // browser (hivePrefs), so a reload keeps it too.
+    // stage_tracker_disclosure.test.js fails on a <details> with no name.
+    const DISCLOSURE_PREFS_KEY = 'hive.dashboard.disclosures';
+    const DISCLOSURE_VERSION = 1;
+    const DISCLOSURE_MOST = 200; // the oldest choice is forgotten past this
+    const DISCLOSURE_SELECTOR = 'details[data-keep]';
+    var _disclosures = null;
+    // [{ key, ids, open }], oldest first. ids is empty for a plain key.
+    function disclosureStore() {
+      if (_disclosures) return _disclosures;
+      const saved = typeof hivePrefs !== 'undefined' && hivePrefs ? hivePrefs.get(DISCLOSURE_PREFS_KEY, null) : null;
+      _disclosures = saved && saved.v === DISCLOSURE_VERSION && Array.isArray(saved.items) ? saved.items.filter(e => e && e.key && Array.isArray(e.ids)) : [];
+      return _disclosures;
+    }
+    function disclosureSave() {
+      while (_disclosures.length > DISCLOSURE_MOST) _disclosures.shift();
+      if (typeof hivePrefs !== 'undefined' && hivePrefs) hivePrefs.set(DISCLOSURE_PREFS_KEY, { v: DISCLOSURE_VERSION, items: _disclosures });
+    }
+    // Pure: the choice on file for a key, or, with ids, the one of that key
+    // that shares most of them; null when the reader never touched it.
+    function disclosureFind(store, key, ids) {
+      let best = null, most = 0;
+      for (const e of store) {
+        if (e.key !== key) continue;
+        if (!ids.length && !e.ids.length) return e;
+        const shared = e.ids.filter(id => ids.indexOf(id) >= 0).length;
+        if (shared > most) { best = e; most = shared; }
+      }
+      return best;
+    }
+    function disclosureIds(el) { return String(el.getAttribute('data-keep-ids') || '').split(/\s+/).filter(Boolean); }
+    // The reader's own open or close, noted once.
+    function disclosureNote(el) {
+      const key = el.getAttribute('data-keep'), ids = disclosureIds(el), store = disclosureStore();
+      if (!key) return;
+      const known = disclosureFind(store, key, ids);
+      if (known ? known.open === !!el.open : !!el.open === el.hasAttribute('data-keep-open')) return;
+      if (known) store.splice(store.indexOf(known), 1);
+      store.push({ key, ids, open: !!el.open });
+      disclosureSave();
+    }
+    // Put every named expander under root back as the reader left it. An
+    // expander drawn open by default is marked, so closing it counts.
+    function disclosureRestore(root) {
+      if (!root || typeof root.querySelectorAll !== 'function') return;
+      const list = Array.from(root.querySelectorAll(DISCLOSURE_SELECTOR));
+      if (typeof root.matches === 'function' && root.matches(DISCLOSURE_SELECTOR)) list.unshift(root);
+      let moved = false;
+      for (const el of list) {
+        if (el._disclosureSeen) continue;
+        el._disclosureSeen = true;
+        if (el.open) el.setAttribute('data-keep-open', '');
+        if (!el.getAttribute('data-keep')) continue;
+        const ids = disclosureIds(el), known = disclosureFind(disclosureStore(), el.getAttribute('data-keep'), ids);
+        if (!known) continue;
+        // Follow the group as its members come and go.
+        if (ids.length && known.ids.join(' ') !== ids.join(' ')) { known.ids = ids; moved = true; }
+        if (el.open !== known.open) el.open = known.open;
+      }
+      if (moved) disclosureSave();
+    }
+    // Before a region is painted again: a click whose toggle event has not
+    // been delivered yet still counts.
+    function disclosureCapture(root) {
+      if (!root || typeof root.querySelectorAll !== 'function') return;
+      root.querySelectorAll(DISCLOSURE_SELECTOR).forEach(el => { if (el._disclosureSeen) disclosureNote(el); });
+    }
+    // Pure: markup without what this file and the reader add to a <details>,
+    // so an opened expander is not read as changed data.
+    function disclosureBare(html) {
+      return String(html).replace(/<details\b[^>]*>/g, tag => tag.replace(/ (?:open|data-keep-open)(?:="")?(?=[ >])/g, ''));
+    }
+    // toggle does not bubble, so it is caught on the way down. Regions painted
+    // without setIfChanged are seen by the observer, before the browser draws.
+    (function disclosureWire() {
+      if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+      document.addEventListener('toggle', e => {
+        const el = e.target;
+        if (el && el._disclosureSeen && typeof el.matches === 'function' && el.matches(DISCLOSURE_SELECTOR)) disclosureNote(el);
+      }, true);
+      if (typeof MutationObserver !== 'function' || !document.documentElement) return;
+      new MutationObserver(records => {
+        for (const r of records) r.addedNodes.forEach(n => { if (n.nodeType === 1) disclosureRestore(n); });
+      }).observe(document.documentElement, { childList: true, subtree: true });
+    })();
     // Forge-owned queues are observations, not seats in Hive's preparation
     // train and not pipeline rows. This module never moves or mutates items.
     //
@@ -37575,7 +37679,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         facts.live.length ? facts.live.length + (facts.live.length === 1 ? ' test group' : ' test groups') : '',
         facts.finished ? facts.finished + ' finished' : '',
         facts.outcomes.length ? facts.outcomes.length + (facts.outcomes.length === 1 ? ' receipt' : ' receipts') : ''].filter(Boolean).join(', ');
-      return `<details class="ham-native-details"><summary>${esc(summary || 'details')}</summary>${blocks.join('')}</details>`;
+      return `<details class="ham-native-details" data-keep="${esc('native-queue:' + (q.repo || '') + '|' + (q.base || ''))}"><summary>${esc(summary || 'details')}</summary>${blocks.join('')}</details>`;
     }
 
     function stageTrackerNativeScopeRow(q, facts, all, page, nowMs) {
@@ -37619,7 +37723,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const label = calm.length === 1 && !active.length ? '' : [empty ? (empty === 1 ? '1 branch' : empty + ' branches') + ' with nothing queued' : '',
           unchecked ? (unchecked === 1 ? '1 branch' : unchecked + ' branches') + ' not checked yet' : ''].filter(Boolean).join(', ');
         const list = `<ul class="ham-merged-list ham-native-list ham-native-calm">${calm.map(s => `<li><span class="ham-native-scope">${stageTrackerNativeScopeName(s.q)}</span><span class="ham-native-line">${esc(stageTrackerNativeScopeLine(s.q, s.facts, nowMs))}</span><span class="ham-merged-meta">${esc(stageTrackerNativeChecked(s.q.observed_at, nowMs))}</span>${stageTrackerNativeScopeDetails(s.q, s.facts, all, page, nowMs)}</li>`).join('')}</ul>`;
-        folded = label ? `<details class="ham-native-details ham-native-folded"><summary>${esc(label)}</summary>${list}</details>` : list;
+        folded = label ? `<details class="ham-native-details ham-native-folded" data-keep="native-queue:folded"><summary>${esc(label)}</summary>${list}</details>` : list;
       }
       return head + rows + folded;
     }
@@ -37704,6 +37808,37 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const train = line(repo.merged_in_train, STAGE_TRACKER_OVERLAP_MERGED), solo = line(repo.merged_solo, 'solo');
       return [train, solo].filter(Boolean).join(' — ');
     }
+    // Pure: the files a train's pull requests share, each with the ones that
+    // change it, most shared first. The rows carry each pair's first files
+    // (head_overlap.with), so more counts what the pairs did not name.
+    const STAGE_TRACKER_OVERLAP_FILES = 30;
+    function stageTrackerHeadTrainsFiles(items, repo, members) {
+      const want = new Set((members || []).map(m => Number(m.number))), by = new Map();
+      const name = String(repo || '').toLowerCase();
+      let more = 0;
+      (items || []).forEach(it => {
+        const own = String((it && it.repo) || '').toLowerCase();
+        if (!it || it.kind !== 'pr' || !want.has(Number(it.number)) || !it.head_overlap || !(own === name || name.endsWith('/' + own) || own.endsWith('/' + name))) return;
+        (it.head_overlap.with || []).forEach(p => {
+          if (!p || !want.has(Number(p.number))) return;
+          const files = p.files || [];
+          if (Number(it.number) < Number(p.number)) more = Math.max(more, (Number(p.files_total) || 0) - files.length);
+          files.forEach(f => {
+            if (!by.has(f)) by.set(f, new Set());
+            by.get(f).add(Number(it.number)).add(Number(p.number));
+          });
+        });
+      });
+      const files = Array.from(by, ([path, prs]) => ({ path, prs: Array.from(prs).sort((a, b) => a - b) }))
+        .sort((a, b) => b.prs.length - a.prs.length || (a.path < b.path ? -1 : 1));
+      return { files, more };
+    }
+    function stageTrackerHeadTrainsFilesHtml(shared) {
+      if (!shared.files.length) return '';
+      const shown = shared.files.slice(0, STAGE_TRACKER_OVERLAP_FILES), hidden = shared.files.length - shown.length;
+      return `<div class="ham-merged-meta">Files they share</div><ul class="ham-train-pop-files">${shown.map(f => `<li><code class="ham-train-pop-path">${esc(f.path)}</code><span class="ham-train-pop-prs">${esc(f.prs.map(n => '#' + n).join(' '))}</span></li>`).join('')}</ul>`
+        + (hidden || shared.more > 0 ? `<div class="ham-merged-meta">${hidden ? 'and ' + hidden + ' more' : 'at least ' + shared.more + ' more in one pair'}</div>` : '');
+    }
     // Pure: the rail — a header chip and summary, then one block per repo:
     // its trains with members in order, and the merged comparison. Members
     // link to their PR when a row of the same payload names one.
@@ -37740,8 +37875,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           if (Number(t.sibling_rebases) > 0) totals.push(Number(t.sibling_rebases) + ' rebases after a sibling merged');
           if (t.first_head_at) totals.push('first head ' + stageTrackerNativeAge(t.first_head_at, nowMs) + ' ago');
           const consolidation = stageTrackerHeadTrainsConsolidation(t.consolidation);
-          const details = `<details class="ham-native-details"><summary>${esc(String(t.id || 'train'))}</summary>`
+          const files = stageTrackerHeadTrainsFiles((data || {}).items, repo.repo, ms);
+          // The train's id carries its front, which changes as pull requests
+          // merge: the expander is told apart by its members instead.
+          const details = `<details class="ham-native-details" data-keep="${esc('overlap:' + (repo.repo || '') + '|' + (t.base || ''))}" data-keep-ids="${esc(ms.map(m => Number(m.number)).join(' '))}"><summary>${esc(String(t.id || 'train'))}</summary>`
             + `<ol class="ham-merged-list ham-queue-list ham-native-entries">${ms.map((m, i) => `<li value="${i + 1}">${stageTrackerHeadTrainsMemberLine(m, url(repo.repo, m.number), nowMs)}</li>`).join('')}</ol>`
+            + stageTrackerHeadTrainsFilesHtml(files)
             + (totals.length ? `<div class="ham-merged-meta">${esc(totals.join(' · '))}</div>` : '')
             + (consolidation ? `<div class="ham-merged-meta">${esc(consolidation)}</div>` : '')
             + '</details>';
@@ -40047,7 +40186,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const sinceMs = Date.parse(d.since || item.stage_since || '');
       if (d.asked_by || !isNaN(sinceMs)) facts.push(['Asked by', (d.asked_by || 'the hive') + (!isNaN(sinceMs) ? ' · ' + agentNowAgo(nowMs - sinceMs) : '')]);
       for (const x of [d.blocker, d.detail, tip]) if (x) facts.push(['Policy', x]);
-      const detailsHtml = `<details class="ham-decision-details"><summary>Details</summary><dl class="ham-decision-facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></details>`;
+      const detailsHtml = `<details class="ham-decision-details" data-keep="${esc('decision:' + (item.repo || '') + '#' + (Number(item.number) || 0))}"><summary>Details</summary><dl class="ham-decision-facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></details>`;
       const whyOne = typeof stageTrackerPopWhySentence === 'function' ? stageTrackerPopWhySentence(why) : why;
       const ref = stageTrackerRefOf(item);
       // The one recommended action: the first the viewer may take, else the
@@ -40988,7 +41127,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(view.title) + '</div>'
         + '<div class="ham-plan-subject" title="' + esc(view.subject) + '">' + esc(view.subject) + '</div>'
         + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + '</div>'
-        + '<details class="ham-plan-details"><summary>Details</summary>' + details.join('') + '</details>'
+        + '<details class="ham-plan-details" data-keep="decision-plan"><summary>Details</summary>' + details.join('') + '</details>'
         + '<div class="hive-dialog-buttons">'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
         + (view.showMerge ? '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-merge"' + (view.mergeable ? '' : ' aria-disabled="true" disabled title="' + esc(view.mergeWhy) + '"') + '>' + esc(view.mergeLabel || STAGE_TRACKER_PLAN_BUTTON_MERGE) + '</button>' : '')
@@ -50290,7 +50429,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (parts.length < 2) return '';
       const pct = v => v == null ? '—' : `${Math.round((Number(v) || 0) * 100)}%`;
       const lines = parts.map(b => `<div class="gov-pr-model-sub" title="${escapeHtml(b.configuration || '')}">${escapeHtml(b.heading || 'unknown')} · ${escapeHtml(b.setup || 'unknown')} — ${Number(b.prs) || 0} PRs, merged ${Number(b.merged_prs) || 0} of ${Number(b.decided_prs) || 0} (${pct(b.merge_rate)})</div>`).join('');
-      return `<details class="gov-pr-verdict-breakdown"><summary title="Each harness, effort and setup behind this model, unranked: they share the model's verdict.">Setups · ${parts.length}</summary>${lines}</details>`;
+      return `<details class="gov-pr-verdict-breakdown" data-keep="${escapeHtml('pr-models:setups:' + (r.heading || r.model || ''))}"><summary title="Each harness, effort and setup behind this model, unranked: they share the model's verdict.">Setups · ${parts.length}</summary>${lines}</details>`;
     }
 
     // Same contributor, different models (#24043): the only comparison that
@@ -50304,7 +50443,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const models = (Array.isArray(c.models) ? c.models : []).map(m => `${escapeHtml(m.model || 'unknown')}: ${pct(m.first_pass_rate)} first pass, merged ${Number(m.merged_prs) || 0} of ${Number(m.decided_prs) || 0}`).join(' · ');
         return `<div class="gov-pr-model-sub"><b>${escapeHtml(c.contributor || 'contributor')}</b> (${Number(c.prs) || 0} PRs) — ${models}</div>`;
       }).join('');
-      return `<details class="gov-pr-model-sub-spaced"><summary title="Each contributor who used more than one model, with their models side by side. This holds the person fixed, which the verdicts above cannot.">Same contributor, different models · ${cmp.length}</summary>${lines}</details>`;
+      return `<details class="gov-pr-model-sub-spaced" data-keep="pr-models:contributors"><summary title="Each contributor who used more than one model, with their models side by side. This holds the person fixed, which the verdicts above cannot.">Same contributor, different models · ${cmp.length}</summary>${lines}</details>`;
     }
 
     // The collapsed-header line in summary mode: how many models got each
@@ -50560,7 +50699,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         </div>`;
       }).join('');
       const history = finishedRuns.length
-        ? `<details style="grid-column:1/-1;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;padding:10px"><summary style="cursor:pointer">Run history (${finishedRuns.length})</summary><div style="margin-top:8px">${finishedRuns.map(run => `<div style="font-size:0.8rem;padding:4px 0;border-top:1px solid var(--border)"><button class="btn" data-action="openRunDetail" data-arg0="${escapeHtml(run.key || '')}" style="font-size:0.68rem;padding:2px 6px">detail</button> ${escapeHtml(run.key || run.title || 'run')} <span class="status-badge">${escapeHtml(run.outcome || run.status || 'finished')}</span>${run.stage ? ` <span class="status-badge" title="Last completed stage (gen ${escapeHtml(String(run.gen || ''))})">${escapeHtml(run.stage)}</span>` : ''}${run.completed_at ? ` <span style="color:var(--muted)" title="${escapeHtml(run.completed_at)}">${escapeHtml(formatRunDurationSince(run.completed_at))} ago</span>` : ''}</div>`).join('')}</div></details>`
+        ? `<details data-keep="runs:history" style="grid-column:1/-1;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;padding:10px"><summary style="cursor:pointer">Run history (${finishedRuns.length})</summary><div style="margin-top:8px">${finishedRuns.map(run => `<div style="font-size:0.8rem;padding:4px 0;border-top:1px solid var(--border)"><button class="btn" data-action="openRunDetail" data-arg0="${escapeHtml(run.key || '')}" style="font-size:0.68rem;padding:2px 6px">detail</button> ${escapeHtml(run.key || run.title || 'run')} <span class="status-badge">${escapeHtml(run.outcome || run.status || 'finished')}</span>${run.stage ? ` <span class="status-badge" title="Last completed stage (gen ${escapeHtml(String(run.gen || ''))})">${escapeHtml(run.stage)}</span>` : ''}${run.completed_at ? ` <span style="color:var(--muted)" title="${escapeHtml(run.completed_at)}">${escapeHtml(formatRunDurationSince(run.completed_at))} ago</span>` : ''}</div>`).join('')}</div></details>`
         : '';
       setIfChanged(el, (cards || '<div style="color:var(--muted);font-size:0.85rem">No active runs.</div>') + history);
     }
@@ -51524,7 +51663,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             `<td class="gov-pr-model-metric">${escapeHtml(governorPRModelComparisonCellHtml(r.tokens_per_merged_pr))}</td>` +
             `<td>${escapeHtml(vsSolo)}</td></tr>`;
         }).join('');
-        return `<details class="gov-pr-model-compare"><summary>${escapeHtml(g.model || 'unknown')}${g.effort ? ` · effort ${escapeHtml(g.effort)}` : ''}</summary>` +
+        return `<details class="gov-pr-model-compare" data-keep="${escapeHtml('pr-models:compare:' + (g.model || '') + '|' + (g.effort || ''))}"><summary>${escapeHtml(g.model || 'unknown')}${g.effort ? ` · effort ${escapeHtml(g.effort)}` : ''}</summary>` +
           `<table class="gov-pr-model-compare-table"><thead><tr><th>Configuration</th><th>PRs</th><th>Merged</th><th>Merge rate</th><th>Review rounds</th><th>Runs</th><th>Tokens / merged PR</th><th>vs solo</th></tr></thead><tbody>${rows}</tbody></table></details>`;
       }).join('');
       return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Prewalk and advisor by executor</div>${groups}`;
@@ -52418,7 +52557,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ? `<div class="repo-lane-row"><span class="repo-lane-key">last left</span>${repoLanePRLink(repoUrl, l.last_exit.pr, '', changePath)}<div class="repo-lane-muted">${esc(l.last_exit.reason)}</div></div>`
           : '';
         const reasons = (l.reasons || []).length
-          ? `<details class="repo-lane-reasons"><summary>no-merge reasons (${l.reasons.length})</summary><ul>${l.reasons.map(x => `<li>${x.pr ? repoLanePRLink(repoUrl, x.pr, '', changePath) + ' ' : ''}${esc(x.reason)}</li>`).join('')}</ul></details>`
+          ? `<details class="repo-lane-reasons" data-keep="${esc('repo-lane:' + repoUrl + '|' + l.branch)}"><summary>no-merge reasons (${l.reasons.length})</summary><ul>${l.reasons.map(x => `<li>${x.pr ? repoLanePRLink(repoUrl, x.pr, '', changePath) + ' ' : ''}${esc(x.reason)}</li>`).join('')}</ul></details>`
           : '';
         const reco = l.recommend_up_to_date_rule && l.recommendation ? `<div class="repo-lane-reco">⚠ ${esc(l.recommendation)}</div>` : '';
         return `<div class="repo-lane"><div class="repo-lane-row"><span class="repo-lane-key">branch</span><code>${esc(l.branch)}</code> ${enf}</div>${front}${waiting}${last}${reasons}${reco}</div>`;
@@ -53477,7 +53616,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ? `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(tip)}">${esc(ref)}</a>`
           : `<span class="${cls}" title="${esc(tip)}">${esc(ref)}</span>`;
       }).join('');
-      return `<details class="cp-dependents${hiddenClass || ''}"><summary>${esc('PRs on this issue: ' + parts.join(', '))}</summary>${links}</details>`;
+      return `<details class="cp-dependents${hiddenClass || ''}" data-keep="${esc('issue-prs:' + home + '#' + issue.number)}"><summary>${esc('PRs on this issue: ' + parts.join(', '))}</summary>${links}</details>`;
     }
 
     // Issues GitHub reports the PR will close (closingIssuesReferences), as
@@ -56384,7 +56523,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // One expandable row under the blocker holding its dependents.
     function cpDependentsHTML(entry, renderRow) {
       if (!entry || !entry.dependents.length) return '';
-      return `<details class="cp-dependents"><summary>${esc(cpCollapsedSummary(entry.item, entry.dependents))}</summary>${entry.dependents.map(renderRow).join('')}</details>`;
+      return `<details class="cp-dependents" data-keep="${esc('waiting-on:' + (entry.item.repo || '') + '#' + entry.item.row.number)}"><summary>${esc(cpCollapsedSummary(entry.item, entry.dependents))}</summary>${entry.dependents.map(renderRow).join('')}</details>`;
     }
     // your-turn critical path helpers end
 
@@ -61140,7 +61279,7 @@ function burnAreaChart() {
         // The raw signals are the evidence behind the numbers, not advice:
         // folded away so the card reads as why / how to help / where to start.
         const sigs = Array.isArray(r.signals) ? r.signals : [];
-        const sigHtml = sigs.length ? `<details class="hive-advice-signals"><summary>Numbers behind this</summary>${sigs.map((s) => `${escapeHtml(s.name || '')}=${escapeHtml(s.value || '')}`).join(', ')}</details>` : '';
+        const sigHtml = sigs.length ? `<details class="hive-advice-signals" data-keep="${escapeHtml('advice:signals:' + (r.id || r.title || i))}"><summary>Numbers behind this</summary>${sigs.map((s) => `${escapeHtml(s.name || '')}=${escapeHtml(s.value || '')}`).join(', ')}</details>` : '';
         const why = Array.isArray(r.why) ? r.why : [];
         const whyHtml = why.length ? `<div class="hive-advice-sub">Why they wait</div><ul class="hive-advice-why">${why.map((w) => `<li>${escapeHtml(w)}</li>`).join('')}</ul>` : '';
         const helpHtml = r.help ? `<div class="hive-advice-help"><strong>How to help:</strong> ${escapeHtml(r.help)}.</div>` : '';
@@ -61168,7 +61307,7 @@ function burnAreaChart() {
       };
       const bandRows = bands.map((b) => `<dt><span class="${escapeHtml(bandPillClass(b))}">${escapeHtml(b.label || b.key || '')}</span></dt><dd>${escapeHtml(b.rule || '')}</dd>`).join('');
       const bandOpen = bands.length > 2 ? '' : ' open';
-      const bandHtml = bands.length ? `<details class="hive-advice-bands"${bandOpen}><summary><span class="hive-advice-band-title">Band definitions</span><span class="hive-advice-band-toggle" aria-hidden="true"></span></summary><dl class="hive-advice-band-list">${bandRows}</dl></details>` : '';
+      const bandHtml = bands.length ? `<details class="hive-advice-bands" data-keep="advice:bands"${bandOpen}><summary><span class="hive-advice-band-title">Band definitions</span><span class="hive-advice-band-toggle" aria-hidden="true"></span></summary><dl class="hive-advice-band-list">${bandRows}</dl></details>` : '';
       section.style.display = '';
       card.innerHTML = `<div class="reco-level-flow"><span class="reco-badge raise">owner advice</span><span class="reco-rationale hive-advice-review">${review}</span></div>${countsHtml}<ul class="reco-checklist">${items}</ul>${bandHtml}`;
       applySectionCollapse('hive-advice-section');
@@ -64522,9 +64661,21 @@ function burnAreaChart() {
     // Skip innerHTML assignment when content hasn't changed — prevents
     // DOM reflow that causes scroll position to jump on SSE updates.
     // Returns whether it wrote, so callers can skip post-render DOM work.
+    // An expander the reader opened is not a change, and markup the browser
+    // spells differently (an entity, a quote) is compared with what it was
+    // painted from (_painted). What is painted opens the same expanders
+    // (disclosure.js).
+    var _painted;
     function setIfChanged(el, html) {
       if (el.innerHTML === html) return false;
-      const paint = () => { el.innerHTML = html; };
+      const keeps = typeof disclosureBare === 'function';
+      const live = () => keeps ? disclosureBare(el.innerHTML) : el.innerHTML;
+      _painted = _painted || new WeakMap();
+      const last = _painted.get(el);
+      if (keeps && live() === disclosureBare(html)) return false;
+      if (last && last.html === html && last.live === live()) return false;
+      if (keeps) disclosureCapture(el);
+      const paint = () => { el.innerHTML = html; if (keeps) disclosureRestore(el); _painted.set(el, { html, live: live() }); };
       if (typeof sectionPaintKeep === 'function') sectionPaintKeep(el, paint); else paint();
       return true;
     }
@@ -74190,7 +74341,7 @@ function burnAreaChart() {
         '<div class="meetings-join-fields">' +
         '<label class="meetings-field">Meeting link (Google Meet, Teams, Zoom)<input class="kb-search-box" type="url" data-meetings-field="url" placeholder="https://meet.google.com/abc-defg-hij" autocomplete="off"></label>' +
         '<label class="meetings-field">Title (optional)<input class="kb-search-box" type="text" data-meetings-field="title" placeholder="Weekly sync" autocomplete="off"></label></div>' +
-        '<details class="meetings-join-more"><summary class="muted-xs">Discord voice channel instead</summary><div class="meetings-join-fields mt-2">' +
+        '<details class="meetings-join-more" data-keep="meetings:join-discord"><summary class="muted-xs">Discord voice channel instead</summary><div class="meetings-join-fields mt-2">' +
         '<label class="meetings-field">Guild ID<input class="kb-search-box" type="text" data-meetings-field="guild" autocomplete="off"></label>' +
         '<label class="meetings-field">Voice channel ID<input class="kb-search-box" type="text" data-meetings-field="channel" autocomplete="off"></label></div></details>' +
         '<div class="meetings-join-actions">' +
@@ -74236,7 +74387,7 @@ function burnAreaChart() {
       const cls = (m.state === 'failed' || m.state === 'blocked') ? 'meetings-row-error' : 'muted-xs';
       if (friendly === raw) return '<div class="' + cls + '">' + escapeHtml(raw) + '</div>';
       return '<div class="' + cls + '">' + escapeHtml(friendly || 'Details') + '</div>' +
-        '<details class="meetings-row-details"><summary class="muted-xs">details</summary><div class="meetings-row-raw">' + escapeHtml(raw) + '</div></details>';
+        '<details class="meetings-row-details" data-keep="' + escapeHtml('meetings:reason:' + (m.id || '')) + '"><summary class="muted-xs">details</summary><div class="meetings-row-raw">' + escapeHtml(raw) + '</div></details>';
     }
 
     function meetingsRowHtml(m) {
@@ -74639,7 +74790,7 @@ function burnAreaChart() {
         '<p class="muted-xs" data-meetings-setting="discord_hint">These URLs are saved in <code>hive.yaml</code> on the /data volume, so they survive image upgrades and a re-provisioned Deployment. A deployment env var (<code>HIVE_MEETINGS_TRANSCRIBE_URL</code> etc.) overrides the saved value; remove it after saving here so the YAML is authoritative. Discord needs three things: the Discord bot token, the transcribe URL (<code>meetings.transcribe_url</code> or <code>HIVE_MEETINGS_TRANSCRIBE_URL</code>; where the shared service runs in the same cluster, the in-cluster <code>http://vexa-transcription.meetings.svc.cluster.local:8000</code>) and the transcription token. Transcribe URL now: ' +
         (eff['meetings.transcribe_url'] ? '<code>' + escapeHtml(eff['meetings.transcribe_url']) + '</code>' : 'not set') + '. Discord speech also needs the TTS URL (<code>meetings.tts_url</code> or <code>HIVE_MEETINGS_TTS_URL</code>; in-cluster <code>http://vexa-tts.meetings.svc.cluster.local:8880</code>) and the TTS token. TTS URL now: ' +
         (eff['meetings.tts_url'] ? '<code>' + escapeHtml(eff['meetings.tts_url']) + '</code>' : 'not set') + '.</p>' +
-        '<details class="mt-4"><summary class="muted-xs">Other meetings settings (hive.yaml or HIVE_MEETINGS_* env)</summary><table class="meetings-effective">' + rows + '</table></details>' +
+        '<details class="mt-4" data-keep="meetings:other-settings"><summary class="muted-xs">Other meetings settings (hive.yaml or HIVE_MEETINGS_* env)</summary><table class="meetings-effective">' + rows + '</table></details>' +
         '<div class="hive-dialog-error" role="alert" data-meetings-setting="error"></div>' +
         '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="meetingsSaveSettings">Save</button></div></div>';
     }
@@ -75158,7 +75309,7 @@ function burnAreaChart() {
     dashboardSetInterval('calendar', fetchCalendar, CALENDAR_POLL_MS);
 
     function calendarFormHtml() {
-      return '<details class="calendar-add"><summary class="calendar-add-summary">Add meeting</summary><form><div class="calendar-add-grid mt-2">' +
+      return '<details class="calendar-add" data-keep="calendar:add"><summary class="calendar-add-summary">Add meeting</summary><form><div class="calendar-add-grid mt-2">' +
         '<label>Meeting link (Google Meet, Teams, Zoom)<input class="kb-search-box" type="url" data-calendar-field="url" placeholder="https://meet.google.com/abc-defg-hij" autocomplete="off"></label>' +
         '<label>Title (optional)<input class="kb-search-box" type="text" data-calendar-field="title" maxlength="200" placeholder="Weekly sync" autocomplete="off"></label>' +
         '<label>Starts<input class="kb-search-box" type="datetime-local" data-calendar-field="start"></label>' +
@@ -75487,7 +75638,7 @@ function burnAreaChart() {
       const repos = (_meetingDraftRepos || []).slice();
       if (d.repo && repos.indexOf(d.repo) < 0) repos.unshift(d.repo);
       const repoOpts = repos.map(r => '<option value="' + escapeHtml(r) + '"' + (r === d.repo ? ' selected' : '') + '>' + escapeHtml(r) + '</option>').join('');
-      return '<details class="calendar-add"><summary class="muted-xs">Edit</summary><div class="calendar-add-grid mt-2">' +
+      return '<details class="calendar-add" data-keep="meeting-draft:edit:' + id + '"><summary class="muted-xs">Edit</summary><div class="calendar-add-grid mt-2">' +
         '<label>Type<select class="kb-search-box" data-draft-id="' + id + '" data-draft-field="type">' + types + '</select></label>' +
         '<label>Title<input class="kb-search-box" type="text" maxlength="200" data-draft-id="' + id + '" data-draft-field="title" value="' + escapeHtml(d.title || '') + '"></label>' +
         (repoOpts ? '<label>Repo<select class="kb-search-box" data-draft-id="' + id + '" data-draft-field="repo">' + repoOpts + '</select></label>' : '') +
@@ -75513,7 +75664,7 @@ function burnAreaChart() {
         (d.auto_approved ? ' · auto-approved' : '') + (d.decided_by && !d.auto_approved ? ' · ' + escapeHtml(status) + ' by ' + escapeHtml(d.decided_by) : '') +
         result + (d.error ? ' · <span class="kc-error">' + escapeHtml(d.error) + '</span>' : '') + '</div>' +
         (d.body ? '<div class="muted-xs calendar-row-body">' + escapeHtml(d.body) + '</div>' : '') +
-        (d.excerpt ? '<details><summary class="muted-xs">Transcript excerpt</summary><pre class="muted-xs">' + escapeHtml(d.excerpt) + '</pre></details>' : '') +
+        (d.excerpt ? '<details data-keep="meeting-draft:excerpt:' + id + '"><summary class="muted-xs">Transcript excerpt</summary><pre class="muted-xs">' + escapeHtml(d.excerpt) + '</pre></details>' : '') +
         (open ? meetingDraftEditHtml(d) : '') + '</div>' +
         (actions ? '<div class="calendar-row-actions">' + actions + '</div>' : '') + '</div>';
     }
@@ -75537,7 +75688,7 @@ function burnAreaChart() {
         (hint ? '<p class="muted-xs meeting-drafts-hint">' + escapeHtml(hint) + '</p>' : '') +
         meetingDraftCalloutHtml(split.pending.length) +
         meetingDraftsListHtml(split.pending, emptyText) +
-        (split.decided.length ? '<details><summary class="muted-xs">Recent (' + split.decided.length + ')</summary><div class="calendar-list mt-2">' + split.decided.map(meetingDraftRowHtml).join('') + '</div></details>' : '') +
+        (split.decided.length ? '<details data-keep="' + escapeHtml('meeting-drafts:recent:' + title) + '"><summary class="muted-xs">Recent (' + split.decided.length + ')</summary><div class="calendar-list mt-2">' + split.decided.map(meetingDraftRowHtml).join('') + '</div></details>' : '') +
         '</div>';
     }
 
@@ -77067,7 +77218,7 @@ function burnAreaChart() {
     }
 
     function customersAddFormHtml() {
-      return '<details class="customers-add"><summary class="muted-xs">Add customer</summary><div class="customers-form mt-2">' +
+      return '<details class="customers-add" data-keep="customers:add"><summary class="muted-xs">Add customer</summary><div class="customers-form mt-2">' +
         '<label>Name<input class="kb-search-box" type="text" maxlength="120" data-customers-field="add-name" placeholder="Ada Lovelace" autocomplete="off"></label>' +
         '<label>Known by (optional)<select class="kb-search-box" data-customers-field="add-kind">' + customersKindOptions() + '</select></label>' +
         '<label>Login, address or id<input class="kb-search-box" type="text" maxlength="254" data-customers-field="add-value" placeholder="octocat" autocomplete="off"></label>' +
@@ -79818,7 +79969,7 @@ function burnAreaChart() {
 
         // Expand by default when the Revoked filter pill is active
         const openAttr = showingRevokedFilter ? ' open' : '';
-        html += `<details class="mt-6"${openAttr}>
+        html += `<details class="mt-6"${openAttr} data-keep="contributors:revoked">
           <summary style="cursor:pointer;color:var(--muted);font-size:0.8rem;font-weight:600;padding:var(--sp-4) var(--sp-0);user-select:none">Revoked (${revoked.length})</summary>
           <div style="background:var(--card-bg);border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-top:var(--sp-4)">
             <table style="width:100%;border-collapse:collapse;font-size:0.78rem">
@@ -119768,7 +119919,7 @@ function burnAreaChart() {
         ? `<table class="hv-upstream-watch-table">${head}<tbody>${open.map(row).join('')}</tbody></table>`
         : `<div>${cand.last_run_at ? 'No open upstream candidates.' : 'Not checked yet — the next watch pass scans the merged fix PRs.'}</div>`);
       const recent = (Array.isArray(cand.recent) ? cand.recent : []).filter(it => !(it.status === 'candidate' && it.labeled));
-      if (recent.length) parts.push(`<details><summary>Recent checks (${recent.length})</summary><table class="hv-upstream-watch-table">${head}<tbody>${recent.map(row).join('')}</tbody></table></details>`);
+      if (recent.length) parts.push(`<details data-keep="upstream-watch:recent"><summary>Recent checks (${recent.length})</summary><table class="hv-upstream-watch-table">${head}<tbody>${recent.map(row).join('')}</tbody></table></details>`);
       return parts.join('');
     }
 

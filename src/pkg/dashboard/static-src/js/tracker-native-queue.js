@@ -196,7 +196,7 @@
         facts.live.length ? facts.live.length + (facts.live.length === 1 ? ' test group' : ' test groups') : '',
         facts.finished ? facts.finished + ' finished' : '',
         facts.outcomes.length ? facts.outcomes.length + (facts.outcomes.length === 1 ? ' receipt' : ' receipts') : ''].filter(Boolean).join(', ');
-      return `<details class="ham-native-details"><summary>${esc(summary || 'details')}</summary>${blocks.join('')}</details>`;
+      return `<details class="ham-native-details" data-keep="${esc('native-queue:' + (q.repo || '') + '|' + (q.base || ''))}"><summary>${esc(summary || 'details')}</summary>${blocks.join('')}</details>`;
     }
 
     function stageTrackerNativeScopeRow(q, facts, all, page, nowMs) {
@@ -240,7 +240,7 @@
         const label = calm.length === 1 && !active.length ? '' : [empty ? (empty === 1 ? '1 branch' : empty + ' branches') + ' with nothing queued' : '',
           unchecked ? (unchecked === 1 ? '1 branch' : unchecked + ' branches') + ' not checked yet' : ''].filter(Boolean).join(', ');
         const list = `<ul class="ham-merged-list ham-native-list ham-native-calm">${calm.map(s => `<li><span class="ham-native-scope">${stageTrackerNativeScopeName(s.q)}</span><span class="ham-native-line">${esc(stageTrackerNativeScopeLine(s.q, s.facts, nowMs))}</span><span class="ham-merged-meta">${esc(stageTrackerNativeChecked(s.q.observed_at, nowMs))}</span>${stageTrackerNativeScopeDetails(s.q, s.facts, all, page, nowMs)}</li>`).join('')}</ul>`;
-        folded = label ? `<details class="ham-native-details ham-native-folded"><summary>${esc(label)}</summary>${list}</details>` : list;
+        folded = label ? `<details class="ham-native-details ham-native-folded" data-keep="native-queue:folded"><summary>${esc(label)}</summary>${list}</details>` : list;
       }
       return head + rows + folded;
     }
@@ -325,6 +325,37 @@
       const train = line(repo.merged_in_train, STAGE_TRACKER_OVERLAP_MERGED), solo = line(repo.merged_solo, 'solo');
       return [train, solo].filter(Boolean).join(' — ');
     }
+    // Pure: the files a train's pull requests share, each with the ones that
+    // change it, most shared first. The rows carry each pair's first files
+    // (head_overlap.with), so more counts what the pairs did not name.
+    const STAGE_TRACKER_OVERLAP_FILES = 30;
+    function stageTrackerHeadTrainsFiles(items, repo, members) {
+      const want = new Set((members || []).map(m => Number(m.number))), by = new Map();
+      const name = String(repo || '').toLowerCase();
+      let more = 0;
+      (items || []).forEach(it => {
+        const own = String((it && it.repo) || '').toLowerCase();
+        if (!it || it.kind !== 'pr' || !want.has(Number(it.number)) || !it.head_overlap || !(own === name || name.endsWith('/' + own) || own.endsWith('/' + name))) return;
+        (it.head_overlap.with || []).forEach(p => {
+          if (!p || !want.has(Number(p.number))) return;
+          const files = p.files || [];
+          if (Number(it.number) < Number(p.number)) more = Math.max(more, (Number(p.files_total) || 0) - files.length);
+          files.forEach(f => {
+            if (!by.has(f)) by.set(f, new Set());
+            by.get(f).add(Number(it.number)).add(Number(p.number));
+          });
+        });
+      });
+      const files = Array.from(by, ([path, prs]) => ({ path, prs: Array.from(prs).sort((a, b) => a - b) }))
+        .sort((a, b) => b.prs.length - a.prs.length || (a.path < b.path ? -1 : 1));
+      return { files, more };
+    }
+    function stageTrackerHeadTrainsFilesHtml(shared) {
+      if (!shared.files.length) return '';
+      const shown = shared.files.slice(0, STAGE_TRACKER_OVERLAP_FILES), hidden = shared.files.length - shown.length;
+      return `<div class="ham-merged-meta">Files they share</div><ul class="ham-train-pop-files">${shown.map(f => `<li><code class="ham-train-pop-path">${esc(f.path)}</code><span class="ham-train-pop-prs">${esc(f.prs.map(n => '#' + n).join(' '))}</span></li>`).join('')}</ul>`
+        + (hidden || shared.more > 0 ? `<div class="ham-merged-meta">${hidden ? 'and ' + hidden + ' more' : 'at least ' + shared.more + ' more in one pair'}</div>` : '');
+    }
     // Pure: the rail — a header chip and summary, then one block per repo:
     // its trains with members in order, and the merged comparison. Members
     // link to their PR when a row of the same payload names one.
@@ -361,8 +392,12 @@
           if (Number(t.sibling_rebases) > 0) totals.push(Number(t.sibling_rebases) + ' rebases after a sibling merged');
           if (t.first_head_at) totals.push('first head ' + stageTrackerNativeAge(t.first_head_at, nowMs) + ' ago');
           const consolidation = stageTrackerHeadTrainsConsolidation(t.consolidation);
-          const details = `<details class="ham-native-details"><summary>${esc(String(t.id || 'train'))}</summary>`
+          const files = stageTrackerHeadTrainsFiles((data || {}).items, repo.repo, ms);
+          // The train's id carries its front, which changes as pull requests
+          // merge: the expander is told apart by its members instead.
+          const details = `<details class="ham-native-details" data-keep="${esc('overlap:' + (repo.repo || '') + '|' + (t.base || ''))}" data-keep-ids="${esc(ms.map(m => Number(m.number)).join(' '))}"><summary>${esc(String(t.id || 'train'))}</summary>`
             + `<ol class="ham-merged-list ham-queue-list ham-native-entries">${ms.map((m, i) => `<li value="${i + 1}">${stageTrackerHeadTrainsMemberLine(m, url(repo.repo, m.number), nowMs)}</li>`).join('')}</ol>`
+            + stageTrackerHeadTrainsFilesHtml(files)
             + (totals.length ? `<div class="ham-merged-meta">${esc(totals.join(' · '))}</div>` : '')
             + (consolidation ? `<div class="ham-merged-meta">${esc(consolidation)}</div>` : '')
             + '</details>';
