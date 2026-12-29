@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.468.0)
+
+### Added
+
+- Admin MCP: the new owner-only operation `hive.upgrade` upgrades a self-hosted Podman/Quadlet hive to the newest image of the channel it already follows, through the existing host bridge; Kubernetes and Docker Compose hives still refuse it ([#28020](https://github.com/hivecommons/hive/issues/28020)).
+
+### Changed
+
+- The dashboard shows one section at a time, chosen in the left menu, for everyone who has not chosen a layout. **Settings → Appearance → Dashboard layout**, or the ▣ button in the page header, goes back to one long page. In this layout the window no longer scrolls into blank space under Governor or Customers, and the left menu no longer marks Governor while the page loads ([#27995](https://github.com/hivecommons/hive/issues/27995)).
+
+### Fixed
+
+- Every ask on the activity monitor now says what it asks, and every ask in the "Let hive decide" dialog is shown as a choice: the question, each way to answer it, and the one the hive recommends with its evidence (a reviewer's question for the owner is listed the same way and never sent to the author). An issue a merged pull request marked likely done is no longer a person's decision while the hive's verify-once kick can still check it against the merged diff (the row says the hive is verifying, for at most a day, and only a spent or missing verification asks, with its own question and Close leading), a row's "Why you" line is drawn only while the row asks, from the same freshly resolved answer as its pill and buttons, the dialog on something only a person can do states the item's own question and offers I will do it, hand it to an agent with access, hold it and close without it — and the first two now do what they say — a blocked row names who works on its blocker or that it is stalled and no longer offers a decision the hive cannot make, and the history names what a person has to confirm (hivecommons/hive#27810, hivecommons/hive#27736).
+- A dashboard tab that is open or reloaded while the hive restarts recovers by itself: it reads the board again within seconds, drops rows the hive no longer lists, and is not held up by one row it cannot draw. The header says "updated Ns ago" or "not updating: retrying" instead of "updated 2s ago · stale", and a page whose script is not served yet says the hive is updating and reloads when it is (#28040).
+- A missing agent tmux session is now logged at ERROR once per death instead of on every eval tick while the restart is held back, so one dead session no longer adds up to an `agent_lifecycle_repeated` self-report ([#28059](https://github.com/hivecommons/hive/issues/28059)).
+- A pull request that conflicts with its base is no longer given to a worker with a lent push key when the base has changed workflow files. The merge brings those files in and a lent key may not push them, so the worker's run was always lost. The pull request waits for a worker that can push with its own login ([#28060](https://github.com/hivecommons/hive/issues/28060)).
+- Contributor MCP's `list_tasks` now returns bullets and prose under “Done when” and “Acceptance criteria” headings even when a blank line precedes the criteria ([#28075](https://github.com/hivecommons/hive/issues/28075)).
+- A fix run that pushed nothing is no longer recorded as pushed when the same contributor pushed to that pull request in a task just before it, so model rankings credit each run only with its own push ([hivecommons/hive#28094](https://github.com/hivecommons/hive/issues/28094)).
+
 ## 2026-12-29 (v6.467.0)
 
 ### Added

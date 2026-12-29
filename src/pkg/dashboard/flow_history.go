@@ -1,0 +1,387 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
+)
+
+// The flow history is what the Activity monitor's title bar needs beside the
+// merged ledger to show Produced, Moving and Merged (hivecommons/hive#28085):
+// when each issue was opened, and how many rows were moving over the last
+// day. Merges are never counted here: they stay the merged ledger's.
+//
+// Issues come from what the hive already reads, one entry per issue, dated by
+// GitHub's created_at: the published snapshot's open issues, a webhook's
+// re-read, and the closed sweep's list (an issue opened and closed between two
+// snapshots). Moving is the health line's own count (askpolicy.Health.Moving),
+// sampled when the tracker is built; the background sweeps build it with
+// nobody watching. The file sits beside the merged ledger, so the lines
+// survive a restart.
+
+// flowHistoryPath is where the history persists; tests point it elsewhere.
+var flowHistoryPath = "/data/flow-history.json"
+
+const (
+	flowHistoryVersion = 1
+	// flowHistoryRetention is how long an opened issue and a sample stay in
+	// the file: longer than the day the lines draw and the widest window.
+	flowHistoryRetention = 48 * time.Hour
+	// flowSeriesSpan is how far back the lines reach: the merge series' span.
+	flowSeriesSpan = hourlySeriesBuckets * time.Hour
+	// flowMovingSampleInterval is the least time between two Moving samples.
+	flowMovingSampleInterval = 15 * time.Minute
+	// flowProducedAheadRatio and flowProducedAheadMin are how far opened
+	// issues must be ahead of merges over the sustained hours: at least this
+	// many times as many, and at least this many more.
+	flowProducedAheadRatio = 2
+	flowProducedAheadMin   = 10
+	// flowMovingHigh is how many moving rows ought to end in merges, and
+	// flowMergedNearZero the most merges in the window that count as none.
+	flowMovingHigh     = 10
+	flowMergedNearZero = 1
+
+	// FlowAttentionProducedAhead: every sustained hour opened more issues
+	// than it merged, and the total is well ahead.
+	FlowAttentionProducedAhead = "produced-ahead"
+	// FlowAttentionMergesStalled: many rows moved for the whole window and
+	// almost nothing merged.
+	FlowAttentionMergesStalled = "merges-stalled"
+)
+
+// StageTrackerFlow is the `flow` block of /api/stage-tracker. The Moving
+// number is not repeated: it is health.moving. Nor is the merge line: it is
+// merged.velocity_series.
+type StageTrackerFlow struct {
+	// WindowMinutes is the window Produced and Merged are counted over
+	// (dashboard.stage_tracker.flow_window_m).
+	WindowMinutes int `json:"window_minutes"`
+	// Produced counts issues opened in the window, whatever became of them.
+	Produced int `json:"produced"`
+	// Merged counts the merged ledger's entries in the window.
+	Merged int `json:"merged"`
+	// ProducedSeries is issues opened per hour, newest last.
+	ProducedSeries []float64 `json:"produced_series"`
+	// MovingSeries is the Moving samples of the last day, oldest first.
+	MovingSeries []float64 `json:"moving_series,omitempty"`
+	// Attention names what is off, "" when nothing is.
+	Attention string `json:"attention,omitempty"`
+	// SustainedHours is how long Produced must run ahead
+	// (dashboard.stage_tracker.flow_sustained_h).
+	SustainedHours int `json:"sustained_hours"`
+}
+
+type flowOpenedIssue struct {
+	Repo     string    `json:"repo"`
+	Number   int       `json:"number"`
+	OpenedAt time.Time `json:"opened_at"`
+}
+
+type flowMovingSample struct {
+	At     time.Time `json:"at"`
+	Moving int       `json:"moving"`
+}
+
+type flowHistoryFile struct {
+	Version int                `json:"version"`
+	Issues  []flowOpenedIssue  `json:"issues"`
+	Moving  []flowMovingSample `json:"moving"`
+}
+
+// flowHistory is the persistent record; use newFlowHistory.
+type flowHistory struct {
+	mu     sync.Mutex
+	path   string
+	issues []flowOpenedIssue // oldest first
+	seen   map[string]bool
+	moving []flowMovingSample // oldest first
+}
+
+// newFlowHistory loads the history at path ("" keeps it in memory only).
+func newFlowHistory(path string) *flowHistory {
+	h := &flowHistory{path: path, seen: map[string]bool{}}
+	if path == "" {
+		return h
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("flow history unreadable; starting empty", "error", err)
+		}
+		return h
+	}
+	var f flowHistoryFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		slog.Warn("flow history unreadable; starting empty", "error", err)
+		return h
+	}
+	for _, e := range f.Issues {
+		h.addLocked(e)
+	}
+	h.moving = f.Moving
+	h.sortLocked()
+	return h
+}
+
+func (h *flowHistory) addLocked(e flowOpenedIssue) bool {
+	key := mergedLedgerKey(e.Repo, e.Number)
+	if e.Repo == "" || e.Number <= 0 || e.OpenedAt.IsZero() || h.seen[key] {
+		return false
+	}
+	h.seen[key] = true
+	h.issues = append(h.issues, e)
+	return true
+}
+
+func (h *flowHistory) sortLocked() {
+	sort.SliceStable(h.issues, func(i, j int) bool { return h.issues[i].OpenedAt.Before(h.issues[j].OpenedAt) })
+	sort.SliceStable(h.moving, func(i, j int) bool { return h.moving[i].At.Before(h.moving[j].At) })
+}
+
+// RecordOpened adds the issues not yet known that were opened within the
+// retention, and reports how many were new.
+func (h *flowHistory) RecordOpened(issues []flowOpenedIssue, now time.Time) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cutoff := now.Add(-flowHistoryRetention)
+	added := 0
+	for _, e := range issues {
+		if e.OpenedAt.Before(cutoff) {
+			continue
+		}
+		e.OpenedAt = e.OpenedAt.UTC()
+		if h.addLocked(e) {
+			added++
+		}
+	}
+	if added > 0 {
+		h.settleLocked(now)
+	}
+	return added
+}
+
+// SampleMoving keeps one Moving count per flowMovingSampleInterval.
+func (h *flowHistory) SampleMoving(moving int, now time.Time) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if n := len(h.moving); n > 0 && now.Sub(h.moving[n-1].At) < flowMovingSampleInterval {
+		return false
+	}
+	h.moving = append(h.moving, flowMovingSample{At: now.UTC(), Moving: moving})
+	h.settleLocked(now)
+	return true
+}
+
+// settleLocked sorts, drops what is past the retention and writes the file.
+func (h *flowHistory) settleLocked(now time.Time) {
+	h.sortLocked()
+	cutoff := now.Add(-flowHistoryRetention)
+	drop := 0
+	for drop < len(h.issues) && h.issues[drop].OpenedAt.Before(cutoff) {
+		delete(h.seen, mergedLedgerKey(h.issues[drop].Repo, h.issues[drop].Number))
+		drop++
+	}
+	h.issues = append([]flowOpenedIssue(nil), h.issues[drop:]...)
+	drop = 0
+	for drop < len(h.moving) && h.moving[drop].At.Before(cutoff) {
+		drop++
+	}
+	h.moving = append([]flowMovingSample(nil), h.moving[drop:]...)
+	if h.path == "" {
+		return
+	}
+	data, err := json.Marshal(flowHistoryFile{Version: flowHistoryVersion, Issues: h.issues, Moving: h.moving})
+	if err == nil {
+		err = writeFileAtomicUnique(h.path, data)
+	}
+	if err != nil {
+		slog.Error("flow history write failed", "error", err)
+	}
+}
+
+// Produced counts the issues opened in the window ending at now, with the
+// edges the merge velocity uses, and the hourly series behind the line.
+func (h *flowHistory) Produced(now time.Time, window time.Duration) (int, []float64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	since, latest := now.Add(-window), now.Add(eventClockSkew)
+	count := 0
+	for _, e := range h.issues {
+		if !e.OpenedAt.Before(since) && !e.OpenedAt.After(latest) {
+			count++
+		}
+	}
+	series, _ := hourlyEventSeries(len(h.issues), func(i int) time.Time { return h.issues[i].OpenedAt }, now)
+	return count, series
+}
+
+// MovingSince lists the samples taken at or after since, oldest first.
+func (h *flowHistory) MovingSince(since time.Time) []flowMovingSample {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	i := sort.Search(len(h.moving), func(i int) bool { return !h.moving[i].At.Before(since) })
+	return append([]flowMovingSample(nil), h.moving[i:]...)
+}
+
+// flowHistoryOnce is the server's history and the guard that loads it once.
+type flowHistoryOnce struct {
+	once    sync.Once
+	history *flowHistory
+}
+
+// flowHistory returns the server's flow history, loading it on first use:
+// the file under /data when that volume exists, memory only otherwise.
+func (s *Server) flowHistory() *flowHistory {
+	s.flow.once.Do(func() {
+		path := flowHistoryPath
+		if _, err := os.Stat(filepath.Dir(path)); err != nil {
+			path = ""
+		}
+		s.flow.history = newFlowHistory(path)
+	})
+	return s.flow.history
+}
+
+// recordOpenedSnapshots records the issues among webhook / sweep snapshots,
+// open or closed: an issue closed within the hour was still produced.
+func (s *Server) recordOpenedSnapshots(snaps []github.WebhookItemSnapshot) {
+	if s == nil {
+		return
+	}
+	var opened []flowOpenedIssue
+	qualify := s.mergedRepoQualifier()
+	for _, snap := range snaps {
+		if !snap.IsPR && !snap.CreatedAt.IsZero() {
+			opened = append(opened, flowOpenedIssue{Repo: qualify(snap.Repo), Number: snap.Number, OpenedAt: snap.CreatedAt})
+		}
+	}
+	if len(opened) > 0 {
+		s.flowHistory().RecordOpened(opened, mergedLedgerNow())
+	}
+}
+
+// recordOpenedStatus records the open issues of a published snapshot.
+func (s *Server) recordOpenedStatus(status *StatusPayload, now time.Time) {
+	org := ""
+	if s.deps != nil && s.deps.Config != nil {
+		org = s.deps.Config.Project.Org
+	}
+	var opened []flowOpenedIssue
+	for _, repo := range status.Repos {
+		name := overviewRepoName(repo)
+		if !strings.Contains(name, "/") && org != "" {
+			// The name mergedRepoQualifier gives the same issue's snapshot.
+			name = org + "/" + name
+		}
+		for _, it := range repoOpenItems(repo) {
+			if it.Kind != "issue" {
+				continue
+			}
+			at := it.Issue.CreatedAt
+			if it.Sidelined {
+				at = it.WorkIssue.CreatedAt
+			}
+			opened = append(opened, flowOpenedIssue{Repo: name, Number: it.Number, OpenedAt: at})
+		}
+	}
+	s.flowHistory().RecordOpened(opened, now)
+}
+
+// stageTrackerFlow records what this build saw and answers the flow block.
+// Moving is not sampled while the board still shows the snapshot of before a
+// restart, nor when the one rule is off and there is no health count.
+func (s *Server) stageTrackerFlow(resp *StageTrackerResponse, status *StatusPayload, now time.Time) *StageTrackerFlow {
+	var cfg *config.Config
+	if s.deps != nil {
+		cfg = s.deps.Config
+	}
+	window, sustained := cfg.StageTrackerFlowWindow(), cfg.StageTrackerFlowSustainedHours()
+	h := s.flowHistory()
+	s.recordOpenedStatus(status, now)
+	if resp.Health != nil && resp.freshness.restoredAt.IsZero() {
+		h.SampleMoving(resp.Health.Moving, now)
+	}
+	out := &StageTrackerFlow{WindowMinutes: int(window / time.Minute), SustainedHours: sustained,
+		Merged: len(s.mergedLedger().Since(now.Add(-window), now))}
+	out.Produced, out.ProducedSeries = h.Produced(now, window)
+	samples := h.MovingSince(now.Add(-flowSeriesSpan))
+	for _, sample := range samples {
+		out.MovingSeries = append(out.MovingSeries, float64(sample.Moving))
+	}
+	switch {
+	case resp.Health != nil && out.Merged <= flowMergedNearZero && flowMovingStayedHigh(samples, resp.Health.Moving, now, window):
+		out.Attention = FlowAttentionMergesStalled
+	case flowProducedAhead(out.ProducedSeries, resp.Merged.VelocitySeries, sustained):
+		out.Attention = FlowAttentionProducedAhead
+	}
+	return out
+}
+
+// flowProducedAhead reports whether each of the last hours opened more than
+// it merged, and together well more.
+func flowProducedAhead(produced, merged []float64, hours int) bool {
+	if hours <= 0 || len(produced) < hours || len(merged) < hours {
+		return false
+	}
+	var p, m float64
+	for i := 1; i <= hours; i++ {
+		opened, landed := produced[len(produced)-i], merged[len(merged)-i]
+		if opened <= landed {
+			return false
+		}
+		p, m = p+opened, m+landed
+	}
+	return p >= flowProducedAheadRatio*m && p-m >= flowProducedAheadMin
+}
+
+// flowMovingStayedHigh reports whether many rows moved through the whole
+// window: the count now and every sample in it, with one near its start.
+func flowMovingStayedHigh(samples []flowMovingSample, moving int, now time.Time, window time.Duration) bool {
+	start := now.Add(-window)
+	i := sort.Search(len(samples), func(i int) bool { return !samples[i].At.Before(start) })
+	if moving < flowMovingHigh || i == len(samples) || samples[i].At.After(start.Add(flowMovingSampleInterval)) {
+		return false
+	}
+	for _, sample := range samples[i:] {
+		if sample.Moving < flowMovingHigh {
+			return false
+		}
+	}
+	return true
+}
+
+// hourlySeriesBuckets is the number of one-hour buckets a history line of the
+// Activity monitor draws, and eventClockSkew how far ahead of this clock an
+// event may be dated and still count.
+const (
+	hourlySeriesBuckets = 24
+	eventClockSkew      = time.Minute
+)
+
+// hourlyEventSeries counts n dated events per hour over the last
+// hourlySeriesBuckets hours, newest last; found is false when none fall in it.
+func hourlyEventSeries(n int, at func(int) time.Time, now time.Time) (buckets []float64, found bool) {
+	buckets = make([]float64, hourlySeriesBuckets)
+	since, latest := now.Add(-hourlySeriesBuckets*time.Hour), now.Add(eventClockSkew)
+	for i := range n {
+		t := at(i)
+		if t.Before(since) || t.After(latest) {
+			continue
+		}
+		found = true
+		if hour := int(now.Sub(t).Hours()); hour < hourlySeriesBuckets {
+			buckets[hourlySeriesBuckets-1-hour]++
+		}
+	}
+	return buckets, found
+}

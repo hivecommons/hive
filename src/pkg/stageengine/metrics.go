@@ -55,7 +55,7 @@ func NewCounters() *Counters {
 var defaultCounters = NewCounters()
 
 // DefaultCounters is the process-wide counter set Options.Metrics defaults
-// to; the dashboard reads it for /metrics and the tracker status strip.
+// to; the dashboard reads it for /metrics and /api/status.
 func DefaultCounters() *Counters { return defaultCounters }
 
 func (c *Counters) add(name string, n int, kv ...string) {
@@ -129,7 +129,7 @@ func (c *Counters) Snapshot() []Sample {
 	return out
 }
 
-// Total sums one series across labels (tests and the status strip).
+// Total sums one series across labels (tests and /api/status).
 func (c *Counters) Total(name string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
