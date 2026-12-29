@@ -53,7 +53,7 @@ func TestRelayStatusShowsAutoUpdate(t *testing.T) {
 		Version: hivectl.ProfilesVersion, Active: "acme",
 		Profiles: []hivectl.Profile{{
 			Name: "acme", Hub: "wss://acme.example/contribute", RegistrationToken: "tok",
-			Relays: []hivectl.Relay{{Name: "acme-opus", Backend: "claude", AutoUpdate: &on}},
+			Relays: []hivectl.Relay{{Name: "acme-opus", Backend: "claude", Model: "claude-opus-4-6", AutoUpdate: &on}},
 		}},
 	})
 
