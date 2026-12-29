@@ -65,8 +65,9 @@ func TestSourceDiffReportsDeltasWithoutChangingTotals(t *testing.T) {
 	}
 }
 
-// A private tree added after configuration must invalidate the whole Claude
-// comparison, even if ccusage could return sessions from the shared tree.
+// A private tree added after configuration is read as its owner; one that
+// cannot be read invalidates the whole Claude comparison, even if ccusage
+// could return sessions from the shared tree.
 func TestSourceDiffPrivateClaudeTree(t *testing.T) {
 	c := hotSwitchCollector(t)
 	home := c.sourceDiffHome()
@@ -98,13 +99,14 @@ func TestSourceDiffPrivateClaudeTree(t *testing.T) {
 	}
 	c.runSourceDiff(current)
 	rows := c.Diagnostics().SourceDiff.Backends
-	if len(claude.calls) != 0 || !strings.Contains(rows[0].Error, private) || rows[0].Current.Total != 100 {
-		t.Fatalf("private Claude tree reported as a comparison: %+v, calls %v", rows[0], claude.calls)
+	if last := claude.calls[len(claude.calls)-1]; rows[0].Error != "" || last[0] != suExecBinary || last[1] != fakeOwnerSpec {
+		t.Fatalf("private Claude tree not read as its owner: %+v, calls %v", rows[0], claude.calls)
 	}
 	if rows[1].Error != "" || rows[1].CCUsage.Total != 3500 || !strings.Contains(rows[1].Note, "OTEL") {
 		t.Fatalf("Copilot comparison: %+v", rows[1])
 	}
 
+	claude.calls = nil
 	claudeTreeOwnerSpec = func(string) (string, bool, error) { return "", false, os.ErrPermission }
 	c.runSourceDiff(current)
 	if row := c.SourceDiff().Backends[0]; !strings.Contains(row.Error, os.ErrPermission.Error()) || len(claude.calls) != 0 {
@@ -341,7 +343,8 @@ func TestSourceDiffRebuildsEnvAtEachRun(t *testing.T) {
 	}
 	c.runSourceDiff(map[string]*AggregateSummary{})
 
-	want := "CLAUDE_CONFIG_DIR=" + shared + "," + late
+	// One run per tree, each pointed at that tree alone; the last is the new one.
+	want := "CLAUDE_CONFIG_DIR=" + late
 	found := false
 	for _, e := range gotEnv {
 		if e == want {

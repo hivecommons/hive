@@ -253,7 +253,7 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			continue
 		}
 		if h.server != nil {
-			if _, standing := h.server.standingNoWork(h.server.clankerLaneClaims(), repo, number, ai.Record.TakeoverClock().Head); standing {
+			if rec, standing := h.server.standingNoWork(h.server.clankerLaneClaims(), repo, number, ai.Record.TakeoverClock().Head); standing && !notWritableByAnother(rec, login) {
 				// A worker already reported that this head needs no push.
 				continue
 			}

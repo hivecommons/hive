@@ -13,10 +13,11 @@
 #     (CONTRIBUTING.md, "Multi-author and agent PRs": never add a bot
 #     Signed-off-by).
 #   - attribution: a Co-authored-by or Assisted-by naming a tool or a model,
-#     or a line that is only a "Generated with <tool>" footer. CONTRIBUTING.md
-#     welcomes these, so they are matched only when the operator sets
-#     HIVE_AGENT_STRIP_AI_COAUTHORS (AI_TRAILER_COAUTHORS_ENV) to true, 1, on
-#     or yes. Unset, they pass untouched.
+#     or a line that is only a "Generated with <tool>" footer. Matched unless
+#     the operator sets HIVE_AGENT_STRIP_AI_COAUTHORS
+#     (AI_TRAILER_COAUTHORS_ENV) to false, 0, off or no
+#     (hivecommons/hive#28004): a squash merge copies these lines onto the
+#     protected branch, where they cannot be removed.
 # A tool is known by its exact name (AI_TRAILER_TOOL_NAMES), a Claude model
 # name (AI_TRAILER_MODEL_NAME_RE), its own address (AI_TRAILER_TOOL_ADDRESSES)
 # or its GitHub account in a noreply address (AI_TRAILER_TOOL_LOGINS). A person
@@ -57,9 +58,9 @@ AI_TRAILER_GENERATED_WITH_RE='^[^[:alnum:][]*generated[[:space:]]+with[[:space:]
 AI_TRAILER_FILTER_ENV="HIVE_AGENT_AI_ATTRIBUTION_FILTER"
 AI_TRAILER_FILTER_OFF_VALUES="false|0|off|no"
 
-# The opt-in for the attribution kind: off unless set to one of these.
+# The switch for the attribution kind: on unless set to one of these.
 AI_TRAILER_COAUTHORS_ENV="HIVE_AGENT_STRIP_AI_COAUTHORS"
-AI_TRAILER_COAUTHORS_ON_VALUES="true|1|on|yes"
+AI_TRAILER_COAUTHORS_OFF_VALUES="false|0|off|no"
 
 AI_TRAILER_KIND_SIGNOFF="signoff"
 AI_TRAILER_KIND_ATTRIBUTION="attribution"
@@ -77,10 +78,10 @@ ai_trailer_filter_enabled() {
   ! _ai_trailer_in "$value" "$AI_TRAILER_FILTER_OFF_VALUES"
 }
 
-# ai_trailer_coauthors_enabled: exit 0 when the operator asked for the
-# attribution kind to be matched too.
+# ai_trailer_coauthors_enabled: exit 0 unless the operator turned matching of
+# the attribution kind off.
 ai_trailer_coauthors_enabled() {
-  _ai_trailer_in "$(_ai_trailer_env_value "$AI_TRAILER_COAUTHORS_ENV")" "$AI_TRAILER_COAUTHORS_ON_VALUES"
+  ! _ai_trailer_in "$(_ai_trailer_env_value "$AI_TRAILER_COAUTHORS_ENV")" "$AI_TRAILER_COAUTHORS_OFF_VALUES"
 }
 
 # _ai_trailer_in <word> <list>: exact, case-insensitive membership in a "|"
@@ -161,7 +162,7 @@ ai_trailer_line_kind() {
 
 # ai_trailer_line_matches <line> [kind]: exit 0 when the line is of [kind], or
 # without one when the current settings match it: a signoff always, an
-# attribution line only with HIVE_AGENT_STRIP_AI_COAUTHORS on.
+# attribution line unless HIVE_AGENT_STRIP_AI_COAUTHORS is off.
 ai_trailer_line_matches() {
   ai_trailer_line_kind "$1"
   [[ -n "$AI_TRAILER_KIND" ]] || return 1

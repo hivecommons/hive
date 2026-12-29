@@ -107,7 +107,7 @@ var parkedPersonOnlyWords = []string{"security", "sentinel"}
 // person answers, and its row keeps asking. It reads only what the row carries,
 // and errs towards asking.
 func parkedPersonOnly(it StageTrackerItem) bool {
-	if it.SentinelAlert || stageTrackerHasLabel(it.Labels, delegatedecision.LabelNeedsOwner) || stageTrackerHasLabel(it.Labels, gfi.SkipHumanOnly) {
+	if stageTrackerSentinelHeld(it) || stageTrackerHasLabel(it.Labels, delegatedecision.LabelNeedsOwner) || stageTrackerHasLabel(it.Labels, gfi.SkipHumanOnly) {
 		return true
 	}
 	texts := []string{it.Reason}
