@@ -309,3 +309,34 @@ func TestFormatPRList_AnnotatesBusyBranches(t *testing.T) {
 		}
 	}
 }
+
+// A hive PR red on the sign-off check carries its repair; a person's does not
+// (hivecommons/hive#28004).
+func TestRedPRFixSectionCarriesCreditRepairForHivePRsOnly(t *testing.T) {
+	orig := ciFailingPath
+	ciFailingPath = filepath.Join(t.TempDir(), "ci-failing.json")
+	t.Cleanup(func() { ciFailingPath = orig })
+	const command = "git fetch origin v6 && git show FETCH_HEAD:bin/lib/ai-trailers.sh"
+	for _, tc := range []struct {
+		name, author string
+		app, check   bool
+		want         bool
+	}{
+		{"hive PR, sign-off check", "hivecommons-hive[bot]", true, true, true},
+		{"hive PR, another check", "hivecommons-hive[bot]", true, false, false},
+		{"person's PR, sign-off check", "clubanderson", false, true, false},
+	} {
+		check := "test"
+		if tc.check {
+			check = "Sign-off survives the squash"
+		}
+		data := fmt.Sprintf(`{"ci_failing":[{"number":7,"repo":"test-org/hive","title":"t","author":%q,"app_authored":%v,"base_ref":"v6","reachable_action":"push","failing_checks":[%q]}]}`, tc.author, tc.app, check)
+		if err := os.WriteFile(ciFailingPath, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s := newScheduler()
+		if out := s.redPRFixSection("scanner"); !strings.Contains(out, "#7 ") || strings.Contains(out, command) != tc.want {
+			t.Errorf("%s: repair present must be %v:\n%s", tc.name, tc.want, out)
+		}
+	}
+}

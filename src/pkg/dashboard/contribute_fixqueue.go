@@ -132,6 +132,11 @@ type WSFixPR struct {
 	LentPush bool   `json:"lent_push,omitempty"`
 	HeadRepo string `json:"head_repo,omitempty"`
 	HeadRef  string `json:"head_ref,omitempty"`
+	// MessageRewrite says this task may rewrite commit messages on the PR's
+	// branch, and nothing else of its history, to take out lines crediting an
+	// AI tool (hivecommons/hive#28004): the branch is the relay's own or the
+	// hive's. BaseRef is set with it.
+	MessageRewrite bool `json:"message_rewrite,omitempty"`
 }
 
 // fixPRInstruction is the prompt shipped with a fix-pr task.
@@ -209,6 +214,9 @@ func fixPRInstructionFor(login string, prs []WSFixPR, mode fixqueue.Mode) string
 	} else {
 		b.WriteString("\nWork on the EXISTING PR branch: check it out, fix the cause, and push a new head to the same branch with the same DCO sign-off. ")
 		b.WriteString("Do not open a new PR. When the new head is green the PR returns to the normal review → merge path automatically.\n")
+	}
+	for _, pr := range prs {
+		b.WriteString(fixPRCreditRepairInstruction(pr))
 	}
 	// hivecommons/hive#22622 and #22615: a cancelled or cut-off run is
 	// infrastructure, not a broken change. The empty "retrigger CI" commit
@@ -1346,6 +1354,9 @@ func (h *ContributeWSHub) sendFixTaskFor(c *ContributorConnection, d *fixqueue.D
 	}
 	if lent && len(prs) == 1 {
 		h.markFixTaskLent(c, d.ID, &prs[0])
+	}
+	for i := range prs {
+		h.noteMessageRewrite(context.Background(), c, owner, &prs[i])
 	}
 	h.recordFixTask(owner, c.session, d)
 	priority := taskPriorityInterrupt

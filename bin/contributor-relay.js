@@ -2471,7 +2471,7 @@ function ownsGitHubCredential(env = process.env) {
 // rework a push key or leaves it queued instead of handing out work the relay
 // could never push.
 const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1', 'clanker_review_v1', 'work_question_v1'];
-if (!CHECK_ADMISSION && fixPush.supportsGit() && !REMOTE_TASKS) RELAY_CAPABILITIES.push('fix_lent_push_v1');
+if (!CHECK_ADMISSION && fixPush.supportsGit() && !REMOTE_TASKS) RELAY_CAPABILITIES.push('fix_lent_push_v1', 'fix_lent_rewrite_v1');
 if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.push('no_own_github_credential_v1');
 // Remote-task mode (#26330) runs every CLI in a task pod, so the
 // capabilities whose work this process would run LOCALLY are not advertised:
@@ -2485,7 +2485,7 @@ if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.pus
 // a remote-task relay, and the handlers below decline one that arrives
 // anyway from an older hub.
 if (REMOTE_TASKS) {
-  for (const cap of ['clanker_review_v1', 'fix_lent_push_v1', 'forgejo_contributor_v1']) {
+  for (const cap of ['clanker_review_v1', 'fix_lent_push_v1', 'fix_lent_rewrite_v1', 'forgejo_contributor_v1']) {
     const i = RELAY_CAPABILITIES.indexOf(cap);
     if (i >= 0) RELAY_CAPABILITIES.splice(i, 1);
   }
@@ -10801,6 +10801,8 @@ function receiveFixPushCredential(hub, msg) {
     task_id: msg.task_id, task_gen: msg.task_gen, host: assignment.task.host,
     repo: pr.repo, number: pr.number,
     head_repo: pr.head_repo, head_ref: pr.head_ref, head_sha: pr.head_sha,
+    // hivecommons/hive#28004: the hub allows the message-only repair.
+    message_rewrite: pr.message_rewrite === true, base_ref: pr.base_ref,
     token: msg.github_token, expires_at: msg.token_expires_at,
   };
   // What went wrong, by name only: a rejected value may be the key itself.

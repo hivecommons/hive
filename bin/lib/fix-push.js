@@ -130,9 +130,12 @@ const TRAILER_SCAN_TIMEOUT_MS = 10000;
 const SHORT_SHA_LEN = 12;
 const COMMIT_END = '\x01';
 
-function aiTrailerLines(message) {
+// A repair removes the lines whatever the worker's own switches say.
+const FORCE_CREDIT_MATCH = { HIVE_AGENT_STRIP_AI_COAUTHORS: 'on', HIVE_AGENT_AI_ATTRIBUTION_FILTER: 'on' };
+
+function aiTrailerLines(message, extraEnv = {}) {
   const result = spawnSync('bash', [AI_TRAILERS, 'lines'], {
-    input: message, encoding: 'utf8', timeout: TRAILER_SCAN_TIMEOUT_MS, stdio: ['pipe', 'pipe', 'ignore'],
+    env: { ...process.env, ...extraEnv }, input: message, encoding: 'utf8', timeout: TRAILER_SCAN_TIMEOUT_MS, stdio: ['pipe', 'pipe', 'ignore'],
   });
   return result.status === 0 ? result.stdout.split('\n').filter(Boolean) : [];
 }
@@ -160,6 +163,49 @@ function aiTrailerCommits(runGit, base, head) {
   return found;
 }
 
+const REWRITE_TIMEOUT_MS = 120000;
+const REWRITE_LOG_FORMAT = ['%H', '%T', '%P', '%an', '%ae', '%at', '%cn', '%ce', '%ct', '%B'].join('%x00') + '%x01';
+
+// rewriteProblem says why newHead is not oldHead with only AI credit lines
+// taken out of commit messages, or '' when it is exactly that
+// (hivecommons/hive#28004). It reads both histories back rather than trusting
+// the rewrite: every commit pairs with one of the same tree, author,
+// committer, dates and number of parents, and its message lost nothing but
+// lines ai-trailers.sh matches. A pair that is the same commit ends the walk.
+function rewriteProblem(runGit, base, oldHead, newHead) {
+  const read = head => {
+    const log = runGit(['log', `--format=${REWRITE_LOG_FORMAT}`, `${base}..${head}`]);
+    if (log.status !== 0) return null;
+    return new Map(log.stdout.split(COMMIT_END).map(entry => entry.replace(/^\n/, '').split('\0'))
+      .filter(fields => fields.length === 10)
+      .map(([sha, tree, parents, ...rest]) => [sha, { tree, parents: parents.split(' ').filter(Boolean), who: rest.slice(0, 6).join('\0'), message: rest[6] }]));
+  };
+  const before = read(oldHead);
+  const after = read(newHead);
+  if (!before || !after) return 'the history could not be read back';
+  const text = message => message.split('\n').map(line => line.trim()).filter(Boolean);
+  const seen = new Set();
+  const pairs = [[oldHead, newHead]];
+  while (pairs.length) {
+    const [was, now] = pairs.pop();
+    if (was === now || seen.has(`${was} ${now}`)) continue;
+    seen.add(`${was} ${now}`);
+    const a = before.get(was);
+    const b = after.get(now);
+    const short = was.slice(0, SHORT_SHA_LEN);
+    if (!a || !b) return `commit ${short} is not the pull request's own`;
+    if (a.tree !== b.tree) return `commit ${short} would change files`;
+    if (a.who !== b.who) return `commit ${short} would change its author, committer or date`;
+    if (a.parents.length !== b.parents.length) return `commit ${short} would change its parents`;
+    const credited = new Set(aiTrailerLines(a.message, FORCE_CREDIT_MATCH));
+    if (text(a.message).filter(line => !credited.has(line)).join('\n') !== text(b.message).join('\n')) {
+      return `commit ${short} would lose more than its credit lines`;
+    }
+    a.parents.forEach((parent, i) => pairs.push([parent, b.parents[i]]));
+  }
+  return '';
+}
+
 function git(args, env, cwd) {
   return spawnSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 });
 }
@@ -178,7 +224,7 @@ function isolatedGitEnv() {
   };
 }
 
-function run(dir, taskID, pr) {
+function run(dir, taskID, pr, dropCredit = false) {
   const fail = (code, message) => { console.error(message); return code; };
   const file = recordPath(dir, taskID);
   const record = privateDirectory(dir) && readJSON(file);
@@ -194,11 +240,17 @@ function run(dir, taskID, pr) {
     const current = readJSON(file);
     return current && current.task_id === taskID && current.task_gen === record.task_gen;
   };
-  const writeResult = (result, detail, head) => {
+  const writeResult = (result, detail, head, rewrote) => {
     if (!sameTask()) return;
-    writeJSON(resultFile, { result, detail: safeDetail(detail, record.token), head });
+    writeJSON(resultFile, { result, detail: safeDetail(detail, record.token), head, rewrote });
     if (!sameTask()) removeFile(resultFile);
   };
+
+  // After a repair the PR's head is the one this task pushed, not the one it
+  // was assigned with.
+  const prior = readJSON(resultFile);
+  const prHead = prior && prior.result === 'pushed' && prior.rewrote === record.head_sha && SHA.test(prior.head)
+    ? prior.head : record.head_sha;
 
   const env = isolatedGitEnv();
   const head = git(['rev-parse', '--verify', 'HEAD^{commit}'], env).stdout?.trim();
@@ -217,32 +269,8 @@ function run(dir, taskID, pr) {
       return fail(8, 'Could not initialize the isolated push repository.');
     }
     fs.writeFileSync(path.join(scratch, 'objects', 'info', 'alternates'), `${objects}\n`);
-    if (runGit(['merge-base', '--is-ancestor', record.head_sha, head]).status !== 0) {
-      return fail(5, 'Your branch does not contain the PR head. Fetch it and put your commits on top.');
-    }
-    const diff = runGit(['diff', '--name-only', '--no-ext-diff', '--no-textconv', record.head_sha, head, '--', '.github/workflows']);
-    if (diff.status !== 0) return fail(8, 'Could not check the workflow files; nothing pushed.');
-    if (diff.stdout) {
-      writeResult('refused', 'workflow-files');
-      return fail(6, 'Lent push refused: workflow-files.');
-    }
-    const credited = aiTrailerCommits(runGit, record.head_sha, head);
-    if (credited.length) {
-      // No result is written: the hub keeps lending this head, and the worker
-      // pushes again once the lines are gone.
-      for (const { sha, lines } of credited) {
-        for (const line of lines) console.error(`Lent push refused: commit ${sha.slice(0, SHORT_SHA_LEN)} carries: ${line}`);
-      }
-      return fail(10, 'A commit neither credits an AI tool nor carries its sign-off; only the committer signs off (hivecommons/hive#26730, hivecommons/hive#28004). Remove the line (git commit --amend for the last commit, git rebase for an earlier one) and run the same command again.');
-    }
-    const ref = `refs/heads/${record.head_ref}`;
-    if (runGit(['check-ref-format', ref]).status !== 0 ||
-        runGit(['update-ref', '--no-deref', 'HEAD', head]).status !== 0) {
-      return fail(8, 'Could not prepare the PR head ref; nothing pushed.');
-    }
-    if (!sameTask()) return fail(3, 'The lent key is no longer available; nothing pushed.');
     const url = `https://${record.host}/${record.head_repo}.git`;
-    const push = runGit(['push', url, `HEAD:${ref}`], {
+    const lentEnv = {
       ...isolated,
       HIVE_FIX_PUSH_TOKEN: record.token,
       GIT_CONFIG_COUNT: '2',
@@ -250,14 +278,81 @@ function run(dir, taskID, pr) {
       GIT_CONFIG_VALUE_0: '!f() { if test "$1" = get; then printf "username=x-access-token\\npassword=%s\\n" "$HIVE_FIX_PUSH_TOKEN"; fi; }; f',
       GIT_CONFIG_KEY_1: 'http.followRedirects',
       GIT_CONFIG_VALUE_1: 'false',
-    });
+    };
+    const ref = `refs/heads/${record.head_ref}`;
+    if (runGit(['check-ref-format', ref]).status !== 0) {
+      return fail(8, 'Could not prepare the PR head ref; nothing pushed.');
+    }
+    let pushHead = head;
+    let lease = [];
+    if (dropCredit) {
+      // The one history rewrite a lent key may push (hivecommons/hive#28004):
+      // the hub said the branch is the hive's or this contributor's own, only
+      // credit lines leave the messages, and the branch must still be at the
+      // head that was read.
+      if (record.message_rewrite !== true || !record.base_ref) {
+        return fail(11, 'This branch belongs to somebody else, so its commits are not rewritten. Push nothing; end the run and say that its author has to remove the lines.');
+      }
+      const baseRef = `refs/heads/${record.base_ref}`;
+      const baseURL = `https://${record.host}/${record.repo}.git`;
+      if (runGit(['check-ref-format', baseRef]).status !== 0 ||
+          runGit(['fetch', '--no-tags', baseURL, `+${baseRef}:refs/hive/base`], lentEnv).status !== 0 ||
+          runGit(['fetch', '--no-tags', url, `+${ref}:refs/hive/head`], lentEnv).status !== 0) {
+        return fail(9, 'Could not read the PR branch and its base. Wait a minute and run the same command again.');
+      }
+      const remote = runGit(['rev-parse', '--verify', 'refs/hive/head^{commit}']).stdout?.trim();
+      const base = runGit(['rev-parse', '--verify', 'refs/hive/base^{commit}']).stdout?.trim();
+      if (remote !== prHead) return fail(7, 'The PR branch moved. End the run; the hive hands out the new head.');
+      const rewrite = spawnSync('bash', [AI_TRAILERS, 'rewrite', base, remote], {
+        cwd: scratch, env: isolated, encoding: 'utf8', timeout: REWRITE_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      pushHead = (rewrite.stdout || '').trim();
+      if (rewrite.status !== 0 || !SHA.test(pushHead)) {
+        return fail(12, `The credit lines could not be removed; nothing pushed. ${safeDetail(rewrite.stderr, record.token)}`);
+      }
+      if (pushHead === remote) {
+        console.log('No commit on the PR credits an AI tool; nothing pushed.');
+        return 0;
+      }
+      const problem = rewriteProblem(runGit, base, remote, pushHead);
+      if (problem) return fail(12, `The rewrite was not message-only (${problem}); nothing pushed.`);
+      lease = [`--force-with-lease=${ref}:${remote}`];
+    } else {
+      if (runGit(['merge-base', '--is-ancestor', prHead, head]).status !== 0) {
+        return fail(5, 'Your branch does not contain the PR head. Fetch it and put your commits on top.');
+      }
+      const diff = runGit(['diff', '--name-only', '--no-ext-diff', '--no-textconv', prHead, head, '--', '.github/workflows']);
+      if (diff.status !== 0) return fail(8, 'Could not check the workflow files; nothing pushed.');
+      if (diff.stdout) {
+        writeResult('refused', 'workflow-files');
+        return fail(6, 'Lent push refused: workflow-files.');
+      }
+      const credited = aiTrailerCommits(runGit, prHead, head);
+      if (credited.length) {
+        // No result is written: the hub keeps lending this head, and the worker
+        // pushes again once the lines are gone.
+        for (const { sha, lines } of credited) {
+          for (const line of lines) console.error(`Lent push refused: commit ${sha.slice(0, SHORT_SHA_LEN)} carries: ${line}`);
+        }
+        return fail(10, 'A commit neither credits an AI tool nor carries its sign-off; only the committer signs off (hivecommons/hive#26730, hivecommons/hive#28004). Remove the line (git commit --amend for the last commit, git rebase for an earlier one) and run the same command again.');
+      }
+    }
+    if (runGit(['update-ref', '--no-deref', 'HEAD', pushHead]).status !== 0) {
+      return fail(8, 'Could not prepare the PR head ref; nothing pushed.');
+    }
+    if (!sameTask()) return fail(3, 'The lent key is no longer available; nothing pushed.');
+    const push = runGit(['push', ...lease, url, `HEAD:${ref}`], lentEnv);
     if (push.status === 0) {
-      writeResult('pushed', '', head);
-      console.log(`Pushed ${head} to the PR branch.`);
+      // A repair is remembered by the head the task was assigned with, so a
+      // later push of this task builds on the repaired one.
+      const rewrote = dropCredit || prHead !== record.head_sha ? record.head_sha : undefined;
+      writeResult('pushed', '', pushHead, rewrote);
+      console.log(`Pushed ${pushHead} to the PR branch.`);
+      if (dropCredit) console.log(`Only commit messages changed. If anything else on the PR needs a fix, check it out again first: gh pr checkout ${record.number} --repo ${record.repo} --force`);
       return 0;
     }
     const stderr = push.stderr || '';
-    if (/\b(non-fast-forward|fetch first)\b/i.test(stderr)) {
+    if (/\b(non-fast-forward|fetch first|stale info)\b/i.test(stderr)) {
       return fail(7, 'The PR branch moved. Fetch it, merge, and run again.');
     }
     const detail = safeDetail(stderr.trim().split('\n').pop() || 'git push failed', record.token);
@@ -276,15 +371,16 @@ function run(dir, taskID, pr) {
 if (require.main === module) {
   const [option, pr, ...rest] = process.argv.slice(2);
   const { HIVE_FIX_PUSH_DIR: dir, HIVE_FIX_PUSH_TASK: taskID } = process.env;
-  if (option !== '--pr' || !pr || rest.length || !dir || !taskID) {
-    console.error('Use the lent push command from your task prompt: --pr <owner/name>#<number>.');
+  const dropCredit = rest.length === 1 && rest[0] === '--drop-ai-credit';
+  if (option !== '--pr' || !pr || (rest.length && !dropCredit) || !dir || !taskID) {
+    console.error('Use the lent push command from your task prompt: --pr <owner/name>#<number> [--drop-ai-credit].');
     process.exitCode = 2;
   } else {
-    try { process.exitCode = run(dir, taskID, pr); } catch (_) {
+    try { process.exitCode = run(dir, taskID, pr, dropCredit); } catch (_) {
       console.error('Could not use the lent push key.');
       process.exitCode = 8;
     }
   }
 }
 
-module.exports = { rejectedField, writeRecord, deleteRecord, deleteLeftovers, readResult, supportsGit };
+module.exports = { rejectedField, writeRecord, deleteRecord, deleteLeftovers, readResult, supportsGit, rewriteProblem };
