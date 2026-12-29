@@ -622,12 +622,13 @@ const WithheldFixSetting = "review.fix_human_prs"
 const WithheldFixBotSetting = "review.bot_authors"
 
 type PendingReview struct {
-	Repo        string      `json:"repo"`
-	Number      int         `json:"number"`
-	HeadSHA     string      `json:"head_sha,omitempty"`
-	BodyDigest  string      `json:"body_digest,omitempty"`
-	Perspective Perspective `json:"perspective"`
-	Agent       string      `json:"agent"`
+	RequestedChanges RequestedChanges `json:"requested_changes,omitempty"`
+	Repo             string           `json:"repo"`
+	Number           int              `json:"number"`
+	HeadSHA          string           `json:"head_sha,omitempty"`
+	BodyDigest       string           `json:"body_digest,omitempty"`
+	Perspective      Perspective      `json:"perspective"`
+	Agent            string           `json:"agent"`
 	// Head is the review head key this perspective was dispatched to, empty
 	// outside review_heads (hivecommons/hive#13542).
 	Head string `json:"head,omitempty"`
@@ -661,22 +662,23 @@ type PendingReview struct {
 }
 
 type RecentReview struct {
-	Repo              string      `json:"repo"`
-	Number            int         `json:"number"`
-	HeadSHA           string      `json:"head_sha,omitempty"`
-	BodyDigest        string      `json:"body_digest,omitempty"`
-	Perspective       Perspective `json:"perspective"`
-	Agent             string      `json:"agent"`
-	Head              string      `json:"head,omitempty"`
-	Decision          bool        `json:"decision,omitempty"`
-	AuthorAgent       string      `json:"author_agent,omitempty"`
-	HiveAuthored      bool        `json:"hive_authored,omitempty"`
-	AuthorModel       string      `json:"author_model,omitempty"`
-	ReviewModel       string      `json:"review_model,omitempty"`
-	DeltaPreviousHead string      `json:"delta_previous_head,omitempty"`
-	Dispatched        time.Time   `json:"dispatched_at,omitempty"`
-	Confirmed         time.Time   `json:"confirmed_at"`
-	Priority          string      `json:"priority,omitempty"`
+	RequestedChanges  RequestedChanges `json:"requested_changes,omitempty"`
+	Repo              string           `json:"repo"`
+	Number            int              `json:"number"`
+	HeadSHA           string           `json:"head_sha,omitempty"`
+	BodyDigest        string           `json:"body_digest,omitempty"`
+	Perspective       Perspective      `json:"perspective"`
+	Agent             string           `json:"agent"`
+	Head              string           `json:"head,omitempty"`
+	Decision          bool             `json:"decision,omitempty"`
+	AuthorAgent       string           `json:"author_agent,omitempty"`
+	HiveAuthored      bool             `json:"hive_authored,omitempty"`
+	AuthorModel       string           `json:"author_model,omitempty"`
+	ReviewModel       string           `json:"review_model,omitempty"`
+	DeltaPreviousHead string           `json:"delta_previous_head,omitempty"`
+	Dispatched        time.Time        `json:"dispatched_at,omitempty"`
+	Confirmed         time.Time        `json:"confirmed_at"`
+	Priority          string           `json:"priority,omitempty"`
 }
 
 type PendingFix struct {
@@ -720,16 +722,17 @@ type HumanReviewHold struct {
 }
 
 type DispatchKick struct {
-	Agent       string
-	Message     string
-	PRRef       string
-	Kind        string
-	Repo        string
-	Number      int
-	HeadSHA     string
-	BodyDigest  string
-	Perspective Perspective
-	AuthorAgent string
+	RequestedChanges RequestedChanges
+	Agent            string
+	Message          string
+	PRRef            string
+	Kind             string
+	Repo             string
+	Number           int
+	HeadSHA          string
+	BodyDigest       string
+	Perspective      Perspective
+	AuthorAgent      string
 	// HiveAuthored mirrors PendingReview.HiveAuthored for the confirmed
 	// (Recent) record.
 	HiveAuthored bool
@@ -1126,7 +1129,11 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 			// re-review already has (checkRecoveredRevisitDue).
 			var recoveredAnswered map[Perspective]Verdict
 			var recoveredHeads map[Perspective][]string
-			if staleVerdictRevisitable(pr.Repo, agg, opts) {
+			if len(pr.RequestedChanges) != 0 && len(agg.RequestedChanges) == 0 && agg.Verdict == VerdictApprove {
+				// The head was approved before the reviewer was asked for
+				// the checklist. Give it a full review, including the points.
+				revisitReason, revisitCutoff = "requested-changes", agg.RecordedAt
+			} else if staleVerdictRevisitable(pr.Repo, agg, opts) {
 				revisitReason = FixDispatchExcludedRevisitStale
 			} else if bodyEditedVerdictRevisitable(pr, agg) {
 				revisitReason = FixDispatchExcludedRevisitBodyEdited
@@ -1295,7 +1302,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		// Reports recorded after the collect keep the delta re-review for
 		// the perspectives still owed; like pending entries, they rule out
 		// the restamp, which would race them.
-		if !revisiting && !checkRecovered && (delivered == nil || recordedOnly) {
+		if len(pr.RequestedChanges) == 0 && !revisiting && !checkRecovered && (delivered == nil || recordedOnly) {
 			mode, ctx, prior := planDelta(pr, artifact, plan.State, opts, now)
 			switch mode {
 			case deltaModeTrivial:
@@ -1424,9 +1431,9 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				ReviewEffort:           choice.Effort,
 				Delta:                  kickDelta,
 			})
-			plan.ReviewKicks = append(plan.ReviewKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: missing[0], Perspectives: missing, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: choice.Backend, ReviewModel: choice.Model, ReviewModelFallback: choice.Fallback, BotAuthorRouted: botRouted, DeltaPreviousHead: deltaPreviousHead(kickDelta), Priority: pr.Priority})
+			plan.ReviewKicks = append(plan.ReviewKicks, DispatchKick{RequestedChanges: pr.RequestedChanges, Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: missing[0], Perspectives: missing, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: choice.Backend, ReviewModel: choice.Model, ReviewModelFallback: choice.Fallback, BotAuthorRouted: botRouted, DeltaPreviousHead: deltaPreviousHead(kickDelta), Priority: pr.Priority})
 			for _, p := range missing {
-				plan.State.Pending = append(plan.State.Pending, PendingReview{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: p, Agent: agent, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: stampedReviewModel(reviewer, choice), DeltaPreviousHead: deltaPreviousHead(kickDelta), Dispatched: now})
+				plan.State.Pending = append(plan.State.Pending, PendingReview{RequestedChanges: pr.RequestedChanges.ForPerspective(missing[0], p), Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: p, Agent: agent, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: stampedReviewModel(reviewer, choice), DeltaPreviousHead: deltaPreviousHead(kickDelta), Dispatched: now})
 			}
 			availableSlots--
 			continue
@@ -1515,8 +1522,8 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 				ReviewEffort:           choice.Effort,
 				Delta:                  perspectiveDelta,
 			})
-			plan.ReviewKicks = append(plan.ReviewKicks, DispatchKick{Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspective, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: choice.Backend, ReviewModel: choice.Model, ReviewModelFallback: choice.Fallback, BotAuthorRouted: botRouted, DeltaPreviousHead: deltaPreviousHead(perspectiveDelta), Priority: pr.Priority})
-			plan.State.Pending = append(plan.State.Pending, PendingReview{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspective, Agent: agent, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: stampedReviewModel(reviewer, choice), DeltaPreviousHead: deltaPreviousHead(perspectiveDelta), Dispatched: now})
+			plan.ReviewKicks = append(plan.ReviewKicks, DispatchKick{RequestedChanges: pr.RequestedChanges, Agent: agent, Message: msg, PRRef: fmt.Sprintf("%s#%d", pr.Repo, pr.Number), Kind: "review", Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspective, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewBackend: choice.Backend, ReviewModel: choice.Model, ReviewModelFallback: choice.Fallback, BotAuthorRouted: botRouted, DeltaPreviousHead: deltaPreviousHead(perspectiveDelta), Priority: pr.Priority})
+			plan.State.Pending = append(plan.State.Pending, PendingReview{RequestedChanges: pr.RequestedChanges, Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, BodyDigest: pr.BodyDigest, Perspective: perspective, Agent: agent, AuthorAgent: pr.AuthorAgent, HiveAuthored: hiveAuthored(pr, opts), AuthorModel: pr.AuthorModel, ReviewModel: stampedReviewModel(reviewer, choice), DeltaPreviousHead: deltaPreviousHead(perspectiveDelta), Dispatched: now})
 			availableSlots--
 		}
 	}
@@ -2743,7 +2750,7 @@ func ConfirmDelivered(state DispatchState, planned, delivered []DispatchKick) Di
 				// verdict that binds this row after the pending one is gone
 				// (pending_ttl, a settled head) is still known as a review
 				// asked for at that time (review.KeepsPriorReport).
-				state.Recent = upsertRecentReview(state.Recent, RecentReview{Repo: k.Repo, Number: k.Number, HeadSHA: k.HeadSHA, BodyDigest: k.BodyDigest, Perspective: p, Agent: k.Agent, Head: k.Head, Decision: k.Decision, AuthorAgent: k.AuthorAgent, HiveAuthored: k.HiveAuthored, AuthorModel: k.AuthorModel, ReviewModel: k.ReviewModel, DeltaPreviousHead: k.DeltaPreviousHead, Dispatched: pendingDispatchedAt(state.Pending, k, p), Confirmed: now, Priority: k.Priority})
+				state.Recent = upsertRecentReview(state.Recent, RecentReview{RequestedChanges: k.RequestedChanges.ForPerspective(k.Perspective, p), Repo: k.Repo, Number: k.Number, HeadSHA: k.HeadSHA, BodyDigest: k.BodyDigest, Perspective: p, Agent: k.Agent, Head: k.Head, Decision: k.Decision, AuthorAgent: k.AuthorAgent, HiveAuthored: k.HiveAuthored, AuthorModel: k.AuthorModel, ReviewModel: k.ReviewModel, DeltaPreviousHead: k.DeltaPreviousHead, Dispatched: pendingDispatchedAt(state.Pending, k, p), Confirmed: now, Priority: k.Priority})
 			}
 		}
 	}
@@ -2901,6 +2908,11 @@ func BuildFixPrompt(pr PullRequest, agg Aggregate, attempt, maxAttempts int) str
 	b.WriteString(stagelabels.SessionNotesRule + " " + stagelabels.SessionNotesRebaseRule + "\n\n")
 	if req := pr.HumanChangeRequest; req != nil && strings.TrimSpace(req.Body) != "" {
 		b.WriteString(humanChangeRequestPromptSection(*req))
+	}
+	for _, p := range agg.RequestedChanges {
+		if !p.Done {
+			fmt.Fprintf(&b, "Outstanding request from %s: %q\nEvidence: %q\n", p.Reviewer, p.Point, p.Evidence)
+		}
 	}
 	b.WriteString("Aggregated review findings:\n")
 	if len(agg.Findings) == 0 && len(agg.Reasons) == 0 {

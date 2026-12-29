@@ -47,10 +47,23 @@ exceptions, all deliberate:
   allow CI to run on this pull request?"; approving allows the run only, and
   the row asks again as the ordinary `pr-untrusted-author` case when the head
   is ready. This is the one case that asks twice.
-- **A trusted author's push after a maintainer's change request (temporary).**
-  The row reads "Review, fix pushed" and asks the person who requested the
-  changes. It stays until the hive can check each requested point itself
-  (hivecommons/hive#27694); the ask is marked `temporary` in the payload.
+- **A push after a maintainer's change request.** The reviewer checks the
+  standing review's points against the new head and records each point,
+  whether it is done, and the evidence in the review verdict. The row shows
+  the count, for example "2 of 2 requested changes done". The count covers
+  only the requests the hive could read in full: where the read could not
+  account for every standing request — a second maintainer's request still
+  unanswered — the row keeps its ask even with every recorded point done, and
+  the hive does not dismiss reviews on such a read. An outstanding point goes
+  back to the author through the normal fix path. A ready outside
+  contributor's PR still asks for the ordinary outside-contributor decision.
+
+  For the hive's own PRs and maintainers with the merger role and repository
+  write access, the default is "Review, fix pushed" and the original reviewer
+  is asked to look again. With dismissal enabled, the hive can clear the stale
+  reviews after every point is done. It rereads the standing reviews, checks
+  the current head and author, and records the reason on GitHub and in the
+  audit log. GitHub's merge rules still apply.
 
 ### Still parked
 
@@ -285,7 +298,7 @@ All under `decisions.one_rule` in `hive.yaml`. Unset, each has its default.
 | `security_review_asks` | `true` | The security review perspective's "requires a person" is a security flag. Off, it is sent back like any other perspective's. |
 | `send_back_non_security_verdict` | `true` | A perspective other than security asking for a person is sent back as changes requested. |
 | `passed_needs_green_ci` | `true` | A row reads "Review, passed" and offers an approval only when the checks on the pull request's current head are known to be green. Running checks read CI; missing, stale or another head's checks read "checking". Applies in `report` mode too, since it corrects a row that says something untrue. A head the hive read and found no CI on, in a repository that requires none, counts as green. Where the branch policy cannot be read and nothing reports, the row stays "checking": set it to `false` there. |
-| `dismiss_stale_change_request` | `false` | Reserved for hivecommons/hive#27694. It has no effect yet: nothing dismisses a person's review. |
+| `dismiss_stale_change_request` | `false` | In `enforce` mode, allow dismissal of a stale maintainer review on a trusted author's PR after a complete, evidenced check. The review label and writeback gates also apply. |
 | `upgrade_sweep` | `dry-run` | `dry-run`, `on` or `off`. See below. |
 | `limits.rerun_ci` | `3` | Re-runs of failed checks per head. |
 | `limits.rebase` | `2` | Branch updates per head. |
