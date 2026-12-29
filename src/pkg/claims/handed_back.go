@@ -9,7 +9,8 @@ import (
 // assignment older than that would have to be made again to count.
 const handedBackRetention = 90 * 24 * time.Hour
 
-// HandedBack is a person's claim that was ended by hand from the dashboard.
+// HandedBack is a person's claim that ended: by hand from the dashboard, by the
+// no-evidence rule, or because its time ran out (expireLocked).
 type HandedBack struct {
 	Holder string    `json:"holder"`
 	At     time.Time `json:"at"`
@@ -93,8 +94,7 @@ func (l *Ledger) ClearPersonRuleStart() {
 	_ = l.saveLocked()
 }
 
-// HandedBackSince reports whether login's claim on repo#issue was ended by hand
-// after the forge signal made at since. A newer signal counts as a new claim.
+// HandedBackSince reports whether login's claim on repo#issue ended after the forge signal made at since. A newer signal counts as a new claim.
 func (l *Ledger) HandedBackSince(repo string, issue int, login string, since time.Time) bool {
 	if l == nil {
 		return false

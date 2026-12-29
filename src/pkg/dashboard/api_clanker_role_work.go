@@ -556,6 +556,9 @@ type clankerLaneClaimStore struct {
 	// request heads (clanker_lane_no_work.go), keyed on the pull request. The
 	// fix lanes withhold a head that carries one until the head moves.
 	noWork map[string]clankerLaneNoWork
+	// baseOffers are the times each pull request was offered to its author for
+	// a base merge in the last day (clanker_lane_base_moved.go).
+	baseOffers map[string][]time.Time
 	// rulings holds the adjudication verdict delivered on each pull request's
 	// head (clanker_adjudication_ruling.go). The adjudication lane withholds
 	// a head that carries one.

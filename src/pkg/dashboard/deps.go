@@ -190,8 +190,8 @@ type Dependencies struct {
 	// misreport the fault — what is broken is a capability, not the auth.
 	GHTokenScopes ghpkg.ScopeResult
 	// StageEngineStatus reports the ADR-0025 central stage engine's mode and
-	// counters for /api/status.stageEngine and the activity tracker's
-	// status strip. nil leaves the block out of /api/status.
+	// counters for /api/status.stageEngine. nil leaves the block out of
+	// /api/status.
 	StageEngineStatus func() stageengine.Status
 	// ReviewerAutoscaleStatus reports the reviewer-lane autoscaler
 	// (hivecommons/hive#14685) for /api/status.reviewerAutoscale. nil, or a
