@@ -1639,6 +1639,14 @@ under one login are two workers.
   A failed read does not refuse the claim: the ladder has already judged the
   issue, and the worker checks cover once more before it opens a pull request
   (below).
+- **An unfinished hive draft refuses the claim.** When the claim ledger records
+  an open draft or do-not-merge pull request for the issue, the hub then applies
+  the relay hand-out's unfinished-draft rule. A draft another worker is
+  finishing, an ended hive task's unfinished draft, a contributor fork's draft
+  the hive may still take over, or a pull request that cannot be read answers
+  `not_in_lane` with `withheld_reason: live_gate`. A lane claim carries no
+  instruction to finish a draft; that is a relay's task. The listing does not
+  apply this rule and the refusal is not remembered.
 - **The listing names the holder either way.** A row for an issue a relay is
   working carries that relay in `claimed_by`: on the `withheld` row the ladder
   lists it under (`in_flight`), and, with `claim_expires_at`, on an `items` row
