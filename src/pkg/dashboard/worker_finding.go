@@ -216,8 +216,8 @@ func (h *ContributeWSHub) simpleIssueFinding(itemKey string, now time.Time) (noW
 }
 
 // simpleBlockerClosed reports a "blocked" report that is answered: what the
-// issue waited on closed after the worker wrote it. Without it
-// hivecommons/forager#391 was unblocked by the hive and then parked for its
+// issue waited on closed, or the hive dealt with it, after the report. Without
+// it hivecommons/forager#391 was unblocked by the hive and then parked for its
 // owner with the report about the very blocker that had closed.
 func (h *ContributeWSHub) simpleBlockerClosed(itemKey string, rec noWorkVerdictRecord) bool {
 	ref, ok := worksource.ParseKey(itemKey)
@@ -367,6 +367,9 @@ func (s *Server) simplePRFinding(it StageTrackerItem, claims *clankerLaneClaimSt
 
 // simplePRFindingText is simplePRFinding before the head's red checks are named.
 func (s *Server) simplePRFindingText(it StageTrackerItem, claims *clankerLaneClaimStore) string {
+	if finding := s.simpleWorkflowsFinding(it); finding != "" {
+		return finding
+	}
 	if rec, ok := s.standingNoWork(claims, it.Repo, it.Number, it.Head); ok {
 		if notWritableByAnother(rec, it.Author) && s.contributeHub.fixHolderLiveAt(time.Now(), it.Author) {
 			// The author's relay can push what the reporter could not, so it
@@ -413,6 +416,9 @@ func (s *Server) simpleSettlePRFinding(it StageTrackerItem, labelled bool, now t
 		rec.Asked = true
 	case ownerAnswered(rec.Asked, rec.ParkedAt, labelled, now):
 		claims.liftNoWork(repo, it.Number, rec)
+		// The answer sends the pull request back, so a worker may be lent a
+		// key for this head again (hivecommons/hive#28151).
+		s.stageStoreOrShared().SetLentPushWorkflows(stagelabels.Key(repo, it.Number), stagelabels.LentPushWorkflows{})
 		return clankerLaneNoWork{}, false
 	}
 	return rec, standing

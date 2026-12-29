@@ -188,7 +188,7 @@ func TestArchiveKickLogLocked_MissingSessionDoesNotWarn(t *testing.T) {
 	m.logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	termSeams(m).captureFullLog = func(*AgentProcess) (string, error) { return "", fmt.Errorf("exit status 1") }
 	orig := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return false }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return false, nil }
 	defer func() { tmuxSessionExists = orig }()
 	if m.archiveKickLogLocked(agent, "restart") {
 		t.Fatal("archived despite capture error")
@@ -507,7 +507,7 @@ func TestSanitizeKickLogComponent(t *testing.T) {
 func TestFullLogHeader_MatchesArchiveHeader(t *testing.T) {
 	m, agent, dir := kickLogTestManager(t, "run output\n")
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 	kickAt := time.Date(2026, 8, 20, 7, 0, 0, 0, time.UTC)
 	agent.LastKick = &kickAt
@@ -552,7 +552,7 @@ func TestFullLogHeader_UnknownAgentOrNoSession(t *testing.T) {
 		t.Errorf("unknown agent header = %q, want empty", got)
 	}
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return false }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return false, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 	if got := m.FullLogHeader("scanner"); got != "" {
 		t.Errorf("dead-session header = %q, want empty", got)

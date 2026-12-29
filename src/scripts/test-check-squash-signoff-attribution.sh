@@ -914,6 +914,30 @@ else
   printf '%s\n' "$output" | sed 's/^/      | /'
 fi
 
+# Every spelling in the shared table: one commit carries all the tool lines,
+# another all the lines about people.
+table="$(cd "$(dirname "$CHECKER")/../.." && pwd)/testdata/ai-credit-lines.txt"
+for kind in tool person; do
+  git checkout -q -b "table${kind}" "$base_sha"
+  { printf 'credit table: %s\n\n' "$kind"; sed -n "s/^${kind}|//p" "$table"; printf 'Signed-off-by: Real Human <human@example.com>\n'; } > "${TMPDIR:-/tmp}/credit-table.$$"
+  GIT_AUTHOR_NAME='Real Human' GIT_AUTHOR_EMAIL='human@example.com' \
+    git commit -q --allow-empty --cleanup=verbatim -F "${TMPDIR:-/tmp}/credit-table.$$"
+  rm -f "${TMPDIR:-/tmp}/credit-table.$$"
+  set +e
+  output=$(AI_TRAILER_CHECK_MODE=fail bash "$CHECKER" "$base_sha" "table${kind}" 2>&1)
+  rc=$?
+  set -e
+  reported=$(printf '%s\n' "$output" | sed -n 's/^FAIL [0-9a-f]* ai-attribution //p')
+  if [ "$kind" = tool ] && [ "$rc" -eq 1 ] && [ "$reported" = "$(sed -n 's/^tool|//p' "$table")" ]; then
+    pass "fail mode reports every spelling of a tool's credit"
+  elif [ "$kind" = person ] && [ "$rc" -eq 0 ] && [ -z "$reported" ]; then
+    pass "fail mode passes every line about a person"
+  else
+    bad "the ${kind} lines of the table got the wrong verdict (rc=${rc})"
+    printf '%s\n' "$output" | sed 's/^/      | /'
+  fi
+done
+
 if [ "$fail" -ne 0 ]; then
   echo "test-check-squash-signoff-attribution FAILED"
   exit 1

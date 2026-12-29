@@ -97,6 +97,10 @@ type IssuePRRecord struct {
 	PROpenedAt time.Time `json:"pr_opened_at,omitempty"`
 }
 
+// IssuePRHistoryRetention is how long an issue's pull requests stay linked to
+// it after the last scan that saw them.
+func IssuePRHistoryRetention() time.Duration { return churnHistoryTTL }
+
 // Key identifies the issue this record belongs to.
 func (r IssuePRRecord) Key() string { return claimKey(r.Repo, r.Issue) }
 

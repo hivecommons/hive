@@ -1,25 +1,44 @@
 # v6 readiness bar
 
-This page defines what the `v6` line must demonstrate before any build from
-`v6` reaches an operator through a release channel. It is the v6 counterpart
-of the [v5 GA readiness bar](v5-ga.md), written at line-open time instead of
+This page was the v6 counterpart of the
+[v5 GA readiness bar](v5-ga.md), written at line-open time instead of
 being retrofitted later (the gap
-[#5622](https://github.com/hivecommons/hive/issues/5622) had to close for v5).
+[#5622](https://github.com/hivecommons/hive/issues/5622) had to close for v5):
+it defined what the `v6` line must demonstrate before any build from `v6`
+reaches an operator through a release channel. `v6` has since become exactly
+that — a release line since 2026-11-07 (first tag `v6.0.0`) that publishes
+`candidate` and owns the soak-gated `stable`/`latest` promotion after the
+[#23260](https://github.com/hivecommons/hive/pull/23260) re-cut — so this page
+is now the record of what the `stable` channel rests on, and the bar any new
+v6 surface must meet before it counts as shipped.
 
-See the maintainer [v6 readiness live-exercise runbook](v6-readiness-runbook.md) for the step-by-step evidence template that closes the live rows below.
+**Where the bar landed (operator decision, 2026-11-14).** The line epic
+([#7563](https://github.com/hivecommons/hive/issues/7563)) closed as completed
+with every guard-invariant conformance row (section 2) checked, and these
+live exercises passed with linked evidence in section 3: GitHub @-mention,
+GitHub Actions trigger (comment relay), dashboard chat, operator admin MCP,
+runs via chat, and the serialized merge lane. These section 3 round-trips
+were **waived by the operator** — *"Not exercised live, closing anyway per
+operator"*, in the words of the
+[epic's closing comment](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831):
+Slack, Discord reconnect, Teams / Matrix / Telegram, Email reply-to-act, and
+Push / on-call. The same decision closed the epic's own section 4
+scope-discipline checkbox, which this page keeps as the standing rules in
+[section 4](#4-scope-discipline). The GitHub Actions OIDC dispatch row was not
+part of the waiver: it is still open, skipped as optional per
+[#9700](https://github.com/hivecommons/hive/issues/9700). The
+[v6 readiness live-exercise runbook](v6-readiness-runbook.md) remains the
+procedure if anyone wants to run them, any gap found files as its own issue
+rather than reopening the epic, and the waived round-trips and the OIDC
+dispatch are scheduled in
+[#28064](https://github.com/hivecommons/hive/issues/28064) now that `v6` is
+the stable-owning line.
 
 Status today: merges to `v6` retag the **`candidate`** channel (see
 [release channels](release-channels.md) and the `v6) CHANNELS=candidate` case
 row in `.github/workflows/docker.yml`); `stable` (and `latest`) is promoted
 from the v6 candidate by the soak-gated promotion workflow, and `edge` is
-published from `v7`. Every
-track named on the line epic
-([#7563](https://github.com/hivecommons/hive/issues/7563)) has merged code,
-but **merged is not exercised** — only the surfaces with a ✅ or partial
-evidence row in section 3 have run against a live hive (so far passing
-runs-via-chat, dashboard chat, GitHub @-mention, operator admin MCP and
-serialized merge lane exercises).
-This bar is what turns one into the other.
+published from `v7`.
 
 ## 1. Channel binding
 
@@ -43,6 +62,13 @@ holds the **promotable** channel: every green merge retags `candidate`, and
       guard is green on `v6`.
 - [ ] Every **shipped surface** below has its guard-invariant conformance row
       and at least one live-exercise row checked with linked evidence.
+      **Waived, not met — operator decision 2026-11-14**
+      ([#7563](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)):
+      the conformance rows are all checked, but the Slack, Discord reconnect,
+      Teams / Matrix / Telegram, Email reply-to-act and Push / on-call
+      live-exercise rows were closed un-exercised ("Not exercised live,
+      closing anyway per operator"). The waived round-trips are scheduled in
+      [#28064](https://github.com/hivecommons/hive/issues/28064).
 
 ## 2. Guard-invariant conformance (per surface)
 
@@ -135,17 +161,17 @@ not a unit test:
 | Surface | Exercise definition | Evidence |
 | --- | --- | --- |
 | GitHub @-mention triggers | A human mentions the App on a real issue/PR; the kick runs; the 👀 ack and audit entries are linked. | ✅ Live exercise passed on a self-hosted v6 edge hive at `708a59d`: a maintainer mention on a sandbox issue was acked with 👀, audited as `agent_mention_kicked`, kicked with `source=mention:<node id>`, and answered on the thread; evidence on [#7563](https://github.com/hivecommons/hive/issues/7563#issuecomment-6236708574) and tracker row checked in the [#7563 v6 readiness bar section](https://github.com/hivecommons/hive/issues/7563). |
-| GitHub Actions trigger (comment relay) | One manual `workflow_dispatch` of `hive-action-smoke` against a real issue; kick recorded with `source=action`; 👀 ack and audit are linked. | ⬜ |
-| GitHub Actions trigger (OIDC dispatch) | One manual `workflow_dispatch` of `hive-action-smoke` with `transport=oidc` and `hive_url` set to the hive dashboard URL; kick recorded with `source=action, transport=oidc`; Actions receipt: one `workflow_dispatch` of `hive-action-smoke` returns a receipt; audit is linked. | ⬜ |
-| Slack | One command round-trip and one notification delivery over Socket Mode from a pull-only cluster. | ⬜ |
-| Discord | Reconnect/backoff observed across one induced disconnect; notification parity spot-checked. | ⬜ |
-| Teams / Matrix / Telegram | One command round-trip and one notification delivery each. | ⬜ |
+| GitHub Actions trigger (comment relay) | One manual `workflow_dispatch` of `hive-action-smoke` against a real issue; kick recorded with `source=action`; 👀 ack and audit are linked. | ✅ Live exercise passed 2026-10-19 on console's self-hosted v6 hive at `6dafe49`: manual `workflow_dispatch` of `hive-action-smoke` (transport=comment) relayed to a fresh issue, 👀 ack in 8 s, audited as `agent_mention_kicked` with `source=action`, reviewer reply linked, and same-attempt dedupe confirmed over poller cycles; evidence on [#7563](https://github.com/hivecommons/hive/issues/7563#issuecomment-6275715466) and tracker row checked in the [#7563 v6 readiness bar section](https://github.com/hivecommons/hive/issues/7563). The OIDC transport step was skipped as optional per [#9700](https://github.com/hivecommons/hive/issues/9700) (hub OIDC not configured for that spoke) — see the OIDC row below. |
+| GitHub Actions trigger (OIDC dispatch) | One manual `workflow_dispatch` of `hive-action-smoke` with `transport=oidc` and `hive_url` set to the hive dashboard URL; kick recorded with `source=action, transport=oidc`; Actions receipt: one `workflow_dispatch` of `hive-action-smoke` returns a receipt; audit is linked. | ⬜ Un-exercised: the passing 2026-10-19 comment-relay exercise skipped the OIDC step as optional per [#9700](https://github.com/hivecommons/hive/issues/9700) (hub OIDC not configured for that spoke). Scheduled in [#28064](https://github.com/hivecommons/hive/issues/28064). |
+| Slack | One command round-trip and one notification delivery over Socket Mode from a pull-only cluster. | ➖ **Waived 2026-11-14, un-exercised** — "Not exercised live, closing anyway per operator" ([#7563 closing comment](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)); merged code and a green conformance test only. [Runbook §Slack Socket Mode](v6-readiness-runbook.md#slack-socket-mode) remains the procedure; a gap found files as its own issue. Scheduled in [#28064](https://github.com/hivecommons/hive/issues/28064). |
+| Discord | Reconnect/backoff observed across one induced disconnect; notification parity spot-checked. | ➖ **Waived 2026-11-14, un-exercised** — "Not exercised live, closing anyway per operator" ([#7563 closing comment](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)); merged code and a green conformance test only. [Runbook §Discord](v6-readiness-runbook.md#discord) remains the procedure; a gap found files as its own issue. Scheduled in [#28064](https://github.com/hivecommons/hive/issues/28064). |
+| Teams / Matrix / Telegram | One command round-trip and one notification delivery each. | ➖ **Waived 2026-11-14, un-exercised** — "Not exercised live, closing anyway per operator" ([#7563 closing comment](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)); merged code and a green conformance test only. The [runbook](v6-readiness-runbook.md) sections for [Teams](v6-readiness-runbook.md#microsoft-teams), [Matrix](v6-readiness-runbook.md#matrix) and [Telegram](v6-readiness-runbook.md#telegram) remain the procedure; a gap found files as its own issue. Scheduled in [#28064](https://github.com/hivecommons/hive/issues/28064). |
 | Dashboard chat | Conformance passes; one live round trip of `!status` from the panel is linked. | ✅ Live exercise passed on a self-hosted v6 edge spoke `d3c68d54f` (per-user session `onkar717:owner`, audit `chat.dashboard.message seq=36`); evidence on [#7563](https://github.com/hivecommons/hive/issues/7563#issuecomment-6174189077) and tracker row checked in the [#7563 v6 readiness bar section](https://github.com/hivecommons/hive/issues/7563). |
 | Operator admin MCP | One endpoint client performs `tools/list`, one read, one write preview and one confirmed low-risk write against a live hive; one stdio client selects the same hive from a roster and performs one read; the linked evidence shows the confirmation text, result scrubbing, and dashboard audit/API outcome. | ✅ Live exercise passed on a self-hosted v6 edge hive at `708a59d`: endpoint `tools/list`, `settings_read` with scrub markers, `agent.pause` / `agent.resume` preview and confirm with dashboard audit entries, and stdio `select_hive` plus one read; evidence on [#7563](https://github.com/hivecommons/hive/issues/7563#issuecomment-6236709046) and tracker row checked in the [#7563 v6 readiness bar section](https://github.com/hivecommons/hive/issues/7563). Follow-ups: [#12796](https://github.com/hivecommons/hive/issues/12796) (audit attribution docs), [#12797](https://github.com/hivecommons/hive/issues/12797) (`agent.resume` preview omits the pause-ownership claim). |
 | Inception via chat | Retired. The `!inception` chat command is a stub that points to the dashboard Sessions section; the `/api/inception/*` routes it drove answer 410 Gone (#18419, #18565). | ➖ Retired, no live exercise required. See [Inception](inception.md#retired-the-inception-api-watcher-and-brainstorm-inception-mode). |
 | Runs via chat | One live run reaches a human gate and is approved from the chat spine; the next runs snapshot shows it advancing. | ✅ Live exercise passed with `just runs-e2e-v6` against `clubanderson/hive-runs-e2e#11`; evidence on [#8466](https://github.com/hivecommons/hive/issues/8466#issuecomment-5805851875) and tracker row checked in the [#7563 v6 readiness bar section](https://github.com/hivecommons/hive/issues/7563). |
-| Email | One HUMAN DECISION NEEDED escalation delivered; one allowlisted inbound reply acted on (or reply-to-act explicitly deferred here). | ⬜ |
-| Push / on-call | One `requires_human` verdict pages a real device via at least one provider. | ⬜ |
+| Email | One HUMAN DECISION NEEDED escalation delivered; one allowlisted inbound reply acted on (or reply-to-act explicitly deferred here). | ➖ **Waived 2026-11-14, un-exercised** — "Not exercised live, closing anyway per operator" (the operator's list names the Email reply-to-act round-trip; [#7563 closing comment](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)); merged code and a green conformance test only. [Runbook §Email escalation](v6-readiness-runbook.md#email-escalation) remains the procedure; a gap found files as its own issue. Scheduled in [#28064](https://github.com/hivecommons/hive/issues/28064). |
+| Push / on-call | One `requires_human` verdict pages a real device via at least one provider. | ➖ **Waived 2026-11-14, un-exercised** — "Not exercised live, closing anyway per operator" ([#7563 closing comment](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)); merged code and a green conformance test only. [Runbook §Push / on-call](v6-readiness-runbook.md#push--on-call) remains the procedure; a gap found files as its own issue. Scheduled in [#28064](https://github.com/hivecommons/hive/issues/28064). |
 | Serialized merge lane (`merge_strategy: hive-serialized`, [#10884](https://github.com/hivecommons/hive/issues/10884)) | On a personal-account repo with no GitHub merge queue, following the [runbook](v6-readiness-runbook.md#evidence-template) evidence template: (1) strategy switch and ACMM Eval credit ("satisfied by Hive serialized merge lane"); (2) a single merge; (3) two PRs at once (ordering, and the behind PR is updated); (4) a hold refused at the front; (5) a failed required check at the front; (6) the front timeout; (7) a fork PR. | ✅ Live exercise passed on a self-hosted v6 edge hive at `ba77df2`, all seven steps on one build ([evidence](https://github.com/hivecommons/hive/issues/7563#issuecomment-6547007887); tracker row in the [#7563 v6 readiness bar section](https://github.com/hivecommons/hive/issues/7563)): (1) ACMM credit; (2) single merge; (3) two at once, with the behind PR updated by a merge of the tip; (4) a `hold` on the front PR left the front 1s later with "a hold label is present" and the next PR was promoted in the same second (failed at `dd406b3` as [#14934](https://github.com/hivecommons/hive/issues/14934)); (5) red at the front left on the first round after the check failed, and the next PR was promoted in the same second; (6) front timeout after 60m with the next PR promoted in the same transaction (natural timeouts; timeout code unchanged since `dd406b3`); (7) up-to-date fork merges, and a behind fork with `base_sync` off leaves the front at once with one comment, then rejoins and merges after the author merges the tip. **Not exercised:** `front-extend` at a short `merge_front_timeout`; the `base_sync`-on fork leg. **Found on the way:** a closed front PR holds the front until its timeout ([#16056](https://github.com/hivecommons/hive/pull/16056)); a front whose writes are contained holds it for the full timeout ([#16059](https://github.com/hivecommons/hive/pull/16059)). The `dd406b3` run ([evidence](https://github.com/hivecommons/hive/issues/7563#issuecomment-6470375751)) produced [#14934](https://github.com/hivecommons/hive/issues/14934)–[#14938](https://github.com/hivecommons/hive/issues/14938), all fixed in `ba77df2`; an earlier partial run at `f55b5fe66` produced [#10984](https://github.com/hivecommons/hive/issues/10984) (fixed by [#10985](https://github.com/hivecommons/hive/pull/10985)) and [#11023](https://github.com/hivecommons/hive/issues/11023) (fixed by [#11031](https://github.com/hivecommons/hive/pull/11031)). |
 
 ## Admin MCP readiness evidence
@@ -168,10 +194,12 @@ a roster but has exactly one active hive at a time
 
 ## 4. Scope discipline
 
-- New v6 tracks enter through the line epic
-  ([#7563](https://github.com/hivecommons/hive/issues/7563)), which names
-  them before implementation PRs open. RFCs proposing v6-flavored work (for
-  example [#7620](https://github.com/hivecommons/hive/issues/7620),
+- New v6 tracks enter by RFC that names them before implementation PRs open
+  — the pattern the line epic
+  ([#7563](https://github.com/hivecommons/hive/issues/7563), closed as
+  completed 2026-11-14) used while it was the entry point. RFCs proposing
+  v6-flavored work (for example
+  [#7620](https://github.com/hivecommons/hive/issues/7620),
   [#7629](https://github.com/hivecommons/hive/issues/7629)) are measured
   against this bar: work that adds surfaces also adds its conformance and
   exercise rows here in the same PR.
@@ -184,8 +212,13 @@ a roster but has exactly one active hive at a time
 The live tracker for the exercises still open is the catch-up tracker
 [#28064](https://github.com/hivecommons/hive/issues/28064). The
 [#7563 v6 epic](https://github.com/hivecommons/hive/issues/7563), section
-**v6 readiness bar**, closed on 2026-11-14 and must not be reopened; it
-remains the archive for the rows that already passed. Keep the tracker's
-checklist in sync with the tables above. Rows are checked only with
+**v6 readiness bar**, closed as completed on 2026-11-14 with the operator
+decision recorded at the top of this page; do not reopen it — it remains the
+archive for the rows that already passed. The round-trips waived at that
+close, and the OIDC dispatch row, are scheduled in
+[#28064](https://github.com/hivecommons/hive/issues/28064): post the filled
+runbook evidence there, then tick the matching row in the tables above in a
+PR so this page and the tracker stay in sync. Rows are checked only with
 linked evidence (PR, workflow run, message screenshot/audit entry, pager
-event), never on "merged".
+event), never on "merged", and a gap found during an exercise files as its
+own issue.

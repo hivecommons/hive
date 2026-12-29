@@ -365,24 +365,29 @@ func auditItemClosedByHive(entries []AuditEntry, number int) bool {
 }
 
 // stageTrackerCachedItem finds repo#number (issue or PR) in the cached
-// Activity monitor body: its open row, or its recently-closed record.
+// Activity monitor: its open row, or its recently-closed record. The open
+// row is read as this process built it (stageTrackerCache.items), not from
+// the body the page is served: that one also carries the previous process's
+// saved rows (stage_tracker_saved_board.go), which nothing that acts on a
+// row may read. The recently-closed records are body-only, and the body
+// never carries a saved one. The rows are shared: the caller gets a copy.
 func (s *Server) stageTrackerCachedItem(repo string, number int) (*StageTrackerItem, *StageTrackerClosed) {
 	s.stageTrackerCacheMu.Lock()
-	body := s.stageTrackerCache.body
+	items, body := s.stageTrackerCache.items, s.stageTrackerCache.body
 	s.stageTrackerCacheMu.Unlock()
 	if len(body) == 0 {
 		return nil, nil
 	}
 	var resp struct {
-		Items          []StageTrackerItem   `json:"items"`
 		RecentlyClosed []StageTrackerClosed `json:"recently_closed"`
 	}
 	if json.Unmarshal(body, &resp) != nil {
 		return nil, nil
 	}
-	for i := range resp.Items {
-		if resp.Items[i].Number == number && auditRepoMatches(resp.Items[i].Repo, repo) {
-			return &resp.Items[i], nil
+	for i := range items {
+		if items[i].Number == number && auditRepoMatches(items[i].Repo, repo) {
+			it := items[i]
+			return &it, nil
 		}
 	}
 	for i := range resp.RecentlyClosed {
