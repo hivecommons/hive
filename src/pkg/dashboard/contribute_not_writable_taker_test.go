@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -54,10 +55,10 @@ func TestNotWritableReportBindsOnlyItsReporter(t *testing.T) {
 	})
 }
 
-// Observed 2026-12-30 on hivecommons/hive (hive v6): while the author's relay
-// was connected, the login that had reported it could not push was granted the
-// same head again and again, the author's relay (which names no role) was never
-// offered it, and the five-turn limit never held (hivecommons/hive#28233).
+// Observed 2026-12-29 on hivecommons/quorum#462 (hive v6): while the author's
+// relay was connected, the login that had reported it could not push was granted
+// the same head again and again, and the five-turn limit never held
+// (hivecommons/hive#28233). Every other worker is still offered it.
 func TestNotWritableReporterIsNotHandedTheHeadAgain(t *testing.T) {
 	s, hub := laneReworkTestServer(t, nil)
 	simpleMode(s, true)
@@ -67,7 +68,10 @@ func TestNotWritableReporterIsNotHandedTheHeadAgain(t *testing.T) {
 		t.Fatal("not recorded")
 	}
 	author := laneReworkScanner(hub, laneReworkAuthor)
-	author.role, author.clankerAgent = "", false
+	// The fixture's other rows stay out of the author's hand-out.
+	s.deps.Config.Hub.ContributeQueueHold = []string{
+		"hivecommons/hive#25460", "hivecommons/hive#25500", "hivecommons/hive#25600", "hivecommons/hive#25813",
+	}
 
 	var page struct {
 		Items    []clankerRoleWorkItem     `json:"items"`
@@ -87,8 +91,43 @@ func TestNotWritableReporterIsNotHandedTheHeadAgain(t *testing.T) {
 	if _, body := oneFixerLaneClaim(t, s, oneFixerWorker, oneFixerPR); body["status"] != "not_in_lane" || body["withheld_reason"] != filterReworkCannotPush {
 		t.Fatalf("reporter's claim = %v, want not_in_lane/%s", body, filterReworkCannotPush)
 	}
+	if got := s.simplePRFinding(simplePR(func(it *StageTrackerItem) { it.Author = laneReworkAuthor }), claims); got != "" {
+		t.Fatalf("finding = %q, want the owner not asked while another worker may take it", got)
+	}
 	if msg, filtered := hub.selectLaneReworkTask(author, laneReworkLate); msg == nil || msg.Number != oneFixerPR {
-		t.Fatalf("author's relay with no role got %+v (filtered %v), want #%d", msg, filtered, oneFixerPR)
+		t.Fatalf("author's relay got %+v (filtered %v), want #%d", msg, filtered, oneFixerPR)
+	}
+}
+
+// Another login that never reported is granted the head its reporter is refused
+// (hivecommons/hive#28233).
+func TestNotWritableHeadGoesToAnotherWorker(t *testing.T) {
+	s, hub := laneReworkTestServer(t, nil)
+	simpleMode(s, true)
+	if !s.clankerLaneClaims().recordNoWork(oneFixerRepo, oneFixerPR, clankerLaneNoWork{Outcome: clankerLaneOutcomeNotWritable,
+		Holder: laneClaimHolder(oneFixerFarm, oneFixerWorker), HeadSHA: "aaa"}) {
+		t.Fatal("not recorded")
+	}
+	laneReworkScanner(hub, laneReworkAuthor) // connected, so nobody is asked
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", laneReworkOther,
+		map[string]any{"role": "scanner", "repo": oneFixerRepo, "number": oneFixerPR, "instance": "other-w1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("another login's claim = %d %s, want it granted", rec.Code, rec.Body.String())
+	}
+}
+
+// The board keeps the lane's no-progress line in the simple workflow.
+func TestNoProgressLineStaysInTheSimpleWorkflow(t *testing.T) {
+	s := noProgressFixtureServer(t)
+	simpleMode(s, true)
+	claims := s.clankerLaneClaims()
+	noProgressTurn(t, claims, "clubanderson#farm-1", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	noProgressTurn(t, claims, "clubanderson#farm-2", noProgressFixtureHead, clankerLaneOutcomeCompleted, "")
+	row := noProgressFixtureRow(true)
+	row.Adoption = &StageTrackerAdoption{Text: "author-owned"}
+	s.stageTrackerApplyLaneNoProgress(&row)
+	if row.Adoption.LaneNoProgress == "" {
+		t.Fatal("the row lost its no-progress line")
 	}
 }
 
@@ -127,8 +166,13 @@ func TestNotWritableHeadWithSpentTurnsIsOfferedToNobody(t *testing.T) {
 func TestNotWritableReportsAccumulate(t *testing.T) {
 	_, s, _ := reworkHub(t)
 	claims := s.clankerLaneClaims()
-	for _, holder := range []string{"farm#w1", "other#w1"} {
-		if !claims.recordNoWork("org/r", 7, clankerLaneNoWork{Outcome: clankerLaneOutcomeNotWritable, Holder: holder, HeadSHA: "abc"}) {
+	for _, rec := range []clankerLaneNoWork{
+		{Outcome: clankerLaneOutcomeNotWritable, Holder: "farm#w1"},
+		{Outcome: clankerLaneOutcomeNoWorkNeeded, Holder: "third#w1"}, // a different report in between
+		{Outcome: clankerLaneOutcomeNotWritable, Holder: "other#w1"},
+	} {
+		rec.HeadSHA = "abc"
+		if !claims.recordNoWork("org/r", 7, rec) {
 			t.Fatal("not recorded")
 		}
 	}

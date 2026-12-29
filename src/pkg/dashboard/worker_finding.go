@@ -344,13 +344,20 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 	return map[string]any{"outcome": outcome, "withheld": true}
 }
 
+// cannotPushLogins are the logins that reported "may not push" on this head.
+func (rec clankerLaneNoWork) cannotPushLogins() []string {
+	logins := slices.Clone(rec.EarlierCannotPush)
+	if login := laneClaimHolderLogin(rec.Holder); rec.Outcome == clankerLaneOutcomeNotWritable && login != "" {
+		logins = append(logins, login)
+	}
+	return logins
+}
+
 // reportedCannotPush reports that login itself reported "may not push" on this
 // head.
 func (rec clankerLaneNoWork) reportedCannotPush(login string) bool {
 	login = strings.TrimSpace(login)
-	return rec.Outcome == clankerLaneOutcomeNotWritable && login != "" &&
-		(strings.EqualFold(laneClaimHolderLogin(rec.Holder), login) ||
-			slices.ContainsFunc(rec.EarlierCannotPush, func(l string) bool { return strings.EqualFold(l, login) }))
+	return login != "" && slices.ContainsFunc(rec.cannotPushLogins(), func(l string) bool { return strings.EqualFold(l, login) })
 }
 
 // notWritableByAnother reports a "may not push" report made by workers of other
@@ -364,6 +371,7 @@ func notWritableByAnother(rec clankerLaneNoWork, login string) bool {
 
 // ownCannotPushRefusal is why login is refused repo#number at head: it reported
 // itself that it cannot push it. "" when it did not, or the report was lifted.
+// An empty head asks whatever head the report was made on.
 func (s *Server) ownCannotPushRefusal(repo string, number int, head, login string) string {
 	claims := s.clankerLaneClaims()
 	if claims == nil {
@@ -424,11 +432,11 @@ func (s *Server) simplePRFindingText(it StageTrackerItem, claims *clankerLaneCla
 		return finding
 	}
 	if rec, ok := s.standingNoWork(claims, it.Repo, it.Number, it.Head); ok {
-		// The author's relay can push what the reporter could not, so it is
-		// offered the fix and nobody is asked while it can take it
-		// (hivecommons/hive#27988). The limit on turns below still holds
-		// (hivecommons/hive#28233).
-		if !notWritableByAnother(rec, it.Author) || !s.contributeHub.fixAuthorCanTake(it.Author, s.canonicalLaneRepo(it.Repo), it.Number, time.Now()) {
+		// The report says nothing about any other login, so while the
+		// author's relay is connected the head stays on offer to every worker
+		// but the reporters, and nobody is asked (hivecommons/hive#27988).
+		// The limit on turns below still holds (hivecommons/hive#28233).
+		if !notWritableByAnother(rec, it.Author) || !s.contributeHub.fixHolderLiveAt(time.Now(), it.Author) {
 			return rec.finding(stageTrackerReworkDefects(it).Conflicting, it.BaseRef)
 		}
 	}

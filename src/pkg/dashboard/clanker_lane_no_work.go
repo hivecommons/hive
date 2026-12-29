@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -198,11 +197,12 @@ func (st *clankerLaneClaimStore) recordNoWork(repo string, number int, rec clank
 	if prev, ok := st.noWork[key]; ok && strings.EqualFold(prev.HeadSHA, rec.HeadSHA) && (prev.BaseOfferSpent || !prev.BaseOfferedAt.IsZero()) {
 		rec.BaseOfferSpent = true
 	}
-	if prev, ok := st.noWork[key]; ok && strings.EqualFold(prev.HeadSHA, rec.HeadSHA) &&
-		prev.Outcome == clankerLaneOutcomeNotWritable && rec.Outcome == clankerLaneOutcomeNotWritable {
+	if prev, ok := st.noWork[key]; ok && strings.EqualFold(prev.HeadSHA, rec.HeadSHA) {
+		// Kept across a different report in between, so a login that said it
+		// cannot push is not forgotten on the same head.
 		rec.TurnsSpent = prev.TurnsSpent
-		for _, login := range append(slices.Clone(prev.EarlierCannotPush), laneClaimHolderLogin(prev.Holder)) {
-			if login != "" && !rec.reportedCannotPush(login) {
+		for _, login := range prev.cannotPushLogins() {
+			if !rec.reportedCannotPush(login) {
 				rec.EarlierCannotPush = append(rec.EarlierCannotPush, login)
 			}
 		}

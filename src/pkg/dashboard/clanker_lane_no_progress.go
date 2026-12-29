@@ -266,10 +266,7 @@ func stageTrackerLaneNoProgressText(rec clankerLaneNoProgress) string {
 // promises exactly that). The lane and the row read the same record, so a
 // withheld no_progress row and a silent board cannot coexist.
 func (s *Server) stageTrackerApplyLaneNoProgress(it *StageTrackerItem) {
-	// The simple workflow's lane does not read this count: a row it still
-	// offers must not say the lane stopped offering it
-	// (hivecommons/hive#28233).
-	if s == nil || it == nil || it.Kind != "pr" || s.simpleWorkflow() {
+	if s == nil || it == nil || it.Kind != "pr" {
 		return
 	}
 	if !(stageTrackerAuthorOwnedLaneStage(it.Stage) && s.authorOwnedReworkItem(*it)) && !s.hiveAuthoredLaneRow(*it) {

@@ -185,90 +185,6 @@ func (h *ContributeWSHub) laneReworkRole(c *ContributorConnection) string {
 	return role
 }
 
-// rolelessReworkRelay reports a relay that takes fix-pr tasks and names no
-// agent role. It reads no lane, and under the simple workflow is handed only
-// its own pull requests that another login reported it cannot push
-// (hivecommons/hive#28233).
-func (h *ContributeWSHub) rolelessReworkRelay(c *ContributorConnection) bool {
-	return c != nil && c.profile != nil && !c.clankerAgent && relaySupportsFixPR(c) &&
-		normalizeAgentRole(c.role) == ""
-}
-
-// fixAuthorCanTake reports whether a relay of author is connected that lane
-// rework on repo#number can be handed to. A heartbeat alone is not enough: the
-// owner is not asked only while the pull request is really offered
-// (hivecommons/hive#28233).
-func (h *ContributeWSHub) fixAuthorCanTake(author, repo string, number int, now time.Time) bool {
-	if !h.fixHolderLiveAt(now, author) || !h.relayLaneReworkEnabled() {
-		return false
-	}
-	conns, _ := h.liveConnectionsFor(author, now)
-	for _, c := range conns {
-		if h.laneReworkRole(c) == "" && !h.rolelessReworkRelay(c) {
-			continue
-		}
-		if !laneReworkRepoInScope(h.server.deps.Config, acknowledgedRepoScope(c), repo) {
-			continue
-		}
-		if relayLacksOwnGitHubCredential(c) && h.fixRepoOnGitHub(repo) {
-			// It takes the fix only lent a key (hivecommons/hive#26397).
-			switch h.fixLentPushRefusal(c, repo, number, now) {
-			case "", "no-facts", "waiting-for-pusher":
-			default:
-				continue
-			}
-		}
-		return true
-	}
-	return false
-}
-
-// ownCannotPushReworkRows are the lane rework rows of login's own pull
-// requests that another login reported it cannot push.
-func (h *ContributeWSHub) ownCannotPushReworkRows(login string, now time.Time) []clankerRoleWorkItem {
-	s := h.server
-	claims := s.clankerLaneClaims()
-	// The tracker is read only while such a report stands somewhere.
-	if claims == nil || !claims.hasCannotPushReport() {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), laneReworkSnapshotWait)
-	defer cancel()
-	tracker, ok := s.contributeTrackerItems(ctx)
-	var own []StageTrackerItem
-	for _, it := range tracker {
-		if it.Kind != "pr" || !strings.EqualFold(it.Author, login) {
-			continue
-		}
-		if rec, held := s.standingNoWork(claims, it.Repo, it.Number, it.Head); held && notWritableByAnother(rec, login) {
-			own = append(own, it)
-		}
-	}
-	rows, _ := s.authorOwnedReworkLaneItems(own, ok, "", map[string]bool{}, now)
-	// A row with no role has no claim of its own: any role's fix claim holds it.
-	live := claims.liveFixClaims()
-	for i := range rows {
-		if claim, held := laneFixClaimOn(live, rows[i].Repo, rows[i].Number); held {
-			rows[i].ClaimedBy, rows[i].ClaimExpiresAt = claim.Holder, laneClaimWireTime(claim.ExpiresAt)
-		}
-	}
-	s.markResidentFixerHolders(rows)
-	return rows
-}
-
-// hasCannotPushReport reports whether any "may not push" report stands.
-func (st *clankerLaneClaimStore) hasCannotPushReport() bool {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.refreshIfChangedLocked()
-	for _, rec := range st.noWork {
-		if rec.Outcome == clankerLaneOutcomeNotWritable {
-			return true
-		}
-	}
-	return false
-}
-
 // selectLaneReworkTask hands c one lane rework row as a fix-pr task, or
 // returns nil with the count of rows it was not handed, by reason.
 func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now time.Time) (*WSMessage, map[string]int) {
@@ -276,7 +192,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		return nil, nil
 	}
 	role := h.laneReworkRole(c)
-	if role == "" && !(h.rolelessReworkRelay(c) && h.simpleWorkflow()) {
+	if role == "" {
 		return nil, nil
 	}
 	// A contributor out of provider quota is offered nothing until it is
@@ -302,31 +218,25 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		}
 	}
 
-	var items []clankerRoleWorkItem
-	if role == "" {
-		items = h.ownCannotPushReworkRows(login, now)
-	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), laneReworkSnapshotWait)
-		snap, ok := s.issueLaneSnapshot(ctx, role)
-		cancel()
-		if !ok {
-			return nil, filtered
-		}
-		// ORDER: the rows are walked in the lane's own offer order and never in
-		// an order of this file's own. clankerUnclaimedLane builds that order for
-		// the REST lane and applies the shared priority arrangement to it
-		// (arrangeLanePriority, hivecommons/hive#26224: a counted star, a listed
-		// end user's item, a high-priority label, then the operator pin and
-		// oldest first, with its ordinary-item guard), so a relay and a lane
-		// worker are offered rework in one priority order.
-		var laneWithheld []clankerRoleWorkWithheld
-		items, laneWithheld = s.issueLanePage(snap, role, 0)
-		// Rework the lane withholds because the hive's own fixer is on the head
-		// is rework this relay was not handed: the idle answer names it
-		// (hivecommons/hive#26253).
-		if n := residentFixerWithheldRows(laneWithheld); n > 0 {
-			filtered[filterReworkResidentFixer] += n
-		}
+	ctx, cancel := context.WithTimeout(context.Background(), laneReworkSnapshotWait)
+	snap, ok := s.issueLaneSnapshot(ctx, role)
+	cancel()
+	if !ok {
+		return nil, filtered
+	}
+	// ORDER: the rows are walked in the lane's own offer order and never in
+	// an order of this file's own. clankerUnclaimedLane builds that order for
+	// the REST lane and applies the shared priority arrangement to it
+	// (arrangeLanePriority, hivecommons/hive#26224: a counted star, a listed
+	// end user's item, a high-priority label, then the operator pin and
+	// oldest first, with its ordinary-item guard), so a relay and a lane
+	// worker are offered rework in one priority order.
+	items, laneWithheld := s.issueLanePage(snap, role, 0)
+	// Rework the lane withholds because the hive's own fixer is on the head
+	// is rework this relay was not handed: the idle answer names it
+	// (hivecommons/hive#26253).
+	if n := residentFixerWithheldRows(laneWithheld); n > 0 {
+		filtered[filterReworkResidentFixer] += n
 	}
 
 	inQueue := map[string]bool{}

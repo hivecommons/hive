@@ -679,12 +679,12 @@ offers, in ONE order:
   once. A new head, or a release that reports a pushed head, starts from
   zero; an `abandoned` turn is never counted; the count is kept in the
   durable claim ledger, so a restart does not re-offer the head, and a record
-  lapses after seven days. Except under the
-  [simple workflow](simple-workflow.md#when-a-worker-cannot-act), whose lane
-  does not read this count, the tracker row says so too:
+  lapses after seven days. The tracker row says so too:
   `adoption.pool_offered` turns false and `adoption.lane_no_progress` (also
   appended to `adoption.text`) names the turns spent and that a person
-  decides.
+  decides. The simple workflow's lane counts turns per head instead
+  ([When a worker cannot act](simple-workflow.md#when-a-worker-cannot-act)), so
+  there the line can stand while other workers are still offered the head.
   External contributors' PRs are never offered here: they stay on the nudge
   path's comment-only route and behind an explicit operator Adopt, and the
   lane reports them withheld (`fixing_human_author`) rather than handing a
@@ -786,7 +786,7 @@ hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
 - `outcome: "not_writable"` with a one-line `reason`: the pull request still
   needs a push, and this worker may not push to its branch. It is withheld until
   its head moves, as `pr_no_work_needed`. Under the simple workflow, while the
-  author's own relay is connected and can be handed the fix, the report binds its
+  author's own relay is connected, the report binds its
   reporter only: that login is not offered or granted the head again, others
   that can push are, and the limit on turns that move nothing still applies
   ([#28233](https://github.com/hivecommons/hive/issues/28233)).
@@ -1901,10 +1901,7 @@ ordinary `fix-pr` task at that `ready`. What decides:
   a fork that allows maintainer edits), or one the hive lends a push key under
   `hub.contribute_fix_lent_push`. The relay needs the role (and, for a Clanker,
   the grant) and the repository inside its acknowledged scope. No other
-  credential is involved. A relay with no role is offered one kind of
-  row only, under the simple workflow: its own contributor's pull request that
-  another login reported `not_writable`
-  ([#28233](https://github.com/hivecommons/hive/issues/28233)).
+  credential is involved.
 - **Whose rework it is.** With `contribute.rework_takeover` on (the default)
   the PR's author keeps no monopoly: another contributor's relay takes the
   rework over, adds its own signed-off commits on top of the author's (the
