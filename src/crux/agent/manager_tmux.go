@@ -302,7 +302,9 @@ func validateTmuxKillSessionArgs(args []string) error {
 }
 
 func (m *Manager) ensureTmuxSession(agent *AgentProcess) error {
-	if m.tmuxSessionExistsForAgent(agent) {
+	// A check that could not run falls through to new-session: tmux refuses a
+	// duplicate, so its answer settles whether the session is there.
+	if exists, err := m.tmuxSessionExistsForAgent(agent); err == nil && exists {
 		m.applyResourceLimits(agent)
 		return nil
 	}
@@ -434,9 +436,11 @@ func (m *Manager) ensureTmuxSession(agent *AgentProcess) error {
 // pass for the wrong reason. Tests that need to assert WHETHER the probe was
 // consulted — SessionMissing's early returns exist precisely so it is not —
 // replace this and observe the calls.
-var tmuxSessionExists = func(m *Manager, agent *AgentProcess) bool {
-	exists, _ := probeTmuxSession(context.Background(), m, agent)
-	return exists
+//
+// A non-nil error means the check could not run, not that the session is
+// missing; see probeTmuxSession.
+var tmuxSessionExists = func(m *Manager, agent *AgentProcess) (bool, error) {
+	return probeTmuxSession(context.Background(), m, agent)
 }
 
 // tmuxSessionProbe is the ctx-bounded has-session probe the watchdog's
@@ -444,10 +448,11 @@ var tmuxSessionExists = func(m *Manager, agent *AgentProcess) bool {
 // solely as a TEST SEAM; production never assigns it.
 var tmuxSessionProbe = probeTmuxSession
 
-// probeTmuxSession runs `tmux has-session` under ctx. err is non-nil only when
-// ctx ended the probe (deadline or cancellation) — the session's existence is
-// then unknown, which callers must not read as "no session". Every other
-// failure keeps tmuxSessionExists's historical answer: false.
+// probeTmuxSession runs `tmux has-session` under ctx. Only tmux's own "no such
+// session" or "no server" answer returns false with a nil error. Any other
+// failure (ctx ended the probe, the host could not start the process, tmux
+// refused the socket) returns an error: the session's existence is then
+// unknown, which callers must not read as "no session" (#28115).
 func probeTmuxSession(ctx context.Context, m *Manager, agent *AgentProcess) (bool, error) {
 	cmd := m.tmuxCmdContext(ctx, agent, "has-session", "-t", agent.tmuxSession)
 	output, err := cmd.CombinedOutput()
@@ -474,7 +479,10 @@ func probeTmuxSession(ctx context.Context, m *Manager, agent *AgentProcess) (boo
 			"error", err,
 			"stderr", stderr)
 	}
-	return false, nil
+	if stderr != "" {
+		return false, fmt.Errorf("tmux has-session: %w: %s", err, stderr)
+	}
+	return false, fmt.Errorf("tmux has-session: %w", err)
 }
 
 // tmuxStderrMeansNoSession reports whether has-session stderr is tmux's normal
@@ -488,7 +496,7 @@ func tmuxStderrMeansNoSession(stderr string) bool {
 				strings.Contains(stderr, "Connection refused")))
 }
 
-func (m *Manager) tmuxSessionExistsForAgent(agent *AgentProcess) bool {
+func (m *Manager) tmuxSessionExistsForAgent(agent *AgentProcess) (bool, error) {
 	return tmuxSessionExists(m, agent)
 }
 
@@ -744,9 +752,9 @@ func (t tmuxTerminal) SleepDuringPromptDismiss(d time.Duration) {
 // every session is alive — the exact false reading that has sent live
 // diagnosis down the wrong path.
 //
-// The probe is bounded by sessionMissingProbeTimeout. A probe the deadline
-// ended proves nothing about the session, and the hub turns true into an
-// operator alert, so an unanswered probe reads as not missing.
+// The probe is bounded by sessionMissingProbeTimeout. A probe that timed out or
+// could not run proves nothing about the session, and the hub turns true into
+// an operator alert, so an unanswered probe reads as not missing.
 func (m *Manager) SessionMissing(name string) bool {
 	m.mu.RLock()
 	agent, ok := m.agents[name]
@@ -763,7 +771,7 @@ func (m *Manager) SessionMissing(name string) bool {
 	exists, err := tmuxSessionProbe(ctx, m, agent)
 	if err != nil {
 		if m.logger != nil {
-			m.logger.Debug("tmux has-session did not answer in time; not reporting the session missing",
+			m.logger.Debug("tmux has-session gave no answer; not reporting the session missing",
 				"name", name, "timeout", sessionMissingProbeTimeout.String(), "error", err)
 		}
 		return false

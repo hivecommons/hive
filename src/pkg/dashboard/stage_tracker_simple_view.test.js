@@ -213,7 +213,7 @@ test('a merge train is one header line over members with no pill', () => {
 // tickets, some of them for pull requests that left.
 function refreshTrain(owner, waiting, stages, train, modes) {
   const app = load({ stageTrackerAdoptOrphanPRs: items => items, stageTrackerLinkedSorted: () => [], stageTrackerTrainAccentClass: () => '', stageTrackerPreparationAge: () => '4m' });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-preparation.js'), 'utf8'), app);
+  for (const f of ['tracker-preparation.js', 'tracker-health.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js', f), 'utf8'), app);
   const open = [owner].concat(waiting).filter(t => t && t.state !== 'inactive');
   const items = open.map(t => Object.assign({}, noisy, { number: t.number, head: 'h' + t.number, simple: Object.assign({ stage: 'Merge queue', needs_decision: false }, (stages || {})[t.number]) }));
   const ticket = t => ({ number: t.number, state: t.state || 'current', head_sha: 'h' + t.number, refreshing: !!t.refreshing });
@@ -259,9 +259,48 @@ test('a ticket still in CI is not drawn in the train, and the header counts the 
 });
 
 test('a front being re-checked is not called the front: the header says so and names the ready one after it', () => {
-  const seen = refreshTrain({ number: 27852, refreshing: true }, [{ number: 27860 }], { 27852: { fact: 'CI re-running on latest v6 (41 of 77 checks done)' } }, [27852, 27860]);
+  const seen = refreshTrain({ number: 27852, refreshing: true }, [{ number: 27860 }], { 27852: { stage: 'CI', fact: '41/77' } }, [27852, 27860]);
   assert.deepEqual(seen.head, ['Merge train · one at a time · 2 PRs · #27852 re-checked before it merges · next #27860']);
   assert.match(seen.detailed, /2 PRs · #27852 re-checked before it merges · next #27860$/);
+});
+
+// The live report: rows that carry the one rule's answer (simple.outcome) read
+// a bare "Merge queue"; their place stood only in the hover.
+test('a queued row that carries the one rule\'s answer shows its place in the header\'s order', () => {
+  const t = n => ({ number: n }), nums = [28098, 28126, 28118, 28131, 28140];
+  const outcome = { state: 'moving', line: 'In the merge queue: it is ready', step: 'merge' };
+  const slot = { fact: 'waits for merge train slot', outcome };
+  const stages = front => Object.assign(Object.fromEntries(nums.map(n => [n, slot])), front);
+  const queued = refreshTrain(t(28098), nums.slice(1).map(t), stages(), nums);
+  assert.deepEqual(queued.head, ['Merge train · one at a time · 5 PRs · front #28098']);
+  assert.deepEqual(queued.rows, nums.map((n, i) => [n, 'Merge queue · ' + ['1st', '2nd', '3rd', '4th', '5th'][i]]));
+  // The front is back in CI after its base refresh: the others keep their numbers.
+  const again = refreshTrain({ number: 28098, refreshing: true }, nums.slice(1).map(t), stages({ 28098: { stage: 'CI', fact: '99/106', outcome } }), nums);
+  assert.deepEqual(again.head, ['Merge train · one at a time · 5 PRs · #28098 re-checked before it merges · next #28126']);
+  assert.deepEqual(again.rows, [[28098, 'CI · 99/106']].concat(queued.rows.slice(1)));
+  // A pull request in no train keeps its words.
+  assert.deepEqual(refreshTrain(t(28098), [], stages(), [28098]).rows, [[28098, 'Merge queue · waiting its turn']]);
+});
+
+test('a queued row that carries the one rule\'s answer says what stands before its merge, the first that applies', () => {
+  const app = load();
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
+  const outcome = { state: 'moving', line: 'In the merge queue: it is ready', step: 'merge' };
+  const words = (fact, over) => lit(row(app, { stage: 'Merge queue', needs_decision: false, fact, outcome }, Object.assign({ stage: 80 }, over)))[0];
+  const train = { merge_train: { id: 't', position: 2, size: 5, front: 6 } }, soaking = { stage: 95, soak_remaining_seconds: 240 };
+  const batch = 'testing in batch', slot = 'waits for merge train slot';
+  // Each word alone.
+  assert.equal(words(batch), 'Merge queue · testing in batch');
+  assert.equal(words('', soaking), 'Soaking · 4m left');
+  assert.equal(words('', train), 'Merge queue · 2nd');
+  assert.equal(words(slot), 'Merge queue · waiting its turn');
+  assert.equal(words(''), 'Merge queue');
+  // Two at once: under test now, then the soak, then the place, then the wait.
+  assert.equal(words(batch, Object.assign({}, soaking, train)), 'Merge queue · testing in batch');
+  assert.equal(words('', Object.assign({}, soaking, train)), 'Soaking · 4m left');
+  assert.equal(words(slot, train), 'Merge queue · 2nd');
+  // A soak that is over says the place again.
+  assert.equal(words('', Object.assign({ }, train, { stage: 95 })), 'Merge queue · 2nd');
 });
 
 // The live report: the first member was drawn under its issue, which has no
@@ -291,13 +330,13 @@ test('held CI reads "CI · held" and asks with its own button and the facts; wit
   assert.ok(!bare.includes('Why you:'), 'never a why line with nothing to press');
 });
 
-test('the front the hive just updated says its CI is running once more', () => {
+test('a finished review reads "Review · passed", asked or not', () => {
   const app = load({ stageTrackerOrdinal: n => n + 'th' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
-  const why = 'The hive is bringing it up to date with v6. Its checks run once more, and then it merges.';
-  const label = app.stageTrackerQuietLabel({ stage: 'Merge queue', fact: 'CI re-running on latest v6 (41 of 77 checks done)', why, outcome: { state: 'moving', line: 'Waiting: CI is running' } }, 1);
-  assert.equal(label.words, 'Merge queue · CI re-running on latest v6 (41 of 77 checks done)');
-  assert.equal(label.reasons[0], why);
+  const words = (stage, fact) => app.stageTrackerQuietLabel({ stage, fact, outcome: { state: 'moving', line: 'x' } }).words;
+  assert.equal(words('Review', 'passed'), 'Review · passed');
+  assert.equal(words('Review', '4/5'), 'Review · 4/5');
+  assert.equal(words('CI', '99/106'), 'CI · 99/106');
 });
 
 test('a train the lane orders names its first listed member', () => {

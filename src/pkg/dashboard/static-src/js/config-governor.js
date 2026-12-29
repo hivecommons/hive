@@ -341,6 +341,7 @@
         const data = await res.json();
         _configState.data.general_advanced = data;
         input.value = data.description || '';
+        if (typeof hiveDescriptionSaved === 'function') hiveDescriptionSaved(input.value);
         showToast(value ? 'Description saved' : 'Description removed');
       } catch (err) {
         if (errEl) { errEl.textContent = err.message; errEl.hidden = false; }

@@ -637,6 +637,9 @@ type Client struct {
 	// reviewVerdictHook is told when the relay records a verdict bound to a
 	// review dispatch (review_verdict_hook.go).
 	reviewVerdictHook atomic.Pointer[ReviewVerdictHook]
+	// reviewSettledHook is told when the last verdict a head owes was
+	// recorded, whoever wrote it (review_verdict_hook.go).
+	reviewSettledHook atomic.Pointer[ReviewVerdictHook]
 	// mergeAuthz gates merge requests from the merge-request watcher against the
 	// per-agent ACMM merge-policy (CanMerge) + forge-resistance AND the merge
 	// TARGET (pinned SHA + governor merge-eligible membership; see
@@ -4684,10 +4687,15 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	// setting went off, the lanes stopped, the hive restarted and has not
 	// passed yet) is taken off first, so an approval always frees the pull
 	// request for the merger that will actually land it.
+	//
+	// A member of the train that is open now is in line without the label:
+	// the hive may not label every pull request it may merge
+	// (hivecommons/hive#28243).
 	labels := []string{label}
 	inLine := issueHasLabel(labelNames(pr.Labels), TrainTideHoldLabel)
+	_, riding := c.TrainHold(full, number)
 	switch {
-	case inLine && c.TrainLandsBase(full, pr.GetBase().GetRef()):
+	case (inLine || riding) && c.TrainLandsBase(full, pr.GetBase().GetRef()):
 		res.LandsWithTrain = true
 	case inLine:
 		if err := c.RemoveLabelsFresh(ctx, full, number, TrainTideHoldLabel); err != nil { // writeback:solicited the approver's own approval of this pull request; the label is the hive's own

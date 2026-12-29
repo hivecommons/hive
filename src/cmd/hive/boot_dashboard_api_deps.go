@@ -42,7 +42,10 @@ const githubAppDiscoveryInterval = 5 * time.Minute
 // githubAppSelfHealInterval paces both coverage checks and banner healing.
 const githubAppSelfHealInterval = 2 * time.Minute
 
-func defaultBootDashboardAPIDeps() bootDashboardAPIDeps {
+// defaultBootDashboardAPIDeps takes the daemon's logger so the two tick
+// loops it starts are named and panic-attributed (#26055, extended to every
+// spawn path in #28086).
+func defaultBootDashboardAPIDeps(logger *slog.Logger) bootDashboardAPIDeps {
 	return bootDashboardAPIDeps{
 		classifyRepoCoverage: classifyGitHubAppRepoCoverage,
 		registerAPI:          func(srv *dashboard.Server, d *dashboard.Dependencies) { srv.RegisterAPI(d) },
@@ -50,10 +53,14 @@ func defaultBootDashboardAPIDeps() bootDashboardAPIDeps {
 			srv.SetForgeAppInventoryFn(fn)
 		},
 		startInstallDiscovery: func(ctx context.Context, tryDiscover func()) {
-			go runTickLoop(ctx, githubAppDiscoveryInterval, true, tryDiscover)
+			spawnBackgroundLoop(logger, "github-app-install-discovery", func() {
+				runTickLoop(ctx, githubAppDiscoveryInterval, true, tryDiscover)
+			})
 		},
 		startSelfHeal: func(ctx context.Context, heal func()) {
-			go runTickLoop(ctx, githubAppSelfHealInterval, false, heal)
+			spawnBackgroundLoop(logger, "github-app-self-heal", func() {
+				runTickLoop(ctx, githubAppSelfHealInterval, false, heal)
+			})
 		},
 	}
 }

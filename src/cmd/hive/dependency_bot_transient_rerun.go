@@ -121,14 +121,16 @@ func depBotTransientRerunFor(ledger dbrTransientLedger, repo string, pr github.P
 	if ledger == nil || pr.HeadSHA == "" {
 		return depBotTransientRerun{}
 	}
+	// Owed first: a re-run asked of the repository's own workflow is recorded
+	// and still owed until the failed checks have run again.
+	if pr.TransientCITriaged && ledger.TransientRerunOwed(repo, pr.Number, pr.HeadSHA) {
+		return depBotTransientRerun{State: depBotRerunOwed}
+	}
 	if spent, skipped := ledger.TransientRerunOutcome(repo, pr.Number, pr.HeadSHA); spent {
 		if skipped == "" {
 			return depBotTransientRerun{State: depBotRerunDone}
 		}
 		return depBotTransientRerun{State: depBotRerunNotRun, Skipped: skipped}
-	}
-	if pr.TransientCITriaged && ledger.TransientRerunOwed(repo, pr.Number, pr.HeadSHA) {
-		return depBotTransientRerun{State: depBotRerunOwed}
 	}
 	return depBotTransientRerun{}
 }

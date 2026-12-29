@@ -1233,10 +1233,13 @@ func (b *boot) wireBootClosures() {
 			Config: b.cfg,
 			// The delegated-decision PR context asks the same grace-aware
 			// owner question as the stage-label policy (hivecommons/hive#25018).
-			OwnerLogin:        dashboardOwnerLogin(b.cfg),
-			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
-			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
-			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
+			OwnerLogin: dashboardOwnerLogin(b.cfg),
+			// The board asks the merge lanes' own rule who is trusted, so it
+			// never calls a trusted author an outsider (hivecommons/hive#28236).
+			MergeLaneTrustsAuthor: mergeLaneTrustsAuthorFunc(b.cfg, b.currentGitHubClient),
+			WorkflowStore:         wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
+			SkinLibrary:           skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
+			WorkflowRepoFiles:     workflowRepoFiles(func() *github.Client { return b.ghClient }),
 			WorkflowItemSnapshot: func(ctx context.Context, repo string, number int) (github.WorkflowItemSnapshot, error) {
 				return b.ghClient.WorkflowItemSnapshot(ctx, repo, number)
 			},
@@ -2261,7 +2264,7 @@ func (b *boot) appBotUserIDResolver() func() int64 {
 // bootAgents constructs the agent manager and everything that hangs off it
 // before any agent launches: shutdown archive hook, resolvers, token and
 // credential loops, the agent-facing GitHub request relays, and mint.
-func (b *boot) bootAgents() { b.bootAgentsWith(defaultBootAgentsDeps()) }
+func (b *boot) bootAgents() { b.bootAgentsWith(defaultBootAgentsDeps(b.logger)) }
 
 // bootAgentsWith is bootAgents with its long-lived effects injected; see
 // bootAgentsDeps. The request relays are armed AFTER every setter on the
@@ -2331,7 +2334,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		// keep the crux_runtime_unavailable condition in step with the
 		// socket. The callback endpoint is up first so a child's first
 		// capability call lands.
-		if b.cruxSupervision = newCruxRuntimeSupervision(rtCfg, b.agentMgr, b.logger); b.cruxSupervision != nil {
+		if b.cruxSupervision = newCruxRuntimeSupervision(rtCfg, b.cfg.EffectiveOTel(), b.agentMgr, b.logger); b.cruxSupervision != nil {
 			deps.superviseRuntime(b.ctx, b.cruxSupervision)
 		}
 	}
@@ -2575,6 +2578,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		ReviewVerdictHold:       reviewVerdictHoldFunc(b.logger),
 		RecordReviewHoldRelease: reviewHoldReleaseRecorder(b.logger),
 		SweepTrigger:            b.sweepTrigger,
+		VerdictTrigger:          b.verdictTrigger,
 		MergeQueueBases:         hiveMergeQueueBases,
 		SelfSatisfyAudit:        selfSatisfyAuditFunc(func() *dashboard.Server { return b.dashSrv }),
 	}
@@ -3410,7 +3414,7 @@ func (b *boot) bootStores() {
 // bootCollectors starts the token, metrics, fleet-stats, activity and
 // repo-cost collectors, defines refreshDashboard, and restores the cached
 // actionable result into b.lastActionable.
-func (b *boot) bootCollectors() { b.bootCollectorsWith(defaultBootCollectorsDeps()) }
+func (b *boot) bootCollectors() { b.bootCollectorsWith(defaultBootCollectorsDeps(b.logger)) }
 
 // bootCollectorsWith is bootCollectors with its goroutines, PVC persistence,
 // and GitHub lookups injected; see bootCollectorsDeps.
@@ -3617,6 +3621,9 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 		b.dashSrv.UpdateStatusIfFresh(payload, buildEpoch)
 	}
 
+	if deps.savedBoardPath != "" {
+		b.dashSrv.EnableStageTrackerSavedBoard(deps.savedBoardPath)
+	}
 	if data, err := deps.readLastActionable(); err == nil {
 		var cached github.ActionableResult
 		if err := json.Unmarshal(data, &cached); err == nil {
@@ -3640,7 +3647,7 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 // bootKnowledge builds the knowledge API, connects vaults, git and document
 // sources, starts the bead synthesizer, promotion scheduler and graph store,
 // loads nous state, and resumes or parks the brainstorm inception.
-func (b *boot) bootKnowledge() { b.bootKnowledgeWith(defaultBootKnowledgeDeps()) }
+func (b *boot) bootKnowledge() { b.bootKnowledgeWith(defaultBootKnowledgeDeps(b.logger)) }
 
 // bootKnowledgeWith is bootKnowledge with its disk and goroutine effects
 // injected; see bootKnowledgeDeps.
@@ -4223,7 +4230,7 @@ func (b *boot) bootDashboardAPI() {
 		default:
 		}
 	})
-	b.bootDashboardAPIWith(defaultBootDashboardAPIDeps())
+	b.bootDashboardAPIWith(defaultBootDashboardAPIDeps(b.logger))
 }
 
 // bootDashboardAPIWith is bootDashboardAPI with its long-lived effects
@@ -4627,7 +4634,7 @@ func (b *boot) bootPoliciesWith(deps bootPoliciesDeps) {
 // pause persistence, the prompt and audit sinks, compiles the operator's
 // hooks, installs the hook emitters, registers GHE hosts with the proxy
 // allowlist and sets the dashboard's auth providers.
-func (b *boot) bootWatchers() { b.bootWatchersWith(defaultBootWatchersDeps()) }
+func (b *boot) bootWatchers() { b.bootWatchersWith(defaultBootWatchersDeps(b.logger)) }
 
 func syncForgeCredentialEnv(cfg *config.Config) {
 	cruxconfig.AddExtraCredentialEnvVars(slices.Concat(
@@ -5803,6 +5810,9 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 	// is defined by bootCollectors, which runs before this phase.
 	if b.refreshDashboard != nil {
 		deps.spawn("startup-status-refresh", b.refreshDashboard)
+		// Rows the saved board has nothing current for are read now, not
+		// with the first listing (hivecommons/hive#28006).
+		deps.spawn("restart-board-refresh", func() { b.dashSrv.RunStageTrackerRestartRefresh(b.ctx) })
 	}
 	deps.spawn("agent-launch", func() {
 		agentIndex := 0
