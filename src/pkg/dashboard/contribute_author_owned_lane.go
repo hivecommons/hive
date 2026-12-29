@@ -340,6 +340,9 @@ func stageTrackerReworkHoldDetail(it StageTrackerItem, hold string) string {
 // role, with the role-agnostic settlement test) so the caption cannot promise
 // a pickup a claim would refuse (hivecommons/hive#25844 review).
 func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
+	if _, carried := s.stackCarriedHold(it.Repo, it.Number, it.Head); carried {
+		return false
+	}
 	if s.simpleWorkflow() {
 		return s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()).admitted
 	}

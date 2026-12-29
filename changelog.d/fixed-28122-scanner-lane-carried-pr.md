@@ -1,0 +1,1 @@
+- A scanner worker on the role-work lane is no longer offered, or granted a claim on, a pull request that an open stack pull request carries at its current head; the refusal names the stack pull request ([#28122](https://github.com/hivecommons/hive/issues/28122)).
