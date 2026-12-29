@@ -16851,10 +16851,7 @@ const PR_REVIEW_EVERY_N = 5;
 // unreviewed.
 //
 // prsShippedSinceReview counts PRs this relay actually opened since the last
-// review cycle. It is the precondition, and it is what makes suggestion 4 of
-// the report ("skip the cycle when there is nothing to review") fall out for
-// free rather than needing another API call: a cycle now runs only when we know
-// from our own records that at least one PR exists to be reviewed.
+// review cycle. Only then do we check the status of our PRs for follow-up.
 //
 // Deliberately a COUNT, not a latch on the last completion: a PR shipped on
 // completion 3 is still worth reviewing when completion 5 is the one that
@@ -16863,16 +16860,77 @@ const PR_REVIEW_EVERY_N = 5;
 // starving it — the next multiple of PR_REVIEW_EVERY_N picks it up.
 let prsShippedSinceReview = 0;
 // The repos those PRs went to, most recent last. Used for the operator log line
-// and to give the synthetic task an honest `repo` field; the REVIEW itself is
-// account-scoped, because "which of my PRs have comments" is not a repo-scoped
-// question and scoping it to one repo is the bug.
+// and the synthetic task's `repo` field. Review spans all authorized repos.
 let reposShippedSinceReview = [];
 
-// relayOpenedPRs are the pull requests this relay opened since it started, by
-// URL. Several relays can run on one GitHub account, and each looks after its
-// own in the review cycle. A PR this relay only fixed is not here: the hive
-// hands out rework on it, and the relay that opened it has it in its own set.
+// #27812: a pane URL, even one confirmed by author and creation time, can
+// belong to a sibling relay. Keep the hub's best-effort task report separate
+// from the successful gh pr create results that authorize local review.
 const relayOpenedPRs = new Set();
+const reviewRecordDir = process.env.HIVE_RELAY_PR_DIR;
+let reviewRecordTask = null;
+
+function startReviewRecord(task) {
+  reviewRecordTask = null;
+  if (!reviewRecordDir || task.forge === 'forgejo' || task.kind === FIX_PR_KIND) return;
+  const file = path.join(reviewRecordDir, 'opened');
+  const temp = `${file}.${randomUUID()}`;
+  try {
+    // Replace, rather than truncate, so a late create from a revoked task
+    // cannot write into the next task's file through its already-open fd.
+    fs.writeFileSync(temp, '', { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temp, file);
+    reviewRecordTask = task;
+  } catch (e) {
+    try { fs.unlinkSync(temp); } catch (_) {}
+    console.warn(`Cannot record PRs for local review: ${e.message}`);
+  }
+}
+
+function takeReviewRecord(task) {
+  if (task !== reviewRecordTask) return [];
+  reviewRecordTask = null;
+  const file = path.join(reviewRecordDir, 'opened');
+  try {
+    const urls = fs.readFileSync(file, 'utf8').trim().split('\n');
+    fs.unlinkSync(file);
+    const prefix = `https://github.com/${task.repo}/pull/`;
+    const matching = urls.filter(url => url.startsWith(prefix) && /^\d+$/.test(url.slice(prefix.length)));
+    return [...new Set(matching)];
+  } catch (e) {
+    console.warn(`Cannot read PRs for local review: ${e.message}`);
+    return [];
+  }
+}
+
+// Limit the history in the prompt to PRs still worth following up on. A
+// partial listing or a failed read says nothing about a missing PR. Only
+// remove explicit closures, and never import URLs from the account listing.
+function pruneReviewPRs(openedPRs, authorized, login) {
+  const author = (login || '').trim() || '@me';
+  if (!isSafeAuthorLogin(author)) return;
+  const repos = new Set();
+  for (const url of openedPRs) {
+    const repo = url.split('/').slice(3, 5).join('/');
+    if (authorized.has(repo) && isSafeRepoName(repo)) repos.add(repo);
+  }
+  // Bound the whole refresh even when a session spans many repositories.
+  const deadline = Date.now() + 5000;
+  for (const repo of repos) {
+    const timeout = deadline - Date.now();
+    if (timeout <= 0) break;
+    try {
+      const raw = execFileSync('gh', ['pr', 'list', '--repo', repo, '--author', author,
+        '--state', 'all', '--limit', '100', '--json', 'url,state'],
+        { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'] });
+      for (const pr of JSON.parse(raw)) {
+        if (pr.state === 'MERGED' || pr.state === 'CLOSED') openedPRs.delete(pr.url);
+      }
+    } catch (_) {
+      // Keep the last known scope for the next round.
+    }
+  }
+}
 
 // authorizedRepos is the AUTHORIZATION BOUNDARY for the review cycle (#6908):
 // every repository a hub in this session actually dispatched work for. Unlike
@@ -16975,7 +17033,7 @@ function recordAuthorizedRepo(repo) {
 // Returns '' when no repo is authorized yet, which the caller treats as "do not
 // run a review". An empty scope must mean review NOTHING; falling back to the
 // account is the bug.
-function buildReviewPrompt(shippedRepos, authorized, login, openedPRs = []) {
+function buildReviewPrompt(shippedRepos, authorized, login, openedPRs = null) {
   // Defense in depth (#6938): recordAuthorizedRepo already refuses malformed
   // names, but this function renders whatever set it is HANDED into command
   // lines the prompt tells the agent to run verbatim — so re-prove the shape
@@ -17014,10 +17072,14 @@ function buildReviewPrompt(shippedRepos, authorized, login, openedPRs = []) {
   const commands = ordered
     .map(repo => `gh pr list --repo ${repo} --author ${author} --state open --json number,url,headRefName,baseRefName,mergeStateStatus`)
     .join('\n');
-  const own = Array.from(openedPRs).filter(url =>
-    scope.some(repo => url.startsWith(`https://github.com/${repo}/pull/`) && /\/pull\/\d+$/.test(url)));
-  const ownScope = own.length
-    ? `Work only on the pull requests this relay opened: ${own.join(' ')}. ` +
+  const ownPRs = Array.from(openedPRs || []).filter(url =>
+    scope.some(repo => {
+      const prefix = `https://github.com/${repo}/pull/`;
+      return url.startsWith(prefix) && /^\d+$/.test(url.slice(prefix.length));
+    }));
+  if (openedPRs && !ownPRs.length) return '';
+  const ownScope = ownPRs.length
+    ? `Work only on the pull requests this relay opened: ${ownPRs.join(' ')}. ` +
       'Other relays can run on the same account and look after their own, so do not comment on, push to or wait for any other PR in that list. '
     : '';
 
@@ -17671,6 +17733,9 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // the next off its own output — a review loop with no new work behind it.
   const completedWasReviewCycle = isLocalOnlyTask(currentTask);
   const completedWasFix = currentTask.kind === FIX_PR_KIND;
+  const openedPRs = completedRepo && !completedWasReviewCycle && !completedWasFix
+    ? takeReviewRecord(currentTask)
+    : [];
   // #7779: nothing queued for the task that just ended may outlive it. (A task
   // completes only after its prompt was delivered, so this is normally empty;
   // the review-cycle prompt queued below is for the NEXT task and is unaffected.)
@@ -17689,10 +17754,10 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // counter used to conflate the two, so five consecutive no_work_needed
   // verdicts scheduled a review of a repo with nothing in it.
   // A fix task's PR is not counted either: another relay may have opened it.
-  if (prURL && completedRepo && !completedWasReviewCycle && !completedWasFix) {
-    relayOpenedPRs.add(prURL);
-    prsShippedSinceReview++;
-    if (completedRepo && !reposShippedSinceReview.includes(completedRepo)) {
+  if (openedPRs.length) {
+    for (const url of openedPRs) relayOpenedPRs.add(url);
+    prsShippedSinceReview += openedPRs.length;
+    if (!reposShippedSinceReview.includes(completedRepo)) {
       reposShippedSinceReview.push(completedRepo);
     }
   }
@@ -17704,7 +17769,14 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   const reviewHeld = reviewDue && (relayDrained || shuttingDown || hubs.some(hubIntakeStopped) ||
     quotaHoldActive() || loginHoldActive() ||
     !evaluateContributorQuota(null, readContributorQuotaReading(), { baseReserveOnly: true }).admit);
-  const reviewPrompt = reviewDue && !reviewHeld
+  if (reviewDue && !reviewHeld) {
+    pruneReviewPRs(relayOpenedPRs, authorizedRepos, CONTRIBUTOR_LOGIN);
+    if (!relayOpenedPRs.size) {
+      prsShippedSinceReview = 0;
+      reposShippedSinceReview = [];
+    }
+  }
+  const reviewPrompt = reviewDue && !reviewHeld && relayOpenedPRs.size
     ? buildReviewPrompt(reposShippedSinceReview, authorizedRepos, CONTRIBUTOR_LOGIN, relayOpenedPRs)
     : '';
   if (reviewPrompt) {
@@ -17731,6 +17803,8 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
       // needs to know which of these states they are in.
       const reason = reviewHeld
         ? 'this relay takes no new work now (drain, intake stop, quota or login hold), so its PRs wait for the next cycle'
+        : reviewDue && !relayOpenedPRs.size
+        ? 'all of this relay’s PRs are closed or merged'
         : prsShippedSinceReview > 0
         ? `no hub has assigned work for any repository in this session, so there is no authorized scope to review (#6908)`
         : `no PRs shipped since the last review, so there is nothing new to follow up on (#6664)`;
@@ -19530,6 +19604,7 @@ function handleMessage(data, hub) {
         failCurrentTask('Cannot update contributor footer setting', { kind: 'environment', failureReason: 'container_or_toolchain' });
         break;
       }
+      if (CONTRIBUTOR_MODE !== MODE_HEADLESS) startReviewRecord(msg);
       currentTaskStartedAt = new Date().toISOString();
       // #6908: assignment is where a hub grants authority over a repo, so this
       // is where the review cycle's scope is earned. Recorded before anything
