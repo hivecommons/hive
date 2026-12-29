@@ -635,6 +635,8 @@ func TestMergeTrainRefreshedSeatWindowIsASetting(t *testing.T) {
 	}
 	if DefaultMergeTrainFrontGreenWithin != config.DefaultMergeTrainFrontGreenWithin ||
 		DefaultMergeTrainMaxConcurrentRefreshes != config.DefaultMergeTrainMaxConcurrentRefreshes ||
+		DefaultMergeTrainSkipDisjointMaxBaseCommits != config.DefaultMergeTrainSkipDisjointMaxBaseCommits ||
+		DefaultMergeTrainPolicy.SkipDisjointMaxBaseCommits != DefaultMergeTrainSkipDisjointMaxBaseCommits ||
 		DefaultMergeTrainRefreshedSeatWindow != config.DefaultMergeTrainRefreshedSeatWindow {
 		t.Fatal("the merge-train defaults drifted from the config package's")
 	}
@@ -670,6 +672,7 @@ func TestCurrentBaseGateSkipDisjointRefresh(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		on     bool
+		limit  int
 		behind int
 		delta  []*gh.CommitFile
 		tune   func(h *drainHarness, pr *gh.PullRequest)
@@ -681,7 +684,14 @@ func TestCurrentBaseGateSkipDisjointRefresh(t *testing.T) {
 		{name: "delta renames our file", on: true, delta: []*gh.CommitFile{{Filename: gh.Ptr("pkg/new.go"), PreviousFilename: gh.Ptr("pkg/ours.go")}}},
 		{name: "delta touches a dependency file", on: true, delta: []*gh.CommitFile{{Filename: gh.Ptr("src/go.mod")}}},
 		{name: "delta touches a workflow", on: true, delta: []*gh.CommitFile{{Filename: gh.Ptr(".github/workflows/ci.yml")}}},
-		{name: "too far behind", on: true, behind: skipDisjointMaxBaseCommits + 1, delta: []*gh.CommitFile{{Filename: gh.Ptr("pkg/theirs.go")}}},
+		{name: "too far behind", on: true, behind: DefaultMergeTrainSkipDisjointMaxBaseCommits + 1, delta: []*gh.CommitFile{{Filename: gh.Ptr("pkg/theirs.go")}}},
+		{name: "at the default limit", on: true, behind: DefaultMergeTrainSkipDisjointMaxBaseCommits, delta: []*gh.CommitFile{{Filename: gh.Ptr("pkg/theirs.go")}}, want: true},
+		{name: "past the default, inside a raised limit", on: true, limit: 50, behind: 50, delta: []*gh.CommitFile{{Filename: gh.Ptr("pkg/theirs.go")}}, want: true},
+		{name: "past a raised limit", on: true, limit: 50, behind: 51, delta: []*gh.CommitFile{{Filename: gh.Ptr("pkg/theirs.go")}}},
+		{name: "past a lowered limit", on: true, limit: 2, behind: 3, delta: []*gh.CommitFile{{Filename: gh.Ptr("pkg/theirs.go")}}},
+		{name: "a raised limit alone turns nothing on", limit: 50, behind: 1, delta: []*gh.CommitFile{{Filename: gh.Ptr("pkg/theirs.go")}}},
+		{name: "a raised limit keeps the overlap check", on: true, limit: 50, behind: 20, delta: []*gh.CommitFile{{Filename: gh.Ptr("pkg/ours.go")}}},
+		{name: "a raised limit keeps the workflow check", on: true, limit: 50, behind: 20, delta: []*gh.CommitFile{{Filename: gh.Ptr(".github/workflows/ci.yml")}}},
 		{name: "unreadable delta", on: true},
 		{name: "GitHub reports the head behind", on: true, delta: []*gh.CommitFile{{Filename: gh.Ptr("pkg/theirs.go")}},
 			tune: func(_ *drainHarness, pr *gh.PullRequest) { pr.MergeableState = gh.Ptr("behind") }},
@@ -699,6 +709,7 @@ func TestCurrentBaseGateSkipDisjointRefresh(t *testing.T) {
 			h := newDrainHarness(t, 1)
 			h.c.requireCurrentBaseStrict = func(string) bool { return false }
 			h.policy.SkipDisjointRefresh = tc.on
+			h.policy.SkipDisjointMaxBaseCommits = tc.limit
 			if tc.delta != nil {
 				h.api.baseDelta[mergeBase+"...main"] = tc.delta
 			}
