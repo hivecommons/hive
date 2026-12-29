@@ -14,6 +14,8 @@
 # in production scripts that this lane must not rewrite wholesale.
 #
 # Generated with shellcheck 0.9.0 at warning severity (-x --severity=warning).
+# The src/scripts/ entries were seeded in hivecommons/hive#28039, when that
+# tree joined the ratchet, from the shellcheck run of this lane itself.
 bin/agent-env-scrub.sh SC2148 1
 bin/agent-healthcheck.sh SC1090 2
 bin/agent-launch.sh SC1090 1
