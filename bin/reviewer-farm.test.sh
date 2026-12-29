@@ -4448,7 +4448,10 @@ for loan_script in farm scanner; do
     bad "$loan_script: the review turn's prompt or token handling is wrong"
   fi
   loan_asks="$(grep -c 'review_loan=' "$loan_dir/$loan_script/requests" || true)"
-  sleep 3
+  for _ in $(seq 1 300); do
+    (( $(grep -c 'review_loan=' "$loan_dir/$loan_script/requests") > loan_asks )) && break
+    sleep 0.1
+  done
   if (( $(grep -c 'review_loan=' "$loan_dir/$loan_script/requests") > loan_asks )) &&
     [[ "$(wc -l <"$loan_dir/$loan_script/agent" | tr -d ' ')" == "1" ]]; then
     ok "$loan_script: after one review the worker is back on the scanner lane"
