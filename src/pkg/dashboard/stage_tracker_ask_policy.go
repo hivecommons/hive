@@ -256,7 +256,10 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		}
 	}
 	health := askpolicy.Summarise(rows)
-	health.NoteChecking(checking)
+	if resp.freshness.restoredAt.IsZero() {
+		// After a restart one notice says why (stageTrackerSayRestart).
+		health.NoteChecking(checking)
+	}
 	resp.Health = &health
 	return broke
 }

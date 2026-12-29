@@ -1,15 +1,12 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
-	"log/slog"
-	"net/http"
-	"net/http/httptest"
-	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/dashboard"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 type fakeStatusPublisher struct {
@@ -25,99 +22,68 @@ func (f *fakeStatusPublisher) UpdateStatusIfFresh(_ *dashboard.StatusPayload, bu
 	return f.accept
 }
 
-func TestPublishStatusBeforeKicks_SkipsWhenNoKicksDue(t *testing.T) {
-	pub := &fakeStatusPublisher{accept: true}
-	builds := 0
-	published := publishStatusBeforeKicks(pub, 0, func() *dashboard.StatusPayload {
-		builds++
-		return &dashboard.StatusPayload{}
-	}, restoreTestLogger())
-	if published || builds != 0 || len(pub.published) != 0 {
-		t.Fatalf("no kicks due: want no build and no publish, got published=%v builds=%d publishes=%d",
-			published, builds, len(pub.published))
-	}
+// restoredListing is a stored snapshot as bootCollectors restores it.
+func restoredListing(at time.Time) *github.ActionableResult {
+	return &github.ActionableResult{GeneratedAt: at.Add(-10 * time.Minute), RestoredAt: at}
 }
 
-func TestPublishStatusBeforeKicks_PublishesWithCapturedEpoch(t *testing.T) {
+// The first listing after a restart replaces the restored snapshot at once,
+// as a copy the cycle's later edits do not reach (hivecommons/hive#27873).
+func TestPublishFirstListingReplacesTheRestoredSnapshot(t *testing.T) {
+	now := time.Now()
+	var last atomic.Pointer[github.ActionableResult]
+	last.Store(restoredListing(now))
+	listed := &github.ActionableResult{GeneratedAt: now}
+	listed.Issues.Items = []github.Issue{{Repo: "org/repo", Number: 3, Labels: []string{"a", "b"}}}
 	pub := &fakeStatusPublisher{epoch: 7, accept: true}
-	builds := 0
-	published := publishStatusBeforeKicks(pub, 3, func() *dashboard.StatusPayload {
-		builds++
+	stamped, built := 0, (*github.ActionableResult)(nil)
+	ok := publishFirstListing(pub, &last, listed, func(*github.ActionableResult) { stamped++ }, func(r *github.ActionableResult) *dashboard.StatusPayload {
+		built = r
 		return &dashboard.StatusPayload{}
 	}, restoreTestLogger())
-	if !published || builds != 1 {
-		t.Fatalf("kicks due: want one build and a publish, got published=%v builds=%d", published, builds)
+	if !ok || stamped != 1 || len(pub.published) != 1 || pub.published[0] != 7 {
+		t.Fatalf("published=%v stamped=%d epochs=%v, want one publish with the epoch taken before the build", ok, stamped, pub.published)
 	}
-	if len(pub.published) != 1 || pub.published[0] != 7 {
-		t.Fatalf("publish must carry the epoch captured before the build, got %v", pub.published)
+	stored := last.Load()
+	if stored == listed || built != stored || !stored.RestoredAt.IsZero() || !stored.GeneratedAt.Equal(now) {
+		t.Fatalf("stored = %+v, want a copy of the new listing", stored)
 	}
-}
-
-func TestPublishStatusBeforeKicks_DropLoggedAndReported(t *testing.T) {
-	var logBuf bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	pub := &fakeStatusPublisher{accept: false}
-	published := publishStatusBeforeKicks(pub, 2, func() *dashboard.StatusPayload {
-		return &dashboard.StatusPayload{}
-	}, logger)
-	if published {
-		t.Fatal("a dropped snapshot must be reported as not published")
-	}
-	if !strings.Contains(logBuf.String(), "pre-kick status snapshot dropped") ||
-		!strings.Contains(logBuf.String(), "pending_kicks=2") {
-		t.Fatalf("drop must be logged with the pending kick count, got:\n%s", logBuf.String())
+	listed.Issues.Items[0].Labels[0] = "edited"
+	if got := stored.Issues.Items[0].Labels[0]; got != "a" {
+		t.Fatalf("an edit of the cycle's listing reached the stored copy: label %q", got)
 	}
 }
 
-func TestPublishStatusBeforeKicks_NilBuildOrPayload(t *testing.T) {
+// With a listing of this process on the board the cycle publishes at its end.
+func TestPublishFirstListingOnlyAfterARestart(t *testing.T) {
+	var last atomic.Pointer[github.ActionableResult]
+	live := &github.ActionableResult{GeneratedAt: time.Now()}
+	last.Store(live)
 	pub := &fakeStatusPublisher{accept: true}
-	if publishStatusBeforeKicks(pub, 1, nil, restoreTestLogger()) {
-		t.Fatal("nil build must not publish")
+	build := func(*github.ActionableResult) *dashboard.StatusPayload { return &dashboard.StatusPayload{} }
+	if publishFirstListing(pub, &last, &github.ActionableResult{}, nil, build, restoreTestLogger()) || last.Load() != live || len(pub.published) != 0 {
+		t.Fatal("a later cycle published its listing early")
 	}
-	if publishStatusBeforeKicks(pub, 1, func() *dashboard.StatusPayload { return nil }, restoreTestLogger()) {
-		t.Fatal("nil payload must not publish")
-	}
-	if publishStatusBeforeKicks(nil, 1, func() *dashboard.StatusPayload { return &dashboard.StatusPayload{} }, restoreTestLogger()) {
-		t.Fatal("nil publisher must not publish")
-	}
-	if len(pub.published) != 0 {
-		t.Fatalf("nothing should have reached the publisher, got %d calls", len(pub.published))
+	last.Store(restoredListing(time.Now()))
+	if publishFirstListing(nil, &last, &github.ActionableResult{}, nil, build, restoreTestLogger()) {
+		t.Fatal("published without a server")
 	}
 }
 
-// TestPublishStatusBeforeKicks_RealServerAdvancesSeq runs the pre-kick publish
-// against a real dashboard server, then the end-of-cycle publish the eval loop
-// performs, and asserts the dashboard sees BOTH: the evaluation lands before
-// the kicks, and the sequence keeps advancing after them.
-func TestPublishStatusBeforeKicks_RealServerAdvancesSeq(t *testing.T) {
-	dashSrv := dashboard.NewServer(0, restoreTestLogger())
-	build := func() *dashboard.StatusPayload { return &dashboard.StatusPayload{} }
-
-	seq := func() float64 {
-		req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
-		rec := httptest.NewRecorder()
-		dashSrv.Handler().ServeHTTP(rec, req)
-		var out map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-			t.Fatalf("status body is not JSON: %v\n%s", err, rec.Body.String())
-		}
-		got, _ := out["statusSeq"].(float64)
-		return got
+// The whole cycle: the first one after a restart publishes the listing and
+// then its evaluation, a later one only its evaluation.
+func TestRunEvalCycle_FirstListingIsPublishedBeforeTheCycleEnds(t *testing.T) {
+	f := newEvalCycleFixture(t)
+	f.last.Store(restoredListing(time.Now()))
+	f.run(t)
+	if got := f.status(t)["statusSeq"]; got != float64(2) {
+		t.Fatalf("statusSeq after the first cycle = %v, want 2: the listing, then the evaluation", got)
 	}
-
-	if !publishStatusBeforeKicks(dashSrv, 4, build, restoreTestLogger()) {
-		t.Fatal("pre-kick publish should succeed on an idle server")
+	if !f.last.Load().RestoredAt.IsZero() {
+		t.Fatal("the restored snapshot is still stored")
 	}
-	if got := seq(); got != 1 {
-		t.Fatalf("after the pre-kick publish want statusSeq 1, got %v", got)
-	}
-
-	// Kicks run here in production (minutes). Then the end-of-cycle publish.
-	epoch := dashSrv.BeginStatusSnapshot()
-	if !dashSrv.UpdateStatusIfFresh(build(), epoch) {
-		t.Fatal("end-of-cycle publish should succeed")
-	}
-	if got := seq(); got != 2 {
-		t.Fatalf("after the end-of-cycle publish want statusSeq 2, got %v", got)
+	f.run(t)
+	if got := f.status(t)["statusSeq"]; got != float64(3) {
+		t.Fatalf("statusSeq after the second cycle = %v, want 3", got)
 	}
 }

@@ -31,8 +31,7 @@ type Health struct {
 	// Held: rows a person put on hold. Not part of the line.
 	Held int `json:"held"`
 	// Checking: rows whose facts the hive is still reading — a fact past its
-	// named maximum age that this build could not re-read, or a row restored
-	// from disk after a restart and not yet verified. Not part of the
+	// named maximum age that this build could not re-read. Not part of the
 	// outcome counts: the row offers nothing until a fresh fact lands
 	// (hivecommons/hive#27710).
 	Checking int `json:"checking,omitempty"`
