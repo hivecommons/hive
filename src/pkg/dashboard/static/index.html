@@ -3331,8 +3331,7 @@
     .prt-sla-table td[data-sla-state="breach"] { color: var(--red); }
     .prt-sla-stale-list { display: flex; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-xs); margin-bottom: var(--sp-2); }
     .prt-sla-stale-list a { color: var(--red); font-weight: 600; }
-    .lc-journeys { list-style: none; margin: var(--sp-0); padding: var(--sp-0); display: flex; flex-direction: column; gap: var(--sp-2);
-      max-height: 420px; overflow-y: auto; }
+    .lc-journeys { list-style: none; margin: var(--sp-0); padding: var(--sp-0); display: flex; flex-direction: column; gap: var(--sp-2); }
     .lc-journey { font-size: 0.78rem; border-radius: var(--r); background: var(--bg); border: 1px solid var(--border); overflow: hidden; flex-shrink: 0; }
     .lc-journey-summary { display: grid; grid-template-columns: minmax(170px, 0.9fr) minmax(220px, 2fr) minmax(120px, 0.7fr); align-items: center; gap: var(--sp-4); width: 100%; padding: 7px 8px; cursor: pointer; }
     .lc-journey-summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -3641,7 +3640,7 @@
     .yt-inbox { margin: var(--sp-0) var(--sp-0) var(--sp-4); padding: var(--sp-3) var(--sp-6); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2); }
     .yt-inbox-head { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
     .yt-inbox-empty { margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-sm); }
-    .yt-inbox-body { margin-top: var(--sp-2); max-height: min(24rem, 50vh); overflow-y: auto; }
+    .yt-inbox-body { margin-top: var(--sp-2); }
     .yt-inbox-group-title { margin: var(--sp-2) var(--sp-0) var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
     .yt-inbox-row { display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1.4fr) 5.5rem minmax(0, 2fr) 15rem; align-items: baseline; gap: var(--sp-1) var(--sp-3); padding: var(--sp-1) var(--sp-0); font-size: var(--fs-sm); }
     .yt-inbox-end { display: inline-flex; align-items: baseline; gap: var(--sp-3); justify-self: end; }
@@ -7224,7 +7223,7 @@
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) {
       display: flex; flex-direction: column; box-sizing: border-box;
       height: var(--sec-h); overflow-x: auto; overflow-y: auto;
-      overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin;
+      scrollbar-gutter: stable; scrollbar-width: thin;
       overflow-anchor: none;
     }
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) > * { flex: none; }
@@ -7234,9 +7233,6 @@
     html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > [data-dashboard-section]:not(#overview-section):not(#activity-monitor-section) { --sec-gutter-room: 0px; }
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) { margin-right: calc(-1 * min(var(--sec-gutter-w, 0px), var(--sec-gutter-room))); }
     .sec-gutter-probe { position: absolute; top: 0; left: 0; width: 4em; height: 4em; overflow-y: scroll; scrollbar-width: thin; visibility: hidden; pointer-events: none; }
-    @media (pointer: coarse) {
-      html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) { overscroll-behavior: auto; }
-    }
     html.hive-sec-sized #activity-monitor-section:not(.collapsed) > * { --navbar-sticky-height: 0px; }
 
     .sec-resize { display: none; }
@@ -8569,6 +8565,12 @@
   display: none !important;
 }
 
+html.xp-tier-beginner [data-ux-tier="intermediate"],
+html.xp-tier-beginner [data-ux-tier="advanced"],
+html.xp-tier-intermediate [data-ux-tier="advanced"] {
+  display: none !important;
+}
+
 [id="oc-xp-tier"][hidden] {
   display: none !important;
 }
@@ -9074,7 +9076,7 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     .review-subsection-body.dash-card-body { padding: var(--sp-4); }
     .review-subsection-body > .review-queue-panel { padding: 0; }
     .review-queue-count { font-size: var(--fs-xs); color: var(--muted); margin-left: var(--sp-4); }
-    .review-queue-panel { padding: var(--sp-4); max-height: 520px; overflow-y: auto; }
+    .review-queue-panel { padding: var(--sp-4); }
     .review-queue-paging { display: none; align-items: center; gap: var(--sp-4); margin-top: var(--sp-4); }
     .review-queue-range { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
     .review-queue-entry { padding: var(--sp-4) 0; border-bottom: 1px solid var(--terminal-line); }
@@ -9114,7 +9116,7 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     .review-pipeline-col { flex: 0 0 240px; min-width: 0; border: 1px solid var(--terminal-line); border-radius: var(--r-sm); padding: var(--sp-3); }
     .review-pipeline-colhead { display: flex; justify-content: space-between; align-items: baseline; font-size: var(--fs-sm); font-weight: 700; margin-bottom: var(--sp-3); }
     .review-pipeline-colcount { color: var(--muted); font-variant-numeric: tabular-nums; }
-    .review-pipeline-cards { display: flex; flex-direction: column; gap: var(--sp-3); max-height: 520px; overflow-y: auto; }
+    .review-pipeline-cards { display: flex; flex-direction: column; gap: var(--sp-3); }
     .review-pipeline-card { border: 1px solid var(--terminal-line); border-radius: var(--r-sm); padding: var(--sp-3); font-size: var(--fs-xs); }
     .review-pipeline-card-title { display: block; font-weight: 600; font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
     .review-pipeline-meta { color: var(--muted); margin-top: var(--sp-1); }
@@ -10790,6 +10792,25 @@ var hivePrefs = (function() {
   var prefs = make(function() { return window.localStorage; });
   prefs.session = make(function() { return window.sessionStorage; });
   return prefs;
+})();
+// ── View level before the first paint ───────────────────────────────
+// The view level (beginner, intermediate, advanced) and the hive's level
+// decide which controls show (js/experience.js, css/experience.css). They
+// are only known once the first status frame arrives, which on a busy hive
+// takes tens of seconds; until then the page stood at level 1 and the
+// beginner view whoever was looking (hivecommons/hive#27779). This puts the
+// answer of the last visit on the document before anything is drawn. The
+// first status frame confirms or corrects it.
+(function() {
+  var last = hivePrefs.get('hive.dashboard.experienceLast', null);
+  if (!last || typeof last !== 'object' || last.v !== 1) return;
+  var tiers = ['beginner', 'intermediate', 'advanced'];
+  var level = parseInt(last.level, 10);
+  if (tiers.indexOf(last.tier) < 0 || !(level >= 1 && level <= 6)) return;
+  var root = document.documentElement;
+  root.classList.add('xp-l' + level, 'xp-tier-' + last.tier);
+  root.setAttribute('data-xp-level', String(level));
+  root.setAttribute('data-xp-tier', last.tier);
 })();
 // ── Fixed-size dashboard sections: boot ─────────────────────────────
 // Every dashboard section is a box of a fixed height whose content scrolls
@@ -21478,6 +21499,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // A person with more live instances than this starts folded.
     const AGENT_TREE_USER_FOLD_OVER = 12;
     const AGENT_TREE_PERSIST_PREFIX = 'agent-tree:';
+    // The view level every heading and row of the tree is tagged with: the
+    // lowest, so the tree can be read and opened at every level.
+    const AGENT_TREE_HEADING_TIER = 'beginner';
     // What a task-driven session shows where a role row shows its role.
     const CLANKER_TASK_ROLE = 'task';
     // A task-driven session takes queued work and finishes it, so the
@@ -21755,7 +21779,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           {
             key: 'head',
             html: _agentTreeDisclosure('oc-nav-item oc-agent-user-header', user.persistKey, collapsed, bodyId,
-              agentTreeUserTip(section, user), 'intermediate',
+              // Beginner, like the section headings: a heading hidden at
+              // the beginner view left "ClankeRs as agents (45)" with nothing
+              // under it and no way to open it (hivecommons/hive#27779).
+              agentTreeUserTip(section, user), AGENT_TREE_HEADING_TIER,
               face + '<span class="oc-nav-text">' + esc(login || 'unknown') + '</span>' +
               '<span class="oc-tree-count">(' + esc(agentTreeCountText(user)) + ')</span>'),
           },
@@ -22177,7 +22204,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               ' data-clanker-group="' + esc(persistKey) + '"' +
-              ' data-ux-tier="intermediate"' +
+              // The rows are the tree's content: shown at every view level,
+              // like the headings above them. Owner actions stay advanced.
+              ' data-ux-tier="' + AGENT_TREE_HEADING_TIER + '"' +
               ' data-action="ocToggleClankerInstances"' +
               ' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"' +
               ' aria-controls="' + esc(domKey) + '"' +
@@ -80847,6 +80876,10 @@ function burnAreaChart() {
     // sections (RFC #22969 section 6). Reduced motion skips the highlight;
     // the toast always fires.
     var EXPERIENCE_LEVELUP_MS = 4000;
+    // The hive, level and tier of the last visit (js/experience-boot.js reads
+    // the same key before the first paint).
+    var EXPERIENCE_LAST_KEY = 'hive.dashboard.experienceLast';
+    var EXPERIENCE_LAST_VERSION = 1;
     var _experienceMatrix = null;
     var _experienceLoadPromise = null;
     var _experienceLastStatus = null;
@@ -81104,12 +81137,40 @@ function burnAreaChart() {
       }
       if (level !== previous) hiveExperienceStorageSet(key, String(level));
     }
+    // What the last status frame of the last visit resolved to. Until the
+    // first frame of this visit arrives the page knows neither the hive nor
+    // its level, and used to fall back to level 1 and the beginner view: on a
+    // hive that takes half a minute to answer, an owner at level 6 looked at
+    // a beginner page for that long (hivecommons/hive#27779). js/experience-boot.js
+    // puts the same answer on the document before the first paint.
+    function hiveExperienceRemembered() {
+      var last = typeof hivePrefs !== 'undefined' ? hivePrefs.get(EXPERIENCE_LAST_KEY, null) : null;
+      if (!last || typeof last !== 'object' || last.v !== EXPERIENCE_LAST_VERSION || !last.hiveId) return null;
+      return { hiveId: String(last.hiveId), level: hiveExperienceClampLevel(last.level), tier: hiveExperienceNormalizeTier(last.tier) };
+    }
+    function hiveExperienceRemember(hiveID, level, tier) {
+      if (!hiveID || typeof hivePrefs === 'undefined') return;
+      var last = hivePrefs.get(EXPERIENCE_LAST_KEY, null);
+      if (last && last.v === EXPERIENCE_LAST_VERSION && last.hiveId === hiveID && last.level === level && last.tier === tier) return;
+      hivePrefs.set(EXPERIENCE_LAST_KEY, { v: EXPERIENCE_LAST_VERSION, hiveId: hiveID, level: level, tier: tier });
+    }
+    // Pure: the hive, level and tier to apply. A frame that names the hive
+    // and its level is the truth; before one arrives, the last visit's
+    // answer stands in. remembered is hiveExperienceRemembered()'s answer.
+    function hiveExperienceResolveNow(source, remembered, tierOf) {
+      var hiveID = hiveExperienceHiveID(source);
+      var known = !!(hiveID && source && source.acmmLevel);
+      if (!known && remembered) return { hiveID: remembered.hiveId, level: remembered.level, tier: tierOf(remembered.hiveId), known: false };
+      return { hiveID: hiveID, level: hiveExperienceLevel(source), tier: tierOf(hiveID), known: known };
+    }
     function hiveApplyExperienceLayer(status) {
       if (status) _experienceLastStatus = status;
       var source = _experienceLastStatus || window._lastStatus || {};
-      var level = hiveExperienceLevel(source);
-      var hiveID = hiveExperienceHiveID(source);
-      var tier = hiveExperiencePersistedTier(hiveID);
+      var now = hiveExperienceResolveNow(source, hiveExperienceRemembered(), hiveExperiencePersistedTier);
+      var level = now.level;
+      var hiveID = now.hiveID;
+      var tier = now.tier;
+      if (now.known) hiveExperienceRemember(hiveID, level, tier);
       var layer = hiveExperienceResolve(level, tier);
       hiveExperienceApplyClasses(level, tier);
       hiveExperienceApplySections(layer, level);
@@ -83479,10 +83540,17 @@ function burnAreaChart() {
     // The page also changes under a reader who does not scroll.
     const DASHBOARD_PLACE_SAVE_EVERY_MS = 5000;
     const DASHBOARD_PLACE_MIN_DELTA_PX = 1;
-    const DASHBOARD_PLACE_INPUTS = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+    // The reader's own input: the first of these, at any time after the
+    // load, ends the hold for good. The restore never fights the reader.
+    const DASHBOARD_PLACE_INPUTS = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'mousedown', 'keydown'];
     const DASHBOARD_PLACE_MONITOR_ID = 'activity-monitor-section';
     let _dashboardPlace = null;
     let _dashboardPlaceHolding = false;
+    // Where the hold itself last left the window. A window scroll to anywhere
+    // else was not the hold's: the reader dragged the page's scrollbar (which
+    // sends the page no pointer event), used a touchpad gesture, or the page
+    // was scrolled on their behalf.
+    let _dashboardPlaceSetY = null;
     let _dashboardPlaceSaveTimer = 0;
     let _dashboardPlaceSaved = '';
     // The hold ends by itself only when the page has all its data: until
@@ -83650,6 +83718,7 @@ function burnAreaChart() {
       };
       let delta = owed();
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX) { window.scrollTo({ top: window.scrollY + delta, left: 0, behavior: 'instant' }); delta = owed(); }
+      _dashboardPlaceSetY = window.scrollY;
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
       if (monitor && rowDelta != null && Math.abs(rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX) {
         const before = monitor.scrollTop;
@@ -83664,7 +83733,26 @@ function burnAreaChart() {
       if (!_dashboardPlaceHolding) return;
       _dashboardPlaceHolding = false;
       DASHBOARD_PLACE_INPUTS.forEach(t => window.removeEventListener(t, dashboardPlaceEnd, true));
+      window.removeEventListener('scroll', dashboardPlaceWindowScrolled);
       dashboardPlaceQueueSave();
+    }
+    // Pure: true when a window scroll that ended at y was not the hold's own.
+    // setY is where the hold last left the window and maxY the furthest the
+    // page can scroll now. A position the browser clamped (the page became
+    // shorter than the stored place, and the window sits at its end) is not
+    // the reader's: the hold puts the place back when the page has its
+    // height again.
+    function dashboardPlaceScrollIsReaders(y, setY, maxY) {
+      if (setY == null || !Number.isFinite(Number(y))) return false;
+      if (Math.abs(y - setY) < DASHBOARD_PLACE_MIN_DELTA_PX) return false;
+      if (Number.isFinite(Number(maxY)) && y < setY && y >= maxY - DASHBOARD_PLACE_MIN_DELTA_PX) return false;
+      return true;
+    }
+    function dashboardPlaceWindowScrolled() {
+      if (!_dashboardPlaceHolding) return;
+      const doc = typeof document !== 'undefined' ? document.documentElement : null;
+      const maxY = doc && Number.isFinite(doc.scrollHeight) ? doc.scrollHeight - window.innerHeight : NaN;
+      if (dashboardPlaceScrollIsReaders(window.scrollY, _dashboardPlaceSetY, maxY)) dashboardPlaceEnd();
     }
     function dashboardPlaceFrame() {
       if (!_dashboardPlaceHolding) return;
@@ -83686,13 +83774,17 @@ function burnAreaChart() {
       if (_dashboardPlace) {
         _dashboardPlaceHolding = true;
         DASHBOARD_PLACE_INPUTS.forEach(t => window.addEventListener(t, dashboardPlaceEnd, { capture: true, passive: true }));
+        window.addEventListener('scroll', dashboardPlaceWindowScrolled, { passive: true });
         dashboardPlaceApply();
         requestAnimationFrame(dashboardPlaceFrame);
         // Everything is loaded and drawn: one last time, then the reader's
         // place is theirs again (unless something is still not in place; the
         // frames go on then). Runs without a frame, so a tab that reloaded
         // in the background is in place when it is shown.
-        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (dashboardPlaceApply()) dashboardPlaceEnd(); });
+        // Only while the hold is still on: once the reader has scrolled, the
+        // page having its data is no reason to take them back (measured live:
+        // a wheel-up at 17.1 s was undone at 18.3 s, when the data was in).
+        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (_dashboardPlaceHolding && dashboardPlaceApply()) dashboardPlaceEnd(); });
       }
       window.addEventListener('scroll', dashboardPlaceQueueSave, { passive: true });
       document.addEventListener('scroll', dashboardPlaceQueueSave, { capture: true, passive: true });
@@ -113562,7 +113654,7 @@ function burnAreaChart() {
     // what the merge engine does right now, printed beside the toggle so a
     // saved "on" the engine has not picked up does not read as on.
     function trainPullRequestSettingsHtml(saved, staged, live) {
-      const v = Object.assign({ enabled: false, repos: [], bases: [], batch_size: 5, max_builds: 8, proof_ttl: '1h30m0s', check_every: '3m0s' }, saved || {}, staged || {});
+      const v = Object.assign({ enabled: false, repos: [], bases: [], batch_size: 5, max_builds: 8, proof_ttl: '1h30m0s', check_every: '3m0s', member_wait: '10m0s' }, saved || {}, staged || {});
       const list = items => esc((Array.isArray(items) ? items : []).join(', '));
       const help = (label, tip) => settingHelpMark('hive-merge', 'the-train-pull-request-one-pull-request-lands-a-train', label, tip);
       return `
@@ -113605,6 +113697,11 @@ function burnAreaChart() {
               <label for="am-train-pr-every">Train pull request check interval ${yamlHint('auto_merge.train_pull_request.check_every')} ${help('Train pull request check interval', `How often an open train pull request is read while its checks run. Lower is faster and spends more GitHub API calls.`)}</label>
               <input data-ux-tier="advanced" id="am-train-pr-every" type="text" value="${esc(String(v.check_every))}" placeholder="3m" data-change-action="markDirtyTrainPullRequest" data-arg0="check_every" data-arg-types="s,w">
               <p class="config-help">Go duration, for example 3m; empty uses the default (3m).</p>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-member-wait">Wait for a member's own checks ${yamlHint('auto_merge.train_pull_request.member_wait')} ${help('Wait for a member&apos;s own checks', `How long an open train pull request waits when the checks of one of its pull requests are running again. Past it that pull request leaves and the train is built again without it. Keep it short: while a train is open, every other merge on the base waits.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-member-wait" type="text" value="${esc(String(v.member_wait))}" placeholder="10m" data-change-action="markDirtyTrainPullRequest" data-arg0="member_wait" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 10m; empty uses the default (10m).</p>
             </div>
           </details>`;
     }
@@ -119320,6 +119417,7 @@ function burnAreaChart() {
       notSaved: {},        // 'section\u0000key' -> reason, shown on the control
       restartPending: {},  // 'section\u0000key' -> true, saved this session, needs a restart
       status: null,        // settings_write block of the last settings read
+      labels: {},          // 'section\u0000key' -> the words shown beside the control, kept as tabs are drawn
       pollTimer: 0,
     };
 
@@ -119336,6 +119434,7 @@ function burnAreaChart() {
     function settingsNoteLoaded(type, data) {
       _settingsSave.loaded = settingsClone(data);
       _settingsSave.notSaved = {};
+      settingsClearProblemToasts(SETTINGS_LOAD_PROBLEM_WORDS);
       // Only the governor read carries the hive's write status. An agent
       // read says nothing about it, so a block that is up stays up (the poll
       // lifts it).
@@ -119498,7 +119597,153 @@ function burnAreaChart() {
         text = text.replace(/\s+/g, ' ').trim();
         if (text) return text;
       }
+      var kept = _settingsSave.labels[settingsControlId(section, key)] || settingsKeptLabelForKey(key);
+      if (kept) return kept;
+      var known = settingsKeyLabel(section === SETTINGS_ANY_SECTION ? String(key) : section + '.' + key) || settingsKeyLabel(String(key));
+      if (known) return known;
       return section === SETTINGS_ANY_SECTION ? String(key) : section + ': ' + key;
+    }
+
+    // ── Messages in the page's own words (hivecommons/hive#27780) ──
+    //
+    // A message about a setting names it the way the page does. The hive's
+    // own refusals name the config key ("sla.targets.open_to_merge_h must
+    // be between ..."), which is not a word that appears anywhere on the
+    // page; the key is replaced by the label of the control it belongs to.
+
+    // settingsKeptLabelForKey is the label kept for a key from a tab drawn
+    // earlier, whatever section it was saved under. '' when two different
+    // settings share the key.
+    function settingsKeptLabelForKey(key) {
+      var found = '';
+      var suffix = '\u0000' + key;
+      var ids = Object.keys(_settingsSave.labels);
+      for (var i = 0; i < ids.length; i++) {
+        var id = ids[i];
+        if (id.slice(-suffix.length) !== suffix) continue;
+        if (found && found !== _settingsSave.labels[id]) return '';
+        found = _settingsSave.labels[id];
+      }
+      return found;
+    }
+
+    // settingsRememberLabels keeps the label of every control on the tab
+    // being shown, so a setting edited on another tab is still named by its
+    // label in a message shown later.
+    function settingsRememberLabels(body) {
+      body.querySelectorAll('[data-section][data-key], [data-arg0][data-arg1]').forEach(function(el) {
+        var section = el.dataset.section || el.dataset.arg0;
+        var key = el.dataset.key || el.dataset.arg1;
+        var row = settingsControlRow(el);
+        var lab = row && row.querySelector('.config-toggle-label, label');
+        if (!lab) return;
+        var text = '';
+        lab.childNodes.forEach(function(n) { if (n.nodeType === 3) text += n.textContent; });
+        text = text.replace(/\s+/g, ' ').trim();
+        if (text) _settingsSave.labels[settingsControlId(section, key)] = text;
+      });
+    }
+
+    var _settingsKeyIndex = null;
+
+    // settingsKeyLabel is the page's label for a config key, from the list
+    // Settings search is built on: the entry whose key it is, or the entry
+    // that lists it among its keys, in which case the last part of the key
+    // follows in brackets. '' when the page has no label for it.
+    function settingsKeyLabel(key) {
+      if (typeof SETTINGS_SEARCH_STATIC_HITS === 'undefined') return '';
+      if (!_settingsKeyIndex) {
+        var exact = {}, listed = {}, tails = {};
+        SETTINGS_SEARCH_STATIC_HITS.forEach(function(h) {
+          if (h.key && !exact[h.key]) exact[h.key] = h.label;
+          String(h.text || '').split(/\s+/).forEach(function(word) {
+            if (word.indexOf('.') === -1 || listed[word]) return;
+            listed[word] = h.label;
+            // The hive often names only the last part of a key
+            // ("eval_interval_s must be ..."). It is matched when exactly
+            // one setting ends in it.
+            var tail = word.slice(word.lastIndexOf('.') + 1);
+            if (tail.indexOf('_') === -1) return;
+            tails[tail] = tails[tail] === undefined || tails[tail] === h.label ? h.label : '';
+          });
+        });
+        _settingsKeyIndex = { exact: exact, listed: listed, tails: tails };
+      }
+      if (_settingsKeyIndex.exact[key]) return _settingsKeyIndex.exact[key];
+      var label = _settingsKeyIndex.listed[key] || (key.indexOf('.') === -1 ? _settingsKeyIndex.tails[key] : '');
+      if (!label) return '';
+      return label + ' (' + key.slice(key.lastIndexOf('.') + 1).replace(/_/g, ' ') + ')';
+    }
+
+    var SETTINGS_KEY_IN_MESSAGE_RE = /[a-z][a-z0-9_.]*[a-z0-9]/g;
+
+    // settingsPlainMessage replaces each config key in a message with the
+    // label the page shows for that setting. Words the page has no label
+    // for are left as they are.
+    function settingsPlainMessage(msg) {
+      return String(msg || '').replace(SETTINGS_KEY_IN_MESSAGE_RE, function(word) {
+        if (word.indexOf('.') === -1 && word.indexOf('_') === -1) return word;
+        return settingsKeyLabel(word) || settingsKeptLabelForKey(word) || word;
+      });
+    }
+
+    // Settings messages that report a problem, by the words they carry.
+    // The first list is a settings read that failed, the second a save that
+    // did not take. They are sticky, so without this they stay on screen
+    // beside the "saved" message of a later attempt that worked.
+    var SETTINGS_LOAD_PROBLEM_WORDS = ['Failed to load config', 'Configuration did not load', 'The settings did not load'];
+    var SETTINGS_SAVE_PROBLEM_WORDS = ['Not saved', 'Not changed', 'Not a setting the hive knows', 'Failed to save', 'The settings could not be read back'];
+
+    // settingsClearProblemToasts takes down the problem messages that a
+    // later success has made out of date: a settings read that worked
+    // clears the "failed to load" ones, a save that was stored clears
+    // those and the "not saved" ones.
+    function settingsClearProblemToasts(words) {
+      if (typeof document === 'undefined' || typeof dismissToast !== 'function') return;
+      document.querySelectorAll('#toast-container .toast.error, #toast-container .toast.warning').forEach(function(t) {
+        var text = t.textContent || '';
+        if (words.some(function(w) { return text.indexOf(w) !== -1; })) dismissToast(t, null, null, true);
+      });
+    }
+
+    function settingsNoteSaveStored() {
+      settingsClearProblemToasts(SETTINGS_LOAD_PROBLEM_WORDS.concat(SETTINGS_SAVE_PROBLEM_WORDS));
+    }
+
+    var SETTINGS_SAVED_NAMES_MAX = 4;
+
+    // settingsSavedMessage names what a footer Save stored: the labels of
+    // the edited settings, the first few and a count of the rest.
+    function settingsSavedMessage(dirty) {
+      var names = [];
+      Object.keys(dirty || {}).forEach(function(section) {
+        var values = dirty[section];
+        if (!settingsIsObject(values)) return;
+        Object.keys(values).forEach(function(key) {
+          var label = settingsLabel(section, key);
+          if (names.indexOf(label) === -1) names.push(label);
+        });
+      });
+      if (!names.length) return 'Configuration saved';
+      var shown = names.slice(0, SETTINGS_SAVED_NAMES_MAX).join(', ');
+      var rest = names.length - SETTINGS_SAVED_NAMES_MAX;
+      return 'Configuration saved: ' + shown + (rest > 0 ? ' and ' + rest + ' more' : '') + '.';
+    }
+
+    // settingsAnnounceSaved is the footer Save's success message. It runs
+    // only after the stored values were read back and compared.
+    function settingsAnnounceSaved(dirty) {
+      settingsNoteSaveStored();
+      showToast(settingsSavedMessage(dirty), 'success');
+    }
+
+    // settingsDialogNotLoaded is true while the open Settings dialog shows
+    // "Could not load configuration": nothing in it came from the hive, so
+    // nothing may be saved from it until a read works.
+    var SETTINGS_NOT_LOADED_MESSAGE = 'Not saved: The settings did not load, so there is nothing to save. Use Retry, then make the change again.';
+    var SETTINGS_CODE_NOT_LOADED = 'settings_not_loaded';
+    function settingsDialogNotLoaded() {
+      return typeof _configModalOpen !== 'undefined' && !!_configModalOpen && !!_configState && !_configState.isCreate && !!_configState.loadError;
     }
 
     function settingsStoredValue(data, section, key) {
@@ -119815,6 +120060,7 @@ function burnAreaChart() {
       var body = document.getElementById('config-body');
       if (!body) return;
       body.querySelectorAll('.' + SETTINGS_NOTE_CLASS).forEach(function(n) { n.remove(); });
+      settingsRememberLabels(body);
       Object.keys(_settingsSave.notSaved).forEach(function(id) {
         var parts = id.split('\u0000');
         var el = settingsControlEl(parts[0], parts[1]);
@@ -119954,6 +120200,22 @@ function burnAreaChart() {
       });
     }
 
+    // settingsNamedByLabel hands a refused write back with the config keys
+    // in its reason replaced by the labels the page shows, so whichever
+    // message the caller builds from it names the setting the way the page
+    // does. The status and every other field are the hive's own.
+    function settingsNamedByLabel(res, errBody) {
+      if (!settingsIsObject(errBody) || typeof errBody.error !== 'string') return res;
+      var plain = settingsPlainMessage(errBody.error);
+      if (plain === errBody.error) return res;
+      var body = {};
+      Object.keys(errBody).forEach(function(k) { body[k] = errBody[k]; });
+      body.error = plain;
+      return new Response(JSON.stringify(body), {
+        status: res.status, statusText: res.statusText || '', headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
     // settingsShowStoredAfterWrite draws the open Settings dialog again from
     // what the hive holds, with a note on each control that was not saved.
     function settingsShowStoredAfterWrite(keys, why) {
@@ -119982,6 +120244,12 @@ function burnAreaChart() {
         try { body = JSON.parse(opts.body); } catch (e) { body = null; }
       }
       var isAction = SETTINGS_ACTION_SUFFIXES.some(function(sfx) { return target.path.slice(-sfx.length) === sfx; });
+      // A dialog whose settings did not load holds nothing real. A write
+      // from it never leaves the page (hivecommons/hive#27780).
+      if (!isAction && settingsDialogNotLoaded()) {
+        settingsToastOnce(SETTINGS_NOT_LOADED_MESSAGE, 'error');
+        return settingsFailedResponse(SETTINGS_HTTP_CONFLICT, SETTINGS_CODE_NOT_LOADED, SETTINGS_NOT_LOADED_MESSAGE, []);
+      }
       var compare = !footerSection && !isAction && (target.method === 'PUT' || target.method === 'PATCH') && settingsIsObject(body);
       var reader = compare ? await settingsReaderFor(base, target.path) : null;
 
@@ -120011,7 +120279,7 @@ function burnAreaChart() {
           settingsToastOnce(errBody.error || 'Not saved.', 'error');
           if (code !== SETTINGS_CODE_RESTARTING) settingsShowStoredAfterWrite([], '');
         }
-        return res;
+        return settingsNamedByLabel(res, errBody);
       }
       if (footerSection) return res;
       // The hive answered 2xx. What follows never invents a failure for a
@@ -120037,7 +120305,10 @@ function burnAreaChart() {
       unappliedList.forEach(function(f) {
         if (!keys.some(function(k) { return f === k || f.indexOf(k + '.') === 0; })) { outcome.unknown.push(f); failedKeys.push(f); }
       });
-      if (!failedKeys.length) return res;
+      if (!failedKeys.length) {
+        if (!isAction) settingsNoteSaveStored();
+        return res;
+      }
       var outcomeMsg = settingsOutcomeMessage(outcome);
       settingsShowStoredAfterWrite(failedKeys, 'Not changed: the hive still holds the previous value.');
       if (outcome.saved.length) {
@@ -121336,7 +121607,10 @@ function burnAreaChart() {
         success = false;
       }
       if (success) {
-        showToast('Configuration saved', 'success');
+        // Names what was stored and takes down the problem messages of
+        // earlier attempts (hivecommons/hive#27780).
+        if (typeof settingsAnnounceSaved === 'function') settingsAnnounceSaved(dirty);
+        else showToast('Configuration saved', 'success');
         if (typeof settingsNoteRestartRequired === 'function') settingsNoteRestartRequired(dirty);
         // Optimistically reflect agent-level identity fields that render
         // outside this dialog (sidebar rows, agent cards, token panel,

@@ -39,6 +39,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"main.(*reviewForgeRouter).CreateIssueCommentBudgeted": {Class: NotificationClassStatus, Passthrough: true},
 
 	// status: bookkeeping readable on demand.
+	"automerge.(*Engine).trainPRVoid":                         {Class: NotificationClassStatus},
 	"main.(*gapIssueFiler).CommentGap":                        {Class: NotificationClassStatus},
 	"main.improveGitHubFiler.Annotate":                        {Class: NotificationClassStatus},
 	"main.reviewFeedbackSweep.acknowledgeRules":               {Class: NotificationClassStatus},
@@ -104,6 +105,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"mention.(*StageCommenter).Post":                          {Class: NotificationClassStatus},
 
 	// attention: asks a person to look or act.
+	"automerge.(*Engine).trainPRSendBack":                    {Class: NotificationClassAttention},
 	"dashboard.(*ContributeWSHub).needsDecisionParkPost":     {Class: NotificationClassAttention},
 	"dashboard.(*ContributeWSHub).noteAlreadyDoneUnverified": {Class: NotificationClassAttention},
 	"dashboard.(*ContributeWSHub).parkWrongBase":             {Class: NotificationClassAttention},

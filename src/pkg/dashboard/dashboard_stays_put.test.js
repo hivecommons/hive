@@ -31,7 +31,7 @@ const fnSrc = name => {
   }
   throw new Error(name + ' has no end');
 };
-const PREFS_SRC = between('// ── Per-viewer dashboard preferences', '// ── Fixed-size dashboard sections: boot');
+const PREFS_SRC = between('// ── Per-viewer dashboard preferences', '// ── View level before the first paint');
 const BOOT_SRC = between('// ── Fixed-size dashboard sections: boot', '(function() {\n  // One section full screen');
 const SIZE_SRC = between('// ── Fixed-size dashboard sections ─', "if (typeof document !== 'undefined') {");
 const PLACE_SRC = between('// ── Dashboard place: fixed-size sections', "if (typeof document !== 'undefined') {");
@@ -89,7 +89,16 @@ test('the boxes of the last visit are held until the page has its data', () => {
 
 test('the section CSS: a fixed box that scrolls inside and does not drag the page', () => {
   const rule = between('html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden])', '}');
-  for (const want of ['height: var(--sec-h)', 'overflow-y: auto', 'overscroll-behavior: contain', 'display: flex', 'overflow-anchor: none']) assert.ok(rule.includes(want), 'missing ' + want);
+  for (const want of ['height: var(--sec-h)', 'overflow-y: auto', 'display: flex', 'overflow-anchor: none']) assert.ok(rule.includes(want), 'missing ' + want);
+  // Measured live (hivecommons/hive#27779): with overscroll-behavior: contain, a pointer resting over a
+  // box whose content was at its top could not scroll the page with the wheel at all. At its edge a box
+  // hands the wheel, the touchpad and the finger on to the page, in both directions.
+  const boxCss = between('html.hive-sec-sized:not(.hive-sec-ready)', 'html.hive-sec-booting');
+  assert.ok(!/overscroll-behavior\s*:/.test(boxCss.replace(/\/\*[\s\S]*?\*\//g, '')), 'no overscroll-behavior on a section box: the wheel must chain to the page');
+  // A collapsed section has no drag bar on purpose (its height is its header's); the bar element is
+  // still there, and the same rule shows it again the moment the section is expanded.
+  assert.ok(html.includes('.sec-resize { display: none; }'));
+  assert.ok(/:not\(\.collapsed\) > \.sec-resize \{\s*display: flex;/.test(html), 'the bar shows whenever the section is not collapsed');
   const hidden = between('html.hive-sec-sized:not(.hive-sec-ready) :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) {', '}');
   assert.ok(hidden.includes('visibility: hidden'), 'sections are drawn only once ordered and scrolled back into place');
   assert.ok(hidden.includes('animation: hive-sec-reveal') && html.includes('@keyframes hive-sec-reveal { to { visibility: visible; } }'), 'and they still show if the script never gets that far');
@@ -396,7 +405,7 @@ function loadPage(tab, opts) {
   };
   const env = {
     window: win,
-    document: { hidden: false, getElementById: id => page.sections[id] || null, addEventListener: (t, fn) => { (page.docOn[t] = page.docOn[t] || new Set()).add(fn); } },
+    document: { hidden: false, documentElement: { get scrollHeight() { return page.docH; } }, getElementById: id => page.sections[id] || null, addEventListener: (t, fn) => { (page.docOn[t] = page.docOn[t] || new Set()).add(fn); } },
     history: tab.history,
     requestAnimationFrame: fn => { page.frames.push(fn); },
     setTimeout: fn => { page.timer = fn; return 1; },
@@ -411,7 +420,7 @@ function loadPage(tab, opts) {
   };
   const names = Object.keys(env);
   page.api = new Function(...names, `${PREFS_SRC}\n${PLACE_SRC}
-    return { init: initDashboardPlace, save: dashboardPlaceSave, owns: dashboardPlaceOwns, holding: dashboardPlaceHolding, parse: dashboardPlaceParse, text: dashboardPlaceText, rowDelta: dashboardPlaceRowDelta, anchor: dashboardPlaceAnchor, address: dashboardPlaceAddress, KEY: DASHBOARD_PLACE_KEY };`)(...names.map(n => env[n]));
+    return { init: initDashboardPlace, save: dashboardPlaceSave, owns: dashboardPlaceOwns, holding: dashboardPlaceHolding, readers: dashboardPlaceScrollIsReaders, INPUTS: DASHBOARD_PLACE_INPUTS, parse: dashboardPlaceParse, text: dashboardPlaceText, rowDelta: dashboardPlaceRowDelta, anchor: dashboardPlaceAnchor, address: dashboardPlaceAddress, KEY: DASHBOARD_PLACE_KEY };`)(...names.map(n => env[n]));
   page.frame = () => { const q = page.frames.splice(0); q.forEach(fn => fn()); };
   page.input = type => { [...(page.on[type] || [])].forEach(fn => fn({ type })); };
   page.win = win;
@@ -508,6 +517,61 @@ test('the reader\'s own input ends the hold at once', () => {
     p.docH = 7000; p.y = 300; p.frame();
     assert.strictEqual(p.y, 300, 'the reader is not pulled back after ' + type);
   }
+});
+
+test('the restore never fights the reader: their first scroll ends it for good, whenever it comes', () => {
+  // Measured live (hivecommons/hive#27779): a scroll to the top 10 s after the load snapped back
+  // within 0.3 s, and a wheel-up at 17.1 s was undone at 18.3 s, when the page had its data.
+  const start = () => {
+    const tab = newTab();
+    const first = loadPage(tab);
+    first.api.init(); first.y = 5200; first.api.save();
+    const p = loadPage(tab);
+    p.api.init();
+    assert.strictEqual(p.y, 5200);
+    p.frame();
+    return p;
+  };
+  // 1. The page's own scrollbar sends the page no pointer event, and a scroll made on the reader's
+  // behalf sends none either: the window is simply somewhere the hold did not put it.
+  let p = start();
+  p.y = 0; p.input('scroll');
+  assert.strictEqual(p.api.holding(), false, 'a window scroll the hold did not make ends it');
+  for (let i = 0; i < 50; i++) p.frame();
+  assert.strictEqual(p.y, 0, 'the reader stays at the top');
+  // 2. The data arriving later is no reason to take the reader back.
+  p = start();
+  p.input('wheel'); p.y = 4800;
+  assert.strictEqual(p.api.holding(), false);
+  p.populated();
+  for (let i = 0; i < 50; i++) p.frame();
+  assert.strictEqual(p.y, 4800, 'not undone when the page has all its data');
+  // 3. Every kind of input ends it, late as well as early.
+  for (const type of p.api.INPUTS) {
+    p = start();
+    for (let i = 0; i < 2000; i++) p.frame(); // tens of seconds later
+    assert.strictEqual(p.api.holding(), true, 'still held with nobody touching the page');
+    p.input(type);
+    assert.strictEqual(p.api.holding(), false, type);
+    p.y = 100; p.populated(); p.frame();
+    assert.strictEqual(p.y, 100, 'not pulled back after ' + type);
+  }
+  assert.deepStrictEqual([...p.api.INPUTS].sort(), ['keydown', 'mousedown', 'pointerdown', 'touchmove', 'touchstart', 'wheel']);
+  // 4. The hold's own scrolling, and a position the browser clamped because the page is short for a
+  // moment, are not the reader's.
+  const r = p.api.readers;
+  assert.strictEqual(r(5200, 5200, 9000), false, 'where the hold put it');
+  assert.strictEqual(r(5200.4, 5200, 9000), false, 'a fraction of a pixel');
+  assert.strictEqual(r(800, 5200, 800), false, 'clamped at the end of a page that is short for now');
+  assert.strictEqual(r(0, 5200, 9000), true, 'the reader went to the top');
+  assert.strictEqual(r(6000, 5200, 9000), true, 'or further down');
+  assert.strictEqual(r(300, null, 9000), false, 'the hold has not placed the window yet');
+  // and a clamp does not end the hold in the page either
+  p = start();
+  p.docH = 1700; p.y = 800; p.input('scroll');
+  assert.strictEqual(p.api.holding(), true);
+  p.docH = 7000; p.frame();
+  assert.strictEqual(p.y, 5200, 'and the place is put back when the page has its height again');
 });
 
 test('without fixed-size sections (kiosk, pop-out) the place is not used', () => {
@@ -655,6 +719,43 @@ test('each of the three pollers asks before it draws, and a held answer is not k
   // Cost and the review queue use the same gate.
   assert.match(fnSrc('fetchCost'), /dashboardWarmupHoldPoll\('cost', costAnswerSize\(cost\)\)\) return;\s+renderCost\(cost\);/);
   assert.match(fnSrc('fetchReviewQueue'), /dashboardWarmupHoldPoll\('review-queue:' \+ offset, [^;]*\) return;\s+renderReviewQueue\(data\);/);
+});
+
+// ---- the view level before the first status frame ------------------------
+test('before the first status frame the page stands at the last visit\'s level and view, not at level 1 beginner', () => {
+  // Found live (hivecommons/hive#27779): after a reload the left menu's headings were hidden for about
+  // 36 s. Until the first status frame the page knew neither the hive nor its level and applied level 1
+  // and the beginner view, whoever was looking.
+  const resolve = new Function(`${fnSrc('hiveExperienceHiveID')}\n${fnSrc('hiveExperienceClampLevel')}\n${fnSrc('hiveExperienceLevel')}\n${fnSrc('hiveExperienceResolveNow')}
+    var window = {}; return hiveExperienceResolveNow;`)();
+  const tiers = { 'hive-a': 'advanced' };
+  const tierOf = id => tiers[id] || 'beginner';
+  const remembered = { hiveId: 'hive-a', level: 6, tier: 'advanced' };
+  // no frame yet: the last visit stands in, with the viewer's own stored view for that hive
+  assert.deepStrictEqual(resolve({}, remembered, tierOf), { hiveID: 'hive-a', level: 6, tier: 'advanced', known: false });
+  // a frame that names the hive and its level is the truth, and corrects it
+  assert.deepStrictEqual(resolve({ hiveId: 'hive-a', acmmLevel: 4 }, remembered, tierOf), { hiveID: 'hive-a', level: 4, tier: 'advanced', known: true });
+  assert.deepStrictEqual(resolve({ hiveId: 'hive-b', acmmLevel: 2 }, remembered, tierOf), { hiveID: 'hive-b', level: 2, tier: 'beginner', known: true });
+  // a first visit has nothing to stand in: as before
+  assert.deepStrictEqual(resolve({}, null, tierOf), { hiveID: '', level: 1, tier: 'beginner', known: false });
+
+  // The boot script puts the same answer on the document before anything is drawn.
+  const BOOT = between('// ── View level before the first paint', '// ── Fixed-size dashboard sections: boot');
+  const bootOn = stored => {
+    const classes = [], attrs = {};
+    const store = stored === undefined ? {} : { 'hive.dashboard.experienceLast': typeof stored === 'string' ? stored : JSON.stringify(stored) };
+    new Function('window', 'document', `${PREFS_SRC}\n${BOOT}`)(
+      { localStorage: { getItem: k => (k in store ? store[k] : null), setItem() {}, removeItem() {} } },
+      { documentElement: { classList: { add: (...c) => classes.push(...c) }, setAttribute: (k, v) => { attrs[k] = v; } } });
+    return { classes, attrs };
+  };
+  assert.deepStrictEqual(bootOn({ v: 1, hiveId: 'hive-a', level: 6, tier: 'advanced' }), { classes: ['xp-l6', 'xp-tier-advanced'], attrs: { 'data-xp-level': '6', 'data-xp-tier': 'advanced' } });
+  for (const bad of [undefined, '{not json', { v: 2, level: 6, tier: 'advanced' }, { v: 1, level: 9, tier: 'advanced' }, { v: 1, level: 3, tier: 'wizard' }]) {
+    assert.deepStrictEqual(bootOn(bad).classes, [], 'nothing usable stored: the document is left alone');
+  }
+  // It runs in the boot part of the page, after the preferences helper and before the sections.
+  const at = name => html.indexOf(name);
+  assert.ok(at('// ── Per-viewer dashboard preferences') < at('// ── View level before the first paint') && at('// ── View level before the first paint') < at('// ── Fixed-size dashboard sections: boot'));
 });
 
 // ---- a hive that is restarting -----------------------------------------
