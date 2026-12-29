@@ -91,6 +91,9 @@ type StageTrackerClaimProgress struct {
 	// reporting: the holder's relay reported on the task after it took this
 	// claim. person: a person holds it (claimProgressFacts.person).
 	reporting, person bool
+	// silent: nothing was seen of the holder for claimProgressFacts.quietAfter.
+	// hasPR: a branch or pull request is recorded, so no release is due.
+	silent, hasPR bool
 }
 
 // claimProgressFacts is what the hub knows about one contributor claim.
@@ -102,6 +105,8 @@ type claimProgressFacts struct {
 	hasPR bool
 	// window is the no-evidence window, zero when the rule is off.
 	window time.Duration
+	// quietAfter is how long the claim may show nothing before the row says so.
+	quietAfter time.Duration
 	// person: a person holds the claim, not a session. Nobody is asked before
 	// the release.
 	person bool
@@ -115,6 +120,7 @@ func claimProgressOf(f claimProgressFacts, now time.Time) *StageTrackerClaimProg
 	}
 	out.Started = f.hasPR || out.LastSignAt != nil
 	out.reporting, out.person = out.LastReportAt != nil && f.report.After(f.claimedAt), f.person
+	out.hasPR = f.hasPR
 	ago := func(t time.Time) string { return stageTrackerShortDuration(now.Sub(t)) }
 	reported := ""
 	if out.LastReportAt != nil {
@@ -128,6 +134,7 @@ func claimProgressOf(f claimProgressFacts, now time.Time) *StageTrackerClaimProg
 	if out.LastSignAt != nil && f.sign.After(last) {
 		last = f.sign
 	}
+	out.silent = f.quietAfter > 0 && !last.IsZero() && now.Sub(last) >= f.quietAfter
 	if f.window > 0 && !last.IsZero() {
 		out.ReleaseAt = timePtr(last.Add(f.window))
 	}
@@ -235,7 +242,7 @@ func (h *ContributeWSHub) lookForWorkSign(c claims.Claim, now time.Time) {
 // claimProgressFor gathers what the hub knows about a contributor's or a
 // person's claim without a forge call.
 func (h *ContributeWSHub) claimProgressFor(c claims.Claim, now time.Time) claimProgressFacts {
-	f := claimProgressFacts{claimedAt: c.ClaimedAt, window: h.claimNoEvidenceWindow(), hasPR: h.claimWorkEvidence(c), person: c.Kind == claims.KindHuman}
+	f := claimProgressFacts{claimedAt: c.ClaimedAt, window: h.claimNoEvidenceWindow(), quietAfter: h.claimQuietAfter(), hasPR: h.claimWorkEvidence(c), person: c.Kind == claims.KindHuman}
 	if f.person {
 		if !h.personClaimRuleApplies(c) {
 			f.window = 0 // the rule leaves this claim alone, so no release time is promised
