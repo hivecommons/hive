@@ -1233,10 +1233,13 @@ func (b *boot) wireBootClosures() {
 			Config: b.cfg,
 			// The delegated-decision PR context asks the same grace-aware
 			// owner question as the stage-label policy (hivecommons/hive#25018).
-			OwnerLogin:        dashboardOwnerLogin(b.cfg),
-			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
-			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
-			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
+			OwnerLogin: dashboardOwnerLogin(b.cfg),
+			// The board asks the merge lanes' own rule who is trusted, so it
+			// never calls a trusted author an outsider (hivecommons/hive#28236).
+			MergeLaneTrustsAuthor: mergeLaneTrustsAuthorFunc(b.cfg, b.currentGitHubClient),
+			WorkflowStore:         wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
+			SkinLibrary:           skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
+			WorkflowRepoFiles:     workflowRepoFiles(func() *github.Client { return b.ghClient }),
 			WorkflowItemSnapshot: func(ctx context.Context, repo string, number int) (github.WorkflowItemSnapshot, error) {
 				return b.ghClient.WorkflowItemSnapshot(ctx, repo, number)
 			},

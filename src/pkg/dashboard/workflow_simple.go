@@ -159,6 +159,9 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 	if wait := s.simpleBaseRedWaitFor(it, claims, time.Now()); wait != "" {
 		return authorOwnedLaneVerdict{withheldReason: fixingWithheldBaseRed, detail: wait}
 	}
+	if !finishDraft && s.simpleNothingLeftToFix(it, claims) {
+		return held(simpleHeldReview)
+	}
 	if finding := s.simplePRFinding(it, claims); finding != "" {
 		if offer, open := s.baseMergeOffered(claims, it.Repo, it.Number, it.Head); open {
 			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: offer.detail(), baseMerge: offer.detail()}
@@ -386,6 +389,7 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 	case "pr":
 		claims, repo := s.clankerLaneClaims(), s.canonicalLaneRepo(it.Repo)
 		rec, standing := s.simpleSettlePRFinding(it, labelled, now)
+		s.simpleSettleNothingLeft(it, claims, store, now)
 		v := s.simpleReworkLaneVerdict(it, claims)
 		if v.parkedFix != "" {
 			// The row asks its own question already: its turns still count, and
@@ -411,13 +415,25 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		if !s.simpleReworkUnheld(it, now) || s.simpleAwaitsCIRerun(it, now) {
 			return false
 		}
-		if !standing {
+		switch {
+		case !standing:
 			// The turns are spent. Pin that to the head before the count starts
 			// over: needs-human alone does not keep a pull request that needs a
 			// push off the lanes (hivecommons/crux#222).
 			claims.recordNoWork(repo, it.Number, clankerLaneNoWork{HeadSHA: it.Head, Outcome: clankerLaneOutcomeUnmoved, Asked: labelled,
 				Seen: &clankerLaneHeadSignals{Conflict: simpleConflictsNow(it)}})
 			rec, standing = claims.noWorkAtHead(repo, it.Number, it.Head)
+		case rec.Outcome == clankerLaneOutcomeNotWritable && !rec.TurnsSpent:
+			// A "may not push" report binds its reporters alone, so spent turns
+			// are pinned on it: the count starts over below
+			// (hivecommons/hive#28233).
+			if srec, _ := store.Get(key); simpleTurnsSpent(srec, it.Head) {
+				claims.changeNoWork(repo, it.Number, rec, func(k string, cur clankerLaneNoWork) {
+					cur.TurnsSpent = true
+					claims.noWork[k] = cur
+				})
+				rec.TurnsSpent = true
+			}
 		}
 		if labelled || !rec.ParkedAt.IsZero() {
 			store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})

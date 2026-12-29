@@ -82,7 +82,8 @@ const (
 	filterReworkNoRecord = "rework_no_stage_record"
 	// filterReworkCannotPush: the relay's contributor cannot push the PR's
 	// branch and the hive does not lend this relay a key for it, or the
-	// relay is push-held from it.
+	// relay is push-held from it. Also names a lane row or claim withheld
+	// from a login that reported it cannot push the head.
 	filterReworkCannotPush = "rework_cannot_push"
 	// filterReworkNoLongerOffered: the lane withdrew the row since it was
 	// listed (held, settling, owner working, judged to need no work).
