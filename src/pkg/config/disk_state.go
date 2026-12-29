@@ -185,3 +185,25 @@ func (c *Config) VerifyPersisted() error {
 	}
 	return nil
 }
+
+// SupersededByOwnSave reports whether a layer file this Config was loaded
+// from now holds content this process saved later. Such a Config is a
+// snapshot from before that save: applying it as a reload would put back
+// what the save replaced (hivecommons/hive#27780).
+func (c *Config) SupersededByOwnSave() bool {
+	if c == nil {
+		return false
+	}
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	if c.disk == nil {
+		return false
+	}
+	for p, recorded := range c.disk.sums {
+		cur, ok := sumFile(p)
+		if ok && cur != recorded && writtenByThisProcess(p, cur) {
+			return true
+		}
+	}
+	return false
+}

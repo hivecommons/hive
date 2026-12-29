@@ -238,6 +238,10 @@ func trainPRTestServer(t *testing.T, checks func(sha string) []map[string]any) *
 			json.NewEncoder(w).Encode(map[string]string{"message": "Branch not protected"})
 		case r.URL.Path == "/repos/acme/widget/rules/branches/main":
 			json.NewEncoder(w).Encode([]any{})
+		case r.URL.Path == "/repos/acme/widget/issues":
+			// The open pull requests that wear the merge-train hold label
+			// (automerge_train_pull_request_tide_test.go).
+			json.NewEncoder(w).Encode(trainTideLabelled)
 		case strings.HasSuffix(r.URL.Path, "/status"):
 			json.NewEncoder(w).Encode(map[string]any{"state": "success", "total_count": 0, "statuses": []any{}})
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):

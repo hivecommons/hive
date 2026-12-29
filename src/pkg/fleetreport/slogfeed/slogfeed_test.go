@@ -1470,6 +1470,30 @@ func TestQuorumStreamRefusedLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// #27769: once the supervisor has marked Quorum as ended, the meetings client
+// drops the request before dialing, so the same outage reads "quorum stopped"
+// instead of "connection refused". It must not be filed either.
+func TestQuorumStreamStoppedLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	for range 6 {
+		logger.Warn("[meetings] request stream dropped; reconnecting", "error", errors.New(`quorum events: Get "http://127.0.0.1:8765/events": quorum stopped`), "backoff", "30s")
+		logger.Warn("[meetings] event stream dropped; reconnecting", "meeting", "m-1", "error", errors.New("quorum events: quorum stopped"), "backoff", "30s")
+	}
+	if len(*seen) != 0 {
+		t.Errorf("stopped Quorum stream WARN produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 12 {
+		t.Errorf("wrapped handler saw %d records, want 12", n)
+	}
+
+	// The same error on any other line stays reportable.
+	logger, seen, _ = newFeed(t)
+	logger.Warn("[meetings] recording join request", "error", errors.New("quorum: quorum stopped"))
+	if len(*seen) != 1 {
+		t.Fatalf("a stopped Quorum on another line must remain reportable: %+v", *seen)
+	}
+}
+
 // #20874: the merge-eligibility sweep leaving a conflict to a person because no
 // agent can push the base repair is a handled outcome, logged once per PR head,
 // so several distinct PRs logging it must not be reported as unclassified.

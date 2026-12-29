@@ -785,7 +785,7 @@ func TestSettingsPageUsesTheSharedSaveHelper(t *testing.T) {
 		}
 	}
 	verify := strings.Index(save, "settingsVerifySaved(dirty)")
-	toast := strings.Index(save, "showToast('Configuration saved', 'success')")
+	toast := strings.Index(save, "settingsAnnounceSaved(dirty)")
 	if verify < 0 || toast < 0 || toast < verify {
 		t.Error("saveConfig shows \"Configuration saved\" before the stored values were read back and compared")
 	}

@@ -1,6 +1,7 @@
 package askpolicy
 
 import (
+	"strconv"
 	"strings"
 	"time"
 )
@@ -224,6 +225,7 @@ const (
 	whyClaimActive    = "its claim lapsed while the holder is working"
 	whyWorkerFailed   = "a worker could not move it"
 	whyCoveredByPR    = "an open pull request covers it"
+	whyOwnOpenPR      = "the hive's own open pull request covers it: #"
 	whyOnOffer        = "it is on offer to workers"
 )
 
@@ -313,6 +315,8 @@ func (s Settings) obstacleOfPR(f Facts) obstacle {
 
 func (s Settings) obstacleOfIssue(f Facts) obstacle {
 	switch {
+	case f.OwnOpenPR > 0:
+		return obstacle{why: whyOwnOpenPR + strconv.Itoa(f.OwnOpenPR), steps: []StepKind{StepWait}}
 	case strings.TrimSpace(f.BlockedOn) != "":
 		on := strings.TrimSpace(f.BlockedOn)
 		if !f.WaitingSince.IsZero() {

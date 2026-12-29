@@ -43,6 +43,7 @@
       notSaved: {},        // 'section\u0000key' -> reason, shown on the control
       restartPending: {},  // 'section\u0000key' -> true, saved this session, needs a restart
       status: null,        // settings_write block of the last settings read
+      labels: {},          // 'section\u0000key' -> the words shown beside the control, kept as tabs are drawn
       pollTimer: 0,
     };
 
@@ -59,6 +60,7 @@
     function settingsNoteLoaded(type, data) {
       _settingsSave.loaded = settingsClone(data);
       _settingsSave.notSaved = {};
+      settingsClearProblemToasts(SETTINGS_LOAD_PROBLEM_WORDS);
       // Only the governor read carries the hive's write status. An agent
       // read says nothing about it, so a block that is up stays up (the poll
       // lifts it).
@@ -221,7 +223,153 @@
         text = text.replace(/\s+/g, ' ').trim();
         if (text) return text;
       }
+      var kept = _settingsSave.labels[settingsControlId(section, key)] || settingsKeptLabelForKey(key);
+      if (kept) return kept;
+      var known = settingsKeyLabel(section === SETTINGS_ANY_SECTION ? String(key) : section + '.' + key) || settingsKeyLabel(String(key));
+      if (known) return known;
       return section === SETTINGS_ANY_SECTION ? String(key) : section + ': ' + key;
+    }
+
+    // ── Messages in the page's own words (hivecommons/hive#27780) ──
+    //
+    // A message about a setting names it the way the page does. The hive's
+    // own refusals name the config key ("sla.targets.open_to_merge_h must
+    // be between ..."), which is not a word that appears anywhere on the
+    // page; the key is replaced by the label of the control it belongs to.
+
+    // settingsKeptLabelForKey is the label kept for a key from a tab drawn
+    // earlier, whatever section it was saved under. '' when two different
+    // settings share the key.
+    function settingsKeptLabelForKey(key) {
+      var found = '';
+      var suffix = '\u0000' + key;
+      var ids = Object.keys(_settingsSave.labels);
+      for (var i = 0; i < ids.length; i++) {
+        var id = ids[i];
+        if (id.slice(-suffix.length) !== suffix) continue;
+        if (found && found !== _settingsSave.labels[id]) return '';
+        found = _settingsSave.labels[id];
+      }
+      return found;
+    }
+
+    // settingsRememberLabels keeps the label of every control on the tab
+    // being shown, so a setting edited on another tab is still named by its
+    // label in a message shown later.
+    function settingsRememberLabels(body) {
+      body.querySelectorAll('[data-section][data-key], [data-arg0][data-arg1]').forEach(function(el) {
+        var section = el.dataset.section || el.dataset.arg0;
+        var key = el.dataset.key || el.dataset.arg1;
+        var row = settingsControlRow(el);
+        var lab = row && row.querySelector('.config-toggle-label, label');
+        if (!lab) return;
+        var text = '';
+        lab.childNodes.forEach(function(n) { if (n.nodeType === 3) text += n.textContent; });
+        text = text.replace(/\s+/g, ' ').trim();
+        if (text) _settingsSave.labels[settingsControlId(section, key)] = text;
+      });
+    }
+
+    var _settingsKeyIndex = null;
+
+    // settingsKeyLabel is the page's label for a config key, from the list
+    // Settings search is built on: the entry whose key it is, or the entry
+    // that lists it among its keys, in which case the last part of the key
+    // follows in brackets. '' when the page has no label for it.
+    function settingsKeyLabel(key) {
+      if (typeof SETTINGS_SEARCH_STATIC_HITS === 'undefined') return '';
+      if (!_settingsKeyIndex) {
+        var exact = {}, listed = {}, tails = {};
+        SETTINGS_SEARCH_STATIC_HITS.forEach(function(h) {
+          if (h.key && !exact[h.key]) exact[h.key] = h.label;
+          String(h.text || '').split(/\s+/).forEach(function(word) {
+            if (word.indexOf('.') === -1 || listed[word]) return;
+            listed[word] = h.label;
+            // The hive often names only the last part of a key
+            // ("eval_interval_s must be ..."). It is matched when exactly
+            // one setting ends in it.
+            var tail = word.slice(word.lastIndexOf('.') + 1);
+            if (tail.indexOf('_') === -1) return;
+            tails[tail] = tails[tail] === undefined || tails[tail] === h.label ? h.label : '';
+          });
+        });
+        _settingsKeyIndex = { exact: exact, listed: listed, tails: tails };
+      }
+      if (_settingsKeyIndex.exact[key]) return _settingsKeyIndex.exact[key];
+      var label = _settingsKeyIndex.listed[key] || (key.indexOf('.') === -1 ? _settingsKeyIndex.tails[key] : '');
+      if (!label) return '';
+      return label + ' (' + key.slice(key.lastIndexOf('.') + 1).replace(/_/g, ' ') + ')';
+    }
+
+    var SETTINGS_KEY_IN_MESSAGE_RE = /[a-z][a-z0-9_.]*[a-z0-9]/g;
+
+    // settingsPlainMessage replaces each config key in a message with the
+    // label the page shows for that setting. Words the page has no label
+    // for are left as they are.
+    function settingsPlainMessage(msg) {
+      return String(msg || '').replace(SETTINGS_KEY_IN_MESSAGE_RE, function(word) {
+        if (word.indexOf('.') === -1 && word.indexOf('_') === -1) return word;
+        return settingsKeyLabel(word) || settingsKeptLabelForKey(word) || word;
+      });
+    }
+
+    // Settings messages that report a problem, by the words they carry.
+    // The first list is a settings read that failed, the second a save that
+    // did not take. They are sticky, so without this they stay on screen
+    // beside the "saved" message of a later attempt that worked.
+    var SETTINGS_LOAD_PROBLEM_WORDS = ['Failed to load config', 'Configuration did not load', 'The settings did not load'];
+    var SETTINGS_SAVE_PROBLEM_WORDS = ['Not saved', 'Not changed', 'Not a setting the hive knows', 'Failed to save', 'The settings could not be read back'];
+
+    // settingsClearProblemToasts takes down the problem messages that a
+    // later success has made out of date: a settings read that worked
+    // clears the "failed to load" ones, a save that was stored clears
+    // those and the "not saved" ones.
+    function settingsClearProblemToasts(words) {
+      if (typeof document === 'undefined' || typeof dismissToast !== 'function') return;
+      document.querySelectorAll('#toast-container .toast.error, #toast-container .toast.warning').forEach(function(t) {
+        var text = t.textContent || '';
+        if (words.some(function(w) { return text.indexOf(w) !== -1; })) dismissToast(t, null, null, true);
+      });
+    }
+
+    function settingsNoteSaveStored() {
+      settingsClearProblemToasts(SETTINGS_LOAD_PROBLEM_WORDS.concat(SETTINGS_SAVE_PROBLEM_WORDS));
+    }
+
+    var SETTINGS_SAVED_NAMES_MAX = 4;
+
+    // settingsSavedMessage names what a footer Save stored: the labels of
+    // the edited settings, the first few and a count of the rest.
+    function settingsSavedMessage(dirty) {
+      var names = [];
+      Object.keys(dirty || {}).forEach(function(section) {
+        var values = dirty[section];
+        if (!settingsIsObject(values)) return;
+        Object.keys(values).forEach(function(key) {
+          var label = settingsLabel(section, key);
+          if (names.indexOf(label) === -1) names.push(label);
+        });
+      });
+      if (!names.length) return 'Configuration saved';
+      var shown = names.slice(0, SETTINGS_SAVED_NAMES_MAX).join(', ');
+      var rest = names.length - SETTINGS_SAVED_NAMES_MAX;
+      return 'Configuration saved: ' + shown + (rest > 0 ? ' and ' + rest + ' more' : '') + '.';
+    }
+
+    // settingsAnnounceSaved is the footer Save's success message. It runs
+    // only after the stored values were read back and compared.
+    function settingsAnnounceSaved(dirty) {
+      settingsNoteSaveStored();
+      showToast(settingsSavedMessage(dirty), 'success');
+    }
+
+    // settingsDialogNotLoaded is true while the open Settings dialog shows
+    // "Could not load configuration": nothing in it came from the hive, so
+    // nothing may be saved from it until a read works.
+    var SETTINGS_NOT_LOADED_MESSAGE = 'Not saved: The settings did not load, so there is nothing to save. Use Retry, then make the change again.';
+    var SETTINGS_CODE_NOT_LOADED = 'settings_not_loaded';
+    function settingsDialogNotLoaded() {
+      return typeof _configModalOpen !== 'undefined' && !!_configModalOpen && !!_configState && !_configState.isCreate && !!_configState.loadError;
     }
 
     function settingsStoredValue(data, section, key) {
@@ -538,6 +686,7 @@
       var body = document.getElementById('config-body');
       if (!body) return;
       body.querySelectorAll('.' + SETTINGS_NOTE_CLASS).forEach(function(n) { n.remove(); });
+      settingsRememberLabels(body);
       Object.keys(_settingsSave.notSaved).forEach(function(id) {
         var parts = id.split('\u0000');
         var el = settingsControlEl(parts[0], parts[1]);
@@ -677,6 +826,22 @@
       });
     }
 
+    // settingsNamedByLabel hands a refused write back with the config keys
+    // in its reason replaced by the labels the page shows, so whichever
+    // message the caller builds from it names the setting the way the page
+    // does. The status and every other field are the hive's own.
+    function settingsNamedByLabel(res, errBody) {
+      if (!settingsIsObject(errBody) || typeof errBody.error !== 'string') return res;
+      var plain = settingsPlainMessage(errBody.error);
+      if (plain === errBody.error) return res;
+      var body = {};
+      Object.keys(errBody).forEach(function(k) { body[k] = errBody[k]; });
+      body.error = plain;
+      return new Response(JSON.stringify(body), {
+        status: res.status, statusText: res.statusText || '', headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
     // settingsShowStoredAfterWrite draws the open Settings dialog again from
     // what the hive holds, with a note on each control that was not saved.
     function settingsShowStoredAfterWrite(keys, why) {
@@ -705,6 +870,12 @@
         try { body = JSON.parse(opts.body); } catch (e) { body = null; }
       }
       var isAction = SETTINGS_ACTION_SUFFIXES.some(function(sfx) { return target.path.slice(-sfx.length) === sfx; });
+      // A dialog whose settings did not load holds nothing real. A write
+      // from it never leaves the page (hivecommons/hive#27780).
+      if (!isAction && settingsDialogNotLoaded()) {
+        settingsToastOnce(SETTINGS_NOT_LOADED_MESSAGE, 'error');
+        return settingsFailedResponse(SETTINGS_HTTP_CONFLICT, SETTINGS_CODE_NOT_LOADED, SETTINGS_NOT_LOADED_MESSAGE, []);
+      }
       var compare = !footerSection && !isAction && (target.method === 'PUT' || target.method === 'PATCH') && settingsIsObject(body);
       var reader = compare ? await settingsReaderFor(base, target.path) : null;
 
@@ -734,7 +905,7 @@
           settingsToastOnce(errBody.error || 'Not saved.', 'error');
           if (code !== SETTINGS_CODE_RESTARTING) settingsShowStoredAfterWrite([], '');
         }
-        return res;
+        return settingsNamedByLabel(res, errBody);
       }
       if (footerSection) return res;
       // The hive answered 2xx. What follows never invents a failure for a
@@ -760,7 +931,10 @@
       unappliedList.forEach(function(f) {
         if (!keys.some(function(k) { return f === k || f.indexOf(k + '.') === 0; })) { outcome.unknown.push(f); failedKeys.push(f); }
       });
-      if (!failedKeys.length) return res;
+      if (!failedKeys.length) {
+        if (!isAction) settingsNoteSaveStored();
+        return res;
+      }
       var outcomeMsg = settingsOutcomeMessage(outcome);
       settingsShowStoredAfterWrite(failedKeys, 'Not changed: the hive still holds the previous value.');
       if (outcome.saved.length) {
