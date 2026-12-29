@@ -190,8 +190,8 @@ type Dependencies struct {
 	// misreport the fault — what is broken is a capability, not the auth.
 	GHTokenScopes ghpkg.ScopeResult
 	// StageEngineStatus reports the ADR-0025 central stage engine's mode and
-	// counters for /api/status.stageEngine and the activity tracker's
-	// status strip. nil leaves the block out of /api/status.
+	// counters for /api/status.stageEngine. nil leaves the block out of
+	// /api/status.
 	StageEngineStatus func() stageengine.Status
 	// ReviewerAutoscaleStatus reports the reviewer-lane autoscaler
 	// (hivecommons/hive#14685) for /api/status.reviewerAutoscale. nil, or a
@@ -552,6 +552,11 @@ type Dependencies struct {
 	// then plans from the patched snapshot without re-listing. Nil leaves
 	// the governor's snapshot to the reconcile pass.
 	ApplyWebhookItems func(snaps []ghpkg.WebhookItemSnapshot)
+	// WithNewerPRs returns the given listing with the pull requests webhook
+	// deliveries have re-read since (github.WithNewerPRs), so the review queue
+	// does not wait for the evaluation cycle to end. Nil serves the last
+	// cycle's listing.
+	WithNewerPRs func(last *ghpkg.ActionableResult) *ghpkg.ActionableResult
 	// WebhookDelivery receives every verified GitHub delivery for a managed
 	// repo after the PR caches applied it: the forgestate cache patches the
 	// named item and the automerge lanes schedule a pass for the affected

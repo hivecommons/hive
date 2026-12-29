@@ -394,7 +394,7 @@ writer did not derive.
 `stage_writer_writes_total{kind,op}`, `stage_duplicate_pills_healed_total{kind}`
 (`stage_shadow_mismatch_total{kind,legacy,engine}` existed for the rollout and
 was retired with the legacy comparator in plan PR-F). Exposed on the existing
-`/metrics` path and summarised on the activity tracker's status strip.
+`/metrics` path and summarised as `/api/status.stageEngine`.
 
 ## Scope and extension points
 
