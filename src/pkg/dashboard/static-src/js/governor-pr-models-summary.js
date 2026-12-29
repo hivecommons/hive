@@ -236,13 +236,19 @@
           const whyHtml = short
             ? `<div class="gov-pr-model-sub gov-pr-verdict-why"><b>${escapeHtml(label)}:</b> ${escapeHtml(short)}<span class="gov-pr-verdict-sr-only"> ${escapeHtml(r.verdict_why.data || '')}</span></div>`
             : '';
+          // The score the verdict compares, and what it must beat.
+          const scoreText = (r.verdict_why && r.verdict_why.score_text) || '';
+          const goodNeeds = (r.verdict_why && r.verdict_why.good_needs) || '';
+          const scoreHtml = scoreText
+            ? `<div class="gov-pr-model-sub gov-pr-verdict-score"><b>${escapeHtml(scoreText)}</b>${goodNeeds ? ` · ${escapeHtml(goodNeeds)}` : ''}</div>`
+            : '';
           const reasonHtml = short
             ? (r.numbers ? `<div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.numbers)}</div>` : '')
             : `<div class="gov-pr-model-sub gov-pr-verdict-reason">${why ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(why.replace('\n', ' '))} </span>` : ''}${escapeHtml(r.reason || '')}</div>`;
           const merged = Number(r.merged_prs) || 0;
           const sampleNote = merged < minMerged ? `Only ${merged} merged ${merged === 1 ? 'PR' : 'PRs'}. These numbers move a lot until ${minMerged}.` : '';
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
-            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div>${whyHtml}<div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div>${reasonHtml}</div>
+            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div>${whyHtml}${scoreHtml}<div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div>${reasonHtml}</div>
             <div class="gov-pr-verdict-nums">${cols.map(c => governorPRModelSummaryCell(r, c, sampleNote)).join('')}</div>
             ${sampleNote ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(sampleNote)}</span>` : ''}
           </button>${governorPRModelSummaryBreakdownHtml(r)}`;

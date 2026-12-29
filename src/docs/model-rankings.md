@@ -96,6 +96,32 @@ median time to merge and cost per merged PR. `columns`
 lists only the numbers some row has data for in the window; the dashboard
 hides the rest instead of showing a dash on every row.
 
+## The score on each model
+
+In Governor > PRs by model, every judged model shows a line like this:
+
+    Score 0.51–0.63 · all of it must be above 0.44 to be Good (the cautious
+    score of the other models in the same repos)
+
+- **Score** is the model's first-pass rate times its merge rate, lowered by
+  runs that failed, runs that gave up without a PR, and rework runs that missed
+  a fix. It goes from 0 to 1, and higher is better.
+- **Why it is a range.** The score is an estimate from a limited number of PRs
+  and runs. The more there are, the narrower the range.
+- **The number to beat** is the low end of the other models' own range, so a
+  cautious figure is compared with a cautious figure. It counts their rates
+  over as many PRs and runs as all models have together, so that a model is
+  not Good only because it has more PRs. When the other models have too little
+  data, it includes this model's own.
+- **"The same repos"** are the repos this model opened PRs in. Some repos are
+  stricter than others, so each model can have a different number to beat.
+- **The baseline in the card's header is a different number.** It is the plain
+  average of all models in the whole hive, without the merge rate. Do not
+  compare a model's score with it.
+
+A model can be above the number and still be Mixed when most of its PRs come
+from one person. The line above the score says so.
+
 ## Runs that opened no PR, and rework runs (#24302)
 
 A completed run with no verified pull request is classified by its verdict.
