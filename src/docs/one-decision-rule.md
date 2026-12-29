@@ -49,8 +49,12 @@ exceptions, all deliberate:
 - **A push after a maintainer's change request.** The reviewer checks the
   standing review's points against the new head and records each point,
   whether it is done, and the evidence in the review verdict. The row shows
-  the count, for example "2 of 2 requested changes done". An outstanding
-  point goes back to the author through the normal fix path. A ready outside
+  the count, for example "2 of 2 requested changes done". The count covers
+  only the requests the hive could read in full: where the read could not
+  account for every standing request — a second maintainer's request still
+  unanswered — the row keeps its ask even with every recorded point done, and
+  the hive does not dismiss reviews on such a read. An outstanding point goes
+  back to the author through the normal fix path. A ready outside
   contributor's PR still asks for the ordinary outside-contributor decision.
 
   For the hive's own PRs and maintainers with the merger role and repository
