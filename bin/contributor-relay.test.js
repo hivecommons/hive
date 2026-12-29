@@ -23,6 +23,7 @@ const ompBackend = require('./omp-backend.js');
 // messaging, tmux launch/restart) still go through loadRelay(), which itself
 // requires this same module.
 const paneClassifier = require('./lib/pane-classifier.js');
+const { difficultyModelFor } = require('./lib/task-difficulty.js');
 
 // Set for the whole run, not just during module load: the relay checks it at
 // CALL time in sleepMs() to skip its busy-wait, and the restart paths sleep for
@@ -288,6 +289,11 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       // herdr command matchers (and __commands recording) see one shape.
       return fakeExecSync(`herdr ${args.join(' ')}`, opts);
     }
+    if (bin === 'gh' && args[0] === 'pr' && args[1] === 'list') {
+      const result = typeof prMeta === 'function' ? prMeta('list') : [];
+      if (result instanceof Error) throw result;
+      return JSON.stringify(result);
+    }
     if (bin === 'gh' && args[0] === 'pr' && args[1] === 'view') {
       const url = `https://github.com/${args[args.indexOf('--repo') + 1]}/pull/${args[2]}`;
       const answer = typeof prMeta === 'function' ? prMeta(url) : prMeta;
@@ -439,6 +445,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   fs.mkdirSync(scratchRoot, { recursive: true });
   const tmpDir = fs.mkdtempSync(path.join(scratchRoot, 'relay-test-'));
   process.env.HIVE_TASK_FILE = path.join(tmpDir, 'contributor-task.json');
+  process.env.HIVE_RELAY_PR_DIR = tmpDir;
   process.env.HIVE_GH_TOKEN_CACHE = path.join(tmpDir, 'gh-token.cache');
   process.env.HIVE_CONTRIBUTOR_FOOTER_FILE = path.join(tmpDir, 'footer');
   // Point the headless status file at the test's tmp dir so probe writes don't
@@ -16179,6 +16186,7 @@ test('#6541 agy post-error survey modal is dismissed with 0 (Skip)', () => {
 function enterReviewCycle(relay) {
   relay.setTasksCompletedCount(relay.PR_REVIEW_EVERY_N - 1);
   dispatchTask(relay, 't-before-review');
+  recordCreatedPR(relay, 'https://github.com/foo/bar/pull/77');
   relay.__stallTick();
   const review = relay.getCurrentTask();
   assert.ok(review, 'test setup: no review cycle was entered');
@@ -16196,8 +16204,11 @@ function enterReviewCycle(relay) {
   return review;
 }
 
-// Carries a PR URL under the harness's task repo so the completing task counts
-// as having SHIPPED one — the #6664 precondition for the cycle running at all.
+// The pane supplies the hub report. The gh recorder supplies review ownership.
+function recordCreatedPR(relay, url) {
+  fs.appendFileSync(path.join(relay.__tmpDir, 'opened'), url + '\n');
+}
+
 const REVIEW_PANE = `Opened https://github.com/foo/bar/pull/77\nHIVE_VERDICT: complete — shipped it\n${IDLE_PANE}`;
 
 test('#5715 the locally-built review task is marked synthetic and carries no work item', () => {
@@ -16863,12 +16874,77 @@ function completeAtCadence(relay, pane, taskId) {
   const r = loadRelay({ backend: 'copilot', paneText: pane });
   r.setTasksCompletedCount(r.PR_REVIEW_EVERY_N - 1);
   dispatchTask(r, taskId);
+  if (pane === SHIPPED_PANE) recordCreatedPR(r, 'https://github.com/foo/bar/pull/77');
   r.__stallTick();
   return r;
 }
 
 const SHIPPED_PANE = `Opened https://github.com/foo/bar/pull/77\nHIVE_VERDICT: complete — shipped it\n${IDLE_PANE}`;
 const NO_WORK_PANE = `HIVE_VERDICT: no_work_needed — merged PRs already cover this\n${IDLE_PANE}`;
+
+test('#27812 two relays can report the same PR but only its opener reviews it', () => {
+  const url = 'https://github.com/foo/bar/pull/77';
+  const opts = {
+    paneText: SHIPPED_PANE,
+    env: { HIVE_CONTRIBUTOR_USERNAME: 'shared-login' },
+    prMeta: { url, author: { login: 'shared-login' }, createdAt: new Date().toISOString(), state: 'OPEN' },
+  };
+  const opener = loadRelay(opts);
+  const reader = loadRelay(opts);
+  try {
+    for (const relay of [opener, reader]) {
+      relay.setTasksCompletedCount(relay.PR_REVIEW_EVERY_N - 1);
+      dispatchTask(relay, 't-' + (relay === opener ? 'open' : 'read'));
+    }
+    recordCreatedPR(opener, url);
+    reader.__stallTick();
+    assert.ok(reader.__sent.some(m => m.type === 'task_complete' && m.pr_url === url));
+    assert.strictEqual(reader.getPRsShippedSinceReview(), 0);
+    assert.strictEqual(reader.getCurrentTask(), null);
+    opener.__stallTick();
+    assert.ok(opener.isLocalOnlyTask(opener.getCurrentTask()));
+    const prompt = opener.getPendingTask() || opener.__tmuxSends().join('\n');
+    assert.ok(prompt.includes('this relay opened: ' + url + '.'));
+  } finally { teardown(opener); teardown(reader); }
+});
+
+test('#27812 a late create cannot enter the next assignment review', () => {
+  const relay = loadRelay();
+  let fd;
+  try {
+    dispatchTask(relay, 't-revoked');
+    fd = fs.openSync(path.join(relay.__tmpDir, 'opened'), 'a');
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 't-revoked' }));
+    dispatchTask(relay, 't-successor');
+    fs.writeSync(fd, 'https://github.com/foo/bar/pull/77\n');
+    recordCreatedPR(relay, 'https://github.com/other/repo/pull/1');
+    relay.finishCurrentTask({ prURL: 'https://github.com/foo/bar/pull/77', tmuxLines: [] });
+    assert.strictEqual(relay.getPRsShippedSinceReview(), 0);
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+    teardown(relay);
+  }
+});
+
+test('#27812 review drops confirmed closures and keeps earlier PRs on a partial read', () => {
+  const pull = n => 'https://github.com/foo/bar/pull/' + n;
+  const relay = loadRelay({ prMeta: () => [
+    { url: pull(1), state: 'MERGED' },
+    { url: pull(2), state: 'CLOSED' },
+    { url: pull(3), state: 'OPEN' },
+    { url: pull(4), state: 'OPEN' },
+  ] });
+  try {
+    dispatchTask(relay, 't-first');
+    for (const n of [1, 2, 3, 5]) recordCreatedPR(relay, pull(n));
+    relay.finishCurrentTask({ prURL: pull(1), tmuxLines: [] });
+    relay.setTasksCompletedCount(relay.PR_REVIEW_EVERY_N - 1);
+    dispatchTask(relay, 't-next');
+    relay.finishCurrentTask({ tmuxLines: [] });
+    const prompt = relay.getPendingTask() || relay.__tmuxSends().join('\n');
+    assert.ok(prompt.includes('this relay opened: ' + pull(3) + ' ' + pull(5) + '.'));
+  } finally { teardown(relay); }
+});
 
 test('#6664 five no_work_needed completions do not start a review cycle', () => {
   // The observed incident. The counter used to conflate "completed" with
@@ -16911,8 +16987,9 @@ test('#6664 a PR shipped earlier in the window still earns a review', () => {
   const relay = loadRelay({ backend: 'copilot', paneText: NO_WORK_PANE });
   const orig = console.log; console.log = () => {};
   try {
-    relay.setPRsShippedSinceReview(1);
-    relay.setReposShippedSinceReview(['foo/bar']);
+    dispatchTask(relay, 't-shipped-earlier');
+    recordCreatedPR(relay, 'https://github.com/foo/bar/pull/77');
+    relay.finishCurrentTask({ prURL: 'https://github.com/foo/bar/pull/77', tmuxLines: [] });
     relay.setTasksCompletedCount(relay.PR_REVIEW_EVERY_N - 1);
     dispatchTask(relay, 't-nowork-but-shipped-earlier');
     relay.__stallTick();
@@ -26568,6 +26645,177 @@ test('#24191 a relay whose rotation the hub refuses entirely stops asking for wo
     console.error = origError;
     teardown(relay);
   }
+});
+
+// hivecommons/hive#27901: route the model by task difficulty. A headless
+// relay with AGENT_MODEL_DIFFICULTY set runs each task on the model its
+// level maps to, reports the level and model on the run's frames, and falls
+// back to the rotation entry whenever the rating or the map comes up short.
+function difficultyRelay({ difficulty = 'simple=small-model,medium=mid-model,complex=big-model', rotation = 'rot-a,rot-b', model = '' } = {}) {
+  const relay = loadRelay({
+    backend: 'fakeclaude',
+    backendBinary: 'fake-claude',
+    backendPerm: '',
+    mode: 'headless',
+    model,
+    execFileResult: { defer: true },
+    env: {
+      AGENT_MODEL_DIFFICULTY: difficulty,
+      AGENT_MODEL_ROTATION: rotation,
+      HIVE_CONTAINER_NAME: 'hive-difficulty-27901',
+    },
+  });
+  const hub = relay.getHubs()[0];
+  const sent = [];
+  hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
+  relay.setCliReady(true);
+  relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor' }), hub);
+  return { relay, hub, sent };
+}
+
+function runOneHeadlessTask(relay, task, admitted = difficultyModelFor(task, relay.difficultyModels())?.model) {
+  // Mirror task_assign before dispatching directly: the assignment answers
+  // the hub's ready, and the hub accepts the mapped model unless told otherwise.
+  const hub = relay.getHubs()[0];
+  hub.readyOutstanding = false;
+  Object.defineProperty(task, '_hub', { value: hub });
+  relay.setCurrentTask(task);
+  relay.runHeadlessTask(task, admitted);
+  const calls = relay.__execFileCalls;
+  const last = calls[calls.length - 1];
+  assert.ok(last, 'a headless child was spawned');
+  relay.__completeDeferredExecFile(null, 'one-shot output: all done\n', '');
+}
+
+test('#27901 a rated task runs on its mapped model and reports the level, then the rotation returns', () => {
+  const { relay, hub, sent } = difficultyRelay();
+  try {
+    const task = { task_id: 'diff-1', task_gen: 1, kind: 'issue', repo: 'o/r', number: 7, title: 'Rewrite the scheduler', labels: ['epic'] };
+    runOneHeadlessTask(relay, task);
+    // The one-shot argv carried the mapped complex model, not the rotation entry.
+    const calls = relay.__execFileCalls;
+    const argv = calls[calls.length - 1].args;
+    assert.ok(argv.includes('big-model'), `headless argv runs the mapped model: ${JSON.stringify(argv)}`);
+    // The run record says why: level and model on the terminal frame.
+    const complete = sent.filter(m => m.type === 'task_complete').at(-1);
+    assert.strictEqual(complete.difficulty_level, 'complex');
+    assert.strictEqual(complete.difficulty_model, 'big-model');
+    assert.strictEqual(complete.model, 'big-model');
+    // The next ready names the rotation entry again, not the difficulty pick.
+    const readies = sent.filter(m => m.type === 'ready');
+    assert.strictEqual(readies.length, 2, 'completion requests the next task');
+    assert.ok(readies[1].model, 'the ready names a model');
+    assert.notStrictEqual(readies[1].model, 'big-model');
+    assert.strictEqual(relay.getTaskDifficulty(), null, 'the routing choice is cleared once work is asked for again');
+  } finally { teardown(relay); }
+});
+
+test('#27901 without rotation the next ready and unrated task use the backend default', () => {
+  const { relay, sent } = difficultyRelay({ rotation: '' });
+  try {
+    runOneHeadlessTask(relay, { task_id: 'diff-default', task_gen: 1, kind: 'issue', repo: 'o/r', number: 13, labels: ['epic'] });
+    assert.ok(relay.__execFileCalls.at(-1).args.includes('big-model'));
+    const readies = sent.filter(m => m.type === 'ready');
+    assert.strictEqual(readies.length, 2);
+    assert.strictEqual(readies[1].model, undefined);
+
+    runOneHeadlessTask(relay, { task_id: 'diff-unrated', task_gen: 1, kind: 'issue', repo: 'o/r', number: 14 });
+    assert.ok(!relay.__execFileCalls.at(-1).args.includes('--model'));
+    assert.strictEqual(sent.filter(m => m.type === 'task_complete').at(-1).model, undefined);
+  } finally { teardown(relay); }
+});
+
+test('#27901 back-to-back routes preserve the backend default across deferred work', () => {
+  const { relay } = difficultyRelay({ rotation: '' });
+  try {
+    relay.applyDifficultyModelForTask({ title: 'Rewrite the scheduler' }, 'big-model');
+    assert.strictEqual(relay.progressModelFields().model, 'big-model');
+    relay.applyDifficultyModelForTask({ title: 'Fix a typo' }, 'small-model');
+    assert.strictEqual(relay.progressModelFields().model, 'small-model');
+    relay.restoreDifficultyModel();
+    assert.strictEqual(relay.progressModelFields().model, undefined);
+  } finally { teardown(relay); }
+});
+
+test('#27901 an unrated task and an unmapped level fall back to the rotation model', () => {
+  // This map leaves medium unmapped: a medium-rated task must fall back.
+  const { relay, sent } = difficultyRelay({ difficulty: 'simple=small-model,complex=big-model' });
+  try {
+    // No tier, no labels, no title: nothing to rate from.
+    runOneHeadlessTask(relay, { task_id: 'diff-2', task_gen: 1, kind: 'issue', repo: 'o/r', number: 8 });
+    let argv = relay.__execFileCalls[relay.__execFileCalls.length - 1].args;
+    assert.ok(!argv.includes('big-model') && !argv.includes('small-model') && !argv.includes('mid-model'), `unrated task keeps the rotation model: ${JSON.stringify(argv)}`);
+    let complete = sent.filter(m => m.type === 'task_complete').at(-1);
+    assert.strictEqual(complete.difficulty_level, undefined, 'no level is reported for a fallback run');
+
+    // Rates medium, which this map does not carry.
+    runOneHeadlessTask(relay, { task_id: 'diff-3', task_gen: 1, kind: 'issue', repo: 'o/r', number: 9, title: 'Adjust the retry backoff' });
+    argv = relay.__execFileCalls[relay.__execFileCalls.length - 1].args;
+    assert.ok(!argv.includes('small-model') && !argv.includes('big-model'), `unmapped level keeps the rotation model: ${JSON.stringify(argv)}`);
+    complete = sent.filter(m => m.type === 'task_complete').at(-1);
+    assert.strictEqual(complete.difficulty_level, undefined);
+  } finally { teardown(relay); }
+});
+
+// The hub runs its Model Filter on ready, never on a model swapped in after
+// task_assign, so only a model its /api/contribute/check accepts is routed.
+for (const [name, answer, routed] of [
+  ['the hive accepts', async () => ({ ok: true, json: async () => ({ allowed: true }) }), true],
+  ['the hive refuses', async () => ({ ok: true, json: async () => ({ allowed: false, reason: 'Model is not accepted' }) }), false],
+  ['the hive cannot confirm', async () => ({ ok: false, status: 404 }), false],
+]) {
+  test(`#27901 an assigned task is difficulty-routed only onto a model ${name}`, async () => {
+    const { relay, hub, sent } = difficultyRelay();
+    const origFetch = global.fetch;
+    const checks = [];
+    global.fetch = (url, options) => { checks.push({ url: new URL(url), options }); return answer(); };
+    try {
+      hub.readyOutstanding = false;
+      relay.handleMessage(JSON.stringify({ type: 'task_assign', task_id: 'diff-gate', task_gen: 1, kind: 'issue', repo: 'o/r', number: 10, title: 'Rewrite the scheduler', prompt: 'do it' }), hub);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.strictEqual(checks.length, 1);
+      assert.match(checks[0].url.pathname, /\/api\/contribute\/check$/);
+      assert.strictEqual(checks[0].url.searchParams.get('model'), 'big-model');
+      assert.strictEqual(checks[0].options.headers.Authorization, 'Bearer test-token');
+      const argv = relay.__execFileCalls.at(-1).args;
+      assert.strictEqual(argv.includes('big-model'), routed, JSON.stringify(argv));
+      relay.__completeDeferredExecFile(null, 'one-shot output: all done\n', '');
+      const complete = sent.filter(m => m.type === 'task_complete').at(-1);
+      assert.strictEqual(complete.difficulty_model, routed ? 'big-model' : undefined);
+    } finally {
+      global.fetch = origFetch;
+      teardown(relay);
+    }
+  });
+}
+
+test('#27901 an explicit AGENT_MODEL pins the model and disables difficulty routing', () => {
+  const { relay, sent } = difficultyRelay({ model: 'pinned-model' });
+  try {
+    assert.deepStrictEqual(relay.difficultyModels(), {}, 'AGENT_MODEL disables the difficulty map');
+    const task = { task_id: 'diff-5', task_gen: 1, kind: 'issue', repo: 'o/r', number: 11, title: 'Rewrite the scheduler', labels: ['epic'] };
+    runOneHeadlessTask(relay, task);
+    const argv = relay.__execFileCalls[relay.__execFileCalls.length - 1].args;
+    assert.ok(argv.includes('pinned-model'), `the pinned model runs the task: ${JSON.stringify(argv)}`);
+    const complete = sent.filter(m => m.type === 'task_complete').at(-1);
+    assert.strictEqual(complete.difficulty_level, undefined);
+  } finally { teardown(relay); }
+});
+
+test('#27901 difficulty routing never reroutes an interactive session', () => {
+  const relay = loadRelay({
+    backend: 'claude',
+    mode: 'interactive',
+    model: '',
+    env: { AGENT_MODEL_DIFFICULTY: 'simple=small-model,complex=big-model', AGENT_MODEL_ROTATION: 'rot-a,rot-b' },
+  });
+  try {
+    assert.strictEqual(relay.CONTRIBUTOR_MODE, relay.MODE_INTERACTIVE);
+    const before = relay.progressModelFields().model;
+    relay.applyDifficultyModelForTask({ task_id: 'diff-6', kind: 'issue', repo: 'o/r', number: 12, title: 'Rewrite the scheduler', labels: ['epic'] }, 'big-model');
+    assert.strictEqual(relay.progressModelFields().model, before, 'the interactive session keeps its model');
+    assert.deepStrictEqual(relay.difficultyFields(), {});
+  } finally { teardown(relay); }
 });
 
 test('#23358 a litellm route is router_alias and its recorded response model is resolved_model', () => {

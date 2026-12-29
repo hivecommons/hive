@@ -13,8 +13,10 @@ const (
 	// through the rule is not written, and the tracker row asks only what the
 	// rule allows.
 	OneRuleModeEnforce = "enforce"
-	// OneRuleModeReport: nothing is refused or rewritten; every park the rule
-	// would have refused is logged and counted. The default.
+	// OneRuleModeReport: nothing on GitHub is refused or rewritten; every park
+	// the rule would have refused is logged and counted. The tracker's rows say
+	// what the rule says, except that an item GitHub still parks keeps its ask.
+	// The default.
 	OneRuleModeReport = "report"
 	// OneRuleModeOff: the rule is not consulted.
 	OneRuleModeOff = "off"
@@ -50,9 +52,15 @@ type OneRuleConfig struct {
 	SendBackNonSecurityVerdict *bool `yaml:"send_back_non_security_verdict,omitempty" json:"send_back_non_security_verdict,omitempty"`
 	// DismissStaleChangeRequest: dismiss a person's stale change request on a
 	// trusted author's pull request once every requested point is checked as
-	// done. Default false, and it has no effect until that check exists
-	// (hivecommons/hive#27694).
+	// done. Default false. Only enforce mode permits the write.
 	DismissStaleChangeRequest *bool `yaml:"dismiss_stale_change_request,omitempty" json:"dismiss_stale_change_request,omitempty"`
+	// PassedNeedsGreenCI: a tracker row reads "Review, passed" and offers an
+	// approval only with positive knowledge that the checks on the pull
+	// request's current head are green; running checks read CI, and missing,
+	// stale or another head's checks read "checking". A head read and found
+	// to have no CI, where none is required, counts as green. It corrects a
+	// row in report mode too. Default true.
+	PassedNeedsGreenCI *bool `yaml:"passed_needs_green_ci,omitempty" json:"passed_needs_green_ci,omitempty"`
 	// UpgradeSweep is dry-run (default), on or off.
 	UpgradeSweep string `yaml:"upgrade_sweep,omitempty" json:"upgrade_sweep,omitempty"`
 	// Limits bounds the automatic steps.
@@ -131,6 +139,19 @@ func (c DecisionsConfig) OneRuleSendBackNonSecurityVerdict() bool {
 		return true
 	}
 	return *c.OneRule.SendBackNonSecurityVerdict
+}
+
+// OneRulePassedNeedsGreenCI is the effective
+// decisions.one_rule.passed_needs_green_ci: on unless the rule is off or the
+// setting says no.
+func (c DecisionsConfig) OneRulePassedNeedsGreenCI() bool {
+	if c.OneRuleMode() == OneRuleModeOff {
+		return false
+	}
+	if c.OneRule == nil || c.OneRule.PassedNeedsGreenCI == nil {
+		return true
+	}
+	return *c.OneRule.PassedNeedsGreenCI
 }
 
 // OneRuleSettings is the rule's settings as pkg/askpolicy reads them.

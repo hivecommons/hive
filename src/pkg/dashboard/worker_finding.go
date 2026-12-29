@@ -62,8 +62,11 @@ func workerFindingText(raw string) string {
 	text = workerFindingURLRE.ReplaceAllString(workerFindingLinkRE.ReplaceAllString(text, "$1"), "(link removed)")
 	text = strings.NewReplacer("@", "", "\u2014", "-", "<!--", "", "-->", "").Replace(text)
 	if r := []rune(text); len(r) > workerFindingMaxLen {
-		text = strings.TrimSpace(string(r[:workerFindingMaxLen])) + "..."
-		return text
+		cut := string(r[:workerFindingMaxLen])
+		if at := strings.LastIndex(cut, " "); at > 0 && r[workerFindingMaxLen] != ' ' {
+			cut = cut[:at] // never in the middle of a word
+		}
+		return strings.TrimRight(cut, " ,;:") + "..."
 	}
 	return strings.TrimRight(strings.TrimSpace(text), ".;:, ")
 }
@@ -257,10 +260,15 @@ func (rec noWorkVerdictRecord) issueFinding() string {
 	note := workerFindingText(rec.Reason)
 	switch {
 	case rec.Blocked:
-		if note == "" {
-			return "A worker says this issue is blocked. Say what to do next, or close it?"
+		// A worker's own failure is no reason to close the issue.
+		ask := ". Say what to do next, or close it?"
+		if isWorkerFailureReport(rec.Reason) {
+			ask = ". Say what to do next."
 		}
-		return "A worker says this issue is blocked: " + note + ". Say what to do next, or close it?"
+		if note == "" {
+			return "A worker says this issue is blocked" + ask
+		}
+		return "A worker says this issue is blocked: " + note + ask
 	case rec.NeedsDecision:
 		if note == "" {
 			return "A worker says a person has to decide the next step."
@@ -295,8 +303,9 @@ func ownerAnswered(asked bool, parkedAt time.Time, labelled bool, now time.Time)
 
 // recordLaneIssueOutcome books a lane worker's "nothing left" or "blocked" on
 // an ISSUE exactly as a relay's completion verdict is booked, so both reach the
-// same ledger, the same already-done check and the same close. nil when the
-// release is not one of the two or the item is no actionable issue.
+// same ledger, the same already-done check and the same close. A "nothing left"
+// that reports the worker's own failure is booked as an idle turn instead. nil
+// when the release is not one of the two or the item is no actionable issue.
 func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest, holder string) map[string]any {
 	outcome := strings.ToLower(strings.TrimSpace(req.Outcome))
 	if (outcome != completionVerdictNoWorkNeeded && outcome != completionVerdictBlocked) || s.contributeHub == nil || !s.laneItemIsActionableIssue(repo, req.Number) {
@@ -304,6 +313,15 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 	}
 	login, _, _ := strings.Cut(holder, "#")
 	reason := strings.TrimSpace(req.Reason)
+	if outcome == completionVerdictNoWorkNeeded && isWorkerFailureReport(reason) {
+		// The worker's own failure, not a finding about the issue: a turn that
+		// left no pull request, and the hive opens one for a branch it pushed
+		// (hivecommons/hive#27695).
+		s.contributeHub.markIdleNoPRCompletionFor(login, login, worksource.Ref{Repo: repo, Number: req.Number}.Key(), login, reason, "")
+		go s.contributeHub.openPushedBranchPR(repo, req.Number, login, time.Time{})
+		s.laneSnapshots().invalidate()
+		return map[string]any{"outcome": completionVerdictIdle}
+	}
 	s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
 	if outcome == completionVerdictNoWorkNeeded {
 		// reporterProven=true: the release endpoint resolved this login with
@@ -324,6 +342,14 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 	return map[string]any{"outcome": outcome, "withheld": true}
 }
 
+// notWritableByAnother reports a "may not push" report made by a worker of a
+// login other than login. It speaks for its reporter only: another login may
+// be able to push the same branch (hivecommons/hive#27988).
+func notWritableByAnother(rec clankerLaneNoWork, login string) bool {
+	reporter := laneClaimHolderLogin(rec.Holder)
+	return rec.Outcome == clankerLaneOutcomeNotWritable && reporter != "" && !strings.EqualFold(reporter, strings.TrimSpace(login))
+}
+
 // simplePRFinding is why no worker may be handed this head again, "" when one
 // may: a worker's own report, or the full number of turns that moved nothing.
 func (s *Server) simplePRFinding(it StageTrackerItem, claims *clankerLaneClaimStore) string {
@@ -341,6 +367,12 @@ func (s *Server) simplePRFinding(it StageTrackerItem, claims *clankerLaneClaimSt
 // simplePRFindingText is simplePRFinding before the head's red checks are named.
 func (s *Server) simplePRFindingText(it StageTrackerItem, claims *clankerLaneClaimStore) string {
 	if rec, ok := s.standingNoWork(claims, it.Repo, it.Number, it.Head); ok {
+		if notWritableByAnother(rec, it.Author) && s.contributeHub.fixHolderLiveAt(time.Now(), it.Author) {
+			// The author's relay can push what the reporter could not, so it
+			// is offered the fix and nobody is asked while it is connected
+			// (hivecommons/hive#27988).
+			return ""
+		}
 		return rec.finding(stageTrackerReworkDefects(it).Conflicting, it.BaseRef)
 	}
 	key := stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number)
@@ -395,7 +427,7 @@ func (h *ContributeWSHub) simpleIssueUnmovedFinding(itemKey string) string {
 	if last != "" {
 		text += " The last one said: " + last + "."
 	}
-	return text + " Say what to do next, or close it?"
+	return text + " Say what to do next."
 }
 
 // simpleKeepUnmoved keeps that sentence for the row while the owner is asked.
@@ -430,6 +462,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		if stageTrackerOnHold(*it) || it.Mirrored {
 			continue
 		}
+		it.rerunRefused = s.rerunRefusedOnHead(*it)
 		var v authorOwnedLaneVerdict
 		if it.Kind == "pr" {
 			v = s.simpleReworkLaneVerdict(*it, claims)

@@ -1809,6 +1809,12 @@
       });
     }
 
+    // The Overview count in the left menu and this browser's own history of
+    // the counts, without drawing anything (js/one-section.js).
+    function overviewSidebarBadgeSync(repos) {
+      _overviewLastRepos = Array.isArray(repos) ? repos : [];
+      renderOverviewKPIs(overviewFilterRepos(_overviewLastRepos), null, null, { showKPIs: false });
+    }
     function renderOverviewKPIs(repos, issueSlices, prSlices, state) {
       _overviewKPILocalScope = overviewKPIRepoScope(repos);
       const forgeTotals = overviewKPIForgeTotals(repos);
@@ -2145,7 +2151,7 @@
       if (btn) btn.setAttribute('aria-expanded', 'true');
       const focusables = overviewSettingsFocusables();
       const initial = focusables.find(el => el.classList && el.classList.contains('config-close')) || focusables[0];
-      if (initial) setTimeout(() => initial.focus(), 0);
+      if (initial) setTimeout(() => initial.focus({ preventScroll: true }), 0);
     }
     function closeOverviewChartSettings() {
       const overlay = document.getElementById('overview-chart-settings-overlay');
@@ -2173,8 +2179,8 @@
       const nodes = overviewSettingsFocusables();
       if (!nodes.length) return;
       const first = nodes[0], last = nodes[nodes.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus({ preventScroll: true }); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus({ preventScroll: true }); }
     }, true);
 
     function overviewCarouselVisibilityChanged() {
@@ -2195,6 +2201,7 @@
       if (!el) return;
       _overviewLastRepos = Array.isArray(repos) ? repos : [];
       _overviewCarouselTimers.splice(0).forEach(id => clearInterval(id));
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('overview-section', 'overview-charts', () => renderOverviewCharts(_overviewLastRepos || []))) return;
       const state = overviewChartsState();
       installOverviewTransitionDurationVars();
       const selectedRepos = overviewFilterRepos(_overviewLastRepos);

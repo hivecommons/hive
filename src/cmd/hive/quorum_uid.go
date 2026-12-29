@@ -34,10 +34,13 @@ const quorumIdentity = "hive-quorum"
 // directory hive writes the child's secret files into (dev-owned, group
 // hive-hive-quorum, setgid, so files written into it land in that group and
 // mode 0640 keeps them readable by the Quorum user alone) and the child's
-// HOME. Variables so tests can stage them.
+// HOME. Both sit beside /var/run/hive, not inside it: the entrypoint keeps
+// that directory 0700 for the hive uid because it holds the ttyd socket, so
+// the Quorum user could not reach its token file there and exited on every
+// start (#27808). Variables so tests can stage them.
 var (
-	quorumRuntimeDir = "/var/run/hive/quorum"
-	quorumHomeDir    = "/var/run/hive/quorum-home"
+	quorumRuntimeDir = "/var/run/hive-quorum"
+	quorumHomeDir    = "/var/run/hive-quorum-home"
 )
 
 // quorumUIDMapPaths are the UID maps the entrypoint writes, in the order the

@@ -1062,7 +1062,7 @@
         if (_stageTrackerPopSheets[kind] === overlay) delete _stageTrackerPopSheets[kind];
         if (!chip) return;
         chip.setAttribute('aria-expanded', 'false');
-        if (chip.focus) chip.focus();
+        if (chip.focus) chip.focus({ preventScroll: true });
       }, undefined, null, null, close => close());
       return overlay;
     }
@@ -1104,7 +1104,7 @@
     document.addEventListener('keydown', function(e) {
       if (e.key !== 'Escape') return;
       const pop = document.getElementById('activity-monitor-merged-pop');
-      if (pop && !pop.hidden) { e.preventDefault(); hamMergedToggle(false); const chip = stageTrackerMergedChip(); if (chip && chip.focus) chip.focus(); }
+      if (pop && !pop.hidden) { e.preventDefault(); hamMergedToggle(false); const chip = stageTrackerMergedChip(); if (chip && chip.focus) chip.focus({ preventScroll: true }); }
     });
     // The glyph has landed (or left the screen, or faded): count the PR,
     // pop the chip, zap — once the last glyph is down; a landing while
@@ -1446,7 +1446,7 @@
     // under reduced motion; count at once over the flight cap). Landing
     // calls stageTrackerCelebrateTick, which rolls the odometer (#15763).
     function stageTrackerFlyGlyph(from, key, preview) {
-      if (!from || _stageTrackerFlights >= STAGE_TRACKER_CELEBRATE_MAX_FLIGHTS) {
+      if (!from || _stageTrackerFlights >= STAGE_TRACKER_CELEBRATE_MAX_FLIGHTS || (typeof oneSectionAway === 'function' && oneSectionAway('activity-monitor-section'))) {
         stageTrackerCelebrateTick(key, preview);
         return { flew: false, lands: false };
       }

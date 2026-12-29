@@ -283,7 +283,7 @@ const html = issueChurnPRsHTML({ number: 40, card_churn_prs: [
   { repo: 'octo/other', number: 9, state: 'merged' },
   { repo: 'octo/demo', number: 1251, state: 'closed' },
 ] }, 'octo/demo', forge, ' repo-pill-row-filtered-hidden');
-assert.match(html, /^<details class="cp-dependents repo-pill-row-filtered-hidden"><summary>PRs on this issue: 2 merged, 1 closed unmerged<\/summary>/);
+assert.match(html, /^<details class="cp-dependents repo-pill-row-filtered-hidden" data-keep="[^"]*"><summary>PRs on this issue: 2 merged, 1 closed unmerged<\/summary>/);
 assert.match(html, /<a class="cp-chip" href="https:\/\/github.com\/octo\/demo\/pull\/1236" target="_blank" rel="noopener" title="#1236 merged">#1236<\/a>/);
 assert.match(html, /<a class="cp-chip" href="https:\/\/github.com\/octo\/other\/pull\/9"[^>]*>octo\/other#9<\/a>/);
 assert.match(html, /<a class="cp-chip soft" href="https:\/\/github.com\/octo\/demo\/pull\/1251"[^>]*title="#1251 closed unmerged">#1251<\/a>/);

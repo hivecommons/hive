@@ -876,7 +876,7 @@
       }
       document.body.appendChild(overlay);
       if (typeof hiveRememberModalOpen === 'function') hiveRememberModalOpen(overlay);
-      const done = () => { if (overlay.parentNode) overlay.remove(); if (pill && typeof pill.focus === 'function') pill.focus(); };
+      const done = () => { if (overlay.parentNode) overlay.remove(); if (pill && typeof pill.focus === 'function') pill.focus({ preventScroll: true }); };
       if (typeof hiveWireDialog === 'function') hiveWireDialog(overlay, done, undefined, '.primary', null, close => close());
       else overlay.querySelector('.primary').addEventListener('click', done);
     }
@@ -1271,7 +1271,7 @@
     const STAGE_TRACKER_ACTED_LABELS = {
       approve: 'Approve', 'give-direction': 'Give direction', 'close-superseded': 'Close as superseded', wontfix: "Close as won't-fix", 'close-read': 'Closed', 'close-issue': 'Close issue', 'release-filed-for-help': 'Let the filer work on it', 'give-back-to-agents': 'Give it back to agents',
       'let-hive-decide': 'Let hive decide', hold: 'Hold', release: 'Release hold', 'accept-triage': 'Accept triage', 'mark-needs-human': 'Mark needs-human',
-      'queue-merge': 'Approve and let hive merge', 'merge-now': 'Merge PR…',
+      'queue-merge': 'Approve and let hive merge', 'merge-now': 'Merge PR…', 'allow-ci': 'Allow CI to run',
       adopt: STAGE_TRACKER_ADOPT_LABEL, 'adopt-now': STAGE_TRACKER_ADOPT_LABEL, reroute: 'Reroute to another clanker', 'release-queue': 'Release to the fix queue', 'confirm-sentinel': 'Confirm safe',
       // Historical ledger entries only: the hive now re-authors its own
       // exhausted PRs itself and a person's rewrite of a contributor PR is adopt.

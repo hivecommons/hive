@@ -1,0 +1,129 @@
+package dashboard
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// "PR in progress" says why the pull request is there (hivecommons/hive#27807).
+//
+// The chevron alone read the same for a pull request a worker is fixing and
+// for one nobody has: only its brightness differed. It now always carries one
+// word, bright or dimmed and in every mode of the one rule, and the hover says
+// the rest: what is owed, who has it or is offered it, and when the hive takes
+// it over.
+
+// The words StageTrackerSimple.Word adds to the facts the row already has
+// (simpleFactConflicts, simpleFactDraft, simpleFactFixOwed).
+const (
+	// simpleWordFixing: a worker is on it.
+	simpleWordFixing = "fixing"
+	// simpleWordWaiting: nobody is on it and nothing is known to be owed.
+	simpleWordWaiting = "waiting"
+)
+
+// stageTrackerSettlePRWords gives every row that stands at "PR in progress" its
+// word. It runs last, over the resolved rows. An issue that shows its pull
+// request's state takes that pull request's word.
+func stageTrackerSettlePRWords(items []StageTrackerItem) {
+	key := func(repo string, number int) string { return repo + "#" + strconv.Itoa(number) }
+	prs := map[string]*StageTrackerSimple{}
+	for i := range items {
+		if it := &items[i]; it.Kind == "pr" && it.Simple != nil {
+			it.Simple.Word, it.Simple.Owed = stageTrackerPRWord(*it)
+			prs[key(it.Repo, it.Number)] = it.Simple
+		}
+	}
+	for i := range items {
+		it := &items[i]
+		if it.Kind == "pr" || it.Simple == nil {
+			continue
+		}
+		word, owed := stageTrackerPRWord(*it)
+		if pr := prs[key(it.Repo, it.Simple.PR)]; word != "" && pr != nil && pr.Word != "" {
+			word, owed = pr.Word, pr.Owed
+		}
+		it.Simple.Word, it.Simple.Owed = word, owed
+	}
+}
+
+// stageTrackerPRWord is the one word a pull request in progress carries and
+// what it owes, as sentences. Both are empty on a row in another column, and on
+// one that is held, blocked or being checked: those have their own word. The
+// first thing in the way of progress wins; a worker on it says "fixing".
+func stageTrackerPRWord(it StageTrackerItem) (word, owed string) {
+	row := it.Simple
+	if row == nil || row.Stage != simpleStagePR || row.Checking {
+		return "", ""
+	}
+	if row.Marker == "" && row.Blocked {
+		return simpleFactBlocked, "" // it waits for the owner, as its second line says
+	}
+	if row.parked() {
+		return "", ""
+	}
+	fact := row.Fact
+	if fact == simpleFactStuck {
+		fact = row.stuckOn
+	}
+	fact, _, _ = strings.Cut(fact, ",") // "red, decision deferred"
+	conflict := fact == simpleFactConflicts || stageTrackerBaseConflict(it)
+	draft := fact == simpleFactDraft || slices.Contains(it.Modifiers, modDraft)
+	var ci, review StageTrackerActivity
+	if stageTrackerHumanGateOnHead(it.CIActivity, it.Head) {
+		ci = *it.CIActivity
+	}
+	if stageTrackerHumanGateOnHead(it.ReviewActivity, it.Head) {
+		review = *it.ReviewActivity
+	}
+	red := fact == simpleFactRed || stageTrackerActivityRed(ci)
+	changes := fact == simpleFactChangesRequested || reviewAskedForChanges(review)
+
+	var owes []string
+	if conflict {
+		owes = append(owes, "It conflicts with "+nonEmpty(strings.TrimSpace(it.BaseRef), "its base branch")+".")
+	}
+	if draft {
+		owes = append(owes, "It is a draft: its author has not marked it ready.")
+	}
+	if red {
+		if names := stageTrackerRedChecksWord(stageTrackerRedChecks(ci)); names != "" {
+			owes = append(owes, "Red: "+names+".")
+		} else {
+			owes = append(owes, "A check is red.")
+		}
+	}
+	if changes {
+		by := "the review"
+		if len(it.ChangesRequestedBy) > 0 {
+			by = strings.ReplaceAll(strings.Join(it.ChangesRequestedBy, ", "), "@", "")
+		}
+		owes = append(owes, "Changes requested by "+by+".")
+	}
+	if len(owes) == 0 && fact == simpleFactFixOwed {
+		owes = append(owes, "A fix is owed.")
+	}
+	owed = strings.Join(owes, " ")
+	switch {
+	case it.Work != nil && it.Work.Active:
+		return simpleWordFixing, owed
+	case conflict:
+		return simpleFactConflicts, owed
+	case draft:
+		return simpleFactDraft, owed
+	case owed != "":
+		return simpleFactFixOwed, owed
+	}
+	return simpleWordWaiting, ""
+}
+
+// stageTrackerBaseConflict reports a pull request that conflicts with its base,
+// whichever of the hive's readings says so.
+func stageTrackerBaseConflict(it StageTrackerItem) bool {
+	if it.Kind != "pr" {
+		return false
+	}
+	return it.baseConflict || it.MergeBlocker != nil && it.MergeBlocker.Kind == mergeBlockerConflict || slices.Contains(it.Modifiers, modNeedsRebase) ||
+		it.HumanGate != nil && it.HumanGate.WaitingOn != nil && it.HumanGate.WaitingOn.Kind == gateWaitConflict
+}

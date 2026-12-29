@@ -71,6 +71,7 @@ var actionHistoryLabels = map[string]actionHistoryWords{
 	operatorActionMarkNeedsHuman:      {"Marked as needing a person", "Mark as needing a person"},
 	operatorActionConfirmSentinel:     {"Confirmed safe", "Confirm safe"},
 	operatorActionMergeNow:            {"Merged", "Merge now"},
+	operatorActionAllowCI:             {"CI allowed to run", "Allow CI to run"},
 	operatorActionQueueMerge:          {"Approved and queued for merge", "Approve and queue for merge"},
 	operatorActionReauthor:            {"Asked for a re-author", "Ask for a re-author"},
 	operatorActionAdopt:               {"Adopted", "Adopt"},
@@ -118,7 +119,9 @@ func actionHistoryRef(target string) string {
 }
 
 // actionHistoryEntry writes one ledger record as a history line.
-func actionHistoryEntry(a OperatorAction) StageTrackerActionHistoryEntry {
+// kind is the item's: a decision on an issue sends it to workers, it approves
+// nothing for merge. before is when the same button was last pressed on it.
+func actionHistoryEntry(a OperatorAction, kind delegatedecision.Kind, before time.Time) StageTrackerActionHistoryEntry {
 	e := StageTrackerActionHistoryEntry{At: a.At, By: strings.TrimPrefix(strings.TrimSpace(a.Actor), "@")}
 	words, known := actionHistoryLabels[a.Action]
 	if !known {
@@ -155,8 +158,15 @@ func actionHistoryEntry(a OperatorAction) StageTrackerActionHistoryEntry {
 		switch {
 		case a.Outcome == operatorActionOutcomePending:
 			e.Note = "still deciding"
+		case a.Rule == delegatedecision.CannotDecideRule(noProgressKind):
+			e.Action, e.Note = words.asked, "no change: it would be the same decision again"
+			if !before.IsZero() {
+				e.Note = "no change: same decision as " + before.UTC().Format(noProgressDay)
+			}
+		case kind == delegatedecision.KindIssue && a.Verdict == string(delegatedecision.VerdictApprove):
+			e.Note = "sent back to workers"
 		case a.Verdict != "":
-			e.Note = delegatedecision.VerdictPlain(delegatedecision.Verdict(a.Verdict))
+			e.Note = delegatedecision.VerdictPlainOn(delegatedecision.Verdict(a.Verdict), kind)
 		default:
 			e.Note = strings.TrimPrefix(strings.TrimPrefix(a.Detail, "hive decided: "), "decided: ")
 		}
@@ -176,14 +186,23 @@ func actionHistoryEntry(a OperatorAction) StageTrackerActionHistoryEntry {
 // stageTrackerActionHistory turns ledger records into a row's history: what
 // people did, oldest first, cut to the newest stageTrackerActionHistoryMax.
 // earlier counts the older lines left out. own is the row's own number;
-// records carries each item's records under its number.
-func stageTrackerActionHistory(own int, records map[int][]OperatorAction, hiveID string) (entries []StageTrackerActionHistoryEntry, earlier int) {
+// records carries each item's records under its number; kind is the row's.
+func stageTrackerActionHistory(own int, kind delegatedecision.Kind, records map[int][]OperatorAction, hiveID string) (entries []StageTrackerActionHistoryEntry, earlier int) {
 	for number, list := range records {
+		on := delegatedecision.KindPR // an issue's row carries its pull requests' actions
+		if number == own {
+			on = kind
+		}
+		var decided time.Time
 		for _, a := range list {
+			before := decided
+			if a.Action == operatorActionLetHiveDecide {
+				decided = a.At
+			}
 			if !actionHistoryByPerson(a, hiveID) {
 				continue
 			}
-			e := actionHistoryEntry(a)
+			e := actionHistoryEntry(a, on, before)
 			if number != own {
 				e.On = number
 			}
@@ -242,7 +261,7 @@ func (s *Server) applyActionHistory(items []StageTrackerItem) {
 		if records == nil {
 			continue
 		}
-		it.ActionHistory, it.ActionHistoryEarlier = stageTrackerActionHistory(it.Number, records, hiveID)
+		it.ActionHistory, it.ActionHistoryEarlier = stageTrackerActionHistory(it.Number, delegatedecision.Kind(it.Kind), records, hiveID)
 	}
 }
 

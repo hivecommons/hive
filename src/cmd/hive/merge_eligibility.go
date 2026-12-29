@@ -780,7 +780,9 @@ func setMergeEligibleLaneGate(g github.MergeRequestPolicyGate) {
 // attempt every kick, and the contributor lane merges it itself when ready.
 // It reuses the relay's gate (automerge.Engine.RelayMergeRefusal) rather than
 // restating the rule. The gate itself owns author exemptions: hive attribution
-// describes provenance, not contributor trust. An unreadable gate leaves the
+// describes provenance, not contributor trust, and for the hive's own and
+// trusted authors' PRs it runs the linked-issue and decision gates, so a PR
+// held by either is not listed. An unreadable gate leaves the
 // PR listed — the relay still re-checks it at merge time.
 //
 // The gate's deadline is derived from the caller's ctx, not from

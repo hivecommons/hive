@@ -162,7 +162,7 @@
         item.classList.toggle('xp-nav-hidden', visible.indexOf(navID) < 0 && !_experienceRevealed[navID] && !hiveExperienceSectionPinned(navID));
       }
       var active = document.querySelector('.oc-nav-item.active[data-section]');
-      if (active && active.classList.contains('xp-nav-hidden') && typeof ocNavigate === 'function') {
+      if (active && active.classList.contains('xp-nav-hidden') && typeof ocNavigate === 'function' && !(typeof oneSectionActive === 'function' && oneSectionActive())) {
         var first = visible[0] || 'overview-section';
         if (typeof _afterPaint === 'function') _afterPaint(function () { ocNavigate(first, true); });
         else ocNavigate(first, true);
@@ -367,9 +367,12 @@
       if (typeof event.preventDefault === 'function') event.preventDefault();
       var tier = buttons[next].getAttribute('data-xp-tier-option');
       if (tier) hiveExperienceSetTierFromControl(tier);
-      if (typeof buttons[next].focus === 'function') buttons[next].focus();
+      if (typeof buttons[next].focus === 'function') buttons[next].focus({ preventScroll: true });
     }
     document.addEventListener('keydown', hiveExperienceTierKeydown);
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
     });
+    // The tier class this page starts from is applied before any markup is
+    // parsed, beside the skins pre-paint step (js/experience-boot.js); the
+    // first status frame re-resolves it here together with the level.

@@ -14,6 +14,7 @@ import (
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // The one-time sweep that brings items parked before the one rule
@@ -31,6 +32,11 @@ import (
 // OneRuleSweepID names the sweep in its report and marker file.
 const OneRuleSweepID = "one-rule-upgrade-sweep"
 
+// Issues and pull requests are marked done apart, so a hive that swept its
+// issues before pull requests could be swept still gets them swept once
+// (hivecommons/hive#27747).
+const oneRuleSweepPRMarkerSuffix = "-prs.done"
+
 // The sweep's verdicts, one per item, in its report and audit lines.
 const (
 	// OneRuleSweepKeptAsk: the item asks one of the five decisions.
@@ -44,11 +50,16 @@ const (
 	// OneRuleSweepKeptGuard: the label is what keeps the item out of the
 	// merge lanes (a security flag, a pending supersession, the stuck record).
 	OneRuleSweepKeptGuard = "kept: the label guards a merge"
-	// OneRuleSweepKeptPR: a pull request. What a pull request needs is not
-	// in a listing (its CI, its review, its author's trust), so the sweep
-	// leaves every pull request to the lanes and the park gate, which see
-	// those facts on their next pass.
-	OneRuleSweepKeptPR = "kept: a pull request is left to the lanes"
+	// OneRuleSweepKeptUnread: something about a pull request could not be
+	// read (the pull request, its reviews, its checks, the hive's verdicts).
+	OneRuleSweepKeptUnread = "kept: could not read the pull request"
+	// OneRuleSweepKeptOutside: a pull request by an author the hive may not
+	// merge for.
+	OneRuleSweepKeptOutside = "kept: an outside author"
+	// OneRuleSweepKeptHold: a hold, a decision gate or a trust hold stands.
+	OneRuleSweepKeptHold = "kept: a hold stands on it"
+	// OneRuleSweepKeptReview: the hive's review left it to a person.
+	OneRuleSweepKeptReview = "kept: the review asked for a person"
 	// OneRuleSweepReleased: the hive's own label, lifted. In a dry run the
 	// same items read OneRuleSweepWouldRelease and nothing is written.
 	OneRuleSweepReleased     = "released"
@@ -66,6 +77,10 @@ type OneRuleSweepOptions struct {
 	// DataDir holds the marker and the report; "" means the default.
 	DataDir string
 	Logger  *slog.Logger
+	// ReviewArtifactPath is the hive's verdict file; "" means the default.
+	ReviewArtifactPath string
+	// Records holds what the merge lanes saw; nil means the shared store.
+	Records *stagelabels.Store
 }
 
 // OneRuleSweepItem is one item's verdict.
@@ -91,8 +106,8 @@ type OneRuleSweepReport struct {
 	Errors      []string           `json:"errors,omitempty"`
 }
 
-// SweepOneRuleUpgrade runs the sweep once per data directory. It returns nil
-// when the marker says it already ran.
+// SweepOneRuleUpgrade runs the sweep once per data directory, for issues and
+// for pull requests. It returns nil when the markers say both already ran.
 func (c *Client) SweepOneRuleUpgrade(ctx context.Context, opts OneRuleSweepOptions) (*OneRuleSweepReport, error) {
 	if c == nil || c.client == nil {
 		return nil, ErrNoGitHubClient
@@ -101,12 +116,20 @@ func (c *Client) SweepOneRuleUpgrade(ctx context.Context, opts OneRuleSweepOptio
 	if dataDir == "" {
 		dataDir = defaultHiveHoldMigrationDataDir
 	}
-	markerPath := filepath.Join(dataDir, OneRuleSweepID+".done")
+	markers := map[string]string{
+		"issue": filepath.Join(dataDir, OneRuleSweepID+".done"),
+		"pr":    filepath.Join(dataDir, OneRuleSweepID+oneRuleSweepPRMarkerSuffix),
+	}
 	reportPath := filepath.Join(dataDir, OneRuleSweepID+".json")
-	if _, err := os.Stat(markerPath); err == nil {
+	for itemType, path := range markers {
+		if _, err := os.Stat(path); err == nil {
+			delete(markers, itemType)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	if len(markers) == 0 {
 		return nil, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
 	}
 	logger := opts.Logger
 	if logger == nil {
@@ -127,8 +150,11 @@ func (c *Client) SweepOneRuleUpgrade(ctx context.Context, opts OneRuleSweepOptio
 	}
 	settings := c.OneRuleSettings()
 	for _, item := range items {
+		if _, due := markers[item.Type]; !due {
+			continue
+		}
 		report.Examined++
-		entry := c.sweepOneRuleItem(ctx, settings, item, opts.DryRun, report)
+		entry := c.sweepOneRuleItem(ctx, settings, item, opts, report)
 		report.Items = append(report.Items, entry)
 		report.ByVerdict[entry.Verdict]++
 		if entry.Verdict == OneRuleSweepReleased || entry.Verdict == OneRuleSweepWouldRelease {
@@ -153,18 +179,19 @@ func (c *Client) SweepOneRuleUpgrade(ctx context.Context, opts OneRuleSweepOptio
 	if len(report.Errors) > 0 {
 		return report, fmt.Errorf("one rule upgrade sweep: %d error(s); it retries at the next start; see %s", len(report.Errors), reportPath)
 	}
-	if err := os.MkdirAll(filepath.Dir(markerPath), 0o755); err != nil {
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return report, err
 	}
-	return report, os.WriteFile(markerPath, []byte(report.GeneratedAt+"\n"), 0o600)
+	for _, path := range markers {
+		if err := os.WriteFile(path, []byte(report.GeneratedAt+"\n"), 0o600); err != nil {
+			return report, err
+		}
+	}
+	return report, nil
 }
 
-func (c *Client) sweepOneRuleItem(ctx context.Context, settings askpolicy.Settings, item HiveHoldMigrationItem, dryRun bool, report *OneRuleSweepReport) OneRuleSweepItem {
+func (c *Client) sweepOneRuleItem(ctx context.Context, settings askpolicy.Settings, item HiveHoldMigrationItem, opts OneRuleSweepOptions, report *OneRuleSweepReport) OneRuleSweepItem {
 	entry := OneRuleSweepItem{Repo: item.Repo, Number: item.Number, Type: item.Type, Label: issueNeedsHumanLabel}
-	if item.Type != "issue" {
-		entry.Verdict = OneRuleSweepKeptPR
-		return entry
-	}
 	owner, name := c.splitRepo(item.Repo)
 	applied := c.needsHumanOutcome(ctx, owner, name, item.Number, nil)
 	entry.Applier = applied.actor
@@ -183,7 +210,7 @@ func (c *Client) sweepOneRuleItem(ctx context.Context, settings askpolicy.Settin
 	}
 	// A park a person made through the hive (a maintainer's command, which
 	// the hive's own account carries out) is that person's, though the label
-	// event names the hive. An issue a person has steered with a command is
+	// event names the hive. An item a person has steered with a command is
 	// kept; one whose comments cannot be read is kept too.
 	comments, err := c.listIssueComments(ctx, owner, name, item.Number)
 	if err != nil {
@@ -198,6 +225,13 @@ func (c *Client) sweepOneRuleItem(ctx context.Context, settings askpolicy.Settin
 		}
 	}
 	facts := sweepOneRuleFacts(item)
+	if item.Type == "pr" {
+		var kept string
+		if facts, kept = c.sweepPRFacts(ctx, owner, name, item, comments, opts); kept != "" {
+			entry.Verdict = kept
+			return entry
+		}
+	}
 	outcome := settings.Resolve(facts, nil)
 	switch outcome.State {
 	case askpolicy.StateAsks:
@@ -206,9 +240,12 @@ func (c *Client) sweepOneRuleItem(ctx context.Context, settings askpolicy.Settin
 	case askpolicy.StateOwnerWait:
 		entry.Verdict = OneRuleSweepKeptWait
 		return entry
+	case askpolicy.StateHeld:
+		entry.Verdict = OneRuleSweepKeptHold
+		return entry
 	}
 	entry.Instead = outcome.Line()
-	if dryRun {
+	if opts.DryRun {
 		entry.Verdict = OneRuleSweepWouldRelease
 		return entry
 	}
@@ -223,12 +260,12 @@ func (c *Client) sweepOneRuleItem(ctx context.Context, settings askpolicy.Settin
 
 // sweepLabelGuardsMerge reports an item on which the hive's label is what
 // keeps a pull request out of the merge lanes for a reason the sweep cannot
-// re-check from a listing: a security flag, a supersession that is not
-// settled, or the stuck record.
+// re-check: a security flag, a supersession that is not settled, or the stuck
+// and adjudicator hand-off records.
 func sweepLabelGuardsMerge(c *Client, item HiveHoldMigrationItem) bool {
 	for _, label := range item.Labels {
 		switch {
-		case strings.EqualFold(label, askpolicy.LabelStuck), strings.EqualFold(label, prstage.SupersessionPendingLabel):
+		case strings.EqualFold(label, askpolicy.LabelStuck), strings.EqualFold(label, askpolicy.LabelAdjudicating), strings.EqualFold(label, prstage.SupersessionPendingLabel):
 			return true
 		case c.sentinelAlertLabel() != "" && strings.EqualFold(label, c.sentinelAlertLabel()):
 			return true

@@ -151,6 +151,7 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 		}
 		st.Waiting[i].Created = candidate.GetCreatedAt().Time
 		st.Waiting[i].Priority = c.mergeTrainPriorityClass(owner, repo, candidate)
+		st.Waiting[i].Ready = st.noteReady(number, head, now)
 		c.preparationOrderWaiting(st, now)
 		var yielded preparationCandidate
 		if st.Owner.Number != 0 {
@@ -219,6 +220,15 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 							continue
 						}
 						c.debug("merge train member passed over", "repo", owner+"/"+repo, "base", base, "pr", next.Number, "reason", pass, "by", number)
+						index++
+						continue
+					}
+					if !repair && !next.Repair && !next.Yielded && c.preparationNotReady(ctx, owner, repo, live, next.Lane) {
+						// The slot is free and this member is back in CI or review:
+						// it keeps its ticket and blocks nobody that is ready. One
+						// whose own refresh already ran (Yielded) is being re-checked
+						// to merge and keeps its place below.
+						c.debug("merge train member passed over", "repo", owner+"/"+repo, "base", base, "pr", next.Number, "reason", mergeTrainYieldNotReady, "by", number)
 						index++
 						continue
 					}
@@ -575,6 +585,7 @@ func (c *Engine) observeBasePreparation(lane, owner, repo string, pr *gh.PullReq
 				reason = "merged"
 				delete(st.Attempts, pr.GetNumber())
 				delete(st.Yields, pr.GetNumber())
+				delete(st.ReadySince, pr.GetNumber())
 			} else {
 				// Its own lane found it unable to use the slot: it rejoins
 				// behind the other ready members while that is recent.

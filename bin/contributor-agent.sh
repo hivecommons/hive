@@ -961,6 +961,8 @@ fi
 if [[ "$CONTRIBUTOR_MODE" == "interactive" ]] && ! contributor_agent_require_tmux; then
   exit 1
 fi
+contributor_agent_record_prs
+trap contributor_agent_clear_prs EXIT
 
 # Download agent knowledge base from hub, then refresh it every 10 minutes
 AGENT_MD="${HOME}/agent.md"
@@ -1096,9 +1098,8 @@ if [[ "$AGENT_BACKEND" == "litellm" || "$AGENT_BACKEND" == "claude" ]]; then
 fi
 
 # seed_copilot_attribution turns off the Co-authored-by trailer the Copilot CLI
-# adds to the commits it makes, for an operator who set
-# HIVE_AGENT_STRIP_AI_COAUTHORS (hivecommons/hive#26730); by default that
-# trailer is welcome and nothing is written. The key is includeCoAuthoredBy
+# adds to the commits it makes (hivecommons/hive#26730), unless the operator
+# turned HIVE_AGENT_STRIP_AI_COAUTHORS off. The key is includeCoAuthoredBy
 # (boolean, default true) in the CLI's user settings file, settings.json
 # under COPILOT_HOME or ~/.copilot, per GitHub's "Copilot CLI configuration
 # directory" reference. Merged in only when absent, so an explicit value the

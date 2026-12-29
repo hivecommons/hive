@@ -280,7 +280,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			filtered[filterReworkClaimed]++
 			continue
 		}
-		if config.RepoMatchesAny(repo, row.Repo, cfg.HubView().DisabledRepos) {
+		if repoSwitchedOff(cfg, repo, row.Repo, cfg.HubView().DisabledRepos) {
 			filtered[filterReworkDisabledRepo]++
 			continue
 		}
@@ -338,10 +338,11 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		checks, asks := automerge.ReasonDiagnosis(rec.Reason)
 		item := fixqueue.Item{
 			Repo: repo, Number: row.Number, HeadSHA: head, Title: row.Title, URL: row.URL,
-			OpenedAt: since,
-			Cause:    fixqueue.Cause{Check: firstOf(checks), Signature: rec.Reason},
-			Summary:  strings.Join(append(checks, asks...), "; "),
-			Author:   author,
+			OpenedAt:  since,
+			Cause:     fixqueue.Cause{Check: firstOf(checks), Signature: rec.Reason},
+			Summary:   strings.Join(append(checks, asks...), "; "),
+			Author:    author,
+			HeadBound: true,
 		}
 		// A parked row's recorded reason is the person's question, never the
 		// worker's job.
@@ -387,8 +388,19 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			filtered[why]++
 			continue
 		}
+		// giveBack returns the turn booked above: no worker had it.
+		giveBack := func() {
+			if !hasRec {
+				s.ownDraftTurns().unbook(s.canonicalLaneRepo(repo), row.Number, head, now)
+			} else {
+				h.returnLaneReworkHandout(stagelabels.Key(repo, row.Number), head, now)
+			}
+		}
 		handouts++
 		if !sched.Enqueue("", item) {
+			// Another relay queued the row after inQueue was read. That relay
+			// booked the turn; this one hands out nothing.
+			giveBack()
 			continue
 		}
 		h.rememberFixOwner("", item.Key())
@@ -400,11 +412,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		if !h.fixQueueHolds(item.Key()) {
 			// The dispatch dropped the row (its conflict cleared, its head
 			// moved, it closed): no worker got it.
-			if !hasRec {
-				s.ownDraftTurns().unbook(s.canonicalLaneRepo(repo), row.Number, head, now)
-			} else {
-				h.returnLaneReworkHandout(stagelabels.Key(repo, row.Number), head, now)
-			}
+			giveBack()
 		}
 		if msg != nil {
 			return msg, nil

@@ -82,13 +82,14 @@ func (s *Server) serveDelegatedPlanFromBoard(ctx context.Context, w http.Respons
 	if !ok {
 		return false
 	}
-	plan.Clankers = s.delegatedActorsCached(repoFull, number, time.Now())
+	plan.itemProvenance = s.itemProvenanceFor(repoFull, number, time.Now())
 	dur := time.Since(start)
 	w.Header().Add("Server-Timing", delegatedPlanServerTiming(delegatedPlanCacheBoard, dur))
 	if s.logger != nil {
 		s.logger.Info("decide-delegated plan: answered from the board", "repo", repoFull, "number", number, "type", itemType, "cause", cause, "duration_ms", dur.Milliseconds())
 	}
-	jsonResponse(w, plan)
+	out := plan.plain()
+	jsonResponse(w, &out)
 	return true
 }
 

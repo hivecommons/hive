@@ -44,16 +44,19 @@ const (
 // contributor's open PR whose head needs its status and check runs read. It
 // counts every request, tracks how many were in flight at once, sleeps
 // latency per request, and holds any request whose path ends in a gated
-// suffix until release (or until the caller gives up).
+// suffix until release (or until the caller gives up). With failAll set,
+// every request is answered with a 500 instead: a forge whose reads fail.
 type planLatencyForge struct {
 	t       *testing.T
 	latency time.Duration
+	failAll bool
 	calls   atomic.Int64
 	flying  atomic.Int64
 	peak    atomic.Int64
 	mu      sync.Mutex
 	paths   []string
 	gated   map[string]chan struct{}
+	delayed map[string]time.Duration
 }
 
 func (f *planLatencyForge) gate(suffix string) (release func()) {
@@ -66,6 +69,17 @@ func (f *planLatencyForge) gate(suffix string) (release func()) {
 	f.mu.Unlock()
 	var once sync.Once
 	return func() { once.Do(func() { close(ch) }) }
+}
+
+// delay answers every request whose path ends in suffix only after d, the way
+// a loaded runner can answer a read nobody holds.
+func (f *planLatencyForge) delay(suffix string, d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.delayed == nil {
+		f.delayed = map[string]time.Duration{}
+	}
+	f.delayed[suffix] = d
 }
 
 func (f *planLatencyForge) count(suffix string) int {
@@ -99,6 +113,12 @@ func (f *planLatencyForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			hold = ch
 		}
 	}
+	var wait time.Duration
+	for suffix, d := range f.delayed {
+		if strings.HasSuffix(path, suffix) {
+			wait = d
+		}
+	}
 	f.mu.Unlock()
 	if hold != nil {
 		select {
@@ -106,6 +126,19 @@ func (f *planLatencyForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+	if wait > 0 {
+		select {
+		case <-time.After(wait):
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if f.failAll {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"message":"server error"}`))
+		return
 	}
 	if f.latency > 0 {
 		// The simulated round trip gives up with the caller's request, the
@@ -191,7 +224,8 @@ var (
 
 const planLatencyBody = `{"type":"pr","reason":"needs-decision","caption":"needs a decision","head":"` + planLatencyHead + `"}`
 
-// agePlanCache moves every cached preview back in time by d.
+// agePlanCache moves every cached preview and remembered gather failure
+// back in time by d.
 func agePlanCache(srv *Server, d time.Duration) {
 	c := &srv.delegatedJobs.plans
 	c.mu.Lock()
@@ -199,6 +233,10 @@ func agePlanCache(srv *Server, d time.Duration) {
 	for k, e := range c.entries {
 		e.at = e.at.Add(-d)
 		c.entries[k] = e
+	}
+	for k, rec := range c.failures {
+		rec.at = rec.at.Add(-d)
+		c.failures[k] = rec
 	}
 }
 
@@ -433,13 +471,15 @@ func TestDelegatedPlanSlowForgeAnswersInsideBudget(t *testing.T) {
 // read, and is not kept, so the next request reads it again.
 func TestDelegatedPlanSlowOptionalSignalIsMarkedUnread(t *testing.T) {
 	prev := delegatedPlanOptionalReadTimeout
-	delegatedPlanOptionalReadTimeout = 80 * time.Millisecond
+	delegatedPlanOptionalReadTimeout = time.Second
 	t.Cleanup(func() { delegatedPlanOptionalReadTimeout = prev })
 
 	forge := &planLatencyForge{}
 	srv := newPlanLatencyServer(t, forge)
 	release := forge.gate("/pulls/8/files")
 	t.Cleanup(release)
+	// The permission read is slow too, but inside the bound.
+	forge.delay("/collaborators/someone/permission", 300*time.Millisecond)
 
 	w := postDelegatedPlan(t, srv, 8, "", planLatencyBody, planLatencyOwner)
 	if w.Code != http.StatusOK {

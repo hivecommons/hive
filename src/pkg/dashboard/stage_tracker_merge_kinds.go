@@ -1,0 +1,107 @@
+package dashboard
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// Three kinds of pull request the hive may not merge by itself are known only
+// to what holds them back (hivecommons/hive#27747): a forward-merge, an
+// ADOPTERS-file change and the level gate. This file states them to the one
+// rule, so a ready one asks for the merge by name. Nothing here opens or
+// closes a merge gate: it only changes what the row asks.
+
+// stageTrackerSetMergeKinds records on a pull request row what its head,
+// labels, checks and lane record say about those kinds.
+func stageTrackerSetMergeKinds(it *StageTrackerItem, pr github.PullRequest, ci *github.PRCIActivity, labels []string, hiveID string, rec stagelabels.Record) {
+	it.forwardMerge = !pr.FromFork && github.IsForwardMergeHead(pr.HeadRef)
+	it.signOffRed = stageTrackerSignOffRed(ci, pr.HeadSHA)
+	it.laneMergeKind = askpolicy.MergeKind(rec.MergeKindFor(pr.HeadSHA))
+	it.levelGateOnly = it.Hold == nil && stageTrackerLevelGateOnly(labels, hiveID)
+}
+
+// stageTrackerSignOffWaiver is the sentence on the "dco" success status that
+// Copilot PR Automation posts on every pull request a [bot] opened.
+const stageTrackerSignOffWaiver = "DCO waived for Copilot"
+
+// stageTrackerSignOffRed reports a red sign-off verdict on head: a DCO context
+// failed and none succeeded, not counting the blanket waiver. Only
+// forward-merges read it.
+func stageTrackerSignOffRed(ci *github.PRCIActivity, head string) bool {
+	if ci == nil || head == "" || !strings.EqualFold(ci.Head, head) {
+		return false
+	}
+	red := false
+	for _, check := range ci.Checks {
+		if !github.IsDCOContext(check.Name) || check.State != "completed" || (check.Head != "" && !strings.EqualFold(check.Head, head)) {
+			continue
+		}
+		if check.Conclusion == "success" {
+			// The blanket waiver says nothing about the commits this head
+			// carries (hivecommons/hive#27970).
+			if check.Description == stageTrackerSignOffWaiver {
+				continue
+			}
+			return false
+		}
+		red = red || github.CheckConclusionIsRed(check.Conclusion)
+	}
+	return red
+}
+
+// stageTrackerLevelGateOnly reports that the level gate's label is the one
+// thing holding the item: no other hold and no park label beside it. The WIP
+// label is the draft marker, not a hold.
+func stageTrackerLevelGateOnly(labels []string, hiveID string) bool {
+	if slices.ContainsFunc(labels, askpolicy.IsParkLabel) {
+		return false
+	}
+	gate := false
+	for _, label := range holdLabels(labels, hiveID) {
+		if strings.EqualFold(strings.TrimSpace(label), prowWIPLabel) {
+			continue
+		}
+		if _, levelGate := stageTrackerGateLabel([]string{label}); !levelGate {
+			return false
+		}
+		gate = true
+	}
+	return gate
+}
+
+// stageTrackerHeldKinds folds those records into a pull request's facts.
+func stageTrackerHeldKinds(it StageTrackerItem, f askpolicy.Facts) askpolicy.Facts {
+	if it.forwardMerge {
+		if it.signOffRed {
+			// A forward-merge carries other people's commits, which no fix
+			// lane may rewrite: a red sign-off on it is a maintainer's merge.
+			f.SignOffMissing = false
+		}
+		if f.MergeKind == askpolicy.MergeKindMergeMethod || (it.signOffRed && f.MergeKind == "") {
+			f.MergeKind = askpolicy.MergeKindForwardMerge
+		}
+	}
+	// Both approval labels mean somebody has already answered what the lane
+	// left to a person.
+	labels := labelSet(it.Labels)
+	if f.MergeKind == "" && (!labels["lgtm"] || !labels["approved"]) {
+		f.MergeKind = it.laneMergeKind
+	}
+	if it.levelGateOnly {
+		// The level gate is a hold that asks for exactly one thing, so a head
+		// that is otherwise ready asks for it; an unready one stays held.
+		ready := f
+		ready.Held = false
+		if ready.MergeKind == "" {
+			ready.MergeKind = askpolicy.MergeKindLevelGate
+		}
+		if ready.Ready() {
+			return ready
+		}
+	}
+	return f
+}

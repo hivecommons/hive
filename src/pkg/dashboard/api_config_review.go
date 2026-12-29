@@ -298,6 +298,10 @@ type reviewConfigPutBody struct {
 	// PendingTTL is a Go duration; empty or "0" uses the default and a
 	// negative value disables expiry, exactly as the loader reads it.
 	PendingTTL *string `json:"pending_ttl"`
+	// ChecksMaxWait and NoChecksWait bound how long a review waits for the
+	// head's checks (hivecommons/hive#27819). Go durations.
+	ChecksMaxWait *string `json:"checks_max_wait"`
+	NoChecksWait  *string `json:"no_checks_wait"`
 	// SpareCIPending is review.spare_ci_pending (hivecommons/hive#21829):
 	// always | never | when_headroom_above:<pct>.
 	SpareCIPending             *string `json:"spare_ci_pending"`
@@ -636,6 +640,16 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if body.ChecksMaxWait != nil {
+		dispatch.ChecksMaxWait = strings.TrimSpace(*body.ChecksMaxWait)
+	}
+	if body.NoChecksWait != nil {
+		dispatch.NoChecksWait = strings.TrimSpace(*body.NoChecksWait)
+	}
+	if err := dispatch.ValidateChecksWaits(); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if err := dispatch.ValidatePendingReviewTTL(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -811,6 +825,7 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg.Review.EventDebounceS = dispatch.EventDebounceS
 	cfg.Review.PendingTTL = dispatch.PendingTTL
+	cfg.Review.ChecksMaxWait, cfg.Review.NoChecksWait = dispatch.ChecksMaxWait, dispatch.NoChecksWait
 	cfg.Review.SpareCIPending = dispatch.SpareCIPending
 	if body.MaxRedispatch != nil {
 		cfg.Review.MaxRedispatch = *body.MaxRedispatch

@@ -1931,6 +1931,7 @@ contribute-hive backend="" mode="docker": check-version
       # exports it and starts that container's own tmux server in the same
       # process.
       BUILD_CACHE_ENV="HIVE_WORKSPACE_DIR=$(printf %q "$HIVE_WORKSPACE_DIR")"
+      contributor_agent_record_prs
       # PATH travels on the launch line for the same reason, so the agent finds
       # hive-doctor-file when the recipe put its cache dir on PATH above. Not
       # `tmux new-session -e`: that needs tmux 3.2, and under `set -e` an older
@@ -1997,6 +1998,7 @@ contribute-hive backend="" mode="docker": check-version
         [[ -n "${QUOTA_PUBLISHER_PID:-}" ]] && kill "$QUOTA_PUBLISHER_PID" 2>/dev/null || true
         [[ -n "${KNOWLEDGE_REFRESH_PID:-}" ]] && kill "$KNOWLEDGE_REFRESH_PID" 2>/dev/null || true
         tmux kill-session -t "=$TMUX_SESSION" 2>/dev/null || true
+        contributor_agent_clear_prs
         exit 0
       }
       trap cleanup SIGTERM SIGINT EXIT
@@ -3323,6 +3325,7 @@ contribute-hive backend="" mode="docker": check-version
         ${HIVE_SESSION+-e HIVE_SESSION="${HIVE_SESSION}"} \
         ${HIVE_MAX_NEW_TASKS:+-e HIVE_MAX_NEW_TASKS="${HIVE_MAX_NEW_TASKS}"} \
         ${HIVE_FIX_ONLY:+-e HIVE_FIX_ONLY="${HIVE_FIX_ONLY}"} \
+        ${HIVE_AGENT_STRIP_AI_COAUTHORS:+-e HIVE_AGENT_STRIP_AI_COAUTHORS="${HIVE_AGENT_STRIP_AI_COAUTHORS}"} \
         ${HIVE_BATCH_IDLE_TIMEOUT:+-e HIVE_BATCH_IDLE_TIMEOUT="${HIVE_BATCH_IDLE_TIMEOUT}"} \
         ${HIVE_BATCH_POLL_INTERVAL:+-e HIVE_BATCH_POLL_INTERVAL="${HIVE_BATCH_POLL_INTERVAL}"} \
         {{hive_image}} > /dev/null
@@ -4152,6 +4155,10 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
         echo "ERROR: HIVE_K8S_DNS_NAMESPACE='${ISO_DNS_NS}' is not a valid namespace name." >&2
         exit 1
       fi
+      if [[ -n "${HIVE_K8S_SERVICE_ACCOUNT:-}" ]] && ! k8s_iso_valid_name "$HIVE_K8S_SERVICE_ACCOUNT"; then
+        echo "ERROR: HIVE_K8S_SERVICE_ACCOUNT='${HIVE_K8S_SERVICE_ACCOUNT}' is not a valid ServiceAccount name." >&2
+        exit 1
+      fi
       if ! k8s_iso_valid_cidrs "${HIVE_K8S_EGRESS_CIDRS:-}"; then
         echo "ERROR: HIVE_K8S_EGRESS_CIDRS must be a comma-separated list of CIDR blocks (e.g. 140.82.112.0/20,203.0.113.7/32)." >&2
         exit 1
@@ -4511,7 +4518,7 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
       YAML+="      runtimeClassName: ${HIVE_K8S_RUNTIME_CLASS}"$'\n'
     fi
     if [[ "$ISOLATION" == "hardened" ]]; then
-      YAML+="$(k8s_iso_pod_security "      ")"$'\n'
+      YAML+="$(k8s_iso_pod_security "      " "${HIVE_K8S_SERVICE_ACCOUNT:-}")"$'\n'
       if [[ "$ISO_READONLY_ROOT" == "1" ]]; then
         YAML+="      volumes:"$'\n'
         YAML+="$(k8s_iso_volume_items "        ")"$'\n'

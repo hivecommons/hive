@@ -6,11 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/redmain"
 )
 
@@ -21,8 +23,9 @@ const sharedCIIssueZizmorLine = "zizmor: unit-tests.yml:45: action's hash pin ha
 func zizmorPR(number int, fork bool) PullRequest {
 	return PullRequest{
 		Repo: "widget", Number: number, CIStatus: "failure", FromFork: fork,
-		FailingChecks:    []string{"zizmor"},
-		CIFailureExcerpt: sharedCIIssueZizmorLine,
+		FailingChecks:        []string{"zizmor"},
+		CIFailureExcerpt:     sharedCIIssueZizmorLine,
+		CIFailureAnnotations: sharedCIIssueZizmorLine,
 	}
 }
 
@@ -34,6 +37,7 @@ func TestSharedCIClustersFindsCheckFailingAcrossPRs(t *testing.T) {
 	both := zizmorPR(649, true)
 	both.FailingChecks = []string{"zizmor", "unit"}
 	both.CIFailureExcerpt = sharedCIIssueZizmorLine + "\nunit: TestBoot failed"
+	both.CIFailureAnnotations = both.CIFailureExcerpt
 	prs := []PullRequest{zizmorPR(642, false), zizmorPR(594, true), zizmorPR(613, true), both}
 	for _, n := range []int{972, 978, 980} {
 		prs = append(prs, PullRequest{
@@ -102,12 +106,94 @@ func TestSharedCIClustersFindsCheckFailingAcrossPRs(t *testing.T) {
 	}
 }
 
+// A check that says its red is the pull request's own state or provider verdict
+// is no shared failure, however many pull requests print it, while their other
+// red checks still are (hivecommons/hive#27963).
+func TestSharedCIClustersSkipsAPullRequestsOwnVerdict(t *testing.T) {
+	const held = "native-queue-policy: Unhandled error: Error: #7 is held by label needs-human; not eligible for admission (PR state, not a CI failure: re-evaluated on the next synchronize, ready_for_review or hold-label change)"
+	const provider = "native-queue-policy: DCO: failure on abc123 (per-PR provider verdict, not a shared CI incident: fix it on this PR; the next push re-evaluates)"
+	const broken = "native-queue-policy: Unhandled error: TypeError: policy.evaluate is not a function"
+	red := func(number int, line string) PullRequest {
+		return PullRequest{Repo: "acme/widget", Number: number, CIStatus: "failure",
+			FailingChecks: []string{"native-queue-policy"}, CIFailureExcerpt: line, CIFailureAnnotations: line}
+	}
+	var prs []PullRequest
+	for n, line := range []string{held, held, held, provider, provider, provider} {
+		prs = append(prs, red(n+1, line))
+	}
+	// A snapshot read back from disk keeps the excerpt only.
+	restored := red(7, held)
+	restored.CIFailureAnnotations = ""
+	prs = append(prs, restored)
+	if got := SharedCIClusters(prs, nil, nil, 3); len(got) != 0 {
+		t.Fatalf("clusters = %+v, want none for per-PR verdicts", got)
+	}
+
+	for i := range prs[:3] {
+		prs[i].FailingChecks = []string{"native-queue-policy", "zizmor"}
+		prs[i].CIFailureExcerpt += "\n" + sharedCIIssueZizmorLine
+		prs[i].CIFailureAnnotations += "\n" + sharedCIIssueZizmorLine
+	}
+	got := SharedCIClusters(prs, nil, nil, 3)
+	if len(got) != 1 || got[0].Check != "zizmor" || len(got[0].PRs) != 3 {
+		t.Fatalf("clusters = %+v, want only zizmor on the three held PRs", got)
+	}
+
+	prs = append(prs, red(8, broken), red(9, broken), red(10, broken))
+	got = SharedCIClusters(prs, nil, nil, 3)
+	if len(got) != 2 || got[0].Check != "native-queue-policy" || !slices.Equal(got[0].PRs, []int{8, 9, 10}) {
+		t.Fatalf("clusters = %+v, want native-queue-policy on 8, 9 and 10 only, then zizmor", got)
+	}
+}
+
+// A check red on the base branch is a shared failure on the base's own
+// evidence (hivecommons/hive#27774): one pull request is enough, below
+// min_prs and without signature agreement, while a check red on one pull
+// request off the base is that pull request's own.
+func TestSharedCIClustersKeepsABaseRedCheckBelowTheThreshold(t *testing.T) {
+	baseRed := zizmorPR(642, false)
+	baseRed.BaseRedChecks = []string{"zizmor"}
+	got := SharedCIClusters([]PullRequest{baseRed}, nil, nil, 3)
+	if len(got) != 1 || got[0].Check != "zizmor" || !got[0].BaseRed || got[0].Main != nil {
+		t.Fatalf("clusters = %+v, want the one base-red zizmor cluster", got)
+	}
+	if len(got[0].PRs) != 1 || got[0].PRs[0] != 642 {
+		t.Fatalf("PRs = %v, want only #642", got[0].PRs)
+	}
+	body := RenderSharedCIIssueBody(got[0])
+	for _, want := range []string{"`zizmor` check is red on the base branch", "1 open pull request", "#642", "base branch is red too"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body lacks %q:\n%s", want, body)
+		}
+	}
+	if span, bad := bodyPlaceholder(body); bad {
+		t.Fatalf("body trips the issue template guard on %q", span)
+	}
+
+	// The same single PR red off the base is not a cluster.
+	if got := SharedCIClusters([]PullRequest{zizmorPR(642, false)}, nil, nil, 3); len(got) != 0 {
+		t.Fatalf("a single PR red off the base: clusters = %+v", got)
+	}
+
+	// min_prs PRs failing the check on different errors, the check red on the
+	// base: still one incident, exactly as a red-main fact is.
+	shards := []PullRequest{
+		{Repo: "widget", Number: 1, CIStatus: "failure", FailingChecks: []string{"coverage"}, BaseRedChecks: []string{"coverage"}, CIFailureExcerpt: "coverage: Failing shard(s): test-rest."},
+		{Repo: "widget", Number: 2, CIStatus: "failure", FailingChecks: []string{"coverage"}, BaseRedChecks: []string{"coverage"}, CIFailureExcerpt: "coverage: Failing shard(s): test-sliced."},
+		{Repo: "widget", Number: 3, CIStatus: "failure", FailingChecks: []string{"coverage"}, BaseRedChecks: []string{"coverage"}, CIFailureExcerpt: "coverage: Failing shard(s): test-other."},
+	}
+	if got := SharedCIClusters(shards, nil, nil, 3); len(got) != 1 || !got[0].BaseRed {
+		t.Fatalf("a base-red cluster needs no signature agreement: %+v", got)
+	}
+}
+
 func TestSharedCIClustersRequiresOneFailureSignature(t *testing.T) {
 	pr := func(number int, excerpt string) PullRequest {
 		return PullRequest{
 			Repo: "widget", Number: number, CIStatus: "failure",
-			FailingChecks:    []string{"coverage"},
-			CIFailureExcerpt: excerpt,
+			FailingChecks:        []string{"coverage"},
+			CIFailureExcerpt:     excerpt,
+			CIFailureAnnotations: excerpt,
 		}
 	}
 	cases := []struct {
@@ -146,6 +232,76 @@ func TestSharedCIClustersRequiresOneFailureSignature(t *testing.T) {
 				t.Fatalf("clusters = %+v, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestSharedCIClustersTellsTwoErrorsInOneCheckApart: two different errors in
+// one check are two groups. The tracker lists only the pull requests with
+// the dominant signature (plus those with no signature) and records that
+// signature in its hidden body marker; under the threshold neither group
+// files.
+func TestSharedCIClustersTellsTwoErrorsInOneCheckApart(t *testing.T) {
+	pr := func(number int, message string) PullRequest {
+		return PullRequest{
+			Repo: "widget", Number: number, CIStatus: "failure",
+			FailingChecks:        []string{"docker"},
+			CIFailureExcerpt:     "docker: " + message,
+			CIFailureAnnotations: "docker: " + message,
+		}
+	}
+	build := []PullRequest{pr(1, "building image failed (exit 12)"), pr(2, "building image failed (exit 31)"), pr(3, "building image failed (exit 12)")}
+	publish := []PullRequest{pr(4, "publishing the image was refused"), pr(5, "publishing the image was refused"), pr(6, "publishing the image was refused")}
+
+	// Six pull requests red on docker, three on each error: one cluster,
+	// listing one group of three, not six, and recording its signature.
+	// Messages differing only in numbers share it.
+	got := SharedCIClusters(append(append([]PullRequest{}, build...), publish...), nil, nil, 3)
+	if len(got) != 1 {
+		t.Fatalf("clusters = %+v, want the one dominant error group", got)
+	}
+	cl := got[0]
+	wantSig := askpolicy.FailureSignature("docker", "docker: building image failed (exit 12)")
+	if cl.Signature != wantSig {
+		t.Fatalf("signature = %q, want %q", cl.Signature, wantSig)
+	}
+	if len(cl.PRs) != 3 || cl.PRs[0] != 1 || cl.PRs[2] != 3 {
+		t.Fatalf("PRs = %v, want the three that print the dominant error", cl.PRs)
+	}
+	if len(cl.Excerpt) != 2 || !strings.HasPrefix(cl.Excerpt[0], "building image failed") {
+		t.Fatalf("excerpt = %q, want the dominant error's two lines", cl.Excerpt)
+	}
+	body := RenderSharedCIIssueBody(cl)
+	if !strings.Contains(body, sharedCISignatureMarker(cl.Signature)) {
+		t.Fatalf("body must record the signature in its hidden marker:\n%s", body)
+	}
+	if parsed := parseSharedCISignatureMarker(body); parsed != cl.Signature {
+		t.Fatalf("parsed signature = %q, want %q", parsed, cl.Signature)
+	}
+	if strings.Contains(body, "#4") {
+		t.Fatalf("body must not list the pull requests of the other error:\n%s", body)
+	}
+
+	// Two pull requests on each error (threshold 3): neither group reaches
+	// it, so no tracker is filed.
+	if got := SharedCIClusters([]PullRequest{build[0], build[1], publish[0], publish[1]}, nil, nil, 3); len(got) != 0 {
+		t.Fatalf("two errors of two pull requests each file nothing: %+v", got)
+	}
+
+	// A pull request with no signature counts with the dominant group.
+	noSig := PullRequest{Repo: "widget", Number: 7, CIStatus: "failure", FailingChecks: []string{"docker"}}
+	got = SharedCIClusters([]PullRequest{build[0], build[1], noSig}, nil, nil, 3)
+	if len(got) != 1 || len(got[0].PRs) != 3 || got[0].PRs[2] != 7 {
+		t.Fatalf("a head with no signature counts with the dominant group: %+v", got)
+	}
+
+	// The check is red on the base branch too: that is the check's incident,
+	// not one error's, so both errors' pull requests are listed and no
+	// signature is recorded, even under the threshold.
+	baseRed := build[0]
+	baseRed.BaseRedChecks = []string{"docker"}
+	got = SharedCIClusters([]PullRequest{baseRed, publish[0]}, nil, nil, 3)
+	if len(got) != 1 || !got[0].BaseRed || got[0].Signature != "" || len(got[0].PRs) != 2 || len(got[0].Excerpt) != 2 {
+		t.Fatalf("a base-red check lists every pull request failing it: %+v", got)
 	}
 }
 
@@ -275,6 +431,76 @@ func TestSweepSharedCIIssuesFilesOnceThenUpdatesOwnIssue(t *testing.T) {
 	}
 }
 
+// One pull request red only on a base-red check files one tracker after the
+// settle time, lists it, and files nothing on a second pass; the same check
+// already tracked by the threshold or red-main path gets no second tracker
+// (hivecommons/hive#27774).
+func TestSweepSharedCIIssuesFilesOneTrackerForASingleBaseRedPR(t *testing.T) {
+	s := &sharedCIIssueServer{}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	tracker := NewSharedCIIssueTracker()
+	t0 := time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC)
+	pr := zizmorPR(594, true)
+	pr.BaseRedChecks = []string{"zizmor"}
+	snap := &ActionableResult{}
+	snap.PRs.Items = []PullRequest{pr}
+	var events []SharedCIIssueEvent
+	pass := func(at time.Time) {
+		t.Helper()
+		if _, err := c.SweepSharedCIIssues(context.Background(), snap, SharedCIIssueOptions{
+			Tracker: tracker, Now: func() time.Time { return at },
+			Audit: func(ev SharedCIIssueEvent) { events = append(events, ev) },
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pass(t0)
+	if len(s.created) != 0 {
+		t.Fatalf("filed on first sight, before the cluster settled: %+v", s.created)
+	}
+	pass(t0.Add(sharedCIIssueSettle + time.Minute))
+	if len(s.created) != 1 {
+		t.Fatalf("creates = %d, want 1", len(s.created))
+	}
+	if title := s.created[0]["title"]; title != "[shared-ci] zizmor failing across acme/widget" {
+		t.Fatalf("title = %v", title)
+	}
+	body, _ := s.created[0]["body"].(string)
+	if !strings.Contains(body, "#594") || !strings.Contains(body, "red on the base branch") {
+		t.Fatalf("body must list the pull request and say the base is red:\n%s", body)
+	}
+	if len(events) != 1 || events[0].Action != "filed" || events[0].Issue != 77 || !sharedCIIssueEventLists(events[0], 594) {
+		t.Fatalf("events = %+v", events)
+	}
+
+	// GitHub now lists the tracker: a second pass files nothing and, on the
+	// same failure, edits nothing — the dedup the threshold and red-main
+	// paths rely on covers the base-red path too.
+	s.mu.Lock()
+	s.open = []map[string]any{{"number": 77, "title": "[shared-ci] zizmor failing across acme/widget", "body": body, "user": map[string]any{"login": "hive-bot"}}}
+	s.mu.Unlock()
+	pass(t0.Add(time.Hour))
+	if len(s.created) != 1 || len(s.edits) != 0 {
+		t.Fatalf("second pass: creates=%d edits=%d, want no new tracker and no edit", len(s.created), len(s.edits))
+	}
+	if len(events) != 1 {
+		t.Fatalf("events = %+v, want still the one filing", events)
+	}
+}
+
+// sharedCIIssueEventLists reports whether ev lists pull request n.
+func sharedCIIssueEventLists(ev SharedCIIssueEvent, n int) bool {
+	for _, pr := range ev.PRs {
+		if pr == n {
+			return true
+		}
+	}
+	return false
+}
+
 // A recently closed incident for the same check holds a new filing back; a
 // red-main fact files at once (the breaker already waited) and tells the
 // breaker its tracking issue.
@@ -310,6 +536,182 @@ func TestSweepSharedCIIssuesRespectsRecentCloseAndFilesRedMain(t *testing.T) {
 	}
 	if f := c.RedMainFact("widget", now); f == nil || f.TrackingIssue != 77 {
 		t.Fatalf("red-main fact after filing = %+v, want tracking issue 77", f)
+	}
+}
+
+// A tracker closed for one error does not hold back a tracker for a
+// different error in the same check: the refile wait applies only when the
+// closed tracker has the same signature, or either side has none.
+func TestSweepSharedCIIssuesFilesNewErrorWhenOtherErrorClosedRecently(t *testing.T) {
+	s := &sharedCIIssueServer{}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	now := time.Date(2026, 11, 12, 6, 0, 0, 0, time.UTC)
+
+	red := func(number int, message string) PullRequest {
+		return PullRequest{
+			Repo: "widget", Number: number, CIStatus: "failure",
+			FailingChecks:        []string{"docker"},
+			CIFailureExcerpt:     "docker: " + message,
+			CIFailureAnnotations: "docker: " + message,
+		}
+	}
+	other := RenderSharedCIIssueBody(SharedCICluster{
+		Repo: "acme/widget", Check: "docker", PRs: []int{1, 2, 3},
+		Signature: askpolicy.FailureSignature("docker", "docker: network is unreachable"),
+	})
+	s.closed = []map[string]any{{
+		"number": 70, "title": "[shared-ci] docker failing across acme/widget",
+		"state": "closed", "state_reason": "completed", "closed_at": now.Add(-2 * time.Hour).Format(time.RFC3339),
+		"body": other,
+	}}
+
+	// Three pull requests on a different error, the other error's tracker
+	// closed two hours ago: filed at once.
+	snap := &ActionableResult{}
+	snap.PRs.Items = []PullRequest{red(11, "disk is full"), red(12, "disk is full"), red(13, "disk is full")}
+	if _, err := c.SweepSharedCIIssues(context.Background(), snap, SharedCIIssueOptions{Now: func() time.Time { return now }}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.created) != 1 {
+		t.Fatalf("creates = %d, want 1: a different error in the check files at once", len(s.created))
+	}
+	body, _ := s.created[0]["body"].(string)
+	if !strings.Contains(body, "#11, #12, #13") || !strings.Contains(body, sharedCISignatureMarker(askpolicy.FailureSignature("docker", "docker: disk is full"))) {
+		t.Fatalf("body:\n%s", body)
+	}
+
+	// The same error the closed tracker carried still waits out the refile
+	// period.
+	s.created = nil
+	snap.PRs.Items = []PullRequest{red(21, "network is unreachable"), red(22, "network is unreachable"), red(23, "network is unreachable")}
+	if _, err := c.SweepSharedCIIssues(context.Background(), snap, SharedCIIssueOptions{Now: func() time.Time { return now }}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.created) != 0 {
+		t.Fatalf("creates = %d, want 0: the same error recently closed waits", len(s.created))
+	}
+}
+
+// The sweep remembers, on the client, the open trackers it owns and the
+// pull requests their bodies list, so the red-PR enrichment can hold a
+// listed pull request on its tracker without a marker
+// (hivecommons/hive#27772). A tracker this pass created is remembered only
+// once a later listing reads its author; an incident an agent or a person
+// filed is never remembered, since anyone can open an issue with that
+// title.
+func TestSweepSharedCIIssuesRemembersOwnedTrackers(t *testing.T) {
+	s := &sharedCIIssueServer{}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	tracker := NewSharedCIIssueTracker()
+	t0 := time.Date(2026, 11, 10, 2, 0, 0, 0, time.UTC)
+	snap := &ActionableResult{}
+	snap.PRs.Items = []PullRequest{zizmorPR(594, true), zizmorPR(637, false), zizmorPR(642, false)}
+	pass := func(at time.Time) {
+		t.Helper()
+		if _, err := c.SweepSharedCIIssues(context.Background(), snap, SharedCIIssueOptions{
+			Tracker: tracker, Now: func() time.Time { return at },
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remembered := func() []sharedCIOwnedTracker {
+		c.sharedCITrackersMu.RLock()
+		defer c.sharedCITrackersMu.RUnlock()
+		return append([]sharedCIOwnedTracker(nil), c.sharedCITrackers...)
+	}
+
+	pass(t0)
+	pass(t0.Add(sharedCIIssueSettle + time.Minute))
+	if mem := remembered(); len(mem) != 0 {
+		t.Fatalf("a tracker this pass created is remembered only once a listing reads its author: %+v", mem)
+	}
+
+	body, _ := s.created[0]["body"].(string)
+	s.mu.Lock()
+	s.open = []map[string]any{{"number": 77, "title": "[shared-ci] zizmor failing across acme/widget", "body": body, "user": map[string]any{"login": "hive-bot"}}}
+	s.mu.Unlock()
+	pass(t0.Add(time.Hour))
+	mem := remembered()
+	if len(mem) != 1 || mem[0].repo != "acme/widget" || mem[0].check != "zizmor" || mem[0].issue != 77 {
+		t.Fatalf("remembered = %+v, want the owned zizmor tracker acme/widget#77", mem)
+	}
+	for _, n := range []int{594, 637, 642} {
+		if !mem[0].prs[n] {
+			t.Fatalf("tracker memory = %+v, want PR %d listed", mem[0].prs, n)
+		}
+	}
+
+	// A fourth PR goes red: the edit that names it also updates the memory.
+	snap.PRs.Items = append(snap.PRs.Items, zizmorPR(645, true))
+	pass(t0.Add(75 * time.Minute))
+	if mem := remembered(); len(mem) != 1 || !mem[0].prs[645] {
+		t.Fatalf("tracker memory after the edit = %+v, want PR 645 listed", mem)
+	}
+
+	// An incident somebody else filed holds pull requests through the marker
+	// an agent stamped only: it is not remembered.
+	s.mu.Lock()
+	s.open = []map[string]any{{"number": 77, "title": "[shared-ci] zizmor failing across acme/widget", "body": "Filed by hand.", "user": map[string]any{"login": "kylerankin"}}}
+	s.mu.Unlock()
+	pass(t0.Add(90 * time.Minute))
+	if mem := remembered(); len(mem) != 0 {
+		t.Fatalf("a foreign incident must not be remembered: %+v", mem)
+	}
+}
+
+// Checks failing on the same pull requests share one tracker, titled after one
+// of them. That tracker covers the checks folded into it as well, or a pull
+// request red on both is held on nothing and sent to a fix lane
+// (hivecommons/hive#27711).
+func TestSweepSharedCIIssuesHoldsFoldedChecksOnTheOneTracker(t *testing.T) {
+	red := func(number int, validateError string) PullRequest {
+		pr := zizmorPR(number, false)
+		pr.FailingChecks = []string{"zizmor", "validate"}
+		pr.CIFailureAnnotations += "\nvalidate: " + validateError
+		return pr
+	}
+	both := func(number int) PullRequest { return red(number, "manifest is invalid") }
+	otherError := red(643, "schema download was refused")
+	unlisted := both(700)
+	unlisted.FailingChecks = []string{"validate"}
+	snap := &ActionableResult{}
+	snap.PRs.Items = []PullRequest{both(594), both(637), both(642), otherError}
+	body := RenderSharedCIIssueBody(SharedCICluster{Repo: "acme/widget", Check: "zizmor", PRs: []int{594, 637, 642, 643}})
+	// Fails validate like the others, but the tracker does not list it yet.
+	snap.PRs.Items = append(snap.PRs.Items, unlisted)
+
+	s := &sharedCIIssueServer{open: []map[string]any{{
+		"number": 77, "title": "[shared-ci] zizmor failing across acme/widget",
+		"body": body, "user": map[string]any{"login": "hive-bot"},
+	}}}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	if _, err := c.SweepSharedCIIssues(context.Background(), snap, SharedCIIssueOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.created) != 0 {
+		t.Fatalf("validate must be folded into #77, filed %+v", s.created)
+	}
+
+	ownCheck := both(594)
+	ownCheck.FailingChecks = append(ownCheck.FailingChecks, "lint")
+	for name, tc := range map[string]struct {
+		pr   PullRequest
+		want int
+	}{
+		"listed, red on both checks":  {both(594), 77},
+		"has a red check of its own":  {ownCheck, 0},
+		"different error in validate": {otherError, 0},
+		"not listed on the tracker":   {unlisted, 0},
+	} {
+		if got := c.sharedCIOwnedTrackerForPR(&tc.pr); got != tc.want {
+			t.Errorf("%s: held on #%d, want #%d", name, got, tc.want)
+		}
 	}
 }
 

@@ -42,7 +42,8 @@ const (
 	AskPRSecurity AskKind = "pr-security"
 	// AskPRUntrustedAuthor: the author is an outside contributor and the pull
 	// request is otherwise ready, or its CI cannot start until a maintainer
-	// allows the workflow run (the one case that asks twice).
+	// allows the workflow run (the one case that asks twice). A trusted
+	// author's run the hive may not allow asks as AskPRSecurity.
 	AskPRUntrustedAuthor AskKind = "pr-untrusted-author"
 	// AskIssueTriage: the issue's triage has not been accepted.
 	AskIssueTriage AskKind = "issue-triage"
@@ -66,14 +67,16 @@ type Ask struct {
 	Reason string `json:"reason"`
 	// MergeKind names the kind on an AskPRHiveMayNotMerge.
 	MergeKind MergeKind `json:"merge_kind,omitempty"`
-	// RunApproval is true on the early AskPRUntrustedAuthor: approving allows
+	// RunApproval is true on the ask to let CI run: approving allows
 	// the workflow run only, and the row asks again when the head is ready.
 	RunApproval bool `json:"run_approval,omitempty"`
-	// Temporary is true on the one extra ask kept until the per-point check of
-	// requested changes exists (hivecommons/hive#27694): a trusted author
+	// Temporary is true when a trusted author
 	// pushed after a person's change request and that person is asked to look
 	// again. It is reported as AskPRHiveMayNotMerge with MergeKindChangeRequest.
 	Temporary bool `json:"temporary,omitempty"`
+	// Review is true when the review's own verdict asks: Reason is then its
+	// question, whole, when it recorded one.
+	Review bool `json:"review,omitempty"`
 }
 
 // MergeKind names a kind of pull request the hive may not merge by itself. The
@@ -164,7 +167,8 @@ const (
 // CIState is the state of the checks on a pull request's head.
 type CIState string
 
-// CI states. The zero value is unknown and is treated as pending.
+// CI states. The zero value is unknown: nothing says the checks on the
+// current head are green, so the head is never ready and never "passed".
 const (
 	CIUnknown   CIState = ""
 	CIGreen     CIState = "green"
@@ -199,9 +203,12 @@ type Facts struct {
 	BaseRed bool
 	// SharedCIFailure names a check that fails the same way on several open
 	// pull requests at once (SharedCIFailures), when every red check on this
-	// head is such a check. That is one problem, not one per pull request:
-	// the head waits for the fix and is never stuck and never an ask for it.
-	// SharedCIFixRef is the issue or pull request that tracks the fix.
+	// head is such a check. "The same way" is the error the annotations
+	// print (FailureSignature), not just the check's name: two different
+	// errors in one check are two problems. That is one problem, not one per
+	// pull request: the head waits for the fix and is never stuck and never
+	// an ask for it. SharedCIFixRef is the issue or pull request that tracks
+	// the fix.
 	SharedCIFailure string
 	SharedCIFixRef  string
 	SignOffMissing  bool
@@ -213,6 +220,8 @@ type Facts struct {
 	PersonChangeRequest bool
 	// PushedSinceChangeRequest: the author pushed after that request.
 	PushedSinceChangeRequest bool
+	// RequestedChangesChecked means every point has evidence on this head.
+	RequestedChangesChecked bool
 	// SentinelFlag: the security check's flag, or the sensitive-path decision
 	// gate, stands on the pull request. It asks for the owner's security
 	// sign-off as soon as it stands, whatever else the head still needs.
@@ -234,6 +243,8 @@ type Facts struct {
 	// choice the owner owes, shown with the question as its reason, and is
 	// never relayed to the pull request's author as a change request.
 	ReviewOwnerQuestion string
+	// ReviewRiskHigh: the reviewer marked that decision as high risk.
+	ReviewRiskHigh bool
 	// Unreadable names what the hive could not read after its bounded retries
 	// ("the changed files", "the reviews"). With SecurityUnknown, or with a
 	// security flag, it is a person's to look at; otherwise it is retried and
@@ -245,9 +256,18 @@ type Facts struct {
 	// WorkflowRunNeedsApproval: CI cannot start until a maintainer allows the
 	// workflow run for this author.
 	WorkflowRunNeedsApproval bool
+	// WorkflowRunHeld: GitHub holds the head's workflow runs for approval,
+	// whoever is to allow them. WorkflowRunIsPersons: the hive looked and will
+	// not allow them itself, or GitHub refused it, so a person must, whoever
+	// the author is.
+	WorkflowRunHeld      bool
+	WorkflowRunIsPersons bool
 	// MergeKind is set when the pull request is of a kind the hive may not
 	// merge by itself.
 	MergeKind MergeKind
+	// OwnerApproved: a person already approved this head, so neither the
+	// author nor the kind of merge is asked about again.
+	OwnerApproved bool
 	// Superseded: a merged pull request already did this work.
 	Superseded bool
 
@@ -336,8 +356,7 @@ type Settings struct {
 	// DismissStaleChangeRequest: after the per-point check finds every
 	// requested change done on a trusted author's pull request, the hive
 	// dismisses the stale review (decisions.one_rule.dismiss_stale_change_request).
-	// Default false, and it stays false until that check exists
-	// (hivecommons/hive#27694): nothing dismisses a person's review without it.
+	// Default false. Dismissal also requires enforce mode and a fresh GitHub read.
 	DismissStaleChangeRequest bool
 	Limits                    Limits
 }

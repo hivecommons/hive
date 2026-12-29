@@ -63,6 +63,15 @@ const row = (app, simple, extra) => app.stageTrackerSimpleRowHtml(Object.assign(
 const pills = html => (html.match(/class="[^"]*\bham-badge\b[^"]*"/g) || []);
 const lit = html => [...html.matchAll(/<li class="ham-seg active[^>]*>(.*?)<\/li>/g)].map(m => m[1].replace(/<[^>]+>/g, ''));
 
+test('requested changes show on the row even when no decision is owed', () => {
+  const app = load();
+  const html = row(app, { stage: 'Review', requested_changes: '2 of 2 requested changes done' },
+    { requested_changes: [{ done: true, point: 'Check <input>', evidence: 'reader.go:9' }] });
+  assert.match(html, /Check &lt;input&gt; — reader.go:9/);
+  assert.match(html, /2 of 2 requested changes done/);
+  assert.deepEqual(pills(html), []);
+});
+
 test('a row that needs nothing has no pill, no button and one lit chevron', () => {
   const app = load();
   for (const stage of ['Open', 'Actionable', 'Claimed', 'PR in progress', 'CI', 'Review', 'Merge queue']) {
@@ -117,17 +126,18 @@ test('every row that needs a decision draws "You: decide" and something to press
   assert.deepEqual(acts(answered), ['Unblock']);
 });
 
-test('a security sign-off reads "Review · passed" with a security icon', () => {
+test('a security sign-off is a security icon after the Review chevron\'s words', () => {
   const app = load({ stageIconHtml: (icon, cls, label) => '<svg data-icon="' + icon + '" class="' + cls + '" role="img" aria-label="' + esc(label) + '"></svg>' });
   const icon = /<span class="ham-seg-t">Review · passed<\/span><\/span><span class="ham-simple-security" title="Security sign-off needed"><svg data-icon="shield-check" class="ham-ico ham-simple-security-ico" role="img" aria-label="Security sign-off needed"><\/svg><\/span>/;
-  // The security check flagged the head, the security perspective handed it
-  // to a person, and a hive-authored PR with the same verdict: one chevron.
-  for (const why of ['Sentinel flagged deploy/job.yaml', 'A reviewer handed this to a person: security requires human: no vulnerability found']) {
-    const html = row(app, { stage: 'Review', fact: 'passed', needs_decision: true, security: true, approve: 'decide:approve', send_back: true, why });
-    assert.deepEqual(lit(html), ['Review · passed'], why);
-    assert.match(html, icon, why);
-    assert.match(html, /<li class="ham-seg active[^>]*title="[^"]*Security sign-off needed\./, 'the hover says it too');
-  }
+  // The security check flagged a ready head.
+  const flagged = row(app, { stage: 'Review', fact: 'passed', needs_decision: true, security: true, approve: 'decide:approve', send_back: true, why: 'Sentinel flagged deploy/job.yaml' });
+  assert.deepEqual(lit(flagged), ['Review · passed']);
+  assert.match(flagged, icon);
+  assert.match(flagged, /<li class="ham-seg active[^>]*title="[^"]*Security sign-off needed\./, 'the hover says it too');
+  // The security review's own verdict is the ask: the server sends no fact.
+  const verdict = row(app, { stage: 'Review', needs_decision: true, security: true, approve: 'decide:approve', why: 'Should this page a person?' });
+  assert.deepEqual(lit(verdict), ['Review']);
+  assert.match(verdict, /class="ham-simple-security"/);
   for (const state of [
     { stage: 'Review', fact: 'passed', needs_decision: true, approve: 'decide:approve' },
     { stage: 'PR in progress', fact: 'red', needs_decision: true, security: true },
@@ -175,11 +185,6 @@ test('the row reads differently after Let hive decide', () => {
   }
 });
 
-test('a claim nobody works on offers Release and nothing else', () => {
-  const html = row(load(), { stage: 'Actionable', needs_decision: true, approve: 'claim:release', why: 'alice claimed this 10h ago with no PR. Release it?' });
-  assert.deepEqual([...html.matchAll(/data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => [m[1], m[2]]), [['claim:release', 'Release']]);
-});
-
 test('the merge queue may carry one fact: the soak left or the place in the train', () => {
   const app = load();
   const merge = { stage: 'Merge queue', needs_decision: false };
@@ -206,13 +211,15 @@ test('a merge train is one header line over members with no pill', () => {
 
 // The base-refresh train as the server sends it: an owner ticket and waiting
 // tickets, some of them for pull requests that left.
-function refreshTrain(owner, waiting, stages) {
+function refreshTrain(owner, waiting, stages, train, modes) {
   const app = load({ stageTrackerAdoptOrphanPRs: items => items, stageTrackerLinkedSorted: () => [], stageTrackerTrainAccentClass: () => '', stageTrackerPreparationAge: () => '4m' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-preparation.js'), 'utf8'), app);
   const open = [owner].concat(waiting).filter(t => t && t.state !== 'inactive');
   const items = open.map(t => Object.assign({}, noisy, { number: t.number, head: 'h' + t.number, simple: Object.assign({ stage: 'Merge queue', needs_decision: false }, (stages || {})[t.number]) }));
-  const ticket = t => ({ number: t.number, state: t.state || 'current', head_sha: 'h' + t.number });
+  const ticket = t => ({ number: t.number, state: t.state || 'current', head_sha: 'h' + t.number, refreshing: !!t.refreshing });
   const data = { items, base_preparation: [{ repo: 'acme/api', base_ref: 'v6', state: 'observed', owner: owner && ticket(owner), waiting: waiting.map(ticket) }] };
+  if (train) data.base_preparation[0].train = train;
+  if (modes) data.merge_train_modes = modes;
   const ordered = app.stageTrackerPreparationOrderRows(data, items, []);
   app.stageTrackerPreparationVisualSync(data, ordered, ordered, [], NOW);
   const rows = app.stageTrackerSimpleRows(ordered, (it, i, rail) => ({ key: String(it.number), html: app.stageTrackerSimpleRowHtml(it, [], { nowMs: NOW, items, simpleTrain: rail }) }), []);
@@ -237,6 +244,60 @@ test('train places are 1..N over the members it has now, and the front is the 1s
   // One member left is no train: no header and, off the queue, no place.
   const alone = refreshTrain(gone(14), [t(13)], { 13: { stage: 'CI' } });
   assert.deepEqual([alone.head, alone.rows], [[], [[13, 'CI']]]);
+});
+
+test('a ticket still in CI is not drawn in the train, and the header counts the rows drawn', () => {
+  const t = n => ({ number: n });
+  const modes = [{ repo: 'acme/api', base_ref: 'v6', mode: 'batch-waiting', text: 'tested together on a temporary branch · no batch under test now' }];
+  const seen = refreshTrain(t(27813), [t(27753), t(27792), t(27800)], { 27813: { stage: 'CI', fact: '77/82' }, 27792: { stage: 'CI', fact: '88/89' } }, [27753, 27800], modes);
+  assert.deepEqual(seen.head, ['Merge train · tested together on a temporary branch · no batch under test now · 2 PRs · front #27753']);
+  assert.deepEqual(seen.rows.filter(r => /^Merge queue/.test(r[1])), [[27753, 'Merge queue · 1st'], [27800, 'Merge queue · 2nd']]);
+  assert.deepEqual(seen.rows.filter(r => /^CI/.test(r[1])), [[27813, 'CI · 77/82'], [27792, 'CI · 88/89']]);
+  assert.match(seen.detailed, /2 PRs · front: #27753$/);
+  // Two of three in CI leave one: no train, so no header.
+  assert.deepEqual(refreshTrain(t(27813), [t(27753), t(27792)], {}, [27753]).head, []);
+});
+
+test('a front being re-checked is not called the front: the header says so and names the ready one after it', () => {
+  const seen = refreshTrain({ number: 27852, refreshing: true }, [{ number: 27860 }], { 27852: { fact: 'refreshing onto v6' } }, [27852, 27860]);
+  assert.deepEqual(seen.head, ['Merge train · one at a time · 2 PRs · #27852 re-checked before it merges · next #27860']);
+  assert.match(seen.detailed, /2 PRs · #27852 re-checked before it merges · next #27860$/);
+});
+
+// The live report: the first member was drawn under its issue, which has no
+// base, so the header looked up no mode and its hover knew no files.
+test('a header above an issue row reads the train\'s own repository and base', () => {
+  const app = load({ stageTrackerRowTrain: () => null, stageTrackerPreparationRowInfo: () => ({ groupIndex: 0, members: [] }) });
+  app.asked = [];
+  vm.runInContext(`_stageTrackerPreparationInline = [{ queue: { repo: 'acme/api', base_ref: 'v6' }, members: [{ row: {}, ticket: { number: 7 } }, { row: {}, ticket: { number: 8 } }] }];
+    function stageTrackerTrainFrontWords(members, lead) { return ' · ' + lead + '#' + members[0].ticket.number; }
+    function stageTrackerMergeTrainHead(repo, base, rest) { asked.push([repo, base, rest]); return {}; }
+    function stageTrackerMergeTrainPillHtml() { return ''; }`, app);
+  app.stageTrackerSimpleRows([{ kind: 'issue', repo: 'acme/api', number: 1 }], () => ({ key: 'x', html: '' }), []);
+  assert.deepEqual(JSON.parse(JSON.stringify(app.asked)), [['acme/api', 'v6', '2 PRs · front #7']]);
+});
+
+test('held CI reads "CI · held" and asks with its own button and the facts; without a button it says no why', () => {
+  const app = load({ stageTrackerOrdinal: n => n + 'th' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
+  const outcome = { state: 'asks', ask: 'pr-untrusted-author', run_approval: true, line: 'Allow CI to run on this pull request?' };
+  const ask = { stage: 'CI', fact: 'held', needs_decision: true, approve: 'decide:allow-ci', no_delegate: true, why: outcome.line, facts: 'Opened by octocat · 1 file changed: a.go · no workflow file changed.', outcome };
+  const html = app.stageTrackerSimpleRowHtml(Object.assign({}, noisy, { number: 602, simple: ask }), [], { nowMs: NOW, items: [] });
+  assert.deepEqual(lit(html), ['CI · held']);
+  assert.match(html, /data-ham-act="decide:allow-ci"[^>]*>Allow CI to run<\/button>/);
+  assert.ok(!html.includes('decide:delegate') && !html.includes('Approve and merge'));
+  assert.ok(html.includes('Why you: Allow CI to run on this pull request?') && html.includes('no workflow file changed'));
+  const bare = app.stageTrackerSimpleRowHtml(Object.assign({}, noisy, { number: 602, simple: { stage: 'CI', fact: 'held', needs_decision: false, outcome } }), [], { nowMs: NOW, items: [] });
+  assert.ok(!bare.includes('Why you:'), 'never a why line with nothing to press');
+});
+
+test('the front the hive just updated reads "Merge queue · refreshing"', () => {
+  const app = load({ stageTrackerOrdinal: n => n + 'th' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
+  const why = 'The hive is bringing it up to date with v6. Its checks run once more, and then it merges.';
+  const label = app.stageTrackerQuietLabel({ stage: 'Merge queue', fact: 'refreshing onto v6', why, outcome: { state: 'moving', line: 'Waiting: CI is running' } }, 1);
+  assert.equal(label.words, 'Merge queue · refreshing');
+  assert.equal(label.reasons[0], why);
 });
 
 test('a train the lane orders names its first listed member', () => {

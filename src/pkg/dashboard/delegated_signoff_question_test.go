@@ -15,7 +15,7 @@ import (
 )
 
 func TestGatherDelegatedSupersederQuestionClass(t *testing.T) {
-	const scopeQuestion = "@clubanderson should confirm the merge-request relay may lift the hold…"
+	const scopeQuestion = "clubanderson should confirm the merge-request relay may lift the hold…"
 	for _, tc := range []struct {
 		name, question, path, previousPath, patch string
 		secondPage, filesFail, signOff            bool
@@ -25,7 +25,7 @@ func TestGatherDelegatedSupersederQuestionClass(t *testing.T) {
 		{name: "policy sign-off on second page", question: scopeQuestion, path: "OWNERS", secondPage: true, signOff: true},
 		{name: "renamed policy file", question: scopeQuestion, path: "docs/old-owners.md", previousPath: "OWNERS", signOff: true},
 		{name: "config policy patch", question: scopeQuestion, path: "deploy/governor.yaml", patch: "+    auto_merge: true", signOff: true},
-		{name: "explicit sign-off guard", question: "@hanthor should confirm the sentinel finding is intended.", path: "src/pkg/github/review_verdict_relay.go", signOff: true},
+		{name: "explicit sign-off guard", question: "hanthor should confirm the sentinel finding is intended.", path: "src/pkg/github/review_verdict_relay.go", signOff: true},
 		{name: "unreadable files", question: scopeQuestion, filesFail: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

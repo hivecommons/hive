@@ -621,7 +621,7 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 	if sched == nil || len(owners) == 0 {
 		return
 	}
-	if now := time.Now(); h.fixRunsWhileChecksPending(full, number, now) || h.fixRunsForReviewAsk(full, number, now) {
+	if now := time.Now(); h.fixRunsWhileChecksPending(full, number, now) || h.fixRunsForReviewAsk(full, number, now) || h.fixRunsForFailedCheck(full, number, now) {
 		return
 	}
 	// Global queue uses empty string as the scheduler's user key, but Nudge
@@ -710,6 +710,39 @@ func (h *ContributeWSHub) fixRunsForReviewAsk(repo string, number int, now time.
 	for _, it := range d.Items {
 		if it.Number == number && sameLaneRepo(it.Repo, repo) {
 			return strings.EqualFold(it.HeadSHA, rec.ActivityHead) && strings.Contains(it.Summary, laneReworkReviewLead)
+		}
+	}
+	return false
+}
+
+// fixRunsForFailedCheck reports that a live fix dispatch works on a check that
+// failed on repo#number's own head while other checks of that head still run.
+// The reviewers can approve the head meanwhile, which moves the PR to
+// reviewed, but the failed check is still there and the rework lane would
+// offer the same head again at once. Review-pending counts too: the PR is
+// there before the approval, and again if the approval is withdrawn. A new
+// head, or checks that all finished, does not count, and the task ends: the
+// stage pass reports from a reviewed record, or one that fell from reviewed
+// back to review-pending, on every pass while its reason still waits on a
+// check (resolveNudge's reviewedWaitsOnCheck), so this keep is re-judged each
+// pass and ends when its wait does instead of riding out the worker's lease.
+func (h *ContributeWSHub) fixRunsForFailedCheck(repo string, number int, now time.Time) bool {
+	rec, ok := h.stageStoreOrShared().Get(stagelabels.Key(repo, number))
+	if !ok || rec.ActivityHead == "" || !cistatus.ReasonAwaitsCheck(rec.Reason) ||
+		(rec.Stage != stagelabels.ReviewPending && rec.Stage != stagelabels.Reviewed) {
+		return false
+	}
+	d, live := h.liveFixDispatchFor(repo, number, now)
+	if !live {
+		return false
+	}
+	for _, it := range d.Items {
+		if it.Number == number && sameLaneRepo(it.Repo, repo) {
+			// A dispatch built from the stage reason names the check in
+			// Cause and lists bare check names; the lane's own ask for a
+			// waiting head clears Cause.Check and opens with a lead.
+			return strings.EqualFold(it.HeadSHA, rec.ActivityHead) &&
+				(it.Cause.Check != "" || strings.HasPrefix(it.Summary, laneReworkChecksLead) || strings.HasPrefix(it.Summary, laneReworkCheckAsk))
 		}
 	}
 	return false
@@ -855,11 +888,21 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// ledger, not the tracker payload; bookFixDispatch decides again
 		// under the exclusion lock.
 		takeable = h.withoutLaneHeldFixes(takeable, queued)
+		// A PR whose fix task an earlier hub handed out is kept for that
+		// task's relay just after a restart (hivecommons/hive#27757).
+		var ready *ContributorConnection
+		if boundary {
+			ready = target
+		}
+		takeable = h.withoutRecordedFixes(ready, takeable)
 		// One PR, one fixer, the resident fixer included
 		// (hivecommons/hive#26253): a PR the hive's own fix kick holds a
 		// pending fix on is not this relay's to take either, so the preview
 		// skips to the next candidate while the pending fix stands.
 		takeable = h.withoutResidentHeldFixes(takeable, queued)
+		// One PR, one fixer: a relay still holding a fix task for it keeps
+		// it from the others (contribute_fix_held_elsewhere.go).
+		takeable = h.withoutFixesHeldElsewhere(target, takeable, queued, time.Now())
 		// Fixes outside merge trains first; a waiting train member is not
 		// taken for rework that is only its base (hivecommons/hive#26263).
 		takeable = h.withoutTrainWaitingFixes(takeable, queued, time.Now())
@@ -916,6 +959,10 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// itself; pushing it here as well delivered the same task twice,
 		// and the relay ran it both as its primary task and in a parallel
 		// fix session.
+		// A lent hand-out reads the head in markFixTaskLent.
+		if !lent {
+			h.refreshFixHeads(d)
+		}
 		msg := h.sendFixTaskFor(target, d, !boundary, lent)
 		if !boundary {
 			// A relay handed a fix outside a `ready` is busy now: it no
@@ -1084,8 +1131,9 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 		if state == fixPRStateHeadMoved {
 			if sched.RemoveQueued("", it, fixRemoveReasonCleared) {
 				h.forgetFixOwner("", it.Key())
+				h.rotationUnkeepFix(it)
 				h.noteReleaseDropped(it, releaseDroppedHeadMoved)
-				h.logger.Info("[contribute-ws] fix queue: dropped a check failure from a superseded head", "pr", it.Key(), "queued_head", shortSHA(it.HeadSHA), "current_head", shortSHA(reason))
+				h.logger.Info("[contribute-ws] fix queue: dropped work queued for a superseded head", "pr", it.Key(), "queued_head", shortSHA(it.HeadSHA), "current_head", shortSHA(reason))
 			}
 			dropped = true
 			continue
@@ -1096,6 +1144,7 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 				// the one to fix, so no fix-pr for the constituent.
 				sched.RemoveFor("", it.Repo, it.Number, fixRemoveCarried)
 				h.forgetFixOwner("", it.Key())
+				h.rotationUnkeepFix(it)
 				h.noteReleaseDropped(it, fixRemoveCarried)
 				h.logger.Info("[contribute-ws] fix queue: dropped a PR carried by an open stack PR", "pr", it.Key(), "stack", stack, "head", shortSHA(it.HeadSHA))
 				dropped = true
@@ -1104,6 +1153,7 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 			if stale := h.fixReasonStale(context.Background(), it); stale != "" {
 				sched.RemoveFor("", it.Repo, it.Number, fixRemoveReasonCleared)
 				h.forgetFixOwner("", it.Key())
+				h.rotationUnkeepFix(it)
 				h.noteReleaseDropped(it, stale)
 				h.logger.Info("[contribute-ws] fix queue: dropped a PR whose queued reason no longer holds", "pr", it.Key(), "reason", it.Cause.Signature, "why", stale, "head", shortSHA(it.HeadSHA))
 				dropped = true
@@ -1112,6 +1162,7 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 		}
 		sched.RemoveFor("", it.Repo, it.Number, fixRemovePRClosed)
 		h.forgetFixOwner("", it.Key())
+		h.rotationUnkeepFix(it)
 		h.noteReleaseDropped(it, fixRemovePRClosed)
 		h.logger.Info("[contribute-ws] fix queue: dropped a PR that is no longer open", "pr", it.Key(), "state", reason, "head", shortSHA(it.HeadSHA))
 		dropped = true
@@ -1141,8 +1192,10 @@ func (h *ContributeWSHub) fixCarriedIn(repo string, number int, head string) (in
 // cache when it holds the repo (a cached copy inside its freshness bound
 // costs nothing; an older one is re-read once), else with one PR read.
 // reason says "merged" or "closed" for a gone PR. A read that fails is an
-// error, never "open". For a check failure tied to a head, read the live PR
-// even if cached: after a restart the persisted nudge can predate a fix push.
+// error, never "open". For a check failure, a review finding or a lane rework
+// row tied to a head, read the live PR even if cached: after a restart the
+// persisted nudge can predate a fix push, and a queued row can outlive its
+// commit.
 func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (fixPRState, string, error) {
 	// A bare configured name is qualified here so it is never read as
 	// "unchecked" (and so dispatched) for lack of an owner.
@@ -1160,7 +1213,11 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (f
 	client := h.server.deps.GHClient
 	ctx, cancel := context.WithTimeout(github.WithRESTCaller(ctx, fixPRStateRESTCaller), fixPRStateTimeout)
 	defer cancel()
-	verifyHead := it.HeadSHA != "" && (it.Cause.Check != "" || stagelabels.NudgeReasonSlug(it.Cause.Signature) == stagelabels.NudgeReasonCIFailure || it.Cause.Signature == authorDirectionReason)
+	// A review finding is read on one head, like a check failure, so a queued
+	// one is not handed out once the head moved (hivecommons/hive#27936).
+	// The summary is read too: the lane can queue a finding under another reason.
+	reviewAsk := stagelabels.IsReviewerChangesRequestedReason(it.Cause.Signature) || strings.Contains(it.Summary, laneReworkReviewLead)
+	verifyHead := it.HeadSHA != "" && (it.HeadBound || reviewAsk || it.Cause.Check != "" || stagelabels.NudgeReasonSlug(it.Cause.Signature) == stagelabels.NudgeReasonCIFailure || it.Cause.Signature == authorDirectionReason)
 	if view := client.ForgeStateView(); !verifyHead && view != nil {
 		if _, held := view.Snapshot(repo); held {
 			_, open, err := view.ReadThrough(ctx, repo, forgestate.KindPR, number, 0)
@@ -1206,6 +1263,25 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (f
 		}
 	}
 	return fixPRStateOpen, "", nil
+}
+
+// refreshFixHeads puts on d the head each of its PRs has now, before the task
+// is built. A queued item can hold an older head (one that went back to the
+// queue keeps the head of its first hand-out), and the relay counts any head
+// other than the one it was handed as its own push. A read that fails or is
+// deferred keeps the queued head.
+func (h *ContributeWSHub) refreshFixHeads(d *fixqueue.Dispatch) {
+	items := slices.Clone(d.Items)
+	for i := range items {
+		pr, err := h.fixPRRead(context.Background(), items[i].Repo, items[i].Number)
+		if err != nil && !fixPRReadDeferred(err) {
+			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's head; the task goes out with the queued one", "pr", items[i].Key(), "error", err)
+		}
+		if head := strings.TrimSpace(pr.GetHead().GetSHA()); head != "" {
+			items[i].HeadSHA = head
+		}
+	}
+	d.Items = items
 }
 
 // sendFixTask builds the fix-pr task_assign for d and, when push is true,
@@ -1271,6 +1347,7 @@ func (h *ContributeWSHub) sendFixTaskFor(c *ContributorConnection, d *fixqueue.D
 	if lent && len(prs) == 1 {
 		h.markFixTaskLent(c, d.ID, &prs[0])
 	}
+	h.recordFixTask(owner, c.session, d)
 	priority := taskPriorityInterrupt
 	if d.Mode == fixqueue.ModeBoundary {
 		priority = taskPriorityQueued
@@ -1629,6 +1706,7 @@ func (h *ContributeWSHub) fixTaskHeldForComplete(c *ContributorConnection, taskI
 	if c == nil || c.profile == nil || taskID == "" {
 		return false
 	}
+	h.restoreFixTask(c, taskID)
 	_, ok := h.schedulerFixDispatch(c.profile.GitHubUsername, taskID)
 	return ok
 }
@@ -1697,6 +1775,8 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		ReleaseReason:    msg.ReleaseReason,
 		Reason:           strings.TrimSpace(reason),
 		ModelVersion:     msg.ModelVersion,
+		DifficultyLevel:  msg.DifficultyLevel,
+		DifficultyModel:  msg.DifficultyModel,
 		LentPush:         lentKey != nil,
 	}
 	if blocked {
@@ -1853,6 +1933,7 @@ func (h *ContributeWSHub) adoptInFlightFixTask(c *ContributorConnection, taskID 
 	if c == nil || c.profile == nil || taskID == "" {
 		return false
 	}
+	restored := h.restoreFixTask(c, taskID)
 	for _, d := range h.fixQueue().InFlight(c.profile.GitHubUsername) {
 		if d.ID != taskID || len(d.Items) == 0 {
 			continue
@@ -1883,6 +1964,10 @@ func (h *ContributeWSHub) adoptInFlightFixTask(c *ContributorConnection, taskID 
 		h.noteConsoleTask(c, d.ID, 0)
 		c.mu.Unlock()
 		h.logger.Info("[contribute-ws] fix-pr task resumed on a new connection", "username", c.profile.GitHubUsername, "task", d.ID)
+		if restored {
+			// The old hub's push key is not renewed any more: lend a new one.
+			h.deliverFixPushKey(c, d.ID)
+		}
 		return true
 	}
 	return false
@@ -2145,6 +2230,11 @@ func (h *ContributeWSHub) revokeQuietFixLease(d *fixqueue.Dispatch) {
 // mark was cleared, so the read of held IDs below sees it unless that
 // connection has gone.
 func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler, now time.Time) {
+	if h.draining.Load() {
+		// This hub is stopping and has closed its relays' sockets. Their
+		// tasks go on with the next hub: nothing here is orphaned.
+		return
+	}
 	// First, release any expired leases.
 	h.sweepExpiredFixLeases(sched)
 
@@ -2184,6 +2274,7 @@ func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler, now ti
 	}
 	// A lent push key lives exactly as long as its dispatch is in flight.
 	h.endStaleFixPushKeys(sched)
+	h.dropEndedFixRecords(sched, now)
 }
 
 // giveUpDeadHolderFixes applies the fix queue's attempt cap to a dispatch the
@@ -2276,12 +2367,14 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	}
 	blocked := lentKey == nil && h.recordFixPRPushDenials(c, msg.TaskID, failedPRs, reason)
 	res := fixRunResult{
-		Outcome:       outcomeFailed,
-		FailureKind:   failureKind,
-		FailureReason: msg.FailureReason,
-		Reason:        reason,
-		ModelVersion:  msg.ModelVersion,
-		LentPush:      lentKey != nil,
+		Outcome:         outcomeFailed,
+		FailureKind:     failureKind,
+		FailureReason:   msg.FailureReason,
+		Reason:          reason,
+		ModelVersion:    msg.ModelVersion,
+		DifficultyLevel: msg.DifficultyLevel,
+		DifficultyModel: msg.DifficultyModel,
+		LentPush:        lentKey != nil,
 	}
 	if blocked {
 		res.Outcome, res.Push = outcomeBlocked, fixPushRefused

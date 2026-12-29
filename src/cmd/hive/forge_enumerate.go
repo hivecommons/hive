@@ -822,6 +822,13 @@ func (r *reviewForgeRouter) ReviewHeadsSamePatch(ctx context.Context, repo, base
 	return r.gh.ReviewHeadsSamePatch(ctx, repo, base, h1, h2)
 }
 
+func (r *reviewForgeRouter) RequestedChanges(ctx context.Context, pr github.PullRequest) (review.RequestedChanges, error) {
+	if !r.onGitHub(pr.Repo) {
+		return nil, nil
+	}
+	return r.gh.RequestedChanges(ctx, pr)
+}
+
 // ReviewRepoWriter answers for GitHub repos only: another forge's
 // collaborators are not read here, so a decider on one is unknown and is not
 // @-mentioned (hivecommons/hive#22716).
@@ -909,6 +916,9 @@ func githubReviewQueue(cfg *config.Config, queue []github.ReviewQueueEntry) []gi
 // another forge keeps its "unknown" CI and mergeability instead of a GitHub
 // lookup of a repo that is not there.
 func enrichGitHubPRs(cfg *config.Config, prs []github.PullRequest, enrich func([]github.PullRequest)) {
+	// Every listed PR, whatever its forge, gets the time its head was first
+	// seen: the wait for its checks is measured from it.
+	github.StampReviewHeadSeen(prs, time.Now())
 	if !hiveMixesForges(cfg) {
 		enrich(prs)
 		return

@@ -695,24 +695,29 @@ func (c *Client) SweepBlockedIssues(ctx context.Context, opts BlockedSweepOption
 			if !hasBlockedLabel(labels) {
 				continue
 			}
-			body := issue.GetBody()
-			at, ops := blockedRecheck(body)
-			targets = append(targets, blockedIssueTarget{
-				repo:          repo,
-				number:        issue.GetNumber(),
-				labels:        labels,
-				reason:        blockedFilterReason(body),
-				recheckAfter:  at,
-				opsTracking:   ops,
-				recheckDone:   blockedRecheckDone(body),
-				reviewBacklog: blockedReviewBacklogFiling(body),
-				openBlockedBy: blockedBy[issue.GetNumber()],
-				blockers:      blockedOnRefsIfSeveral(body),
-			})
+			targets = append(targets, blockedTargetOf(repo, issue, labels, blockedBy[issue.GetNumber()]))
 		}
 	}
 	c.retainBlockedRepairHeld(repos, targets)
 	return c.reconcileBlockedTargets(ctx, targets, c.logger), nil
+}
+
+// blockedTargetOf is one listed `blocked` issue as the sweep looks at it.
+func blockedTargetOf(repo string, issue *gh.Issue, labels []string, openBlockedBy int) blockedIssueTarget {
+	body := issue.GetBody()
+	at, ops := blockedRecheck(body)
+	return blockedIssueTarget{
+		repo:          repo,
+		number:        issue.GetNumber(),
+		labels:        labels,
+		reason:        blockedFilterReason(body),
+		recheckAfter:  at,
+		opsTracking:   ops,
+		recheckDone:   blockedRecheckDone(body),
+		reviewBacklog: blockedReviewBacklogFiling(body),
+		openBlockedBy: openBlockedBy,
+		blockers:      blockedOnRefsIfSeveral(body),
+	}
 }
 
 func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedIssueTarget, logger *slog.Logger) BlockedIssueResult {
@@ -766,6 +771,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		// a comment.
 		var stepAsk *blockedStepAsk
 		stepAllowed := false
+		noteBlockedWait(t, prRepo, prNumber, ok)
 		if lookups < blockedSweepCommentLookups {
 			lookups++
 			scan, err := c.blockedSweepComments(ctx, t.repo, t.number, t.recheckAfter)
@@ -778,6 +784,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			if scan.ok {
 				prRepo, prNumber, onIssue, ok = scan.prRepo, scan.pr, scan.issue, scan.ok
 				noteBlockedOnSeenRef(t.repo, t.number, blockedOnRef{repo: scan.prRepo, number: scan.pr, issue: scan.issue})
+				noteBlockedWait(t, prRepo, prNumber, true)
 				blockers, fromComment = scan.refs, true
 				owner = false
 				outside = false

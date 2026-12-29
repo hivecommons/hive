@@ -17,7 +17,6 @@ const (
 	effSecurity
 	effUntrusted
 	effUnreadableFiles
-	effUnreadableReview
 	effMergeKind
 	effOwnerOnly
 	effHeld
@@ -32,7 +31,42 @@ const (
 	effWorkerFailed
 	effSuperseded
 	effAuthorHold
+	// effBlockedOnIssue: the pull request waits for the issue it closes,
+	// which itself waits on a person. The issue's row carries that ask; the
+	// pull request is not parked and asks nothing of its own.
+	effBlockedOnIssue
+	// effLinkedIssueHeld: the issue the pull request closes is on hold or
+	// blocked. The lanes hold the merge back for it (ReasonParksPR); the pull
+	// request itself is not on hold, it waits for that issue.
+	effLinkedIssueHeld
 )
+
+// The lane reasons a pull request carries for the open issue it closes
+// (prstage.LinkedIssueReasonHoldPrefix and its needs-decision twin), and how
+// a wait on that issue is worded.
+const (
+	reasonLinkedIssueHold     = "linked-issue:hold:"
+	reasonLinkedIssueDecision = "linked-issue:needs-decision:"
+	linkedIssueWaitLead       = "its issue"
+	linkedIssueHeldTail       = ", which is held or blocked"
+)
+
+// linkedIssueOf names the issue a linked-issue reason points at: "its issue
+// #12", or "its issue" when the reason carries no number.
+func linkedIssueOf(reason string) string {
+	rest := strings.ToLower(strings.TrimSpace(reason))
+	rest = strings.TrimPrefix(strings.TrimPrefix(rest, reasonLinkedIssueDecision), reasonLinkedIssueHold)
+	number, _, _ := strings.Cut(strings.TrimPrefix(rest, "#"), ":")
+	for _, r := range number {
+		if r < '0' || r > '9' {
+			return linkedIssueWaitLead
+		}
+	}
+	if number == "" {
+		return linkedIssueWaitLead
+	}
+	return linkedIssueWaitLead + " #" + number
+}
 
 type reasonMeaning struct {
 	effect reasonEffect
@@ -47,7 +81,6 @@ const (
 	ownerStepReopen     = "close and reopen the pull request: GitHub shows an older commit than its branch has"
 	ownerStepForkGuard  = "run the check that is guarded against forks"
 	unreadableFilesText = "the changed files"
-	unreadableReviews   = "the reviews"
 )
 
 // reasonMeanings maps exact reason strings. The strings are the values of the
@@ -67,7 +100,9 @@ var reasonMeanings = map[string]reasonMeaning{
 	"human-merge-path-evidence":       {effect: effUnreadableFiles},
 	"contributor-lane:files-evidence": {effect: effUnreadableFiles},
 	"intent-evidence":                 {effect: effUnreadableFiles},
-	"contributor-lane:no-verdict":     {effect: effUnreadableReview},
+	// No approving verdict on this head yet: an unfinished review, not a read
+	// that failed (hivecommons/hive#27793).
+	"contributor-lane:no-verdict": {effect: effProgress},
 
 	// An author the hive may not merge for without a person.
 	"author-permission-missing":              {effect: effUntrusted},
@@ -100,6 +135,7 @@ var reasonMeanings = map[string]reasonMeaning{
 	"manual-merge-policy":                    {effect: effMergeKind, merge: MergeKindManualPolicy},
 	"breaking-change":                        {effect: effMergeKind, merge: MergeKindBreakingChange},
 	"human-merge-path":                       {effect: effMergeKind, merge: MergeKindHumanMergePath},
+	"adopters-file-decision":                 {effect: effMergeKind, merge: MergeKindAdoptersFile},
 	"human-merge-required":                   {effect: effMergeKind, merge: MergeKindHumanMergePath},
 	"contributor-lane:workflow-path":         {effect: effMergeKind, merge: MergeKindWorkflowFiles},
 	"workflow-permission":                    {effect: effMergeKind, merge: MergeKindWorkflowFiles},
@@ -171,6 +207,16 @@ var reasonPrefixes = []struct {
 	{"re-authoring:", reasonMeaning{effect: effProgress}},
 	{"unauthorized:", reasonMeaning{effect: effMergeKind, merge: MergeKindPolicy}},
 	{"merge-hold:", reasonMeaning{effect: effHeld}},
+	// The issue the pull request closes is on hold: the pull request waits
+	// for it, and is not on hold itself.
+	{reasonLinkedIssueHold, reasonMeaning{effect: effLinkedIssueHeld}},
+	// The issue it closes waits on a person: the pull request waits on the
+	// issue, and the ask is the issue's.
+	{reasonLinkedIssueDecision, reasonMeaning{effect: effBlockedOnIssue}},
+	// A head that owes a review verdict, or whose verdict is not in yet, is
+	// an unfinished review: the hive's own work, never a person's.
+	{"review-gate:no-review-bundle", reasonMeaning{effect: effProgress}},
+	{"review-gate:awaiting-review-approval", reasonMeaning{effect: effProgress}},
 	{"excluded-label:", reasonMeaning{effect: effHeld}},
 	{"release-hold", reasonMeaning{effect: effProgress}},
 	{"review-gate:", reasonMeaning{effect: effReviewPerson}},
@@ -221,8 +267,6 @@ func ApplyReason(f Facts, reason string) Facts {
 		}
 	case effUnreadableFiles:
 		f.Unreadable, f.SecurityUnknown = unreadableFilesText, true
-	case effUnreadableReview:
-		f.Unreadable, f.SecurityUnknown = unreadableReviews, true
 	case effMergeKind:
 		if f.MergeKind == "" {
 			f.MergeKind = m.merge
@@ -257,6 +301,14 @@ func ApplyReason(f Facts, reason string) Facts {
 		f.Superseded = true
 	case effAuthorHold:
 		f.AuthorHold = true
+	case effBlockedOnIssue:
+		if strings.TrimSpace(f.BlockedOn) == "" {
+			f.BlockedOn = linkedIssueOf(reason)
+		}
+	case effLinkedIssueHeld:
+		if strings.TrimSpace(f.BlockedOn) == "" {
+			f.BlockedOn = linkedIssueOf(reason) + linkedIssueHeldTail
+		}
 	}
 	return f
 }
@@ -272,7 +324,7 @@ func ReasonParksPR(reason string) bool {
 		return false
 	}
 	switch m.effect {
-	case effSecurity, effUntrusted, effUnreadableFiles, effUnreadableReview, effMergeKind, effOwnerOnly, effHeld, effPersonChangeRequest, effRunApproval, effAuthorHold:
+	case effSecurity, effUntrusted, effUnreadableFiles, effMergeKind, effOwnerOnly, effHeld, effLinkedIssueHeld, effPersonChangeRequest, effRunApproval, effAuthorHold:
 		return true
 	}
 	return false

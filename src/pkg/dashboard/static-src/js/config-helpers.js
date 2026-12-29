@@ -123,7 +123,7 @@
       if (field) field.hidden = !isOn;
       const input = document.getElementById('rv-require-labels');
       markDirty('review', 'require_labels', isOn ? parseReviewRequireLabels(input && input.value) : []);
-      if (isOn && input) input.focus();
+      if (isOn && input) input.focus({ preventScroll: true });
     }
     function markDirtyReviewRequireLabels(text) {
       markDirty('review', 'require_labels', parseReviewRequireLabels(text));
@@ -133,19 +133,19 @@
       markDirty('review', 'fixer_fallback_agents', String(text || '').split(',').map(s => s.trim()).filter(Boolean));
     }
 
-    // review.spare_ci_pending (#21829): always (stored as unset), never, or
+    // review.spare_ci_pending (#21829): never (stored as unset), always, or
     // when_headroom_above:<pct>.
     function reviewSpareCIPendingParts(value) {
       const raw = String(value || '').trim().toLowerCase();
       const m = raw.match(/^when_headroom_above\s*:\s*([0-9.]+)$/);
       if (m) return { mode: 'when_headroom_above', pct: m[1] };
-      return { mode: raw === 'never' ? 'never' : 'always', pct: '' };
+      return { mode: raw === 'always' ? 'always' : 'never', pct: '' };
     }
     function markDirtyReviewSpareCIPending() {
       const modeEl = document.getElementById('rv-spare-ci-pending-mode');
       const pctEl = document.getElementById('rv-spare-ci-pending-pct');
       const field = document.getElementById('rv-spare-ci-pending-pct-field');
-      const mode = modeEl ? modeEl.value : 'always';
+      const mode = modeEl ? modeEl.value : 'never';
       const threshold = mode === 'when_headroom_above';
       if (field) field.hidden = !threshold;
       if (threshold && pctEl && pctEl.value === '') pctEl.value = '20';
@@ -655,8 +655,8 @@
       const checksEl = document.getElementById('am-rc-checks');
       const repo = repoEl ? repoEl.value.trim() : '';
       const checks = amRepoChecksParse(checksEl ? checksEl.value : '');
-      if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo)) { if (repoEl) repoEl.focus(); return; }
-      if (!checks.length) { if (checksEl) checksEl.focus(); return; }
+      if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo)) { if (repoEl) repoEl.focus({ preventScroll: true }); return; }
+      if (!checks.length) { if (checksEl) checksEl.focus({ preventScroll: true }); return; }
       amRepoChecksStage(repo, checks);
     }
 
@@ -1144,7 +1144,7 @@
         ? `<table class="hv-upstream-watch-table">${head}<tbody>${open.map(row).join('')}</tbody></table>`
         : `<div>${cand.last_run_at ? 'No open upstream candidates.' : 'Not checked yet — the next watch pass scans the merged fix PRs.'}</div>`);
       const recent = (Array.isArray(cand.recent) ? cand.recent : []).filter(it => !(it.status === 'candidate' && it.labeled));
-      if (recent.length) parts.push(`<details><summary>Recent checks (${recent.length})</summary><table class="hv-upstream-watch-table">${head}<tbody>${recent.map(row).join('')}</tbody></table></details>`);
+      if (recent.length) parts.push(`<details data-keep="upstream-watch:recent"><summary>Recent checks (${recent.length})</summary><table class="hv-upstream-watch-table">${head}<tbody>${recent.map(row).join('')}</tbody></table></details>`);
       return parts.join('');
     }
 

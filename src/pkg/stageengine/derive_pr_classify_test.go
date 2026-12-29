@@ -37,6 +37,73 @@ func TestClassifyStageLinkedIssueReasons(t *testing.T) {
 	}
 }
 
+// Without decisions.one_rule.mode: enforce these reasons derive 085, also
+// those the one rule does not itself ask a person about.
+func TestClassifyStageKeepsTheParkTheMergeRelayReads(t *testing.T) {
+	reasons := []string{
+		prstage.LinkedIssueReason(prstage.LinkedIssueReasonNeedsDecisionPrefix, 551, "stage/045-needs-decision"),
+		prstage.LinkedIssueReason(prstage.LinkedIssueReasonHoldPrefix, 551, "hold"),
+		prstage.AutoMergeReasonNativeQueueRejectedRepeatedly,
+		prstage.AutoMergeReasonSensitivePathDecision,
+		prstage.AutoMergeReasonSentinelDecision,
+	}
+	for _, lane := range []string{stageLaneSelf, stageLaneTrusted} {
+		for _, reason := range reasons {
+			// Reviewed and approved: nothing but the reason stands in the way.
+			o := stageObservation{Lane: lane, Reason: reason, HeadSHA: "abc1234"}
+			o.Detail.VerdictKnown, o.Detail.Verdict.Approved = true, true
+			if v := ClassifyStage(o); v.Stage != stagelabels.NeedsDecision || !v.Human || v.Rank != stageRankOwned {
+				t.Errorf("%s/%s: stage %v human %v rank %d, want an owned 085 on a person", lane, reason, v.Stage, v.Human, v.Rank)
+			}
+		}
+	}
+}
+
+// Under enforce the two parks the one rule asks nobody about are lifted
+// (hivecommons/hive#27747); the PR's own reasons for a person still park it.
+func TestClassifyStageLiftsTheParksTheOneRuleDoesNotAsk(t *testing.T) {
+	linked := prstage.LinkedIssueReason(prstage.LinkedIssueReasonNeedsDecisionPrefix, 551, "needs-human")
+	rejected := prstage.AutoMergeReasonNativeQueueRejectedRepeatedly
+	for _, tc := range []struct {
+		name     string
+		reason   string
+		approved bool
+		verdict  string
+		labels   []string
+		want     stagelabels.Stage
+	}{
+		{name: "linked issue, unreviewed", reason: linked, want: stagelabels.ReviewPending},
+		{name: "linked issue, approved", reason: linked, approved: true, want: stagelabels.Reviewed},
+		{name: "linked issue, changes requested", reason: linked, verdict: "changes_requested", want: stagelabels.Fixing},
+		{name: "linked issue, reviewer asks a person", reason: linked, verdict: "requires_human", want: stagelabels.NeedsDecision},
+		{name: "linked issue, held PR", reason: linked, labels: []string{"hold"}, want: stagelabels.NeedsDecision},
+		{name: "linked issue hold", reason: prstage.LinkedIssueReason(prstage.LinkedIssueReasonHoldPrefix, 551, "hold"), want: stagelabels.NeedsDecision},
+		{name: "repeated queue rejection", reason: rejected, approved: true, want: stagelabels.Fixing},
+		{name: "sensitive path", reason: prstage.AutoMergeReasonSensitivePathDecision, want: stagelabels.NeedsDecision},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := stageObservation{Lane: stageLaneSelf, Reason: tc.reason, HeadSHA: "abc1234", Labels: tc.labels, OneRuleEnforced: true}
+			if tc.approved {
+				o.Detail.VerdictKnown, o.Detail.Verdict.Approved = true, true
+			}
+			if tc.verdict != "" {
+				o.Detail.VerdictKnown, o.Detail.Verdict.Verdict = true, tc.verdict
+			}
+			v := ClassifyStage(o)
+			if v.Stage != tc.want || v.Rank != stageRankOwned {
+				t.Fatalf("stage %v rank %d, want owned %v", v.Stage, v.Rank, tc.want)
+			}
+			if (v.Stage == stagelabels.ReviewPending || v.Stage == stagelabels.Reviewed) && v.Reason != tc.reason {
+				t.Fatalf("reason = %q, want %q so the row names the issue", v.Reason, tc.reason)
+			}
+			derived := DerivePR(FactsFromPRObservations([]stageObservation{o}))
+			if derived.Stage != v.Stage {
+				t.Fatalf("DerivePR stage = %v, want %v", derived.Stage, v.Stage)
+			}
+		})
+	}
+}
+
 // needs-rebase on the PR still sends it to the author first, as for every
 // other decision reason.
 func TestClassifyStageLinkedIssueYieldsToRebase(t *testing.T) {

@@ -65,7 +65,7 @@ func orderByReviewPriority(prs []PullRequest, promoted []ReviewWaitRecord, org s
 		case preparing:
 			pr.Priority = ReviewPriorityPreparation
 			bands[bandPreparation] = append(bands[bandPreparation], pr)
-		case pr.MergeReady:
+		case pr.MergeReady && !pr.CIPending:
 			pr.Priority = ReviewPriorityMergeReady
 			bands[bandReady] = append(bands[bandReady], pr)
 		case pr.CIPending:

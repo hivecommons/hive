@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
@@ -202,7 +203,8 @@ type StageTrackerSimple struct {
 	NeedsDecision bool `json:"needs_decision"`
 	// Fact is one short qualifier of the column: "conflicts", "red",
 	// "passed", "12/14".
-	Fact string `json:"fact,omitempty"`
+	Fact             string `json:"fact,omitempty"`
+	RequestedChanges string `json:"requested_changes,omitempty"`
 	// Marker is "hold" or "blocked" on a row that waits on neither the hive
 	// nor an answer.
 	Marker string `json:"marker,omitempty"`
@@ -214,11 +216,16 @@ type StageTrackerSimple struct {
 	// WhyFull is then the whole reason, for the hover and the opened row.
 	Why     string `json:"why,omitempty"`
 	WhyFull string `json:"why_full,omitempty"`
-	// Security is true on a pull request whose review found nothing to change
-	// and that waits for a person's security sign-off: the security check
-	// flagged it, or the review's security perspective handed it to a person.
-	// The chevron then reads "Review · passed" beside a security icon
-	// (stageTrackerSecuritySignOff).
+	// Facts is, on a row that asks to allow a held CI run, what the person
+	// needs to know to answer: the author, the files, whether a workflow file
+	// is among them. The page draws it under Why.
+	Facts string `json:"facts,omitempty"`
+	// Security is true on a pull request that waits for a person's security
+	// sign-off: the security check flagged it, or the review's security
+	// perspective handed it to a person. The chevron reads "Review" with a
+	// security icon. "passed" stands before the icon only when the ask is the
+	// check's flag on a ready head, never when it is the review's own verdict
+	// or the head is not ready (stageTrackerSetRowFromOutcome).
 	Security bool `json:"security,omitempty"`
 	// Approve is the row action behind the lead button ("Approve and merge" on
 	// a pull request, "Approve" on an issue) when NeedsDecision is true; empty
@@ -247,7 +254,20 @@ type StageTrackerSimple struct {
 	// row that carries pr_wait, from it (StageTrackerPRWait.words). WaitUntil
 	// is when that wait ends on its own, where the row names a time, and
 	// WaitOverdue says the time passed with the row still waiting.
-	Wait        string                     `json:"wait,omitempty"`
+	Wait string `json:"wait,omitempty"`
+	// Claim is set on a claimed issue with nothing to show: "waiting" (handed
+	// out, no worker yet), "starting" (its worker's session is alive), "quiet"
+	// (the same, silent for a while) or "releasing" (the hive is taking the
+	// claim back; the row then stands at Actionable). Empty on a claim with a
+	// sign of work (stage_tracker_claim_live.go).
+	Claim string `json:"claim,omitempty"`
+	// Actor is whose face the lit chevron shows: whoever is on the row, or whom
+	// it waits for (stage_tracker_chevron_actor.go). Absent when nobody is named.
+	Actor *StageTrackerChevronActor `json:"actor,omitempty"`
+	// Word is the one word a row at "PR in progress" carries, and Owed what
+	// the pull request still owes, for the hover (stage_tracker_pr_word.go).
+	Word        string                     `json:"word,omitempty"`
+	Owed        string                     `json:"owed,omitempty"`
 	WaitUntil   *time.Time                 `json:"wait_until,omitempty"`
 	WaitOverdue bool                       `json:"wait_overdue,omitempty"`
 	Answer      string                     `json:"answer,omitempty"`
@@ -255,12 +275,24 @@ type StageTrackerSimple struct {
 	// nextStep is set on a decision the early-stage rule asks for
 	// (stage_tracker_next_step.go).
 	nextStep *trackerNextStep
+	// ruleAsk is the one rule's sentence on a row only the rule made ask
+	// (stage_tracker_rule_ask.go).
+	ruleAsk string
 	// reviewAsks is true when the review's own verdict left the decision to a
 	// person, whatever Fact reads (stageTrackerReviewVocabulary).
 	reviewAsks bool
 	// stuckOn is, on a row that reads simpleFactStuck, the fact it would have
 	// read: "red", "conflicts", "changes requested", "not started".
 	stuckOn string
+	// Checking is true when a fact the row's outcome relies on was past its
+	// named maximum age and could not be re-read (hivecommons/hive#27710,
+	// stage_tracker_freshness.go): the lit chevron reads "<Stage> · checking" and the row offers nothing
+	// to press. Nothing shown may be out of date.
+	Checking bool `json:"checking,omitempty"`
+	// Unread is true while the row is as the previous process left it and
+	// this one has not read it yet. It offers nothing; the board says why
+	// once (StageTrackerResponse.Restart, hivecommons/hive#27873).
+	Unread bool `json:"unread,omitempty"`
 	// Outcome is the one rule's answer for the row (hivecommons/hive#27691,
 	// pkg/askpolicy): whether a person owes a decision, a plain "Waiting for
 	// you", the automatic step the hive is on, or the stuck state. Everything
@@ -290,9 +322,17 @@ type StageTrackerConsistency struct {
 
 // stageTrackerApplyConsistency resolves every row, makes waiting_on_you say
 // what the resolved row says, and publishes and logs the counts. It reads the
-// finished rows, so it runs after the gates and the merge blockers.
+// finished rows, so it runs after the gates and the merge blockers. After the
+// rows are resolved it marks the ones whose facts are past their limit
+// (stageTrackerApplyFreshness); every pass below that rewrites a row keeps the
+// mark, so none offers a decision on a row that may be out of date.
 func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	resp.Consistency = StageTrackerConsistency{ByRule: map[string]int{}}
+	if n := len(resp.droppedClosed); n > 0 {
+		resp.Consistency.Rows += n
+		resp.Consistency.Resolved += n
+		resp.Consistency.ByRule[conflictRuleClosedStillListed] = n
+	}
 	key := func(repo string, number int) string { return repo + "#" + strconv.Itoa(number) }
 	prs := map[string]*StageTrackerItem{}
 	now := resp.GeneratedAt
@@ -306,15 +346,20 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	if s != nil && s.deps != nil {
 		swarm.selfLogins, _ = reviewDeciderLoginsFor(s.deps.Config)
 	}
+	ruleOn, ruleSettings := s.oneRuleMode() != config.OneRuleModeOff, s.oneRuleSettings()
 	conflicts, held := make([][]string, len(resp.Items)), make([]bool, len(resp.Items))
 	for i := range resp.Items {
 		it := &resp.Items[i]
 		it.hiveID = hiveID
 		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
+		stageTrackerApplyNoProgress(it, &simple)
+		if ruleOn {
+			stageTrackerDrawRuleAsk(*it, &simple, ruleSettings)
+		}
 		if simple.nextStep != nil {
 			it.DecisionNeeded = decisionForNextStep(*it, simple)
-		} else if simple.NeedsDecision && !stageTrackerOffersDecision(it.DecisionNeeded) {
+		} else if simple.NeedsDecision && (!stageTrackerOffersDecision(it.DecisionNeeded) || simple.ruleAsk != "" && !stageTrackerOffersDelegate(it.DecisionNeeded)) {
 			if stageTrackerSupersededAsks(*it) {
 				it.DecisionNeeded = decisionForSuperseded(*it, false)
 			} else {
@@ -324,6 +369,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		if simple.NeedsDecision {
 			simple.SendBack = simple.nextStep == nil && simple.Answer == "" && stageTrackerOffersDirection(it.DecisionNeeded)
 			simple.NoDelegate = !stageTrackerOffersDelegate(it.DecisionNeeded)
+			stageTrackerNoEarlyApproval(*it, &simple)
 			// A row with an answer asks its own question (a superseded PR's
 			// close), not the review's, so it waits for nobody in particular.
 			if simple.Answer == "" {
@@ -370,6 +416,12 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 		conflicts[i], held[i] = rules, simple.Marker == simpleMarkerHold
 	}
+	// A row built from a fact past its named maximum age, or restored from
+	// disk and not yet verified, is marked not current before anything
+	// downstream reads its ask (hivecommons/hive#27710).
+	for i, rules := range stageTrackerApplyFreshness(resp) {
+		conflicts[i] = append(conflicts[i], rules...)
+	}
 	stageTrackerSetWaitingFor(resp.Items, now)
 	own := map[int]StageTrackerSimple{}
 	for i := range resp.Items {
@@ -394,6 +446,11 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	for i, rules := range s.stageTrackerApplyAskPolicy(resp) {
 		conflicts[i] = append(conflicts[i], rules...)
 	}
+	for i := range resp.Items {
+		stageTrackerSettleClaimed(&resp.Items[i], now)
+	}
+	stageTrackerSettlePRWords(resp.Items)
+	stageTrackerSetChevronActors(resp.Items)
 	for i, rules := range conflicts {
 		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
 			rules = append(rules, rule)
@@ -409,8 +466,13 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	}
 	stageTrackerAlignWaiting(resp)
 	stageTrackerCountBeyondDecisions(resp)
+	stageTrackerSayRestart(resp)
 	if s != nil && s.deps != nil && s.deps.Logger != nil {
-		s.deps.Logger.Info("activity monitor rows resolved", "rows", len(resp.Items), "conflicting_rows", resp.Consistency.Rows, "conflicts", resp.Consistency.Resolved, "by_rule", resp.Consistency.ByRule)
+		unread := 0
+		if resp.Restart != nil {
+			unread = resp.Restart.Unread
+		}
+		s.deps.Logger.Info("activity monitor rows resolved", "rows", len(resp.Items), "conflicting_rows", resp.Consistency.Rows, "conflicts", resp.Consistency.Resolved, "by_rule", resp.Consistency.ByRule, "unread_since_restart", unread)
 	}
 }
 
@@ -420,7 +482,9 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 // the row, a PR drawn under another issue is decided on that issue's row, and
 // a PR the issue is only blocked on is not its work: the issue stays blocked.
 // It also copies each listed PR's `work` to its nested mirror, and the lead
-// PR's to the issue.
+// PR's to the issue. An issue that reads "checking" stays so in its pull
+// request's column: a current pull request does not make the issue's own facts
+// current (hivecommons/hive#27710).
 func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrackerItem) {
 	order := []string{simpleStageMerge, simpleStageReview, simpleStageCI, simpleStagePR}
 	var lead *StageTrackerSimple
@@ -470,7 +534,11 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 	if own := it.Simple; own != nil && own.Marker == simpleMarkerHold {
 		lead.NeedsDecision, lead.Marker, lead.Why, lead.Fact, lead.Own = false, simpleMarkerHold, own.Why, simpleFactHold, true
 	}
+	checking := lead.Checking || it.Simple != nil && it.Simple.Checking
 	it.Simple = lead
+	if checking {
+		stageTrackerMarkChecking(it)
+	}
 	if leadWork != nil {
 		it.Work = leadWork
 	}
@@ -482,6 +550,8 @@ func stageTrackerRidePR(it *StageTrackerItem, listed func(number int) *StageTrac
 // to say that this issue waits on a person, or is blocked, for a reason of its
 // own. An issue alone on its pull request has one row and keeps that state,
 // unless the issue is parked for a person and the pull request asks nobody.
+// A row that reads "checking" gets nothing back: whether the pull request asks
+// is one of the facts the hive is still reading.
 // own is each issue's state, by index in items, before it rode anything.
 func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerSimple) {
 	type covering struct {
@@ -495,7 +565,7 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 	for i, mine := range own {
 		it := &items[i]
 		s := it.Simple
-		if s.PR == 0 || s.Own {
+		if s.PR == 0 || s.Own || s.Checking {
 			continue
 		}
 		if riders[covering{it.Repo, s.PR}] < stageTrackerPRGroupMin {
@@ -527,7 +597,8 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 
 // stageTrackerAlignWaiting makes waiting_on_you and the header's list of waits
 // follow the resolved rows. An issue riding its PR is added only for a question
-// of its own: the PR's own row carries the PR's wait.
+// of its own: the PR's own row carries the PR's wait. A question whose only row
+// reads "checking" is on neither list until that row is current.
 func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 	waits := map[string]bool{}
 	id := func(kind, repo string, number int) string { return kind + "|" + repo + "#" + strconv.Itoa(number) }
@@ -536,6 +607,7 @@ func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 	}
 	drop := map[string]bool{}
 	var added []StageTrackerWaitingItem
+	underChecking := stageTrackerAsksUnderChecking(resp.Items)
 	for i := range resp.Items {
 		it := &resp.Items[i]
 		if it.Simple == nil {
@@ -543,7 +615,7 @@ func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 		}
 		own := id(it.Kind, it.Repo, it.Number)
 		switch {
-		case !it.Simple.NeedsDecision:
+		case !it.Simple.NeedsDecision || underChecking[i]:
 			it.WaitingOnYou, it.WaitKind = false, ""
 			drop[own] = true
 		case it.Simple.PR == 0 || it.Simple.Own:
@@ -600,14 +672,12 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		blocker = it.MergeBlocker.Kind
 	}
 	var reasons []string
-	waitsOnConflict := false
 	if g := it.HumanGate; g != nil {
 		reasons = g.Reasons
-		waitsOnConflict = g.WaitingOn != nil && g.WaitingOn.Kind == gateWaitConflict
 	}
 
 	ciAllPassed := ci.State == "unknown" && ci.ChecksTotal > 0 && ci.ChecksPassed >= ci.ChecksTotal && ci.ChecksFailed == 0
-	conflict := pr && (it.baseConflict || waitsOnConflict || blocker == mergeBlockerConflict || slices.Contains(it.Modifiers, modNeedsRebase))
+	conflict := stageTrackerBaseConflict(it)
 	pushed := slices.Contains(simpleCodePushed, code.State) || stageTrackerPushPending(it)
 	worked := it.LiveHolder != nil || slices.Contains(simpleCodeWorked, code.State)
 	// Without a known required set the row's CI state stays "unknown" beside a
@@ -695,6 +765,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		out.Stage, out.Fact = simpleStagePR, simpleFactFixOwed
 	case pr && slices.Contains(it.Modifiers, modDraft):
 		out.Stage, out.Fact = simpleStagePR, simpleFactDraft
+	case pr && stageTrackerReChecked(it) && (ci.State == "running" || ci.State == "queued" || flight == midFlightKindCI):
+		// Not a pull request still in CI: it was ready and first, the hive
+		// updated it, and these checks are the last step of its merge.
+		out.Stage = simpleStageMerge
 	case pr && (ci.State == "running" || ci.State == "queued" || flight == midFlightKindCI || flight == midFlightKindHead):
 		out.Stage, out.Fact = simpleStageCI, simpleCount(ci.ChecksPassed, ci.ChecksTotal)
 	case pr && !parked && !parkedBeforeReview && (slices.Contains(simpleReviewOwed, review.State) || flight == midFlightKindReview || (pushed && review.State != reviewStateApproved && review.State != reviewStateHumanDecision && question == "")):
@@ -775,6 +849,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			out.Fact = simpleFactTrainSlot
 		case stageTrackerHoldsRefreshSlot(it):
 			out.Fact = simpleFactRefreshing + strings.TrimSpace(it.BaseRef)
+			if out.Why == "" {
+				out.Why = "The hive is bringing it up to date with " + strings.TrimSpace(it.BaseRef) + ". Its checks run once more, and then it merges."
+			}
 		}
 	}
 
@@ -801,6 +878,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	stageTrackerKeepUnmergeableOutOfReview(&out, review, pr, red, conflict, terminal)
 	stageTrackerReviewVocabulary(it, review, &out)
 	stageTrackerAskOnlyWhereAllowed(it, &out)
+	stageTrackerApplyHeldCI(it, &out, red, conflict, fixOwed, terminal)
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string
@@ -923,7 +1001,7 @@ func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocke
 	if question != "" || it.workerFinding != "" {
 		return true
 	}
-	if d := it.Decided; d != nil && !d.HumanMerges && (d.Effect == decidedEffectPending || d.Effect == decidedEffectDeferred || (d.Effect == decidedEffectLanded && !it.WaitingOnYou)) {
+	if stageTrackerDecisionTaken(it) {
 		return false
 	}
 	if stageTrackerFinishedParent(it) {
@@ -961,6 +1039,12 @@ const (
 func stageTrackerHoldsRefreshSlot(it StageTrackerItem) bool {
 	p := it.Preparation
 	return p != nil && p.Role == preparationRoleOwner && p.State == preparationStateCurrent && strings.TrimSpace(it.BaseRef) != ""
+}
+
+// stageTrackerReChecked reports the front whose current head is the hive's own
+// update onto the base (StageTrackerPreparation.Refreshing).
+func stageTrackerReChecked(it StageTrackerItem) bool {
+	return stageTrackerHoldsRefreshSlot(it) && it.Preparation.Refreshing
 }
 
 // simpleTrainMin is how many pull requests make a train whose members show

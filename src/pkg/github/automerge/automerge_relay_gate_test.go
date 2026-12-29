@@ -149,6 +149,30 @@ func TestRelayMergeRefusalHiveAuthoredAndTrustedAuthorsPassThrough(t *testing.T)
 	})
 }
 
+// A head the merge queue rejected repeatedly is refused whoever wrote it: the
+// stage/085 label that used to hold it is lifted under one_rule enforce
+// (hivecommons/hive#27747).
+func TestRelayMergeRefusalRepeatedQueueRejection(t *testing.T) {
+	for _, author := range []string{testHiveAppBotLogin, contributorLaneTestAuthor} {
+		for _, tc := range []struct {
+			head    string
+			refused bool
+		}{{head: "sha7", refused: true}, {head: "older"}} {
+			fx := validContributorFixture()
+			fx.author = author
+			engine, _ := relayGateEngine(t, &fx, defaultContributorLanePolicy(), Options{ContributorSoak: soakedTracker(clock0())})
+			engine.rememberMergeRefusal(nativeQueueRejectionKey("acme/widget", 7), mergeRefusal{head: tc.head, state: nativeQueueRemovalFailedChecks, repeated: true, base: "tip1"})
+			refusal, err := engine.RelayMergeRefusal(context.Background(), "widget", 7, "sha7")
+			if err != nil {
+				t.Fatalf("%s/%s: err = %v", author, tc.head, err)
+			}
+			if got := strings.Contains(refusal, nativeQueueReasonRejectedRepeatedly); got != tc.refused {
+				t.Fatalf("%s/%s: refusal = %q, want refused %v", author, tc.head, refusal, tc.refused)
+			}
+		}
+	}
+}
+
 func TestRelayMergeRefusalPolicyScope(t *testing.T) {
 	t.Run("lane disabled refuses contributors", func(t *testing.T) {
 		fx := validContributorFixture()

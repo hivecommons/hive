@@ -86,6 +86,7 @@ import (
 	"github.com/hivecommons/hive/pkg/planning"
 	"github.com/hivecommons/hive/pkg/policies"
 	"github.com/hivecommons/hive/pkg/promptsrc"
+	"github.com/hivecommons/hive/pkg/proverlap"
 	"github.com/hivecommons/hive/pkg/retro"
 	"github.com/hivecommons/hive/pkg/review/autoscale"
 	"github.com/hivecommons/hive/pkg/rfccoverage"
@@ -2756,8 +2757,8 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// Lane policy on relayed merges: a contributor PR an agent asks
 			// the relay to land is held to the same contributor-lane gates
 			// (tier, soak, min_head_age, review verdict) the sweep applies;
-			// the hive's own and trusted-author PRs add only the
-			// current-base hold.
+			// the hive's own and trusted-author PRs add the linked-issue
+			// gate, the decision gate and the current-base hold.
 			mergePolicy: relayLanePolicyGate(autoMergeOpts),
 			// A repo opted into auto_merge.native_merge_queue is merged by
 			// the lanes through GitHub's merge queue, so a relayed direct
@@ -3045,7 +3046,9 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	worksource.SetRunStageAccessor(b.dashSrv.RunStageAccessor())
 	b.dashSrv.SetWritebackGate(b.writebackGate())
 	b.dashSrv.SetHotspotSource(hotspotDashSource{store: hotspotStore()})
-	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }, hub: func() config.HubConfig {
+	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), files: newTrainFilesReader(prOverlapStore(), func(ctx context.Context, repo string, number int, sha string) (proverlap.Head, error) {
+		return readTrainMemberFiles(ctx, b.ghClient, repo, number, sha)
+	}), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }, hub: func() config.HubConfig {
 		if b.cfg == nil {
 			return config.HubConfig{}
 		}
@@ -5787,6 +5790,9 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		startupAgents = startupLaunchNames(enabledAgents, b.onDemandFromPack)
 	}
 	b.agentMgr.MarkStartupLaunchQueued(startupAgents)
+	// Before the first launch, which can hold the agent manager for tens of
+	// seconds: the queued agents read "starting", never "stopped".
+	b.refreshAgentSnapshot()
 	// Rebuild the published status AS SOON AS the stagger queue is known. The
 	// snapshot /api/status is serving was built earlier in boot (bootCollectors,
 	// #24102 follow-up), before this mark, so it reports every queued agent as
@@ -7551,6 +7557,12 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 		b.evalLoop.setInterval(initialEvalInterval, initialMode)
 	}
 
+	// The agent status refresh has its own goroutine: a governor cycle holds
+	// this loop for minutes, and the first one after a restart left
+	// /api/status on the agent states of the boot until it ended
+	// (hivecommons/hive#27873).
+	statusCtx, stopAgentStatus := context.WithCancel(b.ctx)
+	defer stopAgentStatus()
 	var agentTickCh <-chan time.Time
 	if b.cfg.Dashboard.AgentPollIntervalS > 0 {
 		agentTicker := deps.newTicker(time.Duration(b.cfg.Dashboard.AgentPollIntervalS) * time.Second)
@@ -7558,6 +7570,7 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 		agentTickCh = agentTicker.Chan()
 		b.logger.Info("fast agent status enabled", "interval_seconds", b.cfg.Dashboard.AgentPollIntervalS)
 	}
+	spawnBackgroundLoop(b.logger, "agent-status", func() { b.runAgentStatusLoop(statusCtx, agentTickCh) })
 
 	// NOTE: dashSrv.MarkReady() was previously HERE, after the staggered agent
 	// launch and the heartbeat/trajectory/ticker setup. It has been moved to
@@ -8032,22 +8045,6 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 		case <-wakeCh:
 			// The loop-top due check services this timer.
 			armContinuousWake()
-		case <-agentTickCh:
-			b.lockCfg()
-			govState := b.gov.GetState()
-			agentStatuses := b.agentMgr.AllStatuses()
-			payload := dashboard.BuildAgentOnlyStatus(govState, agentStatuses, b.cfg)
-			b.unlockCfg()
-			b.dashSrv.BroadcastAgentStatus(payload)
-		case <-b.agentActivityCh:
-			// Activity-driven agent-status broadcast (hivecommons/hive#22386).
-			// Build and send immediately, bypassing the periodic timer.
-			b.lockCfg()
-			govState := b.gov.GetState()
-			agentStatuses := b.agentMgr.AllStatuses()
-			payload := dashboard.BuildAgentOnlyStatus(govState, agentStatuses, b.cfg)
-			b.unlockCfg()
-			b.dashSrv.BroadcastAgentStatusNow(payload)
 		}
 	}
 

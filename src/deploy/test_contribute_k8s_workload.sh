@@ -363,6 +363,15 @@ BROKERED="$FAKE_HOME/brokered.yaml"
   just contribute-k8s-brokered clanker-test >"$BROKERED" 2>"$FAKE_HOME/brokered.err")
 contains "brokered: prints how to create the Secret from files" "$(cat "$FAKE_HOME/brokered.err")" "--from-file=hive-token="
 absent   "brokered: emits no Secret object"                "$(cat "$BROKERED")" "kind: Secret"
+absent   "brokered: names no service account by default"   "$(cat "$BROKERED")" "serviceAccountName"
+absent   "brokered: names no proxy by default"             "$(cat "$BROKERED")" "HIVE_BROKER_HTTPS_PROXY"
+BROKERED_KNOBS="$(cd "$REPO_ROOT" && HIVE_URL=https://hive.example.io HIVE_BROKER_MODEL_URL=https://model.example.io \
+  HIVE_BROKER_REPOS='acme/widget' HIVE_K8S_SERVICE_ACCOUNT=clanker-nonroot HIVE_BROKER_HTTPS_PROXY=http://proxy.example.io:3128 \
+  just contribute-k8s-brokered clanker-test 2>/dev/null)"
+check "brokered: HIVE_K8S_SERVICE_ACCOUNT reaches both pods" "2" "$(grep -c '^      serviceAccountName: clanker-nonroot$' <<<"$BROKERED_KNOBS")"
+check "brokered: still mounts no service-account token"      "2" "$(grep -c '^      automountServiceAccountToken: false$' <<<"$BROKERED_KNOBS")"
+contains "brokered: the proxy reaches the broker's configuration" "$BROKERED_KNOBS" 'HIVE_BROKER_HTTPS_PROXY: "http://proxy.example.io:3128"'
+contains "brokered: the broker may reach the proxy's port"        "$BROKERED_KNOBS" "port: 3128"
 if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' >/dev/null 2>&1; then
   BROKERED_REPORT="$(python3 - "$BROKERED" <<'PY'
 import sys, yaml
@@ -554,6 +563,9 @@ for bad_env in "HIVE_URL= HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REP
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=*/*" \
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_K8S_RUNTIME_CLASS=Bad_Name" \
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKERED_ROLE=fixer" \
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_K8S_SERVICE_ACCOUNT=Bad_Name" \
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKER_HTTPS_PROXY=http://user:pw@proxy.example:3128" \
+  "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKER_HTTPS_PROXY=http://proxy.example:3128/path" \
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKERED_ROLE=scanner HIVE_BROKER_PUSH_PREFIX=main" \
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_BROKER_PUSH_PREFIX=clanker/" \
   "HIVE_URL=https://hive.example HIVE_BROKER_MODEL_URL=http://m.example HIVE_BROKER_REPOS=acme/widget HIVE_K8S_EGRESS_FQDN_POLICY=calico" \

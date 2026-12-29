@@ -149,9 +149,7 @@ func TestRunApprovalAsksEarlyAndAgain(t *testing.T) {
 	}
 }
 
-// TestTemporaryFixPushedAsk: until the per-point check exists, a trusted
-// author's push after a person's change request asks that person, and the ask
-// says it is temporary. With the dismissal setting on it does not ask.
+// A push alone never clears the re-review ask.
 func TestTemporaryFixPushedAsk(t *testing.T) {
 	f := with(readyPR(TrustHive), func(f *Facts) { f.PersonChangeRequest, f.PushedSinceChangeRequest = true, true })
 	got := Decide(f)
@@ -160,8 +158,23 @@ func TestTemporaryFixPushedAsk(t *testing.T) {
 	}
 	on := DefaultSettings()
 	on.DismissStaleChangeRequest = true
+	if got := on.Decide(f); got == nil || !got.Temporary {
+		t.Fatalf("a push without a complete check must keep the re-review ask: %+v", got)
+	}
+	f.RequestedChangesChecked = true
 	if got := on.Decide(f); got != nil {
 		t.Fatalf("dismissal on: got %+v, want nobody asked", got)
+	}
+	if result := on.Resolve(f, nil); result.Step == nil || result.Step.Kind != StepDismissStaleReview {
+		t.Fatalf("checked trusted head: %+v", result)
+	}
+	f.Author = TrustUntrusted
+	if got := on.Decide(f); got == nil || got.Kind != AskPRUntrustedAuthor {
+		t.Fatalf("outside author: %+v", got)
+	}
+	f.ChangesRequested = true
+	if got := on.Decide(f); got != nil {
+		t.Fatalf("an outstanding change must go back to the author: %+v", got)
 	}
 	if DefaultSettings().DismissStaleChangeRequest {
 		t.Fatal("dismissing a person's review must be off by default")
@@ -441,9 +454,16 @@ func TestParkLabels(t *testing.T) {
 // at once is waited on, never fixed once per pull request, never stuck and
 // never an ask, whatever was tried.
 func TestSharedCIFailureIsOneProblem(t *testing.T) {
-	failing := [][]string{{"docker (hive)"}, {"docker (hive)", "lint"}, {"docker (hive)"}, {"unit"}}
+	reds := func(checks ...string) []SharedCIFailureCheck {
+		out := make([]SharedCIFailureCheck, len(checks))
+		for i, check := range checks {
+			out[i] = SharedCIFailureCheck{Check: check}
+		}
+		return out
+	}
+	failing := [][]SharedCIFailureCheck{reds("docker (hive)"), reds("docker (hive)", "lint"), reds("docker (hive)"), reds("unit")}
 	shared := SharedCIFailures(failing, 0)
-	if len(shared) != 1 || shared["docker (hive)"] != 3 {
+	if len(shared) != 1 || shared[sharedCIFailureKey("docker (hive)", "")] != 3 {
 		t.Fatalf("shared = %v, want only docker (hive) on 3", shared)
 	}
 	if got := OnlySharedCIFailures(failing[0], shared); got != "docker (hive)" {
@@ -466,6 +486,102 @@ func TestSharedCIFailureIsOneProblem(t *testing.T) {
 		if line := o.Line(); !strings.Contains(line, "docker (hive)") || !strings.Contains(line, "#12") {
 			t.Fatalf("the wait must name the check and what tracks the fix: %q", line)
 		}
+	}
+}
+
+// TestSharedCIFailureSignatureTellsTwoErrorsApart: the group a head waits on
+// is one error, not one check name — two different errors in one check each
+// need the minimum on their own, messages differing only in numbers are one
+// error, and a head with no signature counts with the largest group.
+func TestSharedCIFailureSignatureTellsTwoErrorsApart(t *testing.T) {
+	reds := func(check, sig string) []SharedCIFailureCheck {
+		return []SharedCIFailureCheck{{Check: check, Signature: sig}}
+	}
+	// Two pull requests on error A, two on error B: under the default of 3
+	// neither group is shared, so no head waits.
+	mixed := [][]SharedCIFailureCheck{reds("docker", "a"), reds("docker", "a"), reds("docker", "b"), reds("docker", "b")}
+	if got := SharedCIFailures(mixed, 0); len(got) != 0 {
+		t.Fatalf("two errors of two pull requests each are not one shared failure: %v", got)
+	}
+	for _, head := range mixed {
+		if got := OnlySharedCIFailures(head, SharedCIFailures(mixed, 0)); got != "" {
+			t.Fatalf("a head whose error is shared with nobody waits on nothing: %q", got)
+		}
+	}
+	// Three on error A, one on error B: A's heads wait, B's does not.
+	mixed = [][]SharedCIFailureCheck{reds("docker", "a"), reds("docker", "a"), reds("docker", "a"), reds("docker", "b")}
+	shared := SharedCIFailures(mixed, 0)
+	if len(shared) != 1 || shared[sharedCIFailureKey("docker", "a")] != 3 {
+		t.Fatalf("shared = %v, want only docker's error a on 3", shared)
+	}
+	if got := OnlySharedCIFailures(reds("docker", "a"), shared); got != "docker" {
+		t.Fatalf("a head with the shared error waits on it: %q", got)
+	}
+	if got := OnlySharedCIFailures(reds("docker", "b"), shared); got != "" {
+		t.Fatalf("a head with an error of its own is its own to fix, got %q", got)
+	}
+	// A head with no signature counts with the check's largest group.
+	if got := OnlySharedCIFailures(reds("docker", ""), shared); got != "docker" {
+		t.Fatalf("a head whose error was not read counts with the largest group: %q", got)
+	}
+	// Messages differing only in numbers share a signature.
+	numbered := [][]SharedCIFailureCheck{
+		{{Check: "coverage", Signature: FailureSignature("coverage", "coverage: Failing shard(s): test-rest. Run 12 failed.")}},
+		{{Check: "coverage", Signature: FailureSignature("coverage", "coverage: Failing shard(s): test-rest. Run 4711 failed.")}},
+		{{Check: "coverage", Signature: FailureSignature("coverage", "coverage: Failing shard(s): test-sliced. Run 12 failed.")}},
+	}
+	got := SharedCIFailures(numbered, 2)
+	if len(got) != 1 || got[sharedCIFailureKey("coverage", FailureSignature("coverage", "coverage: Failing shard(s): test-rest. Run 12 failed."))] != 2 {
+		t.Fatalf("numbers alone must not split a signature: %v", got)
+	}
+}
+
+// TestFailureSignature: the signature is the check's first failure
+// annotation without its prefix, lower-cased, digits collapsed and the
+// length bounded; "" when the check printed nothing.
+func TestFailureSignature(t *testing.T) {
+	annotations := "docker: Building image failed (exit 42)\nlint: unused variable\nother: not asked for\ndocker: a second line"
+	if got := FailureSignature("docker", annotations); got != "building image failed (exit #)" {
+		t.Fatalf("signature = %q", got)
+	}
+	if got := FailureSignature("lint", annotations); got != "unused variable" {
+		t.Fatalf("signature = %q", got)
+	}
+	if got := FailureSignature("other-check", annotations); got != "" {
+		t.Fatalf("a check with no annotation has no signature: %q", got)
+	}
+	if got := FailureSignature("", annotations); got != "" {
+		t.Fatalf("no check, no signature: %q", got)
+	}
+	if got := FailureSignature("docker", "docker:   "); got != "" {
+		t.Fatalf("an empty message is no signature: %q", got)
+	}
+	long := strings.Repeat("x", failureSignatureMaxRunes+50)
+	if got := FailureSignature("docker", "docker: "+long+"9"); len([]rune(got)) != failureSignatureMaxRunes {
+		t.Fatalf("signature length = %d, want the bound %d", len([]rune(got)), failureSignatureMaxRunes)
+	}
+}
+
+// TestBaseRedWaitNamesTheTracker: a pull request red only because its base
+// branch is waits for that branch, naming the tracker that holds the fix the
+// same way the shared-CI wait does. While it waits the next step is never a
+// re-run or a fix lane, whatever was tried, and it never counts as stuck.
+func TestBaseRedWaitNamesTheTracker(t *testing.T) {
+	f := with(readyPR(TrustHive), func(f *Facts) { f.CI, f.BaseRed, f.SharedCIFixRef = CIRed, true, "#12" })
+	spent := StepsSpent()
+	spent[StepEscalate] = DefaultEscalateLimit
+	for _, tried := range []Tried{nil, spent} {
+		o := Resolve(f, tried)
+		if o.State != StateOutsideWait || o.Step == nil || o.Step.Kind != StepWait || o.Asks() {
+			t.Fatalf("base branch red with tried=%v: %+v, want an outside wait", tried, o)
+		}
+		if line := o.Line(); !strings.Contains(line, "its base branch is red") || !strings.Contains(line, "#12") {
+			t.Fatalf("the wait must say the base is red and name what tracks the fix: %q", line)
+		}
+	}
+	plain := with(readyPR(TrustHive), func(f *Facts) { f.CI, f.BaseRed = CIRed, true })
+	if line := Resolve(plain, nil).Line(); !strings.Contains(line, "its base branch is red") || strings.Contains(line, "#") {
+		t.Fatalf("a base-red wait with no tracker named must not name one: %q", line)
 	}
 }
 
@@ -568,6 +684,60 @@ func TestAReviewersQuestionForTheOwnerIsAChoice(t *testing.T) {
 	}
 	if step := NextStep(plain, nil); step.Kind != StepSendToFixLane {
 		t.Fatalf("no owner question: %+v, want it sent back", step)
+	}
+}
+
+// Checks nobody has read on the current head are not checks that passed: the
+// hive says it is checking, and nobody is asked on the strength of them.
+func TestUnknownCIIsCheckingNeverReady(t *testing.T) {
+	s := DefaultSettings()
+	for _, author := range []Trust{TrustHive, TrustTrusted, TrustUntrusted} {
+		f := with(readyPR(author), func(f *Facts) { f.CI = CIUnknown })
+		o := s.Resolve(f, Tried{})
+		if o.Asks() || o.State != StateMoving || o.Step == nil || o.Step.Kind != StepWait {
+			t.Fatalf("author %v: outcome = %+v, want the hive waiting", author, o)
+		}
+		if line := o.Line(); !strings.Contains(line, whyCIChecking) || strings.Contains(line, whyCIRunning) {
+			t.Fatalf("author %v: line = %q, want it to say the hive is checking", author, line)
+		}
+	}
+}
+
+// A pull request whose issue waits on a person waits on the issue; one whose
+// issue is on hold is held; a head that owes a review is the hive's work.
+func TestLinkedIssueAndReviewGateReasons(t *testing.T) {
+	s := DefaultSettings()
+	waits := s.Resolve(ApplyReason(readyPR(TrustHive), "linked-issue:needs-decision:#12:needs-human"), Tried{})
+	if waits.Asks() || waits.State != StateOutsideWait || !strings.Contains(waits.Line(), "its issue #12") {
+		t.Fatalf("issue waits on a person: outcome = %+v (%q)", waits, waits.Line())
+	}
+	if got := ApplyReason(readyPR(TrustHive), "linked-issue:needs-decision:12").BlockedOn; got != "its issue #12" {
+		t.Fatalf("a number without its sign: %q", got)
+	}
+	if got := ApplyReason(readyPR(TrustHive), "linked-issue:needs-decision:").BlockedOn; got != "its issue" {
+		t.Fatalf("no number: %q", got)
+	}
+	if got := ApplyReason(readyPR(TrustHive), "linked-issue:needs-decision:#x1:label").BlockedOn; got != "its issue" {
+		t.Fatalf("not a number: %q", got)
+	}
+	named := with(readyPR(TrustHive), func(f *Facts) { f.BlockedOn = "an upstream release" })
+	if got := ApplyReason(named, "linked-issue:needs-decision:#12:x").BlockedOn; got != "an upstream release" {
+		t.Fatalf("a caller's own fact is kept: %q", got)
+	}
+	if ReasonParksPR("linked-issue:needs-decision:#12:needs-human") || !ReasonParksPR("linked-issue:hold:#12:hold") {
+		t.Fatal("only an issue on hold holds its pull request")
+	}
+	if held := s.Resolve(ApplyReason(readyPR(TrustHive), "linked-issue:hold:#12:hold"), Tried{}); held.State != StateOutsideWait || !strings.Contains(held.Line(), "its issue #12, which is held or blocked") {
+		t.Fatalf("issue on hold: outcome = %+v, want the pull request to wait for it", held)
+	}
+	for _, reason := range []string{"review-gate:no-review-bundle", "review-gate:awaiting-review-approval"} {
+		f := ApplyReason(with(readyPR(TrustHive), func(f *Facts) { f.ReviewFinished = false }), reason)
+		if f.ReviewRequiresPerson || ReasonParksPR(reason) {
+			t.Fatalf("%s: an unfinished review is the hive's work: %+v", reason, f)
+		}
+		if o := s.Resolve(f, Tried{}); o.Asks() || o.State != StateMoving {
+			t.Fatalf("%s: outcome = %+v", reason, o)
+		}
 	}
 }
 

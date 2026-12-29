@@ -192,12 +192,17 @@ var waitReasons = []string{
 	// The PR waits its turn behind another PR in the merge train; the reason
 	// ends when the train moves.
 	prstage.MergeTrainReasonPrefix + prstage.MergeTrainStateQueuedBehind,
+	// The PR is red because of a shared-CI incident or a red base branch.
+	// The hive holds it until the incident closes or the base recovers, and
+	// the work is on the incident's issue, not on this PR.
+	strings.TrimSuffix(prstage.StageReasonSharedCIIncident, ":"),
+	strings.TrimSuffix(prstage.StageReasonBaseBranchRed, ":"),
 }
 
-// isWaitReason reports whether class is one of waitReasons, alone or with
+// IsWaitReason reports whether class is one of waitReasons, alone or with
 // detail after a colon (`ci-in-flight:Agent tooling`) or a hash
 // (`merge-train:queued-behind#12:2/3`).
-func isWaitReason(class string) bool {
+func IsWaitReason(class string) bool {
 	class = strings.TrimSpace(class)
 	for _, r := range waitReasons {
 		if class == r || strings.HasPrefix(class, r+":") || strings.HasPrefix(class, r+"#") {
@@ -321,7 +326,7 @@ func Assess(history []stagelabels.Hop, reason, head string) Stall {
 	if rule.NeverAuto && s.Action != NeedsHuman {
 		s.Action = NeedsHuman
 	}
-	s.Spent = s.Cycles >= s.Budget && !isWaitReason(s.Class)
+	s.Spent = s.Cycles >= s.Budget && !IsWaitReason(s.Class)
 	return s
 }
 

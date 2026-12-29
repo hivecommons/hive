@@ -172,7 +172,19 @@ func TestDashboardMenuOffersOnlyTheRowActions(t *testing.T) {
 	if end := strings.Index(body, "\n    }\n"); end > 0 {
 		body = body[:end]
 	}
-	menu := RowActions(KindPR, false).Menu
+	// The approval is a menu entry in one case only: "Unblock" on a blocked
+	// issue. Every other set keeps it as a button.
+	for _, kind := range []ItemKind{KindPR, KindIssue} {
+		for _, entry := range RowActions(kind, false).Menu {
+			if entry.Verb == VerbApprove {
+				t.Errorf("a %s that is not blocked has the approval in its menu, as %q", kind, entry.Label)
+			}
+		}
+	}
+	menu := RowActions(KindIssue, false).WithUnblock().Menu
+	if menu[0].Verb != VerbApprove || menu[0].Label != LabelUnblock {
+		t.Errorf("a blocked issue's menu opens with %+v, want %q", menu[0], LabelUnblock)
+	}
 	for _, entry := range menu {
 		if !strings.Contains(body, "entry.verb === '"+string(entry.Verb)+"'") {
 			t.Errorf("the page's menu does not handle the %q entry", entry.Verb)
@@ -247,6 +259,102 @@ func TestChevronVocabularyIsTheSmallSet(t *testing.T) {
 	for _, banned := range []string{"wait_until", "updated", "takes it", "waiting for"} {
 		if strings.Contains(body, banned) {
 			t.Errorf("the quiet chevron reads %q: it must print no time, no name and no reason", banned)
+		}
+	}
+}
+
+// The classes the simple view's lit chevron may carry besides "ham-seg
+// active": the merge queue's colour and the worker mark's state. Both set the
+// chevron's background; neither is derived from a fact or a suffix word.
+var chevronStateClasses = []string{"ham-simple-go", "ham-work-"}
+
+// chevronTextColourRules are the only colour declarations allowed on a simple
+// view chevron beyond the standard active and inactive ones, each paired with
+// a background of its own that needs it to stay readable.
+var chevronTextColourRules = map[string]string{
+	".ham-simple .ham-seg.active.ham-work-waiting": "var(--text)",
+}
+
+// chevronWordClassRE matches a class named after a chevron word or fact.
+var chevronWordClassRE = regexp.MustCompile(`ham-simple-(stuck|hold|blocked|passed|checking|overdue|count|fact|said|red|conflicts)\b`)
+
+// TestChevronTextHasOneColour: every chevron label, its one-word suffix
+// included, is drawn in the standard chevron text colour of its state (lit or
+// not). Meaning comes from the word, never from a colour: no class is added
+// to a chevron for a fact, an outcome or a suffix, and no style sheet rule
+// colours chevron text for one.
+func TestChevronTextHasOneColour(t *testing.T) {
+	root := filepath.Join(guardSrcRoot(t), "pkg", "dashboard", "static-src")
+	js, err := os.ReadFile(filepath.Join(root, "js", "tracker-row-simple.js"))
+	if err != nil {
+		t.Fatalf("reading the row script: %v", err)
+	}
+	lit := regexp.MustCompile("return `<li class=\"ham-seg active([^\"]*)\"[^\n]*").FindSubmatch(js)
+	if lit == nil {
+		t.Fatal("the lit chevron's template was not found in tracker-row-simple.js")
+	}
+	classes := string(lit[1])
+	for _, name := range regexp.MustCompile(`'\s*(ham-[a-z-]+)`).FindAllStringSubmatch(classes, -1) {
+		allowed := false
+		for _, ok := range chevronStateClasses {
+			allowed = allowed || name[1] == ok
+		}
+		if !allowed {
+			t.Errorf("the lit chevron can carry the class %q: only %v are allowed, and none may colour its text", name[1], chevronStateClasses)
+		}
+	}
+	for _, source := range []string{"state.fact", "state.outcome", "said", "state.marker"} {
+		if strings.Contains(classes, source) {
+			t.Errorf("the lit chevron's classes are derived from %s: a fact or suffix must not style the chevron", source)
+		}
+	}
+	if !regexp.MustCompile(`<span class="ham-chevron-copy"><span class="ham-seg-t">\$\{esc\(words\)\}</span></span>`).Match(lit[0]) {
+		t.Error("the lit chevron's label is no longer one plain span: the stage and its suffix must share one unstyled label")
+	}
+	if m := chevronWordClassRE.Find(js); m != nil {
+		t.Errorf("the row script names the class %q after a chevron word", m)
+	}
+
+	sheets, err := filepath.Glob(filepath.Join(root, "css", "*.css"))
+	if err != nil || len(sheets) == 0 {
+		t.Fatalf("no style sheets found: %v", err)
+	}
+	rule := regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
+	colour := regexp.MustCompile(`(?:^|;)\s*color\s*:\s*([^;]+)`)
+	comment := regexp.MustCompile(`(?s)/\*.*?\*/`)
+	seen := map[string]bool{}
+	for _, sheet := range sheets {
+		data, err := os.ReadFile(sheet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range rule.FindAllStringSubmatch(comment.ReplaceAllString(string(data), ""), -1) {
+			value := colour.FindStringSubmatch(m[2])
+			for _, selector := range strings.Split(m[1], ",") {
+				selector = strings.TrimSpace(selector)
+				word := chevronWordClassRE.MatchString(selector)
+				simple := strings.Contains(selector, ".ham-simple") && (strings.Contains(selector, ".ham-seg") || strings.Contains(selector, ".ham-chevron-copy"))
+				if !word && !simple {
+					continue
+				}
+				if word {
+					t.Errorf("%s: the selector %q styles a chevron by its word or fact", filepath.Base(sheet), selector)
+					continue
+				}
+				if value == nil {
+					continue
+				}
+				got := strings.TrimSpace(value[1])
+				if want, ok := chevronTextColourRules[selector]; !ok || got != want {
+					t.Errorf("%s: %q sets the chevron text colour to %q: chevron text has one colour per state", filepath.Base(sheet), selector, got)
+				}
+				seen[selector] = true
+			}
+		}
+	}
+	for selector := range chevronTextColourRules {
+		if !seen[selector] {
+			t.Errorf("%q no longer sets a colour: remove it from chevronTextColourRules", selector)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -33,6 +34,9 @@ const (
 	AuditParkWouldRefuse = "one_rule_park_would_refuse"
 	// AuditParkStuck: the item entered the stuck state.
 	AuditParkStuck = "one_rule_stuck"
+	// AuditParkHandedOff: the item was handed to the adjudicator, which has
+	// not ruled yet.
+	AuditParkHandedOff = "one_rule_handed_to_adjudicator"
 	// AuditParkLabelDropped: a park label arrived at AddLabels without a
 	// grant and was not written.
 	AuditParkLabelDropped = "one_rule_park_label_dropped"
@@ -58,6 +62,9 @@ type OneRuleHooks struct {
 	// Stuck is called once per item when it enters the stuck state, so the
 	// owner is told once and the state is never silent.
 	Stuck func(repo string, number int, stuck askpolicy.Stuck)
+	// Adjudicates reports whether an adjudicator can rule on the hive's pull
+	// requests in repo. nil means none can.
+	Adjudicates func(repo string) bool
 }
 
 // SetOneRule installs the park gate's hooks.
@@ -139,13 +146,19 @@ func (c *Client) ParkForPerson(ctx context.Context, repo string, number int, int
 	case askpolicy.StateMoving:
 		// The hand-off to the adjudicator is made with the same label every
 		// lane, the adjudicator's included, already reads: the item leaves
-		// the workers' queue and the adjudicator takes it first.
+		// the workers' queue and the adjudicator takes it first. It is stuck
+		// only once a ruling leaves it there, or at once when no adjudicator
+		// can rule on it (hivecommons/hive#27747).
 		if outcome.Step != nil && outcome.Step.Kind == askpolicy.StepEscalate {
 			granted = askpolicy.WithGrant(ctx, grant)
 			if mode == config.OneRuleModeEnforce {
-				handed := outcome
-				handed.Stuck = &askpolicy.Stuck{Obstacle: outcome.Step.Why, Tried: []string{"handed it to the adjudicator"}}
-				c.markStuck(granted, repo, number, intent.Producer, handed)
+				if c.adjudicatorCanRule(repo, intent.Facts) {
+					c.markHandedOff(granted, repo, number, intent.Producer)
+				} else {
+					stuck := outcome
+					stuck.Stuck = &askpolicy.Stuck{Obstacle: outcome.Step.Why}
+					c.markStuck(granted, repo, number, intent.Producer, stuck)
+				}
 			}
 			return granted, outcome, true
 		}
@@ -235,9 +248,14 @@ func MigrationParkContext(ctx context.Context) context.Context {
 	return askpolicy.WithGrant(ctx, askpolicy.Grant{Source: askpolicy.GrantSourceMigration})
 }
 
-// markStuck records the stuck state on the item and tells the owner once.
+// markStuck records the stuck state on the item and tells the owner once. The
+// label is the record of what was announced (hivecommons/hive#27747): a
+// restart forgets the memory in front of it, never the label.
 func (c *Client) markStuck(ctx context.Context, repo string, number int, producer string, outcome askpolicy.Outcome) {
-	if outcome.Stuck == nil || !c.parkFirstSight("stuck", repo, number, "") {
+	if outcome.Stuck == nil || !c.parkFirstSight("stuck", c.fullRepoName(repo), number, "") {
+		return
+	}
+	if c.wearsLabel(ctx, repo, number, askpolicy.LabelStuck) {
 		return
 	}
 	if err := c.AddLabels(ctx, repo, number, []string{askpolicy.LabelStuck}); err != nil && c.logger != nil { // writeback:gated the gate's own stuck record
@@ -247,6 +265,54 @@ func (c *Client) markStuck(ctx context.Context, repo string, number int, produce
 	if h := c.oneRuleHooks(); h.Stuck != nil {
 		h.Stuck(repo, number, *outcome.Stuck)
 	}
+}
+
+// adjudicatorCanRule reports whether the adjudicator will look at this item:
+// it rules on the hive's own pull requests only.
+func (c *Client) adjudicatorCanRule(repo string, f askpolicy.Facts) bool {
+	h := c.oneRuleHooks()
+	return f.Kind == askpolicy.KindPR && f.Author == askpolicy.TrustHive && h.Adjudicates != nil && h.Adjudicates(c.fullRepoName(repo))
+}
+
+// markHandedOff records the hand-off to the adjudicator. Nobody is told: the
+// item is not stuck until the adjudicator leaves it where it is
+// (SweepAdjudicationHandOffs).
+func (c *Client) markHandedOff(ctx context.Context, repo string, number int, producer string) {
+	if c.wearsLabel(ctx, repo, number, askpolicy.LabelStuck) || c.wearsLabel(ctx, repo, number, askpolicy.LabelAdjudicating) {
+		return
+	}
+	if err := c.AddLabels(ctx, repo, number, []string{askpolicy.LabelAdjudicating}); err != nil && c.logger != nil { // writeback:gated the gate's own hand-off record
+		c.logger.Warn("one rule: could not record the hand-off to the adjudicator", "repo", repo, "number", number, "error", err)
+	}
+	c.parkAudit(AuditParkHandedOff, repo, number, producer, "producer="+producer)
+}
+
+// wearsLabel reports whether the item already carries the gate's record. A
+// read that fails answers no, so a new stuck item is never silent.
+func (c *Client) wearsLabel(ctx context.Context, repo string, number int, want string) bool {
+	if c.client == nil {
+		return false
+	}
+	owner, name := c.splitRepo(repo)
+	labels, _, err := c.client.Issues.ListLabelsByIssue(ctx, owner, name, number, &gh.ListOptions{PerPage: 100})
+	if err != nil {
+		return false
+	}
+	for _, label := range labels {
+		if strings.EqualFold(label.GetName(), want) {
+			return true
+		}
+	}
+	return false
+}
+
+// forgetStuck drops the memory of an announced stuck state, so an item that
+// gets stuck again after its record is lifted is announced again.
+func (c *Client) forgetStuck(repo string, number int) {
+	key := parkSeenKey("stuck", c.fullRepoName(repo), number, "")
+	c.oneRuleMu.Lock()
+	defer c.oneRuleMu.Unlock()
+	delete(c.oneRuleSeen, key)
 }
 
 // admitParkLabels is the choke point inside AddLabels: in enforce mode a
@@ -294,13 +360,18 @@ func (c *Client) admitParkLabels(ctx context.Context, repo string, number int, l
 	return kept
 }
 
+// parkSeenKey is one entry of the gate's dedupe memory.
+func parkSeenKey(kind, repo string, number int, producer string) string {
+	return kind + "|" + strings.ToLower(repo) + "#" + strconv.Itoa(number) + "|" + producer
+}
+
 // parkFirstSight reports whether this (kind, item, producer) was not seen
 // within parkAuditEvery, and remembers it.
 func (c *Client) parkFirstSight(kind, repo string, number int, producer string) bool {
 	if c == nil {
 		return false
 	}
-	key := kind + "|" + strings.ToLower(repo) + "#" + strconv.Itoa(number) + "|" + producer
+	key := parkSeenKey(kind, repo, number, producer)
 	now := time.Now()
 	c.oneRuleMu.Lock()
 	defer c.oneRuleMu.Unlock()
@@ -333,15 +404,19 @@ func (c *Client) parkAudit(action, repo string, number int, producer, detail str
 	}
 }
 
-// liftStuckWith removes the stuck record when the label that kept the item
-// out of the lanes is lifted: the park is over, so the item is no longer the
-// hive's failure on record. Best effort; a record left behind alone reads as
-// nothing (the row needs both labels to read stuck).
+// liftStuckWith removes the gate's records when the label that kept the item
+// out of the lanes is lifted: the park is over, so the item is neither the
+// hive's failure on record nor the adjudicator's. Best effort; a record left
+// behind is removed by the next sweep or reads as nothing (the row needs both
+// labels to read stuck).
 func (c *Client) liftStuckWith(ctx context.Context, repo string, number int, lifted string) {
 	if c == nil || c.OneRuleMode() == config.OneRuleModeOff || !strings.EqualFold(strings.TrimSpace(lifted), issueNeedsHumanLabel) {
 		return
 	}
-	if err := c.removeLabelObserved(ctx, repo, number, askpolicy.LabelStuck, ""); err != nil && c.logger != nil { // writeback:gated the gate's own stuck record, lifted with the park
-		c.logger.Warn("one rule: could not lift the stuck record", "repo", repo, "number", number, "error", err)
+	for _, record := range []string{askpolicy.LabelStuck, askpolicy.LabelAdjudicating} {
+		if err := c.removeLabelObserved(ctx, repo, number, record, ""); err != nil && c.logger != nil { // writeback:gated the gate's own records, lifted with the park
+			c.logger.Warn("one rule: could not lift the gate's record", "repo", repo, "number", number, "label", record, "error", err)
+		}
 	}
+	c.forgetStuck(repo, number)
 }

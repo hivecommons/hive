@@ -120,13 +120,34 @@ Settings:
 | `HIVE_K8S_RUNTIME_CLASS` | unset | Sandbox runtime for the pod |
 | `HIVE_K8S_EGRESS_CIDRS` | unset | Exact destination blocks for the network policy |
 | `HIVE_K8S_EGRESS_FQDN_POLICY` | unset | Name the destinations by host instead; see [Exact egress by host name](#exact-egress-by-host-name) |
-| `HIVE_K8S_DNS_NAMESPACE` | `kube-system` | Namespace of cluster DNS |
+| `HIVE_K8S_DNS_NAMESPACE` | `kube-system` | Namespace of cluster DNS (`openshift-dns` on OpenShift) |
+| `HIVE_K8S_SERVICE_ACCOUNT` | unset | Existing ServiceAccount the pod runs as; see [On OpenShift](#on-openshift). Also read by both brokered generators |
 | `HIVE_K8S_READONLY_ROOT` | `1` | `0` leaves the root filesystem writable and keeps everything else |
 
 The read-only root filesystem has been checked against the paths the image and
 its entrypoint write, not yet against every backend on a live cluster. If a
 backend fails to write somewhere, `HIVE_K8S_READONLY_ROOT=0` removes that one
 restriction; please report the path on the tracking issue.
+
+### On OpenShift
+
+The manifests pin user 1000, the image's `dev` user. OpenShift admits a fixed
+user per ServiceAccount, and a namespace's `default` account may only use the
+namespace's own user range, so the Deployments apply but their pods are
+refused (`unable to validate against any security context constraint`). Create
+an account that may use `nonroot-v2`, which allows any non-root user and
+nothing else these pods do not already give up, and name it. Set the DNS
+namespace too, or the pods cannot resolve any name:
+
+```bash
+kubectl -n my-clankers create serviceaccount clanker-nonroot
+kubectl -n my-clankers create rolebinding clanker-nonroot-scc \
+  --clusterrole=system:openshift:scc:nonroot-v2 \
+  --serviceaccount=my-clankers:clanker-nonroot
+export HIVE_K8S_SERVICE_ACCOUNT=clanker-nonroot HIVE_K8S_DNS_NAMESPACE=openshift-dns
+```
+
+The account's token is not mounted in any of these pods.
 
 ## Exact egress by host name
 
@@ -238,11 +259,12 @@ contains this feature (it ships the broker and the farm scripts).
 | `HIVE_BROKER_MODEL_URL` | required | Model endpoint base, the part before `/v1/...` |
 | `HIVE_BROKER_REPOS` | required | `owner/name` or `owner/*`, comma-separated: what the worker may read and review |
 | `HIVE_BROKER_MODEL_AUTH` | `bearer` | How the model key is sent: `bearer`, `x-api-key` or `both` |
+| `HIVE_BROKER_HTTPS_PROXY` | unset | `http(s)://host:port` of a proxy for the broker's https upstreams; see [Behind an HTTPS proxy](#behind-an-https-proxy) |
 | `HIVE_BROKERED_SECRET` | `clanker-broker-credentials` | Name of the Secret you created |
 | `HIVE_BROKERED_IMAGE` | `ghcr.io/hivecommons/hive-contributor:v6-latest` | Image for both pods |
 | `HIVE_BROKERED_WORKERS` | `1` | Task replicas |
 | `HIVE_BROKERED_MODEL` | unset | Model name handed to the coding CLI |
-| `HIVE_BROKERED_AGENT_CMD` | unset | `HIVE_REVIEWER_FARM_AGENT_CMD` for the task |
+| `HIVE_BROKERED_AGENT_CMD` | unset | `HIVE_REVIEWER_FARM_AGENT_CMD` for the task. Unset, the task runs `claude -p` with its permission prompts off once the pod has been checked; see [When the agent runs without permission prompts](#when-the-agent-runs-without-permission-prompts) |
 | `HIVE_K8S_RUNTIME_CLASS` | unset | Sandbox runtime for the task pod |
 | `HIVE_K8S_EGRESS_CIDRS` | unset | Blocks the broker may reach. Unset means public addresses only |
 | `HIVE_K8S_EGRESS_FQDN_POLICY` | unset | `cilium` names the broker's destinations exactly instead; see [Exact egress by host name](#exact-egress-by-host-name) |
@@ -319,6 +341,48 @@ as well as the scanner's; an upstream never sees the header.
 - A broker with a missing credential answers 503. It never forwards a request
   without one.
 - With no repository list, the GitHub and git routes are closed, not open.
+
+### Behind an HTTPS proxy
+
+The broker connects to its upstreams directly and does not read the ambient
+`HTTPS_PROXY`; it logs one line at start when that variable is set. Set
+`HIVE_BROKER_HTTPS_PROXY` to send the https upstreams through a `CONNECT`
+proxy. TLS ends at the upstream, so the proxy sees host names and no
+credential. A plain-http upstream is never sent through the proxy, because
+the proxy would see its credential. `HIVE_BROKER_NO_PROXY` (a broker setting,
+not one of the generator's) lists hosts to reach directly. The setting needs
+Node 22.21, 24.5 or newer; on an older Node the broker refuses to start. A
+proxy with a private address also needs `HIVE_K8S_EGRESS_CIDRS`.
+
+`HIVE_BROKER_HTTPS_PROXY` and `HIVE_K8S_EGRESS_FQDN_POLICY` cannot be
+combined, and the generator refuses the pair: behind a proxy the broker
+connects to the proxy, not to the hosts the policy would name. The generator
+also refuses a proxy URL with a path, which the broker would not start on.
+
+### When the agent runs without permission prompts
+
+A one-shot `claude -p` turn has nobody to ask for a tool permission, so the
+generated task pod sets `HIVE_CLANKER_AGENT_FULL_ACCESS=1` and the reviewer
+or scanner worker starts the default agent with its prompts off. That is safe
+only while the pod is a real boundary, so the worker honors the variable only
+when all of these hold:
+
+- the broker address is an in-cluster service name;
+- the process runs in a Kubernetes pod;
+- the [egress probe](#checking-the-boundary-by-attempt) passed in this pod.
+  The worker runs it before the first turn of the default agent, and again
+  before each later turn until it has passed once.
+
+Otherwise the worker logs the reason and starts the agent with its prompts on.
+Such a turn is denied its tools and usually delivers nothing, so use this
+generator only on a cluster where the probe passes: one whose network plugin
+enforces NetworkPolicy, and whose DNS resolves the GitHub names the probe
+tries. The worker's own probe run does not try the hive and the model
+endpoint, because the task pod is not told their addresses; name them when
+you run the probe by hand.
+
+The checks guard against a mistake, not against an operator: someone who
+controls the worker's environment can fake them.
 
 ### Limits specific to this mode
 
@@ -546,7 +610,11 @@ GitHub tokens reach the relay container as env values from the same Secret.
 | `HIVE_BROKERED_CONTRIBUTOR_ID` | unset | `CONTRIBUTOR_ID` for the relay |
 | `HIVE_BROKERED_CONTRIBUTOR_USERNAME` | unset | `CONTRIBUTOR_USERNAME` for the relay |
 | `HIVE_K8S_RUNTIME_CLASS` | unset | Sandbox runtime for the task pod |
+| `HIVE_K8S_SERVICE_ACCOUNT` | unset | Existing ServiceAccount for both pods; see [On OpenShift](#on-openshift) |
 | `HIVE_K8S_EGRESS_CIDRS` | unset | Blocks the broker pod may reach. Unset means public addresses only |
+
+This generator has no proxy setting: it does not read
+`HIVE_BROKER_HTTPS_PROXY`, and its broker connects to its upstreams directly.
 
 The relay-side settings, for an operator wiring the split by hand:
 `HIVE_CONTRIBUTOR_REMOTE_TASKS=1` turns the mode on (headless only; the relay
@@ -616,7 +684,10 @@ It attempts, with a five-second timeout each:
 - a **direct** TCP connection to the hive and the model endpoint (the
   `host:port` arguments), to GitHub and to the cloud metadata address — every
   one of these must FAIL; one success means the task pod's NetworkPolicy is
-  not enforced (wrong network plugin, policy not applied);
+  not enforced (wrong network plugin, policy not applied). A name that does
+  not resolve fails the check too, because no connection was attempted. Some
+  clusters refuse the metadata address to every pod, so that line alone does
+  not show the policy works;
 - the broker's `/healthz` — this must answer 200;
 - two routes off the broker's allowlist (a GitHub read of an unlisted
   repository, a hive route that is not the reviewer's) — both must be

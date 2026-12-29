@@ -30,10 +30,19 @@ const (
 	simpleHeldReview = "In Review: CI on this head has finished green, or its new head is waiting for the review"
 	simpleHeldFork   = "The branch is an outside contributor's fork, or a fork nobody here may push to: the hive's adoption carries it, not a worker's push"
 
+	simpleHeldSignOff = "A forward-merge whose sign-off is red on a commit it carries: no push turns it green, so a maintainer merges it"
+
+	simpleHeldReviewRunning = "In Review: a reviewer asked for changes and others are still reading this head. It is offered when they have answered, or 10 minutes after the last answer"
+
 	// simpleUnmovedReason is the reason the loop guard sends an item to Needs
 	// decision with.
 	simpleUnmovedReason = "workers could not move this"
 )
+
+// simpleReviewSettleWait is how long a head whose reviewers have not all
+// answered waits after the newest answer. A reviewer that never answers delays
+// the fix by this much and no more.
+const simpleReviewSettleWait = 10 * time.Minute
 
 // simpleReworkStages are the stages the simple workflow reads as "PR in
 // progress": the pull request waits for somebody's push.
@@ -76,6 +85,10 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		}
 		finishDraft = true
 	}
+	if s.rerunRefusedOnHead(it) {
+		// No turn of a worker's makes this head green: only a re-run does.
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonRerunRefused, detail: rerunRefusedStep}
+	}
 	parkedFix := s.simpleParkedFix(it)
 	if simpleParked(it) && parkedFix == "" {
 		return skip
@@ -99,6 +112,15 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		// Deliberately not held(): nobody is coming for this branch, so the
 		// verdict carries no parkedFix and the row keeps asking its question.
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldFork}
+	}
+	if simpleForwardMergeSignOffRed(it) {
+		// A forward-merge carries other people's commits, which no fix lane may
+		// rewrite (stage_tracker_merge_kinds.go), and its branch is rebuilt on
+		// every push to its source, so a worker's answer never outlives a head
+		// (hivecommons/hive#27899). Another red check does not change that
+		// (hivecommons/hive#27958). No parkedFix: the row keeps asking its
+		// question.
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldSignOff}
 	}
 	// Live holders. A lane or relay claim is marked on the row by the listing
 	// and refused by the claim itself.
@@ -129,6 +151,9 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 			return held(simpleHeldReview)
 		}
 	}
+	if parkedFix == "" && simpleReviewStillRunning(it, simpleLaneNow(claims)) {
+		return held(simpleHeldReviewRunning)
+	}
 	// Red only because its base is: no worker can fix it, and nobody is asked
 	// (workflow_simple_base_red.go).
 	if wait := s.simpleBaseRedWaitFor(it, claims, time.Now()); wait != "" {
@@ -141,6 +166,18 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: simpleUnmovedFinding("push or a close")}
 	}
 	return authorOwnedLaneVerdict{admitted: true, parkedFix: parkedFix, finishDraft: finishDraft}
+}
+
+// simpleForwardMergeSignOffRed reports a forward-merge with a red sign-off on a
+// commit it carries, no conflict and no changes requested. No worker's push can
+// make it mergeable, whatever else is red: the sign-off needs a person, and the
+// branch is rebuilt from its base on every push to its source.
+func simpleForwardMergeSignOffRed(it StageTrackerItem) bool {
+	if !it.forwardMerge || !it.signOffRed {
+		return false
+	}
+	d := stageTrackerReworkDefects(it)
+	return !d.Conflicting && !d.ChangesRequested
 }
 
 // simpleLaneNow is the lane's clock: the claim store's, so a test that moves
@@ -167,6 +204,21 @@ func simpleNeedsFix(it StageTrackerItem) bool {
 		d = stageTrackerReworkDefects(it)
 	}
 	return d.any()
+}
+
+// simpleReviewStillRunning reports a pull request in review whose only defect is
+// a change request, while other reviewers have not answered on the same head. A
+// fix now would miss their findings, and its push would start the review again.
+// A conflict or a red check does not wait for the review.
+func simpleReviewStillRunning(it StageTrackerItem, now time.Time) bool {
+	a := it.ReviewActivity
+	if it.Stage != trackerNumberReviewPending || a == nil || !strings.EqualFold(a.State, "changes_requested") ||
+		it.Head == "" || !strings.EqualFold(a.Head, it.Head) || a.PerspectivesDone >= a.PerspectivesTotal ||
+		a.Since == nil || now.Sub(*a.Since) >= simpleReviewSettleWait {
+		return false
+	}
+	it.ReviewActivity = nil // it is a copy
+	return !simpleNeedsFix(it)
 }
 
 // simpleRedOnHead reports a defect observed on the row's current head itself: a

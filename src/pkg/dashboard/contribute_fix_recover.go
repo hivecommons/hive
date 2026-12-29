@@ -194,6 +194,9 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			held[it.Key()] = true
 		}
 	}
+	for key := range h.recordedFixPRs(c, time.Now()) {
+		held[key] = true
+	}
 	open := h.openPRIndex()
 	h.warmReworkPRStatesForUsers(nil, open)
 	// One deadline for the whole pass: a PR not read in time counts as
@@ -250,7 +253,7 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			continue
 		}
 		if h.server != nil {
-			if _, standing := h.server.standingNoWork(h.server.clankerLaneClaims(), repo, number, ai.Record.TakeoverClock().Head); standing {
+			if rec, standing := h.server.standingNoWork(h.server.clankerLaneClaims(), repo, number, ai.Record.TakeoverClock().Head); standing && !notWritableByAnother(rec, login) {
 				// A worker already reported that this head needs no push.
 				continue
 			}

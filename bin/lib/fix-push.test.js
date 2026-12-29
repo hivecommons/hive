@@ -251,7 +251,7 @@ test('#27008 a lent push judges only the worker\'s own commits on the first-pare
   assert.ok(refused.stderr.includes(`Lent push refused: commit ${mine} carries: ${signoff}`), refused.stderr);
 });
 
-test('#26730 a lent push refuses a commit a model signed off, and a tool co-author only when asked to', t => {
+test('#26730 a lent push refuses a commit a model signed off, and a tool co-author unless the setting is off', t => {
   const { git, persist, run } = fixture(t);
   persist();
   const own = 'Signed-off-by: Test Contributor <test@example.invalid>';
@@ -262,15 +262,15 @@ test('#26730 a lent push refuses a commit a model signed off, and a tool co-auth
   const reachedPush = 9;
   const refusedForTrailer = 10;
 
-  // A person whose name holds a tool's word, and an agent co-author: both are
-  // welcome by default (CONTRIBUTING.md, "Multi-author and agent PRs").
+  // A person whose name holds a tool's word is never matched; an agent
+  // co-author passes only with the setting off (hivecommons/hive#28004).
   git('commit', '--allow-empty', '-m', `fix: credited\n\nSigned-off-by: Claude Dupont <claude.dupont@example.invalid>\n${coauthor}\n${own}`);
-  const welcome = run();
+  const welcome = run({ HIVE_AGENT_STRIP_AI_COAUTHORS: 'false' });
   assert.equal(welcome.status, reachedPush, welcome.stderr);
   assert.doesNotMatch(welcome.stderr, /Lent push refused/);
 
-  // The same commit is refused once the operator asks for co-authors to go.
-  const strict = run({ HIVE_AGENT_STRIP_AI_COAUTHORS: 'true' });
+  // By default the same commit is refused.
+  const strict = run();
   assert.equal(strict.status, refusedForTrailer, strict.stderr);
   const credited = git('rev-parse', 'HEAD').slice(0, 12);
   assert.ok(strict.stderr.includes(`Lent push refused: commit ${credited} carries: ${coauthor}`), strict.stderr);
@@ -282,12 +282,13 @@ test('#26730 a lent push refuses a commit a model signed off, and a tool co-auth
   const refused = run();
   assert.equal(refused.status, refusedForTrailer, refused.stderr);
   assert.ok(refused.stderr.includes(`Lent push refused: commit ${sha} carries: ${signoff}`), refused.stderr);
-  assert.ok(!refused.stderr.includes(coauthor), refused.stderr);
+  assert.ok(!run({ HIVE_AGENT_STRIP_AI_COAUTHORS: 'off' }).stderr.includes(coauthor));
 
   // The switch of the hub's own filters turns the check off.
   assert.equal(run({ HIVE_AGENT_AI_ATTRIBUTION_FILTER: 'off' }).status, reachedPush);
 
-  // Rewording the commit is all it takes: the same command then reaches git push.
-  git('commit', '--allow-empty', '--amend', '-m', `fix: signed by a model\n\n${own}`);
+  // Rewording both commits is all it takes: the same command then reaches git push.
+  git('reset', '--soft', 'HEAD~2');
+  git('commit', '--allow-empty', '-m', `fix: reworded\n\nCo-authored-by: Dana <dana@example.invalid>\n${own}`);
   assert.equal(run().status, reachedPush);
 });

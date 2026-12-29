@@ -140,10 +140,15 @@
         }
         if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(null, [], [], [], nowMs);
         if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(null, [], nowMs, '');
-        if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(null, nowMs, '');
         if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(null, nowMs);
         stageTrackerSidebarCountsUnknown();
         setIfChanged(el, typeof stageTrackerSkeletonHtml === 'function' ? stageTrackerSkeletonHtml() : '');
+        return;
+      }
+      // The monitor is not on screen (js/one-section.js): the counts, "Your
+      // turn" and the toasts stay live, the rows are drawn when it is shown.
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('activity-monitor-section', 'tracker', () => renderStageTracker())) {
+        oneSectionTrackerCounts(d, nowMs, !!data || countRefresh);
         return;
       }
       const f = _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
@@ -244,7 +249,7 @@
       if (membersOf) _stageTrackerRows = _stageTrackerRows.flatMap(membersOf);
       if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(d, ordered, page.rows, stages, nowMs);
       if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(d, page.rows, nowMs, f.repo);
-      if (typeof stageTrackerHeadTrainsSync === 'function') stageTrackerHeadTrainsSync(d, nowMs, f.repo);
+      if (typeof prtOverlapSync === 'function') prtOverlapSync(d);
       if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(d, nowMs);
       // Attention is counted in rows: the ones the Needs attention toggle
       // would show on top of the filters in force.

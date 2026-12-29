@@ -97,6 +97,7 @@ func (s *Server) reviewQueueOptions(now time.Time, artifact review.Artifact, dis
 	}
 	if s != nil && s.deps != nil && s.deps.Config != nil {
 		opts.Org = s.deps.Config.Project.Org
+		opts.CheckLimits = ghpkg.ReviewCheckLimits{Max: s.deps.Config.Review.EffectiveChecksMaxWait(), NoChecks: s.deps.Config.Review.EffectiveNoChecksWait()}
 		opts.AIAuthor = s.deps.Config.EffectiveAIAuthor()
 		opts.StageDwell = s.deps.Config.Governor.Labels.Stage.DwellOverrides()
 		opts.StageStalledRequireQuiet = s.deps.Config.Governor.Labels.Stage.Stalled.RequireQuiet

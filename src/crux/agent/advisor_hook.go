@@ -62,12 +62,11 @@ var advisorHookRunnerBinary = func() string {
 	return "hive"
 }
 
-// claudeAdvisorSettings renders the compact settings JSON that registers the
-// advisor's Stop hook for one Claude Code launch. The timeout gives the hook
-// room for the hub-side review timeout plus the round trip.
-func claudeAdvisorSettings() string {
+// claudeAdvisorSettings registers the Stop hook with room for the hub-side
+// review timeout plus the round trip.
+func claudeAdvisorSettings() map[string]any {
 	command := fmt.Sprintf("%s %s", advisorHookRunnerBinary(), advisorhook.HookSubcommand)
-	settings := map[string]any{
+	return map[string]any{
 		"hooks": map[string]any{
 			"Stop": []map[string]any{
 				{
@@ -78,11 +77,6 @@ func claudeAdvisorSettings() string {
 			},
 		},
 	}
-	data, err := json.Marshal(settings)
-	if err != nil {
-		return "" // cannot happen for this literal shape; fail open regardless
-	}
-	return string(data)
 }
 
 // advisorHooksFileName is the hive-owned Copilot hook file, dropped into the
@@ -537,8 +531,8 @@ func (m *Manager) advisorLaunchFlag(agent *AgentProcess, backend string, isInfer
 	case config.AdvisorCopilotBackend:
 		return ""
 	}
-	settings := claudeAdvisorSettings()
-	if settings == "" {
+	settings, err := claudeLaunchSettings(true, false, nil)
+	if err != nil {
 		return ""
 	}
 	return " --settings " + shellQuote(settings)

@@ -841,6 +841,7 @@
       currentAgentMetrics = data.agentMetrics || {};
       window._healthData = data.health || {};
       window._tokensByAgent = (data.tokens || {}).byAgent || {};
+      window._coinsByAgent = (data.tokens || {}).coinsByAgent || {};
       window._lastAgents = data.agents || [];
       // A full-status render (page load, /api/status poll, the initial SSE
       // frame, or a full status publish) carries the server-stamped Clanker
@@ -930,6 +931,7 @@
       dashboardRenderSection('swarm', ['repos-section'], () => renderSwarm(data.swarm || {}), data);
       var reposBadge = document.getElementById('repos-sidebar-badge');
       if (reposBadge) setSidebarCountBadge(reposBadge, (data.repos || []).length, (data.repos || []).length + ' repositories');
+      if (typeof oneSectionCounts === 'function') oneSectionCounts(data);
       renderPlatform(data.platform || null);
       if (!dashboardWarmupHoldSection('hive-advice', data)) dashboardRenderSection('hive-advice', ['advisory-section'], () => renderHiveAdvice(data.hiveAdvice || null), data);
       if (!dashboardWarmupHoldSection('fleet-report', data)) dashboardRenderSection('fleet-report', ['advisory-section'], () => renderFleetReport(data.fleetReport || null), data);
@@ -956,6 +958,9 @@
       const compactBtn = document.getElementById('agents-compact-all-btn');
       if (compactBtn) compactBtn.textContent = localStorage.getItem(ALL_AGENTS_COMPACT_KEY) === '1' ? '⊞ Expand All' : '⊟ Compact All';
       updateACMMBadge(data.acmmLevel || 0, data.acmmPackAgents || null);
+      // One section at a time: js/one-section.js has opened the page the
+      // address names and keeps its place.
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) _ocViewRestored = true;
       if (!_ocViewRestored) {
         _ocViewRestored = true;
         if (_ocSelectedAgent) {
@@ -984,9 +989,14 @@
             // Fixed-size sections: page-place.js holds the place, and the
             // section it is anchored on is the one to make active.
             const placedSection = dashboardPlaceSection() || savedSection;
-            if (placedSection) _afterPaint(function() { ocNavigate(placedSection, true); });
+            if (placedSection) _afterPaint(function() { if (!ocReloadLeavesHidden(placedSection)) ocNavigate(placedSection, true); });
           } else if (savedSection) {
-            _afterPaint(function() { ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns()); });
+            // A reader who scrolled before the first frame came stays there.
+            _afterPaint(function() {
+              if (ocReloadLeavesHidden(savedSection)) return;
+              if (typeof sectionReaderScrolledAt === 'function' && sectionReaderScrolledAt() > 0) { ocNavigate(savedSection, true); return; }
+              ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns());
+            });
           }
         }
       } else if (_ocSelectedAgent) {

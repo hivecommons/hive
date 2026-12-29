@@ -139,6 +139,7 @@ const quotaWindowScope = require('./lib/quota-window-scope.js');
 const relayBudget = require('./lib/relay-budget.js');
 const relayReexec = require('./lib/contributor-relay-reexec.js');
 const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
+const { parseDifficultyModels, difficultyModelFor } = require('./lib/task-difficulty.js');
 
 const RELAY_ONLY_ENV = fs.readFileSync(path.join(__dirname, 'lib/contributor-relay-only-env.txt'), 'utf8').trim().split(/\s+/);
 
@@ -213,10 +214,16 @@ function markModelRotationDispatched() {
   if (!MODEL_ROTATION || !MODEL_ROTATION.size) return;
   modelRotationUsed = true;
 }
-function setRotationModel(next) {
-  if (next === MODEL) return;
+// setTaskModel swaps the active model everywhere it is tracked (the headless
+// argv, the pi selection, every report to the hub), so a rotation step and a
+// difficulty route (#27901) cannot drift apart.
+function setTaskModel(next) {
   MODEL = next;
   if (BACKEND === 'pi') PI_SELECTION = parsePiModelSelection(MODEL);
+}
+function setRotationModel(next) {
+  if (next === MODEL) return;
+  setTaskModel(next);
   console.log(`Model rotation: next model ${MODEL}`);
 }
 // selectRotationModelForReady picks the rotation entry a `ready` to hub names:
@@ -512,6 +519,103 @@ const HEADLESS_ONLY_BACKENDS = new Set(['cline', 'opencode', 'qwen', 'crush', 'd
 const CONTRIBUTOR_MODE = HEADLESS_ONLY_BACKENDS.has(BACKEND) || process.env.CONTRIBUTOR_MODE === MODE_HEADLESS
   ? MODE_HEADLESS
   : MODE_INTERACTIVE;
+// --- Difficulty routing (hivecommons/hive#27901) ----------------------------
+//
+// AGENT_MODEL_DIFFICULTY maps each difficulty level to a concrete model
+// (simple=…,medium=…,complex=…). At headless dispatch the task is rated from
+// the hub's complexity tier, the issue's labels (the same ones
+// bin/issue-classifier.sh reads) and its title (bin/lib/task-difficulty.js),
+// and the mapped model runs the task. A task that rates nothing, a level with
+// no entry, and a model the hive did not confirm it accepts all fall back to the
+// current model — rotation when AGENT_MODEL_ROTATION is set, else the backend
+// default.
+// An explicit AGENT_MODEL pins one model and disables routing, the same
+// explicit-intent rule that disables rotation; interactive sessions are never
+// rerouted (the launch line governs there, and a session pinned to a model
+// keeps it), so routing applies only to headless dispatches.
+const DIFFICULTY_MODELS = process.env.AGENT_MODEL ? {} : parseDifficultyModels(process.env.AGENT_MODEL_DIFFICULTY);
+if (process.env.AGENT_MODEL_DIFFICULTY) {
+  if (process.env.AGENT_MODEL) {
+    console.log('Model difficulty routing: ignored — AGENT_MODEL pins one model');
+  } else if (CONTRIBUTOR_MODE !== MODE_HEADLESS) {
+    console.log('Model difficulty routing: ignored in interactive mode — the launch line pins the session model; CONTRIBUTOR_MODE=headless routes per task');
+  } else {
+    const mapped = Object.keys(DIFFICULTY_MODELS).map((level) => `${level}=${DIFFICULTY_MODELS[level]}`).join(', ');
+    console.log(`Model difficulty routing: ${mapped || 'no valid level=model entries'} from AGENT_MODEL_DIFFICULTY`);
+  }
+}
+// The routing choice for the task in flight: { level, model, restore } while a
+// difficulty-routed task runs, else null. `restore` is the model to return to
+// when the task ends — the rotation's entry or '' for the backend default.
+// Keep that base across back-to-back tasks because a deferred fix can
+// dispatch without a `ready` between them.
+let taskDifficulty = null;
+// The hub runs its Model Filter on auth, ready and standby_declare only, so a
+// model swapped in after task_assign has to be confirmed before it runs. next
+// gets the mapped model the task's hive accepts, or ''. No answer (an older
+// hive, a network failure) is not acceptance. Synchronous when nothing routes.
+function admitDifficultyModel(task, next) {
+  const choice = CONTRIBUTOR_MODE === MODE_HEADLESS ? difficultyModelFor(task, DIFFICULTY_MODELS) : null;
+  const hub = task._hub;
+  if (!choice || !hub) { next(''); return; }
+  const selection = new URLSearchParams({
+    backend: BACKEND, model: choice.model, effort: reportedReasoningEffort(), ...fusionTierFields(),
+  });
+  fetchModelAdmission(hub, selection).then((result) => {
+    if (result?.allowed) { next(choice.model); return; }
+    const why = result ? `refused it: ${sanitizeHubText(result.reason)}` : 'could not confirm it';
+    console.log(`Model difficulty: ${choice.level} → ${choice.model} skipped (${hiveShortName(hub)} ${why}); keeping the current model`);
+    next('');
+  });
+}
+// applyDifficultyModelForTask routes the model for a task about to dispatch.
+// Called at the one point every headless dispatch passes through, before the
+// argv is built, so the model the child runs with is the model every report
+// names. admittedModel is admitDifficultyModel's answer: nothing else is ever
+// routed. Never throws: every miss is a fall-back to the current model.
+function applyDifficultyModelForTask(task, admittedModel) {
+  if (!Object.keys(DIFFICULTY_MODELS).length) return;
+  if (CONTRIBUTOR_MODE !== MODE_HEADLESS) return;
+  const choice = difficultyModelFor(task, DIFFICULTY_MODELS);
+  if (!choice) {
+    // Rating failed or the level is unmapped: fall back to the current
+    // model now, so a back-to-back task does not inherit this task's pick.
+    if (taskDifficulty) restoreDifficultyModel('rating fell back to the current model');
+    return;
+  }
+  if (choice.model !== admittedModel) {
+    if (taskDifficulty) restoreDifficultyModel('the mapped model is not accepted');
+    return;
+  }
+  // Keep the ORIGINAL base as the restore value when routing back-to-back.
+  taskDifficulty = { level: choice.level, model: choice.model, restore: taskDifficulty?.restore ?? MODEL };
+  const display = sanitizeHubText(taskDisplay(task));
+  if (choice.model === MODEL) {
+    console.log(`Model difficulty: ${display} rated ${choice.level} → ${choice.model} (already current)`);
+    return;
+  }
+  setTaskModel(choice.model);
+  console.log(`Model difficulty: ${display} rated ${choice.level} → ${choice.model}`);
+}
+// restoreDifficultyModel returns to the un-routed base model once a
+// difficulty-routed task is done, so the next `ready` names a model the next
+// task can actually run on. A no-op when no routing is active.
+function restoreDifficultyModel(why) {
+  if (!taskDifficulty) return;
+  const restore = taskDifficulty.restore;
+  taskDifficulty = null;
+  if (restore !== MODEL) {
+    setTaskModel(restore);
+    console.log(`Model difficulty: restored ${MODEL || 'the backend default'}${why ? ` (${why})` : ''}`);
+  }
+}
+// difficultyFields rides the frames of a difficulty-routed task (#27901), so
+// a reviewer sees the level and the model it picked in the run record. Empty
+// on every other task; an older hub ignores the fields.
+function difficultyFields() {
+  if (!taskDifficulty) return {};
+  return { difficulty_level: taskDifficulty.level, difficulty_model: taskDifficulty.model };
+}
 // Pane-host transport. The interactive path historically assumed tmux owns
 // the pane. When the relay itself runs inside Herdr (HERDR_ENV=1 and
 // HERDR_PANE_ID set by the host), capture, send, foreground and liveness go
@@ -5259,6 +5363,10 @@ function sendTo(hub, msg) {
   // hivecommons/hive#24191: the rotation entry is chosen here, at the one
   // point every `ready` passes through, so the model the hub checks is the one
   // the next task runs on and an entry the hub refused is never offered again.
+  // #27901: a difficulty-routed task displaced that entry for its run; put it
+  // back BEFORE the ready names a model, so the model the hub checks is one
+  // the next task can actually run on.
+  if (msg && msg.type === 'ready') restoreDifficultyModel('asking for work again');
   if (msg && msg.type === 'ready' && msg.model === undefined && !selectRotationModelForReady(hub)) return;
   if (hub && hub.ws && hub.ws.readyState === WebSocket.OPEN) {
     if (msg && msg.type === 'ready' && msg.model === undefined) msg = { ...msg, ...readyModelFields() };
@@ -7073,6 +7181,30 @@ function sanitizeHubText(raw) {
     : clean;
 }
 
+// fetchModelAdmission asks a hive's GET /api/contribute/check, which runs the
+// handshake's own model and effort gates. Null when unanswered.
+async function fetchModelAdmission(hub, selection) {
+  try {
+    const url = new URL(hub.url);
+    if (url.protocol !== 'ws:' && url.protocol !== 'wss:') throw new Error('invalid hub protocol');
+    url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+    url.pathname = url.pathname.replace(/\/api\/contribute\/ws\/?$/, '/api/contribute/check');
+    url.search = selection.toString();
+    // A hive needs the registration token to apply this contributor's model
+    // exception. Each hive gets only its own: without one token per hive,
+    // makeHub falls back to the first, which must not reach another hive.
+    const tokensPaired = rawTokenList.length === rawHubList.length;
+    const headers = tokensPaired && hub.regToken ? { Authorization: `Bearer ${hub.regToken}` } : {};
+    const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(3000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const result = await response.json();
+    if (typeof result?.allowed !== 'boolean' || (!result.allowed && !sanitizeHubText(result.reason))) throw new Error('unexpected response');
+    return result;
+  } catch {
+    return null;
+  }
+}
+
 // Use launch-time configuration, not a prior session's transcript or a live
 // tmux pane. The authenticated handshake still checks the observed selection.
 async function checkAdmission() {
@@ -7088,27 +7220,10 @@ async function checkAdmission() {
     backend: BACKEND, model: effectiveModel(), effort: reportedReasoningEffort(),
   });
   const enabled = hubs.filter(h => !h.disabled);
-  // A hive needs the registration token to apply this contributor's model
-  // exception. Each hive gets only its own: without one token per hive, makeHub
-  // falls back to the first, which must not reach another hive.
-  const tokensPaired = rawTokenList.length === rawHubList.length;
   const outcomes = await Promise.all(enabled.map(async hub => {
     const label = sanitizeHubText(hub.sourceURL);
-    try {
-      const url = new URL(hub.url);
-      if (url.protocol !== 'ws:' && url.protocol !== 'wss:') throw new Error('invalid hub protocol');
-      url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
-      url.pathname = url.pathname.replace(/\/api\/contribute\/ws\/?$/, '/api/contribute/check');
-      url.search = selection.toString();
-      const headers = tokensPaired && hub.regToken ? { Authorization: `Bearer ${hub.regToken}` } : {};
-      const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(3000) });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const result = await response.json();
-      if (typeof result?.allowed !== 'boolean' || (!result.allowed && !sanitizeHubText(result.reason))) throw new Error('unexpected response');
-      return { label, result };
-    } catch {
-      return { label };
-    }
+    const result = await fetchModelAdmission(hub, selection);
+    return result ? { label, result } : { label };
   }));
   const refused = outcomes.length > 0 && outcomes.every(({ result }) => result?.allowed === false);
   for (const { label, result } of outcomes) {
@@ -10340,6 +10455,7 @@ function writeHeadlessStatus(state, extra) {
     mode: MODE_HEADLESS,
     backend: BACKEND,
     ...effectiveSelectionFields(),
+    ...difficultyFields(),
     ...(BACKEND === 'pi' ? piReadiness(PI_SELECTION, !!detectCapabilities().agent_cli_version, piInvocationState, PI_ENV) : {}),
     state,
     updated_at: new Date().toISOString(),
@@ -10383,7 +10499,7 @@ function createBoundedOutputCapture(maxBytes) {
 // as the hub's lease model needs ("still reporting" means "still alive").
 function headlessProgressFrame(task) {
   refreshDetectedModel();
-  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields() };
+  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working', ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...difficultyFields() };
 }
 
 function taskDisplay(task) {
@@ -10858,6 +10974,16 @@ function handleFixPRInterrupt(msg, hub) {
   preemptInteractiveSession(msg, hub);
 }
 
+// fixProgressFrame is the task_progress for a fix that is not the current task:
+// a parallel fix session, or a fix preempting the primary. It names the fix's
+// own task: the primary's reports do not cover it, and after a reconnect only
+// this frame tells the hub about it (#27941). The model fields
+// headlessProgressFrame sends are left out on purpose: they describe the
+// primary's session, and the hub reads none from such a fix.
+function fixProgressFrame(task) {
+  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working' };
+}
+
 // spawnParallelFix runs the fix as a one-shot headless child beside the
 // interactive/headless primary. Its exit is the fix's verdict.
 function spawnParallelFix(msg, hub) {
@@ -10876,12 +11002,21 @@ function spawnParallelFix(msg, hub) {
   const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
   const entry = { task: msg, hub, child: null, mode: 'spawn', startedAt: Date.now() };
   parallelFixes.set(msg.task_id, entry);
+  // The hub takes a fix back when it hears no task_progress for one lease
+  // (15 minutes), so a parallel session reports on the same timer a headless
+  // task does (#7778). A paused session is frozen and reports nothing.
+  const progress = setInterval(() => {
+    if (!parallelFixes.has(msg.task_id) || pausedTasks.has(msg.task_id)) return;
+    sendTo(hub, fixProgressFrame(msg));
+  }, PROGRESS_REPORT_INTERVAL_MS);
+  if (progress.unref) progress.unref();
   let settled = false;
   let timeout = null;
   const finish = (ok, reason, failOpts) => {
     if (settled) return;
     settled = true;
     if (timeout) timeout.clear();
+    clearInterval(progress);
     parallelFixes.delete(msg.task_id);
     pausedTasks.delete(msg.task_id);
     if (entry.released) return;
@@ -10950,6 +11085,16 @@ function preemptInteractiveSession(msg, hub) {
   preemptingFix = msg;
   Object.defineProperty(preemptingFix, '_hub', { value: hub, enumerable: false, writable: true, configurable: true });
   sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
+  // The hub takes a fix back when it hears no task_progress for one lease
+  // (15 minutes), and the primary's reports name the primary's task. Every
+  // tick reports: a preempting fix is neither the current task nor a parallel
+  // session, so task control cannot pause it (a pause naming it is answered
+  // task_not_found) and no frozen-agent quiet period can apply to it.
+  const progress = setInterval(() => {
+    if (preemptingFix !== msg) { clearInterval(progress); return; }
+    sendTo(hub, fixProgressFrame(msg));
+  }, PROGRESS_REPORT_INTERVAL_MS);
+  if (progress.unref) progress.unref();
   const parked = preemptedTaskLabel(currentTask);
   const parkNote = isLocalOnlyTask(currentTask)
     ? 'commit or stash any work in progress on the branch you are on (it is a local review with no issue number or hub claim; do not abandon it)'
@@ -12435,7 +12580,7 @@ function cancelRemoteRun() {
   console.log(`Remote task ${taskId} cancelled; a task pod running it will stop its CLI`);
 }
 
-function runHeadlessTask(task) {
+function runHeadlessTask(task, admittedModel) {
   const prompt = resolveTaskPrompt(task);
   // Remote mode: the broker note has to travel inside the prompt the CLI is
   // invoked with. The task pod's runner executes bundle.command and pipes
@@ -12459,6 +12604,10 @@ function runHeadlessTask(task) {
     return;
   }
 
+  // #27901: route the model by task difficulty before the argv is built, so
+  // the one-shot child runs on the mapped model and every report names it. A
+  // miss inside falls back to the current (rotation) model.
+  applyDifficultyModelForTask(task, admittedModel);
   markModelRotationDispatched();
   let built;
   try {
@@ -12651,7 +12800,7 @@ function runHeadlessTask(task) {
       // was given stays valid for the rest of wsTokenTTL. Drop it with the
       // task, so a credential never outlives the assignment it belongs to.
       stopAgentForTaskExit();
-      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...usageFields() });
+      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...modelsUsedFields(), ...difficultyFields(), ...usageFields() });
       currentTask = null;
       currentTaskStartedAt = null;
       writeRelayStatus();
@@ -14686,6 +14835,13 @@ const PR_ATTRIBUTION_CONFIRMED = 'confirmed';
 const PR_ATTRIBUTION_REFUTED = 'refuted';
 const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 
+// fixTaskMayOpenPR says whether a fix-pr task was allowed to open a pull
+// request: only one that carries another author's work (a reroute or a release)
+// may. Every other fix-pr prompt says "Do not open a new PR".
+function fixTaskMayOpenPR(task) {
+  return Array.isArray(task.fix_prs) && task.fix_prs.some(p => p && p.rerouted_from);
+}
+
 // prAttributionEvidence decides whether PR metadata is consistent with "this
 // task opened it". PURE — it takes the already-fetched metadata, so the rules
 // are testable without a network or a gh binary.
@@ -14705,7 +14861,9 @@ const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 //      known — contributor-agent.sh defaults HIVE_CONTRIBUTOR_USERNAME to the
 //      literal "unknown", which is not a login and must not be compared as one.
 //
-// Anything else is `confirmed`. UNKNOWN is reserved for "we could not look",
+// Anything else is `confirmed`, except that a fix-pr task told not to open a new
+// pull request (see fixTaskMayOpenPR) is refuted for every PR but its target
+// (#27950). UNKNOWN is reserved for "we could not look",
 // and the caller treats it as weaker than the agent's explicit sentinel rather
 // than as a refutation — a lookup failure must not start discarding real PRs.
 //
@@ -14796,6 +14954,15 @@ function prAttributionEvidence(meta, opts) {
     return {
       status: PR_ATTRIBUTION_REFUTED,
       reason: `authored by ${author}, not ${knownLogin}`,
+    };
+  }
+
+  // Another session of this login can open a pull request while this task
+  // runs. A fix-pr task told not to open one did not open it.
+  if (o.task && o.task.kind === FIX_PR_KIND && !fixTaskMayOpenPR(o.task)) {
+    return {
+      status: PR_ATTRIBUTION_REFUTED,
+      reason: 'this fix-pr task pushes to its own pull request and was told not to open a new one',
     };
   }
 
@@ -14936,7 +15103,7 @@ function verifyTaskPR(url, opts) {
     // two kinds of failure are told apart, and the only place it goes is the
     // catch below.
     const raw = execSync(
-      `gh pr view ${shellQuote(url)} --json url,author,createdAt,mergedAt,state,headRefOid,commits`,
+      `gh pr view ${shellQuote(url)} --json url,author,createdAt,mergedAt,state,isDraft,headRefOid,commits`,
       { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] }
     );
     meta = JSON.parse(raw);
@@ -14958,7 +15125,19 @@ function verifyTaskPR(url, opts) {
   if (evidence.status === PR_ATTRIBUTION_CONFIRMED && meta && meta.headRefOid) {
     evidence.headSha = String(meta.headRefOid).trim().toLowerCase();
   }
+  if (evidence.status === PR_ATTRIBUTION_CONFIRMED && yieldsToBlocked(meta, opts)) evidence.yieldsToBlocked = true;
   return evidence;
+}
+
+// yieldsToBlocked says whether a blocked report stands beside this pull
+// request: an issue task's draft is unfinished work, and a pull request that
+// was there before the task started is not one the task opened
+// (hivecommons/hive#27924).
+function yieldsToBlocked(meta, opts) {
+  const o = opts || {};
+  if (!meta || meta.mergedAt || (o.task && o.task.kind === FIX_PR_KIND)) return false;
+  const startedAt = Number(o.taskStartedAt) || 0;
+  return meta.isDraft === true || (startedAt > 0 && Date.parse(meta.createdAt) < startedAt);
 }
 
 // resolveTaskPR turns a pane scrape into the two decisions the completion site
@@ -15021,7 +15200,8 @@ function resolveTaskPR(lines, opts) {
       return { url: candidate, evidence, suppressesVerdict: false };
     }
     console.log(`Detected PR for ${o.taskId || 'task'}: ${candidate}`);
-    return { url: candidate, evidence, suppressesVerdict: true };
+    const verdict = evidence.yieldsToBlocked ? detectCompletionVerdict(lines) : null;
+    return { url: candidate, evidence, suppressesVerdict: !(verdict && verdict.verdict === HIVE_VERDICT_BLOCKED) };
   }
   if (candidates.length > budget) {
     console.warn(`Stopped verifying PR candidates for ${o.taskId || 'task'} after ${budget} refutations; ` +
@@ -16851,10 +17031,7 @@ const PR_REVIEW_EVERY_N = 5;
 // unreviewed.
 //
 // prsShippedSinceReview counts PRs this relay actually opened since the last
-// review cycle. It is the precondition, and it is what makes suggestion 4 of
-// the report ("skip the cycle when there is nothing to review") fall out for
-// free rather than needing another API call: a cycle now runs only when we know
-// from our own records that at least one PR exists to be reviewed.
+// review cycle. Only then do we check the status of our PRs for follow-up.
 //
 // Deliberately a COUNT, not a latch on the last completion: a PR shipped on
 // completion 3 is still worth reviewing when completion 5 is the one that
@@ -16863,10 +17040,77 @@ const PR_REVIEW_EVERY_N = 5;
 // starving it — the next multiple of PR_REVIEW_EVERY_N picks it up.
 let prsShippedSinceReview = 0;
 // The repos those PRs went to, most recent last. Used for the operator log line
-// and to give the synthetic task an honest `repo` field; the REVIEW itself is
-// account-scoped, because "which of my PRs have comments" is not a repo-scoped
-// question and scoping it to one repo is the bug.
+// and the synthetic task's `repo` field. Review spans all authorized repos.
 let reposShippedSinceReview = [];
+
+// #27812: a pane URL, even one confirmed by author and creation time, can
+// belong to a sibling relay. Keep the hub's best-effort task report separate
+// from the successful gh pr create results that authorize local review.
+const relayOpenedPRs = new Set();
+const reviewRecordDir = process.env.HIVE_RELAY_PR_DIR;
+let reviewRecordTask = null;
+
+function startReviewRecord(task) {
+  reviewRecordTask = null;
+  if (!reviewRecordDir || task.forge === 'forgejo' || task.kind === FIX_PR_KIND) return;
+  const file = path.join(reviewRecordDir, 'opened');
+  const temp = `${file}.${randomUUID()}`;
+  try {
+    // Replace, rather than truncate, so a late create from a revoked task
+    // cannot write into the next task's file through its already-open fd.
+    fs.writeFileSync(temp, '', { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temp, file);
+    reviewRecordTask = task;
+  } catch (e) {
+    try { fs.unlinkSync(temp); } catch (_) {}
+    console.warn(`Cannot record PRs for local review: ${e.message}`);
+  }
+}
+
+function takeReviewRecord(task) {
+  if (task !== reviewRecordTask) return [];
+  reviewRecordTask = null;
+  const file = path.join(reviewRecordDir, 'opened');
+  try {
+    const urls = fs.readFileSync(file, 'utf8').trim().split('\n');
+    fs.unlinkSync(file);
+    const prefix = `https://github.com/${task.repo}/pull/`;
+    const matching = urls.filter(url => url.startsWith(prefix) && /^\d+$/.test(url.slice(prefix.length)));
+    return [...new Set(matching)];
+  } catch (e) {
+    console.warn(`Cannot read PRs for local review: ${e.message}`);
+    return [];
+  }
+}
+
+// Limit the history in the prompt to PRs still worth following up on. A
+// partial listing or a failed read says nothing about a missing PR. Only
+// remove explicit closures, and never import URLs from the account listing.
+function pruneReviewPRs(openedPRs, authorized, login) {
+  const author = (login || '').trim() || '@me';
+  if (!isSafeAuthorLogin(author)) return;
+  const repos = new Set();
+  for (const url of openedPRs) {
+    const repo = url.split('/').slice(3, 5).join('/');
+    if (authorized.has(repo) && isSafeRepoName(repo)) repos.add(repo);
+  }
+  // Bound the whole refresh even when a session spans many repositories.
+  const deadline = Date.now() + 5000;
+  for (const repo of repos) {
+    const timeout = deadline - Date.now();
+    if (timeout <= 0) break;
+    try {
+      const raw = execFileSync('gh', ['pr', 'list', '--repo', repo, '--author', author,
+        '--state', 'all', '--limit', '100', '--json', 'url,state'],
+        { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'] });
+      for (const pr of JSON.parse(raw)) {
+        if (pr.state === 'MERGED' || pr.state === 'CLOSED') openedPRs.delete(pr.url);
+      }
+    } catch (_) {
+      // Keep the last known scope for the next round.
+    }
+  }
+}
 
 // authorizedRepos is the AUTHORIZATION BOUNDARY for the review cycle (#6908):
 // every repository a hub in this session actually dispatched work for. Unlike
@@ -16969,7 +17213,7 @@ function recordAuthorizedRepo(repo) {
 // Returns '' when no repo is authorized yet, which the caller treats as "do not
 // run a review". An empty scope must mean review NOTHING; falling back to the
 // account is the bug.
-function buildReviewPrompt(shippedRepos, authorized, login) {
+function buildReviewPrompt(shippedRepos, authorized, login, openedPRs = null) {
   // Defense in depth (#6938): recordAuthorizedRepo already refuses malformed
   // names, but this function renders whatever set it is HANDED into command
   // lines the prompt tells the agent to run verbatim — so re-prove the shape
@@ -17008,10 +17252,21 @@ function buildReviewPrompt(shippedRepos, authorized, login) {
   const commands = ordered
     .map(repo => `gh pr list --repo ${repo} --author ${author} --state open --json number,url,headRefName,baseRefName,mergeStateStatus`)
     .join('\n');
+  const ownPRs = Array.from(openedPRs || []).filter(url =>
+    scope.some(repo => {
+      const prefix = `https://github.com/${repo}/pull/`;
+      return url.startsWith(prefix) && /^\d+$/.test(url.slice(prefix.length));
+    }));
+  if (openedPRs && !ownPRs.length) return '';
+  const ownScope = ownPRs.length
+    ? `Work only on the pull requests this relay opened: ${ownPRs.join(' ')}. ` +
+      'Other relays can run on the same account and look after their own, so do not comment on, push to or wait for any other PR in that list. '
+    : '';
 
   return 'Check the open PRs you have filed, in the repositories this hive has assigned you work in, ' +
     'for base drift first, then review comments. Start by listing them with:\n' +
-    commands + '\n' +
+    commands + '\n' + ownScope +
+    'After a push, do not wait for CI: the hive hands out a failed check as a new task. ' +
     'Those repositories are the whole scope of this task. Within them you may run whatever gh and git ' +
     'commands the follow-up needs on your own PRs — for example `gh pr view <n> --repo <repo> --comments`, ' +
     '`gh pr view <n> --repo <repo> --json mergeable,mergeStateStatus`, `gh pr checks <n> --repo <repo>`, ' +
@@ -17200,6 +17455,8 @@ function failCurrentTask(reason, opts) {
     ...modelSourceFields(),
     // #25038: every model this task's session used, subagents included.
     ...modelsUsedFields(),
+    // #27901: the difficulty level a routed task was rated at, and its model.
+    ...difficultyFields(),
     ...usageFields(),
   });
   // #7779: a prompt still queued for this task must not be typed into the
@@ -17657,6 +17914,10 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // pane is one it was READING, and counting it would let each cycle re-arm
   // the next off its own output — a review loop with no new work behind it.
   const completedWasReviewCycle = isLocalOnlyTask(currentTask);
+  const completedWasFix = currentTask.kind === FIX_PR_KIND;
+  const openedPRs = completedRepo && !completedWasReviewCycle && !completedWasFix
+    ? takeReviewRecord(currentTask)
+    : [];
   // #7779: nothing queued for the task that just ended may outlive it. (A task
   // completes only after its prompt was delivered, so this is normally empty;
   // the review-cycle prompt queued below is for the NEXT task and is unaffected.)
@@ -17674,9 +17935,11 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // the review cycle exists to follow up on. A completion is not a PR: the
   // counter used to conflate the two, so five consecutive no_work_needed
   // verdicts scheduled a review of a repo with nothing in it.
-  if (prURL && completedRepo && !completedWasReviewCycle) {
-    prsShippedSinceReview++;
-    if (completedRepo && !reposShippedSinceReview.includes(completedRepo)) {
+  // A fix task's PR is not counted either: another relay may have opened it.
+  if (openedPRs.length) {
+    for (const url of openedPRs) relayOpenedPRs.add(url);
+    prsShippedSinceReview += openedPRs.length;
+    if (!reposShippedSinceReview.includes(completedRepo)) {
       reposShippedSinceReview.push(completedRepo);
     }
   }
@@ -17688,8 +17951,15 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   const reviewHeld = reviewDue && (relayDrained || shuttingDown || hubs.some(hubIntakeStopped) ||
     quotaHoldActive() || loginHoldActive() ||
     !evaluateContributorQuota(null, readContributorQuotaReading(), { baseReserveOnly: true }).admit);
-  const reviewPrompt = reviewDue && !reviewHeld
-    ? buildReviewPrompt(reposShippedSinceReview, authorizedRepos, CONTRIBUTOR_LOGIN)
+  if (reviewDue && !reviewHeld) {
+    pruneReviewPRs(relayOpenedPRs, authorizedRepos, CONTRIBUTOR_LOGIN);
+    if (!relayOpenedPRs.size) {
+      prsShippedSinceReview = 0;
+      reposShippedSinceReview = [];
+    }
+  }
+  const reviewPrompt = reviewDue && !reviewHeld && relayOpenedPRs.size
+    ? buildReviewPrompt(reposShippedSinceReview, authorizedRepos, CONTRIBUTOR_LOGIN, relayOpenedPRs)
     : '';
   if (reviewPrompt) {
     const shippedRepos = reposShippedSinceReview.slice();
@@ -17715,6 +17985,8 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
       // needs to know which of these states they are in.
       const reason = reviewHeld
         ? 'this relay takes no new work now (drain, intake stop, quota or login hold), so its PRs wait for the next cycle'
+        : reviewDue && !relayOpenedPRs.size
+        ? 'all of this relay’s PRs are closed or merged'
         : prsShippedSinceReview > 0
         ? `no hub has assigned work for any repository in this session, so there is no authorized scope to review (#6908)`
         : `no PRs shipped since the last review, so there is nothing new to follow up on (#6664)`;
@@ -19069,6 +19341,15 @@ function handleMessage(data, hub) {
       // #7732: a fresh session. Whatever this hub was asked before it
       // re-authenticated is not a question it is still going to answer.
       hub.readyOutstanding = false;
+      // Parallel fix sessions report before the primary resumes: a new
+      // connection only learns of a fix that way. A later report is judged
+      // against the primary's generation and revoked.
+      for (const entry of parallelFixes.values()) {
+        if (entry.hub === hub) sendTo(hub, fixProgressFrame(entry.task));
+      }
+      // A fix preempting the primary is not the current task either, so it
+      // reports here for the same reason.
+      if (preemptingFix && preemptingFix._hub === hub) sendTo(hub, fixProgressFrame(preemptingFix));
       // Scoped to the hub this task would have been re-asserted TO, so a
       // second, non-active hub authenticating mid-review stays as silent as it
       // was before — it was never going to resume anything either way.
@@ -19514,6 +19795,7 @@ function handleMessage(data, hub) {
         failCurrentTask('Cannot update contributor footer setting', { kind: 'environment', failureReason: 'container_or_toolchain' });
         break;
       }
+      if (CONTRIBUTOR_MODE !== MODE_HEADLESS) startReviewRecord(msg);
       currentTaskStartedAt = new Date().toISOString();
       // #6908: assignment is where a hub grants authority over a repo, so this
       // is where the review cycle's scope is earned. Recorded before anything
@@ -19582,7 +19864,8 @@ function handleMessage(data, hub) {
       // #7925: the repository's declared tools go in before the prompt does.
       // The task stays current while this runs; a revoke that lands meanwhile
       // clears currentTask and the dispatch below is dropped.
-      prepareForkForTask(msg, () => installRepoToolchain(msg, () => {
+      // #27901: a routed model is confirmed with the hive before it runs.
+      prepareForkForTask(msg, () => installRepoToolchain(msg, () => admitDifficultyModel(msg, (admittedModel) => {
         if (!currentTask || currentTask.task_id !== msg.task_id || currentTask.task_gen !== msg.task_gen) {
           console.log(`Task ${msg.task_id} is no longer current after the toolchain step; not dispatching it`);
           return;
@@ -19591,7 +19874,7 @@ function handleMessage(data, hub) {
           // Non-interactive path (kubestellar/hive#2538): drive a one-shot CLI
           // invocation and report completion/failure from its exit status — no
           // tmux, no pane scraping, no watchdog waiting on an invisible prompt.
-          runHeadlessTask(msg);
+          runHeadlessTask(msg, admittedModel);
         } else {
           let taskPrompt = resolveTaskPrompt(msg);
           if (msg.kind === FIX_PR_KIND) taskPrompt = `${taskPrompt}\n\n${FIX_PR_PRIMARY_VERDICT_REQUIREMENT}`;
@@ -19600,7 +19883,7 @@ function handleMessage(data, hub) {
           tmuxSendKeys(taskPrompt);
           startProgressReporting();
         }
-      }));
+      })));
       break;
 
     case 'fix_push_credential':
@@ -19706,6 +19989,15 @@ function handleMessage(data, hub) {
         if (assignment.hub !== hub || (msg.task_gen && msg.task_gen !== assignment.task.task_gen)) break;
         dropFixPush(msg.task_id);
         if (stopLentFixBesidePrimary(assignment, 'The hive revoked the lent rework task. Stop working on it; do not push.')) break;
+      }
+      // A parallel fix session is not the current task, so the checks below
+      // would take its revoke for another hub's and leave it running beside
+      // whoever gets the pull request next.
+      const parallel = parallelFixes.get(msg.task_id);
+      if (parallel && parallel.hub === hub && (!msg.task_gen || msg.task_gen === parallel.task.task_gen)) {
+        console.log(`fix-pr ${fixPRLabel(parallel.task)}: the hive revoked it (${sanitizeHubText(msg.reason)}); stopping the parallel fix session`);
+        stopLentFixBesidePrimary({ task: parallel.task, hub }, '');
+        break;
       }
       if (parkedTasks.has(msg.task_id) && parkedTasks.get(msg.task_id).hub === hub) {
         dropParkedTask(msg.task_id, `the hive revoked it (${sanitizeHubText(msg.reason)})`);
@@ -20448,6 +20740,13 @@ if (CHECK_ADMISSION) {
     progressTick,
     markModelRotationDispatched,
     selectRotationModelForReady,
+    // Difficulty routing (hivecommons/hive#27901): exported so the level→model
+    // choice, its fall-backs and the restore are tested behaviourally.
+    applyDifficultyModelForTask,
+    restoreDifficultyModel,
+    difficultyFields,
+    getTaskDifficulty: () => taskDifficulty,
+    difficultyModels: () => DIFFICULTY_MODELS,
     // Local-only (synthetic pr-review) task surface — kubestellar/hive#5715.
     // PR_REVIEW_EVERY_N is exported so a test can enter the REAL cycle rather
     // than hand-build the task it is meant to be asserting about.

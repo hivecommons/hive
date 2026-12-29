@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -168,6 +169,15 @@ func TestWireMeetingsExecUser(t *testing.T) {
 	if got.ExecUser != "hive-hive-quorum:hive-hive-quorum" || got.ExecHome != "/run/quorum-home" || got.RuntimeDir != "/run/quorum" {
 		t.Fatalf("options carry %+v; want the Quorum user, home and runtime dir", got)
 	}
+	if got.BeforeStart == nil {
+		t.Fatal("the isolated child must wait for the egress proxy before it starts (#27834)")
+	}
+
+	// Without isolation the child is the hive uid, which the redirect exempts.
+	quorumExecUser = func() (string, error) { return "", nil }
+	if sup := wireMeetings(context.Background(), cfg, slog.New(slog.DiscardHandler)); sup == nil || got.BeforeStart != nil {
+		t.Fatal("a child running as the hive uid must start without waiting for the proxy")
+	}
 
 	quorumExecUser = func() (string, error) { return "", os.ErrPermission }
 	var logs bytes.Buffer
@@ -176,5 +186,33 @@ func TestWireMeetingsExecUser(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "quorum cannot run under its own user") {
 		t.Fatalf("logs %q", logs.String())
+	}
+}
+
+// #27808: the entrypoint keeps the ttyd socket's directory 0700 for the hive
+// uid, so nothing the Quorum user must reach may live inside it: Quorum could
+// not read its token file and exited with status 1 on every start. The
+// entrypoint must also provision exactly the paths hive uses.
+func TestQuorumDirsAreOutsideTheTtydSocketDir(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "entrypoint.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(raw)
+	m := regexp.MustCompile(`_ttyd_sock_dir="\$\(dirname "\$\{HIVE_TTYD_SOCKET:-([^}]+)\}"\)"`).FindStringSubmatch(script)
+	if m == nil {
+		t.Fatal("the ttyd socket directory setup moved in entrypoint.sh; update this test")
+	}
+	if !strings.Contains(script, `chmod 700 "$_ttyd_sock_dir"`) {
+		t.Fatal("entrypoint.sh no longer makes the ttyd socket directory 0700; update this test")
+	}
+	sockDir := filepath.Dir(m[1])
+	for _, dir := range []string{quorumRuntimeDir, quorumHomeDir} {
+		if strings.HasPrefix(dir+"/", sockDir+"/") {
+			t.Errorf("%s is inside %s, which only the hive uid can traverse", dir, sockDir)
+		}
+	}
+	if want := "mkdir -p " + quorumRuntimeDir + " " + quorumHomeDir + "\n"; !strings.Contains(script, want) {
+		t.Errorf("entrypoint.sh does not provision the directories hive uses: want %q", want)
 	}
 }

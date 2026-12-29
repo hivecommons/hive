@@ -772,8 +772,8 @@ func TestExecUserRejectsUnprovisionedRuntimeDir(t *testing.T) {
 }
 
 func TestQuorumRunAsWrapsWithSuExecHomeAndUmask(t *testing.T) {
-	got := quorumRunAs([]string{"node", "/quorum.mjs", "serve"}, "hive-hive-quorum:hive-hive-quorum", "/var/run/hive/quorum-home")
-	want := []string{"su-exec", "hive-hive-quorum:hive-hive-quorum", "env", "HOME=/var/run/hive/quorum-home",
+	got := quorumRunAs([]string{"node", "/quorum.mjs", "serve"}, "hive-hive-quorum:hive-hive-quorum", "/var/run/hive-quorum-home")
+	want := []string{"su-exec", "hive-hive-quorum:hive-hive-quorum", "env", "HOME=/var/run/hive-quorum-home",
 		"sh", "-c", `umask 077 && exec "$@"`, "sh", "node", "/quorum.mjs", "serve"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)
@@ -822,5 +822,67 @@ func TestSuperviseExecUserKillsAfterGrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "kill after grace", func() bool { return s.Status().Restarts >= 1 })
+	s.Stop()
+}
+
+// TestSuperviseBeforeStart pins the start gate (#27834): no child runs until
+// BeforeStart returns, an error from it is a retried failed start, and Stop
+// ends a gate that is still waiting.
+func TestSuperviseBeforeStart(t *testing.T) {
+	opts, logs := fastOpts(t, "serve")
+	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	failed := false
+	opts.BeforeStart = func(ctx context.Context) error {
+		if !failed {
+			failed = true
+			return errors.New("not yet")
+		}
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	s, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	<-entered
+	if st := s.Status(); st.Restarts != 1 || !strings.Contains(st.LastErr, "not yet") {
+		t.Fatalf("status = %+v; want the failed gate retried once", st)
+	}
+	if strings.Contains(logs.String(), "quorum child started") {
+		t.Fatal("the child started while the gate was closed")
+	}
+	close(release)
+	waitFor(t, "healthy after the gate", s.Healthy)
+}
+
+func TestStopEndsWaitingBeforeStart(t *testing.T) {
+	opts, _ := fastOpts(t, "serve")
+	entered := make(chan struct{})
+	opts.BeforeStart = func(ctx context.Context) error {
+		close(entered)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	s, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
 	s.Stop()
 }

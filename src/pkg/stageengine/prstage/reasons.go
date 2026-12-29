@@ -54,6 +54,10 @@ const (
 	// AutoMergeReasonSentinelDecision: the PR wears the sentinel alert label
 	// and no person has decided on this head (auto_merge.decision_gate.sentinel).
 	AutoMergeReasonSentinelDecision = "sentinel-decision"
+	// AutoMergeReasonAdoptersDecision: the PR changes an ADOPTERS file and no
+	// person has decided on this head (auto_merge.decision_gate). Who is
+	// listed as an adopter is a person's to say, whoever the author is.
+	AutoMergeReasonAdoptersDecision = "adopters-file-decision"
 	// AutoMergeReasonHumanMergeRequired: the PR's title says breaking
 	// change (⚠️, or an auto_merge.human_merge_title_prefixes prefix) or it
 	// wears an auto_merge.human_merge_labels label; no lane and no merge
@@ -175,7 +179,9 @@ const (
 
 // AutoMergeReasonNativeQueueRejectedRepeatedly: GitHub's merge queue failed
 // the hive's entry for one head with failed_checks more than once on the
-// same base tip. The PR waits at stage 085 so a person sees it; the hive
+// same base tip. The PR waits at stage 085 so a person sees it, or, under
+// decisions.one_rule.mode: enforce, at its fixing stage as red CI
+// (hivecommons/hive#27747). Either way the hive
 // retries the head on a slow backoff (NativeQueueRepeatedRecheckFirst, then
 // NativeQueueRepeatedRecheck), at once when the head or the base tip
 // changes, and at once when a person approves the head after the failure.
@@ -461,7 +467,7 @@ func HumanMergeReason(reason string) string {
 		return HumanMergeReasonTestsRemoved
 	case base == AutoMergeReasonHumanMergePath, base == AutoMergeReasonHumanMergePathEvidence,
 		base == AutoMergeReasonSensitivePathDecision, base == AutoMergeReasonSensitivePathEvidence,
-		base == AutoMergeReasonSentinelDecision:
+		base == AutoMergeReasonSentinelDecision, base == AutoMergeReasonAdoptersDecision:
 		return HumanMergeReasonManualMergePolicy
 	case base == AutoMergeReasonHumanMergeRequired:
 		return HumanMergeReasonBreakingChange

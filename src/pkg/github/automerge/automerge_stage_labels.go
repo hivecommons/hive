@@ -30,6 +30,7 @@ import (
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/cistatus"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/prstatus"
@@ -1658,6 +1659,13 @@ type StageLabelResult struct {
 	ClosedSuperseded int
 }
 
+// oneRuleEnforced reports decisions.one_rule.mode: enforce, as the transport
+// reads it.
+func (c *Engine) oneRuleEnforced() bool {
+	t, ok := c.transport.(interface{ OneRuleMode() string })
+	return ok && t.OneRuleMode() == config.OneRuleModeEnforce
+}
+
 // ApplyStageLabels reconciles the stage/role/author/health labels for every PR
 // observed since the last pass and persists stage timing. It is the single
 // write point for the families; lanes only record.
@@ -1685,6 +1693,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 	now := c.now()
 	var firstErr error
 	var pending []prStagePending
+	oneRule := c.oneRuleEnforced()
 	for _, list := range tracker.drain() {
 		if len(list) == 0 {
 			continue
@@ -1702,6 +1711,11 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 		c.foldHeadApproval(ctx, tracker, list, revokedApprovals, now)
 		c.foldForkGuard(ctx, tracker, store, list, now)
 		c.foldBaseRed(ctx, tracker, list, now)
+		if oneRule {
+			for i := range list {
+				list[i].OneRuleEnforced = true
+			}
+		}
 		verdict, role, obs := resolveStage(list)
 		key := stageKey(obs.Owner, obs.Repo, obs.Number)
 		if policy.HeldWorkflowRuns != nil && obs.HeldWorkflowRuns == nil && obs.HeadSHA != "" &&
@@ -2537,11 +2551,11 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
 				}
 				c.withdrawNudge(ctx, store, key, obs)
-			} else if verdict.Stage == stagelabels.NeedsAuthor && hadPrev && prevRec.Stage == stagelabels.ReviewPending {
-				// A kept task whose PR moved on to 071 ends too: the check
-				// finished and the author owes work. A move straight from
-				// 072 to 071 still reports nothing — the author owes the
-				// work and the nudge stays.
+			} else if verdict.Stage == stagelabels.NeedsAuthor && hadPrev && (prevRec.Stage == stagelabels.ReviewPending || prevRec.Stage == stagelabels.Reviewed) {
+				// A kept task whose PR moved on to 071 ends too, from 050 or
+				// from 060: the check finished and the author owes work. A
+				// move straight from 072 to 071 still reports nothing — the
+				// author owes the work and the nudge stays.
 				c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
 			}
 			// A flag on the record only; the stage written below is unchanged.

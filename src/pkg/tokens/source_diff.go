@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,9 +27,9 @@ import (
 // (CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_DATA_DIR or HOME); see sourceDiffEnv
 // for what each backend gets and where the alignment is best effort. The
 // scanners re-glob the per-agent homes on every scan and agents get fresh
-// homes at launch, so that environment is rebuilt at every run
-// (scanSourceDiff), not frozen at boot: a home created after boot is read by
-// both sides instead of showing up as a current-only delta.
+// homes at launch, so the trees are listed at every run (ccusageTrees), not
+// frozen at boot: a home created after boot is read by both sides instead of
+// showing up as a current-only delta.
 
 // sourceDiffInterval spaces ccusage runs. The collector scans every 30s, but a
 // ccusage run re-reads every transcript, so the report refreshes on a slower
@@ -81,9 +82,24 @@ type BackendSourceDiff struct {
 	DeltaTotal int64             `json:"delta_total"`
 	ByAgent    []SourceDiffEntry `json:"by_agent,omitempty"`
 	ByModel    []SourceDiffEntry `json:"by_model,omitempty"`
-	// Error is set when the ccusage source failed; the totals then carry only
-	// the current side. A failed source is never partial success.
+	// Note explains differences in the inputs to a successful comparison.
+	Note string `json:"note,omitempty"`
+	// Error is set when the comparison failed; only the current side is known.
 	Error string `json:"error,omitempty"`
+}
+
+// MarshalJSON keeps an unavailable comparison distinct from a measured zero
+// on both the diagnostics and cost endpoints.
+func (d BackendSourceDiff) MarshalJSON() ([]byte, error) {
+	if d.Error != "" {
+		return json.Marshal(struct {
+			Backend string           `json:"backend"`
+			Current SourceDiffTotals `json:"current"`
+			Error   string           `json:"error"`
+		}{Backend: d.Backend, Current: d.Current, Error: d.Error})
+	}
+	type report BackendSourceDiff
+	return json.Marshal(report(d))
 }
 
 // SourceDiffReport is the operator-visible parallel-run report.
@@ -94,6 +110,9 @@ type SourceDiffReport struct {
 	ReportOnly      bool                `json:"report_only"`
 	GeneratedAtMs   int64               `json:"generated_at_ms"`
 	Backends        []BackendSourceDiff `json:"backends"`
+	// TreeRuns says, per backend, which session trees ccusage read, which
+	// failed and why, and whether the comparison is complete.
+	TreeRuns []SourceDiffTreeRun `json:"tree_runs"`
 }
 
 // sourceDiffState holds the parallel run's configuration and last report.
@@ -107,6 +126,11 @@ type sourceDiffState struct {
 	// generation counts SetSourceDiff calls. A run stores its report only if
 	// the settings it started under are still the ones in force.
 	generation uint64
+	// treeSessions is how many sessions Hive's scanners last found per tree
+	// (recordTreeSessions).
+	treeSessions map[string]int
+	// passBudget overrides sourceDiffPassBudget in tests.
+	passBudget time.Duration
 }
 
 // SetSourceDiff applies tokens.source to the report-only parallel run. A mode
@@ -186,7 +210,8 @@ func (c *Collector) SourceDiffEnabled() bool {
 //
 // HOME always names the shared home the session trees live under, never the
 // process's own. An empty list leaves the variable unset, so ccusage keeps
-// its HOME-default discovery under that shared home.
+// its HOME-default discovery under that shared home. SetSourceDiff uses it
+// to validate the layout; each run narrows it to one tree (ccusageTrees).
 func (c *Collector) sourceDiffEnv(backend string) ([]string, error) {
 	env := []string{"HOME=" + c.sourceDiffHome(), "NO_COLOR=1"}
 	switch backend {
@@ -302,6 +327,10 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 	sources := c.diff.sources
 	generation := c.diff.generation
 	c.diff.mu.Unlock()
+	// Per-agent trees are private to their agent's user, so ccusage runs tree
+	// by tree, each as its owner (ccusage_owner_run.go).
+	pass, sources, cancel := c.startPass(sources, settings.Timeout, generation)
+	defer cancel()
 
 	rep := &SourceDiffReport{
 		Mode:            settings.Mode,
@@ -320,13 +349,13 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 			cur = &AggregateSummary{}
 		}
 		bd := BackendSourceDiff{Backend: name, Current: diffTotals(cur)}
-		cc, err := c.scanSourceDiff(name, sources[name])
+		cc, err := c.scanSourceDiff(name, sources[name], cur)
 		if err != nil {
 			bd.Error = err.Error()
 			c.logger.Warn("ccusage parallel-run failed", "backend", name, "error", err)
 		} else {
-			if cc == nil {
-				cc = &AggregateSummary{}
+			if name == sourceCopilot {
+				bd.Note = "ccusage reads Copilot OTEL exports under the shared home. Hive reads session-state and captured usage."
 			}
 			bd.CCUsage = diffTotals(cc)
 			bd.DeltaTotal = bd.CCUsage.Total - bd.Current.Total
@@ -335,6 +364,7 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 		}
 		rep.Backends = append(rep.Backends, bd)
 	}
+	rep.TreeRuns = pass.runs
 	rep.GeneratedAtMs = time.Now().UnixMilli()
 
 	c.diff.mu.Lock()
@@ -349,26 +379,27 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 	c.diff.mu.Unlock()
 }
 
-// sourceEnvSetter is a Source whose subprocess environment can be replaced
-// between scans; the ccusage source implements it.
-type sourceEnvSetter interface {
-	setEnv(env []string)
-}
-
-// scanSourceDiff scans one parallel-run source, first re-deriving its
-// environment from the session trees present now, so per-agent homes created
-// after SetSourceDiff are covered by the ccusage side too. Only the parallel
-// run scans these sources, one run at a time (diff.running), so updating the
-// env here does not race a scan.
-func (c *Collector) scanSourceDiff(name string, src Source) (*AggregateSummary, error) {
-	if es, ok := src.(sourceEnvSetter); ok {
-		env, err := c.sourceDiffEnv(name)
-		if err != nil {
-			return nil, err
-		}
-		es.setEnv(env)
+// scanSourceDiff scans one parallel-run source and refuses an empty result
+// for a backend with recorded usage.
+func (c *Collector) scanSourceDiff(name string, src Source, current *AggregateSummary) (*AggregateSummary, error) {
+	cc, err := src.Scan()
+	if err != nil {
+		return nil, err
 	}
-	return src.Scan()
+	if cc == nil {
+		cc = &AggregateSummary{}
+	}
+	// A valid empty session array on an active backend can mean that
+	// ccusage saw none of Hive's inputs. Keep genuine idle runs comparable.
+	if current.TotalTokens > 0 && cc.SessionCount == 0 {
+		switch name {
+		case sourceClaude:
+			return nil, fmt.Errorf("ccusage claude: no sessions returned for %d Hive session rows with usage; check transcript access", current.SessionCount)
+		case sourceCopilot:
+			return nil, fmt.Errorf("ccusage copilot: no sessions returned from Copilot OTEL exports for %d Hive session rows with usage; Hive reads session-state and captured usage", current.SessionCount)
+		}
+	}
+	return cc, nil
 }
 
 // currentByBackend splits the collector's aggregate into one aggregate per

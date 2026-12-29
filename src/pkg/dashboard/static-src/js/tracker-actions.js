@@ -46,7 +46,7 @@
       // Both decision ids are the one adopt offer; they share the one word
       // (tracker-words.js) so the button, menu and chip never disagree.
       'decide:adopt': STAGE_TRACKER_ADOPT_LABEL,
-      'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…',
+      'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…', 'decide:allow-ci': 'Allow CI to run',
       'decide:adopt-now': STAGE_TRACKER_ADOPT_LABEL, 'decide:reroute': 'Reroute to another clanker',
       'decide:release-queue': 'Release to the fix queue (any lane may take it)',
       hold: 'Hold', release: 'Release hold', retry: 'Refresh from GitHub', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
@@ -1180,11 +1180,11 @@
     }
     function stageTrackerMenuFocus(menu, dir, from) {
       const items = stageTrackerMenuItems(menu).filter(b => b.getAttribute('aria-disabled') !== 'true');
-      if (!items.length) { menu.focus(); return; }
+      if (!items.length) { menu.focus({ preventScroll: true }); return; }
       let i = items.indexOf(from);
       if (dir === 'first') i = 0; else if (dir === 'last') i = items.length - 1;
       else i = (i + dir + items.length) % items.length;
-      items[i].focus();
+      items[i].focus({ preventScroll: true });
     }
     // While the context menu is open every row shows its gutter at full
     // emphasis (the CSS keys on .ham-menu-open on the panel), so the row
@@ -1204,7 +1204,7 @@
       window.removeEventListener('scroll', m.onAway, true);
       const host = m.host || m.el;
       if (host.hiveDialogClose) host.hiveDialogClose(); else if (host.parentNode) host.parentNode.removeChild(host);
-      if (refocus && m.restore && typeof m.restore.focus === 'function' && document.contains(m.restore)) m.restore.focus();
+      if (refocus && m.restore && typeof m.restore.focus === 'function' && document.contains(m.restore)) m.restore.focus({ preventScroll: true });
     }
     // The phone tier of the dashboard's .modal-sheet (responsive.css): on a
     // phone the row menu and the Merged / queue popovers open as full-screen
@@ -1336,7 +1336,7 @@
           case 'Home': e.preventDefault(); stageTrackerMenuFocus(el, 'first'); break;
           case 'End': e.preventDefault(); stageTrackerMenuFocus(el, 'last'); break;
           case 'ArrowRight': if (b && b.getAttribute('aria-haspopup') === 'menu' && b.getAttribute('aria-disabled') !== 'true') { e.preventDefault(); b.setAttribute('aria-expanded', 'true'); stageTrackerMenuFocus(el, 1, b); } break;
-          case 'ArrowLeft': { const sub = b && b.closest('.ham-submenu'); if (sub && sub.previousElementSibling) { e.preventDefault(); sub.previousElementSibling.setAttribute('aria-expanded', 'false'); sub.previousElementSibling.focus(); } break; }
+          case 'ArrowLeft': { const sub = b && b.closest('.ham-submenu'); if (sub && sub.previousElementSibling) { e.preventDefault(); sub.previousElementSibling.setAttribute('aria-expanded', 'false'); sub.previousElementSibling.focus({ preventScroll: true }); } break; }
           case 'Tab': if (!sheet) stageTrackerCloseMenu(true); break;
         }
       };
@@ -1606,7 +1606,7 @@
       const sinceMs = Date.parse(d.since || item.stage_since || '');
       if (d.asked_by || !isNaN(sinceMs)) facts.push(['Asked by', (d.asked_by || 'the hive') + (!isNaN(sinceMs) ? ' · ' + agentNowAgo(nowMs - sinceMs) : '')]);
       for (const x of [d.blocker, d.detail, tip]) if (x) facts.push(['Policy', x]);
-      const detailsHtml = `<details class="ham-decision-details"><summary>Details</summary><dl class="ham-decision-facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></details>`;
+      const detailsHtml = `<details class="ham-decision-details" data-keep="${esc('decision:' + (item.repo || '') + '#' + (Number(item.number) || 0))}"><summary>Details</summary><dl class="ham-decision-facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl></details>`;
       const whyOne = typeof stageTrackerPopWhySentence === 'function' ? stageTrackerPopWhySentence(why) : why;
       const ref = stageTrackerRefOf(item);
       // The one recommended action: the first the viewer may take, else the
@@ -1673,7 +1673,7 @@
       // preview, showing through the phone's full-screen sheet.
       if (refocus && trig && typeof trig.focus === 'function') {
         trig._hamDecisionRefocus = true;
-        try { trig.focus(); } finally { trig._hamDecisionRefocus = false; }
+        try { trig.focus({ preventScroll: true }); } finally { trig._hamDecisionRefocus = false; }
       }
     }
     function stageTrackerDecisionTrigger(key) {
@@ -1965,7 +1965,7 @@
       if (id.indexOf('decide:') === 0) {
         const body = { decision: id.slice('decide:'.length), comment: payload.comment || '', type };
         if (payload.supersededBy) body.superseded_by = payload.supersededBy;
-        if (id === 'decide:merge-now' && item.head) body.head = String(item.head);
+        if ((id === 'decide:merge-now' || id === 'decide:allow-ci') && item.head) body.head = String(item.head);
         if (payload.chosen) body.chosen = payload.chosen;
         return { url: '/api/repos/' + seg + '/items/' + n + '/decision', body };
       }
@@ -2500,6 +2500,7 @@
         // shown: a batch preview would have to name which face belongs to
         // which item, and the dialog's subject is the batch, not one PR.
         clankers: plans.length === 1 ? stageTrackerPlanClankers(plans[0]) : [],
+        opened: (plans.length === 1 && plans[0].opened) || null,
         rails: STAGE_TRACKER_PLAN_RAILS,
         mergeable,
         mergeWhy: mergeable ? '' : (stageTrackerDelegatePlanMergeReason(plans) || STAGE_TRACKER_PLAN_MERGE_WHY),
@@ -2546,8 +2547,8 @@
         .concat(['<p class="ham-plan-rails">' + esc(view.rails) + '</p>']);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(view.title) + '</div>'
         + '<div class="ham-plan-subject" title="' + esc(view.subject) + '">' + esc(view.subject) + '</div>'
-        + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + '</div>'
-        + '<details class="ham-plan-details"><summary>Details</summary>' + details.join('') + '</details>'
+        + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + (typeof stageTrackerProvenanceOpenedHtml === 'function' ? stageTrackerProvenanceOpenedHtml(view.opened, Date.now()) : '') + '</div>'
+        + '<details class="ham-plan-details" data-keep="decision-plan"><summary>Details</summary>' + details.join('') + '</details>'
         + '<div class="hive-dialog-buttons">'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
         + (view.showMerge ? '<button type="button" class="hv-btn btn-secondary hive-dialog-btn ham-plan-merge"' + (view.mergeable ? '' : ' aria-disabled="true" disabled title="' + esc(view.mergeWhy) + '"') + '>' + esc(view.mergeLabel || STAGE_TRACKER_PLAN_BUTTON_MERGE) + '</button>' : '')
@@ -2883,7 +2884,7 @@
             // Retry takes focus when it is offered; else Cancel, the one
             // button left that does anything.
             const retry = content.querySelector('.ham-plan-retry') || overlay.querySelector('.cancel');
-            if (retry) retry.focus();
+            if (retry) retry.focus({ preventScroll: true });
             return;
           }
           view = result.view;
@@ -2898,7 +2899,7 @@
           primary.classList.toggle('btn-primary', !view.danger);
           primary.disabled = false;
           primary.removeAttribute('aria-disabled');
-          primary.focus();
+          primary.focus({ preventScroll: true });
         }
         run();
       });
@@ -3040,6 +3041,8 @@
           }
           return (await stageTrackerAsk(id, 'confirm', { title: 'Merge PR…', message: preface + 'Merge ' + refs + ' into ' + base + ' now, credited to ' + who + '? Hive left this merge to a person; this is you taking that call yourself instead of letting hive merge on its next tick. The version you see is the one that merges: if its head changed, or its checks could not be read, never ran, or are still running or failed (the DCO sign-off included), nothing is merged and you are told why.' + stageTrackerDCOCaveat(items), confirmLabel: 'Merge now', danger: true })) ? {} : null;
         }
+        case 'decide:allow-ci':
+          return (await stageTrackerAsk(id, 'confirm', { title: 'Allow CI to run', message: preface + 'Allow GitHub to run the checks of ' + refs + ' as ' + who + '? The runs execute the code of the commit you see here' + items.map(it => it.simple && it.simple.facts ? '. ' + it.simple.facts : '').join('') + ' Nothing is approved or merged; if a new commit was pushed since, nothing runs and you are told.', confirmLabel: 'Allow CI to run' })) ? {} : null;
         case 'decide:queue-merge':
           return (await stageTrackerAsk(id, 'confirm', { title: 'Approve and let hive merge', message: preface + 'Approve ' + refs + ' as ' + who + '? Your approval stands in for the author\'s trust on this version: hive merges it as-is through its own App on the next tick once CI is green, and will not adopt or re-author it.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve' })) ? {} : null;
         case 'decide:adopt': {
@@ -3101,10 +3104,11 @@
       const tail = authorOnline ? ' The author\'s clanker is online: the adoption comment tells it, politely, that the maintainer took the PR over.' : '';
       return { title: STAGE_TRACKER_ADOPT_LABEL, message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: STAGE_TRACKER_ADOPT_LABEL, danger: true };
     }
+    // Pure: the Reroute confirm. Logins carry no at sign (hivecommons/hive#27736).
     function stageTrackerRerouteConfirm(refs, who, target, tk) {
       const any = !target || target === STAGE_TRACKER_REROUTE_ANY;
-      const toWho = any ? 'any available clanker' : '@' + target + '\'s clanker';
-      const author = tk && tk.author ? '@' + tk.author : 'the author';
+      const toWho = any ? 'any available clanker' : target + '\'s clanker';
+      const author = tk && tk.author ? String(tk.author).replace(/^@/, '') : 'the author';
       return { title: stageTrackerActionLabel('decide:reroute'), message: 'Hand the reviewer\'s requested changes on ' + refs + ' to ' + toWho + ' as ' + who + '? ' + author + ' is told by comment; the target fixes the PR or opens a replacement carrying ' + author + '\'s commits and sign-off. If nobody picks it up within the pickup window the hive falls back to Adopt now.', confirmLabel: 'Reroute' };
     }
     // Pure: a reroute target is "any" or a clanker the row lists as online.
@@ -3112,7 +3116,7 @@
       const t = String(v || '').replace(/^@/, '').trim();
       if (!t || t === STAGE_TRACKER_REROUTE_ANY) return true;
       const list = tk && Array.isArray(tk.clankers) ? tk.clankers : [];
-      return list.some(c => String(c.login || '').toLowerCase() === t.toLowerCase()) ? true : '@' + t + ' is not online now — pick a listed clanker or "any"';
+      return list.some(c => String(c.login || '').toLowerCase() === t.toLowerCase()) ? true : t + ' is not online now — pick a listed clanker or "any"';
     }
     /* Every menu item goes through runRowAction(action, row): it asks what
        the action needs (in-app dialogs, each skippable per action), marks
@@ -3176,13 +3180,13 @@
       'hold': 'Holding…', 'release': 'Releasing hold…', 'watch': 'Watching…', 'unwatch': 'Unwatching…', 'sha-waive': 'Waiving SHA requirement…', 'sha-restore': 'Restoring SHA requirement…', 'retry': 'Re-evaluating…', 'wf-dispatch': 'Sending to the agent…', 'needs-human': 'Marking needs-human…', 'accept-triage': 'Accepting triage…', 'claim:release': 'Releasing claim…',
       'blocker:handoff': 'Handing to workflows lane…', 'blocker:recheck': 'Checking App permissions…', 'blocker:close-partial': 'Closing as partial…',
       'decide:delegate': 'Hive deciding…', 'decide:delegate:preview': 'Asking the hive…', 'decide:delegate-all': 'Hive deciding each PR…', 'decide:delegate:rerun': 'Hive deciding again…', 'decide:approve': 'Approving…', 'decide:direction': 'Recording direction…', 'decide:close-superseded': 'Closing…', 'decide:close-wontfix': 'Closing…', 'decide:close-read': 'Closing…', 'decide:close-deferred': 'Closing…', 'decide:close-issue': 'Closing…', 'decide:release-filed-for-help': 'Handing back to its filer…', 'decide:give-back-to-agents': 'Giving it back to agents…',
-      'decide:merge-now': 'Merging…', 'decide:queue-merge': 'Recording approval…',
+      'decide:merge-now': 'Merging…', 'decide:queue-merge': 'Recording approval…', 'decide:allow-ci': 'Allowing CI…',
       'decide:adopt': 'Adopting…', 'decide:adopt-now': 'Adopting now…', 'decide:reroute': 'Rerouting…', 'decide:release-queue': 'Releasing to the queue…',
       'gate:decide': 'Sending your decision…', 'gate:request-changes': 'Requesting changes…', 'gate:confirm-sentinel': 'Confirming safe…',
     };
     const STAGE_TRACKER_ACTION_WORDS = {
       adopted: 'adopted', approved: 'approved', dispatched: 'sent to its agent', recommended: 'recommendation only', closed: 'closed', directed: 'direction recorded', refused: 'refused', 'decided-each': 'decided per PR',
-      merged: 'merged', 'queued-for-merge': 'queued for merge — hive merges it on its next pass once CI is green', [STAGE_TRACKER_ACTION_REBASE_QUEUED]: 'rebase queued, merge to follow',
+      'ci-allowed': 'CI allowed to run', merged: 'merged', 'queued-for-merge': 'queued for merge — hive merges it on its next pass once CI is green', [STAGE_TRACKER_ACTION_REBASE_QUEUED]: 'rebase queued, merge to follow',
       held: 'held', released: 'hold released', watched: 'watching', unwatched: 'no longer watching', 'released-to-queue': 'released to the fix queue (unclaimed)', 'sha-waived': 'SHA requirement waived', 'sha-restored': 'SHA requirement restored', 'sentinel-confirmed': 'sentinel confirmed safe', rescanned: 'rescanned', 'triage-accepted': 'triage accepted', 'needs-human': 'marked needs-human', rerouted: 'rerouted', 'given-back-to-agents': 'given back to agents', [STAGE_TRACKER_ACTION_NOOP]: 'no change',
       [STAGE_TRACKER_ACTION_NO_EFFECT]: 'no effect yet', 'released-to-filer': 'released to its filer',
     };
@@ -3196,7 +3200,7 @@
     }
     // The ledger name of a row action id (the inverse of the badge's
     // STAGE_TRACKER_ACTED_OPTION_ID), for a failure noted on the client.
-    const STAGE_TRACKER_ACTION_LEDGER_NAME = { 'decide:delegate': 'let-hive-decide', 'decide:approve': 'approve', 'decide:direction': 'give-direction', 'decide:close-superseded': 'close-superseded', 'decide:close-wontfix': 'wontfix', 'decide:close-deferred': 'wontfix', 'decide:close-read': 'close-read', 'decide:close-issue': 'close-issue', 'decide:release-filed-for-help': 'release-filed-for-help', 'decide:give-back-to-agents': 'give-back-to-agents', 'accept-triage': 'accept-triage', hold: 'hold', release: 'release', watch: 'watch', unwatch: 'unwatch', 'needs-human': 'mark-needs-human', 'decide:merge-now': 'merge-now', 'decide:queue-merge': 'queue-merge', 'decide:adopt': 'adopt', 'decide:adopt-now': 'adopt-now', 'decide:reroute': 'reroute', 'decide:release-queue': 'release-queue', 'gate:decide': 'give-direction', 'gate:request-changes': 'give-direction', 'gate:confirm-sentinel': 'confirm-sentinel' };
+    const STAGE_TRACKER_ACTION_LEDGER_NAME = { 'decide:delegate': 'let-hive-decide', 'decide:approve': 'approve', 'decide:direction': 'give-direction', 'decide:close-superseded': 'close-superseded', 'decide:close-wontfix': 'wontfix', 'decide:close-deferred': 'wontfix', 'decide:close-read': 'close-read', 'decide:close-issue': 'close-issue', 'decide:release-filed-for-help': 'release-filed-for-help', 'decide:give-back-to-agents': 'give-back-to-agents', 'accept-triage': 'accept-triage', hold: 'hold', release: 'release', watch: 'watch', unwatch: 'unwatch', 'needs-human': 'mark-needs-human', 'decide:merge-now': 'merge-now', 'decide:queue-merge': 'queue-merge', 'decide:allow-ci': 'allow-ci', 'decide:adopt': 'adopt', 'decide:adopt-now': 'adopt-now', 'decide:reroute': 'reroute', 'decide:release-queue': 'release-queue', 'gate:decide': 'give-direction', 'gate:request-changes': 'give-direction', 'gate:confirm-sentinel': 'confirm-sentinel' };
     // A failed or refused action is noted on the row at once, so the
     // history badge turns red and its hover's first line names the reason
     // — the server's ledger only sees 5xx and refused answers, and a

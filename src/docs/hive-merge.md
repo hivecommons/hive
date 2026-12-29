@@ -578,7 +578,12 @@ merger, trusted)` or `contributor-lane:soaking, 27m0s remaining`), and is audite
 as `merge_request_refused`. An agent cannot use the relay to land a contributor
 PR the lane would not merge; the lane still merges it on its own tick once the
 gates clear. PRs by the hive App, a trusted bot or a trusted author keep the relay's
-existing checks, plus one: where `auto_merge.require_current_base` is on, a
+existing checks, plus the sweep's linked-issue gate and
+`auto_merge.decision_gate`: while an issue the PR closes is parked or on hold, or
+the head owes a decision on a credential path, a sentinel alert or an ADOPTERS
+file, the request is refused with that reason, whether or not the PR wears a
+stage label yet, and the PR leaves `merge-eligible.json`. An issue or file list that cannot be read is
+retried and never merged on. Where `auto_merge.require_current_base` is on, a
 head that does not contain the current base is refused as `behind`. The sweep
 updates that branch where it can and merges it once CI passes on the new head;
 a branch it cannot update (Renovate, or a fork without maintainer edits) waits
@@ -1763,7 +1768,7 @@ later passes it. Its priority class does not count while that lasts, so two
 priority items cannot keep the slot between them; a priority item that has not
 yielded still leads. A new head clears that. The order among
 ready members is one comparator (`preparationTicketLess` in
-`automerge_merge_train_front.go`), the priority class first, then the oldest
+`automerge_merge_train_front.go`), the priority class first, then the one ready longest at its current head, then the oldest
 pull request, then arrival, then the lowest number. The priority class is
 one call site, `mergeTrainPriorityClass`: a pull request that is a priority
 item under `hub.priority_items` (starred by a user whose role counts,
@@ -1853,16 +1858,20 @@ base touches no file the pull request changes, and the INFO line `automerge
 head treated as current` carries `reason="behind only by commits touching no
 file the pull request changes"`. It never applies where GitHub requires
 up-to-date branches or the repository is listed in
-`auto_merge.require_current_base`, never past 10 base commits behind, and
-never when the base delta touches a build or dependency file (`go.mod`,
-`package.json`, a workflow, a Dockerfile, a Makefile and the like). It fails
-closed exactly like the changelog-only rule below. What turning it on
+`auto_merge.require_current_base`, never past
+`auto_merge.merge_train.skip_disjoint_max_base_commits` base commits behind
+(default `10`; merge and release commits count too), and never when the base
+delta touches a build or dependency file (`go.mod`, `package.json`, a
+workflow, a Dockerfile, a Makefile and the like). It fails closed exactly like the changelog-only rule below. What turning it on
 risks: two pull requests that touch different files can still break each
 other (a renamed function, a changed interface, a package or dependency one
 of them relies on), and comparing file names does not see that coupling. The
 pull request then merges on a base it was never tested against, and the
 break shows only in CI on the base after the merge, for every open pull
-request. It is the risk GitHub accepts on any base that does not require
+request. Raising `skip_disjoint_max_base_commits` lets the skip keep up with
+a base that gains more than 10 commits in one CI run, and widens that risk:
+the further the base has moved, the more untested combinations a merge can
+carry. It is the risk GitHub accepts on any base that does not require
 up-to-date branches.
 
 What is not merged yet: the ready members of overlapping pull requests (the
@@ -1983,9 +1992,12 @@ keep the front from being refreshed over and over
 - *The owner waits for a busy destination guard.* The guard that serializes
   final admission per destination is a try-lock: a PR evaluated while another
   lane holds it is skipped with `base-refresh:merge-guard`. For the
-  refresh owner that skip cost a whole pass, so the owner alone retries
+  refresh owner that skip cost a whole pass, so the owner retries
   every 250 ms for up to 20 seconds; it reads nothing about the PR until it
-  holds the guard. Every other PR still fails at once. If the guard stays
+  holds the guard. Every other PR of a lane pass waits too, for up to 5
+  seconds each and 30 seconds over the whole pass; past either bound it is
+  skipped as before. The PR is read again under the guard, so nothing read
+  before the wait admits it. If the guard stays
   busy the owner is skipped as before and INFO `automerge base preparation
   owner lost its turn to the destination guard` is written every time (the
   lane's own skip line is logged once per PR and then drops to DEBUG).
@@ -2555,13 +2567,13 @@ names the pull requests it overlaps with and at which level — each with
 estimate — its position in its train, the members ahead whose merge will
 (`rebase_after`) or may (`may_rebase_after`) force it to rebase, and the
 members behind that its own merge will force to rebase (`forces_rebase_of`). `note` says the same in one
-line: "overlaps #12, #15; position 2 of 3 in merge train v6#12; merging #12
+line: "overlaps #12, #15; in an overlap group of 3 PRs; merging #12
 will require this PR to rebase". The Activity Monitor draws it: a muted chip
-on the PR row (**head train · 2nd of 3**) whose hover is the note, and the
-per-train **PR overlap report** rail with the members in order, their
-heads, the rebases sibling merges caused, the time since the first head, the
-consolidation signal and the merged comparison
-([#26260](https://github.com/hivecommons/hive/issues/26260)).
+on the PR row (**overlap group · 3 PRs**) whose hover is the note
+([#26260](https://github.com/hivecommons/hive/issues/26260)). Which pull
+requests travel together, in what order and on which shared files, is on the
+merge train header only
+([#27841](https://github.com/hivecommons/hive/issues/27841)).
 
 **Measuring a train.** The comparison counts, per pull request, the heads the
 hive has listed for it (`heads`), how many of those followed the merge of a

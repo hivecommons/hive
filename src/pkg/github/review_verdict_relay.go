@@ -762,6 +762,12 @@ func (c *Client) prepareOneVerdict(ctx context.Context, req ReviewRequest, repor
 		}
 		return report, "", auth, false
 	}
+	// Checklist answers must name the head they checked. Without it, drop
+	// the answers and keep the points outstanding: an empty checklist reads
+	// as never asked and orders another full review every cycle.
+	if !review.SameHeadSHA(report.HeadSHA, auth.HeadSHA) {
+		report.RequestedChanges = nil
+	}
 	// A dispatched verdict is stored under the head its dispatch record names,
 	// whatever the reviewer wrote: the match above already proved the two
 	// agree (or that the reviewer's value names no revision at all), and a
@@ -859,6 +865,13 @@ func (c *Client) prepareOneVerdict(ctx context.Context, req ReviewRequest, repor
 	// count it (verdictAuthorization.DispatchedAt), never the reviewer's own
 	// value. received_at is the relay's too: stamped as the file is written
 	// (writeOneVerdict), so whatever the reviewer put there is dropped.
+	// Only the assigned reviewer on the exact dispatched head can answer.
+	// Combined kicks return the checklist on one perspective only.
+	if auth.DispatchedAt.IsZero() || auth.HeadMove != nil {
+		report.RequestedChanges = nil
+	} else {
+		report.RequestedChanges = auth.RequestedChanges.Bind(report.RequestedChanges)
+	}
 	report.DispatchedAt = auth.DispatchedAt
 	report.ReceivedAt = time.Time{}
 
@@ -886,12 +899,13 @@ func (c *Client) prepareOneVerdict(ctx context.Context, req ReviewRequest, repor
 // advisory admission (no dispatch row) carries only what the report itself
 // claimed, and no review head.
 type verdictAuthorization struct {
-	OK           bool
-	Reason       string
-	HeadSHA      string
-	BodyDigest   string
-	HiveAuthored bool
-	ReviewHead   string
+	RequestedChanges review.RequestedChanges
+	OK               bool
+	Reason           string
+	HeadSHA          string
+	BodyDigest       string
+	HiveAuthored     bool
+	ReviewHead       string
 	// Dispatched marks a verdict bound to a dispatch record (pending or
 	// recent) rather than admitted as advisory. Only a dispatched verdict
 	// takes its head SHA and body digest from the record.
@@ -982,7 +996,7 @@ func (c *Client) verdictDispatchAuthorizedFor(ctx context.Context, report review
 		if (tier == rowTierExact || tier == rowTierHeadMove) && review.PendingDelivered(state, p) {
 			dispatchedAt = p.Dispatched
 		}
-		consider(tier, verdictAuthorization{OK: true, Dispatched: true, HeadSHA: p.HeadSHA, BodyDigest: p.BodyDigest, HiveAuthored: dispatchRecordHiveAuthored(p.AuthorAgent, p.HiveAuthored), ReviewHead: strings.TrimSpace(p.Head), Decided: p.Decision, HeadMove: move, DispatchedAt: dispatchedAt})
+		consider(tier, verdictAuthorization{OK: true, Dispatched: true, HeadSHA: p.HeadSHA, BodyDigest: p.BodyDigest, HiveAuthored: dispatchRecordHiveAuthored(p.AuthorAgent, p.HiveAuthored), ReviewHead: strings.TrimSpace(p.Head), Decided: p.Decision, HeadMove: move, DispatchedAt: dispatchedAt, RequestedChanges: p.RequestedChanges})
 	}
 	if bestTier < 0 {
 		cutoff := now.Add(-review.RecentDispatchTTL)
@@ -1001,7 +1015,7 @@ func (c *Client) verdictDispatchAuthorizedFor(ctx context.Context, report review
 			if tier == rowTierExact || tier == rowTierHeadMove {
 				dispatchedAt = review.RecentDispatchedAt(r)
 			}
-			consider(tier, verdictAuthorization{OK: true, Dispatched: true, HeadSHA: r.HeadSHA, BodyDigest: r.BodyDigest, HiveAuthored: dispatchRecordHiveAuthored(r.AuthorAgent, r.HiveAuthored), ReviewHead: strings.TrimSpace(r.Head), Decided: r.Decision, HeadMove: move, DispatchedAt: dispatchedAt})
+			consider(tier, verdictAuthorization{OK: true, Dispatched: true, HeadSHA: r.HeadSHA, BodyDigest: r.BodyDigest, HiveAuthored: dispatchRecordHiveAuthored(r.AuthorAgent, r.HiveAuthored), ReviewHead: strings.TrimSpace(r.Head), Decided: r.Decision, HeadMove: move, DispatchedAt: dispatchedAt, RequestedChanges: r.RequestedChanges})
 		}
 	}
 	if bestTier >= 0 {

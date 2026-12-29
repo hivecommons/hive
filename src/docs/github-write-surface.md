@@ -291,6 +291,7 @@ writes no entry.
 | Pinned advisory issue, advisory comments | `advisory.go` | yes (`hive_issue_created`, `advisory_commented`) | yes |
 | Auto-merge self-approval | `client.go` (`QueuePRAutoMerge`) | yes (`agent_pr_reviewed`, agent `governor`) | yes |
 | Auto-merge sweep merges | `pkg/github/automerge/automerge_sweep.go` | yes (`pr_merged`, `automerge-sweep-merged`) | yes |
+| Checked maintainer change request ([#27694](https://github.com/hivecommons/hive/issues/27694)) | `PUT /repos/{owner}/{repo}/pulls/{number}/reviews/{review_id}/dismissals` in `requested_changes.go` after a complete review of a trusted author's newer head. Requires `decisions.one_rule.mode: enforce`, `decisions.one_rule.dismiss_stale_change_request: true` and the `dismiss_stale_review` writeback gate. | yes (`pr_review_dismissed`, with `reviewer`, `review_id`, `head`, `reason`) | yes |
 | Auto-merge request-changes clear (dismisses the hive's own change request, reviewer App or author App, after a trusted approval of the current head, `review_event: request_changes` repos only; runs on its own loop when no lane is on) | `pkg/github/automerge/automerge_request_changes_clear.go` | yes (`pr_review_dismissed`, with `review_id`, `head`, `approver`) | yes |
 | Attribution trailer reconcile | `attribution.go` (`ReconcilePRAttribution`) | yes (`pr_attribution_reconciled`) | yes |
 | Task-list sweep closes | `task_list_sweep.go` | yes (`task-list-sweep-closed`) | yes |

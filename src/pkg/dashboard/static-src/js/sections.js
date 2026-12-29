@@ -1412,6 +1412,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       navPeekRestore('agents-section', { instant: true });
       const expanded = navPeekExpand('agents-section');
       if (!expanded && isSectionCollapsed('agents-section')) toggleSection('agents-section', { collapsed: false, persist: false, navPeek: true });
+      if (typeof sectionToTop === 'function') sectionToTop(document.getElementById('agents-section'));
       ocAfterNavLayoutSettles(['agents-section'], function() { ocScrollSectionIntoView('agents-section'); });
     }
     function agentsCollapsedTilesHtml(agents, nowMs, governor) {
@@ -1597,7 +1598,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return min != null && dashboardAcmmLevel() >= min;
     }
     /** Check whether a dashboard section is collapsed: explicit localStorage choice first, then the default. */
-    function isSectionCollapsed(sectionId) {
+    // One section at a time (js/one-section.js): a section on screen is always
+    // open. What the viewer folded on the long page stays stored for it.
+    function sectionStaysOpen(sectionId) {
+      if (!(typeof oneSectionActive === 'function' && oneSectionActive())) return false;
+      const section = document.getElementById(dashboardAliasSectionId(sectionId));
+      return !!section && (section.hasAttribute('data-dashboard-section') || Object.prototype.hasOwnProperty.call(ONE_SECTION_PARTS, section.id));
+    }
+    // stored: what the viewer has stored, whatever layout is on screen.
+    function isSectionCollapsed(sectionId, stored) {
+      if (!stored && typeof sectionStaysOpen === 'function' && sectionStaysOpen(sectionId)) return false;
       sectionId = dashboardAliasSectionId(sectionId);
       if (sectionId === 'cost-panel' && localStorage.getItem('hive-cost-collapsed') === '1') return true;
       if (sectionId === 'advisory-digest-section' && localStorage.getItem('hive-collapse-advisory-digest-main') === 'true') return true;
@@ -1711,6 +1721,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       } else if (maybeSectionId && typeof maybeSectionId === 'object') {
         options = maybeSectionId;
       }
+      if (typeof sectionStaysOpen === 'function' && sectionStaysOpen(sectionId)) { applySectionCollapse(sectionId); return; }
       const section = document.getElementById(sectionId);
       const wasNavPeek = section && section.getAttribute('data-nav-peek') === '1';
       let collapsed;

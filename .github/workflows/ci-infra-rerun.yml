@@ -10,10 +10,17 @@ name: CI infra rerun
 # .github/scripts/test-ci-infra.py:
 #   - only attempt 1 of a run is ever rerun, and only while it is still the
 #     latest attempt: an automatic rerun can never loop;
-#   - never when any failed job is a `code` failure;
+#   - never when any failed job is a `code` failure, except as below;
 #   - never for a run whose head is a fork.
 # Set the repository variable HIVE_CI_INFRA_RERUN=off to keep classifying
 # (and feeding ci-infra-rate.yml) without rerunning anything.
+#
+# Flaky tests (#27894): a workflow that runs tests (FLAKE_RERUN_WORKFLOWS in
+# the script) also gets that one rerun when a job failed in code, if the run is
+# a `pull_request` run on the current head of an open pull request. A flake then
+# clears itself before anybody is asked to look; a real failure costs one extra
+# run of the failed jobs. Lint, build and scan workflows are left out: they
+# fail the same way twice. HIVE_CI_FLAKE_RERUN=off turns only this part off.
 #
 # Runs on a GitHub-hosted runner on purpose: the self-hosted pool is the thing
 # being diagnosed. It checks out the default branch only, never PR code.
@@ -51,6 +58,7 @@ jobs:
       actions: write
       checks: read
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,7 +72,7 @@ jobs:
       # failures or miss infra ones, so it must not act untested.
       - name: Self-test classifier and rerun guard
         run: python3 .github/scripts/test-ci-infra.py
-      - name: Classify failed jobs and rerun once if all are infra
+      - name: Classify failed jobs and rerun once if infra or possibly flaky
         env:
           GH_TOKEN: ${{ github.token }}
           CI_INFRA_RUN_ID: ${{ github.event.workflow_run.id }}
@@ -72,6 +80,7 @@ jobs:
           CI_INFRA_WORKFLOW: ${{ github.event.workflow_run.name }}
           CI_INFRA_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
           CI_INFRA_RERUN: ${{ vars.HIVE_CI_INFRA_RERUN || 'on' }}
+          CI_FLAKE_RERUN: ${{ vars.HIVE_CI_FLAKE_RERUN || 'on' }}
         run: python3 .github/scripts/ci_infra_actions.py rerun --out ci-infra/verdicts.json
       # ci-infra-rate.yml counts infra failures from these records, so it never
       # has to download a job log itself.

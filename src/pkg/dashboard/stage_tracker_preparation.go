@@ -23,6 +23,9 @@ type StageTrackerPreparation struct {
 	// waiting for a refresh slot on the base, in the store's order (first in,
 	// first out). Zero on the owner's ticket.
 	Position int `json:"position,omitempty"`
+	// Refreshing is true on the front whose current head is the hive's own
+	// update onto the base: its checks run once more, and then it merges.
+	Refreshing bool `json:"refreshing,omitempty"`
 }
 
 // The roles of a base-preparation ticket (StageTrackerPreparation.Role) and
@@ -41,6 +44,10 @@ type StageTrackerPreparationQueue struct {
 	Message    string                    `json:"message,omitempty"`
 	Owner      *StageTrackerPreparation  `json:"owner,omitempty"`
 	Waiting    []StageTrackerPreparation `json:"waiting,omitempty"`
+	// Train is the merge train the page draws for the base: the tickets whose
+	// pull request waits to merge, front first (stageTrackerLineMembers). A
+	// ticket whose checks still run, or are red, is not in it.
+	Train []int `json:"train"`
 	// history is the train's length over time as the engine sampled it; the
 	// merge train mode of the base carries it (stage_tracker_merge_train_history.go).
 	history []automerge.TrainLengthSample
@@ -107,6 +114,7 @@ func (s *Server) stageTrackerPreparation(items []StageTrackerItem, now time.Time
 					continue
 				}
 				p.CurrentHead = it.Head
+				refreshed := role == preparationRoleOwner && m.RefreshedHead != "" && it.Head == m.RefreshedHead
 				switch {
 				case it.BaseRef != d.base:
 					p.State, p.Detail = "inactive", "PR retargeted"
@@ -118,7 +126,7 @@ func (s *Server) stageTrackerPreparation(items []StageTrackerItem, now time.Time
 					p.State, p.Detail = "inactive", "Ticket expired; awaiting scheduler reconciliation"
 				case it.Head == "" || m.HeadSHA == "":
 					p.Detail = "Current head unknown"
-				case it.Head != m.HeadSHA:
+				case it.Head != m.HeadSHA && !refreshed:
 					p.Detail = "Head changed; current ticket not yet confirmed"
 					if role == "owner" {
 						front = m.Number // ownership survives refresh; head-specific proofs do not
@@ -126,6 +134,10 @@ func (s *Server) stageTrackerPreparation(items []StageTrackerItem, now time.Time
 				default:
 					p.State, p.Detail = "current", "Ticket matches the current open PR snapshot"
 					p.Pipeline = it.Caption
+					if refreshed {
+						p.HeadSHA, p.Refreshing = it.Head, true
+						p.Detail = "Brought up to date with " + d.base + "; its checks run once more before it merges"
+					}
 					if role == "owner" {
 						front = m.Number
 					}

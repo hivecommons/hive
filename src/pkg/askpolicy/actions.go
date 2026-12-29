@@ -33,6 +33,9 @@ const (
 	LabelSendBack        = "Send back with a note"
 	LabelClose           = "Close"
 	LabelHold            = "Hold"
+	LabelUnblock         = "Unblock"
+	// LabelAllowCI is the approve verb on a pull request whose CI is held.
+	LabelAllowCI = "Allow CI to run"
 )
 
 // RowAction is one button or menu entry.
@@ -45,12 +48,13 @@ type RowAction struct {
 type RowActionSet struct {
 	// Buttons are drawn on the row itself, and only on a row that asks.
 	Buttons []RowAction `json:"buttons"`
-	// Menu is the overflow menu, the same on every row.
+	// Menu is the overflow menu, the same on every row but a blocked issue's,
+	// which opens with "Unblock" (WithUnblock).
 	Menu []RowAction `json:"menu"`
 }
 
 // RowActions is the set for a row of kind, asking or not. It is the only
-// constructor of a RowActionSet.
+// constructor of a RowActionSet beside RunApprovalActions.
 func RowActions(kind ItemKind, asking bool) RowActionSet {
 	set := RowActionSet{
 		Buttons: []RowAction{},
@@ -71,6 +75,21 @@ func RowActions(kind ItemKind, asking bool) RowActionSet {
 	return set
 }
 
+// WithUnblock is the set for an issue that wears `blocked`: the same, with
+// "Unblock" first in the menu. It is the approval, which takes the label off.
+func (set RowActionSet) WithUnblock() RowActionSet {
+	set.Menu = append([]RowAction{{Verb: VerbApprove, Label: LabelUnblock}}, set.Menu...)
+	return set
+}
+
+// RunApprovalActions is the set of a pull request that asks to let its CI run:
+// one button, because the hive already found that it may not answer itself.
+func RunApprovalActions() RowActionSet {
+	set := RowActions(KindPR, false)
+	set.Buttons = []RowAction{{Verb: VerbApprove, Label: LabelAllowCI}}
+	return set
+}
+
 // Delegable reports whether "Let hive decide" may carry the ask through. A
 // security flag and a workflow-run approval are a person's alone: the button
 // stays on the row, and the hive answers that it leaves this one to a person.
@@ -81,7 +100,7 @@ func Delegable(a *Ask) bool {
 // rowActionIDs are the request identifiers each verb may send to the server.
 // The server picks among them (stageTrackerVerbAction); the page never does.
 var rowActionIDs = map[RowVerb][]string{
-	VerbApprove:  {"decide:approve", "decide:queue-merge", "decide:merge-now", "accept-triage"},
+	VerbApprove:  {"decide:approve", "decide:queue-merge", "decide:merge-now", "decide:allow-ci", "accept-triage"},
 	VerbDelegate: {"decide:delegate"},
 	VerbSendBack: {"decide:direction"},
 	VerbClose:    {"decide:close-superseded", "decide:close-wontfix", "decide:close-issue"},
@@ -128,7 +147,9 @@ var CommentCommands = []string{"/hive approve", "/hive decision <option>", "/hiv
 // name, besides a progress count in CI and Review ("53/78"). A row that needs
 // nothing from the owner gives him nothing to read: no clock time, no name,
 // no reason. What a row waits for is one sentence on the hover, Outcome.Line.
-var ChevronWords = []string{"hold", "blocked", "passed", "stuck"}
+// "checking" follows the stage while the hive verifies the row
+// (hivecommons/hive#27710).
+var ChevronWords = []string{"hold", "blocked", "passed", "stuck", "checking", "fix pushed", "waiting", "starting", "quiet", "releasing", "fixing", "conflicts", "draft", "fix owed", "held", "refreshing"}
 
 // ChevronStages is every stage name a chevron may read. "PR waiting" and
 // "Review waiting" are not stages: a pull request not yet in CI or review is

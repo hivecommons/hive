@@ -10,6 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/evidence"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/outputschema"
 	"github.com/hivecommons/hive/pkg/review"
 )
 
@@ -32,9 +33,17 @@ type StageTrackerActivity struct {
 	Blocker    string     `json:"blocker,omitempty"`
 	URL        string     `json:"url,omitempty"`
 	Active     bool       `json:"active,omitempty"`
+	// HeldRuns is set on the CI track while GitHub holds the head's workflow
+	// runs for approval (stage_tracker_held_ci.go).
+	HeldRuns *StageTrackerHeldRuns `json:"held_runs,omitempty"`
 	// askedQuestion is reviewDeciderQuestion of the head's verdict: the only
 	// text that may name who is asked. Blocker can be a reviewer's summary.
 	askedQuestion string
+	// askedRiskHigh: the reviewer marked that question as high risk.
+	askedRiskHigh bool
+	// noCI: the base's policy was read and requires no check, and the head
+	// has no check run and no commit status (stageTrackerHeadHasNoCI).
+	noCI bool
 	// Check counts on the current head for the CI track (hivecommons/hive#16484):
 	// over the required checks when branch protection is known, otherwise
 	// over every check run observed on the head. ChecksTotal == 0 means no
@@ -173,6 +182,7 @@ func stageTrackerCIActivity(pr github.PullRequest, now time.Time) *StageTrackerA
 	if !a.RequiredKnown || a.RequiredSource == "" || len(a.RequiredChecks) == 0 || len(a.Required) == 0 {
 		stageTrackerCountHeadChecks(out, a, now)
 		out.Active = out.State == "running" && !stageTrackerAllChecksStuck(out)
+		out.noCI = stageTrackerHeadHasNoCI(full)
 		return out
 	}
 	type requiredObservation struct {
@@ -708,6 +718,17 @@ func stageTrackerNoRequiredChecks(a *github.PRCIActivity) bool {
 	return a != nil && a.RequiredKnown && a.RequiredSource != "" && len(a.Required) == 0
 }
 
+// stageTrackerHeadHasNoCI reports a head no CI runs on: the base's policy was
+// read and requires no check, the check runs and commit statuses on the head
+// were both read, and there is none. Nothing is then left to wait for, so a
+// finished pull request there is not "checking" (hivecommons/hive#27736). A
+// read that is missing, or a run GitHub holds or refused to start, is not
+// this: the head's CI is then unknown.
+func stageTrackerHeadHasNoCI(a *github.PRCIActivity) bool {
+	return stageTrackerNoRequiredChecks(stageTrackerCITestActivity(a)) && a.StatusesKnown && len(stageTrackerCITestActivity(a).Checks) == 0 &&
+		(a.WorkflowApproval == nil || a.WorkflowApproval.Pending == 0) && !a.WorkflowApprovalUnknown && len(a.WorkflowStartupFailures) == 0
+}
+
 // stageTrackerRealRedChecks are the red check names that are a CI failure: a
 // merge policy's verdict (github.IsPolicyVerdictCheck) and a check the merge
 // policy never lets block a merge (github.IsIgnorableCICheck) are left out.
@@ -972,7 +993,7 @@ func stageTrackerCarriedReview(out *StageTrackerActivity, agg review.Aggregate) 
 		out.Blocker = stageTrackerFixerExhaustedSummary(&agg)
 	case review.VerdictRequiresHuman:
 		out.State, out.Caption = "human_decision", "Review findings · carried from "+from+" · needs owner sign-off"
-		out.Blocker, out.askedQuestion = agg.DecisionQuestion, reviewDeciderQuestion(&agg)
+		out.Blocker, out.askedQuestion, out.askedRiskHigh = agg.DecisionQuestion, reviewDeciderQuestion(&agg), agg.DecisionRiskHigh
 		if strings.TrimSpace(out.Blocker) == "" && review.FixCycleCapReached(agg) {
 			out.Blocker = stageTrackerFixerExhaustedSummary(&agg)
 		}
@@ -1047,6 +1068,26 @@ func trackerLatestBundleVerdicts(bundle *evidence.Bundle) []evidence.Verdict {
 		out = append(out, latest[key])
 	}
 	return out
+}
+
+// trackerRequestIsNotes reports that verdict is a change request the review
+// aggregate reads as notes and not as a block (review.NonBlockingChangeRequest,
+// hivecommons/hive#23644). It applies the same rule to a verdict that is newer
+// than agg (hivecommons/hive#27886).
+func trackerRequestIsNotes(verdict evidence.Verdict, agg *review.Aggregate) bool {
+	if agg == nil || !agg.HiveAuthoredKnown || verdict.Verdict != "changes_requested" {
+		return false
+	}
+	findings := make([]outputschema.Finding, 0, len(verdict.Findings))
+	for _, f := range verdict.Findings {
+		findings = append(findings, outputschema.Finding{Severity: outputschema.Severity(f.Severity)})
+	}
+	return review.NonBlockingChangeRequest(review.PerspectiveReport{
+		AgentReport:  outputschema.AgentReport{Findings: findings},
+		Perspective:  review.Perspective(verdict.Perspective),
+		Verdict:      review.VerdictChangesRequested,
+		HiveAuthored: agg.HiveAuthored,
+	}, agg.BlockAt)
 }
 
 // trackerBundleApproves reports whether the verified bundle establishes the
@@ -1185,7 +1226,7 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 				if trackerAggregateSignOffOnly(*agg) {
 					out.Caption = "Waiting on a human approver · reviewer verified, needs sign-off"
 				}
-				out.Blocker, out.askedQuestion = agg.DecisionQuestion, reviewDeciderQuestion(agg)
+				out.Blocker, out.askedQuestion, out.askedRiskHigh = agg.DecisionQuestion, reviewDeciderQuestion(agg), agg.DecisionRiskHigh
 				if strings.TrimSpace(out.Blocker) == "" && review.FixCycleCapReached(*agg) {
 					out.Blocker = stageTrackerFixerExhaustedSummary(agg)
 				}
@@ -1193,6 +1234,9 @@ func stageTrackerReviewActivity(pr github.PullRequest, bundle *evidence.Bundle, 
 		}
 		if out.State == "unknown" && (agg == nil || string(agg.Verdict) != "approve") {
 			for _, verdict := range trackerLatestBundleVerdicts(bundle) {
+				if trackerRequestIsNotes(verdict, agg) {
+					continue
+				}
 				if verdict.Verdict == "changes_requested" || verdict.Verdict == "reject" {
 					out.State, out.Caption = "changes_requested", "Review findings · awaiting author"
 					if len(verdict.Findings) > 0 {

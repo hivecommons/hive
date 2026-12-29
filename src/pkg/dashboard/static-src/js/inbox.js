@@ -851,14 +851,14 @@
       document.removeEventListener('keydown', m.onKey, true);
       m.el.remove();
       m.btn.setAttribute('aria-expanded', 'false');
-      if (restore && m.btn.focus) m.btn.focus();
+      if (restore && m.btn.focus) m.btn.focus({ preventScroll: true });
     }
     function inboxShareMenuFocus(el, dir, from) {
       const items = Array.from(el.querySelectorAll('[role="menuitem"]')).filter(b => b.getAttribute('aria-disabled') !== 'true');
-      if (!items.length) { el.focus(); return; }
+      if (!items.length) { el.focus({ preventScroll: true }); return; }
       let i = items.indexOf(from);
       if (dir === 'first') i = 0; else if (dir === 'last') i = items.length - 1; else i = (i + dir + items.length) % items.length;
-      items[i].focus();
+      items[i].focus({ preventScroll: true });
     }
     function inboxPopMenu(btn, html, onPick) {
       if (_inboxShareMenu) { const same = _inboxShareMenu.btn === btn; inboxShareMenuClose(false); if (same) return; }
@@ -913,15 +913,19 @@
     let _inboxFocusKey = inboxFocusKeyFromHash(location.hash);
     window.addEventListener('hashchange', (e) => {
       const key = inboxFocusKeyFromHash(e.newURL || location.hash);
-      if (key) { _inboxFocusKey = key; renderInbox(); }
+      if (key) { _inboxFocusKey = key; _inboxFocusAt = performance.now(); renderInbox(); }
     });
+    let _inboxFocusAt = 0;
     // inboxApplyFocus scrolls a deep-linked item into view once it renders.
+    // An item that turns up after the reader has scrolled away does not pull
+    // them back.
     function inboxApplyFocus(panel) {
       if (!_inboxFocusKey || !panel) return;
       const el = panel.querySelector('[data-inbox-key="' + CSS.escape(_inboxFocusKey) + '"]');
       if (!el) return;
       _inboxFocusKey = '';
       el.classList.add('inbox-item-focus');
+      if (typeof sectionReaderScrolledAt === 'function' && sectionReaderScrolledAt() > _inboxFocusAt) return;
       el.scrollIntoView({ block: 'center' });
     }
 
@@ -937,6 +941,59 @@
         const target = panel.querySelector('[data-inbox-media="' + CSS.escape(key) + '"]');
         if (target) { target.innerHTML = ''; live[key].forEach(n => target.appendChild(n)); }
       }
+    }
+
+    // The reader's place in the message list across a re-render. The list
+    // scrolls with its section (or with the page, where sections have no fixed
+    // height). A re-render that made the content shorter for a moment had its
+    // scroll position pulled back by the browser: new rows start at their
+    // content-visibility placeholder height, less than half of a real row
+    // (hivecommons/hive#27798). Rows are patched in place now, and whatever is
+    // still lost is put back here, before the frame is painted.
+    let _inboxPlace = null;
+    let _inboxPlaceView = '';
+    // Which list is shown: rows are only followed within the same one, not to
+    // where another folder, search or order puts them.
+    function inboxPlaceView() {
+      return JSON.stringify([
+        typeof _inboxFolderSel !== 'undefined' ? _inboxFolderSel : '',
+        typeof inboxMailViewSel === 'function' ? inboxMailViewSel() : '',
+        typeof inboxMailSearchActive === 'function' && inboxMailSearchActive() ? _inboxMailSearchQ : null,
+        typeof inboxSortEffective === 'function' ? inboxSortEffective() : '',
+      ]);
+    }
+    function inboxPlaceList(panel) {
+      const list = panel.querySelector ? panel.querySelector('.inbox-list') : null;
+      return list && list.getClientRects && list.getClientRects().length ? list : null;
+    }
+    function inboxKeepPlace(panel, render) {
+      const sec = typeof sectionScrollerOf === 'function' ? sectionScrollerOf(panel) : null;
+      const pos = () => (sec ? sec.scrollTop : window.scrollY);
+      const top = () => (sec ? sec.getBoundingClientRect().top : 0);
+      const scrollBy = d => { if (Math.abs(d) >= 1) { if (typeof sectionScrollBy === 'function') sectionScrollBy(panel, d); else window.scrollBy(0, d); } };
+      const before = inboxPlaceList(panel);
+      if (before) {
+        const y = top(), end = y + (sec ? sec.clientHeight : window.innerHeight);
+        _inboxPlace = { view: _inboxPlaceView, at: pos(), covered: false,
+          rows: Array.from(before.querySelectorAll('[data-inbox-key]')).map(el => ({ key: el.getAttribute('data-inbox-key'), r: el.getBoundingClientRect() }))
+            .filter(x => x.r.bottom > y && x.r.top < end).map(x => ({ key: x.key, off: x.r.top - y })) };
+      }
+      render();
+      _inboxPlaceView = inboxPlaceView();
+      const place = _inboxPlace, list = inboxPlaceList(panel);
+      if (!place) return;
+      // On a phone an open item covers the list: the place is kept for when
+      // it is closed.
+      if (!list) { place.covered = true; return; }
+      _inboxPlace = null;
+      if (!(place.at > 0)) { if (place.covered) scrollBy(-pos()); return; }
+      scrollBy(place.at - pos());
+      if (place.view !== _inboxPlaceView) return;
+      // Rows that arrived, left or changed height above: the first row that
+      // was on screen and is still listed goes back to where it was.
+      const now = new Map(Array.from(list.querySelectorAll('[data-inbox-key]')).map(el => [el.getAttribute('data-inbox-key'), el]));
+      const row = place.rows.find(x => now.has(x.key));
+      if (row) scrollBy(now.get(row.key).getBoundingClientRect().top - top() - row.off);
     }
 
     function renderInbox() {
@@ -962,6 +1019,7 @@
       const items = data.items || [];
       const unprocessed = Number(data.unprocessed) || 0;
       if (badge) setSidebarCountBadge(badge, unprocessed, unprocessed + ' unprocessed');
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('inbox-section', 'inbox', renderInbox)) return;
       setSectionSummary('inbox-section', unprocessed + ' to triage · ' + items.length + ' total');
       const owner = viewerIsOwner();
       const settings = data.settings || {};
@@ -1015,11 +1073,19 @@
         const inner = mailMain !== null ? mailMain : inboxListHtml(shown);
         html += typeof inboxMailShellHtml === 'function' ? inboxMailShellHtml(inner) : inner;
       }
-      const paint = () => { panel.innerHTML = html; };
-      inboxPreserveAudio(panel, typeof inboxNoteKeepFocus === 'function' ? () => inboxNoteKeepFocus(paint) : paint);
+      // Patched in place, not replaced, row by row on its key: a kept row has
+      // the height the browser remembers for it, a new one only a placeholder.
+      // A refresh that changes nothing does not touch the page.
+      if (panel._inboxHtml === html && panel.querySelector && panel.querySelector('.inbox-toolbar')) { inboxApplyFocus(panel); return; }
+      const paint = () => {
+        if (typeof morphInnerHtml === 'function' && typeof panel.cloneNode === 'function') { morphInnerHtml(panel, html); panel._inboxHtml = html; }
+        else panel.innerHTML = html;
+      };
+      const redraw = () => inboxPreserveAudio(panel, typeof inboxNoteKeepFocus === 'function' ? () => inboxNoteKeepFocus(paint) : paint);
+      if (typeof inboxKeepPlace === 'function') inboxKeepPlace(panel, redraw); else redraw();
       if (restoreBulkFocus) {
         const control = panel.querySelector('[data-action="inboxBulkMenu"]') || panel.querySelector('[data-action="inboxToggleProcessed"]');
-        control?.focus();
+        control?.focus({ preventScroll: true });
       }
       inboxApplyFocus(panel);
     }
@@ -1764,11 +1830,11 @@
           '<p class="muted-xs m-0">The hive fetches the link itself (public http/https addresses only, at most 3 redirects) and reads it like a dropped file.</p>' : '') +
         (typeof inboxNoteHtml === 'function' ? inboxNoteHtml() : '') + '</div>';
     }
-    function inboxToggleAdd() { _inboxAddOpen = !_inboxAddOpen; renderInbox(); if (_inboxAddOpen) { const b = document.querySelector('#inbox-add [data-action="inboxChooseFiles"]'); if (b && b.focus) b.focus(); } }
+    function inboxToggleAdd() { _inboxAddOpen = !_inboxAddOpen; renderInbox(); if (_inboxAddOpen) { const b = document.querySelector('#inbox-add [data-action="inboxChooseFiles"]'); if (b && b.focus) b.focus({ preventScroll: true }); } }
     function inboxChooseFiles() { const el = document.getElementById('inbox-file-input'); if (el) el.click(); }
     function inboxPickFiles(el) { const files = Array.from((el && el.files) || []); if (el) el.value = ''; inboxAddFiles(files); }
     function inboxClearUploads() { _inboxUploads = _inboxUploads.filter(r => r.status !== 'done' && r.status !== 'error'); renderInbox(); }
-    function inboxFocusItem(key) { _inboxFocusKey = key; renderInbox(); }
+    function inboxFocusItem(key) { _inboxFocusKey = key; _inboxFocusAt = performance.now(); renderInbox(); }
     function inboxAnnounce(msg) { const el = document.getElementById('inbox-upload-status'); if (el) el.textContent = msg; }
     // inboxUploadRowUpdate redraws one row in place (progress events must
     // not rebuild the whole Inbox); without the row it re-renders.

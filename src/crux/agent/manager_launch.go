@@ -136,7 +136,9 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	} else if m.clearInferenceRouteCallback != nil {
 		m.clearInferenceRouteCallback(agent.Name)
 	}
-	if backend == "claude" && !isInference {
+	interactiveClaude := backend == "claude" && !isInference
+	guardInstalled := interactiveClaude && bobGuardBinary() != ""
+	if interactiveClaude {
 		m.ensureClaudeRemoteControlDefault(agent)
 	}
 
@@ -171,11 +173,10 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 		// reported every relaunch as a config change (#24074).
 		confighash.Observe("mcp-tools", agent.Name+"/"+backend, []byte(mcpToolsHashInput(agent.Config, m.project.TaskMCPURL, backend)))
 	}
-	// Advisor lane (#9722): project the turn-end hook into the backend at
-	// launch — a settings argument for Claude Code — never a config-file edit.
-	advisorFlag := m.advisorLaunchFlag(agent, backend, isInference)
+	// Compose a single --settings argument for interactive Claude. The other
+	// backends use the advisor's own launch flags.
 	cavemanState := cavemanVerdictUnknown
-	if backend == "claude" && !isInference {
+	if interactiveClaude {
 		var cavemanRepaired bool
 		cavemanState, cavemanRepaired = m.checkCavemanForLaunch(agent)
 		if cavemanRepaired {
@@ -189,18 +190,26 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	}
 	cavemanMissing := cavemanState == cavemanVerdictMissing
 	cavemanHealthy := cavemanState == cavemanVerdictHealthy
-	if cavemanMissing {
-		settings, err := cavemanHookSettings(advisorFlag != "")
+	if interactiveClaude {
+		var guardEnv map[string]string
+		if launchCmdOverride == "" && guardInstalled {
+			guardEnv = map[string]string{claudeCmdGuardDenyEnv: claudeGuardDenyValue(agent.Config.Tools)}
+		}
+		settings, err := claudeLaunchSettings(m.advisorEnabledFor(agent.Name), cavemanMissing, guardEnv)
 		if err != nil {
-			m.logger.Warn("failed to isolate broken caveman plugin", "agent", agent.Name, "error", err)
-		} else {
-			advisorFlag = " --settings " + shellQuote(settings)
+			return fmt.Errorf("rendering Claude launch settings: %w", err)
+		}
+		if settings != "" {
+			launchCmd += " --settings " + shellQuote(settings)
+		}
+		if cavemanMissing {
 			// A pane surviving a manager restart may still have the broken
 			// plugin loaded; the settings override needs a fresh process.
 			agent.forceRelaunch = true
 		}
+	} else {
+		launchCmd += m.advisorLaunchFlag(agent, backend, isInference)
 	}
-	launchCmd += advisorFlag
 	// Repeat-failure check (#14550): omp loads Hive's record extension with
 	// its own --extension, whether or not the advisor is on.
 	launchCmd += m.repeatFailureOmpLaunchFlag(agent, backend)
@@ -340,13 +349,20 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 
 	m.fixSharedConfigPerms(agent)
 
+	if guardInstalled {
+		if err := m.ensureClaudeSettingsBridge(agent); err != nil {
+			agent.State = StateFailed
+			return fmt.Errorf("restoring Claude settings bridge for %s: %w", agent.Name, err)
+		}
+	}
+
 	// A subscription claude agent's own ~/.claude.json gets the onboarding
 	// and workspace-trust answers inference agents get from
 	// ensureClaudeSettings, so a HOME where Claude Code never ran does not
 	// open on "Security notes" and a trust dialog whose default is "No, exit".
 	// After the reap above, so no CLI of this agent is rewriting the file, and
 	// after ensureTmuxSession's session adoption, so it merges into that copy.
-	if backend == "claude" && !isInference {
+	if interactiveClaude {
 		m.seedClaudeFirstRunForAgent(agent)
 	}
 

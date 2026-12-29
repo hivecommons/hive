@@ -1,0 +1,1 @@
+- Hub auto-upgrade no longer rolls the hub after every merge ([#27896](https://github.com/hivecommons/hive/issues/27896)). Each roll makes hosted dashboards answer 500 until the new pod is up, so an automatic roll now waits until the hub has been running for 30 minutes (`HIVE_HUB_UPGRADE_COOLDOWN_SECONDS`, negative disables); the Upgrade button still rolls at once.

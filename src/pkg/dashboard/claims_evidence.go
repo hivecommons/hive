@@ -36,7 +36,9 @@ import (
 //     covers the issue (the same read releaseClaimForLeaseRevision and the
 //     rework rule make; no forge call), or
 //   - the issue timeline shows a comment, commit or pull request by the holder
-//     inside the window (hivecommons/hive#26654).
+//     inside the window (hivecommons/hive#26654), or
+//   - the holder pushed, inside the window, a branch whose name carries the
+//     issue's number (hivecommons/hive#27695).
 //
 // The clock runs from the claim's ClaimedAt, which a renewal does not move, so
 // progress pings cannot reset it — that is the point: pinging is presence, not
@@ -86,13 +88,23 @@ func (h *ContributeWSHub) claimNoEvidenceWindow() time.Duration {
 	return h.server.deps.Config.Governor.Claims.EffectiveNoEvidenceRelease()
 }
 
+// claimQuietAfter is how long a worker's claim may show nothing before its row
+// says "quiet" (governor.claims.quiet_after_fraction of the window above).
+func (h *ContributeWSHub) claimQuietAfter() time.Duration {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return config.ClaimsConfig{}.EffectiveQuietAfter()
+	}
+	return h.server.deps.Config.Governor.Claims.EffectiveQuietAfter()
+}
+
 // claimEvidenceRetry is how long a claim is kept after the forge could not be
 // asked about it: unknown is not a verdict.
 const claimEvidenceRetry = 5 * time.Minute
 
 // recentWorkSign reports whether the holder commented on the issue, referenced
-// it from a commit, opened a pull request for it or pushed to the draft that
-// covers it (draftCommitAt) within window. The last
+// it from a commit, opened a pull request for it, pushed to the draft that
+// covers it (draftCommitAt) or pushed a branch named for it (branchPushAt)
+// within window. The last
 // sign found is remembered, so the forge is asked again only once that sign
 // has aged out of the window. A failed read keeps the claim by memoizing a
 // synthetic timestamp rather than a sign of work — now plus
@@ -144,6 +156,21 @@ func (h *ContributeWSHub) recentWorkSign(c claims.Claim, now time.Time, window t
 		}
 		if pushed.After(now) {
 			pushed = now // a worker's clock may run ahead
+		}
+		h.rememberWorkSeen(key, pushed, claimSignPush)
+		if pushed.After(last) {
+			last = pushed
+		}
+	}
+	if now.Sub(last) >= window {
+		pushed, err := h.branchPushAt(ctx, c, now.Add(-window))
+		if err != nil {
+			h.logger.Warn("[claims] could not read the holder's pushes, keeping the claim", "issue", c.Key(), "holder", c.Holder, "error", err)
+			h.rememberWorkSign(key, now.Add(claimEvidenceRetry-window))
+			return true
+		}
+		if pushed.After(now) {
+			pushed = now
 		}
 		h.rememberWorkSeen(key, pushed, claimSignPush)
 		if pushed.After(last) {

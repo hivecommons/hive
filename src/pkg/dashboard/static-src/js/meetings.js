@@ -155,7 +155,7 @@
         '<div class="meetings-join-fields">' +
         '<label class="meetings-field">Meeting link (Google Meet, Teams, Zoom)<input class="kb-search-box" type="url" data-meetings-field="url" placeholder="https://meet.google.com/abc-defg-hij" autocomplete="off"></label>' +
         '<label class="meetings-field">Title (optional)<input class="kb-search-box" type="text" data-meetings-field="title" placeholder="Weekly sync" autocomplete="off"></label></div>' +
-        '<details class="meetings-join-more"><summary class="muted-xs">Discord voice channel instead</summary><div class="meetings-join-fields mt-2">' +
+        '<details class="meetings-join-more" data-keep="meetings:join-discord"><summary class="muted-xs">Discord voice channel instead</summary><div class="meetings-join-fields mt-2">' +
         '<label class="meetings-field">Guild ID<input class="kb-search-box" type="text" data-meetings-field="guild" autocomplete="off"></label>' +
         '<label class="meetings-field">Voice channel ID<input class="kb-search-box" type="text" data-meetings-field="channel" autocomplete="off"></label></div></details>' +
         '<div class="meetings-join-actions">' +
@@ -201,7 +201,7 @@
       const cls = (m.state === 'failed' || m.state === 'blocked') ? 'meetings-row-error' : 'muted-xs';
       if (friendly === raw) return '<div class="' + cls + '">' + escapeHtml(raw) + '</div>';
       return '<div class="' + cls + '">' + escapeHtml(friendly || 'Details') + '</div>' +
-        '<details class="meetings-row-details"><summary class="muted-xs">details</summary><div class="meetings-row-raw">' + escapeHtml(raw) + '</div></details>';
+        '<details class="meetings-row-details" data-keep="' + escapeHtml('meetings:reason:' + (m.id || '')) + '"><summary class="muted-xs">details</summary><div class="meetings-row-raw">' + escapeHtml(raw) + '</div></details>';
     }
 
     function meetingsRowHtml(m) {
@@ -342,6 +342,7 @@
     }
 
     function renderMeetings() {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('meetings-section', 'meetings', renderMeetings)) return;
       const host = document.getElementById('meetings-panel');
       if (!host) return;
       let html = '';
@@ -371,7 +372,7 @@
         const want = _meetingsFocusRow;
         _meetingsFocusRow = '';
         const chev = Array.prototype.find.call(host.querySelectorAll('.row-chevron'), c => c.getAttribute('data-arg0') === want);
-        if (chev) chev.focus();
+        if (chev) chev.focus({ preventScroll: true });
       }
     }
 
@@ -562,6 +563,10 @@
       const sect = (label, body) => '<section class="meetings-section"><h4 class="section-label meetings-section-label">' + label + '</h4>' + body + '</section>';
       const health = (live.health && live.health.note) ? '<p class="meetings-notice-line">' + escapeHtml(live.health.note) + '</p>' : '';
       const head = spek + health + meetingsBudgetHtml(_meetingsBudget[o.id]) + (ledger ? '<p class="meetings-hivewide">Hive-wide: ' + escapeHtml(ledger) + '</p>' : '') + meetingsReachHtml(live);
+      // The transcript follows new lines only for a reader who is at its end.
+      const MEETINGS_TAIL_SLACK_PX = 40;
+      const old = host.querySelector ? host.querySelector('.meetings-transcript') : null;
+      const back = old && old.scrollTop + old.clientHeight < old.scrollHeight - MEETINGS_TAIL_SLACK_PX ? old.scrollTop : -1;
       host.innerHTML = (head ? '<div class="meetings-details-head">' + head + '</div>' : '') + '<div class="meetings-live">' +
         sect('Transcript' + (o.ws ? '' : ' (disconnected)'), '<div class="meetings-transcript">' + (lines || '<p class="meetings-empty">Waiting for the first words…</p>') + '</div>') +
         '<div class="meetings-side">' + sect('Notes', notesHtml) +
@@ -569,7 +574,7 @@
         sect('Research', '<div class="meetings-research">' + research + '</div>') +
         sect('Spek intents', '<div class="meetings-intents">' + (intents || '<p class="meetings-empty">None yet.</p>') + '</div>') + '</div></div>';
       const tr = host.querySelector('.meetings-transcript');
-      if (tr) tr.scrollTop = tr.scrollHeight;
+      if (tr) tr.scrollTop = back >= 0 ? back : tr.scrollHeight;
     }
 
     // Settings → Meetings: enable, Vexa gateway, write-only secrets.
@@ -600,7 +605,7 @@
         '<p class="muted-xs" data-meetings-setting="discord_hint">These URLs are saved in <code>hive.yaml</code> on the /data volume, so they survive image upgrades and a re-provisioned Deployment. A deployment env var (<code>HIVE_MEETINGS_TRANSCRIBE_URL</code> etc.) overrides the saved value; remove it after saving here so the YAML is authoritative. Discord needs three things: the Discord bot token, the transcribe URL (<code>meetings.transcribe_url</code> or <code>HIVE_MEETINGS_TRANSCRIBE_URL</code>; where the shared service runs in the same cluster, the in-cluster <code>http://vexa-transcription.meetings.svc.cluster.local:8000</code>) and the transcription token. Transcribe URL now: ' +
         (eff['meetings.transcribe_url'] ? '<code>' + escapeHtml(eff['meetings.transcribe_url']) + '</code>' : 'not set') + '. Discord speech also needs the TTS URL (<code>meetings.tts_url</code> or <code>HIVE_MEETINGS_TTS_URL</code>; in-cluster <code>http://vexa-tts.meetings.svc.cluster.local:8880</code>) and the TTS token. TTS URL now: ' +
         (eff['meetings.tts_url'] ? '<code>' + escapeHtml(eff['meetings.tts_url']) + '</code>' : 'not set') + '.</p>' +
-        '<details class="mt-4"><summary class="muted-xs">Other meetings settings (hive.yaml or HIVE_MEETINGS_* env)</summary><table class="meetings-effective">' + rows + '</table></details>' +
+        '<details class="mt-4" data-keep="meetings:other-settings"><summary class="muted-xs">Other meetings settings (hive.yaml or HIVE_MEETINGS_* env)</summary><table class="meetings-effective">' + rows + '</table></details>' +
         '<div class="hive-dialog-error" role="alert" data-meetings-setting="error"></div>' +
         '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="meetingsSaveSettings">Save</button></div></div>';
     }
@@ -835,7 +840,7 @@
         _meetingsImproveShown = MEETINGS_IMPROVE_PAGE;
         if (renderMeetingsImprove()) {
           const header = document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
-          if (header && typeof header.focus === 'function') header.focus();
+          if (header && typeof header.focus === 'function') header.focus({ preventScroll: true });
         }
       }
       _meetingsImproveOpen = !_meetingsImproveOpen;
@@ -867,7 +872,7 @@
       renderMeetingsImprove();
       const more = document.getElementById(MEETINGS_IMPROVE_MORE_ID);
       const target = more || document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
-      if (target && typeof target.focus === 'function') target.focus();
+      if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
     }
 
     // renderMeetingsImprove draws the card and reports whether it wrote. A

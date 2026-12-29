@@ -1236,7 +1236,7 @@
           if (next.spec.transitions.length > before) {
             _wfEd.selection = { type: 'transition', ids: [String(before)] };
             wfEdCommit(next);
-            const on = document.getElementById('wf-ed-focus-on'); if (on) on.focus();
+            const on = document.getElementById('wf-ed-focus-on'); if (on) on.focus({ preventScroll: true });
             return;
           }
           showToast('That transition already exists.', 'info');

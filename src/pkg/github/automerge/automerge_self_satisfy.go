@@ -53,6 +53,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -558,13 +559,25 @@ func (c *Engine) selfSatisfyAdoptersPR(ctx context.Context, owner, repo string, 
 	if err != nil {
 		return false, err
 	}
-	for _, f := range files {
-		name := strings.ToLower(strings.TrimSpace(f.Filename))
-		if name == "adopters.md" || strings.HasSuffix(name, "/adopters.md") {
-			return true, nil
-		}
+	return len(adoptersFiles(files)) > 0, nil
+}
+
+// noteAdoptersMergeKind records that the head's ADOPTERS change is a person's
+// to approve, so the row can ask for it by name (hivecommons/hive#27747).
+// Only where Tide gates the merge: elsewhere nothing waits on those labels.
+func (c *Engine) noteAdoptersMergeKind(ctx context.Context, owner, repo string, number int, head string) {
+	store, key := c.stageStoreOrShared(), stageKey(owner, repo, number)
+	if store == nil {
+		return
 	}
-	return false, nil
+	kind := string(askpolicy.MergeKindAdoptersFile)
+	if rec, ok := store.Get(key); !ok || rec.MergeKindFor(head) == kind {
+		return
+	}
+	if tide, err := c.selfSatisfyTideGates(ctx, owner, repo, head); err != nil || !tide {
+		return
+	}
+	store.SetMergeKind(key, head, kind)
 }
 
 // selfSatisfyTideGates reports whether Tide reports a status on headSHA. Tide
@@ -816,6 +829,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			if adopters {
 				result.Skipped++
 				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "adopters-change")
+				c.noteAdoptersMergeKind(ctx, owner, repo, number, head)
 				continue
 			}
 			st, _, err := c.commitCIForPRSkipping(ctx, owner, repo, facts.BaseRef, head, number, facts.HeadPushedAt, nil, nil)

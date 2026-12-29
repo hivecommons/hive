@@ -122,7 +122,7 @@ func TestOutcomeFiltersAndGrants(t *testing.T) {
 	if len(CommentCommands) != 5 || len(ChevronStages) != 7 {
 		t.Fatalf("commands %v stages %v", CommentCommands, ChevronStages)
 	}
-	if got := OnlySharedCIFailures([]string{"", " "}, map[string]int{"x": 3}); got != "" {
+	if got := OnlySharedCIFailures([]SharedCIFailureCheck{{Check: ""}, {Check: " "}}, map[string]int{"x": 3}); got != "" {
 		t.Fatalf("a head with no named red check waits on nothing shared: %q", got)
 	}
 	if _, ok := VerbOf("decide:adopt"); ok {

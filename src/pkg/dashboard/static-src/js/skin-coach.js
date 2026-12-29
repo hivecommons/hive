@@ -434,7 +434,7 @@
       overlay.hidden = false;
       hiveSkinCoachRender();
       var close = document.getElementById('skin-coach-close');
-      if (close) close.focus();
+      if (close) close.focus({ preventScroll: true });
     }
     function hiveSkinCoachClose() {
       var overlay = document.getElementById('skin-coach-overlay');

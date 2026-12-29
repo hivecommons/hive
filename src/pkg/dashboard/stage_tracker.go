@@ -14,6 +14,7 @@ import (
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -107,6 +108,9 @@ type StageTrackerResponse struct {
 	// drawn from (stageTrackerApplyAskPolicy), so the line and the rows
 	// cannot disagree. nil when decisions.one_rule.mode is off.
 	Health *askpolicy.Health `json:"health,omitempty"`
+	// Restart is set while the board shows the previous process's snapshot
+	// (stage_tracker_freshness.go).
+	Restart *StageTrackerRestart `json:"restart,omitempty"`
 	// WaitingOnHuman lists the items parked on the operator / maintainers
 	// (stage_tracker_waiting.go): the sidebar badge, topbar pill and
 	// toast read it so a human wait is never silent.
@@ -175,6 +179,15 @@ type StageTrackerResponse struct {
 	// modal edits (hivecommons/hive#15813), so every viewer — not only the
 	// owner who may read /api/config/dashboard — sees the live values.
 	Settings StageTrackerSettings `json:"settings"`
+
+	// freshness is this build's fact-freshness context
+	// (stage_tracker_freshness.go): when each kind of fact was observed and
+	// how old each may be. Unexported: server-side only, never serialised.
+	freshness trackerFreshness
+	// droppedClosed is the listed pull requests the build dropped because a
+	// fresher record already terminalled them (stageTrackerDropClosedRows),
+	// by stageTrackerItemKey; counted into Consistency. Unexported.
+	droppedClosed map[string]bool
 }
 
 // StageTrackerSettings is the live value of the timing knobs the Activity
@@ -529,6 +542,10 @@ type StageTrackerItem struct {
 	// it drops the needs-triage chip and the triage question on a trusted
 	// author's issue (hivecommons/hive#13298).
 	authorTrusted bool
+	// What a pull request row knows about the merge kinds nothing else
+	// states (stage_tracker_merge_kinds.go). Server-side only.
+	forwardMerge, signOffRed, levelGateOnly bool
+	laneMergeKind                           askpolicy.MergeKind
 	// Tier is the author/<tier> admission label without its prefix.
 	Tier string `json:"tier,omitempty"`
 	// Origin is the origin/<source> provenance label without its prefix:
@@ -650,6 +667,10 @@ type StageTrackerItem struct {
 	// because its base branch is: what it waits for
 	// (workflow_simple_base_red.go).
 	baseRedWait string
+	// rerunRefused is set by the same pass on a pull request that needs only a
+	// re-run of its checks GitHub does not let the hive start
+	// (stage_tracker_rerun_refused.go).
+	rerunRefused bool
 	// remainderDone is set with it when the worker says nothing is left of a
 	// partly done issue: the row offers Close and "Say what is left".
 	remainderDone bool
@@ -775,6 +796,14 @@ type StageTrackerItem struct {
 	// runs, none failed and the status is success. Unexported: the "nothing
 	// to change" wording reads it (hivecommons/hive#27329).
 	ciGreen bool
+	// CIFailingSignatures maps each check the listing saw red on the current
+	// head to the signature of the error it printed
+	// (askpolicy.FailureSignature over the failure annotations read for the
+	// head), "" per check that carried none. The shared-CI count keys on it,
+	// so two heads red on one check with two different errors are two
+	// problems, not one shared failure (hivecommons/hive#27771). Kept out
+	// of the JSON: only the ask policy reads it.
+	CIFailingSignatures map[string]string `json:"-"`
 	// baseConflict is GitHub's conflict with the base (or the needs-rebase
 	// label); noChangeWait is what a row withheld as "nothing to change" waits
 	// for (stage_tracker_real_blocker.go).
@@ -890,6 +919,8 @@ type StageTrackerItem struct {
 	// repository (stageTrackerChangesRequestedBy), on any commit. At 090 the
 	// decision card says that review is what GitHub will not merge past.
 	ChangesRequestedBy []string `json:"changes_requested_by,omitempty"`
+	// RequestedChanges is the reviewer’s evidence for the row’s exact head.
+	RequestedChanges review.RequestedChanges `json:"requested_changes,omitempty"`
 	// changesRequestedOnOlderCommit records that the newest trusted human
 	// change request standing on the PR was submitted against an older
 	// commit than the head (prChangeRequestOnOlderCommit): GitHub keeps it
@@ -937,7 +968,10 @@ type StageTrackerItem struct {
 	nextStep       *trackerNextStep
 	nextStepMoved  *nextStepMove
 	nextStepAnswer string
-	hiveID         string
+	// noProgress is why "Let hive decide" stopped sending the issue back to
+	// workers, while that stands (delegated_no_progress.go).
+	noProgress string
+	hiveID     string
 	// Work is who is working on the item right now, or why nobody counts as
 	// doing so (stage_tracker_work.go). On an issue it is its covering PR's.
 	Work *StageTrackerWork `json:"work,omitempty"`

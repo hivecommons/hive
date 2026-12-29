@@ -408,18 +408,20 @@ func (s *Server) clankerStaleClaimItems(ctx context.Context, role string) ([]cla
 // expired claim), closing that window: a live ledger claim refuses the claim
 // whatever the cached row says.
 //
-// The claim then runs the SAME live forge cover read an issue-lane claim
-// makes (issueLaneCoverRefusal, the dispatch gate a relay's fresh ledger
-// claim runs): the tracker payload links only OPEN pull requests, so a cover
-// that merged since the payload was built is invisible to both
-// staleClaimTakeover and the gate-5 ledger read above. A refused read is
-// remembered (markAssignBlocked), so the next listing withholds the row as
-// live_gate exactly as the issue lane's would (#25807 review). A row this
-// role already holds skips the read: the holder's re-claim is its renewal
-// (the open pull request covering the issue by then may be the holder's own,
-// the same carve-out issueLaneClaimAdmission gives), and a foreign holder is
-// refused by name by the claim store, which is the better answer for a
-// second worker.
+// The claim then runs the SAME live reads an issue-lane claim makes: the
+// forge cover read (issueLaneCoverRefusal, the dispatch gate a relay's fresh
+// ledger claim runs) and then the unfinished-draft rule
+// (issueLaneDraftRefusal, #27863). The tracker payload links only OPEN pull
+// requests, so a cover that merged since the payload was built is invisible to
+// both staleClaimTakeover and the gate-5 ledger read above. A refused cover
+// read is remembered (markAssignBlocked), so the next listing withholds the
+// row as live_gate exactly as the issue lane's would (#25807 review); a draft
+// refusal is not, so a relay can still be handed the draft. A row this role
+// already holds skips both reads: the holder's re-claim is its renewal (the
+// open pull request covering the issue by then may be the holder's own, the
+// same carve-out issueLaneClaimAdmission gives), and a foreign holder is
+// refused by name by the claim store, which is the better answer for a second
+// worker.
 func (s *Server) claimInStaleClaimLane(ctx context.Context, role, repo string, number int) (string, bool) {
 	want := normalizeClankerLaneRepo(repo)
 	items, _ := s.clankerStaleClaimItems(ctx, role)
@@ -439,6 +441,9 @@ func (s *Server) claimInStaleClaimLane(ctx context.Context, role, repo string, n
 					// The forge says an open pull request already carries
 					// this issue, or it is held or untriaged: not the lane's
 					// to hand out, whatever the cached board row says.
+					return "", false
+				}
+				if s.issueLaneDraftRefusal(ctx, hub, it.Repo, number) != "" {
 					return "", false
 				}
 			}
