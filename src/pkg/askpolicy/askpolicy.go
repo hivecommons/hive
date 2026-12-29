@@ -253,6 +253,9 @@ type Facts struct {
 	// MergeKind is set when the pull request is of a kind the hive may not
 	// merge by itself.
 	MergeKind MergeKind
+	// OwnerApproved: a person already approved this head, so neither the
+	// author nor the kind of merge is asked about again.
+	OwnerApproved bool
 	// Superseded: a merged pull request already did this work.
 	Superseded bool
 

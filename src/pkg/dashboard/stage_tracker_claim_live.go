@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 )
@@ -10,21 +11,28 @@ import (
 //
 // A claim alone does not show that: hivecommons/hive#26111 read "Claimed" with
 // a relay's avatar seconds after the relay was handed the issue, before any
-// worker had looked at it. The chevron reads plain "Claimed" only with a sign
-// of live work on the claim; without one it says the claim waits for its
-// worker, or that the hive is taking it back.
+// worker had looked at it. Nor does a connected session: hivecommons/hive#27827
+// read the same for half an hour in which its worker showed nothing. The
+// chevron reads plain "Claimed" for a claim with something to show; the others
+// say which state they are in, and the hover gives the facts behind it.
 
-// The states of a claim nobody is seen working on (StageTrackerSimple.Claim).
+// The states of a claim with nothing to show (StageTrackerSimple.Claim).
 const (
 	// simpleClaimWaiting: handed out, and no worker has shown up on it yet.
 	simpleClaimWaiting = "waiting"
+	// simpleClaimStarting: its worker's session is alive and has shown no
+	// comment, commit or pull request yet.
+	simpleClaimStarting = "starting"
+	// simpleClaimQuiet: the same, for longer than quiet_after_fraction of the
+	// no-evidence window.
+	simpleClaimQuiet = "quiet"
 	// simpleClaimReleasing: its no-evidence window is over with nothing to
 	// show, so the hive is taking it back.
 	simpleClaimReleasing = "releasing"
 )
 
 // stageTrackerClaimShown is "" when the row may read plain "Claimed", else
-// which of the two states above it is in.
+// which of the states above it is in.
 func stageTrackerClaimShown(it StageTrackerItem) string {
 	w := it.Work
 	if w == nil {
@@ -34,10 +42,14 @@ func stageTrackerClaimShown(it StageTrackerItem) string {
 		switch {
 		case p.State == claimProgressQuiet:
 			return simpleClaimReleasing
-		case p.State == claimProgressWorking, p.reporting, p.person, w.heartbeat:
+		case p.State == claimProgressWorking, p.person:
 			// A person has no session: claiming it was their own act, and
 			// they have the window to show more.
 			return ""
+		case (p.reporting || w.heartbeat) && p.silent:
+			return simpleClaimQuiet
+		case p.reporting || w.heartbeat:
+			return simpleClaimStarting
 		}
 		return simpleClaimWaiting
 	}
@@ -52,11 +64,11 @@ func stageTrackerClaimShown(it StageTrackerItem) string {
 	return simpleClaimWaiting
 }
 
-// stageTrackerSettleClaimed keeps "Claimed" for a claim somebody is seen
-// working on. It runs last, over the resolved row, in every mode of the one
+// stageTrackerSettleClaimed keeps plain "Claimed" for a claim with something
+// to show. It runs last, over the resolved row, in every mode of the one
 // rule. A row on hold, blocked or
 // being checked says that instead.
-func stageTrackerSettleClaimed(it *StageTrackerItem) {
+func stageTrackerSettleClaimed(it *StageTrackerItem, now time.Time) {
 	row := it.Simple
 	if row == nil || it.Kind != "issue" || row.Stage != simpleStageClaimed {
 		return
@@ -72,13 +84,50 @@ func stageTrackerSettleClaimed(it *StageTrackerItem) {
 		return
 	}
 	row.Claim = stageTrackerClaimShown(*it)
+	facts := stageTrackerClaimFactsLine(*it, now)
 	switch row.Claim {
 	case simpleClaimWaiting:
-		row.sayClaim("Handed to " + stageTrackerClaimHolder(*it) + "; no worker has started on it yet.")
+		row.sayClaim("Handed to " + stageTrackerClaimHolder(*it) + "; no worker has started on it yet." + facts)
 	case simpleClaimReleasing:
 		row.Stage = simpleStageActionable
-		row.sayClaim("The claim of " + stageTrackerClaimHolder(*it) + " showed no work in time; the hive is taking it back.")
+		row.sayClaim("The claim of " + stageTrackerClaimHolder(*it) + " showed no work in time; the hive is taking it back." + facts)
+	default:
+		if facts != "" {
+			row.sayClaim("Held by " + stageTrackerClaimHolder(*it) + "." + facts)
+		}
 	}
+}
+
+// claimReleaseClock is how the hover writes the time a claim ends.
+const claimReleaseClock = "15:04 UTC"
+
+// stageTrackerClaimFactsLine says when the holder last showed anything and when
+// the hive takes the claim back, "" for a claim the hive keeps no such record
+// of.
+func stageTrackerClaimFactsLine(it StageTrackerItem, now time.Time) string {
+	if it.Work == nil || it.Work.Claim == nil {
+		return ""
+	}
+	p := it.Work.Claim
+	seen := "none yet"
+	switch {
+	case p.LastSignAt != nil:
+		seen = stageTrackerShortDuration(now.Sub(*p.LastSignAt)) + " ago"
+	case p.hasPR:
+		seen = "a branch or pull request"
+	}
+	line := " Last visible output: " + seen + "."
+	switch {
+	case p.State == claimProgressQuiet:
+		// Its time is up: the sentence before this one says so.
+	case p.ReleaseAt != nil:
+		line += " The hive takes it back at " + p.ReleaseAt.UTC().Format(claimReleaseClock) + " unless more appears."
+	case p.hasPR:
+		line += " The hive does not take it back while that stands."
+	default:
+		line += " The hive sets no time to take it back."
+	}
+	return line
 }
 
 // sayClaim is the hover's line. A row that asks keeps the words of its ask.
