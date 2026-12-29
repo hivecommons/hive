@@ -154,6 +154,18 @@
 #                                (default) means every repo in the lane. A
 #                                reviewer farm that hands over to this worker
 #                                passes its HIVE_REVIEWER_FARM_REPOS here.
+#   HIVE_REVIEW_TURN_TOKEN_FILE  file holding a READ-ONLY GitHub token of the
+#                                same login, given to a review turn this worker
+#                                is lent for (a review_queue row): the same
+#                                setting bin/reviewer-farm.sh reads, served by
+#                                the same library (bin/lib/review-turn-env.sh,
+#                                hivecommons/hive#28282). Unset (the default),
+#                                a lent review turn reads and delivers through
+#                                a read-only broker this worker runs for the
+#                                length of the turn, and gh has no login in it.
+#                                A review turn is NEVER given this worker's own
+#                                token or its path; the fix turns keep it,
+#                                because they push.
 #   HIVE_SCANNER_PRESENCE        `1` (default) registers this worker through
 #                                POST /api/contribute/worker-presence for its
 #                                whole life; `0` disables it.
@@ -254,6 +266,15 @@ ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 # take a lower priority tier first).
 # shellcheck source=bin/lib/lane-claims.sh
 source "$ROOT_DIR/bin/lib/lane-claims.sh"
+
+# The review-turn environment (hivecommons/hive#27876): the same library the
+# reviewer farm sources. A review turn this worker is lent for (a review_queue
+# row, hivecommons/hive#28282) reads a pull request whose author controls its
+# text, so it runs with no credential that can write — never this worker's own
+# GitHub login. The library defines functions only; loading it changes nothing
+# until a review turn starts.
+# shellcheck source=bin/lib/review-turn-env.sh
+source "$ROOT_DIR/bin/lib/review-turn-env.sh"
 
 # The backend posture tables (claude_family_local_perm_flag_shell, the
 # container marker) and the local-sandbox probe the relay's local mode
@@ -609,6 +630,9 @@ CURRENT_NUMBER=""
 # keys a nothing-to-push report and a head_pushed settle on the head the
 # worker was handed.
 CURRENT_HEAD=""
+# Whether this process already verified it can start a review turn (a worker
+# lent for reviews asks once; see scanner_review_turn_check).
+REVIEW_TURN_CHECKED=0
 RENEW_PID=""
 AGENT_PID=""
 # http runs inside $(...) for every caller, so a shell variable it sets would
@@ -934,6 +958,16 @@ store_held() {
 # The lane source of an adjudicator's items, and the four verdicts the hive
 # accepts for them on release.
 ADJUDICATION_SOURCE="adjudication_queue"
+
+# The lane source of a REVIEW turn's items: a row of the reviewer lane, taken
+# when this worker is lent for reviews (its role's lane is review_queue, or
+# HIVE_SCANNER_REST_SOURCES names the source). The turn reads a pull request
+# whose author controls its text and writes nothing on GitHub, so it runs in
+# the read-only review-turn environment the reviewer farm gives its turns
+# (bin/lib/review-turn-env.sh, hivecommons/hive#28282): the operator's
+# read-only token, or a read-only broker — never this worker's own login.
+# Every other source is fix work that pushes, and keeps the login.
+REVIEW_SOURCE="review_queue"
 
 # The lane source of a CI repair's items: the CI lane's rows carry it, the
 # same word as the lane kind.
@@ -1325,77 +1359,169 @@ outcome recorded.
 PROMPT
 }
 
-run_agent() {
-  local prompt="$1" rc=0
-  # The tokens are for the worker's own gate, lane and claim calls. Never hand
-  # them to the agent: this worker's (HIVE_SCANNER_TOKEN*) and the reviewer
-  # one a machine running the farm or bin/clanker-run.sh beside it can export
-  # (HIVE_REVIEWER_TOKEN*) are both stripped — an issue turn reads public
-  # text, and the farm strips the same names for the lane agent it hands a
-  # turn to.
-  #
-  # The agent runs as a background job that the worker waits on, not in the
-  # foreground: bash defers a trapped signal until a foreground command ends,
-  # so a `stop` during a long turn would otherwise sit unhandled until the
-  # turn finished (or `stop` escalated to KILL, skipping the release). `wait`
-  # returns as soon as TERM arrives, and the trap kills the agent, kills the
-  # renewer and releases the claim.
-  #
-  # AGENT_ENV is the pre-create cover check's environment for a claimed issue
-  # (prepare_cover_check); empty for every other item. AGENT_SANDBOX_ENV is
-  # the sandbox's roots and build-cache redirects (resolve_agent_sandbox),
-  # present only when the default launch runs confined.
+# review_turn_dir <worker-id> prints this worker's private directory for one
+# review turn's credentials — the same layout bin/reviewer-farm.sh uses.
+review_turn_dir() { printf '%s/review-turn/%s' "$STATE" "${1:-worker}"; }
+
+# scanner_turn_token_file <worker-id> prints the file a review turn's broker
+# reads this worker's token from: the worker's own token file, or, when the
+# token was given in the environment, a private copy under the state directory
+# (removed with the turn, and by cleanup_worker). The turn itself is never
+# told this path.
+scanner_turn_token_file() {
+  local copy="$STATE/turn-token-$1"
+  if [[ -z "${HIVE_SCANNER_TOKEN:-}" ]]; then
+    printf '%s' "${HIVE_SCANNER_TOKEN_FILE:-$HOME/.config/hive/scanner-token}"
+    return
+  fi
+  ( umask 077 && printf '%s' "$HIVE_SCANNER_TOKEN" >"$copy" )
+  printf '%s' "$copy"
+}
+
+# scanner_review_turn_check — whether a review turn could start here and sign
+# in to its model, asked before a review row is claimed: the same refusal
+# bin/reviewer-farm.sh makes at start (its review_turn_check). Builds the
+# turn's environment once, for no repository, and removes it again.
+scanner_review_turn_check() {
+  local dir broker_dir="" rc=0
+  dir="$(review_turn_dir "$WORKER_ID")"
+  review_turn_ready || return 1
+  if [[ -z "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
+    broker_dir="$dir-broker"
+    review_turn_broker_start "$broker_dir" hive/startup-check "$(scanner_turn_token_file "$WORKER_ID")" || rc=1
+  fi
+  if [[ "$rc" == 0 && -z "${HIVE_SCANNER_AGENT_CMD:-}" ]]; then
+    (
+      unset HIVE_SCANNER_TOKEN HIVE_SCANNER_TOKEN_FILE HIVE_REVIEWER_TOKEN
+      review_turn_env "$dir" "$broker_dir" hive/startup-check || exit 1
+      review_turn_backend_ready "${HIVE_SCANNER_AGENT_BIN:-claude}"
+    ) || rc=1
+  fi
+  rm -rf "$dir" "$STATE/turn-token-$WORKER_ID"
+  [[ -z "$broker_dir" ]] || review_turn_broker_stop "$broker_dir"
+  return "$rc"
+}
+
+# AGENT_TURN_UNSET is the `env -u` list every launch strips: the tokens are
+# for the worker's own gate, lane and claim calls, never for the agent. A
+# review turn keeps HIVE_REVIEWER_TOKEN_FILE — review_turn_env has just set it
+# to the read-only token or the turn's broker key, which the turn's hive
+# commands (hive-review-verdict.sh) read.
+AGENT_TURN_UNSET=(-u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE)
+
+# launch_agent <prompt> — exec one agent turn in the foreground of the calling
+# subshell, so the fix and the review launch share one command and cannot
+# drift. AGENT_ENV is the pre-create cover check's environment for a claimed
+# issue (prepare_cover_check); empty for every other item. AGENT_SANDBOX_ENV
+# is the sandbox's roots and build-cache redirects (resolve_agent_sandbox),
+# present only when the default launch runs confined.
+launch_agent() {
+  local prompt="$1" i merged
   if [[ -n "${HIVE_SCANNER_AGENT_CMD:-}" ]]; then
-    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
-      -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
+    exec env ${AGENT_TURN_UNSET[@]+"${AGENT_TURN_UNSET[@]}"} \
       ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
-      "$HIVE_SCANNER_AGENT_CMD" "$prompt" &
-  else
-    agent_attribution_args "${HIVE_SCANNER_AGENT_BIN:-claude}"
-    local -a launch_args=()
-    if [[ "$AGENT_SANDBOX" == "1" ]]; then
-      launch_args=(${AGENT_SANDBOX_ARGS[@]+"${AGENT_SANDBOX_ARGS[@]}"})
-      if [[ ${#AGENT_ATTRIBUTION_ARGS[@]} -gt 0 ]]; then
-        # One --settings flag, not two: fold the attribution keys into the
-        # sandbox settings JSON instead of passing a second --settings the
-        # CLI may not layer. Idempotent — the folded keys are constants.
-        local i merged
-        for ((i = 0; i < ${#launch_args[@]}; i++)); do
-          if [[ "${launch_args[$i]}" == "--settings" && $((i + 1)) -lt ${#launch_args[@]} ]]; then
-            if merged="$(jq -cn --argjson s "${launch_args[$((i + 1))]}" \
-              '$s * {attribution:{commit:"",pr:""},includeCoAuthoredBy:false}' 2>/dev/null)"; then
-              launch_args[$((i + 1))]="$merged"
-            fi
+      "$HIVE_SCANNER_AGENT_CMD" "$prompt"
+  fi
+  agent_attribution_args "${HIVE_SCANNER_AGENT_BIN:-claude}"
+  local -a launch_args=()
+  if [[ "$AGENT_SANDBOX" == "1" ]]; then
+    launch_args=(${AGENT_SANDBOX_ARGS[@]+"${AGENT_SANDBOX_ARGS[@]}"})
+    if [[ ${#AGENT_ATTRIBUTION_ARGS[@]} -gt 0 ]]; then
+      # One --settings flag, not two: fold the attribution keys into the
+      # sandbox settings JSON instead of passing a second --settings the
+      # CLI may not layer. Idempotent — the folded keys are constants.
+      for ((i = 0; i < ${#launch_args[@]}; i++)); do
+        if [[ "${launch_args[$i]}" == "--settings" && $((i + 1)) -lt ${#launch_args[@]} ]]; then
+          if merged="$(jq -cn --argjson s "${launch_args[$((i + 1))]}" \
+            '$s * {attribution:{commit:"",pr:""},includeCoAuthoredBy:false}' 2>/dev/null)"; then
+            launch_args[$((i + 1))]="$merged"
           fi
-        done
-      fi
-    else
-      clanker_broker_agent_args "${HIVE_SCANNER_AGENT_BIN:-claude}"
-      launch_args=(${CLANKER_BROKER_AGENT_ARGS[@]+"${CLANKER_BROKER_AGENT_ARGS[@]}"} ${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"})
+        fi
+      done
     fi
-    # The sandbox grants the agent cwd as a writable root; a sandboxed turn
-    # starts there (the same cd the relay's local-mode pane does), so
-    # relative paths and scratch files land inside the boundary. exec keeps
-    # $! the launched process itself, not a wrapper subshell.
-    if [[ "$AGENT_SANDBOX" == "1" && -n "${HIVE_AGENT_CWD:-}" ]]; then
-      ( cd "$HIVE_AGENT_CWD" && exec env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
-        -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
-        ${AGENT_SANDBOX_ENV[@]+"${AGENT_SANDBOX_ENV[@]}"} ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
-        "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" \
-        ${launch_args[@]+"${launch_args[@]}"} -p "$prompt" ) &
-    else
-      env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
-        -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
-        ${AGENT_SANDBOX_ENV[@]+"${AGENT_SANDBOX_ENV[@]}"} ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
-        "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" \
-        ${launch_args[@]+"${launch_args[@]}"} -p "$prompt" &
+  else
+    clanker_broker_agent_args "${HIVE_SCANNER_AGENT_BIN:-claude}"
+    launch_args=(${CLANKER_BROKER_AGENT_ARGS[@]+"${CLANKER_BROKER_AGENT_ARGS[@]}"} ${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"})
+  fi
+  # The sandbox grants the agent cwd as a writable root; a sandboxed turn
+  # starts there (the same cd the relay's local-mode pane does), so
+  # relative paths and scratch files land inside the boundary. exec keeps
+  # $! the launched process itself, not a wrapper subshell.
+  [[ "$AGENT_SANDBOX" != "1" || -z "${HIVE_AGENT_CWD:-}" ]] || cd "$HIVE_AGENT_CWD"
+  exec env ${AGENT_TURN_UNSET[@]+"${AGENT_TURN_UNSET[@]}"} \
+    ${AGENT_SANDBOX_ENV[@]+"${AGENT_SANDBOX_ENV[@]}"} ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} \
+    "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" \
+    ${launch_args[@]+"${launch_args[@]}"} -p "$prompt"
+}
+
+# run_agent <prompt> [source] [repo] — run one agent turn and wait for it.
+# The agent runs as a background job that the worker waits on, not in the
+# foreground: bash defers a trapped signal until a foreground command ends,
+# so a `stop` during a long turn would otherwise sit unhandled until the
+# turn finished (or `stop` escalated to KILL, skipping the release). `wait`
+# returns as soon as TERM arrives, and the trap kills the agent, kills the
+# renewer and releases the claim.
+#
+# A REVIEW turn (source review_queue, the reviewer lane this worker was lent
+# for, hivecommons/hive#28282) reads a pull request whose author controls its
+# text, so it gets the same environment a reviewer farm turn gets, from the
+# same library: the operator's read-only token, or a read-only broker this
+# worker runs for the length of the turn — never this worker's own GitHub
+# login, and never its token's path. A review turn whose read-only
+# environment cannot be built is refused (78): the claim is released as
+# failed, never run with the login. Every other source is fix work that
+# pushes, and keeps the login.
+run_agent() {
+  local prompt="$1" source="${2:-}" repo="${3:-}" rc=0
+  local review=0 turn_dir="" turn_broker_dir=""
+  # Reset per turn: a review turn narrows the list below, and an early
+  # refusal must not leave the next turn with the narrowed one.
+  AGENT_TURN_UNSET=(-u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE)
+  if [[ "$source" == "$REVIEW_SOURCE" ]]; then
+    if clanker_broker_enabled; then
+      # The broker this worker runs under serves the SCANNER role's write
+      # routes (push, open a pull request); a review turn may write nothing,
+      # and no reviewer broker stands behind this worker. Refuse rather than
+      # lend a review the scanner's write routes.
+      log "review turn for ${repo:-an item} refused: the credential broker serves the scanner role's write routes, not a review turn's read-only ones"
+      return 78
     fi
+    review=1
+    turn_dir="$(review_turn_dir "$WORKER_ID")"
+    # review_turn_env names HIVE_REVIEWER_TOKEN_FILE itself (the read-only
+    # token, or the turn's broker key), so the launch keeps that name.
+    AGENT_TURN_UNSET=(-u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE -u HIVE_REVIEWER_TOKEN)
+    if [[ -z "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
+      turn_broker_dir="$turn_dir-broker"
+      review_turn_broker_start "$turn_broker_dir" "$repo" "$(scanner_turn_token_file "$WORKER_ID")" || return 78
+    fi
+  fi
+  if (( review )); then
+    (
+      review_turn_env "$turn_dir" "$turn_broker_dir" "$repo" || exit 78
+      # The verdict a review turn delivers carries this worker's claim, so
+      # the hub can refuse a stale holder's late verdict after another
+      # worker took the item over (the same exports the farm makes).
+      export HIVE_WORKER_ROLE="$ROLE"
+      export HIVE_WORKER_INSTANCE="${ROLE}-${WORKER_ID}"
+      export HIVE_WORKER_PRESENCE_TTL="$PRESENCE_TTL"
+      export HIVE_LANE_CLAIM_INSTANCE="$LANE_CLAIMS_INSTANCE"
+      launch_agent "$prompt"
+    ) &
+  else
+    ( launch_agent "$prompt" ) &
   fi
   AGENT_PID=$!
   printf '%s\n' "$AGENT_PID" >"$AGENT_PID_FILE" 2>/dev/null || true
   wait "$AGENT_PID" || rc=$?
   AGENT_PID=""
   rm -f "$AGENT_PID_FILE" 2>/dev/null || true
+  if (( review )); then
+    # The turn's credentials end with the turn. A failed removal must not
+    # hide the agent's own exit status (set -e).
+    rm -rf "$turn_dir" "$STATE/turn-token-$WORKER_ID" 2>/dev/null || true
+    [[ -z "$turn_broker_dir" ]] || review_turn_broker_stop "$turn_broker_dir" || true
+  fi
   return "$rc"
 }
 
@@ -1660,6 +1786,14 @@ cleanup_worker() {
   stop_presence_loop "${ROLE}-${WORKER_ID}"
   stop_renewer
   stop_agent
+  # A review turn's credentials end with the turn: stop a broker a killed
+  # worker left behind and drop the turn's token copy, the same tidy-up the
+  # reviewer farm's cleanup makes.
+  if [[ -n "${STATE:-}" && -n "${WORKER_ID:-}" ]]; then
+    rm -rf "$(review_turn_dir "$WORKER_ID")" 2>/dev/null || true
+    review_turn_broker_stop "$(review_turn_dir "$WORKER_ID")-broker" || true
+    rm -f "$STATE/turn-token-$WORKER_ID" 2>/dev/null || true
+  fi
   if [[ -n "${CURRENT_REPO:-}" && -n "${CURRENT_NUMBER:-}" ]]; then
     release_claim "$CURRENT_REPO" "$CURRENT_NUMBER" abandoned
   fi
@@ -1715,6 +1849,23 @@ one_cycle() {
     return 1
   fi
   NEXT_POLL_SEC="$(rotation_poll_sec "$lane")"
+  # A worker whose lane IS the reviewer lane is lent for reviews: every row it
+  # could claim starts a review turn, which runs read-only
+  # (hivecommons/hive#28282). Refuse before anything is claimed when a review
+  # turn could not start here — the same refusal bin/reviewer-farm.sh makes at
+  # start. Asked once per process: the answer does not change with the lane's
+  # contents, and a read-only token is asked of GitHub.
+  if [[ "$(printf '%s' "$lane" | jq -r '.lane // ""' 2>/dev/null)" == "$REVIEW_SOURCE" ]] \
+    && [[ "${REVIEW_TURN_CHECKED:-0}" != "1" ]] && ! clanker_broker_enabled; then
+    REVIEW_TURN_CHECKED=1
+    if ! scanner_review_turn_check; then
+      log "refused: this worker's lane is the reviewer lane and a review turn cannot start here (see the review-turn messages above); not claiming anything"
+      exit 78
+    fi
+    if [[ -z "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
+      log "WARNING: no read-only token is set (HIVE_REVIEW_TURN_TOKEN_FILE). Review turns read and deliver through a read-only broker instead, and gh has no login in them"
+    fi
+  fi
   total="$(lane_total "$lane" 2>/dev/null || printf '0')"
   if [[ "$total" == "0" ]]; then
     # Nothing offered at all. Forget the held set so a future hold logs again.
@@ -1910,8 +2061,13 @@ one_cycle() {
   fi
   if clanker_broker_enabled; then
     turn_prompt+=$'\n\n'"$(clanker_broker_scanner_prompt_note)"
+  elif [[ "$chosen_source" == "$REVIEW_SOURCE" ]]; then
+    # What a review turn is told about its GitHub access, so it does not burn
+    # itself trying to authenticate — the same note the reviewer farm's
+    # read-only turns get.
+    turn_prompt+=$'\n\n'"$(review_turn_prompt_note "$chosen_repo")"
   fi
-  run_agent "$turn_prompt" || turn_rc=$?
+  run_agent "$turn_prompt" "$chosen_source" "$chosen_repo" || turn_rc=$?
   read_turn_outcome
 
   stop_renewer

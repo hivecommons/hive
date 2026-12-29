@@ -2323,5 +2323,186 @@ else
 fi
 unset CLAUDE_ARGS_FILE CLAUDE_ENV_FILE
 
+# ── 27. a worker lent for reviews runs the turn read-only (hivecommons/hive#28282)
+# A review_queue row's turn reads a pull request whose author controls its
+# text, so it gets the reviewer farm's review-turn environment, from the same
+# library: a read-only broker for the repository under review, never this
+# worker's token and never its path — and the verdict still delivers, through
+# the real hive-review-verdict.sh and the broker's /hive route. A fix turn on
+# the same worker keeps the login (it pushes): no broker, no rewritten
+# HIVE_URL. A worker lent for reviews that cannot start a review turn refuses
+# (78) before claiming anything.
+rv_dir="$tmp/review-turn"
+mkdir -p "$rv_dir"
+cat >"$rv_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+port_file, log_file = sys.argv[1], sys.argv[2]
+OK_ANSWER = {"ok": True, "status": "recorded", "head_sha": "abc1234abc1234", "recorded": True}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, body, code=200):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def _auth(self):
+        # The broker forwards this worker's token (HIVE_SCANNER_TOKEN in the
+        # harness) on its /hive and /github routes.
+        return self.headers.get("Authorization") == "Bearer test-token"
+    def do_GET(self):
+        path = urlparse(self.path).path
+        with open(log_file, "a") as f: f.write("GET " + path + " " + str(self.headers.get("Authorization")) + "\n")
+        if path == "/api/contribute/role-trust":
+            self._send({"allowed": True, "role": "reviewer", "github_username": "tester"})
+        elif path == "/api/contribute/role-work":
+            self._send({"role": "reviewer", "lane": "review_queue", "total": 1,
+                        "items": [{"repo": "acme/widget", "number": 7, "source": "review_queue",
+                                   "head_sha": "abc1234abc1234", "title": "t", "claim_key": "k7"}]})
+        else:
+            self._send({})
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0) or b"{}"))
+        with open(log_file, "a") as f: f.write(self.path + " " + str(self._auth()) + " " + str(body.get("outcome", "")) + "\n")
+        if self.path.endswith("/review-verdict"):
+            self._send(OK_ANSWER if self._auth() else {"ok": False, "status": "unauthorized"}, 200 if self._auth() else 401)
+        elif self.path.endswith("/claim"):
+            self._send({"ok": True, "status": "claimed", "claim_ttl_s": 60,
+                        "claim": {"repo": "acme/widget", "number": 7, "source": "review_queue",
+                                  "holder": "tester#" + body.get("instance", "")}})
+        elif self.path.endswith("/renew"):
+            self._send({"ok": True, "status": "renewed"})
+        else:
+            self._send({"ok": True, "status": "released"})
+srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+# The review turn's agent: it must see no scanner or reviewer token (name or
+# value), read the repository under review through the broker (and be refused
+# a write), and deliver a verdict with the REAL hive-review-verdict.sh.
+cat >"$rv_dir/deliver.sh" <<SH
+#!/bin/bash
+if [[ -n "\${HIVE_SCANNER_TOKEN:-}\${HIVE_SCANNER_TOKEN_FILE:-}\${HIVE_REVIEWER_TOKEN:-}" ]]; then
+  printf 'token-name\n' >"\$RV_MARK.leak"
+fi
+env >"\$RV_MARK.env"
+cat "\$HIVE_REVIEWER_TOKEN_FILE" >"\$RV_MARK.told" 2>/dev/null || printf 'none\n' >"\$RV_MARK.told"
+curl -sS -H @"\$HIVE_REVIEW_GITHUB_HEADER" -o /dev/null -w 'read=%{http_code}\n' "\$HIVE_REVIEW_GITHUB_API/repos/acme/widget/pulls/7" >"\$RV_MARK.api"
+curl -sS -H @"\$HIVE_REVIEW_GITHUB_HEADER" -o /dev/null -w 'write=%{http_code}\n' -X POST -d '{}' "\$HIVE_REVIEW_GITHUB_API/repos/acme/widget/issues/7/comments" >>"\$RV_MARK.api"
+curl -sS -o /dev/null -w 'nokey=%{http_code}\n' "\$HIVE_REVIEW_GITHUB_API/repos/acme/widget" >>"\$RV_MARK.api"
+jq -cn '{lane:"review-swarm",kind:"review",perspective:"correctness",verdict:"approve",repo:"acme/widget",number:7,head_sha:"abc1234abc1234",summary:"fine",findings:[],prs_opened:[],beads_filed:[]}' >"\$RV_MARK.verdict"
+HIVE_REVIEW_VERDICT_MAX_ATTEMPTS=1 HIVE_REVIEW_VERDICT_RETRY_BASE_S=0 \\
+  "$TEST_DIR/hive-review-verdict.sh" --repo acme/widget --number 7 --head abc1234abc1234 --verdict-file "\$RV_MARK.verdict" >"\$RV_MARK.out" 2>&1 || printf 'verdict\n' >"\$RV_MARK.failed"
+exit 0
+SH
+chmod +x "$rv_dir/deliver.sh"
+rv_home="$rv_dir/home"
+mkdir -p "$rv_home"
+: >"$rv_home/requests"
+python3 -I "$rv_dir/stub.py" "$rv_home/port" "$rv_home/requests" &
+rv_stub_pid=$!
+for _ in $(seq 1 50); do [[ -s "$rv_home/port" ]] && break; sleep 0.1; done
+rv_url="http://127.0.0.1:$(cat "$rv_home/port")"
+
+# 27a. the lent review turn: read-only, and the verdict delivers.
+state="$(instance case27a)"
+mkdir -p "$tmp/case27a"
+: >"$INVOCATIONS"
+env HIVE_SCANNER_ROLE=reviewer HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case27a/ledger" \
+  HIVE_URL="$rv_url" \
+  HIVE_BROKER_GITHUB_API_URL="$rv_url/gh" HIVE_BROKER_GITHUB_GIT_URL="$rv_url/gh" \
+  HIVE_SCANNER_AGENT_CMD="$rv_dir/deliver.sh" RV_MARK="$rv_home/agent" \
+  "$WORKER" run --once >"$rv_home/out.log" 2>&1 || true
+if grep -q 'review-verdict True' "$rv_home/requests" && grep -q 'role-work/release True completed' "$rv_home/requests" \
+  && [[ ! -e "$rv_home/agent.leak" && ! -e "$rv_home/agent.failed" ]]; then
+  ok "a lent review turn delivers its verdict, without the worker's token in its environment"
+else
+  bad "the lent review turn did not deliver: $(tail -3 "$rv_home/out.log" | tr '\n' ' ') $(tail -2 "$rv_home/agent.out" 2>/dev/null)"
+fi
+rv_key="$(cat "$rv_home/agent.told" 2>/dev/null)"
+if [[ ${#rv_key} -ge 32 && "$rv_key" != "test-token" ]] \
+  && ! grep -qE 'test-token|turn-token-|HIVE_SCANNER_TOKEN_FILE=.|HIVE_REVIEWER_TOKEN=.' "$rv_home/agent.env" \
+  && grep -q '^HIVE_REVIEWER_TOKEN_FILE=.*/review-turn/' "$rv_home/agent.env"; then
+  ok "the review turn is told neither the worker's token nor its path, only the broker's key"
+else
+  bad "the worker's token reached the review turn: $(grep -E 'TOKEN|turn-token' "$rv_home/agent.env" | tr '\n' ' ')"
+fi
+if [[ "$(tr '\n' ' ' <"$rv_home/agent.api")" == "read=200 write=403 nokey=401 " ]] \
+  && grep -q 'GET /gh/repos/acme/widget/pulls/7 Bearer test-token' "$rv_home/requests"; then
+  ok "the review turn reads the repository under review through the broker, and cannot write"
+else
+  bad "the broker answered the review turn: $(tr '\n' ' ' <"$rv_home/agent.api") $(grep ' /gh' "$rv_home/requests" | tr '\n' ' ')"
+fi
+if [[ ! -e "$state/review-turn/state-broker" && ! -e "$state/review-turn/state" && ! -e "$state/turn-token-state" ]]; then
+  ok "the review turn's broker and credentials end with the turn"
+else
+  bad "the review turn's broker or token outlived the turn: $(find "$state/review-turn" "$state" -maxdepth 1 -name 'turn-token-*' -o -name 'state*' 2>/dev/null | tr '\n' ' ')"
+fi
+
+# 27b. a fix turn on the same worker keeps the login: no broker, no rewritten
+# hive URL, no review-turn credentials — it pushes with its own login.
+state="$(instance case27b)"
+mkdir -p "$tmp/case27b"
+cat >"$tmp/case27b/dump.sh" <<'SH'
+#!/bin/bash
+{
+  printf 'HIVE_URL=%s\n' "${HIVE_URL:-}"
+  printf 'HIVE_REVIEW_GITHUB_API=%s\n' "${HIVE_REVIEW_GITHUB_API:-}"
+  printf 'HIVE_REVIEWER_TOKEN_FILE=%s\n' "${HIVE_REVIEWER_TOKEN_FILE:-}"
+  printf 'GH_CONFIG_DIR=%s\n' "${GH_CONFIG_DIR:-}"
+} >"$DUMP_MARK"
+exit 0
+SH
+chmod +x "$tmp/case27b/dump.sh"
+: >"$INVOCATIONS"
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"offerable_total":1,"items":[
+  {"repo":"acme/widget","number":98,"source":"fix_ci","stage":"stage/070-fixing","claim_key":"k98","head_sha":"abc1234abc1234"}
+]}
+JSON
+env HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case27b/ledger" \
+  HIVE_SCANNER_AGENT_CMD="$tmp/case27b/dump.sh" DUMP_MARK="$tmp/case27b/agent-env.txt" \
+  "$WORKER" run --once >"$tmp/case27b/out.log" 2>&1 || true
+if [[ -s "$tmp/case27b/agent-env.txt" ]] \
+  && grep -q "^HIVE_URL=$HIVE_URL\$" "$tmp/case27b/agent-env.txt" \
+  && ! grep -qE '^(HIVE_REVIEW_GITHUB_API|HIVE_REVIEWER_TOKEN_FILE|GH_CONFIG_DIR)=..' "$tmp/case27b/agent-env.txt" \
+  && [[ ! -e "$state/review-turn" ]]; then
+  ok "a fix turn keeps the login: no broker runs and the hive URL is the worker's own"
+else
+  bad "the fix turn was given the review environment: $(cat "$tmp/case27b/agent-env.txt" 2>/dev/null | tr '\n' ' ')"
+fi
+
+# 27c. a worker lent for reviews that cannot start a review turn refuses (78)
+# before claiming anything: never the worker's login as a fallback.
+rv_fail="$rv_dir/fail"
+mkdir -p "$rv_fail"
+: >"$rv_fail/requests"
+python3 -I "$rv_dir/stub.py" "$rv_fail/port" "$rv_fail/requests" &
+rv_fail_pid=$!
+for _ in $(seq 1 50); do [[ -s "$rv_fail/port" ]] && break; sleep 0.1; done
+state="$(instance case27c)"
+mkdir -p "$tmp/case27c"
+: >"$INVOCATIONS"
+rv_rc=0
+env HIVE_SCANNER_ROLE=reviewer HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case27c/ledger" \
+  HIVE_URL="http://127.0.0.1:$(cat "$rv_fail/port")" \
+  HIVE_REVIEW_TURN_TOKEN_FILE="$rv_dir/no-such-token" \
+  HIVE_SCANNER_AGENT_CMD="$rv_dir/deliver.sh" RV_MARK="$rv_fail/agent" \
+  "$WORKER" run --once >"$rv_fail/out.log" 2>&1 || rv_rc=$?
+if [[ "$rv_rc" == "78" && ! -e "$rv_fail/agent.env" ]] \
+  && ! grep -q '/claim' "$rv_fail/requests"; then
+  ok "a lent review worker whose read-only token is unusable refuses before claiming"
+else
+  bad "the lent review worker did not refuse (rc=$rv_rc): $(tail -3 "$rv_fail/out.log" | tr '\n' ' ')"
+fi
+kill "$rv_fail_pid" 2>/dev/null || true
+wait "$rv_fail_pid" 2>/dev/null || true
+kill "$rv_stub_pid" 2>/dev/null || true
+wait "$rv_stub_pid" 2>/dev/null || true
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]
