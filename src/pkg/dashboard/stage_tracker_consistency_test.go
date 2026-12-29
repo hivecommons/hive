@@ -47,7 +47,7 @@ func consistencyInvariants(t *testing.T, name string, it StageTrackerItem) {
 	}
 	// A head that cannot merge offers no approval; its other options stay
 	// (hivecommons/hive#27631).
-	unmergeable := it.Kind == "pr" && s.Fact == simpleFactStuck
+	unmergeable := it.Kind == "pr" && (s.Fact == simpleFactStuck || s.Security && s.Fact != simpleFactPassed)
 	if s.NeedsDecision && s.PR == 0 && (!stageTrackerOffersDecision(it.DecisionNeeded) || s.Approve == "" && s.nextStep == nil && !unmergeable) {
 		t.Fatalf("%s: a decision with no way to give it: %+v, decision %+v", name, *s, it.DecisionNeeded)
 	}
