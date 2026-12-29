@@ -197,7 +197,6 @@ A row that needs nothing from the owner gives him nothing to read.
 | `Review · passed` | Only on a row that asks. A security icon follows when the ask is a security one. |
 | `· stuck` | The stuck state. |
 | `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed". |
-| `<Stage> · checking` | The row's facts are past their age limit and the hive is reading them again ([#27710](https://github.com/hivecommons/hive/issues/27710)). Nothing the row shows may be current. The chevron stays muted, as in `CI · checking`. |
 
 "Passed" and an approval need positive knowledge that the checks on the pull
 request's current head are green: the required checks passed, or, where no
@@ -215,8 +214,7 @@ the word "passed".
 
 Every chevron label, its suffix included, is drawn in the one standard text
 colour of its state (lit or not). Meaning comes from the word, never from a
-colour: no chevron is styled by its fact or suffix. The one exception is the
-freshness `checking` state above, whose chevron is deliberately muted.
+colour: no chevron is styled by its fact or suffix.
 
 No clock time, no name and no reason is printed on the chevron. What the row
 waits for, or who has it, is one sentence on the chevron's hover, from the same
