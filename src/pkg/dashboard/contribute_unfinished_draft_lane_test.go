@@ -119,3 +119,40 @@ func TestUnfinishedDraft_LaneClaimStillTakesAnIssueWithAPersonsDraft(t *testing.
 		t.Fatalf("claim on an issue with a person's draft = %d %v, want claimed", code, body)
 	}
 }
+
+// A claimed-stage issue whose claim lapsed is claimed through the stale-claim
+// rows, not the actionable band, and the draft rule holds there too (#27863).
+func TestUnfinishedDraft_StaleClaimIsRefused(t *testing.T) {
+	s := fixingLaneTestServer(t)
+	hub := NewContributeWSHub(s.logger, s)
+	t.Cleanup(hub.Close)
+	s.contributeHub = hub
+	installFixingBoard(t, s, claimedBoardRow(395, trackerNumberClaimed, "dana", authorKindClanker))
+	s.deps.IssueClaimed = func(_ string, number int) (ghpkg.IssueClaim, bool) {
+		if number != 395 {
+			return ghpkg.IssueClaim{}, false
+		}
+		return ghpkg.IssueClaim{Repo: oneWorkerRepo, Issue: 395, PRRepo: oneWorkerRepo, PRNumber: 202,
+			PRURL: "https://github.com/myorg/repo1/pull/202", PRState: ghpkg.PRStateOpen,
+			Closing: true, NeverMerges: true}, true
+	}
+	facts := unfinishedDraftTestFacts(time.Now().Add(-5 * time.Minute))
+	hub.unfinishedDraftHook = func(context.Context, string, int) (unfinishedDraftFacts, error) {
+		return facts, nil
+	}
+	claim := map[string]any{"role": "scanner", "repo": oneWorkerRepo, "number": 395}
+
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice", claim)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not_in_lane") {
+		t.Fatalf("stale claim over an unfinished draft = %d %s, want 409 not_in_lane", rec.Code, rec.Body.String())
+	}
+	if _, live := s.clankerLaneClaims().liveClaim("scanner", oneWorkerRepo, 395); live {
+		t.Errorf("the refused claim was written to the ledger")
+	}
+
+	facts.Body = "Fixes #395. My own work in progress."
+	rec = roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice", claim)
+	if !strings.Contains(rec.Body.String(), `"claimed"`) {
+		t.Fatalf("stale claim with a person's draft = %d %s, want claimed", rec.Code, rec.Body.String())
+	}
+}
