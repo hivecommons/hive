@@ -563,6 +563,27 @@
             ${liveLine}${fields}
           </div>`;
     }
+    // scanner.act_on_dedupe_findings (hivecommons/hive#28019): one switch on
+    // the same owner-only PUT /api/config/scanner, next to the autoscale object.
+    function toggleDedupeFindings() {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) return;
+      const d = _configState.data || (_configState.data = {});
+      d.scanner = d.scanner || {};
+      d.scanner.act_on_dedupe_findings = !d.scanner.act_on_dedupe_findings;
+      markDirty('scanner', 'act_on_dedupe_findings', d.scanner.act_on_dedupe_findings);
+      const host = document.getElementById('scanner-dedupe-findings');
+      if (host) host.outerHTML = renderDedupeFindings(d.scanner);
+    }
+    function renderDedupeFindings(sc) {
+      const on = !!(sc && sc.act_on_dedupe_findings);
+      const canEdit = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+      return `<div id="scanner-dedupe-findings" class="mt-4">
+            <div class="config-toggle">
+              <div class="config-toggle-switch ${on ? 'on' : ''}${canEdit ? '' : ' disabled'}" data-action="toggleDedupeFindings" role="switch" aria-checked="${on ? 'true' : 'false'}"></div>
+              <span class="config-toggle-label">Close duplicates the dedupe agent found ${yamlHint('scanner.act_on_dedupe_findings')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'dedupe-action-sweep-dedupe_action', 'Close duplicates the dedupe agent found', `Off by default: the dedupe agent's checklist stays a recommendation. On, the hive checks each duplicate on that checklist itself and closes it, at most 10 per pass. It never closes a person's pull request or issue this way. Owner only.`)}</span>
+            </div>
+          </div>`;
+    }
     function scannerAutoscaleDecisionText(d) {
       if (!d) return '';
       const when = d.at ? ' at ' + formatDashboardTime(d.at, { hour:'2-digit', minute:'2-digit', timeZoneName:'short' }) : '';
