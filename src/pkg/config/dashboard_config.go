@@ -581,8 +581,8 @@ type DashboardStageTrackerConfig struct {
 	View string `yaml:"view,omitempty" json:"view,omitempty"`
 	// Freshness is the named maximum age per kind of fact a row's outcome
 	// relies on (hivecommons/hive#27710): a fact past its limit that this
-	// build could not re-read marks the row "checking" — one muted chevron
-	// state, no buttons, no decision offered — until a fresh fact lands.
+	// build could not re-read marks the row "checking" — the lit chevron
+	// reads "<Stage> · checking" and the row offers no decision or buttons.
 	Freshness DashboardStageTrackerFreshnessConfig `yaml:"freshness,omitempty" json:"freshness,omitempty"`
 }
 

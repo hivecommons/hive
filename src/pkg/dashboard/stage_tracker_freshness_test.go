@@ -96,7 +96,7 @@ func TestAFactTheRowDoesNotReadIsNotJudged(t *testing.T) {
 	}
 }
 
-// TestCheckingRowOffersNothing: the muted state keeps the column, withdraws
+// TestCheckingRowOffersNothing: checking keeps the column, withdraws
 // the ask and its buttons, and never names a wait time.
 func TestCheckingRowOffersNothing(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)

@@ -21,10 +21,10 @@ import (
 // dashboard.stage_tracker.freshness.claim_state_m; defaults 15, 10, 60 and
 // 30 minutes, negative never marks that kind). A fact past its limit that
 // this build could not re-read — a rate-limited cycle, a refused webhook
-// read, the warm-up after a restart — leaves the row not current: it wears
-// one muted "checking" state on the chevron, offers no buttons, and a
-// decision is never taken on it, because the sentence it would ask with may
-// explain itself with information that is no longer true.
+// read, the warm-up after a restart — leaves the row not current. The lit
+// chevron reads "<Stage> · checking" and the row offers no buttons or
+// decision because the question could rely on information that is no longer
+// true.
 //
 // The same layer drops a listed pull request a fresher record already
 // terminalled: the merged ledger is durable, so a pull request merged after
@@ -271,8 +271,8 @@ func (f trackerFreshness) checkingKind(it StageTrackerItem) (string, time.Time) 
 	return "", time.Time{}
 }
 
-// stageTrackerMarkChecking marks one row not current: one muted "checking"
-// state on the chevron, no buttons, no decision offered. It reports whether
+// stageTrackerMarkChecking sets the chevron to "<Stage> · checking" and
+// clears the decision and its buttons. It reports whether
 // the row was about to ask (conflictRuleAskOnStaleRow).
 func stageTrackerMarkChecking(it *StageTrackerItem) bool {
 	s := it.Simple

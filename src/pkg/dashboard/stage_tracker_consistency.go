@@ -265,7 +265,7 @@ type StageTrackerSimple struct {
 	// named maximum age and could not be re-read, or the row is one the
 	// restored post-restart snapshot lists and this process has not verified
 	// since (hivecommons/hive#27710, stage_tracker_freshness.go): the
-	// chevron reads "<Stage> · checking", muted, and the row offers nothing
+	// lit chevron reads "<Stage> · checking" and the row offers nothing
 	// to press. Nothing shown may be out of date.
 	Checking bool `json:"checking,omitempty"`
 	// Outcome is the one rule's answer for the row (hivecommons/hive#27691,

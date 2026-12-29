@@ -202,8 +202,8 @@
       CI: ['re-running a check'], 'PR in progress': [STAGE_TRACKER_SIMPLE_CHANGES, STAGE_TRACKER_SIMPLE_STUCK],
     };
     const STAGE_TRACKER_SIMPLE_PR_SHORT = 'PR';
-    // The one muted word a row whose facts are past their limit wears
-    // (hivecommons/hive#27710): nothing else the row shows may be current.
+    // The lit chevron keeps its stage while the hive verifies the row
+    // (hivecommons/hive#27710).
     const STAGE_TRACKER_SIMPLE_CHECKING = 'checking';
     // What the PR in progress chevron reads when nobody is on it. The stage
     // itself (simple.stage, the filters, the counts) keeps its name. Review has
@@ -313,8 +313,8 @@
     // are the hover's lines for what the chevron no longer says.
     function stageTrackerSimpleLabel(state, subject, place, opts) {
       opts = opts || {};
-      // A row whose facts are past their limit says so in every column: one
-      // muted word beside the stage, nothing else on the chevron
+      // In any column, the lit chevron shows only the stage and "checking"
+      // while the hive verifies the row
       // (hivecommons/hive#27710).
       if (state && state.checking) {
         const why = state.why ? stageTrackerSimpleClip(state.why) : '';
