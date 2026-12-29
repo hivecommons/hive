@@ -679,7 +679,9 @@ offers, in ONE order:
   once. A new head, or a release that reports a pushed head, starts from
   zero; an `abandoned` turn is never counted; the count is kept in the
   durable claim ledger, so a restart does not re-offer the head, and a record
-  lapses after seven days. The tracker row says so too:
+  lapses after seven days. Except under the
+  [simple workflow](simple-workflow.md#when-a-worker-cannot-act), whose lane
+  does not read this count, the tracker row says so too:
   `adoption.pool_offered` turns false and `adoption.lane_no_progress` (also
   appended to `adoption.text`) names the turns spent and that a person
   decides.
