@@ -10955,10 +10955,13 @@ function preemptInteractiveSession(msg, hub) {
   Object.defineProperty(preemptingFix, '_hub', { value: hub, enumerable: false, writable: true, configurable: true });
   sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
   // The hub takes a fix back when it hears no task_progress for one lease
-  // (15 minutes), and the primary's reports name the primary's task.
+  // (15 minutes), and the primary's reports name the primary's task. Every
+  // tick reports: a preempting fix is neither the current task nor a parallel
+  // session, so task control cannot pause it (a pause naming it is answered
+  // task_not_found) and no frozen-agent quiet period can apply to it.
   const progress = setInterval(() => {
     if (preemptingFix !== msg) { clearInterval(progress); return; }
-    if (!pausedTasks.has(msg.task_id)) sendTo(hub, preemptingFixProgressFrame(msg));
+    sendTo(hub, preemptingFixProgressFrame(msg));
   }, PROGRESS_REPORT_INTERVAL_MS);
   if (progress.unref) progress.unref();
   const parked = preemptedTaskLabel(currentTask);
