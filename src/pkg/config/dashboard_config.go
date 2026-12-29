@@ -594,8 +594,8 @@ type DashboardStageTrackerFreshnessConfig struct {
 	// OpenStateM is how old the reading behind a row's open state, labels
 	// and head may be (dashboard.stage_tracker.freshness.open_state_m): the
 	// enumeration's listing, or a webhook re-read when one patched the item
-	// later. Default 15. The tracker never applies less than two listing
-	// intervals: nothing else re-reads an item no webhook named.
+	// later. Default 15. The tracker never applies less than the time
+	// the next listing needs: nothing else re-reads an item no webhook named.
 	OpenStateM int `yaml:"open_state_m,omitempty" json:"open_state_m,omitempty"`
 	// CIStateM is how old the head's CI reading may be while it still
 	// claims a check running or queued (dashboard.stage_tracker.freshness.ci_state_m);

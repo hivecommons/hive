@@ -374,29 +374,64 @@ func TestRowAgeRunsFromTheLatestReading(t *testing.T) {
 	}
 }
 
-// TestLimitFollowsTheListingPace: a row no webhook touched is read again by the
-// next listing only, so it is not out of date while that listing is due.
-func TestLimitFollowsTheListingPace(t *testing.T) {
-	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
-	row := freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, nil)
+// TestNoRowTurnsCheckingBetweenListings walks the clock through several listing
+// cycles, as the governor runs them, over a row no webhook ever touches. The
+// second schedule is the one measured when the board read "checking" for two
+// minutes of every listing.
+func TestNoRowTurnsCheckingBetweenListings(t *testing.T) {
+	// A cycle starts after the one before it; its listing is on the board
+	// shown after its start.
+	type cycle struct{ after, shown time.Duration }
 	for _, tc := range []struct {
 		name      string
-		loop      EvalLoopStatus
-		age       time.Duration
-		outOfDate bool
+		intervalS int
+		cycles    []cycle
 	}{
-		{"webhook pace, next listing running", EvalLoopStatus{IntervalS: 900}, 20 * time.Minute, false},
-		{"webhook pace, a listing missed", EvalLoopStatus{IntervalS: 900}, 31 * time.Minute, true},
-		{"a cycle longer than the interval", EvalLoopStatus{IntervalS: 120, ListingEveryS: 680}, 19 * time.Minute, false},
-		{"a fast pace keeps the named limit", EvalLoopStatus{IntervalS: 120}, 16 * time.Minute, true},
+		{"webhook pace", 900, []cycle{{0, 5 * time.Minute}, {15 * time.Minute, 5 * time.Minute}, {15 * time.Minute, 8 * time.Minute}}},
+		{"cycles longer than the interval", 120, []cycle{{0, 470 * time.Second}, {686 * time.Second, 320 * time.Second}, {600 * time.Second, 320 * time.Second}}},
+		{"a slow cycle after a short one", 120, []cycle{{0, time.Minute}, {3 * time.Minute, time.Minute}, {20 * time.Minute, 13 * time.Minute}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			begin := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+			var starts []time.Time
+			at := begin
+			for _, c := range tc.cycles {
+				at = at.Add(c.after)
+				starts = append(starts, at)
+			}
+			row := freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, nil)
+			var now time.Time
+			loop := func() EvalLoopStatus {
+				out := EvalLoopStatus{IntervalS: tc.intervalS}
+				for i, start := range starts {
+					if start.After(now) {
+						break
+					}
+					out.ListingStartedAt = start
+					if i > 0 {
+						out.ListingGap = start.Sub(starts[i-1])
+					}
+				}
+				return out
+			}
 			s := newTestServer()
-			s.deps = &Dependencies{EvalLoop: func() EvalLoopStatus { return tc.loop }}
+			s.deps = &Dependencies{EvalLoop: loop}
 			status := minimalPayload()
-			status.ListedAt = now.Add(-tc.age)
-			if kind, _ := s.stageTrackerFreshnessOf(status, now).checkingKind(row); (kind != "") != tc.outOfDate {
-				t.Fatalf("checking kind = %q, want out of date = %v", kind, tc.outOfDate)
+			end := starts[len(starts)-1].Add(tc.cycles[len(starts)-1].shown)
+			for now = begin.Add(tc.cycles[0].shown); !now.After(end); now = now.Add(10 * time.Second) {
+				for i, start := range starts {
+					if !start.Add(tc.cycles[i].shown).After(now) {
+						status.ListedAt = start
+					}
+				}
+				if kind, _ := s.stageTrackerFreshnessOf(status, now).checkingKind(row); kind != "" {
+					t.Fatalf("%s after the first listing began the row reads checking (%s) on a listing %s old", now.Sub(begin), kind, now.Sub(status.ListedAt))
+				}
+			}
+			// Listings that stop arriving do mark it.
+			now = end.Add(time.Hour)
+			if kind, _ := s.stageTrackerFreshnessOf(status, now).checkingKind(row); kind != freshnessKindOpen {
+				t.Fatalf("an hour without a listing: checking kind = %q, want open-state", kind)
 			}
 		})
 	}

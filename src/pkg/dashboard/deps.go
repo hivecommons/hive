@@ -606,13 +606,14 @@ type WebhookPatchOutcome struct {
 type EvalLoopStatus struct {
 	Mode      string `json:"evalMode"`
 	IntervalS int    `json:"evalIntervalS,omitempty"`
-	// ListingEveryS is the measured time between the last two listing cycles.
-	// It exceeds IntervalS when a cycle takes longer than the interval; 0
-	// until the second listing starts.
-	ListingEveryS  int        `json:"listingEveryS,omitempty"`
-	LastWakeReason string     `json:"lastWakeReason,omitempty"`
-	LastWakeAt     *time.Time `json:"lastWakeAt,omitempty"`
-	WebhookWakes   int        `json:"webhookWakes,omitempty"`
+	// ListingStartedAt is when the last listing cycle started and ListingGap
+	// the time between the last two starts (zero before the second). Read by
+	// the tracker's freshness limits, not served.
+	ListingStartedAt time.Time     `json:"-"`
+	ListingGap       time.Duration `json:"-"`
+	LastWakeReason   string        `json:"lastWakeReason,omitempty"`
+	LastWakeAt       *time.Time    `json:"lastWakeAt,omitempty"`
+	WebhookWakes     int           `json:"webhookWakes,omitempty"`
 	// CachedCycles counts eval cycles that planned from the cached snapshot
 	// (webhook and re-kick wakes) instead of re-listing; WebhookPatches
 	// counts items webhook re-reads upserted into that snapshot.

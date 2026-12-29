@@ -21,7 +21,8 @@ import (
 // dashboard.stage_tracker.freshness.review_state_m and
 // dashboard.stage_tracker.freshness.claim_state_m; defaults 15, 10, 60 and
 // 30 minutes, negative never marks that kind). A reading that comes with the
-// listing is never limited to less than stageTrackerListingIntervals listings.
+// listing is never limited to less than the time the next one needs to replace
+// it (stageTrackerListingFloor).
 // A fact past its limit that this build could not re-read — a rate-limited
 // cycle, a refused webhook read — leaves the row not current. The lit chevron
 // reads "<Stage> · checking" and the row offers no buttons or decision because
@@ -68,12 +69,35 @@ const simpleWhyChecking = "The hive is reading this row's facts again"
 // simpleWhyUnread is the hover of a row not read since the hive restarted.
 const simpleWhyUnread = "As it was before the hive restarted. The hive is reading the board again."
 
-// stageTrackerListingIntervals is how many listing intervals a reading that
-// comes with the listing may be old at least, whatever its named limit. The
-// age runs from the start of a listing, and the next one starts an interval
-// later and takes minutes to reach the board, so a limit of one interval marks
-// current rows (hivecommons/hive#27873).
-const stageTrackerListingIntervals = 2
+// The bounds of stageTrackerListingFloor.
+const (
+	// stageTrackerListingRun is how long a listing may take from its start
+	// until the board shows it.
+	stageTrackerListingRun = 15 * time.Minute
+	// stageTrackerListingPaceMax caps the measured pace, so a wedged governor
+	// loop does not keep old readings current for hours.
+	stageTrackerListingPaceMax = 30 * time.Minute
+)
+
+// stageTrackerListingFloor is the least age at which a reading that came with
+// the listing is out of date, whatever its named limit; zero when the loop's
+// pace is unknown. The age runs from the start of a listing. The next one
+// starts when its interval has passed and the running cycle has ended, and
+// takes minutes more to reach the board. A limit inside that time marked every
+// row no webhook had touched for some minutes of each listing
+// (hivecommons/hive#27873).
+func stageTrackerListingFloor(loop EvalLoopStatus, now time.Time) time.Duration {
+	measured := loop.ListingGap
+	if !loop.ListingStartedAt.IsZero() {
+		// The cycle that is running may already be longer than the last one.
+		measured = max(measured, now.Sub(loop.ListingStartedAt))
+	}
+	pace := max(time.Duration(loop.IntervalS)*time.Second, min(measured, stageTrackerListingPaceMax))
+	if pace <= 0 {
+		return 0
+	}
+	return pace + stageTrackerListingRun
+}
 
 // StageTrackerRestart is set while the board shows the snapshot this process
 // restored from disk: the one notice that takes the place of a word per row.
@@ -103,9 +127,7 @@ type trackerFreshness struct {
 	// (dashboard.stage_tracker.freshness); a zero limit never marks that
 	// kind stale.
 	limits trackerFreshnessLimits
-	// listingFloor is the least age at which a reading that came with the
-	// listing is out of date: stageTrackerListingIntervals listings at the
-	// governor's current or measured pace, the slower one. Zero when the pace is unknown.
+	// listingFloor is stageTrackerListingFloor for this build.
 	listingFloor time.Duration
 }
 
@@ -133,8 +155,7 @@ func (s *Server) stageTrackerFreshnessOf(status *StatusPayload, now time.Time) t
 	}
 	if s != nil {
 		if s.deps != nil && s.deps.EvalLoop != nil {
-			loop := s.deps.EvalLoop()
-			f.listingFloor = stageTrackerListingIntervals * time.Duration(max(loop.IntervalS, loop.ListingEveryS)) * time.Second
+			f.listingFloor = stageTrackerListingFloor(s.deps.EvalLoop(), now)
 		}
 		s.statusMu.RLock()
 		for key, entry := range s.webhookPatches {

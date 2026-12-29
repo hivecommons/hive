@@ -80,21 +80,17 @@ func TestAgentStatusLoopEndsWithItsContext(t *testing.T) {
 	waitDone(t, done)
 }
 
-// The measured time between listings, not the configured interval, says how
-// often a listed item is read again; one wedged cycle does not count in full.
+// The time between listing starts is measured; cached cycles list nothing.
 func TestEvalLoopMeasuresTheListingGap(t *testing.T) {
 	s := &evalLoopState{}
 	at := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	s.noteListing(at)
-	if got := s.snapshot().ListingEveryS; got != 0 {
-		t.Fatalf("gap after one listing = %d, want 0", got)
+	if got := s.snapshot(); got.ListingGap != 0 || !got.ListingStartedAt.Equal(at) {
+		t.Fatalf("after one listing: %+v", got)
 	}
 	s.noteListing(at.Add(11 * time.Minute))
-	if got := s.snapshot().ListingEveryS; got != 660 {
-		t.Fatalf("gap = %d, want 660", got)
-	}
-	s.noteListing(at.Add(5 * time.Hour))
-	if got := s.snapshot().ListingEveryS; got != int(maxListingGap.Seconds()) {
-		t.Fatalf("gap after a wedged cycle = %d, want the cap", got)
+	s.noteCycle(evalSourceCached)
+	if got := s.snapshot(); got.ListingGap != 11*time.Minute || !got.ListingStartedAt.Equal(at.Add(11*time.Minute)) {
+		t.Fatalf("after two listings: %+v", got)
 	}
 }
