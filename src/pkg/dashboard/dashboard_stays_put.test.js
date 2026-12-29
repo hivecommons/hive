@@ -847,7 +847,7 @@ test('before the first status frame the page stands at the last visit\'s level a
   assert.deepStrictEqual(resolve({}, null, tierOf), { hiveID: '', level: 1, tier: 'beginner', known: false });
 
   // The boot script puts the same answer on the document before anything is drawn.
-  const BOOT = between('// ── View level before the first paint', '// ── Fixed-size dashboard sections: boot');
+  const BOOT = between('// ── View level before the first paint', '// ── One section at a time: boot');
   const bootOn = stored => {
     const classes = [], attrs = {};
     const store = stored === undefined ? {} : { 'hive.dashboard.experienceLast': typeof stored === 'string' ? stored : JSON.stringify(stored) };

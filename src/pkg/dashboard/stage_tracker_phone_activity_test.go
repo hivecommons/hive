@@ -141,6 +141,9 @@ func TestStageTrackerPhoneActivityRowJS(t *testing.T) {
 		jsFunc(t, html, "stageTrackerPhoneMenuExtras"),
 		jsFunc(t, html, "hamTitleToggle"),
 		jsFunc(t, html, "stageTrackerFreshAgeText"),
+		jsFunc(t, html, "stageTrackerFreshWords"),
+		jsFunc(t, html, "stageTrackerSignedOut"),
+		jsFunc(t, html, "stageTrackerFreshLineHtml"),
 		jsFunc(t, html, "stageTrackerFreshHtml"),
 	}, "\n") + `
 window.matchMedia = () => ({ matches: true, addEventListener() {} });

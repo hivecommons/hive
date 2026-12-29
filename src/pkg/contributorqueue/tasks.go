@@ -147,6 +147,7 @@ func describe(is Issue) Task {
 		}
 	}
 	inSection := false
+	sectionStart := 0
 	for _, line := range strings.Split(is.Body, "\n") {
 		if m := checkboxLine.FindStringSubmatch(line); m != nil {
 			t.Acceptance = append(t.Acceptance, strings.TrimSpace(m[1]))
@@ -154,14 +155,24 @@ func describe(is Issue) Task {
 		}
 		if acceptanceHd.MatchString(line) {
 			inSection = true
+			sectionStart = len(t.Acceptance)
 			if _, rest, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(rest) != "" {
 				t.Acceptance = append(t.Acceptance, strings.TrimSpace(rest))
 			}
 			continue
 		}
 		if inSection {
-			if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
+			// Only an unindented "#" is a heading: a wrapped bullet can
+			// continue on an indented line that starts with an issue number.
+			if strings.HasPrefix(line, "#") {
 				inSection = false
+				continue
+			}
+			line = strings.TrimSpace(line)
+			// Skip blank lines after the heading, but end the section once
+			// it has contributed a criterion, including inline text or a checkbox.
+			if line == "" {
+				inSection = len(t.Acceptance) == sectionStart
 				continue
 			}
 			t.Acceptance = append(t.Acceptance, strings.TrimSpace(strings.TrimLeft(line, " -*")))

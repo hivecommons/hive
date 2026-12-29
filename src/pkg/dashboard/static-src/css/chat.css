@@ -121,9 +121,6 @@
     .chat-msg pre code { background: transparent; padding:0; border-radius:0; }
     .chat-mention, .chat-ref { color:var(--cyan); border-bottom:1px dotted currentColor; text-decoration:none; }
     .chat-msg h4 { margin: var(--sp-0) var(--sp-0) var(--sp-2); color: var(--amber); }
-    .chat-command-table { width:100%; border-collapse: collapse; font-size: var(--fs-xs); }
-    .chat-command-table td { border-top: 1px solid var(--border); padding: 5px 4px; vertical-align: top; }
-    .chat-command-table code { white-space: nowrap; }
     .chat-msg.user { align-self: flex-end; background: var(--purple); color: var(--bg); border-bottom-right-radius: 2px; }
     .chat-msg.system { align-self: flex-start; background: var(--surface); color: var(--text); border-bottom-left-radius: 2px; border: 1px solid var(--border); }
     .chat-msg.peer { align-self: flex-start; background: var(--panel-strong); color: var(--text); border-bottom-left-radius: 2px; border: 1px solid var(--border); }
