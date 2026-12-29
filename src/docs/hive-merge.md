@@ -2850,6 +2850,13 @@ use the train pull request. Setting `auto_merge.train_pull_request` off
 restores the one-front-at-a-time drain; an open train pull request is
 closed with a comment that says so.
 
+**What is counted.** Each member is one merge by the hive in the audit log, the
+merged ledger and the merge counts; the train pull request itself is not one.
+GitHub marks the members merged a moment after the train lands, so the hive asks
+again for up to 20 seconds. One it could not record by then is recorded by the
+closed pull request scan, which reads who merged it off the train
+([#28301](https://github.com/hivecommons/hive/issues/28301)).
+
 **Why was none built?** Each lane pass logs one INFO line per base the
 setting covers, `train pull request: pass`, with `served` and
 `not_served_why`, the `front`, the `ready` members and the `decision`, for

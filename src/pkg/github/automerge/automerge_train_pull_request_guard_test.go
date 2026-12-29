@@ -92,3 +92,28 @@ func TestTrainPRPassLogNamesTheBusyGuard(t *testing.T) {
 		t.Fatalf("the line still names the guard:\n%s", logs.String())
 	}
 }
+
+// GitHub marked the members of the first train merged one to three seconds
+// after it landed, and their merges went unrecorded.
+func TestTrainPRRecordsMembersGitHubMarksLate(t *testing.T) {
+	land := func(t *testing.T, lateReads int, wait time.Duration) (*trainPRFake, string) {
+		t.Helper()
+		c, fake, plan, front, _ := trainPRReconcileFixture(t, trainPRGreen, 10, 11)
+		var logs bytes.Buffer
+		c.logger = slog.New(slog.NewTextHandler(&logs, nil))
+		c.trainPRMarkWait, c.trainPRMarkPoll = wait, time.Millisecond
+		fake.markAfter = lateReads
+		if _, err := c.tryTrainPullRequest(trainPRContext(plan, 10), front); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(fake.audits)
+		return fake, logs.String()
+	}
+	if fake, _ := land(t, 5, laneGuardTestWait); !slices.Equal(fake.audits, []string{"10:merge", "11:merge"}) {
+		t.Fatalf("audits = %v, want each member once", fake.audits)
+	}
+	fake, logs := land(t, 1<<30, laneGuardTestHold)
+	if len(fake.audits) != 0 || !strings.Contains(logs, "GitHub has not marked members merged") {
+		t.Fatalf("audits = %v, want none and a warning:\n%s", fake.audits, logs)
+	}
+}
