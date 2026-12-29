@@ -1,1 +1,0 @@
-- A task the old hive process handed out during a restart keeps its claim when the new process cannot read GitHub: the claim is recorded without the admission check, a failed read is no longer reported to the worker as a lapsed claim, and a pushed branch whose pull request could not be opened is tried again later (#28202).

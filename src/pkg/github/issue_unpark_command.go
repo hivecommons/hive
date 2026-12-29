@@ -2204,8 +2204,8 @@ func maintainerCommandReference() string {
 }
 
 // unparkOptionLabels finds the lettered options an issue offers, e.g. a line
-// starting "Option B:", "- **C.**" or "- A:". Only A-F, in the order they
-// appear, and each one once.
+// starting "Option B:", "- **C.**", "- A:" or "(a)" (hivecommons/hive#27810).
+// Only A-F, in the order they appear, and each one once.
 func unparkOptionLabels(issueBody string) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -2252,12 +2252,14 @@ var unparkHTMLCommentPattern = regexp.MustCompile(`<!--.*?(-->|$)`)
 // option notifies nobody.
 //
 // Invariant: the byte offsets below mirror unparkOptionLetter,
-// unparkBoldOptionLetter and unparkPlainOptionAt, which have already
-// validated the line's shape by the time the guard on the first line passes.
-// "Option X" lines yield a rest starting at the single-byte letter; bold lines
-// are "**X" after trimming list markers, so b[2:] is the letter; plain list
-// items yield a rest starting at the letter; and rest[1:] skips it. Change
-// those parsers and this slicing together.
+// unparkBoldOptionLetter, unparkPlainOptionAt and unparkParenOptionAt, which
+// have already validated the line's shape by the time the guard on the first
+// line passes. "Option X" lines yield a rest starting at the single-byte
+// letter; bold lines are "**X" after trimming list markers, so b[2:] is the
+// letter; plain list items and parenthesized ones yield a rest starting at
+// the letter; and rest[1:] skips it, with the ")" of "(a)" trimmed by
+// unparkCleanOptionSummary's leading separators. Change those parsers and
+// this slicing together.
 func unparkOptionSummary(line string) string {
 	if unparkOptionLetter(line) == "" {
 		return ""
@@ -2271,6 +2273,8 @@ func unparkOptionSummary(line string) string {
 	case unparkBoldOptionLetter(line) != "":
 		b := strings.TrimLeft(strings.TrimSpace(line), "-+ \t")
 		rest = b[2:]
+	case unparkParenOptionAt(line) != "":
+		rest = unparkParenOptionAt(line)
 	default:
 		rest = unparkPlainOptionAt(line)
 	}
@@ -2305,6 +2309,9 @@ func unparkOptionLetter(line string) string {
 		}
 		if rest := unparkPlainOptionAt(line); rest != "" {
 			return rest[:1]
+		}
+		if rest := unparkParenOptionAt(line); rest != "" {
+			return strings.ToUpper(rest[:1])
 		}
 		return ""
 	}
