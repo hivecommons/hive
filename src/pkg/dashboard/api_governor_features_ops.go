@@ -92,7 +92,8 @@ type featuresOpsBody struct {
 	CIAutoApproveWorkflows      *bool   `json:"ciAutoApproveWorkflows"`
 	CIAutoApproveWorkflowActors *string `json:"ciAutoApproveWorkflowActors"`
 	// shared_ci_rerun.enabled: whether the shared-CI rerun sweep re-runs the
-	// failed jobs of PRs a [shared-ci] incident held red once it is over. A
+	// failed jobs of PRs a [shared-ci] incident held red once it is over, or
+	// merges the base into the hive's own when a build-file fix closed it. A
 	// hive whose App has no Actions write (an optional permission,
 	// docs/github-app-setup.md) may turn it off to stop the attempts and
 	// their notes. The sweep reads it every pass.
