@@ -894,6 +894,10 @@ jobs:
         working-directory: .
         run: bash bin/test_nous_hive_gate.sh
 
+      - name: nous-sync contract tests (decay, recommendations and conflicts)
+        working-directory: .
+        run: bash bin/test_nous_sync.sh
+
       # bin/hive-gh.sh is the compact `gh --json` projection front for the
       # common read verbs (#12127). Its one job is to shrink what lands in an
       # agent's context WITHOUT hiding a field a merge/authorization gate
