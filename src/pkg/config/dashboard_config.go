@@ -576,6 +576,14 @@ type DashboardStageTrackerConfig struct {
 	// ceiling, not a delay. 0 means the default (8); values under 3 read
 	// as 3.
 	MergedHoldS int `yaml:"merged_hold_s,omitempty" json:"merged_hold_s,omitempty"`
+	// FlowWindowM is how many minutes back the title bar's Produced and
+	// Merged gauges count (hivecommons/hive#28085). 0 means the default
+	// (60); at most a day.
+	FlowWindowM int `yaml:"flow_window_m,omitempty" json:"flow_window_m,omitempty"`
+	// FlowSustainedH is how many hours in a row more issues must be opened
+	// than pull requests merged before the Produced gauge is marked. 0 means
+	// the default (3); at most a day.
+	FlowSustainedH int `yaml:"flow_sustained_h,omitempty" json:"flow_sustained_h,omitempty"`
 	// View is the row view a browser with no choice of its own opens the
 	// activity monitor in: "simple" (the default) or "detailed".
 	View string `yaml:"view,omitempty" json:"view,omitempty"`
