@@ -181,6 +181,7 @@
       const n = v => Math.max(0, Number(v) || 0);
       return dto ? n(dto.opened) + n(dto.merged) + n(dto.closed) : 0;
     }
+    // false: no answer to draw (js/one-section.js then keeps saying Loading).
     async function fetchPRThroughput() {
       fetchEvidenceSummary();
       fetchBuzzsawPanel();
@@ -191,15 +192,15 @@
         let url = `/api/pr-throughput?hours=${encodeURIComponent(hours)}&role=${encodeURIComponent(role)}`;
         if (repo) url += `&repo=${encodeURIComponent(repo)}`;
         const r = await fetch(url);
-        if (!r.ok) return;
+        if (!r.ok) return false;
         const dto = await r.json();
         if (hours !== prtHours || repo !== prtRepo || role !== prtRole) return; // a newer selection is in flight
         // A hive that is still starting has counted nothing, or part: the
         // cards on screen stay (refresh.js dashboardWarmupHoldPoll).
-        if (typeof dashboardWarmupHoldPoll === 'function' && dashboardWarmupHoldPoll('pr-throughput:' + hours + ':' + repo + ':' + role, prtAnswerSize(dto))) return;
+        if (typeof dashboardWarmupHoldPoll === 'function' && dashboardWarmupHoldPoll('pr-throughput:' + hours + ':' + repo + ':' + role, prtAnswerSize(dto))) return false;
         prtLast = dto;
         renderPRThroughput(dto);
-      } catch (e) { /* transient — leave last render in place */ }
+      } catch (e) { return false; /* transient — leave last render in place */ }
     }
 
     // Pure: what it costs when open pull requests change the same files,
