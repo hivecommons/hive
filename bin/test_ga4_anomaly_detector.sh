@@ -19,7 +19,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LIB="${ROOT}/bin"
+LIB="${ROOT}/bin/ga4_anomaly_lib.py"
 
 PASS=0
 FAIL=0
@@ -30,12 +30,16 @@ bad() { printf '  \xe2\x9c\x97 %s\n' "$1"; FAIL=$((FAIL + 1)); }
 run_case() {
   # $1: description, $2: python snippet that must print exactly "PASS"
   local desc="$1" snippet="$2" out
-  if out="$(python3 -c "
+  if out="$(python3 -B -c "
+import importlib.util
 import sys
-sys.path.insert(0, '${LIB}')
-from ga4_anomaly_lib import compute_anomalies, DEFAULT_ANOMALY_THRESHOLD, DEFAULT_DROP_THRESHOLD, DEFAULT_DROP_MIN_BASELINE_DAILY
+spec = importlib.util.spec_from_file_location('ga4_anomaly_lib', sys.argv[1])
+lib = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lib)
+compute_anomalies = lib.compute_anomalies
+DEFAULT_DROP_MIN_BASELINE_DAILY = lib.DEFAULT_DROP_MIN_BASELINE_DAILY
 ${snippet}
-" 2>&1)"; then
+" "$LIB" 2>&1)"; then
     if [ "$out" = "PASS" ]; then
       ok "$desc"
     else
