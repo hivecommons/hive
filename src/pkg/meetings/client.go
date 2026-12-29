@@ -93,7 +93,9 @@ type endpoint struct {
 
 // errQuorumGone: the Quorum a request was for has stopped. A request that was
 // already sent may have taken effect, so unlike errSessionExpired it is never
-// retried.
+// retried. The fleet-report filter quorumStreamRefused
+// (src/pkg/fleetreport/slogfeed/slogfeed.go) matches this text at the end of a
+// stream error; keep the two in sync.
 var errQuorumGone = errors.New("quorum stopped")
 
 // bind returns ctx limited to this Quorum's life, so a request never waits on,

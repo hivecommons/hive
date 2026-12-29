@@ -432,6 +432,64 @@ func (h *ContributeWSHub) rotationRelayUngrant(c *ContributorConnection) {
 	pass.granted = false
 }
 
+// betterFixTarget reports whether a pushed fix goes to c rather than to cur,
+// two relays that may both take it. Without a model preference the fresher one
+// wins. With one, a relay with a free fix slot comes before a full one, which
+// could not be handed anything, then an idle relay before a busy one, then the
+// more preferred model, then the fresher.
+func (h *ContributeWSHub) betterFixTarget(c, cur *ContributorConnection, fresher bool) bool {
+	if h.server == nil {
+		return fresher
+	}
+	cfg, on := h.server.rotationConfig()
+	if !on || len(cfg.ModelPreference) == 0 {
+		return fresher
+	}
+	if room := h.fixTargetHasRoom(c); room != h.fixTargetHasRoom(cur) {
+		return room
+	}
+	if idle := fixTargetIdle(c); idle != fixTargetIdle(cur) {
+		return idle
+	}
+	if rank, curRank := h.server.modelPreferenceRank(relayModel(c)), h.server.modelPreferenceRank(relayModel(cur)); rank != curRank {
+		return rank < curRank
+	}
+	return fresher
+}
+
+// fixTargetHasRoom reports whether c has a free slot for a pushed fix, by the
+// limits the scheduler applies to it: the whole capacity when it runs nothing,
+// the slots beside its primary session otherwise.
+func (h *ContributeWSHub) fixTargetHasRoom(c *ContributorConnection) bool {
+	limit := h.fixCapacity(c)
+	slots := limit.Slots()
+	if fixTargetIdle(c) {
+		slots = limit.BoundarySlots()
+	}
+	return h.connectionHeldFixes(c) < slots
+}
+
+// relayModel is the model a connection runs.
+func relayModel(c *ContributorConnection) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.model
+}
+
+// logPushedFix records which model got a fix pushed outside a `ready`, as
+// rotationRelaySettle does for the hand-outs that answer one.
+func (h *ContributeWSHub) logPushedFix(c *ContributorConnection, msg WSMessage) {
+	if h.server == nil {
+		return
+	}
+	cfg, on := h.server.rotationConfig()
+	if !on || len(cfg.ModelPreference) == 0 {
+		return
+	}
+	model := relayModel(c)
+	h.server.logPreferredHandOut(normalizeAgentRole(c.role), msg.Repo, msg.Number, relayRotationLogin(c), model, h.server.modelPreferenceRank(model))
+}
+
 // rotationUnkeep ends what is kept of an issue the live check refused.
 func (h *ContributeWSHub) rotationUnkeep(key string) {
 	if h == nil || h.server == nil {

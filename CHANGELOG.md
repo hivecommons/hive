@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-28 (v6.459.2)
+
+### Fixed
+
+- Before it opens a pull request the hive now also finds its own draft that closes the same issue, and its own pull request on the same issue that waits on a question for the owner, and sends the work there instead of opening a second one. With `decisions.one_rule.mode: enforce` it also no longer parks an issue on the owner while its own open pull request closes that issue; `report` mode audits it ([#27696](https://github.com/hivecommons/hive/issues/27696)).
+- A Copilot agent whose per-agent `~/.copilot` or `session-state` directory belongs to another UID (after an agent rename, a UID change or a Copilot run under another identity) no longer fails every launch with "failed to register ownership for session … Permission denied": hive re-owns the tree to the agent in place before the launch, keeping its session history ([#27754](https://github.com/hivecommons/hive/issues/27754)).
+
 ## 2026-12-28 (v6.459.1)
 
 ### Changed

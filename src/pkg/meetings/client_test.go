@@ -587,10 +587,15 @@ func TestClientDropsRequestsWhenQuorumStops(t *testing.T) {
 			end()
 			if err := <-got; !errors.Is(err, errQuorumGone) || errors.Is(err, context.Canceled) {
 				t.Fatalf("open request when Quorum stopped = %v, want errQuorumGone", err)
+			} else if !strings.HasSuffix(err.Error(), ": quorum stopped") {
+				// The fleet-report filter matches this ending (#27769).
+				t.Fatalf("open request when Quorum stopped = %q, want it to end in \": quorum stopped\"", err)
 			}
 			// Until a replacement starts, nothing goes to the old address.
 			if err := call(c); !errors.Is(err, errQuorumGone) {
 				t.Fatalf("request to a stopped Quorum = %v, want errQuorumGone", err)
+			} else if !strings.HasSuffix(err.Error(), ": quorum stopped") {
+				t.Fatalf("request to a stopped Quorum = %q, want it to end in \": quorum stopped\"", err)
 			}
 			if n := len(reached); n != 0 {
 				t.Fatalf("%d more requests reached the stopped Quorum", n)
