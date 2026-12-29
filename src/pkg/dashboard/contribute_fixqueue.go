@@ -621,7 +621,7 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 	if sched == nil || len(owners) == 0 {
 		return
 	}
-	if now := time.Now(); h.fixRunsWhileChecksPending(full, number, now) || h.fixRunsForReviewAsk(full, number, now) {
+	if now := time.Now(); h.fixRunsWhileChecksPending(full, number, now) || h.fixRunsForReviewAsk(full, number, now) || h.fixRunsForFailedCheck(full, number, now) {
 		return
 	}
 	// Global queue uses empty string as the scheduler's user key, but Nudge
@@ -710,6 +710,31 @@ func (h *ContributeWSHub) fixRunsForReviewAsk(repo string, number int, now time.
 	for _, it := range d.Items {
 		if it.Number == number && sameLaneRepo(it.Repo, repo) {
 			return strings.EqualFold(it.HeadSHA, rec.ActivityHead) && strings.Contains(it.Summary, laneReworkReviewLead)
+		}
+	}
+	return false
+}
+
+// fixRunsForFailedCheck reports that a live fix dispatch works on a check that
+// failed on repo#number's own head while other checks of that head still run.
+// The reviewers can approve the head meanwhile, which moves the PR to
+// reviewed, but the failed check is still there and the rework lane would
+// offer the same head again at once. A new head, or checks that all finished,
+// does not count, and the task ends.
+func (h *ContributeWSHub) fixRunsForFailedCheck(repo string, number int, now time.Time) bool {
+	rec, ok := h.stageStoreOrShared().Get(stagelabels.Key(repo, number))
+	if !ok || rec.ActivityHead == "" || !cistatus.ReasonAwaitsCheck(rec.Reason) ||
+		(rec.Stage != stagelabels.ReviewPending && rec.Stage != stagelabels.Reviewed) {
+		return false
+	}
+	d, live := h.liveFixDispatchFor(repo, number, now)
+	if !live {
+		return false
+	}
+	for _, it := range d.Items {
+		if it.Number == number && sameLaneRepo(it.Repo, repo) {
+			return strings.EqualFold(it.HeadSHA, rec.ActivityHead) &&
+				(strings.HasPrefix(it.Summary, laneReworkChecksLead) || strings.HasPrefix(it.Summary, laneReworkCheckAsk))
 		}
 	}
 	return false
