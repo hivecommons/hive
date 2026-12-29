@@ -182,6 +182,17 @@ drop_superseded() {
   done
 }
 
+# superseded_paths: the PATH half of every V7_SUPERSEDED entry, one per line
+# and none at all once the entries are removed after a sync merges. Feeding
+# `grep -f` an expansion of an empty array would hand it one empty pattern,
+# which matches every line.
+superseded_paths() {
+  local entry
+  for entry in "${V7_SUPERSEDED[@]}"; do
+    printf '%s\n' "${entry%%@*}"
+  done
+}
+
 git rev-parse --git-dir >/dev/null 2>&1 || die "not a git checkout"
 gitdir="$(git rev-parse --git-dir)"
 [ -f "${gitdir}/MERGE_HEAD" ] || die "run this with a git merge in progress"
@@ -197,8 +208,8 @@ theirs="$(git rev-parse MERGE_HEAD)"
 # it by hand. Fail instead: v7's Go divergence from the merge base is the
 # import rewrite plus the V7_KEEP adaptations, nothing else (a reviewed
 # stopgap in V7_SUPERSEDED is safe to reset and passes). A hit means the
-# path belongs in V7_KEEP or the edit belongs back on v6; a maintainer
-# decides which.
+# path belongs in V7_KEEP, a V7_SUPERSEDED entry's blob needs re-recording
+# after review, or the edit belongs back on v6; a maintainer decides which.
 #
 # Then the pattern itself. Delete-side conflicts (the retired module and
 # workflow) keep v7's deletion. v2-tests.yml and the other v7-owned files
@@ -219,9 +230,27 @@ unknown_go="$(git diff -U0 "${base}" HEAD -- '*.go' | awk \
 ' | sort -u | grep -vxF -f <(printf '%s\n' "${V7_KEEP[@]}") \
   | drop_superseded || true)"
 if [ -n "${unknown_go}" ]; then
-  echo "v7-sync-resolve: v7 carries Go edits beyond the Crux rewrite that are not in V7_KEEP;" >&2
-  echo "v7-sync-resolve: taking v6's side would drop them silently. Add them to V7_KEEP or revert them on v7:" >&2
-  printf '%s\n' "${unknown_go}" >&2
+  # A refusal must name a remedy that actually applies. A path V7_SUPERSEDED
+  # lists is not an unknown edit: it is a recorded stopgap whose v7 content
+  # has drifted from the reviewed blob, and neither V7_KEEP (which would keep
+  # the stopgap and drop v6's version of the file) nor a bare revert is the
+  # reviewed answer. Say so, and keep the unknown-edit refusal for the rest.
+  drifted_go="$(printf '%s\n' "${unknown_go}" \
+    | grep -xF -f <(superseded_paths) || true)"
+  if [ -n "${drifted_go}" ]; then
+    echo "v7-sync-resolve: a V7_SUPERSEDED file on v7 no longer matches its recorded blob," >&2
+    echo "v7-sync-resolve: so only the recorded stopgap is safe to reset to v6. Review the new" >&2
+    echo "v7-sync-resolve: content, then update the entry's blob (git rev-parse v7:PATH) or" >&2
+    echo "v7-sync-resolve: revert the edit on v7:" >&2
+    printf '%s\n' "${drifted_go}" >&2
+  fi
+  unknown_rest="$(printf '%s\n' "${unknown_go}" \
+    | grep -vxF -f <(superseded_paths) || true)"
+  if [ -n "${unknown_rest}" ]; then
+    echo "v7-sync-resolve: v7 carries Go edits beyond the Crux rewrite that are not in V7_KEEP;" >&2
+    echo "v7-sync-resolve: taking v6's side would drop them silently. Add them to V7_KEEP or revert them on v7:" >&2
+    printf '%s\n' "${unknown_rest}" >&2
+  fi
   exit 1
 fi
 

@@ -629,7 +629,9 @@ EOF
 }
 
 # A v7 stopgap v6 already supersedes (PR 27746): V7_SUPERSEDED takes v6's side
-# of the exact reviewed content, and any other v7 content is still refused.
+# of the exact reviewed content, and any other v7 content is still refused —
+# pointing at the stale recorded blob, not at V7_KEEP, whose remedy would keep
+# the stopgap and drop v6's version of the file.
 case_superseded_stopgap_takes_v6() {
   new_repo "$WORK/superseded" && cd "$WORK/superseded"
   local path=src/pkg/app/app.go resolver="$WORK/superseded-resolver.sh" blob
@@ -668,6 +670,10 @@ EOF
     || { echo "resolver accepted a v7 edit the entry does not record"; return 1; }
   grep -qxF "$path" "$WORK/superseded.err" \
     || { echo "the refusal does not name $path"; cat "$WORK/superseded.err"; return 1; }
+  grep -q 'no longer matches its recorded blob' "$WORK/superseded.err" \
+    || { echo "the refusal does not name the stale V7_SUPERSEDED blob"; cat "$WORK/superseded.err"; return 1; }
+  ! grep -q 'Add them to V7_KEEP' "$WORK/superseded.err" \
+    || { echo "the drifted refusal recommends the V7_KEEP remedy"; cat "$WORK/superseded.err"; return 1; }
 }
 
 # The stale-pin diagnostic (#24038): v6 added Crux API the external pin
