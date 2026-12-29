@@ -63,7 +63,8 @@
 # silently. A .go file v7 edited beyond the import rewrite is that same
 # silent-loss class (reset-to-v6 drops it without a diff to see), so an
 # up-front guard proves v7's Go divergence from the merge base is the import
-# rewrite plus the V7_KEEP adaptations and nothing else.
+# rewrite, the V7_KEEP adaptations and the exact reviewed stopgaps in
+# V7_SUPERSEDED (which v6 replaces), and nothing else.
 #
 # Deliberately NOT resolved here: a conflict whose incoming file needs a new
 # dependency only v6 has (go.mod/go.sum are edited but not tidied), and the
@@ -111,7 +112,8 @@ V7_KEEP=(
 # Stopgap Go edits on v7 that v6 already supersedes, as PATH@BLOB. The merge
 # takes v6's side of these files; V7_KEEP would keep the stopgap and drop
 # v6's version. BLOB is the reviewed v7 content (git rev-parse v7:PATH), so
-# any later v7 edit to the file is refused by the unknown-Go-edit guard again.
+# any later v7 edit to the file beyond the Crux import rewrite is refused by
+# the unknown-Go-edit guard again.
 #
 # PR 27746 bumped v7's Crux pin and adapted the session publish files to the
 # new PushSessionBranch signature with nil arguments. v6 has the same
@@ -183,9 +185,8 @@ drop_superseded() {
 }
 
 # superseded_paths: the PATH half of every V7_SUPERSEDED entry, one per line
-# and none at all once the entries are removed after a sync merges. Feeding
-# `grep -f` an expansion of an empty array would hand it one empty pattern,
-# which matches every line.
+# and none at all once the entries are removed after a sync merges. The guard
+# matches changed paths against these, without the recorded blob.
 superseded_paths() {
   local entry
   for entry in "${V7_SUPERSEDED[@]}"; do
@@ -241,7 +242,8 @@ if [ -n "${unknown_go}" ]; then
     echo "v7-sync-resolve: a V7_SUPERSEDED file on v7 no longer matches its recorded blob," >&2
     echo "v7-sync-resolve: so only the recorded stopgap is safe to reset to v6. Review the new" >&2
     echo "v7-sync-resolve: content, then update the entry's blob (git rev-parse v7:PATH) or" >&2
-    echo "v7-sync-resolve: revert the edit on v7:" >&2
+    echo "v7-sync-resolve: revert the edit on v7. If a sync already replaced the stopgap, the" >&2
+    echo "v7-sync-resolve: entry is stale: remove it from V7_SUPERSEDED and re-run:" >&2
     printf '%s\n' "${drifted_go}" >&2
   fi
   unknown_rest="$(printf '%s\n' "${unknown_go}" \

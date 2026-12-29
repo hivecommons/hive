@@ -8,7 +8,8 @@
 # v7-owned coverage (#25247): a conflicted v7-owned file (a V7_KEEP .go
 # adaptation, a Crux-naming Dockerfile) keeps v7's side of its hunks while
 # v6's non-conflicting changes still merge, and a v7-only .go edit beyond
-# the import rewrite outside V7_KEEP is refused instead of reset silently.
+# the import rewrite outside V7_KEEP is refused instead of reset silently,
+# unless V7_SUPERSEDED records that exact content as a reviewed stopgap.
 # Stale-pin coverage: a delta already landed on crux main by hand is
 # detected by shape and not re-ported, and a partly ported window is ported
 # commit by commit, naming only the commits that do not apply (#27573).
