@@ -775,6 +775,10 @@ func reviewSettingsDisclosure(rows []reviewSettingsRow) string {
 			if row.before == false && row.after == true {
 				notes = append(notes, "trusted_approval_satisfies turns on: a trusted merger's APPROVED review on a pull request's current head then stands in for the review swarm's missing verdict, so such a head can pass the review gate without a swarm verdict.")
 			}
+		case "operator_approval_labels.label_write":
+			if row.before == false && row.after == true {
+				notes = append(notes, "operator_approval_labels.label_write turns on: on a person's dashboard approval, the hive itself then writes Prow's lgtm and approved labels on the pull request for an approver its checks take, and Prow counts such a label as approval without asking again, so the write is merge authority under the hive's account.")
+			}
 		case "severity.block_at":
 			if b, a := reviewSettingsBlockRank(row.before), reviewSettingsBlockRank(row.after); a > 0 && a < b {
 				notes = append(notes, fmt.Sprintf("severity.block_at moves from %s to %s: findings that blocked a merge before are posted without blocking.", compactJSON(row.before), compactJSON(row.after)))

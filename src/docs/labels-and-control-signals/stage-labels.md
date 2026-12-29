@@ -583,7 +583,11 @@ conflict reason and the contributor lane's soak — and
 
 The entry comments are posted once per stage visit (a flip 085 ↔ 090 is a
 new visit) and never as a GitHub review: the hive does not approve on a
-maintainer's behalf, so prow/tide see nothing until a person acts. The 090
+maintainer's behalf — the one exception is a person's dashboard approval on
+a Prow-managed repository with `review.operator_approval_labels.label_write`
+on, where the hive writes Prow's `lgtm` and `approved` labels itself for an
+approver its checks take ([#27979](https://github.com/hivecommons/hive/issues/27979)) —
+so prow/tide see nothing until a person acts. The 090
 comment's closing line asks for `/lgtm` `/approve` only when the PR wears
 one of Prow's plugin labels (`approved`, `size/*`, `do-not-merge/*`,
 `ok-to-test`, `needs-ok-to-test`, `tide/*`); otherwise it asks the person to

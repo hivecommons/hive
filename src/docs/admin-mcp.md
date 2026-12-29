@@ -2017,6 +2017,10 @@ dashboard's Review Gate controls. It is owner only.
   `require_approval` off, a less strict `severity.block_at`, turning
   `own_threads.resolve_fixed_blocking` on (see
   [review-bot-threads.md](review-bot-threads.md#resolve-fixed-blocking)),
+  turning `operator_approval_labels.label_write` on (the hive then writes
+  Prow's `lgtm` and `approved` labels itself on a person's dashboard
+  approval, which Prow counts as approval — merge authority under the
+  hive's account, [#27979](https://github.com/hivecommons/hive/issues/27979)),
   and turning `reviewer_autoscale` on or raising its `max` are disclosed as
   widening.
 - **The endpoint's checks are its own.** A value it refuses, such as an
