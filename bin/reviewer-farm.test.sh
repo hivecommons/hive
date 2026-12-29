@@ -4619,14 +4619,17 @@ else
 fi
 
 # A header set for one owner outranks the host-wide reset, so the lib has to
-# clear it by its own key.
+# clear it by its own key. It is set in the repository's own config, which the
+# filtered copy of the user's config does not cover.
 th="$tmp/turn-env-header"
 th_rc=0
-git config -f "$th.gitconfig" 'http.https://github.com/owner/.extraheader' \
+git init -q "$th.repo"
+git -C "$th.repo" config 'http.https://github.com/owner/.extraheader' \
   'AUTHORIZATION: basic write-login'
-th_header="$(env -u HIVE_REVIEW_TURN_TOKEN_FILE GIT_CONFIG_GLOBAL="$th.gitconfig" \
+th_header="$(env -u HIVE_REVIEW_TURN_TOKEN_FILE GIT_CONFIG_GLOBAL=/dev/null \
   GIT_CONFIG_NOSYSTEM=1 bash -c '
     source "$1"
+    cd "$2.repo" || exit 1
     review_turn_env "$2" || exit 78
     git config --get-urlmatch http.extraheader https://github.com/owner/repo.git
   ' _ "$TEST_DIR/lib/review-turn-env.sh" "$th" 2>&1)" || th_rc=$?
@@ -4634,6 +4637,22 @@ if [[ "$th_rc" == 0 && -z "$th_header" ]]; then
   ok "a header configured for one owner does not reach a review turn's git"
 else
   bad "owner header survived the review turn: rc=$th_rc header=$th_header"
+fi
+
+# The config scrub needs GIT_CONFIG_GLOBAL, which git before 2.32 ignores.
+to="$tmp/turn-env-oldgit"
+mkdir -p "$to.bin"
+printf '#!/bin/sh\necho "git version 2.31.1"\n' >"$to.bin/git"
+chmod +x "$to.bin/git"
+to_rc=0
+env -u HIVE_REVIEW_TURN_TOKEN_FILE PATH="$to.bin:$PATH" bash -c '
+  source "$1"
+  review_turn_env "$2" || exit 78
+' _ "$TEST_DIR/lib/review-turn-env.sh" "$to" >"$to.out" 2>&1 || to_rc=$?
+if [[ "$to_rc" == 78 ]] && grep -q 'git 2.32 or newer' "$to.out"; then
+  ok "a git too old to scrub its config refuses the review turn"
+else
+  bad "old git was accepted for a review turn: rc=$to_rc $(tr '\n' ' ' <"$to.out")"
 fi
 
 # git also logs in through an askpass program, and through a token written into

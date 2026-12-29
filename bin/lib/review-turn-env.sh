@@ -34,6 +34,23 @@ review_turn_token_ok() {
   fi
 }
 
+# review_turn_git_ok - an older git ignores GIT_CONFIG_GLOBAL without a word,
+# which would leave the real ~/.gitconfig and its logins in the turn.
+review_turn_git_ok() {
+  local v major minor
+  v="$(git version 2>/dev/null)"
+  v="${v#git version }"
+  major="${v%%.*}"
+  v="${v#*.}"
+  minor="${v%%.*}"
+  if [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] &&
+    ((10#$major > 2 || (10#$major == 2 && 10#$minor >= 32))); then
+    return 0
+  fi
+  echo "review-turn: git 2.32 or newer is needed to keep the git login out of a review turn" >&2
+  return 1
+}
+
 _review_turn_git_config() {
   local n="${GIT_CONFIG_COUNT:-0}"
   export "GIT_CONFIG_KEY_${n}=$1"
@@ -69,7 +86,7 @@ _review_turn_git_file() {
 # worker's private directory for the turn's gh config and token.
 review_turn_env() {
   local dir="$1" token="$REVIEW_TURN_NO_LOGIN" host hosts="github.com"
-  review_turn_token_ok || return 1
+  review_turn_git_ok && review_turn_token_ok || return 1
   [[ -z "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]] || token="$(tr -d '\r\n' <"$HIVE_REVIEW_TURN_TOKEN_FILE")"
   [[ -z "${GH_HOST:-}" || "$GH_HOST" == "github.com" ]] || hosts+=" $GH_HOST"
 

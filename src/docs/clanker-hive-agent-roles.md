@@ -1564,6 +1564,9 @@ make the farm's own token read-only as well, or use the brokered worker. A backe
 `GITHUB_TOKEN` or `gh`'s stored login no longer can in a reviewer turn: give
 Copilot `COPILOT_GITHUB_TOKEN` or run `copilot login`.
 
+Keeping the git login out of a turn needs git 2.32 or newer. With an older git
+a reviewer farm refuses to start.
+
 ## One pull request, one fixer
 
 Pull request fix work reaches a scanner through two channels that keep

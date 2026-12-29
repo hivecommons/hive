@@ -2002,7 +2002,10 @@ run_worker() {
   trap on_review_head_moved USR1
   log "worker $id starting (role=$ROLE, once=${once:-no})"
   farm_source_log "worker-$id"
-  # Refuse here rather than claim pull requests whose turns cannot start.
+  # Refuse here rather than claim pull requests whose turns cannot start. The
+  # git floor is asked for the reviewer role only: a lane role is handed over
+  # later and its turns keep their login.
+  [[ "$ROLE" != "reviewer" ]] || clanker_broker_enabled || review_turn_git_ok || exit 78
   [[ "$ROLE" == "scanner" ]] || clanker_broker_enabled || review_turn_token_ok || exit 78
   # The worker is visible to the hive for its whole life, not only while it
   # holds a claim: hive-review-verdict.sh refreshes this same instance after a
@@ -2118,8 +2121,9 @@ start_farm() {
     echo "reviewer-farm: an owner must grant role '$ROLE' to this identity in the hive's contributor settings" >&2
     exit 2
   fi
-  # A worker refuses a bad read-only token file too, but inside its tmux
-  # session, where this start would still report success.
+  # A worker refuses these too, but inside its tmux session, where this start
+  # would still report success.
+  [[ "$ROLE" != "reviewer" ]] || clanker_broker_enabled || review_turn_git_ok || exit 78
   [[ "$ROLE" == "scanner" ]] || clanker_broker_enabled || review_turn_token_ok || exit 78
   # A live farm cannot change role. The workers already running carry their
   # role in the tmux spawn command (worker_spawn_command), so `start --role
