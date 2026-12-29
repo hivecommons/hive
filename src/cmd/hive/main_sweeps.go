@@ -1295,7 +1295,7 @@ const rotationTrigger = "provider-rotation"
 // runRotationCheck applies RFC #3958 provider rotation after an eval cycle:
 // for each agent not mid-task whose provider was positively measured as
 // exhausted for it — its plan used up, or the weekly limit for the agent's
-// own model (#26668) — move it to a backend with headroom at the same tier;
+// own model (#26668) — move it to a backend with headroom (any tier);
 // when nothing has headroom, pause it loudly (strand). Stranded agents are
 // auto-resumed when their provider recovers headroom. Never runs mid-task:
 // only idle agents are candidates.

@@ -147,47 +147,65 @@ func TestInstanceRelayStatusReportsADeadSupervisor(t *testing.T) {
 
 // TestRelayStopWaitsForTheSupervisorsCleanup runs a real launcher that makes
 // a staging dir and removes it on SIGTERM, as contribute-hive does: once stop
-// returns, the dir and the supervisor record are gone.
+// returns, the dir and the supervisor record are gone. `just` itself dies of
+// the SIGTERM while its recipe is still cleaning up, so stop must wait for the
+// launcher's whole process group (#28179).
 func TestRelayStopWaitsForTheSupervisorsCleanup(t *testing.T) {
-	dir := t.TempDir()
-	stop := make(chan os.Signal, 1)
-	var exited atomic.Bool
-	self := os.Getpid()
-	withSupervisorSeams(t, func(pid int, sig syscall.Signal) error {
-		if pid != self || exited.Load() {
-			return syscall.ESRCH
-		}
-		if sig == syscall.SIGTERM {
-			stop <- sig
-		}
-		return nil
-	})
-	launcher := exec.Command("sh", "-c", `d=$(mktemp -d "$1/hive-cli-stage.XXXXXX"); trap 'rm -rf "$d"; exit 0' TERM; : > "$d/ready"; while :; do sleep 0.05; done`, "sh", dir)
-	instance := NewProfileStore(dir)
-	done := make(chan error, 1)
-	go func() {
-		err := SuperviseRelay(context.Background(), instance, launcher, stop)
-		exited.Store(true)
-		done <- err
-	}()
-	stages := func() []string { m, _ := filepath.Glob(filepath.Join(dir, "hive-cli-stage.*")); return m }
-	testutil.Eventually(t, 5*time.Second, func() bool {
-		dirs := stages()
-		return len(dirs) == 1 && fileExists(filepath.Join(dirs[0], "ready")) && fileExists(instance.RelaySupervisorPath())
-	}, "the launcher never staged")
+	const recipe = `d=$(mktemp -d "$1/hive-cli-stage.XXXXXX"); trap 'sleep 0.3; rm -rf "$d"; exit 0' TERM; : > "$d/ready"; while :; do sleep 0.05; done`
+	for _, tt := range []struct {
+		name     string
+		launcher func(dir string) *exec.Cmd
+		dies     bool // the launcher process is killed by the SIGTERM
+	}{
+		{name: "launcher cleans up", launcher: func(dir string) *exec.Cmd {
+			return exec.Command("sh", "-c", recipe, "sh", dir)
+		}},
+		{name: "launcher dies before its child has cleaned up", dies: true, launcher: func(dir string) *exec.Cmd {
+			return exec.Command("sh", "-c", `sh -c "$2" sh "$1" & wait`, "sh", dir, recipe)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stop := make(chan os.Signal, 1)
+			var exited atomic.Bool
+			self := os.Getpid()
+			withSupervisorSeams(t, func(pid int, sig syscall.Signal) error {
+				if pid != self || exited.Load() {
+					return syscall.ESRCH
+				}
+				if sig == syscall.SIGTERM {
+					stop <- sig
+				}
+				return nil
+			})
+			launcher := tt.launcher(dir)
+			instance := NewProfileStore(dir)
+			done := make(chan error, 1)
+			go func() {
+				err := SuperviseRelay(context.Background(), instance, launcher, stop)
+				exited.Store(true)
+				done <- err
+			}()
+			stages := func() []string { m, _ := filepath.Glob(filepath.Join(dir, "hive-cli-stage.*")); return m }
+			testutil.Eventually(t, 5*time.Second, func() bool {
+				dirs := stages()
+				return len(dirs) == 1 && fileExists(filepath.Join(dirs[0], "ready")) && fileExists(instance.RelaySupervisorPath())
+			}, "the launcher never staged")
 
-	stopped, err := StopRelaySupervisor(context.Background(), instance)
-	if err != nil || !stopped {
-		t.Fatalf("stop = %v, %v", stopped, err)
-	}
-	if err := <-done; err != nil {
-		t.Fatalf("supervise = %v", err)
-	}
-	if left := stages(); len(left) != 0 {
-		t.Fatalf("staging dirs left behind: %v", left)
-	}
-	if fileExists(instance.RelaySupervisorPath()) {
-		t.Fatal("the supervisor record was left behind")
+			stopped, err := StopRelaySupervisor(context.Background(), instance)
+			if err != nil || !stopped {
+				t.Fatalf("stop = %v, %v", stopped, err)
+			}
+			if left := stages(); len(left) != 0 {
+				t.Fatalf("staging dirs left behind: %v", left)
+			}
+			if err := <-done; (err != nil) != tt.dies {
+				t.Fatalf("supervise = %v", err)
+			}
+			if fileExists(instance.RelaySupervisorPath()) {
+				t.Fatal("the supervisor record was left behind")
+			}
+		})
 	}
 }
 

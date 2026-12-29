@@ -1,0 +1,1 @@
+- A branch update a relay had already pushed to a fork pull request is no longer handed out a second time: a `fork-workflow-update` ask recorded on the commit before the push is neither requeued nor dispatched ([#28237](https://github.com/hivecommons/hive/issues/28237)).
