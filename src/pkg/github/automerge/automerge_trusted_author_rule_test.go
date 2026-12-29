@@ -123,3 +123,61 @@ func TestAdoptersDecisionIsAskedByName(t *testing.T) {
 		t.Fatalf("ask = %+v, want the ADOPTERS ask", ask)
 	}
 }
+
+// The #27880 shape: every perspective approved, and only the governor's next
+// eval cycle would have told the contributor lane. The lane collects the
+// reports itself before it calls the head unreviewed. A verdict that is in
+// is never collected again, and a collect that finds changes requested, a
+// person's call or a review still short of a perspective does not merge.
+func TestContributorLaneCollectsARecordedReviewBeforeNoVerdict(t *testing.T) {
+	verdict := func(v string, approved bool) ContributorLaneVerdict {
+		return ContributorLaneVerdict{Configured: true, Verdict: v, Approved: approved}
+	}
+	for _, tc := range []struct {
+		name          string
+		before, after ContributorLaneVerdict
+		labels        []string
+		wantCollects  int
+		wantReason    string
+		wantMerges    int
+	}{
+		{name: "all approved since the last cycle", before: verdict("", false), after: verdict("approve", true), wantCollects: 1, wantMerges: 1},
+		{name: "last perspective in since the last cycle", before: verdict("incomplete", false), after: verdict("approve", true), wantCollects: 1, wantMerges: 1},
+		{name: "still incomplete", before: verdict("", false), after: verdict("incomplete", false), wantCollects: 1, wantReason: contributorLaneReasonNoVerdict},
+		{name: "changes requested since the last cycle", before: verdict("", false), after: verdict("changes_requested", false), wantCollects: 1, wantReason: contributorLaneReasonChangesRequested},
+		{name: "a person's call since the last cycle", before: verdict("", false), after: verdict("requires_human", false), wantCollects: 1, wantReason: contributorLaneReasonNoVerdict},
+		{name: "changes requested is not asked again", before: verdict("changes_requested", false), after: verdict("approve", true), wantReason: contributorLaneReasonChangesRequested},
+		{name: "approved is not asked again", before: verdict("approve", true), after: verdict("incomplete", false), wantMerges: 1},
+		{name: "a held pull request is not read at all", before: verdict("", false), after: verdict("approve", true), labels: []string{"hold"}, wantReason: "label:hold"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := validContributorFixture()
+			fx.labels = tc.labels
+			api := newContributorLaneAPI(t, &fx)
+			defer api.Close()
+			policy := defaultContributorLanePolicy()
+			policy.Soak = 0
+			collects := 0
+			engine := newContributorLaneEngine(api.URL, policy, clock0(), Options{
+				StageStore: stagelabels.NewStore("", nil),
+				ContributorLaneVerdict: func(string, int, string) ContributorLaneVerdict {
+					if collects > 0 {
+						return tc.after
+					}
+					return tc.before
+				},
+			})
+			engine.SetReviewGate(&ReviewGate{Collect: func(repo string, number int, head string, _ []string) bool {
+				if repo != "acme/widget" || number != 7 || head != "sha7" {
+					t.Errorf("collected %s#%d@%s, want acme/widget#7@sha7", repo, number, head)
+				}
+				collects++
+				return true
+			}})
+			_, reason, err := engine.trySweepContributorLanePR(context.Background(), "widget", "acme", "widget", 7, policy)
+			if err != nil || reason != tc.wantReason || fx.merges != tc.wantMerges || collects != tc.wantCollects {
+				t.Fatalf("reason = %q, err = %v, merges = %d, collects = %d; want %q / %d / %d", reason, err, fx.merges, collects, tc.wantReason, tc.wantMerges, tc.wantCollects)
+			}
+		})
+	}
+}

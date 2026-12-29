@@ -1,2 +1,3 @@
 - No automerge lane, and not the merge relay, merges a change to an `ADOPTERS.md` until a person approves that exact head, whoever wrote it. Only the pass that adds `lgtm` and `approved` looked at this before, so a trusted author's change could land without anybody being asked (hivecommons/hive#27895).
 - A pull request that is out of a merge train because its review is not finished now says so. The log and the board called it a person's merge (hivecommons/hive#27895).
+- A contributor's pull request that every reviewer has approved no longer waits for the governor's next cycle, minutes later, before the merge lane sees the approval (hivecommons/hive#27895).
