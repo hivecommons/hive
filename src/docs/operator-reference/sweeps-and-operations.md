@@ -486,11 +486,16 @@ governor's own snapshot every ~15 minutes:
   with no red PR. A fork-publication guard check, red on every fork PR by
   design, is not counted.
 - Those PRs must also agree on the failure. The cluster is filed only when
-  at least `min_prs` of its PRs carry the same failing-run annotation line;
-  a roll-up check such as `test` or `coverage` that is red because each PR
-  fails a different shard or test is several PR-local failures, not one
-  shared incident. When fewer than `min_prs` PRs have an annotation to
-  compare, the check-name rule stands. A red-main fact always files.
+  at least `min_prs` of its PRs carry the same error signature — the error
+  the check's failure annotations print, lower-cased and with runs of
+  digits collapsed, so messages that differ only in numbers (shard ids,
+  counts, line numbers) are one error; a roll-up check such as `test` or
+  `coverage` that is red because each PR fails a different shard or test is
+  several PR-local failures, not one shared incident. The tracker lists
+  only the pull requests with the dominant signature, plus those whose
+  annotation was not read, which count with that group. When no PR has an
+  annotation to read, the check-name rule stands. A red-main fact always
+  files, and matches by check name whatever error each PR prints.
 - A PR cluster must last 30 minutes before an issue is filed, so a burst of
   runner errors that clears on the next run files nothing. A red-main check
   is filed at once: the breaker already waited.
@@ -512,8 +517,11 @@ governor's own snapshot every ~15 minutes:
 - It never comments on the PRs, never stamps the `<!-- hive-shared-ci-<n> -->`
   deferral marker and never closes the issue. Close it once the cause is
   repaired; a PR that closes it counts as a fix for a red default branch.
-- After an incident for the same check closes it waits 24 hours before
-  filing again (7 days after a "not planned" close).
+- After an incident for the same check and the same error closes it waits
+  24 hours before filing again (7 days after a "not planned" close). The
+  tracker records its error's signature in a hidden body marker, and a
+  different error in the same check files at once: one error's close does
+  not hold back another error's incident.
 - It reads nothing per PR. Only a repository with a shared failure costs
   calls: one open-issue listing per pass, one closed-issue listing before a
   filing, and the write itself. At most 5 writes per pass. Every write goes
