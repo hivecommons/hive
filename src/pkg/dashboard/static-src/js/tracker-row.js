@@ -163,6 +163,9 @@
       issue: '<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5"/>',
       human: '<circle cx="8" cy="5" r="3"/><path d="M2.5 14.5a5.5 5.5 0 0 1 11 0"/>',
       clanker: '<rect x="3" y="5" width="10" height="8" rx="1.5"/><path d="M8 5V2M5 2h6"/><circle cx="6" cy="9" r="0.9"/><circle cx="10" cy="9" r="0.9"/>',
+      // A contributor's relay: a mast sending both ways, unlike the robot head
+      // of a worker loop.
+      relay: '<circle cx="8" cy="6" r="1.4"/><path d="M8 7.4V14M5.2 14h5.6M4.6 9.2a4.5 4.5 0 0 1 0-6.4M11.4 9.2a4.5 4.5 0 0 0 0-6.4"/>',
       hive: '<path d="M8 1.5 13.6 4.75v6.5L8 14.5 2.4 11.25v-6.5z"/>',
       // A non-hive automation account (github-actions[bot], renovate): a cog,
       // distinct from the clanker's robot head.

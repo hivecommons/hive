@@ -3430,6 +3430,16 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		}
 		adjudicated = delivered
 	}
+	// A superseded report is checked on the forge, which takes seconds. The
+	// claim keeps the pull request from the fix queue until the answer is
+	// recorded, so it is released after that (hivecommons/hive#28029).
+	var noWork map[string]any
+	reported := false
+	if strings.EqualFold(strings.TrimSpace(req.Outcome), clankerLaneOutcomeSuperseded) {
+		if own, ok := claims.claimRecord(role, repo, req.Number); ok && strings.EqualFold(own.Holder, holder) {
+			noWork, reported = s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder), true
+		}
+	}
 	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, holder, req.Outcome, req.Reason, req.HeadSHA)
 	if status == "released" && releaseLane.Kind == clankerLaneCadence {
 		// The release ends the turn the claim started
@@ -3447,10 +3457,13 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		"settled":  settled,
 		"head_sha": strings.TrimSpace(req.HeadSHA),
 	}
+	if status == "released" && !reported {
+		noWork = s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder)
+	}
+	if noWork != nil {
+		extra["no_work"] = noWork
+	}
 	if status == "released" {
-		if noWork := s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder); noWork != nil {
-			extra["no_work"] = noWork
-		}
 		if !settled && clankerLaneReleaseEndedTurn(req.Outcome, req.Reason) {
 			s.addNoProgressToReleaseAnswer(r.Context(), extra, claims, role, repo, req.Number)
 		}

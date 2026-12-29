@@ -1,1 +1,0 @@
-- The stall fallback no longer asks a person about a pull request that waits on a shared-CI incident or a red base branch, and the adjudicator's all-clear now removes its `needs-human` when only a check outside branch protection is red. Only the hive's own comments can now mark a pull request as waiting on a shared-CI incident (hivecommons/hive#27868).

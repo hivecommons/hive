@@ -44,7 +44,7 @@ SCALING FORMULA (every knob is env-configurable, see clanker-autoscaler-config):
                 worker can claim now. Created from the reviewer Deployment
                 template when absent, with ADJUDICATOR_FARM_ROLE as its role.
 
-  busy is the role's roster rows on /api/status that hold at least one item -
+  busy is the role's roster rows on /api/status that hold at least one active item -
   the same figure the utilisation gate counts. An item in flight is withheld
   from the lane, so a lane-only want shrinks the pool under the work it is
   doing (#26731: 28 items in the scanner lane, 3 on offer, 20+ claims held,
@@ -86,7 +86,7 @@ with it, in this order.
   malformed one) skips the round.
 
 2. UTILISATION (roles in UTILISATION_ROLES, from the /api/status roster):
-  busy = roster rows of the role that hold at least one item, across every
+  busy = roster rows of the role that hold at least one active item, across every
   transport; total = all roster rows of the role (rows the hub would refuse
   are left out).
   * no scale-up while busy/total < UTIL_SCALE_UP_MIN_BUSY_FRACTION: idle
@@ -96,6 +96,8 @@ with it, in this order.
   * when busy/total < UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION the target becomes
     ceil(current x busy/total / UTIL_TARGET_BUSY_FRACTION) if that is lower,
     and the normal down-streak and down-cooldown apply before it is acted on;
+  * scale-down keeps at least the busy count, up to the current size and
+    the role ceiling, even when the roster includes workers outside the pool;
   * a role with no roster rows has unknown utilisation and is not gated.
 
 3. BOUNDED STEPS:
@@ -568,8 +570,8 @@ def withheld_note(lane):
 def roster_from_status(status):
     """Per-role worker counts from /api/status clankerAgents:
     {role: {"total": n, "busy": n, "by_transport": {transport: {"total", "busy"}}}}.
-    A row is busy when it reports at least one item. Rows the hub would refuse
-    (notAuthorized) are not capacity and are left out."""
+    A row is busy when it holds at least one active item. Rows the hub would
+    refuse (notAuthorized) are not capacity and are left out."""
     roster = {}
     for row in (status or {}).get("clankerAgents") or []:
         if not isinstance(row, dict) or row.get("notAuthorized"):
@@ -580,7 +582,10 @@ def roster_from_status(status):
         transport = str(row.get("transport") or "unknown")
         entry = roster.setdefault(role, {"total": 0, "busy": 0, "by_transport": {}})
         lane = entry["by_transport"].setdefault(transport, {"total": 0, "busy": 0})
-        busy = 1 if row.get("items") else 0
+        # The hive keeps completed items for display. Its reconciled row state
+        # distinguishes that history from work, including live ledger claims.
+        # Older hives without a row state still report busy via items alone.
+        busy = int(bool(row.get("items")) and row.get("state") not in ("idle", "claiming", "connecting"))
         entry["total"] += 1
         entry["busy"] += busy
         lane["total"] += 1
@@ -850,7 +855,7 @@ def clamp_role(value, cfg):
 
 
 def busy_workers(sig, role):
-    """Workers of the role holding at least one item on the /api/status
+    """Workers of the role holding at least one active item on the /api/status
     roster - the same figure the utilisation gate counts. A role with no
     roster rows has unknown utilisation and counts 0 busy: nothing says its
     pool is mid-work."""
@@ -992,11 +997,13 @@ def apply_utilisation(role, current, want, cfg, roster):
                 round(UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION * PERCENT),
                 round(UTIL_TARGET_BUSY_FRACTION * PERCENT), idle_target))
             want = idle_target
-    busy_share = int(math.ceil(current * busy_fraction))
-    if want < current and want < busy_share:
+    # Idle relays can dilute a Deployment's busy fraction. The roster does
+    # not identify its pods, so every busy worker could belong to this pool.
+    busy_floor = min(current, max(entry["busy"], math.ceil(current * busy_fraction)))
+    if want < busy_floor:
         notes.append("scale-down to %d limited to %d: %s and a busy worker is not idle capacity" % (
-            want, min(current, busy_share), seen))
-        want = min(current, busy_share)
+            want, busy_floor, seen))
+        want = busy_floor
     if not notes:
         notes.append("utilisation: %s" % seen)
     # The gate never takes a role below its floor (or keeps it there).

@@ -284,6 +284,10 @@ jobs:
       if: steps.select.outputs.run == 'true'
       working-directory: .
       run: python3 .github/scripts/test-ci-infra.py
+    - name: CI rerun request tests
+      if: steps.select.outputs.run == 'true'
+      working-directory: .
+      run: python3 .github/scripts/test-ci-rerun-request.py
     - name: Docker base registry retry tests
       if: steps.select.outputs.run == 'true'
       working-directory: .

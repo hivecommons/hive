@@ -1,1 +1,0 @@
-- The kick log for an IBM Bob agent now uses Bob's own record of the conversation. The record was looked up by a field Bob leaves empty, so every Bob kick log was the terminal scrollback instead ([#27984](https://github.com/hivecommons/hive/issues/27984)).

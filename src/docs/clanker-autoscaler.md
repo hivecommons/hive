@@ -84,7 +84,7 @@ want = busy + ceil(lane offerable_total / <ROLE>_ITEMS_PER_REPLICA)
 clamped to `[max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX]` (for reviewer the
 divisor is `REVIEWER_PRS_PER_REPLICA`).
 
-**`busy` is the role's workers holding at least one item** on the
+**`busy` is the role's workers holding at least one active item** on the
 `/api/status` `clankerAgents` roster — the same figure the utilisation rule
 below counts. An item in flight is withheld from the lane, so a lane-only want
 shrinks the pool under the work it is doing: the scanner lane once held 28
@@ -200,8 +200,12 @@ bound there is 1365), while 50000 is rejected. The bound used to be a fixed
 
 For the roles in `UTILISATION_ROLES`, the autoscaler counts the role's rows in
 the `/api/status` `clankerAgents` roster, across every transport (`relay` and
-`external`): `total` is the rows the hub would accept, `busy` is the rows
-holding at least one item.
+`external`). Each worker counts in its reported role. A scanner fixing a pull
+request counts as a scanner. `total` counts the rows the hub would accept.
+`busy` counts workers with items and a state that indicates active work.
+The hive can retain finished items for display on `idle`, `claiming` or
+`connecting` rows. Those rows count only toward `total`. On older hives
+without a worker state, the autoscaler uses the presence of items.
 
 - **No scale-up while workers are idle.** If `busy / total` is below
   `UTIL_SCALE_UP_MIN_BUSY_FRACTION`, a wanted scale-up is blocked. Idle workers
@@ -214,10 +218,12 @@ holding at least one item.
   `ceil(current x busy / total / UTIL_TARGET_BUSY_FRACTION)` when that is
   lower. The down-streak and down-cooldown below still apply, so it takes
   `DOWN_STREAK_ROUNDS` consecutive rounds before anything is removed.
-- **Busy workers are not idle capacity.** A demand-driven scale-down never
-  goes below `ceil(current x busy / total)`. Demand itself already counts the
-  busy workers (above), so this rule matters when the roster is wider than
-  the Deployment's own pods.
+- **Scale-down protects busy workers.** The lower bound is the larger of
+  `busy` and `ceil(current x busy / total)`, capped at the current size and
+  the configured maximum. With four busy scanners in a five-pod Deployment
+  and six extra idle relays, the 75 percent target gives three pods. The
+  autoscaler keeps four because all four busy scanners could be in that
+  Deployment.
 - A role with no roster rows has unknown utilisation. The line says so and the
   role is not gated. The gate never holds a role below its floor.
 

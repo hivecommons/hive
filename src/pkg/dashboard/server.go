@@ -1818,6 +1818,9 @@ type FrontendTokens struct {
 	// "running agents" badge lands on the resolved-model row where its tokens
 	// actually accrue, instead of showing nothing on that row.
 	ByAgentModel map[string]string `json:"byAgentModel"`
+	// CoinsByAgent is the Bobcoins bobshell 2.x recorded per agent. Separate
+	// from ByAgent because those agents have coins and no token counts.
+	CoinsByAgent map[string]float64 `json:"coinsByAgent,omitempty"`
 }
 
 type FrontendTokenTotals struct {
@@ -2551,7 +2554,7 @@ func (s *Server) Start() error {
 	// authenticate is outermost so the identity headers it injects from a
 	// per-user session are visible to roleEnforcement's read-only write-gate.
 	s.openRequestLog()
-	handler := s.withRequestLog(s.withServerTiming(s.withHostedGatewayPassthrough(s.noIndex(s.authenticatedMux()))))
+	handler := s.observeRequests(s.withServerTiming(s.withHostedGatewayPassthrough(s.noIndex(s.authenticatedMux()))))
 
 	const dashboardReadTimeout = 30 * time.Second
 	const dashboardIdleTimeout = 120 * time.Second
@@ -3823,7 +3826,7 @@ h1{font-size:1.5rem;margin-bottom:8px;color:#f8fafc}
 }
 
 func (s *Server) Handler() http.Handler {
-	return s.withRequestLog(s.withHostedGatewayPassthrough(s.noIndex(withDashboardRESTCaller(s.authenticatedMux()))))
+	return s.observeRequests(s.withHostedGatewayPassthrough(s.noIndex(withDashboardRESTCaller(s.authenticatedMux()))))
 }
 
 // withDashboardRESTCaller attributes the GitHub REST calls a dashboard request

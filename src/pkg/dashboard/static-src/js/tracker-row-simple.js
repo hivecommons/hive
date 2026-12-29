@@ -79,7 +79,7 @@
     const STAGE_TRACKER_SIMPLE_DELEGATE_TIP = 'The hive shows what it would do and why, and does it only when you confirm.';
     const STAGE_TRACKER_SIMPLE_APPROVE_PR_TIP = 'Records your approval. The hive merges the pull request once its checks pass.';
     const STAGE_TRACKER_SIMPLE_APPROVE_ISSUE_TIP = 'Records your approval. The hive carries on with the issue.';
-    // The icon after "Review · passed" on a row that waits for a security
+    // The icon after the chevron's words on a row that waits for a security
     // sign-off (simple.security), and what it says to a pointer or a reader.
     const STAGE_TRACKER_SIMPLE_SECURITY_ICON = 'shield-check';
     const STAGE_TRACKER_SIMPLE_SECURITY_LABEL = 'Security sign-off needed';
@@ -292,10 +292,12 @@
     //   CI · held             GitHub holds the runs until somebody allows them
     //   CI · re-running a check  the hive re-runs a check that failed
     //   Review · 2/5          the review is running, or has got this far
-    //   Review                nothing is counted yet
-    //   Review · passed       the review approved, or left the decision to a
-    //                         person; a security icon follows the chevron's
-    //                         words when a security sign-off is owed
+    //   Review                nothing is counted yet, or the review's verdict
+    //                         is that a person decides
+    //   Review · passed       the review approved; never where its own
+    //                         verdict is what asks
+    //                         A security icon follows the chevron's words when
+    //                         a security sign-off is owed
     //                         (stageTrackerSimpleSecurityHtml)
     //   Review · changes requested  the review asked for changes
     //   Review · fix pushed   a change request stands and the author pushed
@@ -476,11 +478,7 @@
       // of the five decisions (below), or a plain "Waiting for you". A row
       // the hive is handling has none (hivecommons/hive#27691).
       if (state.outcome && state.outcome.state === 'waiting-for-you' && state.outcome.line) return `<p class="ham-simple-why">${esc(state.outcome.line)}</p>`;
-      // The rule asks (a security flag stands) and the head is not ready for
-      // its buttons yet: the row still says what is owed.
-      // Not so for held CI: its button never waits, so without one nothing is
-      // owed yet (hivecommons/hive#27841).
-      if (state.outcome && state.outcome.state === 'asks' && !state.outcome.run_approval && !state.needs_decision && state.outcome.line) return `<p class="ham-simple-why">Why you: ${esc(state.outcome.line)}</p>`;
+      // A reason to act and its buttons come together or not at all.
       if (!state.needs_decision || state.marker || state.answer || !state.why) return '';
       // A row that names somebody else says why it does, then the reason.
       const other = stageTrackerSimpleWaitsFor(state);
@@ -512,8 +510,10 @@
       const base = subject.kind === 'pr' ? subject : null;
       const chip = (ctx.repoChips ? stageTrackerRepoChipHtml(item.repo, ctx) : '') + (base ? stageTrackerBasePillHtml(base.base_ref, base.number) : '');
       const icon = issue ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico');
-      const number = Number(slot.number) || 0;
-      const ref = number ? `<a class="ham-ref" href="${esc(slot.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>` : `<span class="ham-title ham-no-issue-t">${esc(slot.text || '')}</span>`;
+      // A closed issue is named in words, never as the row's own number.
+      const number = slot.closed ? 0 : Number(slot.number) || 0;
+      const none = slot.closed ? 'closes #' + slot.number + ', already closed' : slot.text;
+      const ref = number ? `<a class="ham-ref" href="${esc(slot.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>` : `<span class="ham-title ham-no-issue-t">${esc(none || '')}</span>`;
       const refs = slot.soft ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : '';
       const lead = `<div class="ham-head-main">${icon}${chip}${ref}${refs}</div>`;
       const links = base ? [stageTrackerPRRef(base.number, base.url, base.author_kind || '', base.author, base.title, base.title || '', issue)].concat(issue ? stageTrackerSimpleOtherPRs(item, base) : []) : [];
@@ -523,9 +523,9 @@
     function stageTrackerSimpleStripRowHtml(item, subject, state, train, key, open, nowMs) {
       const age = stageTrackerSimpleAge(subject);
       const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
-      // A Claimed row shows who holds it and for how long, once somebody is
-      // seen working on it: before that it has nobody's face (simple.claim).
-      // Its session is connected in "starting" and "quiet", so those keep it.
+      // A Claimed row says for how long it is held once somebody is seen
+      // working on it (simple.claim). Whose face it shows, waited for or at
+      // work, is the server's simple.actor, as on every other stage.
       const held = !state.claim || STAGE_TRACKER_SIMPLE_CLAIM_ON.indexOf(state.claim) >= 0;
       const claim = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED && held && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
       // Is somebody on it? Asked of Claimed, PR in progress and Review, and
@@ -558,9 +558,25 @@
       const having = offer ? offer.charAt(0).toUpperCase() + offer.slice(1) + '.' : workLine;
       const owing = state.word && !label.parked ? [state.owed, having].filter(Boolean).join(' ') : workLine;
       const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', owing].concat(reasons, stageTrackerSimpleSecurityHtml(state) ? [STAGE_TRACKER_SIMPLE_SECURITY_LABEL + '.'] : [], state.needs_decision ? [stageTrackerSimpleWaitsWhy(stageTrackerSimpleWaitsFor(state))] : []), parked: label.parked,
-        face: (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
-        state: on && !claimed ? stageTrackerWorkState(item, review) : state.claim === 'waiting' && !label.parked ? state.claim : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
-      return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${typeof stageTrackerRowHistoryHtml === 'function' ? stageTrackerRowHistoryHtml(item, nowMs) : ''}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
+        face: (!label.parked && !state.checking ? stageTrackerChevronFaceHtml(state) : '') || (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
+        // A row that waits for the reader is never drawn dim.
+        state: state.needs_decision || (state.outcome && state.outcome.state === 'waiting-for-you') ? '' : on && !claimed ? stageTrackerWorkState(item, review) : state.claim === 'waiting' && !label.parked ? state.claim : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
+      return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${typeof stageTrackerRowHistoryHtml === 'function' ? stageTrackerRowHistoryHtml(item, nowMs) : ''}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}${stageTrackerSimpleActiveHtml(item, nowMs)}</span></div>`;
+    }
+    // Pure: when the row last moved, as far as the server says: the holder's
+    // last comment, commit or pull request, or the last push. 0 for unknown.
+    function stageTrackerSimpleActiveAt(item) {
+      const w = (item && item.work) || {};
+      const at = [(w.claim || {}).last_sign_at, w.last_push_at, w.last_progress_at].map(v => Date.parse(v || '') || 0);
+      return Math.max(...at);
+    }
+    // Under the age: how long ago anything last happened on the row. The age
+    // alone says how old it is, not whether somebody is on it.
+    function stageTrackerSimpleActiveHtml(item, nowMs) {
+      const at = stageTrackerSimpleActiveAt(item);
+      if (!at || at > nowMs) return '';
+      const ago = stageTrackerShortAgo(nowMs - at);
+      return `<span class="ham-last-active" title="${esc('Last activity: ' + (ago === 'now' ? 'just now' : ago + ' ago'))}">${esc(ago === 'now' ? 'active' : ago + ' ago')}</span>`;
     }
     function stageTrackerSimpleRowHtml(item, stages, ctx) {
       ctx = ctx || {};

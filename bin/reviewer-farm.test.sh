@@ -4360,6 +4360,90 @@ fi
 kill "$cad_stub_pid" 2>/dev/null || true
 wait "$cad_stub_pid" 2>/dev/null || true
 
+# ── a mounted token file reaches the review turn's own commands ───────────
+# (hivecommons/hive#27875). A generated reviewer pod mounts its token outside
+# ~/.config/hive and names it only in HIVE_REVIEWER_TOKEN_FILE. The agent here
+# reads the pull request and delivers through the REAL hive-pr-read.sh and
+# hive-review-verdict.sh, once with the token in a mounted file and once with
+# the token in the worker's environment.
+tok_dir="$tmp/token-file"
+mkdir -p "$tok_dir"
+cat >"$tok_dir/stub.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+port_file, log_file = sys.argv[1], sys.argv[2]
+OK_ANSWER = {"ok": True, "status": "recorded", "perspective": "correctness", "head_sha": "abc1234abc1234", "recorded": True}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, body, code=200):
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def _auth(self):
+        return self.headers.get("Authorization") == "Bearer file-token"
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/api/contribute/role-trust":
+            self._send({"allowed": True, "role": "reviewer", "github_username": "tester"})
+        elif path == "/api/contribute/role-work":
+            self._send({"role": "reviewer", "lane": "review_queue", "total": 1,
+                        "items": [{"repo": "acme/widget", "number": 7, "head_sha": "abc1234abc1234", "title": "t"}]})
+        elif path == "/api/contribute/pr-read":
+            self._send({"title": "t"} if self._auth() else {"error": "bad token"}, 200 if self._auth() else 401)
+        else:
+            self._send({})
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        with open(log_file, "a") as f: f.write(self.path + " " + str(self._auth()) + " " + str(body.get("outcome", "")) + "\n")
+        if self.path.endswith("/review-verdict"):
+            self._send(OK_ANSWER if self._auth() else {"ok": False, "status": "unauthorized"}, 200 if self._auth() else 401)
+        elif self.path.endswith("/claim"):
+            self._send({"status": "claimed", "claim_ttl_s": 60, "claim": {"holder": "tester#" + body.get("instance", "")}})
+        else:
+            self._send({"ok": True, "status": "renewed"})
+srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+printf 'file-token\n' >"$tok_dir/token"
+cat >"$tok_dir/deliver.sh" <<SH
+#!/bin/bash
+[[ -z "\${HIVE_REVIEWER_TOKEN:-}" ]] || printf 'token\n' >"\$TOK_MARK.leak"
+"$TEST_DIR/hive-pr-read.sh" --repo acme/widget --number 7 >"\$TOK_MARK.read" 2>&1 || exit 1
+jq -cn '{lane:"review-swarm",kind:"review",perspective:"correctness",verdict:"approve",repo:"acme/widget",number:7,head_sha:"abc1234abc1234",summary:"fine",findings:[],prs_opened:[],beads_filed:[]}' >"\$TOK_MARK.verdict"
+HIVE_REVIEW_VERDICT_MAX_ATTEMPTS=1 HIVE_REVIEW_VERDICT_RETRY_BASE_S=0 \
+  "$TEST_DIR/hive-review-verdict.sh" --repo acme/widget --number 7 --head abc1234abc1234 --verdict-file "\$TOK_MARK.verdict" >"\$TOK_MARK.out" 2>&1 || true
+exit 0
+SH
+chmod +x "$tok_dir/deliver.sh"
+for tok_case in mounted-file environment; do
+  tok_home="$tok_dir/$tok_case"
+  mkdir -p "$tok_home/home"
+  : >"$tok_home/requests"
+  python3 -I "$tok_dir/stub.py" "$tok_home/port" "$tok_home/requests" &
+  tok_stub_pid=$!
+  for _ in $(seq 1 50); do [[ -s "$tok_home/port" ]] && break; sleep 0.1; done
+  tok_from=(HIVE_REVIEWER_TOKEN_FILE="$tok_dir/token")
+  [[ "$tok_case" == environment ]] && tok_from=(HIVE_REVIEWER_TOKEN=file-token)
+  env -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_FARM_QUEUE_FILE -u HIVE_REVIEWER_FARM_GATE_FILE \
+    "${tok_from[@]}" HOME="$tok_home/home" HIVE_URL="http://127.0.0.1:$(cat "$tok_home/port")" \
+    HIVE_REVIEWER_FARM_STATE="$tok_home/state" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$tok_dir/deliver.sh" TOK_MARK="$tok_home/agent" \
+    "$FARM" worker tok1 --once >"$tok_home/out.log" 2>&1 || true
+  if grep -q 'review-verdict True' "$tok_home/requests" && grep -q 'role-work/release True completed' "$tok_home/requests" &&
+    [[ ! -e "$tok_home/agent.leak" && ! -e "$tok_home/state/turn-token-tok1" ]]; then
+    ok "$tok_case token: the review turn delivers its verdict, without the token in its environment"
+  else
+    bad "$tok_case token: the review was not recorded: $(tail -3 "$tok_home/out.log" | tr '\n' ' ') $(tail -1 "$tok_home/agent.out" 2>/dev/null)"
+  fi
+  kill "$tok_stub_pid" 2>/dev/null || true
+  wait "$tok_stub_pid" 2>/dev/null || true
+done
+
 # ── a new commit ends the review of the replaced head (hivecommons/hive#27819)
 moved_dir="$tmp/moved"
 mkdir -p "$moved_dir"

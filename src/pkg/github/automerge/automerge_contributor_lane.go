@@ -428,6 +428,7 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 		return nil, hgithub.ErrNoGitHubClient
 	}
 	ctx = lowPriority(ctx)
+	ctx = c.withLaneGuardBudget(ctx)
 	policy := c.currentContributorLanePolicy()
 	result := &AutoMergeSweepResult{}
 	if !policy.Enabled {

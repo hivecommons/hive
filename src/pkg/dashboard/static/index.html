@@ -1716,8 +1716,8 @@
     .ham-row-history:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; }
     .ham-row-history .ham-history-ico { width: 11px; height: 11px; }
     .config-tooltip-portal.ham-row-history-tip { width: min(26rem, calc(100vw - 16px)); box-sizing: border-box; text-align: left; overflow-wrap: anywhere; }
-    .ham-details-caret { font-size: var(--fs-xs); line-height: 1; }
-    .ham-row-history-head, .ham-row-history-list, .ham-row-history-line, .ham-row-history-earlier { display: block; }
+    .ham-details-caret, .ham-last-active { font-size: var(--fs-xs); line-height: 1; }
+    .ham-row-history-head, .ham-row-history-list, .ham-row-history-line, .ham-row-history-earlier, .ham-last-active { display: block; }
     .ham-row-history-head, .ham-row-history-by { font-weight: 600; }
     .ham-row-history-head { margin-bottom: var(--sp-1); }
     .ham-row-history-ago, .ham-row-history-earlier { color: var(--text-faint); }
@@ -2927,6 +2927,10 @@
     .verdict-good .gov-pr-verdict-why { color:var(--green); }
     .verdict-mixed .gov-pr-verdict-why { color:var(--amber); }
     .verdict-poor .gov-pr-verdict-why { color:var(--red); }
+    .gov-pr-verdict-score { white-space:normal; }
+    .verdict-good .gov-pr-verdict-score b { color:var(--green); }
+    .verdict-mixed .gov-pr-verdict-score b { color:var(--amber); }
+    .verdict-poor .gov-pr-verdict-score b { color:var(--red); }
     .gov-pr-verdict-reason { white-space:normal; }
     @media (max-width: 620px) {
       .gov-pr-verdict-row { grid-template-columns:1fr; }
@@ -2942,10 +2946,6 @@
     .gov-pr-model-table th, .gov-pr-model-table td { padding:5px 6px; border-bottom:1px solid var(--border); text-align:right; font-variant-numeric:tabular-nums; }
     .gov-pr-model-table th:first-child, .gov-pr-model-table td:first-child { text-align:left; }
     .gov-pr-model-table th { color:var(--muted); font-size:0.64rem; text-transform:uppercase; letter-spacing:0.08em; }
-    .gov-pr-model-sort { appearance:none; margin:0; padding:0; border:0; background:none; color:inherit; font:inherit; text-transform:inherit; letter-spacing:inherit; text-align:inherit; white-space:normal; cursor:pointer; }
-    .gov-pr-model-sort:hover, .gov-pr-model-sort.active { color:var(--text); }
-    .gov-pr-model-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .gov-pr-model-sort-arrow { display:inline-block; margin-left:var(--sp-1); }
     .gov-pr-model-reworked { margin-top:var(--sp-5); padding-top:10px; border-top:1px solid var(--border); }
     .gov-pr-model-reworked-title { color:var(--amber); font-size:var(--fs-xs); font-weight:800; letter-spacing:0.1em; text-transform:uppercase; margin-bottom:var(--sp-3); }
     .gov-pr-model-reworked ol { margin:var(--sp-0); padding-left:18px; color:var(--muted); font-size:0.74rem; }
@@ -19941,6 +19941,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const _tok = (window._tokensByAgent || {})[a.name] || {};
       const _tokTotal = (_tok.input || 0) + (_tok.output || 0) + (_tok.cacheRead || 0);
       const _tokAvg = _tok.avgPerSession || (_tok.sessions > 0 ? Math.floor(_tokTotal / _tok.sessions) : 0);
+      const _coins = Number((window._coinsByAgent || {})[a.name]) || 0;
       return `
         <div class="oc-detail-fields">
           <div class="oc-detail-field"><div class="label" title="${isInferenceBackendName(a.cli) ? 'Inference backend (self-hosted model server)' : 'The CLI backend running this agent (e.g. claude, copilot, gemini)'}">${isInferenceBackendName(a.cli) ? 'Method' : 'CLI'}</div><div class="value">${isInferenceBackendName(a.cli) ? backendLabel(a.cli) : esc(a.cli || '—')}${(a.pinnedBoth || a.pinnedCli) ? ` <span data-action="togglePin" data-agent="${esc(a.name)}" data-pin-type="cli" data-unpin="true" style="cursor:pointer" title="Unpin CLI">📌</span>` : ` <span data-action="togglePin" data-agent="${esc(a.name)}" data-pin-type="cli" data-unpin="false" style="cursor:pointer;opacity:0.3" title="Pin CLI">📌</span>`}</div></div>
@@ -19950,6 +19951,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           <div class="oc-detail-field"><div class="label" title="Which house style the last kick carried: repo (HIVE_STYLE.md in the managed repo), hive (project.style / style_file) or built-in.">Style</div><div class="value">${styleSourceHtml(a)}</div></div>
           <div class="oc-detail-field"><div class="label" title="When the governor will next kick this agent based on its cadence interval. If the previous pass is still running at that time, the kick waits for the CLI's input dialog.">Next Kick</div><div class="value">${isOnDemand ? 'on demand' : isPaused ? 'paused' : isOff ? esc(agentCadenceOffLabel()) : esc(agentKickDisplay(a.nextKick, a.nextKickAt))}</div></div>
           <div class="oc-detail-field"><div class="label" title="Total tokens consumed by this agent in the last 24 hours across all sessions.">Tokens (24h)</div><div class="value">${_tokTotal > 0 ? fmtTokens(_tokTotal) : (_tok.sessions > 0 ? _tok.sessions + ' sess' : '—')}</div></div>
+          ${_coins > 0 ? `<div class="oc-detail-field"><div class="label" title="Bobcoins Bob recorded for this agent's tasks over the last 30 days. Bob 2.x records no token counts.">Bobcoins</div><div class="value">${fmtBobcoins(_coins)}</div></div>` : ''}
           <div class="oc-detail-field"><div class="label" title="Number of times this agent has been restarted in the last 24 hours. High counts may indicate instability.">Restarts</div><div class="value${(a.restarts || 0) > 5 ? ' restart-high' : (a.restarts || 0) > 0 ? ' restart-warn' : ''}">${a.restarts ?? 0}<span class="restart-label">24h</span>${(a.restarts || 0) > 0 ? ` <button class="restart-reset" data-action="resetRestarts" data-agent="${esc(a.name)}" title="Reset the restart counter to zero — does not affect the agent">✕</button>` : ''}<span class="restart-spark">${restartSparkSvg(a.name)}</span></div></div>
           ${a.sessionRssMb ? `<div class="oc-detail-field"><div class="label" title="Resident memory of this agent's CLI process tree (MiB) and how long the current CLI session has been up. Idle sessions over the agents.session_recycle RSS or age budget are recycled through a normal restart.">Session RSS</div><div class="value">${a.sessionRssMb} MiB${a.sessionAge ? ` <span class="restart-label">${esc(a.sessionAge)}</span>` : ''}${a.sessionRecycles ? ` <span class="restart-label" title="Sessions recycled over the RSS/age budget since boot">↻${a.sessionRecycles}</span>` : ''}</div></div>` : ''}
           <div class="oc-detail-field"><div class="label" title="Average tokens consumed per work pass (kick session). Lower is more efficient.">Avg/Pass</div><div class="value">${_tokAvg > 0 ? fmtTokens(_tokAvg) : '—'}</div></div>
@@ -29268,6 +29270,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       issue: '<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5"/>',
       human: '<circle cx="8" cy="5" r="3"/><path d="M2.5 14.5a5.5 5.5 0 0 1 11 0"/>',
       clanker: '<rect x="3" y="5" width="10" height="8" rx="1.5"/><path d="M8 5V2M5 2h6"/><circle cx="6" cy="9" r="0.9"/><circle cx="10" cy="9" r="0.9"/>',
+      // A contributor's relay: a mast sending both ways, unlike the robot head
+      // of a worker loop.
+      relay: '<circle cx="8" cy="6" r="1.4"/><path d="M8 7.4V14M5.2 14h5.6M4.6 9.2a4.5 4.5 0 0 1 0-6.4M11.4 9.2a4.5 4.5 0 0 0 0-6.4"/>',
       hive: '<path d="M8 1.5 13.6 4.75v6.5L8 14.5 2.4 11.25v-6.5z"/>',
       // A non-hive automation account (github-actions[bot], renovate): a cog,
       // distinct from the clanker's robot head.
@@ -31148,6 +31153,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return 'On hold' + (day ? ' since ' + day : '') + (h.by ? ' by ' + (h.by === 'hive' ? 'the hive' : String(h.by).replace(/^@/, '')) : '') + '.';
     }
     // ---- who holds a Claimed row, and for how long ----
+    // What holds an item, in words, by the server's work.via / simple.actor.kind
+    // (stage_tracker_chevron_actor.go), and the badge its face wears. A session
+    // under somebody's login cannot be told from the person, so it wears theirs.
+    const STAGE_TRACKER_VIA_WORDS = { agent: 'hive agent', worker: 'ClankeR worker', relay: 'contributor relay', session: 'person, or a session under their login', person: 'person', clanker: 'clanker' };
+    const STAGE_TRACKER_VIA_BADGES = { agent: 'hive', worker: 'clanker', clanker: 'clanker', relay: 'relay', session: 'human', person: 'human' };
     const STAGE_TRACKER_CLAIM_KINDS = { person: 'person', clanker: 'clanker', 'hive-agent': 'hive agent' };
     // Pure: { who, kind, age }: age counts from when the claim was taken
     // (claimant.since); a renewal does not move it. null when nobody is named.
@@ -31156,7 +31166,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const who = c && String((c.kind === 'hive-agent' ? c.agent || c.login : c.login) || '').replace(/^@/, '');
       if (!who) return null;
       const since = Date.parse(c.since || '');
-      return { who, kind: STAGE_TRACKER_CLAIM_KINDS[c.kind] || String(c.kind || ''), age: since ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - since) : '' };
+      const actor = ((item.simple || {}).actor) || {};
+      const via = String(actor.login || '').toLowerCase() === who.toLowerCase() ? STAGE_TRACKER_VIA_WORDS[actor.kind] : '';
+      return { who, kind: via || STAGE_TRACKER_CLAIM_KINDS[c.kind] || String(c.kind || ''), age: since ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - since) : '' };
     }
     // Pure: "Claimed by sam (clanker) 3h ago. No pull request yet."
     function stageTrackerClaimLine(item, nowMs) {
@@ -31205,7 +31217,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return short ? `<span class="ham-chevron-fit" data-short="${esc(short)}"><span class="ham-chevron-full">${html}</span></span>` : html;
     }
     // The holder's face for the chevron: a person's or a clanker's GitHub
-    // avatar (a clanker's with the robot on its corner), the hive's own mark for its
+    // avatar with the badge of its kind on the corner, the hive's own mark for its
     // agent. The chevron's hover names them, so the face has no title.
     function stageTrackerClaimFaceHtml(item) {
       const c = item && item.claimant;
@@ -31213,15 +31225,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!f) return '';
       return stageTrackerWhoFaceHtml({ clanker: 'clanker', 'hive-agent': 'hive' }[c.kind] || 'human', f.who, f.kind);
     }
-    // The face itself, shared by the Claimed chevron and the worker's face
-    // below. kind: 'clanker', 'hive' or 'human' — one vocabulary for both
-    // call sites, recorded on data-claim-kind; word: the kind in words.
+    // The face on a Simple row's lit chevron, whatever its stage: whoever the
+    // server names there (simple.actor), at work or waited for. '' for nobody.
+    function stageTrackerChevronFaceHtml(state) {
+      const a = (state && state.actor) || {};
+      const who = String(a.login || '').trim().replace(/^@/, '');
+      return who ? stageTrackerWhoFaceHtml(STAGE_TRACKER_VIA_BADGES[a.kind] || 'human', who, (a.waiting ? 'waiting for this ' : '') + (STAGE_TRACKER_VIA_WORDS[a.kind] || 'person')) : '';
+    }
+    // The face itself, the one component behind every chevron's. kind is its
+    // badge: 'clanker' (a worker), 'relay', 'human' or 'hive', whose mark is the
+    // face; it is recorded on data-claim-kind. word: the kind in words.
     function stageTrackerWhoFaceHtml(kind, who, word) {
       const label = who + ' (' + word + ')';
       const face = kind !== 'hive' && typeof clankerFace === 'function'
         ? clankerFace(kind, who, 'ham-claim-face', label, STAGE_TRACKER_CLAIM_FACE_PX, true).replace(/ title="[^"]*"/, '').replace(' alt=""', ' alt="' + esc(label) + '"')
         : stageTrackerIcon(kind, 'ham-ico', label);
-      return `<span class="ham-claim-who" data-claim-kind="${esc(String(kind || ''))}">${face}${kind === 'clanker' ? stageTrackerIcon('clanker', 'ham-ico ham-claim-bot', '') : ''}</span>`;
+      return `<span class="ham-claim-who" data-claim-kind="${esc(String(kind || ''))}">${face}${kind !== 'hive' ? stageTrackerIcon(kind, 'ham-ico ham-claim-bot', '') : ''}</span>`;
     }
     // ---- working or waiting, said by the chevron itself (Simple row) ----
     const STAGE_TRACKER_WORK_WORKING = 'working';
@@ -31295,7 +31314,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!w || stageTrackerParkedWord(item)) return '';
       const ago = at => { const ms = Date.parse(at || ''); return ms ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - ms) : ''; };
       const since = ago(w.since), push = ago(w.last_push_at), progress = ago(w.last_progress_at);
-      const who = String(w.login || '') + (w.kind ? ' (' + w.kind + ')' : '');
+      const kind = STAGE_TRACKER_VIA_WORDS[w.via] || w.kind;
+      const who = String(w.login || '') + (kind ? ' (' + kind + ')' : '');
       const lasting = since && since !== 'now' ? ', for ' + since : '';
       if (review) return w.active ? 'Reviewing it now: ' + who + lasting + '.' : stageTrackerReviewIdleLine(w, since);
       const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
@@ -33384,7 +33404,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SIMPLE_DELEGATE_TIP = 'The hive shows what it would do and why, and does it only when you confirm.';
     const STAGE_TRACKER_SIMPLE_APPROVE_PR_TIP = 'Records your approval. The hive merges the pull request once its checks pass.';
     const STAGE_TRACKER_SIMPLE_APPROVE_ISSUE_TIP = 'Records your approval. The hive carries on with the issue.';
-    // The icon after "Review · passed" on a row that waits for a security
+    // The icon after the chevron's words on a row that waits for a security
     // sign-off (simple.security), and what it says to a pointer or a reader.
     const STAGE_TRACKER_SIMPLE_SECURITY_ICON = 'shield-check';
     const STAGE_TRACKER_SIMPLE_SECURITY_LABEL = 'Security sign-off needed';
@@ -33597,10 +33617,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     //   CI · held             GitHub holds the runs until somebody allows them
     //   CI · re-running a check  the hive re-runs a check that failed
     //   Review · 2/5          the review is running, or has got this far
-    //   Review                nothing is counted yet
-    //   Review · passed       the review approved, or left the decision to a
-    //                         person; a security icon follows the chevron's
-    //                         words when a security sign-off is owed
+    //   Review                nothing is counted yet, or the review's verdict
+    //                         is that a person decides
+    //   Review · passed       the review approved; never where its own
+    //                         verdict is what asks
+    //                         A security icon follows the chevron's words when
+    //                         a security sign-off is owed
     //                         (stageTrackerSimpleSecurityHtml)
     //   Review · changes requested  the review asked for changes
     //   Review · fix pushed   a change request stands and the author pushed
@@ -33781,11 +33803,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // of the five decisions (below), or a plain "Waiting for you". A row
       // the hive is handling has none (hivecommons/hive#27691).
       if (state.outcome && state.outcome.state === 'waiting-for-you' && state.outcome.line) return `<p class="ham-simple-why">${esc(state.outcome.line)}</p>`;
-      // The rule asks (a security flag stands) and the head is not ready for
-      // its buttons yet: the row still says what is owed.
-      // Not so for held CI: its button never waits, so without one nothing is
-      // owed yet (hivecommons/hive#27841).
-      if (state.outcome && state.outcome.state === 'asks' && !state.outcome.run_approval && !state.needs_decision && state.outcome.line) return `<p class="ham-simple-why">Why you: ${esc(state.outcome.line)}</p>`;
+      // A reason to act and its buttons come together or not at all.
       if (!state.needs_decision || state.marker || state.answer || !state.why) return '';
       // A row that names somebody else says why it does, then the reason.
       const other = stageTrackerSimpleWaitsFor(state);
@@ -33817,8 +33835,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const base = subject.kind === 'pr' ? subject : null;
       const chip = (ctx.repoChips ? stageTrackerRepoChipHtml(item.repo, ctx) : '') + (base ? stageTrackerBasePillHtml(base.base_ref, base.number) : '');
       const icon = issue ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico');
-      const number = Number(slot.number) || 0;
-      const ref = number ? `<a class="ham-ref" href="${esc(slot.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>` : `<span class="ham-title ham-no-issue-t">${esc(slot.text || '')}</span>`;
+      // A closed issue is named in words, never as the row's own number.
+      const number = slot.closed ? 0 : Number(slot.number) || 0;
+      const none = slot.closed ? 'closes #' + slot.number + ', already closed' : slot.text;
+      const ref = number ? `<a class="ham-ref" href="${esc(slot.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>` : `<span class="ham-title ham-no-issue-t">${esc(none || '')}</span>`;
       const refs = slot.soft ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : '';
       const lead = `<div class="ham-head-main">${icon}${chip}${ref}${refs}</div>`;
       const links = base ? [stageTrackerPRRef(base.number, base.url, base.author_kind || '', base.author, base.title, base.title || '', issue)].concat(issue ? stageTrackerSimpleOtherPRs(item, base) : []) : [];
@@ -33828,9 +33848,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerSimpleStripRowHtml(item, subject, state, train, key, open, nowMs) {
       const age = stageTrackerSimpleAge(subject);
       const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
-      // A Claimed row shows who holds it and for how long, once somebody is
-      // seen working on it: before that it has nobody's face (simple.claim).
-      // Its session is connected in "starting" and "quiet", so those keep it.
+      // A Claimed row says for how long it is held once somebody is seen
+      // working on it (simple.claim). Whose face it shows, waited for or at
+      // work, is the server's simple.actor, as on every other stage.
       const held = !state.claim || STAGE_TRACKER_SIMPLE_CLAIM_ON.indexOf(state.claim) >= 0;
       const claim = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED && held && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
       // Is somebody on it? Asked of Claimed, PR in progress and Review, and
@@ -33863,9 +33883,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const having = offer ? offer.charAt(0).toUpperCase() + offer.slice(1) + '.' : workLine;
       const owing = state.word && !label.parked ? [state.owed, having].filter(Boolean).join(' ') : workLine;
       const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', owing].concat(reasons, stageTrackerSimpleSecurityHtml(state) ? [STAGE_TRACKER_SIMPLE_SECURITY_LABEL + '.'] : [], state.needs_decision ? [stageTrackerSimpleWaitsWhy(stageTrackerSimpleWaitsFor(state))] : []), parked: label.parked,
-        face: (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
-        state: on && !claimed ? stageTrackerWorkState(item, review) : state.claim === 'waiting' && !label.parked ? state.claim : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
-      return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${typeof stageTrackerRowHistoryHtml === 'function' ? stageTrackerRowHistoryHtml(item, nowMs) : ''}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
+        face: (!label.parked && !state.checking ? stageTrackerChevronFaceHtml(state) : '') || (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
+        // A row that waits for the reader is never drawn dim.
+        state: state.needs_decision || (state.outcome && state.outcome.state === 'waiting-for-you') ? '' : on && !claimed ? stageTrackerWorkState(item, review) : state.claim === 'waiting' && !label.parked ? state.claim : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
+      return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${typeof stageTrackerRowHistoryHtml === 'function' ? stageTrackerRowHistoryHtml(item, nowMs) : ''}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}${stageTrackerSimpleActiveHtml(item, nowMs)}</span></div>`;
+    }
+    // Pure: when the row last moved, as far as the server says: the holder's
+    // last comment, commit or pull request, or the last push. 0 for unknown.
+    function stageTrackerSimpleActiveAt(item) {
+      const w = (item && item.work) || {};
+      const at = [(w.claim || {}).last_sign_at, w.last_push_at, w.last_progress_at].map(v => Date.parse(v || '') || 0);
+      return Math.max(...at);
+    }
+    // Under the age: how long ago anything last happened on the row. The age
+    // alone says how old it is, not whether somebody is on it.
+    function stageTrackerSimpleActiveHtml(item, nowMs) {
+      const at = stageTrackerSimpleActiveAt(item);
+      if (!at || at > nowMs) return '';
+      const ago = stageTrackerShortAgo(nowMs - at);
+      return `<span class="ham-last-active" title="${esc('Last activity: ' + (ago === 'now' ? 'just now' : ago + ' ago'))}">${esc(ago === 'now' ? 'active' : ago + ' ago')}</span>`;
     }
     function stageTrackerSimpleRowHtml(item, stages, ctx) {
       ctx = ctx || {};
@@ -35238,13 +35274,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerPRIssueSlot(item) {
       const linked = (Array.isArray(item.linked_issues) ? item.linked_issues : []).filter(li => li && Number(li.number) > 0);
       const soft = li => STAGE_TRACKER_SOFT_LINK_VIAS.indexOf(li.via || '') >= 0;
-      const open = linked.find(li => Number(li.number) === Number(item.nested_under)) || linked.find(li => li.listed || (li.state || '') === 'open');
+      // The issue it closes first. A mention is the row's issue only while it is
+      // open and the only one; a closed issue never is (hivecommons/hive#27866:
+      // a forward-merge read as an issue closed months earlier).
+      const isOpen = li => (li.state || '') !== 'closed' && (li.listed || (li.state || '') === 'open');
+      const mentioned = linked.filter(li => soft(li) && isOpen(li));
+      const open = linked.find(li => Number(li.number) === Number(item.nested_under) && (li.state || '') !== 'closed') || linked.find(li => !soft(li) && isOpen(li)) || (mentioned.length === 1 ? mentioned[0] : null);
       if (open) {
         const slot = { number: Number(open.number), title: open.title || '', url: open.url || '' };
         if (soft(open)) slot.soft = true;
         return slot;
       }
-      const li = linked.find(l => (l.state || '') === 'closed') || linked[0];
+      const li = linked.find(l => !soft(l) && (l.state || '') === 'closed') || linked.find(l => !soft(l));
       if (li) {
         const closed = (li.state || '') === 'closed';
         const title = li.title || '';
@@ -40272,6 +40313,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (items.length === 1 && typeof stageTrackerPhoneMenuExtras === 'function' && stageTrackerPhoneLayout()) {
         actions = stageTrackerPhoneMenuExtras(items[0], stageTrackerActionCtx(items[0].repo), actions);
       }
+      if (items.length === 1 && typeof stageTrackerMenuCopyFirst === 'function') actions = stageTrackerMenuCopyFirst(items[0], actions);
       if (items.length === 1 && stageTrackerMenuOffersDelegate(actions)) stageTrackerPrefetchDelegatePlan(items[0]);
       const head = items.length === 1 ? stageTrackerRefOf(items[0]) + (items[0].title ? ' · ' + items[0].title : '') : items.length + ' selected';
       const tpl = document.createElement('template');
@@ -40353,10 +40395,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const sub = target && target.closest ? target.closest('[data-ham-sub-key], [data-ham-target-key]') : null;
       const row = target && target.closest ? target.closest('.ham-row[data-ham-key]') : null;
       if (!row && !sub) return null;
-      const key = sub ? (sub.dataset.hamTargetKey || sub.dataset.hamSubKey) : row.dataset.hamKey;
+      // On a number, the item that number links to; elsewhere, the row's own.
+      const link = typeof stageTrackerMenuLinkItem === 'function' ? stageTrackerMenuLinkItem(target) : null;
+      const key = link ? link.key : sub ? (sub.dataset.hamTargetKey || sub.dataset.hamSubKey) : row.dataset.hamKey;
       const list = row ? row.parentNode : sub.closest('#activity-monitor-panel');
       const keys = _stageTrackerSel.has(key) && _stageTrackerSel.size > 1 && list ? stageTrackerRowKeys(list).filter(k => _stageTrackerSel.has(k)) : [key];
-      return { items: stageTrackerItemsForKeys(keys), restore: sub ? (sub.querySelector('.ham-kebab') || row) : row };
+      const items = stageTrackerItemsForKeys(keys);
+      if (link && keys.length === 1 && (!items.length || String(items[0].state || '').toLowerCase() === 'closed')) items.splice(0, 1, link.item);
+      return { items, restore: sub ? (sub.querySelector('.ham-kebab') || row) : row };
     }
     function stageTrackerWireRowActions(el) {
       if (!el || !el.dataset || el.dataset.hamWired === '1' || typeof el.addEventListener !== 'function') return;
@@ -42572,8 +42618,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         try {
           const links = items.map(stageTrackerCopyLink);
           if (links.some(url => !url)) throw new Error('No matching GitHub link for the selected item — refresh the tracker and try again');
-          if (!navigator.clipboard) throw new Error('clipboard unavailable');
-          await navigator.clipboard.writeText(links.join('\n'));
+          try {
+            if (!navigator.clipboard) throw new Error('clipboard unavailable');
+            await navigator.clipboard.writeText(links.join('\n'));
+          } catch (e) {
+            if (typeof stageTrackerCopyByHand === 'function' && stageTrackerCopyByHand(links)) return { toasts: [], pending: [] };
+            throw e;
+          }
           showToast(items.length > 1 ? 'Copied ' + items.length + ' links' : 'Link copied', 'success');
         } catch (e) { showToast('Could not copy: ' + (e && e.message ? e.message : 'clipboard unavailable'), 'error'); }
         return { toasts: [], pending: [] };
@@ -42817,6 +42868,39 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // kind → { name, bytes (ArrayBuffer), buffer (AudioBuffer|null), failed }
     var _stageTrackerClips = { open: null, merge: null };
     var _stageTrackerSettingsReturnFocus = null;
+    /* ---- "Copy link" in the row menu (hivecommons/hive#28014) -------------
+       The first entry of the menu, however the menu's list was made: the
+       server's short list (simple.surface.menu) names decisions only, and a
+       link is not one. It copies the address of the item the menu is open on,
+       which is the item its header line names. */
+    // Pure: the item a number link in a row's head points at, as
+    // { key, item }, or null when the event was not on such a link. A Simple
+    // row draws an issue and its pull request in one head, so the row alone
+    // does not say which was clicked. A #N inside a sentence or a chip is not
+    // one of the row's items.
+    function stageTrackerMenuLinkItem(target) {
+      const a = target && target.closest ? target.closest('.ham-row-head a.ham-ref, .ham-row-head a.ham-pr-ref, .ham-phone-line a.ham-ref') : null;
+      if (!a || a.closest('.ham-badges, .ham-pr-group-marks')) return null;
+      const url = String(a.getAttribute('href') || '');
+      const m = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/(issues|pull)\/(\d+)(?:[?#].*)?$/.exec(url);
+      if (!m) return null;
+      const item = { repo: m[1], kind: m[2] === 'pull' ? 'pr' : 'issue', number: Number(m[3]), url, link_only: true };
+      return { key: stageTrackerItemKey(item), item };
+    }
+    // Pure: one item's menu with Copy link first. An item the board only links
+    // to (a closed issue) has nothing else to offer.
+    function stageTrackerMenuCopyFirst(item, actions) {
+      const ok = !!stageTrackerCopyLink(item);
+      const copy = { id: 'copy', label: STAGE_TRACKER_ACTION_LABELS.copy, enabled: ok, why: ok ? '' : 'No GitHub link' };
+      return [copy].concat(item.link_only ? [] : (actions || []).filter(a => a && a.id !== 'copy'));
+    }
+    // The browser has no clipboard here, or refused it: show the text in the
+    // dashboard's own viewer, to copy by hand.
+    function stageTrackerCopyByHand(links) {
+      if (typeof hiveExportViewer !== 'function') return false;
+      hiveExportViewer({ title: links.length > 1 ? links.length + ' links' : 'Link', text: links.join('\n'), sourceURL: links.length > 1 ? '' : links[0], allowOpen: true, note: 'The browser did not allow copying. Select the text and copy it from here.' });
+      return true;
+    }
     /* ---- An acted-on row keeps moving until it changes --------------------
        Owner (2026-12-23): "they must see that 'hive deciding' animation until
        the chevron moves to the next step - backwards or forwards". The
@@ -46822,6 +46906,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (entry.verb === 'send-back') a = find(['decide:direction']);
         else if (entry.verb === 'close') a = find(item.kind === 'issue' ? ['decide:close-issue', 'decide:close-wontfix', 'decide:close-superseded'] : ['decide:close-superseded', 'decide:close-wontfix']);
         else if (entry.verb === 'hold') a = find(['release', 'hold']);
+        // "Unblock" on a blocked issue is its approval, which takes `blocked` off.
+        else if (entry.verb === 'approve') a = find(['decide:approve']) || { id: 'decide:approve', enabled: true };
         if (!a) {
           out.push({ id: 'surface:' + entry.verb, label: entry.label, enabled: false, why: 'Not available on this row right now' });
           return;
@@ -47744,6 +47830,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const adv = _advisorSpend[name];
       if (!adv || !adv.reviews) return '';
       return `<span class="agent-spend-chip advisor-spend-chip" title="Advisor spend on this agent over the ${lbl}: ${adv.reviews} review${adv.reviews === 1 ? '' : 's'}">advisor ${fmtUSD(adv.cost_usd || 0)}</span>`;
+    }
+
+    function agentCoinRow(name) {
+      const coins = Number((window._coinsByAgent || {})[name]) || 0;
+      if (coins <= 0) return '';
+      return `<div class="agent-field"><span class="label" title="Bobcoins Bob recorded for this agent's tasks over the last 30 days. Bob 2.x records no token counts.">Bobcoins</span><span class="value">${fmtBobcoins(coins)}</span></div>`;
+    }
+
+    function fmtBobcoins(n) {
+      return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(n));
     }
 
     function agentTokenRow(name, cadence) {
@@ -48933,6 +49029,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           <div class="agent-field"><span class="label" title="Which house style the last kick carried: repo (HIVE_STYLE.md), hive (project.style) or built-in.">style</span><span class="value">${styleSourceHtml(a)}</span></div>
           <div class="agent-field"><span class="label" title="When the governor will next kick this agent based on its cadence interval. If the previous pass is still running at that time, the kick waits for the CLI's input dialog.">next kick</span><span class="value">${isOnDemand ? 'on demand' : isPaused ? 'paused' : isOff ? esc(agentCadenceOffLabel()) : esc(agentKickDisplay(a.nextKick, a.nextKickAt))}</span></div>
           ${agentTokenRow(a.name, a.cadence)}
+          ${agentCoinRow(a.name)}
           ${agentSpendRow(a.name)}
           <div class="agent-field"><span class="label" title="Number of times this agent has been restarted in the last 24 hours. High counts may indicate instability or rate limiting.">restarts</span><span class="value${(a.restarts || 0) > 5 ? ' restart-high' : (a.restarts || 0) > 0 ? ' restart-warn' : ''}">${a.restarts || 0}<span class="restart-label">24h</span>${(a.restarts || 0) > 0 ? `<button class="restart-reset" data-action="resetRestarts" data-agent="${esc(a.name)}" title="Reset the restart counter to zero — does not affect the agent">✕</button>` : ''}<span class="restart-spark">${restartSparkSvg(a.name)}</span></span></div>
           ${watchdogConditionsRow(a)}
@@ -50824,13 +50921,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const whyHtml = short
             ? `<div class="gov-pr-model-sub gov-pr-verdict-why"><b>${escapeHtml(label)}:</b> ${escapeHtml(short)}<span class="gov-pr-verdict-sr-only"> ${escapeHtml(r.verdict_why.data || '')}</span></div>`
             : '';
+          // The score the verdict compares, and what it must beat.
+          const scoreText = (r.verdict_why && r.verdict_why.score_text) || '';
+          const goodNeeds = (r.verdict_why && r.verdict_why.good_needs) || '';
+          const scoreHtml = scoreText
+            ? `<div class="gov-pr-model-sub gov-pr-verdict-score"><b>${escapeHtml(scoreText)}</b>${goodNeeds ? ` · ${escapeHtml(goodNeeds)}` : ''}</div>`
+            : '';
           const reasonHtml = short
             ? (r.numbers ? `<div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.numbers)}</div>` : '')
             : `<div class="gov-pr-model-sub gov-pr-verdict-reason">${why ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(why.replace('\n', ' '))} </span>` : ''}${escapeHtml(r.reason || '')}</div>`;
           const merged = Number(r.merged_prs) || 0;
           const sampleNote = merged < minMerged ? `Only ${merged} merged ${merged === 1 ? 'PR' : 'PRs'}. These numbers move a lot until ${minMerged}.` : '';
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
-            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div>${whyHtml}<div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div>${reasonHtml}</div>
+            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div>${whyHtml}${scoreHtml}<div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div>${reasonHtml}</div>
             <div class="gov-pr-verdict-nums">${cols.map(c => governorPRModelSummaryCell(r, c, sampleNote)).join('')}</div>
             ${sampleNote ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(sampleNote)}</span>` : ''}
           </button>${governorPRModelSummaryBreakdownHtml(r)}`;
@@ -61406,7 +61509,7 @@ function burnAreaChart() {
       const coinBudgetEquiv = Number(est.coin_budget_usd) > 0 ? ` ≈ ${fmtUSD(est.coin_budget_usd)}` : '';
       const usdBudgetEquiv = Number(est.usd_budget_coins) > 0 ? ` (${fmtCoins(est.usd_budget_coins, coinLabel)})` : '';
       const coinStat = coinLabel && Number(est.coins) > 0
-        ? `<div class="cost-stat"><div class="cval" title="Bob backend coin usage estimated from configured tokens-per-coin conversion">${fmtCoins(est.coins, coinLabel)}${coinEquiv}</div><div class="clabel">Bob coins${est.coin_budget ? ` — ${fmtCoins(est.coins, coinLabel)} of ${fmtCoins(est.coin_budget, coinLabel)}${coinBudgetEquiv}` : ''}${est.usd_budget ? ` · USD cap ${fmtUSD(est.usd_budget)}${usdBudgetEquiv}` : ''}</div></div>`
+        ? `<div class="cost-stat"><div class="cval" title="Bob backend coin usage: Bobcoins recorded by Bob 2.x, plus an estimate from tokens (configured tokens-per-coin) for Bob 1.x sessions">${fmtCoins(est.coins, coinLabel)}${coinEquiv}</div><div class="clabel">Bob coins${est.coin_budget ? ` — ${fmtCoins(est.coins, coinLabel)} of ${fmtCoins(est.coin_budget, coinLabel)}${coinBudgetEquiv}` : ''}${est.usd_budget ? ` · USD cap ${fmtUSD(est.usd_budget)}${usdBudgetEquiv}` : ''}</div></div>`
         : '';
       const headlineTooltip = costTotalTooltip(allTimeCost, cost);
       const currentLine = allTimeCost.currentUSD != null && allTimeCost.currentUSD !== allTimeCost.usd
@@ -81544,6 +81647,7 @@ function burnAreaChart() {
       currentAgentMetrics = data.agentMetrics || {};
       window._healthData = data.health || {};
       window._tokensByAgent = (data.tokens || {}).byAgent || {};
+      window._coinsByAgent = (data.tokens || {}).coinsByAgent || {};
       window._lastAgents = data.agents || [];
       // A full-status render (page load, /api/status poll, the initial SSE
       // frame, or a full status publish) carries the server-stamped Clanker
@@ -116458,6 +116562,7 @@ function burnAreaChart() {
           ${renderReviewerAutoscale(rv)}
           <div class="config-subgroup mt-4">Scanner lane ${settingHelpMark('review-swarm', 'scanner-autoscale-scannerautoscale', 'Scanner lane', `The scanner lane's own autoscaler, beside the reviewer lane's. It reuses the same controller, guard order and drain semantics, with unclaimed actionable issues as its backlog. Off by default; the two lanes must scale different agents.`)}</div>
           ${renderScannerAutoscale((_configState.data || {}).scanner)}
+          ${renderDedupeFindings((_configState.data || {}).scanner)}
           <div class="config-subgroup">Dispatch</div>
           <div class="config-field-row">
             <div class="config-field"><label>Webhook-triggered dispatch ${yamlHint('review.event_driven')} ${settingHelpMark('review-swarm', 'configuration', 'Webhook-triggered dispatch', `Lets pull_request webhooks start a review early instead of waiting for the next governor cycle. auto (the default) is on exactly when this hive receives signed GitHub webhooks. Always off while the review swarm itself is off (require approval and fan-out).`)}</label><select data-change-action="markDirty" data-arg0="review" data-arg1="event_driven_mode" data-arg-types="s,s,v">${['auto', 'on', 'off'].map(v => `<option value="${v}"${(rv.event_driven === true ? 'on' : rv.event_driven === false ? 'off' : 'auto') === v ? ' selected' : ''}>${v}</option>`).join('')}</select></div>
@@ -120694,6 +120799,27 @@ function burnAreaChart() {
               <span class="config-toggle-label">Scale scanners with the backlog ${yamlHint('scanner.autoscale.enabled')} ${settingHelpMark('review-swarm', 'scanner-autoscale-scannerautoscale', 'Scale scanners with the backlog', `Off by default. On, the scanner lane grows from Min to Max replicas while actionable issues wait for a free scanner, and drains back when idle. Replicas added this way are ordinary scanner-N agents (same role, prompt, scoped token, pane and cadence as a configured replica). Scale-ups are refused when the pod cgroup lacks CPU or memory for another scanner, when the provider budget latch is on or provider headroom is under 10%, or when scanner kicks are failing to reach the CLI input prompt. Each decision is logged as &quot;scanner autoscale: 2→3 reason=…&quot;. Owner only.`)}</span>
             </div>
             ${liveLine}${fields}
+          </div>`;
+    }
+    // scanner.act_on_dedupe_findings (hivecommons/hive#28019): one switch on
+    // the same owner-only PUT /api/config/scanner, next to the autoscale object.
+    function toggleDedupeFindings() {
+      if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) return;
+      const d = _configState.data || (_configState.data = {});
+      d.scanner = d.scanner || {};
+      d.scanner.act_on_dedupe_findings = !d.scanner.act_on_dedupe_findings;
+      markDirty('scanner', 'act_on_dedupe_findings', d.scanner.act_on_dedupe_findings);
+      const host = document.getElementById('scanner-dedupe-findings');
+      if (host) host.outerHTML = renderDedupeFindings(d.scanner);
+    }
+    function renderDedupeFindings(sc) {
+      const on = !!(sc && sc.act_on_dedupe_findings);
+      const canEdit = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+      return `<div id="scanner-dedupe-findings" class="mt-4">
+            <div class="config-toggle">
+              <div class="config-toggle-switch ${on ? 'on' : ''}${canEdit ? '' : ' disabled'}" data-action="toggleDedupeFindings" data-ux-tier="intermediate" role="switch" aria-checked="${on ? 'true' : 'false'}"></div>
+              <span class="config-toggle-label">Close duplicates the dedupe agent found ${yamlHint('scanner.act_on_dedupe_findings')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'dedupe-action-sweep-dedupe_action', 'Close duplicates the dedupe agent found', `Off by default: the dedupe agent's checklist stays a recommendation. On, the hive checks each duplicate on that checklist itself and closes it, at most 10 per pass. It never closes a person's pull request or issue this way. Owner only.`)}</span>
+            </div>
           </div>`;
     }
     function scannerAutoscaleDecisionText(d) {

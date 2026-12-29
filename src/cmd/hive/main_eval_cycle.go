@@ -1105,7 +1105,9 @@ func runEvalCycle(
 		if summary := tokenCollector.Summary(); summary != nil {
 			var bobCoins, bobUSD float64
 			if coinCfg, ok := cfg.Governor.Budget.CoinConfig(tokens.BackendBob); ok {
-				bobCoins = coinCfg.TokensToCoins(tokensForBackend(summary, tokens.BackendBob))
+				// Estimate for bobshell 1.x sessions plus what 2.x recorded;
+				// 2.x writes no sessions, so the two never overlap.
+				bobCoins = coinCfg.TokensToCoins(tokensForBackend(summary, tokens.BackendBob)) + summary.TotalBobRecordedCoins()
 				bobUSD = coinCfg.CoinsToUSD(bobCoins)
 			}
 			trans = gov.UpdateBudgetFromTotalsCoinsAndUSD(summary.TotalTokens, summary.ByAgent, summary.ByModel, bobCoins, bobUSD)

@@ -183,12 +183,12 @@ type dedupeState struct {
 	Burst map[string][]burstHit `json:"burst,omitempty"`
 	// Hourly maps repo|kind to the times of allowed writes.
 	Hourly map[string][]time.Time `json:"hourly,omitempty"`
-	// warned remembers bursts already logged (one WARN per burst).
-	warned map[string]bool
+	// logged remembers bursts already logged (one line per burst).
+	logged map[string]bool
 }
 
 func newDedupeState() *dedupeState {
-	return &dedupeState{SameItem: map[string]time.Time{}, Burst: map[string][]burstHit{}, Hourly: map[string][]time.Time{}, warned: map[string]bool{}}
+	return &dedupeState{SameItem: map[string]time.Time{}, Burst: map[string][]burstHit{}, Hourly: map[string][]time.Time{}, logged: map[string]bool{}}
 }
 
 func (s *dedupeState) init() {
@@ -201,8 +201,8 @@ func (s *dedupeState) init() {
 	if s.Hourly == nil {
 		s.Hourly = map[string][]time.Time{}
 	}
-	if s.warned == nil {
-		s.warned = map[string]bool{}
+	if s.logged == nil {
+		s.logged = map[string]bool{}
 	}
 }
 
@@ -258,9 +258,12 @@ func (g *Gate) contentCheckLocked(repo string, item Item, kind Kind, preview str
 				first = h
 			}
 		}
-		if !st.warned[bKey] {
-			st.warned[bKey] = true
-			g.deps.Logger.Warn("writeback: notification burst held", "repo", repo, "kind", string(kind), "count", len(others)+1, "first", first.Number, "window", window.String())
+		if !st.logged[bKey] {
+			st.logged[bKey] = true
+			// Info, not Warn: a backlog of one notice drains an item per
+			// window, and a WARN for each window tripped the repeated-error
+			// selfreport (hivecommons/hive#27992).
+			g.deps.Logger.Info("writeback: notification burst held", "repo", repo, "kind", string(kind), "count", len(others)+1, "first", first.Number, "window", window.String())
 		}
 		return Decision{Reason: ReasonBurst, Detail: fmt.Sprintf("same %s already sent to #%d within %s; held to avoid a notification burst", kind, first.Number, window)}
 	}
@@ -323,7 +326,7 @@ func (g *Gate) pruneDedupeLocked(now time.Time) {
 		}
 		if len(kept) == 0 {
 			delete(st.Burst, k)
-			delete(st.warned, k)
+			delete(st.logged, k)
 			continue
 		}
 		st.Burst[k] = kept
