@@ -140,8 +140,10 @@ func (s *Server) postureSchedule() (time.Duration, bool) {
 // ctx is cancelled. Call once at startup. The loop runs under the named
 // panic guard (#28086).
 func (s *Server) StartCompliancePosture(ctx context.Context) {
+	// Built on the caller's goroutine: postureRunner reads a package path var.
+	runner := s.postureRunner()
 	spawnBackgroundLoop(s.logger, "compliance-posture", func() {
-		s.postureRunner().Loop(ctx, s.postureSchedule, nil)
+		runner.Loop(ctx, s.postureSchedule, nil)
 	})
 }
 
