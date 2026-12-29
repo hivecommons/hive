@@ -43,6 +43,7 @@ function page(extra) {
     ghAvatarURL: login => 'https://avatars.test/' + login, avatarImg: url => '<img src="' + esc(url) + '" alt="">',
     agentNowClockTime: ms => 'CLOCK ' + new Date(ms).toISOString().slice(11, 16),
     stageTrackerNestedOpenPRs: it => (it.linked_prs || []).map(lp => Object.assign({ repo: it.repo, kind: 'pr' }, lp)),
+    stageTrackerIcon: (key, cls) => '<svg class="' + cls + '" data-icon="' + key + '" aria-hidden="true"></svg>',
     fetch: async url => { calls.push(url); return { ok: true, json: async () => ANSWER }; },
   }, extra));
   vm.runInContext([dialog, history, src('tracker-provenance')].join('\n'), ctx);
@@ -92,7 +93,7 @@ test('the icon is a labelled button with a drawn glyph; no item, no icon', () =>
   assert.equal(ctx.stageTrackerProvenanceIconHtml(null), '');
   assert.equal(ctx.stageTrackerProvenanceIconHtml({ repo: 'acme/api', kind: 'pr' }), '');
   const html = ctx.stageTrackerProvenanceIconHtml({ repo: 'acme/api', kind: 'issue', number: 5, linked_prs: [{ number: 7 }] });
-  assert.match(html, /^<button type="button" class="ham-prov"[^>]*aria-label="Where acme\/api#5 came from"><svg [^>]*aria-hidden="true"/);
+  assert.match(html, /^<button type="button" class="ham-prov"[^>]*aria-label="Where acme\/api#5 came from"><svg [^>]*data-icon="provenance" aria-hidden="true"/);
   assert.match(html, /data-ham-prov="acme\/api issue:5,pr:7"/, 'the issue, and the pull request the dialog decides');
   assert.match(ctx.stageTrackerProvenanceIconHtml({ repo: 'acme/api', kind: 'issue', number: 5, linked_prs: [{ number: 7 }] }, true), /data-ham-prov="acme\/api issue:5"/);
 });

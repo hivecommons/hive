@@ -1,36 +1,25 @@
-    /* The provenance icon and its card (js/tracker-provenance.js,
-       hivecommons/hive#27916). The icon is the first thing in a row's head and
-       has a fixed size, so it stands at the same x on every row whatever the
-       row says, and it is no taller than the line it is on. Its hit area
-       reaches left over the channel every row keeps free (--ham-tab-w), never
-       right over the item's number. */
-    .ham-prov { appearance: none; -webkit-appearance: none; box-sizing: border-box; position: relative; flex: 0 0 auto; align-self: flex-start; display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 1.3em; margin: 0; padding: 0; border: 0; background: none; color: var(--text-faint); font: inherit; cursor: pointer; }
-    .ham-prov::after { content: ''; position: absolute; top: calc(-1 * var(--sp-2)); bottom: calc(-1 * var(--sp-2)); left: calc(-1 * var(--sp-3)); right: 0; }
+    /* The provenance icon (js/tracker-provenance.js, hivecommons/hive#27916).
+       The first thing in a row's head, with a fixed size, so it stands at the
+       same x whatever the row says and is no taller than its line. Its hit
+       area reaches left over the channel every row keeps free (--ham-tab-w),
+       never right over the item's number. */
+    .ham-prov { all: unset; position: relative; flex: none; align-self: flex-start; display: inline-flex; align-items: center; width: 12px; height: 1.3em; color: var(--text-faint); cursor: pointer; }
+    .ham-prov::after { content: ''; position: absolute; right: 0; top: 50%; width: 20px; height: 20px; transform: translateY(-50%); }
     .ham-prov:hover, .ham-prov:focus-visible, .ham-prov[aria-expanded="true"] { color: var(--text); }
-    .ham-prov:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; }
-    .ham-prov-ico { display: block; flex: 0 0 auto; width: 12px; height: 12px; pointer-events: none; }
-    /* The slot beside the icon keeps its 20em floor, less the icon, so a
-       narrow lead cell does not push the number under it. */
-    .ham-head-cols .ham-seg.ham-head-lead > .ham-prov + .ham-head-main { min-width: min(calc(100% - 12px - var(--sp-2)), 20em); }
-    .ham-pr-group > .ham-train-head > .ham-prov, .ham-pr-group-issue > .ham-row-head > .ham-prov, .ham-phone-line > .ham-prov { align-self: center; }
-    /* The head is stacked here: a nested pull request's icon stands in the
-       free channel instead of taking a line of its own. */
-    @media (max-width: 1100px) and (min-width: 641px) {
-      .ham-sub .ham-head-cols .ham-seg.ham-head-lead:has(> .ham-prov:only-child) { position: absolute; left: calc(-1 * var(--sp-5) - 12px); top: 0; width: auto; overflow: visible; }
+    .ham-prov:focus-visible { outline: var(--line-width) solid; }
+    /* The slot beside it keeps its 20em floor less the icon, so a narrow lead
+       cell does not push the number onto a second line. */
+    .ham-head-cols .ham-seg > .ham-prov + .ham-head-main { min-width: min(100% - 20px, 20em); }
+    /* A nested pull request has no issue slot: its icon stands in the channel. */
+    .ham-sub .ham-head-cols .ham-head-lead:has(> .ham-prov:only-child) { position: absolute; left: -20px; padding: 0; overflow: visible; }
+    @media (pointer: coarse) {
+      .ham-head-cols .ham-head-lead { overflow: visible; }
+      .ham-prov::after { width: 44px; height: 44px; }
+      /* In a group the issue's star is on the left. */
+      .ham-pr-group-issue .ham-prov { width: 44px; }
     }
-    @media (max-width: 640px), (pointer: coarse) {
-      .ham-row-head .ham-prov { align-self: center; }
-      .ham-head-cols .ham-seg.ham-head-lead:has(> .ham-prov) { overflow: visible; }
-      .ham-prov::after { top: 50%; bottom: auto; height: var(--tap-target-touch); transform: translateY(-50%); left: auto; width: var(--tap-target-touch); }
-      /* An issue in a pull request group has its star on the left. */
-      .ham-pr-group-issue > .ham-row-head > .ham-prov { width: var(--tap-target-touch); }
-    }
-    .ham-prov-pop { position: fixed; z-index: 9000; box-sizing: border-box; width: max-content; max-width: min(32rem, calc(100vw - 2 * var(--sp-4))); max-height: min(28em, calc(100vh - 2 * var(--sp-4))); overflow-y: auto; padding: var(--sp-3) var(--sp-4); background: var(--panel); border: var(--line-width) solid var(--line-strong); border-radius: var(--r); box-shadow: var(--shadow-raised); color: var(--text); font-size: var(--fs-sm); line-height: 1.4; text-align: left; overflow-wrap: anywhere; }
-    .ham-prov-item + .ham-prov-item { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); }
-    .ham-prov-head { font-weight: 600; }
-    .ham-prov-pop p { margin: var(--sp-1) 0 0; }
-    .ham-prov-label { margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-xs); }
-    .ham-prov-actors { list-style: none; margin: var(--sp-1) 0 0; padding: 0; }
-    .ham-prov-actor { display: flex; align-items: flex-start; gap: var(--sp-2); margin-top: var(--sp-1); }
+    /* The card: the train popover's box (.ham-train-pop) with prose in it. */
+    .ham-prov-pop { max-width: min(32rem, calc(100vw - 16px)); overflow-wrap: anywhere; }
+    .ham-prov-pop :is(p, ul) { margin: var(--sp-1) 0; padding: 0; }
+    .ham-prov-pop li { display: flex; gap: var(--sp-2); }
     .ham-prov-when, .ham-prov-note { color: var(--muted); }
-    .ham-plan-actors-block + .ham-prov-opened, .ham-plan-decision + .ham-prov-opened { margin: var(--sp-3) 0 0; color: var(--muted); font-size: var(--fs-sm); }

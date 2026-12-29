@@ -9,8 +9,6 @@
        hover, focus or tap and kept for a short while. It is appended to the
        body, never to the row: rows are drawn again on every refresh, and the
        card stays open and in place through that. */
-    // The glyph: a dot, the path away from it, and the place it reached.
-    const STAGE_TRACKER_PROVENANCE_GLYPH = '<svg class="ham-prov-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="3" cy="13" r="1.75" fill="currentColor" stroke="none"/><path d="M5.5 13H11a2.5 2.5 0 0 0 0-5H5a2.5 2.5 0 0 1 0-5h4"/><circle cx="12" cy="3" r="2"/></svg>';
     const STAGE_TRACKER_PROVENANCE_ID = 'ham-prov-pop';
     const STAGE_TRACKER_PROVENANCE_FRESH_MS = 30000;
     const STAGE_TRACKER_PROVENANCE_CACHE_MAX = 200;
@@ -44,7 +42,7 @@
     // they have an icon of their own.
     function stageTrackerProvenanceIconHtml(item, alone) {
       if (!item || !item.repo || !Number(item.number)) return '';
-      return `<button type="button" class="ham-prov" data-ux-tier="beginner" data-ham-prov="${esc(stageTrackerProvenanceKey(item, alone))}" aria-expanded="false" aria-label="${esc('Where ' + item.repo + '#' + Number(item.number) + ' came from')}">${STAGE_TRACKER_PROVENANCE_GLYPH}</button>`;
+      return `<button type="button" class="ham-prov" data-ux-tier="beginner" data-ham-prov="${esc(stageTrackerProvenanceKey(item, alone))}" aria-expanded="false" aria-label="${esc('Where ' + item.repo + '#' + Number(item.number) + ' came from')}">${stageTrackerIcon('provenance', 'ham-kind-ico')}</button>`;
     }
 
     // Pure: " 3 h ago (10:05)" as a time element; '' without a time.
@@ -82,13 +80,13 @@
       const who = stageTrackerProvenanceName(a.login || a.initials);
       const did = stageTrackerProvenanceDid(a);
       const more = (a.head ? ' Commit ' + a.head + '.' : '') + (a.count > 1 ? ' ' + a.count + ' actions in all.' : '');
-      return `<li class="ham-prov-actor">${stageTrackerPlanActorFace(a, esc)}<span><b>${esc(who)}</b>${did ? ' ' + esc(did) : ' worked on it'}${stageTrackerProvenanceWhenHtml(a.at, nowMs)}.${esc(more)}</span></li>`;
+      return `<li>${stageTrackerPlanActorFace(a, esc)}<span><b>${esc(who)}</b>${did ? ' ' + esc(did) : ' worked on it'}${stageTrackerProvenanceWhenHtml(a.at, nowMs)}.${esc(more)}</span></li>`;
     }
     // Pure: one item's provenance; '' when the hive knows nothing about it.
     function stageTrackerProvenanceBodyHtml(data, nowMs) {
       const actors = stageTrackerPlanClankers(data);
       return stageTrackerProvenanceOpenedHtml(data && data.opened, nowMs)
-        + (actors.length ? `<div class="ham-prov-label">Who has been on this</div><ul class="ham-prov-actors">${actors.map(a => stageTrackerProvenanceActorHtml(a, nowMs)).join('')}</ul>` : '');
+        + (actors.length ? `<div class="ham-train-pop-length">Who has been on this</div><ul>${actors.map(a => stageTrackerProvenanceActorHtml(a, nowMs)).join('')}</ul>` : '');
     }
     // Pure: { repo, items: [{ kind, number }] } of an icon's key.
     function stageTrackerProvenanceParse(key) {
@@ -104,7 +102,7 @@
         const a = answers[i];
         const body = a === undefined ? '' : a.error ? '' : stageTrackerProvenanceBodyHtml(a, nowMs);
         const note = a === undefined ? STAGE_TRACKER_PROVENANCE_LOADING : a.error ? STAGE_TRACKER_PROVENANCE_FAILED : STAGE_TRACKER_PROVENANCE_NONE;
-        return `<section class="ham-prov-item"><div class="ham-prov-head">${it.kind === 'pr' ? 'Pull request' : 'Issue'} ${esc(repo)}#${it.number}</div>${body || `<p class="ham-prov-note">${note}</p>`}</section>`;
+        return `<section><div class="ham-train-pop-head">${it.kind === 'pr' ? 'Pull request' : 'Issue'} ${esc(repo)}#${it.number}</div>${body || `<p class="ham-prov-note">${note}</p>`}</section>`;
       }).join('');
     }
 
@@ -189,7 +187,7 @@
       stageTrackerProvenanceClose(false);
       const el = document.createElement('div');
       el.id = STAGE_TRACKER_PROVENANCE_ID;
-      el.className = 'ham-prov-pop';
+      el.className = 'ham-train-pop ham-prov-pop'; // the train popover's box
       el.setAttribute('role', 'tooltip');
       el.setAttribute('aria-live', 'polite');
       document.body.appendChild(el);
