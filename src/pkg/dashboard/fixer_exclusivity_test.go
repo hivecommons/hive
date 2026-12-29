@@ -469,7 +469,7 @@ func TestOneFixerHubWithoutLaneFiltersNothing(t *testing.T) {
 	if got := bare.withoutLaneHeldFixes(takeable, queued); len(got) != 1 {
 		t.Fatalf("a hub with no lane filtered the takeable set: %+v", got)
 	}
-	unlock, free := bare.lockFixersForDispatch(queued)
+	unlock, free := bare.lockFixersForDispatch(queued, fixerAsker{})
 	unlock()
 	if !free {
 		t.Fatal("a hub with no lane refused a booking")
@@ -498,7 +498,7 @@ func TestOneFixerHubWithoutLaneFiltersNothing(t *testing.T) {
 	}
 	// The booking itself re-reads the lane under the exclusion lock and
 	// refuses a claimed PR even when the preview let it through.
-	unlock, free = hub.lockFixersForDispatch(queued)
+	unlock, free = hub.lockFixersForDispatch(queued, fixerAsker{})
 	if free {
 		t.Fatal("a booking of a lane-held PR was allowed")
 	}
@@ -508,7 +508,7 @@ func TestOneFixerHubWithoutLaneFiltersNothing(t *testing.T) {
 	unlock()
 	c := fixConn(hub, oneFixerRelay, fixCaps(capFixPRInterrupt), time.Now())
 	oneFixerEnqueue(t, hub, oneFixerPR)
-	if d := hub.bookFixDispatch(hub.fixQueue(), hub.fixCapacity(c), true, hub.fixQueue().Queued(""), nil); d != nil {
+	if d := hub.bookFixDispatch(hub.fixQueue(), hub.fixCapacity(c), true, hub.fixQueue().Queued(""), nil, fixerAsker{}); d != nil {
 		t.Fatalf("bookFixDispatch booked a lane-held PR: %+v", d)
 	}
 	if got := oneFixerDispatchesFor(hub, oneFixerPR); got != 0 {

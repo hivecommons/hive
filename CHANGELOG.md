@@ -11,6 +11,100 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.474.0)
+
+### Added
+
+- On the Operations tab, the left column with the Connected contributor agents card can be dragged wider or narrower by its right edge, like Live Activity, so relay titles and controls get more room on a wide screen. The width is remembered per browser, and double-click or **Reset layout** restores the default ([#28099](https://github.com/hivecommons/hive/issues/28099)).
+- The hive now has one answer to "is someone already fixing this pull request", read from every place a fixer leaves a trace. By default it only compares: a caller whose own check would put a second worker on the pull request is logged and counted in `fixerAuthority` on `/api/status`. Set `contribute.fixer_authority: enforce` to let the one answer decide ([#28120](https://github.com/hivecommons/hive/issues/28120)).
+
+### Fixed
+
+- With the contributor round-robin off, an item kept for one preferred relay is now offered to other idle relays on an equally preferred model instead of waiting out the 90-second hold and going to a less preferred one ([#28223](https://github.com/hivecommons/hive/issues/28223)).
+- Approving an issue whose suggested `diff` changes only ordinary code no longer gets a "Workflow diff refused" reply, which made an accepted approval look like a failure ([hivecommons/hive#28249](https://github.com/hivecommons/hive/issues/28249)).
+- After a restart each row of the Activity monitor is updated on its own as soon as its data arrives: a webhook, a re-read, or its repository's part of the listing. Before, all rows waited for the whole listing. The restored rows say when they were last read. The hive now spaces its GitHub calls after a restart by what is left of the hourly budget instead of a fixed 2 to 3 seconds, and it no longer refuses to re-read a single item during that time ([#28250](https://github.com/hivecommons/hive/issues/28250)).
+- An idle draft in another repository, or one that only links an issue the claimed issue is blocked on, no longer keeps a person's claim for as long as it is open. It follows the same 60 minutes as a draft for the issue itself, and the release comment names it ([#28256](https://github.com/hivecommons/hive/issues/28256)).
+- A pull request the hive parked with `needs-human` on an earlier commit no longer asks its owner while the new one is rebased, fixed or reviewed; the hive takes that label off itself, and the row says who put `needs-human` on (hivecommons/hive#28265).
+- Throughput's "Where the work went" chart is there right after a restart or an upgrade: it draws from the issue record already on disk, for every window and repository, instead of waiting up to an hour for the next GitHub read, and completes older records in the background (#28271).
+
+### Security
+
+- **🔒 A reviewer turn no longer holds a credential that can write to GitHub** ([#27876](https://github.com/hivecommons/hive/issues/27876)): `bin/reviewer-farm.sh` starts a reviewer agent without the worker's `gh`, `git` or SSH login and without the path of its token, so a pull request that misleads it cannot push, comment or relabel. With nothing set up, the turn reads the repository and delivers its verdict through a read-only broker the worker runs for that turn; `HIVE_REVIEW_TURN_TOKEN_FILE` gives it a read-only token instead. A reviewer farm now needs git 2.32 or newer, and `node` unless that token is set. A Copilot reviewer that signed in through `GITHUB_TOKEN` or `gh` needs `COPILOT_GITHUB_TOKEN` or `copilot login`, and refuses to start without one.
+
+## 2026-12-29 (v6.473.1)
+
+### Fixed
+
+- A panic in any of these daemon background loops — the token, metrics, fleet-stats, activity, repo-cost and launch-cost collectors, the /data janitor and the standalone session prunes it falls back to, the five crux agent loops (scoped-agent-token refresh, credential watchdog, Copilot session refresh, transcript-activity refresh, repeat-failure monitor), the hub heartbeat and task-status push, the GitHub App install-discovery and self-heal ticks, the GitHub proxy, inference translator, local-LiteLLM supervisor, jev decision endpoint and advisor advise endpoint, the knowledge git syncer, connector syncer, publish mirror, bead synthesizer and promotion scheduler, workspace cleanup, the config watcher, the contribute hub's maintenance loops, the session sweeper, the contribute-metrics rollup, the nous gate watch, the compliance posture loop, the reconciled-agent launch, the agent-token refresh and the agent home-directory permissions watcher — is now logged with the loop's name, the panic value and the stack before the process dies, instead of killing the whole daemon with only the Go runtime's raw dump. The process-death policy is unchanged; only the attribution is new (hivecommons/hive#28086, extending #26055 beyond the launch path).
+- A close-first close the write-back gate held as a burst (or duplicate or rate cap) is now retried on a later pass while the replacement is open and the original has no newer commits or hold label, so a second takeover within a minute no longer leaves its original open until the copy merges; policy refusals and person-authored originals are unchanged (hivecommons/hive#28221).
+- Merge trains can now land on a base that other mergers also use. With `auto_merge.merge_train.skip_disjoint_refresh` on, a merge that shares no file with the open train no longer throws it away, and a pull request that shares no file with it merges beside it instead of waiting. Contributors' pull requests that the hive may not label can ride when their branch is in the repository (a fork's merges the ordinary way), a pull request that cannot ride no longer stops the ones behind it, and a busy merge guard no longer makes the hive forget which pull requests are ready ([#28243](https://github.com/hivecommons/hive/issues/28243)).
+- **A contributor relay without a quota reading holds work again, on every tool.** Since v6 took [#27409](https://github.com/hivecommons/hive/issues/27409), a relay on Pi, or on another tool the hive has no quota reader for, took work unprotected by default and could spend paid credits. It now holds as `quota_unmeasurable`, and its startup warning names the ways to release it. **If you run such a relay:** declare what it costs with `hivectl hives relay edit <name> --budget-kind pay_per_use --monthly-cap <usd>` (or `local`), or set `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit` ([#28257](https://github.com/hivecommons/hive/issues/28257)).
+- A person is no longer asked to re-run CI because one request to the repository's `ci-rerun-request.yml` workflow failed or went unanswered, or because another pull request was refused a re-run. The hive asks up to three times, 10 minutes apart, and sends no worker to the pull request meanwhile ([#28257](https://github.com/hivecommons/hive/issues/28257)).
+
+## 2026-12-29 (v6.473.0)
+
+### Added
+
+- A pull request that fails "Sign-off survives the squash" because a commit credits an AI tool is repaired by the normal fix task, which goes to the author's own relay and takes only those lines out of the commit messages. The new `contribute.hive_pr_rewrite_logins` names the contributors whose relays may do the same on pull requests the hive opened; unset, only the hive's own agents may ([#28004](https://github.com/hivecommons/hive/issues/28004)).
+
+### Fixed
+
+- A worker that reported it cannot push a pull request is no longer offered or granted the same head again; other workers that can push it still are. Under the simple workflow the limit of five worker turns now also holds for such a head, where one worker could take it without end while the author's relay was connected ([#28233](https://github.com/hivecommons/hive/issues/28233)).
+- The Activity monitor no longer asks about a trusted author's pull request that only waits for its merge slot, and a worker's "nothing to change", or spent worker turns, on a clean pull request sends it on to review or the merge queue instead of parking it with `needs-human` (hivecommons/hive#28236).
+
+## 2026-12-29 (v6.472.1)
+
+### Changed
+
+- The AI credit matcher also recognises Cline, CodeWhale, Grok, Kiro, LiteLLM, OpenClaw, OpenHands, Qwen, Windsurf, Amazon Q, Devin and Jules by name, so a commit line crediting one of them now fails the pull request check like one crediting Claude or Copilot ([#28253](https://github.com/hivecommons/hive/issues/28253)).
+
+### Fixed
+
+- A hive now starts under gVisor (GKE Sandbox): when `iptables-nft` reports that the kernel has no nftables, the egress gate uses `iptables-legacy` / `ip6tables-legacy`, which needs the `NET_RAW` capability added there ([#28117](https://github.com/hivecommons/hive/issues/28117)). nft-mode nodes still use `iptables-nft`, an empty or unreadable `/proc/net/ipv6_route` now gets the IPv6 gate instead of being read as no IPv6, and the hive still refuses to start if no frontend works.
+- One section at a time: a section whose data is late or failed says that it is loading, and "has nothing to show yet" is only said of a section that has loaded and has nothing. Throughput said it while it had content. Overview no longer repeats the left menu as a grid of sections ([#28178](https://github.com/hivecommons/hive/issues/28178)).
+- The clanker autoscaler now has a liveness probe that restarts a hung scaling loop, and the opt-in monitoring component alerts on its restarts (`HiveClankerAutoscalerRestarting`), so worker pools no longer stop following demand unnoticed ([#28189](https://github.com/hivecommons/hive/issues/28189)).
+
+## 2026-12-29 (v6.472.0)
+
+### Added
+
+- The mail receiver `hive-mx` now serves Prometheus metrics at `/metrics` on its health port: messages and refusals by reason, SPF/DKIM/DMARC results, hub deliveries and the age of the host list, so a stale list or a failing mail path can be alerted on instead of found in the logs ([#28235](https://github.com/hivecommons/hive/issues/28235)).
+
+### Changed
+
+- The `hive-contributor` image no longer carries a second copy of the Kilo and Copilot binaries or leftover install caches, and its CLIs are layered by how often they are released, so an update after a CLI version bump re-downloads much less of the image (hivecommons/hive#26172).
+- A person's own draft pull request no longer holds its issue for as long as it is open: after 60 minutes with no push to it and no comment by its author, the claim ends and the issue is offered to other workers, with the draft named as the starting point. Nobody pushes to the draft. `governor.claims.idle_draft_release_s` sets the time, and `-1` restores the old rule ([#28005](https://github.com/hivecommons/hive/issues/28005)).
+
+### Fixed
+
+- The activity monitor shows its rows right after a hive restart instead of "is reading the board again" for minutes ([#28006](https://github.com/hivecommons/hive/issues/28006)). The board is saved to the data volume with the time each fact was read, and the usual age limits decide what may still be shown; rows that named a connected worker are not saved and are read again; rows past a limit are read again first, those that wait for you, in Review or in the merge queue ahead of the others. New settings: `dashboard.stage_tracker.board_save_interval_s` (default 10) and `dashboard.stage_tracker.restart_refresh_parallel` (default 4); `-1` turns either off.
+- A pull request whose last reviewer just finished goes to the merge lanes within seconds instead of waiting for their next pass over every open pull request, which could take ten minutes. On the Activity monitor it reads "Review · passed" at once, and a queued pull request whose checks run again after a base update is shown in CI, not in the merge queue. Every queued member of a merge train shows its place again, such as "Merge queue · 2nd", and a queued row again says "Soaking · 4m left", "testing in batch" or "waiting its turn" (hivecommons/hive#28109).
+- Starting a container relay right after stopping it no longer fails on the old container's name: `hivectl relay stop` now returns only after the launcher's cleanup has finished, and a named relay's start waits for, or explains, a previous container that still holds the name ([#28179](https://github.com/hivecommons/hive/issues/28179)).
+- A branch update a relay had already pushed to a fork pull request is no longer handed out a second time: a `fork-workflow-update` ask recorded on the commit before the push is neither requeued nor dispatched ([#28237](https://github.com/hivecommons/hive/issues/28237)).
+
+## 2026-12-29 (v6.471.0)
+
+### Added
+
+- Throughput shows where the work went: a flow diagram that follows the issues opened in a day, week, month or picked range, in all or some repositories, from who opened them to merged, waiting or closed, with a view by stage, a comparison with the period before, the issues behind every band, a shareable link and an SVG download (#28087).
+- Operations tab: every filter button on the **Fleet work** card (All, Active, New work, Reworking PRs, Review requests, Done, and the "whose work" buttons) shows how many items it holds given the other group's selection, so an operator sees how the work is split without clicking through each one ([#28148](https://github.com/hivecommons/hive/issues/28148)).
+- Dashboard: the "Describe this hive for contributors" banner has a dismiss button. The hive remembers it for that owner, so it stays away after a reload, a restart and in another browser, and it goes as soon as a description is saved. The field stays in Settings, General ([#28175](https://github.com/hivecommons/hive/issues/28175)).
+- Meetings: tick several meetings (or all, or a range with Shift+click) and delete them together; ones that cannot be deleted are named and stay selected. Every delete says exactly what is removed and what is kept, and "Remove" under "Always approved on Discord" now asks first ([#28176](https://github.com/hivecommons/hive/issues/28176)).
+
+### Fixed
+
+- Approving a pull request from the dashboard on a repository Prow runs checks the approver as Prow would (write access, an OWNERS approver of every changed path as Prow reads them on the base branch, not the author) and says plainly when the approval is recorded but changes nothing on GitHub; with `review.operator_approval_labels.label_write` on — the owner's confirmation of that mechanism — the approval ends with `lgtm` and `approved` on the pull request ([#27979](https://github.com/hivecommons/hive/issues/27979)).
+- The hub now measures and traces requests for a tunnelled hive's dashboard (route `tunnel_dashboard`), and logs and counts the ones it refuses or cannot deliver (`hub.tunnel.failures`), so an operator can tell a broken tunnel path from an unused one; a client leaving mid-response is no longer counted as a hub 5xx ([#28070](https://github.com/hivecommons/hive/issues/28070)).
+- The tool-approval inbox could lose an operator's decision during a hosted-spoke rolling update: with `tool_approval.enabled` set, two hive processes share `/data` for the length of a roll, and whichever wrote the inbox last replaced the whole file with its own snapshot — putting an already-decided item back to pending and dropping from the journal who decided, why, and whether a granted action had run. Every inbox read and write now merges the other process's state in — the write's read-merge-replace cycle under a best-effort cross-process lock, reads lock-free — so a decision wins over a pending copy, `executed` never goes back to false, and items dropped on purpose stay dropped; an approval or denial survives the roll and the second pod asked about the same item returns the first pod's record ([#28116](https://github.com/hivecommons/hive/issues/28116)).
+- `hivectl relay list` and `relay status` now show the review round or parallel fix a relay still holds, and a drained relay that holds such work reports `draining (drain_requested)` instead of `idle (drained)`, so it is no longer mistaken for one that is safe to stop (#28144).
+- A pull request fix that has to change a workflow file is no longer handed to worker after worker with a lent push key that cannot push it: after the first says so, only a worker that can push workflow files with its own login is offered it, and if none is connected the simple workflow asks you with that reason (hivecommons/hive#28151).
+- A pull request by a trusted author who has no write access on the repository is no longer stuck: the contributor lane carries it when it trusts the author, approving the head releases it, and otherwise its row says what is missing and what to press ([#28162](https://github.com/hivecommons/hive/issues/28162)).
+- Lines crediting an AI tool are now caught however they are spelled: a bare `Assisted-by: Claude`, a name with a suffix (`Copilot CLI`, `Claude Code (claude-opus-5-5)`, `GPT-5 via Codex`), `Generated-by:`, and footers such as "Made with Cursor". The commit hooks and the pull request check missed them, and the hub's filter also skipped any message whose only credit was an `Assisted-by:` line. A person whose name holds a tool's word still passes ([#28166](https://github.com/hivecommons/hive/issues/28166)).
+- The hive's base refresh now also helps a pull request that wears `needs-human`: `native-queue-policy`, which that label alone keeps red, is left out when its own message says so, and the base is merged in when every other red check is green on the base. Red for any other reason it still counts, and which branches the hive may update is unchanged. The base merge offer such a pull request's author's relay receives is judged the same way, so a `native-queue-policy` the label alone keeps red no longer holds it back either ([#28170](https://github.com/hivecommons/hive/issues/28170)).
+- A contributor relay now rewrites its status file as soon as a parallel fix session starts or ends (finished, failed, timed out, revoked or handed back), so a drained relay no longer looks busy and the image auto-update can restart it (#28180).
+- Settings and the example config no longer say provider rotation stays within an agent's capability tier: tiers are saved but not enforced yet, so an agent can move to any provider with headroom ([#28191](https://github.com/hivecommons/hive/issues/28191)).
+- Workers no longer push a merge of the base branch into a pull request that is only behind it. The fix task and the relay's own review ask for the base only on a conflict, or when a failing check is already fixed there, so a pull request does not pay a full CI run for an update the merge lanes make when needed ([#28198](https://github.com/hivecommons/hive/issues/28198)).
+
 ## 2026-12-29 (v6.470.2)
 
 ### Fixed

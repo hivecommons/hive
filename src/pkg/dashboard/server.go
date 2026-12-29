@@ -261,11 +261,11 @@ type Server struct {
 	// stageTrackerCache is the last /api/stage-tracker payload, served until its TTL lapses (stage_tracker_build.go).
 	stageTrackerCache   stageTrackerCache
 	stageTrackerCacheMu sync.Mutex
-	workFlow            workFlowCache // GET /api/work-flow answers (api_work_flow.go)
-	// prMergeOperators remembers who asked for a direct dashboard merge
-	// between the click and the pr_merged audit line (pr_transition_hook.go):
-	// the merge's own audit entry is written by the merge call, before the
-	// repo_item_decision_merge row that names the operator.
+	savedBoard          stageTrackerBoardStore // stage_tracker_saved_board.go
+	workFlow            workFlowCache          // GET /api/work-flow answers (api_work_flow.go)
+	// prMergeOperators remembers who requested a direct merge until the pr_merged
+	// audit line (pr_transition_hook.go), which precedes the repo_item_decision_merge
+	// entry that names the operator.
 	prMergeOperatorMu sync.Mutex
 	prMergeOperators  map[string]prMergeOperatorNote
 	// stageTrackerBuild is the one rebuild in flight, nil when none; it is
@@ -306,7 +306,10 @@ type Server struct {
 	// residentHolds are the resident fixer's kicks being sent or running
 	// (resident_fix_hold.go, hivecommons/hive#26253). residentProcessHook
 	// replaces the runtime's view of an agent in tests.
-	residentHolds          residentFixHolds
+	residentHolds residentFixHolds
+	// fixerDiffs counts where whoIsFixing and a caller's own check disagree
+	// (fixer_authority_compare.go).
+	fixerDiffs             fixerComparison
 	residentProcessHook    func(agent string) *crux.Process
 	sidebar                interface{}
 	sidebarMu              sync.RWMutex
@@ -940,6 +943,10 @@ type StatusPayload struct {
 	// (governor.labels.stage.engine.mode). Filled at serve time from
 	// Dependencies.StageEngineStatus; absent when the hive has no engine.
 	StageEngine *stageengine.Status `json:"stageEngine,omitempty"`
+	// FixerAuthority is the comparison between the one answer to "is someone
+	// fixing this pull request" and each caller's own check
+	// (contribute.fixer_authority). Filled at serve time.
+	FixerAuthority *FixerAuthorityStatus `json:"fixerAuthority,omitempty"`
 	// ReviewerAutoscale is the reviewer-lane autoscaler's snapshot
 	// (hivecommons/hive#14685); absent when autoscale is off.
 	ReviewerAutoscale *autoscale.Status `json:"reviewerAutoscale,omitempty"`
@@ -4106,6 +4113,7 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// body so the next GET rebuilds from this payload instead of serving the
 	// previous one for the rest of its TTL.
 	nudgeTracker := s.invalidateStageTrackerCache()
+	s.buildStageTrackerBoardSoon()
 	// Backstop for closed items whose delivery never arrived or whose
 	// confirming read was refused (hivecommons/hive#14159, #14064).
 	s.maybeSweepClosedRows(time.Now().UTC())

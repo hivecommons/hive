@@ -100,7 +100,7 @@ func stageTrackerWaitsForPerson(it *StageTrackerItem) bool {
 // running or red. A base-refresh ticket alone does not make one: the lane
 // gives tickets to pull requests that are still in CI
 // (hivecommons/hive#27841). The one exception is the front the hive just
-// updated onto the base, whose checks run as the last step of its merge. A
+// updated onto the base: it is in CI again and keeps its place. A
 // pull request that waits for a person is not one either: the train is not
 // what it waits for.
 func stageTrackerWaitsToMerge(it *StageTrackerItem) bool {
@@ -108,7 +108,7 @@ func stageTrackerWaitsToMerge(it *StageTrackerItem) bool {
 		return false
 	}
 	return it.Kind == "pr" && it.Stage < stageTrackerMergedStage && it.Hold == nil && !it.OnHold && !stageTrackerOnHold(*it) &&
-		!it.ciRed && (!stageTrackerChecksRunning(it) || stageTrackerReChecked(*it)) && it.Simple.Stage == simpleStageMerge
+		!it.ciRed && (it.Simple.Stage == simpleStageMerge && !stageTrackerChecksRunning(it) || it.Simple.Stage == simpleStageCI && stageTrackerReChecked(*it))
 }
 
 // stageTrackerLineMembers is the merge train drawn for one base: the front
@@ -150,9 +150,13 @@ func stageTrackerMemberNumbers(members []*StageTrackerItem) []int {
 
 // stageTrackerOverlapOfMembers compares exactly members.
 func stageTrackerOverlapOfMembers(repo string, members []*StageTrackerItem, src TrainSharedFilesSource) *StageTrackerTrainOverlap {
-	prs := stageTrackerMemberNumbers(members)
-	var files []TrainSharedFile
-	var unread []TrainUnreadFiles
+	files, unread := stageTrackerSharedFilesOf(repo, members, src)
+	return mergeTrainOverlapOf(stageTrackerMemberNumbers(members), files, unread)
+}
+
+// stageTrackerSharedFilesOf lists every file more than one of members
+// changes, and the members whose files are not known.
+func stageTrackerSharedFilesOf(repo string, members []*StageTrackerItem, src TrainSharedFilesSource) (files []TrainSharedFile, unread []TrainUnreadFiles) {
 	heads := map[int]string{}
 	for _, it := range members {
 		if head := strings.TrimSpace(it.Head); head != "" {
@@ -174,7 +178,7 @@ func stageTrackerOverlapOfMembers(repo string, members []*StageTrackerItem, src 
 		}
 	}
 	slices.SortFunc(unread, func(a, b TrainUnreadFiles) int { return a.PR - b.PR })
-	return mergeTrainOverlapOf(prs, files, unread)
+	return files, unread
 }
 
 // stageTrackerSettleTrains runs on the finished rows: it writes each base's
@@ -197,6 +201,7 @@ func stageTrackerSettleTrains(modes []StageTrackerMergeTrainMode, queues []Stage
 			}
 			if members := stageTrackerLineMembers(q, items); len(members) >= simpleTrainMin {
 				m.Overlap = stageTrackerOverlapOfMembers(repo, members, src)
+				m.Waiting = stageTrackerMergeWaitingOf(q, members, items, repo, src)
 			}
 			break
 		}

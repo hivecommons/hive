@@ -116,7 +116,7 @@ func (h *ContributeWSHub) restoreFixTask(c *ContributorConnection, taskID string
 		return false
 	}
 	// One PR, one fixer: a lane worker may have claimed it since the restart.
-	unlockFixers, free := h.lockFixersForDispatch(rec.Items)
+	unlockFixers, free := h.lockFixersForDispatch(rec.Items, fixerAsker{relay: c, taskID: taskID})
 	defer unlockFixers()
 	d := fixqueue.Dispatch{ID: rec.ID, Holder: rec.Holder, Mode: rec.Mode, At: rec.At, Items: rec.Items}
 	if !free || !h.fixQueue().Restore(d, c.connID, fixqueue.DefaultLeaseTTL) {
@@ -141,41 +141,73 @@ func (h *ContributeWSHub) restoreFixTask(c *ContributorConnection, taskID string
 	return true
 }
 
-// recordedFixPRs returns the keys of the PRs an earlier hub handed out in fix
-// tasks this hub has not booked. For leaseHandoverWindow after boot their
-// relays may still report on them (restoreFixTask), so nobody else is handed
-// one of these PRs. nil after that. ready is the relay asking for work, or
-// nil. A non-nil ready says it runs nothing, so its own tasks are not kept
-// from it; a nil ready exempts nobody.
-func (h *ContributeWSHub) recordedFixPRs(ready *ContributorConnection, now time.Time) map[string]bool {
-	if !h.persistTaskLedgers {
-		return nil
+// earlierHubFixTasks returns the fix tasks an earlier hub handed out that this
+// hub has not booked, and until when they are kept for their relays. For
+// leaseHandoverWindow after boot those relays may still report on them
+// (restoreFixTask), so nobody else is handed one of their PRs. Nil after that.
+// The files are read again once the last read is older than reuse.
+func (h *ContributeWSHub) earlierHubFixTasks(now time.Time, reuse time.Duration) (tasks []fixTaskRecord, until time.Time) {
+	if !h.persistTaskLedgers || h.fixHandoverOver.Load() {
+		return nil, time.Time{}
 	}
 	h.leaseMu.Lock()
-	handover := h.inLeaseHandover(now)
+	loaded, handover := h.leasesLoadedAt, h.inLeaseHandover(now)
 	h.leaseMu.Unlock()
 	if !handover {
-		return nil
+		if !loaded.IsZero() && time.Since(loaded) > leaseHandoverWindow {
+			// It does not come back: later calls need no lease lock.
+			h.fixHandoverOver.Store(true)
+		}
+		return nil, time.Time{}
 	}
+	h.fixRecordsMu.Lock()
+	onDisk, fresh := h.fixRecordsRead, reuse > 0 && time.Since(h.fixRecordsReadAt) < reuse
+	h.fixRecordsMu.Unlock()
+	if !fresh {
+		onDisk = h.readFixTaskRecords()
+	}
+	h.fixRecordsMu.Lock()
+	defer h.fixRecordsMu.Unlock()
+	if !fresh {
+		h.fixRecordsRead, h.fixRecordsReadAt = onDisk, time.Now()
+	}
+	for _, rec := range onDisk {
+		if !h.fixRecords[rec.ID] {
+			tasks = append(tasks, rec)
+		}
+	}
+	return tasks, loaded.Add(leaseHandoverWindow)
+}
+
+// readFixTaskRecords reads every fix task file that can be read.
+func (h *ContributeWSHub) readFixTaskRecords() []fixTaskRecord {
 	entries, err := os.ReadDir(h.fixRecordDir())
 	if err != nil {
 		return nil
 	}
-	held := map[string]bool{}
+	var out []fixTaskRecord
 	for _, e := range entries {
 		id, isRecord := strings.CutSuffix(e.Name(), ".json")
-		h.fixRecordsMu.Lock()
-		known := h.fixRecords[id]
-		h.fixRecordsMu.Unlock()
-		if !isRecord || known || !fixTaskIDPattern.MatchString(id) {
+		if !isRecord || !fixTaskIDPattern.MatchString(id) {
 			continue
 		}
 		data, err := os.ReadFile(h.fixRecordPath(id))
 		var rec fixTaskRecord
-		if err != nil || json.Unmarshal(data, &rec) != nil || rec.ID != id {
-			continue
+		if err == nil && json.Unmarshal(data, &rec) == nil && rec.ID == id {
+			out = append(out, rec)
 		}
-		if ready != nil && ready.profile != nil && ready.session == rec.Session && strings.EqualFold(ready.profile.GitHubUsername, rec.Holder) {
+	}
+	return out
+}
+
+// recordedFixPRs returns the keys of the PRs of earlierHubFixTasks. ready is
+// the relay asking for work, or nil. A non-nil ready says it runs nothing, so
+// its own tasks are not kept from it; a nil ready exempts nobody.
+func (h *ContributeWSHub) recordedFixPRs(ready *ContributorConnection, now time.Time) map[string]bool {
+	held := map[string]bool{}
+	tasks, _ := h.earlierHubFixTasks(now, 0)
+	for _, rec := range tasks {
+		if ready.isRecordedHolder(rec) {
 			continue
 		}
 		for _, it := range rec.Items {

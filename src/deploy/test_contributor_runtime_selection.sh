@@ -309,4 +309,81 @@ has "logs the swept image" <(echo "$OUT") "Removed Hive-owned contributor image 
 hasnt "never sweeps the unrelated image" "$CALLS" "rmi cccccccccccc"
 hasnt "never sweeps a tagged image" "$CALLS" "rmi eeeeeeeeeeee"
 
+echo ""
+echo "-- auto-update restarts leave no old launcher behind (#28226) --"
+if ! command -v jq >/dev/null 2>&1 || [ ! -r "/proc/$$/status" ]; then
+  hive_test_skip "jq or /proc not available; cannot exercise the auto-update restart"
+else
+  RESTARTS=3
+  # A copy of the checkout, so each "update" can change the launcher's text.
+  CHECKOUT="$WORK/checkout"; UPD="$WORK/update"; UPD_BIN="$UPD/bin"
+  mkdir -p "$CHECKOUT" "$UPD_BIN" "$UPD/runtime-dir"
+  for entry in "$ROOT"/*; do
+    [ "${entry##*/}" = Justfile ] || ln -s "$entry" "$CHECKOUT/"
+  done
+  cp "$ROOT/Justfile" "$CHECKOUT/Justfile"
+  cp "$STUB_BIN/gh" "$STUB_BIN/sleep" "$UPD_BIN/"
+  printf '%s\n' '{"pid":1,"started_at":"x","drain":true,"current_task":null,"tasks":[]}' \
+    > "$FAKE_HOME/.config/hive/relay-status.json"
+  # The image stays newer for $RESTARTS launches. `run -d` records what is left
+  # over: launcher processes above the runtime, and just's temp folders.
+  cat > "$UPD_BIN/docker" <<'STUB'
+#!/usr/bin/env bash
+launches() { cat "$UPD/launches" 2>/dev/null | wc -l | tr -d ' '; }
+case "${1:-}" in
+  info) echo '[name=seccomp,profile=builtin]' ;;
+  run)
+    pid=$PPID; depth=0; justs=0
+    while [ "$pid" -gt 1 ] && [ "$pid" != "$UPD_ROOT_PID" ]; do
+      depth=$((depth + 1))
+      [ "$(cat "/proc/$pid/comm")" = just ] && justs=$((justs + 1))
+      pid="$(awk '/^PPid:/{print $2}' "/proc/$pid/status")"
+    done
+    dirs="$(find "$XDG_RUNTIME_DIR" -type d -name 'just-*' | wc -l | tr -d ' ')"
+    echo "processes=$depth just=$justs tempdirs=$dirs" >> "$UPD/launches"
+    echo stub-id ;;
+  inspect)
+    case "$*" in
+      *'.State.Running'*) echo true ;;
+      *'.State.ExitCode'*) echo 0 ;;
+      *'.Image'*) echo sha256:old ;;
+      *) echo false ;;
+    esac ;;
+  image)
+    if [ "$(launches)" -le "$RESTARTS" ]; then echo sha256:new; else echo sha256:old; fi ;;
+  stop)
+    sed "s/echo \"Watch it[^:]*:/echo \"Watch it (update $(launches)):/" "$UPD_JUSTFILE" > "$UPD/Justfile.next"
+    cp "$UPD/Justfile.next" "$UPD_JUSTFILE"
+    : > "$UPD/stopped.$(launches)" ;;
+  logs)
+    # Follow until the image watcher stops the container, as the real one does.
+    n="$(launches)"
+    if [ "$n" -le "$RESTARTS" ]; then
+      for _ in $(seq 300); do [ -e "$UPD/stopped.$n" ] && break; /bin/sleep 0.1; done
+    fi ;;
+  *) exit 0 ;;
+esac
+STUB
+  chmod +x "$UPD_BIN/docker"
+  OUT="$(cd "$CHECKOUT" && env -u HIVE_RUNTIME_FALLBACK -u HIVE_LAUNCHER_RENDER -u HIVE_CONTRIBUTOR_INSTANCE \
+    HOME="$FAKE_HOME" PATH="$UPD_BIN:$PATH" XDG_RUNTIME_DIR="$UPD/runtime-dir" \
+    UPD="$UPD" UPD_ROOT_PID="$$" UPD_JUSTFILE="$CHECKOUT/Justfile" RESTARTS="$RESTARTS" \
+    HIVE_CONTRIBUTOR_IMAGE_STATE="$UPD/images" HIVE_CONTAINER_RUNTIME=docker \
+    HIVE_SKIP_VERSION_CHECK=true HIVE_SKIP_PULL=false HIVE_RELAY_AUTO_UPDATE=1 \
+    just contribute-hive codex 2>&1)"
+  RC=$?
+  if [ "$RC" -eq 0 ]; then pass "the relaunched relay exits cleanly"; else fail "the relaunched relay exits cleanly" "exit $RC: $OUT"; fi
+  if [ "$(wc -l < "$UPD/launches" 2>/dev/null | tr -d ' ')" = "$((RESTARTS + 1))" ]; then
+    pass "the relay restarted $RESTARTS times"
+  else
+    fail "the relay restarted $RESTARTS times" "$OUT"
+  fi
+  if [ "$(sort -u "$UPD/launches" 2>/dev/null | wc -l | tr -d ' ')" = 1 ]; then
+    pass "same launcher processes and temp folders after every restart"
+  else
+    fail "same launcher processes and temp folders after every restart" "$(tr '\n' ';' < "$UPD/launches")"
+  fi
+  has "each restart runs the updated checkout's launcher" <(echo "$OUT") "Watch it (update $RESTARTS):"
+fi
+
 hive_test_report

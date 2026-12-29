@@ -117,3 +117,50 @@ func TestAnExpiredPersonsClaimIsNotReadAgain(t *testing.T) {
 		}
 	}
 }
+
+// The drafts a person's claim ended for are remembered across a restart, until a
+// person holds the issue again. A worker's claim does not hide them: that worker
+// is told to start from them.
+func TestIdleDraftReleaseIsRememberedUntilAPersonClaimsAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "claims.json")
+	l, err := New(path, DefaultPolicy(), Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := Claim{Repo: "acme/repo", Issue: 3, Holder: "alice", Kind: KindHuman}
+	l.NoteIdleDrafts(ended, []int{9}, time.Hour) // no end is remembered yet
+	l.NoteHandedBack(ended)
+	l.NoteIdleDrafts(ended, nil, time.Hour)
+	l.NoteIdleDrafts(Claim{Repo: "acme/repo", Issue: 3, Holder: "bob", Kind: KindHuman}, []int{9}, time.Hour)
+	if h, ok := l.IdleDraftRelease("acme/repo", 3); ok {
+		t.Fatalf("a claim that ended for no draft reads %+v", h)
+	}
+	l.NoteIdleDrafts(ended, []int{9, 10}, time.Hour)
+	if l, err = New(path, DefaultPolicy(), Hooks{}); err != nil {
+		t.Fatal(err)
+	}
+	h, ok := l.IdleDraftRelease(" acme/repo ", 3)
+	if !ok || h.Holder != "alice" || len(h.Drafts) != 2 || h.Drafts[0] != 9 || h.Idle != time.Hour {
+		t.Fatalf("after a restart: %+v, %v; want alice's drafts 9 and 10 after an hour", h, ok)
+	}
+	if _, ok := l.IdleDraftRelease("acme/repo", 4); ok {
+		t.Fatal("another issue has a release")
+	}
+	if _, err := l.Claim(Request{Repo: "acme/repo", Issue: 3, Holder: "carol", HolderID: "carol", Kind: KindContributor}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := l.IdleDraftRelease("acme/repo", 3); !ok {
+		t.Fatal("a worker's claim hid the draft from that worker's prompt")
+	}
+	if _, err := l.Claim(Request{Repo: "acme/repo", Issue: 3, Holder: "alice", Kind: KindHuman}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := l.IdleDraftRelease("acme/repo", 3); ok {
+		t.Fatal("alice holds the issue again and it still reads as released")
+	}
+	var none *Ledger
+	none.NoteIdleDrafts(ended, []int{9}, time.Hour)
+	if _, ok := none.IdleDraftRelease("acme/repo", 3); ok {
+		t.Fatal("no ledger remembers a release")
+	}
+}

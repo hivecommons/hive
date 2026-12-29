@@ -102,7 +102,7 @@ The alert rules ship with the monitoring component (`src/deploy/kustomize/compon
 
 ### Alert reference
 
-Conditions are defined in the component's `prometheusrule.yaml` ([#15438](https://github.com/hivecommons/hive/issues/15438)). The six `hive-unattended-jobs` alerts ([#26069](https://github.com/hivecommons/hive/issues/26069)) watch the unattended backup, surgery-watchdog and CephFS usage-report CronJobs through standard kube-state-metrics series (`kube_job_status_failed`, `kube_cronjob_status_last_successful_time`), not Hive's own `/metrics`; they need kube-state-metrics (bundled with kube-prometheus-stack) on the cluster and never fire without it. The two `HiveCephUsageReport*` alerts additionally need the `ceph-usage-report` CronJob (applied separately, by default to the storage cluster) on the same cluster as the monitored hive.
+Conditions are defined in the component's `prometheusrule.yaml` ([#15438](https://github.com/hivecommons/hive/issues/15438)). The six `hive-unattended-jobs` alerts ([#26069](https://github.com/hivecommons/hive/issues/26069)) watch the unattended backup, surgery-watchdog and CephFS usage-report CronJobs through standard kube-state-metrics series (`kube_job_status_failed`, `kube_cronjob_status_last_successful_time`), not Hive's own `/metrics`; they need kube-state-metrics (bundled with kube-prometheus-stack) on the cluster and never fire without it. The two `HiveCephUsageReport*` alerts additionally need the `ceph-usage-report` CronJob (applied separately, by default to the storage cluster) on the same cluster as the monitored hive. `HiveClankerAutoscalerRestarting` ([#28189](https://github.com/hivecommons/hive/issues/28189)) reads kube-state-metrics too and needs the [clanker autoscaler](clanker-autoscaler.md) on the same cluster.
 
 #### HiveMetricsDown
 
@@ -143,6 +143,10 @@ A `ceph-usage-report` Job (the daily CephFS usage report in `hive-ceph-report`) 
 #### HiveCephUsageReportStale
 
 The `ceph-usage-report` CronJob has not completed successfully in over 26 hours, so at least one daily report has been missed or has failed, and the only visibility into shared-pool fill, per-namespace usage and orphan subvolumes is silently aging. Check whether the CronJob is suspended, its Jobs are failing, or the keyring Secret has drifted; the newest stored report is in the `ceph-usage-report` ConfigMap. Fires only when the report CronJob runs on the same cluster as the monitored hive.
+
+#### HiveClankerAutoscalerRestarting
+
+The clanker autoscaler container restarted in the last 15 minutes: its scaling loop hung and failed the liveness probe, or the process died. While it is not completing rounds, the worker pools do not follow demand. Check the pod's events (`kubectl -n hive-clankers describe pod -l clanker-role=autoscaler`) and the previous container's log.
 
 ## Scraping without Prometheus Operator
 

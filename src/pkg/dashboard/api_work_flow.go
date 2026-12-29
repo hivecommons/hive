@@ -181,11 +181,13 @@ func (s *Server) workFlowInputs(ctx context.Context, now time.Time) workFlowInpu
 		IsClankerOwner: stageTrackerIsClankerOwner(), Merged: s.mergedLedger().Since(time.Time{}, now)}
 	if status != nil {
 		in.BaseURL = status.GitHubBaseURL
-		// Serve the last build when there is one; a chart never waits for it.
-		s.stageTrackerPayloadFrom(ctx, status, now, false, true)
+		// Use the last build as it is and ask for the next one behind the
+		// answer: right after a start the first build can take minutes, and a
+		// chart never waits for it.
 		s.stageTrackerCacheMu.Lock()
 		in.Board, in.BoardRead = s.stageTrackerCache.items, !s.stageTrackerCache.generatedAt.IsZero()
 		s.stageTrackerCacheMu.Unlock()
+		go s.stageTrackerPayloadFrom(context.WithoutCancel(ctx), status, now, false, true)
 	}
 	in.PRs, in.Stage = s.workFlowHistory()
 	return in

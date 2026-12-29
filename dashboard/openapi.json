@@ -39108,6 +39108,120 @@
         }
       }
     },
+    "/api/evidence/pr-author/{owner}/{repo}/{number}": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Record which model wrote a pull request the hive did not launch",
+        "description": "Writes a pr_author_recorded entry (source=declared) to the audit log, which the model statistics read before the pull request's footer. Only the pull request's GitHub author or a verified owner may record it.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "backend",
+                  "model"
+                ],
+                "properties": {
+                  "agent": {
+                    "type": "string",
+                    "default": "local"
+                  },
+                  "backend": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "effort": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The recorded values",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "repo": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "agent": {
+                      "type": "string"
+                    },
+                    "backend": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "effort": {
+                      "type": "string"
+                    },
+                    "recorded_by": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed path or body"
+          },
+          "401": {
+            "description": "No verified caller identity"
+          },
+          "403": {
+            "description": "The caller is neither the pull request's author nor an owner"
+          },
+          "502": {
+            "description": "The pull request could not be read from GitHub"
+          },
+          "503": {
+            "description": "No GitHub client configured"
+          }
+        }
+      }
+    },
     "/api/evidence/summary": {
       "get": {
         "tags": [
@@ -46397,7 +46511,7 @@
                         },
                         "rule": {
                           "type": "string",
-                          "description": "The owner rule that fired (dedupe, owner-only, flaky-test, ci-ratchet, design-proposal, review-backlog, default-approve, prefer-contributor, contributor-offline, sentinel-trusted, small-low-risk, reporter-trust, fix-then-merge, default-release, hive-policy, sentinel-untrusted, rail-hold)"
+                          "description": "The owner rule that fired (dedupe, owner-only, flaky-test, ci-ratchet, design-proposal, review-backlog, default-approve, prefer-contributor, contributor-offline, sentinel-trusted, small-low-risk, reporter-trust, fix-then-merge, default-release, hive-policy, sentinel-untrusted, rail-hold, mid-flight)"
                         },
                         "text": {
                           "type": "string",
@@ -46465,7 +46579,7 @@
                     },
                     "marker": {
                       "type": "string",
-                      "description": "The audit marker written into every delegated comment: `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->`"
+                      "description": "The audit marker written into every comment that records a delegated decision or recommendation: `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->`"
                     }
                   }
                 }
@@ -46587,7 +46701,7 @@
                         },
                         "rule": {
                           "type": "string",
-                          "description": "The owner rule that fired (dedupe, owner-only, flaky-test, ci-ratchet, design-proposal, review-backlog, default-approve, prefer-contributor, contributor-offline, sentinel-trusted, small-low-risk, reporter-trust, fix-then-merge, default-release, hive-policy, sentinel-untrusted, rail-hold)"
+                          "description": "The owner rule that fired (dedupe, owner-only, flaky-test, ci-ratchet, design-proposal, review-backlog, default-approve, prefer-contributor, contributor-offline, sentinel-trusted, small-low-risk, reporter-trust, fix-then-merge, default-release, hive-policy, sentinel-untrusted, rail-hold, mid-flight)"
                         },
                         "text": {
                           "type": "string",
@@ -46655,7 +46769,7 @@
                     },
                     "marker": {
                       "type": "string",
-                      "description": "The audit marker written into every delegated comment: `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->`"
+                      "description": "The audit marker written into every comment that records a delegated decision or recommendation: `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->`"
                     }
                   }
                 }

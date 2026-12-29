@@ -4218,6 +4218,10 @@
     .tl-busy { color: var(--yellow); }
     .tl-surge { color: var(--red); }
 
+    .hive-reconnect { position: fixed; top: var(--sp-4); left: 50%; transform: translateX(-50%); z-index: 1200; max-width: 92vw; padding: var(--sp-2) var(--sp-6); background: var(--panel); color: var(--text); border: 1px solid var(--yellow); border-radius: var(--r-pill); font-size: var(--fs-sm); white-space: nowrap; pointer-events: none; }
+    #hive-dashboard-load-error { margin: auto; max-width: 440px; padding: var(--sp-8); background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: var(--r); }
+    #hive-dashboard-load-error h2 { margin: 0 0 var(--sp-4); font-size: var(--fs-lg); }
+    #hive-dashboard-load-error p { margin: 0 0 var(--sp-6); font-size: var(--fs-sm); color: var(--muted); }
     .gov-matrix-wrap { overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
     .mobile-table-hint { display: none; margin: 0 0 var(--sp-2); color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; }
     @media (max-width: 640px) {
@@ -10258,16 +10262,10 @@ html[data-ff="phone"] .hive-row-menu {
     .one-overview-health { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
     .one-health-part { padding: var(--sp-3) var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-pill); background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
     .one-health-part--attention { border-color: var(--status-attention); }
-    .one-health-part:hover, .one-tile:hover { border-color: var(--accent); }
-    .one-health-part:focus-visible, .one-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .one-health-part:hover { border-color: var(--accent); }
+    .one-health-part:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .one-wait-list { display: grid; gap: var(--sp-3); margin-bottom: var(--sp-4); list-style: none; }
-    .one-wait-why, .one-wait-none, .one-tile-fact { color: var(--muted); }
-    .one-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: var(--sp-4); list-style: none; }
-    .one-tile { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--sp-4); row-gap: var(--sp-1); align-content: start; width: 100%; height: 100%; min-height: var(--tap-target-touch); padding: var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r); background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-    .one-tiles > li { min-width: 0; }
-    .one-tile-name { font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
-    .one-tile-fact { grid-column: 2; font-size: var(--fs-sm); overflow-wrap: anywhere; }
-    .one-tile-fact:empty { display: none; }
+    .one-wait-why, .one-wait-none { color: var(--muted); }
 
     .one-section-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
     html:is([data-ff="phone"], [data-ff="tablet"]) .one-section-toggle { display: none; }
@@ -10874,7 +10872,9 @@ function oneSectionBootPage(hash, last) {
 function oneSectionCSS(id) {
   var root = 'html.' + ONE_SECTION_CLASS + ' ';
   return root + ':is([data-dashboard-section], #governor, #token-panel, #cost-panel):not(#' + id + '){display:none !important;}' +
-    root + '#' + id + '{flex:1 1 0;min-height:0;}';
+    root + '#' + id + '{flex:1 1 0;min-height:0;}' +
+    // The section, or the line that stands in for it: never both.
+    root + '#' + id + '[hidden]{display:none !important;}' + root + '#hive-dashboard-root:has(>#' + id + ':not([hidden],[style*="display: none"]))>.one-section-note{display:none;}';
 }
 function oneSectionOn() {
   return document.documentElement.classList.contains(ONE_SECTION_CLASS);
@@ -12308,12 +12308,10 @@ function sectionSizeMigrateLegacy() {
     </div>
     <div class="section-body">
       <!-- Overview of the one-section-at-a-time layout (js/one-section.js):
-           the health line, what waits on the viewer, and a tile per section.
-           Hidden on the long page. -->
+           the health line and what waits on the viewer. Hidden on the long page. -->
       <div id="one-overview" class="one-overview" hidden>
         <div id="one-overview-health" class="one-overview-health" role="group" aria-label="How smoothly the hive is working"></div>
         <div class="one-overview-block"><h3>Waiting for you</h3><div id="one-overview-waiting"></div></div>
-        <nav class="one-overview-block" aria-label="Sections"><h3>Sections</h3><ul id="one-overview-tiles" class="one-tiles"></ul></nav>
       </div>
       <div id="acmm-preflight-checklist" role="region" aria-label="ACMM setup checklist" hidden></div>
       <div class="overview-usage-gauge" id="overview-usage-gauge" role="region" aria-label="Plan usage" hidden></div>
@@ -14213,20 +14211,20 @@ function sectionSizeMigrateLegacy() {
         job.running = true;
         _dashboardBackgroundRunning++;
         let done = false;
-        const overdue = setTimeout(function() { finished(); job.resolve(); }, DASHBOARD_BACKGROUND_JOB_MAX_MS);
-        function finished() {
+        const overdue = setTimeout(function() { finished(false); job.resolve(); }, DASHBOARD_BACKGROUND_JOB_MAX_MS);
+        function finished(answer) {
           if (done) return;
           done = true;
           clearTimeout(overdue);
           _dashboardBackgroundJobs.delete(job.key);
           _dashboardBackgroundRunning--;
-          if (typeof oneSectionRan === 'function') oneSectionRan(job.key);
+          if (typeof oneSectionRan === 'function') oneSectionRan(job.key, answer);
           dashboardWakeBackground();
         }
         Promise.resolve().then(job.fn).then(function(value) {
-          finished(); job.resolve(value);
+          finished(value); job.resolve(value);
         }, function(err) {
-          finished(); job.reject(err);
+          finished(false); job.reject(err);
         });
         dashboardWakeBackground();
       });
@@ -24131,7 +24129,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // waits; the section loads afresh when it is shown (js/one-section.js).
       if (typeof oneSectionHoldsTimer === 'function' && oneSectionHoldsTimer(entry.key)) return undefined;
       const ran = entry.fn();
-      if (typeof oneSectionRan === 'function') Promise.resolve(ran).then(() => oneSectionRan(entry.key), () => oneSectionRan(entry.key));
+      if (typeof oneSectionRan === 'function') Promise.resolve(ran).then(answer => oneSectionRan(entry.key, answer), () => oneSectionRan(entry.key, false));
       return ran;
     }
     document.addEventListener('visibilitychange', () => {
@@ -33256,6 +33254,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SIMPLE_REVIEW = 'Review';
     const STAGE_TRACKER_SIMPLE_CLAIMED = 'Claimed';
     // Merge queue stages whose own name says more than the column's.
+    const STAGE_TRACKER_SIMPLE_SOAK = 95;
     const STAGE_TRACKER_SIMPLE_WORDS = { 95: 'Soaking', 100: 'Merging', 110: 'Merged' };
     // The fact of a pull request that is a member of the batch a merge train
     // pull request is testing now (simpleFactTestingInBatch,
@@ -33263,11 +33262,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SIMPLE_IN_BATCH = 'testing in batch';
     // The fact of a pull request that waits for one of its base's refresh
     // slots (simpleFactTrainSlot), what the chevron says for it when the row
-    // has no place in a train, and what the fact of the one that holds a slot
-    // contains (stageTrackerRerunWords: "CI re-running on latest v6").
+    // has no place in a train.
     const STAGE_TRACKER_SIMPLE_SLOT = 'waits for merge train slot';
     const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting its turn';
-    const STAGE_TRACKER_SIMPLE_REFRESHING = ' latest ';
     // Pure: where a row that waits for a refresh slot stands among the pull
     // requests waiting for one on its base, and for how long it has waited:
     // "4th for the refresh slot on v6 · waiting 23h." From the row's ticket
@@ -33395,17 +33392,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // which calls this for that one branch.
     function stageTrackerSimpleWords(state, subject, place) {
       if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return [state.stage, state.fact, place ? stageTrackerOrdinal(place) : ''].filter(Boolean).join(' · ');
-      const word = STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
+      const left = stageTrackerSoakLeft(subject).replace(/^\W+/, '');
+      // A soak that is over leaves the row its place, not a bare "Soaking".
+      const word = Number(subject.stage) === STAGE_TRACKER_SIMPLE_SOAK && !left ? '' : STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
       // A member of the batch a merge train pull request is testing says so,
       // until it is merging or merged (simple.fact, from items[].train_batch).
       if (state.fact === STAGE_TRACKER_SIMPLE_IN_BATCH && !STAGE_TRACKER_SIMPLE_BATCH_OVER.includes(word)) return state.stage + ' · ' + state.fact;
-      const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : stageTrackerSoakLeft(subject).replace(/^\W+/, '');
+      const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : left;
       // A row at the merge queue says what stands between it and its merge:
-      // the soak left, that it holds the base's refresh slot, its place in its
-      // train, or that it waits for a refresh slot (hivecommons/hive#27656).
+      // the soak left, its place in its train, or that it waits its turn
+      // (hivecommons/hive#27656).
       const said = String(state.fact || '');
-      const queued = word ? '' : said.indexOf(STAGE_TRACKER_SIMPLE_REFRESHING) > 0 ? said
-        : place ? stageTrackerOrdinal(place) : said === STAGE_TRACKER_SIMPLE_SLOT ? STAGE_TRACKER_SIMPLE_SLOT_WORDS : '';
+      const queued = word ? '' : place ? stageTrackerOrdinal(place) : said === STAGE_TRACKER_SIMPLE_SLOT ? STAGE_TRACKER_SIMPLE_SLOT_WORDS : '';
       const fact = soak || queued;
       return (word || state.stage) + (fact ? ' · ' + fact : '');
     }
@@ -33540,8 +33538,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     //   Merge queue · testing in batch  a merge train pull request is testing
     //                         it together with other pull requests
-    //   Merge queue · CI re-running on latest v6  it holds the base's refresh slot
-    //   Merge queue · waiting for a refresh slot  every slot of the base is in
+    //   Merge queue · waiting its turn  every slot of the base is in
     //                         use and the row has no place in a train
     // opts: age (a claim's), claim (what its holder has shown, in place of the
     // age), slot (the hover's line for a row waiting for a refresh slot), parked ('hold' / 'blocked' from the row's marker), work ('working'
@@ -33778,6 +33775,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const placed = seated && (train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || String(state.fact || '') !== STAGE_TRACKER_SIMPLE_SLOT);
       const label = stageTrackerSimpleLabel(state, subject, placed ? train.place : 0, {
         slot: stageTrackerSimpleSlotHint(subject, state, nowMs),
+        queue: state.stage === STAGE_TRACKER_SIMPLE_MERGE ? stageTrackerSimpleWords(state, subject, train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN ? train.place : 0) : '',
         age: claim ? claim.age : '', claim: claim ? stageTrackerSimpleClaimWords(item, nowMs, claim.age) : '', now: nowMs, parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
         work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
       });
@@ -36992,7 +36990,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const values = h && Array.isArray(h.n) ? h.n.map(Number).filter(v => Number.isFinite(v) && v > STAGE_TRACKER_TRAIN_SPARK_NO_SAMPLE) : [];
       const drawn = values.length > 0 && typeof renderSparkline === 'function';
       const svg = drawn ? renderSparkline(null, values, { width: STAGE_TRACKER_TRAIN_SPARK_W, height: STAGE_TRACKER_TRAIN_SPARK_H, min: 0,
-        label: 'Train length', ariaLabel: String(h.alt || ''), title: String(h.title || h.alt || ''), id: 'train-length:' + m.repo + '|' + m.base_ref, wrapper: false }) : '';
+        label: 'Merge queue length', ariaLabel: String(h.alt || ''), title: String(h.title || h.alt || ''), id: 'train-length:' + m.repo + '|' + m.base_ref, wrapper: false }) : '';
       const trend = values.length ? STAGE_TRACKER_TRAIN_TRENDS[h.trend] || '' : '';
       // No hover of its own: the pill's popover leads with the same summary
       // (stageTrackerMergeTrainPopHtml), so two hovers never fight on one
@@ -37032,10 +37030,49 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return { m: null, train: '' };
     }
+    // Pure: everything that waits to merge on the base, split into the trains
+    // it really forms (merge_train_modes[].waiting, hivecommons/hive#28277),
+    // for the header above the base's own line; null for one train's header.
+    function stageTrackerMergeWaiting(m, train) {
+      const w = !train && m && m.waiting;
+      return w && Array.isArray(w.trains) ? w : null;
+    }
+    // Pure: "7 PRs waiting to merge · 3 of 6 refreshing · 2 trains (2, 2)".
+    // A train is a group that shares files; the others are in none.
+    function stageTrackerMergeWaitingWords(w) {
+      const on = (Array.isArray(w.refreshing) ? w.refreshing : []).length, slots = Number(w.slots) || 0;
+      const sizes = w.trains.map(t => (Array.isArray(t.prs) ? t.prs : []).length);
+      const known = (Array.isArray(w.unread) ? w.unread : []).length ? ' known' : '';
+      return Number(w.prs) + ' PRs waiting to merge · ' + on + (slots ? ' of ' + Math.max(slots, on) : '') + ' refreshing · '
+        + (sizes.length ? sizes.length + (sizes.length === 1 ? ' train' : ' trains') + known + ' (' + sizes.join(', ') + ')' : 'no trains' + known);
+    }
+    function stageTrackerTrainPopFilesHtml(files) {
+      return `<ul class="ham-train-pop-files">${files.map(f => `<li><code class="ham-train-pop-path">${esc(f.path)}</code><span class="ham-train-pop-prs">${esc(stageTrackerPRRefs(f.prs))}</span></li>`).join('')}</ul>`;
+    }
+    function stageTrackerPRRefs(prs) {
+      return (Array.isArray(prs) ? prs : []).map(n => '#' + Number(n)).join(' ');
+    }
+    // Pure: the hover's body for the base's line: one block a train with the
+    // files it shares, then the pull requests that are in none.
+    function stageTrackerMergeWaitingHtml(m, w) {
+      const line = text => `<div class="ham-train-pop-more">${esc(text)}</div>`;
+      const title = text => `<div class="ham-train-pop-head">${esc(text)}</div>`;
+      const refs = stageTrackerPRRefs, on = refs(w.refreshing), alone = Array.isArray(w.alone) ? w.alone : [];
+      return (m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH ? line('Tested together now: ' + refs(m.members)) : '')
+        + (on ? line('Refreshing on the new base now: ' + on) : '')
+        + w.trains.map(t => {
+          const files = (Array.isArray(t.files) ? t.files : []).filter(f => f && f.path), total = Math.max(Number(t.total) || 0, files.length);
+          return title('Train of ' + (Array.isArray(t.prs) ? t.prs : []).length + ': ' + refs(t.prs) + ' · ' + total + (total === 1 ? ' shared file' : ' shared files'))
+            + stageTrackerTrainPopFilesHtml(files) + (total > files.length ? line('and ' + (total - files.length) + ' more') : '');
+        }).join('')
+        + (alone.length ? title('In no train, no shared files (' + alone.length + ')') + line(refs(alone)) : '')
+        + (Array.isArray(w.unread) ? w.unread : []).filter(u => u && u.pr).map(u => line('Files of #' + Number(u.pr) + ' not known: ' + (u.why || 'no reason given') + '.')).join('');
+    }
     // Pure: what a screen reader hears for the pill: the mode, the size of
     // the line, how many files more than one member changes, and the length
     // summary.
     function stageTrackerMergeTrainLabel(m, text, train) {
+      if (stageTrackerMergeWaiting(m, train)) return [String(text).replace(/ · /g, ', '), m.history && m.history.alt].filter(Boolean).join(', ');
       const o = stageTrackerMergeTrainOverlap(m, train);
       const parts = o ? ['Merge train', String(m.text || ''), Number(o.members) + ' pull requests', Number(o.total) + ' files changed by more than one pull request'] : [String(text || 'Merge train').replace(/ · /g, ', ')];
       if (m && m.history && m.history.alt) parts.push(String(m.history.alt));
@@ -37046,19 +37083,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const h = m && m.history, o = stageTrackerMergeTrainOverlap(m, train);
       const top = h && (h.title || h.alt) ? `<div class="ham-train-pop-length">${esc(h.title || h.alt)}</div>` : '';
       let body;
-      if (!o) {
+      const waiting = stageTrackerMergeWaiting(m, train);
+      if (waiting) {
+        body = stageTrackerMergeWaitingHtml(m, waiting);
+      } else if (!o) {
         body = '<div class="ham-train-pop-none">This train changed since the page loaded; its files come with the next refresh.</div>';
       } else {
         const files = (Array.isArray(o.files) ? o.files : []).filter(f => f && f.path).slice(0, STAGE_TRACKER_TRAIN_POP_FILES);
         const total = Math.max(Number(o.total) || 0, files.length);
-        const rows = files.map(f => `<li><code class="ham-train-pop-path">${esc(f.path)}</code><span class="ham-train-pop-prs">${esc((Array.isArray(f.prs) ? f.prs : []).map(n => '#' + Number(n)).join(' '))}</span></li>`).join('');
         // A member the hive could not read is named with the reason; "share
         // no files" is then said of the others only, if two are left.
         const unread = (Array.isArray(o.unread) ? o.unread : []).filter(u => u && u.pr);
         const read = Number(o.members) - unread.length;
         const none = !unread.length ? STAGE_TRACKER_TRAIN_POP_NONE : read >= 2 ? 'The other ' + read + ' pull requests share no files.' : '';
         body = `<div class="ham-train-pop-head">Files changed by more than one PR in this train (${total}${unread.length ? ' known' : ''})</div>`
-          + (total ? `<ul class="ham-train-pop-files">${rows}</ul>` + (total > files.length ? `<div class="ham-train-pop-more">and ${total - files.length} more</div>` : '')
+          + (total ? stageTrackerTrainPopFilesHtml(files) + (total > files.length ? `<div class="ham-train-pop-more">and ${total - files.length} more</div>` : '')
             : none ? `<div class="ham-train-pop-none">${esc(none)}</div>` : '')
           + unread.map(u => `<div class="ham-train-pop-more">Files of #${Number(u.pr)} not known: ${esc(u.why || 'no reason given')}.</div>`).join('');
       }
@@ -37076,8 +37115,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // train names a train of overlapping pull requests on the base.
     function stageTrackerMergeTrainHead(repo, base, rest, train) {
       const m = stageTrackerMergeTrainMode(repo, base);
-      const batch = m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH;
-      const text = 'Merge train · ' + m.text + (!batch && rest ? ' · ' + rest : '');
+      // A train on the base that the batch under test takes nobody from is
+      // not what the batch's words are about.
+      const own = train && stageTrackerMergeTrainOverlap(m, train);
+      const elsewhere = !!(own && Array.isArray(own.prs) && Array.isArray(m.members)) && !own.prs.some(n => m.members.includes(n));
+      const batch = m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH && !elsewhere;
+      const waiting = stageTrackerMergeWaiting(m, train);
+      const words = waiting ? stageTrackerMergeWaitingWords(waiting) : batch ? '' : rest;
+      const text = waiting && m.mode === 'one-at-a-time' ? 'Merge queue · ' + words
+        : 'Merge train · ' + (elsewhere ? STAGE_TRACKER_TRAIN_ONE_AT_A_TIME : m.text) + (words ? ' · ' + words : '');
       return { text, key: stageTrackerMergeTrainKey({ repo, base_ref: base }, train), label: stageTrackerMergeTrainLabel(m, text, train),
         spark: stageTrackerMergeTrainSparkHtml(m),
         link: batch && /^https:\/\//.test(String(m.url || ''))
@@ -47039,12 +47085,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // The chevron's whole vocabulary on a row that carries the one rule's
     // answer (hivecommons/hive#27691): the stage name, plus at most one of
-    // these words, or a progress count in CI, Review and on a draft. A row that needs
+    // these words, a progress count in CI, Review and on a draft, or in the
+    // Merge queue the soak left or the place in the train. A row that needs
     // nothing from the owner gives him nothing to read: no clock times, no
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held', 'testing in batch', 'waiting its turn'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -47052,16 +47099,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const held = opts.parked === 'hold' || fact === 'hold' || state.marker === 'hold' || o.state === 'held';
       const blocked = opts.parked === 'blocked' || fact === 'blocked' || state.marker === 'blocked';
       const count = /^\d+\/\d+$/.test(fact) ? fact : '';
-      const rerun = state.stage === 'Merge queue' && fact.indexOf(' latest ') > 0;
-      let said = '';
+      let said = '', queue = '';
       if (state.checking) said = 'checking';
       else if (o.state === 'stuck') said = 'stuck';
       else if (held) said = 'hold';
       else if (blocked) said = 'blocked';
       else if (state.stage === 'CI' && fact === 'held') said = 'held';
-      // The front of the train on the hive's own merge of its base: the checks
-      // run once more before it merges (hivecommons/hive#27841).
-      else if (rerun) said = fact;
       else if (o.checking) said = 'checking';
       else if (o.temporary && state.stage === 'Review') said = 'fix pushed';
       // A claim with nothing to show yet (simple.claim, hivecommons/hive#27807).
@@ -47072,13 +47115,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Why a pull request is in progress (simple.word, stage_tracker_pr_word.go).
       // A draft's checks count stands in for "draft".
       else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word === 'draft' && /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : state.word;
-      else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
+      else if (state.stage === 'Review' && (fact === 'passed' || (o.state === 'asks' && !o.unproven))) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
+      // A queued row says what stands between it and its merge, in the words
+      // and the order every row uses (stageTrackerSimpleWords).
+      else if (state.stage === 'Merge queue' && opts.queue) queue = opts.queue;
       // A draft stays at "PR in progress" and shows its checks' count there.
       else if (/^\d+\/\d+$/.test(String(state.checks || ''))) said = state.checks;
-      const hover = (rerun && state.why) || o.line || state.why || '';
+      const hover = o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
-      return { words: state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
+      return { words: queue || state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }
     // Produced, Moving, Merged in the monitor's title bar
     // (hivecommons/hive#28085), so a glance says whether work goes in, moves
@@ -63388,15 +63434,15 @@ function burnAreaChart() {
         let url = `/api/pr-throughput?hours=${encodeURIComponent(hours)}&role=${encodeURIComponent(role)}`;
         if (repo) url += `&repo=${encodeURIComponent(repo)}`;
         const r = await fetch(url);
-        if (!r.ok) return;
+        if (!r.ok) return false; // no answer: js/one-section.js keeps saying Loading
         const dto = await r.json();
         if (hours !== prtHours || repo !== prtRepo || role !== prtRole) return; // a newer selection is in flight
         // A hive that is still starting has counted nothing, or part: the
         // cards on screen stay (refresh.js dashboardWarmupHoldPoll).
-        if (typeof dashboardWarmupHoldPoll === 'function' && dashboardWarmupHoldPoll('pr-throughput:' + hours + ':' + repo + ':' + role, prtAnswerSize(dto))) return;
+        if (typeof dashboardWarmupHoldPoll === 'function' && dashboardWarmupHoldPoll('pr-throughput:' + hours + ':' + repo + ':' + role, prtAnswerSize(dto))) return false;
         prtLast = dto;
         renderPRThroughput(dto);
-      } catch (e) { /* transient — leave last render in place */ }
+      } catch (e) { return false; /* transient — leave last render in place */ }
     }
 
     // Pure: what it costs when open pull requests change the same files,
@@ -85448,7 +85494,7 @@ function burnAreaChart() {
     // long scroll (hivecommons/hive#27845). js/one-section-boot.js puts the
     // layout on the document before the first paint; this part switches the
     // sections, keeps the address, runs only the visible section's polling
-    // and drawing, and draws the Overview tiles. With the setting off none of
+    // and drawing, and draws what Overview starts with. With the setting off none of
     // it does anything and the long page is as it was.
     //
     // Which sections exist, their order and which are hidden is read from the
@@ -85514,11 +85560,12 @@ function burnAreaChart() {
     let _oneSyncQueued = false;
     let _oneObserver = null;
     let _oneWaiting = new Set();
+    // Loaders that have had an answer since the page was loaded.
+    const _oneAnswered = new Set();
     let _oneLoadingTimer = 0;
     let _onePlaceTimer = 0;
     let _onePlaces = {};
     let _oneHold = null;
-    let _oneTilesSig = '';
 
     // False when the boot part has not run (the main script by itself).
     function oneSectionActive() { return typeof oneSectionOn === 'function' && oneSectionOn(); }
@@ -85580,11 +85627,6 @@ function burnAreaChart() {
       const sec = document.getElementById(page);
       return (sec && typeof dashboardLayoutCardName === 'function' && dashboardLayoutCardName(sec)) || page;
     }
-    function oneSectionIcon(page) {
-      const nav = oneSectionNavItem(page), icon = nav && nav.querySelector('.oc-nav-emoji');
-      return icon ? icon.textContent : '';
-    }
-
     // ---- the address -----------------------------------------------------
     function oneSectionAddress(page) {
       return '#' + (page === ONE_SECTION_AGENT_PAGE ? encodeURIComponent(_ocSelectedAgent || '') : 'section-' + page);
@@ -85639,7 +85681,7 @@ function burnAreaChart() {
       const opts = typeof openSkinCoach === 'function' ? { actionLabel: 'Change view', onAction: openSkinCoach } : undefined;
       showToast((bySkin ? 'This skin' : 'Your current view') + ' does not show ' + oneSectionName(page) + '. Showing Overview.', 'info', opts);
     }
-    // ocNavigate in this layout: the left menu, the Overview tiles, and every
+    // ocNavigate in this layout: the left menu, and every
     // button that goes to a section. The section opens at its top.
     function oneSectionNavigate(section) {
       const page = dashboardAliasSectionId(section);
@@ -85730,13 +85772,25 @@ function burnAreaChart() {
       if (rest) oneSectionQueueSync();
       return rest;
     }
-    // What stands in for a section that has nothing to show, or not yet.
+    // Whether a section that shows nothing may still get something: a loader
+    // of its has not had an answer yet. One that is late, that failed or whose
+    // answer was set aside will be asked again, so that is not an empty section.
+    function oneSectionPending(host) {
+      if (!window._lastStatus) return true;
+      const keys = oneSectionLoaders(host).map(l => l.key);
+      _oneRanAt.forEach(function(at, key) { if (oneSectionServes(key, host)) keys.push(key); });
+      return keys.some(key => !_oneAnswered.has(key));
+    }
+    // What stands in for a section that has nothing to show, or not yet. Read
+    // from the section as it is now: it never stands beside one that shows
+    // (js/one-section-boot.js oneSectionCSS holds that between two draws too).
     function oneSectionNote() {
+      if (!oneSectionActive()) return;
       const note = document.getElementById(ONE_SECTION_NOTE_ID);
       if (!note) return;
       const sec = document.getElementById(oneSectionCurrentHost());
-      const empty = !!sec && sec.hasAttribute('data-dashboard-section') && oneSectionOwnHidden(sec);
-      const text = !empty ? '' : _oneWaiting.size || !window._lastStatus ? 'Loading ' + oneSectionName(_onePage) + '…' : oneSectionName(_onePage) + ' has nothing to show yet.';
+      const empty = !!sec && sec.hasAttribute('data-dashboard-section') && (sec.hidden || !!(sec.style && sec.style.display === 'none'));
+      const text = !empty ? '' : oneSectionPending(sec.id) ? 'Loading ' + oneSectionName(_onePage) + '…' : oneSectionName(_onePage) + ' has nothing to show yet.';
       note.hidden = !empty;
       if (note.textContent !== text) note.textContent = text;
     }
@@ -85824,9 +85878,12 @@ function burnAreaChart() {
       _oneDeferred.set(key, { sectionId, draw });
       return true;
     }
-    function oneSectionRan(key) {
+    // A loader has finished. answer is false when it has nothing to go by: an
+    // error, a request that never came back, an answer it set aside.
+    function oneSectionRan(key, answer) {
       _oneRanAt.set(key, Date.now());
-      if (!_oneWaiting.delete(key) || _oneWaiting.size) return;
+      if (answer !== false) _oneAnswered.add(key);
+      if (!_oneWaiting.delete(key) || _oneWaiting.size) { oneSectionNote(); return; }
       oneSectionLoading(false);
     }
     // Pure: what the section on screen has to load now, from its loaders as
@@ -85841,16 +85898,18 @@ function burnAreaChart() {
       });
       return { run, stale };
     }
+    function oneSectionServes(key, host) {
+      return (DASHBOARD_TASK_SECTIONS[key] || []).concat(ONE_SECTION_TIMERS[key] || [], ONE_SECTION_SHARED[key] || []).indexOf(host) >= 0;
+    }
     function oneSectionLoaders(host) {
-      const serves = (key, list) => (list || []).concat(ONE_SECTION_SHARED[key] || []).indexOf(host) >= 0;
       const out = [];
       Object.keys(DASHBOARD_TASK_SECTIONS).forEach(function(key) {
         const timer = DASHBOARD_INTERVALS[key];
-        if (serves(key, DASHBOARD_TASK_SECTIONS[key]) && (timer || _dashboardBackgroundJobs.has(key))) out.push({ key, period: timer ? timer.ms : ONE_SECTION_DEFAULT_PERIOD_MS, ranAt: _oneRanAt.get(key) || 0 });
+        if (oneSectionServes(key, host) && (timer || _dashboardBackgroundJobs.has(key))) out.push({ key, period: timer ? timer.ms : ONE_SECTION_DEFAULT_PERIOD_MS, ranAt: _oneRanAt.get(key) || 0 });
       });
       Object.keys(ONE_SECTION_TIMERS).forEach(function(key) {
         const timer = DASHBOARD_INTERVALS[key];
-        if (serves(key, ONE_SECTION_TIMERS[key]) && timer) out.push({ key, period: timer.ms, ranAt: _oneRanAt.get(key) || 0 });
+        if (oneSectionServes(key, host) && timer) out.push({ key, period: timer.ms, ranAt: _oneRanAt.get(key) || 0 });
       });
       return out;
     }
@@ -86036,59 +86095,6 @@ function burnAreaChart() {
     }
 
     // ---- Overview ----------------------------------------------------------
-    // Pure: how many open items are in review, from the tracker's own answer
-    // for each row; null when the payload does not carry it.
-    function oneSectionInReview(items) {
-      const known = (items || []).filter(it => it && it.simple);
-      return known.length ? known.filter(it => it.simple.stage === 'Review').length : null;
-    }
-    // What the counts in the left menu count, for a tile that shows the same.
-    const ONE_SECTION_COUNT_WORDS = Object.freeze({
-      'inbox-section': 'to triage', 'calendar-section': 'live or awaiting approval', 'governor': 'actionable issues / PRs',
-      'runs-section': 'active', 'repos-section': 'projects', 'contributors-section': 'online / registered', 'knowledge-section': 'facts',
-    });
-    function oneSectionMenuCount(page) {
-      const nav = oneSectionNavItem(page), badge = nav && nav.querySelector('.oc-nav-count');
-      if (!badge || badge.hidden || (badge.style && badge.style.display === 'none')) return '';
-      return Array.from(badge.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
-    }
-    // One or two numbers for a tile, only from what the page already holds.
-    // '' is a tile with its name alone.
-    function oneSectionTileFact(page) {
-      const status = window._lastStatus || {};
-      const d = typeof _stageTracker !== 'undefined' ? _stageTracker : null;
-      if (page === ONE_SECTION_MONITOR) {
-        const h = d && d.health;
-        return h ? (Number(h.moving) || 0) + ' moving · ' + (Number(h.waiting_for_you) || 0) + ' waiting for you · ' + (Number(h.stuck) || 0) + ' stuck' : '';
-      }
-      if (page === 'review-queue-section') {
-        const n = d ? oneSectionInReview(d.items) : null;
-        const loaded = _oneRanAt.has('review-queue');
-        return [n === null ? '' : n + ' in review', loaded ? _reviewQueueTotal + ' in the review queue' : ''].filter(Boolean).join(' · ');
-      }
-      if (page === 'agents-section') {
-        const agents = window._lastAgents || [];
-        return agents.length ? agents.filter(a => a && a.busy === 'working').length + ' working of ' + agents.length : '';
-      }
-      if (page === 'token-panel') {
-        const t = status.tokens && status.tokens.totals;
-        return t && t.sessions ? formatNumber(t.sessions) + ' sessions' : '';
-      }
-      if (page === 'advisory-section') {
-        const n = Number(status.advisoryDigest && status.advisoryDigest.total_count) || 0;
-        return n ? n + ' open' : '';
-      }
-      const count = oneSectionMenuCount(page);
-      const word = ONE_SECTION_COUNT_WORDS[page];
-      return count && word ? count + ' ' + (count === '1' ? word.replace(/^(project|fact)s$/, '$1') : word) : '';
-    }
-    // Pure: the tiles. Each opens its section; the number is its own element
-    // so a new count changes the text and nothing else.
-    function oneSectionTilesHtml(tiles) {
-      return (tiles || []).map(t => '<li><button type="button" class="one-tile" data-ux-tier="beginner" data-action="ocNavigate" data-arg0="' + esc(t.page) + '">' +
-        '<span class="one-tile-icon" aria-hidden="true">' + esc(t.icon) + '</span><span class="one-tile-name">' + esc(t.name) + '</span>' +
-        '<span class="one-tile-fact" data-one-fact="' + esc(t.page) + '"></span></button></li>').join('');
-    }
     // Pure: the first few items waiting on the viewer.
     function oneSectionWaitingHtml(w, urlOf, wordsOf) {
       if (!w || w.count === null) return '<p class="one-wait-none">Your turn is still loading.</p>';
@@ -86125,13 +86131,6 @@ function burnAreaChart() {
       const health = document.getElementById('one-overview-health');
       setIfChanged(health, oneSectionHealthHtml(d && d.health) || '<span class="one-wait-none">The health line is still loading.</span>');
       setIfChanged(document.getElementById('one-overview-waiting'), oneSectionWaitingHtml(d ? stageTrackerYourTurn(d) : null, oneSectionItemUrl, stageTrackerWaitKindWords));
-      const tiles = oneSectionPages().filter(p => p !== ONE_SECTION_HOME).map(p => ({ page: p, name: oneSectionName(p), icon: oneSectionIcon(p) }));
-      const sig = JSON.stringify(tiles), list = document.getElementById('one-overview-tiles');
-      if (sig !== _oneTilesSig) { _oneTilesSig = sig; list.innerHTML = oneSectionTilesHtml(tiles); }
-      list.querySelectorAll('[data-one-fact]').forEach(function(el) {
-        const fact = oneSectionTileFact(el.getAttribute('data-one-fact'));
-        if (el.textContent !== fact) el.textContent = fact;
-      });
     }
 
     // ---- what the skin, the level or a feature changed ------------------
@@ -95373,13 +95372,34 @@ function burnAreaChart() {
             setTimeout(function() {
               if (isEditableElement(document.activeElement)) return;
               document.removeEventListener('focusout', onFocusOut);
-              window.location.reload();
+              versionReloadWhenServed();
             }, 0);
           });
         }
         return;
       }
-      window.location.reload();
+      versionReloadWhenServed();
+    }
+    // Reload once, onto the new build. While pods swap, one address may still
+    // answer with the old page, or with a page whose script is not there: ask
+    // until the script served is another one. When it stays the same the build
+    // changed something else, and the page reloads all the same.
+    const VERSION_SERVED_ASK_MS = 5000;
+    const VERSION_SERVED_ASKS = 12;
+    var _versionReloading = false;
+    function versionReloadWhenServed() {
+      if (_versionReloading) return;
+      _versionReloading = true;
+      const script = document.getElementById('hive-dashboard-main-script');
+      if (!script || typeof window.hiveServedScript !== 'function') { window.location.reload(); return; }
+      let same = 0;
+      const ask = function() {
+        window.hiveServedScript().then(function(path) {
+          if (!String(script.src).endsWith(path) || ++same >= VERSION_SERVED_ASKS) window.location.reload();
+          else setTimeout(ask, VERSION_SERVED_ASK_MS);
+        }, function() { setTimeout(ask, VERSION_SERVED_ASK_MS); });
+      };
+      ask();
     }
     // Asked every VERSION_CHECK_INTERVAL_MS and when the event stream comes
     // back (sse-bootstrap.js): a page of another build reloads itself.
@@ -95500,13 +95520,20 @@ function burnAreaChart() {
     function noteSSEFrame() {
       _sseLastFrameAtMs = _sseEverFrameAtMs = Date.now();
       if (typeof hiveNoteStream === 'function') hiveNoteStream(false);
-      if (_sseWasDown) { _sseWasDown = false; sseRecovered(); }
+      if (_sseWasDown) { _sseWasDown = false; sseReconnectLine(0); sseRecovered(); }
       if (typeof stageTrackerDisplayNoteFrame === 'function') stageTrackerDisplayNoteFrame();
     }
     // The stream is back after it dropped or fell silent: the hive may have
     // restarted, on another build. Read the board, the status and the version
     // now instead of on their next ticks (hivecommons/hive#28040).
     var _sseWasDown = false;
+    // The line in the header while the stream is down. The first failure is not
+    // shown: a proxy that closed an idle stream is back at the next try.
+    var _sseFailures = 0;
+    function sseReconnectLine(failures) {
+      _sseFailures = failures;
+      if (typeof window.hiveReconnectLine === 'function') window.hiveReconnectLine(Math.max(0, failures - 1));
+    }
     function sseRecovered() {
       refreshStatus();
       if (_stageTracker) stageTrackerNudge();
@@ -95688,6 +95715,7 @@ function burnAreaChart() {
         // Ask the board once: with the hive gone the header says so now.
         if (!_sseWasDown && _stageTracker) stageTrackerNudge();
         _sseWasDown = true;
+        sseReconnectLine(_sseFailures + 1);
         if (typeof hiveNoteStream === 'function') hiveNoteStream(true);
         if (conn) {
           const roll = typeof versionReadUpgradeProgress === 'function' ? versionReadUpgradeProgress() : null;

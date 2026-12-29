@@ -1,5 +1,11 @@
 package github
 
+import (
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/review"
+)
+
 // ReviewVerdictHook is told that the relay recorded at least one verdict
 // bound to a review dispatch for PR number in repo. The head that wrote it
 // is free again, and the PR may now be ready for its next head or its
@@ -30,4 +36,36 @@ func (c *Client) notifyReviewVerdict(repo string, number int) {
 	if hook := c.reviewVerdictHook.Load(); hook != nil && *hook != nil {
 		(*hook)(repo, number)
 	}
+}
+
+// SetReviewSettledHook installs (or with nil, removes) the hook told that the
+// last verdict a head owes was recorded. Unlike ReviewVerdictHook it fires for
+// a verdict from outside the hive too, which binds no dispatch, and only once
+// the whole set is on file: that is when a merge lane has something to decide
+// (hivecommons/hive#28109). repo is owner/name.
+func (c *Client) SetReviewSettledHook(fn ReviewVerdictHook) {
+	if c == nil {
+		return
+	}
+	if fn == nil {
+		c.reviewSettledHook.Store(nil)
+		return
+	}
+	c.reviewSettledHook.Store(&fn)
+}
+
+// notifyReviewSettled calls the settled hook when recorded, just written to
+// dir, completed the set of verdicts its head owes.
+func (c *Client) notifyReviewSettled(repo string, number int, recorded []review.PerspectiveReport, dir string) {
+	hook := c.reviewSettledHook.Load()
+	if hook == nil || *hook == nil || len(recorded) == 0 {
+		return
+	}
+	last := recorded[len(recorded)-1]
+	onFile := verdictReportsOnFile(dir, last.Repo, number, last.HeadSHA, c.perspectives.List())
+	if !externalVerdictCoverageComplete(onFile, c.externalVerdictHeadOwed(last.Repo, number, last.HeadSHA)) {
+		return
+	}
+	owner, name := c.splitRepo(strings.TrimSpace(repo))
+	(*hook)(owner+"/"+name, number)
 }

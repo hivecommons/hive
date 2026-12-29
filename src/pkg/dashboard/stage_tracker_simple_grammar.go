@@ -22,6 +22,13 @@ func reviewAskedForChanges(review StageTrackerActivity) bool {
 	})
 }
 
+// everyReviewerApproved reports a review whose every perspective approved this
+// head, whether or not the hive has folded the verdicts into one yet.
+func everyReviewerApproved(review StageTrackerActivity) bool {
+	return review.PerspectivesTotal > 0 && len(review.Perspectives) >= review.PerspectivesTotal &&
+		!slices.ContainsFunc(review.Perspectives, func(p StageTrackerPerspective) bool { return p.Verdict != "approve" })
+}
+
 // stageTrackerDrawNestedAsks makes sure the pill and buttons of a pull request
 // that needs a decision are drawn on some row, and returns the indices of the
 // ones no row can draw. A pull request listed under an issue is not a row

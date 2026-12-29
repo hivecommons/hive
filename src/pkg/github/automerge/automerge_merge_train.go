@@ -117,12 +117,19 @@ const mergeTrainFilesPages = 3
 
 // mergeTrainMember is one candidate the planner groups.
 type mergeTrainMember struct {
-	Number         int
-	Base           string
-	Head           string
-	HeadSHA        string
-	Files          []string
+	Number  int
+	Base    string
+	Head    string
+	HeadSHA string
+	Files   []string
+	// CreatedAt, Priority and EndUser are mergeOrderOf's Opened, Class and
+	// EndUser; Outside is markTrainPROutside's, where OutsideFirst
+	// (auto_merge.pr_overlap.outside_trains_first) is on.
 	CreatedAt      time.Time
+	Priority       int
+	EndUser        bool
+	Outside        bool
+	OutsideFirst   bool
 	MergeableState string
 	Fork           bool
 	// Blocked marks a head the lane last saw unable to merge on its own
@@ -141,9 +148,7 @@ type mergeTrainMember struct {
 	// queued at 080, and nothing merged).
 	Readiness int
 	// SeatedSince is when this exact head first took a seat in a train
-	// (zero: not seated before this pass). Earlier seats lead, so a member
-	// that left the train and came back ready rides at the back
-	// (hivecommons/hive#15825).
+	// (zero: not seated before this pass). It only breaks a tie in the order.
 	SeatedSince time.Time
 	// Refreshing marks a seated head the hive itself brought up to date
 	// with its base, with CI still running on the refresh: it keeps its
@@ -205,7 +210,7 @@ type mergeTrainGroup struct {
 	// Candidates share the train's files but are not ready on their
 	// current head (CI running, a verdict owed, blocked): no position,
 	// never front. They are evaluated on the lane's normal path and take a
-	// seat at the back once ready (hivecommons/hive#15825).
+	// seat again once ready (hivecommons/hive#15825).
 	Candidates []int
 	members    map[int]mergeTrainMember
 }
@@ -264,13 +269,12 @@ func mergeTrainDirty(state string) bool {
 	return s == "dirty" || s == "conflicting"
 }
 
-// mergeTrainSeatLess orders the seated members front-first: a head that
-// merges trails one that does not need the train's rebase first (a
-// conflict the train's own front merge caused is repaired last, after the
-// ready heads behind it have merged), then the seat taken earliest leads
-// (a member that came back ready re-enters at the back: zero SeatedSince
-// trails), then the mergeable-state ordering of hivecommons/hive#15763,
-// then age, then number.
+// mergeTrainSeatLess orders the seated members front-first. What a member can
+// do now comes before its priority: a head in conflict trails (a conflict the
+// train's own front merge caused is repaired after the ready heads have
+// merged), the members a train pull request may carry lead, and a head that
+// merges as it is leads one that must be brought up to date first
+// (hivecommons/hive#15763). The rest is the one order (mergeOrder).
 func mergeTrainSeatLess(ms []mergeTrainMember) func(a, b int) bool {
 	return func(a, b int) bool {
 		if da, db := mergeTrainDirty(ms[a].MergeableState), mergeTrainDirty(ms[b].MergeableState); da != db {
@@ -279,23 +283,27 @@ func mergeTrainSeatLess(ms []mergeTrainMember) func(a, b int) bool {
 		if ta, tb := ms[a].TrainPR, ms[b].TrainPR; ta != tb {
 			return ta
 		}
-		sa, sb := ms[a].SeatedSince, ms[b].SeatedSince
-		if !sa.Equal(sb) {
-			if sa.IsZero() != sb.IsZero() {
-				return !sa.IsZero()
-			}
-			return sa.Before(sb)
-		}
 		if ra, rb := mergeTrainStateRank(ms[a].MergeableState), mergeTrainStateRank(ms[b].MergeableState); ra != rb {
 			return ra < rb
 		}
-		if !ms[a].CreatedAt.Equal(ms[b].CreatedAt) {
-			if ms[a].CreatedAt.IsZero() != ms[b].CreatedAt.IsZero() {
-				return !ms[a].CreatedAt.IsZero()
-			}
-			return ms[a].CreatedAt.Before(ms[b].CreatedAt)
-		}
-		return ms[a].Number < ms[b].Number
+		return ms[a].order().compare(ms[b].order()) < 0
+	}
+}
+
+func (m mergeTrainMember) order() mergeOrder {
+	return mergeOrder{Class: m.Priority, Outside: m.Outside, EndUser: m.EndUser, Opened: m.CreatedAt, Ready: m.SeatedSince, Number: m.Number}
+}
+
+// markTrainPROutside marks the members a train pull request may carry that
+// share no file with another member. Such a train is made of ready pull
+// requests whatever they touch, so only there can a member be outside every
+// train of shared files.
+func markTrainPROutside(ms []mergeTrainMember) {
+	for i := range ms {
+		ms[i].Outside = ms[i].TrainPR && ms[i].OutsideFirst && !mergeDisturbsAll(ms[i].Files) &&
+			!slices.ContainsFunc(ms, func(o mergeTrainMember) bool {
+				return o.Number != ms[i].Number && mergeDisturbs(ms[i].Files, o.Files)
+			})
 	}
 }
 
@@ -382,6 +390,7 @@ func groupMergeTrains(members []mergeTrainMember) []mergeTrainGroup {
 			if len(seated) == 0 {
 				continue
 			}
+			markTrainPROutside(seated)
 			sort.SliceStable(seated, mergeTrainSeatLess(seated))
 			sort.SliceStable(candidates, func(a, b int) bool {
 				if ra, rb := mergeTrainReadinessRank(candidates[a].Readiness), mergeTrainReadinessRank(candidates[b].Readiness); ra != rb {
@@ -478,7 +487,7 @@ func (p *mergeTrainPlan) candidateOf(number int) (*mergeTrainGroup, bool) {
 
 // isCandidate reports whether number shares a train's files this pass
 // without a seat: the lane evaluates it, but if it turns out ready it is
-// held for a seat at the back rather than merged ahead of the front.
+// held for a seat rather than merged ahead of the front.
 func (p *mergeTrainPlan) isCandidate(number int) bool {
 	_, ok := p.candidateOf(number)
 	return ok
@@ -602,13 +611,17 @@ func (c *Engine) planMergeTrains(ctx context.Context, lane, displayRepo, owner, 
 			if c.integrationFilesObserved != nil {
 				c.integrationFilesObserved(owner+"/"+repo, pr.GetHead().GetSHA(), append([]string(nil), files...))
 			}
+			place := c.mergeOrderOf(owner, repo, pr)
 			members = append(members, mergeTrainMember{
 				Number:         pr.GetNumber(),
 				Base:           base,
 				Head:           pr.GetHead().GetRef(),
 				HeadSHA:        pr.GetHead().GetSHA(),
 				Files:          files,
-				CreatedAt:      pr.GetCreatedAt().Time,
+				CreatedAt:      place.Opened,
+				Priority:       place.Class,
+				EndUser:        place.EndUser,
+				OutsideFirst:   c.outsideTrainsFirst(),
 				MergeableState: pr.GetMergeableState(),
 				Fork:           c.isForkPR(pr),
 				Blocked:        c.mergeTrainHeadBlocked(lane, owner, repo, pr.GetNumber(), pr.GetHead().GetSHA()),
@@ -1250,8 +1263,11 @@ func mergeTrainVerdictKey(lane, owner, repo string, number int) string {
 // So does a pass that found the PR already in GitHub's merge queue while its
 // mergeability read unknown (nativeQueueReasonAlreadyQueued): read as a
 // merge-queue wait it would make a person's merge a ready train front.
+// And so does a pass that found the destination guard busy
+// (basePreparationMergeGuard): it returned before any gate, and forgetting
+// the verdict there emptied the trains (hivecommons/hive#28243).
 func (c *Engine) noteMergeTrainOutcome(lane, owner, repo string, number int, sha, reason string) {
-	if c == nil || number <= 0 || reason == prstage.StageReasonMergeableUnknown || strings.HasPrefix(reason, nativeQueueReasonAlreadyQueued) {
+	if c == nil || number <= 0 || reason == prstage.StageReasonMergeableUnknown || reason == basePreparationMergeGuard || strings.HasPrefix(reason, nativeQueueReasonAlreadyQueued) {
 		return
 	}
 	key := mergeTrainVerdictKey(lane, owner, repo, number)
