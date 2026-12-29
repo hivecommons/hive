@@ -23,6 +23,8 @@ const (
 	// produce a lane opinion (hivecommons/hive#25848).
 	CauseEntryRung      = "new: no lane opinion yet; placed on the entry rung by the stage-label pass"
 	CauseHumanMergePath = "the PR touches a human-merge path (auto_merge.human_merge_paths)"
+	// CauseAdoptersDecision: an ADOPTERS file changed (auto_merge.decision_gate).
+	CauseAdoptersDecision = "the PR changes an ADOPTERS file, which only a person approves"
 	// CauseHumanMergePathAwaitingApproval: the same refusal on a repository
 	// listed in auto_merge.human_merge_owner_approval, where a trusted
 	// merger's approval of the current head releases it.
