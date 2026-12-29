@@ -127,22 +127,40 @@ func priorityItemLabels(hub config.HubConfig) []string {
 // the order it arrived in and leaving one slot for an ordinary item after
 // every group of ordinary_after priority items, so a long list of
 // stars cannot starve the rest. With the rule off, or nothing marked, the
-// list is returned as it came.
+// list is returned as it came — except a rework row on offer past its limit,
+// which is handed out first whatever the priority-items rule says: its take
+// is due, and overdue is never a resting state (hivecommons/hive#27710).
 func (s *Server) arrangeLanePriority(items []clankerRoleWorkItem) []clankerRoleWorkItem {
 	classifier := s.priorityClassifier()
-	if !classifier.Active() || len(items) == 0 {
+	if len(items) == 0 {
 		return items
 	}
-	canonical := map[string]string{}
-	for i := range items {
-		repo := items[i].Repo
-		full, seen := canonical[repo]
-		if !seen {
-			full = s.canonicalLaneRepo(repo)
-			canonical[repo] = full
+	if classifier.Active() {
+		canonical := map[string]string{}
+		for i := range items {
+			repo := items[i].Repo
+			full, seen := canonical[repo]
+			if !seen {
+				full = s.canonicalLaneRepo(repo)
+				canonical[repo] = full
+			}
+			items[i].PriorityReasons = classifier.Reasons(items[i].Number, items[i].priorityLabels, items[i].EndUser, repo, full)
+			items[i].Priority = len(items[i].PriorityReasons) > 0
 		}
-		items[i].PriorityReasons = classifier.Reasons(items[i].Number, items[i].priorityLabels, items[i].EndUser, repo, full)
-		items[i].Priority = len(items[i].PriorityReasons) > 0
+	}
+	// Stamped after the classifier's own reasons, so the overdue mark is
+	// added to them, not written over them.
+	overdue := false
+	for i := range items {
+		if !items[i].offerOverdue {
+			continue
+		}
+		items[i].PriorityReasons = append(items[i].PriorityReasons, ghpkg.PriorityReasonOfferPastLimit)
+		items[i].Priority = true
+		overdue = true
+	}
+	if !overdue && !classifier.Active() {
+		return items
 	}
 	return ghpkg.ArrangePriorityItems(items, func(it clankerRoleWorkItem) bool { return it.Priority }, classifier.OrdinaryAfter())
 }

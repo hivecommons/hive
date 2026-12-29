@@ -105,6 +105,11 @@ const (
 	prWaitWordsUnowned     = "nobody has it"
 	prWaitWordsStuck       = "stuck"
 	prWaitWordsOwnDraftFor = "this draft to rest for its idle limit"
+	// prWaitForNoTaker is the `for` of an offer past its limit that no relay
+	// can be handed: the take has nobody to run it, so the row is stuck with
+	// this reason instead of resting as a bare offer
+	// (hivecommons/hive#27710).
+	prWaitForNoTaker = "a worker to take it: no relay that can be handed lane rework is connected"
 )
 
 // words is what the chevron says the row waits for, and until is when that
@@ -200,6 +205,11 @@ type prWaitFacts struct {
 	// ownAuthor: the pull request is a person's own, or an owner's, which no
 	// automatic takeover touches.
 	ownAuthor bool
+	// noTaker is why no relay can be handed a row the lane offers ("" when
+	// one can). An offer past its limit then has nobody to run its take, so
+	// the row is stuck with this reason instead of resting as a bare offer
+	// the count carries (hivecommons/hive#27710).
+	noTaker string
 }
 
 // stageTrackerPRWaits reports the rows the invariant is about: a pull request
@@ -263,6 +273,16 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 			// last moved.
 			at := f.ownDraftAt.Add(f.offerLimit)
 			out.Deadline = &at
+		}
+		if f.noTaker != "" && out.Deadline != nil && !f.now.Before(*out.Deadline) {
+			// Overdue is never a resting state (hivecommons/hive#27710): the
+			// offer's take has nobody to be handed to, so the row is stuck
+			// with that reason instead of resting as a bare offer. The state
+			// is read again on every pass: the offer returns when a relay
+			// connects, and a lane worker that polls the lane can still take
+			// the row.
+			out.State, out.Owner, out.For = prWaitStuck, prWaitOwnerPerson, prWaitForNoTaker
+			out.Deadline, out.Then = nil, "nothing: no relay is connected to be handed it; the offer returns when one connects"
 		}
 	case f.ownDraft && !f.now.Before(f.ownDraftAt) && f.withheld != "" && f.noWorker:
 		// Overdue is not a resting state: no worker will be offered this
@@ -395,6 +415,7 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	f.clock = s.stageTrackerAdoptionClock()
 	f.draftTakeoverOff = !s.deps.Config.HubView().DraftTakeoverEnabled()
 	f.ownAuthor = s.stageTrackerOwnAuthored(it)
+	f.noTaker = s.stageTrackerOfferNoTaker()
 	if !s.simpleWorkflow() {
 		// The own-draft offer is the simple workflow's lane (detailed mode
 		// offers no draft), so pr_wait must not name an offer that does not
@@ -421,6 +442,21 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 		f.inFlight = v.detail
 	}
 	return f
+}
+
+// stageTrackerOfferNoTaker is why no relay can be handed a row the lane
+// offers, "" when one can. With the relay hand-out switched off there is no
+// reason either: a lane worker polling the lane can still take the row, so
+// the offer stays the honest reading (hivecommons/hive#27710).
+func (s *Server) stageTrackerOfferNoTaker() string {
+	hub := s.contributeHub
+	if hub == nil || !hub.relayLaneReworkEnabled() {
+		return ""
+	}
+	if hub.laneReworkTakers() > 0 {
+		return ""
+	}
+	return "no relay that can be handed lane rework is connected"
 }
 
 // stageTrackerSetPRWait sets `pr_wait` on a waiting pull request and reports

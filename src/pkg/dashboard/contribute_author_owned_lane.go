@@ -134,6 +134,10 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 			item.FinishDraft, item.Title, item.reworkAsk = true, finishDraftTitle(it.Title), finishDraftAsk
 			item.HiveAuthored = s.hiveAuthoredReworkEnabled() && s.hiveAuthoredReworkItem(it)
 		}
+		// Overdue is never a resting state (hivecommons/hive#27710): a row on
+		// offer past its limit is handed out first, so the next worker that
+		// frees up takes it instead of the offer resting behind newer work.
+		item.offerOverdue = s.stageTrackerOfferPastLimit(it, now)
 		item.BaseOnly = baseOnlyLast && stageTrackerReworkDefects(it).baseOnly()
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
@@ -157,6 +161,35 @@ func authorOwnedLaneAgeMinutes(it StageTrackerItem, now time.Time) int {
 		return age
 	}
 	return 0
+}
+
+// stageTrackerOfferPastLimit reports a row the lane offers whose offer limit
+// (hub.pr_wait_offer_limit, the same deadline `pr_wait` names) has passed with
+// no worker on it. The take is due, so the lane hands the row out first
+// (arrangeLanePriority) and the row says the step that runs instead of resting
+// as a bare offer (hivecommons/hive#27710).
+func (s *Server) stageTrackerOfferPastLimit(it StageTrackerItem, now time.Time) bool {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return false
+	}
+	quiet := stageTrackerQuietSince(it)
+	if quiet.IsZero() {
+		// A row that does not say when it last moved gets no deadline from
+		// pr_wait either; it is counted there, and offered in the ordinary
+		// order here.
+		return false
+	}
+	limit := s.deps.Config.HubView().EffectivePRWaitOfferLimit()
+	if limit <= 0 {
+		return false
+	}
+	at := quiet.Add(limit)
+	if ownDraftAt, own := s.simpleOwnDraftOfferAt(it); own && ownDraftAt.After(quiet) {
+		// The hive's own draft went on offer when its idle limit ran out, not
+		// when it last moved — the same rule pr_wait reads its deadline with.
+		at = ownDraftAt.Add(limit)
+	}
+	return now.After(at)
 }
 
 // claimInAuthorOwnedReworkLane re-reads the tracker at CLAIM time: the item

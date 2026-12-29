@@ -185,6 +185,30 @@ func (h *ContributeWSHub) laneReworkRole(c *ContributorConnection) string {
 	return role
 }
 
+// laneReworkTakers is how many connected relays the hive can hand lane rework
+// to: the same gate selectLaneReworkTask applies per relay, counted over the
+// live connections. The relay hand-out must be on for any to count.
+func (h *ContributeWSHub) laneReworkTakers() int {
+	if h == nil || !h.relayLaneReworkEnabled() {
+		return 0
+	}
+	h.mu.RLock()
+	conns := make([]*ContributorConnection, 0, len(h.connections))
+	for _, c := range h.connections {
+		conns = append(conns, c)
+	}
+	h.mu.RUnlock()
+	// Classified outside the hub lock: laneReworkRole asks the claim gates,
+	// which take their own.
+	n := 0
+	for _, c := range conns {
+		if h.laneReworkRole(c) != "" {
+			n++
+		}
+	}
+	return n
+}
+
 // selectLaneReworkTask hands c one lane rework row as a fix-pr task, or
 // returns nil with the count of rows it was not handed, by reason.
 func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now time.Time) (*WSMessage, map[string]int) {

@@ -588,20 +588,21 @@ See [Simple workflow](../simple-workflow.md#a-parked-pull-request-with-a-red-che
 
 **Who has a waiting pull request, and until when?**
 A pull request that reads *PR waiting* (in progress, asking nobody, with nobody working on it) carries `pr_wait: {state, owner, for, deadline, then, overdue}`, and is always in one of six states (hivecommons/hive#27329, [#27710](https://github.com/hivecommons/hive/issues/27710)).
-`offered`: a hive worker may take it now, or, for the hive's own draft, from `deadline` on (`hub.pr_wait_own_draft_idle`).
+`offered`: a hive worker may take it now, or, for the hive's own draft, from `deadline` on (`hub.pr_wait_own_draft_idle`);
+past its limit the row is handed out first — the lane carries it under the `offer_past_limit` priority reason, ahead of ordinary work with the starvation guard, whatever `hub.priority_items` says — and where no relay can be handed lane rework (the relay hand-out is on and none that can take rework is connected) it reads `stuck` with that reason instead.
 `contributor-online` and `contributor-offline`: it waits for its author, and `deadline` is when the adoption clock runs out (`presence.adopt_at` where the adoption engine already runs one;
 on a draft, the same `contributor_grace_online`, `adoption.after_offline` or `adoption.after_unregistered` counted from the draft's last update).
 `outside`: a bot's next run, or a step the hive already started, with `deadline` as the time the hive looks again (`hub.pr_wait_recheck`);
 for a pull request a merged one replaced, the end of the grace window, when the hive closes it.
 `hold`: a person held it, with no deadline.
-`stuck`: no worker will be offered this head and no takeover ends the wait — the hive's own draft past its idle limit that the lane will offer to no worker again (its worker turns are spent, or a worker left a finding), or a contributor's pull request whose adoption the engine holds (a maintainer-policy or fork hold);
+`stuck`: no worker will be offered this head and no takeover ends the wait — the hive's own draft past its idle limit that the lane will offer to no worker again (its worker turns are spent, or a worker left a finding), a contributor's pull request whose adoption the engine holds (a maintainer-policy or fork hold), or a row on offer past its limit that no relay can be handed (a lane worker that polls the lane can still take it, and the offer returns when a relay connects);
 it has no deadline, `for` carries the reason, and the row is counted **Stuck** (not while `decisions.one_rule.mode` is `off`).
 A step still in flight on the hive's own draft past its idle limit reads `outside`, not overdue.
 `then` says what the hive does at the deadline.
 `pr-waiting-without-owner-or-deadline` in `consistency.by_rule` counts the rows in none of the six (`state` empty) and the rows still waiting more than 10 minutes past their deadline (`overdue`).
 It must be zero;
 a row counted here is one the hive should already have acted on.
-Overdue is never a resting state ([#27710](https://github.com/hivecommons/hive/issues/27710)): a wait whose time has passed says the step that is due instead of the time — a takeover past its deadline reads that the hive takes it over on its next sweep, an offer past its limit reads that it is on offer now — and an `outside` recheck restates its time in the pass that reads it (the look runs in every pass), so no row rests on a time already past.
+Overdue is never a resting state ([#27710](https://github.com/hivecommons/hive/issues/27710)): a wait whose time has passed says the step that is due instead of the time — a takeover past its deadline reads that the hive takes it over on its next sweep, an offer past its limit reads that it is on offer now and is handed out first — and an `outside` recheck restates its time in the pass that reads it (the look runs in every pass), so no row rests on a time already past.
 The one wait that may show a past time is the hive's own close of a replaced pull request, whose lateness the supersession sweep owns.
 A contributor wait on a hive with adoption switched off has no deadline and is not counted.
 The same holds for a contributor's draft where the hive takes no draft over (the detailed workflow, or `hub.pr_wait_own_draft_idle: off`), and for a person's or an owner's own pull request, which no automatic takeover touches (`then` says so) unless the repository opted into the [person takeover timer](https://github.com/hivecommons/hive/issues/19395), whose time it then names.
@@ -609,7 +610,7 @@ A pull request a repository workflow opened under an owner's login is not that o
 
 **What happens next, and is it moving?**
 On a *PR in progress* row that asks nothing and is not on hold or blocked, `work.next` says what happens next and when, and the hover adds it as a sentence: *The hive takes it over in 3h if nothing is pushed.*, *The hive takes it over on its next sweep.*
-(past its time: due, not overdue), *The hive looks at it again in 10m.*, *A hive worker takes it in 25m.*, *The hive does not take it over.*
+(past its time: due, not overdue), *The hive looks at it again in 10m.*, *A hive worker takes it in 25m.*, *It is on offer to workers now and is handed out first.* (past the offer limit: the lane leads with it, and the miss stays counted), *The hive does not take it over.*
 A contributor's draft that a live session holds names its takeover time too.
 `work.moving` is set on a row nobody holds whose checks or review are running on this head, or that was pushed in the last 2 hours: its chevron is not dimmed and its hover opens *Moving: checks are running on this head.*
 A draft's chevron stays *PR in progress* and shows the head's checks as a count (*PR in progress · 90/95*, `simple.checks`).
