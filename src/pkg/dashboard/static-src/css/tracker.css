@@ -851,8 +851,7 @@
     .ham-shared-toggle:hover .ham-group-caret, .ham-shared-toggle:focus-visible .ham-group-caret { color: var(--text); }
     .ham-shared-toggle:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; border-radius: var(--r-sm); }
     .ham-shared-count { color: var(--text); }
-    .ham-plan-body, .ham-plan-note { white-space: pre-wrap; }
-    .ham-plan-note { color: var(--muted); font-size: var(--fs-xs); }
+    .ham-plan-body { white-space: pre-wrap; }
     .ham-seg.active .cue-acting-cap { margin-left: var(--sp-2); }
     .cue-acting-cap { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
     .cue-acting-spin { width: 10px; height: 10px; margin-right: 0; }
@@ -1208,9 +1207,7 @@
        (hivecommons/hive#24141 P0-2). */
     .ham-ref::after { content: " ↗"; font-size: var(--fs-xs); color: var(--text-faint); }
     .ham-decision-redundant { margin: 0; }
-    .ham-decision-blocker { font-size: var(--fs-xs); color: var(--text-muted); }
     .ham-capability-gap { color: var(--amber); }
-    .ham-decision-meta { font-size: var(--fs-xs); color: var(--text-faint); }
     .ham-decision-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-3) 0 var(--sp-2); }
     .ham-decision-act { padding: var(--sp-1) var(--sp-3); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-pill); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-xs); cursor: pointer; white-space: nowrap; }
     .ham-decision-act:hover, .ham-decision-act:focus-visible { background: var(--panel-strong); outline: none; border-color: var(--line-strong); }
@@ -1288,6 +1285,9 @@
       .ham-head-cols .ham-strip > .ham-seg { grid-column: 1 / -1; grid-row: auto; padding: 0; }
       .ham-head-cols > .ham-row-title { grid-column: 1 / -1; grid-row: auto; }
       .ham-head-cols .ham-head-lead:empty { display: none; }
+      /* A nested pull request's lead cell holds only its provenance icon: here
+         it stands in the free channel instead of taking a line of its own. */
+      .ham-sub .ham-head-cols .ham-head-lead:has(> .ham-prov:only-child) { display: flex; position: absolute; left: -20px; top: 0; width: 12px; height: 0; overflow: visible; clip-path: none; }
       .ham-head-cols > .ham-since { display: none; }
       /* Stacked head: the ask pill is its person icon alone (#17453). */
       .ham-head-cols .ham-badges > .ham-badge-mod.ham-mod-ask > .ham-mod-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

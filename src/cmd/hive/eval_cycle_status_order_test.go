@@ -12,7 +12,7 @@ func TestEvalCyclePublishesStatusBeforeDispatchingKicks(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(src)
-	publish := strings.Index(body, "if !statusPublished {\n\t\tdashSrv.UpdateStatusIfFresh(statusPayload, buildEpoch)\n\t}")
+	publish := strings.Index(body, "statusPublished := dashSrv.UpdateStatusIfFresh(statusPayload, buildEpoch)")
 	if publish < 0 {
 		t.Fatal("final status publish block not found")
 	}
@@ -25,5 +25,14 @@ func TestEvalCyclePublishesStatusBeforeDispatchingKicks(t *testing.T) {
 	}
 	if dispatch < publish {
 		t.Fatalf("kick dispatch occurs before final status publish; /api/status and S8 can be starved by blocking SendKick")
+	}
+	// The digest reads GitHub once per finding: neither the board nor a due
+	// kick waits for it (hivecommons/hive#27873).
+	digest := strings.Index(body, "\n\tadvisoryDigestPass()\n")
+	if digest < 0 {
+		t.Fatal("advisory digest pass not found")
+	}
+	if digest < dispatch {
+		t.Fatal("the advisory digest is built before the kicks are dispatched")
 	}
 }

@@ -11,6 +11,32 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.461.4)
+
+### Fixed
+
+- A worker's report that nothing needs pushing was dropped as soon as CI settled, even when the red checks it named had already failed, because another check was still running at the time. The same pull request was then handed to a second worker. Checks already red at that moment are no longer treated as new ([#27929](https://github.com/hivecommons/hive/issues/27929)).
+
+## 2026-12-29 (v6.461.3)
+
+### Fixed
+
+- A review that asked for changes with only low or info findings could be handed out as rework in the moment before the review aggregate read it, so a head that was then approved got a new commit and lost its reviews and checks; such a request is no longer shown or handed out as a block ([#27886](https://github.com/hivecommons/hive/issues/27886)).
+- No automerge lane, and not the merge relay, merges a change to an `ADOPTERS.md` until a person approves that exact head, whoever wrote it. Only the pass that adds `lgtm` and `approved` looked at this before, so a trusted author's change could land without anybody being asked (hivecommons/hive#27895).
+- A pull request that is out of a merge train because its review is not finished now says so. The log and the board called it a person's merge (hivecommons/hive#27895).
+- A contributor's pull request that every reviewer has approved no longer waits for the governor's next cycle, minutes later, before the merge lane sees the approval (hivecommons/hive#27895).
+- In the simple workflow a forward-merge pull request whose only problem was a red sign-off on a commit it carries was handed to a fix worker again after every rebuild of its branch, although no push can turn that sign-off green; it is no longer offered as rework, and a maintainer's merge is what it asks for ([#27899](https://github.com/hivecommons/hive/issues/27899)).
+
+### Security
+
+- 🔒 **A brokered worker drops its agent's permission prompts only in a task pod it has checked** ([#27906](https://github.com/hivecommons/hive/issues/27906)). `HIVE_CLANKER_AGENT_FULL_ACCESS=1`, which the brokered reviewer and scanner manifests set, was honored by any process that had it and a broker URL. The worker now also requires an in-cluster broker address, a Kubernetes pod, and a pass of the egress probe in that pod; otherwise the prompts stay on and it logs why. On a cluster that does not enforce NetworkPolicy the brokered default agent therefore no longer gets full access. The manifest generator also refuses a `HIVE_BROKER_HTTPS_PROXY` with a path, on which the broker would not start, and the reference now lists the four settings [#27861](https://github.com/hivecommons/hive/pull/27861) added.
+
+## 2026-12-29 (v6.461.2)
+
+### Fixed
+
+- Give the train popover test the lookup its popover now calls (#27908)
+
 ## 2026-12-29 (v6.461.1)
 
 ### Fixed

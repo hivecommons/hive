@@ -953,6 +953,8 @@ func decisionCauseFor(reason string, workflowManual bool) string {
 		return prstage.CauseReviewOff
 	case reason == autoMergeReasonHumanMergePath, reason == autoMergeReasonHumanMergePathEvidence:
 		return prstage.CauseHumanMergePath
+	case reason == autoMergeReasonAdoptersDecision:
+		return prstage.CauseAdoptersDecision
 	case reason == autoMergeReasonHumanMergeRequired:
 		return prstage.CauseHumanMergeRequired
 	case reason == autoMergeReasonIntentUnauthorized, reason == autoMergeReasonIntentEvidence:
