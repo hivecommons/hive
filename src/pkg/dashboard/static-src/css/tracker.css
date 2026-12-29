@@ -1291,8 +1291,7 @@
       .ham-head-cols .ham-head-lead:empty { display: none; }
       /* A nested pull request's lead cell holds only its provenance icon: here
          it stands in the free channel instead of taking a line of its own. */
-      .ham-sub .ham-head-cols .ham-head-lead:has(> .ham-prov:only-child) { display: contents; }
-      .ham-sub .ham-head-lead > .ham-prov { position: absolute; left: -20px; top: 0; }
+      .ham-sub .ham-head-cols .ham-head-lead:has(> .ham-prov:only-child) { display: flex; position: absolute; left: -20px; top: 0; width: 12px; height: 0; overflow: visible; }
       .ham-head-cols > .ham-since { display: none; }
       /* Stacked head: the ask pill is its person icon alone (#17453). */
       .ham-head-cols .ham-badges > .ham-badge-mod.ham-mod-ask > .ham-mod-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

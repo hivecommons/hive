@@ -7,6 +7,7 @@
     .ham-prov::after { content: ''; position: absolute; right: 0; top: 50%; width: 20px; height: 20px; transform: translateY(-50%); }
     .ham-prov:hover, .ham-prov:focus-visible, .ham-prov[aria-expanded="true"] { color: var(--text); }
     .ham-prov:focus-visible { outline: var(--line-width) solid; }
+    .ham-phone-line > .ham-prov, .ham-pr-group .ham-row-head > .ham-prov { align-self: center; }
     /* The slot beside it keeps its 20em floor less the icon, so a narrow lead
        cell does not push the number onto a second line. */
     .ham-head-cols .ham-seg > .ham-prov + .ham-head-main { min-width: min(100% - 20px, 20em); }
