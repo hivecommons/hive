@@ -96,7 +96,7 @@ function page(opts = {}) {
     function dashboardPopulated() { return populated; }
     function sectionToTop(el) { log.tops.push(el.id); el.scrollTop = 0; }
     function sectionAnchorOf(el) { return el.scrollTop > 0 ? { top: el.scrollTop, block: null, off: 0 } : null; }
-    function sectionAnchorRestore(el, place) { log.restored.push([el.id, place.top]); el.scrollTop = Math.min(place.top, el.scrollHeight - el.clientHeight); return el.scrollTop === place.top; }
+    function sectionAnchorRestore(el, place) { log.restored.push([el.id, place.top]); if (el.sticky) return true; el.scrollTop = Math.min(place.top, el.scrollHeight - el.clientHeight); return el.scrollTop === place.top; }
     function dashboardPlaceRows() { return [{ key: 'o/hive#7', off: 12 }]; }
     function hamViewPinPanel() { return null; } function hamViewPinDrop() { log.pinDropped = true; } function hamViewPinCapture() {} function hamViewPinFree() { log.pinFreed = true; }
     function stageTrackerCloseMenu() { log.closed.push('row menu'); } function stageTrackerCloseDecisionPop() { log.closed.push('decision'); }
@@ -316,6 +316,14 @@ test('back to the monitor lets go of its stay-at-the-top, which the menu click h
   p.history.back();
   assert.equal(p.log.pinFreed, true);
   assert.equal(p.$('activity-monitor-section').scrollTop, 240);
+});
+test('a section whose top block is a sticky bar still goes back to its position', async () => {
+  const p = await open({ at: '#section-inbox-section' });
+  const sec = p.$('inbox-section');
+  sec.scrollTop = 240; sec.sticky = true;
+  p.navigate('faq-section'); sec.scrollTop = 0;
+  p.history.back();
+  assert.equal(sec.scrollTop, 240);
 });
 test('after a reload the place is held until the content is there, and the reader ends it', async () => {
   const store = { 'hive.dashboard.oneSectionPlaces': JSON.stringify({ v: 1, places: { 'repos-section': { top: 500 } } }) };

@@ -506,11 +506,18 @@
       if (!sec) return;
       if (!place) { sec.scrollTop = 0; return; }
       if (page === ONE_SECTION_MONITOR) hamViewPinFree();
-      const hold = _oneHold = { page, place, since: performance.now() };
+      const hold = _oneHold = { page, place, since: performance.now(), near: false };
       (function step() {
         if (_oneHold !== hold) return;
         if (sectionReaderScrolledAt() > hold.since) { _oneHold = null; return; }
-        const there = oneSectionPlaceApply(sec, place);
+        // The stored position first, then the block or row that was there. A
+        // block in a bar that sticks to the top is at the same height at any
+        // position, so on its own it would leave the section at its top.
+        if (!hold.near) {
+          sec.scrollTop = place.top;
+          hold.near = Math.abs(sec.scrollTop - place.top) < SECTION_ANCHOR_MIN_DELTA_PX;
+        }
+        const there = oneSectionPlaceApply(sec, place) && hold.near;
         if (dashboardPopulated() && (there || oneSectionAtEnd(sec))) { _oneHold = null; return; }
         requestAnimationFrame(step);
       })();
