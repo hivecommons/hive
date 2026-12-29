@@ -64,7 +64,10 @@ const FLOORS = {
   'dashboard-server': {
     title: 'Dashboard server (dashboard/)',
     floors: {
-      [ALL]: { line: 93, branch: 88 }, // 96.91 / 91.57
+      // Since #28167 the suites load the real server.js and ../bin/copilot-models.mjs,
+      // which the tests reach through a spawned server and so score low here.
+      // The floor follows the measured table: 71.86 / 86.45 on 2026-12-29.
+      [ALL]: { line: 69, branch: 83 }, // 71.86 / 86.45
       'build-snapshot.mjs': { line: 95, branch: 69 }, // 98.35 / 72.22
       // No floor for ../bin/copilot-models.mjs: dashboard-lint.yml does not run on
       // bin/ changes, so a drop there would fail the next unrelated PR instead.
