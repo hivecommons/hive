@@ -62,6 +62,13 @@ func TestHiveUpgradeRefusals(t *testing.T) {
 	}
 }
 
+func TestHiveUpgradeAllowsRootfulPodman(t *testing.T) {
+	v := upgradeVersion()
+	v["deployment"].(map[string]any)["podmanMode"] = "rootful"
+	h := NewHandler(&hiveRestartProvider{version: v}, WithWritesEnabled(true))
+	capPreview(t, h, upgradeOp, map[string]any{})
+}
+
 func TestHiveUpgradeRefusesChangedTarget(t *testing.T) {
 	v := upgradeVersion()
 	p := &hiveRestartProvider{version: v}
