@@ -171,6 +171,9 @@ type clankerLaneClaim struct {
 	// tell that a new commit replaced it. It is kept apart from HeadSHA, which
 	// makes a turn count against the no-progress cap: a review never does.
 	ReviewHeadSHA string `json:"review_head_sha,omitempty"`
+	// ConflictOnly is the conflict reason the claim was granted on when that
+	// was the pull request's only defect (contribute_lane_conflict_reason.go).
+	ConflictOnly string `json:"conflict_only,omitempty"`
 }
 
 // clankerRoleWorkItem is one offerable item on a role's lane, carrying the
@@ -3118,6 +3121,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// hold, ...) is refused with that reason, and an issue a relay is working
 	// from task selection is refused as held, by name. The forge is read here,
 	// before the exclusion lock below is taken.
+	conflictOnly := ""
 	if lane.Kind == clankerLaneIssues {
 		if refusal := s.issueLaneClaimAdmission(r.Context(), role, canonicalRepo, req.Number, laneClaimHolder(username, req.Instance)); refusal != nil {
 			writeIssueLaneClaimRefusal(w, role, canonicalRepo, req.Number, refusal)
@@ -3141,6 +3145,24 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 					"withheld_reason": filterReworkCannotPush, "reason": reason,
 				})
 				return
+			}
+			// The row's conflict may predate the push that resolved it: read
+			// the pull request now, as the relay path does before a hand-out
+			// (hivecommons/hive#28105). A renewal is not a hand-out.
+			own, held := s.clankerLaneClaims().liveClaimForRoleItem(role, canonicalRepo, req.Number)
+			if !held || !strings.EqualFold(own.Holder, laneClaimHolder(username, req.Instance)) {
+				conflictOnly = s.laneConflictOnlyReason(r.Context(), canonicalRepo, req.Number)
+			}
+			if conflictOnly != "" {
+				if head, cleared := s.laneConflictCleared(r.Context(), canonicalRepo, req.Number, conflictOnly); cleared {
+					s.logger.Info("lane: claim refused, the conflict it was offered for is gone", "role", role, "repo", canonicalRepo, "pr", req.Number, "reason", conflictOnly, "head", shortSHA(head))
+					writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
+						"role": role, "repo": canonicalRepo, "number": req.Number,
+						"withheld_reason": laneRefusalConflictCleared,
+						"reason":          "item is withheld from the " + role + " lane: " + laneConflictClearedDetail,
+					})
+					return
+				}
 			}
 		}
 	}
@@ -3281,6 +3303,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	if status == "claimed" && lane.Kind == clankerLaneIssues {
+		claims.noteClaimConflictOnly(role, canonicalRepo, req.Number, holder, conflictOnly)
 		recordLaneRebaseDelivery(canonicalRepo, req.Number, time.Now())
 	}
 	extra := map[string]any{
@@ -3431,6 +3454,10 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 			noWork, reported = s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder), true
 		}
 	}
+	conflictOnly := "" // read before the release drops the claim
+	if own, ok := claims.claimRecord(role, repo, req.Number); ok && strings.EqualFold(own.Holder, holder) {
+		conflictOnly = own.ConflictOnly
+	}
 	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, holder, req.Outcome, req.Reason, req.HeadSHA)
 	if status == "released" && releaseLane.Kind == clankerLaneCadence {
 		// The release ends the turn the claim started
@@ -3449,7 +3476,12 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		"head_sha": strings.TrimSpace(req.HeadSHA),
 	}
 	if status == "released" && !reported {
-		noWork = s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder)
+		if conflictOnly != "" && strings.EqualFold(strings.TrimSpace(req.Outcome), clankerLaneOutcomeNoWorkNeeded) &&
+			s.conflictOnlyTurnAnswered(r.Context(), repo, req.Number, conflictOnly) {
+			noWork = map[string]any{"outcome": clankerLaneOutcomeNoWorkNeeded, "withheld": false, "resolution": laneRefusalConflictCleared}
+		} else {
+			noWork = s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder)
+		}
 	}
 	if noWork != nil {
 		extra["no_work"] = noWork

@@ -1989,6 +1989,13 @@ hive-authored row, since there is no author relay to keep it for.
   reason in words when that login cannot push the branch, and the caller's
   later listings move the row to `withheld` instead of offering it again. A
   relay that cannot push counts the row under `rework_cannot_push`.
+- **A conflict that is already gone.** When a conflict is the row's only
+  defect, the claim reads the pull request on GitHub first, as the relay path
+  does. If the conflict has cleared, the claim is refused `not_in_lane` with
+  `withheld_reason: conflict_cleared`; if GitHub cannot be read or is still
+  computing, the row is handed out. A worker that reports `no_work_needed`
+  because the conflict cleared during its turn leaves no finding, so nobody is
+  asked about it ([#28105](https://github.com/hivecommons/hive/issues/28105)).
 - **Order.** The operator's pin, then [priority items](#priority-items-what-is-handed-out-first) (a counted star, an end-user issue,
   a high-priority label), then age, with pull requests outside merge trains
   offered before train members (see the Merge trains bullet below). Inside
