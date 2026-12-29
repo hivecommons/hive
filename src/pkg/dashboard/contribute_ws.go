@@ -2119,6 +2119,14 @@ type ContributeWSHub struct {
 	// commit after a newer one. Taking the snapshot under this lock means the
 	// last save to commit always carries the newest feed.
 	activitySaveMu sync.Mutex
+	// activitySaves tracks the saveActivity goroutines addActivity still has
+	// in flight, so Close can wait them out. A save writes into the hub's
+	// data directory (MkdirAll plus a temp file); one still running when the
+	// hub goes away races whatever removes that directory — on a live hive a
+	// restart's cleanup, in tests t.TempDir()'s RemoveAll, which fails with
+	// "directory not empty" (the handlers field's concern, for the writes
+	// handler goroutines make).
+	activitySaves sync.WaitGroup
 	// absorbedReconnects counts flaps collapsed by absorbReconnectFlapLocked
 	// (kubestellar/hive#5151), so a contributor bouncing stays countable after its
 	// feed rows stop being written. Guarded by activityMu alongside activity itself.
@@ -2775,7 +2783,13 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict st
 	}
 	h.activityMu.Unlock()
 	if h.asyncActivitySave {
-		go h.saveActivity()
+		// Counted before the spawn so Close's activitySaves.Wait covers this
+		// save even if Close runs the moment after this line.
+		h.activitySaves.Add(1)
+		go func() {
+			defer h.activitySaves.Done()
+			h.saveActivity()
+		}()
 	} else {
 		h.saveActivity()
 	}
@@ -8142,6 +8156,10 @@ func (h *ContributeWSHub) Close() {
 	// Let rework records still waiting on their GitHub push check (#25017)
 	// land before the hub, and its data directory, go away.
 	h.fixPushChecks.Wait()
+	// Same concern for the activity feed: addActivity persists on a fresh
+	// goroutine, and a save still in flight when the hub goes away races
+	// whatever removes the data directory afterwards.
+	h.activitySaves.Wait()
 	h.flushRelayRejected()
 	if h.server != nil {
 		if stopper, ok := h.server.StageExecutor().(interface{ Stop() }); ok {
