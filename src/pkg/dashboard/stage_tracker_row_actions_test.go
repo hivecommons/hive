@@ -1800,7 +1800,7 @@ func TestStageTrackerDelegatePlanDialogIsOneDecision(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
 		`.ham-plan-sentence {`, `.ham-plan-details {`, `.ham-plan-eyebrow, .ham-plan-label {`,
-		`stageTrackerDelegatePlanHtml(view)`, `<details class="ham-plan-details"><summary>Details</summary>`,
+		`stageTrackerDelegatePlanHtml(view)`, `<details class="ham-plan-details" data-keep="decision-plan"><summary>Details</summary>`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html missing preview wiring %q", want)

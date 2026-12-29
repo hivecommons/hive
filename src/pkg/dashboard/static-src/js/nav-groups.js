@@ -196,6 +196,7 @@
       if (item.style && item.style.display === 'none') return false;
       if (item.classList && (
         item.classList.contains('xp-nav-hidden') ||
+        item.classList.contains('one-nav-off') ||
         item.classList.contains('hive-skin-hidden') ||
         item.classList.contains('dashboard-section-hidden')
       )) {

@@ -1,1 +1,0 @@
-- A paused repository's issues are no longer handed to contributor relays, and the review backlog block sweep no longer writes to it: relay selection, webhook re-reads and the sweep now honor the pause ([#27856](https://github.com/hivecommons/hive/issues/27856)).

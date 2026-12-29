@@ -1768,7 +1768,7 @@ later passes it. Its priority class does not count while that lasts, so two
 priority items cannot keep the slot between them; a priority item that has not
 yielded still leads. A new head clears that. The order among
 ready members is one comparator (`preparationTicketLess` in
-`automerge_merge_train_front.go`), the priority class first, then the oldest
+`automerge_merge_train_front.go`), the priority class first, then the one ready longest at its current head, then the oldest
 pull request, then arrival, then the lowest number. The priority class is
 one call site, `mergeTrainPriorityClass`: a pull request that is a priority
 item under `hub.priority_items` (starred by a user whose role counts,
@@ -2560,13 +2560,13 @@ names the pull requests it overlaps with and at which level — each with
 estimate — its position in its train, the members ahead whose merge will
 (`rebase_after`) or may (`may_rebase_after`) force it to rebase, and the
 members behind that its own merge will force to rebase (`forces_rebase_of`). `note` says the same in one
-line: "overlaps #12, #15; position 2 of 3 in merge train v6#12; merging #12
+line: "overlaps #12, #15; in an overlap group of 3 PRs; merging #12
 will require this PR to rebase". The Activity Monitor draws it: a muted chip
-on the PR row (**head train · 2nd of 3**) whose hover is the note, and the
-per-train **PR overlap report** rail with the members in order, their
-heads, the rebases sibling merges caused, the time since the first head, the
-consolidation signal and the merged comparison
-([#26260](https://github.com/hivecommons/hive/issues/26260)).
+on the PR row (**overlap group · 3 PRs**) whose hover is the note
+([#26260](https://github.com/hivecommons/hive/issues/26260)). Which pull
+requests travel together, in what order and on which shared files, is on the
+merge train header only
+([#27841](https://github.com/hivecommons/hive/issues/27841)).
 
 **Measuring a train.** The comparison counts, per pull request, the heads the
 hive has listed for it (`heads`), how many of those followed the merge of a

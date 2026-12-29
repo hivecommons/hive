@@ -44,6 +44,9 @@
     function sectionSizeOn() {
       return typeof document !== 'undefined' && typeof SECTION_SIZED_CLASS !== 'undefined' && document.documentElement.classList.contains(SECTION_SIZED_CLASS);
     }
+    // One section at a time (js/one-section.js): the section on screen fills
+    // the window, so there is no height to drag and no box to remember.
+    function sectionFills() { return typeof oneSectionOn === 'function' && oneSectionOn(); }
     function sectionSizeIds() { return Object.keys(SECTION_SIZE_DEFAULT_PX); }
     // The fixed-size section an element scrolls in, or null when it scrolls
     // with the page (sizing is off, the section is collapsed, or the element
@@ -143,7 +146,7 @@
     // The bar is the section's last child. A section that redraws itself
     // whole (innerHTML) drops it, so it is put back on every child change.
     function sectionResizeEnsure(sec) {
-      if (!sec) return;
+      if (!sec || sectionFills()) return;
       let bar = sec.querySelector(':scope > .' + SECTION_RESIZE_CLASS);
       if (bar && sec.lastElementChild === bar) return;
       if (!bar) {
@@ -490,7 +493,7 @@
     function sectionBoxSave() {
       _sectionBoxSaveTimer = 0;
       // Before the page has its data the boxes are still the remembered ones.
-      if (!_sectionPopulated || !sectionSizeOn()) return;
+      if (!_sectionPopulated || !sectionSizeOn() || sectionFills()) return;
       // A hive that is restarting hides sections it will show again: not a
       // layout to come back to.
       if (typeof hiveWarmingUp === 'function' && hiveWarmingUp()) return;
@@ -571,14 +574,17 @@
       });
       return pending;
     }
+    // Work that waits because its section is not on screen (js/one-section.js)
+    // is not work the page is still doing.
+    function sectionWorkCounts(job) { return !(typeof oneSectionHoldsWork === 'function' && oneSectionHoldsWork(job)); }
     function sectionPopulatedState() {
       const monitor = document.getElementById('activity-monitor-section');
-      const loading = typeof _dashboardBackgroundJobs !== 'undefined' ? Array.from(_dashboardBackgroundJobs.keys()).map(function(k) { return 'load:' + k; }) : [];
-      const drawing = typeof _dashboardRenderJobs !== 'undefined' ? Array.from(_dashboardRenderJobs.keys()).map(function(k) { return 'draw:' + k; }) : [];
+      const loading = typeof _dashboardBackgroundJobs !== 'undefined' ? Array.from(_dashboardBackgroundJobs.values()).filter(sectionWorkCounts).map(function(j) { return 'load:' + j.key; }) : [];
+      const drawing = typeof _dashboardRenderJobs !== 'undefined' ? Array.from(_dashboardRenderJobs.values()).filter(sectionWorkCounts).map(function(j) { return 'draw:' + j.key; }) : [];
       const pending = sectionFirstRoundPending(_sectionFirstRound, loading.concat(drawing));
       return {
         status: !!window._lastStatus,
-        deferredDone: _sectionDeferredDone,
+        deferredDone: _sectionDeferredDone || sectionFills(),
         loading: pending,
         drawing: 0,
         tracker: typeof _stageTrackerSig !== 'undefined' && !!_stageTrackerSig && typeof _stageTracker !== 'undefined' && !!_stageTracker && Array.isArray(_stageTracker.items),
@@ -619,8 +625,8 @@
       document.addEventListener('focusin', focusReveal);
       if (!sectionSizeOn()) return;
       _sectionSizes = sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY));
-      _sectionBoxes = sectionBoxParse(sectionSizeStored(SECTION_BOX_KEY));
-      _sectionBoxNotices = sectionBoxNoticesParse(sectionSizeStored(SECTION_BOX_KEY));
+      _sectionBoxes = sectionFills() ? {} : sectionBoxParse(sectionSizeStored(SECTION_BOX_KEY));
+      _sectionBoxNotices = sectionFills() ? 0 : sectionBoxNoticesParse(sectionSizeStored(SECTION_BOX_KEY));
       const root = document.getElementById('hive-dashboard-root');
       if (!root) return;
       // The order the sections stood in when the page was last seen. A skin
@@ -674,7 +680,7 @@
       // which is how a row inside a fixed-size section is brought into view.
       if (typeof Element !== 'undefined' && Element.prototype.scrollIntoView && !Element.prototype.scrollIntoView._hiveSection) {
         const nativeScrollIntoView = Element.prototype.scrollIntoView;
-        const wrapped = function() { sectionScrollIntended(); return nativeScrollIntoView.apply(this, arguments); };
+        const wrapped = function() { if (typeof oneSectionBringFor === 'function') oneSectionBringFor(this, performance.now() - _focusActedAt < SECTION_INPUT_SCROLL_MS); sectionScrollIntended(); return nativeScrollIntoView.apply(this, arguments); };
         wrapped._hiveSection = true;
         Element.prototype.scrollIntoView = wrapped;
       }

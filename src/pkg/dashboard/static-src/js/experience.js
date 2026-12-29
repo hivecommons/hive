@@ -162,7 +162,7 @@
         item.classList.toggle('xp-nav-hidden', visible.indexOf(navID) < 0 && !_experienceRevealed[navID] && !hiveExperienceSectionPinned(navID));
       }
       var active = document.querySelector('.oc-nav-item.active[data-section]');
-      if (active && active.classList.contains('xp-nav-hidden') && typeof ocNavigate === 'function') {
+      if (active && active.classList.contains('xp-nav-hidden') && typeof ocNavigate === 'function' && !(typeof oneSectionActive === 'function' && oneSectionActive())) {
         var first = visible[0] || 'overview-section';
         if (typeof _afterPaint === 'function') _afterPaint(function () { ocNavigate(first, true); });
         else ocNavigate(first, true);

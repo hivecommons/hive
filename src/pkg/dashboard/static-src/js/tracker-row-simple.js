@@ -199,7 +199,7 @@
     // its reviewer is asked to look again (stage_tracker_simple_grammar.go).
     const STAGE_TRACKER_SIMPLE_SAID = {
       Review: [STAGE_TRACKER_SIMPLE_PASSED, STAGE_TRACKER_SIMPLE_CHANGES, STAGE_TRACKER_SIMPLE_FILED_FOR_HELP, 'fix pushed'],
-      CI: ['re-running a check'], 'PR in progress': [STAGE_TRACKER_SIMPLE_CHANGES, STAGE_TRACKER_SIMPLE_STUCK],
+      CI: ['re-running a check', 'held'], 'PR in progress': [STAGE_TRACKER_SIMPLE_CHANGES, STAGE_TRACKER_SIMPLE_STUCK],
     };
     const STAGE_TRACKER_SIMPLE_PR_SHORT = 'PR';
     // The lit chevron keeps its stage while the hive verifies the row
@@ -289,6 +289,7 @@
     //   PR in progress · changes requested  a maintainer asked for changes
     //   PR · hold, PR · blocked
     //   CI · 13/30
+    //   CI · held             GitHub holds the runs until somebody allows them
     //   CI · re-running a check  the hive re-runs a check that failed
     //   Review · 2/5          the review is running, or has got this far
     //   Review                nothing is counted yet
@@ -417,7 +418,11 @@
       return who ? 'Waiting for ' + who + ': ' + STAGE_TRACKER_SIMPLE_NAMED_WHY + '.' : '';
     }
     // Pure: the lead button's words for the item it acts on.
-    function stageTrackerSimpleApproveWord(subject) {
+    const STAGE_TRACKER_SIMPLE_ALLOW_CI = 'decide:allow-ci';
+    const STAGE_TRACKER_SIMPLE_ALLOW_CI_LABEL = 'Allow CI to run';
+    const STAGE_TRACKER_SIMPLE_ALLOW_CI_TIP = 'GitHub runs the checks of this commit. Nothing is approved or merged.';
+    function stageTrackerSimpleApproveWord(subject, approve) {
+      if (approve === STAGE_TRACKER_SIMPLE_ALLOW_CI) return STAGE_TRACKER_SIMPLE_ALLOW_CI_LABEL;
       return subject && subject.kind === 'pr' ? STAGE_TRACKER_SIMPLE_APPROVE_PR : STAGE_TRACKER_SIMPLE_APPROVE_ISSUE;
     }
     // The security icon of a row that waits for a security sign-off, '' on
@@ -448,7 +453,7 @@
       // owner can do. "Let hive decide" would only repeat the answer.
       if (state.answer) return `${pill}<span class="ham-simple-answer" title="${esc(state.answer)}">${stageTrackerSimpleRefsHtml(stageTrackerSimpleClip(state.answer), subject)}</span>${(state.actions || []).map(a => [a.id, a.label]).map(button).join('')}`;
       const pr = subject && subject.kind === 'pr';
-      const offers = [state.approve && [state.approve, stageTrackerSimpleApproveWord(subject), pr ? STAGE_TRACKER_SIMPLE_APPROVE_PR_TIP : STAGE_TRACKER_SIMPLE_APPROVE_ISSUE_TIP],
+      const offers = [state.approve && [state.approve, stageTrackerSimpleApproveWord(subject, state.approve), state.approve === STAGE_TRACKER_SIMPLE_ALLOW_CI ? STAGE_TRACKER_SIMPLE_ALLOW_CI_TIP : pr ? STAGE_TRACKER_SIMPLE_APPROVE_PR_TIP : STAGE_TRACKER_SIMPLE_APPROVE_ISSUE_TIP],
         !state.no_delegate && [STAGE_TRACKER_SIMPLE_DELEGATE, STAGE_TRACKER_SIMPLE_DELEGATE_LABEL, STAGE_TRACKER_SIMPLE_DELEGATE_TIP]].filter(Boolean);
       return `${pill}${offers.map(button).join('')}`;
     }
@@ -470,12 +475,15 @@
       if (state.outcome && state.outcome.state === 'waiting-for-you' && state.outcome.line) return `<p class="ham-simple-why">${esc(state.outcome.line)}</p>`;
       // The rule asks (a security flag stands) and the head is not ready for
       // its buttons yet: the row still says what is owed.
-      if (state.outcome && state.outcome.state === 'asks' && !state.needs_decision && state.outcome.line) return `<p class="ham-simple-why">Why you: ${esc(state.outcome.line)}</p>`;
+      // Not so for held CI: its button never waits, so without one nothing is
+      // owed yet (hivecommons/hive#27841).
+      if (state.outcome && state.outcome.state === 'asks' && !state.outcome.run_approval && !state.needs_decision && state.outcome.line) return `<p class="ham-simple-why">Why you: ${esc(state.outcome.line)}</p>`;
       if (!state.needs_decision || state.marker || state.answer || !state.why) return '';
       // A row that names somebody else says why it does, then the reason.
       const other = stageTrackerSimpleWaitsFor(state);
       if (other) return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">${esc(stageTrackerSimpleWaitsWhy(other))} ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`;
-      return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">Why you: ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`;
+      return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">Why you: ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`
+        + (state.facts ? `<p class="ham-simple-why">${esc(state.facts)}</p>` : '');
     }
     function stageTrackerSimpleStripHtml(state, words, key, open, work) {
       const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
@@ -580,15 +588,20 @@
     // group (tracker-preparation.js). size, front and place come from one list
     // of the members the train has now, so the header counts the places the
     // rows show and names the one marked 1st. place is 1-based, 0 unknown.
+    // The header is keyed by the train's own repository and base: the first
+    // row is often an issue, which has no base (hivecommons/hive#27841).
     function stageTrackerSimpleTrain(item, stages) {
       const rt = stageTrackerRowTrain(item);
-      if (rt) return { key: stageTrackerTrainKey(item), size: Number(rt.mt.size) || 0, front: Number((rt.mt.members || [])[0] || rt.mt.front) || 0, place: Number(rt.mt.position) || 0 };
+      if (rt) return { key: stageTrackerTrainKey(item), size: Number(rt.mt.size) || 0, front: Number((rt.mt.members || [])[0] || rt.mt.front) || 0, place: Number(rt.mt.position) || 0,
+        repo: item.repo, base: '', train: String(rt.mt.id || '') };
       const info = stageTrackerPreparationRowInfo(item, stages);
       if (!info) return { key: '', size: 0, front: 0, place: 0 };
       // Tickets that expired or whose PR closed are not in group.members; one
       // whose PR this payload does not carry has no row to be counted with.
-      const riders = _stageTrackerPreparationInline[info.groupIndex].members.filter(m => m.row);
-      return { key: 'preparation:' + info.groupIndex, size: riders.length, front: Number(riders[0].ticket.number), place: riders.indexOf(info.members[0]) + 1 };
+      const group = _stageTrackerPreparationInline[info.groupIndex];
+      const riders = group.members.filter(m => m.row);
+      return { key: 'preparation:' + info.groupIndex, size: riders.length, front: Number(riders[0].ticket.number), place: riders.indexOf(info.members[0]) + 1,
+        repo: group.queue.repo, base: group.queue.base_ref, train: '', next: stageTrackerTrainFrontWords(riders, 'front ') };
     }
     // Rows with one header line above each run of train members. rowOf draws
     // entry i; its third argument is the rail class for a member.
@@ -606,11 +619,11 @@
           // The header always names how the train merges
           // (stageTrackerMergeTrainHead, hivecommons/hive#27656).
           const it = e && e.group ? e.item : e;
-          const more = stageTrackerSimpleSlotWaiters(entries, trains, it);
-          const rest = t.size + ' PRs · front #' + t.front + (more ? ' · ' + more + ' more waiting for a refresh slot' : '');
+          const more = stageTrackerSimpleSlotWaiters(entries, trains, { repo: it && it.repo, base_ref: t.base || it && it.base_ref });
+          const rest = t.size + ' PRs' + (t.next || ' · front #' + t.front) + (more ? ' · ' + more + ' more waiting for a refresh slot' : '');
           const icon = stageTrackerTrainIconHtml('ham-train-icon');
           const pill = typeof stageTrackerMergeTrainHead === 'function'
-            ? stageTrackerMergeTrainPillHtml(stageTrackerMergeTrainHead(it && it.repo, it && it.base_ref, rest), icon)
+            ? stageTrackerMergeTrainPillHtml(stageTrackerMergeTrainHead(t.repo, t.base || stageTrackerTrainBase(it, t.train), rest, t.train), icon)
             : `<span class="ham-train-chip">${icon} ${esc('Merge train · ' + rest)}</span>`;
           out.push({ key: 'simple-train:' + t.key + ':' + runs[t.key], html: `<div class="ham-train-head" role="row">${pill}</div>` });
         }
@@ -624,7 +637,7 @@
     // or the issue itself when the question is its own (simple.own).
     // null when the click did not come from a row that asks for a decision,
     // so the Detailed view's own mapping stands.
-    const STAGE_TRACKER_SIMPLE_VERBS = ['decide:approve', 'decide:direction', 'decide:queue-merge', 'decide:merge-now', 'decide:delegate', 'gate:confirm-sentinel'];
+    const STAGE_TRACKER_SIMPLE_VERBS = ['decide:approve', 'decide:direction', 'decide:queue-merge', 'decide:merge-now', 'decide:delegate', 'decide:allow-ci', 'gate:confirm-sentinel'];
     function stageTrackerSimpleActionItems(items, id) {
       if (STAGE_TRACKER_SIMPLE_VERBS.indexOf(id) < 0 || !items.length || !stageTrackerSimpleOn()) return null;
       const rows = _stageTracker && _stageTracker.items;

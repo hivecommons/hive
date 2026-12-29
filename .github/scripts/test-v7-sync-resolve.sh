@@ -677,6 +677,24 @@ EOF
     || { echo "the drifted refusal recommends the V7_KEEP remedy"; cat "$WORK/superseded.err"; return 1; }
 }
 
+# The sync scripts name Crux but belong to v6: v7 must get v6's copy, content
+# and mode, not a mix that keeps v7's side of the conflict hunks.
+case_sync_scripts_take_v6() {
+  new_repo "$WORK/sync-scripts" && cd "$WORK/sync-scripts"
+  local path files=(.github/scripts/v7-sync-resolve.sh .github/scripts/test-v7-sync-resolve.sh)
+  git checkout -q v7
+  for path in "${files[@]}"; do echo '# crux: stale v7 copy' > "$path"; done
+  git add -A && git commit -qm "v7 has stale sync scripts"
+  git checkout -q v6
+  for path in "${files[@]}"; do echo '# crux: v6 copy' > "$path"; chmod +x "$path"; done
+  git add -A && git commit -qm "v6 updates the sync scripts"
+  git checkout -q v7
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER" || return 1
+  git diff --cached --exit-code v6 -- "${files[@]}" \
+    || { echo "v7 did not get v6's sync scripts"; return 1; }
+}
+
 # The stale-pin diagnostic (#24038): v6 added Crux API the external pin
 # lacks, so the post-resolve build fails on undefined Crux symbols. The
 # diagnostic must name the symbols, the v6 src/crux commits since the pinned
@@ -1398,6 +1416,7 @@ expect changelog-fragments-kept ok case_changelog_fragments_kept
 expect v7-owned-conflict-kept ok case_v7_owned_conflict_kept
 expect unknown-go-adaptation-refused ok case_unknown_go_adaptation_refused
 expect superseded-stopgap-takes-v6 ok case_superseded_stopgap_takes_v6
+expect sync-scripts-take-v6 ok case_sync_scripts_take_v6
 expect stale-pin-diagnosed ok case_stale_pin_diagnosed
 expect stale-pin-other-failure-refused ok case_stale_pin_other_failure_refused
 expect stale-pin-unmapped-fallback ok case_stale_pin_unmapped_fallback

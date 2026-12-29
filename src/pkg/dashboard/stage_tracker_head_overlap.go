@@ -304,8 +304,8 @@ func stageTrackerHeadOverlapNumbers(numbers []int) string {
 	return out
 }
 
-// stageTrackerHeadOverlapNote is the row's one line: who it overlaps, its
-// place in the train, and what a merge ahead of it or its own merge costs.
+// stageTrackerHeadOverlapNote is the row's one line: who it overlaps, the
+// size of its overlap group, and what a merge ahead of it or its own merge costs.
 func stageTrackerHeadOverlapNote(o *StageTrackerHeadOverlap) string {
 	if o == nil || len(o.With) == 0 {
 		return "no open pull request changes the same files"
@@ -316,7 +316,7 @@ func stageTrackerHeadOverlapNote(o *StageTrackerHeadOverlap) string {
 	}
 	parts := []string{"overlaps " + stageTrackerHeadOverlapNumbers(with)}
 	if o.Train != nil {
-		seat := "position " + strconv.Itoa(o.Train.Position) + " of " + strconv.Itoa(o.Train.Size) + " in merge train " + o.Train.ID
+		seat := "in an overlap group of " + strconv.Itoa(o.Train.Size) + " PRs"
 		if o.Train.ConsolidationCandidate {
 			seat += " (consolidation candidate)"
 		}
