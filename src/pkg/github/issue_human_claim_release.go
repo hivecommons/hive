@@ -54,6 +54,9 @@ func PersonClaimReleasedComment(login string, claimedAt time.Time) string {
 		strings.TrimPrefix(strings.TrimSpace(login), "@"), claimedAt.UTC().Format(personClaimReleasedTimeLayout))
 }
 
+// personClaimReleasedMarkerPrefix opens both markers of a release notice.
+const personClaimReleasedMarkerPrefix = "<!-- hive:person-claim-released"
+
 // personClaimReleasedDraftMarker opens the hidden line of a release for idle
 // drafts; their numbers follow it, comma separated. The pre-create cover checks
 // (bin/gh-wrapper.sh, bin/hive-pr-cover-gh.sh) read it: such a draft is where
@@ -109,6 +112,9 @@ func (c *Client) WithdrawPersonClaimNoting(ctx context.Context, repo string, num
 		return ErrNoGitHubClient
 	}
 	c.ForgetHumanClaim(repo, number)
+	if notice != "" && !strings.HasPrefix(notice, personClaimReleasedMarkerPrefix) {
+		return fmt.Errorf("the release notice for %s#%d carries no marker; not posting it", repo, number)
+	}
 	login = strings.TrimSpace(login)
 	if login == "" {
 		return nil
