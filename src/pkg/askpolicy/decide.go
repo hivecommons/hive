@@ -119,6 +119,8 @@ func (s Settings) decidePR(f Facts) *Ask {
 		// Ahead of the outside-contributor ask: the owner answers the
 		// question first, whoever wrote the pull request.
 		return &Ask{Kind: AskIssueChoice, Reason: question}
+	case f.OwnerApproved:
+		return nil
 	case f.Untrusted():
 		return &Ask{Kind: AskPRUntrustedAuthor, Reason: reasonUntrusted}
 	case fixPushed && (!s.DismissStaleChangeRequest || !f.RequestedChangesChecked):

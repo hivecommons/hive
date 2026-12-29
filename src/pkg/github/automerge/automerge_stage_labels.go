@@ -2537,11 +2537,11 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
 				}
 				c.withdrawNudge(ctx, store, key, obs)
-			} else if verdict.Stage == stagelabels.NeedsAuthor && hadPrev && prevRec.Stage == stagelabels.ReviewPending {
-				// A kept task whose PR moved on to 071 ends too: the check
-				// finished and the author owes work. A move straight from
-				// 072 to 071 still reports nothing — the author owes the
-				// work and the nudge stays.
+			} else if verdict.Stage == stagelabels.NeedsAuthor && hadPrev && (prevRec.Stage == stagelabels.ReviewPending || prevRec.Stage == stagelabels.Reviewed) {
+				// A kept task whose PR moved on to 071 ends too, from 050 or
+				// from 060: the check finished and the author owes work. A
+				// move straight from 072 to 071 still reports nothing — the
+				// author owes the work and the nudge stays.
 				c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
 			}
 			// A flag on the record only; the stage written below is unchanged.

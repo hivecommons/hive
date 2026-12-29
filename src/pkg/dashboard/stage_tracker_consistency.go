@@ -9,6 +9,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -253,11 +254,16 @@ type StageTrackerSimple struct {
 	// is when that wait ends on its own, where the row names a time, and
 	// WaitOverdue says the time passed with the row still waiting.
 	Wait string `json:"wait,omitempty"`
-	// Claim is set on a claimed issue nobody is seen working on: "waiting"
-	// (handed out, no worker yet) or "releasing" (the hive is taking the claim
-	// back; the row then stands at Actionable). Empty on a claim with a sign
-	// of live work (stage_tracker_claim_live.go).
-	Claim       string                     `json:"claim,omitempty"`
+	// Claim is set on a claimed issue with nothing to show: "waiting" (handed
+	// out, no worker yet), "starting" (its worker's session is alive), "quiet"
+	// (the same, silent for a while) or "releasing" (the hive is taking the
+	// claim back; the row then stands at Actionable). Empty on a claim with a
+	// sign of work (stage_tracker_claim_live.go).
+	Claim string `json:"claim,omitempty"`
+	// Word is the one word a row at "PR in progress" carries, and Owed what
+	// the pull request still owes, for the hover (stage_tracker_pr_word.go).
+	Word        string                     `json:"word,omitempty"`
+	Owed        string                     `json:"owed,omitempty"`
 	WaitUntil   *time.Time                 `json:"wait_until,omitempty"`
 	WaitOverdue bool                       `json:"wait_overdue,omitempty"`
 	Answer      string                     `json:"answer,omitempty"`
@@ -265,6 +271,9 @@ type StageTrackerSimple struct {
 	// nextStep is set on a decision the early-stage rule asks for
 	// (stage_tracker_next_step.go).
 	nextStep *trackerNextStep
+	// ruleAsk is the one rule's sentence on a row only the rule made ask
+	// (stage_tracker_rule_ask.go).
+	ruleAsk string
 	// reviewAsks is true when the review's own verdict left the decision to a
 	// person, whatever Fact reads (stageTrackerReviewVocabulary).
 	reviewAsks bool
@@ -331,6 +340,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	if s != nil && s.deps != nil {
 		swarm.selfLogins, _ = reviewDeciderLoginsFor(s.deps.Config)
 	}
+	ruleOn, ruleSettings := s.oneRuleMode() != config.OneRuleModeOff, s.oneRuleSettings()
 	conflicts, held := make([][]string, len(resp.Items)), make([]bool, len(resp.Items))
 	for i := range resp.Items {
 		it := &resp.Items[i]
@@ -338,9 +348,12 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
 		stageTrackerApplyNoProgress(it, &simple)
+		if ruleOn {
+			stageTrackerDrawRuleAsk(*it, &simple, ruleSettings)
+		}
 		if simple.nextStep != nil {
 			it.DecisionNeeded = decisionForNextStep(*it, simple)
-		} else if simple.NeedsDecision && !stageTrackerOffersDecision(it.DecisionNeeded) {
+		} else if simple.NeedsDecision && (!stageTrackerOffersDecision(it.DecisionNeeded) || simple.ruleAsk != "" && !stageTrackerOffersDelegate(it.DecisionNeeded)) {
 			if stageTrackerSupersededAsks(*it) {
 				it.DecisionNeeded = decisionForSuperseded(*it, false)
 			} else {
@@ -350,6 +363,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		if simple.NeedsDecision {
 			simple.SendBack = simple.nextStep == nil && simple.Answer == "" && stageTrackerOffersDirection(it.DecisionNeeded)
 			simple.NoDelegate = !stageTrackerOffersDelegate(it.DecisionNeeded)
+			stageTrackerNoEarlyApproval(*it, &simple)
 			// A row with an answer asks its own question (a superseded PR's
 			// close), not the review's, so it waits for nobody in particular.
 			if simple.Answer == "" {
@@ -428,8 +442,9 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		conflicts[i] = append(conflicts[i], rules...)
 	}
 	for i := range resp.Items {
-		stageTrackerSettleClaimed(&resp.Items[i])
+		stageTrackerSettleClaimed(&resp.Items[i], now)
 	}
+	stageTrackerSettlePRWords(resp.Items)
 	for i, rules := range conflicts {
 		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
 			rules = append(rules, rule)
@@ -646,14 +661,12 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		blocker = it.MergeBlocker.Kind
 	}
 	var reasons []string
-	waitsOnConflict := false
 	if g := it.HumanGate; g != nil {
 		reasons = g.Reasons
-		waitsOnConflict = g.WaitingOn != nil && g.WaitingOn.Kind == gateWaitConflict
 	}
 
 	ciAllPassed := ci.State == "unknown" && ci.ChecksTotal > 0 && ci.ChecksPassed >= ci.ChecksTotal && ci.ChecksFailed == 0
-	conflict := pr && (it.baseConflict || waitsOnConflict || blocker == mergeBlockerConflict || slices.Contains(it.Modifiers, modNeedsRebase))
+	conflict := stageTrackerBaseConflict(it)
 	pushed := slices.Contains(simpleCodePushed, code.State) || stageTrackerPushPending(it)
 	worked := it.LiveHolder != nil || slices.Contains(simpleCodeWorked, code.State)
 	// Without a known required set the row's CI state stays "unknown" beside a
@@ -972,7 +985,7 @@ func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocke
 	if question != "" || it.workerFinding != "" {
 		return true
 	}
-	if d := it.Decided; d != nil && !d.HumanMerges && (d.Effect == decidedEffectPending || d.Effect == decidedEffectDeferred || (d.Effect == decidedEffectLanded && !it.WaitingOnYou)) {
+	if stageTrackerDecisionTaken(it) {
 		return false
 	}
 	if stageTrackerFinishedParent(it) {

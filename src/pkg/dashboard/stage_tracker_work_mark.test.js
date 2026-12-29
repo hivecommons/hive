@@ -626,9 +626,11 @@ test('Simple: a moving row is not dimmed, a draft shows its checks, and the hove
   const next = 'the hive takes it over in 10m if nothing is pushed';
   const work = { active: false, idle: 'nobody', waiting_for: 'the author (sam) to push', next, moving: 'checks are running on this head' };
   for (const outcome of [undefined, { state: 'moving', line: 'moving' }]) {
-    const item = Object.assign({}, PR, { modifiers: ['draft'], simple: { stage: 'PR in progress', fact: 'draft', checks: '90/95', outcome }, work });
+    const item = Object.assign({}, PR, { modifiers: ['draft'], simple: { stage: 'PR in progress', fact: 'draft', word: 'draft', checks: '90/95', outcome }, work });
     const moving = lit(views.Simple(item));
     assert.equal(textOf(moving), 'PR in progress · 90/95');
+    const conflicted = Object.assign({}, item, { simple: Object.assign({}, item.simple, { word: 'conflicts' }) });
+    assert.equal(textOf(lit(views.Simple(conflicted))), 'PR in progress · conflicts', 'the count stands in for "draft" only');
     assert.ok(moving.includes('ham-work-moving') && !moving.includes('ham-work-waiting'), moving);
     assert.equal(ctx.stageTrackerWorkLine(item, NOW), 'Moving: checks are running on this head. Draft. Waiting for the author (sam) to push. The hive takes it over in 10m if nothing is pushed.');
     assert.ok(moving.includes('aria-label="Moving: checks'), moving);
@@ -638,5 +640,46 @@ test('Simple: a moving row is not dimmed, a draft shows its checks, and the hove
   assert.equal(ctx.stageTrackerWorkLine(pushed, NOW), 'Moving: pushed 5m ago. Waiting for a worker: no one is working on this.');
   const held = Object.assign({}, PR, { modifiers: ['draft'], work: { active: true, kind: 'clanker', login: 'sam', next } });
   assert.equal(ctx.stageTrackerWorkLine(held, NOW), 'Working on it now: sam (clanker). The hive takes it over in 10m if nothing is pushed.');
+  // Later tests draw rows without the quiet label.
+  ctx.stageTrackerQuietLabel = undefined;
 });
 
+test('Simple: a claim whose worker is connected but has shown nothing says so, with its face', () => {
+  const claimant = { kind: 'clanker', login: 'sam', source: 'claim-ledger', since: ago(0) };
+  const why = 'Held by sam. Last visible output: none yet. The hive takes it back at 02:12 UTC unless more appears.';
+  for (const claim of ['starting', 'quiet']) for (const outcome of [undefined, { state: 'moving', line: why }]) {
+    const html = lit(views.Simple(Object.assign({}, CLAIMED, { claimant, simple: { stage: 'Claimed', claim, why, outcome } })));
+    assert.equal(textOf(html), 'Claimed · ' + claim);
+    assert.ok(hoverOf(html).includes(why) && html.includes('ham-claim-who'), html);
+  }
+});
+test('Simple: PR in progress always says why, bright or dimmed, and its hover says the rest in one line', () => {
+  const busy = { active: true, kind: 'clanker', login: 'sam' }, idle = { active: false };
+  for (const outcome of [undefined, { state: 'moving', line: 'Waiting: a fix is owed' }]) {
+    for (const word of ['fix owed', 'draft', 'conflicts', 'waiting']) {
+      const html = lit(views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'PR in progress', word, owed: 'Red: build-go.', wait: 'offered to a worker', outcome } })));
+      assert.equal(textOf(html), 'PR in progress · ' + word);
+      assert.equal(hoverOf(html)[1], 'Red: build-go. Offered to a worker.');
+      assert.ok(html.includes('ham-work-waiting'), html);
+    }
+    const bright = lit(views.Simple(Object.assign({}, PR, { work: busy, simple: { stage: 'PR in progress', word: 'fixing', owed: 'Red: build-go.', outcome } })));
+    assert.equal(textOf(bright), 'PR in progress · fixing');
+    assert.equal(hoverOf(bright)[1], 'Red: build-go. Working on it now: sam (clanker).');
+    assert.ok(bright.includes('ham-work-working') && bright.includes('ham-claim-who'), bright);
+  }
+  const held = Object.assign({}, PR, { work: idle, simple: { stage: 'PR in progress', marker: 'hold', fact: 'hold', outcome: { state: 'held' } } });
+  assert.equal(simpleWords(held), 'PR · hold');
+});
+
+test('the quiet chevron says the same words from the same fields, one word at most', () => {
+  const quiet = vm.createContext({});
+  vm.runInContext(/const STAGE_TRACKER_QUIET_WORDS = [^;]*;/.exec(src('tracker-health'))[0] + /function stageTrackerQuietLabel\([^]*?\n    \}/.exec(src('tracker-health'))[0], quiet);
+  const says = state => quiet.stageTrackerQuietLabel(Object.assign({ outcome: { state: 'moving' } }, state)).words;
+  for (const claim of ['waiting', 'starting', 'quiet']) assert.equal(says({ stage: 'Claimed', claim }), 'Claimed · ' + claim);
+  assert.equal(says({ stage: 'Claimed' }), 'Claimed');
+  for (const word of ['fixing', 'conflicts', 'draft', 'fix owed', 'waiting']) assert.equal(says({ stage: 'PR in progress', word, fact: 'red' }), 'PR in progress · ' + word);
+  assert.equal(says({ stage: 'PR in progress', word: 'surprise' }), 'PR in progress', 'only words of the vocabulary');
+  assert.equal(says({ stage: 'PR in progress', word: 'fix owed', marker: 'hold' }), 'PR in progress · hold');
+  assert.equal(says({ stage: 'PR in progress', word: 'fix owed', checking: true }), 'PR in progress · checking');
+  assert.equal(says({ stage: 'Review', outcome: { state: 'asks' } }), 'Review · passed');
+});
