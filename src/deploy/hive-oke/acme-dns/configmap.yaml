@@ -1,8 +1,9 @@
 # Authoritative-only Knot DNS for the delegated zone acme.hive.hivecommons.dev.
 # Knot never recurses (it has no resolver), refuses names outside the zone and
-# refuses zone transfers (no transfer ACL). Dynamic updates: TSIG key
-# `acme-dns-tsig` only, TXT only, and only on the three challenge names that the
-# `_acme-challenge` CNAMEs in README.md point at.
+# refuses zone transfers (no transfer ACL). Dynamic updates: TSIG only, TXT
+# only, with two keys. `acme-dns-tsig` (hub) may write the three challenge names
+# that the `_acme-challenge` CNAMEs in README.md point at;
+# `acme-dns-tsig-lke` (LKE cluster) may write `lke-hive` only.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -42,8 +43,9 @@ data:
         # Relative names: Knot appends the zone name, so these are exactly
         # hive., lke-hive. and dibs.acme.hive.hivecommons.dev.
         update-owner-name: [ hive, lke-hive, dibs ]
-      # The LKE cluster has its own key, good for its one challenge name only:
-      # it cannot be used to obtain a certificate for the hub's names.
+      # The LKE cluster has its own key, good for its one challenge name only.
+      # That name validates *.lke.hive.hivecommons.dev, which the hub's
+      # certificate also covers (README.md, "Design notes").
       - id: acme-update-lke
         key: acme-dns-tsig-lke
         action: update
