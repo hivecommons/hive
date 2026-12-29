@@ -46,7 +46,7 @@ func (b *boot) verifyRotatedGitHubToken(ctx context.Context, token string) (stri
 
 // applyRotatedGitHubToken puts a verified, persisted PAT into service.
 func (b *boot) applyRotatedGitHubToken(token string) {
-	b.applyRotatedGitHubTokenWith(token, defaultBootWatchersDeps().refreshAgentTokens)
+	b.applyRotatedGitHubTokenWith(token, defaultBootWatchersDeps(b.logger).refreshAgentTokens)
 }
 
 // applyRotatedGitHubTokenWith builds a fully configured PAT client and adopts

@@ -2264,7 +2264,7 @@ func (b *boot) appBotUserIDResolver() func() int64 {
 // bootAgents constructs the agent manager and everything that hangs off it
 // before any agent launches: shutdown archive hook, resolvers, token and
 // credential loops, the agent-facing GitHub request relays, and mint.
-func (b *boot) bootAgents() { b.bootAgentsWith(defaultBootAgentsDeps()) }
+func (b *boot) bootAgents() { b.bootAgentsWith(defaultBootAgentsDeps(b.logger)) }
 
 // bootAgentsWith is bootAgents with its long-lived effects injected; see
 // bootAgentsDeps. The request relays are armed AFTER every setter on the
@@ -3414,7 +3414,7 @@ func (b *boot) bootStores() {
 // bootCollectors starts the token, metrics, fleet-stats, activity and
 // repo-cost collectors, defines refreshDashboard, and restores the cached
 // actionable result into b.lastActionable.
-func (b *boot) bootCollectors() { b.bootCollectorsWith(defaultBootCollectorsDeps()) }
+func (b *boot) bootCollectors() { b.bootCollectorsWith(defaultBootCollectorsDeps(b.logger)) }
 
 // bootCollectorsWith is bootCollectors with its goroutines, PVC persistence,
 // and GitHub lookups injected; see bootCollectorsDeps.
@@ -3647,7 +3647,7 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 // bootKnowledge builds the knowledge API, connects vaults, git and document
 // sources, starts the bead synthesizer, promotion scheduler and graph store,
 // loads nous state, and resumes or parks the brainstorm inception.
-func (b *boot) bootKnowledge() { b.bootKnowledgeWith(defaultBootKnowledgeDeps()) }
+func (b *boot) bootKnowledge() { b.bootKnowledgeWith(defaultBootKnowledgeDeps(b.logger)) }
 
 // bootKnowledgeWith is bootKnowledge with its disk and goroutine effects
 // injected; see bootKnowledgeDeps.
@@ -4230,7 +4230,7 @@ func (b *boot) bootDashboardAPI() {
 		default:
 		}
 	})
-	b.bootDashboardAPIWith(defaultBootDashboardAPIDeps())
+	b.bootDashboardAPIWith(defaultBootDashboardAPIDeps(b.logger))
 }
 
 // bootDashboardAPIWith is bootDashboardAPI with its long-lived effects
@@ -4634,7 +4634,7 @@ func (b *boot) bootPoliciesWith(deps bootPoliciesDeps) {
 // pause persistence, the prompt and audit sinks, compiles the operator's
 // hooks, installs the hook emitters, registers GHE hosts with the proxy
 // allowlist and sets the dashboard's auth providers.
-func (b *boot) bootWatchers() { b.bootWatchersWith(defaultBootWatchersDeps()) }
+func (b *boot) bootWatchers() { b.bootWatchersWith(defaultBootWatchersDeps(b.logger)) }
 
 func syncForgeCredentialEnv(cfg *config.Config) {
 	cruxconfig.AddExtraCredentialEnvVars(slices.Concat(

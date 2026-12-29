@@ -253,16 +253,65 @@ func (p *mergeTrainPlan) noteTrainPRMember(pr *gh.PullRequest) {
 	p.trainPRMembers[pr.GetNumber()] = pr
 }
 
-// trainPRBaseMovedByChangelog reports whether the base moved since the train
-// was built only by release-note commits, which change nothing its checks
-// tested: the rule the lanes' current-base gate applies to one pull request
-// (behindOnlyByChangelog). A failed read answers false, and the train is
-// rebuilt.
-func (c *Engine) trainPRBaseMovedByChangelog(ctx context.Context, plan *mergeTrainPlan, s *trainPRSession) bool {
+// trainPRBaseMoveHarmless reports whether everything the base gained since
+// the train was built leaves its checks valid, by the rules the lanes'
+// current-base gate applies to one pull request (currentBaseGate): the move
+// is release notes only, or auto_merge.merge_train.skip_disjoint_refresh is
+// on and the move touches no file the train changes and no build or
+// dependency file. Without the second rule every unrelated merge threw the
+// train away, and on a base other writers also merge into none ever landed
+// (hivecommons/hive#28243). A failed read is "no".
+func (c *Engine) trainPRBaseMoveHarmless(ctx context.Context, plan *mergeTrainPlan, s *trainPRSession, pr *gh.PullRequest) bool {
 	cmp, _, err := c.gh.Repositories.CompareCommits(hgithub.WithRESTCaller(ctx, "hive:train_pull_request_base"), plan.owner, plan.repo, s.Base, s.HeadSHA, nil)
 	if err != nil {
 		c.debug("train pull request: could not compare the moved base", "repo", plan.displayRepo, "base", s.Base, "pr", s.Number, "error", err)
 		return false
 	}
-	return c.behindOnlyByChangelog(ctx, plan.owner, plan.repo, s.Base, cmp)
+	reason := ""
+	switch {
+	case c.behindOnlyByChangelog(ctx, plan.owner, plan.repo, s.Base, cmp):
+		reason = currentBaseChangelogOnlyReason
+	case c.behindOnlyByDisjointBaseDelta(ctx, plan.owner, plan.repo, s.Base, cmp, pr):
+		reason = currentBaseDisjointOnlyReason
+	default:
+		return false
+	}
+	c.info("train pull request: the base moved and the train stays open", "repo", plan.displayRepo, "base", s.Base, "pr", s.Number, "behind_by", cmp.GetBehindBy(), "reason", reason)
+	return true
+}
+
+// trainPRLandsBeside reports whether pr, which is not in the open train s,
+// may merge on its own while s is under test: its merge would be a base move
+// trainPRBaseMoveHarmless accepts. It needs the same switch and shares no
+// file with any member. A head that skipped its refresh for a train pull
+// request was not tested on this base and waits. Anything unread is "no".
+func (c *Engine) trainPRLandsBeside(ctx context.Context, plan *mergeTrainPlan, owner, repo string, s *trainPRSession, pr *gh.PullRequest) bool {
+	number := pr.GetNumber()
+	if number == s.Number || (plan != nil && plan.trainPRBypassed[number]) || !c.disjointBaseMoveAllowed(owner, repo, pr) {
+		return false
+	}
+	theirs := map[string]bool{}
+	for _, m := range s.Members {
+		if m.PR == number {
+			return false
+		}
+		entry, err := c.mergeTrainHeadFiles(ctx, owner, repo, m.PR, m.Head)
+		if err != nil || entry.truncated || len(entry.files) == 0 {
+			return false
+		}
+		for _, name := range entry.files {
+			theirs[name] = true
+		}
+	}
+	own, err := c.mergeTrainHeadFiles(ctx, owner, repo, number, pr.GetHead().GetSHA())
+	if err != nil || own.truncated || len(own.files) == 0 {
+		return false
+	}
+	for _, name := range own.files {
+		if theirs[name] || isBuildOrDependencyPath(name) {
+			return false
+		}
+	}
+	c.info("train pull request: a pull request that shares no file with the open train merges beside it", "repo", owner+"/"+repo, "base", s.Base, "pr", number, "train_pr", s.Number)
+	return true
 }

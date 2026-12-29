@@ -313,7 +313,8 @@ func RunClaudeTurn(args []string, stdout, stderr io.Writer) int {
 
 // StartPermissionsWatcher runs the agent home-directory permissions watcher
 // for the life of the process. It is agent.StartPermissionsWatcher; the
-// host starts it as a goroutine.
+// host starts it under its named panic guard (cmd/hive's spawnBackgroundLoop,
+// #28086), so a panic in the watcher is attributed to its name.
 func StartPermissionsWatcher(logger *slog.Logger) {
 	agent.StartPermissionsWatcher(logger)
 }
