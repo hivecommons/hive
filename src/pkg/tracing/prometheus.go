@@ -31,7 +31,7 @@ import (
 
 const (
 	metricsEnabledEnv = "HIVE_METRICS_ENABLED"
-	metricsTokenEnv   = "HIVE_METRICS_TOKEN"
+	metricsTokenEnv   = "HIVE_METRICS_TOKEN" // #nosec G101 -- env var name, not a credential
 
 	// PrometheusContentType is the Content-Type of the text exposition format.
 	PrometheusContentType = "text/plain; version=0.0.4; charset=utf-8"
