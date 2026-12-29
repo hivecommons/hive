@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"sync"
 	"testing"
@@ -145,7 +145,7 @@ func (c *Config) refuseSaveIfChangedLocked() error {
 	}
 	if last, ok := c.disk.warned[path]; !ok || last != onDisk {
 		c.disk.warned[path] = onDisk
-		log.Printf("[config] config persist skipped: %s changed on disk since the last load or save; reloading it instead of overwriting the edit", path)
+		slog.Default().Warn(fmt.Sprintf("[config] config persist skipped: %s changed on disk since the last load or save; reloading it instead of overwriting the edit", path))
 	}
 	notifyExternalChange(path)
 	return ErrConfigChangedOnDisk
