@@ -191,17 +191,19 @@ func TestConsentTransientThenConfirmed(t *testing.T) {
 	eventually(t, "consent error", func() bool { got, _ := m.Get(mt.ID); return got.ConsentError != "" })
 	// Each line is a chance to retry, but a line that lands inside the retry
 	// spacing (ConsentRetry, 1ms in this harness) after the failed attempt is
-	// spaced out and dropped: keep offering lines until the notice lands, as
-	// TestConsentTransientFailuresBounded does, instead of betting on one.
+	// spaced out and dropped: offer another line on every poll until the notice
+	// lands, instead of betting on one.
 	ch := q.stream("q1")
-	for i := 0; i < 20; i++ {
-		ch <- Event{Type: EventSegment, Speaker: &Person{Name: "Ana"}, Text: "hello", Final: true}
+	eventually(t, "consent", func() bool {
 		if got, _ := m.Get(mt.ID); got.ConsentPostedAt != nil {
-			break
+			return true
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	eventually(t, "consent", func() bool { got, _ := m.Get(mt.ID); return got.ConsentPostedAt != nil })
+		select {
+		case ch <- Event{Type: EventSegment, Speaker: &Person{Name: "Ana"}, Text: "hello", Final: true}:
+		default: // the buffer is full: enough lines are already waiting
+		}
+		return false
+	})
 	if got, _ := m.Get(mt.ID); got.ConsentVia != ConsentViaChat || got.ConsentError != "" || got.State != StateLive {
 		t.Fatalf("meeting %+v", got)
 	}
