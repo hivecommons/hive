@@ -10858,6 +10858,10 @@ function handleFixPRInterrupt(msg, hub) {
   preemptInteractiveSession(msg, hub);
 }
 
+function parallelFixProgressFrame(task) { // no model fields: they describe the primary's session, not this child
+  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working' };
+}
+
 // spawnParallelFix runs the fix as a one-shot headless child beside the
 // interactive/headless primary. Its exit is the fix's verdict.
 function spawnParallelFix(msg, hub) {
@@ -10876,12 +10880,21 @@ function spawnParallelFix(msg, hub) {
   const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
   const entry = { task: msg, hub, child: null, mode: 'spawn', startedAt: Date.now() };
   parallelFixes.set(msg.task_id, entry);
+  // The hub takes a fix back when it hears no task_progress for one lease
+  // (15 minutes), so a parallel session reports on the same timer a headless
+  // task does (#7778). A paused session is frozen and reports nothing.
+  const progress = setInterval(() => {
+    if (!parallelFixes.has(msg.task_id) || pausedTasks.has(msg.task_id)) return;
+    sendTo(hub, parallelFixProgressFrame(msg));
+  }, PROGRESS_REPORT_INTERVAL_MS);
+  if (progress.unref) progress.unref();
   let settled = false;
   let timeout = null;
   const finish = (ok, reason, failOpts) => {
     if (settled) return;
     settled = true;
     if (timeout) timeout.clear();
+    clearInterval(progress);
     parallelFixes.delete(msg.task_id);
     pausedTasks.delete(msg.task_id);
     if (entry.released) return;
@@ -19199,8 +19212,14 @@ function handleMessage(data, hub) {
       // #7732: a fresh session. Whatever this hub was asked before it
       // re-authenticated is not a question it is still going to answer.
       hub.readyOutstanding = false;
-      // A fix preempting the primary is not the current task, so only this
-      // report tells a new connection about it. It goes before the primary's.
+      // Parallel fix sessions report before the primary resumes: a new
+      // connection only learns of a fix that way. A later report is judged
+      // against the primary's generation and revoked.
+      for (const entry of parallelFixes.values()) {
+        if (entry.hub === hub) sendTo(hub, parallelFixProgressFrame(entry.task));
+      }
+      // A fix preempting the primary is not the current task either, so it
+      // reports here for the same reason.
       if (preemptingFix && preemptingFix._hub === hub) sendTo(hub, preemptingFixProgressFrame(preemptingFix));
       // Scoped to the hub this task would have been re-asserted TO, so a
       // second, non-active hub authenticating mid-review stays as silent as it
@@ -19840,6 +19859,15 @@ function handleMessage(data, hub) {
         if (assignment.hub !== hub || (msg.task_gen && msg.task_gen !== assignment.task.task_gen)) break;
         dropFixPush(msg.task_id);
         if (stopLentFixBesidePrimary(assignment, 'The hive revoked the lent rework task. Stop working on it; do not push.')) break;
+      }
+      // A parallel fix session is not the current task, so the checks below
+      // would take its revoke for another hub's and leave it running beside
+      // whoever gets the pull request next.
+      const parallel = parallelFixes.get(msg.task_id);
+      if (parallel && parallel.hub === hub && (!msg.task_gen || msg.task_gen === parallel.task.task_gen)) {
+        console.log(`fix-pr ${fixPRLabel(parallel.task)}: the hive revoked it (${sanitizeHubText(msg.reason)}); stopping the parallel fix session`);
+        stopLentFixBesidePrimary({ task: parallel.task, hub }, '');
+        break;
       }
       if (parkedTasks.has(msg.task_id) && parkedTasks.get(msg.task_id).hub === hub) {
         dropParkedTask(msg.task_id, `the hive revoked it (${sanitizeHubText(msg.reason)})`);
