@@ -623,7 +623,7 @@
       const coinBudgetEquiv = Number(est.coin_budget_usd) > 0 ? ` ≈ ${fmtUSD(est.coin_budget_usd)}` : '';
       const usdBudgetEquiv = Number(est.usd_budget_coins) > 0 ? ` (${fmtCoins(est.usd_budget_coins, coinLabel)})` : '';
       const coinStat = coinLabel && Number(est.coins) > 0
-        ? `<div class="cost-stat"><div class="cval" title="Bob backend coin usage estimated from configured tokens-per-coin conversion">${fmtCoins(est.coins, coinLabel)}${coinEquiv}</div><div class="clabel">Bob coins${est.coin_budget ? ` — ${fmtCoins(est.coins, coinLabel)} of ${fmtCoins(est.coin_budget, coinLabel)}${coinBudgetEquiv}` : ''}${est.usd_budget ? ` · USD cap ${fmtUSD(est.usd_budget)}${usdBudgetEquiv}` : ''}</div></div>`
+        ? `<div class="cost-stat"><div class="cval" title="Bob backend coin usage: Bobcoins recorded by Bob 2.x, plus an estimate from tokens (configured tokens-per-coin) for Bob 1.x sessions">${fmtCoins(est.coins, coinLabel)}${coinEquiv}</div><div class="clabel">Bob coins${est.coin_budget ? ` — ${fmtCoins(est.coins, coinLabel)} of ${fmtCoins(est.coin_budget, coinLabel)}${coinBudgetEquiv}` : ''}${est.usd_budget ? ` · USD cap ${fmtUSD(est.usd_budget)}${usdBudgetEquiv}` : ''}</div></div>`
         : '';
       const headlineTooltip = costTotalTooltip(allTimeCost, cost);
       const currentLine = allTimeCost.currentUSD != null && allTimeCost.currentUSD !== allTimeCost.usd

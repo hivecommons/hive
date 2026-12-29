@@ -172,7 +172,19 @@ func TestDashboardMenuOffersOnlyTheRowActions(t *testing.T) {
 	if end := strings.Index(body, "\n    }\n"); end > 0 {
 		body = body[:end]
 	}
-	menu := RowActions(KindPR, false).Menu
+	// The approval is a menu entry in one case only: "Unblock" on a blocked
+	// issue. Every other set keeps it as a button.
+	for _, kind := range []ItemKind{KindPR, KindIssue} {
+		for _, entry := range RowActions(kind, false).Menu {
+			if entry.Verb == VerbApprove {
+				t.Errorf("a %s that is not blocked has the approval in its menu, as %q", kind, entry.Label)
+			}
+		}
+	}
+	menu := RowActions(KindIssue, false).WithUnblock().Menu
+	if menu[0].Verb != VerbApprove || menu[0].Label != LabelUnblock {
+		t.Errorf("a blocked issue's menu opens with %+v, want %q", menu[0], LabelUnblock)
+	}
 	for _, entry := range menu {
 		if !strings.Contains(body, "entry.verb === '"+string(entry.Verb)+"'") {
 			t.Errorf("the page's menu does not handle the %q entry", entry.Verb)

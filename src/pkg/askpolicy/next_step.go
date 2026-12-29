@@ -225,7 +225,7 @@ const (
 	whyChangesPushed  = "the author pushed after a change request"
 	whyReviewPerson   = "a reviewer wants this changed"
 	whyReviewRunning  = "the review is not finished"
-	whyDraft          = "it is a draft"
+	whyDraft          = "it is a draft its author has not marked ready"
 	whyReady          = "it is ready"
 	whyBlocked        = "it waits on "
 	whyBlockedOverdue = "its wait ran past the limit: "
@@ -316,7 +316,7 @@ func (s Settings) obstacleOfPR(f Facts) obstacle {
 	case f.ReviewRequiresPerson && strings.TrimSpace(f.ReviewOwnerQuestion) == "":
 		return obstacle{why: whyReviewPerson, steps: fix}
 	case f.Draft:
-		return obstacle{why: whyDraft, steps: fix}
+		return obstacle{why: whyDraft, steps: []StepKind{StepWait}}
 	case f.WorkflowRunNeedsApproval:
 		return obstacle{why: whyRunApproval, steps: []StepKind{StepWait}}
 	case f.CI == CIUnknown:
