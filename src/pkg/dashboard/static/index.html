@@ -63108,7 +63108,44 @@ function burnAreaChart() {
       const n = v => Math.max(0, Number(v) || 0);
       return dto ? n(dto.opened) + n(dto.merged) + n(dto.closed) : 0;
     }
+    // The "Where the work went" chart (hivecommons/hive#28087) is a script and
+    // a stylesheet of its own (static/work-flow.js), fetched when its place in
+    // the section first comes on screen, so the first page carries neither.
+    const WORK_FLOW_SCRIPT = '/work-flow.js';
+    const WORK_FLOW_STYLE = '/work-flow.css';
+    function loadWorkFlow(card) {
+      const style = document.createElement('link');
+      style.rel = 'stylesheet';
+      style.href = WORK_FLOW_STYLE;
+      document.head.appendChild(style);
+      const script = document.createElement('script');
+      script.src = WORK_FLOW_SCRIPT;
+      script.addEventListener('load', () => window.HiveWorkFlow && window.HiveWorkFlow.mount(prtRepo));
+      script.addEventListener('error', () => { card.textContent = 'The "Where the work went" chart could not be loaded. Reload the page to try again.'; });
+      document.head.appendChild(script);
+    }
+    function syncWorkFlow() {
+      if (document.getElementById('work-flow-card')) {
+        if (window.HiveWorkFlow) window.HiveWorkFlow.update(prtRepo);
+        return;
+      }
+      const next = document.getElementById('pr-throughput-card');
+      if (!next || !next.parentNode) return;
+      const card = document.createElement('div');
+      card.id = 'work-flow-card';
+      card.className = 'prt-card advisory-subsection-card wtw-card';
+      card.textContent = 'Loading where the work went…';
+      next.parentNode.insertBefore(card, next);
+      if (typeof IntersectionObserver === 'undefined') { loadWorkFlow(card); return; }
+      const seen = new IntersectionObserver(entries => {
+        if (!entries.some(e => e.isIntersecting)) return;
+        seen.disconnect();
+        loadWorkFlow(card);
+      });
+      seen.observe(card);
+    }
     async function fetchPRThroughput() {
+      syncWorkFlow();
       fetchEvidenceSummary();
       fetchBuzzsawPanel();
       const hours = prtHours;

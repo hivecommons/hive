@@ -281,13 +281,17 @@ How many pull requests were opened, merged and closed over a chosen time window,
 - The default window is 24 hours. You can choose from 1 hour up to all time, and filter by repository.
 - **Measured: overlapping and solo pull requests** compares the pull requests merged in the last 14 days that changed the same code as another open one with the rest: pushed commits (heads) per pull request, sibling rebases (new heads after one changing the same lines merged), and minutes from the first head to the merge. It follows the repository filter, not the window.
 
+**Where the work went.** The first card follows the issues opened in the last 24 hours, 7 days or 30 days to where each stands now. On the left is who opened them: each agent role, Hive's own self-reports, maintainers, outside contributors. On the right is what became of them: merged, still in flight, held in review, stuck on red CI, waiting for a person, or closed without a merge and why. Every issue is counted once, so both sides add up to the same total. **By stage** shows the same issues moving from Open to Merged, and how many stopped at each step. Click a band to keep its meaning and a few examples on screen. On a narrow screen the same numbers are a list of bars, and **Show as a table** lists them all. **Download SVG** saves the picture with counts and category names only.
+
+The card says so when Hive's records do not reach back to the start of the window. Hive reads the issue record once an hour, and keeps the link from an issue to its pull requests and stages for 14 days.
+
 **What it is good for.** Watch it over a week. If merged stays well below opened, work is piling up in review.
 
 **Example.** In 24 hours, 12 pull requests opened and 9 merged. The median time to merge is 2 hours. Review is keeping up.
 
 **When it appears.** Always. On v5 and v6 it is a top-level section of its own.
 
-**Settings that change it.** The window, repository and role controls are in the section. How far back data goes depends on how long the audit log keeps events. See [Throughput](../dashboard.md#throughput).
+**Settings that change it.** The window, repository and role controls are in the section. `dashboard.work_flow.windows_h` sets the windows the **Where the work went** card offers. How far back data goes depends on how long the audit log keeps events. See [Throughput](../dashboard.md#throughput).
 
 ## Tokens
 

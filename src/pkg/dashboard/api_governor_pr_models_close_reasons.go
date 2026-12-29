@@ -20,7 +20,7 @@ const (
 	governorPRCloseReasonDuplicate  = "duplicate"
 	governorPRCloseReasonOther      = "other"
 
-	governorPRDuplicateLabel = "duplicate"
+	governorPRDuplicateLabel = ghpkg.DuplicateLabel
 )
 
 // governorPRModelCloseReasons splits a bucket's closed_unmerged count. The

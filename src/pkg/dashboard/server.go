@@ -258,10 +258,10 @@ type Server struct {
 	// mergeAttempts overrides the process-wide merge-attempt registry for
 	// the tracker's "Merging" rows (stage_tracker_merge_gate.go); tests only.
 	mergeAttempts func() []github.MergeAttempt
-	// stageTrackerCache is the last /api/stage-tracker payload built from
-	// the status snapshot, served until its TTL lapses (stage_tracker_build.go).
+	// stageTrackerCache is the last /api/stage-tracker payload, served until its TTL lapses (stage_tracker_build.go).
 	stageTrackerCache   stageTrackerCache
 	stageTrackerCacheMu sync.Mutex
+	workFlow            workFlowCache // GET /api/work-flow answers (api_work_flow.go)
 	// prMergeOperators remembers who asked for a direct dashboard merge
 	// between the click and the pr_merged audit line (pr_transition_hook.go):
 	// the merge's own audit entry is written by the merge call, before the

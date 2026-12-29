@@ -1,0 +1,1 @@
+- Throughput shows where the work went: a flow diagram that follows the issues opened in the last 24 hours, 7 days or 30 days from who opened them to merged, waiting or closed, and by stage, with a table of the same numbers and an SVG download (#28087).

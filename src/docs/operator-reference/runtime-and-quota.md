@@ -1133,6 +1133,9 @@ dashboard:
     toast_error_s: 30              # how long a failed row action's toast stays (3-120 s); editable from the Activity Monitor's ⚙ → Toasts & timing
     view: simple                   # row view a browser opens in until it picks one: simple or detailed
     merged_hold_s: 8               # ceiling on the "Merging · merge landed" bridge; celebration fires on the merged fact (min 3)
+  work_flow:
+    windows_h: [24, 168, 720]      # windows Throughput's "Where the work went" chart offers, in hours (1 to 4320, at most 6); it opens on the first
+    cache_ttl_s: 300               # how long a computed chart is served before it is computed again
 ```
 
 ## `HIVE_GITHUB_TOKEN` permissions
