@@ -291,6 +291,16 @@ test('held CI reads "CI · held" and asks with its own button and the facts; wit
   assert.ok(!bare.includes('Why you:'), 'never a why line with nothing to press');
 });
 
+test('a finished review says it passed and what comes next, not a bare count', () => {
+  const app = load({ stageTrackerOrdinal: n => n + 'th' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
+  const line = 'Waiting: every reviewer approved, and the hive merges it when its turn comes';
+  const words = fact => app.stageTrackerQuietLabel({ stage: 'Review', fact, outcome: { state: 'moving', line } }).words;
+  assert.equal(words('passed, merging when its turn comes'), 'Review · passed, merging when its turn comes');
+  assert.equal(words('3/5'), 'Review · 3/5');
+  assert.equal(words('draft'), 'Review');
+});
+
 test('the front the hive just updated reads "Merge queue · refreshing"', () => {
   const app = load({ stageTrackerOrdinal: n => n + 'th' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);

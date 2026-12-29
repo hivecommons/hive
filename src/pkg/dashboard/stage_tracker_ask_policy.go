@@ -243,6 +243,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		} else if o.Asks() && it.Simple.Fact != simpleFactPassed {
 			it.Simple.Outcome.Unproven = true
 		}
+		stageTrackerSayReviewDone(it.Simple, o)
 		kind := askpolicy.KindIssue
 		if it.Kind == "pr" || it.Simple.PR != 0 {
 			kind = askpolicy.KindPR

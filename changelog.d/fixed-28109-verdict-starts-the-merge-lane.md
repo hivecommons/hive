@@ -1,0 +1,1 @@
+- A pull request whose last reviewer just finished goes to the merge lanes within seconds instead of waiting for their next pass over every open pull request, which could take ten minutes. Meanwhile its Activity monitor row reads "Review · passed, merging when its turn comes" instead of a bare "Review · 5/5" (hivecommons/hive#28109).

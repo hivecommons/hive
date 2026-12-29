@@ -813,10 +813,12 @@ func (c *Engine) StartSelfAuthoredAutoMergeSweep(ctx context.Context, maxMerges 
 	if acmmAllowed {
 		running = c.markSelfAuthoredLaneRunning()
 	}
+	verdictPasses := c.startVerdictPasses(ctx, maxMerges, acmmAllowed)
 	if c.openPRs != nil {
 		go func() {
 			defer close(done)
 			defer running()
+			defer verdictPasses.Wait()
 			c.runEventDrivenSweep(ctx, maxMerges, acmmAllowed)
 		}()
 		c.info("automerge lanes started event-driven on the forgestate cache",
@@ -831,6 +833,7 @@ func (c *Engine) StartSelfAuthoredAutoMergeSweep(ctx context.Context, maxMerges 
 	go func() {
 		defer close(done)
 		defer running()
+		defer verdictPasses.Wait()
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		c.sweepClock.armFloorEvery(c.now(), interval)
@@ -966,6 +969,10 @@ func (c *Engine) sweepPass(ctx context.Context, maxMerges int, acmmAllowed bool,
 		}
 	}
 	c.releaseGoneLaneFronts(ctx, targets)
+	if c.lanesOnly {
+		c.applyPassStageLabels(ctx)
+		return result
+	}
 	// Prow merge-gate self-satisfaction (P0-1): after the lanes have recorded
 	// their holds and before the stage pass, label green, conflict-free,
 	// soaked hive-owned/trusted PRs `lgtm`+`approved` so Tide can merge them without
@@ -986,12 +993,17 @@ func (c *Engine) sweepPass(ctx context.Context, maxMerges int, acmmAllowed bool,
 	} else if forkResult.OKToTest > 0 {
 		c.info("fork-pr automation swept", "seen", forkResult.Seen, "ok_to_test", forkResult.OKToTest, "skipped", forkResult.Skipped)
 	}
+	c.applyPassStageLabels(ctx)
+	return result
+}
+
+// applyPassStageLabels writes the stage labels at the end of a pass.
+func (c *Engine) applyPassStageLabels(ctx context.Context) {
 	if stageResult, stageErr := c.ApplyStageLabels(ctx); stageErr != nil {
 		c.warn("stage labels reconcile failed", "error", stageErr, "items", stageResult.Items, "writes", stageResult.Writes)
 	} else if stageResult.Writes+stageResult.Comments > 0 {
 		c.info("stage labels reconciled", "items", stageResult.Items, "writes", stageResult.Writes, "comments", stageResult.Comments)
 	}
-	return result
 }
 
 // listOpenAppAuthoredPullRequests returns every open PR in owner/repo. Uses the

@@ -2574,6 +2574,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		ReviewVerdictHold:       reviewVerdictHoldFunc(b.logger),
 		RecordReviewHoldRelease: reviewHoldReleaseRecorder(b.logger),
 		SweepTrigger:            b.sweepTrigger,
+		VerdictTrigger:          b.verdictTrigger,
 		MergeQueueBases:         hiveMergeQueueBases,
 		SelfSatisfyAudit:        selfSatisfyAuditFunc(func() *dashboard.Server { return b.dashSrv }),
 	}

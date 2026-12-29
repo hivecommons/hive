@@ -110,7 +110,7 @@
       const fact = String(state.fact || '');
       const held = opts.parked === 'hold' || fact === 'hold' || state.marker === 'hold' || o.state === 'held';
       const blocked = opts.parked === 'blocked' || fact === 'blocked' || state.marker === 'blocked';
-      const count = /^\d+\/\d+$/.test(fact) ? fact : '';
+      const count = /^\d+\/|^passed,/.test(fact) && fact;
       const refreshing = state.stage === 'Merge queue' && fact.indexOf('refreshing onto ') === 0;
       let said = '';
       if (state.checking) said = 'checking';
