@@ -317,3 +317,169 @@ test('the select and expand paths of every section go through the code that keep
     if (has(name)) assert.doesNotMatch(fnSrc(name), /scrollIntoView|scrollTo\(|scrollTop = 0/, name);
   }
 });
+
+// ---- the Activity Monitor: the left menu, and data updates -----------------
+// The monitor's section code and its row pin together, on a list in the
+// section's own box. `update` runs like a page task: the change, then what the
+// browser calls for it before the paint.
+const PIN_SRC = between('// ── Activity Monitor view pin', "if (typeof document !== 'undefined') {");
+const BOX_TOP = 80, BOX_H = 700, LIST_TOP = 150, NAV_H = 60;
+function monitor({ n = 40, scroll = 1000 } = {}) {
+  const page = { rows: Array.from({ length: n }, (_, i) => ({ key: 'o/r/issue#' + (i + 1), h: 80 })), box: scroll, winY: 2000, docTop: 2000 + BOX_TOP, hover: '', now: 100000, saved: 0, rafs: [], winMoves: 0 };
+  const rect = (top, h) => ({ top, bottom: top + h, height: h, left: 0, width: 800 });
+  const contentH = () => LIST_TOP + page.rows.reduce((a, r) => a + r.h, 0);
+  const secTop = () => page.docTop - page.winY;
+  const rowTop = i => secTop() + LIST_TOP + page.rows.slice(0, i).reduce((a, r) => a + r.h, 0) - page.box;
+  const node = i => { const r = page.rows[i]; return { getAttribute: () => r.key, classList: { contains: c => c === 'ham-leaving' && !!r.leaving }, getBoundingClientRect: () => rect(rowTop(i), r.h) }; };
+  const cls = () => ({ contains: () => false, add() {}, remove() {}, toggle() {} });
+  const sec = {
+    id: 'activity-monitor-section', isConnected: true, parentElement: { id: 'hive-dashboard-root' }, classList: cls(), offsetWidth: 0,
+    get scrollTop() { return page.box; }, set scrollTop(v) { page.box = Math.max(0, Math.min(contentH() - BOX_H, v)); },
+    getClientRects: () => [1], getBoundingClientRect: () => rect(secTop(), BOX_H), querySelector: () => null, querySelectorAll: () => [], contains: () => false,
+    closest: () => sec,
+    // the page, up to the scroll margin under the navbar; never the box itself
+    scrollIntoView() { page.winY = page.docTop - NAV_H; },
+  };
+  const panel = {
+    closest: () => sec, contains: () => false, getClientRects: () => [1], getBoundingClientRect: () => rect(rowTop(0), contentH() - LIST_TOP),
+    querySelectorAll: () => page.rows.map((r, i) => node(i)),
+    querySelector: sel => {
+      const key = sel.includes(':hover') ? page.hover : ((/data-ham-key="([^"]*)"/.exec(sel) || [])[1] || '').replace(/\\(.)/g, '$1');
+      const i = page.rows.findIndex(r => r.key === key && !r.leaving);
+      return i >= 0 ? node(i) : null;
+    },
+  };
+  const document = {
+    documentElement: { classList: { contains: () => true, add() {}, remove() {}, toggle() {} }, scrollHeight: 9000 }, body: { scrollHeight: 9000 }, activeElement: null, hidden: false,
+    getElementById: id => (id === 'activity-monitor-section' ? sec : id === 'activity-monitor-panel' ? panel : null), querySelector: () => null, querySelectorAll: () => [],
+  };
+  const window = { innerHeight: 900, get scrollY() { return page.winY; }, scrollBy() { page.winMoves++; }, scrollTo() { page.winMoves++; }, addEventListener() {}, removeEventListener() {}, CSS: CSSStub, location: {} };
+  const noop = () => {};
+  const NAV = ['ocNavigate', 'ocScrollSectionIntoView', 'ocMaxScrollY', 'ocSettleScroll', 'ocScrollSettleActive', 'ocAfterNavLayoutSettles'];
+  const PINS = ['hamViewPinCapture', 'hamViewPinApply', 'hamViewPinMutated', 'hamViewPinTurn', 'hamViewPinScrolled', 'hamViewPinKick', 'hamViewPinCurrent'].filter(has);
+  const env = {
+    document, window, performance: { now: () => page.now }, setTimeout: () => 1, clearTimeout: noop, CSS: CSSStub, requestAnimationFrame: fn => { page.rafs.push(fn); }, getComputedStyle: () => ({ position: 'static' }), history: { replaceState: noop },
+    dashboardPlaceEnd: noop, dashboardPlaceQueueSave: () => { page.saved++; }, dashboardAliasSectionId: s => s, dashboardFeatureSectionHidden: () => false, dashboardSectionHidden: () => false,
+    ocStopPanePoll: noop, ocUpdateFocusedState: noop, navPeekSectionId: () => null, navPeekRestore: () => false, navPeekExpand: () => false, ocEnsureSectionVisibleForNav: () => [], ocSectionBody: () => null,
+  };
+  const names = Object.keys(env);
+  page.api = new Function(...names, `var _hashScrollPending = false, _stageTrackerMenu = null, _ocSelectedAgent = null, _ocScrollSettleCancel = null, _ocNavAnchorEl = null;
+    const OC_NAV_SETTLE_MS = 2500, OC_SCROLL_TOLERANCE_PX = 4, OC_SCROLL_CANCEL_EVENTS = [];
+    ${PREFS_SRC}\n${BOOT_SRC}\n${SIZE_SRC}\n${PIN_SRC}\n${NAV.map(fnSrc).join('\n')}
+    return { ${NAV.concat(PINS, ['sectionAnchorApply', 'sectionInputNote', 'sectionScrolled']).join(', ')} };`)(...names.map(k => env[k]));
+  page.frames = k => { for (let i = 0; i < k; i++) { page.now += 16; const q = page.rafs; page.rafs = []; q.forEach(f => f()); } };
+  page.boxScrolled = () => { page.api.sectionScrolled(sec); page.api.hamViewPinScrolled(true); };
+  page.update = change => { change(); page.api.hamViewPinMutated([{ target: { nodeType: 1, closest: () => null } }]); page.boxScrolled(); page.frames(3); };
+  page.off = key => { const i = page.rows.findIndex(r => r.key === key); return i < 0 ? null : rowTop(i) - secTop(); };
+  page.at = key => page.rows.findIndex(r => r.key === key);
+  page.secTop = secTop;
+  page.sec = sec;
+  page.api.hamViewPinCapture();
+  return page;
+}
+
+test('one click in the left menu shows the monitor from its top, and it stays there', () => {
+  const p = monitor({ scroll: 1000 });
+  p.hover = 'o/r/issue#15'; // a row was pinned
+  p.api.hamViewPinCapture();
+  p.hover = '';
+  p.api.sectionInputNote({ type: 'pointerdown' }); p.api.sectionInputNote({ type: 'pointerup' }); p.api.sectionInputNote({ type: 'click' });
+  p.api.ocNavigate('activity-monitor-section');
+  p.boxScrolled();
+  p.frames(3);
+  const top = why => { assert.strictEqual(p.box, 0, 'the list is not at its top ' + why); assert.strictEqual(p.secTop(), NAV_H, 'the section is not at the top of the page ' + why); };
+  top('after the click');
+  assert.ok(p.saved > 0, 'the new place is stored');
+  p.update(() => { p.rows.unshift({ key: 'o/r/pr#900', h: 80 }); });
+  top('after the next re-render');
+  p.now += 60000; p.frames(3); // long after the navigation settled
+  p.update(() => { p.rows.unshift({ key: 'o/r/pr#901', h: 80 }); p.rows[5].h = 120; });
+  top('after the next poll');
+  // the reader scrolls: their rows are held again
+  p.api.sectionInputNote({ type: 'wheel' });
+  p.box = 500; p.boxScrolled();
+  p.now += 60000;
+  const lead = p.api.hamViewPinCurrent().cands[0];
+  p.update(() => { p.rows.unshift({ key: 'o/r/pr#902', h: 80 }); });
+  assert.strictEqual(p.off(lead.key), lead.top);
+});
+
+test('every entry of the left menu uses the one navigation', () => {
+  const items = html.match(/<a class="oc-nav-item[^>]*data-section="[^>]*>/g) || [];
+  assert.ok(items.length > 20, items.length + ' entries found');
+  for (const a of items) assert.match(a, /data-action="ocNavigate" data-arg0="/, a);
+  assert.match(fnSrc('ocNavigate'), /sectionToTop\(document\.getElementById\(section\)\)/);
+  assert.match(fnSrc('openAgentsUpNextPanel'), /sectionToTop\(/);
+});
+
+// Scrolled to 1000 the rows at 1000-150=850px into the list are cut; #12 (880) is the first shown whole.
+const LEAD = 'o/r/issue#12';
+for (const [what, change, held] of [
+  ['a row is inserted above', p => { p.rows.splice(2, 0, { key: 'o/r/pr#900', h: 95 }); }],
+  ['a row above is removed', p => { p.rows.splice(2, 1); }],
+  ['a row above grows', p => { p.rows[4].h = 132; }],
+  ['a row above shrinks', p => { p.rows[4].h = 48; }],
+  ['a row on screen below it shrinks', p => { p.rows[13].h = 48; }],
+  ['rows above are re-sorted', p => { p.rows[1].h = 200; p.rows.splice(6, 0, p.rows.splice(1, 1)[0]); }],
+  ['rows below are re-sorted', p => { p.rows.splice(13, 0, p.rows.splice(30, 1)[0]); }],
+  ['it leaves the list: the row under it is held', p => { p.rows.splice(p.at(LEAD), 1); }, 'o/r/issue#13'],
+  ['it is sorted far down: the row under it is held', p => { p.rows.push(p.rows.splice(p.at(LEAD), 1)[0]); }, 'o/r/issue#13'],
+]) {
+  test('a data update does not move the row under the reader\'s eye: ' + what, () => {
+    const p = monitor();
+    assert.strictEqual(p.api.hamViewPinCurrent().cands[0].key, LEAD);
+    const key = held || LEAD, before = p.off(key);
+    p.update(() => change(p));
+    assert.strictEqual(p.off(key), before);
+    p.now += 60000;
+    p.update(() => {});
+    assert.strictEqual(p.off(key), before, 'and it stays there');
+    assert.strictEqual(p.winMoves, 0, 'the page is never scrolled for it');
+  });
+}
+
+test('the row under the pointer is the one held while the pointer is over the list', () => {
+  const p = monitor();
+  p.hover = 'o/r/issue#16';
+  p.api.hamViewPinTurn(true);
+  const before = p.off(p.hover);
+  p.update(() => { p.rows[12].h = 140; });
+  assert.strictEqual(p.off(p.hover), before);
+});
+
+test('a reader scrolling right after a correction is not scrolled back by the next update', () => {
+  const p = monitor();
+  p.update(() => { p.rows.unshift({ key: 'o/r/pr#900', h: 80 }); });
+  p.api.sectionInputNote({ type: 'wheel' });
+  p.box += 400; p.boxScrolled(); // within the time the pin takes a scroll for its own
+  const at = p.box;
+  p.now += 60000;
+  p.update(() => {});
+  assert.strictEqual(p.box, at);
+});
+
+for (const [route, tell] of [
+  ['a render or a patched row (nodes)', p => p.api.hamViewPinMutated([{ type: 'childList', target: { nodeType: 1, closest: () => null } }])],
+  ['a class or style change', p => p.api.hamViewPinMutated([{ type: 'attributes', target: { nodeType: 1, closest: () => null } }])],
+  ['a label rewritten in place', p => p.api.hamViewPinMutated([{ type: 'characterData', target: { nodeType: 3, parentElement: { closest: () => null } } }])],
+  ['a run timer tick', p => p.api.hamViewPinMutated([{ type: 'characterData', target: { nodeType: 3, parentElement: { closest: () => ({}) } } }])],
+  ['a late image, a font, an animation, a window resize', p => p.api.hamViewPinKick()],
+  ['a size change with no DOM write (the section\'s ResizeObserver)', p => p.api.sectionAnchorApply(p.sec)],
+  ['a render that moves the focus before any observer runs', p => p.api.hamViewPinTurn(false)],
+]) {
+  test('update path: ' + route, () => {
+    const p = monitor(), before = p.off(LEAD);
+    p.rows[4].h = 132;
+    tell(p);
+    assert.strictEqual(p.off(LEAD), before);
+  });
+}
+
+test('the observers that lead to the one correction are in place', () => {
+  const init = fnSrc('initHamViewPin');
+  assert.match(init, /new MutationObserver\(hamViewPinMutated\)/);
+  assert.match(init, /childList: true, subtree: true, characterData: true, attributes: true/);
+  for (const ev of ['animationstart', 'transitionrun', 'load', 'resize']) assert.match(init, new RegExp("addEventListener\\('" + ev + "', hamViewPinKick"), ev);
+  assert.match(fnSrc('initSectionSize'), /new ResizeObserver\([\s\S]*?seen\.forEach\(sectionAnchorApply\)/);
+  assert.match(fnSrc('restoreScrollAnchor'), /hamViewPinApply\(\)/);
+});

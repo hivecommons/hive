@@ -297,6 +297,19 @@
         sectionAnchorCapture(sec);
       } else sectionAnchorApply(sec);
     }
+    // The reader asked for a section by name (its entry in the left menu): it
+    // is shown from its top. The section is a scroll box of its own, so
+    // scrolling the page to it is not enough. Whatever was holding a place in
+    // it lets go: a reload place, the section's anchor, the monitor's row pin.
+    // This is the new place, also for the next reload.
+    function sectionToTop(sec) {
+      if (!sec) return;
+      if (typeof dashboardPlaceEnd === 'function') dashboardPlaceEnd();
+      _sectionAnchors.delete(sec.id);
+      sec.scrollTop = 0;
+      if (sec.id === 'activity-monitor-section' && sectionScrollerOf(sec) && typeof hamViewPinToTop === 'function') hamViewPinToTop();
+      if (typeof dashboardPlaceQueueSave === 'function') dashboardPlaceQueueSave();
+    }
     // The place a section is held at, for the reload place (js/page-place.js)
     // to store: { top, block, off }, or null when it is at its top.
     function sectionAnchorOf(sec) {
@@ -317,10 +330,14 @@
       return Math.abs(sec.scrollTop - want) < SECTION_ANCHOR_MIN_DELTA_PX;
     }
     function sectionAnchorApply(sec) {
+      // A tracker row on screen: the view pin holds the monitor. It is told
+      // here of the changes it cannot see itself, a row that got taller or
+      // shorter without a DOM write.
+      if (sec && sec.id === 'activity-monitor-section' && typeof hamViewPinActive === 'function' && hamViewPinActive()) {
+        return typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding() ? 0 : hamViewPinApply();
+      }
       const a = sec && _sectionAnchors.get(sec.id);
       if (!a || !sec.isConnected || !sec.getClientRects().length) return 0;
-      // A tracker row on screen: the view pin holds the monitor.
-      if (sec.id === 'activity-monitor-section' && typeof hamViewPinActive === 'function' && hamViewPinActive()) return 0;
       if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) return 0;
       const before = sec.scrollTop;
       const el = a.block && typeof dashboardBlockFind === 'function' ? dashboardBlockFind(sec, a.block) : null;
