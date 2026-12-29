@@ -14,9 +14,9 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// takeoverServer is a simple-workflow hive with the default takeover limit and
+// simpleTakeoverServer is a simple-workflow hive with the default takeover limit and
 // findingPR on record.
-func takeoverServer(t *testing.T, fake *stallFallbackGH) (*Server, StageTrackerItem, string) {
+func simpleTakeoverServer(t *testing.T, fake *stallFallbackGH) (*Server, StageTrackerItem, string) {
 	t.Helper()
 	directionStore(t)
 	s := stallFallbackServer(t, fake)
@@ -38,7 +38,7 @@ func spendTurns(s *Server, key, head string, at time.Time) {
 // is spent too is the owner asked, with how often it was tried.
 func TestSpentTurnsGoToAnotherWorkerBeforeTheOwner(t *testing.T) {
 	fake := &stallFallbackGH{}
-	s, it, key := takeoverServer(t, fake)
+	s, it, key := simpleTakeoverServer(t, fake)
 	now := time.Now()
 	sweep := func(at time.Time) {
 		s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, at)
@@ -133,7 +133,7 @@ func TestTakeoverStopsWhereAPersonHasToAct(t *testing.T) {
 		{"switched off", func(s *Server, it *StageTrackerItem) { unmoved(s, it); s.deps.Config.Hub.PRTakeoverLimit = new(int) }, takeoverNone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, it, _ := takeoverServer(t, &stallFallbackGH{})
+			s, it, _ := simpleTakeoverServer(t, &stallFallbackGH{})
 			tc.edit(s, &it)
 			if got := s.simpleTakeoverComing(it, s.clankerLaneClaims()); got != tc.want {
 				t.Fatalf("takeover = %d, want %d", got, tc.want)
@@ -146,7 +146,7 @@ func TestTakeoverStopsWhereAPersonHasToAct(t *testing.T) {
 // its own pull request, and asks the owner only when nothing came of that.
 func TestAForkNobodyMayPushToIsTakenOverByTheHive(t *testing.T) {
 	fake := &stallFallbackGH{}
-	s, it, key := takeoverServer(t, fake)
+	s, it, key := simpleTakeoverServer(t, fake)
 	it.FromFork, it.MaintainerCanModify = true, true
 	report := clankerLaneNoWork{HeadSHA: it.Head, Outcome: clankerLaneOutcomeNotWritable}
 	if !s.clankerLaneClaims().recordNoWork(it.Repo, it.Number, report) {
@@ -246,7 +246,7 @@ func TestAnOfflineContributorIsNotTheOwnersQuestion(t *testing.T) {
 		{name: "switched off", at: now, asks: true, edit: func(s *Server, _ *StageTrackerItem, _ string) { s.deps.Config.Hub.PRTakeoverLimit = new(int) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, base, key := takeoverServer(t, &stallFallbackGH{})
+			s, base, key := simpleTakeoverServer(t, &stallFallbackGH{})
 			it := offlineRow(base)
 			if tc.edit != nil {
 				tc.edit(s, &it, key)
