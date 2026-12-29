@@ -117,16 +117,17 @@ func (m *Manager) seedClaudeFirstRunForAgent(agent *AgentProcess) {
 		return
 	}
 	path := claudeSessionFile(home)
+	// A file hive may not read is never seeded. Finding the trust directories
+	// walks the agent's whole workspace while the caller holds m.mu, which
+	// every agent status read waits for, so that is settled first
+	// (hivecommons/hive#27873).
+	if err := claudeFirstRunFileDenied(path); err != nil {
+		m.logClaudeFirstRunSkip(agent.Name, path, err)
+		return
+	}
 	written, err := seedClaudeFirstRunFile(path, m.claudeTrustedProjectDirs(agent.Name), agent.UID)
 	if err != nil {
-		reason := err.Error()
-		if m.claudeFirstRunSkip.shouldWarn(agent.Name, reason) {
-			m.logger.Warn("claude first-run seed skipped; Claude Code may show its onboarding and trust screens on this launch",
-				"agent", agent.Name, "path", path, "reason", reason)
-		} else {
-			m.logger.Debug("claude first-run seed skipped",
-				"agent", agent.Name, "path", path, "reason", reason)
-		}
+		m.logClaudeFirstRunSkip(agent.Name, path, err)
 		return
 	}
 	m.claudeFirstRunSkip.clear(agent.Name)
@@ -134,6 +135,33 @@ func (m *Manager) seedClaudeFirstRunForAgent(agent *AgentProcess) {
 		m.logger.Info("seeded claude onboarding and workspace trust for agent",
 			"agent", agent.Name, "path", path)
 	}
+}
+
+// logClaudeFirstRunSkip says why agentName's file was left alone: a WARN for a
+// new reason, DEBUG for a repeated one.
+func (m *Manager) logClaudeFirstRunSkip(agentName, path string, err error) {
+	reason := err.Error()
+	if m.claudeFirstRunSkip.shouldWarn(agentName, reason) {
+		m.logger.Warn("claude first-run seed skipped; Claude Code may show its onboarding and trust screens on this launch",
+			"agent", agentName, "path", path, "reason", reason)
+		return
+	}
+	m.logger.Debug("claude first-run seed skipped",
+		"agent", agentName, "path", path, "reason", reason)
+}
+
+// claudeFirstRunFileDenied returns the error when the file at path exists and
+// this process may not read it, nil in every other case.
+func claudeFirstRunFileDenied(path string) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return fmt.Errorf("read: %w", err)
+		}
+		return nil
+	}
+	_ = f.Close() // read-only fd; nothing to lose on close error
+	return nil
 }
 
 // seedClaudeFirstRunFile merges the first-run answers into the .claude.json at

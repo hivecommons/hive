@@ -580,9 +580,9 @@ PR the lane would not merge; the lane still merges it on its own tick once the
 gates clear. PRs by the hive App, a trusted bot or a trusted author keep the relay's
 existing checks, plus the sweep's linked-issue gate and
 `auto_merge.decision_gate`: while an issue the PR closes is parked or on hold, or
-the head owes a decision on a credential path or a sentinel alert, the request is
-refused with that reason, whether or not the PR wears a stage label yet, and the
-PR leaves `merge-eligible.json`. An issue or file list that cannot be read is
+the head owes a decision on a credential path, a sentinel alert or an ADOPTERS
+file, the request is refused with that reason, whether or not the PR wears a
+stage label yet, and the PR leaves `merge-eligible.json`. An issue or file list that cannot be read is
 retried and never merged on. Where `auto_merge.require_current_base` is on, a
 head that does not contain the current base is refused as `behind`. The sweep
 updates that branch where it can and merges it once CI passes on the new head;

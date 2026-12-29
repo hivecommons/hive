@@ -40,6 +40,7 @@ type trustedSweepFixture struct {
 	updates         int
 	updateStatus    int
 	labels          []string
+	draft           bool
 	title           string
 	// issueComments is the PR's comment thread, as GET .../comments serves
 	// it; a POST appends to it. listCommentsStatus fails that GET.
@@ -76,6 +77,7 @@ func newTrustedSweepAPI(t *testing.T, fx *trustedSweepFixture) *httptest.Server 
 				"number":          7,
 				"title":           fx.title,
 				"state":           "open",
+				"draft":           fx.draft,
 				"mergeable_state": state,
 				"mergeable":       state == "clean",
 				"user":            map[string]string{"login": author},

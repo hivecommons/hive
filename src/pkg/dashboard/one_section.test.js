@@ -602,7 +602,10 @@ test('the train popover opens from its pill against the viewport, and goes with 
   pill.className = 'ham-train-pop-trigger'; pill.setAttribute('data-ham-train-pop', 'k'); pill.rect = { left: 1400, top: 300, right: 1430, bottom: 320, width: 30, height: 20 };
   p.$('activity-monitor-section').appendChild(pill);
   const added = [];
-  const pop = new Function('document', 'window', 'setTimeout', 'clearTimeout', '_stageTrackerMergeTrainModes', 'stageTrackerMergeTrainKey', 'stageTrackerMergeTrainPopHtml', js('tracker-train-pop.js') + '; return { open: stageTrackerTrainPopOpen, close: stageTrackerTrainPopClose };')(
+  // The popover resolves its key through the real tracker-preparation.js
+  // lookup over the mocked modes, so this sandbox cannot drift from what
+  // stageTrackerTrainPopOpen really calls (#27907).
+  const pop = new Function('document', 'window', 'setTimeout', 'clearTimeout', '_stageTrackerMergeTrainModes', 'stageTrackerMergeTrainKey', 'stageTrackerMergeTrainPopHtml', fnSrc(js('tracker-preparation.js'), 'stageTrackerMergeTrainByKey') + '\n' + js('tracker-train-pop.js') + '; return { open: stageTrackerTrainPopOpen, close: stageTrackerTrainPopClose };')(
     Object.assign(Object.create(doc), { createElement: () => { const host = doc.createElement('div'); return { set innerHTML(h) { host.innerHTML = h; }, content: host }; }, addEventListener() {}, removeEventListener() {}, body: { appendChild: el => { added.push(el); doc.body.appendChild(el); } } }),
     { innerWidth: 1440, innerHeight: 900, addEventListener() {}, removeEventListener() {} }, setTimeout, clearTimeout, [], () => 'k', () => '<div class="ham-train-pop">train</div>');
   pop.open(pill, true);
