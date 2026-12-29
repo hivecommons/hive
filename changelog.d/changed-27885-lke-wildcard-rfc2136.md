@@ -1,0 +1,1 @@
+- The LKE wildcard certificate (`*.lke.hive.hivecommons.dev`) is issued through the delegated RFC 2136 zone instead of Cloudflare ([#27885](https://github.com/hivecommons/hive/issues/27885)). The DNS server accepts a second TSIG key that can write only that one challenge name, and the runbook has the LKE steps.

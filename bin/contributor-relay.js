@@ -10858,7 +10858,13 @@ function handleFixPRInterrupt(msg, hub) {
   preemptInteractiveSession(msg, hub);
 }
 
-function parallelFixProgressFrame(task) { // no model fields: they describe the primary's session, not this child
+// fixProgressFrame is the task_progress for a fix that is not the current task:
+// a parallel fix session, or a fix preempting the primary. It names the fix's
+// own task: the primary's reports do not cover it, and after a reconnect only
+// this frame tells the hub about it (#27941). The model fields
+// headlessProgressFrame sends are left out on purpose: they describe the
+// primary's session, and the hub reads none from such a fix.
+function fixProgressFrame(task) {
   return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working' };
 }
 
@@ -10885,7 +10891,7 @@ function spawnParallelFix(msg, hub) {
   // task does (#7778). A paused session is frozen and reports nothing.
   const progress = setInterval(() => {
     if (!parallelFixes.has(msg.task_id) || pausedTasks.has(msg.task_id)) return;
-    sendTo(hub, parallelFixProgressFrame(msg));
+    sendTo(hub, fixProgressFrame(msg));
   }, PROGRESS_REPORT_INTERVAL_MS);
   if (progress.unref) progress.unref();
   let settled = false;
@@ -10963,6 +10969,16 @@ function preemptInteractiveSession(msg, hub) {
   preemptingFix = msg;
   Object.defineProperty(preemptingFix, '_hub', { value: hub, enumerable: false, writable: true, configurable: true });
   sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
+  // The hub takes a fix back when it hears no task_progress for one lease
+  // (15 minutes), and the primary's reports name the primary's task. Every
+  // tick reports: a preempting fix is neither the current task nor a parallel
+  // session, so task control cannot pause it (a pause naming it is answered
+  // task_not_found) and no frozen-agent quiet period can apply to it.
+  const progress = setInterval(() => {
+    if (preemptingFix !== msg) { clearInterval(progress); return; }
+    sendTo(hub, fixProgressFrame(msg));
+  }, PROGRESS_REPORT_INTERVAL_MS);
+  if (progress.unref) progress.unref();
   const parked = preemptedTaskLabel(currentTask);
   const parkNote = isLocalOnlyTask(currentTask)
     ? 'commit or stash any work in progress on the branch you are on (it is a local review with no issue number or hub claim; do not abandon it)'
@@ -14699,6 +14715,13 @@ const PR_ATTRIBUTION_CONFIRMED = 'confirmed';
 const PR_ATTRIBUTION_REFUTED = 'refuted';
 const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 
+// fixTaskMayOpenPR says whether a fix-pr task was allowed to open a pull
+// request: only one that carries another author's work (a reroute or a release)
+// may. Every other fix-pr prompt says "Do not open a new PR".
+function fixTaskMayOpenPR(task) {
+  return Array.isArray(task.fix_prs) && task.fix_prs.some(p => p && p.rerouted_from);
+}
+
 // prAttributionEvidence decides whether PR metadata is consistent with "this
 // task opened it". PURE — it takes the already-fetched metadata, so the rules
 // are testable without a network or a gh binary.
@@ -14718,7 +14741,9 @@ const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 //      known — contributor-agent.sh defaults HIVE_CONTRIBUTOR_USERNAME to the
 //      literal "unknown", which is not a login and must not be compared as one.
 //
-// Anything else is `confirmed`. UNKNOWN is reserved for "we could not look",
+// Anything else is `confirmed`, except that a fix-pr task told not to open a new
+// pull request (see fixTaskMayOpenPR) is refuted for every PR but its target
+// (#27950). UNKNOWN is reserved for "we could not look",
 // and the caller treats it as weaker than the agent's explicit sentinel rather
 // than as a refutation — a lookup failure must not start discarding real PRs.
 //
@@ -14809,6 +14834,15 @@ function prAttributionEvidence(meta, opts) {
     return {
       status: PR_ATTRIBUTION_REFUTED,
       reason: `authored by ${author}, not ${knownLogin}`,
+    };
+  }
+
+  // Another session of this login can open a pull request while this task
+  // runs. A fix-pr task told not to open one did not open it.
+  if (o.task && o.task.kind === FIX_PR_KIND && !fixTaskMayOpenPR(o.task)) {
+    return {
+      status: PR_ATTRIBUTION_REFUTED,
+      reason: 'this fix-pr task pushes to its own pull request and was told not to open a new one',
     };
   }
 
@@ -19189,8 +19223,11 @@ function handleMessage(data, hub) {
       // connection only learns of a fix that way. A later report is judged
       // against the primary's generation and revoked.
       for (const entry of parallelFixes.values()) {
-        if (entry.hub === hub) sendTo(hub, parallelFixProgressFrame(entry.task));
+        if (entry.hub === hub) sendTo(hub, fixProgressFrame(entry.task));
       }
+      // A fix preempting the primary is not the current task either, so it
+      // reports here for the same reason.
+      if (preemptingFix && preemptingFix._hub === hub) sendTo(hub, fixProgressFrame(preemptingFix));
       // Scoped to the hub this task would have been re-asserted TO, so a
       // second, non-active hub authenticating mid-review stays as silent as it
       // was before — it was never going to resume anything either way.

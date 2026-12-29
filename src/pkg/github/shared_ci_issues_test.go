@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -102,6 +103,46 @@ func TestSharedCIClustersFindsCheckFailingAcrossPRs(t *testing.T) {
 	}
 	if got := SharedCIClusters(prs, nil, repoKey, 5); len(got) != 0 {
 		t.Fatalf("min 5 PRs: clusters = %+v", got)
+	}
+}
+
+// A check that says its red is the pull request's own state or provider verdict
+// is no shared failure, however many pull requests print it, while their other
+// red checks still are (hivecommons/hive#27963).
+func TestSharedCIClustersSkipsAPullRequestsOwnVerdict(t *testing.T) {
+	const held = "native-queue-policy: Unhandled error: Error: #7 is held by label needs-human; not eligible for admission (PR state, not a CI failure: re-evaluated on the next synchronize, ready_for_review or hold-label change)"
+	const provider = "native-queue-policy: DCO: failure on abc123 (per-PR provider verdict, not a shared CI incident: fix it on this PR; the next push re-evaluates)"
+	const broken = "native-queue-policy: Unhandled error: TypeError: policy.evaluate is not a function"
+	red := func(number int, line string) PullRequest {
+		return PullRequest{Repo: "acme/widget", Number: number, CIStatus: "failure",
+			FailingChecks: []string{"native-queue-policy"}, CIFailureExcerpt: line, CIFailureAnnotations: line}
+	}
+	var prs []PullRequest
+	for n, line := range []string{held, held, held, provider, provider, provider} {
+		prs = append(prs, red(n+1, line))
+	}
+	// A snapshot read back from disk keeps the excerpt only.
+	restored := red(7, held)
+	restored.CIFailureAnnotations = ""
+	prs = append(prs, restored)
+	if got := SharedCIClusters(prs, nil, nil, 3); len(got) != 0 {
+		t.Fatalf("clusters = %+v, want none for per-PR verdicts", got)
+	}
+
+	for i := range prs[:3] {
+		prs[i].FailingChecks = []string{"native-queue-policy", "zizmor"}
+		prs[i].CIFailureExcerpt += "\n" + sharedCIIssueZizmorLine
+		prs[i].CIFailureAnnotations += "\n" + sharedCIIssueZizmorLine
+	}
+	got := SharedCIClusters(prs, nil, nil, 3)
+	if len(got) != 1 || got[0].Check != "zizmor" || len(got[0].PRs) != 3 {
+		t.Fatalf("clusters = %+v, want only zizmor on the three held PRs", got)
+	}
+
+	prs = append(prs, red(8, broken), red(9, broken), red(10, broken))
+	got = SharedCIClusters(prs, nil, nil, 3)
+	if len(got) != 2 || got[0].Check != "native-queue-policy" || !slices.Equal(got[0].PRs, []int{8, 9, 10}) {
+		t.Fatalf("clusters = %+v, want native-queue-policy on 8, 9 and 10 only, then zizmor", got)
 	}
 }
 

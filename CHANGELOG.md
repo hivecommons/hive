@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.462.6)
+
+### Fixed
+
+- When a worker reported that someone's draft pull request, or a ready one under a `do-not-merge` label, already carries an issue's change, the hive dropped that report once it had checked the pull request and, in the simple workflow, handed the same issue out again seconds later; the report now stands, and a hive task's own unfinished draft is still handed out to be finished ([#27892](https://github.com/hivecommons/hive/issues/27892)).
+
+## 2026-12-29 (v6.462.5)
+
+### Fixed
+
+- A fix task could be handed out with the commit its pull request had when it was queued, not the current one. The relay then counted a newer commit as the worker's own push, so a report that the worker was blocked or had nothing to push did not hold the current commit and the same pull request was handed out again ([#27953](https://github.com/hivecommons/hive/issues/27953)).
+
 ## 2026-12-29 (v6.462.4)
 
 ### Fixed
