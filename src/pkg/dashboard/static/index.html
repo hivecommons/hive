@@ -85049,14 +85049,19 @@ function burnAreaChart() {
       if (typeof stageTrackerTrainPopClose === 'function') run(() => stageTrackerTrainPopClose(false));
       if (typeof closeYourTurnMenu === 'function') run(() => closeYourTurnMenu(false));
       if (typeof hideConfigTooltip === 'function') run(hideConfigTooltip);
-      document.querySelectorAll('.hive-dialog-overlay').forEach(function(el) { run(() => { if (typeof el.hiveDialogClose === 'function') el.hiveDialogClose(); else el.remove(); }); });
+      // A question asked from inside Settings is Settings' own.
+      const settings = document.getElementById('config-overlay');
+      if (!(settings && hiveOverlayIsOpen(settings))) document.querySelectorAll('.hive-dialog-overlay').forEach(function(el) { run(() => { if (typeof el.hiveDialogClose === 'function') el.hiveDialogClose(); else el.remove(); }); });
       const opened = function(id, close) { const el = document.getElementById(id); if (el && hiveOverlayIsOpen(el)) run(close); };
       opened('overview-chart-settings-overlay', () => closeOverviewChartSettings());
       opened('activity-monitor-settings-overlay', () => closeStageTrackerSettings());
       opened('activity-monitor-labels-overlay', () => closeStageTrackerLabelDialog());
       opened('nous-config-overlay', () => closeNousConfig());
-      // The Merged and queue lists of the monitor's header listen for this.
-      ['activity-monitor-merged-pop', 'activity-monitor-queue-pop'].forEach(function(id) { const el = document.getElementById(id); if (el) el.hidden = true; });
+      // The Merged and queue lists of the monitor's header, and the menu a
+      // long press on a row opens.
+      if (typeof hamMergedToggle === 'function') run(() => hamMergedToggle(false));
+      if (typeof hamQueueToggle === 'function') run(() => hamQueueToggle(false));
+      document.querySelectorAll('.hive-row-menu').forEach(el => el.remove());
     }
     // Dialogs written inside a section are hidden with it and, in a browser
     // that anchors fixed boxes to a size container, positioned inside it.

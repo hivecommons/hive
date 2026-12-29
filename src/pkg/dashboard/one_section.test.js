@@ -101,6 +101,7 @@ function page(opts = {}) {
     function hamViewPinPanel() { return null; } function hamViewPinDrop() { log.pinDropped = true; } function hamViewPinCapture() {}
     function stageTrackerCloseMenu() { log.closed.push('row menu'); } function stageTrackerCloseDecisionPop() { log.closed.push('decision'); }
     function stageTrackerTrainPopClose() { log.closed.push('train'); } function closeYourTurnMenu() { log.closed.push('your turn'); } function hideConfigTooltip() { log.closed.push('tooltip'); }
+    function hamMergedToggle() { log.closed.push('merged'); } function hamQueueToggle() { log.closed.push('queue'); }
     ${fnSrc(js('config-dialog.js'), 'hiveOverlayIsOpen')}
     const getComputedStyle = el => ({ display: el.style.display || 'block' });
     function closeOverviewChartSettings() { document.getElementById('overview-chart-settings-overlay').classList.add('hidden'); }
@@ -535,7 +536,7 @@ test('every shipped skin, on every device', { skip: shipped.length ? false : 'ru
 test('a switch closes what belongs to a row and leaves what belongs to the page', async () => {
   const p = await open({ at: '#section-activity-monitor-section' });
   const settings = p.$('activity-monitor-settings-overlay'), config = p.$('config-overlay');
-  settings.classList.remove('hidden'); config.classList.remove('hidden');
+  settings.classList.remove('hidden');
   const dialog = p.document.createElement('div');
   let closed = 0;
   dialog.className = 'hive-dialog-overlay'; dialog.hiveDialogClose = () => { closed++; dialog.remove(); };
@@ -544,10 +545,15 @@ test('a switch closes what belongs to a row and leaves what belongs to the page'
   p.navigate('activity-monitor-section');
   assert.equal(closed, 0, 'the same section: nothing closes');
   p.navigate('inbox-section');
-  assert.deepEqual(p.log.closed, ['row menu', 'decision', 'train', 'your turn', 'tooltip']);
+  assert.deepEqual(p.log.closed, ['row menu', 'decision', 'train', 'your turn', 'tooltip', 'merged', 'queue']);
   assert.equal(closed, 1, 'a question about a row goes with it');
   assert.ok(settings.classList.contains('hidden'), 'the monitor\'s own settings');
+  // Settings stays, and so does a question asked from inside it.
+  config.classList.remove('hidden');
+  p.document.body.appendChild(dialog);
+  p.navigate('repos-section');
   assert.ok(!config.classList.contains('hidden'), 'Settings stays');
+  assert.equal(closed, 1);
   assert.ok(toast.isConnected, 'toasts stay');
   assert.ok(p.log.pinDropped, 'nothing measures the rows of a section that is not on screen');
 });
