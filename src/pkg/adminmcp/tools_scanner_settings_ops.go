@@ -14,7 +14,9 @@ const (
 	scannerSettingsPath    = "/api/config/scanner"
 )
 
-func scannerSettingsWriteOps() []WriteOp { return []WriteOp{scannerSettingsOp{}} }
+func scannerSettingsWriteOps() []WriteOp {
+	return []WriteOp{scannerSettingsOp{}, scannerDedupeFindingsOp{}}
+}
 
 type scannerSettingsOp struct{}
 
