@@ -1,1 +1,0 @@
-- A finished task wrote the pull request's description twice at the same time, for the attribution line and for `Fixes #N`, and one write could replace the other. The hive then no longer saw the issue as covered and handed it out again. The two writes now run one after the other ([#27925](https://github.com/hivecommons/hive/issues/27925)).
