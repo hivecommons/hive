@@ -35171,6 +35171,40 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (_stageTrackerSettleTimer) return;
       _stageTrackerSettleTimer = setTimeout(() => { _stageTrackerSettleTimer = 0; renderStageTracker(); }, STAGE_TRACKER_SETTLE_MS);
     }
+    // ── Saving a personal choice without bothering the person ────────────
+    // A dismissed banner or a star takes effect on the click. The save behind
+    // it can meet a hive that is restarting, a gateway error, or a reply that
+    // never arrives (hivecommons/hive#28262), so it is tried again quietly and
+    // only a save that keeps failing is reported. Use it only for a save that
+    // is the same however often it is sent.
+    // The waits add up to one minute, longer than a hive takes to change over.
+    var HIVE_SAVE_RETRY_MS = [1000, 2000, 4000, 8000, 15000, 30000];
+    var HIVE_SAVE_TIMEOUT_MS = 15000;
+    var HIVE_SAVE_NO_ANSWER = 'the hive did not answer. Try again in a minute.';
+
+    // A refusal (signed out, read-only, a bad request) is final.
+    function hiveSaveRetryable(status) {
+      return status === 408 || status === 429 || status >= 500;
+    }
+    // Resolves once saved. Rejects with a message fit to show a person.
+    async function hiveSaveWithRetry(url, opts) {
+      for (var attempt = 0; ; attempt++) {
+        var r = null;
+        try {
+          // Fresh headers each time: the page's fetch adds the token to them.
+          var send = Object.assign({}, opts, { headers: Object.assign({}, opts.headers) });
+          if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) send.signal = AbortSignal.timeout(HIVE_SAVE_TIMEOUT_MS);
+          r = await fetch(url, send);
+        } catch (e) { r = null; }
+        if (r && r.ok) return r;
+        if (r && !hiveSaveRetryable(r.status)) {
+          var said = await r.json().catch(function () { return null; });
+          throw new Error((said && (said.detail || said.error)) || ('HTTP ' + r.status));
+        }
+        if (attempt >= HIVE_SAVE_RETRY_MS.length) throw new Error(HIVE_SAVE_NO_ANSWER);
+        await new Promise(function (done) { setTimeout(done, HIVE_SAVE_RETRY_MS[attempt]); });
+      }
+    }
     // What a PR row's issue slot shows: the issue the PR closes (number,
     // title, url) — an open one first, else the closed one GitHub links
     // it to, with closed: true so the row draws it struck through under a
@@ -35648,6 +35682,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     var _hamStars = new Set();
     var _hamStarsLoaded = false;
     var _hamStarsPending = Promise.resolve();
+    // Stars clicked and not saved yet, key to { on }: they stand over any
+    // list the hive answers in the meantime.
+    var _hamStarsWanted = new Map();
+    var _hamStarsSaved = []; // the hive's own list, as it last answered it
+    function hamStarsAdopt(list) {
+      _hamStarsSaved = Array.isArray(list) ? list : [];
+      _hamStars = new Set(_hamStarsSaved);
+      _hamStarsWanted.forEach((want, key) => { if (want.on) _hamStars.add(key); else _hamStars.delete(key); });
+    }
     function hamStarKey(item) { return hamNotesKey(item && item.repo, item && item.number); }
     // Pure: is this item starred in `stars` (a Set)?
     function stageTrackerItemStarred(item, stars) { return !!(stars && item && stars.has(hamStarKey(item))); }
@@ -35659,7 +35702,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const r = await fetch('/api/stars');
           if (!r.ok) throw new Error('HTTP ' + r.status);
           const d = await r.json();
-          _hamStars = new Set(Array.isArray(d && d.stars) ? d.stars : []);
+          hamStarsAdopt(d && d.stars);
           renderStageTracker();
         } catch (e) { _hamStarsLoaded = false; /* the next poll retries */ }
       });
@@ -35668,17 +35711,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const row = btn && btn.closest ? btn.closest('[data-ham-star-key]') : null;
       const key = row ? row.getAttribute('data-ham-star-key') : '';
       if (!key) return;
+      // The star changes on the click, also while an earlier save is retried.
+      const was = _hamStars.has(key);
+      const want = { on: !was };
+      const settle = () => { if (_hamStarsWanted.get(key) === want) _hamStarsWanted.delete(key); };
+      _hamStarsWanted.set(key, want);
+      if (was) _hamStars.delete(key); else _hamStars.add(key);
+      let drawError = null;
+      try { renderStageTracker(); } catch (err) { drawError = err; }
       _hamStarsPending = _hamStarsPending.then(async () => {
-        const was = _hamStars.has(key);
-        if (was) _hamStars.delete(key); else _hamStars.add(key);
         try {
-          renderStageTracker();
-          const r = await fetch('/api/stars', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, starred: !was }) });
-          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || ('HTTP ' + r.status));
+          if (drawError) throw drawError;
+          const r = await hiveSaveWithRetry('/api/stars', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, starred: !was }) });
           const d = await r.json();
-          _hamStars = new Set(Array.isArray(d && d.stars) ? d.stars : []);
+          settle();
+          hamStarsAdopt(d && d.stars);
         } catch (err) {
-          if (was) _hamStars.add(key); else _hamStars.delete(key);
+          settle();
+          hamStarsAdopt(_hamStarsSaved);
           if (typeof showToast === 'function') showToast('Could not save star: ' + err.message, 'error');
         }
         renderStageTracker();
@@ -82917,15 +82967,17 @@ function burnAreaChart() {
     // it stands over a status frame built before the save.
     var _descriptionSavedHere = null;
     // The hive keeps the dismissal under the viewer's login, so it holds in
-    // every browser and through a restart. A failure leaves the reminder up.
+    // every browser and through a restart. The reminder goes on the click; only
+    // a save that keeps failing brings it back (js/save-retry.js).
     async function dismissHiveDescriptionReminder() {
+      _descriptionReminderDismissed = true;
+      hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
       try {
-        var r = await fetch('/api/banner-dismissed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'hive-description' }) });
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        _descriptionReminderDismissed = true;
-        hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
+        await hiveSaveWithRetry('/api/banner-dismissed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'hive-description' }) });
         if (typeof showToast === 'function') showToast('Dismissed. You can add a description any time in Settings, General.', 'info');
       } catch (e) {
+        _descriptionReminderDismissed = false;
+        hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
         if (typeof showToast === 'function') showToast('Could not dismiss this: ' + e.message, 'error');
       }
     }

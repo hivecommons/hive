@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -49,22 +50,28 @@ func newStarStore(path string) *starStore {
 	return &starStore{path: path, items: map[string][]string{}}
 }
 
-func (st *starStore) load() {
+// load reads the file on first use. Only a file that is not there counts as
+// empty: any other read error (the volume right after a restart) is returned
+// and the next call reads again, because saving over an unread file would drop
+// everyone's keys (hivecommons/hive#28262).
+func (st *starStore) load() error {
 	if st.loaded {
-		return
+		return nil
 	}
-	st.loaded = true
 	if st.path == "" {
-		return
+		st.loaded = true
+		return nil
 	}
 	data, err := os.ReadFile(st.path)
-	if err != nil {
-		return
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
+	st.loaded = true
 	var items map[string][]string
 	if json.Unmarshal(data, &items) == nil && items != nil {
 		st.items = items
 	}
+	return nil
 }
 
 func (st *starStore) persist() error {
@@ -89,7 +96,7 @@ func (st *starStore) persist() error {
 func (st *starStore) List(login string) []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.load()
+	_ = st.load() // unread, it lists nothing; the next call reads again
 	out := append([]string{}, st.items[strings.ToLower(login)]...)
 	sort.Strings(out)
 	return out
@@ -106,7 +113,9 @@ func (*starLimitError) Error() string { return "star limit reached (500)" }
 func (st *starStore) Set(login, key string, starred bool) ([]string, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.load()
+	if err := st.load(); err != nil {
+		return nil, err
+	}
 	login = strings.ToLower(login)
 	previous := st.items[login]
 	cur := append([]string{}, previous...)

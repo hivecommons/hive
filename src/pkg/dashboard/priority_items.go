@@ -311,7 +311,7 @@ func (st *starStore) seenRoleLocked(login string, now time.Time) string {
 func (st *starStore) KeysOf(now time.Time, counts func(login, seenRole string) bool) []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.load()
+	_ = st.load() // unread, nobody has a star yet; the next call reads again
 	seen := map[string]struct{}{}
 	var out []string
 	for login, keys := range st.items {

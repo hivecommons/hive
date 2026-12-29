@@ -1,0 +1,1 @@
+- Dismissing the "Describe this hive" banner and starring an Activity monitor row take effect on the click. The dashboard retries the save quietly for up to a minute and shows an error only if it still fails. A hive that cannot read its saved stars or dismissals right after a restart no longer overwrites them.
