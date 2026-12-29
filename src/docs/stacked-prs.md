@@ -59,6 +59,11 @@ While a PR is carried:
 - it is kept out of the actionable list and of held-PR CI repair, so no
   fix-pr is dispatched for it, and a fix already queued for a contributor
   relay is dropped at dispatch;
+- an issue role's role-work lane (the scanner's included) lists it under
+  `withheld` as `in_flight` and refuses a claim on it, a renewal too, with
+  `not_in_lane`, naming the stack pull request. A member of an open train pull
+  request, at the head the train carries, is withheld the same way
+  ([#28122](https://github.com/hivecommons/hive/issues/28122));
 - the hive's own CI re-runs (transient triage, shared-CI recovery) skip it;
 - every automerge lane refuses it (`carried-in-#N`);
 - stale-draft and empty-diff handling skip it;
