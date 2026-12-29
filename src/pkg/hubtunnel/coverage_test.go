@@ -371,6 +371,30 @@ func TestProxyHandlerReportsUnreachableSpoke(t *testing.T) {
 	}
 }
 
+func TestForwardCountsUnreachableOnlyWhileClientWaits(t *testing.T) {
+	var reasons []string
+	reg := &Registry{OnFailure: func(_ context.Context, id, reason string, err error) {
+		if err == nil {
+			t.Error("unreachable failure carried no error")
+		}
+		reasons = append(reasons, id+":"+reason)
+	}}
+	// Zero stream capacity: the session is live but every dial fails.
+	reg.sessions = map[string]*session{"x": newTestSession(t, false, 0)}
+
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	reg.ProxyHandler(allow).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/h/x/a", nil).WithContext(gone))
+	if len(reasons) != 0 {
+		t.Fatalf("a client that left was counted as a tunnel failure: %v", reasons)
+	}
+
+	reg.ProxyHandler(allow).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/h/x/a", nil))
+	if want := []string{"x:" + FailureUnreachable}; !slices.Equal(reasons, want) {
+		t.Fatalf("failures %v, want %v", reasons, want)
+	}
+}
+
 func TestNewTunnelReplacesOldOneAndEmitsEvents(t *testing.T) {
 	reg, hub := startHub(t, allow)
 	var mu sync.Mutex
