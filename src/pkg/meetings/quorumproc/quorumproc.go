@@ -145,6 +145,11 @@ type Options struct {
 	// ExecHome is the HOME handed to the run-as child through the su-exec
 	// wrapper (su-exec resets HOME from passwd). Required with ExecUser.
 	ExecHome string
+	// BeforeStart, when set, runs before every child start and holds it until
+	// it returns; an error is a failed start, retried with backoff. Hive uses
+	// it to wait for the egress proxy an isolated child depends on (#27834).
+	// The startup timeout begins after it.
+	BeforeStart func(ctx context.Context) error
 	// Logger receives lifecycle events and the child's stderr. Nil discards.
 	Logger *slog.Logger
 
@@ -587,7 +592,12 @@ func (s *Supervisor) loop(ctx context.Context) {
 }
 
 // startChild runs Quorum as a child process of hive.
-func (s *Supervisor) startChild(context.Context) (*Instance, error) {
+func (s *Supervisor) startChild(ctx context.Context) (*Instance, error) {
+	if s.opts.BeforeStart != nil {
+		if err := s.opts.BeforeStart(ctx); err != nil {
+			return nil, fmt.Errorf("waiting to start quorum: %w", err)
+		}
+	}
 	if err := s.ensureRuntimeFiles(); err != nil {
 		return nil, fmt.Errorf("preparing quorum runtime: %w", err)
 	}
