@@ -10,8 +10,6 @@
     /* The slot beside it keeps its 20em floor less the icon, so a narrow lead
        cell does not push the number onto a second line. */
     .ham-head-cols .ham-seg > .ham-prov + .ham-head-main { min-width: min(100% - 20px, 20em); }
-    /* A nested pull request has no issue slot: its icon stands in the channel. */
-    .ham-sub .ham-head-cols .ham-head-lead:has(> .ham-prov:only-child) { position: absolute; left: -20px; padding: 0; overflow: visible; }
     @media (pointer: coarse) {
       .ham-head-cols .ham-head-lead { overflow: visible; }
       .ham-prov::after { width: 44px; height: 44px; }
