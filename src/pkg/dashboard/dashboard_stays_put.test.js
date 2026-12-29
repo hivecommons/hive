@@ -89,7 +89,12 @@ test('the boxes of the last visit are held until the page has its data', () => {
 
 test('the section CSS: a fixed box that scrolls inside and does not drag the page', () => {
   const rule = between('html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden])', '}');
-  for (const want of ['height: var(--sec-h)', 'overflow-y: auto', 'overscroll-behavior: contain', 'display: flex', 'overflow-anchor: none']) assert.ok(rule.includes(want), 'missing ' + want);
+  for (const want of ['height: var(--sec-h)', 'overflow-y: auto', 'display: flex', 'overflow-anchor: none']) assert.ok(rule.includes(want), 'missing ' + want);
+  // Measured (hivecommons/hive#27779): with the pointer over the Activity
+  // Monitor and its inner scroll at the top, wheel-ups did not move the
+  // page. overscroll-behavior: contain on the box is what held the reader
+  // there: at an edge the wheel has to carry on into the page.
+  assert.ok(!rule.includes('overscroll-behavior'), 'a box at its edge hands the wheel to the page, in both directions');
   const hidden = between('html.hive-sec-sized:not(.hive-sec-ready) :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) {', '}');
   assert.ok(hidden.includes('visibility: hidden'), 'sections are drawn only once ordered and scrolled back into place');
   assert.ok(hidden.includes('animation: hive-sec-reveal') && html.includes('@keyframes hive-sec-reveal { to { visibility: visible; } }'), 'and they still show if the script never gets that far');
@@ -226,6 +231,44 @@ test('dragging the bar resizes the section and stores the size on release; a can
   assert.strictEqual(sec.style.props['--sec-h'], boot.min + 'px', 'never smaller than the minimum');
   env.api.end(false);
   assert.deepStrictEqual(env.api.sizes(), { 'repos-section': 840 });
+});
+
+test('a section stored collapsed has no bar while it is collapsed; expanding it brings the bar back', () => {
+  // hivecommons/hive#27779, item 5: a collapsed section rightly shows no
+  // drag bar (there is no box to resize), but the bar must come back with
+  // the expansion — also after the section's content was redrawn while it
+  // was collapsed, which drops every child it had.
+  // While collapsed the bar is hidden by the style sheet, not absent.
+  const shown = between('html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) > .sec-resize', '}');
+  assert.ok(shown.includes('display: flex'), 'an expanded section shows its bar');
+  assert.ok(/\.sec-resize \{ display: none; \}/.test(html), 'and a collapsed section shows none');
+  // The bar is (re)made for a collapsed section too, and put back as its
+  // last child after a redraw dropped it, so expanding finds it there.
+  const env = sizeEnv();
+  const made = [];
+  env.document.createElement = () => {
+    const bar = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, classList: { add() {}, remove() {} } };
+    made.push(bar);
+    return bar;
+  };
+  const sec = box('agents-section', 200, 0);
+  sec.classList = { contains: c => c === 'collapsed', add() {}, remove() {} };
+  const kids = [];
+  sec.appendChild = el => { kids.push(el); };
+  Object.defineProperty(sec, 'lastElementChild', { get: () => kids[kids.length - 1] || null });
+  let bar = null;
+  sec.querySelector = () => bar;
+  env.sections['agents-section'] = sec;
+  env.api.ensure(sec);
+  assert.equal(kids.length, 1, 'the collapsed section gets its bar');
+  assert.equal(made[0].attrs['role'], 'separator');
+  // A redraw while collapsed drops every child; the observer puts the bar
+  // back, collapsed or not.
+  bar = null; kids.splice(0);
+  env.api.ensure(sec);
+  assert.equal(kids.length, 1, 'the bar is put back after a redraw while collapsed');
+  assert.equal(kids[0].attrs['data-sec-resize'], 'agents-section', 'it is this section\'s bar');
+  assert.equal(kids[0].attrs['role'], 'separator', 'and a bar, not part of the card');
 });
 
 test('a redraw that empties a section for a moment does not lose the reader\'s place inside it', () => {
@@ -396,7 +439,13 @@ function loadPage(tab, opts) {
   };
   const env = {
     window: win,
-    document: { hidden: false, getElementById: id => page.sections[id] || null, addEventListener: (t, fn) => { (page.docOn[t] = page.docOn[t] || new Set()).add(fn); } },
+    document: {
+      hidden: false,
+      getElementById: id => page.sections[id] || null,
+      addEventListener: (t, fn) => { (page.docOn[t] = page.docOn[t] || new Set()).add(fn); },
+      // What the viewport's clamp and the scroll-input handler read.
+      documentElement: { get scrollHeight() { return page.docH; } },
+    },
     history: tab.history,
     requestAnimationFrame: fn => { page.frames.push(fn); },
     setTimeout: fn => { page.timer = fn; return 1; },
@@ -414,6 +463,10 @@ function loadPage(tab, opts) {
     return { init: initDashboardPlace, save: dashboardPlaceSave, owns: dashboardPlaceOwns, holding: dashboardPlaceHolding, parse: dashboardPlaceParse, text: dashboardPlaceText, rowDelta: dashboardPlaceRowDelta, anchor: dashboardPlaceAnchor, address: dashboardPlaceAddress, KEY: DASHBOARD_PLACE_KEY };`)(...names.map(n => env[n]));
   page.frame = () => { const q = page.frames.splice(0); q.forEach(fn => fn()); };
   page.input = type => { [...(page.on[type] || [])].forEach(fn => fn({ type })); };
+  // A scroll event, as the browser fires one: window scrolls report the
+  // document as their target, a section's report the section.
+  page.scroll = target => { [...(page.on.scroll || [])].forEach(fn => fn({ type: 'scroll', target })); };
+  page.doc = env.document;
   page.win = win;
   return page;
 }
@@ -508,6 +561,66 @@ test('the reader\'s own input ends the hold at once', () => {
     p.docH = 7000; p.y = 300; p.frame();
     assert.strictEqual(p.y, 300, 'the reader is not pulled back after ' + type);
   }
+});
+
+test('a scroll the page itself made does not end the hold; the reader\'s scrollbar drag does', () => {
+  // Measured (hivecommons/hive#27779): a scroll to the top ten seconds
+  // after a load was pulled back to the stored position within 0.3s. A
+  // scrollbar drag sends no wheel, touch or mouse event to the page at
+  // all, so the scroll itself is the only signal — while the hold's own
+  // writes, a clamp on a page that is still short and a section reset by
+  // its own redraw must still not count as the reader.
+  const tab = newTab();
+  const first = loadPage(tab, { sections: [['pr-throughput-section', 640, 4400]] });
+  first.api.init(); first.y = 1485; first.sections['pr-throughput-section'].scrollTop = 2297; first.api.save();
+  const p = loadPage(tab, { sections: [['pr-throughput-section', 640, 4400]] });
+  p.api.init();
+  assert.strictEqual(p.api.holding(), true);
+  const sec = p.sections['pr-throughput-section'];
+  // The hold's own scrolls, as the browser reports them: the viewport's
+  // scroll event carries the document, a section's carries the section.
+  p.scroll(p.doc);
+  assert.strictEqual(p.api.holding(), true, 'the hold putting the window back is not the reader');
+  p.scroll(sec);
+  assert.strictEqual(p.api.holding(), true, 'the hold putting a section back is not the reader');
+  // The browser clamping a document that is shorter than the place.
+  p.docH = 2100; p.y = 1200; // the maximum a 2100px document reaches in a 900px view
+  p.scroll(p.doc);
+  assert.strictEqual(p.api.holding(), true, 'a clamp to the end of a short page is not the reader');
+  // A section emptied for a moment by its own redraw comes back at its top.
+  sec.setContent(0); sec.scrollTop = 0;
+  p.scroll(sec);
+  assert.strictEqual(p.api.holding(), true, 'a section reset by its redraw is not the reader');
+  // The reader's scrollbar drag: a position nothing else wrote. A drag to
+  // an edge passes through the positions before it, so the edges can stay
+  // on the page's side of the line without a drag ever being missed.
+  p.frame();
+  p.y = 400;
+  p.scroll(p.doc);
+  assert.strictEqual(p.api.holding(), false, 'a scrollbar drag is the reader');
+  p.docH = 7000; p.frame();
+  assert.strictEqual(p.y, 400, 'and the reader is not pulled back after it');
+});
+
+test('a place the reader took back is not put back over them when the page finally has its data', () => {
+  // Measured (hivecommons/hive#27779): a wheel-up 17.1s after a load was
+  // undone at 18.3s — the hold had ended at the wheel, and the moment the
+  // page had all its data the stored place was applied one last time over
+  // the reader.
+  const tab = newTab();
+  const first = loadPage(tab, { sections: [['pr-throughput-section', 640, 4400]] });
+  first.api.init(); first.y = 1485; first.sections['pr-throughput-section'].scrollTop = 2297; first.api.save();
+  const p = loadPage(tab, { sections: [['pr-throughput-section', 640, 0]] });
+  p.api.init();
+  p.input('wheel');
+  assert.strictEqual(p.api.holding(), false, 'the reader took the place back while the page was still filling in');
+  p.y = 300;
+  const sec = p.sections['pr-throughput-section'];
+  sec.setContent(4400); sec.scrollTop = 100;
+  p.populated();
+  assert.strictEqual(p.y, 300, 'the page having its data does not take the place back');
+  assert.strictEqual(sec.scrollTop, 100);
+  assert.strictEqual(p.api.holding(), false);
 });
 
 test('without fixed-size sections (kiosk, pop-out) the place is not used', () => {
