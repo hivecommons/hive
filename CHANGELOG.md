@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.469.0)
+
+### Added
+
+- Activity monitor: the title bar shows issues opened in the last hour (**Produced**), rows moving now (**Moving**) and pull requests merged in the last hour (**Merged**), each with a small history line, so an operator sees at a glance, with the section open or collapsed, whether work goes in, moves and comes out. A dot marks the gauge that is off. The window is `dashboard.stage_tracker.flow_window_m` ([#28085](https://github.com/hivecommons/hive/issues/28085)).
+
+### Fixed
+
+- The good-first-issue and first-pull-request welcome comments now link the docs on the default branch instead of the frozen v5 branch (#28050).
+- Reviewers get a pull request within seconds of it being opened, pushed to or marked ready, once its checks are green: the review queue applies the webhook re-reads instead of waiting for the next full listing. A pull request whose verdicts are all on file is no longer handed to another reviewer (hivecommons/hive#28079).
+- Pull requests are offered to reviewers as soon as their checks finish: the review queue reads the same live check results as the activity monitor instead of the last full listing, so the Clanker autoscaler sees waiting reviews sooner. One idle worker no longer stops a small pool from growing (`UTIL_SCALE_UP_IDLE_SLACK`), a pull request that a worker already holds no longer counts as waiting work, and the autoscaler's reviewer line names why the lane withholds the rest (hivecommons/hive#28031).
+
 ## 2026-12-29 (v6.468.0)
 
 ### Added
