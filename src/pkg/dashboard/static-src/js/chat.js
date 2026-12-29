@@ -332,7 +332,7 @@
     function chatSetDraft(text) {
       chatInput.value = String(text || '').slice(0, 4000);
       chatPersistDraft();
-      chatInput.focus();
+      chatInput.focus({ preventScroll: true });
       chatInput.setSelectionRange(chatInput.value.length, chatInput.value.length);
       updateChatAutocomplete();
     }
@@ -451,7 +451,7 @@
 
     function insertChatExample(text) {
       chatInput.value = text;
-      chatInput.focus();
+      chatInput.focus({ preventScroll: true });
       chatInput.setSelectionRange(chatInput.value.length, chatInput.value.length);
       updateChatAutocomplete();
     }
@@ -602,7 +602,7 @@
       } finally {
         chatBusy = false;
         chatSend.disabled = false;
-        chatInput.focus();
+        chatInput.focus({ preventScroll: true });
       }
     }
 
@@ -628,7 +628,7 @@
       chatAutocomplete.querySelectorAll('[data-command]').forEach(el => el.addEventListener('mousedown', e => { e.preventDefault(); completeChatCommand(el.getAttribute('data-command')); }));
     }
     function closeChatAutocomplete() { chatAutocomplete.classList.remove('open'); chatAutocomplete.innerHTML = ''; chatCompletions = []; chatCompletionIndex = 0; }
-    function completeChatCommand(name) { chatInput.value = '/' + name + ' '; chatInput.focus(); closeChatAutocomplete(); }
+    function completeChatCommand(name) { chatInput.value = '/' + name + ' '; chatInput.focus({ preventScroll: true }); closeChatAutocomplete(); }
 
     function cycleChatHistory(dir) {
       if (!chatCommandHistory.length) return;
@@ -675,7 +675,7 @@
       chatFab.classList.toggle('open', isOpen);
       if (isOpen) {
         chatFab.classList.remove('has-unread');
-        chatInput.focus();
+        chatInput.focus({ preventScroll: true });
         chatPollMessages();
         chatMessages.scrollTop = chatMessages.scrollHeight;
         refreshChatPresence();
@@ -713,7 +713,7 @@
     document.addEventListener('keydown', (e) => {
       const inEditable = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable);
       if (e.key === '?' && !inEditable) { e.preventDefault(); if (chatShortcuts) { chatShortcuts.classList.add('open'); hiveRememberModalOpen(chatShortcuts); } return; }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); chatPanel.classList.add('open'); hiveRememberModalOpen(chatPanel); chatFab.classList.add('open'); chatInput.focus(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); chatPanel.classList.add('open'); hiveRememberModalOpen(chatPanel); chatFab.classList.add('open'); chatInput.focus({ preventScroll: true }); }
     });
 
     // Sidebar resize handle — drag right edge to resize sidebar width

@@ -876,7 +876,7 @@
       }
       document.body.appendChild(overlay);
       if (typeof hiveRememberModalOpen === 'function') hiveRememberModalOpen(overlay);
-      const done = () => { if (overlay.parentNode) overlay.remove(); if (pill && typeof pill.focus === 'function') pill.focus(); };
+      const done = () => { if (overlay.parentNode) overlay.remove(); if (pill && typeof pill.focus === 'function') pill.focus({ preventScroll: true }); };
       if (typeof hiveWireDialog === 'function') hiveWireDialog(overlay, done, undefined, '.primary', null, close => close());
       else overlay.querySelector('.primary').addEventListener('click', done);
     }

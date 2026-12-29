@@ -188,9 +188,12 @@
     let _inboxReadingKey = '';
     function inboxOpenReading(src, id) {
       _inboxReadingKey = src + '/' + id;
-      renderInbox();
-      // Opening an item reads it, like every mail client.
-      if (typeof inboxMailMarkRead === 'function') inboxMailMarkRead(src, id);
+      // Opening an item reads it, like every mail client. Marking it draws
+      // the Inbox, so a click draws it once.
+      if (!(typeof inboxMailMarkRead === 'function' && inboxMailMarkRead(src, id))) renderInbox();
+      // The pane stays beside the rows on screen (css/inbox.css); on a phone
+      // it takes the list's place, and is shown if that is off screen.
+      if (typeof sectionReveal === 'function') sectionReveal(document.getElementById('inbox-reading'));
       const cached = _inboxContent[_inboxReadingKey];
       if (!cached || cached.error) inboxLoadContent(src, id);
     }
@@ -369,7 +372,7 @@
         '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-secondary hive-dialog-btn" data-action="kbCloseModal" data-ux-tier="beginner">Cancel</button>' +
         '<button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="inboxFolderCreate" data-ux-tier="beginner">Create</button></div>', { width: '440px' });
       const el = document.getElementById('inbox-folder-name');
-      if (el && el.focus) el.focus();
+      if (el && el.focus) el.focus({ preventScroll: true });
     }
     async function inboxFolderCreate() {
       const el = document.getElementById('inbox-folder-name');
@@ -398,7 +401,7 @@
         '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-secondary hive-dialog-btn" data-action="kbCloseModal" data-ux-tier="beginner">Cancel</button>' +
         '<button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="inboxFolderRename" data-ux-tier="beginner" data-arg0="' + escapeHtml(id) + '">Rename</button></div>', { width: '440px' });
       const el = document.getElementById('inbox-folder-name');
-      if (el && el.focus) { el.focus(); el.select(); }
+      if (el && el.focus) { el.focus({ preventScroll: true }); el.select(); }
     }
     async function inboxFolderRename(id) {
       const el = document.getElementById('inbox-folder-name');

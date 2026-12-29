@@ -117,7 +117,7 @@
     var picked = window.hiveSpatialNavPick(current || { left: 0, top: 0, width: 1, height: 1 }, rects, dir);
     if (picked >= 0) {
       e.preventDefault();
-      focusables[picked].focus();
+      focusables[picked].focus({ preventScroll: true });
     }
   }
 

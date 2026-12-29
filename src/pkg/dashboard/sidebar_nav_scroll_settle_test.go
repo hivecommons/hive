@@ -25,7 +25,7 @@ func TestSidebarNavScrollRoutesThroughSettleHelper(t *testing.T) {
 		}
 	}
 	section := jsFunc(t, html, "ocScrollSectionIntoView")
-	if !strings.Contains(section, "ocSettleScroll(targetY, () => el.scrollIntoView({ block: 'start', behavior: 'smooth' }), OC_NAV_SETTLE_MS, el);") {
+	if !strings.Contains(section, "ocSettleScroll(targetY, () => el.scrollIntoView({ block: 'start', behavior: 'instant' }), OC_NAV_SETTLE_MS, el);") {
 		t.Errorf("ocScrollSectionIntoView does not hold its anchor through the settle helper:\n%s", section)
 	}
 	agent := jsFunc(t, html, "ocScrollToAgentDetail")

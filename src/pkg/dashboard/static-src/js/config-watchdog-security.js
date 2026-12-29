@@ -1544,7 +1544,7 @@
       const setStatus = (msg, color) => {
         if (statusEl) { statusEl.textContent = msg; statusEl.style.color = color || 'var(--muted)'; }
       };
-      if (input) input.focus();
+      if (input) input.focus({ preventScroll: true });
 
       const close = () => { overlay.remove(); };
       const cancelBtn = document.getElementById('backup-key-cancel');

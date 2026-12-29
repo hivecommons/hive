@@ -123,7 +123,7 @@
       if (field) field.hidden = !isOn;
       const input = document.getElementById('rv-require-labels');
       markDirty('review', 'require_labels', isOn ? parseReviewRequireLabels(input && input.value) : []);
-      if (isOn && input) input.focus();
+      if (isOn && input) input.focus({ preventScroll: true });
     }
     function markDirtyReviewRequireLabels(text) {
       markDirty('review', 'require_labels', parseReviewRequireLabels(text));
@@ -655,8 +655,8 @@
       const checksEl = document.getElementById('am-rc-checks');
       const repo = repoEl ? repoEl.value.trim() : '';
       const checks = amRepoChecksParse(checksEl ? checksEl.value : '');
-      if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo)) { if (repoEl) repoEl.focus(); return; }
-      if (!checks.length) { if (checksEl) checksEl.focus(); return; }
+      if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo)) { if (repoEl) repoEl.focus({ preventScroll: true }); return; }
+      if (!checks.length) { if (checksEl) checksEl.focus({ preventScroll: true }); return; }
       amRepoChecksStage(repo, checks);
     }
 
