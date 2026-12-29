@@ -166,10 +166,18 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		if offer, open := s.baseMergeOffered(claims, it.Repo, it.Number, it.Head); open {
 			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: offer.detail(), baseMerge: offer.detail()}
 		}
-		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding + s.simpleTakeoversTried(it), parkedFix: parkedFix, takeover: s.simpleTakeoverComing(it, claims)}
+		how, at := s.simpleTakeoverComing(it, claims)
+		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix, takeover: how, retryAt: at}
+	}
+	if at := s.redPushRetryAt(it); !finishDraft && simpleLaneNow(claims).Before(at) {
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldRetry, takeover: takeoverPaused, retryAt: at}
 	}
 	if finishDraft && s.simpleOwnDraftSpent(it) {
-		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: simpleUnmovedFinding("push or a close")}
+		v := authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: simpleUnmovedFinding("push or a close")}
+		if _, on := s.prTakeoverLimit(); on {
+			v.takeover = takeoverPaused // simpleOwnDraftSpent ends with the pause
+		}
+		return v
 	}
 	return authorOwnedLaneVerdict{admitted: true, parkedFix: parkedFix, finishDraft: finishDraft}
 }
@@ -493,16 +501,24 @@ func (s *Server) simpleReworkUnheld(it StageTrackerItem, now time.Time) bool {
 	if s.contributeHub.fixHandoutOpen(repo, it.Number, now) {
 		return false
 	}
-	if _, working := s.contributeHub.liveFixDispatchFor(repo, it.Number, now); working {
-		return false
-	}
-	repo = normalizeClankerLaneRepo(repo)
+	_, fixing := s.contributeHub.liveFixDispatchFor(repo, it.Number, now)
+	want := normalizeClankerLaneRepo(repo)
 	for _, c := range s.clankerLaneClaims().heldClaims() {
-		if c.Number == it.Number && laneRepoMatches(c.Repo, repo) {
-			return false
+		if c.Number == it.Number && laneRepoMatches(c.Repo, want) {
+			if !clankerLaneClaimIsFix(c) {
+				// A review, not a fix, and still a worker on the item.
+				return false
+			}
+			fixing = true
 		}
 	}
-	return true
+	e := s.fixerStores(repo, it.Number, fixerAsker{display: true}, now)
+	e.readLive()
+	hold, held := e.whoIsFixing(repo, it.Number, it.Head)
+	if s.takesFixerHold(fixerCallerSimple, repo, it.Number, fixing, hold, held) {
+		return !held
+	}
+	return !fixing
 }
 
 // simpleUnmovedAction is the stall fallback's own needs-human write.

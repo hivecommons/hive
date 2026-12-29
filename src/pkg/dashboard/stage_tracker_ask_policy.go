@@ -161,6 +161,9 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			// The rule's facts know nothing of the lane's turn count, so it
 			// would name a step no worker is coming for.
 			o = askpolicy.Outcome{State: askpolicy.StateStuck, Stuck: &askpolicy.Stuck{Obstacle: "no worker can take it: " + w.For, Tried: []string{}}}
+			if w.retry {
+				o.Stuck.Obstacle = w.For + ", and " + w.Then
+			}
 		}
 		outcomes[i] = &o
 		if it.Kind == "pr" {
@@ -293,6 +296,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		// After a restart one notice says why (stageTrackerSayRestart).
 		health.NoteChecking(checking)
 	}
+	health.NoteFailing(s.countFailing(resp.Items, resp.GeneratedAt))
 	resp.Health = &health
 	return broke
 }
@@ -536,6 +540,9 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	if !it.reasonOnOtherHead {
 		reason := strings.TrimSpace(it.Reason)
+		if stageTrackerBaseMergeOwed(it) {
+			f.Conflicting, reason = true, ""
+		}
 		// A review verdict's reason is read from the review itself, above,
 		// where the perspective that asked is known.
 		if reason != stagelabels.LaneReasonReviewerQuestion && !(reason == simpleReasonNeedsHumanLabel && it.guardParkOfOldHead() && !f.ReviewFinished) {

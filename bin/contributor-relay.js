@@ -1449,9 +1449,11 @@ function maybeAnnounceAllEmpty() {
 // instead of baking provider-specific quota facts into the relay admission path.
 const QUOTA_GUARD_MODE = (process.env.HIVE_CONTRIBUTOR_QUOTA_GUARD || 'ask').trim().toLowerCase();
 // What the guard does when there is no usable route to a quota reading
-// (`unprovisioned`): `admit` takes work without quota protection, `hold` does
-// not. Unset, QUOTA_UNPROVISIONED_ADMIT below decides by backend.
-const QUOTA_UNPROVISIONED_SETTING = (process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED || '').trim().toLowerCase();
+// (`unprovisioned`): hold, on every backend (hivecommons/hive#24538,
+// hivecommons/hive#28257). `admit` is the contributor's explicit opt-in to run
+// without quota protection, which may spend paid credits; any other value holds.
+const QUOTA_UNPROVISIONED_ADMIT_VALUE = 'admit';
+const QUOTA_UNPROVISIONED_ADMIT = (process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED || '').trim().toLowerCase() === QUOTA_UNPROVISIONED_ADMIT_VALUE;
 const QUOTA_UNMEASURABLE_REASON = 'quota_unmeasurable';
 const RELAY_BUDGET = relayBudget.parseBudget(process.env);
 const LOCAL_MODEL_ENDPOINT = (process.env.HIVE_LOCAL_MODEL_ENDPOINT || '').trim();
@@ -1560,14 +1562,9 @@ function quotaPoolActive() { return quotaPool !== null; }
 // The subscription backends the guard has an adapter for (kubestellar/hive#6967
 // / #6833). On these, the Go rotation probers publish a normalized reading into
 // the pool directory, so "no reading yet" is a transient startup/torn state to
-// HOLD on, not the permanent `unprovisioned` admit an unsupported backend gets.
+// HOLD on, not the permanent `unprovisioned` state an unsupported backend gets.
 // `gemini` fronts google and `copilot` fronts github in the default rotation set.
 const QUOTA_GUARD_SUPPORTED_BACKENDS = new Set(['claude', 'codex', 'agy', 'gemini', 'kiro', 'copilot']);
-// With no reading and no explicit setting, a backend hive has a quota reader for
-// holds (hivecommons/hive#24538): its reading should be there. One hive has no
-// reader for, such as pi, takes work with a warning, or it would never start.
-const QUOTA_UNPROVISIONED_ADMIT = QUOTA_UNPROVISIONED_SETTING === 'admit'
-  || (QUOTA_UNPROVISIONED_SETTING !== 'hold' && !QUOTA_GUARD_SUPPORTED_BACKENDS.has(BACKEND));
 // The standalone publisher only writes Copilot readings with a positive
 // monthly allowance. Otherwise retain the unprovisioned budget/admit path.
 const copilotAllowance = (process.env.HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE || '').trim();
@@ -1943,7 +1940,7 @@ function readContributorQuotaReading({ quiet = false } = {}) {
   // with NO fresh marker means "no reading route on this host" — a relay-only
   // host, a dead publisher, or an uninstalled CLI — and must fall through to
   // `unprovisioned`, NOT `unknown`: QUOTA_UNPROVISIONED_ADMIT then decides, and
-  // a backend with a quota reader holds unless its owner chose `admit`
+  // the relay holds unless its owner chose `admit`
   // (hivecommons/hive#24538). A default file that DOES exist is read like any
   // other: a torn or state:"unknown" reading still HOLDS (fail-closed), so the
   // publisher writing a failed-probe `unknown` still guards, and only a
@@ -1995,14 +1992,19 @@ function readContributorQuotaReading({ quiet = false } = {}) {
 
 let warnedQuotaGuardUnprovisioned = false;
 
+// The two ways to take work with no reading, for the held warnings.
+const QUOTA_UNPROVISIONED_WAYS_OUT = 'To take work anyway, declare what this relay costs: ' +
+  'hivectl hives relay edit <name> --budget-kind pay_per_use --monthly-cap <usd> (or --budget-kind local for a local model), ' +
+  'or set HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit to run without quota protection, which may consume paid credits. ';
+
 function warnQuotaGuardUnprovisionedOnce() {
   if (warnedQuotaGuardUnprovisioned) return;
   warnedQuotaGuardUnprovisioned = true;
   if (BACKEND === 'pi') {
     console.warn(`Contributor quota guard: Pi provider ${PI_SELECTION.valid ? PI_SELECTION.provider : '(unselected)'} ` +
       'has no Pi-compatible quota reader; no unrelated Claude/Codex reading will be used. ' + (QUOTA_UNPROVISIONED_ADMIT
-      ? 'Tasks are not held back: they run without quota protection and may consume paid credits. Set HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=hold to stop that. '
-      : 'Work is held (quota_unmeasurable) because HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=hold is set; unset it to take work. ') +
+      ? 'Tasks are not held back (HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit): they run without quota protection and may consume paid credits. '
+      : 'Work is held (quota_unmeasurable). ' + QUOTA_UNPROVISIONED_WAYS_OUT) +
       'To turn the guard on, set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON (see src/docs/contributor-relay.md).');
     return;
   }
@@ -2020,11 +2022,11 @@ function warnQuotaGuardUnprovisionedOnce() {
     return;
   }
   console.warn(QUOTA_UNPROVISIONED_ADMIT
-    ? 'Contributor quota guard: no usage reading source is set, so quota is not being checked, and tasks are not held back and may consume paid credits. HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=hold holds them instead. ' +
+    ? 'Contributor quota guard: no usage reading source is set, so quota is not being checked, and tasks are not held back (HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit) and may consume paid credits. ' +
       'To turn the guard on, set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON (see src/docs/contributor-relay.md).'
     : 'Contributor quota guard: no usage reading source is set, so quota cannot be measured and work is held (quota_unmeasurable). ' +
-      'Set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON to supply a reading, or set HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit ' +
-      'to run without quota protection (see src/docs/contributor-relay.md).');
+      QUOTA_UNPROVISIONED_WAYS_OUT +
+      'To turn the guard on, set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON (see src/docs/contributor-relay.md).');
 }
 
 // auth_mode the Go publisher writes for a metered API-key login

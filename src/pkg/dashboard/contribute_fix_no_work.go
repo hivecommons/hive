@@ -1,6 +1,9 @@
 package dashboard
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // fixPRNoWorkRule tells a worker on a one-PR fix-pr task how to say that the
 // pull request needs no push from it.
@@ -32,5 +35,7 @@ func (h *ContributeWSHub) recordFixNoWork(c *ContributorConnection, prs []WSFixP
 		seen := clankerLaneHeadSignalsOf(pr)
 		rec.Seen, rec.BaseTip = &seen, baseTipSHA(repo, pr.BaseRef)
 	}
-	s.clankerLaneClaims().recordNoWork(repo, number, rec)
+	if s.clankerLaneClaims().recordNoWork(repo, number, rec) {
+		s.closeFixAttempt(repo, number, rec.HeadSHA, rec.Holder, outcome, rec.Reason, time.Now())
+	}
 }

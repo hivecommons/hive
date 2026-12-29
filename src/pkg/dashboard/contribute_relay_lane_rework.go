@@ -414,6 +414,8 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			// The dispatch dropped the row (its conflict cleared, its head
 			// moved, it closed): no worker got it.
 			giveBack()
+		} else if _, working := h.liveFixDispatchFor(s.canonicalLaneRepo(repo), row.Number, now); working {
+			s.openFixAttempt(repo, row.Number, head, login, c.model, now)
 		}
 		if msg != nil {
 			return msg, nil

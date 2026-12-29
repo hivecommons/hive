@@ -19,9 +19,10 @@ import (
 
 func simpleMode(s *Server, on bool) {
 	s.deps.Config.Hub.WorkflowMode = config.WorkflowModeDetailed
-	// The guard tests read what the hive does once it asks: no takeover comes
-	// first (simple_takeover_test.go turns it on).
-	s.deps.Config.Hub.PRTakeoverLimit = new(int)
+	// The guard tests read what the hive does where it does not offer a failing
+	// pull request again (simple_takeover_test.go turns that on).
+	off := -1
+	s.deps.Config.Hub.PRTakeoverLimit = &off
 	if on {
 		s.deps.Config.Hub.WorkflowMode = config.WorkflowModeSimple
 	}

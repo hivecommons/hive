@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -132,6 +133,11 @@ type ContributeConfig struct {
 	// Off restores the lane as it was: owner-authored 072 rows only.
 	// Resolved by HiveAuthoredReworkEnabled.
 	HiveAuthoredRework *bool `yaml:"hive_authored_rework,omitempty" json:"hive_authored_rework,omitempty"`
+	// FixerAuthority says which answer to "is someone already fixing this pull
+	// request" counts (hivecommons/hive#28120). shadow (the default): each
+	// hand-out, claim and kick keeps its own check, and a difference with the
+	// one shared answer is logged and counted. enforce: the shared answer.
+	FixerAuthority string `yaml:"fixer_authority,omitempty" json:"fixer_authority,omitempty"`
 	// ReworkBaseOnlyLast orders rework whose only problem is its base (a
 	// conflict or needs-rebase, no failing check and no changes requested)
 	// after rework with a defect of its own, inside each priority class, so
@@ -189,6 +195,29 @@ func (c ContributeConfig) EffectiveMaxRelayConnections() int {
 // HiveAuthoredReworkEnabled resolves contribute.hive_authored_rework (default on).
 func (c ContributeConfig) HiveAuthoredReworkEnabled() bool {
 	return c.HiveAuthoredRework == nil || *c.HiveAuthoredRework
+}
+
+// The values of contribute.fixer_authority.
+const (
+	FixerAuthorityShadow  = "shadow"
+	FixerAuthorityEnforce = "enforce"
+)
+
+// EffectiveFixerAuthority resolves contribute.fixer_authority (default shadow).
+func (c ContributeConfig) EffectiveFixerAuthority() string {
+	if strings.EqualFold(strings.TrimSpace(c.FixerAuthority), FixerAuthorityEnforce) {
+		return FixerAuthorityEnforce
+	}
+	return FixerAuthorityShadow
+}
+
+// ValidateFixerAuthority rejects an unknown contribute.fixer_authority.
+func (c ContributeConfig) ValidateFixerAuthority() error {
+	switch strings.ToLower(strings.TrimSpace(c.FixerAuthority)) {
+	case "", FixerAuthorityShadow, FixerAuthorityEnforce:
+		return nil
+	}
+	return fmt.Errorf("contribute.fixer_authority must be shadow or enforce, got %q", c.FixerAuthority)
 }
 
 // ReworkBaseOnlyLastEnabled resolves contribute.rework_base_only_last (default on).
@@ -535,11 +564,16 @@ type HubConfig struct {
 	// the hive (a bot's next run, a run in progress) before the board counts
 	// it (default 1h). Resolved by EffectivePRWaitRecheck.
 	PRWaitRecheck string `yaml:"pr_wait_recheck,omitempty"`
-	// PRTakeoverLimit is how often the simple workflow hands a pull request
-	// head its workers gave up on to a new round of workers, or takes a fork
-	// nobody may push to over, before it asks the owner (default 1; 0 asks at
-	// once). Resolved by EffectivePRTakeoverLimit (workflow_mode.go).
+	// PRTakeoverLimit is how often the simple workflow offers a pull request
+	// head its workers gave up on to workers again at once, before it pauses
+	// between rounds (default 1). -1 switches the retries off: the owner is
+	// asked instead. Resolved by EffectivePRTakeoverLimit (workflow_mode.go).
 	PRTakeoverLimit *int `yaml:"pr_takeover_limit,omitempty"`
+	// PRRetryPauseMax caps the pause between two such rounds, which starts at
+	// pr_wait_recheck and doubles (default 6h). A pull request failing for
+	// longer than this is counted in the board's health line. Resolved by
+	// EffectivePRRetryPauseMax.
+	PRRetryPauseMax string `yaml:"pr_retry_pause_max,omitempty"`
 	// CloseOnVerifiedReport lets the hive close an issue itself when a worker
 	// it trusts reports that nothing is left and every pull request the report
 	// cites is merged (hivecommons/hive#27312). Unset is on. Resolved by

@@ -42,6 +42,8 @@ type trainPRFake struct {
 	baseTip          string
 	// conflictHeads make MergeIntoTrainBranch refuse with a conflict.
 	conflictHeads map[string]bool
+	// workflowHeads make it refuse a workflow change the App may not push.
+	workflowHeads map[string]bool
 	// branches maps a branch name to its tip.
 	branches map[string]string
 	// mergedHeads records, per branch, the heads merged into it in order.
@@ -113,6 +115,12 @@ func (f *trainPRFake) ReadBranchSHA(ctx context.Context, repo, branch string) (s
 func (f *trainPRFake) MergeIntoTrainBranch(ctx context.Context, repo, branch, head, message string) (string, error) {
 	if f.conflictHeads[head] && len(f.mergedHeads[branch]) > 0 {
 		return "", github.ErrTrainBranchConflict
+	}
+	if f.workflowHeads[head] {
+		return "", &gh.ErrorResponse{
+			Response: &http.Response{StatusCode: http.StatusForbidden, Request: &http.Request{}},
+			Message:  "refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission",
+		}
 	}
 	tip := trainPRSHA(300 + len(f.mergedHeads[branch]))
 	f.mergedHeads[branch] = append(f.mergedHeads[branch], head)
@@ -231,6 +239,11 @@ func trainPRTestServer(t *testing.T, checks func(sha string) []map[string]any) *
 		switch {
 		case r.URL.Path == "/repos/acme/widget/branches/main":
 			json.NewEncoder(w).Encode(map[string]any{"name": "main", "protected": false, "commit": map[string]string{"sha": trainPRSHA(1)}})
+		case trainPRLandFiles != nil && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/compare/"):
+			json.NewEncoder(w).Encode(trainPRLandCompare(r.URL.Path))
+		case trainPRLandFiles != nil && strings.HasSuffix(r.URL.Path, "/files"):
+			number := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/pulls/"), "/files")
+			json.NewEncoder(w).Encode(trainPRLandFileList(trainPRLandFiles[number]))
 		case strings.HasPrefix(r.URL.Path, "/repos/acme/widget/compare/"):
 			json.NewEncoder(w).Encode(map[string]any{"status": "diverged", "ahead_by": 0, "behind_by": 5, "base_commit": map[string]string{"sha": trainPRSHA(1)}, "commits": []any{}, "files": []any{}})
 		case r.URL.Path == "/repos/acme/widget/branches/main/protection/required_status_checks":
@@ -581,11 +594,11 @@ func TestTrainPRHeldMemberLeavesTheBatch(t *testing.T) {
 		t.Fatalf("build: %v", err)
 	}
 	s := c.trainPRSessionFor(trainPRSessionKey("acme", "widget", "main"))
-	if s != nil {
-		t.Fatalf("session = %+v, want none: the batch held a member with a hold label", s)
+	if s == nil || len(s.Members) != 2 || s.Members[0].PR != 10 || s.Members[1].PR != 12 {
+		t.Fatalf("session = %+v, want 10 and 12: the held member is left out and the one behind it rides", s)
 	}
-	if reason != "" {
-		t.Fatalf("reason = %q, want the ordinary path", reason)
+	if !strings.HasPrefix(reason, "train-pr:open#") {
+		t.Fatalf("reason = %q, want the open train pull request's", reason)
 	}
 }
 
@@ -829,11 +842,11 @@ func TestTrainPRHeadMovedVoidsAndRebuilds(t *testing.T) {
 	}
 }
 
-func TestTrainPRMemberDriftVoidsToTheDrain(t *testing.T) {
+func TestTrainPRMemberDriftRebuildsWithoutThatMember(t *testing.T) {
 	c, fake, plan, front, number := trainPRReconcileFixture(t, trainPRGreen, 10, 11, 12)
 	// A member's head moved after the build: the proof is void, the
-	// rebuild's fresh verification shrinks the batch below two, and the
-	// train re-plans on the next pass with the new head.
+	// rebuild's fresh verification leaves that member out, and the train
+	// re-plans on the next pass with the new head.
 	fake.prs[11] = trainPRMemberPR(11, trainPRSHA(811))
 
 	reason, err := c.tryTrainPullRequest(trainPRContext(plan, 10), front)
@@ -843,11 +856,11 @@ func TestTrainPRMemberDriftVoidsToTheDrain(t *testing.T) {
 	if len(fake.closed) != 1 || fake.closed[0] != number {
 		t.Fatalf("closed = %v, want the voided train pull request closed", fake.closed)
 	}
-	if s := c.trainPRSessionFor(trainPRSessionKey("acme", "widget", "main")); s != nil {
-		t.Fatalf("session = %+v, want none: the batch no longer holds two eligible members", s)
+	if s := c.trainPRSessionFor(trainPRSessionKey("acme", "widget", "main")); s == nil || len(s.Members) != 2 || s.Members[0].PR != 10 || s.Members[1].PR != 12 {
+		t.Fatalf("session = %+v, want the train rebuilt with 10 and 12", s)
 	}
-	if reason != "" {
-		t.Fatalf("reason = %q, want the ordinary path while the train re-plans", reason)
+	if !strings.HasPrefix(reason, "train-pr:open#") {
+		t.Fatalf("reason = %q, want the rebuilt train pull request's", reason)
 	}
 }
 

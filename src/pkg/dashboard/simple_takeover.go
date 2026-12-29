@@ -12,23 +12,25 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// An abandoned pull request is taken over, not handed to its owner
+// A pull request nobody can move is offered again, not handed to its owner
 // (hivecommons/hive#28269).
 //
 // The loop guard used to ask the owner as soon as the workers on a head gave
 // up, and the board asked as soon as a contributor went offline, although
-// somebody else could go on with the work. Now the hive first takes the pull
-// request over, up to hub.pr_takeover_limit times per head:
+// somebody else could go on with the work. Now the hive goes on by itself:
 //
 //   - A branch workers may push to goes back on offer with its turn count at
-//     zero, to any eligible worker.
+//     zero, other logins first, each told what the earlier ones reported.
 //   - A fork no worker may push to goes to the adoption engine, which opens the
 //     hive's own pull request on the author's commits and marks this one
 //     superseded, under its own guards.
 //
-// Only a head whose takeover failed as well asks, with the finding. A security
-// flag, a hold, a person's question or instruction, and a finding that says a
-// person has to act are never taken over.
+// hub.pr_takeover_limit rounds follow at once. After that each round waits
+// longer than the last (prRetryPause), and it never ends in an ask: every turn
+// is on the row's history and a pull request that keeps failing is counted in
+// the health line (fix_attempts.go). What only a person can do still asks: a
+// security flag, a hold, a person's instruction, a report that asks something,
+// or work nobody can technically do.
 
 // simpleTakeover is how the hive goes on with a head its workers gave up on.
 type simpleTakeover int
@@ -42,26 +44,39 @@ const (
 	takeoverFork
 	// takeoverRunning: that was asked for and the engine has not finished.
 	takeoverRunning
+	// takeoverPaused: the head is offered again when its pause is over.
+	takeoverPaused
 )
 
 const (
 	// simpleHeldTakeover is why the lane does not offer a head in the minutes
 	// before the sweep takes it over.
 	simpleHeldTakeover = "The hive hands it to another worker, or takes it over itself, on its next sweep"
+	// simpleHeldRetry is why it is not offered between two rounds.
+	simpleHeldRetry = "Workers could not move this; it is offered to them again after a pause"
 	// autoActionKindTakeover is the audit kind of a takeover.
 	autoActionKindTakeover = "takeover"
 )
 
-// prTakeoverLimit resolves hub.pr_takeover_limit.
-func (s *Server) prTakeoverLimit() int {
+// prTakeoverLimit resolves hub.pr_takeover_limit; on is false when failing pull
+// requests are not offered again.
+func (s *Server) prTakeoverLimit() (limit int, on bool) {
 	if s == nil || s.deps == nil || s.deps.Config == nil {
-		return config.DefaultPRTakeoverLimit
+		return config.DefaultPRTakeoverLimit, true
 	}
 	return s.deps.Config.HubView().EffectivePRTakeoverLimit()
 }
 
-// simpleTakeoverWait is how long a takeover the engine was asked for, or is due
-// to make, may take before the owner is asked after all: hub.pr_wait_recheck.
+// prRetryPause is the pause before the round-th offer that has one.
+func (s *Server) prRetryPause(round int) time.Duration {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return config.HubConfig{}.PRRetryPause(round)
+	}
+	return s.deps.Config.HubView().PRRetryPause(round)
+}
+
+// simpleTakeoverWait is how long a step the hive asked its engine for, or could
+// not take, may last before the hive goes on without it: hub.pr_wait_recheck.
 func (s *Server) simpleTakeoverWait() time.Duration {
 	return s.deps.Config.HubView().EffectivePRWaitRecheck()
 }
@@ -83,29 +98,49 @@ func simpleReviewAsksPerson(it StageTrackerItem) bool {
 }
 
 // simpleTakeoverComing is how the hive goes on with the row's current head,
-// which a worker's report or its spent turns keep off the lanes.
-func (s *Server) simpleTakeoverComing(it StageTrackerItem, claims *clankerLaneClaimStore) simpleTakeover {
-	limit := s.prTakeoverLimit()
-	if limit == 0 || it.Kind != "pr" || it.Head == "" || simpleTakeoverBarred(it) || s.simpleWorkflowsFinding(it) != "" {
-		return takeoverNone // the last: no worker can push that change
+// which a worker's report or its spent turns keep off the lanes, and when, where
+// it waits first.
+func (s *Server) simpleTakeoverComing(it StageTrackerItem, claims *clankerLaneClaimStore) (simpleTakeover, time.Time) {
+	limit, on := s.prTakeoverLimit()
+	if !on || it.Kind != "pr" || it.Head == "" || simpleTakeoverBarred(it) || s.simpleWorkflowsFinding(it) != "" {
+		return takeoverNone, time.Time{} // the last: no worker can push that change
 	}
 	repo := s.canonicalLaneRepo(it.Repo)
 	rec, ok := s.stageStoreOrShared().Get(stagelabels.Key(repo, it.Number))
 	if !ok {
-		return takeoverNone // nothing to count it on
+		return takeoverNone, time.Time{} // nothing to count it on
 	}
-	if used := rec.WorkerTakeovers(it.Head, s.itemDecidedAt(repo, it.Number)); used > 0 {
+	used := rec.WorkerTakeovers(it.Head, s.personDecidedAt(repo, it.Number))
+	if used > 0 {
 		by, _ := rec.AdoptionForced()
 		adopted := rec.AdoptionLive(it.Head)
 		if adopted && rec.AdoptedBy > 0 ||
 			(adopted || by == stagelabels.AdoptForcedByAbandoned) && simpleLaneNow(claims).Before(rec.WorkerTakeover.At.Add(s.simpleTakeoverWait())) {
-			return takeoverRunning
-		}
-		if used >= limit {
-			return takeoverNone
+			return takeoverRunning, time.Time{}
 		}
 	}
 	report, standing := s.standingNoWork(claims, repo, it.Number, it.Head)
+	how := s.simpleTakeoverFor(it, repo, report, standing)
+	if how == takeoverNone || used < limit {
+		return how, time.Time{}
+	}
+	// The pause counts from when the last round failed.
+	failed := rec.ReworkRequeue.At
+	if standing {
+		failed = report.At
+	}
+	if rec.WorkerTakeover.At.After(failed) {
+		failed = rec.WorkerTakeover.At
+	}
+	if at := failed.Add(s.prRetryPause(used - limit + 1)); simpleLaneNow(claims).Before(at) {
+		return takeoverPaused, at
+	}
+	return how, time.Time{}
+}
+
+// simpleTakeoverFor is who can go on with a head under report, or under spent
+// turns when no report stands.
+func (s *Server) simpleTakeoverFor(it StageTrackerItem, repo string, report clankerLaneNoWork, standing bool) simpleTakeover {
 	switch {
 	case !standing:
 		if s.simpleHeadTurnsSpent(it) {
@@ -114,9 +149,10 @@ func (s *Server) simpleTakeoverComing(it StageTrackerItem, claims *clankerLaneCl
 	case report.Outcome == clankerLaneOutcomeUnmoved:
 		return takeoverWorkers
 	case report.Outcome == clankerLaneOutcomeNoWorkNeeded:
-		// "Nothing I can change" answers a person's instruction, and a re-run
-		// GitHub refuses the hive is that person's to start.
-		if req, stands := s.standingDirection(it); stands && !req.Delegated || s.ciRerunRefused(it, repo) {
+		// "Nothing I can change" answers a person's instruction, a re-run
+		// GitHub refuses the hive is that person's to start, and a note that
+		// asks something is a question.
+		if req, stands := s.standingDirection(it); stands && !req.Delegated || s.ciRerunRefused(it, repo) || workerNoteAsks(report.Reason) {
 			return takeoverNone
 		}
 		return takeoverWorkers
@@ -124,28 +160,14 @@ func (s *Server) simpleTakeoverComing(it StageTrackerItem, claims *clankerLaneCl
 		if !it.FromFork {
 			return takeoverWorkers // another login may push to this branch
 		}
-		if s.stageAdoptionEnabled() && s.stageTrackerMaintainerPolicy() == config.AdoptionMaintainerPolicyAdopt && forkRehomeSupersedeInReach(it, false) {
+		if s.stageAdoptionEnabled() && s.stageTrackerMaintainerPolicy() == config.AdoptionMaintainerPolicyAdopt && forkRehomeSupersedeInReach(it, false) &&
+			s.autoActionWriteAllowed(repo, delegatedecision.Input{Number: it.Number, Author: it.Author, HiveAuthored: it.hiveAuthored, Labels: it.Labels}) {
 			return takeoverFork
 		}
 	}
 	// "Already done elsewhere" asks whether to close it, and "blocked" waits
 	// for something another worker cannot bring about either.
 	return takeoverNone
-}
-
-// simpleTakeoversTried closes the question about a head that was taken over
-// before: how often that was tried. "" when it never was.
-func (s *Server) simpleTakeoversTried(it StageTrackerItem) string {
-	repo := s.canonicalLaneRepo(it.Repo)
-	rec, _ := s.stageStoreOrShared().Get(stagelabels.Key(repo, it.Number))
-	switch n := rec.WorkerTakeovers(it.Head, s.itemDecidedAt(repo, it.Number)); n {
-	case 0:
-		return ""
-	case 1:
-		return " The hive had it taken over once already, and that did not move it."
-	default:
-		return " The hive had it taken over " + strconv.Itoa(n) + " times already, and that did not move it."
-	}
 }
 
 // simpleTakeOver carries out how on a head nobody holds and counts it. rec is
@@ -166,14 +188,14 @@ func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec cl
 	default:
 		return false
 	}
-	count, ok := store.NoteWorkerTakeover(key, it.Head, s.itemDecidedAt(repo, it.Number), now)
+	count, ok := store.NoteWorkerTakeover(key, it.Head, s.personDecidedAt(repo, it.Number), now)
 	if !ok {
 		return false
 	}
 	store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
-	what := "offered to workers again, turns at zero"
+	what := "offer it to another worker"
 	if how == takeoverFork {
-		what = "the hive opens its own pull request on the author's commits"
+		what = "open its own pull request on the author's commits"
 		// The report stays: it is the question if the takeover opens nothing.
 		store.NoteAdoptionForced(key, stagelabels.AdoptForcedByAbandoned, now)
 		if s.deps.SweepNudge != nil {
@@ -182,12 +204,18 @@ func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec cl
 	} else {
 		s.clankerLaneClaims().takeOverNoWork(repo, it.Number, rec)
 	}
+	if err := s.operatorActions().Record(repo, it.Number, OperatorAction{
+		Action: operatorActionLetHiveDecide, Actor: s.delegateHiveID(), At: now, HeadSHA: it.Head, Stage: it.Stage,
+		Note: autoActionNotePrefix + autoActionKindTakeover + ": " + what, Outcome: operatorActionOutcomeApplied, Detail: what,
+	}); err != nil {
+		s.logger.Warn("operator action ledger write failed", "path", operatorActionsPath, "error", err)
+	}
 	if s.audit != nil {
 		s.audit.LogRecord(s.delegateHiveID(), auditAutoAction, auditDetail("repo", repo, "number", strconv.Itoa(it.Number), "head", it.Head,
-			"kind", autoActionKindTakeover, "what", what, "after", rec.Outcome, "count", strconv.Itoa(count)+"/"+strconv.Itoa(s.prTakeoverLimit())), "", repo, it.Number)
+			"kind", autoActionKindTakeover, "what", what, "after", rec.Outcome, "count", strconv.Itoa(count)), "", repo, it.Number)
 	}
 	s.invalidateStageTrackerCache()
-	s.logger.Info("simple workflow: abandoned pull request taken over", "repo", repo, "number", it.Number, "head", it.Head, "what", what, "after", rec.Outcome, "count", count, "max", s.prTakeoverLimit())
+	s.logger.Info("simple workflow: abandoned pull request taken over", "repo", repo, "number", it.Number, "head", it.Head, "what", what, "after", rec.Outcome, "count", count)
 	return true
 }
 
@@ -210,15 +238,15 @@ func (st *clankerLaneClaimStore) takeOverNoWork(repo string, number int, rec cla
 // puts on, so the stage pass takes the head up whatever stage it is at.
 func (s *Server) requestForkTakeover(ctx context.Context, repo string, number int) error {
 	gh := s.deps.GHClient
+	// The gate was asked in simpleTakeoverComing (autoActionWriteAllowed).
 	if err := gh.EnsureIssueLabel(ctx, repo, delegatedecision.LabelAdoptSupersede, adoptRequestLabelColor, adoptRequestLabelDesc); err != nil {
 		return err
 	}
-	return gh.AddLabels(ctx, repo, number, []string{delegatedecision.LabelAdoptSupersede})
+	return gh.AddLabels(ctx, repo, number, []string{delegatedecision.LabelAdoptSupersede}) // writeback:gated by autoActionWriteAllowed, before a takeover is chosen
 }
 
 // simpleParkTakeover is how the hive goes on with a pull request it parked on
-// this very head before anybody took it over: a park from before this rule, or
-// one whose limit was raised since. Everything but the hive's own needs-human
+// this very head: a park from before this rule. Everything but the hive's own needs-human
 // is read as it stands.
 func (s *Server) simpleParkTakeover(it StageTrackerItem, rec stagelabels.Record, now time.Time) simpleTakeover {
 	if it.Kind != "pr" || it.Head == "" || rec.StallAt.IsZero() || !strings.EqualFold(rec.StallHead, it.Head) ||
@@ -237,15 +265,15 @@ func (s *Server) simpleParkTakeover(it StageTrackerItem, rec stagelabels.Record,
 	if !s.simpleReworkUnheld(it, now) {
 		return takeoverNone
 	}
-	return s.simpleTakeoverComing(it, s.clankerLaneClaims())
+	how, _ := s.simpleTakeoverComing(it, s.clankerLaneClaims())
+	return how
 }
 
 // stageTrackerCoverAbandoned keeps a row from asking because its contributor is
 // offline, or because the hive's own fixer stalled, while somebody else moves
-// it: a lane offers it or has it, or the engine's own takeover is due. A
-// takeover that is overdue by hub.pr_wait_recheck asks as before.
+// it: a lane offers it or has it, or the engine's own takeover is due.
 func (s *Server) stageTrackerCoverAbandoned(items []StageTrackerItem, store *stagelabels.Store, now time.Time) {
-	if store == nil || !s.simpleWorkflow() || s.prTakeoverLimit() == 0 {
+	if _, on := s.prTakeoverLimit(); store == nil || !on || !s.simpleWorkflow() {
 		return
 	}
 	claims := s.clankerLaneClaims()
@@ -291,6 +319,5 @@ func (s *Server) engineTakesOver(it StageTrackerItem, store *stagelabels.Store, 
 	} else if it.Adoption.BlockedBy != "" {
 		return false // a policy, a person's claim or an earlier failure holds it
 	}
-	v := stageTrackerAutoAdoption(it, rec, true, s.stageTrackerPresence(), clock, now)
-	return v.Running && now.Before(v.At.Add(s.simpleTakeoverWait()))
+	return stageTrackerAutoAdoption(it, rec, true, s.stageTrackerPresence(), clock, now).Running
 }

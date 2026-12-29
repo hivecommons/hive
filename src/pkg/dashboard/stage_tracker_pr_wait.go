@@ -86,6 +86,8 @@ type StageTrackerPRWait struct {
 	// Overdue is true when the deadline passed more than the sweeps' slack
 	// ago and the row still waits.
 	Overdue bool `json:"overdue,omitempty"`
+	// retry: stuck only until workers are offered it again.
+	retry bool
 }
 
 // The words a waiting chevron reads after "PR waiting" (StageTrackerSimple.Wait),
@@ -197,6 +199,10 @@ type prWaitFacts struct {
 	// are spent, or a worker left a finding), so no worker will be offered
 	// this head again.
 	noWorker bool
+	// retryAt is when a pull request workers keep failing on is offered to
+	// them again, and failing how often and how it failed (fix_attempts.go).
+	retryAt time.Time
+	failing string
 	// ownAuthor: the pull request is a person's own, or an owner's, which no
 	// automatic takeover touches.
 	ownAuthor bool
@@ -255,6 +261,12 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 		ends := it.Superseded.GraceEndsAt
 		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, "the grace window before the hive closes it as replaced by a merged pull request"
 		out.Deadline, out.Then = &ends, "the hive closes it, unless someone replied on it"
+	case !f.retryAt.IsZero():
+		out.State, out.Owner, out.For, out.retry = prWaitStuck, prWaitOwnerWorker, simpleHeldRetry, true
+		if f.failing != "" {
+			out.For = f.failing
+		}
+		out.Then = "it is offered to workers again at " + f.retryAt.UTC().Format("15:04") + " UTC"
 	case f.offered:
 		out.State, out.Owner, out.For = prWaitOffered, prWaitOwnerWorker, "a worker to take it; it is on offer now"
 		out.Deadline, out.Then = until(f.offerLimit), "it is counted as work no worker took"
@@ -407,7 +419,13 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	f.ownDraftAt, f.ownDraft = s.simpleOwnDraftOfferAt(it)
 	v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims())
 	f.offered = v.admitted
-	if v.takeover != takeoverNone {
+	if v.takeover == takeoverPaused || it.loneAsk && now.Before(it.retryAt) {
+		f.retryAt, f.failing = v.retryAt, failingSummary(s.failingAttempts(it.Repo, it.Number), now)
+		if it.loneAsk {
+			f.retryAt = it.retryAt
+		}
+	}
+	if v.takeover != takeoverNone || it.loneAsk {
 		// Nobody is asked: the next sweep hands it to somebody else.
 		v.withheldReason, v.detail = withheldReasonInFlight, simpleHeldTakeover
 	}

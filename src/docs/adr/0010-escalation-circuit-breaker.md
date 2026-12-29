@@ -67,7 +67,9 @@ hive-authorship checks do.) The cycle that re-runs a head's jobs sends
 it no fix kick either: the reaper, which runs next on the same snapshot,
 skips the PRs just re-run. The re-run gives the checks new run ids, so the markers go
 stale on their own: a head still red afterwards is back in the ordinary loop
-above. When GitHub forbids the App to re-run the jobs, no fix kick is sent and
+above. When GitHub forbids the App to re-run the jobs, the hive asks the
+repository's `ci-rerun-request.yml` workflow for it, up to three times. Only when
+that cannot be asked either, or does not answer, is no fix kick sent and
 the next settled sweep escalates the PR to a person with `needs-human`, without
 waiting for the attempt budget. The re-run is recorded per head in the ledger; a person or the reviewer
 lane returning an escalated PR to the lane allows one more. Before this,

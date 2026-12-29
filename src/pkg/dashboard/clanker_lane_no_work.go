@@ -435,6 +435,7 @@ func (s *Server) recordLaneNoWorkOutcome(ctx context.Context, role, repo string,
 	out["withheld"] = claims.recordNoWork(repo, req.Number, rec)
 	if out["withheld"] == true {
 		out["withheld_reason"] = rec.withheldReason()
+		s.closeFixAttempt(repo, req.Number, rec.HeadSHA, laneClaimHolderLogin(holder), outcome, rec.Reason, time.Now())
 	}
 	return out
 }

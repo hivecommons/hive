@@ -8,36 +8,76 @@ import "time"
 // GitHub login never contains ':', so it cannot name a person.
 const AdoptForcedByAbandoned = "hive:abandoned"
 
-// WorkerTakeover counts how often the hive took Head over after the workers on
-// it gave up, and when it last did (hivecommons/hive#28269). A new head starts
-// over.
+// WorkerTakeover is what the hive did by itself with Head after the workers on
+// it gave up (hivecommons/hive#28269): how often it went on, and when it last
+// did. A new head starts over.
 type WorkerTakeover struct {
 	Head  string    `json:"head"`
-	Count int       `json:"count"`
+	Count int       `json:"count,omitempty"`
 	At    time.Time `json:"at"`
+	// TriedAt is when the hive first tried a step on Head that did not go
+	// through. Declined is set once it has no step of its own to take there:
+	// its answer, for the person who is asked instead.
+	TriedAt  time.Time `json:"tried_at,omitzero"`
+	Declined string    `json:"declined,omitempty"`
 }
 
-// NoteWorkerTakeover counts one takeover of head on key's record. Takeovers
-// before since (a person's last decision) no longer count. ok is false when the
-// store holds no record for key: a takeover that cannot be counted is not made.
-func (s *Store) NoteWorkerTakeover(key, head string, since, now time.Time) (count int, ok bool) {
+// editTakeover applies edit to key's takeover of head, starting it over when
+// the record is another head's or from before since (a person's last decision).
+// ok is false when the store holds no record for key: what cannot be counted is
+// not done.
+func (s *Store) editTakeover(key, head string, since, now time.Time, edit func(*WorkerTakeover)) (t WorkerTakeover, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.items[key]
 	if !ok || head == "" {
-		return 0, false
+		return WorkerTakeover{}, false
 	}
-	count = r.WorkerTakeovers(head, since) + 1
-	r.WorkerTakeover = WorkerTakeover{Head: head, Count: count, At: now}
+	if t = r.TakeoverOf(head, since); t.Head == "" {
+		t = WorkerTakeover{Head: head}
+	}
+	t.At = now
+	edit(&t)
+	r.WorkerTakeover = t
 	s.items[key] = r
 	s.dirty = true
-	return count, true
+	return t, true
+}
+
+// NoteWorkerTakeover counts one takeover of head on key's record.
+func (s *Store) NoteWorkerTakeover(key, head string, since, now time.Time) (count int, ok bool) {
+	t, ok := s.editTakeover(key, head, since, now, func(t *WorkerTakeover) {
+		t.Count, t.TriedAt = t.Count+1, time.Time{}
+	})
+	return t.Count, ok
+}
+
+// NoteTakeoverTried records a step on head that did not go through and returns
+// when the first one was.
+func (s *Store) NoteTakeoverTried(key, head string, since, now time.Time) time.Time {
+	t, _ := s.editTakeover(key, head, since, now, func(t *WorkerTakeover) {
+		if t.TriedAt.IsZero() {
+			t.TriedAt = now
+		}
+	})
+	return t.TriedAt
+}
+
+// NoteTakeoverDeclined records that the hive has no step of its own for head.
+func (s *Store) NoteTakeoverDeclined(key, head, why string, since, now time.Time) {
+	s.editTakeover(key, head, since, now, func(t *WorkerTakeover) { t.Declined = why })
+}
+
+// TakeoverOf is the record's takeover of head since since, zero when it has
+// none.
+func (r Record) TakeoverOf(head string, since time.Time) WorkerTakeover {
+	if t := r.WorkerTakeover; t.Head == head && !t.At.Before(since) {
+		return t
+	}
+	return WorkerTakeover{}
 }
 
 // WorkerTakeovers is how many takeovers head had since since.
 func (r Record) WorkerTakeovers(head string, since time.Time) int {
-	if t := r.WorkerTakeover; t.Head == head && !t.At.Before(since) {
-		return t.Count
-	}
-	return 0
+	return r.TakeoverOf(head, since).Count
 }

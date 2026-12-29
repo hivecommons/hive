@@ -248,6 +248,7 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// live-config contract.
 	client.SetMentionNeutralizeFunc(b.cfg.WriteSurfaceNeutralizesMentions)
 	client.SetPRDetailTTLFunc(b.cfg.GitHubPRDetailTTL)
+	client.SetListedItemsHook(func(snaps []github.WebhookItemSnapshot) { b.dashSrv.ShowListedItems(snaps) })
 	client.SetGraphQLPRBatchConfig(
 		b.cfg.GitHubGraphQLPRBatchEnabled,
 		b.cfg.GitHubGraphQLPRBatchPageSize,

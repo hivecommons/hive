@@ -104,11 +104,16 @@ func (s *Server) simpleOwnDraftOfferAt(it StageTrackerItem) (at time.Time, ok bo
 }
 
 // simpleOwnDraftSpent reports a draft head that had its full number of worker
-// turns, those of its takeovers included (hub.pr_takeover_limit), and is still a
-// draft at the same head.
+// turns and is still a draft at the same head, until it is due for another round
+// (hub.pr_takeover_limit, prRetryPause).
 func (s *Server) simpleOwnDraftSpent(it StageTrackerItem) bool {
 	turn, taken := s.ownDraftTurns().last(s.canonicalLaneRepo(it.Repo), it.Number, it.Head)
-	return taken && turn.Count >= config.SimpleWorkflowMaxUnmovedTurns*(1+s.prTakeoverLimit())
+	rounds := turn.Count / config.SimpleWorkflowMaxUnmovedTurns
+	limit, on := s.prTakeoverLimit()
+	if !taken || rounds == 0 || on && turn.Count%config.SimpleWorkflowMaxUnmovedTurns != 0 {
+		return false // with the retries on, a round is under way
+	}
+	return !on || rounds > limit && time.Now().Before(turn.At.Add(s.prRetryPause(rounds-limit)))
 }
 
 // The loop guard for a draft. A pull request's turns are counted on its stage

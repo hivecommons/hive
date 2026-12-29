@@ -188,7 +188,7 @@ func (h *ContributeWSHub) unfinishedDraftFor(ctx context.Context, repoFull strin
 	}
 	// Asked before the draft is read and whoever owns its branch: a draft on
 	// a contributor's fork is finished from the fix queue too.
-	if holder, held := h.draftFixHolder(repoFull, claim.PRNumber, now); held {
+	if holder, held := h.draftFixHolder(h.draftFixStores(now), repoFull, claim.PRNumber); held {
 		return &unfinishedDraft{Number: claim.PRNumber, URL: claim.PRURL, HeldBy: holder.Holder}, unfinishedDraftHeld, nil
 	}
 	facts, read, err := h.readUnfinishedDraftFacts(ctx, repoFull, claim.PRNumber)

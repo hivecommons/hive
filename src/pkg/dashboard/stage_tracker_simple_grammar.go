@@ -171,6 +171,13 @@ func stageTrackerAskOnlyWhereAllowed(it StageTrackerItem, out *StageTrackerSimpl
 	if out.Stage == simpleStageReview && out.reviewAsks && out.Fact == simpleFactChangesRequested {
 		return // the verdict asks, and another perspective wants changes too
 	}
+	if d := it.DecisionNeeded; it.WaitKind == waitKindReturnedOffline && d != nil && strings.HasPrefix(d.BlockerReason, adoptionBlockerPrefix) && !stageTrackerSentinelHeld(it) {
+		// It was sent back and its contributor is gone: it needs a push, so it
+		// is not a passed review that waits for an approval, whatever the
+		// review said (hivecommons/hive#28104).
+		out.stuckOn, out.Stage, out.Fact = out.Fact, simpleStagePR, simpleFactStuck
+		return
+	}
 	if out.Stage == simpleStageReview && out.Fact == simpleFactFiledForHelp {
 		// The review is done and the park is a named policy
 		// (hivecommons/hive#26992): the chevron already says why it asks.

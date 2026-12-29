@@ -130,6 +130,7 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 			item.HiveAuthored = s.hiveAuthoredReworkEnabled() && s.hiveAuthoredReworkItem(it)
 		}
 		item.reworkAsk = laneReworkAsk(it)
+		item.Title = s.takeoverTitle(it, item.Title)
 		if verdict.finishDraft {
 			item.FinishDraft, item.Title, item.reworkAsk = true, finishDraftTitle(it.Title), finishDraftAsk
 			item.HiveAuthored = s.hiveAuthoredReworkEnabled() && s.hiveAuthoredReworkItem(it)
@@ -236,7 +237,9 @@ type authorOwnedLaneVerdict struct {
 	baseMerge string
 	// takeover: withheld for a decision, but the hive takes the head over
 	// first and asks nobody meanwhile (simple_takeover.go).
+	// retryAt is when, on takeoverPaused.
 	takeover simpleTakeover
+	retryAt  time.Time
 }
 
 func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {

@@ -14,7 +14,7 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// simpleTakeoverServer is a simple-workflow hive with the default takeover limit and
+// simpleTakeoverServer is a simple-workflow hive with the default retries and
 // findingPR on record.
 func simpleTakeoverServer(t *testing.T, fake *stallFallbackGH) (*Server, StageTrackerItem, string) {
 	t.Helper()
@@ -33,51 +33,188 @@ func spendTurns(s *Server, key, head string, at time.Time) {
 	s.stageStore.SetReworkRequeue(key, stagelabels.ReworkRequeue{Head: head, Count: config.SimpleWorkflowMaxUnmovedTurns, At: at, PushChecked: true})
 }
 
-// Five workers left the head as it was. The hive used to ask its owner there;
-// now the next worker gets it with the count at zero, and only when that round
-// is spent too is the owner asked, with how often it was tried.
-func TestSpentTurnsGoToAnotherWorkerBeforeTheOwner(t *testing.T) {
-	fake := &stallFallbackGH{}
-	s, it, key := simpleTakeoverServer(t, fake)
-	now := time.Now()
-	sweep := func(at time.Time) {
-		s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, at)
-	}
-	spendTurns(s, key, it.Head, now)
+// retryRounds is a hive on a clock of its own, with one failing pull request.
+type retryRounds struct {
+	s    *Server
+	it   StageTrackerItem
+	key  string
+	fake *stallFallbackGH
+	at   time.Time
+}
 
-	// Until the sweep comes round the row is work in progress and asks nothing.
-	items := []StageTrackerItem{it}
-	s.stageTrackerApplyWorkerFindings(items, now)
-	if row, _ := stageTrackerResolveRow(items[0]); row.NeedsDecision || row.Stage != simpleStagePR || items[0].DecisionNeeded != nil {
-		t.Fatalf("row before the takeover = %+v, decision = %+v; want PR in progress and no ask", row, items[0].DecisionNeeded)
-	}
-	if f := s.stageTrackerPRWaitFacts(it, now); f.noWorker || f.inFlight != simpleHeldTakeover {
-		t.Fatalf("wait facts = %+v, want the hive's own step and not a stuck row", f)
-	}
+func newRetryRounds(t *testing.T) *retryRounds {
+	t.Helper()
+	r := &retryRounds{fake: &stallFallbackGH{}, at: time.Now()}
+	r.s, r.it, r.key = simpleTakeoverServer(t, r.fake)
+	r.s.clankerLaneClaims().now = func() time.Time { return r.at }
+	return r
+}
 
-	sweep(now)
-	rec, _ := s.stageStore.Get(key)
-	if v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()); !v.admitted || rec.ReworkRequeue.Count != 0 || rec.WorkerTakeover.Count != 1 {
-		t.Fatalf("after the first round: verdict = %+v, turns = %d, takeovers = %d; want on offer, 0 and 1", v, rec.ReworkRequeue.Count, rec.WorkerTakeover.Count)
+// fails lets login take the pull request and report that it changed nothing.
+func (r *retryRounds) fails(t *testing.T, login, note string) {
+	t.Helper()
+	r.s.openFixAttempt(r.it.Repo, r.it.Number, r.it.Head, login, "", r.at)
+	r.at = r.at.Add(10 * time.Minute)
+	if !r.s.clankerLaneClaims().recordNoWork(r.it.Repo, r.it.Number, clankerLaneNoWork{HeadSHA: r.it.Head, Outcome: clankerLaneOutcomeNoWorkNeeded, Holder: login + "#1", Reason: note}) {
+		t.Fatal("report refused")
 	}
-	if got := fake.record(); len(got) != 0 {
-		t.Fatalf("forge writes = %v, want none", got)
-	}
+	r.s.closeFixAttempt(r.it.Repo, r.it.Number, r.it.Head, login, clankerLaneOutcomeNoWorkNeeded, note, r.at)
+	r.sweep()
+}
 
-	spendTurns(s, key, it.Head, now.Add(time.Minute))
-	if v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()); v.admitted || v.takeover != takeoverNone || !strings.Contains(v.detail, "taken over once already") {
-		t.Fatalf("after the second round = %+v, want a question that says a takeover was tried", v)
-	}
-	sweep(now.Add(2 * time.Minute))
-	if got := fake.record(); !slices.Equal(got, []string{"labels", "comment"}) {
-		t.Fatalf("forge writes = %v, want the owner asked once", got)
-	}
+func (r *retryRounds) sweep() {
+	r.at = r.at.Add(time.Minute)
+	r.s.applyStallFallbackItems(context.Background(), []StageTrackerItem{r.it}, r.s.stageStore, r.at)
+}
 
-	// A new head has had no takeover.
-	it.Head = "def456"
-	spendTurns(s, key, it.Head, now.Add(3*time.Minute))
-	if v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()); v.takeover != takeoverWorkers {
-		t.Fatalf("a new head with spent turns = %+v, want another takeover", v)
+func (r *retryRounds) offered() bool {
+	return r.s.simpleReworkLaneVerdict(r.it, r.s.clankerLaneClaims()).admitted
+}
+
+// row is the pull request's row as the board draws it.
+func (r *retryRounds) row() StageTrackerItem {
+	items := []StageTrackerItem{r.it}
+	items[0].Work = &StageTrackerWork{Idle: workIdleNobody, LastProgressAt: &r.at}
+	r.s.applyFixAttemptHistory(items)
+	r.s.stageTrackerApplyWorkerFindings(items, r.at)
+	resp := StageTrackerResponse{Items: items, GeneratedAt: r.at}
+	r.s.stageTrackerApplyConsistency(&resp)
+	return resp.Items[0]
+}
+
+// The owner's rule: a pull request workers cannot move is offered to them again
+// and again with growing pauses, every attempt stays on its history, and he is
+// never asked about it.
+func TestAFailingPullRequestIsRetriedAndNeverAsked(t *testing.T) {
+	r := newRetryRounds(t)
+	pauses := []time.Duration{0, time.Hour, 2 * time.Hour, 4 * time.Hour}
+	for i, login := range []string{"ada", "bob", "cyd", "dee"} {
+		if !r.offered() {
+			t.Fatalf("round %d is not on offer", i+1)
+		}
+		r.fails(t, login, "the "+login+" way does not work")
+		if row := r.row(); row.Simple.NeedsDecision || row.DecisionNeeded != nil || row.Simple.Stage != simpleStagePR {
+			t.Fatalf("after round %d the row asks: %+v", i+1, *row.Simple)
+		}
+		if pauses[i] == 0 {
+			continue
+		}
+		r.at = r.at.Add(pauses[i] / 2)
+		if r.sweep(); r.offered() {
+			t.Fatalf("round %d was offered again before its pause of %s", i+1, pauses[i])
+		}
+		row := r.row()
+		if w := row.PRWait; w == nil || w.State != prWaitStuck || !strings.Contains(w.For, plural(i+1, "attempt")+" failed") || !strings.Contains(w.For, login) || !strings.Contains(w.Then, "offered to workers again") {
+			t.Fatalf("between rounds pr_wait = %+v, want how often it failed, the last worker, and when it goes on", w)
+		}
+		r.at = r.at.Add(pauses[i])
+		r.sweep()
+	}
+	if !r.offered() {
+		t.Fatal("a fifth round is not on offer after the pause")
+	}
+	row := r.row()
+	if len(row.ActionHistory) < 4 {
+		t.Fatalf("history = %+v, want four attempts", row.ActionHistory)
+	}
+	var said []string
+	for _, e := range row.ActionHistory {
+		if e.Action == fixAttemptAction {
+			said = append(said, e.By+": "+e.Note)
+		}
+	}
+	if len(said) != 4 || said[0] != "ada: nothing to change: the ada way does not work" || !strings.HasPrefix(said[3], "dee: ") {
+		t.Fatalf("attempts = %q, want four with their logins and outcomes", said)
+	}
+	if title := r.s.takeoverTitle(r.it, "Fix it"); !strings.Contains(title, "the dee way does not work") || !strings.Contains(title, "the bob way does not work") || !strings.HasSuffix(title, "Fix it") {
+		t.Fatalf("the next worker is told %q, want the earlier reports", title)
+	}
+	if r.s.ownCannotPushRefusal(r.it.Repo, r.it.Number, r.it.Head, "dee") == "" || r.s.ownCannotPushRefusal(r.it.Repo, r.it.Number, r.it.Head, "eve") != "" {
+		t.Fatal("a login that had not tried must go first")
+	}
+	if got := r.fake.record(); len(got) != 0 {
+		t.Fatalf("forge writes = %v, want no label and no comment", got)
+	}
+	if n, over := r.s.countFailing([]StageTrackerItem{r.it}, r.at); n != 1 || over != config.DefaultPRRetryPauseMax {
+		t.Fatalf("failing pull requests = %d over %s, want this one", n, over)
+	}
+}
+
+// A security flag is a person's however often workers failed.
+func TestAFlaggedFailingPullRequestStillAsks(t *testing.T) {
+	r := newRetryRounds(t)
+	r.fails(t, "ada", "done nothing")
+	r.it.SentinelAlert = true
+	if how, _ := r.s.simpleTakeoverComing(r.it, r.s.clankerLaneClaims()); how != takeoverNone {
+		t.Fatalf("takeover = %d, want none", how)
+	}
+	row := StageTrackerSimple{NeedsDecision: true, Stage: simpleStagePR, Fact: simpleFactStuck}
+	if r.s.loneAskComing(r.it, row) {
+		t.Fatal("a security flag must not be decided by the hive")
+	}
+}
+
+// Five workers that leave no commit are one round, and nobody is asked after
+// the second either.
+func TestSpentTurnsGoToAnotherWorkerAndNeverToTheOwner(t *testing.T) {
+	r := newRetryRounds(t)
+	spendTurns(r.s, r.key, r.it.Head, r.at)
+	if row := r.row(); row.Simple.NeedsDecision {
+		t.Fatalf("row before the sweep asks: %+v", *row.Simple)
+	}
+	r.sweep()
+	rec, _ := r.s.stageStore.Get(r.key)
+	if !r.offered() || rec.ReworkRequeue.Count != 0 || rec.WorkerTakeover.Count != 1 {
+		t.Fatalf("after the first round: offered = %v, turns = %d, takeovers = %d; want on offer, 0 and 1", r.offered(), rec.ReworkRequeue.Count, rec.WorkerTakeover.Count)
+	}
+	spendTurns(r.s, r.key, r.it.Head, r.at.Add(time.Minute))
+	r.at = r.at.Add(2 * time.Minute)
+	r.sweep()
+	if r.offered() || len(r.fake.record()) != 0 {
+		t.Fatalf("after the second round: offered = %v, forge writes = %v; want a pause and no ask", r.offered(), r.fake.record())
+	}
+	r.at = r.at.Add(2 * time.Hour)
+	if r.sweep(); !r.offered() {
+		t.Fatal("not on offer again after the pause")
+	}
+}
+
+// What the board sees ends the turns nobody reported on, and a full round of
+// commits that stay red pauses like one without a commit.
+func TestFixAttemptsSettleFromTheBoard(t *testing.T) {
+	r := newRetryRounds(t)
+	settle := func(head, state string, failing ...string) {
+		r.at = r.at.Add(5 * time.Minute)
+		r.it.Head = head
+		r.it.CIActivity = &StageTrackerActivity{Head: head, State: state, ChecksTotal: 2, ChecksPassed: 2 - len(failing), ChecksFailed: len(failing), ChecksFailing: failing}
+		r.s.settleFixAttempts([]StageTrackerItem{r.it}, r.s.stageStore, r.at)
+	}
+	last := func() string {
+		rec, _ := r.s.stageStore.Get(r.key)
+		return fixAttemptWords(rec.FixAttempts[len(rec.FixAttempts)-1])
+	}
+	r.s.openFixAttempt(r.it.Repo, r.it.Number, r.it.Head, "ada", "", r.at)
+	settle(r.it.Head, "failing", "unit")
+	if got := last(); got != "ended without a commit" {
+		t.Fatalf("a turn that left nothing reads %q", got)
+	}
+	for i := range 2 * config.SimpleWorkflowMaxUnmovedTurns {
+		r.s.openFixAttempt(r.it.Repo, r.it.Number, r.it.Head, "bob", "", r.at)
+		settle("red"+string(rune('a'+i)), "failing", "unit")
+	}
+	if got := last(); got != "pushed, still red on unit" {
+		t.Fatalf("a red push reads %q", got)
+	}
+	if at := r.s.redPushRetryAt(r.it); !at.After(r.at) {
+		t.Fatalf("offered again at %s, want a pause after two rounds of red commits", at)
+	}
+	r.s.openFixAttempt(r.it.Repo, r.it.Number, r.it.Head, "cyd", "", r.at)
+	settle("green", "passing")
+	if got := last(); got != "pushed, and its checks passed" {
+		t.Fatalf("a green push reads %q", got)
+	}
+	if run := r.s.failingAttempts(r.it.Repo, r.it.Number); len(run) != 0 {
+		t.Fatalf("failing run after a fix = %+v, want none", run)
 	}
 }
 
@@ -130,12 +267,19 @@ func TestTakeoverStopsWhereAPersonHasToAct(t *testing.T) {
 			unmoved(s, it)
 			it.ReviewActivity = &StageTrackerActivity{Head: it.Head, State: reviewStateHumanDecision}
 		}, takeoverNone},
-		{"switched off", func(s *Server, it *StageTrackerItem) { unmoved(s, it); s.deps.Config.Hub.PRTakeoverLimit = new(int) }, takeoverNone},
+		{"a note that asks something", func(s *Server, it *StageTrackerItem) {
+			s.clankerLaneClaims().recordNoWork(it.Repo, it.Number, clankerLaneNoWork{HeadSHA: it.Head, Outcome: clankerLaneOutcomeNoWorkNeeded, Reason: "should the old flag stay or go?"})
+		}, takeoverNone},
+		{"switched off", func(s *Server, it *StageTrackerItem) {
+			unmoved(s, it)
+			off := -1
+			s.deps.Config.Hub.PRTakeoverLimit = &off
+		}, takeoverNone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, it, _ := simpleTakeoverServer(t, &stallFallbackGH{})
 			tc.edit(s, &it)
-			if got := s.simpleTakeoverComing(it, s.clankerLaneClaims()); got != tc.want {
+			if got, _ := s.simpleTakeoverComing(it, s.clankerLaneClaims()); got != tc.want {
 				t.Fatalf("takeover = %d, want %d", got, tc.want)
 			}
 		})
@@ -146,7 +290,7 @@ func TestTakeoverStopsWhereAPersonHasToAct(t *testing.T) {
 // (hivecommons/hive#28233), also when another report came after its own.
 func TestATakeoverIsNotForTheWorkerThatCannotPush(t *testing.T) {
 	for _, later := range []string{"", clankerLaneOutcomeUnmoved} {
-		s, it, key := simpleTakeoverServer(t, &stallFallbackGH{})
+		s, it, _ := simpleTakeoverServer(t, &stallFallbackGH{})
 		claims, now := s.clankerLaneClaims(), time.Now()
 		claims.recordNoWork(it.Repo, it.Number, clankerLaneNoWork{HeadSHA: it.Head, Outcome: clankerLaneOutcomeNotWritable, Holder: "bob#1"})
 		if later != "" {
@@ -159,16 +303,11 @@ func TestATakeoverIsNotForTheWorkerThatCannotPush(t *testing.T) {
 		if s.ownCannotPushRefusal(it.Repo, it.Number, it.Head, "bob") == "" || s.ownCannotPushRefusal(it.Repo, it.Number, it.Head, "alice") != "" {
 			t.Fatalf("later report %q: want bob refused and alice not", later)
 		}
-		// The next round moves nothing either: the owner is asked.
-		spendTurns(s, key, it.Head, now.Add(time.Minute))
-		if v := s.simpleReworkLaneVerdict(it, claims); v.admitted || v.takeover != takeoverNone {
-			t.Fatalf("later report %q: after the second round = %+v, want the question", later, v)
-		}
 	}
 }
 
 // No worker may push to the fork, so the hive asks its adoption engine to open
-// its own pull request, and asks the owner only when nothing came of that.
+// its own pull request, and tries again later when nothing came of that.
 func TestAForkNobodyMayPushToIsTakenOverByTheHive(t *testing.T) {
 	fake := &stallFallbackGH{}
 	s, it, key := simpleTakeoverServer(t, fake)
@@ -185,17 +324,17 @@ func TestAForkNobodyMayPushToIsTakenOverByTheHive(t *testing.T) {
 	if by, _ := rec.AdoptionForced(); by != stagelabels.AdoptForcedByAbandoned || !slices.Equal(fake.record(), []string{"labels"}) {
 		t.Fatalf("forced by %q, forge writes = %v; want the hive's own request and its label only", by, fake.record())
 	}
-	if got := s.simpleTakeoverComing(it, s.clankerLaneClaims()); got != takeoverRunning {
+	if got, _ := s.simpleTakeoverComing(it, s.clankerLaneClaims()); got != takeoverRunning {
 		t.Fatalf("takeover while the engine works = %d, want %d", got, takeoverRunning)
 	}
 	// The engine tried and opened nothing.
 	s.stageStore.ClearAdoptionForced(key)
-	if got := s.simpleTakeoverComing(it, s.clankerLaneClaims()); got != takeoverNone {
-		t.Fatalf("takeover after a failed one = %d, want the owner asked", got)
+	if got, at := s.simpleTakeoverComing(it, s.clankerLaneClaims()); got != takeoverPaused || !at.After(now) {
+		t.Fatalf("takeover after a failed one = %d at %s, want another after a pause", got, at)
 	}
 	// It opened its copy.
 	s.stageStore.MarkAdopted(key, it.Head, 99, now)
-	if got := s.simpleTakeoverComing(it, s.clankerLaneClaims()); got != takeoverRunning {
+	if got, _ := s.simpleTakeoverComing(it, s.clankerLaneClaims()); got != takeoverRunning {
 		t.Fatalf("takeover with the copy open = %d, want %d", got, takeoverRunning)
 	}
 }
@@ -258,7 +397,7 @@ func TestAnOfflineContributorIsNotTheOwnersQuestion(t *testing.T) {
 	}{
 		{name: "a branch workers may push to", at: now},
 		{name: "an outside fork the hive takes over at its clock", at: now, edit: strangersFork},
-		{name: "that takeover is long overdue", at: now.Add(3 * time.Hour), edit: strangersFork, asks: true},
+		{name: "that takeover is long overdue: the engine still tries", at: now.Add(3 * time.Hour), edit: strangersFork},
 		{name: "a fork that is locked", at: now, asks: true, edit: func(s *Server, it *StageTrackerItem, key string) {
 			strangersFork(s, it, key)
 			it.MaintainerCanModify = false
@@ -268,7 +407,10 @@ func TestAnOfflineContributorIsNotTheOwnersQuestion(t *testing.T) {
 			it.Adoption.BlockedBy = stagelabels.AdoptBlockedAuthorMaintainer
 		}},
 		{name: "a security alert", at: now, asks: true, edit: func(_ *Server, it *StageTrackerItem, _ string) { it.SentinelAlert = true }},
-		{name: "switched off", at: now, asks: true, edit: func(s *Server, _ *StageTrackerItem, _ string) { s.deps.Config.Hub.PRTakeoverLimit = new(int) }},
+		{name: "switched off", at: now, asks: true, edit: func(s *Server, _ *StageTrackerItem, _ string) {
+			off := -1
+			s.deps.Config.Hub.PRTakeoverLimit = &off
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, base, key := simpleTakeoverServer(t, &stallFallbackGH{})

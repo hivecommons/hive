@@ -377,6 +377,9 @@ func (s *Server) ownCannotPushRefusal(repo string, number int, head, login strin
 	if claims == nil {
 		return ""
 	}
+	if why := s.takeoverForOthers(repo, number, head, login, claims.now()); why != "" {
+		return why
+	}
 	if rec, ok := s.standingNoWork(claims, repo, number, head); !ok || !rec.reportedCannotPush(login) {
 		return ""
 	}

@@ -2142,6 +2142,7 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	// names that fixer the same way, so the listing never offers what the
 	// claim refuses as held (hivecommons/hive#26253).
 	s.markResidentFixerHolders(items)
+	s.markFixers(items)
 	return items, withheld
 }
 
@@ -3313,6 +3314,9 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			// Booked outside the exclusion lock: it reads the tracker.
 			unlockFixers()
 			s.simpleLaneClaimed(r.Context(), canonicalRepo, req.Number, time.Now())
+			if !s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
+				s.openFixAttempt(canonicalRepo, req.Number, s.lanePRHead(r.Context(), canonicalRepo, req.Number), username, req.Model, time.Now())
+			}
 		}
 	}
 	if status == "claimed" && lane.Kind == clankerLaneIssues {

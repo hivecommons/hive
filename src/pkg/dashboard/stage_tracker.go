@@ -676,6 +676,11 @@ type StageTrackerItem struct {
 	// contributor is gone while somebody else takes it over: it asks nobody
 	// (simple_takeover.go).
 	takeoverDue bool
+	// loneAsk is set by stageTrackerSettleLoneAsk on a row whose next step the
+	// hive takes itself on its next sweep (lone_ask.go).
+	// retryAt is when, zero for at once.
+	loneAsk bool
+	retryAt time.Time
 	// baseMergeNote says the head is on offer to its author's own relay for a
 	// base merge (clanker_lane_base_moved.go).
 	baseMergeNote string

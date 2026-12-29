@@ -283,8 +283,8 @@ func (s *Server) liftSettledSimplePark(ctx context.Context, it StageTrackerItem,
 	case s.simpleParkSentBack(it, rec, now):
 		why = "a person asked for changes on this head"
 	default:
-		// Nobody took this head over before its owner was asked.
-		if takeover = s.simpleParkTakeover(it, rec, now); takeover != takeoverWorkers && takeover != takeoverFork {
+		// The hive goes on with this head itself (simple_takeover.go).
+		if takeover = s.simpleParkTakeover(it, rec, now); takeover != takeoverWorkers && takeover != takeoverFork && takeover != takeoverPaused {
 			return false
 		}
 		why = "the hive takes it over"

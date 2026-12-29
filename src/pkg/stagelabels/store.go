@@ -203,6 +203,10 @@ type Record struct {
 	AdoptCopyRedHeads     []string  `json:"adopt_copy_red_heads,omitempty"`
 	AdoptReopenedAt       time.Time `json:"adopt_reopened_at,omitempty"`
 	AdoptReopenedFrom     int       `json:"adopt_reopened_from,omitempty"`
+	// CloseFirstHeld is true while a close-first close is owed: the
+	// write-back gate held it for a content reason (burst, duplicate, rate
+	// cap), so the original is still open and a later pass may ask again.
+	CloseFirstHeld bool `json:"close_first_held,omitempty"`
 	// AdoptCopyConflicting is set when the hive's copy (AdoptedBy) opened
 	// conflicting with its base because the contributor head could not be
 	// replayed onto it and the fixer's rebase-resolve episode owns the
@@ -764,6 +768,9 @@ type Record struct {
 	// WorkerTakeover counts the takeovers of a head its workers gave up on
 	// (NoteWorkerTakeover, hivecommons/hive#28269). omitzero, as above.
 	WorkerTakeover WorkerTakeover `json:"worker_takeover,omitzero"`
+	// FixAttempts are the workers' turns on this pull request, over every head
+	// it had, newest last (EditFixAttempts, hivecommons/hive#28269).
+	FixAttempts []FixAttempt `json:"fix_attempts,omitempty"`
 	// AuthorDirection is the hub's budget for handing a recorded author
 	// direction to the author's relay while the PR is parked at
 	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is
@@ -2744,6 +2751,7 @@ func (s *Store) MarkAdopted(key, head string, by int, now time.Time) {
 	}
 	r.AdoptedHead, r.AdoptedBy, r.AdoptedAt, r.AdoptCheckedAt = head, by, now, now
 	r.AdoptMode = AdoptModeSupersede
+	r.CloseFirstHeld = false
 	r.AdoptCopyConflicting = false
 	r.AdoptBlockedHead, r.AdoptBlockedBy, r.AdoptBlockedAt = "", "", time.Time{}
 	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = "", time.Time{}, ""
@@ -3369,6 +3377,7 @@ func (s *Store) MarkSuperseded(key string, by int, open bool, now time.Time) {
 		r.SupersededAt = now
 	}
 	r.SupersededBy, r.SupersededOpen = by, open
+	r.CloseFirstHeld = false
 	s.items[key] = r
 	s.dirty = true
 }
@@ -3488,7 +3497,21 @@ func (s *Store) MarkSupersededClosedFirst(key string, by int, open bool, now tim
 		r.SupersededAt = now
 	}
 	r.SupersededBy, r.SupersededOpen, r.SupersededClosedFirst = by, open, true
+	r.CloseFirstHeld = false
 	r.AdoptCopyRedHeads = nil
+	s.items[key] = r
+	s.dirty = true
+}
+
+// MarkCloseFirstHeld sets or clears the owed-close flag (CloseFirstHeld).
+func (s *Store) MarkCloseFirstHeld(key string, held bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.CloseFirstHeld == held {
+		return
+	}
+	r.CloseFirstHeld = held
 	s.items[key] = r
 	s.dirty = true
 }

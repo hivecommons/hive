@@ -23,4 +23,36 @@ func TestWorkerTakeoversCountPerHeadAndDecision(t *testing.T) {
 	if n, _ := s.NoteWorkerTakeover("o/r#1", "bbb", time.Time{}, t0); n != 1 {
 		t.Fatalf("first takeover of a new head = %d, want 1", n)
 	}
+	s.NoteTakeoverDeclined("o/r#1", "bbb", "close it", time.Time{}, t0)
+	if rec, _ = s.Get("o/r#1"); rec.TakeoverOf("bbb", time.Time{}).Declined != "close it" || rec.WorkerTakeovers("bbb", time.Time{}) != 1 {
+		t.Fatal("a declined step is kept beside the count, and is no takeover")
+	}
+	if at := s.NoteTakeoverTried("o/r#1", "bbb", time.Time{}, t0.Add(time.Hour)); !at.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("first failed try = %s", at)
+	}
+	if at := s.NoteTakeoverTried("o/r#1", "bbb", time.Time{}, t0.Add(2*time.Hour)); !at.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("a second failed try moved the first to %s", at)
+	}
+}
+
+func TestFailingAttemptsEndAtAFix(t *testing.T) {
+	s, t0 := NewStore("", nil), time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	s.Observe("o/r#1", Fixing, "check-failing:unit")
+	at := func(h int, outcome string) FixAttempt {
+		return FixAttempt{At: t0.Add(time.Duration(h) * time.Hour), By: "sam", Outcome: outcome}
+	}
+	s.EditFixAttempts("o/r#1", func([]FixAttempt) []FixAttempt {
+		return []FixAttempt{at(0, FixAttemptRed), at(1, FixAttemptFixed), at(2, "no_work_needed"), at(3, FixAttemptReplaced), at(4, FixAttemptNoCommit), at(5, "")}
+	})
+	rec, _ := s.Get("o/r#1")
+	if run := rec.FailingAttempts(time.Time{}); len(run) != 2 || !run[0].At.Equal(t0.Add(2*time.Hour)) {
+		t.Fatalf("failing run = %+v, want the two failures after the fix", run)
+	}
+	if run := rec.FailingAttempts(t0.Add(3 * time.Hour)); len(run) != 1 {
+		t.Fatalf("failing run after a decision = %+v, want one", run)
+	}
+	s.EditFixAttempts("o/r#1", func(l []FixAttempt) []FixAttempt { return append(l, make([]FixAttempt, FixAttemptsMax)...) })
+	if rec, _ = s.Get("o/r#1"); len(rec.FixAttempts) != FixAttemptsMax {
+		t.Fatalf("kept %d attempts, want %d", len(rec.FixAttempts), FixAttemptsMax)
+	}
 }
