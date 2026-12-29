@@ -748,7 +748,8 @@ queue; on a pull request it also counts as a turn without progress on the head
 the claim was taken at (see the bound above), and the release answer then
 carries `no_progress_turns`, `no_progress_head` and `no_progress_withheld`.
 `not_writable` is the worker's statement that it may not push to the pull
-request's branch: the head leaves the lane at once. A worker states it as the
+request's branch: the head leaves the lane at once (on an issue lane under the
+simple workflow, sometimes for its reporters only, as described below). A worker states it as the
 release `outcome: "not_writable"` with what the head still owes as the
 `reason` (`bin/scanner-worker.sh` turns its agent's `not_writable <what is
 owed>` outcome-file line, which the prompt asks for after at most one marker
