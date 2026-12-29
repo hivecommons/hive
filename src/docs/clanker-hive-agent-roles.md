@@ -1535,9 +1535,9 @@ nothing to GitHub: the verdict goes to the hive. So the farm starts a reviewer
 agent without the machine's or pod's GitHub login
 ([#27876](https://github.com/hivecommons/hive/issues/27876)). The turn gets its
 own `gh` config and token cache, no `GH_TOKEN`, `GITHUB_TOKEN`,
-`HIVE_GITHUB_TOKEN` or SSH agent, no `git` credential helper, and `git@` and
-`ssh://` GitHub URLs are read as `https://`. Scanner turns push, so they keep
-the login, and the
+`HIVE_GITHUB_TOKEN` or SSH agent, no `git` credential helper or auth header from
+git config, and `git@` and `ssh://` GitHub URLs are read as `https://`. Scanner
+turns push, so they keep the login, and the
 [brokered worker](clanker-isolation.md#the-brokered-reviewer-worker) holds no
 credential to begin with.
 

@@ -4505,5 +4505,23 @@ else
   bad "review-turn-env.sh direct: rc=$te_rc $(tr '\n' ' ' <"$te.out")"
 fi
 
+# A header set for one owner outranks the host-wide reset, so the lib has to
+# clear it by its own key.
+th="$tmp/turn-env-header"
+th_rc=0
+git config -f "$th.gitconfig" 'http.https://github.com/owner/.extraheader' \
+  'AUTHORIZATION: basic write-login'
+th_header="$(env -u HIVE_REVIEW_TURN_TOKEN_FILE GIT_CONFIG_GLOBAL="$th.gitconfig" \
+  GIT_CONFIG_NOSYSTEM=1 bash -c '
+    source "$1"
+    review_turn_env "$2" || exit 78
+    git config --get-urlmatch http.extraheader https://github.com/owner/repo.git
+  ' _ "$TEST_DIR/lib/review-turn-env.sh" "$th" 2>&1)" || th_rc=$?
+if [[ "$th_rc" == 0 && -z "$th_header" ]]; then
+  ok "a header configured for one owner does not reach a review turn's git"
+else
+  bad "owner header survived the review turn: rc=$th_rc header=$th_header"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

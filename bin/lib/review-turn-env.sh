@@ -58,6 +58,8 @@ review_turn_env() {
       done >"$dir/gh/hosts.yml"
   ) || return 1
 
+  # COPILOT_GITHUB_TOKEN stays on purpose: a copilot backend signs in to its
+  # model with it, and agent-env-scrub.sh drops it from the agent's commands.
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN \
     GITHUB_PAT HIVE_GITHUB_TOKEN SSH_AUTH_SOCK
   export GH_CONFIG_DIR="$dir/gh"
@@ -71,6 +73,13 @@ review_turn_env() {
   # Empty values clear the helpers and headers that git config files added.
   _review_turn_git_config credential.helper ""
   _review_turn_git_config http.extraheader ""
+  # git takes a header from the narrowest matching http.<url> key, so the host
+  # reset below does not reach one set for an owner or repository: clear each
+  # configured key by name.
+  local key
+  while IFS= read -r key; do
+    _review_turn_git_config "$key" ""
+  done < <(git config --name-only --get-regexp '^http\..+\.extraheader$' 2>/dev/null | sort -u)
   for host in $hosts; do
     _review_turn_git_config "credential.https://$host.helper" ""
     _review_turn_git_config "http.https://$host/.extraheader" ""
