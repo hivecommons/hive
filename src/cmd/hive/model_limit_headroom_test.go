@@ -147,6 +147,7 @@ func TestReviewDispatchHonoursOneModelLimit(t *testing.T) {
 			t.Cleanup(func() { reviewerAutoscaler.SetHeadroomReporter(nil) })
 			reviewerAutoscaler.SetHeadroomReporter(fixedHeadroomReporter{rotation.HeadroomResponse{Providers: []rotation.Headroom{claudeReading(t, tc.reply)}}})
 			cfg := reviewSwarmConfig()
+			cfg.Review.SpareCIPending = config.SpareCIPendingAlways
 			cfg.Agents["reviewer"] = config.AgentConfig{Enabled: true, Role: "review specialist", Backend: "claude", Model: tc.model}
 			actionable := actionableWithPR("hive-bot")
 			actionable.PRs.Items[0].CIStatus = "pending"

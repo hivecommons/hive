@@ -26,6 +26,7 @@ import (
 	"github.com/hivecommons/hive/pkg/mergelane"
 	"github.com/hivecommons/hive/pkg/notify"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/upstreamwatch"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -174,6 +175,11 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 		Settings: func() askpolicy.Settings { return b.cfg.Decisions.OneRuleSettings() },
 		Audit:    b.recordWriteAudit,
 		Stuck:    b.notifyStuck,
+		// The farm and the in-pod reviewer lane both start at this level
+		// (hivecommons/hive#27747).
+		Adjudicates: func(string) bool {
+			return b.cfg.ACMMLevel != nil && *b.cfg.ACMMLevel >= scheduler.ReviewerLaneMinACMMLevel
+		},
 	})
 	client.SetAttention(b.cfg.HiveID, func() attention.Config { return b.cfg.GitHub.Attention })
 	client.SetSentinelAlertLabel(b.cfg.Sentinel.LabelOrDefault())

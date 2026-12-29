@@ -49,8 +49,8 @@ func TestSpareCIPendingValidateAndParse(t *testing.T) {
 	}
 	for in, want := range map[string]SpareCIPending{
 		"":                             "",
-		" Always ":                     "",
-		"never":                        SpareCIPendingNever,
+		" Always ":                     SpareCIPendingAlways,
+		"never":                        "",
 		"when_headroom_above:0":        "when_headroom_above:0",
 		"when_headroom_above:100":      "when_headroom_above:100",
 		" When_Headroom_Above : 25.0 ": "when_headroom_above:25",
@@ -74,7 +74,7 @@ func TestSpareCIPendingAllowsSpareReview(t *testing.T) {
 		headroom float64
 		want     bool
 	}{
-		{"", unknownHeadroomForTest, true},
+		{"", 100, false},
 		{"always", 0, true},
 		{"never", 100, false},
 		{" NEVER ", 100, false},
@@ -84,8 +84,8 @@ func TestSpareCIPendingAllowsSpareReview(t *testing.T) {
 		// No provider reading: withheld, even at a 0% threshold.
 		{"when_headroom_above:0", unknownHeadroomForTest, false},
 		{"when_headroom_above:0", 0.5, true},
-		// Invalid values never load; if one did, today's behaviour stands.
-		{"sometimes", unknownHeadroomForTest, true},
+		// Invalid values never load; if one did, it withholds.
+		{"sometimes", 100, false},
 	} {
 		if got := tc.value.AllowsSpareReview(tc.headroom); got != tc.want {
 			t.Fatalf("%q.AllowsSpareReview(%v) = %v, want %v", tc.value, tc.headroom, got, tc.want)

@@ -967,7 +967,7 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		return cardBand(cardBandDecide, code, "Clanker turns on its current head ended without a push; it waits for a new head or your decision.")
 	case withheldReasonReviewSettled:
 		return cardBand(cardBandDecide, code, "It is already reviewed: the aggregate verdict is recorded and it waits on the merge decision.")
-	case withheldReasonReviewStage, withheldReasonReviewRedCI:
+	case withheldReasonReviewStage, withheldReasonReviewRedCI, withheldReasonReviewChecksRunning, withheldReasonReviewHeadMoved:
 		return cardBand(cardBandQueued, code, "It is not waiting on a reviewer right now; it comes back to the review lane on its own.")
 	case withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
 		return cardBand(cardBandNotWork, code, "This reviewer cannot record a verdict on it, so it is not offered to them.")

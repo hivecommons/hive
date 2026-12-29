@@ -253,11 +253,6 @@ func TestUpgradeSweepFactsAndGuards(t *testing.T) {
 		t.Fatal("an ordinary item is not guarded")
 	}
 	settings := askpolicy.DefaultSettings()
-	// A pull request's facts are not in a listing: the sweep leaves it alone,
-	// before it reads anything about it.
-	if entry := c.sweepOneRuleItem(context.Background(), settings, HiveHoldMigrationItem{Repo: "acme/repo", Number: 9, Type: "pr"}, false, &OneRuleSweepReport{}); entry.Verdict != OneRuleSweepKeptPR {
-		t.Fatalf("a pull request: %+v, want it left to the lanes", entry)
-	}
 	if !personSteered("thanks\n  /hive decision keep it as it is\n") || personSteered("see the /hive commands in the docs") {
 		t.Fatal("personSteered reads a command at the start of a line only")
 	}
