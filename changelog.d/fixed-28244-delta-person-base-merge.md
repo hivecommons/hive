@@ -1,0 +1,1 @@
+- A delta re-review no longer charges a PR with the base's files when a person or a contributor relay merged the base branch into it ([#28244](https://github.com/hivecommons/hive/issues/28244)). The reviewer is told which files are the base's and reviews only the PR's own, including any the push dropped from the PR's diff; which verdicts are carried is unchanged.
