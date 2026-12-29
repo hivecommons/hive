@@ -279,8 +279,6 @@ The view is fed by `GET /api/stage-tracker`. Without a stage or journal entry an
 
 **After a restart** the monitor shows the rows as the previous process left them until the first listing is in. One line above the table, in place of the health counts while it shows, says "The hive restarted at HH:MM and is reading the board again." Rows not read yet carry `unread`, show their stage alone and offer no decision. Agents show what the agent manager reports, independent of that first pass.
 
-The monospace **engine enforce · N anomalies** strip describes the [central stage engine](../adr/0025-central-stage-engine.md). Green `enforce` writes; neutral `shadow` is paused and writes nothing. Hover for derivation counts and mode details. Red anomalies count moves outside the admission table. `/api/status.stageEngine` carries the same numbers. Change the mode in **Settings → Labels → Central stage engine mode**; see [operator notes](../operator-reference.md#central-stage-engine-rollout).
-
 ### Monitor controls and detailed reference
 
 #### Pop out, full screen and display (⧉ / ⛶ / 📺 on the card header)

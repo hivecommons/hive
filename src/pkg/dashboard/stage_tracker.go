@@ -15,7 +15,6 @@ import (
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
-	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -127,9 +126,6 @@ type StageTrackerResponse struct {
 	// consolidation signal, and the merged PRs' outcomes
 	// (stage_tracker_head_overlap.go). Absent when the comparison is off.
 	HeadOverlap *StageTrackerHeadOverlapSummary `json:"head_overlap,omitempty"`
-	// Engine is the ADR-0025 central stage engine's mode and counters for
-	// the tracker's status strip; absent when the hive has no engine.
-	Engine *stageengine.Status `json:"engine,omitempty"`
 	// Workflows names the workflow model each bound repository follows and
 	// its column layout (hivecommons/hive#17620); absent when no repository
 	// is bound.
