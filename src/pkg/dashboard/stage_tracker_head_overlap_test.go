@@ -86,10 +86,10 @@ func TestStageTrackerApplyHeadOverlap(t *testing.T) {
 		t.Fatalf("merged passed on = %+v", src.merged)
 	}
 	first, second := resp.Items[0].HeadOverlap, resp.Items[1].HeadOverlap
-	if first == nil || first.Note != "overlaps #2; position 1 of 2 in merge train v6#1; merging this PR will require #2 to rebase" {
+	if first == nil || first.Note != "overlaps #2; in an overlap group of 2 PRs; merging this PR will require #2 to rebase" {
 		t.Fatalf("row #1 = %+v", first)
 	}
-	if second == nil || second.Note != "overlaps #1; position 2 of 2 in merge train v6#1; merging #1 will require this PR to rebase" {
+	if second == nil || second.Note != "overlaps #1; in an overlap group of 2 PRs; merging #1 will require this PR to rebase" {
 		t.Fatalf("row #2 = %+v", second)
 	}
 	if resp.Items[2].HeadOverlap != nil {
@@ -169,9 +169,9 @@ func TestStageTrackerHeadOverlapNote(t *testing.T) {
 		{"long list", &StageTrackerHeadOverlap{With: pairs(1, 2, 3, 4, 5, 6)}, "overlaps #1, #2, #3, #4 and 2 more"},
 		{"exactly the bound", &StageTrackerHeadOverlap{With: pairs(1, 2, 3, 4)}, "overlaps #1, #2, #3, #4"},
 		{"may rebase", &StageTrackerHeadOverlap{With: pairs(3), Train: &StageTrackerHeadOverlapSeat{ID: "v6#3", Position: 2, Size: 2}, MayRebaseAfter: []int{3}},
-			"overlaps #3; position 2 of 2 in merge train v6#3; merging #3 may require this PR to rebase"},
+			"overlaps #3; in an overlap group of 2 PRs; merging #3 may require this PR to rebase"},
 		{"will rebase wins over may", &StageTrackerHeadOverlap{With: pairs(3, 4), Train: &StageTrackerHeadOverlapSeat{ID: "v6#3", Position: 3, Size: 3, ConsolidationCandidate: true}, RebaseAfter: []int{3}, MayRebaseAfter: []int{4}, ForcesRebaseOf: []int{9}},
-			"overlaps #3, #4; position 3 of 3 in merge train v6#3 (consolidation candidate); merging #3 will require this PR to rebase; merging this PR will require #9 to rebase"},
+			"overlaps #3, #4; in an overlap group of 3 PRs (consolidation candidate); merging #3 will require this PR to rebase; merging this PR will require #9 to rebase"},
 	} {
 		if got := stageTrackerHeadOverlapNote(tc.in); got != tc.want {
 			t.Errorf("%s: note = %q\nwant %q", tc.name, got, tc.want)

@@ -39,7 +39,14 @@ type workflowApprovalAttempt struct {
 	// policyDenied: the last pass found no run on the head the hive will
 	// approve (untrusted head, or auto-approval off), so a person must.
 	policyDenied bool
-	seen         time.Time
+	// why is the reason a person must allow the runs (WorkflowApprovalWhy*),
+	// diff what the head changes and diffReads how often reading it failed.
+	why       string
+	diff      *WorkflowApprovalDiff
+	diffReads int
+	// allowed: a person let the runs start from the dashboard.
+	allowed bool
+	seen    time.Time
 }
 
 // workflowApprovalLedger is the process-local record of approval passes,
@@ -125,16 +132,18 @@ func (l *workflowApprovalLedger) markDeniedCounted(key workflowApprovalKey) {
 }
 
 // setPolicyDenied records whether the head's last pass left every gated run
-// to a person.
-func (l *workflowApprovalLedger) setPolicyDenied(key workflowApprovalKey, denied bool) {
+// to a person, and why. first is true when that is new for the head.
+func (l *workflowApprovalLedger) setPolicyDenied(key workflowApprovalKey, denied bool, why string) (first bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	attempt, ok := l.attempts[key]
 	if !ok {
-		return
+		return false
 	}
-	attempt.policyDenied = denied
+	first = denied && (!attempt.policyDenied || attempt.why != why)
+	attempt.policyDenied, attempt.why = denied, why
 	l.attempts[key] = attempt
+	return first
 }
 
 // claim takes the head's one approval pass. It returns false when another
@@ -201,25 +210,46 @@ func (c *Client) workflowApprovalWithLedger(repo string, number int, head string
 	c.workflowApprovals.mu.Lock()
 	attempt := c.workflowApprovals.attempts[key]
 	c.workflowApprovals.mu.Unlock()
-	if (!attempt.permissionDenied || wa.PermissionDenied) && (!attempt.policyDenied || wa.Denied) {
+	if !attempt.permissionDenied && !attempt.policyDenied && attempt.diff == nil {
 		return wa
 	}
 	out := *wa
 	out.PermissionDenied = out.PermissionDenied || attempt.permissionDenied
 	out.Denied = out.Denied || attempt.policyDenied
+	if attempt.why != "" {
+		out.Why = attempt.why
+	}
+	if attempt.diff != nil {
+		out.Diff = attempt.diff
+	}
 	return &out
 }
 
 // markWorkflowApprovalDenied records on the ledger and on pr's activity
 // that the hive will not approve the head's gated runs, so this cycle's
 // stage pass and later ones park the PR for a person (HeldWorkflowRunIDs).
-func (c *Client) markWorkflowApprovalDenied(pr *PullRequest, key workflowApprovalKey) {
-	c.workflowApprovals.setPolicyDenied(key, true)
-	if pr.CIActivity == nil || pr.CIActivity.WorkflowApproval == nil || pr.CIActivity.WorkflowApproval.Denied {
+func (c *Client) markWorkflowApprovalDenied(ctx context.Context, pr *PullRequest, key workflowApprovalKey, why string, trust WorkflowApprovalTrust) {
+	first := c.workflowApprovals.setPolicyDenied(key, true, why)
+	// The person asked is told what the head changes: read once per head.
+	c.readWorkflowApprovalDiff(ctx, pr, key, trust)
+	if first {
+		trust.audit(WorkflowApprovalDecision{Repo: key.repo, Number: key.number, Head: key.head, Author: pr.Author, RunIDs: pr.CIActivity.WorkflowApproval.RunIDs, Outcome: WorkflowApprovalLeftToPerson, Why: why})
+	}
+	c.overlayWorkflowApproval(pr)
+}
+
+// overlayWorkflowApproval copies what the ledger knows of the head onto pr's
+// activity, never onto the shared probe.
+func (c *Client) overlayWorkflowApproval(pr *PullRequest) {
+	if pr.CIActivity == nil || pr.CIActivity.WorkflowApproval == nil {
+		return
+	}
+	wa := c.workflowApprovalWithLedger(pr.Repo, pr.Number, pr.HeadSHA, pr.CIActivity.WorkflowApproval)
+	if wa == pr.CIActivity.WorkflowApproval {
 		return
 	}
 	activity := cloneCIActivity(pr.CIActivity)
-	activity.WorkflowApproval.Denied = true
+	activity.WorkflowApproval = wa
 	pr.CIActivity = activity
 }
 
@@ -315,14 +345,14 @@ func (c *Client) workflowApprovalAdmitted(repo string, number int, head string) 
 
 // splitTrustedWorkflowRuns partitions the approvable gated runs by policy.
 // baseRepo is the PR's own "owner/name".
-func (c *Client) splitTrustedWorkflowRuns(runs []*gh.WorkflowRun, number int, head, headRepo, baseRepo, author string, admitted bool, actors []string) (trusted, denied []*gh.WorkflowRun) {
+func (c *Client) splitTrustedWorkflowRuns(runs []*gh.WorkflowRun, number int, head, headRepo, baseRepo, author string, admitted bool, actors []string, bots map[string]bool) (trusted, denied []*gh.WorkflowRun) {
 	app := c.AppBotLogin()
 	for _, run := range runs {
 		if !workflowRunApprovable(run, number, head, headRepo) {
 			continue
 		}
 		headInBase := baseRepo != "" && strings.EqualFold(run.GetHeadRepository().GetFullName(), baseRepo)
-		if workflowApprovalTrusted(author, workflowTriggeringActor(run), app, headInBase, admitted, actors) {
+		if workflowApprovalTrusted(author, workflowTriggeringActor(run), app, headInBase, admitted, actors) || (headInBase && bots[strings.ToLower(strings.TrimSpace(author))]) {
 			trusted = append(trusted, run)
 		} else {
 			denied = append(denied, run)
@@ -339,9 +369,18 @@ func (c *Client) splitTrustedWorkflowRuns(runs []*gh.WorkflowRun, number int, he
 // back so the next sweep retries the head. A head the hive will not approve
 // (no trusted run, or auto-approval off) is marked Denied, so the stage pass
 // parks it for a person instead of naming whatever the lane said next.
-func (c *Client) SweepWorkflowApprovals(ctx context.Context, prs []PullRequest, policy config.GovernorCIConfig) {
+//
+// trust adds the hive's trusted bots, on a branch of the base repository only,
+// and the sensitive-path check: whoever wrote it, a head that changes a
+// workflow file or a sensitive path is left to a person, unless a person
+// already admitted that exact head (hivecommons/hive#27841).
+func (c *Client) SweepWorkflowApprovals(ctx context.Context, prs []PullRequest, policy config.GovernorCIConfig, with ...WorkflowApprovalTrust) {
 	if c == nil || c.client == nil {
 		return
+	}
+	var trust WorkflowApprovalTrust
+	if len(with) > 0 {
+		trust = with[0]
 	}
 	enabled := policy.AutoApproveWorkflowsEnabled()
 	actors := policy.WorkflowApprovalActors()
@@ -362,7 +401,7 @@ func (c *Client) SweepWorkflowApprovals(ctx context.Context, prs []PullRequest, 
 		previous := c.workflowApprovals.touch(key, time.Now())
 		if !enabled {
 			// Auto-approval is off: every gated run is a person's.
-			c.markWorkflowApprovalDenied(pr, key)
+			c.markWorkflowApprovalDenied(ctx, pr, key, WorkflowApprovalWhyOff, trust)
 			continue
 		}
 		if previous.attempted {
@@ -371,7 +410,7 @@ func (c *Client) SweepWorkflowApprovals(ctx context.Context, prs []PullRequest, 
 		admitted := c.workflowApprovalAdmitted(key.repo, pr.Number, pr.HeadSHA)
 		// This first split only counts denials off the listing; its trusted
 		// set is discarded and recomputed after the fresh PR read below.
-		trusted, denied := c.splitTrustedWorkflowRuns(wa.runs, pr.Number, pr.HeadSHA, "", key.repo, pr.Author, admitted, actors)
+		trusted, denied := c.splitTrustedWorkflowRuns(wa.runs, pr.Number, pr.HeadSHA, "", key.repo, pr.Author, admitted, actors, trust.TrustedBots)
 		if len(denied) > 0 && !previous.deniedCounted {
 			c.workflowApprovals.markDeniedCounted(key)
 			for _, run := range denied {
@@ -379,10 +418,22 @@ func (c *Client) SweepWorkflowApprovals(ctx context.Context, prs []PullRequest, 
 			}
 		}
 		if len(trusted) == 0 {
-			c.markWorkflowApprovalDenied(pr, key)
+			c.markWorkflowApprovalDenied(ctx, pr, key, WorkflowApprovalWhyAuthor, trust)
 			continue
 		}
-		c.workflowApprovals.setPolicyDenied(key, false)
+		if !admitted {
+			// Read the diff before the head is re-read below, so what was
+			// checked is the head that runs.
+			why, retry := c.workflowApprovalDiffBlocks(ctx, pr, key, trust)
+			if retry {
+				continue
+			}
+			if why != "" {
+				c.markWorkflowApprovalDenied(ctx, pr, key, why, trust)
+				continue
+			}
+		}
+		c.workflowApprovals.setPolicyDenied(key, false, "")
 		owner, name := c.splitRepo(pr.Repo)
 		// The listing may be a cycle old. Re-read head, author and labels
 		// before letting the head run with the repository's CI rights.
@@ -395,11 +446,11 @@ func (c *Client) SweepWorkflowApprovals(ctx context.Context, prs []PullRequest, 
 		if c.workflowApprovalHeld(labels) || headRepo == "" {
 			continue
 		}
-		trusted, _ = c.splitTrustedWorkflowRuns(wa.runs, pr.Number, pr.HeadSHA, headRepo, key.repo, fresh.GetUser().GetLogin(), admitted, actors)
+		trusted, _ = c.splitTrustedWorkflowRuns(wa.runs, pr.Number, pr.HeadSHA, headRepo, key.repo, fresh.GetUser().GetLogin(), admitted, actors, trust.TrustedBots)
 		if len(trusted) == 0 {
 			// The fresh read showed a fork head or another author: no run
 			// the listing trusted is trusted after all.
-			c.markWorkflowApprovalDenied(pr, key)
+			c.markWorkflowApprovalDenied(ctx, pr, key, WorkflowApprovalWhyAuthor, trust)
 			continue
 		}
 		item := c.WritebackItemForPR(*pr)
@@ -413,33 +464,39 @@ func (c *Client) SweepWorkflowApprovals(ctx context.Context, prs []PullRequest, 
 		if !c.workflowApprovals.claim(key) {
 			continue
 		}
-		approved, permissionRefused, transient := false, false, false
+		var approved, refusedRuns []int64
+		transient := false
 		for _, run := range trusted {
 			err := c.approveWorkflowRun(ctx, owner, name, run.GetID())
 			if err == nil {
-				approved = true
+				approved = append(approved, run.GetID())
 				c.workflowApprovals.record(key, run.GetID(), "approved")
 				c.logger.Info("approved gated workflow run", "repo", key.repo, "pr", pr.Number, "head", pr.HeadSHA, "run_id", run.GetID(), "actor", workflowTriggeringActor(run))
 				continue
 			}
 			if workflowApprovalPermissionRefused(err) {
-				permissionRefused = true
+				refusedRuns = append(refusedRuns, run.GetID())
 				c.workflowApprovals.record(key, run.GetID(), "permission_error")
 				c.logger.Warn("workflow approval refused; needs workflow approval on GitHub (App lacks actions: write?)", "repo", key.repo, "pr", pr.Number, "head", pr.HeadSHA, "run_id", run.GetID(), "error", err)
-				refused := *wa
-				refused.PermissionDenied = true
-				activity := cloneCIActivity(a)
-				activity.WorkflowApproval = &refused
-				pr.CIActivity = activity
+				c.workflowApprovals.setWhy(key, WorkflowApprovalWhyRefused)
+				c.readWorkflowApprovalDiff(ctx, pr, key, trust)
+				c.overlayWorkflowApproval(pr)
 				break
 			}
 			transient = true
 			c.logger.Warn("failed to approve gated workflow run; retrying next sweep", "repo", key.repo, "pr", pr.Number, "head", pr.HeadSHA, "run_id", run.GetID(), "error", err)
 		}
-		if transient && !permissionRefused {
+		if transient && len(refusedRuns) == 0 {
 			c.workflowApprovals.release(key)
 		}
-		if approved {
+		decision := WorkflowApprovalDecision{Repo: key.repo, Number: pr.Number, Head: pr.HeadSHA, Author: item.Author}
+		if len(refusedRuns) > 0 {
+			decision.RunIDs, decision.Outcome, decision.Why = refusedRuns, WorkflowApprovalRefused, WorkflowApprovalWhyRefused
+			trust.audit(decision)
+		}
+		if len(approved) > 0 {
+			decision.RunIDs, decision.Outcome, decision.Why = approved, WorkflowApprovalApproved, ""
+			trust.audit(decision)
 			// Let the next cycle observe the runs starting.
 			forgetWorkflowApproval(pr.Repo, pr.HeadSHA)
 		}

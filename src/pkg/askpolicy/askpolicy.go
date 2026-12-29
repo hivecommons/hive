@@ -42,7 +42,8 @@ const (
 	AskPRSecurity AskKind = "pr-security"
 	// AskPRUntrustedAuthor: the author is an outside contributor and the pull
 	// request is otherwise ready, or its CI cannot start until a maintainer
-	// allows the workflow run (the one case that asks twice).
+	// allows the workflow run (the one case that asks twice). A trusted
+	// author's run the hive may not allow asks as AskPRSecurity.
 	AskPRUntrustedAuthor AskKind = "pr-untrusted-author"
 	// AskIssueTriage: the issue's triage has not been accepted.
 	AskIssueTriage AskKind = "issue-triage"
@@ -66,7 +67,7 @@ type Ask struct {
 	Reason string `json:"reason"`
 	// MergeKind names the kind on an AskPRHiveMayNotMerge.
 	MergeKind MergeKind `json:"merge_kind,omitempty"`
-	// RunApproval is true on the early AskPRUntrustedAuthor: approving allows
+	// RunApproval is true on the ask to let CI run: approving allows
 	// the workflow run only, and the row asks again when the head is ready.
 	RunApproval bool `json:"run_approval,omitempty"`
 	// Temporary is true when a trusted author
@@ -250,6 +251,12 @@ type Facts struct {
 	// WorkflowRunNeedsApproval: CI cannot start until a maintainer allows the
 	// workflow run for this author.
 	WorkflowRunNeedsApproval bool
+	// WorkflowRunHeld: GitHub holds the head's workflow runs for approval,
+	// whoever is to allow them. WorkflowRunIsPersons: the hive looked and will
+	// not allow them itself, or GitHub refused it, so a person must, whoever
+	// the author is.
+	WorkflowRunHeld      bool
+	WorkflowRunIsPersons bool
 	// MergeKind is set when the pull request is of a kind the hive may not
 	// merge by itself.
 	MergeKind MergeKind

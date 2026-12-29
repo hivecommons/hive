@@ -183,7 +183,7 @@ test('a model row lists its setups unranked under it', () => {
   assert.match(out, /claude-opus-5\.5 \(unknown\) · claude · unknown — 196 PRs, merged 150 of 180 \(83%\)/);
   assert.match(out, /&lt;b&gt;x&lt;\/b&gt; · solo — 1 PRs, merged 0 of 0 \(—\)/);
   assert.ok(!out.includes('luna · copilot'), 'single-setup row rendered a breakdown');
-  assert.strictEqual((out.match(/<details class="gov-pr-verdict-breakdown">/g) || []).length, 1);
+  assert.strictEqual((out.match(/<details class="gov-pr-verdict-breakdown"[^>]*>/g) || []).length, 1);
 });
 
 function metricCells(model) {

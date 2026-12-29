@@ -113,3 +113,82 @@ func TestClaimEvidence_PushedBranchWithoutAPullRequest(t *testing.T) {
 		})
 	}
 }
+
+// The hive's own agents push with the App's login. A commit one of them put on
+// the draft restarts the window like a worker's (Danathar/sensi#818: an agent
+// claim was released 27 minutes after its push to the issue's draft).
+func TestClaimEvidence_AgentCommitOnTheIssuesDraft(t *testing.T) {
+	window := config.DefaultClaimNoEvidenceRelease
+	for _, tc := range []struct {
+		name      string
+		committer string
+		age       time.Duration
+		released  int
+	}{
+		{name: "the hive's app pushed to the draft", committer: "hive-app[bot]", age: 20 * time.Minute},
+		{name: "someone else pushed", committer: "bystander", age: 20 * time.Minute, released: 1},
+		{name: "the app's commit is older than the window", committer: "hive-app[bot]", age: window + 30*time.Second, released: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t0 := time.Now()
+			now := t0
+			hub, s, l := claimsHub(t)
+			stubItemActivity(hub)
+			agentDraft(t, s, tc.committer, func() time.Time { return now.Add(-tc.age) })
+			reaperSeedAgentClaim(t, l, &now, 818, "scanner-4")
+			now = t0.Add(window + time.Minute)
+			if n := hub.releaseEvidencelessClaims(now); n != tc.released {
+				t.Errorf("%s: released %d claims, want %d", tc.name, n, tc.released)
+			}
+		})
+	}
+}
+
+// Two agent claims that each pushed to the issue's draft and then went quiet
+// are released, and are not a stall: the escalation counted them as "nothing
+// moved" and parked the issue with its draft open (Danathar/sensi#818).
+func TestClaimEvidence_AgentDraftPushIsNotAStall(t *testing.T) {
+	window := config.DefaultClaimNoEvidenceRelease
+	hub, s, l := claimsHub(t)
+	stubItemActivity(hub)
+	now := time.Now().Add(-4 * time.Hour)
+	var pushedAt time.Time
+	agentDraft(t, s, "hive-app[bot]", func() time.Time { return pushedAt })
+	for _, agent := range []string{"scanner-3", "scanner-4"} {
+		reaperSeedAgentClaim(t, l, &now, 818, agent)
+		pushedAt = now.Add(7 * time.Second)
+		now = now.Add(window + time.Minute)
+		if n := hub.releaseEvidencelessClaims(now); n != 1 {
+			t.Fatalf("%s: released %d claims, want 1", agent, n)
+		}
+	}
+	if _, ok := l.Stall("myorg/repo1", 818, 2); ok {
+		t.Fatal("Stall = true after two claims that each pushed to the issue's draft, want false")
+	}
+}
+
+// agentDraft gives issue 818 an open draft whose head commit was made by
+// committer at the time at returns.
+func agentDraft(t *testing.T, s *Server, committer string, at func() time.Time) {
+	t.Helper()
+	const head = "8210d5e42dfc8171e95ead586249b9b20dcd6c98"
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/myorg/repo1/commits/"+head {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"sha":%q,"author":{"login":%q},"committer":{"login":%q},"commit":{"committer":{"date":%q}}}`,
+			head, committer, committer, at().UTC().Format(time.RFC3339))
+	}))
+	t.Cleanup(api.Close)
+	s.deps.GHClient = ghpkg.NewClientForTest(api.URL, "myorg", []string{"repo1"}, s.logger)
+	s.deps.GHClient.SetAppBotLogin("hive-app[bot]")
+	s.deps.IssueClaimed = func(repo string, number int) (ghpkg.IssueClaim, bool) {
+		if repo != "myorg/repo1" || number != 818 {
+			return ghpkg.IssueClaim{}, false
+		}
+		return ghpkg.IssueClaim{Repo: repo, Issue: number, PRRepo: repo, PRNumber: 7, PRState: "open",
+			PRAuthor: "hive-app[bot]", PRHead: head, NeverMerges: true}, true
+	}
+}

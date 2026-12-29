@@ -53,10 +53,14 @@ exceptions, all deliberate:
 - **A trust hold on the person behind the work.** Nothing is worked on until
   the owner admits them.
 
-- **An outside contributor's CI that cannot start.** GitHub holds the workflow
-  run until a maintainer allows it. The hive never allows it itself, because
-  the run executes the contributor's code. The row asks "Outside contributor:
-  allow CI to run on this pull request?"; approving allows the run only, and
+- **CI that cannot start.** GitHub holds the workflow run until a maintainer
+  allows it. For an outside contributor the hive never allows it itself,
+  because the run executes the contributor's code. For a trusted author, or a
+  trusted bot on a branch of the repository itself, the hive allows it, once
+  per head, unless the pull request changes a workflow file or a sensitive
+  path, or GitHub refuses. Where the hive does not, the row reads `CI · held`
+  and asks "Allow CI to run on this pull request?" with the author, the files
+  and one button, "Allow CI to run"; approving allows the run only, and
   the row asks again as the ordinary `pr-untrusted-author` case when the head
   is ready. This is the one case that asks twice.
 - **A push after a maintainer's change request.** The reviewer checks the
@@ -287,6 +291,8 @@ A row that needs nothing from the owner gives him nothing to read.
 | `PR in progress · fixing` | A worker is on it. |
 | `PR in progress · conflicts`, `· draft`, `· fix owed`, `· waiting` | Nobody is on it: it conflicts with its base; its author has not marked it ready; a red check or requested changes need a fix; nothing is known to be owed. The first that applies is shown. |
 | `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed". |
+| `CI · held` | GitHub holds the workflow runs until the hive or a maintainer allows them. No check is on its way. |
+| `Merge queue · refreshing` | The front of the merge train. It was ready and first, the hive brought it up to date with the base, and its checks run once more before it merges. |
 
 "Passed" and an approval need positive knowledge that the checks on the pull
 request's current head are green: the required checks passed, or, where no
