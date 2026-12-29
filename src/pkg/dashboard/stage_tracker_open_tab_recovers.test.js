@@ -373,3 +373,42 @@ test('an answer built before the one on screen is not drawn, unless it keeps com
   await tab.read();
   assert.deepEqual(tab.rows(), [1, 2]);
 });
+
+// ---- the header line and the one reload (hivecommons/hive#28278) ----
+test('while the stream is down the header counts the tries, and the line goes when it is back', async () => {
+  const tab = openTab();
+  const line = [];
+  tab.ctx.window.hiveReconnectLine = n => { line.push(n); };
+  tab.run('connect()');
+  tab.streams.at(-1).onopen();
+  assert.deepEqual(line, []);
+  for (let i = 0; i < 3; i++) { tab.streams.at(-1).onerror(); await tab.pass(3000); }
+  assert.deepEqual(line, [0, 1, 2], 'one lost stream is not a restart yet');
+  tab.streams.at(-1).onopen();
+  assert.equal(line.at(-1), 0);
+});
+
+test('a new build reloads the page once, and only onto the new script', async () => {
+  const tab = openTab();
+  const script = tab.els.get('hive-dashboard-main-script') || element();
+  tab.els.set('hive-dashboard-main-script', script);
+  script.src = 'https://hive.example/assets/dashboard-main.old.js';
+  const served = [null, null, 'old', 'new', 'new'];
+  tab.ctx.window.hiveServedScript = async () => { const b = served.shift(); if (!b) throw new Error('503'); return '/assets/dashboard-main.' + b + '.js'; };
+  tab.run('reloadForNewVersion(); reloadForNewVersion();');
+  await settle();
+  await tab.pass(10000);
+  assert.equal(tab.reloads(), 0, 'nobody answers, then the old pod does');
+  await tab.pass(5000);
+  assert.equal(tab.reloads(), 1);
+  await tab.pass(120000);
+  assert.equal(tab.reloads(), 1);
+});
+
+test('after the reload a hive that is still starting does not leave the board blank', async () => {
+  const tab = openTab(shelf([pr(1), pr(2)], 60000));
+  tab.ctx.fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => '{"status":"initializing"}' });
+  await tab.read();
+  assert.deepEqual(tab.rows(), [1, 2], 'the kept board');
+  assert.equal(tab.says(), 'not updating: retrying · data from 1m ago');
+});
