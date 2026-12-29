@@ -2619,7 +2619,8 @@ With one nested PR or none, the issue's own decision path is unchanged.
 | Start | `POST /api/repos/{owner}/{repo}/items/{number}/decide-delegated`; body `type` (`issue` or `pr`), `reason`, `caption`, `sentinel_reason` carries the row's park explanation, and `chosen` — the preview dialog's button label — records the person's confirmation of the previewed decision, so a close of a person's own pull request is carried out only when the dialog previewed that close; the `prs` fan-out does not pass it on. |
 | Multiple PRs | Send `"type": "issue"` and `"prs": [15017, 15020]`. Without that hint, the server reads `linked_prs`. Jobs are keyed per PR; `GET …/items/{pr}/decide-delegated` reads the individual job. |
 | Already running | A second start answers 409 with the running job, rather than deciding twice. |
-| Poll | `GET` the same job URL until `done` or `failed`. |
+| Poll | `GET` the same job URL until `done` or `failed`. `done` with `result.action: "no-effect"` and rule `mid-flight` wrote nothing: CI or review is still running on the head. |
+| Failed after the 202 | The hive leaves one comment on the item saying the decision did not finish, and why; the same when a hive restart interrupted it, or when an approval was recorded in the hive but not fully written to GitHub. |
 | Result | `rule`, `action`, `target`, `outcome`, `next`. A multi-PR response adds `items`, each with `number`, `type`, `status`, `decision`, `notes`, `error`, `result`, and a summary `result.action: "decided-each"`. |
 | Already applied | Nothing written. Inside the effect window the answer is `action: noop-already-applied`: *<Plain action> at <time> (<plain rule>); it is still taking effect*, with the expected effect and its deadline (an approval a person must merge says only *<Plain action> at <time> (<plain rule>)*). A decision that left the step to you answers `action: recommended` instead — *Hive cannot do this; you need to: <step>.* Past the deadline the answer is `action: no-effect` ([below](#when-the-decision-doesnt-take-effect)). |
 
@@ -2695,7 +2696,8 @@ Because the sentinel sweep re-applies its label when a hive account removes it, 
 
 #### Audit marker
 
-Every comment the delegate writes ends with `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->` (and a visible "Decided by … as the owner's delegate under the owner-delegate policy (rule `…`)" line, or "Let hive decide, asked by … (rule `…`)" on an early-stage issue), so a delegated decision can always be told from a human one on GitHub, in the Decisions log, and in any later count.
+Every comment in which the delegate records a decision or recommendation ends with `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->` (and a visible "Decided by … as the owner's delegate under the owner-delegate policy (rule `…`)" line, or "Let hive decide, asked by … (rule `…`)" on an early-stage issue), so a delegated decision can always be told from a human one on GitHub, in the Decisions log, and in any later count.
+Two other notes are not decisions, are never read back as one, and carry their own marker instead: the stalled follow-up (`<!-- hive:decision-stalled by=<hive-id> rule=<rule> -->`) and the note left when an accepted request did not finish (`<!-- hive:delegate-not-landed by=<hive-id> -->`).
 
 #### Plain words, everywhere
 
@@ -2753,6 +2755,8 @@ The server keeps each plan (at most 256 entries) keyed by repo, number, type, PR
 a recorded decision drops it.
 A kept plan is served for as long as the board still shows the row in the state it was read in (head, labels, mergeability, CI, `updated_at`, the recorded stage reason), up to 5 minutes, so a row whose state is already on the board is previewed without a forge call;
 once the board shows the row changed the plan is read again, and an item the board does not list keeps the earlier 45 s.
+A plan that answers *nothing to decide yet* on a head still being checked is never kept either:
+the board fingerprint does not see a review end, so the ask that follows CI or review finishing reads the item again instead of serving the mid-flight answer after it stopped being true ([#28091](https://github.com/hivecommons/hive/issues/28091)).
 A cold preview reads the forge side by side (the issue and the PR together, then the author's activity, competing PRs, the merged-supersession lookup, the head's checks, the reviews, the changed files and the author's permission at once) instead of one round trip after another, and every request for the same row joins the one read in flight.
 The competing pull requests come from the stage tracker rows the hive last published (up to 5 minutes old), so a preview does not wait for a tracker build.
 The preview answers at `decisions.delegate.preview_budget` (default 3s): when GitHub refuses the read (its rate limit is used up, a 5xx) or the read is not finished by then, a click is answered **from the board**: the same rules run on the row's head, labels, mergeability and CI, the stage record, the review verdicts and the claims ledger, with no GitHub read of the item.

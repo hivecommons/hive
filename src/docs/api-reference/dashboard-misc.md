@@ -131,7 +131,8 @@ an earlier head). While it is set the decision options that rest on the head
 `decision_needed.options` with `enabled: false` and the reason, the SPA draws
 *Decide…*, *Approve as-is* and *Let hive decide* disabled, and
 `POST …/decide-delegated` answers `no-effect` (rule `mid-flight`, nothing
-written, `force` does not lift it). `park` is the plain reason the hive parked the
+written, `force` does not lift it); the preview, `POST …/decide-delegated/plan`,
+gives the same answer. `park` is the plain reason the hive parked the
 PR when a person was asked for a decision. The field is absent on a PR whose CI and
 review are settled.
 

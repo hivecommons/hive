@@ -71,8 +71,14 @@ func TestDelegatedFailedNativeRecordCannotBecomeAppliedReplay(t *testing.T) {
 	if failed.Status != delegatedJobStatusFailed || failed.ApprovalRecordedAt != nil {
 		t.Fatalf("failed persistence was acknowledged: %+v", failed)
 	}
-	if _, ok := store.For("testorg/testrepo", 8, delegatedOrderingHead); ok || len(mock.comments) != 0 {
+	if _, ok := store.For("testorg/testrepo", 8, delegatedOrderingHead); ok || len(mock.added) != 0 {
 		t.Fatal("failed native record leaked an applied receipt or reporting")
+	}
+	// The one thing the item is told is that the decision did not land
+	// (hivecommons/hive#28091), and never as a decision or a command.
+	if len(mock.comments) != 1 || !strings.Contains(mock.comments[0], delegatedNotLandedMarker) || delegatedecision.IsDelegatedComment(mock.comments[0]) ||
+		strings.Contains(mock.comments[0], "/lgtm") || strings.Contains(mock.comments[0], "/approve") || strings.Contains(mock.comments[0], "/hive decision") {
+		t.Fatalf("comments after a failed native record = %v", mock.comments)
 	}
 	if err := os.Remove(path + ".tmp"); err != nil {
 		t.Fatal(err)
