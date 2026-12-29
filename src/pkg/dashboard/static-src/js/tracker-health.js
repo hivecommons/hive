@@ -118,6 +118,7 @@
       else if (held) said = 'hold';
       else if (blocked) said = 'blocked';
       else if (state.stage === 'CI' && fact === 'held') said = 'held';
+      else if (state.stage === 'CI' && fact === 'needs a re-run') said = fact;
       else if (o.checking) said = 'checking';
       else if (o.temporary && state.stage === 'Review') said = 'fix pushed';
       // A claim with nothing to show yet (simple.claim, hivecommons/hive#27807).

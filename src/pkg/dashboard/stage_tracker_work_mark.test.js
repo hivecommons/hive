@@ -684,6 +684,7 @@ test('the quiet chevron says the same words from the same fields, one word at mo
     assert.equal(says({ stage: 'Review', fact: 'changes requested', outcome: { state } }), 'Review · changes requested', state);
     assert.equal(says({ stage: 'Review', fact: '5/5', outcome: { state } }), 'Review · 5/5');
   }
+  assert.equal(says({ stage: 'CI', fact: 'needs a re-run', outcome: { state: 'waiting-for-you' } }), 'CI · needs a re-run');
 });
 
 // hivecommons/hive#27866
@@ -698,6 +699,14 @@ test('Simple: a reason to act never stands without its buttons, and a row that w
   assert.ok(asks.includes('Why you') && asks.includes('Let hive decide') && !lit(asks).includes('ham-work-waiting'), asks);
   const owner = views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'PR in progress', word: 'blocked', outcome: { state: 'waiting-for-you', line: 'Waiting for you: CI needs a re-run' } } }));
   assert.ok(!lit(owner).includes('ham-work-waiting') && owner.includes('Waiting for you: CI needs a re-run') && !owner.includes('You: decide'), owner);
+  // Only a CI re-run is missing (hivecommons/hive#28298): the CI stage, the
+  // permission in the hover and on the second line, and two buttons.
+  const permission = 'Blocked: the hive is not allowed to re-run CI on acme/api (its GitHub App has read-only access to Actions there).';
+  const row = rerun => views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'CI', fact: 'needs a re-run', outcome: { state: 'waiting-for-you', line: permission }, rerun } }));
+  const rerun = row({ url: 'https://github.com/acme/api/actions/runs/42', label: 'Re-run on GitHub' });
+  assert.ok(rerun.includes('<p class="ham-simple-why">' + permission), rerun);
+  assert.match(rerun, /<a class="ham-lead-act ham-simple-act" href="https:\/\/github\.com\/acme\/api\/actions\/runs\/42" target="_blank" rel="noopener noreferrer"[^>]*>Re-run on GitHub<\/a><button[^>]*>Let hive decide<\/button>/, rerun);
+  assert.ok(!/<a class="ham-lead-act/.test(row({ url: 'javascript:alert(1)', label: 'x' })), 'only a link to GitHub over https is drawn');
   ctx.stageTrackerHeadColsHtml = cols;
 });
 test('Simple: under the age stands how long ago anything happened, when the server knows', () => {
