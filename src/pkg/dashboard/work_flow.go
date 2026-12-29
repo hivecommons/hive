@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
-	"github.com/hivecommons/hive/pkg/evidence"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -466,22 +465,6 @@ func newWorkFlowRecords(in workFlowInputs) *workFlowRecords {
 	return k
 }
 
-func workFlowPerson(a ghpkg.IssueActivity) string {
-	return strings.ToLower(a.Repo + " " + a.Author)
-}
-
-// recall completes a record of an earlier version with what the newer ones say
-// about the same person. ok is false when who filed it stays unknown.
-func (k *workFlowRecords) recall(a ghpkg.IssueActivity) (ghpkg.IssueActivity, bool) {
-	if a.Detailed() {
-		return a, true
-	}
-	a.Human = a.Kind == evidence.AuthorHuman
-	trusted, known := k.trusted[workFlowPerson(a)]
-	a.Trusted = trusted
-	return a, a.Human && known
-}
-
 // linksSince is from when on a merge is certain to be linked to its issue.
 func (k *workFlowRecords) linksSince() time.Time {
 	live := k.in.Now.Add(-ghpkg.IssuePRHistoryRetention())
@@ -497,10 +480,6 @@ type workFlowPlaced struct {
 	// unread is an issue whose record is an earlier version's.
 	unread bool
 }
-
-// workFlowUnreadSource holds the issues of older records whose filer cannot be
-// told. Guessing one would hide that.
-var workFlowUnreadSource = WorkFlowBand{Key: workFlowSourceUnread, Label: "Filer not on record", Definition: "From an older record that does not say which agent role, or which kind of person, filed the issue."}
 
 // place gives every issue opened in [from, to) its one source, one outcome and
 // one stage, newest first. With at set, an issue closed after it is still
@@ -660,27 +639,4 @@ func workFlowAddExample(list []WorkFlowExample, e WorkFlowExample) []WorkFlowExa
 		return list
 	}
 	return append(list, e)
-}
-
-// workFlowUnreadNote says how much of the chart rests on older records, and
-// whether the hive is completing them.
-func workFlowUnreadNote(placed []workFlowPlaced, fill map[string]int) string {
-	n := 0
-	for _, p := range placed {
-		if p.unread {
-			n++
-		}
-	}
-	if n == 0 {
-		return ""
-	}
-	note := fmt.Sprintf("%d of these issues come from older records that do not say which role filed them or why they closed.", n)
-	reading := len(fill) == 0
-	for _, page := range fill {
-		reading = reading || page > 0
-	}
-	if reading {
-		note += " The hive is reading that from GitHub in the background, a few pages every 5 minutes, and they move to their own bands as it does."
-	}
-	return note
 }
