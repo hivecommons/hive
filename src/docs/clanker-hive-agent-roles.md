@@ -1554,8 +1554,9 @@ credential to begin with.
   commands use that token. Create a fine-grained token with read access only,
   signed in as the same login (the hive matches a verdict to its reviewer by
   login). A reviewer of a private repository needs this. A file that is
-  missing, unreadable or empty stops the worker (and `start` refuses); the farm
-  never falls back to the worker's own login.
+  missing, unreadable or empty stops the reviewer worker (and `start`
+  refuses); the farm never falls back to the worker's own login. A lane-role
+  worker never reads the file and is not refused for it.
 
 This takes the login away from what the agent's `gh` and `git` pick up from the
 environment and git config; it is not a sandbox. `git` still reads `~/.netrc`

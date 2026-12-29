@@ -4205,6 +4205,24 @@ else
   else
     bad "the adjudicator did not read its own lane, or touched the review queue: $(tr '\n' ' ' <"$adj_dir/paths")"
   fi
+  # A lane role never reads HIVE_REVIEW_TURN_TOKEN_FILE (its turns keep the
+  # worker's login in scanner-worker.sh), so an unusable read-only token must
+  # not refuse the worker at start: only a reviewer turn needs it, and a
+  # review turn that runs before the handover refuses per turn instead
+  # (review_turn_env). The start-time gate is reviewer-only, like the git
+  # floor beside it.
+  HIVE_URL="http://127.0.0.1:$(cat "$adj_dir/port")" \
+    HIVE_REVIEWER_FARM_ROLE=adjudicator HIVE_REVIEWER_TOKEN=test-token \
+    HIVE_REVIEW_TURN_TOKEN_FILE="$adj_dir/no-such-token" \
+    HIVE_REVIEWER_FARM_STATE="$adj_dir/state-badtok" HIVE_REVIEWER_FARM_START_JITTER_SEC=0 \
+    HIVE_SCANNER_PRESENCE=0 HIVE_REVIEWER_FARM_PRESENCE=0 \
+    "$FARM" worker adj2 --once >"$adj_dir/badtok.log" 2>&1 || true
+  if grep -q 'role adjudicator works the adjudication_queue lane, not the review queue; handing over to scanner-worker.sh' "$adj_dir/badtok.log" \
+     && ! grep -q 'HIVE_REVIEW_TURN_TOKEN_FILE' "$adj_dir/badtok.log"; then
+    ok "a lane-role worker is not refused at start for a read-only token it never reads"
+  else
+    bad "a lane-role worker was refused for the read-only token: $(tail -3 "$adj_dir/badtok.log" | tr '\n' ' ')"
+  fi
 fi
 kill "$adj_stub_pid" 2>/dev/null || true
 wait "$adj_stub_pid" 2>/dev/null || true
