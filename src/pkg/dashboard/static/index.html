@@ -36651,7 +36651,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     function stageTrackerLabelDialogChipHtml(c) {
-      return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}"><span class="ham-label-dialog-name">${esc(c.label)}</span><span class="ham-chip-n">${c.count}</span></button>`;
+      return `<button type="button" class="ham-chip ham-label-chip" data-ux-tier="intermediate" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}"><span class="ham-label-dialog-name">${esc(c.label)}</span><span class="ham-chip-n">${c.count}</span></button>`;
     }
     function stageTrackerLabelDialogListHtml(data) {
       if (!data.rows.length) return `<div class="ham-empty">No label matches “${esc(data.query)}”</div>`;
