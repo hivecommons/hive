@@ -105,6 +105,9 @@ type blockedStepAsk struct {
 	args  map[string]string
 	login string
 	at    time.Time
+	// since, when set, is when the asking worker's task began: a push before
+	// it is another turn's work.
+	since time.Time
 }
 
 // stepAskForBlock returns the step request that belongs to the block whose
@@ -368,7 +371,8 @@ func (c *Client) blockedOwnerCoveringPR(ctx context.Context, t blockedIssueTarge
 // comment, so it must be the asking worker's own work for this issue: the
 // branch name carries the issue's number, the branch is not protected (a
 // release line), and every push GitHub recorded on it was made by the account
-// that asked, the newest of them recently. A read that fails refuses.
+// that asked, none before ask.since and the newest of them recently. A read
+// that fails refuses.
 func (c *Client) blockedOwnerBranchRefusal(ctx context.Context, t blockedIssueTarget, branch string, ask *blockedStepAsk) string {
 	if reason := invalidHeadReason(branch); reason != "" {
 		return reason
@@ -407,6 +411,9 @@ func (c *Client) blockedOwnerBranchRefusal(ctx context.Context, t blockedIssueTa
 		}
 		if !strings.EqualFold(p.Actor.GetLogin(), ask.login) {
 			return "another account pushed to the branch"
+		}
+		if !ask.since.IsZero() && !p.Timestamp.After(ask.since) {
+			return "the branch was pushed to before this worker's task began"
 		}
 		if p.Timestamp.After(newest) {
 			newest = p.Timestamp

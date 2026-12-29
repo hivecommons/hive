@@ -258,7 +258,7 @@
       const v = String(value || '').trim();
       if (!v) {
         els.input.value = '';
-        els.input.focus();
+        els.input.focus({ preventScroll: true });
         _modelComboRender(comboId, '');
         return;
       }
@@ -266,7 +266,7 @@
       _modelComboSetOpen(els, false);
       _modelComboUpdateDetail(comboId);
       els.input.dispatchEvent(new Event('change', { bubbles: true }));
-      els.input.focus();
+      els.input.focus({ preventScroll: true });
     }
 
     // modelComboValue reads a combobox's committed text ('' when absent).

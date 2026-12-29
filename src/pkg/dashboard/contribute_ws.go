@@ -1841,7 +1841,7 @@ type ContributeWSHub struct {
 	// by releasedClaimKey, so a progress renewal does not re-record a claim
 	// someone dropped as if it had only lapsed (hivecommons/hive#22701).
 	releasedClaimsMu sync.Mutex
-	releasedClaims   map[string]time.Time
+	releasedClaims   map[string]releasedClaim
 	// consoleTasks remembers which tasks were assigned to which contributor
 	// identity, so console diagnostics keep only a task association the
 	// connection owns (hivecommons/hive#22607). consoleStoreHook replaces
@@ -1879,6 +1879,11 @@ type ContributeWSHub struct {
 	// while holding another hub lock, and no other hub lock is taken under it.
 	prOpenGrantMu sync.Mutex
 	prOpenGrants  map[string]prOpenGrant
+	// issueAssignments is the session each issue was last given to within
+	// pushedBranchLookback (contribute_failure_report.go), keyed like
+	// prOpenGrants. issueAssignmentMu is a leaf lock too.
+	issueAssignmentMu sync.Mutex
+	issueAssignments  map[string]issueAssignment
 	// fixSched is the red-PR fix scheduler behind stage 072 — per-contributor
 	// FIFO, per-relay-connection slot budget (hivecommons/hive#12436,
 	// hivecommons/hive#25905; contribute_fixqueue.go). fixOwners maps a
@@ -1897,6 +1902,12 @@ type ContributeWSHub struct {
 	// fixSendMu, then the scheduler; nothing else is taken under it.
 	fixSendMu  sync.Mutex
 	fixSending map[string]bool
+	// fixRecords holds the IDs of the fix tasks this hub booked and wrote to
+	// disk (contribute_fix_restart.go). One that is here and not in flight
+	// ended here, and is never restored. fixRecordsMu guards it; nothing
+	// else is taken under it.
+	fixRecordsMu sync.Mutex
+	fixRecords   map[string]bool
 	// fixDispatchMu serializes a whole fix dispatch pass — reading the target
 	// connection's held count, previewing, booking and sending — because that
 	// count is derived, not authoritative: a dispatch occupies its
@@ -3304,7 +3315,7 @@ func (h *ContributeWSHub) bookAndRevokeReleased(targets []releaseTarget, reason,
 	for _, tgt := range targets {
 		// C4: an operator requeue releases the task — revoke its server-issued lease
 		// so the released worker cannot re-adopt it via a later task_progress.
-		h.revokeLease(identityOf(tgt.conn), tgt.task.TaskID)
+		h.revokeLeaseWithReason(identityOf(tgt.conn), tgt.task.TaskID, leaseWithdrawnReason)
 		// Book the SAME short cooldown the disconnect/ready-abandon paths book, so
 		// the released issue is not instantly re-offered. Only real issue tasks are
 		// booked; synthetic pr-review tasks (Number == 0) must not poison an issue key.
@@ -3369,7 +3380,7 @@ func (h *ContributeWSHub) DisconnectContributor(contributorID, reason string) in
 		c.mu.Unlock()
 		if match {
 			// Revoke any server-issued lease so a reconnect cannot re-adopt the task.
-			h.revokeLease(identityOf(c), taskID)
+			h.revokeLeaseWithReason(identityOf(c), taskID, leaseWithdrawnReason)
 			c.setAuditCloseReason("revoked")
 			closing = append(closing, c)
 		}
@@ -5708,6 +5719,7 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		h.auditRelay(s.contributor, agentaudit.AuditRelayTaskAssigned,
 			&WSTaskAssign{TaskID: task.TaskID, Repo: task.Repo, Number: task.Number},
 			"generation", task.TaskGen, "kind", task.Kind, "mcp", false)
+		h.noteIssueAssigned(s.contributor, &WSTaskAssign{Kind: task.Kind, Repo: task.Repo, Number: task.Number}, time.Now())
 		// The grab that starts the clanker's MTTR clock (hivecommons/hive#20604).
 		h.noteClankerGrab(s.contributor.profile.GitHubUsername,
 			&WSTaskAssign{Kind: task.Kind, Repo: task.Repo, Number: task.Number}, time.Now())
@@ -6928,6 +6940,16 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					h.recordContributorCredentialProblem(contributorFlapIdentity(s.contributor), completedTask, verdictReason, time.Now())
 				}
 			}
+			// "Nothing left to do" whose reason is that the worker's claim,
+			// push or pull request failed says nothing about the issue: book
+			// the idle it is, never an offer to close (hivecommons/hive#27695).
+			if verdict == completionVerdictNoWorkNeeded && isWorkerFailureReport(verdictReason) {
+				h.logger.Warn("[contribute-ws] no-work verdict reclassified: reason is the worker's own failure to finish, not a finding about the issue",
+					"username", s.contributor.profile.GitHubUsername,
+					"task", msg.TaskID,
+					"verdict_reason", verdictReason)
+				verdict, relayIdle = completionVerdictIdle, true
+			}
 			// A needs-decision verdict whose reason is the target repository's
 			// OWN confirmation gate — "AGENTS.md says offer a spec and wait",
 			// "registered sibling checkout missing" — is not a decision a
@@ -7024,6 +7046,13 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// author-reply release can tell a question this task
 				// asked from an older one (contribute_author_reply.go).
 				h.stampIdleCompletionTaskStart(completedTask.identityKey(), runStart)
+				// A branch the worker pushed and left without a pull request
+				// is finished work: the hive opens the pull request.
+				if verdict == completionVerdictIdle && verifiedPR == "" && strings.TrimSpace(msg.PRURL) == "" {
+					taskCopy := *completedTask
+					go h.openPushedBranchPRForTask(s.contributor, &taskCopy,
+						h.issueTaskStart(s.contributor, taskCopy.Repo, taskCopy.Number, taskIssuedAt))
+				}
 				// A verified pull request proves this contributor can push
 				// to their fork of the repository: forget the repository-wide
 				// hold and its count. Per-PR rework holds stay until they lapse.

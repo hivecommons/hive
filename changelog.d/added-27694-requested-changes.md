@@ -1,0 +1,1 @@
+- After an author pushes, Hive reviewers check each requested change and the activity monitor shows how many are done. Operators can opt in to clearing stale reviews on trusted authors’ pull requests once every point has evidence ([#27694](https://github.com/hivecommons/hive/issues/27694)).

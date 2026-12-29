@@ -16,7 +16,7 @@ import (
 )
 
 // A pull request whose change requests were all answered waits for its
-// reviewer. "Let hive decide" answered "address the changes @maint
+// reviewer. "Let hive decide" answered "address the changes maint
 // requested" three times on one head, and each answer sent workers to a
 // pull request with nothing left to fix.
 func TestDelegatedReReviewPendingIsNotSentBack(t *testing.T) {
@@ -41,17 +41,17 @@ func TestDelegatedReReviewPendingIsNotSentBack(t *testing.T) {
 		text       string
 	}{
 		{name: "hive PR, review requested again", author: "hive[bot]", reviews: []map[string]any{ask("maint", old)}, requested: []string{"maint"},
-			verdict: "recommend-only", rule: "re-review-pending", text: "@maint"},
+			verdict: "recommend-only", rule: "re-review-pending", text: "maint"},
 		{name: "contributor PR, review requested again", author: "contrib", reviews: []map[string]any{ask("maint", old)}, requested: []string{"maint"},
-			verdict: "recommend-only", rule: "re-review-pending", text: "@maint"},
+			verdict: "recommend-only", rule: "re-review-pending", text: "maint"},
 		{name: "parked for the re-review, not requested on GitHub yet", author: "hive[bot]", reviews: []map[string]any{ask("maint", old)}, park: "re-review-requested:maint",
-			verdict: "recommend-only", rule: "re-review-pending", text: "@maint"},
+			verdict: "recommend-only", rule: "re-review-pending", text: "maint"},
 		{name: "a new change request on the head beats an old park reason", author: "hive[bot]", reviews: []map[string]any{ask("maint", head)}, park: "re-review-requested:maint",
-			verdict: "direction", rule: "fix-then-merge", text: "address the changes @maint requested"},
+			verdict: "direction", rule: "fix-then-merge", text: "address the changes maint requested"},
 		{name: "nobody asked for a re-review", author: "hive[bot]", reviews: []map[string]any{ask("maint", old)},
-			verdict: "direction", rule: "fix-then-merge", text: "address the changes @maint requested"},
+			verdict: "direction", rule: "fix-then-merge", text: "address the changes maint requested"},
 		{name: "one of two reviewers still waits for the author", author: "hive[bot]", reviews: []map[string]any{ask("maint", old), ask("second", head)}, requested: []string{"maint"},
-			verdict: "direction", rule: "fix-then-merge", text: "address the changes @maint, @second requested"},
+			verdict: "direction", rule: "fix-then-merge", text: "address the changes maint, second requested"},
 		{name: "a conflict is still sent back, without the answered request", author: "hive[bot]", reviews: []map[string]any{ask("maint", old)}, requested: []string{"maint"}, mergeState: "dirty",
 			verdict: "direction", rule: "fix-then-merge", text: "rebase onto the base branch"},
 	} {

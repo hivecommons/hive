@@ -37,6 +37,33 @@ func TestClassifyStageLinkedIssueReasons(t *testing.T) {
 	}
 }
 
+// The merge relay and the merge-eligible list hold a hive-authored or a trusted
+// author's pull request for these reasons through its
+// stage/085-needs-decision label alone (github.PersonParkLabel): they do not
+// ask the lanes' linked-issue or decision gates themselves
+// (hivecommons/hive#27803). So the reasons derive 085 whatever
+// decisions.one_rule.mode says, also those the one rule does not itself ask a
+// person about.
+func TestClassifyStageKeepsTheParkTheMergeRelayReads(t *testing.T) {
+	reasons := []string{
+		prstage.LinkedIssueReason(prstage.LinkedIssueReasonNeedsDecisionPrefix, 551, "stage/045-needs-decision"),
+		prstage.LinkedIssueReason(prstage.LinkedIssueReasonHoldPrefix, 551, "hold"),
+		prstage.AutoMergeReasonNativeQueueRejectedRepeatedly,
+		prstage.AutoMergeReasonSensitivePathDecision,
+		prstage.AutoMergeReasonSentinelDecision,
+	}
+	for _, lane := range []string{stageLaneSelf, stageLaneTrusted} {
+		for _, reason := range reasons {
+			// Reviewed and approved: nothing but the reason stands in the way.
+			o := stageObservation{Lane: lane, Reason: reason, HeadSHA: "abc1234"}
+			o.Detail.VerdictKnown, o.Detail.Verdict.Approved = true, true
+			if v := ClassifyStage(o); v.Stage != stagelabels.NeedsDecision || !v.Human || v.Rank != stageRankOwned {
+				t.Errorf("%s/%s: stage %v human %v rank %d, want an owned 085 on a person", lane, reason, v.Stage, v.Human, v.Rank)
+			}
+		}
+	}
+}
+
 // needs-rebase on the PR still sends it to the author first, as for every
 // other decision reason.
 func TestClassifyStageLinkedIssueYieldsToRebase(t *testing.T) {

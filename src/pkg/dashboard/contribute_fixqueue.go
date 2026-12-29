@@ -880,6 +880,13 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// ledger, not the tracker payload; bookFixDispatch decides again
 		// under the exclusion lock.
 		takeable = h.withoutLaneHeldFixes(takeable, queued)
+		// A PR whose fix task an earlier hub handed out is kept for that
+		// task's relay just after a restart (hivecommons/hive#27757).
+		var ready *ContributorConnection
+		if boundary {
+			ready = target
+		}
+		takeable = h.withoutRecordedFixes(ready, takeable)
 		// One PR, one fixer, the resident fixer included
 		// (hivecommons/hive#26253): a PR the hive's own fix kick holds a
 		// pending fix on is not this relay's to take either, so the preview
@@ -1296,6 +1303,7 @@ func (h *ContributeWSHub) sendFixTaskFor(c *ContributorConnection, d *fixqueue.D
 	if lent && len(prs) == 1 {
 		h.markFixTaskLent(c, d.ID, &prs[0])
 	}
+	h.recordFixTask(owner, c.session, d)
 	priority := taskPriorityInterrupt
 	if d.Mode == fixqueue.ModeBoundary {
 		priority = taskPriorityQueued
@@ -1654,6 +1662,7 @@ func (h *ContributeWSHub) fixTaskHeldForComplete(c *ContributorConnection, taskI
 	if c == nil || c.profile == nil || taskID == "" {
 		return false
 	}
+	h.restoreFixTask(c, taskID)
 	_, ok := h.schedulerFixDispatch(c.profile.GitHubUsername, taskID)
 	return ok
 }
@@ -1878,6 +1887,7 @@ func (h *ContributeWSHub) adoptInFlightFixTask(c *ContributorConnection, taskID 
 	if c == nil || c.profile == nil || taskID == "" {
 		return false
 	}
+	restored := h.restoreFixTask(c, taskID)
 	for _, d := range h.fixQueue().InFlight(c.profile.GitHubUsername) {
 		if d.ID != taskID || len(d.Items) == 0 {
 			continue
@@ -1908,6 +1918,10 @@ func (h *ContributeWSHub) adoptInFlightFixTask(c *ContributorConnection, taskID 
 		h.noteConsoleTask(c, d.ID, 0)
 		c.mu.Unlock()
 		h.logger.Info("[contribute-ws] fix-pr task resumed on a new connection", "username", c.profile.GitHubUsername, "task", d.ID)
+		if restored {
+			// The old hub's push key is not renewed any more: lend a new one.
+			h.deliverFixPushKey(c, d.ID)
+		}
 		return true
 	}
 	return false
@@ -2170,6 +2184,11 @@ func (h *ContributeWSHub) revokeQuietFixLease(d *fixqueue.Dispatch) {
 // mark was cleared, so the read of held IDs below sees it unless that
 // connection has gone.
 func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler, now time.Time) {
+	if h.draining.Load() {
+		// This hub is stopping and has closed its relays' sockets. Their
+		// tasks go on with the next hub: nothing here is orphaned.
+		return
+	}
 	// First, release any expired leases.
 	h.sweepExpiredFixLeases(sched)
 
@@ -2209,6 +2228,7 @@ func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler, now ti
 	}
 	// A lent push key lives exactly as long as its dispatch is in flight.
 	h.endStaleFixPushKeys(sched)
+	h.dropEndedFixRecords(sched, now)
 }
 
 // giveUpDeadHolderFixes applies the fix queue's attempt cap to a dispatch the

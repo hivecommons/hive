@@ -69,7 +69,7 @@
       if (value === 'custom') {
         govPRModelsSampleCustomOpen = true;
         renderGovernorFromLastStatus();
-        document.querySelector('.gov-pr-models-sample-custom')?.focus();
+        document.querySelector('.gov-pr-models-sample-custom')?.focus({ preventScroll: true });
         return Promise.resolve();
       }
       const n = parseInt(value, 10);

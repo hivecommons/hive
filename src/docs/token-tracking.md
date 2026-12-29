@@ -96,25 +96,26 @@ and tracked stage by stage in
    the ccusage version, covered backends and mode. It is report-only: totals
    and budget input are those of mode `current`. The image bundles the pinned
    binary at `/usr/local/bin/ccusage` (`CCUSAGE_VERSION` in `src/Dockerfile`).
-   The ccusage side reads the same session trees Hive's scanners read — the
-   shared home plus every per-agent home — through the per-backend environment
-   ccusage understands (`CLAUDE_CONFIG_DIR` for claude, `CODEX_HOME` for the
-   per-agent codex homes, `GEMINI_DATA_DIR` for gemini, `HOME` for the rest),
-   so the deltas measure parser agreement rather than directory layout; a
-   `claude_sessions_dir` ccusage cannot express as `<home>/.claude/projects`
-   refuses the run instead of diffing disjoint trees. Copilot is the
-   documented best-effort exception: ccusage reads Copilot's OTEL exports
-   under the shared home rather than the session-state tree Hive scans, and
-   backends without a Hive scanner (goose, kilo, opencode, pi) also run
-   against the shared home only, so those rows compare recording surfaces
-   until the stage-4 cutover decides otherwise. Both sides read the same
+   Hive points ccusage at the shared and per-agent session trees with
+   `CLAUDE_CONFIG_DIR` for Claude, `CODEX_HOME` for Codex and
+   `GEMINI_DATA_DIR` for Gemini. A `claude_sessions_dir` outside the layout
+   ccusage understands (`<home>/.claude/projects`) prevents configuration.
+   At each run Hive checks whether the server user can list each Claude
+   projects directory. Hive's scanner can read private trees as their owner
+   (#19307). When a tree requires that access, the Claude comparison reports
+   an error because ccusage runs as the server user and silently skips it.
+   Successful Copilot rows carry a `note` explaining the inputs. ccusage reads
+   Copilot's OTEL exports under the shared home. Hive reads the session-state
+   tree and captured usage. Backends without a Hive scanner (goose, kilo,
+   opencode, pi) also run against the shared home only. Both sides use the same
    30-day window (see step 2), but Hive's scanners also apply metering
    markers (codex usage before the metering marker, for example, is dropped)
    that ccusage does not replicate; those differences show up in the deltas
    and are part of what stage 4 must read before cutting a backend over. A
-   backend whose row carries `error` instead of deltas has not been compared:
-   the message says whether the run timed out, printed more than the output
-   bound, or could not start.
+   failed comparison returns `backend`, `current` and `error` only. This
+   includes an empty ccusage session report for Claude or Copilot when Hive
+   recorded tokens for that backend. When both sides are idle, the report
+   includes a zero delta.
    **Changing it.** `tokens.source` is a setting: Settings, Budget, "Token
    usage source" in the dashboard, or `GET`/`PUT /api/config/tokens/source`
    (owner only). A change is validated, applied to the running token

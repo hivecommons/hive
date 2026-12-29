@@ -268,7 +268,7 @@ To change a section's height, use the bar on its bottom edge:
 
 Heights stay between 160px and 6000px. They are browser-local, stored per section in `localStorage` as `hive.dashboard.sectionSizes`, are applied before the first paint, and survive reloads, restarts and upgrades. **Reset layout to default** clears them. A height saved by an earlier build under `hive.dashboard.section-heights` is carried over once, the first time the page loads; that key is no longer written.
 
-There is one box and one bar per section. The section itself is the scroll box (`#<section id>`, for example `#activity-monitor-section`), so a menu or popover that must not be clipped by it is attached to the page body and positioned from the viewport.
+There is one box and one bar per section. The section itself is the scroll box (`#<section id>`, for example `#activity-monitor-section`), so a menu or popover that must not be clipped by it is attached to the page body and positioned from the viewport. The box is the only scroll box in its section: the lists inside it — the Projects inbox list and the pill columns in its cards, the Review queue panel and the pipeline columns, the Advisory journeys list — grow to what they hold and scroll with the section, never in a fixed-height box of their own. A wheel or finger that reaches the end of a box carries on into the page, in both directions, so a section never traps the scroll at its edge.
 
 **Audit log** also keeps its own resizable table inside its section, with its own saved height, see [Audit Log](#audit-log).
 

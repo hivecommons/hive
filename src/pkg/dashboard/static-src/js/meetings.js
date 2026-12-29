@@ -371,7 +371,7 @@
         const want = _meetingsFocusRow;
         _meetingsFocusRow = '';
         const chev = Array.prototype.find.call(host.querySelectorAll('.row-chevron'), c => c.getAttribute('data-arg0') === want);
-        if (chev) chev.focus();
+        if (chev) chev.focus({ preventScroll: true });
       }
     }
 
@@ -562,6 +562,10 @@
       const sect = (label, body) => '<section class="meetings-section"><h4 class="section-label meetings-section-label">' + label + '</h4>' + body + '</section>';
       const health = (live.health && live.health.note) ? '<p class="meetings-notice-line">' + escapeHtml(live.health.note) + '</p>' : '';
       const head = spek + health + meetingsBudgetHtml(_meetingsBudget[o.id]) + (ledger ? '<p class="meetings-hivewide">Hive-wide: ' + escapeHtml(ledger) + '</p>' : '') + meetingsReachHtml(live);
+      // The transcript follows new lines only for a reader who is at its end.
+      const MEETINGS_TAIL_SLACK_PX = 40;
+      const old = host.querySelector ? host.querySelector('.meetings-transcript') : null;
+      const back = old && old.scrollTop + old.clientHeight < old.scrollHeight - MEETINGS_TAIL_SLACK_PX ? old.scrollTop : -1;
       host.innerHTML = (head ? '<div class="meetings-details-head">' + head + '</div>' : '') + '<div class="meetings-live">' +
         sect('Transcript' + (o.ws ? '' : ' (disconnected)'), '<div class="meetings-transcript">' + (lines || '<p class="meetings-empty">Waiting for the first words…</p>') + '</div>') +
         '<div class="meetings-side">' + sect('Notes', notesHtml) +
@@ -569,7 +573,7 @@
         sect('Research', '<div class="meetings-research">' + research + '</div>') +
         sect('Spek intents', '<div class="meetings-intents">' + (intents || '<p class="meetings-empty">None yet.</p>') + '</div>') + '</div></div>';
       const tr = host.querySelector('.meetings-transcript');
-      if (tr) tr.scrollTop = tr.scrollHeight;
+      if (tr) tr.scrollTop = back >= 0 ? back : tr.scrollHeight;
     }
 
     // Settings → Meetings: enable, Vexa gateway, write-only secrets.
@@ -835,7 +839,7 @@
         _meetingsImproveShown = MEETINGS_IMPROVE_PAGE;
         if (renderMeetingsImprove()) {
           const header = document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
-          if (header && typeof header.focus === 'function') header.focus();
+          if (header && typeof header.focus === 'function') header.focus({ preventScroll: true });
         }
       }
       _meetingsImproveOpen = !_meetingsImproveOpen;
@@ -867,7 +871,7 @@
       renderMeetingsImprove();
       const more = document.getElementById(MEETINGS_IMPROVE_MORE_ID);
       const target = more || document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
-      if (target && typeof target.focus === 'function') target.focus();
+      if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
     }
 
     // renderMeetingsImprove draws the card and reports whether it wrote. A

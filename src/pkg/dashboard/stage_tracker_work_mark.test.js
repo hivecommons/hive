@@ -597,3 +597,22 @@ test('Simple: the train header counts the rows outside the train that wait for a
   assert.equal(ctx.stageTrackerSimpleSlotWaiters(entries.slice(0, 2), trains, entries[0]), 0);
   assert.equal(ctx.stageTrackerSimpleSlotWaiters(entries, [train, train, train, null, null, null, null], entries[0]), 1, 'a row in a train is in the header\'s own count');
 });
+// hivecommons/hive#27807: "Claimed" says somebody works on it. A claim nobody
+// is seen working on says so, and shows nobody's face.
+test('Simple: a claim without a worker reads "Claimed · waiting" with no face, and one being taken back never reads Claimed', () => {
+  const claimant = { kind: 'clanker', login: 'sam', source: 'claim-ledger', since: ago(0) };
+  const why = 'Handed to sam; no worker has started on it yet.';
+  for (const outcome of [undefined, { state: 'moving', line: why }]) {
+    const row = simple => Object.assign({}, CLAIMED, { claimant, simple: Object.assign({ outcome }, simple) });
+    const waiting = lit(views.Simple(row({ stage: 'Claimed', claim: 'waiting', why })));
+    assert.equal(textOf(waiting), 'Claimed · waiting');
+    assert.deepEqual(hoverOf(waiting), ['Claimed · waiting', why]);
+    assert.ok(!waiting.includes('ham-claim-who') && waiting.includes('ham-work-waiting'), waiting);
+    const back = lit(views.Simple(row({ stage: 'Actionable', claim: 'releasing', why })));
+    assert.equal(textOf(back), 'Actionable · releasing');
+    assert.ok(!back.includes('ham-claim-who'), back);
+    const worked = lit(views.Simple(row({ stage: 'Claimed' })));
+    assert.ok(worked.includes('ham-claim-who') && !worked.includes('waiting'), worked);
+    assert.equal(simpleWords(row({ stage: 'Claimed', claim: 'waiting', marker: 'hold' })), 'Claimed · hold');
+  }
+});

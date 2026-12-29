@@ -175,8 +175,13 @@ func (a *PRCIActivity) addCommitStatuses(statuses []*gh.RepoStatus, observedAt t
 }
 
 // NeedsCommitStatusEvidence identifies REST snapshots whose any-App contexts
-// also need the legacy status side before they can be called passing.
+// also need the legacy status side before they can be called passing. So does
+// a head with no check run on a base that requires none: only the statuses can
+// tell a repository without CI from one that reports through statuses.
 func (a *PRCIActivity) NeedsCommitStatusEvidence() bool {
+	if a.RequiredKnown && a.RequiredSource != "" && len(a.Required) == 0 && len(a.Checks) == 0 {
+		return true
+	}
 	if a.Source != "github-check-runs" {
 		return false
 	}

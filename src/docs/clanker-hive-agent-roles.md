@@ -784,9 +784,24 @@ hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
   its head moves, as `pr_no_work_needed`.
 
 On an issue, `no_work_needed` and `blocked` (each with a one-line `reason`) are
-booked exactly as a relay's completion verdict is. In the
-[simple workflow](simple-workflow.md) any of these reports also asks the owner,
-and no clock puts the item back on offer. A pull request report asks at once,
+booked exactly as a relay's completion verdict is.
+
+A `no_work_needed` on an issue whose `reason` is the worker's own failure (its
+claim is not live, its push was rejected, its pull request could not be opened)
+is not a finding about the issue, whether it comes from a lane worker or a relay
+([#27695](https://github.com/hivecommons/hive/issues/27695)). It is booked as an
+idle turn that left no pull request, and the release answers
+`{"outcome":"idle"}` under `no_work`, without `withheld`. That report does not
+ask the owner and does not offer to close the issue: the issue goes back on
+offer after the usual hold for a turn without a pull request, and the turn
+counts toward the simple workflow's limit of turns without one. When the worker
+had pushed a branch named for the issue, the hive tries to open the pull request
+from it ([contributor-relay.md](contributor-relay.md)). A `reason` that also
+names what settled the issue ("already fixed by…", "merged PR #…") is still
+booked as `no_work_needed`.
+
+In the [simple workflow](simple-workflow.md) every other report above also asks
+the owner, and no clock puts the item back on offer. A pull request report asks at once,
 unless `auto_merge.ci_rerun` is on: a `no_work_needed` report on a red head then
 waits up to an hour for the hive's own re-run
 ([simple-workflow.md](simple-workflow.md)). An
@@ -1728,8 +1743,17 @@ across the hive's agents, relays and lane workers:
 - **Restart.** Every side is read from a store that outlives the process: lane
   claims from the claim ledger, the fixer's kicks from
   `review-dispatch-state.json`, and a relay's hand-out from the PR's stage
-  record. A relay's dispatch itself is in memory, so after a restart the fixer
-  also leaves alone a PR whose hand-out was booked less than
+  record. A relay's dispatch itself is in memory, so since
+  [#27757](https://github.com/hivecommons/hive/issues/27757) each running fix
+  task is also written to its own file in `fix-tasks/` beside
+  `task-leases.json`, and for five minutes after the restart — while the old
+  hub of a rolling update may still be handing out tasks — the new hub reads
+  those files: a relay that reports on a task the hub never booked gets it
+  back, a PR in a recorded task is neither handed to another relay nor
+  requeued, and the relay the record names (its login and session label) is
+  offered its own PR when it asks for work. Past that window an unclaimed
+  record holds nothing, and its file is swept within the hour. The fixer also
+  leaves alone a PR whose hand-out was booked less than
   `contribute.rework_requeue_interval` (15m) ago, until the relay reconnects
   and takes its task back.
 - **The kick decides, not the plan.** A fix is planned early in the eval cycle

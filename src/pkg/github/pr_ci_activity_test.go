@@ -54,3 +54,19 @@ func TestPRCIActivityGraphQLCacheObservationIsInvalidated(t *testing.T) {
 		t.Fatalf("cleared repo retained freshness: %v", at)
 	}
 }
+
+// Only the commit statuses tell a repository without CI from one that reports
+// through statuses alone, so a head with no check run asks for them where the
+// base's policy was read and requires nothing (hivecommons/hive#27736).
+func TestNeedsCommitStatusEvidenceOnAHeadWithoutChecks(t *testing.T) {
+	bare := PRCIActivity{Head: "head", Source: "github-check-runs", RequiredKnown: true, RequiredSource: "protection"}
+	if !bare.NeedsCommitStatusEvidence() {
+		t.Fatal("no check run and nothing required: the statuses must be read")
+	}
+	unread, checked := bare, bare
+	unread.RequiredKnown = false
+	checked.Checks = []PRActivityCheck{{Name: "build", State: "completed", Conclusion: "success"}}
+	if unread.NeedsCommitStatusEvidence() || checked.NeedsCommitStatusEvidence() {
+		t.Fatal("an unread policy, or a head with a check run, needs no extra read for this")
+	}
+}
