@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.473.0)
+
+### Added
+
+- A pull request that fails "Sign-off survives the squash" because a commit credits an AI tool is repaired by the normal fix task, which goes to the author's own relay and takes only those lines out of the commit messages. The new `contribute.hive_pr_rewrite_logins` names the contributors whose relays may do the same on pull requests the hive opened; unset, only the hive's own agents may ([#28004](https://github.com/hivecommons/hive/issues/28004)).
+
+### Fixed
+
+- A worker that reported it cannot push a pull request is no longer offered or granted the same head again; other workers that can push it still are. Under the simple workflow the limit of five worker turns now also holds for such a head, where one worker could take it without end while the author's relay was connected ([#28233](https://github.com/hivecommons/hive/issues/28233)).
+- The Activity monitor no longer asks about a trusted author's pull request that only waits for its merge slot, and a worker's "nothing to change", or spent worker turns, on a clean pull request sends it on to review or the merge queue instead of parking it with `needs-human` (hivecommons/hive#28236).
+
 ## 2026-12-29 (v6.472.1)
 
 ### Changed
