@@ -12,15 +12,16 @@ func mergeTrainPolicyFrom(cfg *config.Config) automerge.MergeTrainPolicy {
 	}
 	train := cfg.AutoMerge.MergeTrain
 	return automerge.MergeTrainPolicy{
-		Enabled:                train.IsEnabled(),
-		MaxRebaseAttempts:      train.EffectiveMaxRebaseAttempts(),
-		FrontGreenWithin:       train.EffectiveFrontGreenWithin(),
-		MaxConcurrentRefreshes: train.EffectiveMaxConcurrentRefreshes(),
-		RefreshedSeatWindow:    train.EffectiveRefreshedSeatWindow(),
-		SkipDisjointRefresh:    train.SkipDisjointRefreshEnabled(),
-		FrontMaxPasses:         train.EffectiveFrontMaxPasses(),
-		Handout:                mergeTrainHandoutPolicy(cfg),
-		Stack:                  &mergeTrainStackSource{cfg: train.Stack},
+		Enabled:                    train.IsEnabled(),
+		MaxRebaseAttempts:          train.EffectiveMaxRebaseAttempts(),
+		FrontGreenWithin:           train.EffectiveFrontGreenWithin(),
+		MaxConcurrentRefreshes:     train.EffectiveMaxConcurrentRefreshes(),
+		RefreshedSeatWindow:        train.EffectiveRefreshedSeatWindow(),
+		SkipDisjointRefresh:        train.SkipDisjointRefreshEnabled(),
+		SkipDisjointMaxBaseCommits: train.EffectiveSkipDisjointMaxBaseCommits(),
+		FrontMaxPasses:             train.EffectiveFrontMaxPasses(),
+		Handout:                    mergeTrainHandoutPolicy(cfg),
+		Stack:                      &mergeTrainStackSource{cfg: train.Stack},
 	}
 }
 
