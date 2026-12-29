@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.461.1)
+
+### Fixed
+
+- A merge train now holds only pull requests that wait to merge, led by the one ready longest, and a ready one no longer waits behind one back in CI; its hover lists the files exactly its members share, so the PR overlap report above the monitor is gone and its measured line is in Throughput. A pull request whose CI GitHub holds reads "CI · held": the hive starts it for a trusted author whose change touches no workflow or sensitive file, and otherwise asks with an "Allow CI to run" button. What you expand on the dashboard stays open when the page refreshes (#27841).
+- An agent that edits its own pull request's body with `gh pr edit` no longer removes the hive signature line: the proxy now looks the author up with the caller's credential (hivecommons/hive#27867).
+- A push by one of the hive's own agents to the draft pull request for an issue now counts as work, so the issue is no longer marked `needs-human` after two claims that each moved the draft (hivecommons/hive#27872).
+
+## 2026-12-29 (v6.461.0)
+
+### Added
+
+- The dashboard can show one section at a time, chosen from the left menu, instead of one long page, with a small Overview page to start from. Turn it on with the switch in the page header or in **Settings → Appearance → Dashboard layout**; it is kept per browser and off by default ([#27845](https://github.com/hivecommons/hive/issues/27845)).
+
+### Fixed
+
+- The `acme-dns` manifests for the hub wildcard certificate now start and get a public address on a real cluster ([#18524](https://github.com/hivecommons/hive/issues/18524)). The first live run found four faults: the image name was ambiguous to the node runtime, knotd had no writable `/tmp`, the network load balancer needs an explicit subnet, and the cloud controller refuses to manage firewall rules for a UDP Service. The runbook now opens port 53 with a dedicated network security group and generates the TSIG key inside the cluster.
+- 🐛 **ClankeR isolation: four gaps found by running it on a live cluster** ([#26332](https://github.com/hivecommons/hive/issues/26332)). The brokered worker's default agent command was denied its tools, so its review was not delivered; the generated task pod now runs it without permission prompts. The credential broker can now reach its https upstreams through a proxy (`HIVE_BROKER_HTTPS_PROXY`); before, it ignored every proxy setting and could not work on a network that requires one. The isolation manifests accept an existing ServiceAccount (`HIVE_K8S_SERVICE_ACCOUNT`), without which OpenShift refuses their pods. The egress probe no longer counts a host name that does not resolve as proof that the network policy holds. The new settings are off by default, and `just contribute-k8s` without isolation emits what it did before.
+
 ## 2026-12-29 (v6.460.5)
 
 ### Changed
