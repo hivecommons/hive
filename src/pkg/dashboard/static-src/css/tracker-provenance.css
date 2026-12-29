@@ -3,7 +3,8 @@
        same x whatever the row says and is no taller than its line. Its hit
        area reaches left over the channel every row keeps free (--ham-tab-w),
        never right over the item's number. */
-    .ham-prov { all: unset; position: relative; flex: none; align-self: flex-start; display: inline-flex; align-items: center; width: 12px; height: 1.3em; color: var(--text-faint); cursor: pointer; }
+    .ham-prov { all: unset; position: relative; flex: none; align-self: flex-start; display: inline-flex; align-items: center; width: 12px; height: 1.3em; color: var(--muted); cursor: pointer; }
+    .ham-prov > svg { color: inherit; opacity: 1; }
     .ham-prov::after { content: ''; position: absolute; right: 0; top: 50%; width: 20px; height: 20px; transform: translateY(-50%); }
     .ham-prov:hover, .ham-prov:focus-visible, .ham-prov[aria-expanded="true"] { color: var(--text); }
     .ham-prov:focus-visible { outline: var(--line-width) solid; }
