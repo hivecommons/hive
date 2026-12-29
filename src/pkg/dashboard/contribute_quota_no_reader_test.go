@@ -6,9 +6,12 @@ import (
 	"testing"
 )
 
-// A tool hive has no quota reader for, such as pi, takes work when there is no
-// reading: nothing could ever supply one, so holding would stop it for good. A
-// tool with a reader still holds (hivecommons/hive#24538).
+// With no quota reading a relay holds, on every tool: work that may spend paid
+// credits is opted into, never the default (hivecommons/hive#24538,
+// hivecommons/hive#28257). That includes a tool hive has no quota reader for,
+// such as pi. HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit is the opt-in, and the
+// held warning must name it and the budget kind, or the owner of such a relay
+// cannot tell how to release it (hivecommons/hive#27409).
 //
 // The script takes the relay's real settings and functions out of
 // bin/contributor-relay.js and runs them for one tool and setting at a time.
@@ -34,13 +37,17 @@ const run = (backend, setting) => {
 };
 // [tool, setting, takes work, a phrase of the warning]
 const cases = [
-  ['pi', '', true, 'Tasks are not held back'],
-  ['litellm', '', true, 'tasks are not held back'],
-  ['pi', 'admit', true, 'Tasks are not held back'],
+  ['pi', '', false, 'Work is held (quota_unmeasurable)'],
+  ['litellm', '', false, 'work is held (quota_unmeasurable)'],
+  ['opencode', '', false, 'work is held (quota_unmeasurable)'],
+  ['pi', '', false, 'HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit'],
+  ['pi', '', false, '--budget-kind pay_per_use'],
+  ['litellm', '', false, '--budget-kind pay_per_use'],
+  ['pi', 'yes', false, 'Work is held (quota_unmeasurable)'],
   ['pi', ' HOLD ', false, 'Work is held (quota_unmeasurable)'],
-  ['litellm', 'hold', false, 'work is held (quota_unmeasurable)'],
+  ['pi', ' Admit ', true, 'may consume paid credits'],
+  ['litellm', 'admit', true, 'may consume paid credits'],
   ['claude', '', false, 'work is held (quota_unmeasurable)'],
-  ['codex', 'yes', false, 'work is held (quota_unmeasurable)'],
   ['claude', 'admit', true, 'tasks are not held back'],
   ['copilot', '', false, 'work is held (quota_unmeasurable)'],
 ];
@@ -55,7 +62,7 @@ for (const [tool, setting, takes, phrase] of cases) {
 process.exit(wrong ? 1 : 0);
 `
 
-func TestRelayWithoutAQuotaReaderTakesWork(t *testing.T) {
+func TestRelayWithoutAQuotaReadingHoldsByDefault(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node unavailable: the relay's quota guard was not executed")

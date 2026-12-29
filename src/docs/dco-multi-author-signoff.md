@@ -49,6 +49,12 @@ would copy each of them onto the protected branch. The workflow sets
 `AI_TRAILER_CHECK_MODE=fail` for this; `warn` only annotates, and unset, the
 script's default, says nothing about them.
 
+One message it cannot see is that of the merge commit itself, which whoever
+merges writes after the pull request checks have run. `dco-push-delta.yml` reads
+the pushed commits and puts a warning on its run for each line crediting an AI
+tool there (`.github/scripts/ai-credit-push-report.sh`). It does not fail: the
+commit is already on the branch and cannot be repaired.
+
 ## What still fails
 
 | Shape | Verdict |

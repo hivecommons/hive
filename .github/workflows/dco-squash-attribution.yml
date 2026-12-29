@@ -67,6 +67,11 @@ jobs:
       - name: Self-test the attribution checker
         run: bash src/scripts/test-check-squash-signoff-attribution.sh
 
+      # Its counterpart on push, for the merge message this check cannot see
+      # (dco-push-delta.yml, which does not run on pull requests).
+      - name: Self-test the push report of AI credit lines
+        run: bash .github/scripts/test-ai-credit-push-report.sh
+
       - name: Fetch the PR, base and default-branch histories
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
