@@ -379,12 +379,17 @@ func (s *Server) simplePRFindingText(it StageTrackerItem, claims *clankerLaneCla
 		}
 		return rec.finding(stageTrackerReworkDefects(it).Conflicting, it.BaseRef)
 	}
-	key := stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number)
-	rec, _ := s.stageStoreOrShared().Get(key)
-	if rq := rec.ReworkRequeue; rq.At.Before(s.itemDecidedAt(it.Repo, it.Number)) || !simpleTurnsSpent(rec, it.Head) {
+	if !s.simpleHeadTurnsSpent(it) {
 		return ""
 	}
 	return simpleUnmovedFinding("new commit")
+}
+
+// simpleHeadTurnsSpent reports that the row's head had its full number of
+// worker turns since anybody last decided on the pull request.
+func (s *Server) simpleHeadTurnsSpent(it StageTrackerItem) bool {
+	rec, _ := s.stageStoreOrShared().Get(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number))
+	return !rec.ReworkRequeue.At.Before(s.itemDecidedAt(it.Repo, it.Number)) && simpleTurnsSpent(rec, it.Head)
 }
 
 // simpleSettlePRFinding keeps a head's finding in step with needs-human: it
