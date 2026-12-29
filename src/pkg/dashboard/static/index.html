@@ -3331,8 +3331,7 @@
     .prt-sla-table td[data-sla-state="breach"] { color: var(--red); }
     .prt-sla-stale-list { display: flex; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-xs); margin-bottom: var(--sp-2); }
     .prt-sla-stale-list a { color: var(--red); font-weight: 600; }
-    .lc-journeys { list-style: none; margin: var(--sp-0); padding: var(--sp-0); display: flex; flex-direction: column; gap: var(--sp-2);
-      max-height: 420px; overflow-y: auto; }
+    .lc-journeys { list-style: none; margin: var(--sp-0); padding: var(--sp-0); display: flex; flex-direction: column; gap: var(--sp-2); }
     .lc-journey { font-size: 0.78rem; border-radius: var(--r); background: var(--bg); border: 1px solid var(--border); overflow: hidden; flex-shrink: 0; }
     .lc-journey-summary { display: grid; grid-template-columns: minmax(170px, 0.9fr) minmax(220px, 2fr) minmax(120px, 0.7fr); align-items: center; gap: var(--sp-4); width: 100%; padding: 7px 8px; cursor: pointer; }
     .lc-journey-summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -3562,8 +3561,7 @@
     .repo-pills.repo-pills-issues-only, .repo-pills.repo-pills-prs-only { grid-template-columns: minmax(0, 1fr); }
     .repo-pills-issues-only .repo-pill-col-prs, .repo-pills-prs-only .repo-pill-col-issues { display: none; }
     .repo-pills-issues-only .repo-pill-col-issues, .repo-pills-prs-only .repo-pill-col-prs { grid-column: 1 / -1; }
-    .repo-pill-col { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; container: repo-pill-column / inline-size; overflow-x: hidden; overflow-y: auto; max-height: min(42rem, 62vh); padding-right: var(--sp-1); scrollbar-gutter: stable; overscroll-behavior: contain; }
-    .repo-pill-col:hover { box-shadow: inset 0 -10px 12px -14px var(--fg); }
+    .repo-pill-col { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; container: repo-pill-column / inline-size; overflow-x: hidden; padding-right: var(--sp-1); }
     .repo-pill-run-title { color: var(--muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: var(--sp-1); }
     .repo-pill-col .repo-issue-pill-wrap, .repo-pill-col .repo-pr-pill-wrap { flex: 0 1 auto; max-width: 100%; width: 100%; }
     .repo-issue-pill-wrap, .repo-pr-pill-wrap { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; }
@@ -3641,7 +3639,7 @@
     .yt-inbox { margin: var(--sp-0) var(--sp-0) var(--sp-4); padding: var(--sp-3) var(--sp-6); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2); }
     .yt-inbox-head { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
     .yt-inbox-empty { margin-top: var(--sp-2); color: var(--muted); font-size: var(--fs-sm); }
-    .yt-inbox-body { margin-top: var(--sp-2); max-height: min(24rem, 50vh); overflow-y: auto; }
+    .yt-inbox-body { margin-top: var(--sp-2); }
     .yt-inbox-group-title { margin: var(--sp-2) var(--sp-0) var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
     .yt-inbox-row { display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1.4fr) 5.5rem minmax(0, 2fr) 15rem; align-items: baseline; gap: var(--sp-1) var(--sp-3); padding: var(--sp-1) var(--sp-0); font-size: var(--fs-sm); }
     .yt-inbox-end { display: inline-flex; align-items: baseline; gap: var(--sp-3); justify-self: end; }
@@ -7224,7 +7222,7 @@
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) {
       display: flex; flex-direction: column; box-sizing: border-box;
       height: var(--sec-h); overflow-x: auto; overflow-y: auto;
-      overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin;
+      scrollbar-gutter: stable; scrollbar-width: thin;
       overflow-anchor: none;
     }
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) > * { flex: none; }
@@ -7234,9 +7232,6 @@
     html[data-ff="tablet"][data-orient="landscape"] #hive-dashboard-root > [data-dashboard-section]:not(#overview-section):not(#activity-monitor-section) { --sec-gutter-room: 0px; }
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) { margin-right: calc(-1 * min(var(--sec-gutter-w, 0px), var(--sec-gutter-room))); }
     .sec-gutter-probe { position: absolute; top: 0; left: 0; width: 4em; height: 4em; overflow-y: scroll; scrollbar-width: thin; visibility: hidden; pointer-events: none; }
-    @media (pointer: coarse) {
-      html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed) { overscroll-behavior: auto; }
-    }
     html.hive-sec-sized #activity-monitor-section:not(.collapsed) > * { --navbar-sticky-height: 0px; }
 
     .sec-resize { display: none; }
@@ -8569,6 +8564,12 @@
   display: none !important;
 }
 
+html.xp-tier-beginner [data-ux-tier="intermediate"],
+html.xp-tier-beginner [data-ux-tier="advanced"],
+html.xp-tier-intermediate [data-ux-tier="advanced"] {
+  display: none !important;
+}
+
 [id="oc-xp-tier"][hidden] {
   display: none !important;
 }
@@ -9074,7 +9075,7 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     .review-subsection-body.dash-card-body { padding: var(--sp-4); }
     .review-subsection-body > .review-queue-panel { padding: 0; }
     .review-queue-count { font-size: var(--fs-xs); color: var(--muted); margin-left: var(--sp-4); }
-    .review-queue-panel { padding: var(--sp-4); max-height: 520px; overflow-y: auto; }
+    .review-queue-panel { padding: var(--sp-4); }
     .review-queue-paging { display: none; align-items: center; gap: var(--sp-4); margin-top: var(--sp-4); }
     .review-queue-range { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
     .review-queue-entry { padding: var(--sp-4) 0; border-bottom: 1px solid var(--terminal-line); }
@@ -9114,7 +9115,7 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     .review-pipeline-col { flex: 0 0 240px; min-width: 0; border: 1px solid var(--terminal-line); border-radius: var(--r-sm); padding: var(--sp-3); }
     .review-pipeline-colhead { display: flex; justify-content: space-between; align-items: baseline; font-size: var(--fs-sm); font-weight: 700; margin-bottom: var(--sp-3); }
     .review-pipeline-colcount { color: var(--muted); font-variant-numeric: tabular-nums; }
-    .review-pipeline-cards { display: flex; flex-direction: column; gap: var(--sp-3); max-height: 520px; overflow-y: auto; }
+    .review-pipeline-cards { display: flex; flex-direction: column; gap: var(--sp-3); }
     .review-pipeline-card { border: 1px solid var(--terminal-line); border-radius: var(--r-sm); padding: var(--sp-3); font-size: var(--fs-xs); }
     .review-pipeline-card-title { display: block; font-weight: 600; font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
     .review-pipeline-meta { color: var(--muted); margin-top: var(--sp-1); }
@@ -10993,6 +10994,47 @@ function sectionSizeMigrateLegacy() {
   sectionSizeStyleEl(SECTION_SIZE_STYLE_ID).textContent = sectionSizeCSS(sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY)));
   var boxText = sectionSizeStored(SECTION_BOX_KEY);
   sectionSizeStyleEl(SECTION_BOX_STYLE_ID).textContent = sectionBoxCSS(sectionBoxParse(boxText), null, sectionBoxNoticesParse(boxText));
+})();
+// Experience tier pre-paint step (hivecommons/hive#27779). Runs
+// synchronously at the top of the document body, before any dashboard
+// markup is parsed, like the skins pre-paint step beside it: the tier every
+// hive this browser visited agrees on is on <html> when the first frame
+// paints, so css/experience.css can gate the tier-tagged controls at
+// render time and a control above the tier never shows first and hides
+// again when the first status frame arrives.
+//
+// The per-hive tier key (hive.experience.tier.<hive id>, written by
+// js/experience.js) needs the hive id, which the first status frame
+// brings — and on a hive that is still starting that frame can be half a
+// minute away. A browser whose hives sit at different tiers, or that never
+// picked a tier, paints ungated and the first status frame settles it, as
+// before. The layer's own pass (js/experience.js hiveExperienceApplyClasses)
+// replaces the class when the frame arrives; this step only reads.
+(function () {
+  var TIERS = { beginner: 0, intermediate: 1, advanced: 2 };
+  var seen = {};
+  var count = 0;
+  try {
+    for (var i = 0; i < localStorage.length; i++) {
+      var key = localStorage.key(i);
+      var hit = key ? /^hive\.experience\.tier\.(.+)$/.exec(key) : null;
+      if (!hit) continue;
+      var raw = localStorage.getItem(key);
+      // An unknown value ranks as beginner, as everywhere else.
+      seen[Object.prototype.hasOwnProperty.call(TIERS, raw) ? raw : 'beginner'] = true;
+      count++;
+    }
+  } catch (e) { return; }
+  var only = Object.keys(seen);
+  if (!count || only.length !== 1) return;
+  var tier = only[0];
+  var targets = [document.documentElement, document.body];
+  for (var t = 0; t < targets.length; t++) {
+    var el = targets[t];
+    if (!el || !el.classList) continue;
+    el.classList.add('xp-tier-' + tier);
+    el.setAttribute('data-xp-tier', tier);
+  }
 })();
 // Form-factor detection (RFC #22969 S-18): writes <html data-ff> before
 // first paint. Resolve order: ?ff=, the viewer pin (hive.skin.ff.<id>),
@@ -21737,7 +21779,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // One person as patch nodes: the heading (face, login, count) and the
-    // rows under it. rowNodes is empty for a folded person.
+    // rows under it. rowNodes is empty for a folded person. The heading and
+    // the rows under it are for every view level: a person's instances are
+    // what the menu is for, and a heading the layer hides leaves a section
+    // that counts instances nobody can see (hivecommons/hive#27779).
     function agentTreeUserNode(section, user, rowNodes) {
       const login = String(user.login || '');
       const bodyId = ('oc-agent-user-' + section.id + '-' + user.key).replace(/[^A-Za-z0-9_-]/g, '_');
@@ -21755,7 +21800,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           {
             key: 'head',
             html: _agentTreeDisclosure('oc-nav-item oc-agent-user-header', user.persistKey, collapsed, bodyId,
-              agentTreeUserTip(section, user), 'intermediate',
+              agentTreeUserTip(section, user), 'beginner',
               face + '<span class="oc-nav-text">' + esc(login || 'unknown') + '</span>' +
               '<span class="oc-tree-count">(' + esc(agentTreeCountText(user)) + ')</span>'),
           },
@@ -22177,7 +22222,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               ' data-clanker-group="' + esc(persistKey) + '"' +
-              ' data-ux-tier="intermediate"' +
+              ' data-ux-tier="beginner"' +
               ' data-action="ocToggleClankerInstances"' +
               ' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"' +
               ' aria-controls="' + esc(domKey) + '"' +
@@ -81173,6 +81218,9 @@ function burnAreaChart() {
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
     });
+    // The tier class this page starts from is applied before any markup is
+    // parsed, beside the skins pre-paint step (js/experience-boot.js); the
+    // first status frame re-resolves it here together with the level.
     // ── Getting-started gate (RFC #22969, ADR-0102 section 6) ───────────
     // The first-time skin: until the forge app is configured, every available
     // agent has a method and a model, and a model provider is signed in, the
@@ -83472,7 +83520,10 @@ function burnAreaChart() {
     // the stored row as soon as the tracker has drawn it. Only two things end
     // the hold: the reader's own input, or the page having all its data
     // (which a hive that is still starting does not report). A timer does
-    // not.
+    // not. The reader's input ends it for good: nothing applies the place
+    // over them again afterwards, however late the page's data arrives
+    // (hivecommons/hive#27779: a wheel turn seventeen seconds after a load
+    // was undone a second later, when the page finally had its data).
     const DASHBOARD_PLACE_KEY = 'hive.dashboard.place';
     const DASHBOARD_PLACE_VERSION = 1;
     const DASHBOARD_PLACE_SAVE_DELAY_MS = 250;
@@ -83490,6 +83541,12 @@ function burnAreaChart() {
     // short, keeps being returned to its place as the content arrives. With
     // all the data in, what still cannot be reached is as far as it goes.
     let _dashboardPlacePopulated = false;
+    // The scrolls the hold itself made putting the place back, as { t, top }:
+    // a scroll event that lands on one of them is the page's own, not the
+    // reader's. Cleared at the start of every apply, so it holds only the
+    // writes of the last pass (scroll events fire between the applies,
+    // before the next frame).
+    let _dashboardPlaceSelfScrolls = [];
 
     // Pure: the address a place belongs to. A deep link opened in the same
     // tab is another address and says where to go itself.
@@ -83616,6 +83673,7 @@ function burnAreaChart() {
     function dashboardPlaceApply() {
       const p = _dashboardPlace;
       if (!p) return true;
+      _dashboardPlaceSelfScrolls = [];
       dashboardPlacePage();
       let placed = true;
       const monitor = dashboardPlaceMonitor();
@@ -83637,6 +83695,8 @@ function burnAreaChart() {
         // On the stored block when it is drawn, else at the stored position;
         // the section keeps it through its own redraws from here.
         const there = typeof sectionAnchorRestore === 'function' ? sectionAnchorRestore(sec, p.sections[id]) : true;
+        // Where the restore left it is what its own scroll event reports.
+        dashboardPlaceNoteScroll(sec, sec.scrollTop);
         // Short of it with all the data in: the content is shorter than it
         // was, this is as far as it goes.
         const atEnd = _dashboardPlacePopulated && sec.scrollTop >= sec.scrollHeight - sec.clientHeight - DASHBOARD_PLACE_MIN_DELTA_PX;
@@ -83650,21 +83710,66 @@ function burnAreaChart() {
       };
       let delta = owed();
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX) { window.scrollTo({ top: window.scrollY + delta, left: 0, behavior: 'instant' }); delta = owed(); }
+      // The viewport's scroll event reports the document as its target.
+      dashboardPlaceNoteScroll(document, window.scrollY);
       if (Math.abs(delta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
       if (monitor && rowDelta != null && Math.abs(rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX) {
         const before = monitor.scrollTop;
         monitor.scrollTop = before + rowDelta;
+        dashboardPlaceNoteScroll(monitor, monitor.scrollTop);
         if (Math.abs(monitor.scrollTop - before - rowDelta) >= DASHBOARD_PLACE_MIN_DELTA_PX && !_dashboardPlacePopulated) placed = false;
         // The pin measures afresh, or it would hold the rows where they were.
         if (typeof hamViewPinCapture === 'function') hamViewPinCapture();
       }
       return placed;
     }
+    // Note a scroll position the hold itself is writing, so the scroll event
+    // it produces is not taken for the reader's (see
+    // dashboardPlaceScrollInput).
+    function dashboardPlaceNoteScroll(target, top) {
+      if (target && Number.isFinite(top)) _dashboardPlaceSelfScrolls.push({ t: target, top: top });
+    }
     function dashboardPlaceEnd() {
       if (!_dashboardPlaceHolding) return;
       _dashboardPlaceHolding = false;
       DASHBOARD_PLACE_INPUTS.forEach(t => window.removeEventListener(t, dashboardPlaceEnd, true));
+      window.removeEventListener('scroll', dashboardPlaceScrollInput, true);
       dashboardPlaceQueueSave();
+    }
+    // A scroll the hold did not make is the reader's: a scrollbar drag sends
+    // no wheel, touch or mouse event to the page at all, so the scroll
+    // itself is the only signal (hivecommons/hive#27779: a scroll to the top
+    // ten seconds after a load was pulled back within a third of a second).
+    // Not the reader: a scroll that lands on a position the hold itself just
+    // wrote (the notes above), the browser pulling the position back to the
+    // end of a page or a box that is still short, a section emptied for a
+    // moment by its own redraw (it comes back at its top), and the view
+    // pin's own correction. A drag to an edge passes through the positions
+    // before it, so leaving the edges out never hides a drag.
+    function dashboardPlaceScrollInput(ev) {
+      if (!_dashboardPlaceHolding) return;
+      const t = ev && ev.target;
+      if (!t || t === window) return;
+      const view = t === document || t === document.documentElement;
+      // The viewport's scroll is noted against the document, whatever of the
+      // two the browser reports as its target.
+      const self = view ? document : t;
+      const top = view ? window.scrollY : (typeof t.scrollTop === 'number' ? t.scrollTop : 0);
+      for (const s of _dashboardPlaceSelfScrolls) {
+        if (s.t === self && Math.abs(s.top - top) < DASHBOARD_PLACE_MIN_DELTA_PX) return;
+      }
+      if (typeof hamViewPinSelfScrolling === 'function' && hamViewPinSelfScrolling()) return;
+      const atEdge = function(max) { return Math.abs(top - max) < DASHBOARD_PLACE_MIN_DELTA_PX; };
+      if (view) {
+        const doc = document.documentElement;
+        const max = doc && Number.isFinite(doc.scrollHeight) && Number.isFinite(window.innerHeight) ? Math.max(0, doc.scrollHeight - window.innerHeight) : null;
+        if (max != null && atEdge(max)) return;
+      } else {
+        if (top <= 0) return;
+        const max = Number.isFinite(t.scrollHeight) && Number.isFinite(t.clientHeight) ? Math.max(0, t.scrollHeight - t.clientHeight) : null;
+        if (max != null && atEdge(max)) return;
+      }
+      dashboardPlaceEnd();
     }
     function dashboardPlaceFrame() {
       if (!_dashboardPlaceHolding) return;
@@ -83686,13 +83791,16 @@ function burnAreaChart() {
       if (_dashboardPlace) {
         _dashboardPlaceHolding = true;
         DASHBOARD_PLACE_INPUTS.forEach(t => window.addEventListener(t, dashboardPlaceEnd, { capture: true, passive: true }));
+        window.addEventListener('scroll', dashboardPlaceScrollInput, { capture: true, passive: true });
         dashboardPlaceApply();
         requestAnimationFrame(dashboardPlaceFrame);
         // Everything is loaded and drawn: one last time, then the reader's
         // place is theirs again (unless something is still not in place; the
         // frames go on then). Runs without a frame, so a tab that reloaded
-        // in the background is in place when it is shown.
-        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (dashboardPlaceApply()) dashboardPlaceEnd(); });
+        // in the background is in place when it is shown. The reader's
+        // earlier input already ended the hold: the place is theirs for
+        // good, and having the data is not a reason to take it back.
+        dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (_dashboardPlaceHolding && dashboardPlaceApply()) dashboardPlaceEnd(); });
       }
       window.addEventListener('scroll', dashboardPlaceQueueSave, { passive: true });
       document.addEventListener('scroll', dashboardPlaceQueueSave, { capture: true, passive: true });

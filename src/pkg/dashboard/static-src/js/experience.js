@@ -341,3 +341,6 @@
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
     });
+    // The tier class this page starts from is applied before any markup is
+    // parsed, beside the skins pre-paint step (js/experience-boot.js); the
+    // first status frame re-resolves it here together with the level.

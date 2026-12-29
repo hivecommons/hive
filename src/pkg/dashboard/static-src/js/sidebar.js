@@ -1398,7 +1398,10 @@
     }
 
     // One person as patch nodes: the heading (face, login, count) and the
-    // rows under it. rowNodes is empty for a folded person.
+    // rows under it. rowNodes is empty for a folded person. The heading and
+    // the rows under it are for every view level: a person's instances are
+    // what the menu is for, and a heading the layer hides leaves a section
+    // that counts instances nobody can see (hivecommons/hive#27779).
     function agentTreeUserNode(section, user, rowNodes) {
       const login = String(user.login || '');
       const bodyId = ('oc-agent-user-' + section.id + '-' + user.key).replace(/[^A-Za-z0-9_-]/g, '_');
@@ -1416,7 +1419,7 @@
           {
             key: 'head',
             html: _agentTreeDisclosure('oc-nav-item oc-agent-user-header', user.persistKey, collapsed, bodyId,
-              agentTreeUserTip(section, user), 'intermediate',
+              agentTreeUserTip(section, user), 'beginner',
               face + '<span class="oc-nav-text">' + esc(login || 'unknown') + '</span>' +
               '<span class="oc-tree-count">(' + esc(agentTreeCountText(user)) + ')</span>'),
           },
@@ -1838,7 +1841,7 @@
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               ' data-clanker-group="' + esc(persistKey) + '"' +
-              ' data-ux-tier="intermediate"' +
+              ' data-ux-tier="beginner"' +
               ' data-action="ocToggleClankerInstances"' +
               ' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"' +
               ' aria-controls="' + esc(domKey) + '"' +

@@ -57,6 +57,8 @@ The gate is a **presentation gate only**. Agents, the CLI, `hivectl` and the API
 
 The tier is stored per viewer (future: hub-account roaming). Unknown tiers default to `beginner` so a bad persisted value can never unlock an advanced bundle.
 
+The store is the browser's `localStorage`, one key per hive (`hive.experience.tier.<hive id>`), so the tier follows neither the account nor another browser: an owner who never picked a tier in a given browser is on `beginner` there — the getting-started gate's first-run pass switches a fresh browser to `beginner` once, unless the viewer already has a personal skin pick (js/onboarding-gate.js `hiveFirstRunAutoSwitch`). Before the first status frame names the hive, the tier every hive visited in that browser agrees on is already on `<html>` (`xp-tier-<tier>`), applied while the page is still being parsed, and css/experience.css gates the tier-tagged controls at render time off that class — so a control above the tier never shows first and hides when the frame arrives on a hive that is still starting.
+
 ### ACMM levels (L1–L6)
 
 From ADR-0003 (`src/docs/adr/0003-acmm-autonomy-levels.md`):
