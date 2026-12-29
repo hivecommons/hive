@@ -1,0 +1,1 @@
+- A rework task the lane had queued for an idle relay could be handed out after the pull request had a new commit, when its recorded reason was a wait such as `check-pending`, so the relay worked from the replaced commit. The hive now reads the current head before it hands out such a row ([#27939](https://github.com/hivecommons/hive/issues/27939)).
