@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const wf = require('./static/work-flow.js');
-const { workFlowFixture, workFlowItemsFixture } = require('../../scripts/fixtures/dashboard-work-flow.cjs');
+const { workFlowFixture, workFlowItemsFixture } = require('./testdata/work-flow-fixture.cjs');
 
 const WIDTH = 1100;
 const FLOW = wf.VIEW_FLOW, STAGES = wf.VIEW_STAGES;
