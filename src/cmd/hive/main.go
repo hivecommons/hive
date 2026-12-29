@@ -2811,6 +2811,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			b.agentMgr.AuthorizePROpen, b.drainGatedIssueOpen(), b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
 			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict).
 			withMergeRelay(bindMergeAuthz(b.agentMgr.AuthorizeMerge), forgeMergeSelector(func() *config.Config { return b.cfg }, b.logger))
+		relay.agentMeta = func(agent string) github.InvocationMeta { return b.ghClient.AttributionMeta(agent) }
 		relay.pushAppBotIdentity = func() (int64, string) {
 			return proxy.AppBotPushIdentity(b.cfg.GitHub.AppAuthoredPRsEnabled(), b.appBotUserIDResolver(), b.cfg.GitHub.BotLogin())
 		}
