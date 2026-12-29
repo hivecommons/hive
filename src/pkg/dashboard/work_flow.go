@@ -9,7 +9,6 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
-	"github.com/hivecommons/hive/pkg/rfcnotify"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -236,10 +235,12 @@ type workFlowInputs struct {
 	Merged    []MergedLedgerEntry
 	// Authored is the attributed pull requests, for which agent wrote which.
 	Authored []ghpkg.PullRequest
-	// Splits is the hive's record of the issues it split, RFCs the RFC issues
-	// it watches; both by "owner/name#number".
+	// Splits is the hive's record of the issues it split, RFCs the titles of the
+	// RFC issues it watches; both by "owner/name#number".
 	Splits map[string]ghpkg.SplitParent
-	RFCs   map[string]rfcnotify.Tracked
+	RFCs   map[string]string
+	// IsRFC reports an RFC issue; nil reports none.
+	IsRFC func(title string, labels []string) bool
 	// PRs is the claim ledger's pull request history of one issue, Stage the
 	// stage store's record of one item. Either is nil when it cannot be read.
 	PRs            func(repo string, number int) (ghpkg.IssueChurn, bool)

@@ -2,14 +2,12 @@ package dashboard
 
 import (
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
-	"github.com/hivecommons/hive/pkg/rfcnotify"
 )
 
 // workFlowPeopleInputs adds to workFlowTestInputs who did the work: the
@@ -159,7 +157,8 @@ func TestWorkFlowOfAnRFC(t *testing.T) {
 		set(17, func(a *ghpkg.IssueActivity) { a.Parent = parent })
 		// 10 is under 6 by the hive's own record, 11 and 12 are each other's.
 		in.Splits = map[string]ghpkg.SplitParent{"o/r#10": {Parent: 6}, "o/r#11": {Parent: 12}, "o/r#12": {Parent: 11}, "o/r#1": {Parent: 900}}
-		in.RFCs = map[string]rfcnotify.Tracked{"o/r#900": {Title: "RFC: watched"}}
+		in.RFCs = map[string]string{"o/r#900": "RFC: watched"}
+		in.IsRFC = func(title string, _ []string) bool { return strings.HasPrefix(title, "RFC:") }
 		in.Rollup.Facts = issueActivityFacts
 		return in
 	}
@@ -234,27 +233,5 @@ func TestParseWorkFlowPeopleAndRFC(t *testing.T) {
 		if _, err := parse(bad); err == nil {
 			t.Errorf("%s was accepted", bad)
 		}
-	}
-}
-
-func TestWorkFlowRFCRecords(t *testing.T) {
-	previous, splitPath := rfcnotify.StatePath, ghpkg.SplitParentsPath
-	rfcnotify.StatePath = filepath.Join(t.TempDir(), "rfc.json")
-	ghpkg.SplitParentsPath = filepath.Join(t.TempDir(), "split.json")
-	t.Cleanup(func() { rfcnotify.StatePath, ghpkg.SplitParentsPath = previous, splitPath })
-	if splits, rfcs := workFlowRFCRecords(); len(splits) != 0 || len(rfcs) != 0 {
-		t.Errorf("a hive without records: %v %v", splits, rfcs)
-	}
-	d := rfcnotify.NewDetector()
-	d.Seed([]rfcnotify.Issue{{Repo: "o/r", Number: 7, Title: "RFC: one thing", State: "open", URL: "https://github.com/o/r/issues/7"}}, workFlowTestNow)
-	if err := d.Save(rfcnotify.StatePath); err != nil {
-		t.Fatal(err)
-	}
-	if err := ghpkg.RecordSplitParent("", "o/r", 8, 7, "scanner"); err != nil {
-		t.Fatal(err)
-	}
-	splits, rfcs := workFlowRFCRecords()
-	if splits["o/r#8"].Parent != 7 || rfcs["o/r#7"].Title != "RFC: one thing" {
-		t.Errorf("records = %v %v", splits, rfcs)
 	}
 }

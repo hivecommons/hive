@@ -520,3 +520,18 @@ func TestLifecycle_DuplicateCloseStaysSilentAfterRichModeIsDisabled(t *testing.T
 		t.Fatalf("duplicate close announced in line mode = %v", kinds(evs))
 	}
 }
+
+func TestTrackedTitles(t *testing.T) {
+	d := NewDetector()
+	if n := len(d.TrackedTitles()); n != 0 {
+		t.Fatalf("%d titles before the first read", n)
+	}
+	d.Seed([]Issue{
+		{Repo: "o/r", Number: 7, Title: "RFC: one thing", State: "open"},
+		{Repo: "o/r", Number: 8, Title: "📝 RFC: its document", State: "open", IsPR: true},
+		{Repo: "o/r", Number: 9, Title: "An ordinary issue", State: "open"},
+	}, t0)
+	if got := d.TrackedTitles(); len(got) != 1 || got["o/r#7"] != "RFC: one thing" {
+		t.Errorf("titles = %v", got)
+	}
+}

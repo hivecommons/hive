@@ -205,7 +205,13 @@ func (s *Server) workFlowInputs(ctx context.Context, now time.Time) workFlowInpu
 	}
 	in.PRs, in.Stage = s.workFlowHistory()
 	in.Authored, _ = s.prModelsAttributedPRs(s.lastActionableForPRModels())
-	in.Splits, in.RFCs = workFlowRFCRecords()
+	in.Splits, _ = ghpkg.LoadSplitParents("") // without it GitHub's links remain
+	if s.deps != nil {
+		in.IsRFC = s.deps.IsRFC
+		if s.deps.RFCTitles != nil {
+			in.RFCs = s.deps.RFCTitles()
+		}
+	}
 	return in
 }
 

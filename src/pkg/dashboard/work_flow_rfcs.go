@@ -8,9 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	ghpkg "github.com/hivecommons/hive/pkg/github"
-	"github.com/hivecommons/hive/pkg/rfcnotify"
 )
 
 // Which RFC an issue belongs to (hivecommons/hive#28299): the RFC it is a
@@ -139,13 +136,13 @@ func (k *workFlowRecords) rfcOptions(from, to time.Time) (list []WorkFlowRFC, un
 			byKey[key] = &WorkFlowRFC{ID: key, Title: title, URL: overviewItemURL("", repo, number, "issue", k.in.BaseURL)}
 		}
 	}
-	for ref, rfc := range k.in.RFCs {
+	for ref, title := range k.in.RFCs {
 		if repo, n, ok := cutIssueRef(ref); ok {
-			note(k.in.Qualify(repo), n, rfc.Title)
+			note(k.in.Qualify(repo), n, title)
 		}
 	}
 	for _, a := range k.in.Rollup.Issues {
-		if a.Detailed() && rfcnotify.IsRFC(a.Title, a.Labels) {
+		if k.in.IsRFC != nil && a.Detailed() && k.in.IsRFC(a.Title, a.Labels) {
 			note(k.in.Qualify(a.Repo), a.Number, a.Title)
 		}
 	}
@@ -209,18 +206,4 @@ func workFlowRFCNotes(in workFlowInputs) []string {
 		return nil
 	}
 	return []string{"The hive is still reading from GitHub which issues belong to which RFC, so more may appear."}
-}
-
-// workFlowRFCRecords reads the hive's record of splits and the RFCs it
-// watches. One that cannot be read leaves the links GitHub gave.
-func workFlowRFCRecords() (map[string]ghpkg.SplitParent, map[string]rfcnotify.Tracked) {
-	splits, err := ghpkg.LoadSplitParents("")
-	if err != nil {
-		splits = nil
-	}
-	watched, err := rfcnotify.Load(rfcnotify.StatePath)
-	if err != nil {
-		return splits, nil
-	}
-	return splits, watched.TrackedIssues()
 }

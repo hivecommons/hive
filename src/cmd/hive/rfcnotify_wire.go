@@ -17,6 +17,10 @@ import (
 	"github.com/hivecommons/hive/pkg/rfcnotify"
 )
 
+// rfcNotifyStatePath persists the RFC lifecycle detector's per-issue
+// records so a restart does not re-announce a transition.
+const rfcNotifyStatePath = "/data/rfc-notify.json"
+
 // rfcRepoVisibilityTTL bounds how long a resolved repo visibility is
 // trusted before it is looked up again.
 const rfcRepoVisibilityTTL = time.Hour
@@ -46,7 +50,7 @@ type rfcNotifyState struct {
 	lookupPrivate func(ctx context.Context, repo string) (bool, error)
 	// now is the clock for the visibility cache; nil means time.Now.
 	now func() time.Time
-	// statePath is rfcnotify.StatePath in production; tests point it at a
+	// statePath is rfcNotifyStatePath in production; tests point it at a
 	// temp dir.
 	statePath string
 	// newPublisher builds the Discord publisher; nil builds botPublisher.
@@ -61,7 +65,7 @@ type rfcNotifyState struct {
 // rfcNotifyState lazily builds the boot's notice state.
 func (b *boot) rfcNotifyState() *rfcNotifyState {
 	if b.rfcNotify == nil {
-		b.rfcNotify = &rfcNotifyState{statePath: rfcnotify.StatePath}
+		b.rfcNotify = &rfcNotifyState{statePath: rfcNotifyStatePath}
 	}
 	return b.rfcNotify
 }
@@ -471,4 +475,14 @@ func runRFCNotifySweep(ctx context.Context, src rfcnotify.Source, repos int, cfg
 		logger.Info("rfc notify sweep", "posted", len(res.Posted), "errors", res.Errors, "withheld", res.Withheld, "unresolved", res.Unresolved, "threads", res.Threads, "reconciled", res.Reconciled, "backlinks", res.Backlinks)
 	}
 	return res
+}
+
+// trackedRFCTitles is the RFC issues the detector has on disk at path, by
+// "owner/repo#n", for the dashboard's RFC filter. None when it cannot be read.
+func trackedRFCTitles(path string) map[string]string {
+	d, err := rfcnotify.Load(path)
+	if err != nil {
+		return nil
+	}
+	return d.TrackedTitles()
 }

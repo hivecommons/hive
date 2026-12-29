@@ -136,10 +136,6 @@ type State struct {
 	Issues    map[string]*issueRecord `json:"issues"`
 }
 
-// StatePath is where the hive keeps the state, so that a restart does not
-// announce a transition again. A var so tests can point a reader elsewhere.
-var StatePath = "/data/rfc-notify.json"
-
 // Detector turns successive issue snapshots into lifecycle events.
 type Detector struct {
 	state State
@@ -550,19 +546,14 @@ func restoreFields(cur, old *issueRecord, k Kind) {
 	}
 }
 
-// Tracked is what the detector remembers of one RFC issue for a reader.
-type Tracked struct {
-	Title string
-	URL   string
-}
-
-// TrackedIssues lists the RFC issues in d's state by key ("owner/repo#n"),
-// without RFC pull requests and records older than their titles.
-func (d *Detector) TrackedIssues() map[string]Tracked {
-	out := map[string]Tracked{}
+// TrackedTitles is the title of each RFC issue in d's state by key
+// ("owner/repo#n"), without RFC pull requests and records older than their
+// titles.
+func (d *Detector) TrackedTitles() map[string]string {
+	out := map[string]string{}
 	for key, r := range d.state.Issues {
 		if r != nil && !r.PR && r.Title != "" {
-			out[key] = Tracked{Title: r.Title, URL: r.URL}
+			out[key] = r.Title
 		}
 	}
 	return out
