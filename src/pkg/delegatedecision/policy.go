@@ -1495,6 +1495,27 @@ func ownerQuestionDecision(ref, question string) Decision {
 		"answer the reviewer's question on "+ref+": "+askpolicy.PlainLogins(question))
 }
 
+// RuleTrustedAuthorChangeRequest: a change request on a trusted author's
+// own pull request. The asker and the person a note would go to are never
+// the same person (hivecommons/hive#27736), so the change request is
+// posted by the hive itself and carried by the author's relay or the
+// takeover clock, never handed to the author as their note.
+const RuleTrustedAuthorChangeRequest = "trusted-author-change-request"
+
+// trustedAuthorChangeRequestDecision is decideReturnToAuthor's rule-3 branch
+// (hivecommons/hive#27736): the change request and the rest of the fix list
+// are said in the hive's own voice, addressed to nobody, and the direction
+// is recorded for the author's relay to claim.
+func trustedAuthorChangeRequestDecision(in Input, ref string, fix []string) Decision {
+	text := strings.Join(fix, ", ") + "; the hive posts the change request itself on " + ref +
+		" and the author's relay or the takeover clock carries the work; " + in.thenMerges()
+	return Decision{
+		Verdict: VerdictDirection, Rule: RuleTrustedAuthorChangeRequest, Text: text,
+		Rationale: "a change request on a trusted author's own pull request is never addressed to its author, who is the owner the dialog asks; the hive posts the change request itself and the work is carried by the author's relay or the takeover clock (hivecommons/hive#27736)",
+		Actions:   []Action{decisionComment(text)},
+	}
+}
+
 // ReturnToAuthor is decideReturnToAuthor for callers outside the policy
 // (the 090 human-merge decider): the person's PR goes back to them with
 // the fix list and the reviewer's question; ok=false when nothing is owed.
@@ -1518,6 +1539,15 @@ func decideReturnToAuthor(in Input, ref string) (Decision, bool) {
 			return ownerQuestionDecision(ref, question), true
 		}
 		question = ""
+	}
+	if (in.TrustedAuthor || in.OwnerAuthor) && question == "" && in.changeRequestOwed() != "" {
+		// Rule 3 (hivecommons/hive#27736): the asker and the person a note
+		// would go to are never the same person. A change request on a
+		// trusted author's own pull request is never addressed to its
+		// author — the owner the dialog asks: the hive posts the change
+		// request itself, and the work is carried by the author's relay or
+		// the takeover clock.
+		return trustedAuthorChangeRequestDecision(in, ref, fix), true
 	}
 	who := "the author"
 	if a := strings.TrimSpace(in.Author); a != "" {

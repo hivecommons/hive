@@ -53,7 +53,7 @@ func TestSubmitLoginCodeTypesCodeAndSubmitsOnce(t *testing.T) {
 	}, discardLogger(), ProjectContext{ACMMLevel: 5})
 
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(_ *Manager, _ *AgentProcess) bool { return true }
+	tmuxSessionExists = func(_ *Manager, _ *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 
 	var typed []string

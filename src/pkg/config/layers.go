@@ -1,7 +1,8 @@
 package config
 
 import (
-	"log"
+	"fmt"
+	"log/slog"
 	"os"
 )
 
@@ -167,10 +168,10 @@ func mergeLayers(seed, overlay *Config, keys seedKeys) (*Config, *Provenance) {
 			// fraction of the agent roster. Say so at ERROR, naming the cause
 			// and the file, so this is diagnosable from `kubectl logs` alone
 			// rather than by inference from missing agents.
-			log.Printf("ERROR: dashboard overlay REJECTED (%s) — falling back to the "+
+			slog.Default().Error(fmt.Sprintf("ERROR: dashboard overlay REJECTED (%s) — falling back to the "+
 				"ConfigMap seed, which may omit agents, policies, data, knowledge and "+
 				"notifications. Overlay: %s. Inspect with GET /api/config/provenance.",
-				prov.OverlayRejectReason, DashboardOverlayFile)
+				prov.OverlayRejectReason, DashboardOverlayFile))
 		}
 		return seed, prov
 	}

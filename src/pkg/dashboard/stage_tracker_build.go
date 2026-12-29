@@ -424,25 +424,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		if cc := issue.ClaimContext; cc != nil && cc.MergedPR && !cc.MergedAt.IsZero() && ownershipLikelyDone(labelSet(issue.Labels)) {
 			it.verifyPending, it.verifyUnchecked = s.stageTrackerVerifyPending(qualifyRepo(issue.Repo), issue.Number, cc.MergedAt, now)
 		}
-		if issue.AuthorIsHuman {
-			it.AuthorKind, it.AuthorKindSource = authorKindHuman, authorKindSrcInfer
-		} else if strings.HasSuffix(strings.ToLower(issue.Author), botLoginSuffix) {
-			it.AuthorKind, it.AuthorKindSource = authorKindHive, authorKindSrcInfer
-		}
 		// The enumeration stamps EndUser from the customers store
 		// (github.EndUserAuthor); only an issue carries the mark.
 		it.EndUserIssue = issue.EndUser
-		it.AuthorKind, it.AuthorKindSource = stageTrackerRegistryAuthorKind(it.AuthorKind, it.AuthorKindSource, it.Author, isClankerOwner)
-		if l, ok := config.FirstOriginLabel(issue.Labels); ok {
-			it.Origin = config.OriginSourceOf(l)
-		} else {
-			for _, l := range issue.Labels {
-				if canonical, ok := config.CanonicalAgentLaneLabel(l); ok {
-					it.Origin = config.OriginSourceOf(canonical)
-					break
-				}
-			}
-		}
+		it.AuthorKind, it.AuthorKindSource = stageTrackerIssueAuthorKind(it.Author, issue.AuthorIsHuman, isClankerOwner)
+		it.Origin = stageTrackerIssueOrigin(issue.Labels)
 		stage := labelStage(issue.Labels)
 		if stage == stagelabels.None && !(ok && rec.Stage != stagelabels.None) {
 			stage = bucketStage(bucket)
