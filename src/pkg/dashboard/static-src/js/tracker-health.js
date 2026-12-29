@@ -128,7 +128,7 @@
       // Why a pull request is in progress (simple.word, stage_tracker_pr_word.go).
       // A draft's checks count stands in for "draft".
       else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word === 'draft' && /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : state.word;
-      else if (state.stage === 'Review' && (fact === 'passed' || (o.state === 'asks' && !o.unproven))) said = 'passed';
+      else if (state.stage === 'Review' && fact === 'passed') said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
       // A queued row says what stands between it and its merge, in the words
       // and the order every row uses (stageTrackerSimpleWords).

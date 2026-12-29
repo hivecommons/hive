@@ -104,9 +104,8 @@ func stageTrackerKeepUnmergeableOutOfReview(out *StageTrackerSimple, review Stag
 //
 // It then marks the row that waits for a security sign-off: the security
 // check flagged the head, or the review's security perspective handed it to a
-// person. The page draws a security icon after the chevron's words. Where the
-// review's verdict is the ask, the one rule later drops "passed"
-// (stageTrackerSetRowFromOutcome).
+// person. The page draws a security icon after the chevron's words. The last
+// word on both the wording and the icon is stageTrackerSettleReview.
 //
 // It runs last, after stageTrackerKeepRedInPR, so a head with a red check is
 // never worded "passed" or marked.
