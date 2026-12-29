@@ -254,7 +254,7 @@ func TestWithdrawPersonClaim(t *testing.T) {
 		for _, want := range []string{
 			"their draft pull request o/r#9 has not moved since 2026-12-28 12:58 UTC",
 			"That draft is where the work stands: read it before starting.",
-			"Nobody pushes to it — the next worker opens a pull request of their own.",
+			"Nobody pushes to it; the next worker opens a pull request of their own.",
 			"Comment /claim to take it again.",
 		} {
 			if !strings.Contains(posted[0], want) {

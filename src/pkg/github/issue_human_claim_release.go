@@ -71,7 +71,7 @@ type PersonClaimDraft struct {
 // own, because nobody pushes to the holder's draft.
 func PersonClaimReleasedDraftComment(login string, claimedAt time.Time, draft PersonClaimDraft) string {
 	login = strings.TrimPrefix(strings.TrimSpace(login), "@")
-	return personClaimReleasedMarker + "\n" + fmt.Sprintf("Released: the claim %s made at %s showed no recent activity, and their draft pull request %s#%d has not moved since %s. That draft is where the work stands: read it before starting. Nobody pushes to it — the next worker opens a pull request of their own. Comment /claim to take it again.",
+	return personClaimReleasedMarker + "\n" + fmt.Sprintf("Released: the claim %s made at %s showed no recent activity, and their draft pull request %s#%d has not moved since %s. That draft is where the work stands: read it before starting. Nobody pushes to it; the next worker opens a pull request of their own. Comment /claim to take it again.",
 		login, claimedAt.UTC().Format(personClaimReleasedTimeLayout), draft.Repo, draft.Number, draft.LastMoved.UTC().Format(personClaimReleasedTimeLayout))
 }
 
