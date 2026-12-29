@@ -3586,7 +3586,8 @@ evaluation), the self-authored sweep (App, trusted bots, branch promotion),
 the queued (merger-approved) sweep, the trusted-author tier, the serialized
 lane's final authorize for the exact head, the GitHub native merge queue
 enqueue (it follows the same gates), the merge-request relay for every author,
-and the Prow self-satisfy pass before it applies `lgtm` + `approved`. The gate
+the Prow self-satisfy pass before it applies `lgtm` + `approved`, and the
+`lgtm` restore pass before it re-applies a label machinery consumed. The gate
 (`pkg/github/automerge/automerge_ci_awareness.go`) holds the merge when:
 
 | Reason | When |
