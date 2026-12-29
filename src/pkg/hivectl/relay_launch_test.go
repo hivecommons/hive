@@ -1161,6 +1161,80 @@ func TestLaunchRelayContainerNameConflictLeavesExistingContainer(t *testing.T) {
 	}
 }
 
+// #28179: a start right after a stop finds the previous container still being
+// removed, and the runtime refuses `run` under a name that is still taken.
+func TestLaunchRelayContainerWaitsForThePreviousContainersName(t *testing.T) {
+	const name = "hive-contributor-acme-relay"
+	for _, tt := range []struct {
+		name       string
+		status     string
+		goneAfter  int // inspects until the runtime removes it; 0 = never
+		wait       time.Duration
+		wantErr    bool
+		wantRemove bool
+	}{
+		{name: "removal in progress", status: "removing", goneAfter: 3, wait: 10 * time.Second},
+		{name: "stopped leftover", status: "exited", wait: 20 * time.Millisecond, wantRemove: true},
+		{name: "still running", status: "running", wait: 20 * time.Millisecond, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newRelayLaunchHarness(t, "codex")
+			prevWait, prevPoll, prevRun := relayContainerNameWait, relayContainerNamePoll, relayRuntimeRunCommand
+			relayContainerNameWait, relayContainerNamePoll = tt.wait, time.Millisecond
+			t.Cleanup(func() {
+				relayContainerNameWait, relayContainerNamePoll, relayRuntimeRunCommand = prevWait, prevPoll, prevRun
+			})
+			taken, inspects := true, 0
+			var plainRemoves []string
+			relayRuntimeRunCommand = func(ctx context.Context, env []string, stdout, stderr io.Writer, argv ...string) error {
+				switch {
+				case len(argv) > 2 && argv[1] == "container" && argv[2] == "inspect":
+					inspects++
+					if inspects == tt.goneAfter {
+						taken = false
+					}
+					if !taken {
+						return errors.New("no such container")
+					}
+					_, _ = io.WriteString(stdout, tt.status+"\n")
+					return nil
+				case len(argv) == 3 && argv[1] == "rm":
+					plainRemoves = append(plainRemoves, argv[2])
+					taken = false
+					return nil
+				case len(argv) > 2 && argv[1] == "run" && argv[2] == "-d" && taken:
+					return errors.New("container name already in use")
+				}
+				return prevRun(ctx, env, stdout, stderr, argv...)
+			}
+
+			err := h.launch(t)
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), name+" is still taken") {
+					t.Fatalf("launch error = %v, want the taken name explained", err)
+				}
+				if calls := h.fake.find("rm"); len(calls) != 0 || len(plainRemoves) != 0 {
+					t.Fatalf("a running container was removed: %v %v", calls, plainRemoves)
+				}
+				if left := h.stageDirs(t); len(left) != 0 {
+					t.Errorf("failed start leaked staging dirs: %v", left)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("launch error = %v", err)
+			}
+			want := ""
+			if tt.wantRemove {
+				want = name
+			}
+			if got := strings.Join(plainRemoves, " "); got != want {
+				t.Errorf("removed %q before starting, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestLaunchRelayContainerKeepsTheContainerWhenAsked(t *testing.T) {
 	h := newRelayLaunchHarness(t, "codex")
 	h.fake.runningPerRuntime["podman"] = []string{"false"}

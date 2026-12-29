@@ -757,6 +757,10 @@ type Record struct {
 	// its head changes. omitempty, so a PR never lent persists exactly the
 	// bytes it did before.
 	LentPushRefusedHead string `json:"lent_push_refused_head,omitempty"`
+	// LentPushWorkflows is a worker's report that the fix for one head
+	// changes a workflow file, which a lent key cannot push
+	// (SetLentPushWorkflows, hivecommons/hive#28151). omitzero, as above.
+	LentPushWorkflows LentPushWorkflows `json:"lent_push_workflows,omitzero"`
 	// AuthorDirection is the hub's budget for handing a recorded author
 	// direction to the author's relay while the PR is parked at
 	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is

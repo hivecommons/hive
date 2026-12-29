@@ -25,10 +25,15 @@ It provides:
   The same `release` label caveat applies to the `PrometheusRule` via
   `ruleSelectorNilUsesHelmValues`.
 - **kube-state-metrics** (bundled with `kube-prometheus-stack`) for the six
-  `hive-unattended-jobs` alerts below: they read the standard
-  `kube_job_status_failed` and `kube_cronjob_status_last_successful_time`
-  series rather than Hive's own `/metrics`. Without kube-state-metrics those
-  six alerts simply never fire; the four `hive` group alerts are unaffected.
+  `hive-unattended-jobs` alerts and `HiveClankerAutoscalerRestarting` below:
+  they read standard `kube_job_status_failed`,
+  `kube_cronjob_status_last_successful_time` and
+  `kube_pod_container_status_restarts_total` series rather than Hive's own
+  `/metrics`. Without kube-state-metrics those seven alerts simply never fire;
+  the four `hive` group alerts are unaffected.
+  `HiveClankerAutoscalerRestarting` additionally needs the
+  [clanker autoscaler](../../../../docs/clanker-autoscaler.md) running in
+  `hive-clankers` on the same cluster as this Prometheus.
   The two `HiveCephUsageReport*` alerts additionally need the
   `ceph-usage-report` CronJob (applied separately via
   `src/deploy/vllm-d/ceph-usage-report`, by default to the storage cluster)
@@ -89,11 +94,12 @@ a token, Hive fails closed and returns HTTP 403 Forbidden to any scraper.
 
 ## Alerts
 
-The component ships a `PrometheusRule` (`prometheusrule.yaml`) with ten alerts
-in two groups. The `hive` group uses only series Hive exports today; the
-`hive-unattended-jobs` group (#26069) uses standard kube-state-metrics series to
-turn the failed Jobs of the unattended CronJobs into alerts (see Prerequisites
-above). Each alert carries `summary`, `description` and a `runbook_url` pointing
+The component ships a `PrometheusRule` (`prometheusrule.yaml`) with eleven
+alerts in three groups. The `hive` group uses only series Hive exports today;
+the `hive-unattended-jobs` group (#26069) uses standard kube-state-metrics
+series to turn the failed Jobs of the unattended CronJobs into alerts, and the
+`hive-clanker-autoscaler` group (#28189) uses them to report autoscaler
+restarts (see Prerequisites above). Each alert carries `summary`, `description` and a `runbook_url` pointing
 at the matching section below.
 
 | Alert | Fires when | Severity |
@@ -108,6 +114,7 @@ at the matching section below.
 | `HiveSurgeryWatchdogStale` | `hive-surgery-watchdog` last succeeded more than 30m ago | warning |
 | `HiveCephUsageReportJobFailed` | a `ceph-usage-report-*` Job failed in the last hour | warning |
 | `HiveCephUsageReportStale` | `ceph-usage-report` last succeeded more than 26h ago | warning |
+| `HiveClankerAutoscalerRestarting` | the `clanker-autoscaler` container restarted in the last 15m | warning |
 
 `HiveMetricsDown` assumes the scrape `job` label is `hive`. The Prometheus
 Operator sets `job` from the Service name, which is `hive` in this repository's
@@ -265,6 +272,20 @@ report is in the `ceph-usage-report` ConfigMap (`summary.txt`, `report.json`).
 It only fires when the report CronJob runs on the same cluster as this
 Prometheus (see Prerequisites).
 
+### HiveClankerAutoscalerRestarting
+
+The [clanker autoscaler](../../../../docs/clanker-autoscaler.md) container
+restarted in the last 15 minutes. Either its scaling loop hung and the
+`livenessProbe` killed it, or the process died. While it is not completing
+rounds, the `clanker-<role>` replica counts do not follow demand. Check the
+pod's events (a failed probe logs `LIVENESS FAILED`) and the previous
+container's log:
+
+```bash
+kubectl -n hive-clankers describe pod -l clanker-role=autoscaler
+kubectl -n hive-clankers logs deployment/clanker-autoscaler --previous
+```
+
 ### Validating the rules
 
 `promtool` reads plain rule files, not the `PrometheusRule` resource.
@@ -282,7 +303,9 @@ freshness threshold for `HiveBackupStale` / `HiveSurgeryWatchdogStale` /
 `HiveCephUsageReportStale`, leave a Deployment at 0 replicas with no recorded
 target for `HiveSurgeryWatchdogJobFailed`, and break the report's Ceph
 credentials for `HiveCephUsageReportJobFailed` (the report CronJob must be
-applied to the same cluster).
+applied to the same cluster). For `HiveClankerAutoscalerRestarting`, set
+`HIVE_URL` to an empty value in `clanker-autoscaler-config` and restart the
+Deployment, so the autoscaler crash-loops.
 
 ## Grafana dashboard
 

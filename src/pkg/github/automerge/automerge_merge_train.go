@@ -1259,7 +1259,10 @@ func (c *Engine) noteMergeTrainOutcome(lane, owner, repo string, number int, sha
 	m := c.memory()
 	m.mergeTrainVerdictsMu.Lock()
 	defer m.mergeTrainVerdictsMu.Unlock()
-	if (!v.humanMerge && !v.blocked && !v.landable && v.readiness == mergeTrainReadinessUnknown) || strings.TrimSpace(sha) == "" {
+	// A head left to the contributor lane is remembered: it rides that lane's
+	// trains and queue entry, not this one's (leftToContributorLane).
+	says := v.humanMerge || v.blocked || v.landable || v.readiness != mergeTrainReadinessUnknown || reason == trustedAuthorReasonLeftToContributor
+	if !says || strings.TrimSpace(sha) == "" {
 		delete(m.mergeTrainVerdicts, key)
 		return
 	}

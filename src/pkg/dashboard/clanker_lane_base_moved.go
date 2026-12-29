@@ -97,7 +97,7 @@ func (s *Server) baseMergeOffered(claims *clankerLaneClaimStore, repo string, nu
 		})
 		return baseMergeOffer{}, false
 	}
-	if slices.ContainsFunc(pr.FailingChecks, func(name string) bool { return tip.Red[name] }) {
+	if slices.ContainsFunc(pr.WithoutNeedsHumanRed().FailingChecks, func(name string) bool { return tip.Red[name] }) {
 		return baseMergeOffer{}, false // the merge would only bring the same red in
 	}
 	if !s.contributeHub.Presence(context.Background(), pr.Author).Online {
