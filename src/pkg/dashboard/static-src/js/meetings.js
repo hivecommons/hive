@@ -209,7 +209,7 @@
       const open = _meetingsOpen && _meetingsOpen.id === m.id;
       const request = m.state === 'requested' && m.requested_by;
       if (request) {
-        return '<div class="meetings-row" data-state="requested"><div class="meetings-row-main"><div class="meetings-row-head">' +
+        return '<div class="meetings-row" data-state="requested">' + meetingsSelectBoxHtml(m) + '<div class="meetings-row-main"><div class="meetings-row-head">' +
           '<span class="meetings-row-title">' + escapeHtml((m.requested_by.name || m.requested_by.id || 'someone') + ' asked hive into ' + meetingsLabel(m)) + '</span>' +
           '<span class="kc-pill" data-status="syncing">join request</span></div>' + meetingsReasonHtml(m) + '</div>' +
           '<div class="meetings-row-actions">' +
@@ -225,7 +225,7 @@
       const meta = [MEETINGS_PLATFORM_LABELS[m.platform] || m.platform || '', when].filter(Boolean).join(' · ');
       const pid = 'meetings-details-' + String(m.id).replace(/[^A-Za-z0-9_-]/g, '_');
       return '<div class="meetings-item" data-meeting-item="' + escapeHtml(m.id) + '">' +
-        '<div class="meetings-row' + (open ? ' is-open' : '') + '" data-state="' + escapeHtml(state) + '">' +
+        '<div class="meetings-row' + (open ? ' is-open' : '') + '" data-state="' + escapeHtml(state) + '">' + meetingsSelectBoxHtml(m) +
         rowChevronHtml('meetingsToggle', m.id, open, 'details of ' + meetingsLabel(m), pid) +
         '<div class="meetings-row-main"><div class="meetings-row-head" data-action="meetingsToggle" data-arg0="' + escapeHtml(m.id) + '">' +
         '<span class="meetings-row-title" title="' + escapeHtml(m.url || '') + '">' + escapeHtml(meetingsLabel(m)) + '</span>' +
@@ -271,16 +271,40 @@
     function meetingsDeleteButtonHtml(m) {
       if (!meetingsCanDelete(m, window._hiveRole)) return '';
       return '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="meetingsDelete" data-arg0="' + escapeHtml(m.id) + '"' +
-        ' title="Delete this meeting, its transcript and its Vexa data; facts and drafts already made from it stay">🗑 Delete</button>';
+        ' title="Asks first, and says what goes and what stays">🗑 Delete</button>';
     }
 
-    // meetingsDeleteText is the in-page confirm text for one meeting.
-    function meetingsDeleteText(m) {
-      if (m && m.state === 'requested') {
-        return 'This declines the join request and removes it. It cannot be undone.';
+    // What a delete removes and what it leaves, as pkg/meetings/delete.go does
+    // it: the meeting's directory on this hive (record, transcript, notes,
+    // live state with the budget meter), which the Inbox item is read from,
+    // then the copy in Vexa, then the Calendar entry made only for it. The
+    // follow-up queue, Knowledge and what was routed elsewhere are other
+    // files and stay. Hive never stores a meeting's audio.
+    const MEETINGS_DELETE_NAMES_MAX = 5;
+    function meetingsIsRequest(m) { return !!m && m.state === 'requested'; }
+    function meetingsCountText(list) {
+      const r = list.filter(meetingsIsRequest).length, n = list.length - r;
+      return [n ? n + ' meeting' + (n === 1 ? '' : 's') : '', r ? r + ' join request' + (r === 1 ? '' : 's') : ''].filter(Boolean).join(' and ');
+    }
+    function meetingsDeleteTitle(list) {
+      if (list.length === 1) return meetingsIsRequest(list[0]) ? 'Delete this join request?' : 'Delete this meeting?';
+      return 'Delete ' + meetingsCountText(list) + '?';
+    }
+    function meetingsDeleteText(list) {
+      const real = list.filter(m => !meetingsIsRequest(m)), one = real.length === 1;
+      const names = list.slice(0, MEETINGS_DELETE_NAMES_MAX).map(meetingsLabel).join(', ') + (list.length > MEETINGS_DELETE_NAMES_MAX ? ' and ' + (list.length - MEETINGS_DELETE_NAMES_MAX) + ' more' : '');
+      const parts = [names];
+      if (real.length) {
+        parts.push('Removed for good: ' + (one ? 'the meeting record, its transcript, notes, budget meter and Inbox item' : 'the meeting records, their transcripts, notes, budget meters and Inbox items') +
+          ' on this hive, the copy in the meeting service (Vexa), and ' + (one ? 'its Calendar entry if it has no other occurrences.' : 'Calendar entries that existed only for them.'));
+        parts.push('Kept: Knowledge facts, drafts and follow-ups already made from ' + (one ? 'it' : 'them') + '. Hive stores no audio of a meeting.');
       }
-      return 'This deletes the meeting record, its transcript, notes and live state on this hive, its data in Vexa, and its Calendar entry if it has no other occurrences. ' +
-        'Knowledge facts and drafts already made from it are not touched. It cannot be undone.';
+      if (real.length < list.length) parts.push(list.length - real.length === 1 ? 'The join request is declined and removed.' : 'The join requests are declined and removed.');
+      parts.push('This cannot be undone.');
+      return parts.join('\n\n');
+    }
+    function meetingsUpstreamText(n) {
+      return n ? '; Vexa did not confirm ' + n + ' erase' + (n === 1 ? '' : 's') : '';
     }
 
     // meetingsFinished lists the meetings "Clear finished" deletes: final
@@ -294,9 +318,8 @@
       });
     }
 
-    function meetingsClearFinishedText(n) {
-      return 'This deletes ' + n + ' finished meeting' + (n === 1 ? '' : 's') + ' (ended, failed, blocked or declined): their records, transcripts, notes and live state on this hive, their data in Vexa, and Calendar entries that existed only for them. ' +
-        'Live meetings and pending join requests stay. Knowledge facts and drafts already made from them are not touched. It cannot be undone.';
+    function meetingsClearFinishedText(list) {
+      return meetingsDeleteText(list) + '\n\nLive meetings and join requests stay.';
     }
 
     function meetingsAfterDelete(ids) {
@@ -308,14 +331,12 @@
     async function meetingsDelete(id) {
       const m = (_meetingsList || []).find(x => x && x.id === id);
       if (!m) return;
-      const ok = await hiveConfirm({ title: m.state === 'requested' ? 'Delete this join request?' : 'Delete this meeting?', message: meetingsDeleteText(m), confirmLabel: 'Delete', danger: true });
+      const ok = await hiveConfirm({ title: meetingsDeleteTitle([m]), message: meetingsDeleteText([m]), confirmLabel: 'Delete', danger: true });
       if (!ok) return;
       try {
-        const r = await fetch('/api/meetings/' + encodeURIComponent(id), { method: 'DELETE' });
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        const data = await meetingsDeleteCall(id);
         if (data.upstream_error) showToast('Meeting deleted here; Vexa did not confirm its copy was erased: ' + data.upstream_error, 'warning');
-        else showToast('Meeting deleted', 'success');
+        else showToast(meetingsIsRequest(m) ? 'Join request deleted' : 'Meeting deleted', 'success');
         meetingsAfterDelete([id]);
       } catch (e) {
         showToast('Could not delete the meeting: ' + e.message, 'error');
@@ -327,13 +348,14 @@
       const now = new Date();
       const finished = meetingsFinished(_meetingsList, now);
       if (!finished.length) return;
-      const ok = await hiveConfirm({ title: 'Clear finished meetings?', message: meetingsClearFinishedText(finished.length), confirmLabel: 'Delete ' + finished.length, danger: true });
+      const ok = await hiveConfirm({ title: 'Delete ' + meetingsCountText(finished) + '?', message: meetingsClearFinishedText(finished), confirmLabel: 'Delete ' + finished.length, danger: true });
       if (!ok) return;
       try {
         const data = await meetingsPost('/api/meetings/clear-finished', { before: now.toISOString() });
         const deleted = data.deleted || [];
         const upstream = deleted.filter(d => d && d.upstream_error).length;
-        showToast('Deleted ' + deleted.length + ' meeting' + (deleted.length === 1 ? '' : 's') + (upstream ? '; Vexa did not confirm ' + upstream + ' erase' + (upstream === 1 ? '' : 's') : ''), upstream ? 'warning' : 'success');
+        const gone = new Set(deleted.map(d => d.id)), left = finished.filter(x => !gone.has(x.id));
+        showToast('Deleted ' + deleted.length + ' meeting' + (deleted.length === 1 ? '' : 's') + meetingsUpstreamText(upstream) + (left.length ? '. Not deleted: ' + left.map(meetingsLabel).join(', ') : ''), left.length ? 'error' : upstream ? 'warning' : 'success');
         meetingsAfterDelete(deleted.map(d => d.id));
       } catch (e) {
         showToast('Could not clear finished meetings: ' + e.message, 'error');
@@ -358,8 +380,12 @@
           ' title="Delete every finished meeting after one confirm">🗑 Clear finished (' + finished.length + ')</button></div>';
       }
       html += meetingsTrustedHtml();
+      html += meetingsSelectBarHtml();
       html += '<div class="meetings-list">' + (list.length ? list.map(meetingsRowHtml).join('') : (_meetingsError ? '' : '<p class="empty-dashed">No meetings yet.</p>')) + '</div>';
+      const refocus = meetingsSelectKeepFocus(host);
       host.innerHTML = html;
+      meetingsSelectSync(host);
+      refocus();
       // The open meeting's draft panel is a sibling of the live panel; fill
       // it from the shared renderer on every list render.
       if (typeof renderMeetingDrafts === 'function') renderMeetingDrafts();
@@ -425,6 +451,9 @@
     }
 
     async function meetingsUntrust(platform, uid) {
+      const t = (_meetingsTrusted || []).find(x => x && x.platform === platform && String(x.id) === String(uid)) || { id: uid };
+      const who = (t.name || 'unnamed') + ' (Discord id ' + t.id + ')';
+      if (!await hiveConfirm({ title: 'Remove from always approved?', message: who + '\n\nHive stops joining at once when this person asks. Their next request waits for you to approve it. Meetings hive is in now are not affected.\n\nTo add them back, press Always approve this person on a later request.', confirmLabel: 'Remove', danger: true })) return;
       try {
         const r = await fetch('/api/meetings/trusted/' + encodeURIComponent(platform) + '/' + encodeURIComponent(uid), { method: 'DELETE' });
         if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || ('HTTP ' + r.status)); }

@@ -22,8 +22,9 @@ import (
 // owns the relay's launcher for the whole run, the way the foreground
 // `just contribute-hive` process owns it today: the launcher's staging dirs,
 // credential sync-back and container cleanup all run under it, and it exits
-// only when the launcher has. It records itself in the instance directory so
-// `relay stop` can wait for it and `relay status` can tell when it died.
+// only when the launcher has (after a stop, its whole process group). It
+// records itself in the instance directory so `relay stop` can wait for it and
+// `relay status` can tell when it died.
 
 const (
 	relaySupervisorFileName = "relay-supervisor.json"
@@ -292,7 +293,10 @@ func withSupervisor(ctx context.Context, status RelayStatusV1, instance *Profile
 // exits. While it runs, the instance directory records this process and the
 // launcher; a signal on stop is passed to the launcher's whole process group,
 // so the launcher's own cleanup (stopping the container, deleting its staging
-// dirs, syncing credentials back) runs before the supervisor exits.
+// dirs, syncing credentials back) runs before the supervisor exits. After a
+// signal it waits for that whole group, not only the launcher process: `just`
+// dies of SIGTERM at once while its recipe is still removing the container
+// (#28179).
 func SuperviseRelay(ctx context.Context, instance *ProfileStore, launcher *exec.Cmd, stop <-chan os.Signal) error {
 	// Claim the instance before launching anything: the lock makes a second
 	// supervisor fail here deterministically instead of racing the record.
@@ -332,16 +336,35 @@ func SuperviseRelay(ctx context.Context, instance *ProfileStore, launcher *exec.
 	defer removeRelaySupervisor(instance, self)
 	done := make(chan error, 1)
 	go func() { done <- launcher.Wait() }()
+	signalled := false
 	for {
 		select {
 		case err := <-done:
+			if signalled {
+				waitLauncherGroupExit(ctx, launcher.Process.Pid)
+			}
 			return err
 		case sig := <-stop:
 			s, ok := sig.(syscall.Signal)
 			if !ok {
 				s = syscall.SIGTERM
 			}
+			signalled = true
 			_ = syscall.Kill(-launcher.Process.Pid, s)
+		}
+	}
+}
+
+// waitLauncherGroupExit waits until no process is left in the launcher's
+// process group, for at most relaySupervisorGrace; `relay stop` kills the
+// group when its own grace, which started earlier, runs out.
+func waitLauncherGroupExit(ctx context.Context, pgid int) {
+	deadline := time.Now().Add(relaySupervisorGrace)
+	for syscall.Kill(-pgid, 0) == nil && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(relayStopPoll):
 		}
 	}
 }

@@ -72,7 +72,7 @@ With `auto_merge.ci_rerun` on, a `no_work_needed` report on a red head does not 
 A `no_work_needed` report on a red head used to stand until somebody re-ran CI by hand, because the hive's App may not start a re-run. Merging the base in starts CI again and brings in what was fixed there. So once the base branch has a new commit after the report, the head is offered again for one job: *Base merge only* ([#27998](https://github.com/hivecommons/hive/issues/27998)).
 
 - **Only the author's own relay is offered it.** Every other worker still finds the head withheld. With no relay of the author online nothing is offered here: the takeover clock runs as before, and the hive's copy is on a branch of its own.
-- It is not offered while a check that is red on the pull request is red on the base too.
+- It is not offered while a check that is red on the pull request is red on the base too. The one exception is a `native-queue-policy` red only because the pull request wears `needs-human`: that label alone keeps the check red, also on the base, and the offer is made anyway when the check's own message says the pull request is held by that label and no other ([#28170](https://github.com/hivecommons/hive/issues/28170)). Red for any other reason it still counts.
 - One report earns one offer, open for `governor.labels.stage.contributor_grace_online` (default 2h) and handed out at most twice. A pull request gets at most 3 offers in 24 hours, so a check that keeps failing asks you.
 - The hive learns of the new base commit from its base refresh pass, which runs at most every 5 minutes.
 
@@ -162,7 +162,7 @@ Each time the hive starts offering a parked head this way it logs one line: `par
 
 ## What still keeps an item back
 
-- **The push credential.** A worker needs push access, its own or a key lent by `hub.contribute_fix_lent_push`. Nobody is handed an outside contributor's fork; the hive's adoption carries those.
+- **The push credential.** A worker needs push access, its own or a key lent by `hub.contribute_fix_lent_push`. Nobody is handed an outside contributor's fork; the hive's adoption carries those. A lent key cannot push a workflow file: when the lent worker says its fix changes one and no connected worker can push it with its own login, the owner is asked with that reason ([#28151](https://github.com/hivecommons/hive/issues/28151)).
 - **Work the hive itself has in hand:** its fixer on the head, a rebase it was handed, or a maintainer's rebase-then-merge.
 - **A decision for the owner.** An issue with two pull requests closed without merging, or two merged ones that were not marked as covering part of it (`issue_churn`), asks the owner to close it or give it back. `hive: churn-triaged` or a decision gives it back.
 - **A finished issue.** On a partly done issue, `hive/likely-done`, `hive/already-done`, `hive/covered-by-pr` or `hive/verify-close` asks the owner to close it, unless a direction was given after the last merge.

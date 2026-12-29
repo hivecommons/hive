@@ -6661,6 +6661,7 @@
     .meetings-item { display: flex; flex-direction: column; min-width: 0; }
     .meetings-row.is-open { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
     .meetings-row > .row-chevron { margin-top: var(--sp-1); }
+    @media (pointer: coarse) { .meetings-panel .ham-sel { width: var(--tap-target-touch); height: var(--tap-target-touch); } }
     .meetings-row-head[data-action] { cursor: pointer; }
     .meetings-details { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; padding: var(--sp-5) var(--sp-5) var(--sp-6); border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border)); border-top: 0; border-radius: 0 0 var(--r) var(--r); background: var(--bg); font-size: var(--fs-xs); }
     .meetings-details > div { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; }
@@ -8668,6 +8669,7 @@ body.onboarding-gate-open .onboarding-gate-optional {
   background: var(--panel, var(--surface-1));
   font-size: var(--fs-sm);
 }
+.hive-description-prompt button { float: right; }
 .hive-description-prompt a {
   color: var(--accent);
   font-weight: 600;
@@ -11665,6 +11667,7 @@ function sectionSizeMigrateLegacy() {
     <div id="release-status" class="release-status" hidden></div>
     <div id="planning-intro" hidden></div>
     <p id="hive-description-reminder" class="hive-description-prompt" hidden>
+      <button type="button" data-ux-tier="beginner" class="hv-btn btn-icon btn-sm" data-action="dismissHiveDescriptionReminder" aria-label="Dismiss" title="Dismiss. The description stays in Settings, General.">✕</button>
       <a href="#settings/project.description">Describe this hive for contributors</a>
       <span>Add one line to help people decide whether to contribute to your hive.</span>
     </p>
@@ -75207,7 +75210,7 @@ function burnAreaChart() {
       const open = _meetingsOpen && _meetingsOpen.id === m.id;
       const request = m.state === 'requested' && m.requested_by;
       if (request) {
-        return '<div class="meetings-row" data-state="requested"><div class="meetings-row-main"><div class="meetings-row-head">' +
+        return '<div class="meetings-row" data-state="requested">' + meetingsSelectBoxHtml(m) + '<div class="meetings-row-main"><div class="meetings-row-head">' +
           '<span class="meetings-row-title">' + escapeHtml((m.requested_by.name || m.requested_by.id || 'someone') + ' asked hive into ' + meetingsLabel(m)) + '</span>' +
           '<span class="kc-pill" data-status="syncing">join request</span></div>' + meetingsReasonHtml(m) + '</div>' +
           '<div class="meetings-row-actions">' +
@@ -75223,7 +75226,7 @@ function burnAreaChart() {
       const meta = [MEETINGS_PLATFORM_LABELS[m.platform] || m.platform || '', when].filter(Boolean).join(' · ');
       const pid = 'meetings-details-' + String(m.id).replace(/[^A-Za-z0-9_-]/g, '_');
       return '<div class="meetings-item" data-meeting-item="' + escapeHtml(m.id) + '">' +
-        '<div class="meetings-row' + (open ? ' is-open' : '') + '" data-state="' + escapeHtml(state) + '">' +
+        '<div class="meetings-row' + (open ? ' is-open' : '') + '" data-state="' + escapeHtml(state) + '">' + meetingsSelectBoxHtml(m) +
         rowChevronHtml('meetingsToggle', m.id, open, 'details of ' + meetingsLabel(m), pid) +
         '<div class="meetings-row-main"><div class="meetings-row-head" data-action="meetingsToggle" data-arg0="' + escapeHtml(m.id) + '">' +
         '<span class="meetings-row-title" title="' + escapeHtml(m.url || '') + '">' + escapeHtml(meetingsLabel(m)) + '</span>' +
@@ -75269,16 +75272,40 @@ function burnAreaChart() {
     function meetingsDeleteButtonHtml(m) {
       if (!meetingsCanDelete(m, window._hiveRole)) return '';
       return '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="meetingsDelete" data-arg0="' + escapeHtml(m.id) + '"' +
-        ' title="Delete this meeting, its transcript and its Vexa data; facts and drafts already made from it stay">🗑 Delete</button>';
+        ' title="Asks first, and says what goes and what stays">🗑 Delete</button>';
     }
 
-    // meetingsDeleteText is the in-page confirm text for one meeting.
-    function meetingsDeleteText(m) {
-      if (m && m.state === 'requested') {
-        return 'This declines the join request and removes it. It cannot be undone.';
+    // What a delete removes and what it leaves, as pkg/meetings/delete.go does
+    // it: the meeting's directory on this hive (record, transcript, notes,
+    // live state with the budget meter), which the Inbox item is read from,
+    // then the copy in Vexa, then the Calendar entry made only for it. The
+    // follow-up queue, Knowledge and what was routed elsewhere are other
+    // files and stay. Hive never stores a meeting's audio.
+    const MEETINGS_DELETE_NAMES_MAX = 5;
+    function meetingsIsRequest(m) { return !!m && m.state === 'requested'; }
+    function meetingsCountText(list) {
+      const r = list.filter(meetingsIsRequest).length, n = list.length - r;
+      return [n ? n + ' meeting' + (n === 1 ? '' : 's') : '', r ? r + ' join request' + (r === 1 ? '' : 's') : ''].filter(Boolean).join(' and ');
+    }
+    function meetingsDeleteTitle(list) {
+      if (list.length === 1) return meetingsIsRequest(list[0]) ? 'Delete this join request?' : 'Delete this meeting?';
+      return 'Delete ' + meetingsCountText(list) + '?';
+    }
+    function meetingsDeleteText(list) {
+      const real = list.filter(m => !meetingsIsRequest(m)), one = real.length === 1;
+      const names = list.slice(0, MEETINGS_DELETE_NAMES_MAX).map(meetingsLabel).join(', ') + (list.length > MEETINGS_DELETE_NAMES_MAX ? ' and ' + (list.length - MEETINGS_DELETE_NAMES_MAX) + ' more' : '');
+      const parts = [names];
+      if (real.length) {
+        parts.push('Removed for good: ' + (one ? 'the meeting record, its transcript, notes, budget meter and Inbox item' : 'the meeting records, their transcripts, notes, budget meters and Inbox items') +
+          ' on this hive, the copy in the meeting service (Vexa), and ' + (one ? 'its Calendar entry if it has no other occurrences.' : 'Calendar entries that existed only for them.'));
+        parts.push('Kept: Knowledge facts, drafts and follow-ups already made from ' + (one ? 'it' : 'them') + '. Hive stores no audio of a meeting.');
       }
-      return 'This deletes the meeting record, its transcript, notes and live state on this hive, its data in Vexa, and its Calendar entry if it has no other occurrences. ' +
-        'Knowledge facts and drafts already made from it are not touched. It cannot be undone.';
+      if (real.length < list.length) parts.push(list.length - real.length === 1 ? 'The join request is declined and removed.' : 'The join requests are declined and removed.');
+      parts.push('This cannot be undone.');
+      return parts.join('\n\n');
+    }
+    function meetingsUpstreamText(n) {
+      return n ? '; Vexa did not confirm ' + n + ' erase' + (n === 1 ? '' : 's') : '';
     }
 
     // meetingsFinished lists the meetings "Clear finished" deletes: final
@@ -75292,9 +75319,8 @@ function burnAreaChart() {
       });
     }
 
-    function meetingsClearFinishedText(n) {
-      return 'This deletes ' + n + ' finished meeting' + (n === 1 ? '' : 's') + ' (ended, failed, blocked or declined): their records, transcripts, notes and live state on this hive, their data in Vexa, and Calendar entries that existed only for them. ' +
-        'Live meetings and pending join requests stay. Knowledge facts and drafts already made from them are not touched. It cannot be undone.';
+    function meetingsClearFinishedText(list) {
+      return meetingsDeleteText(list) + '\n\nLive meetings and join requests stay.';
     }
 
     function meetingsAfterDelete(ids) {
@@ -75306,14 +75332,12 @@ function burnAreaChart() {
     async function meetingsDelete(id) {
       const m = (_meetingsList || []).find(x => x && x.id === id);
       if (!m) return;
-      const ok = await hiveConfirm({ title: m.state === 'requested' ? 'Delete this join request?' : 'Delete this meeting?', message: meetingsDeleteText(m), confirmLabel: 'Delete', danger: true });
+      const ok = await hiveConfirm({ title: meetingsDeleteTitle([m]), message: meetingsDeleteText([m]), confirmLabel: 'Delete', danger: true });
       if (!ok) return;
       try {
-        const r = await fetch('/api/meetings/' + encodeURIComponent(id), { method: 'DELETE' });
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        const data = await meetingsDeleteCall(id);
         if (data.upstream_error) showToast('Meeting deleted here; Vexa did not confirm its copy was erased: ' + data.upstream_error, 'warning');
-        else showToast('Meeting deleted', 'success');
+        else showToast(meetingsIsRequest(m) ? 'Join request deleted' : 'Meeting deleted', 'success');
         meetingsAfterDelete([id]);
       } catch (e) {
         showToast('Could not delete the meeting: ' + e.message, 'error');
@@ -75325,13 +75349,14 @@ function burnAreaChart() {
       const now = new Date();
       const finished = meetingsFinished(_meetingsList, now);
       if (!finished.length) return;
-      const ok = await hiveConfirm({ title: 'Clear finished meetings?', message: meetingsClearFinishedText(finished.length), confirmLabel: 'Delete ' + finished.length, danger: true });
+      const ok = await hiveConfirm({ title: 'Delete ' + meetingsCountText(finished) + '?', message: meetingsClearFinishedText(finished), confirmLabel: 'Delete ' + finished.length, danger: true });
       if (!ok) return;
       try {
         const data = await meetingsPost('/api/meetings/clear-finished', { before: now.toISOString() });
         const deleted = data.deleted || [];
         const upstream = deleted.filter(d => d && d.upstream_error).length;
-        showToast('Deleted ' + deleted.length + ' meeting' + (deleted.length === 1 ? '' : 's') + (upstream ? '; Vexa did not confirm ' + upstream + ' erase' + (upstream === 1 ? '' : 's') : ''), upstream ? 'warning' : 'success');
+        const gone = new Set(deleted.map(d => d.id)), left = finished.filter(x => !gone.has(x.id));
+        showToast('Deleted ' + deleted.length + ' meeting' + (deleted.length === 1 ? '' : 's') + meetingsUpstreamText(upstream) + (left.length ? '. Not deleted: ' + left.map(meetingsLabel).join(', ') : ''), left.length ? 'error' : upstream ? 'warning' : 'success');
         meetingsAfterDelete(deleted.map(d => d.id));
       } catch (e) {
         showToast('Could not clear finished meetings: ' + e.message, 'error');
@@ -75356,8 +75381,12 @@ function burnAreaChart() {
           ' title="Delete every finished meeting after one confirm">🗑 Clear finished (' + finished.length + ')</button></div>';
       }
       html += meetingsTrustedHtml();
+      html += meetingsSelectBarHtml();
       html += '<div class="meetings-list">' + (list.length ? list.map(meetingsRowHtml).join('') : (_meetingsError ? '' : '<p class="empty-dashed">No meetings yet.</p>')) + '</div>';
+      const refocus = meetingsSelectKeepFocus(host);
       host.innerHTML = html;
+      meetingsSelectSync(host);
+      refocus();
       // The open meeting's draft panel is a sibling of the live panel; fill
       // it from the shared renderer on every list render.
       if (typeof renderMeetingDrafts === 'function') renderMeetingDrafts();
@@ -75423,6 +75452,9 @@ function burnAreaChart() {
     }
 
     async function meetingsUntrust(platform, uid) {
+      const t = (_meetingsTrusted || []).find(x => x && x.platform === platform && String(x.id) === String(uid)) || { id: uid };
+      const who = (t.name || 'unnamed') + ' (Discord id ' + t.id + ')';
+      if (!await hiveConfirm({ title: 'Remove from always approved?', message: who + '\n\nHive stops joining at once when this person asks. Their next request waits for you to approve it. Meetings hive is in now are not affected.\n\nTo add them back, press Always approve this person on a later request.', confirmLabel: 'Remove', danger: true })) return;
       try {
         const r = await fetch('/api/meetings/trusted/' + encodeURIComponent(platform) + '/' + encodeURIComponent(uid), { method: 'DELETE' });
         if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || ('HTTP ' + r.status)); }
@@ -75903,6 +75935,128 @@ function burnAreaChart() {
         _meetingsImproveError = e.message;
       }
       renderMeetingsImprove();
+    }
+    // ── Meetings: select several and delete them (hivecommons/hive#28176) ──
+    // The checkbox, the bar and the click rules are the activity monitor's
+    // (.ham-sel, .ham-selbar, stageTrackerSelectionNext): a click toggles one,
+    // Shift+click takes the range from the last one. Only a meeting that may
+    // be deleted can be selected (meetingsCanDelete): one hive is still in is
+    // left first. The API deletes one meeting per call, so a selection is
+    // deleted one after the other and each answer is kept.
+    let _meetingsSel = new Set();
+    let _meetingsSelAnchor = '';
+    let _meetingsDeleting = false;
+
+    function meetingsSelectable() {
+      return (_meetingsList || []).filter(m => meetingsCanDelete(m, window._hiveRole)).map(m => m.id);
+    }
+    function meetingsSelectBoxHtml(m) {
+      if (window._hiveRole !== 'owner') return '';
+      const name = m.state === 'requested' && m.requested_by ? 'join request from ' + (m.requested_by.name || m.requested_by.id || 'someone') : meetingsLabel(m);
+      if (!meetingsCanDelete(m, window._hiveRole)) {
+        return '<button type="button" class="ham-sel" role="checkbox" aria-checked="false" disabled aria-label="' + escapeHtml('Cannot select ' + name) + '" title="Hive is still in this meeting. Leave it first, then it can be deleted."></button>';
+      }
+      const on = _meetingsSel.has(m.id);
+      return '<span class="ham-has-sel"><button type="button" class="ham-sel" role="checkbox" aria-checked="' + on + '" data-meeting-sel="' + escapeHtml(m.id) + '" data-ux-tier="beginner" data-action="meetingsSelectClick" data-arg-types="e,t" data-stop="1"' +
+        ' aria-label="' + escapeHtml('Select ' + name + ' (Shift+click for a range)') + '"></button></span>';
+    }
+    // The bar stands above the list whenever something can be selected, so
+    // the list does not move when the first box is ticked.
+    function meetingsSelectBarHtml() {
+      if (!meetingsSelectable().length) return '';
+      return '<div class="ham-selbar ham-has-sel" role="toolbar" aria-label="Selected meetings" id="meetings-selbar">' +
+        '<button type="button" class="ham-sel" role="checkbox" data-ux-tier="beginner" data-action="meetingsSelectAll" aria-label="Select all meetings that can be deleted"></button>' +
+        '<span class="ham-sel-count" role="status"></span>' +
+        '<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="meetingsDeleteSelected">🗑 Delete selected</button>' +
+        '<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="beginner" data-action="meetingsSelectClear">Clear</button></div>';
+    }
+    // Writes the selection into the nodes that are there: a tick never draws
+    // the list again, so nothing moves and the box keeps the focus.
+    function meetingsSelectSync(host) {
+      host = host || document.getElementById('meetings-panel');
+      const can = meetingsSelectable();
+      _meetingsSel = new Set(can.filter(id => _meetingsSel.has(id)));
+      if (can.indexOf(_meetingsSelAnchor) < 0) _meetingsSelAnchor = '';
+      if (!host) return;
+      Array.from(host.querySelectorAll('[data-meeting-sel]')).forEach(b => b.setAttribute('aria-checked', String(_meetingsSel.has(b.getAttribute('data-meeting-sel')))));
+      const bar = host.querySelector('#meetings-selbar');
+      if (!bar) return;
+      const n = _meetingsSel.size, all = bar.querySelector('.ham-sel');
+      all.setAttribute('aria-checked', !n ? 'false' : n === can.length ? 'true' : 'mixed');
+      all.textContent = n && n < can.length ? '–' : '';
+      bar.querySelector('.ham-sel-count').textContent = n ? n + ' selected' : 'Select meetings to delete';
+      Array.from(bar.querySelectorAll('.hv-btn')).forEach(b => { b.disabled = !n || _meetingsDeleting; });
+    }
+    function meetingsSelectClick(e, btn) {
+      const id = btn && btn.getAttribute('data-meeting-sel');
+      if (!id || _meetingsDeleting) return;
+      const next = stageTrackerSelectionNext(_meetingsSel, _meetingsSelAnchor, meetingsSelectable(), id, { shift: !!(e && e.shiftKey), meta: !!(e && (e.metaKey || e.ctrlKey)) });
+      _meetingsSel = next.sel;
+      _meetingsSelAnchor = next.anchor;
+      meetingsSelectSync();
+    }
+    function meetingsSelectAll() {
+      if (_meetingsDeleting) return;
+      const can = meetingsSelectable();
+      _meetingsSel = new Set(_meetingsSel.size === can.length ? [] : can);
+      meetingsSelectSync();
+    }
+    function meetingsSelectClear() {
+      _meetingsSel = new Set();
+      _meetingsSelAnchor = '';
+      meetingsSelectSync();
+      const all = document.querySelector('#meetings-selbar .ham-sel');
+      if (all) all.focus({ preventScroll: true });
+    }
+    // The list is drawn again on every refresh: hand the focus back to the
+    // selection control that had it. Returns the function that does so.
+    function meetingsSelectKeepFocus(host) {
+      const a = document.activeElement;
+      if (!a || !host.contains(a) || typeof a.getAttribute !== 'function') return () => {};
+      const id = a.getAttribute('data-meeting-sel');
+      const inBar = !!(a.closest && a.closest('#meetings-selbar'));
+      if (!id && !inBar) return () => {};
+      const action = a.getAttribute('data-action');
+      return () => {
+        const same = Array.from(host.querySelectorAll('[data-action]')).find(b => b.getAttribute('data-action') === action && (!id || b.getAttribute('data-meeting-sel') === id) && !b.disabled);
+        const to = same || host.querySelector('#meetings-selbar .ham-sel');
+        if (to) to.focus({ preventScroll: true });
+      };
+    }
+
+    // One DELETE. Resolves the server's answer; a meeting that is already
+    // gone counts as deleted. Throws with the server's reason.
+    async function meetingsDeleteCall(id) {
+      const r = await fetch('/api/meetings/' + encodeURIComponent(id), { method: 'DELETE' });
+      const data = await r.json().catch(() => ({}));
+      if (r.status === 404) return { id };
+      if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+      return data;
+    }
+    async function meetingsDeleteSelected() {
+      const picked = (_meetingsList || []).filter(m => _meetingsSel.has(m.id) && meetingsCanDelete(m, window._hiveRole));
+      if (!picked.length || _meetingsDeleting) return;
+      if (!await hiveConfirm({ title: meetingsDeleteTitle(picked), message: meetingsDeleteText(picked), confirmLabel: 'Delete ' + picked.length, danger: true })) return;
+      _meetingsDeleting = true;
+      meetingsSelectSync();
+      const done = [], failed = [];
+      let upstream = 0;
+      try {
+        for (const m of picked) {
+          try {
+            const d = await meetingsDeleteCall(m.id);
+            if (d.upstream_error) upstream++;
+            done.push(m.id);
+          } catch (e) { failed.push({ m, why: e.message }); }
+        }
+      } finally { _meetingsDeleting = false; }
+      // What could not be deleted stays selected, to try again.
+      _meetingsSel = new Set(failed.map(f => f.m.id));
+      const said = 'Deleted ' + done.length + (failed.length ? ' of ' + picked.length : '') + (picked.length === 1 ? ' item' : ' items') + meetingsUpstreamText(upstream);
+      if (failed.length) showToast(said + '. Not deleted, still selected: ' + failed.map(f => meetingsLabel(f.m) + ' (' + f.why + ')').join('; '), 'error');
+      else showToast(said, upstream ? 'warning' : 'success');
+      if (done.length) meetingsAfterDelete(done);
+      await fetchMeetings();
     }
     // The attendee's own lines (hivecommons/hive Betty round 2): every line
     // she says or posts is in the meeting's transcript as a `reply` event
@@ -82746,11 +82900,38 @@ function burnAreaChart() {
     }
     function hiveRenderDescriptionPrompts(status, state) {
       var role = window._hiveRole || _onboardingGateRole;
-      var show = role === 'owner' && status && status.description_missing === true;
+      var missing = _descriptionSavedHere === null ? !!status && status.description_missing === true : !_descriptionSavedHere;
+      var show = role === 'owner' && status && missing;
       var setup = document.getElementById('onboarding-description-prompt');
       var reminder = document.getElementById('hive-description-reminder');
       if (setup) setup.hidden = !(show && state === 'gated');
-      if (reminder) reminder.hidden = !(show && state === 'open' && status.public_hive === true);
+      // Shown only once this viewer is known not to have dismissed it, so a
+      // dismissed reminder never flashes up on a reload.
+      if (reminder) reminder.hidden = !(show && state === 'open' && status.public_hive === true && _descriptionReminderDismissed === false);
+    }
+    // Whether this viewer dismissed the reminder (hivecommons/hive#28175):
+    // null until GET /api/onboarding/status answers. The status stream is the
+    // same for every viewer, so its frames say nothing about it.
+    var _descriptionReminderDismissed = null;
+    // What this tab last saved as the description, null when it saved none:
+    // it stands over a status frame built before the save.
+    var _descriptionSavedHere = null;
+    // The hive keeps the dismissal under the viewer's login, so it holds in
+    // every browser and through a restart. A failure leaves the reminder up.
+    async function dismissHiveDescriptionReminder() {
+      try {
+        var r = await fetch('/api/banner-dismissed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'hive-description' }) });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        _descriptionReminderDismissed = true;
+        hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
+        if (typeof showToast === 'function') showToast('Dismissed. You can add a description any time in Settings, General.', 'info');
+      } catch (e) {
+        if (typeof showToast === 'function') showToast('Could not dismiss this: ' + e.message, 'error');
+      }
+    }
+    function hiveDescriptionSaved(value) {
+      _descriptionSavedHere = !!value;
+      hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
     }
 
     function hiveApplyOnboardingGate(status) {
@@ -82789,6 +82970,7 @@ function burnAreaChart() {
         } else if (window._hiveRole) {
           _onboardingGateRole = window._hiveRole;
         }
+        _descriptionReminderDismissed = status.description_reminder_dismissed === true;
         hiveApplyOnboardingGate(status);
         if (_onboardingGateState === 'gated') hiveOnboardingGateRender(status);
         return status;
@@ -104863,6 +105045,7 @@ function burnAreaChart() {
         const data = await res.json();
         _configState.data.general_advanced = data;
         input.value = data.description || '';
+        if (typeof hiveDescriptionSaved === 'function') hiveDescriptionSaved(input.value);
         showToast(value ? 'Description saved' : 'Description removed');
       } catch (err) {
         if (errEl) { errEl.textContent = err.message; errEl.hidden = false; }
@@ -117294,7 +117477,8 @@ function burnAreaChart() {
               <button type="button" class="hv-btn btn-secondary btn-sm btn-small btn-primary" data-action="rotationAddProvider">Add provider</button>
             </div>
             <div class="config-field mt-5">
-              <label>Agent tiers ${settingHelpMark('settings', 'features', 'Agent tiers', `Assign each agent to capability tier T1, T2, or T3. Rotation stays within tier before dropping when nothing has headroom.`)}</label>
+              <label>Agent tiers ${settingHelpMark('settings', 'features', 'Agent tiers', `Assign each agent to capability tier T1, T2, or T3. The tier is saved, but rotation does not enforce it yet: an agent can move to any provider with headroom, whatever its tier.`)}</label>
+              <div class="config-help">Not enforced by rotation yet.</div>
               <table style="border-collapse:collapse;font-size:var(--fs-sm)">${rotationAgentRows || '<tr><td class="text-muted">No agents in the roster.</td></tr>'}</table>
             </div>
           ` : ''}

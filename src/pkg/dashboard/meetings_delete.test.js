@@ -27,8 +27,8 @@ const constSrc = name => {
 const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const lib = new Function('escapeHtml', 'window',
-  constSrc('MEETINGS_FINAL_STATES') + '\n' + constSrc('CALENDAR_FINISHED_STATUSES') + '\n' +
-  ['meetingsCanDelete', 'meetingsDeleteButtonHtml', 'meetingsDeleteText', 'meetingsFinished', 'meetingsClearFinishedText', 'calendarCanDelete', 'calendarDeleteText']
+  constSrc('MEETINGS_FINAL_STATES') + '\n' + html.match(/const MEETINGS_DELETE_NAMES_MAX = \d+;/)[0] + '\n' + constSrc('MEETINGS_PLATFORM_LABELS') + '\n' + constSrc('CALENDAR_FINISHED_STATUSES') + '\n' +
+  ['meetingsLabel', 'meetingsIsRequest', 'meetingsCountText', 'meetingsDeleteTitle', 'meetingsCanDelete', 'meetingsDeleteButtonHtml', 'meetingsDeleteText', 'meetingsFinished', 'meetingsClearFinishedText', 'calendarCanDelete', 'calendarDeleteText']
     .map(fnSrc).join('\n') +
   '\nreturn { meetingsCanDelete, meetingsDeleteButtonHtml, meetingsDeleteText, meetingsFinished, meetingsClearFinishedText, calendarCanDelete, calendarDeleteText };');
 const win = { _hiveRole: 'owner' };
@@ -65,11 +65,16 @@ test('the rows render the delete action', () => {
   assert.strictEqual((row.match(/meetingsDeleteButtonHtml\(m\)/g) || []).length, 2, 'join-request rows and meeting rows');
 });
 
-test('the confirm says knowledge facts and drafts are not touched', () => {
-  assert.match(m.meetingsDeleteText({ state: 'ended' }), /Knowledge facts and drafts already made from it are not touched/);
-  assert.match(m.meetingsDeleteText({ state: 'requested' }), /declines the join request/);
-  assert.match(m.meetingsClearFinishedText(3), /^This deletes 3 finished meetings/);
-  assert.match(m.meetingsClearFinishedText(1), /not touched/);
+test('the confirm says what goes and what stays', () => {
+  const ended = { state: 'ended', title: 'Weekly sync' }, request = { state: 'requested', platform: 'discord', channel_id: '42' };
+  const one = m.meetingsDeleteText([ended]);
+  assert.match(one, /^Weekly sync\n\n/);
+  assert.match(one, /record, its transcript, notes, budget meter and Inbox item on this hive, the copy in the meeting service \(Vexa\), and its Calendar entry if it has no other occurrences/);
+  assert.match(one, /Kept: Knowledge facts, drafts and follow-ups already made from it\. Hive stores no audio/);
+  assert.match(one, /cannot be undone/);
+  assert.match(m.meetingsDeleteText([request]), /join request is declined and removed/);
+  assert.doesNotMatch(m.meetingsDeleteText([request]), /transcript/);
+  assert.match(m.meetingsClearFinishedText([ended, ended, ended]), /Live meetings and join requests stay/);
   assert.match(m.calendarDeleteText({ status: 'ended', history: [{ meeting_id: 'mtg-1' }] }), /and the meeting it created/);
 });
 
@@ -102,7 +107,7 @@ test('deletes use the in-page confirm and the DELETE endpoints', () => {
     assert.match(src, /hiveConfirm\(/, name);
     assert.doesNotMatch(src, /window\.confirm|\balert\(|[^.]confirm\(/, name);
   }
-  assert.match(fnSrc('meetingsDelete'), /'\/api\/meetings\/' \+ encodeURIComponent\(id\), \{ method: 'DELETE' \}/);
+  assert.match(fnSrc('meetingsDeleteCall'), /'\/api\/meetings\/' \+ encodeURIComponent\(id\), \{ method: 'DELETE' \}/);
   assert.match(fnSrc('meetingsClearFinished'), /'\/api\/meetings\/clear-finished'/);
   assert.match(fnSrc('calendarDelete'), /'\/api\/meetings\/schedule\/' \+ encodeURIComponent\(id\), \{ method: 'DELETE' \}/);
 });

@@ -1,0 +1,1 @@
+- Operations tab: every filter button on the **Fleet work** card (All, Active, New work, Reworking PRs, Review requests, Done, and the "whose work" buttons) shows how many items it holds given the other group's selection, so an operator sees how the work is split without clicking through each one ([#28148](https://github.com/hivecommons/hive/issues/28148)).

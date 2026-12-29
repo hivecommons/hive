@@ -150,6 +150,7 @@ body.onboarding-gate-open .onboarding-gate-optional {
   background: var(--panel, var(--surface-1));
   font-size: var(--fs-sm);
 }
+.hive-description-prompt button { float: right; }
 .hive-description-prompt a {
   color: var(--accent);
   font-weight: 600;
