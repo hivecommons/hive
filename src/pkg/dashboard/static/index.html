@@ -35530,7 +35530,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (f.filedBy && !filed(f.filedBy === '@me' ? viewer : f.filedBy)) return false;
         if (authorQuery && !filed(authorQuery[1] === '@me' ? viewer : authorQuery[1].replace(/^@/, ''))) return false;
       }
-      if (f.q && !authorQuery) {
+      // A list of references (Throughput's chart sends one): any of them.
+      const refs = /^[\w.-]+(?:\/[\w.-]+)*#\d+(?:\s+[\w.-]+(?:\/[\w.-]+)*#\d+)*$/.test(q) ? q.split(/\s+/) : null;
+      if (refs && !members.some(m => { const own = String(m.repo || '').toLowerCase() + '#' + m.number; return refs.some(r => r === own || r.endsWith('/' + own) || own.endsWith('/' + r)); })) return false;
+      if (f.q && !authorQuery && !refs) {
         const num = q.replace(/^#/, '');
         const byNumber = /^\d+$/.test(num) && members.some(m => String(m.number) === num);
         const byTitle = members.some(m => String(m.title || '').toLowerCase().indexOf(q) >= 0);
