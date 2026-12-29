@@ -3,9 +3,11 @@ package dashboard
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // "Passed" and an approval need positive knowledge that the checks on the
@@ -164,5 +166,47 @@ func TestStuckRowHasNoPillUnderEnforce(t *testing.T) {
 	}
 	if row.Fact != simpleFactStuckHive {
 		t.Fatalf("fact = %q, want %q", row.Fact, simpleFactStuckHive)
+	}
+}
+
+// A repository with no CI has nothing left to pass: where the base's policy
+// was read and requires no check, and the head was read and has none, a
+// finished pull request reads as it did. Anything not read stays "checking".
+func TestARepositoryWithoutCIIsNotCheckingForever(t *testing.T) {
+	now := time.Now()
+	bare := func() *github.PRCIActivity {
+		return &github.PRCIActivity{Head: consistencyHead, Source: "github-check-runs", RequiredKnown: true, RequiredSource: "protection", StatusesKnown: true}
+	}
+	for _, tc := range []struct {
+		name  string
+		edit  func(*github.PRCIActivity)
+		green bool
+	}{
+		{"no required check, no check, no status", func(*github.PRCIActivity) {}, true},
+		{"only the merge bot's own status", func(a *github.PRCIActivity) {
+			a.Checks = []github.PRActivityCheck{{Name: stageTrackerTideContext, State: "pending", Kind: "commit_status"}}
+		}, true},
+		{"the policy was not read", func(a *github.PRCIActivity) { a.RequiredKnown = false }, false},
+		{"the statuses were not read", func(a *github.PRCIActivity) { a.StatusesKnown = false }, false},
+		{"a required check has not reported", func(a *github.PRCIActivity) {
+			a.Required, a.RequiredChecks = []string{"build"}, []github.PRRequiredCheck{{Name: "build", AppKnown: true}}
+		}, false},
+		{"a check still runs", func(a *github.PRCIActivity) {
+			a.Checks = []github.PRActivityCheck{{Name: "build", State: "in_progress"}}
+		}, false},
+		{"GitHub holds a run for approval", func(a *github.PRCIActivity) { a.WorkflowApproval = &github.PRWorkflowApproval{Pending: 1} }, false},
+		{"whether a run is held is not known", func(a *github.PRCIActivity) { a.WorkflowApprovalUnknown = true }, false},
+		{"another head", func(a *github.PRCIActivity) { a.Head = passedTestOtherHead }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := bare()
+			tc.edit(a)
+			it := passedRow(stageTrackerCIActivity(github.PullRequest{HeadSHA: consistencyHead, CIActivity: a}, now))
+			resp, broke := applyOneRule(config.OneRuleModeReport, nil, it)
+			row := resp.Items[0].Simple
+			if kept := row.Fact == simpleFactPassed && row.Approve != "" && !row.Outcome.Checking; kept != tc.green {
+				t.Fatalf("row %+v outcome %+v (rules %v): kept its passed review = %v, want %v", *row, row.Outcome, broke[0], kept, tc.green)
+			}
+		})
 	}
 }

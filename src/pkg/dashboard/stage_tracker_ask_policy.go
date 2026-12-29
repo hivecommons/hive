@@ -623,12 +623,13 @@ func stageTrackerWithholdPassed(row *StageTrackerSimple, ci askpolicy.CIState, a
 // stageTrackerCIKnownGreen reports positive knowledge that the checks on the
 // current head passed: the required set is green, or, with no required set
 // known, every check that reported passed and none is red or pending.
-// Missing, stale, another head's or no checks at all is not knowledge.
+// A head no CI runs on, read and found so, has nothing left to pass. Missing,
+// stale or another head's checks are not knowledge.
 func stageTrackerCIKnownGreen(ci *StageTrackerActivity) bool {
 	if ci == nil {
 		return false
 	}
-	if stageTrackerCIGateState(ci) == gateCIGreen {
+	if ci.noCI || stageTrackerCIGateState(ci) == gateCIGreen {
 		return true
 	}
 	return ci.State == "unknown" && ci.ChecksTotal > 0 && ci.ChecksPassed >= ci.ChecksTotal && ci.ChecksFailed == 0 && len(ci.ChecksPending) == 0

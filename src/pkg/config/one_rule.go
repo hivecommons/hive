@@ -56,8 +56,9 @@ type OneRuleConfig struct {
 	// PassedNeedsGreenCI: a tracker row reads "Review, passed" and offers an
 	// approval only with positive knowledge that the checks on the pull
 	// request's current head are green; running checks read CI, and missing,
-	// stale or another head's checks read "checking". It corrects a row in
-	// report mode too. Default true.
+	// stale or another head's checks read "checking". A head read and found
+	// to have no CI, where none is required, counts as green. It corrects a
+	// row in report mode too. Default true.
 	PassedNeedsGreenCI *bool `yaml:"passed_needs_green_ci,omitempty" json:"passed_needs_green_ci,omitempty"`
 	// UpgradeSweep is dry-run (default), on or off.
 	UpgradeSweep string `yaml:"upgrade_sweep,omitempty" json:"upgrade_sweep,omitempty"`
