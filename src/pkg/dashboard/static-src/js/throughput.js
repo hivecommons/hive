@@ -218,9 +218,9 @@
       seen.observe(card);
     }
     async function fetchPRThroughput() {
-      if (typeof syncWorkFlow === 'function') syncWorkFlow();
       fetchEvidenceSummary();
       fetchBuzzsawPanel();
+      if (typeof syncWorkFlow === 'function') syncWorkFlow();
       const hours = prtHours;
       const repo = prtRepo;
       const role = prtRole;
