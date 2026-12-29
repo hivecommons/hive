@@ -77,18 +77,29 @@ exceptions, all deliberate:
   the current head and author, and records the reason on GitHub and in the
   audit log. GitHub's merge rules still apply.
 
+### Parks lifted at their source
+
+Under `enforce` the stage engine no longer derives `stage/085-needs-decision`
+for the two reasons the rule asks nobody about:
+
+- A pull request whose linked issue waits on a decision stays at
+  `stage/050-review-pending`, or `stage/060-reviewed` once approved, with the
+  issue in the reason. The question is asked on the issue. The linked-issue gate
+  still keeps every lane and the merge relay from merging it.
+- A head the merge queue keeps rejecting goes to the author's fixing stage, as
+  red CI does. The lanes and the merge relay hold it until the slow retry, a new
+  head, a new base tip or an approval.
+
+A linked issue's hold, and every reason the pull request has of its own for a
+person, park it as before. Under `report` and `off` nothing changes.
+
 ### Still parked
 
-The stage engine and the merge lanes do not read this rule, in any mode: every
-lane reason that derived `stage/085-needs-decision` before still does. That
-includes two the rule does not itself ask about, a merge queue that keeps
-rejecting the head and a pull request whose linked issue is parked. The merge
-relay and the merge-eligible list hold a hive or trusted author's pull request
-through that label alone, so these parks can be lifted at their source only
-once the relay runs the same gates itself (hivecommons/hive#27803). What the
-rule does settle is what the row says: a pull request whose issue waits on a
-person waits on that issue, one whose issue is on hold is held with it, and a
-head that owes a review verdict is an unfinished review, the hive's own work.
+The other lane reasons that derived `stage/085-needs-decision` before still do,
+in every mode. What the rule does settle is what the row says: a pull request
+whose issue waits on a person waits on that issue, one whose issue is on hold is
+held with it, and a head that owes a review verdict is an unfinished review, the
+hive's own work.
 
 When a trusted author's pull request is stopped by its linked issue and also
 owes a security decision (a sensitive path, the Sentinel flag), the lane
@@ -100,8 +111,7 @@ the hive is: it keeps its ask, its outcome reads `parked`, and the hover says
 "Still parked on GitHub (<reason>). Once the park is lifted: <the next step>".
 Such rows are counted in "Waiting for you" as "still parked N" and under the
 consistency rule `ask-outside-the-rule`. A reason the rule does not know lands
-here, so an unknown reason fails towards asking. Lifting these parks at their
-source is hivecommons/hive#27747, after hivecommons/hive#27803.
+here, so an unknown reason fails towards asking.
 
 ### The hive's own open pull request comes first
 
@@ -197,8 +207,16 @@ hivecommons/hive#27711.
 ### Stuck
 
 When every step that applies has reached its bound, the item is handed to the
-hive's adjudicator, and after that it is **stuck**. Stuck is the hive's own
-failure, not a question:
+hive's adjudicator, and after that it is **stuck**.
+
+The adjudicator rules only on the hive's own pull requests. Under `enforce`
+that hand-off is recorded with `hive/adjudicating` and nobody is told. The
+record is dropped when the ruling lifts `needs-human`. It becomes `hive/stuck`
+when a ruling leaves the item where it is, or when none arrives within four
+hours. An item no adjudicator can rule on is stuck at once. While handed off,
+the row reads as the hive's own work, not as parked.
+
+Stuck is the hive's own failure, not a question:
 
 - the chevron reads "<stage> · stuck"; the hover says
   "Stuck: <what stood in the way> (tried re-ran CI 3 times, sent it to be
@@ -226,7 +244,8 @@ supersession holds the pull request. A `hold` is never removed.
 | `stage/085-needs-decision` | The record that a pull request asks. |
 | `stage/045-needs-decision` | The record that an issue asks. |
 | `sentinel-alert` | The security check's flag. |
-| `needs-human` | No longer written by the hive as a question. A person may add it: it is that person's hold. The hive writes it only together with `hive/stuck`, as the signal that takes a stuck item out of the lanes. |
+| `needs-human` | No longer written by the hive as a question. A person may add it: it is that person's hold. The hive writes it only together with `hive/stuck` or `hive/adjudicating`, as the signal that takes the item out of the lanes. |
+| `hive/adjudicating` | A pull request handed to the adjudicator, which has not ruled yet. Not the stuck state: nobody is told. |
 | `hive/stuck` | The stuck state. Lifted together with the label that parks the item (an approval, a decision, the row's menu), or by a push or a person's comment made since. |
 
 A label that parks an item on a person is written only through the park gate
@@ -372,18 +391,34 @@ directory when it runs for real):
   an item whose events cannot be read is kept), when the item asks one of the
   five decisions or waits for something only the owner can do, or when the
   label is what keeps a pull request out of the merge lanes (a security flag,
-  an unsettled supersession, the stuck record);
-- **kept** when the item is a pull request: a listing does not show its CI,
-  its review or its author's trust, so pull requests are left to the lanes;
-- **kept** when a person steered the issue with a `/hive` command: a park the
+  an unsettled supersession, the stuck or hand-off record);
+- **kept** when a person steered the item with a `/hive` command: a park the
   hive's account made on a person's command is that person's;
 - **released** otherwise: the hive's own label is lifted and the lanes take
   the item up again. An item that really cannot be moved comes back as stuck.
 
+A listing does not show a pull request's CI, review or author trust, so the
+sweep reads them before it asks the rule about one. It also **keeps** a pull
+request when:
+
+- it carries a hold, `do-not-merge` or the decision-needed label, or the
+  hive's notice of a reporter-trust or self-authorization hold;
+- its author is not one the hive trusts;
+- the hive's review left it to a person;
+- the pull request, its reviews, its checks or the hive's verdicts cannot be
+  read.
+
+It also counts a person's standing change request and what a merge lane
+already recorded for the current head, such as a kind the hive may not merge.
+A released pull request that is ready and asks nothing can be merged by the
+lanes, which keep their own gates.
+
 Every item is written to `one-rule-upgrade-sweep.json` in the data directory
 with its verdict, who applied the label, and what the rule says the item is
 doing instead; each release is also one audit line
-(`one_rule_upgrade_sweep`).
+(`one_rule_upgrade_sweep`). Issues and pull requests are marked done
+separately, so a hive that swept its issues before pull requests could be
+swept still sweeps those once.
 
 The default is `upgrade_sweep: dry-run`: the sweep writes the same report and
 audit lines with the verdict `would-release` and changes nothing on GitHub. It

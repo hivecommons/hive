@@ -21,6 +21,10 @@ const (
 	// LabelStuck records the stuck state, so no lane offers the item again in
 	// a loop. A new push, a person's comment or the row's menu lifts it.
 	LabelStuck = "hive/stuck"
+	// LabelAdjudicating records that a pull request was handed to the
+	// adjudicator, which has not ruled yet. It is not the stuck state: nobody
+	// is told (hivecommons/hive#27747).
+	LabelAdjudicating = "hive/adjudicating"
 )
 
 // ParkLabels is every label that parks an item on a person.

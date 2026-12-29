@@ -2272,6 +2272,13 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg,
 	} else if len(lifted) > 0 {
 		logger.Info("one rule: stuck records lifted", "items", lifted)
 	}
+	// A hand-off the adjudicator left standing, or never ruled on, becomes
+	// stuck (hivecommons/hive#27747).
+	if stuck, err := ghClient.SweepAdjudicationHandOffs(ctx); err != nil {
+		logger.Warn("one rule: some hand-offs to the adjudicator could not be checked", "stuck", len(stuck), "error", err)
+	} else if len(stuck) > 0 {
+		logger.Info("one rule: hand-offs to the adjudicator ended stuck", "items", stuck)
+	}
 	// `/hive approve` on a PR is answered with what the merge lane will do
 	// with it (hivecommons/hive#13087); the engine here only reads policy.
 	approveOpts := automerge.Options{
