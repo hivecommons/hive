@@ -1,6 +1,7 @@
 package prosefilter
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -351,5 +352,56 @@ func TestAILinesMatchWithTrailingNewlines(t *testing.T) {
 	}
 	if IsAISignoffLine("Signed-off-by: Claude Dupont <claude.dupont@example.com>" + tail) {
 		t.Error("a person's sign-off matched")
+	}
+}
+
+// The strip functions, not only the line predicate, remove every tool row of
+// the shared table and leave every person row: each row is the only credit in
+// its message, so a pre-check that skips the message fails here
+// (hivecommons/hive#28004).
+func TestAICreditLineTableStrips(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "ai-credit-lines.txt"))
+	if err != nil {
+		t.Skipf("the shared table is not in this checkout: %v", err)
+	}
+	const subject = "fix: a\n\nWhy."
+	rows := 0
+	for _, row := range strings.Split(string(data), "\n") {
+		kind, line, ok := strings.Cut(row, "|")
+		if !ok || strings.HasPrefix(row, "#") {
+			continue
+		}
+		rows++
+		in := subject + "\n\n" + line
+		want, removed := in, 0
+		if kind == "tool" {
+			want, removed = subject, 1
+		}
+		for name, strip := range map[string]func(string) (string, int){
+			"StripAIAttribution":   StripAIAttribution,
+			"StripLaneAttribution": StripLaneAttribution,
+		} {
+			if got, n := strip(in); got != want || n != removed {
+				t.Errorf("%s(%q) = %q, %d; want %q, %d", name, in, got, n, want, removed)
+			}
+		}
+		if got := len(AIAttributionLines(in)); got != removed {
+			t.Errorf("AIAttributionLines(%q) lists %d lines, want %d", in, got, removed)
+		}
+		body, err := json.Marshal(map[string]string{"body": in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, st := StripAIAttributionJSON(body, Keys{"body": Prose})
+		var doc map[string]string
+		if err := json.Unmarshal(out, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc["body"] != want || st.Attributions != removed {
+			t.Errorf("StripAIAttributionJSON(%q) = %q, %d; want %q, %d", in, doc["body"], st.Attributions, want, removed)
+		}
+	}
+	if rows < 60 {
+		t.Fatalf("read only %d rows from the table", rows)
 	}
 }

@@ -292,7 +292,14 @@ func fixPRLentPushInstruction(pr WSFixPR) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nWork on the EXISTING PR: run \"gh pr checkout %d --repo %s\", fix the cause, and commit with your own name and sign-off. Do not run \"git push\": it will be refused. When your commits are ready, run this from the checkout:\n\n", pr.Number, pr.Repo)
 	fmt.Fprintf(&b, "    $HIVE_FIX_PUSH --pr %s#%d\n\n", pr.Repo, pr.Number)
-	b.WriteString("It adds your commits on top of the PR's branch. It cannot force-push, so never rebase, squash or amend the author's commits; to pick up the base branch, merge it. ")
+	b.WriteString("It adds your commits on top of the PR's branch. ")
+	if pr.MessageRewrite {
+		// The repair paragraph below asks for one rewrite, so the rule names
+		// it (hivecommons/hive#28004).
+		b.WriteString("Never rebase, squash or amend the author's commits yourself: this command does not push that. The one exception is the --drop-ai-credit run described below, which rewrites the commit messages for you and is allowed. To pick up the base branch, merge it. ")
+	} else {
+		b.WriteString("It cannot force-push, so never rebase, squash or amend the author's commits; to pick up the base branch, merge it. ")
+	}
 	b.WriteString("It cannot push changes under .github/workflows/, including ones a merge of the base branch brings in: if the fix needs them, stop and say so. ")
 	b.WriteString("Do not open a new PR. If the command reports a refusal, do not work around it: end the run and quote its message.\n")
 	return b.String()

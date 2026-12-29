@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -415,11 +416,17 @@ func walkAttributionIndexed(s string, match func(line string) bool, fn func(i in
 	}
 }
 
+// attributionWords holds one word of every line creditTrailerRE, footerRE and
+// signoffTrailerRE can match. A word added to one of those patterns has to be
+// added here too, or the strip functions never look at the line
+// (hivecommons/hive#28004); TestAICreditLineTableStrips holds them together.
+var attributionWords = []string{"authored", "assisted", "generated", "created", "made", "written", "built", "signed-off-by"}
+
 // mayHoldAttribution is the cheap pre-check: every matched line kind carries
-// one of these words.
+// one of attributionWords.
 func mayHoldAttribution(s string) bool {
 	lower := strings.ToLower(s)
-	return strings.Contains(lower, "co-authored-by") || strings.Contains(lower, "signed-off-by") || strings.Contains(lower, "generated")
+	return slices.ContainsFunc(attributionWords, func(word string) bool { return strings.Contains(lower, word) })
 }
 
 // StripAIAttributionJSON removes AI attribution lines, at any depth of a JSON

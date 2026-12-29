@@ -1884,6 +1884,10 @@ ordinary `fix-pr` task at that `ready`. What decides:
   `rework.actor` and the row's holder name that contributor. The author's own
   relays get first refusal for `contribute.rework_author_first_window` (10m)
   from the moment the PR was returned, and only while one of them is online.
+  One kind of rework never changes hands: a PR whose failing check is
+  "Sign-off survives the squash" needs its commit messages rewritten, so it
+  goes only to its author's relay, or to any relay when the hive's App opened
+  it ([#28004](https://github.com/hivecommons/hive/issues/28004)).
 - **Pacing.** One head is handed out at most once per
   `contribute.rework_requeue_interval` (15m) and at most
   `contribute.relay_rework_max_handouts` (6) times in all, counted on the

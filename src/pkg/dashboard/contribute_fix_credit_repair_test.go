@@ -79,6 +79,12 @@ func TestCreditRepairTaskGoesToTheBranchOwner(t *testing.T) {
 			if pr.MessageRewrite != tc.rewrite || pr.BaseRef != "v6" {
 				t.Errorf("message_rewrite = %v, base_ref = %q; want %v and v6", pr.MessageRewrite, pr.BaseRef, tc.rewrite)
 			}
+			// A lent repair is a rewrite, so the standing rule must allow it.
+			blanket := strings.Contains(msg.Prompt, "It cannot force-push, so never rebase, squash or amend")
+			excepted := strings.Contains(msg.Prompt, "The one exception is the --drop-ai-credit run described below")
+			if pr.LentPush && (blanket == pr.MessageRewrite || excepted != pr.MessageRewrite) {
+				t.Errorf("message_rewrite = %v, but blanket rule = %v and exception = %v:\n%s", pr.MessageRewrite, blanket, excepted, msg.Prompt)
+			}
 			if !strings.Contains(msg.Prompt, tc.want) || strings.Contains(msg.Prompt, tc.not) {
 				t.Errorf("prompt must carry %q and not %q:\n%s", tc.want, tc.not, msg.Prompt)
 			}

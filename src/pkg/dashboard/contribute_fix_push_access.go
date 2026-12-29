@@ -442,7 +442,7 @@ func (h *ContributeWSHub) takeableFixesCtx(ctx context.Context, target *Contribu
 		if rec, ok := h.stageStoreOrShared().Get(it.Key()); ok {
 			author = rec.Author
 		}
-		if h.fixNeedsBranchOwner(it, login, author) {
+		if h.fixNeedsBranchOwner(it, login, nonEmpty(author, it.Author)) {
 			// Only a rewrite of the branch repairs it, and it is not this
 			// contributor's branch (hivecommons/hive#28004).
 			continue
