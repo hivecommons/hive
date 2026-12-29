@@ -60,6 +60,18 @@ linked issue.
 | v6 dashboard-optional operation | Available on the v6 line (`candidate`); `stable` promotion soak-gated | Let people act through GitHub threads, chat, and escalation surfaces with the same permission checks. | [#7563](https://github.com/hivecommons/hive/issues/7563) |
 | v7 Hive for teams | RFC held for discussion | Shared, persistent sessions across every surface; org, project, and repo policy; multi-forge solutions; budgets and audit for more than one human at once. | [#17091](https://github.com/hivecommons/hive/issues/17091) |
 | v7 containment guardrails | Declined for now (RFC closed 2026-10-17); reopen conditions below | Deterministic, auditable limits on what an agent may touch, spend, and reach, enforced outside the model. | [#12815](https://github.com/hivecommons/hive/issues/12815), [#26094](https://github.com/hivecommons/hive/issues/26094) |
+| Control-arm evidence experiment | Dormant (recorded 2026-12-29, #28157); reopen conditions below | Prospective on/off comparison of review-gated and ungated PR outcomes. | [#13532](https://github.com/hivecommons/hive/issues/13532), [#28157](https://github.com/hivecommons/hive/issues/28157), [evidence reporting](evidence.md#rollout-status) |
+
+**Control-arm disposition.** The pre-registered control-arm experiment
+([amendment](research/control-arm-amendment-2026-10-22.md)) shipped only its
+reporting foundation (#13550). Nothing assigns `control_window`, and there is
+no per-repo opt-in or off-window schedule, so no cycle can start today. It is
+recorded **dormant**; the pre-registration stays intact and no engineering is
+scheduled. Reopen only when all of these hold: (1) a named evidence owner;
+(2) at least one consenting repository, with the UTC epoch, schedule version
+and planned stop date recorded as the amendment requires; (3) accepted build
+issues for the opt-in, the off-window schedule, and all-PR collection with
+assignment at open time.
 
 **Containment guardrails disposition.** The runtime-guardrails RFC
 [#12815](https://github.com/hivecommons/hive/issues/12815) (deterministic
