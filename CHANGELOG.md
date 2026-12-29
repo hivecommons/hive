@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.462.0)
+
+### Added
+
+- Activity monitor: every row now starts with a small provenance icon. Hover it, focus it with the keyboard or tap it to see who opened the item and who has worked on it, the same facts the "Let hive decide" dialog shows, which now also names who opened it ([#27916](https://github.com/hivecommons/hive/issues/27916)).
+
 ## 2026-12-29 (v6.461.5)
 
 ### Fixed
