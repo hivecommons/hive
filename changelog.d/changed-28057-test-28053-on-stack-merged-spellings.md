@@ -1,0 +1,1 @@
+- Test the accepted spellings of on_stack_merged (#28057)
