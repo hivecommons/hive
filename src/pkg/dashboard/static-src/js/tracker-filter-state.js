@@ -454,8 +454,14 @@
       }, undefined, '.primary', null, close => close());
     }
 
-    function stageTrackerLabelChipHtml(c) {
-      return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}">${esc(c.label)}<span class="ham-chip-n">${c.count}</span></button>`;
+    // One generator for every surface that draws a label chip: this row and
+    // the All labels dialog, which passes a name class so a long label can
+    // be shortened in place (the tooltip keeps the full name). The chips
+    // carry no experience tier on either surface, so a beginner-tier viewer
+    // sees the same labels the row shows.
+    function stageTrackerLabelChipHtml(c, nameClass) {
+      const name = nameClass ? `<span class="${nameClass}">${esc(c.label)}</span>` : esc(c.label);
+      return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}">${name}<span class="ham-chip-n">${c.count}</span></button>`;
     }
     function stageTrackerYourTurnChipHtml(y) {
       if (!y) return '';
@@ -491,77 +497,11 @@
         + stageTrackerYourTurnFiltersHtml(facets.filter)
         + stageTrackerStageChipsHtml(facets.stages)
         + stageTrackerStarredChipHtml(facets.starred)
-        + facets.chips.map(stageTrackerLabelChipHtml).join('')
+        + facets.chips.map(c => stageTrackerLabelChipHtml(c)).join('')
         + (facets.hidden ? `<button type="button" class="ham-chip ham-labels-more" data-action="openStageTrackerLabelDialog" aria-haspopup="dialog" title="Show all ${facets.all.length} labels with counts; pick any to filter">+${facets.hidden} more</button>` : '');
     }
 
-    // "All labels" dialog: every label with its count, same order as the
-    // row, a type-to-filter box, the same toggle the chips use and Clear.
-    // In-app modal (config-overlay recipe), never a native prompt.
-    function stageTrackerLabelDialogHtml(data) {
-      return `<div class="ham-label-dialog-tools"><input type="search" class="ham-input" id="activity-monitor-labels-q" placeholder="Type to filter labels…" autocomplete="off" spellcheck="false" aria-label="Filter the label list" value="${esc(data.query)}" data-input-action="stageTrackerLabelDialogQuery" data-arg-types="w"><span class="ham-count">${esc(stageTrackerLabelDialogCountText(data))}</span><button type="button" class="hv-btn btn-secondary btn-sm" data-action="hamFilter" data-arg0="labelsClear"${data.selected ? '' : ' disabled'} title="Clear every label filter">Clear</button></div>`
-        + (data.yourTurn || data.stages ? `<div class="ham-labels ham-label-dialog-facets">${stageTrackerYourTurnChipHtml(data.yourTurn)}${stageTrackerStageChipsHtml(data.stages)}</div>` : '')
-        + `<div class="ham-labels ham-label-dialog-list" role="group" aria-label="All labels">${stageTrackerLabelDialogListHtml(data)}</div>`;
-    }
-    function stageTrackerLabelDialogListHtml(data) {
-      return data.rows.length ? data.rows.map(stageTrackerLabelChipHtml).join('') : `<div class="ham-empty">No label matches “${esc(data.query)}”</div>`;
-    }
-    function stageTrackerLabelDialogCountText(data) {
-      return (data.rows.length === data.total ? data.total + ' labels' : data.rows.length + ' of ' + data.total + ' labels') + ' · ' + data.selected + ' selected';
-    }
-    // Redraw the open dialog. While the filter box has focus only the list,
-    // the count, the Clear button and the Your turn / stage chips are
-    // patched so a poll-driven render never steals the caret.
-    function stageTrackerRenderLabelDialog() {
-      const body = document.getElementById('activity-monitor-labels-body');
-      if (!body || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
-      const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter, stageTrackerYourTurn(_stageTracker).count, _hamStars, _stageTrackerFilterCtx);
-      const data = stageTrackerLabelDialogData(facets, _stageTrackerLabelQuery);
-      const q = document.getElementById('activity-monitor-labels-q');
-      if (!q || document.activeElement !== q) { setIfChanged(body, stageTrackerLabelDialogHtml(data)); return; }
-      const list = body.querySelector('.ham-label-dialog-list');
-      if (list) setIfChanged(list, stageTrackerLabelDialogListHtml(data));
-      const count = body.querySelector('.ham-label-dialog-tools .ham-count');
-      if (count && count.textContent !== stageTrackerLabelDialogCountText(data)) count.textContent = stageTrackerLabelDialogCountText(data);
-      const clear = body.querySelector('.ham-label-dialog-tools .hv-btn');
-      if (clear) clear.disabled = !data.selected;
-      const nh = body.querySelector('.ham-label-dialog-facets');
-      if (nh) setIfChanged(nh, stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerStageChipsHtml(data.stages));
-    }
-    var _stageTrackerLabelDialogReturnFocus = null;
     // The context of the last render (clock, viewer, stages, items), so the
     // open dialog counts with the same one as the list.
     var _stageTrackerFilterCtx = null;
-    function openStageTrackerLabelDialog() {
-      if (document.getElementById('activity-monitor-labels-overlay')) return;
-      _stageTrackerLabelDialogReturnFocus = document.activeElement;
-      const overlay = document.createElement('div');
-      overlay.id = 'activity-monitor-labels-overlay';
-      overlay.className = 'config-overlay';
-      hiveRememberModalOpen(overlay);
-      overlay.innerHTML = `<div class="config-modal overview-settings-modal ham-label-dialog" role="dialog" aria-modal="true" aria-labelledby="activity-monitor-labels-title">
-        <div class="config-header">
-          <h2 class="config-title" id="activity-monitor-labels-title">All labels</h2>
-          <button type="button" class="config-close" data-action="closeStageTrackerLabelDialog" aria-label="Close the label list">&times;</button>
-        </div>
-        <div class="config-body overview-settings-body modal-scroll" id="activity-monitor-labels-body"></div>
-      </div>`;
-      overlay.addEventListener('click', e => { if (e.target === overlay) closeStageTrackerLabelDialog(); });
-      document.body.appendChild(overlay);
-      stageTrackerRenderLabelDialog();
-      const q = document.getElementById('activity-monitor-labels-q');
-      if (q) setTimeout(() => q.focus({ preventScroll: true }), 0);
-    }
-    function closeStageTrackerLabelDialog() {
-      const overlay = document.getElementById('activity-monitor-labels-overlay');
-      if (overlay) overlay.remove();
-      _stageTrackerLabelQuery = '';
-      const ret = _stageTrackerLabelDialogReturnFocus;
-      _stageTrackerLabelDialogReturnFocus = null;
-      if (ret && ret.focus && document.contains(ret)) setTimeout(() => ret.focus({ preventScroll: true }), 0);
-    }
-    function stageTrackerLabelDialogQuery(value) {
-      _stageTrackerLabelQuery = String(value || '');
-      stageTrackerRenderLabelDialog();
-    }
 

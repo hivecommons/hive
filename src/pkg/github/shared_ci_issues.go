@@ -230,7 +230,8 @@ func (b *sharedCIClusterBuilder) finish() SharedCICluster {
 // into the same tracker as the threshold and red-main paths. repoKey
 // normalizes a PR's repo to "owner/repo" (facts are keyed that way). A
 // failing check that only refuses fork PRs (ForkGuardChecksFor) is not
-// counted: it is red on every fork PR by design. The result is sorted by PR
+// counted: it is red on every fork PR by design. Nor is one that says its red
+// is the PR's own (CheckRedIsOwnVerdict). The result is sorted by PR
 // count, then repo and check, so a capped pass handles the widest failure
 // first.
 func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey func(string) string, minPRs int) []SharedCICluster {
@@ -257,7 +258,7 @@ func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey
 		}
 		repo := repoKey(pr.Repo)
 		for _, check := range pr.FailingChecks {
-			if strings.TrimSpace(check) == "" || ForkGuardChecksFor(pr.FromFork, []string{check}, pr.CIFailureExcerpt) != nil {
+			if strings.TrimSpace(check) == "" || ForkGuardChecksFor(pr.FromFork, []string{check}, pr.CIFailureExcerpt) != nil || pr.CheckRedIsOwnVerdict(check) {
 				continue
 			}
 			k := (SharedCICluster{Repo: repo, Check: check}).key()

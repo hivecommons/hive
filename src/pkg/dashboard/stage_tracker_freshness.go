@@ -20,12 +20,18 @@ import (
 // dashboard.stage_tracker.freshness.ci_state_m,
 // dashboard.stage_tracker.freshness.review_state_m and
 // dashboard.stage_tracker.freshness.claim_state_m; defaults 15, 10, 60 and
-// 30 minutes, negative never marks that kind). A fact past its limit that
-// this build could not re-read — a rate-limited cycle, a refused webhook
-// read, the warm-up after a restart — leaves the row not current. The lit
-// chevron reads "<Stage> · checking" and the row offers no buttons or
-// decision because the question could rely on information that is no longer
-// true.
+// 30 minutes, negative never marks that kind). A reading that comes with the
+// listing is never limited to less than the time the next one needs to replace
+// it (stageTrackerListingFloor).
+// A fact past its limit that this build could not re-read — a rate-limited
+// cycle, a refused webhook read — leaves the row not current. The lit chevron
+// reads "<Stage> · checking" and the row offers no buttons or decision because
+// the question could rely on information that is no longer true.
+//
+// After a restart no row of the snapshot restored from disk is current until
+// this process has read it, and none offers anything. That is one fact about
+// the board, so it is said once (StageTrackerResponse.Restart) and not as a
+// "checking" word on every row (hivecommons/hive#27873).
 //
 // The same layer drops a listed pull request a fresher record already
 // terminalled: the merged ledger is durable, so a pull request merged after
@@ -60,6 +66,48 @@ const (
 // simpleWhyChecking is the one sentence a not-current row carries.
 const simpleWhyChecking = "The hive is reading this row's facts again"
 
+// simpleWhyUnread is the hover of a row not read since the hive restarted.
+const simpleWhyUnread = "As it was before the hive restarted. The hive is reading the board again."
+
+// The bounds of stageTrackerListingFloor.
+const (
+	// stageTrackerListingRun is how long a listing may take from its start
+	// until the board shows it.
+	stageTrackerListingRun = 15 * time.Minute
+	// stageTrackerListingPaceMax caps the measured pace, so a wedged governor
+	// loop does not keep old readings current for hours.
+	stageTrackerListingPaceMax = 30 * time.Minute
+)
+
+// stageTrackerListingFloor is the least age at which a reading that came with
+// the listing is out of date, whatever its named limit; zero when the loop's
+// pace is unknown. The age runs from the start of a listing. The next one
+// starts when its interval has passed and the running cycle has ended, and
+// takes minutes more to reach the board. A limit inside that time marked every
+// row no webhook had touched for some minutes of each listing
+// (hivecommons/hive#27873).
+func stageTrackerListingFloor(loop EvalLoopStatus, now time.Time) time.Duration {
+	measured := loop.ListingGap
+	if !loop.ListingStartedAt.IsZero() {
+		// The cycle that is running may already be longer than the last one.
+		measured = max(measured, now.Sub(loop.ListingStartedAt))
+	}
+	pace := max(time.Duration(loop.IntervalS)*time.Second, min(measured, stageTrackerListingPaceMax))
+	if pace <= 0 {
+		return 0
+	}
+	return pace + stageTrackerListingRun
+}
+
+// StageTrackerRestart is set while the board shows the snapshot this process
+// restored from disk: the one notice that takes the place of a word per row.
+type StageTrackerRestart struct {
+	// At is when this process restored the snapshot.
+	At time.Time `json:"at"`
+	// Unread is how many rows it has not read again yet.
+	Unread int `json:"unread"`
+}
+
 // trackerFreshness is the freshness context of one build: when each fact was
 // observed and how old each kind may be.
 type trackerFreshness struct {
@@ -79,6 +127,8 @@ type trackerFreshness struct {
 	// (dashboard.stage_tracker.freshness); a zero limit never marks that
 	// kind stale.
 	limits trackerFreshnessLimits
+	// listingFloor is stageTrackerListingFloor for this build.
+	listingFloor time.Duration
 }
 
 // trackerFreshnessLimits is dashboard.stage_tracker.freshness as durations;
@@ -104,6 +154,9 @@ func (s *Server) stageTrackerFreshnessOf(status *StatusPayload, now time.Time) t
 		}
 	}
 	if s != nil {
+		if s.deps != nil && s.deps.EvalLoop != nil {
+			f.listingFloor = stageTrackerListingFloor(s.deps.EvalLoop(), now)
+		}
 		s.statusMu.RLock()
 		for key, entry := range s.webhookPatches {
 			f.patchedAt[key] = entry.appliedAt
@@ -132,10 +185,12 @@ func (f trackerFreshness) patchKey(repo string, number int, isPR bool) (string, 
 }
 
 // observedAt is when the row's open state, labels and head were last read
-// from GitHub: a webhook re-read that patched the item, else the
-// enumeration's listing. Zero when neither says.
+// from GitHub: the later of the webhook re-read that patched the item and the
+// enumeration's listing. A patch is remembered past the listings that follow
+// it, and the row's age must not run from the older reading
+// (hivecommons/hive#27873). Zero when neither says.
 func (f trackerFreshness) observedAt(repo string, number int, isPR bool) time.Time {
-	if key, ok := f.patchKey(repo, number, isPR); ok {
+	if key, ok := f.patchKey(repo, number, isPR); ok && f.patchedAt[key].After(f.listedAt) {
 		return f.patchedAt[key]
 	}
 	return f.listedAt
@@ -194,32 +249,29 @@ func reliedOnFacts(it StageTrackerItem) map[string]bool {
 }
 
 // observedAtOfKind is when one relied-on fact kind was observed. A track
-// that says nothing was read with the listing that carries the row; a live
-// holder is this process's own reading, always current.
-func (f trackerFreshness) observedAtOfKind(it StageTrackerItem, kind string) time.Time {
+// that says nothing was read with the item itself (withItem), as the open
+// state always is, so only the next listing or webhook re-read of the item
+// renews it; a live holder is this process's own reading, always current.
+func (f trackerFreshness) observedAtOfKind(it StageTrackerItem, kind string) (at time.Time, withItem bool) {
+	var track *StageTrackerActivity
 	switch kind {
 	case freshnessKindOpen:
-		return f.observedAt(it.Repo, it.Number, it.Kind == "pr")
 	case freshnessKindCI:
-		return activityObservedAt(it.CIActivity, f.observedAt(it.Repo, it.Number, true))
+		track = it.CIActivity
 	case freshnessKindReview:
-		return activityObservedAt(it.ReviewActivity, f.observedAt(it.Repo, it.Number, true))
+		track = it.ReviewActivity
 	case freshnessKindClaim:
 		if it.LiveHolder != nil {
-			return f.now
+			return f.now, false
 		}
-		return activityObservedAt(it.CodeActivity, f.observedAt(it.Repo, it.Number, it.Kind == "pr"))
+		track = it.CodeActivity
+	default:
+		return time.Time{}, false
 	}
-	return time.Time{}
-}
-
-// activityObservedAt is a track's observed time, or the reading it falls
-// back to when the track says nothing.
-func activityObservedAt(a *StageTrackerActivity, fallback time.Time) time.Time {
-	if a == nil || a.ObservedAt == nil || a.ObservedAt.IsZero() {
-		return fallback
+	if track != nil && track.ObservedAt != nil && !track.ObservedAt.IsZero() {
+		return *track.ObservedAt, false
 	}
-	return *a.ObservedAt
+	return f.observedAt(it.Repo, it.Number, it.Kind == "pr"), true
 }
 
 // limitOfKind is the named maximum age of one fact kind.
@@ -249,7 +301,12 @@ func (f trackerFreshness) staleFact(it StageTrackerItem) (string, time.Time) {
 		if limit <= 0 {
 			continue
 		}
-		at := f.observedAtOfKind(it, kind)
+		at, withItem := f.observedAtOfKind(it, kind)
+		if withItem {
+			// The next listing re-reads it, so that is what it waits for. A
+			// CI, review or claim reading of its own keeps its named limit.
+			limit = max(limit, f.listingFloor)
+		}
 		if !at.IsZero() && f.now.Sub(at) > limit {
 			return kind, at
 		}
@@ -294,7 +351,8 @@ func stageTrackerMarkChecking(it *StageTrackerItem) bool {
 // without this process having verified them, and returns, per item index,
 // the rules they broke. It runs after the rows are resolved and before the
 // one rule has its final word, so nothing downstream offers a decision on a
-// not-current row.
+// not-current row. In the restored window a row not read yet broke no rule:
+// the restart is why, and resp.Restart says so.
 func stageTrackerApplyFreshness(resp *StageTrackerResponse) map[int][]string {
 	f := resp.freshness
 	if f.now.IsZero() {
@@ -309,12 +367,37 @@ func stageTrackerApplyFreshness(resp *StageTrackerResponse) map[int][]string {
 		if kind, _ := f.checkingKind(*it); kind == "" {
 			continue
 		}
-		if asked := stageTrackerMarkChecking(it); asked {
+		asked := stageTrackerMarkChecking(it)
+		if !f.restoredAt.IsZero() {
+			continue
+		}
+		if asked {
 			broke[i] = append(broke[i], conflictRuleAskOnStaleRow)
 		}
 		broke[i] = append(broke[i], conflictRuleRowStaleFact)
 	}
 	return broke
+}
+
+// stageTrackerSayRestart turns the "checking" word of the rows still unread
+// after a restart into the one notice (resp.Restart). It runs last: until then
+// Checking keeps every pass from offering a decision on them, and they still
+// offer none.
+func stageTrackerSayRestart(resp *StageTrackerResponse) {
+	if resp.freshness.restoredAt.IsZero() {
+		return
+	}
+	resp.Restart = &StageTrackerRestart{At: resp.freshness.restoredAt}
+	for i := range resp.Items {
+		if row := resp.Items[i].Simple; row != nil && row.Checking {
+			row.Checking, row.Unread, row.Fact, row.Why = false, true, "", simpleWhyUnread
+		}
+	}
+	for _, i := range stageTrackerRowIndices(resp.Items) {
+		if row := resp.Items[i].Simple; row != nil && row.Unread {
+			resp.Restart.Unread++
+		}
+	}
 }
 
 // stageTrackerDropClosedRows removes the listed pull requests the merged
