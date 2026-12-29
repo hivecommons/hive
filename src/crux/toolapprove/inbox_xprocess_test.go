@@ -248,6 +248,12 @@ func TestMergeDoesNotAdoptPrunedRecordFromDisk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
+	// NewInbox does not touch the file until first use, and nothing else in
+	// this test persists, so the approvals dir the seed file lives in is not
+	// there yet — unlike the other pods' tests, whose Enqueue creates it.
+	if err := os.MkdirAll(filepath.Dir(in.path), inboxDirMode); err != nil {
+		t.Fatalf("seed dir: %v", err)
+	}
 	if err := os.WriteFile(in.path, data, 0o644); err != nil {
 		t.Fatalf("seed file: %v", err)
 	}
