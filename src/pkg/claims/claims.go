@@ -241,6 +241,13 @@ type Request struct {
 	// treats it as a renewal, not a fresh dispatch: the holder's own open PR
 	// must not refuse it. Unlike PRStarted it records no PR evidence.
 	Readmit bool
+	// SkipAdmission records the claim without the admission check, which
+	// reads the forge (hivecommons/hive#28202). It is for a Readmit whose
+	// check could not reach the forge: the holder's live lease proves it was
+	// admitted. Ranking is unchanged, so a claim of equal or higher rank
+	// another holder has still stands, and the next renewal that reaches the
+	// forge runs the full check.
+	SkipAdmission bool
 	// TTL overrides the ledger's default for the Kind. Zero means default;
 	// values above MaxTTL are clamped.
 	TTL time.Duration
@@ -544,7 +551,7 @@ func (l *Ledger) claim(req Request, onStart bool) (Result, error) {
 	l.mu.Lock()
 	check := l.admit
 	l.mu.Unlock()
-	if check != nil && req.Kind != KindHuman {
+	if check != nil && req.Kind != KindHuman && !req.SkipAdmission {
 		reason, err := check(req)
 		if err != nil {
 			return Result{}, err

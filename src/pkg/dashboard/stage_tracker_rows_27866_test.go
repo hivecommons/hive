@@ -73,8 +73,8 @@ func TestASecurityFlagAsksInReviewBeforeTheHeadIsReady(t *testing.T) {
 			it.Stage, it.hiveAuthored, it.SentinelAlert, it.Modifiers = 0, false, true, []string{modDraft}
 		})
 		eachRuleMode(t, name, it, func(s StageTrackerSimple) string {
-			if !s.NeedsDecision || s.NoDelegate || s.Stage != simpleStageReview || !s.Security || s.Approve != "" || s.Fact == simpleFactPassed || !s.Outcome.Unproven {
-				return "want Review with the security icon, Let hive decide and no merge"
+			if !s.NeedsDecision || s.NoDelegate || s.Stage != simpleStageReview || !s.Security || s.Approve != "" || (s.Fact == simpleFactPassed) != (name == "review passed") {
+				return "want Review with the security icon, Let hive decide, no merge, and passed only when it did"
 			}
 			return ""
 		})
@@ -252,7 +252,7 @@ func TestAnInformationalSecurityNoticeAsksNobody(t *testing.T) {
 // The review of hivecommons/hive#27861 ended on a decision for a person (security
 // "requires a person", documentation "changes requested", risk high) beside an
 // informational notice. The verdict asks, whatever the notice says: the question
-// whole, with its risk and both buttons, and never the word "passed".
+// whole, with its risk and both buttons. It passed unless a reviewer wants changes.
 func TestAReviewVerdictForAPersonAsksItsQuestion(t *testing.T) {
 	const question = "@sam should decide whether running the default agent with --dangerously-skip-permissions, keyed on one environment variable and enforced by convention rather than by code, is acceptable with the task pod as the sole permission boundary."
 	const said = "High risk: sam should decide whether running the default agent with --dangerously-skip-permissions, keyed on one environment variable and enforced by convention rather than by code, is acceptable with the task pod as the sole permission boundary."
@@ -262,6 +262,7 @@ func TestAReviewVerdictForAPersonAsksItsQuestion(t *testing.T) {
 			a := it.ReviewActivity
 			a.Since, a.Blocker, a.askedQuestion, a.askedRiskHigh = &since, question, question, question != ""
 			a.Perspectives = []StageTrackerPerspective{{Name: "correctness", Verdict: "approve"}, {Name: reviewPerspectiveSecurity, Verdict: security}, {Name: "docs-currency", Verdict: docs}}
+			a.PerspectivesDone, a.PerspectivesTotal = len(a.Perspectives), len(a.Perspectives)
 			it.NeedsHuman, it.SentinelAlert, it.SentinelNotice = true, notice, notice
 			it.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonReview}}
 		})
@@ -271,13 +272,17 @@ func TestAReviewVerdictForAPersonAsksItsQuestion(t *testing.T) {
 		kind askpolicy.AskKind
 		why  string
 	}{
-		"as on 27861":               {verdict(reviewVerdictRequiresHuman, reviewStateChangesRequested, question, true), askpolicy.AskPRSecurity, said},
-		"without the notice":        {verdict(reviewVerdictRequiresHuman, reviewStateChangesRequested, question, false), askpolicy.AskPRSecurity, said},
+		"as on 27861, with changes": {verdict(reviewVerdictRequiresHuman, reviewStateChangesRequested, question, true), askpolicy.AskPRSecurity, said},
+		"changes, without notice":   {verdict(reviewVerdictRequiresHuman, reviewStateChangesRequested, question, false), askpolicy.AskPRSecurity, said},
 		"security alone":            {verdict(reviewVerdictRequiresHuman, "approve", question, true), askpolicy.AskPRSecurity, said},
 		"security, no question":     {verdict(reviewVerdictRequiresHuman, "approve", "", true), askpolicy.AskPRSecurity, "The hive's security review wants a person to look before this merges."},
 		"a question, not security":  {verdict("approve", reviewVerdictRequiresHuman, "Should this page a person?", true), askpolicy.AskIssueChoice, "High risk: Should this page a person?"},
 		"a question beside changes": {verdict("approve", reviewStateChangesRequested, "Should this page a person?", false), askpolicy.AskIssueChoice, "High risk: Should this page a person?"},
 	} {
+		word := simpleFactPassed
+		if strings.Contains(name, "changes") {
+			word = simpleFactChangesRequested
+		}
 		eachRuleMode(t, name, tc.it, func(s StageTrackerSimple) string {
 			switch {
 			case !s.NeedsDecision || s.Outcome.Ask != string(tc.kind) || s.Marker != "" || s.WaitsFor != "":
@@ -286,8 +291,8 @@ func TestAReviewVerdictForAPersonAsksItsQuestion(t *testing.T) {
 				return "want both buttons"
 			case s.Why != tc.why:
 				return "want the reviewer's question, whole"
-			case s.Stage != simpleStageReview || s.Fact == simpleFactPassed || !s.Outcome.Unproven:
-				return "want Review, and never passed"
+			case s.Stage != simpleStageReview || s.Fact != word || s.Actor == nil || s.Actor.Kind != actorYou:
+				return "want Review · " + word + ", with the reader's face"
 			case s.Security != (tc.kind == askpolicy.AskPRSecurity):
 				return "want the security icon on a security ask only"
 			}

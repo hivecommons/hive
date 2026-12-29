@@ -766,13 +766,13 @@ func TestSettingsGovernorReadCarriesWriteStatus(t *testing.T) {
 
 // TestSettingsPageUsesTheSharedSaveHelper pins the page's side of the
 // contract: every section's request goes through settingsSaveFetch, the
-// success message waits for settingsVerifySaved, and Save is off while the
+// success message waits for settingsVerifySaved, and a save waits while the
 // hive cannot store a change.
 func TestSettingsPageUsesTheSharedSaveHelper(t *testing.T) {
 	html := indexHTML(t)
 	save := jsFunctionBody(t, html, "async function saveConfig()")
 	for _, want := range []string{
-		"settingsWriteBlockedMessage()",
+		"settingsSaveWaiting()",
 		"settingsSaveBegin()",
 		"const fetch = typeof settingsSaveFetch === 'function' ? settingsSaveFetch(section) : globalThis.fetch;",
 		"settingsSaveSectionFailed(section, err)",
@@ -794,7 +794,7 @@ func TestSettingsPageUsesTheSharedSaveHelper(t *testing.T) {
 		"async function settingsVerifySaved(dirty)",
 		"function settingsDecorateControls()",
 		"'Not saved: ' + labels.join(', ')",
-		"'The hive is restarting. Changes cannot be saved right now.'",
+		"'Saving when the hive is back. Keep this page open.'",
 		"'Saved, takes effect after restart'",
 		"if (typeof settingsNoteLoaded === 'function') settingsNoteLoaded(type, data);",
 	} {
@@ -804,51 +804,38 @@ func TestSettingsPageUsesTheSharedSaveHelper(t *testing.T) {
 	}
 }
 
-// TestSettingsWriteRefusedWhileUpgradeInProgress: a running instance cannot
-// see a replacement that is still starting, but it does know when a roll has
-// been announced to it. From then on a save may be lost to the restart, so
-// it is refused and the page's read says why.
-func TestSettingsWriteRefusedWhileUpgradeInProgress(t *testing.T) {
+// TestSettingsSavedWhileUpgradeIsAnnounced: an announced or draining upgrade
+// replaces nothing yet, so a save is accepted and stored; once the hive is
+// told to stop, it is refused (hivecommons/hive#28292).
+func TestSettingsSavedWhileUpgradeIsAnnounced(t *testing.T) {
 	s := settingsServer(t)
-	if st := s.settingsWriteStatus(); !st.Writable {
-		t.Fatalf("before any upgrade: %+v", st)
-	}
 	s.AnnounceUpgrade(spoke.UpgradeAnnounce{Target: "abc1234", Source: spoke.UpgradeSourceHub, Reason: "test"}, time.Now())
-	st := s.settingsWriteStatus()
-	if st.Writable || st.Code != settingsCodeRestarting || st.Message != settingsUpgradingMessage {
-		t.Fatalf("settings_write with a roll announced = %+v", st)
+	save := func(want bool, state string) {
+		t.Helper()
+		if p := s.upgradeProgress(nil, time.Now()); p == nil || p.State != state {
+			t.Fatalf("upgrade progress = %+v, want %s", p, state)
+		}
+		if st := s.settingsWriteStatus(); !st.Writable {
+			t.Errorf("%s: settings_write = %+v, want writable", state, st)
+		}
+		rec := settingsGuarded(s, http.MethodPut, "/api/config/auto-merge", map[string]any{"dependency_bot_adopt_enabled": want})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: save = %d %s, want 200", state, rec.Code, rec.Body.String())
+		}
+		if got := s.deps.Config.AutoMerge.DependencyBotAdopt.Enabled; got != want {
+			t.Errorf("%s: stored value = %v, want %v", state, got, want)
+		}
 	}
+	save(true, spoke.UpgradeStatePulling)
+	s.SetUpgradeDrainSource(func(time.Time) *spoke.UpgradeDrainReport {
+		return &spoke.UpgradeDrainReport{Target: "abc1234", RemainingS: 60}
+	})
+	save(false, spoke.UpgradeStateDraining)
+
+	s.MarkShuttingDown()
 	rec := settingsGuarded(s, http.MethodPut, "/api/config/auto-merge", map[string]any{"dependency_bot_adopt_enabled": true})
 	if rec.Code != http.StatusServiceUnavailable || settingsErrorCode(t, rec) != settingsCodeRestarting {
-		t.Errorf("save with a roll announced: %d %s", rec.Code, rec.Body.String())
-	}
-	if s.deps.Config.AutoMerge.DependencyBotAdopt.Enabled {
-		t.Error("a refused save changed the config in memory")
-	}
-}
-
-func TestUpgradeBlocksSettings(t *testing.T) {
-	now := time.Now()
-	at := func(d time.Duration) string { return now.Add(-d).UTC().Format(time.RFC3339) }
-	cases := []struct {
-		name string
-		p    *spoke.UpgradeProgress
-		want bool
-	}{
-		{"no upgrade", nil, false},
-		{"scheduled, nothing in flight", &spoke.UpgradeProgress{State: spoke.UpgradeStateScheduled}, false},
-		{"draining", &spoke.UpgradeProgress{State: spoke.UpgradeStateDraining, StartedAt: at(time.Minute)}, true},
-		{"pulling", &spoke.UpgradeProgress{State: spoke.UpgradeStatePulling, StartedAt: at(2 * time.Minute)}, true},
-		{"rolling", &spoke.UpgradeProgress{State: spoke.UpgradeStateRolling}, true},
-		{"back on the target", &spoke.UpgradeProgress{State: spoke.UpgradeStateVerifying}, false},
-		{"done", &spoke.UpgradeProgress{State: spoke.UpgradeStateDone}, false},
-		{"missed", &spoke.UpgradeProgress{State: spoke.UpgradeStateMissed}, false},
-		{"stalled past the bound", &spoke.UpgradeProgress{State: spoke.UpgradeStatePulling, StartedAt: at(settingsUpgradeBlockMax + time.Minute)}, false},
-	}
-	for _, tc := range cases {
-		if got := upgradeBlocksSettings(tc.p, now); got != tc.want {
-			t.Errorf("%s: upgradeBlocksSettings = %v, want %v", tc.name, got, tc.want)
-		}
+		t.Errorf("save on a stopping hive: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -1012,25 +999,6 @@ func TestSettingsSaveFailureBelongsToItsOwnRequest(t *testing.T) {
 	}
 }
 
-// TestUpgradeRefusalIsBoundedWithoutAStartTime: an announced roll carries no
-// start time the cap can use, so the cap also runs from when this process
-// first saw it.
-func TestUpgradeRefusalIsBoundedWithoutAStartTime(t *testing.T) {
-	s := settingsServer(t)
-	now := time.Now()
-	s.AnnounceUpgrade(spoke.UpgradeAnnounce{Target: "abc1234", Source: spoke.UpgradeSourceHub}, now)
-	if !s.upgradeBlocksSettingsNow(now) {
-		t.Fatal("an announced roll does not block settings")
-	}
-	rt := s.settingsWriteRuntime()
-	rt.mu.Lock()
-	rt.upgradeSeenAt = now.Add(-settingsUpgradeBlockMax - time.Minute)
-	rt.mu.Unlock()
-	if s.upgradeBlocksSettingsNow(now) {
-		t.Error("a roll seen in progress for longer than the bound still blocks settings")
-	}
-}
-
 // TestHubSaveFailureRestoresTheBlock: a hub save that cannot be written
 // leaves nothing in memory that is not in the file.
 func TestHubSaveFailureRestoresTheBlock(t *testing.T) {
@@ -1085,27 +1053,5 @@ func TestSettingsSaveFromASpawnedGoroutineIsUnverified(t *testing.T) {
 	}
 	if got := run(true); got != settingsSavedUnverified {
 		t.Errorf("a save on a spawned goroutine: %s = %q, want %q", settingsSavedHeader, got, settingsSavedUnverified)
-	}
-}
-
-// TestUpgradeRefusalBoundStartsAgainForANewUpgrade: the bound belongs to one
-// upgrade. A second upgrade, long after the first was first seen, blocks.
-func TestUpgradeRefusalBoundStartsAgainForANewUpgrade(t *testing.T) {
-	s := settingsServer(t)
-	now := time.Now()
-	s.AnnounceUpgrade(spoke.UpgradeAnnounce{Target: "aaa1111", Source: spoke.UpgradeSourceHub}, now)
-	if !s.upgradeBlocksSettingsNow(now) {
-		t.Fatal("the first upgrade does not block settings")
-	}
-	rt := s.settingsWriteRuntime()
-	rt.mu.Lock()
-	rt.upgradeSeenAt = now.Add(-settingsUpgradeBlockMax - time.Minute)
-	rt.mu.Unlock()
-	if s.upgradeBlocksSettingsNow(now) {
-		t.Fatal("the first upgrade still blocks past its bound")
-	}
-	s.AnnounceUpgrade(spoke.UpgradeAnnounce{Target: "bbb2222", Source: spoke.UpgradeSourceHub}, now)
-	if !s.upgradeBlocksSettingsNow(now) {
-		t.Error("a second upgrade does not block: the bound of the first was carried over")
 	}
 }

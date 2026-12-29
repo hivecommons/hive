@@ -150,6 +150,21 @@ func TestNoBaseMergeOffer(t *testing.T) {
 	}
 }
 
+// The base merge is work of its own, so a trust gate on a head that shows no
+// other defect does not take it from the author (hivecommons/hive#28149).
+func TestATrustGatedHeadIsStillOfferedTheBaseMerge(t *testing.T) {
+	p := newBaseMovePR(t)
+	p.hub.stageStore.Observe(stagelabels.Key("org/r", 1), stagelabels.ReturnedToContributor, "author-permission-missing")
+	alice := fixConn(p.hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	p.tip("base1")
+	p.offered()
+	p.tip("base2")
+	msg := p.hub.selectFixTask(alice)
+	if msg == nil || len(msg.FixPRs) != 1 || msg.FixPRs[0].Reason != baseMergeReason {
+		t.Fatalf("the author's relay got %+v, want the base merge", msg)
+	}
+}
+
 // The tip known when the worker reports is what "moved" is measured from, so a
 // base that moves before the row is read again still opens the offer.
 func TestABaseMoveRightAfterTheReportIsNotMissed(t *testing.T) {

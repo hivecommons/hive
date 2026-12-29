@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -48,6 +49,7 @@ func (c *Client) SetOpenTrain(repo, base string, number int, members map[int]str
 		delete(c.stacked.trains[key], base)
 		return
 	}
+	c.noteTrainPRLocked(key, number)
 	if c.stacked.trains == nil {
 		c.stacked.trains = map[string]map[string]openTrain{}
 	}
@@ -59,6 +61,67 @@ func (c *Client) SetOpenTrain(repo, base string, number int, members map[int]str
 		heads[n] = strings.TrimSpace(head)
 	}
 	c.stacked.trains[key][base] = openTrain{number: number, heads: heads}
+}
+
+// A train pull request carries other pull requests to the base. Its members are
+// the merges; it is not one, so the merged ledger and the merge counts leave it
+// out (hivecommons/hive#28301).
+
+// trainPRBodyMark opens the marker the engine writes into a train pull
+// request's body.
+const trainPRBodyMark = "<!-- hive-train {"
+
+// noteTrainPullRequest remembers number when its head branch or body says it is
+// a train pull request, and reports whether it is.
+func (c *Client) noteTrainPullRequest(repo string, number int, headRef, body string) bool {
+	if c == nil || number <= 0 {
+		return false
+	}
+	if strings.HasPrefix(headRef, TrainPRBranchPrefix) || strings.Contains(body, trainPRBodyMark) {
+		c.stacked.mu.Lock()
+		defer c.stacked.mu.Unlock()
+		c.noteTrainPRLocked(c.stackRepoKey(repo), number)
+		return true
+	}
+	return c.IsTrainPullRequest(repo, number)
+}
+
+// noteTrainPRLocked is noteTrainPullRequest for a caller that knows. It holds
+// stacked.mu.
+func (c *Client) noteTrainPRLocked(key string, number int) {
+	if c.stacked.trainPRs == nil {
+		c.stacked.trainPRs = map[string]map[int]bool{}
+	}
+	if c.stacked.trainPRs[key] == nil {
+		c.stacked.trainPRs[key] = map[int]bool{}
+	}
+	c.stacked.trainPRs[key][number] = true
+}
+
+// IsTrainPullRequest reports whether repo#number is a train pull request this
+// process has seen, open or finished.
+func (c *Client) IsTrainPullRequest(repo string, number int) bool {
+	if c == nil {
+		return false
+	}
+	key := c.stackRepoKey(repo)
+	c.stacked.mu.Lock()
+	defer c.stacked.mu.Unlock()
+	return c.stacked.trainPRs[key][number]
+}
+
+// noteTrainMergers remembers the train pull requests in a closed listing and
+// adds who merged each one, by its merge commit. GitHub gives every member the
+// train's merge commit and names no merger for it, so without this a merge the
+// hive made reads as nobody's.
+func (c *Client) noteTrainMergers(ctx context.Context, owner, repo string, prs []*gh.PullRequest, mergers map[string]string) {
+	for _, pr := range prs {
+		sha := pr.GetMergeCommitSHA()
+		if !c.noteTrainPullRequest(owner+"/"+repo, pr.GetNumber(), pr.GetHead().GetRef(), pr.GetBody()) || pr.GetMergedAt().IsZero() || sha == "" || mergers[sha] != "" {
+			continue
+		}
+		mergers[sha] = c.prTerminalMergedBy(ctx, owner, repo, pr)
+	}
 }
 
 // TrainHold reports the open train pull request that repo#number is, or is a

@@ -363,6 +363,41 @@ else
   fail "Cline install retry behavior"
 fi
 
+# --- 10. The host CLI must not pipe a fetched script into a root shell (#28310)
+# bin/hive.sh's own SETUP text used to bootstrap with
+# `curl .../hive/main/install.sh | sudo bash`: mutable main-branch content
+# straight into a root shell — no pin, no checksum, no review — the exact
+# shape #3945 removed from the NodeSource install, aimed at the project's own
+# bootstrap path. install.sh also needs a repo checkout (it installs bin/ and
+# systemd/ files from its own directory), so the documented SETUP path is
+# clone, checkout an immutable ref (#26007), review, then run. Sweep the whole
+# host CLI rather than naming the old line, so a NEW pipe-to-root cannot land
+# next to the fix.
+HIVE_SH="$REPO_ROOT/bin/hive.sh"
+if [ ! -f "$HIVE_SH" ]; then
+  fail "bin/hive.sh exists" "file not found — guard cannot verify the SETUP step"
+else
+  # Strip full-line comments first: the file documents the curl|bash patterns
+  # it removed (#3945) in comments, and those must not trip the sweep.
+  hive_sh_body="$(grep -vE '^[[:space:]]*#' "$HIVE_SH")"
+  piped="$(echo "$hive_sh_body" | grep -nE 'curl[^|]*\|[[:space:]]*(sudo[[:space:]]+)?(ba|z)?sh\b' || true)"
+  if [ -n "$piped" ]; then
+    fail "bin/hive.sh pipes no curl download into a shell" "found: $piped"
+  else
+    pass "bin/hive.sh pipes no curl download into a shell"
+  fi
+
+  # Fetching for review is still trust-on-first-use when the ref itself
+  # moves: nothing the SETUP step downloads to execute may come from a
+  # moving branch ref (#26007).
+  moving="$(echo "$hive_sh_body" | grep -nE 'raw\.githubusercontent\.com[^ "]*/(main|master|HEAD)/' || true)"
+  if [ -n "$moving" ]; then
+    fail "bin/hive.sh fetches nothing from a moving branch ref" "found: $moving"
+  else
+    pass "bin/hive.sh fetches nothing from a moving branch ref"
+  fi
+fi
+
 echo
 echo "=== $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ] || exit 1

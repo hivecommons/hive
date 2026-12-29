@@ -185,6 +185,9 @@ func (c *Engine) trainPRUndecidedWhy(plan *mergeTrainPlan, prs []*gh.PullRequest
 		}
 		if v, ok := c.mergeTrainVerdictFor(plan.lane, plan.owner, plan.repo, front, pr.GetHead().GetSHA()); ok {
 			reason = "last verdict " + strconv.Quote(v.reason)
+			if v.guardBusy {
+				reason = "the merge guard was busy at its turn; verdict before that " + strconv.Quote(v.reason)
+			}
 		}
 	}
 	return "not built: front #" + strconv.Itoa(front) + " did not reach the merge point (" + reason + ")"

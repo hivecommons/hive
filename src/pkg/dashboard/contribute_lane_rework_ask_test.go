@@ -3,7 +3,9 @@ package dashboard
 import (
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -123,4 +125,66 @@ func TestLaneReworkHandsOutTheDefectNotTheMergeLaneWait(t *testing.T) {
 		return
 	}
 	t.Fatalf("#%d was not handed out in 10 asks", hiveReworkConflict)
+}
+
+// A trust gate is a maintainer's to clear, so it is never a worker's ask: a
+// gated pull request is handed out for its defect, and one with none is handed
+// to nobody (hivecommons/hive#28149).
+func TestLaneReworkNeverAsksAWorkerToClearATrustGate(t *testing.T) {
+	s, hub := hiveReworkTestServer(t, nil)
+	simpleMode(s, true)
+	for _, n := range []int{hiveReworkConflict, hiveReworkHealthy} {
+		s.stageStore.Observe(stagelabels.Key(oneFixerRepo, n), stagelabels.Fixing, "author-permission-missing")
+	}
+	hiveReworkRefreshBoard(s)
+	handed := false
+	for range 10 {
+		msg, _ := hub.selectLaneReworkTask(laneReworkScanner(hub, laneReworkOther), laneReworkLate)
+		if msg == nil {
+			break
+		}
+		switch msg.Number {
+		case hiveReworkHealthy:
+			t.Fatalf("#%d has nothing to fix and was handed out with %q", msg.Number, msg.FixPRs[0].ReviewAsks)
+		case hiveReworkConflict:
+			handed = true
+			if asks := strings.Join(msg.FixPRs[0].ReviewAsks, "; "); asks != laneReworkConflictAsk {
+				t.Fatalf("handed out with the ask %q, want only the conflict", asks)
+			}
+		}
+	}
+	if !handed {
+		t.Fatalf("#%d was not handed out in 10 asks", hiveReworkConflict)
+	}
+}
+
+// A queued or returned fix keeps the text it was built with, so it is read
+// again when it is sent.
+func TestQueuedTrustGateFixIsSentForItsDefect(t *testing.T) {
+	s, hub := hiveReworkTestServer(t, nil)
+	simpleMode(s, true)
+	hiveReworkRefreshBoard(s)
+	sent := captureFixDispatch(hub)
+	for i, n := range []int{hiveReworkHealthy, hiveReworkConflict} {
+		if !hub.fixQueue().Enqueue("", fixqueue.Item{
+			Repo: oneFixerRepo, Number: n, HeadSHA: hiveReworkHead(n),
+			OpenedAt: time.Now().Add(time.Duration(i-2) * time.Hour),
+			Cause:    fixqueue.Cause{Signature: "author-permission-missing"},
+			Summary:  "author-permission-missing",
+		}) {
+			t.Fatalf("fix item #%d was not enqueued", n)
+		}
+	}
+
+	hub.dispatchFixes([]*ContributorConnection{laneReworkScanner(hub, laneReworkOther)}, false)
+
+	if len(*sent) != 1 || len((*sent)[0].FixPRs) != 1 || (*sent)[0].FixPRs[0].Number != hiveReworkConflict {
+		t.Fatalf("sent %+v, want one task for #%d alone", *sent, hiveReworkConflict)
+	}
+	if asks := strings.Join((*sent)[0].FixPRs[0].ReviewAsks, "; "); asks != laneReworkConflictAsk {
+		t.Fatalf("sent with the ask %q, want only the conflict", asks)
+	}
+	if hub.fixQueueHolds(fixqueue.Key(oneFixerRepo, hiveReworkHealthy)) {
+		t.Fatalf("#%d has nothing to fix and is still queued", hiveReworkHealthy)
+	}
 }

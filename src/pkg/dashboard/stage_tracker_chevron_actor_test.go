@@ -3,6 +3,8 @@ package dashboard
 import (
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/askpolicy"
 )
 
 // Every stage that knows who is on the row, or whom it waits for, names them for
@@ -54,7 +56,16 @@ func TestTheChevronNamesWhoeverTheRowIsWith(t *testing.T) {
 		}), nil},
 		"you decide": {row("pr", simpleStageReview, func(it *StageTrackerItem) {
 			it.Simple.NeedsDecision, it.Work = true, &StageTrackerWork{Review: held(true, actorViaWorker)}
-		}), nil},
+		}), &StageTrackerChevronActor{Kind: actorYou, Waiting: true}},
+		"an issue asks you": {row("issue", simpleStageActionable, func(it *StageTrackerItem) { it.Simple.NeedsDecision = true }),
+			&StageTrackerChevronActor{Kind: actorYou, Waiting: true}},
+		"a finished review waits for the hive": {row("pr", simpleStageReview, func(it *StageTrackerItem) {
+			it.Simple.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateMoving), Step: string(askpolicy.StepMerge)}
+		}), &StageTrackerChevronActor{Login: actorTheHive, Kind: actorViaAgent, Waiting: true}},
+		"a review asked its author for changes": {row("pr", simpleStageReview, func(it *StageTrackerItem) {
+			it.Author, it.AuthorKind = "ann", authorKindHuman
+			it.Simple.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateMoving), Step: string(askpolicy.StepAskAuthor)}
+		}), &StageTrackerChevronActor{Login: "ann", Kind: actorViaPerson, Waiting: true}},
 		"on hold": {row("pr", simpleStagePR, func(it *StageTrackerItem) {
 			it.Simple.Marker, it.Work = simpleMarkerHold, held(true, actorViaWorker)
 		}), nil},
