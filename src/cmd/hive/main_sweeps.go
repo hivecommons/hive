@@ -1919,6 +1919,9 @@ func runSharedCIRerunSweepIfDue(ctx context.Context, ghClient *github.Client, cf
 			}
 			detail := fmt.Sprintf("repo=%s, pr=%d, incident=%s, head=%s, runs=%d",
 				event.Repo, event.Number, strings.Join(incidents, ","), event.HeadSHA, len(event.RunIDs))
+			if event.BaseUpdated {
+				detail += ", base_updated=true"
+			}
 			dashSrv.AuditLogRecord("system", "shared-ci-rerun", detail, "", event.Repo, event.Number)
 		},
 	})
@@ -2261,6 +2264,20 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg,
 		logger.Warn("workflows blocker re-check: labelling released items failed", "released", len(released), "error", err)
 	} else if len(released) > 0 {
 		logger.Info("workflows blocker re-check released items", "released", len(released))
+	}
+	// A push or a person's comment since an item got stuck lifts its stuck
+	// record (hivecommons/hive#27747).
+	if lifted, err := ghClient.SweepStuckLifts(ctx, ""); err != nil {
+		logger.Warn("one rule: some stuck items could not be checked for a lift", "lifted", len(lifted), "error", err)
+	} else if len(lifted) > 0 {
+		logger.Info("one rule: stuck records lifted", "items", lifted)
+	}
+	// A hand-off the adjudicator left standing, or never ruled on, becomes
+	// stuck (hivecommons/hive#27747).
+	if stuck, err := ghClient.SweepAdjudicationHandOffs(ctx); err != nil {
+		logger.Warn("one rule: some hand-offs to the adjudicator could not be checked", "stuck", len(stuck), "error", err)
+	} else if len(stuck) > 0 {
+		logger.Info("one rule: hand-offs to the adjudicator ended stuck", "items", stuck)
 	}
 	// `/hive approve` on a PR is answered with what the merge lane will do
 	// with it (hivecommons/hive#13087); the engine here only reads policy.
@@ -3599,7 +3616,7 @@ func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actiona
 			// (hivecommons/hive#24888). A new push needs a new approval
 			// and brings the head back here. A maintainer's recorded
 			// answer on the head still reaches the planner for its fix kick.
-			if _, ok := trustedApprovalStandsIn(artifact, fullRepo, pr, approvalStandsIn); ok && !answered(fullRepo, pr) {
+			if _, ok := trustedApprovalStandsIn(artifact, fullRepo, pr, approvalStandsIn); ok && !answered(fullRepo, pr) && (cfg.Decisions.OneRuleMode() == config.OneRuleModeOff || !pr.HasOlderChangeRequest()) {
 				continue
 			}
 			// review.require_labels: an unlabelled PR is never dispatched
@@ -3732,6 +3749,9 @@ func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actiona
 		// (hivecommons/hive#22567), nor to a dashboard owner who cannot
 		// write to this repository (hivecommons/hive#22716).
 		item.AuthorCanDecide, item.Deciders = reviewDecidersFor(ctx, cfg, deciderPerms, fullRepo, pr.Author)
+		if cfg.Decisions.OneRuleMode() != config.OneRuleModeOff && pr.HasOlderChangeRequest() && !ciFailing && item.HumanChangeRequest == nil {
+			item.RequestedChanges = requestedChangesForReview(ctx, ghr, pr, fullRepo, artifact, state, logger)
+		}
 		// The linked Linear issue's text for the scope contract, read here
 		// so reviewers never need a Linear token (hivecommons/hive#14906);
 		// only for a PR about to be reviewed at this head.

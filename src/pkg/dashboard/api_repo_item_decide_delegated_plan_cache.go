@@ -56,6 +56,14 @@ const (
 	// pacing waits included, so a stalled forge read cannot hold a flight
 	// (and the key's later requests) forever.
 	delegatedPlanGatherTimeout = 60 * time.Second
+	// delegatedPlanFailureMemory is how long the terminal failure of an
+	// item's last gather answers asks that arrive after it: long enough
+	// that a Retry loop (and the SPA's 30s prefetch) meets the reason
+	// instead of another "still reading", short enough that a transient
+	// failure does not mask a read that has since recovered. A quota
+	// refusal stands for its own named wait instead
+	// (recordDelegatedPlanGatherFailure).
+	delegatedPlanFailureMemory = 2 * delegatedPlanGatherTimeout
 	// delegatedPlanForgottenMax caps the per-item forget counters.
 	delegatedPlanForgottenMax = 4096
 )
@@ -82,12 +90,61 @@ func (e delegatedPlanCacheEntry) ttl(board string) time.Duration {
 	}
 }
 
+// delegatedPlanFailureRecord is the terminal failure of an item's last
+// preview gather. A gather that outlives its requester's preview budget
+// fails with nobody watching — the request was already answered "still
+// reading" and the flight is gone by the next ask — so without this record
+// the failure is invisible and every later ask repeats the same failed
+// reads (hivecommons/hive#27823).
+type delegatedPlanFailureRecord struct {
+	err      error
+	attempts int
+	at       time.Time
+	// stands is how long from at the record answers: the quota wait for a
+	// quota refusal, delegatedPlanFailureMemory otherwise.
+	stands time.Duration
+}
+
+// recordFailure keeps the terminal failure of repo#number's last gather.
+func (c *delegatedPlanCache) recordFailure(repo string, number int, err error, attempts int, stands time.Duration, now time.Time) {
+	if err == nil || stands <= 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failures == nil {
+		c.failures = make(map[string]delegatedPlanFailureRecord)
+	}
+	c.failures[delegatedJobKey(repo, number)] = delegatedPlanFailureRecord{err: err, attempts: attempts, at: now, stands: stands}
+}
+
+// failure returns repo#number's standing failure record: the last gather's
+// terminal failure, still inside its window.
+func (c *delegatedPlanCache) failure(repo string, number int, now time.Time) (delegatedPlanFailureRecord, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key := delegatedJobKey(repo, number)
+	rec, ok := c.failures[key]
+	if !ok {
+		return rec, false
+	}
+	if now.Sub(rec.at) >= rec.stands {
+		delete(c.failures, key)
+		return rec, false
+	}
+	return rec, true
+}
+
 // delegatedPlanCache is the bounded cache of previews, with the gathers in
 // flight for keys it does not hold yet.
 type delegatedPlanCache struct {
 	mu      sync.Mutex
 	entries map[string]delegatedPlanCacheEntry
 	flights map[string]*delegatedPlanFlight
+	// failures is the last gather's terminal failure per item
+	// (delegatedJobKey), so an ask that arrives after a doomed gather
+	// ended is answered with its reason instead of a repeat.
+	failures map[string]delegatedPlanFailureRecord
 	// forgotten counts forget calls per item (delegatedJobKey): a gather
 	// that was reading when a decision was recorded must not put its
 	// pre-decision plan back (keep).
@@ -162,6 +219,7 @@ func (c *delegatedPlanCache) forget(repo string, number int) {
 		c.forgotten = make(map[string]uint64)
 	}
 	c.forgotten[delegatedJobKey(repo, number)]++
+	delete(c.failures, delegatedJobKey(repo, number))
 	for k := range c.entries {
 		if strings.HasPrefix(k, prefix) {
 			delete(c.entries, k)
@@ -190,6 +248,9 @@ func (c *delegatedPlanCache) keep(repo string, number int, epoch uint64, key, bo
 	if c.forgotten[delegatedJobKey(repo, number)] != epoch {
 		return false
 	}
+	// A read that succeeded ends any failure the item's earlier gather
+	// recorded: the item reads fine again.
+	delete(c.failures, delegatedJobKey(repo, number))
 	c.putForLocked(key, board, plan, now)
 	return true
 }

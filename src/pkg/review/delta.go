@@ -322,6 +322,7 @@ func deltaScopedCarry(prior Aggregate, diff DeltaDiff, ctx DeltaContext, opts Di
 // (foldScopedDeltaCarry).
 func scopedCarryAggregate(prior Aggregate, pr PullRequest, ctx DeltaContext, carried []Perspective, now time.Time) Aggregate {
 	agg := prior
+	agg.RequestedChanges = nil
 	agg.HeadSHA = pr.HeadSHA
 	agg.BodyDigest = pr.BodyDigest
 	agg.RecordedAt = now
@@ -956,6 +957,7 @@ func dropCarriedWithoutReading(items []Aggregate) []Aggregate {
 // digest and timestamp are the new head's; Delta says why.
 func restampAggregate(prior Aggregate, pr PullRequest, ctx DeltaContext, now time.Time) Aggregate {
 	agg := prior
+	agg.RequestedChanges = nil
 	agg.HeadSHA = pr.HeadSHA
 	agg.BodyDigest = pr.BodyDigest
 	agg.RecordedAt = now

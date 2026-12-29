@@ -386,12 +386,27 @@ func firstLentFix(queued []fixqueue.Item, takeable map[string]fixTake) string {
 }
 
 // markFixTaskLent fills a lent dispatch's PR from the cached PR facts and
-// opens the task's key entry; the key is minted after task_accepted.
+// opens the task's key entry; the key is minted after task_accepted. The head
+// is the PR's head now, not the one it was queued at: the relay's push command
+// takes everything after that head for the worker's own commits, and a refused
+// push is remembered for it.
 func (h *ContributeWSHub) markFixTaskLent(c *ContributorConnection, taskID string, pr *WSFixPR) {
 	repo := h.canonicalRepoKey(pr.Repo)
+	key := fixqueue.Key(repo, pr.Number)
+	live, err := h.fixPRRead(context.Background(), repo, pr.Number)
+	if err != nil && !fixPRReadDeferred(err) {
+		h.logger.Warn("[contribute-ws] lent push: could not read the PR's head; the task goes out with the queued one", "pr", key, "error", err)
+	}
+	head := strings.TrimSpace(live.GetHead().GetSHA())
 	h.fixPushFactsMu.Lock()
-	facts := h.fixPushFacts[fixqueue.Key(repo, pr.Number)]
+	facts, known := h.fixPushFacts[key]
+	if known && head != "" {
+		// fixLentPushRefusal compares a refused head with this one.
+		facts.headSHA = head
+		h.fixPushFacts[key] = facts
+	}
 	h.fixPushFactsMu.Unlock()
+	pr.HeadSHA = nonEmptyString(head, pr.HeadSHA)
 	pr.LentPush = true
 	pr.HeadRepo, pr.HeadRef = facts.headRepo, facts.headRef
 	pr.HeadSHA = nonEmptyString(pr.HeadSHA, facts.headSHA)
@@ -443,7 +458,7 @@ func (h *ContributeWSHub) fillLentFixPR(taskID string, pr *WSFixPR) {
 	}
 	pr.LentPush = true
 	pr.HeadRepo, pr.HeadRef = k.headRepo, k.headRef
-	pr.HeadSHA = nonEmptyString(pr.HeadSHA, k.head)
+	pr.HeadSHA = nonEmptyString(k.head, pr.HeadSHA)
 }
 
 // mintFixPushKey mints one lent key for repo at tier.

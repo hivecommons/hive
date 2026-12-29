@@ -58,6 +58,8 @@ const (
 	// App, or queued for the hive's merge sweep.
 	operatorActionMergeNow   = "merge-now"
 	operatorActionQueueMerge = "queue-merge"
+	// operatorActionAllowCI: held workflow runs approved by a person.
+	operatorActionAllowCI = "allow-ci"
 	// The operator's explicit re-authoring of a head that cannot merge
 	// as-is (hivecommons/hive#15136).
 	operatorActionReauthor = "re-author"
@@ -444,6 +446,8 @@ func operatorActionFromBody(endpoint string, body []byte) (operatorActionRequest
 			out.Action = operatorActionGiveBackToAgents
 		case repoItemDecisionMergeNow:
 			out.Action = operatorActionMergeNow
+		case repoItemDecisionAllowCI:
+			out.Action = operatorActionAllowCI
 		case repoItemDecisionQueueMerge:
 			out.Action = operatorActionQueueMerge
 		case repoItemDecisionReauthor:

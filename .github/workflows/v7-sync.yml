@@ -45,10 +45,11 @@ name: v7 Sync
 #
 # The resolver never guesses at a real conflict. A delete/modify conflict
 # outside the retired paths, a v7-only file it cannot re-apply, or a .go edit
-# that is not a Crux import fails the run. The workflow then inventories the
-# damage, writes it to the job summary and to the open sync PR body, pushes
-# nothing, and fails loudly for a maintainer, exactly as before. It never
-# commits conflict markers. This matches the v5-topup / v6-topup policy
+# that is not a Crux import fails the run (except the reviewed adaptations in
+# V7_KEEP and the exact stopgap contents in V7_SUPERSEDED). The workflow then
+# inventories the damage, writes it to the job summary and to the open sync PR
+# body, pushes nothing, and fails loudly for a maintainer, exactly as before.
+# It never commits conflict markers. This matches the v5-topup / v6-topup policy
 # (#7199 precedent).
 #
 # NOTHING BROKEN IS PUSHED. After a resolve the workflow runs `go build ./...`

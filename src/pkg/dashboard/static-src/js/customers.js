@@ -529,7 +529,7 @@
     }
 
     function customersAddFormHtml() {
-      return '<details class="customers-add"><summary class="muted-xs">Add customer</summary><div class="customers-form mt-2">' +
+      return '<details class="customers-add" data-keep="customers:add"><summary class="muted-xs">Add customer</summary><div class="customers-form mt-2">' +
         '<label>Name<input class="kb-search-box" type="text" maxlength="120" data-customers-field="add-name" placeholder="Ada Lovelace" autocomplete="off"></label>' +
         '<label>Known by (optional)<select class="kb-search-box" data-customers-field="add-kind">' + customersKindOptions() + '</select></label>' +
         '<label>Login, address or id<input class="kb-search-box" type="text" maxlength="254" data-customers-field="add-value" placeholder="octocat" autocomplete="off"></label>' +
@@ -840,6 +840,7 @@
     }
 
     function renderCustomers() {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('customers-section', 'customers', renderCustomers)) return;
       refreshSectionCardShell('customers-section');
       const host = document.getElementById('customers-panel');
       if (!host) return;
@@ -872,12 +873,13 @@
       const y = window.scrollY;
       const anchorEl = anchorId ? customersRowEl(host, anchorId) : null;
       const anchorTop = anchorEl ? anchorEl.getBoundingClientRect().top : null;
-      host.innerHTML = customersListHtml(data);
+      const paint = () => { host.innerHTML = customersListHtml(data); };
+      if (typeof sectionPaintKeep === 'function') sectionPaintKeep(host, paint); else paint();
       if (Math.abs(window.scrollY - y) > CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollTo(window.scrollX, y);
       if (anchorTop !== null) customersKeepRow(host, anchorId, anchorTop);
       else if (revealId) customersRevealRow(host, revealId);
       const pick = host.querySelector('[data-customers-picker] [data-customers-field="picker-filter"]');
-      if (pick && _customersUi.focusPicker) { _customersUi.focusPicker = false; pick.focus(); }
+      if (pick && _customersUi.focusPicker) { _customersUi.focusPicker = false; pick.focus({ preventScroll: true }); }
       // A toggle re-draws the list; the focus goes back to the chevron it came
       // from, without scrolling the page to it.
       if (_customersUi.focusRow) {
@@ -967,7 +969,7 @@
       if (!host) return;
       const row = id ? host.querySelector('[data-customer-suggestion="' + id + '"] [data-action="customersAccept"]') : null;
       const target = row || host.querySelector('summary.customers-summary');
-      if (target && typeof target.focus === 'function') target.focus();
+      if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
     }
 
     // customersAfterSuggestion refreshes the data and repaints with every
@@ -1308,7 +1310,7 @@
         // The focus moves on to the next question, else back to the profile.
         const host = document.getElementById('customers-panel');
         const target = host && ((nextHint && host.querySelector('[data-hint="' + nextHint + '"] button')) || host.querySelector('.row-chevron[aria-expanded="true"]'));
-        if (target) target.focus();
+        if (target) target.focus({ preventScroll: true });
       } catch (e) { customersProfileError(e.message); }
     }
 

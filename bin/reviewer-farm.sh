@@ -187,6 +187,8 @@ fi
 # The library is only loaded when the mode is on, so a deployment that ships
 # this script without it keeps working exactly as before.
 clanker_broker_enabled() { return 1; }
+CLANKER_BROKER_AGENT_ARGS=()
+clanker_broker_agent_args() { :; }
 if [[ -n "${HIVE_CLANKER_BROKER_URL:-}" ]]; then
   # shellcheck source=bin/lib/clanker-broker.sh
   source "$ROOT_DIR/bin/lib/clanker-broker.sh" || exit 78
@@ -1345,9 +1347,11 @@ run_review() {
       "$HIVE_REVIEWER_FARM_AGENT_CMD" "$prompt" <&0 &
   else
     agent_attribution_args "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}"
+    clanker_broker_agent_args "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}"
     env -u HIVE_REVIEWER_TOKEN \
       -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE "${token_env[@]}" \
       "$BIN_DIR/agent-launch.sh" --exec "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}" \
+      ${CLANKER_BROKER_AGENT_ARGS[@]+"${CLANKER_BROKER_AGENT_ARGS[@]}"} \
       ${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"} -p "$prompt" <&0 &
   fi
   AGENT_PID=$!

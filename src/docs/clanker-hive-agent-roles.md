@@ -1758,8 +1758,17 @@ across the hive's agents, relays and lane workers:
 - **Restart.** Every side is read from a store that outlives the process: lane
   claims from the claim ledger, the fixer's kicks from
   `review-dispatch-state.json`, and a relay's hand-out from the PR's stage
-  record. A relay's dispatch itself is in memory, so after a restart the fixer
-  also leaves alone a PR whose hand-out was booked less than
+  record. A relay's dispatch itself is in memory, so since
+  [#27757](https://github.com/hivecommons/hive/issues/27757) each running fix
+  task is also written to its own file in `fix-tasks/` beside
+  `task-leases.json`, and for five minutes after the restart — while the old
+  hub of a rolling update may still be handing out tasks — the new hub reads
+  those files: a relay that reports on a task the hub never booked gets it
+  back, a PR in a recorded task is neither handed to another relay nor
+  requeued, and the relay the record names (its login and session label) is
+  offered its own PR when it asks for work. Past that window an unclaimed
+  record holds nothing, and its file is swept within the hour. The fixer also
+  leaves alone a PR whose hand-out was booked less than
   `contribute.rework_requeue_interval` (15m) ago, until the relay reconnects
   and takes its task back.
 - **The kick decides, not the plan.** A fix is planned early in the eval cycle

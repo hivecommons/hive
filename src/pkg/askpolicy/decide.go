@@ -15,13 +15,16 @@ const (
 	reasonSentinelEarly   = "A security flag stands on this pull request: it needs your security sign-off."
 	reasonAuthorHold      = "The person behind this work is not trusted here yet: admit them, or close it?"
 	reasonUntrusted       = "An outside contributor wrote this; it passed review and CI and is ready to merge."
-	reasonRunApproval     = "Outside contributor: allow CI to run on this pull request?"
 	reasonTriage          = "This issue waits for triage to be accepted before any work starts."
 	reasonChoice          = "The hive proposed a way forward and needs your choice."
 	reasonMayNotMergeLead = "Ready: the hive may not merge this kind ("
 	reasonMayNotMergeTail = ")."
 	reasonFixPushed       = "A change request stands and the author pushed a fix: look again."
 )
+
+// ReasonRunApproval is the question of a pull request whose CI GitHub holds
+// until a maintainer allows it.
+const ReasonRunApproval = "Allow CI to run on this pull request?"
 
 // Decide is the one place that says whether a person is asked for a decision
 // about an item. It returns nil when nobody is asked, with the default
@@ -69,11 +72,16 @@ func (s Settings) normalise(f Facts) Facts {
 
 func (s Settings) decidePR(f Facts) *Ask {
 	f = s.normalise(f)
-	// The one ask ahead of readiness: CI cannot start for an outside
-	// contributor until a maintainer allows the run. The hive never allows it
-	// itself: the run executes the contributor's code.
-	if f.WorkflowRunNeedsApproval && f.Untrusted() && !f.Draft && !f.Superseded {
-		return &Ask{Kind: AskPRUntrustedAuthor, Reason: reasonRunApproval, RunApproval: true}
+	// The one ask ahead of readiness: CI cannot start until a maintainer
+	// allows the run. The hive never allows an outside contributor's itself,
+	// since the run executes their code; a trusted author's asks only when the
+	// hive looked and may not allow it (WorkflowRunIsPersons).
+	if f.WorkflowRunNeedsApproval && (f.Untrusted() || f.WorkflowRunIsPersons) && !f.Draft && !f.Superseded {
+		kind := AskPRUntrustedAuthor
+		if !f.Untrusted() {
+			kind = AskPRSecurity
+		}
+		return &Ask{Kind: kind, Reason: ReasonRunApproval, RunApproval: true}
 	}
 	if f.AuthorHold && !f.Draft && !f.Superseded {
 		return &Ask{Kind: AskPRUntrustedAuthor, Reason: reasonAuthorHold}
@@ -119,11 +127,12 @@ func (s Settings) decidePR(f Facts) *Ask {
 		// Ahead of the outside-contributor ask: the owner answers the
 		// question first, whoever wrote the pull request.
 		return &Ask{Kind: AskIssueChoice, Reason: question}
+	case f.OwnerApproved:
+		return nil
 	case f.Untrusted():
 		return &Ask{Kind: AskPRUntrustedAuthor, Reason: reasonUntrusted}
-	case fixPushed && !s.DismissStaleChangeRequest:
-		// Temporary, until the per-point check exists (hivecommons/hive#27694):
-		// the person who asked for the changes looks again.
+	case fixPushed && (!s.DismissStaleChangeRequest || !f.RequestedChangesChecked):
+		// The reviewer looks again unless the hive can clear the request.
 		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reasonFixPushed, MergeKind: MergeKindChangeRequest, Temporary: true}
 	case f.MergeKind != "" && KnownMergeKind(f.MergeKind):
 		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reasonMayNotMergeLead + string(f.MergeKind) + reasonMayNotMergeTail, MergeKind: f.MergeKind}

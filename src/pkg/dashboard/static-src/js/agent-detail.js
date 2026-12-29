@@ -16,6 +16,32 @@
       }
       return route && route.startsWith('section-') ? dashboardAliasSectionId(route.replace('section-', '')) : null;
     }
+    // True when the browser loaded this page by reloading it: the section in
+    // the address is then the one last visited, not one the viewer asks for
+    // now. A link that was opened or shared is a 'navigate'.
+    function ocPageWasReloaded() {
+      try {
+        const nav = performance.getEntriesByType('navigation')[0];
+        return !!nav && nav.type === 'reload';
+      } catch (e) { return false; }
+    }
+    // True while the viewer's level or skin hides the section.
+    function ocSectionHiddenByView(section) {
+      return (typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(section)) ||
+        (typeof hiveExperienceSectionHidden === 'function' && hiveExperienceSectionHidden(section));
+    }
+    // True when a reload must not go back to this section because the view
+    // hides it: ocNavigate would reveal it (hivecommons/hive#27820). An
+    // address that names a hidden section is cleared, so opening a link to
+    // that section in this tab is a new request.
+    function ocReloadLeavesHidden(section) {
+      if (!ocPageWasReloaded()) return false;
+      const named = _ocSectionFromHash();
+      if (named && ocSectionHiddenByView(named)) {
+        history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#') : '#');
+      }
+      return ocSectionHiddenByView(dashboardAliasSectionId(section));
+    }
     let _ocSelectedAgent = _ocAgentFromHash();
     let _ocPaneTimer = null;
     let _ocViewRestored = false;
@@ -109,7 +135,9 @@
       // scrollIntoView honours the section's scroll-margin-top (sticky
       // navbar offset); the settle loop only needs the raw Y to detect drift.
       const targetY = () => el.getBoundingClientRect().top + window.scrollY;
-      ocSettleScroll(targetY, () => el.scrollIntoView({ block: 'start', behavior: 'smooth' }), OC_NAV_SETTLE_MS, el);
+      // Instant: a smooth scroll that a re-render interrupts stops short, and
+      // the reader has to click again.
+      ocSettleScroll(targetY, () => el.scrollIntoView({ block: 'start', behavior: 'instant' }), OC_NAV_SETTLE_MS, el);
       el.classList.remove('anchor-highlight');
       void el.offsetWidth;
       el.classList.add('anchor-highlight');
@@ -128,6 +156,7 @@
     }
     function openAgentCollapsedTile(name) {
       if (!name) return;
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) { oneSectionOpenAgent(name, true); return; }
       _ocSelectedAgent = name;
       history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#' + name) : '#' + name);
       ocStopPanePoll();
@@ -253,6 +282,7 @@
       showToast(`${source} hides ${label}. Showing it for this session.`, 'info', opts);
     }
     function ocNavigate(section, skipScroll) {
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) { oneSectionNavigate(section); return; }
       section = dashboardAliasSectionId(section);
       if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
       if (dashboardFeatureSectionHidden(section)) return;
@@ -277,6 +307,9 @@
       const expanded = navPeekExpand(section);
       const revealed = ocEnsureSectionVisibleForNav(section);
       if (!skipScroll) {
+        // Its own scroll box first, at once: a caller that goes on to an item
+        // inside the section does so after this.
+        if (typeof sectionToTop === 'function') sectionToTop(document.getElementById(section));
         const affectedSections = [];
         if (restored && previousPeekSection) affectedSections.push(previousPeekSection);
         if (expanded) affectedSections.push(section);
@@ -446,7 +479,8 @@
 
     function ocScrollToAgentDetail(behavior) {
       const detail = document.getElementById('oc-agent-detail');
-      if (!detail) return;
+      // One section at a time: the agent is the page, already at its top.
+      if (!detail || (typeof oneSectionActive === 'function' && oneSectionActive())) return;
       const mode = behavior || 'smooth';
       const targetY = () => Math.max(0, detail.getBoundingClientRect().top + window.scrollY - OC_TOPBAR_HEIGHT);
       // Hand the detail to the settle helper as its anchor. captureScrollAnchor
@@ -466,6 +500,10 @@
     }
 
     function ocSelectAgent(name) {
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) {
+        if (name) oneSectionOpenAgent(name, true); else ocNavigate('agents-section');
+        return;
+      }
       _ocSelectedAgent = name;
       history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash(name ? '#' + name : '') : (name ? '#' + name : location.pathname));
       document.querySelectorAll('.oc-nav-item').forEach(i => i.classList.remove('active'));

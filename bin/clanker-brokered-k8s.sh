@@ -43,6 +43,9 @@
 #                             the task (default *: the task pod runs no relay,
 #                             so every lane source is served by this poll)
 #   HIVE_BROKER_MODEL_AUTH    bearer (default), x-api-key or both
+#   HIVE_BROKER_HTTPS_PROXY   http(s)://host:port of a CONNECT proxy the broker uses
+#                             for its https upstreams (default: none). A proxy
+#                             with a private address needs HIVE_K8S_EGRESS_CIDRS
 #   HIVE_BROKERED_SECRET      name of the existing Secret
 #                             (default clanker-broker-credentials)
 #   HIVE_BROKERED_IMAGE       image for both pods
@@ -52,6 +55,9 @@
 #   HIVE_BROKERED_AGENT_CMD   HIVE_REVIEWER_FARM_AGENT_CMD (or HIVE_SCANNER_AGENT_CMD)
 #                             for the task (optional)
 #   HIVE_K8S_RUNTIME_CLASS    RuntimeClass for the TASK pod (e.g. gvisor, kata-qemu)
+#   HIVE_K8S_SERVICE_ACCOUNT  existing ServiceAccount for both pods (default: the
+#                             namespace's default). Needed where the uid is
+#                             admitted per account, e.g. OpenShift
 #   HIVE_K8S_EGRESS_CIDRS     CIDR blocks the BROKER may reach (default: public
 #                             addresses only)
 #   HIVE_K8S_EGRESS_FQDN_POLICY  unset (default), or `cilium`: also emit a
@@ -156,6 +162,9 @@ k8s_iso_valid_url "$MODEL_BASE" || die "HIVE_BROKER_MODEL_URL is required: the m
 if [[ -n "${HIVE_K8S_RUNTIME_CLASS:-}" ]]; then
   k8s_iso_valid_name "$HIVE_K8S_RUNTIME_CLASS" || die "HIVE_K8S_RUNTIME_CLASS '$HIVE_K8S_RUNTIME_CLASS' is not a valid RuntimeClass name"
 fi
+if [[ -n "${HIVE_K8S_SERVICE_ACCOUNT:-}" ]]; then
+  k8s_iso_valid_name "$HIVE_K8S_SERVICE_ACCOUNT" || die "HIVE_K8S_SERVICE_ACCOUNT '$HIVE_K8S_SERVICE_ACCOUNT' is not a valid ServiceAccount name"
+fi
 k8s_iso_valid_cidrs "${HIVE_K8S_EGRESS_CIDRS:-}" || die "HIVE_K8S_EGRESS_CIDRS must be a comma-separated list of CIDR blocks"
 FQDN_POLICY="${HIVE_K8S_EGRESS_FQDN_POLICY:-}"
 case "$FQDN_POLICY" in
@@ -165,6 +174,12 @@ case "$FQDN_POLICY" in
 esac
 if [[ -n "$FQDN_POLICY" && -n "${HIVE_K8S_EGRESS_CIDRS:-}" ]]; then
   die "HIVE_K8S_EGRESS_FQDN_POLICY and HIVE_K8S_EGRESS_CIDRS are mutually exclusive: name the hosts, or list their address blocks"
+fi
+PROXY_BASE="${HIVE_BROKER_HTTPS_PROXY:-}"
+PROXY_BASE="${PROXY_BASE%/}"
+if [[ -n "$PROXY_BASE" ]]; then
+  k8s_iso_valid_url "$PROXY_BASE" || die "HIVE_BROKER_HTTPS_PROXY must be http(s)://host:port with no credentials"
+  [[ -z "$FQDN_POLICY" ]] || die "HIVE_BROKER_HTTPS_PROXY and HIVE_K8S_EGRESS_FQDN_POLICY are mutually exclusive: behind a proxy the broker connects to the proxy, not to the named hosts"
 fi
 FQDN_HOSTS=""
 if [[ -n "$FQDN_POLICY" ]]; then
@@ -186,7 +201,7 @@ AGENT_CMD="${HIVE_BROKERED_AGENT_CMD:-}"
 
 BROKER_URL="http://${BROKER_NAME}.${NS}.svc:${BROKER_PORT}"
 BROKER_PORTS=()
-while IFS= read -r port; do BROKER_PORTS+=("$port"); done < <(k8s_iso_ports "$HIVE_BASE" "$MODEL_BASE")
+while IFS= read -r port; do BROKER_PORTS+=("$port"); done < <(k8s_iso_ports "$HIVE_BASE" "$MODEL_BASE" "$PROXY_BASE")
 
 labels() { # labels IND broker|task
   local component="$BROKER_COMPONENT"
@@ -225,6 +240,9 @@ YAML
 if [[ "$ROLE" == "scanner" ]]; then
   printf '  HIVE_BROKER_PUSH_PREFIX: "%s"\n' "$PUSH_PREFIX"
 fi
+if [[ -n "$PROXY_BASE" ]]; then
+  printf '  HIVE_BROKER_HTTPS_PROXY: "%s"\n' "$PROXY_BASE"
+fi
 cat <<YAML
 ---
 # Task configuration: a broker address and nothing that is a credential.
@@ -237,6 +255,9 @@ metadata:
 $(labels "    " task)
 data:
   HIVE_CLANKER_BROKER_URL: "${BROKER_URL}"
+  # The default agent command runs with no tool prompts: this pod, which has
+  # no credential and no route but the broker, is the boundary.
+  HIVE_CLANKER_AGENT_FULL_ACCESS: "1"
   HOME: "${K8S_ISO_HOME}"
 YAML
 if [[ "$ROLE" == "scanner" ]]; then
@@ -296,7 +317,7 @@ $(labels "      " broker)
       labels:
 $(labels "        " broker)
     spec:
-$(k8s_iso_pod_security "      ")
+$(k8s_iso_pod_security "      " "${HIVE_K8S_SERVICE_ACCOUNT:-}")
       volumes:
         - name: credentials
           secret:
@@ -375,7 +396,7 @@ YAML
 if [[ -n "${HIVE_K8S_RUNTIME_CLASS:-}" ]]; then
   printf '      runtimeClassName: %s\n' "$HIVE_K8S_RUNTIME_CLASS"
 fi
-k8s_iso_pod_security "      "
+k8s_iso_pod_security "      " "${HIVE_K8S_SERVICE_ACCOUNT:-}"
 if [[ "$READONLY_ROOT" == "1" ]]; then
   printf '      volumes:\n'
   k8s_iso_volume_items "        "

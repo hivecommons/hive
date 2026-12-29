@@ -6,6 +6,51 @@ contributor_agent_exec() (
   "$@"
 )
 
+# #27812: the login and a URL in the pane cannot identify the opener. Put a
+# recorder in front of the existing gh (including the image's policy wrapper)
+# for this interactive relay only. Keep the real command's output and status.
+contributor_agent_record_prs() {
+  local real dir
+  unset HIVE_RELAY_PR_DIR
+  [[ "${CONTRIBUTOR_MODE:-interactive}" == interactive ]] || return 0
+  real=$(type -P gh) || return 0
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/hive-pr.XXXXXXXX") || return 0
+  if ! {
+    printf '#!/usr/bin/env bash\nreal=%q\ndir=%q\n' "$real" "$dir"
+    cat <<'SH'
+if [[ "${1:-}" != pr || "${2:-}" != create || ! -f "$dir/opened" ]]; then
+  exec "$real" "$@"
+fi
+for arg in "$@"; do
+  [[ "$arg" != --dry-run && "$arg" != --web && "$arg" != -w ]] || exec "$real" "$@"
+done
+# Open before running gh. A late result belongs to this inode even if the
+# relay has already replaced the file for a different assignment.
+exec 3>>"$dir/opened" || exec "$real" "$@"
+output=$(mktemp "$dir/output.XXXXXXXX") || exec "$real" "$@"
+trap 'rm -f "$output"' EXIT
+"$real" "$@" 3>&- | tee "$output"
+status=${PIPESTATUS[0]}
+if [[ "$status" == 0 ]]; then
+  grep -Ex 'https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+' "$output" >&3 || true
+fi
+exit "$status"
+SH
+  } >"$dir/gh" || ! chmod 700 "$dir/gh" || [[ ! -x "$dir/gh" ]]; then
+    rm -f "$dir/gh"
+    rmdir "$dir"
+    return 0
+  fi
+  export HIVE_RELAY_PR_DIR="$dir"
+  export PATH="$dir:$PATH"
+}
+
+contributor_agent_clear_prs() {
+  [[ -n "${HIVE_RELAY_PR_DIR:-}" ]] || return 0
+  rm -f "$HIVE_RELAY_PR_DIR/gh" "$HIVE_RELAY_PR_DIR/opened"
+  rmdir "$HIVE_RELAY_PR_DIR" 2>/dev/null || true
+}
+
 contributor_agent_require_tmux() {
   local version
   version=$(tmux -V 2>/dev/null) || version=unavailable

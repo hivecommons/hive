@@ -25,6 +25,7 @@
       const inboxHidden = inboxItems.length ? 0 : Math.max(yourTurnInboxItems(repos, null, null).length, (Number(serverYourTurn.prs) || 0) + (Number(serverYourTurn.issues) || 0));
       renderRepoLegend();
       renderOverviewCharts(repos);
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('repos-section', 'repos', () => renderRepos((window._lastStatus || {}).repos || []))) return;
       const activeSwarmRepo = ((status.swarm || {}).active || {}).repo || '';
       // Definitive single-host badge in the section header: every repo in this
       // hive is on ONE GitHub host (github.com or a GHE instance). Green =
@@ -635,7 +636,7 @@
           if (next) grid.insertBefore(card, next.nextElementSibling);
         }
         repoOrderSaveFromDom(grid);
-        handle.focus();
+        handle.focus({ preventScroll: true });
       });
     })();
 
@@ -655,7 +656,7 @@
           repaintReposForWidth();
           if (!refocus) return;
           const again = Array.from(grid.querySelectorAll('.repo-card-resize')).find(h => h.dataset.repo === repo);
-          if (again) again.focus();
+          if (again) again.focus({ preventScroll: true });
         }, 200);
       }
 

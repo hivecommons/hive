@@ -1332,7 +1332,7 @@
       if (!nextHidden) {
         positionVersionMenu();
         const first = menu.querySelector('button, a, [tabindex]:not([tabindex="-1"])');
-        if (first) first.focus();
+        if (first) first.focus({ preventScroll: true });
         if (typeof versionRestartRefresh === 'function') versionRestartRefresh();
       }
     }
@@ -1704,7 +1704,7 @@
           document.removeEventListener('keydown', onKey, true);
           overlay.remove();
           var back = document.getElementById('spoke-upgrade-btn') || opener;
-          if (back && back.focus) back.focus();
+          if (back && back.focus) back.focus({ preventScroll: true });
           resolve(val);
         };
         var onKey = function(e) {
@@ -1714,8 +1714,8 @@
           if (!nodes.length) return;
           var first = nodes[0];
           var last = nodes[nodes.length - 1];
-          if (e.shiftKey && (document.activeElement === first || !dlg.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
-          else if (!e.shiftKey && (document.activeElement === last || !dlg.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+          if (e.shiftKey && (document.activeElement === first || !dlg.contains(document.activeElement))) { e.preventDefault(); last.focus({ preventScroll: true }); }
+          else if (!e.shiftKey && (document.activeElement === last || !dlg.contains(document.activeElement))) { e.preventDefault(); first.focus({ preventScroll: true }); }
         };
         overlay.addEventListener('click', function(e) { if (e.target === overlay) close(false); });
         cancel.addEventListener('click', function() { close(false); });
@@ -1723,7 +1723,7 @@
         document.addEventListener('keydown', onKey, true);
         hiveModalSheetDecorate(overlay, function() { close(false); });
         document.body.appendChild(overlay);
-        (ok || cancel).focus();
+        (ok || cancel).focus({ preventScroll: true });
         releaseNotesFetch(opts.from, opts.to).then(function(data) {
           if (done) return;
           if (opts.onLoaded) opts.onLoaded(data);

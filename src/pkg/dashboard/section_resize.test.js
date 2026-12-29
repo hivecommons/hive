@@ -92,6 +92,34 @@ test('a section holds no second sized scroll box: only the section itself has a 
   assert.ok(!fixesHeight(' max-height: 200px; min-height: 0; ') && !fixesHeight(' height: auto; '));
 });
 
+// A declaration that bounds a height (height or max-height, not min-height).
+const boundsHeight = body => {
+  const m = /(?:^|[;{\s])(max-)?height\s*:\s*([^;]+)/.exec(body);
+  return !!m && m[2].trim() !== 'auto' && m[2].trim() !== 'none';
+};
+
+test('no inner fixed-height scroller: the section\'s box is the only scroll box a section has', () => {
+  // A live check of hivecommons/hive#27779 found lists still scrolling
+  // inside their section's box: the Projects inbox list and the pill
+  // columns in its cards, the Review queue panel and the pipeline columns,
+  // and the Advisory journeys list. A rule that bounds one of these by
+  // height and scrolls it is a scroll box inside the section's scroll box:
+  // it hides rows behind its own edge and traps the wheel there (the same
+  // wheel trap as overscroll-behavior: contain, one level down).
+  const rules = cssRules();
+  const panels = ['.yt-inbox-body', '.repo-pill-col', '.review-queue-panel', '.review-pipeline-cards', '.lc-journeys'];
+  for (const panel of panels) {
+    const bad = rules.filter(r => r.selector.split(',').some(sel => sel.includes(panel)) && boundsHeight(r.body) && scrolls(r.body));
+    assert.deepEqual(bad.map(r => r.selector), [], panel + ' is a scroll box inside its section');
+  }
+  // The checker itself sees such a rule when there is one, and does not
+  // take a bound without scrolling, or scrolling without a bound, for one.
+  const bad = { selector: '.review-queue-panel', body: ' max-height: 520px; overflow-y: auto; ' };
+  assert.ok(bad.selector.includes('.review-queue-panel') && boundsHeight(bad.body) && scrolls(bad.body));
+  assert.ok(!boundsHeight(' margin-top: var(--sp-2); ') && !boundsHeight(' max-height: none; ') && !boundsHeight(' min-height: 0; '));
+  assert.ok(!(boundsHeight(' padding: 0; ') && scrolls(' padding: 0; ')) && !(boundsHeight(' max-height: 420px; ') && scrolls(' padding: 0; ')));
+});
+
 // ---- heights saved by the removed mechanism --------------------------------
 const PREFS_SRC = between('// ── Per-viewer dashboard preferences', '// ── View level before the first paint');
 const BOOT_SRC = between('// ── Fixed-size dashboard sections: boot', '(function() {\n  // One section full screen');
@@ -177,11 +205,14 @@ const SCROLLER_OVERLAYS = [
 // by the live check; any of them that turns out to be a section's main list
 // belongs with the four above, not here.
 const SCROLLER_PANES = [
-  '.kick-outcome-list', '.doing', '.gov-pr-model-prlist ol', '.repo-pill-col', '.wf-json pre', '.twf-prompt pre, .twf-result pre', '.twf-result pre',
-  '.chat-raw-details pre', '.nous-lab-principles', '.kb-fact-list', '.inbox-transcript-text', '.inbox-folders-rail', '.inbox-reading-pre',
+  '.kick-outcome-list', '.doing', '.gov-pr-model-prlist ol', '.wf-json pre', '.twf-prompt pre, .twf-result pre', '.twf-result pre',
+  '.chat-raw-details pre', '.nous-lab-principles', '.kb-fact-list', '.inbox-transcript-text', '.inbox-folders-rail', '.inbox-reading-pre', '.inbox-reading',
   '.inbox-privacy-people', '.meetings-transcript', '.meetings-intents', '#audit-panel.audit-resizable', '.run-log-pre',
   '.run-transcript-entry pre', '.run-markdown', '.run-detail-raw', '.sessions-log',
 ];
+// Not a list: the banners above the one section on screen, capped so that
+// several at once cannot leave the section without room (css/one-section.css).
+SCROLLER_PANES.push('html.hive-one-section #dash-notices.one-notices-tall');
 // The section box itself, and the hidden probe that measures its scrollbar.
 const SCROLLER_SECTION = [
   'html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden)',

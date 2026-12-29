@@ -33,12 +33,15 @@ func GitHubReviews(ctx context.Context, client *gh.Client, owner, repo string, n
 				continue
 			}
 			out = append(out, Review{
-				ID:          rv.GetID(),
-				Reviewer:    rv.GetUser().GetLogin(),
-				State:       rv.GetState(),
-				CommitID:    rv.GetCommitID(),
-				SubmittedAt: rv.GetSubmittedAt().Time,
-				URL:         rv.GetHTMLURL(),
+				ID:                rv.GetID(),
+				Body:              rv.GetBody(),
+				ReviewerType:      rv.GetUser().GetType(),
+				AuthorAssociation: rv.GetAuthorAssociation(),
+				Reviewer:          rv.GetUser().GetLogin(),
+				State:             rv.GetState(),
+				CommitID:          rv.GetCommitID(),
+				SubmittedAt:       rv.GetSubmittedAt().Time,
+				URL:               rv.GetHTMLURL(),
 			})
 		}
 		if resp == nil || resp.NextPage == 0 {

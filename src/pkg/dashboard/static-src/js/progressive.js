@@ -61,7 +61,7 @@
       let next;
       let priority = Infinity;
       for (const job of jobs.values()) {
-        if (job.running) continue;
+        if (job.running || (typeof oneSectionHoldsWork === 'function' && oneSectionHoldsWork(job))) continue;
         const rank = dashboardWorkPriority(job.sections);
         if (rank < priority) { next = job; priority = rank; }
       }
@@ -89,6 +89,7 @@
         function finished() {
           _dashboardBackgroundJobs.delete(job.key);
           _dashboardBackgroundRunning--;
+          if (typeof oneSectionRan === 'function') oneSectionRan(job.key);
           dashboardWakeBackground();
         }
         Promise.resolve().then(job.fn).then(function(value) {

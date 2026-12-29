@@ -24,7 +24,7 @@ test('both toggles open a hiveWireDialog sheet on phones and leave the popover h
   const sheet = pick(/function stageTrackerPopSheetOpen\([\s\S]*?\n    \}\n/, 'stageTrackerPopSheetOpen');
   assert.ok(sheet.includes('hiveWireDialog(overlay'), 'wired through hiveWireDialog');
   assert.ok(sheet.includes('modal-scroll ham-pop-sheet-body'), 'scroll body so the ✕ is decorated');
-  assert.ok(sheet.includes("chip.setAttribute('aria-expanded', 'false')") && sheet.includes('chip.focus()'), 'focus returns to the chip');
+  assert.ok(sheet.includes("chip.setAttribute('aria-expanded', 'false')") && sheet.includes('chip.focus({ preventScroll: true })'), 'focus returns to the chip');
   const merged = pick(/function hamMergedToggle\(open\) \{[\s\S]*?\n    \}\n/, 'hamMergedToggle');
   const queue = pick(/function hamQueueToggle\(open\) \{[\s\S]*?\n    \}\n/, 'hamQueueToggle');
   assert.ok(merged.includes("stageTrackerPopSheetOpen('merged'") && merged.includes('pop.hidden = true;'));

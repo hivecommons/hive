@@ -1524,6 +1524,7 @@
       const cards = '<div class="theme-gallery-section"><div class="section-label">Dashboard themes</div><div class="theme-gallery">' + dashboardThemes.map(themeCard).join('') + '</div></div>'
         + (profileThemes.length ? '<div class="theme-gallery-section"><div class="section-label">Contributor profile styles</div><div class="theme-gallery">' + profileThemes.map(themeCard).join('') + '</div></div>' : '');
       return '<div id="theme-config-root">'
+        + renderOneSectionSetting()
         + renderDashboardTimezoneSettings()
         + '<p style="font-size:.8rem;color:var(--muted);margin-bottom:var(--sp-5)">Choose a hive-wide dashboard theme. Owners can layer safe CSS tokens, a background image, and capped custom CSS on top of any preset.</p>'
         + '<div class="theme-actions"><button class="hv-btn btn-secondary btn" data-action="resetThemeToPreset">Reset to preset</button><button class="hv-btn btn-secondary btn" data-action="saveThemeOverrides">Apply background/CSS</button><span style="color:var(--muted);font-size:.76rem">Current: <code>' + esc(current) + '</code></span></div>'
@@ -2085,7 +2086,7 @@
     function onLitellmDefaultModelSelect(sel) {
       const custom = sel.parentElement.querySelector('[data-litellm-custom-model]');
       if (sel.value === LITELLM_CUSTOM_MODEL_SENTINEL) {
-        if (custom) { custom.style.display = 'block'; custom.focus(); }
+        if (custom) { custom.style.display = 'block'; custom.focus({ preventScroll: true }); }
         return;
       }
       if (custom) custom.style.display = 'none';
@@ -2565,7 +2566,7 @@
       set('value', '');
       onVarAddTypeChange('agent-var');
       const focus = document.getElementById(type === 'env' ? 'agent-var-add-env' : 'agent-var-add-value');
-      if (focus) focus.focus();
+      if (focus) focus.focus({ preventScroll: true });
       showToast('Editing ${' + name + '} — the current value is not shown; enter the new one', 'info');
     }
 
@@ -3813,7 +3814,7 @@
         btn.style.color = active ? 'var(--bg)' : 'var(--fg)';
       });
       const keyEl = document.getElementById('gw-apikey');
-      if (keyEl) keyEl.focus();
+      if (keyEl) keyEl.focus({ preventScroll: true });
       onGatewayEndpointOrKeyChange();
     }
 
@@ -3854,7 +3855,7 @@
     function onGatewayDefaultModelSelect(sel) {
       const custom = document.querySelector('[data-gw-custom-model]');
       if (sel.value === GATEWAY_CUSTOM_MODEL_SENTINEL) {
-        if (custom) { custom.style.display = 'block'; custom.focus(); }
+        if (custom) { custom.style.display = 'block'; custom.focus({ preventScroll: true }); }
         return;
       }
       if (custom) { custom.style.display = 'none'; custom.value = sel.value; }

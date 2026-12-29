@@ -11,9 +11,11 @@
       ['pr-hive-may-not-merge', 'merge is yours'],
     ];
 
-    // Whether a row belongs to one of the four health counts.
+    // Whether a row belongs to one of the health counts.
     function stageTrackerHealthMatch(item, filter) {
-      const o = item && item.simple && item.simple.outcome;
+      const simple = item && item.simple;
+      const o = simple && simple.outcome;
+      if (filter === 'checking') return !!(simple && simple.checking);
       if (!o) return false;
       switch (filter) {
         case 'moving': return o.state === 'moving';
@@ -37,12 +39,16 @@
       if (n(h.parked)) kinds.push('still parked ' + n(h.parked));
       const breakdown = kinds.length ? ' (' + kinds.join(', ') + ')' : '';
       const sep = '<span class="ham-health__sep" aria-hidden="true">·</span>';
-      return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + [
+      const parts = [
         part('moving', 'Moving', n(h.moving), '', false),
         part('waiting-for-you', 'Waiting for you', n(h.waiting_for_you), breakdown, false),
         part('waiting-outside', 'Waiting on something else', n(h.waiting_outside), '', false),
         part('stuck', 'Stuck', n(h.stuck), '', true),
-      ].join(sep) + '</span>';
+      ];
+      // Rows the hive is still checking say so when there are any
+      // (hivecommons/hive#27710): nothing shown may be out of date.
+      if (n(h.checking)) parts.push(part('checking', 'Checking', n(h.checking), '', false));
+      return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + parts.join(sep) + '</span>';
     }
 
     // Called on every payload, beside the attention line.
@@ -85,7 +91,7 @@
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held', 'refreshing'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -93,14 +99,28 @@
       const held = opts.parked === 'hold' || fact === 'hold' || state.marker === 'hold' || o.state === 'held';
       const blocked = opts.parked === 'blocked' || fact === 'blocked' || state.marker === 'blocked';
       const count = /^\d+\/\d+$/.test(fact) ? fact : '';
+      const refreshing = state.stage === 'Merge queue' && fact.indexOf('refreshing onto ') === 0;
       let said = '';
-      if (o.state === 'stuck') said = 'stuck';
+      if (state.checking) said = 'checking';
+      else if (o.state === 'stuck') said = 'stuck';
       else if (held) said = 'hold';
       else if (blocked) said = 'blocked';
+      else if (state.stage === 'CI' && fact === 'held') said = 'held';
+      // The front of the train on the hive's own merge of its base: the checks
+      // run once more before it merges (hivecommons/hive#27841).
+      else if (refreshing) said = 'refreshing';
       else if (o.checking) said = 'checking';
+      else if (o.temporary && state.stage === 'Review') said = 'fix pushed';
+      // A claim with nothing to show yet (simple.claim, hivecommons/hive#27807).
+      else if (state.claim === 'waiting') said = 'waiting';
+      else if (state.claim === 'starting') said = 'starting';
+      else if (state.claim === 'quiet') said = 'quiet';
+      else if (state.claim === 'releasing') said = 'releasing';
+      // Why a pull request is in progress (simple.word, stage_tracker_pr_word.go).
+      else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word;
       else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
-      const hover = o.line || state.why || '';
+      const hover = (refreshing && state.why) || o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       return { words: state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }

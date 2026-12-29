@@ -53,8 +53,9 @@ func stageTrackerDrawNestedAsks(items []StageTrackerItem) []int {
 		case len(riders) == 0:
 			undrawn = append(undrawn, i)
 		case len(riders) >= stageTrackerPRGroupMin:
-		case riders[0].Simple.Own || riders[0].Simple.NeedsDecision:
-			// Its own hold, or it asks already.
+		case riders[0].Simple.Own || riders[0].Simple.NeedsDecision || riders[0].Simple.Checking:
+			// Its own hold, it asks already, or it is not current and asks
+			// nothing until it is (hivecommons/hive#27710).
 		default:
 			ask := *pr.Simple
 			ask.PR = pr.Number
@@ -133,7 +134,9 @@ func stageTrackerReviewVocabulary(it StageTrackerItem, review StageTrackerActivi
 // other: "Review · passed" (the review found nothing to change and something
 // is reserved to a person; "Review · filed for help" is that state under its
 // policy's name), "Review · fix pushed" (a person's change request stands and
-// the author has pushed since), and "PR in progress · stuck: needs you". Every other ask the signals produce (a red or conflicting head no
+// the author has pushed since), and "PR in progress · stuck: needs you". The
+// one ask ahead of all of them, "CI · held", is set after this
+// (stageTrackerApplyHeldCI). Every other ask the signals produce (a red or conflicting head no
 // worker is offered again, a gate that parked the head before its review
 // ended, a contributor who went offline) is moved to the stuck state, so a
 // chevron that says work is in progress, waiting or running never carries a

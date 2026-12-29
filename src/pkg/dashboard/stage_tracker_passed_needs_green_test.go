@@ -81,20 +81,20 @@ func TestPassedAndApproveNeedKnownGreenCI(t *testing.T) {
 		}
 	}
 
-	t.Run("report mode leaves a known green row as it was", func(t *testing.T) {
+	t.Run("report mode takes the ask the rule does not make off a green row", func(t *testing.T) {
 		resp, _ := applyOneRule(config.OneRuleModeReport, nil, passedRow(consistencyActivity("passing")))
-		if row := resp.Items[0].Simple; !row.NeedsDecision || row.Approve != decisionActionApprove {
-			t.Fatalf("report mode changed a row whose checks are green: %+v", *row)
+		if row := resp.Items[0].Simple; row.NeedsDecision || row.Approve != "" || row.Fact != simpleFactPassed {
+			t.Fatalf("report mode kept an ask the rule does not make: %+v", *row)
 		}
 	})
-	t.Run("switched off, the row is counted and left alone", func(t *testing.T) {
+	t.Run("switched off, the row is counted and keeps its word", func(t *testing.T) {
 		no := false
 		resp, broke := applyOneRule(config.OneRuleModeReport, &no, passedRow(nil))
 		row := resp.Items[0].Simple
 		if !slices.Contains(broke[0], conflictRulePassedWithoutGreenCI) {
 			t.Fatalf("not counted: %v", broke[0])
 		}
-		if row.Fact != simpleFactPassed || !row.NeedsDecision || row.Approve != decisionActionApprove {
+		if row.Fact != simpleFactPassed || row.NeedsDecision {
 			t.Fatalf("the setting is off and the row changed: %+v", *row)
 		}
 	})
@@ -204,7 +204,7 @@ func TestARepositoryWithoutCIIsNotCheckingForever(t *testing.T) {
 			it := passedRow(stageTrackerCIActivity(github.PullRequest{HeadSHA: consistencyHead, CIActivity: a}, now))
 			resp, broke := applyOneRule(config.OneRuleModeReport, nil, it)
 			row := resp.Items[0].Simple
-			if kept := row.Fact == simpleFactPassed && row.Approve != "" && !row.Outcome.Checking; kept != tc.green {
+			if kept := row.Fact == simpleFactPassed && !row.Outcome.Checking; kept != tc.green {
 				t.Fatalf("row %+v outcome %+v (rules %v): kept its passed review = %v, want %v", *row, row.Outcome, broke[0], kept, tc.green)
 			}
 		})

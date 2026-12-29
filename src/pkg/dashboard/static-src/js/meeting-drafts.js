@@ -62,7 +62,7 @@
       const repos = (_meetingDraftRepos || []).slice();
       if (d.repo && repos.indexOf(d.repo) < 0) repos.unshift(d.repo);
       const repoOpts = repos.map(r => '<option value="' + escapeHtml(r) + '"' + (r === d.repo ? ' selected' : '') + '>' + escapeHtml(r) + '</option>').join('');
-      return '<details class="calendar-add"><summary class="muted-xs">Edit</summary><div class="calendar-add-grid mt-2">' +
+      return '<details class="calendar-add" data-keep="meeting-draft:edit:' + id + '"><summary class="muted-xs">Edit</summary><div class="calendar-add-grid mt-2">' +
         '<label>Type<select class="kb-search-box" data-draft-id="' + id + '" data-draft-field="type">' + types + '</select></label>' +
         '<label>Title<input class="kb-search-box" type="text" maxlength="200" data-draft-id="' + id + '" data-draft-field="title" value="' + escapeHtml(d.title || '') + '"></label>' +
         (repoOpts ? '<label>Repo<select class="kb-search-box" data-draft-id="' + id + '" data-draft-field="repo">' + repoOpts + '</select></label>' : '') +
@@ -88,7 +88,7 @@
         (d.auto_approved ? ' · auto-approved' : '') + (d.decided_by && !d.auto_approved ? ' · ' + escapeHtml(status) + ' by ' + escapeHtml(d.decided_by) : '') +
         result + (d.error ? ' · <span class="kc-error">' + escapeHtml(d.error) + '</span>' : '') + '</div>' +
         (d.body ? '<div class="muted-xs calendar-row-body">' + escapeHtml(d.body) + '</div>' : '') +
-        (d.excerpt ? '<details><summary class="muted-xs">Transcript excerpt</summary><pre class="muted-xs">' + escapeHtml(d.excerpt) + '</pre></details>' : '') +
+        (d.excerpt ? '<details data-keep="meeting-draft:excerpt:' + id + '"><summary class="muted-xs">Transcript excerpt</summary><pre class="muted-xs">' + escapeHtml(d.excerpt) + '</pre></details>' : '') +
         (open ? meetingDraftEditHtml(d) : '') + '</div>' +
         (actions ? '<div class="calendar-row-actions">' + actions + '</div>' : '') + '</div>';
     }
@@ -112,7 +112,7 @@
         (hint ? '<p class="muted-xs meeting-drafts-hint">' + escapeHtml(hint) + '</p>' : '') +
         meetingDraftCalloutHtml(split.pending.length) +
         meetingDraftsListHtml(split.pending, emptyText) +
-        (split.decided.length ? '<details><summary class="muted-xs">Recent (' + split.decided.length + ')</summary><div class="calendar-list mt-2">' + split.decided.map(meetingDraftRowHtml).join('') + '</div></details>' : '') +
+        (split.decided.length ? '<details data-keep="' + escapeHtml('meeting-drafts:recent:' + title) + '"><summary class="muted-xs">Recent (' + split.decided.length + ')</summary><div class="calendar-list mt-2">' + split.decided.map(meetingDraftRowHtml).join('') + '</div></details>' : '') +
         '</div>';
     }
 

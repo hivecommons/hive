@@ -164,6 +164,7 @@ const labels = [
   ['PR · hold', at('PR in progress', 30, { marker: 'hold', fact: 'hold' }, { work: busy }), ['On hold: a person parked this; the hive leaves it alone.']],
   ['PR · blocked', at('PR in progress', 30, { marker: 'blocked', blocked: true, fact: 'blocked', why: 'Waiting for #4.' }, { work: idle }), ['Waiting for #4.']],
   ['CI · 13/30', at('CI', 80, { fact: '13/30' }), []],
+  ['CI · checking', at('CI', 80, { checking: true, fact: 'checking', why: 'The hive is reading it again.' }), ['A fact this row relies on is past its limit; the hive is reading it again. Nothing the row shows may be current.', 'The hive is reading it again.']],
   ['CI', at('CI', 80, {}), []],
   ['CI · re-running a check', at('CI', 80, { fact: 're-running a check' }), []],
   ['Review · 2/5', at('Review', 80, { fact: '2/5' }, reviewWork({ active: true, kind: 'clanker', login: 'sam' })), ['Reviewing it now: sam (clanker).']],
@@ -596,4 +597,63 @@ test('Simple: the train header counts the rows outside the train that wait for a
   assert.equal(ctx.stageTrackerSimpleSlotWaiters(entries, trains, entries[0]), 2, 'the same repository and base only');
   assert.equal(ctx.stageTrackerSimpleSlotWaiters(entries.slice(0, 2), trains, entries[0]), 0);
   assert.equal(ctx.stageTrackerSimpleSlotWaiters(entries, [train, train, train, null, null, null, null], entries[0]), 1, 'a row in a train is in the header\'s own count');
+});
+// hivecommons/hive#27807: "Claimed" says somebody works on it. A claim nobody
+// is seen working on says so, and shows nobody's face.
+test('Simple: a claim without a worker reads "Claimed · waiting" with no face, and one being taken back never reads Claimed', () => {
+  const claimant = { kind: 'clanker', login: 'sam', source: 'claim-ledger', since: ago(0) };
+  const why = 'Handed to sam; no worker has started on it yet.';
+  for (const outcome of [undefined, { state: 'moving', line: why }]) {
+    const row = simple => Object.assign({}, CLAIMED, { claimant, simple: Object.assign({ outcome }, simple) });
+    const waiting = lit(views.Simple(row({ stage: 'Claimed', claim: 'waiting', why })));
+    assert.equal(textOf(waiting), 'Claimed · waiting');
+    assert.deepEqual(hoverOf(waiting), ['Claimed · waiting', why]);
+    assert.ok(!waiting.includes('ham-claim-who') && waiting.includes('ham-work-waiting'), waiting);
+    const back = lit(views.Simple(row({ stage: 'Actionable', claim: 'releasing', why })));
+    assert.equal(textOf(back), 'Actionable · releasing');
+    assert.ok(!back.includes('ham-claim-who'), back);
+    const worked = lit(views.Simple(row({ stage: 'Claimed' })));
+    assert.ok(worked.includes('ham-claim-who') && !worked.includes('waiting'), worked);
+    assert.equal(simpleWords(row({ stage: 'Claimed', claim: 'waiting', marker: 'hold' })), 'Claimed · hold');
+  }
+});
+
+test('Simple: a claim whose worker is connected but has shown nothing says so, with its face', () => {
+  const claimant = { kind: 'clanker', login: 'sam', source: 'claim-ledger', since: ago(0) };
+  const why = 'Held by sam. Last visible output: none yet. The hive takes it back at 02:12 UTC unless more appears.';
+  for (const claim of ['starting', 'quiet']) for (const outcome of [undefined, { state: 'moving', line: why }]) {
+    const html = lit(views.Simple(Object.assign({}, CLAIMED, { claimant, simple: { stage: 'Claimed', claim, why, outcome } })));
+    assert.equal(textOf(html), 'Claimed · ' + claim);
+    assert.ok(hoverOf(html).includes(why) && html.includes('ham-claim-who'), html);
+  }
+});
+test('Simple: PR in progress always says why, bright or dimmed, and its hover says the rest in one line', () => {
+  const busy = { active: true, kind: 'clanker', login: 'sam' }, idle = { active: false };
+  for (const outcome of [undefined, { state: 'moving', line: 'Waiting: a fix is owed' }]) {
+    for (const word of ['fix owed', 'draft', 'conflicts', 'waiting']) {
+      const html = lit(views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'PR in progress', word, owed: 'Red: build-go.', wait: 'offered to a worker', outcome } })));
+      assert.equal(textOf(html), 'PR in progress · ' + word);
+      assert.equal(hoverOf(html)[1], 'Red: build-go. Offered to a worker.');
+      assert.ok(html.includes('ham-work-waiting'), html);
+    }
+    const bright = lit(views.Simple(Object.assign({}, PR, { work: busy, simple: { stage: 'PR in progress', word: 'fixing', owed: 'Red: build-go.', outcome } })));
+    assert.equal(textOf(bright), 'PR in progress · fixing');
+    assert.equal(hoverOf(bright)[1], 'Red: build-go. Working on it now: sam (clanker).');
+    assert.ok(bright.includes('ham-work-working') && bright.includes('ham-claim-who'), bright);
+  }
+  const held = Object.assign({}, PR, { work: idle, simple: { stage: 'PR in progress', marker: 'hold', fact: 'hold', outcome: { state: 'held' } } });
+  assert.equal(simpleWords(held), 'PR · hold');
+});
+
+test('the quiet chevron says the same words from the same fields, one word at most', () => {
+  const quiet = vm.createContext({});
+  vm.runInContext(/const STAGE_TRACKER_QUIET_WORDS = [^;]*;/.exec(src('tracker-health'))[0] + /function stageTrackerQuietLabel\([^]*?\n    \}/.exec(src('tracker-health'))[0], quiet);
+  const says = state => quiet.stageTrackerQuietLabel(Object.assign({ outcome: { state: 'moving' } }, state)).words;
+  for (const claim of ['waiting', 'starting', 'quiet']) assert.equal(says({ stage: 'Claimed', claim }), 'Claimed · ' + claim);
+  assert.equal(says({ stage: 'Claimed' }), 'Claimed');
+  for (const word of ['fixing', 'conflicts', 'draft', 'fix owed', 'waiting']) assert.equal(says({ stage: 'PR in progress', word, fact: 'red' }), 'PR in progress · ' + word);
+  assert.equal(says({ stage: 'PR in progress', word: 'surprise' }), 'PR in progress', 'only words of the vocabulary');
+  assert.equal(says({ stage: 'PR in progress', word: 'fix owed', marker: 'hold' }), 'PR in progress · hold');
+  assert.equal(says({ stage: 'PR in progress', word: 'fix owed', checking: true }), 'PR in progress · checking');
+  assert.equal(says({ stage: 'Review', outcome: { state: 'asks' } }), 'Review · passed');
 });

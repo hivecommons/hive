@@ -70,6 +70,13 @@ type repoOfferRefusal struct {
 	Until  time.Time
 }
 
+// repoSwitchedOff reports whether a repository is offered to no relay: it is
+// in hub.disabled_repos, or the operator paused it. The pause is asked here
+// too because the status payload can still list a paused repository's issues.
+func repoSwitchedOff(cfg *config.Config, full, name string, disabled []string) bool {
+	return config.RepoMatchesAny(full, name, disabled) || cfg.IsRepoPaused(full)
+}
+
 // repoRefusal names why the whole repository's issues are withheld from
 // offer, or nil when they may be offered. It is the connection-independent
 // subset of selectTask's repository gates: a disabled repository, a
@@ -84,7 +91,7 @@ func (lc *admissionLadder) repoRefusal(repo FrontendRepo) *repoOfferRefusal {
 	if h == nil {
 		return nil
 	}
-	if config.RepoMatchesAny(repo.Full, repo.Name, lc.disabledRepo) {
+	if repoSwitchedOff(lc.cfg, repo.Full, repo.Name, lc.disabledRepo) {
 		return &repoOfferRefusal{Reason: withheldReasonDisabledRepo}
 	}
 	if _, _, _, eligible := contributorRepoIdentity(lc.cfg, repo.Full); !eligible {

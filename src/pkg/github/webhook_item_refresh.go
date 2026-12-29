@@ -129,7 +129,9 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 		snap.HeadSHA = prHeadSHA(pr)
 		snap.AppAuthored = c.appBotLogin != "" && strings.EqualFold(author, c.appBotLogin)
 		snap.HiveAttributed = hasAttr
-		if snap.Open() && !snap.Merged {
+		// A paused repository's item is read but never classified as work
+		// (#6203), as the enumeration skips the repository.
+		if snap.Open() && !snap.Merged && !c.RepoIsPaused(repo) {
 			snap.Patch = c.classifyWebhookPR(repo, pr, labels, now)
 		}
 		return snap, nil
@@ -153,7 +155,7 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 	// An issue number that turned out to be a PR is left unclassified: the
 	// issue payload lacks the PR fields, and the PR-side delivery for it
 	// carries its own re-read.
-	if snap.Open() && !snap.IsPR {
+	if snap.Open() && !snap.IsPR && !c.RepoIsPaused(repo) {
 		snap.Patch = c.classifyWebhookIssue(repo, issue, blockedBy, labels, now).withIssueChildren(children, nil)
 		// The issue payload only counts open blockers, so an actionable row
 		// reads the list behind the count, as the enumeration does

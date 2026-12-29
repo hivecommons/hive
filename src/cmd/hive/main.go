@@ -86,6 +86,7 @@ import (
 	"github.com/hivecommons/hive/pkg/planning"
 	"github.com/hivecommons/hive/pkg/policies"
 	"github.com/hivecommons/hive/pkg/promptsrc"
+	"github.com/hivecommons/hive/pkg/proverlap"
 	"github.com/hivecommons/hive/pkg/retro"
 	"github.com/hivecommons/hive/pkg/review/autoscale"
 	"github.com/hivecommons/hive/pkg/rfccoverage"
@@ -2756,8 +2757,8 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			// Lane policy on relayed merges: a contributor PR an agent asks
 			// the relay to land is held to the same contributor-lane gates
 			// (tier, soak, min_head_age, review verdict) the sweep applies;
-			// the hive's own and trusted-author PRs add only the
-			// current-base hold.
+			// the hive's own and trusted-author PRs add the linked-issue
+			// gate, the decision gate and the current-base hold.
 			mergePolicy: relayLanePolicyGate(autoMergeOpts),
 			// A repo opted into auto_merge.native_merge_queue is merged by
 			// the lanes through GitHub's merge queue, so a relayed direct
@@ -3045,7 +3046,9 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	worksource.SetRunStageAccessor(b.dashSrv.RunStageAccessor())
 	b.dashSrv.SetWritebackGate(b.writebackGate())
 	b.dashSrv.SetHotspotSource(hotspotDashSource{store: hotspotStore()})
-	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }, hub: func() config.HubConfig {
+	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), files: newTrainFilesReader(prOverlapStore(), func(ctx context.Context, repo string, number int, sha string) (proverlap.Head, error) {
+		return readTrainMemberFiles(ctx, b.ghClient, repo, number, sha)
+	}), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }, hub: func() config.HubConfig {
 		if b.cfg == nil {
 			return config.HubConfig{}
 		}

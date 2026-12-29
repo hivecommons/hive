@@ -13,8 +13,10 @@ const (
 	// through the rule is not written, and the tracker row asks only what the
 	// rule allows.
 	OneRuleModeEnforce = "enforce"
-	// OneRuleModeReport: nothing is refused or rewritten; every park the rule
-	// would have refused is logged and counted. The default.
+	// OneRuleModeReport: nothing on GitHub is refused or rewritten; every park
+	// the rule would have refused is logged and counted. The tracker's rows say
+	// what the rule says, except that an item GitHub still parks keeps its ask.
+	// The default.
 	OneRuleModeReport = "report"
 	// OneRuleModeOff: the rule is not consulted.
 	OneRuleModeOff = "off"
@@ -50,8 +52,7 @@ type OneRuleConfig struct {
 	SendBackNonSecurityVerdict *bool `yaml:"send_back_non_security_verdict,omitempty" json:"send_back_non_security_verdict,omitempty"`
 	// DismissStaleChangeRequest: dismiss a person's stale change request on a
 	// trusted author's pull request once every requested point is checked as
-	// done. Default false, and it has no effect until that check exists
-	// (hivecommons/hive#27694).
+	// done. Default false. Only enforce mode permits the write.
 	DismissStaleChangeRequest *bool `yaml:"dismiss_stale_change_request,omitempty" json:"dismiss_stale_change_request,omitempty"`
 	// PassedNeedsGreenCI: a tracker row reads "Review, passed" and offers an
 	// approval only with positive knowledge that the checks on the pull

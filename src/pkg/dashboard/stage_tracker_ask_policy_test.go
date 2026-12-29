@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/review"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
 // What a row reads once the one rule has the last word
@@ -54,6 +56,26 @@ func TestAskFactsOfAnIssueRow(t *testing.T) {
 				t.Fatalf("ask = %+v, want %q", o.Ask, tc.ask)
 			}
 		})
+	}
+}
+
+// The hand-off record says the park beside it is the hive's: the row moves to
+// the adjudicator and does not read as a person's hold.
+func TestAskFactsOfAHandedOffPullRequest(t *testing.T) {
+	it := StageTrackerItem{Kind: "pr", Repo: "acme/repo", Number: 4, hiveAuthored: true,
+		Labels: []string{askpolicy.LabelNeedsHuman, askpolicy.LabelAdjudicating},
+		Simple: &StageTrackerSimple{Fact: simpleFactRed, Marker: simpleMarkerHold}}
+	o := askpolicy.Resolve(stageTrackerAskFacts(it), stageTrackerAskTried(it))
+	if o.State != askpolicy.StateMoving || o.Step == nil || o.Step.Kind != askpolicy.StepEscalate {
+		t.Fatalf("a handed-off pull request = %q (%s), want it moving to the adjudicator", o.State, o.Line())
+	}
+
+	s := newTestServer()
+	s.deps = &Dependencies{Config: testConfigForAskPolicy()}
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{it}}
+	s.stageTrackerApplyAskPolicy(resp)
+	if got := resp.Items[0].Simple.Outcome; got.State != string(askpolicy.StateMoving) {
+		t.Fatalf("the adjudicator's own park reads as %q (%s), want %q", got.State, got.Line, askpolicy.StateMoving)
 	}
 }
 
@@ -159,6 +181,43 @@ func ruleOnApply(items ...StageTrackerItem) StageTrackerResponse {
 	resp := StageTrackerResponse{Items: items}
 	(&Server{deps: &Dependencies{Config: testConfigForAskPolicy()}}).stageTrackerApplyConsistency(&resp)
 	return resp
+}
+
+func TestRequestedChangesOnTrackerRow(t *testing.T) {
+	it := consistencyPR(trackerNumberReviewed, "passing", reviewStateApproved)
+	it.ChangesRequestedBy = []string{"amy"}
+	it.changesRequestedOnOlderCommit = true
+	it.MergeBlocker = &StageTrackerMergeBlocker{Kind: mergeBlockerChanges}
+	it.Simple = &StageTrackerSimple{Stage: simpleStageReview, Fact: simpleFactFixPushed, NeedsDecision: true}
+	it.RequestedChanges = review.RequestedChanges{
+		{Point: "Keep the error", Done: true, Evidence: "retry.go:10"},
+		{Point: "Add a test", Done: true, Evidence: "retry_test.go:13"},
+	}
+	cfg := testConfigForAskPolicy()
+	enabled := true
+	cfg.Decisions.OneRule.DismissStaleChangeRequest = &enabled
+	server := &Server{deps: &Dependencies{Config: cfg}}
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{it}}
+	server.stageTrackerApplyAskPolicy(resp)
+	row := resp.Items[0].Simple
+	if row.RequestedChanges != "2 of 2 requested changes done" || row.Outcome.Ask != string(askpolicy.AskPRUntrustedAuthor) || row.Fact != simpleFactPassed {
+		t.Fatalf("outside contributor: %+v", row)
+	}
+	resp.Items[0].hiveAuthored = true
+	server.stageTrackerApplyAskPolicy(resp)
+	if row.NeedsDecision || row.Outcome.Step != string(askpolicy.StepDismissStaleReview) {
+		t.Fatalf("trusted contributor: %+v", row)
+	}
+	resp.Items[0].RequestedChanges[0].Partial = true
+	server.stageTrackerApplyAskPolicy(resp)
+	if row.Outcome.Ask != string(askpolicy.AskPRHiveMayNotMerge) || !row.Outcome.Temporary {
+		t.Fatalf("a partial read must keep the re-review ask: %+v", row)
+	}
+	resp.Items[0].RequestedChanges[1].Done = false
+	server.stageTrackerApplyAskPolicy(resp)
+	if row.RequestedChanges != "1 of 2 requested changes done" || row.NeedsDecision || row.Outcome.Step != string(askpolicy.StepSendToFixLane) {
+		t.Fatalf("outstanding request: %+v", row)
+	}
 }
 
 // TestPullRequestRowsUnderTheRule: what the rule answers for a pull request
@@ -323,5 +382,45 @@ func TestOwnerQuestionIsReadFromItsMarkersOnly(t *testing.T) {
 		if got := stageTrackerOwnerQuestion(in); got != want {
 			t.Errorf("stageTrackerOwnerQuestion(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// TestSharedCIWaitNamesTheTracker: the wait a shared-CI failure puts a row
+// on names the [shared-ci] tracker the head is deferred to, and the fix
+// pull request when the tracker's own row carries an open one; a row no
+// tracker defers keeps the plain wait (hivecommons/hive#27772).
+func TestSharedCIWaitNamesTheTracker(t *testing.T) {
+	s := newTestServer()
+	s.deps = &Dependencies{Config: testConfigForAskPolicy()}
+	redOnSharedCheck := func(number int, reason string) StageTrackerItem {
+		it := consistencyPR(trackerNumberReviewPending, "failing", reviewStateApproved)
+		it.Number, it.Reason = number, reason
+		it.CIActivity.ChecksFailing = []string{"build"}
+		it.Simple = &StageTrackerSimple{Stage: simpleStageCI}
+		return it
+	}
+	tracker := StageTrackerItem{Kind: "issue", Repo: "acme/api", Number: 12,
+		LinkedPRs: []StageTrackerLinkedPR{{Number: 15}},
+		Simple:    &StageTrackerSimple{Stage: simpleStageOpen}}
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{
+		tracker,
+		redOnSharedCheck(7, stageengineprstage.StageReasonSharedCIIncident+"12"),
+		redOnSharedCheck(8, stageengineprstage.StageReasonSharedCIIncident+"12"),
+		redOnSharedCheck(9, ""),
+	}}
+	s.stageTrackerApplyAskPolicy(resp)
+	deferred := resp.Items[1].Simple.Outcome
+	if deferred == nil || deferred.State != string(askpolicy.StateOutsideWait) {
+		t.Fatalf("a pull request deferred to the tracker = %+v, want an outside wait", deferred)
+	}
+	if line := deferred.Line; !strings.Contains(line, "build") || !strings.Contains(line, "#12, fix in #15") {
+		t.Fatalf("the wait must name the check, the tracker and the fix pull request: %q", line)
+	}
+	plain := resp.Items[3].Simple.Outcome
+	if plain == nil || plain.State != string(askpolicy.StateOutsideWait) {
+		t.Fatalf("a pull request no tracker defers = %+v, want an outside wait", plain)
+	}
+	if line := plain.Line; !strings.Contains(line, "build") || strings.Contains(line, "#12") {
+		t.Fatalf("the wait without a tracker names no number: %q", line)
 	}
 }

@@ -75,7 +75,22 @@ jobs:
           # github.com/hivecommons/hive/crux, #13536) whose v7 counterpart is
           # the external github.com/hivecommons/crux module. KEEP IN SYNC with
           # CRUX_DIRS in .github/scripts/crux-scope.sh.
+          crux=false
+          policy=false
           if printf '%s\n' "$files" | grep -q '^src/crux/'; then
+            crux=true
+          fi
+          # The two sandbox admission policies live outside src/crux but must
+          # stay byte-identical to crux's kubejob/testdata copies (#27734;
+          # v7 checks it in TestSandboxAdmissionPoliciesMatchCruxTestdata,
+          # #27746). No src/crux port carries them, so a v6 change to either
+          # file fails the next forward merge until crux is updated (#27855).
+          if printf '%s\n' "$files" | grep -qE '^src/deploy/k8s/sandbox-job(-copy)?-admission\.yaml$'; then
+            policy=true
+          fi
+          echo "crux=$crux" >> "$GITHUB_OUTPUT"
+          echo "policy=$policy" >> "$GITHUB_OUTPUT"
+          if [ "$crux" = "true" ] || [ "$policy" = "true" ]; then
             echo "touched=true" >> "$GITHUB_OUTPUT"
           else
             echo "touched=false" >> "$GITHUB_OUTPUT"
@@ -88,6 +103,8 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
           IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
+          CRUX_TOUCHED: ${{ steps.check.outputs.crux }}
+          POLICY_TOUCHED: ${{ steps.check.outputs.policy }}
         run: |
           # NOT `set -e` (#4440). This step delivers a REMINDER and must always
           # succeed and never block a merge; see the workflow header.
@@ -98,6 +115,7 @@ jobs:
           # Body built in a heredoc rather than inline: the text starts a line
           # with '**', which YAML would read as an alias in a plain scalar.
           body_file="$(mktemp)"
+          if [ "${CRUX_TOUCHED:-true}" != "false" ]; then
           cat > "$body_file" <<EOF
           $marker
           **Crux port required:** this PR changes \`src/crux/**\`, but v7
@@ -130,6 +148,27 @@ jobs:
           This is a reminder, not a gate; it never blocks a merge. Without the
           port, though, v7-sync goes red within six hours of this PR landing.
           EOF
+          else
+            printf '%s\n' "$marker" > "$body_file"
+          fi
+          if [ "${POLICY_TOUCHED:-false}" = "true" ]; then
+          cat >> "$body_file" <<EOF
+          **Sandbox admission policy copy required:** this PR changes
+          \`src/deploy/k8s/sandbox-job-admission.yaml\` or
+          \`sandbox-job-copy-admission.yaml\`. Both files must stay
+          byte-identical to the copies in \`kubejob/testdata/\` of
+          \`hivecommons/crux\` (#27734). v7 checks this in
+          \`TestSandboxAdmissionPoliciesMatchCruxTestdata\` (#27746), so until
+          crux has the same bytes the next forward merge fails (#27855).
+
+          Copy the changed file(s) unchanged to \`kubejob/testdata/\` in a
+          \`hivecommons/crux\` checkout, land them on crux \`main\` as a \`-s\`
+          (DCO) commit, then bump the crux pin in v7's \`src/go.mod\` and
+          regenerate \`NOTICE\` via \`src/scripts/generate-notice.sh\`.
+
+          This is a reminder, not a gate; it never blocks a merge.
+          EOF
+          fi
           # Strip the YAML block indentation the heredoc preserved.
           sed -i 's/^          //' "$body_file"
 
@@ -140,7 +179,7 @@ jobs:
             printf '### Crux port reminder\n\n'
             grep -v "^${marker}$" "$body_file"
           } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-          echo "::notice title=Crux port reminder::This PR changes src/crux, which v7 consumes as the external github.com/hivecommons/crux module. Port the delta to hivecommons/crux (path + import rewrite, see src/scripts/crux-publish.sh), then bump v7's pin and regen NOTICE via src/scripts/generate-notice.sh, or v7-sync goes red (#24037). Not a gate."
+          echo "::notice title=Crux port reminder::This PR changes src/crux or a sandbox admission policy file (copy it unchanged to kubejob/testdata in hivecommons/crux, #27855). src/crux is consumed by v7 as the external github.com/hivecommons/crux module: port the delta to hivecommons/crux (path + import rewrite, see src/scripts/crux-publish.sh), then bump v7's pin and regen NOTICE via src/scripts/generate-notice.sh, or v7-sync goes red (#24037). Not a gate."
 
           # A fork PR cannot post, so do not try: a 403 in the log invites the
           # next reader to debug a permission that is working as designed.

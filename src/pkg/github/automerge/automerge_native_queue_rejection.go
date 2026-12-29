@@ -27,7 +27,8 @@ const nativeQueueReasonRejected = prstage.AutoMergeReasonNativeQueuePrefix + "-r
 // nativeQueueReasonRejectedRepeatedly: the merge queue failed the hive's
 // entry for this head with failed_checks more than once on the same base
 // tip, so the 30-minute retry is spent. The PR waits at stage 085, where a
-// person sees it, and the hive retries the same head only on the slow
+// person sees it (under decisions.one_rule enforce, at its fixing stage), and
+// the hive retries the same head only on the slow
 // backoff (nativeQueueRepeatedRecheckFirst, then nativeQueueRepeatedRecheck),
 // or at once when the head or the base tip changes or a person approves the
 // head after the failure (nativeQueueRetryApproved).

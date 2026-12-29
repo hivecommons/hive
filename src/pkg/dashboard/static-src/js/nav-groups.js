@@ -196,6 +196,7 @@
       if (item.style && item.style.display === 'none') return false;
       if (item.classList && (
         item.classList.contains('xp-nav-hidden') ||
+        item.classList.contains('one-nav-off') ||
         item.classList.contains('hive-skin-hidden') ||
         item.classList.contains('dashboard-section-hidden')
       )) {
@@ -612,7 +613,7 @@
       var btn = button || (fallbackDirection ? el.querySelector('[data-nav-group-move="' + fallbackDirection + '"]') : null);
       var target = (btn && !btn.disabled && !btn.hidden) ? btn : el.querySelector('.oc-nav-group-drag-handle');
       if (target && !target.disabled && !target.hidden && typeof target.focus === 'function') {
-        target.focus();
+        target.focus({ preventScroll: true });
       }
     }
 

@@ -42,9 +42,12 @@ the board renders it as one merge train — the front as *merge train · 1st of 
 refreshing on the new base*, a waiting pull request as *merge train · k of n* —
 never as a second queue with its own name.
 
-Every row carries `simple`: `{stage, needs_decision, fact?, marker?, blocked?, why?,
+Every row carries `simple`: `{stage, needs_decision, checking?, fact?, marker?, blocked?, why?,
 approve?, send_back?, waits_for?, answer?, actions?, pr?, own?}`, its signals settled into one column name and one yes/no
-decision (the Simple view draws only this). `own` is true on an issue riding `pr` when the
+decision (the Simple view draws only this). `checking` is true while
+a fact the row relies on is past its age limit, or the row was restored after a restart and is
+not yet verified; `needs_decision` is then false and the row offers no decision buttons
+([#27710](https://github.com/hivecommons/hive/issues/27710)). `own` is true on an issue riding `pr` when the
 decision or the marker is the issue's own: its hold, or, when `pr` covers two or
 more issues, its question or its blocker. `send_back` says the decision can be sent back with a note
 (`decide:direction`). `waits_for` is the login of the one person the review's question names, for
@@ -53,7 +56,9 @@ three days after it was asked; the page asks that person and shows everybody els
 `needs_decision`, except that an issue riding its pull request leaves the wait
 to that pull request's row unless it is `own`. The top-level `consistency` is `{rows, resolved,
 by_rule}`: how many rows not on hold carried contradicting signals, how many
-contradictions, and the count per rule. A PR row's `first_commit_at?` is when
+contradictions, and the count per rule. Three rules cover facts that went out of
+date, and each should be 0: `row-built-from-stale-fact`, `ask-on-stale-row` and
+`closed-item-still-listed` (explained in the activity-monitor page). A PR row's `first_commit_at?` is when
 its earliest commit was authored, once the stage pass has read its commits, and
 `settings.view` is the default row view.
 

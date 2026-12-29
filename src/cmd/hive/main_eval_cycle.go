@@ -716,7 +716,7 @@ func runEvalCycle(
 	// recorded permission refusal visible.
 	if !budgetDecision.SkipOptional {
 		enrichGitHubPRs(cfg, actionable.PRs.Items, func(prs []github.PullRequest) {
-			ghClient.SweepWorkflowApprovals(ctx, prs, cfg.Governor.CI)
+			ghClient.SweepWorkflowApprovals(ctx, prs, cfg.Governor.CI, workflowApprovalTrust(cfg, dashSrv))
 		})
 	}
 	// Held PRs need CI status too, or a red held PR can never be repaired:
@@ -1282,6 +1282,7 @@ func runEvalCycle(
 	agentsDue = sched.FilterFirstScanDeferredAgents(agentsDue)
 	agentsSkipped = append(agentsSkipped, firstScanDeferredSkips(dueBeforeDeferral, agentsDue)...)
 	reviewPlan := planReviewDispatchForCycle(ctx, cfg, actionable, agentMgr, beadStores, reviewPlannerReadsFor(cfg, ghClient, logger), dashSrv.ReviewFixerHeld, gov.AgentPausedByMode, logger)
+	dismissCheckedChangeRequests(ctx, cfg, ghClient, githubPRView(cfg, actionable), logger)
 	// Before the cadence kicks are built: a queue-mode reviewer's ${PR_LIST}
 	// marks the heads the swarm has in flight, this cycle's kicks included,
 	// so the two never review the same head side by side. Only live rows of
