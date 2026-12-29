@@ -1738,15 +1738,14 @@
     .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
     .ham-since, .ham-simple-age { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-since.ham-stalled { color: var(--red); }
-    .ham-last-active { display: block; line-height: 1; white-space: nowrap; }
     .ham-row-history { appearance: none; -webkit-appearance: none; position: relative; display: inline-flex; align-items: center; vertical-align: middle; padding: 0; margin: 0 var(--sp-1) 0 0; border: 0; background: none; color: inherit; cursor: pointer; }
     .ham-row-history::after { content: ""; position: absolute; inset: calc(-1 * var(--sp-3)); }
     .ham-row-history:hover, .ham-row-history:focus-visible { color: var(--text); }
     .ham-row-history:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; }
     .ham-row-history .ham-history-ico { width: 11px; height: 11px; }
     .config-tooltip-portal.ham-row-history-tip { width: min(26rem, calc(100vw - 16px)); box-sizing: border-box; text-align: left; overflow-wrap: anywhere; }
-    .ham-details-caret { font-size: var(--fs-xs); line-height: 1; }
-    .ham-row-history-head, .ham-row-history-list, .ham-row-history-line, .ham-row-history-earlier { display: block; }
+    .ham-details-caret, .ham-last-active { font-size: var(--fs-xs); line-height: 1; }
+    .ham-row-history-head, .ham-row-history-list, .ham-row-history-line, .ham-row-history-earlier, .ham-last-active { display: block; }
     .ham-row-history-head, .ham-row-history-by { font-weight: 600; }
     .ham-row-history-head { margin-bottom: var(--sp-1); }
     .ham-row-history-ago, .ham-row-history-earlier { color: var(--text-faint); }
