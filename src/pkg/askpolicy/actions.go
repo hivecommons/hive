@@ -33,6 +33,7 @@ const (
 	LabelSendBack        = "Send back with a note"
 	LabelClose           = "Close"
 	LabelHold            = "Hold"
+	LabelUnblock         = "Unblock"
 	// LabelAllowCI is the approve verb on a pull request whose CI is held.
 	LabelAllowCI = "Allow CI to run"
 )
@@ -47,7 +48,8 @@ type RowAction struct {
 type RowActionSet struct {
 	// Buttons are drawn on the row itself, and only on a row that asks.
 	Buttons []RowAction `json:"buttons"`
-	// Menu is the overflow menu, the same on every row.
+	// Menu is the overflow menu, the same on every row but a blocked issue's,
+	// which opens with "Unblock" (WithUnblock).
 	Menu []RowAction `json:"menu"`
 }
 
@@ -70,6 +72,13 @@ func RowActions(kind ItemKind, asking bool) RowActionSet {
 		approve = LabelApproveAndMerge
 	}
 	set.Buttons = []RowAction{{Verb: VerbApprove, Label: approve}, {Verb: VerbDelegate, Label: LabelDelegate}}
+	return set
+}
+
+// WithUnblock is the set for an issue that wears `blocked`: the same, with
+// "Unblock" first in the menu. It is the approval, which takes the label off.
+func (set RowActionSet) WithUnblock() RowActionSet {
+	set.Menu = append([]RowAction{{Verb: VerbApprove, Label: LabelUnblock}}, set.Menu...)
 	return set
 }
 

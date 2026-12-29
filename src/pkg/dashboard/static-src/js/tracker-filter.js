@@ -12,13 +12,18 @@
     function stageTrackerPRIssueSlot(item) {
       const linked = (Array.isArray(item.linked_issues) ? item.linked_issues : []).filter(li => li && Number(li.number) > 0);
       const soft = li => STAGE_TRACKER_SOFT_LINK_VIAS.indexOf(li.via || '') >= 0;
-      const open = linked.find(li => Number(li.number) === Number(item.nested_under)) || linked.find(li => li.listed || (li.state || '') === 'open');
+      // The issue it closes first. A mention is the row's issue only while it is
+      // open and the only one; a closed issue never is (hivecommons/hive#27866:
+      // a forward-merge read as an issue closed months earlier).
+      const isOpen = li => (li.state || '') !== 'closed' && (li.listed || (li.state || '') === 'open');
+      const mentioned = linked.filter(li => soft(li) && isOpen(li));
+      const open = linked.find(li => Number(li.number) === Number(item.nested_under) && (li.state || '') !== 'closed') || linked.find(li => !soft(li) && isOpen(li)) || (mentioned.length === 1 ? mentioned[0] : null);
       if (open) {
         const slot = { number: Number(open.number), title: open.title || '', url: open.url || '' };
         if (soft(open)) slot.soft = true;
         return slot;
       }
-      const li = linked.find(l => (l.state || '') === 'closed') || linked[0];
+      const li = linked.find(l => !soft(l) && (l.state || '') === 'closed') || linked.find(l => !soft(l));
       if (li) {
         const closed = (li.state || '') === 'closed';
         const title = li.title || '';
@@ -827,13 +832,14 @@
 
     // Rows of the "all labels" dialog: `facets.all` narrowed by a
     // case-insensitive substring query; selected labels always stay listed
-    // so they can be cleared.
+    // so they can be cleared. `all` rides along unfiltered — the dialog's
+    // grouping reads it, so typing never moves a label to another group.
     function stageTrackerLabelDialogData(facets, query) {
       const q = String(query || '').trim().toLowerCase();
       const all = facets && Array.isArray(facets.all) ? facets.all : [];
       const rows = q ? all.filter(c => c.on || c.label.indexOf(q) >= 0) : all;
       const selected = all.filter(c => c.on).length + (facets && facets.yourTurn && facets.yourTurn.on ? 1 : 0) + (facets && facets.stages ? facets.stages.filter(c => c.on).length : 0);
-      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, stages: facets ? facets.stages : null };
+      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, stages: facets ? facets.stages : null, all };
     }
     // label facet model end
 

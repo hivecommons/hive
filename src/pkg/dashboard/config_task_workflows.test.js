@@ -83,6 +83,23 @@ test('runs page: merger runs on defaults, owner may set params', () => {
   assert.ok(!api.twfRenderRuns(false).includes('twfStartRun'));
 });
 
+test('runs page: display_name labels text and select inputs, escaped, with name as fallback', () => {
+  const api = load();
+  win._hiveRole = 'owner';
+  api._twf.name = 'regression'; api._twf.runs = [];
+  api._twf.settings = { effective: { trigger_tokens_enabled: false } };
+  api._twf.def = { enabled: true, workflow: { spec: { params: [
+    { name: 'image_name', display_name: 'Image Name', required: true },
+    { name: 'skip_install', display_name: HOSTILE, enum: ['true', 'false'] },
+    { name: 'cluster_url' },
+  ] } } };
+  const html = api.twfRenderRuns(true);
+  assert.ok(html.includes('<label class="config-field">Image Name *<input type="text" class="twf-param" data-param="image_name"'), 'text input label');
+  assert.ok(html.includes(`<label class="config-field">${esc(HOSTILE)}<select class="twf-param" data-param="skip_install"`), 'select label, escaped');
+  assert.ok(!html.includes('<img'), 'no raw markup');
+  assert.ok(html.includes('<label class="config-field">cluster_url<input'), 'falls back to name');
+});
+
 test('every knob row carries its workflow.tasks search key', () => {
   const api = load();
   api._twf.settings = { saved: {}, effective: {}, env_overrides: {} };

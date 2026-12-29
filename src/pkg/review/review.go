@@ -440,6 +440,9 @@ type Aggregate struct {
 	// contributorDecisionBacking); the text is what the tracker and the
 	// 085 comment print as "the review found".
 	DecisionFinding string `json:"decision_finding,omitempty"`
+	// DecisionRiskHigh: a report behind DecisionQuestion carried the
+	// reviewer's explicit high-risk marker.
+	DecisionRiskHigh bool `json:"decision_risk_high,omitempty"`
 	// RedundantOf is the PR a reviewer named as already carrying this
 	// change, carried from the first report that set one.
 	RedundantOf    int      `json:"redundant_of,omitempty"`
@@ -806,6 +809,7 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 			decisionRequested = true
 			if decisionQuestion == "" {
 				decisionQuestion = strings.TrimSpace(r.DecisionQuestion)
+				agg.DecisionRiskHigh = r.DecisionRiskHigh
 			}
 			decisionQuestions = append(decisionQuestions, strings.TrimSpace(r.DecisionQuestion))
 			agg.Reasons = append(agg.Reasons, decisionReason(r.DecisionQuestion))

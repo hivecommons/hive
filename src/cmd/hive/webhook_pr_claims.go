@@ -99,6 +99,28 @@ func (b *boot) closeOnMergeForDelivery(d github.PRClaimDelivery) {
 	}()
 }
 
+// liftBlockedForDelivery ends the blocks that waited on a pull request the
+// moment its merge or close is delivered, instead of at the next blocked sweep.
+func (b *boot) liftBlockedForDelivery(d github.PRClaimDelivery) {
+	client := b.ghClient
+	if client == nil || d.Number <= 0 || (d.State != github.PRStateMerged && d.State != github.PRStateClosed) {
+		return
+	}
+	parent := b.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(parent, closeOnMergeDeliveryTimeout)
+		defer cancel()
+		res := client.ReconcileBlockedOn(ctx, d.Repo, d.Number)
+		if res.Items+res.Errors > 0 && b.logger != nil {
+			b.logger.Info("blocked issues reconciled on a pull request's close", "repo", d.Repo, "pr", d.Number, "state", d.State,
+				"items", res.Items, "unblocked", res.Unblocked, "retargeted", res.Retargeted, "errors", res.Errors)
+		}
+	}()
+}
+
 // closeOnMergeDeliveryTimeout bounds one webhook-triggered close-on-merge
 // sweep: a handful of reads and at most a few closes.
 const closeOnMergeDeliveryTimeout = 2 * time.Minute

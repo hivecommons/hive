@@ -657,3 +657,53 @@ test('the quiet chevron says the same words from the same fields, one word at mo
   assert.equal(says({ stage: 'PR in progress', word: 'fix owed', checking: true }), 'PR in progress · checking');
   assert.equal(says({ stage: 'Review', outcome: { state: 'asks' } }), 'Review · passed');
 });
+
+// hivecommons/hive#27866
+test('Simple: a reason to act never stands without its buttons, and a row that waits for the reader is not dim', () => {
+  const idle = { active: false };
+  const line = 'A security flag stands on this pull request.';
+  const cols = ctx.stageTrackerHeadColsHtml;
+  ctx.stageTrackerHeadColsHtml = (links, lead, chips) => lead + chips;
+  const bare = views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'Review', outcome: { state: 'asks', line } } }));
+  assert.ok(!bare.includes('Why you'), bare);
+  const asks = views.Simple(Object.assign({}, PR, { work: { active: false, review: idle }, simple: { stage: 'Review', needs_decision: true, why: line, outcome: { state: 'asks', line, unproven: true } } }));
+  assert.ok(asks.includes('Why you') && asks.includes('Let hive decide') && !lit(asks).includes('ham-work-waiting'), asks);
+  const owner = views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'PR in progress', word: 'blocked', outcome: { state: 'waiting-for-you', line: 'Waiting for you: CI needs a re-run' } } }));
+  assert.ok(!lit(owner).includes('ham-work-waiting') && owner.includes('Waiting for you: CI needs a re-run') && !owner.includes('You: decide'), owner);
+  ctx.stageTrackerHeadColsHtml = cols;
+});
+test('Simple: under the age stands how long ago anything happened, when the server knows', () => {
+  const cell = work => /<span class="ham-last-active"[^>]*>([^<]*)</.exec(views.Simple(Object.assign({}, PR, { work })));
+  assert.equal(cell({ active: true, last_push_at: ago(5), last_progress_at: ago(2) })[1], '2h ago');
+  assert.equal(cell({ claim: { state: 'working', last_sign_at: ago(0) } })[1], 'active');
+  assert.equal(cell({ active: false }), null);
+  assert.equal(cell(undefined), null);
+});
+test('the issue of a pull request row: the one it closes first, a mention only when open and alone, never a closed one', () => {
+  const box = vm.createContext({ STAGE_TRACKER_SOFT_LINK_VIAS: ['refs', 'title', 'mention'], STAGE_TRACKER_CLOSED_ISSUE_TITLE: '(closed issue)', STAGE_TRACKER_UNTITLED_ISSUE: '(untitled)' });
+  vm.runInContext(/function stageTrackerPRIssueSlot\([^]*?\n    \}/.exec(src('tracker-filter'))[0], box);
+  const slot = (linked_issues, extra) => box.stageTrackerPRIssueSlot(Object.assign({ number: 27730, linked_issues }, extra));
+  const refs = (number, state) => ({ number, state, via: 'refs' });
+  assert.equal(slot([refs(7199, 'closed')]).number, 0, 'the forward-merge of 27730');
+  assert.equal(slot([refs(7199, 'closed')], { nested_under: 7199 }).number, 0);
+  assert.equal(slot([refs(5, 'open'), { number: 9, state: 'open' }]).number, 9);
+  assert.equal(slot([refs(5, 'open'), refs(7199, 'closed')]).number, 5);
+  assert.equal(slot([refs(5, 'open'), refs(6, 'open')]).number, 0, 'two mentions name no one issue');
+  assert.equal(slot([]).text, 'no linked issue');
+  const closed = slot([{ number: 9, state: 'closed' }]);
+  assert.ok(closed.closed, 'the Detailed row still says the issue it closes is closed');
+  const keep = [ctx.stageTrackerPRIssueSlot, ctx.stageTrackerHeadColsHtml];
+  ctx.stageTrackerPRIssueSlot = () => closed;
+  ctx.stageTrackerHeadColsHtml = (links, lead) => lead;
+  try {
+    const html = views.Simple(PR);
+    assert.ok(html.includes('closes #9, already closed') && !html.includes('aria-label="#9 '), html);
+  } finally { [ctx.stageTrackerPRIssueSlot, ctx.stageTrackerHeadColsHtml] = keep; }
+});
+
+test('the menu of a blocked issue runs its approval under the name Unblock', () => {
+  const box = vm.createContext({});
+  vm.runInContext(/function stageTrackerSurfaceMenu\([^]*?\n    \}/.exec(src('tracker-health'))[0], box);
+  const [unblock] = box.stageTrackerSurfaceMenu({ kind: 'issue' }, [], [{ verb: 'approve', label: 'Unblock' }]);
+  assert.deepEqual([unblock.id, unblock.label, unblock.enabled], ['decide:approve', 'Unblock', true]);
+});
