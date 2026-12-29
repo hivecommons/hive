@@ -46397,7 +46397,7 @@
                         },
                         "rule": {
                           "type": "string",
-                          "description": "The owner rule that fired (dedupe, owner-only, flaky-test, ci-ratchet, design-proposal, review-backlog, default-approve, prefer-contributor, contributor-offline, sentinel-trusted, small-low-risk, reporter-trust, fix-then-merge, default-release, hive-policy, sentinel-untrusted, rail-hold)"
+                          "description": "The owner rule that fired (dedupe, owner-only, flaky-test, ci-ratchet, design-proposal, review-backlog, default-approve, prefer-contributor, contributor-offline, sentinel-trusted, small-low-risk, reporter-trust, fix-then-merge, default-release, hive-policy, sentinel-untrusted, rail-hold, mid-flight)"
                         },
                         "text": {
                           "type": "string",
@@ -46587,7 +46587,7 @@
                         },
                         "rule": {
                           "type": "string",
-                          "description": "The owner rule that fired (dedupe, owner-only, flaky-test, ci-ratchet, design-proposal, review-backlog, default-approve, prefer-contributor, contributor-offline, sentinel-trusted, small-low-risk, reporter-trust, fix-then-merge, default-release, hive-policy, sentinel-untrusted, rail-hold)"
+                          "description": "The owner rule that fired (dedupe, owner-only, flaky-test, ci-ratchet, design-proposal, review-backlog, default-approve, prefer-contributor, contributor-offline, sentinel-trusted, small-low-risk, reporter-trust, fix-then-merge, default-release, hive-policy, sentinel-untrusted, rail-hold, mid-flight)"
                         },
                         "text": {
                           "type": "string",

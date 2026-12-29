@@ -80,12 +80,26 @@ func delegatedNotLanded(out delegatedOutcome) (why string, recorded bool) {
 	return "", false
 }
 
+// inertDelegatedReason drops what could end the code span or open an HTML
+// comment. It repeats until nothing is left to drop: taking one delimiter out
+// can join the text on either side of it into another ("<!" + "<!--" + "--").
+func inertDelegatedReason(why string) string {
+	r := strings.NewReplacer("`", "'", "<!--", "", "-->", "")
+	for {
+		next := r.Replace(why)
+		if next == why {
+			return why
+		}
+		why = next
+	}
+}
+
 // delegatedNotLandedBody is the note left on the item. The error is quoted as
 // code, so nothing in it can mention a person or act as a command, and its
 // comment openers are dropped, so nothing in it can forge a marker in a
 // scanner that reads the raw body.
 func delegatedNotLandedBody(why string, recorded bool, requester, hiveID string) string {
-	reason := []rune(strings.Join(strings.Fields(strings.NewReplacer("`", "'", "<!--", "", "-->", "").Replace(why)), " "))
+	reason := []rune(strings.Join(strings.Fields(inertDelegatedReason(why)), " "))
 	if len(reason) > delegatedNotLandedReasonMax {
 		reason = append(reason[:delegatedNotLandedReasonMax], '…')
 	}

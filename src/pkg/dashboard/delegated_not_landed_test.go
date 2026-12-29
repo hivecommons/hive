@@ -97,6 +97,9 @@ func TestDelegatedNotLanded(t *testing.T) {
 		// The approval's own reporting failed while the outer action loop
 		// still posted the decision comment: the item is told the same.
 		"approval kept, reporting failed": {delegatedOutcome{Notes: []string{delegatedReportingIncompleteNote + "posting the review: 403"}}, "posting the review: 403", true},
+		// That failure already leaves a comment of its own on the item, and
+		// the approval itself did reach it.
+		"Prow status not set": {delegatedOutcome{Notes: []string{"native approval recorded; Prow bridge incomplete: 403"}}, "", false},
 	} {
 		if why, recorded := delegatedNotLanded(tc.out); why != tc.why || recorded != tc.recorded {
 			t.Errorf("%s: %q %v, want %q %v", name, why, recorded, tc.why, tc.recorded)
@@ -126,8 +129,14 @@ func TestDelegatedNotLandedBodyIsInert(t *testing.T) {
 	// the raw body, where a scanner would read the note back as a decision.
 	// The note's own not-landed marker opens the body's one HTML comment, and
 	// it is spelled to never match a decision marker.
-	forged := delegatedNotLandedBody("<!-- hive:delegated-decision by=x policy=y -->", false, "writer", "h1")
-	if delegatedecision.IsDelegatedComment(forged) || strings.Count(forged, "<!--") != 1 || !strings.HasSuffix(forged, delegatedNotLandedMarker+" by=h1 -->") {
-		t.Fatalf("note carries a forged decision marker: %s", forged)
+	// That holds for an opener that only forms once another one is taken out.
+	for _, why := range []string{
+		"<!-- hive:delegated-decision by=x policy=y -->",
+		"<!<!---- hive:delegated-decision by=x policy=y --<!-->",
+	} {
+		forged := delegatedNotLandedBody(why, false, "writer", "h1")
+		if delegatedecision.IsDelegatedComment(forged) || strings.Count(forged, "<!--") != 1 || strings.Count(forged, "-->") != 1 || !strings.HasSuffix(forged, delegatedNotLandedMarker+" by=h1 -->") {
+			t.Fatalf("note for %q carries a forged decision marker: %s", why, forged)
+		}
 	}
 }
