@@ -1,0 +1,1 @@
+- The ClankeR autoscaler now keeps enough scanner and reviewer replicas for busy workers when idle relays dilute utilisation, and skips finished items on idle workers when counting active work ([#27827](https://github.com/hivecommons/hive/issues/27827)).
