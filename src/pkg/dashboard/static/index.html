@@ -1630,6 +1630,13 @@
     .ham-health__part { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
     .ham-health__part[aria-pressed="true"] { text-decoration: underline; color: var(--text); }
     .ham-health__part--attention { color: var(--status-attention); font-weight: 600; }
+    .dash-card-badges:has(> .ham-flow) { flex: none; }
+    .ham-flow { gap: var(--sp-4); }
+    .ham-flow > span { display: inline-flex; align-items: center; gap: var(--sp-2); }
+    .ham-flow .sparkline { margin: 0; pointer-events: none; }
+    @container hive-section (max-width: 66rem) { .ham-flow .sparkline { display: none; } }
+    @container hive-section (max-width: 52rem) { .ham-flow__word { display: none; } }
+    @container hive-section (max-width: 30rem) { #activity-monitor-section .dash-card-summary { display: none; } }
     .ham-your-turn-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
     .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
@@ -15006,6 +15013,10 @@ function sectionSizeMigrateLegacy() {
     // A cold load has no count yet: the pill starts as a skeleton (no "0"),
     // and navCountBind clears data-ham-skeleton on the first real payload.
     const STAGE_TRACKER_HEADER_COUNT_HTML = '<span id="activity-monitor-header-badge" class="badge-count ham-header-count" data-zero data-ham-skeleton="1" title="Open items in the hive activity monitor" aria-label="Loading open items"></span>';
+    // Produced, Moving and Merged (hivecommons/hive#28085), filled by
+    // js/tracker-flow.js. In the header, not the body, so a collapsed monitor
+    // still shows them.
+    const STAGE_TRACKER_HEADER_FLOW_HTML = '<span id="activity-monitor-flow" class="ham-flow" role="group" aria-label="Produced, moving and merged"></span>';
     // Display controls (hivecommons/hive#15929): the overlay
     // stageTrackerDisplayControlsInit() appends to the body in display mode
     // only. Full screen and Keep awake are explicit clicks; their disabled /
@@ -15068,7 +15079,7 @@ function sectionSizeMigrateLegacy() {
       'logs-section': { title: '📋 Agent Logs', summary: 'logs' },
       'agents-section': { title: '🎛 Control panel', summary: '0 running / 0 total' },
       'agent-activity-section': { title: '📡 Activity', summary: '0 working / 0 total' },
-      'activity-monitor-section': { title: '📍 Hive activity monitor', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML },
+      'activity-monitor-section': { title: '📍 Hive activity monitor', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML, badgeHtml: STAGE_TRACKER_HEADER_FLOW_HTML },
       'faq-section': { title: '❓ FAQ', summary: 'questions' },
     });
     // Section help marks (#10915). Each entry's help sentence is word for word
@@ -31132,16 +31143,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // ---- working or waiting, said by the chevron itself (Simple row) ----
     const STAGE_TRACKER_WORK_WORKING = 'working';
     const STAGE_TRACKER_WORK_WAITING = 'waiting';
+    // Nobody is named on it, and it is not idle either: its checks or a review
+    // are running, or it was just pushed (work.moving). It is not dimmed.
+    const STAGE_TRACKER_WORK_MOVING = 'moving';
     // Pure: the server's answer for this chevron, or null without the field (an
     // older server) or on a row on hold or blocked.
     function stageTrackerWorkAnswer(item, review) {
       const w = item && item.work && (review ? item.work.review : item.work);
       return !w || stageTrackerParkedWord(item) ? null : w;
     }
-    // Pure: 'working', 'waiting', or '' when there is no answer.
+    // Pure: 'working', 'moving', 'waiting', or '' when there is no answer.
     function stageTrackerWorkState(item, review) {
       const w = stageTrackerWorkAnswer(item, review);
-      return !w ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : STAGE_TRACKER_WORK_WAITING;
+      return !w ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : w.moving ? STAGE_TRACKER_WORK_MOVING : STAGE_TRACKER_WORK_WAITING;
     }
     // The face of whoever is working, as the Claimed chevron draws its holder;
     // '' when nobody is, or when the server named nobody.
@@ -31206,15 +31220,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const lasting = since && since !== 'now' ? ', for ' + since : '';
       if (review) return w.active ? 'Reviewing it now: ' + who + lasting + '.' : stageTrackerReviewIdleLine(w, since);
       const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
-      if (w.active) return 'Working on it now: ' + who + lasting + '.' + last;
+      // The server's sentence on what happens next and when (work.next).
+      const nextText = String(w.next || '').trim().replace(/\.$/, '');
+      const next = nextText ? ' ' + nextText.charAt(0).toUpperCase() + nextText.slice(1) + '.' : '';
+      if (w.active) return 'Working on it now: ' + who + lasting + '.' + last + next;
       const draft = (Array.isArray(item.modifiers) ? item.modifiers : []).indexOf('draft') >= 0 ? 'Draft. ' : '';
+      const moving = String(w.moving || '').trim();
+      const lead = moving ? 'Moving: ' + moving + '. ' : '';
+      // The push is already what a just-pushed row says it is moving by.
+      const tail = (moving.indexOf('pushed ') === 0 ? '' : last) + next;
       // The server names who or what it waits for (work.waiting_for); without
       // a name the general sentence stands.
       const forWhat = String(w.waiting_for || '').trim().replace(/\.$/, '');
-      if (w.idle !== 'no-push') return draft + (forWhat ? 'Waiting for ' + forWhat + '.' : 'Waiting for a worker: no one is working on this.') + last;
+      if (w.idle !== 'no-push') return lead + draft + (forWhat ? 'Waiting for ' + forWhat + '.' : 'Waiting for a worker: no one is working on this.') + tail;
       // A push made since the worker took it: held, but gone quiet.
       const moved = push && Date.parse(w.last_push_at) > Date.parse(w.since || '');
-      return draft + 'Waiting on ' + who + ': held' + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
+      return lead + draft + 'Waiting on ' + who + ': held' + (since ? ' for ' + since : '') + (moved ? '.' + tail : ' with no push.' + next);
     }
     // Pure: why nobody is reviewing, in one line.
     function stageTrackerReviewIdleLine(w, since) {
@@ -31237,7 +31258,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerWorkMarkHtml(item, nowMs, review) {
       const line = stageTrackerWorkLine(item, nowMs, review);
       if (!line) return '';
-      const active = !!(review ? item.work.review : item.work).active;
+      // A row that is moving does not look idle.
+      const w = review ? item.work.review : item.work;
+      const active = !!(w.active || w.moving);
       return `<span class="ham-work-mark ${active ? 'ham-work-active' : 'ham-work-idle'}" role="img" aria-label="${esc(line)}"></span>`;
     }
     /* ---- Workflow-model columns (hivecommons/hive#17620, RFC phase 2) -----
@@ -33558,7 +33581,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };
       if (state.claim) return { words: stage + ' · ' + state.claim, parked: '', reasons: dropped(state.claim).concat(!fact && state.why ? [String(state.why)] : [], seat) };
       // Why the pull request is in progress, whether or not anybody is on it.
-      if (stage === STAGE_TRACKER_SIMPLE_PR && state.word && fact !== STAGE_TRACKER_SIMPLE_STUCK) return { words: stage + ' · ' + state.word, parked: '', reasons: (why ? [why] : []).concat(seat) };
+      // A draft's checks count stands in for "draft"; the hover still says it is one.
+      const checks = /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : '';
+      if (stage === STAGE_TRACKER_SIMPLE_PR && state.word && fact !== STAGE_TRACKER_SIMPLE_STUCK) return { words: stage + ' · ' + (state.word === 'draft' && checks || state.word), parked: '', reasons: (why ? [why] : []).concat(seat) };
       const waiting = opts.work === 'waiting';
       let name = stage, said = '';
       if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.claim || opts.age || '';
@@ -33566,6 +33591,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (stage === STAGE_TRACKER_SIMPLE_PR) {
         name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
         if (waiting) said = stageTrackerSimpleWaitWords(state, opts.now);
+        else said = checks;
       }
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
       // Who holds a claim, what it last showed and when it ends, whole.
@@ -38672,6 +38698,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerFreshHtml === 'function' && (attnLine || phoneFresh)) freshHtml = stageTrackerFreshHtml(d, nowMs);
       if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, phoneFresh ? '' : freshHtml));
       if (typeof stageTrackerRenderHealth === 'function') stageTrackerRenderHealth(d);
+      if (typeof stageTrackerRenderFlow === 'function') stageTrackerRenderFlow(d);
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
@@ -47026,7 +47053,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // The chevron's whole vocabulary on a row that carries the one rule's
     // answer (hivecommons/hive#27691): the stage name, plus at most one of
-    // these words, or a progress count in CI and Review. A row that needs
+    // these words, or a progress count in CI, Review and on a draft. A row that needs
     // nothing from the owner gives him nothing to read: no clock times, no
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
@@ -47057,13 +47084,84 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (state.claim === 'quiet') said = 'quiet';
       else if (state.claim === 'releasing') said = 'releasing';
       // Why a pull request is in progress (simple.word, stage_tracker_pr_word.go).
-      else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word;
+      // A draft's checks count stands in for "draft".
+      else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word === 'draft' && /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : state.word;
       else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
+      // A draft stays at "PR in progress" and shows its checks' count there.
+      else if (/^\d+\/\d+$/.test(String(state.checks || ''))) said = state.checks;
       const hover = (rerun && state.why) || o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       return { words: state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }
+    // Produced, Moving, Merged in the monitor's title bar
+    // (hivecommons/hive#28085), so a glance says whether work goes in, moves
+    // and comes out, with the section open or collapsed. This file counts
+    // nothing: Produced and the window are the payload's `flow`, Moving is the
+    // health line's own number (`health.moving`), and Merged is the merged
+    // ledger's (`flow.merged`, with the Merged chip's hourly line).
+    // The lines are drawn muted: the accent is red in some skins, and the only
+    // thing here that may look like an alarm is the attention dot.
+    const STAGE_TRACKER_FLOW_SPARK_W = 48;
+    const STAGE_TRACKER_FLOW_SPARK_H = 14;
+    // How many of the latest values the hover lists.
+    const STAGE_TRACKER_FLOW_TIP_VALUES = 6;
+    const STAGE_TRACKER_FLOW_HOUR_MINUTES = 60;
+
+    // Pure: the three gauges of one payload. A count the payload does not
+    // carry is null, never 0.
+    function stageTrackerFlowGauges(d) {
+      const flow = (d && d.flow) || null;
+      const count = v => (Number.isSafeInteger(v) && v >= 0 ? v : null);
+      const series = v => (Array.isArray(v) ? v.map(Number).filter(Number.isFinite) : []);
+      const minutes = (flow && Number(flow.window_minutes)) || STAGE_TRACKER_FLOW_HOUR_MINUTES;
+      const last = minutes === STAGE_TRACKER_FLOW_HOUR_MINUTES ? 'the last hour' : 'the last ' + minutes + ' minutes';
+      const moving = count(d && d.health && d.health.moving);
+      const off = (flow && flow.attention) || '';
+      const hours = (flow && Number(flow.sustained_hours)) || 0;
+      return [
+        { word: 'Produced', value: count(flow && flow.produced), series: series(flow && flow.produced_series),
+          what: 'issues opened in ' + last + ' in the watched repositories, open or closed since', list: 'Per hour',
+          off: off === 'produced-ahead' ? 'Needs attention: for ' + hours + (hours === 1 ? ' hour' : ' hours in a row') + ' far more issues were opened than pull requests merged' : '' },
+        { word: 'Moving', value: moving, series: series(flow && flow.moving_series).concat(moving == null ? [] : [moving]),
+          what: 'rows moving right now, the same number as Moving in the health line', list: 'Samples', off: '' },
+        { word: 'Merged', value: count(flow && flow.merged), series: series(flow && d.merged && d.merged.velocity_series),
+          what: 'pull requests merged in ' + last + ' in the watched repositories, by anyone', list: 'Per hour',
+          off: off === 'merges-stalled' ? 'Needs attention: many rows are moving and almost nothing merged in ' + last : '' },
+      ];
+    }
+
+    // Pure: one gauge's hover, which is also its text for a screen reader.
+    function stageTrackerFlowTip(g) {
+      const values = g.series.slice(-STAGE_TRACKER_FLOW_TIP_VALUES);
+      return g.word + ': ' + (g.value == null ? 'not known yet' : g.value) + ' ' + g.what + '.'
+        + (g.off ? '\n' + g.off + '.' : '')
+        + (values.length ? '\n' + g.list + ', newest last: ' + values.join(', ') + '.' : '');
+    }
+
+    function stageTrackerFlowHtml(d) {
+      return stageTrackerFlowGauges(d).map(g => {
+        const tip = esc(stageTrackerFlowTip(g));
+        const spark = g.series.length > 1 ? renderSparkline(null, g.series, {
+          width: STAGE_TRACKER_FLOW_SPARK_W, height: STAGE_TRACKER_FLOW_SPARK_H, min: 0,
+          color: 'var(--muted)', strokeWidth: 1.2, dot: false, id: 'ham-flow:' + g.word,
+        }) : '';
+        return `<span role="img" aria-label="${tip}" title="${tip}">`
+          + (g.off ? '<span class="ham-health__part--attention">●</span>' : '')
+          + `<span class="ham-flow__word">${g.word}</span><span>${g.value == null ? '–' : g.value}</span>${spark}</span>`;
+      }).join('');
+    }
+
+    // Called on every payload, beside the health line.
+    function stageTrackerRenderFlow(d) {
+      const el = document.getElementById('activity-monitor-flow');
+      if (!el) return;
+      const html = stageTrackerFlowHtml(d);
+      if (el._hamFlowHtml === html) return;
+      el._hamFlowHtml = html;
+      el.innerHTML = html;
+    }
+
     /* ---- Pop out & full screen -------------------------------------------
        Two header buttons next to the settings gear (hivecommons/hive#15829)
        for an operator who wants the activity monitor on another monitor

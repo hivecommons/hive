@@ -314,10 +314,10 @@ type Server struct {
 	actionsJWKSUntil       time.Time
 	actionsJWKSLastRefetch time.Time
 	actionsJWKSKeys        map[string]interface{}
-	// merged is the persistent record of merged PRs behind the tracker's
-	// "Merged" chip (merged_ledger.go); built lazily by mergedLedger.
+	// Built on first use: the record of merged PRs (merged_ledger.go) and the title bar's history (flow_history.go).
 	merged     *MergedLedger
 	mergedOnce sync.Once
+	flow       flowHistoryOnce
 	// clanker is the clanker MTTR / rework ledger (clanker_resolution.go,
 	// hivecommons/hive#20604); built lazily by clankerLedger.
 	clanker     *clankerLedger

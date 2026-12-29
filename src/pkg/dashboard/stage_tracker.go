@@ -175,6 +175,9 @@ type StageTrackerResponse struct {
 	// the last few merges. Unlike RecentlyMerged it survives a roll, so it
 	// is what the "Merged" chip shows.
 	Merged StageTrackerMergedSummary `json:"merged"`
+	// Flow is what the title bar's Produced, Moving and Merged gauges add
+	// to Health and Merged (flow_history.go); absent without a snapshot.
+	Flow *StageTrackerFlow `json:"flow,omitempty"`
 	// Settings carries the operator-tunable timings the tracker's settings
 	// modal edits (hivecommons/hive#15813), so every viewer — not only the
 	// owner who may read /api/config/dashboard — sees the live values.
@@ -868,6 +871,9 @@ type StageTrackerItem struct {
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;
 	// the row's kind, lane and actor stay as derived.
 	hiveAuthored bool
+	// workflowOpened is true when a workflow of the repository opened the PR
+	// (authorkind.WorkflowRun), whatever login it carries.
+	workflowOpened bool
 	// linkedIssueNotPlanned is true when a closing issue of the PR is closed
 	// as not planned, so the PR may be moot. Unexported: the adopt offering
 	// gate reads it and points at closing the PR instead.
