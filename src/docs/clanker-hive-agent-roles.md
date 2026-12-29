@@ -695,7 +695,8 @@ offers, in ONE order:
   refusal, an in-flight hold, a merged or open covering pull request, issue
   churn, a dependency block, a workflow label, an owner-grace window or a
   contribute filter is reported withheld rather than offered; the claim also
-  runs the live forge cover read an issue-lane claim makes.
+  runs both live forge reads an issue-lane claim makes, the cover read and then
+  the unfinished-draft read.
 
 The same fix-queue sources (`fix_ci`, `fix_review`) still reach the lane
 through the nudge/reroute path; a PR that is both a board row and a queued fix
