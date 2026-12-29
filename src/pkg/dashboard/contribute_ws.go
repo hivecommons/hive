@@ -6762,6 +6762,8 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// rewards below; the raw msg.PRURL is never trusted directly again.
 			verifiedPR := ""
 			var prDetail ghpkg.PRVerification
+			// What the worker itself said, before any pull request is counted.
+			reportedVerdict := normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, "")
 			if completedTask != nil {
 				prDetail = h.verifyReportedPRForTask(completedTask, msg.PRURL, s.contributor.profile.GitHubUsername)
 				// #25717: a relay that opened the PR with the hive's App
@@ -6770,6 +6772,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// #19985: an older PR of the contributor's that the relay
 				// scraped from the agent's output is not this task's work.
 				prDetail = h.dropUnrelatedReportedPR(completedTask, prDetail, msg.PRURL, s.contributor.profile.GitHubUsername, taskIssuedAt)
+				prDetail = dropPRBesideBlocked(completedTask, prDetail, reportedVerdict, taskIssuedAt)
 				// A task told to finish an earlier task's draft is credited
 				// with that pull request, whoever opened it.
 				prDetail, msg.PRURL = h.acceptFinishedDraftPR(completedTask, prDetail, msg.PRURL, s.contributor.profile.GitHubUsername,
@@ -6882,6 +6885,13 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// always wins; with none, recognized no-work and routing outcomes
 			// are honoured while unknown values remain idle for compatibility.
 			verdict := normalizeCompletionVerdict(msg.Verdict, msg.VerdictBlocked, msg.VerdictNeedsDecision, verifiedPR)
+			// A draft is unfinished work: a worker that left one and reported
+			// blocked did not ship (hivecommons/hive#27924). The draft stays
+			// the issue's pull request; only the verdict and its booking change.
+			blockedOnDraft := verifiedPR != "" && blockedBesideDraft(completedTask, prDetail, reportedVerdict)
+			if blockedOnDraft {
+				verdict = completionVerdictBlocked
+			}
 			// The relay itself reported an idle; the hub's own reclassifications
 			// below may demote other verdicts to idle and keep their own booking.
 			relayIdle := verdict == completionVerdictIdle
@@ -7038,7 +7048,12 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					// instantly re-offered in a tight loop). #3987: a no_work_needed
 					// verdict additionally books the durable offer-suppression
 					// verdict (see markTaskCompletedVerdict).
-					h.markTaskCompletedVerdictKeySignal(completedTask.identityKey(), verifiedPR,
+					bookedPR := verifiedPR
+					if blockedOnDraft {
+						// A booked pull request would erase the blocked record.
+						bookedPR = ""
+					}
+					h.markTaskCompletedVerdictKeySignal(completedTask.identityKey(), bookedPR,
 						verdict, s.contributor.profile.GitHubUsername, verdictReason,
 						msg.CompletionSignal)
 				}
