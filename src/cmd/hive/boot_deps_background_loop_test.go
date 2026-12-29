@@ -132,10 +132,12 @@ func TestDefaultBootKnowledgeDepsConnectorSyncerNamesLoop(t *testing.T) {
 func TestDefaultBootKnowledgeDepsPublishMirrorNamesLoop(t *testing.T) {
 	sb := &bootLogSink{}
 	logger := slog.New(slog.NewTextHandler(sb, nil))
+	// The mirror goroutine calls VaultDir, so the temp dir is made here.
+	vault := t.TempDir()
 	m, err := connector.NewMirror(connector.MirrorOptions{
 		Config:    connector.PublishConfig{Connector: "docs", Layers: []string{"org"}, Root: "Hive/Knowledge"},
 		Publisher: namingPublisher{},
-		VaultDir:  func(string) (string, error) { return t.TempDir(), nil },
+		VaultDir:  func(string) (string, error) { return vault, nil },
 		StatePath: filepath.Join(t.TempDir(), "publish.json"),
 		Logger:    logger,
 	})
@@ -147,6 +149,9 @@ func TestDefaultBootKnowledgeDepsPublishMirrorNamesLoop(t *testing.T) {
 
 	defaultBootKnowledgeDeps(logger).startPublishMirror(ctx, m)
 	assertLoopStarted(t, sb.String(), "knowledge-publish-mirror")
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		return strings.Contains(sb.String(), "knowledge publish batch")
+	}, "the first batch must save its state before the temp dirs are removed")
 }
 
 // TestDefaultBootWatchersDepsStartConfigWatcherNamesLoop pins that the
