@@ -32,7 +32,7 @@ func stageTrackerReviewDone(it StageTrackerItem, review StageTrackerActivity, ci
 			return ""
 		}
 	}
-	trusted := it.hiveAuthored || it.authorTrusted || stageTrackerHasLabel(it.Labels, stagelabels.RoleTrusted.Label())
+	trusted := it.hiveAuthored || it.authorTrusted || it.laneTakesAuthor || stageTrackerHasLabel(it.Labels, stagelabels.RoleTrusted.Label())
 	if trusted && !it.ManualMerge && strings.TrimSpace(it.HumanMergeReason) == "" && !stageTrackerSentinelHeld(it) {
 		return simpleFactPassedMerging
 	}

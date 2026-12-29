@@ -158,7 +158,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		}
 	}
 	broke := map[int][]string{}
-	for i := range resp.Items {
+	for _, i := range stageTrackerPRsFirst(resp.Items) {
 		it := &resp.Items[i]
 		if it.Simple == nil || outcomes[i] == nil {
 			continue
@@ -181,6 +181,15 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		// request's answer, unless the state is the issue's own.
 		if it.Kind == "issue" && it.Simple.PR != 0 && !it.Simple.Own {
 			if j, ok := prs[key(it.Repo, stageTrackerNewestLivePR(*it, resp.Items, prs, key))]; ok && outcomes[j] != nil {
+				if pr := &resp.Items[j]; pr.Number == it.Simple.PR && it.Simple.NeedsDecision && pr.Simple.NeedsDecision && !pr.Simple.Checking {
+					// Its pull request asks, and the pull request's row, settled
+					// above, says why and carries the buttons. The issue's row
+					// is the one people see, so it is the same row
+					// (hivecommons/hive#27991).
+					row := *pr.Simple
+					row.PR, it.Simple, outcomes[i] = it.Simple.PR, &row, outcomes[j]
+					continue
+				}
 				it.Simple.RequestedChanges = resp.Items[j].RequestedChanges.Summary()
 				o = *outcomes[j]
 				outcomes[i] = &o
@@ -277,6 +286,20 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 	}
 	resp.Health = &health
 	return broke
+}
+
+// stageTrackerPRsFirst is the order the rows are settled in: every pull
+// request before the issues that show one.
+func stageTrackerPRsFirst(items []StageTrackerItem) []int {
+	order := make([]int, 0, len(items))
+	for _, pr := range []bool{true, false} {
+		for i := range items {
+			if (items[i].Kind == "pr") == pr {
+				order = append(order, i)
+			}
+		}
+	}
+	return order
 }
 
 // stageTrackerSetRowFromOutcome makes the row say what the rule says. A row
@@ -411,7 +434,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	switch {
 	case it.hiveAuthored:
 		f.Author = askpolicy.TrustHive
-	case it.authorTrusted:
+	case it.authorTrusted || it.laneTakesAuthor:
 		f.Author = askpolicy.TrustTrusted
 	default:
 		f.Author = askpolicy.TrustUntrusted
@@ -427,7 +450,6 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	f.Conflicting = it.baseConflict || it.ConflictsWithBase || blocker == mergeBlockerConflict || slices.Contains(it.Modifiers, modNeedsRebase) ||
 		(row != nil && (row.Fact == simpleFactConflicts || row.stuckOn == simpleFactConflicts))
-	f.SignOffMissing = blocker == mergeBlockerSignOff
 	f.BaseRed = it.baseRedWait != ""
 	// CI is read from the checks on the current head. Green is positive
 	// knowledge only: checks that are missing, stale or another head's leave

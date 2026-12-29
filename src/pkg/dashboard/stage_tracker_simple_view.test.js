@@ -259,7 +259,7 @@ test('a ticket still in CI is not drawn in the train, and the header counts the 
 });
 
 test('a front being re-checked is not called the front: the header says so and names the ready one after it', () => {
-  const seen = refreshTrain({ number: 27852, refreshing: true }, [{ number: 27860 }], { 27852: { fact: 'refreshing onto v6' } }, [27852, 27860]);
+  const seen = refreshTrain({ number: 27852, refreshing: true }, [{ number: 27860 }], { 27852: { fact: 'CI re-running on latest v6 (41 of 77 checks done)' } }, [27852, 27860]);
   assert.deepEqual(seen.head, ['Merge train · one at a time · 2 PRs · #27852 re-checked before it merges · next #27860']);
   assert.match(seen.detailed, /2 PRs · #27852 re-checked before it merges · next #27860$/);
 });
@@ -301,12 +301,12 @@ test('a finished review says it passed and what comes next, not a bare count', (
   assert.equal(words('draft'), 'Review');
 });
 
-test('the front the hive just updated reads "Merge queue · refreshing"', () => {
+test('the front the hive just updated says its CI is running once more', () => {
   const app = load({ stageTrackerOrdinal: n => n + 'th' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
   const why = 'The hive is bringing it up to date with v6. Its checks run once more, and then it merges.';
-  const label = app.stageTrackerQuietLabel({ stage: 'Merge queue', fact: 'refreshing onto v6', why, outcome: { state: 'moving', line: 'Waiting: CI is running' } }, 1);
-  assert.equal(label.words, 'Merge queue · refreshing');
+  const label = app.stageTrackerQuietLabel({ stage: 'Merge queue', fact: 'CI re-running on latest v6 (41 of 77 checks done)', why, outcome: { state: 'moving', line: 'Waiting: CI is running' } }, 1);
+  assert.equal(label.words, 'Merge queue · CI re-running on latest v6 (41 of 77 checks done)');
   assert.equal(label.reasons[0], why);
 });
 
