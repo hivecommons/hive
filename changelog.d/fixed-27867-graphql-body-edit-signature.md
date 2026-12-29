@@ -1,1 +1,0 @@
-- An agent that edits its own pull request's body with `gh pr edit` no longer removes the hive signature line: the proxy now looks the author up with the caller's credential (hivecommons/hive#27867).
