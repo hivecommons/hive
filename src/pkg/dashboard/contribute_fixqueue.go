@@ -857,7 +857,11 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		takeable = h.withoutLaneHeldFixes(takeable, queued)
 		// A PR whose fix task an earlier hub handed out is kept for that
 		// task's relay just after a restart (hivecommons/hive#27757).
-		takeable = h.withoutRecordedFixes(takeable)
+		var ready *ContributorConnection
+		if boundary {
+			ready = target
+		}
+		takeable = h.withoutRecordedFixes(ready, takeable)
 		// One PR, one fixer, the resident fixer included
 		// (hivecommons/hive#26253): a PR the hive's own fix kick holds a
 		// pending fix on is not this relay's to take either, so the preview
@@ -1274,7 +1278,7 @@ func (h *ContributeWSHub) sendFixTaskFor(c *ContributorConnection, d *fixqueue.D
 	if lent && len(prs) == 1 {
 		h.markFixTaskLent(c, d.ID, &prs[0])
 	}
-	h.recordFixTask(owner, d)
+	h.recordFixTask(owner, c.session, d)
 	priority := taskPriorityInterrupt
 	if d.Mode == fixqueue.ModeBoundary {
 		priority = taskPriorityQueued

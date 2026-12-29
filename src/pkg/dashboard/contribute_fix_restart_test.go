@@ -102,6 +102,7 @@ func TestRunningFixTaskIsKeptForItsRelayAfterARestart(t *testing.T) {
 	next.stageStore.MarkNudged(key, "abc123", 1, true, time.Now())
 
 	other := fixConn(next, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	other.session = "other"
 	if msg := next.selectFixTask(other); msg != nil && msg.Kind == taskKindFixPR {
 		t.Fatal("a relay that asked first was handed the PR of a running fix task")
 	}

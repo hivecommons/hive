@@ -194,7 +194,7 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			held[it.Key()] = true
 		}
 	}
-	for key := range h.recordedFixPRs(time.Now()) {
+	for key := range h.recordedFixPRs(c, time.Now()) {
 		held[key] = true
 	}
 	open := h.openPRIndex()

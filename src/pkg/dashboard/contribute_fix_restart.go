@@ -35,6 +35,9 @@ type fixTaskRecord struct {
 	Mode   fixqueue.Mode   `json:"mode"`
 	At     time.Time       `json:"at"`
 	Items  []fixqueue.Item `json:"items"`
+	// Session is the relay's session label. With Holder it names the relay
+	// again after it reconnects.
+	Session string `json:"session,omitempty"`
 	// Lent says the hive lent a push key for the task. The key itself is
 	// never written.
 	Lent     bool   `json:"lent,omitempty"`
@@ -52,13 +55,14 @@ func (h *ContributeWSHub) fixRecordPath(taskID string) string {
 	return filepath.Join(h.fixRecordDir(), taskID+".json")
 }
 
-// recordFixTask writes d, just handed to holder, to disk. A failed write is
-// logged only: the task then does not survive a restart, as before.
-func (h *ContributeWSHub) recordFixTask(holder string, d *fixqueue.Dispatch) {
+// recordFixTask writes d, just handed to holder's relay session, to disk. A
+// failed write is logged only: the task then does not survive a restart, as
+// before.
+func (h *ContributeWSHub) recordFixTask(holder, session string, d *fixqueue.Dispatch) {
 	if !h.persistTaskLedgers || holder == "" || !fixTaskIDPattern.MatchString(d.ID) {
 		return
 	}
-	rec := fixTaskRecord{ID: d.ID, Holder: holder, Mode: d.Mode, At: d.At, Items: d.Items}
+	rec := fixTaskRecord{ID: d.ID, Holder: holder, Session: session, Mode: d.Mode, At: d.At, Items: d.Items}
 	if k := h.fixPushKeyOf(d.ID); k != nil {
 		rec.Lent, rec.Tier, rec.Head, rec.HeadRepo, rec.HeadRef = true, k.tier, k.head, k.headRepo, k.headRef
 	}
@@ -140,8 +144,9 @@ func (h *ContributeWSHub) restoreFixTask(c *ContributorConnection, taskID string
 // recordedFixPRs returns the keys of the PRs an earlier hub handed out in fix
 // tasks this hub has not booked. For leaseHandoverWindow after boot their
 // relays may still report on them (restoreFixTask), so nobody else is handed
-// one of these PRs. nil after that.
-func (h *ContributeWSHub) recordedFixPRs(now time.Time) map[string]bool {
+// one of these PRs. nil after that. ready is the relay asking for work, or nil:
+// it says it runs nothing, so its own tasks are not kept from it.
+func (h *ContributeWSHub) recordedFixPRs(ready *ContributorConnection, now time.Time) map[string]bool {
 	if !h.persistTaskLedgers {
 		return nil
 	}
@@ -169,6 +174,9 @@ func (h *ContributeWSHub) recordedFixPRs(now time.Time) map[string]bool {
 		if err != nil || json.Unmarshal(data, &rec) != nil || rec.ID != id {
 			continue
 		}
+		if ready != nil && ready.profile != nil && ready.session == rec.Session && strings.EqualFold(ready.profile.GitHubUsername, rec.Holder) {
+			continue
+		}
 		for _, it := range rec.Items {
 			held[it.Key()] = true
 		}
@@ -178,11 +186,11 @@ func (h *ContributeWSHub) recordedFixPRs(now time.Time) map[string]bool {
 
 // withoutRecordedFixes drops from takeable the queued PRs of recordedFixPRs.
 // They stay queued and are offered again once the window is over.
-func (h *ContributeWSHub) withoutRecordedFixes(takeable map[string]fixTake) map[string]fixTake {
+func (h *ContributeWSHub) withoutRecordedFixes(ready *ContributorConnection, takeable map[string]fixTake) map[string]fixTake {
 	if len(takeable) == 0 {
 		return takeable
 	}
-	for key := range h.recordedFixPRs(time.Now()) {
+	for key := range h.recordedFixPRs(ready, time.Now()) {
 		delete(takeable, key)
 	}
 	return takeable
