@@ -763,36 +763,6 @@ func (m *Manager) restoreExistingSessionMonitorLocked(ctx context.Context, agent
 	}
 }
 
-func (m *Manager) ResetRestartCount(name string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	agent, ok := m.agents[name]
-	if !ok {
-		return fmt.Errorf("agent %s not found", name)
-	}
-
-	agent.RestartCount = 0
-	agent.RestartEvents = nil
-	agent.LastRestartReason = "operator"
-	agent.restartStormBackoffUntil = time.Time{}
-	agent.clearTokenRestartCap()
-	// Resetting the counter is the operator saying "I have looked at this";
-	// lift the restart/kick breaker with it (#7363) so a deliberate kick
-	// need not wait out the hold.
-	agent.kickHoldUntil = time.Time{}
-	agent.kickHoldReason = ""
-	return nil
-}
-
-func (m *Manager) SeedRestartCount(name string, count int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if agent, ok := m.agents[name]; ok {
-		agent.RestartCount = count
-	}
-}
-
 // tmuxKillSessionNothingToKill reports whether kill-session stderr only says
 // there was nothing to kill (no server, no such session). That is the desired
 // end state before a restart, so it is not a failure worth a warning.
