@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.461.4)
+
+### Fixed
+
+- A worker's report that nothing needs pushing was dropped as soon as CI settled, even when the red checks it named had already failed, because another check was still running at the time. The same pull request was then handed to a second worker. Checks already red at that moment are no longer treated as new ([#27929](https://github.com/hivecommons/hive/issues/27929)).
+
 ## 2026-12-29 (v6.461.3)
 
 ### Fixed
