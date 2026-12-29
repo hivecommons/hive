@@ -28,6 +28,10 @@ type clankerLaneHeadSignals struct {
 	Checks []string `json:"checks,omitempty"`
 	// CutOff are the checks that ended without a verdict (checksCutOff).
 	CutOff []string `json:"cut_off,omitempty"`
+	// FailedSoFar are the checks that had already failed while others still
+	// ran. A report was made with these red, so they are not news when CI
+	// settles (hivecommons/hive#27929).
+	FailedSoFar []string `json:"failed_so_far,omitempty"`
 	// Conflict is GitHub's merge conflict with the base.
 	Conflict bool `json:"conflict,omitempty"`
 	// ChangesRequestedBy are the logins whose latest review asks for changes.
@@ -45,6 +49,11 @@ func clankerLaneHeadSignalsOf(pr ghpkg.PullRequest) clankerLaneHeadSignals {
 		}
 		slices.Sort(failing)
 		sig.Checks = append([]string{status}, slices.Compact(failing)...)
+	}
+	if pr.CIChecksRunning && status == "failure" {
+		failed := slices.Clone(ghpkg.WithoutHeldPolicyChecks(pr.Labels, pr.FailingChecks))
+		slices.Sort(failed)
+		sig.FailedSoFar = slices.Compact(failed)
 	}
 	if pr.Protection != nil {
 		sig.ChangesRequestedBy = slices.Clone(pr.Protection.ChangesRequestedBy)
@@ -70,7 +79,7 @@ func (rec clankerLaneNoWork) newSignal(now clankerLaneHeadSignals) string {
 			return "a reviewer asked for changes"
 		}
 	}
-	if len(was.Checks) == 0 && len(now.Checks) > 0 && now.Checks[0] == "failure" {
+	if len(was.Checks) == 0 && len(now.Checks) > 0 && now.Checks[0] == "failure" && !sawAllRed(was.FailedSoFar, now.Checks[1:]) {
 		// The worker looked while CI still ran, so it never saw this red
 		// (hivecommons/hive#26488).
 		return "CI finished red after the worker looked"
@@ -83,6 +92,15 @@ func (rec clankerLaneNoWork) newSignal(now clankerLaneHeadSignals) string {
 		return "a check result changed"
 	}
 	return ""
+}
+
+// sawAllRed reports that every check in red had already failed when the
+// record's first reading was taken. A reading with no failure saw nothing.
+func sawAllRed(seen, red []string) bool {
+	if len(seen) == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(red, func(name string) bool { return !slices.Contains(seen, name) })
 }
 
 // laneHeadIndex is the open pull requests of one status payload.

@@ -179,6 +179,8 @@ PROXY_BASE="${HIVE_BROKER_HTTPS_PROXY:-}"
 PROXY_BASE="${PROXY_BASE%/}"
 if [[ -n "$PROXY_BASE" ]]; then
   k8s_iso_valid_url "$PROXY_BASE" || die "HIVE_BROKER_HTTPS_PROXY must be http(s)://host:port with no credentials"
+  # The broker refuses a proxy path at start; refuse it before it is applied.
+  [[ "${PROXY_BASE#*://}" != */* ]] || die "HIVE_BROKER_HTTPS_PROXY must not carry a path: use http(s)://host:port"
   [[ -z "$FQDN_POLICY" ]] || die "HIVE_BROKER_HTTPS_PROXY and HIVE_K8S_EGRESS_FQDN_POLICY are mutually exclusive: behind a proxy the broker connects to the proxy, not to the named hosts"
 fi
 FQDN_HOSTS=""
@@ -256,7 +258,8 @@ $(labels "    " task)
 data:
   HIVE_CLANKER_BROKER_URL: "${BROKER_URL}"
   # The default agent command runs with no tool prompts: this pod, which has
-  # no credential and no route but the broker, is the boundary.
+  # no credential and no route but the broker, is the boundary. The worker
+  # honors this only after the egress probe has passed in the pod.
   HIVE_CLANKER_AGENT_FULL_ACCESS: "1"
   HOME: "${K8S_ISO_HOME}"
 YAML
