@@ -29,9 +29,9 @@ func stubTmuxProbe(t *testing.T, exists bool) *int {
 	t.Helper()
 	calls := 0
 	oldExists, oldProbe := tmuxSessionExists, tmuxSessionProbe
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool {
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) {
 		calls++
-		return exists
+		return exists, nil
 	}
 	tmuxSessionProbe = func(context.Context, *Manager, *AgentProcess) (bool, error) {
 		calls++

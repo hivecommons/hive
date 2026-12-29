@@ -99,7 +99,7 @@ func TestKickFailedRepeatEnterStillCountsAsDelivered(t *testing.T) {
 
 func TestSendKickPropagatesFinalDeliveryFailure(t *testing.T) {
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 	for _, async := range []bool{false, true} {
 		for _, cause := range []string{"write", "pane changed", "already delivering"} {
@@ -210,7 +210,7 @@ func TestKickCancelledMidSendIsNotDelivered(t *testing.T) {
 // delivery check. The caller must see a deferral and no successful kick.
 func TestSendKickBusyBounceIsDeferral(t *testing.T) {
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 	m, a, _ := kickLogTestManager(t, "")
 	a.LastTranscriptActivity = time.Now()

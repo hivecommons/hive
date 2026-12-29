@@ -64,6 +64,16 @@ func TestOpenAPISchemaFieldsExistOnGoTypes(t *testing.T) {
 			},
 		},
 		{
+			name:   "GET /api/work-flow",
+			path:   "/api/work-flow",
+			goType: reflect.TypeOf(WorkFlow{}),
+		},
+		{
+			name:   "GET /api/work-flow/items",
+			path:   "/api/work-flow/items",
+			goType: reflect.TypeOf(WorkFlowItems{}),
+		},
+		{
 			name:   "GET /api/ask/status",
 			path:   "/api/ask/status",
 			goType: reflect.TypeOf(hiveAskStatus{}),

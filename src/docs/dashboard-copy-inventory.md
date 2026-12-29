@@ -30,7 +30,10 @@ The new hover, verbatim (title line omitted):
 > **Ready to merge. Hive won't merge it alone — @odttlnt isn't a trusted author yet.**
 > [ Let hive merge ] [ More ⋯ ]
 > Asked by the hive · 7 hours ago
-> Details ▸ *Hive never merges this on its own; a maintainer merges here or on GitHub. To trust @odttlnt: add them as a merger under ⚙ Security → Authorized users. · Ready for human merge · untrusted author · Next move: human — a maintainer merges it*
+> Details ▸ *Hive never merges this on its own;
+> a maintainer merges here or on GitHub.
+> To trust @odttlnt: add them as a merger under ⚙ Security → Authorized users.
+> · Ready for human merge · untrusted author · Next move: human — a maintainer merges it*
 
 ## Server-side builders (Go, `src/pkg/dashboard`)
 
@@ -83,7 +86,8 @@ The new hover, verbatim (title line omitted):
 
 ## Merge train settings (hivecommons/hive#16677)
 
-These controls appear in **Settings → Auto-merge → Merge train**, immediately above Native GitHub merge queue (`renderGovFeatures`, `config-features.js`). Each label includes its YAML hint and a help popover.
+These controls appear in **Settings → Auto-merge → Merge train**, immediately above Native GitHub merge queue (`renderGovFeatures`, `config-features.js`).
+Each label includes its YAML hint and a help popover.
 
 | Label | YAML key | Help text |
 |---|---|---|
@@ -278,7 +282,7 @@ nothing.
 | Go `blockedCycleSentence` (same file) | the blocked line, in place of `github.BlockedSentence`, when the issue and what it waits for wait for each other: *Waiting for #12, which waits for this issue. Neither moves until one is unblocked.* | ≤ 14 | `TestStageTrackerQuietWaits` (*two issues that wait for each other…*) |
 | Go `stageTrackerUnhealthyWaitWhy` (same file) | the clause appended to the blocked sentence when a wait that names what it waits for still asks: *That pull request is merged and this issue is still blocked.* / *That pull request was closed without merging.* / *It has waited 15 days.* | the blocked sentence + ≤ 11 | `TestStageTrackerQuietWaits` (*the pull request it waits for merged…*, *a wait past the age limit…*) |
 | Go `stageTrackerPointAtAskingBlocker` (same file) | the clause a quiet wait's line ends with when the item in front of it needs a decision: *#23 needs a decision first.* | ≤ 6 | `TestStageTrackerQuietWaits` (*what it waits for needs a decision…*) |
-| `stageTrackerSimpleLabel` / `stageTrackerSimpleFactLine` (`tracker-row-simple.js`), `stageTrackerWorkFaceHtml` / `stageTrackerWorkSayHtml` (`tracker-work-mark.js`) | the Simple row's lit chevron: the stage and at most one qualifier (*Open*, *Open · hold*, *Open · blocked*, *Actionable*, *Actionable · hold*, *Claimed · 7m*, *Claimed · starting*, *Claimed · working · updated 4m ago*, *Claimed · quiet for 25m*, *PR in progress*, *PR in progress · 90/95* (a draft's checks), *PR waiting*, *PR waiting · worker takes it at 16:27*, *PR · hold*, *CI · 13/30*, *CI · checking* (`<Stage> · checking` in any column), *CI · re-running a check*, *Review · 2/5*, *Review*, *Review · passed* (followed by a security icon, *Security sign-off needed*, when the security check flagged a ready head), *Review* with that icon where the sign-off is the security review's own verdict or is owed before the head is ready (a draft included, which offers no merge; never worded "passed"), *Review* carrying a reviewer's question (a verdict that a person decides), *Review · changes requested*, *Review · fix pushed*, *PR in progress · changes requested*, *PR in progress · stuck: needs you*, *Review · filed for help*, *Review · blocked*, *Merge queue*, *Merge queue · 2nd*, *Merge queue · testing in batch*, *Merge queue · waiting its turn*); the fact it no longer shows is a hover line (*A check is red.*, *The branch has conflicts.*, *A fix is owed.*, *Draft.*, *The decision is deferred.*, *Waiting for a merge train slot.*, *2nd in its merge train.*, else the fact as a sentence); the *checking* hover adds *A fact this row relies on is past its limit; the hive is reading it again. Nothing the row shows may be current.* and *The hive is reading this row's facts again*; the worker's face on a solid chevron; a screen reader hears *Working: …* / *Moving: …* / *Waiting: …* | ≤ 4; ≤ 8 per usual hover line, 23 and 8 for *checking* | `stage_tracker_work_mark.test.js` (e.g. *PR in progress has exactly three texts, whatever the fact*, *a row waiting for its merge train slot reads "Merge queue · 2nd" on the Merge queue chevron*, *a worked PR or review shows the worker's face as Claimed shows its holder, and none when nobody is named*) |
+| `stageTrackerSimpleLabel` / `stageTrackerSimpleFactLine` (`tracker-row-simple.js`), `stageTrackerWorkFaceHtml` / `stageTrackerWorkSayHtml` (`tracker-work-mark.js`) | the Simple row's lit chevron: the stage and at most one qualifier, and its hover lines; every text is listed under [The lit chevron's words](#the-lit-chevrons-words) | ≤ 4; ≤ 8 per usual hover line, 23 and 8 for *checking* | `stage_tracker_work_mark.test.js` (e.g. *PR in progress has exactly three texts, whatever the fact*, *a row waiting for its merge train slot reads "Merge queue · 2nd" on the Merge queue chevron*, *a worked PR or review shows the worker's face as Claimed shows its holder, and none when nobody is named*) |
 | Go `stageTrackerUnansweredAsk` (`stage_tracker_rule_ask.go`) | the hover of a row the rule would ask about while nobody can answer yet: *Waiting: your decision is being carried out* / *Waiting: its pull request asks you on its own row* / *Waiting: the hive asks you once this head can be decided* / *Waiting: <what is under way>; then the hive asks you* | ≤ 11, or what is under way + 6 | `TestAnAskNobodyCanAnswerYetIsNotAnAsk` |
 | Go `rerunRefusedStep` (`stage_tracker_rerun_refused.go`) | the line of a pull request that needs only a re-run GitHub does not let the hive start: *Waiting for you: CI needs a re-run the hive is not allowed to start* | 14 | `TestARefusedRerunIsNotACodeDecision` (no test asserts the words) |
 | `stageTrackerPRIssueSlot` (`tracker-filter.js`), drawn by the Simple row head (`tracker-row-simple.js`) | what stands in place of the issue number when the issue a pull request closes is already closed: *closes #41, already closed* | 4 | `stage_tracker_work_mark.test.js` (*the issue of a pull request row: the one it closes first…*) |
@@ -299,7 +303,66 @@ nothing.
 | `stageTrackerSimpleAge` | the age at the row's end and its tooltip: *3d* + *issue opened 2026-12-20* / *PR first commit …* / *PR opened …* | 1 + ≤ 4 | same (*age: the issue, the first commit, or when the PR was opened*) |
 | `stageTrackerSimpleRows` train header | one line above each run of merge-train members: *Merge train · 12 PRs · front #26031*, or, while the hive re-checks the first one, *#26031 re-checked before it merges · next #26040* | ≤ 8 | same (*a merge train is one header line over members with no pill*) |
 | `prtOverlapHtml` (`throughput.js`) | the measured line in Throughput: *Measured: overlapping and solo pull requests*, then per repository *overlapping: 361 PRs · 2.4 heads per PR · 7 sibling rebases · 41 min from first head to merge — solo: …*. It replaced the *PR overlap report* above the monitor, removed because the merge train header already says which pull requests travel together (hivecommons/hive#27841) | 6 + 1 line per repository | `stage_tracker_head_overlap_chip.test.js` (*Throughput measures overlapping against solo pull requests, without a train or a front*) |
+| `static/work-flow.js` (`headline`, `cohort`, `compared`, `coverage`, `detailHtml`, `itemsHtml`) and `workFlowOutcomes`, `workFlowNotes` (Go) | the *Where the work went* card in Throughput: the headline *31 of 64 issues opened in the last 7 days in hive and crux have merged, 48%.* or *The biggest stop is Review: …*, the caption with the cohort and its *As of*, the comparison line, a band's one-sentence meaning with its median time, the issues behind it (*Held in review, open for 43 h*), and what the records do not cover. New (hivecommons/hive#28087) | headline ≤ 20 + caption 20 + the band's sentence | `work_flow.test.js`, `TestWorkFlowReconciles`, `TestWorkFlowSaysWhatItDoesNotCover` |
 | `stageTrackerPRGroupRowHtml` (`tracker-pr-group.js`) | the line over the issues one pull request fixes: *Pull request #26674 · fixes 10 issues*, and *· showing 3* when a filter hides some; the list's accessible name *10 issues fixed by pull request #26674*, or *3 of 10 issues fixed by pull request #26674* under a filter; the star's *An issue in this group is starred* | ≤ 9 + the title | `stage_tracker_simple_view.test.js` (*issues fixed by one pull request are one heading with one strip, and a line each*) |
 | `stageTrackerSimpleToastLine` + `STAGE_TRACKER_SIMPLE_OUTCOMES` / `STAGE_TRACKER_SIMPLE_SENTENCE_RE` | the toast after a button runs: one line *crux#299: approved*, the long text behind a *details* expander, never a status code; an early-stage answer is its own one-line toast, the answer sentence itself (*crux#299: Claim released: …*) | ≤ 8, or the answer's one sentence | same (*toasts are one line and never a status code*) |
 | `hamView` / `stageTrackerSimpleSyncToolbar` / `stageTrackerSimpleSettingsHtml` | the toolbar's **Simple** / **Detailed** buttons, the sort words *Oldest first* (default) and *Most progressed first*, and ⚙ → Rows *Default view* (Simple / Detailed) | 1 each + 2 | the view choice by the same test (*Simple is the default; the browser choice wins over the hub default*); the settings markup itself has no test |
 | `stageTrackerSimpleDetailHtml` | the expander's own words: the `why` and *In this stage for 4m* above the unchanged Detailed row | ≤ why + 5 | same (*everything else is behind the expander*) |
+
+### The lit chevron's words
+
+The texts of `stageTrackerSimpleLabel` / `stageTrackerSimpleFactLine` and `stageTrackerWorkFaceHtml` / `stageTrackerWorkSayHtml`, one per line, so two pull requests that change different texts do not conflict.
+
+The stage and at most one qualifier:
+
+- *Open*
+- *Open · hold*
+- *Open · blocked*
+- *Actionable*
+- *Actionable · hold*
+- *Claimed · 7m*
+- *Claimed · starting*
+- *Claimed · working · updated 4m ago*
+- *Claimed · quiet for 25m*
+- *PR in progress*
+- *PR in progress · 90/95* (a draft's checks)
+- *PR waiting*
+- *PR waiting · worker takes it at 16:27*
+- *PR · hold*
+- *CI · 13/30*
+- *CI · checking* (`<Stage> · checking` in any column)
+- *CI · re-running a check*
+- *Review · 2/5*
+- *Review*
+- *Review · passed* (followed by a security icon, *Security sign-off needed*, when the security check flagged a ready head)
+- *Review* with that icon where the sign-off is the security review's own verdict or is owed before the head is ready (a draft included, which offers no merge; never worded "passed")
+- *Review* carrying a reviewer's question (a verdict that a person decides)
+- *Review · changes requested*
+- *Review · fix pushed*
+- *PR in progress · changes requested*
+- *PR in progress · stuck: needs you*
+- *Review · filed for help*
+- *Review · blocked*
+- *Merge queue*
+- *Merge queue · 2nd*
+- *Merge queue · testing in batch*
+- *Merge queue · waiting its turn*
+
+The fact it no longer shows is a hover line:
+
+- *A check is red.*
+- *The branch has conflicts.*
+- *A fix is owed.*
+- *Draft.*
+- *The decision is deferred.*
+- *Waiting for a merge train slot.*
+- *2nd in its merge train.*
+- else the fact as a sentence
+
+The *checking* hover adds:
+
+- *A fact this row relies on is past its limit; the hive is reading it again. Nothing the row shows may be current.*
+- *The hive is reading this row's facts again*
+
+The worker's face on a solid chevron.
+A screen reader hears *Working: …* / *Moving: …* / *Waiting: …*.

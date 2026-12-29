@@ -122,6 +122,13 @@ func (s *HubServer) runAuthAudit(ctx context.Context, client *http.Client) {
 	// Drop recycled pool slots so the failure counters cannot grow unbounded.
 	if s.urlHealth != nil {
 		s.urlHealth.forget(known)
+		// A hub shutting down mid-pass cancels its remaining probes. Those are
+		// not failures of the hives, so do not carry them into the next process.
+		if ctx.Err() == nil {
+			if err := s.urlHealth.save(); err != nil {
+				s.logger.Error("failed to persist url health", "error", err)
+			}
+		}
 	}
 	s.reportURLHealth(hives, clusterProbed, clusterFailed)
 

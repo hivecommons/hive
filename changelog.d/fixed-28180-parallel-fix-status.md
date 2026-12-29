@@ -1,0 +1,1 @@
+- A contributor relay now rewrites its status file as soon as a parallel fix session starts or ends (finished, failed, timed out, revoked or handed back), so a drained relay no longer looks busy and the image auto-update can restart it (#28180).

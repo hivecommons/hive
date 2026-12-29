@@ -551,6 +551,9 @@ func (c *Engine) SweepTrustedAuthorAutoMerges(ctx context.Context, opts AutoMerg
 			if lane, _ := c.sweepLaneForAuthor(login); lane == stageLaneSelf {
 				return trustedAuthorReasonAppAuthored
 			}
+			if c.leftToContributorLane(owner, repoName, pr.GetNumber(), pr.GetHead().GetSHA()) {
+				return trustedAuthorReasonLeftToContributor
+			}
 			return c.prefilterTrustedAuthorPR(owner, repoName, pr, policy)
 		})
 		for _, pr := range prs {

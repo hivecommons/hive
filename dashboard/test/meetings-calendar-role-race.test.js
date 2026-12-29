@@ -37,7 +37,8 @@ function extractConst(name) {
 const GH_AUTH = ['hiveRoleSettled'];
 const MEETINGS = ['meetingsIsOwner', 'meetingsRoleKnown', 'meetingsOnRoleReady', 'fetchMeetings', 'refreshMeetingsCompanionLink', 'renderMeetings', 'meetingsJoinFormHtml',
   'meetingsRowHtml', 'meetingsFormatTime', 'meetingsFriendlyReason', 'meetingsReasonHtml', 'meetingsLabel',
-  'meetingsFinished', 'meetingsCanDelete', 'meetingsDeleteButtonHtml', 'fetchMeetingsBudget', 'meetingsBudgetHtml', 'meetingsBudgetText', 'meetingsTrustedHtml', 'rowChevronHtml'];
+  'meetingsFinished', 'meetingsCanDelete', 'meetingsDeleteButtonHtml', 'fetchMeetingsBudget', 'meetingsBudgetHtml', 'meetingsBudgetText', 'meetingsTrustedHtml', 'rowChevronHtml',
+  'meetingsSelectable', 'meetingsSelectBoxHtml', 'meetingsSelectBarHtml', 'meetingsSelectSync', 'meetingsSelectKeepFocus'];
 const CALENDAR = ['calendarRoleKnown', 'calendarOnRoleReady', 'calendarCanView', 'calendarIsOwner', 'fetchCalendar', 'calendarRefreshMeetings',
   'renderCalendar', 'calendarFormHtml', 'calendarField', 'calendarViewerTimeZone',
   'calendarRowHtml', 'calendarFormatTime', 'calendarPlatformLabel', 'calendarMeetingLink', 'calendarActionButtons', 'renderCalendarIndicator',
@@ -51,7 +52,7 @@ const DRAFTS = ['meetingDraftsRoleKnown', 'meetingDraftsCanView', 'meetingDrafts
 
 function makeSandbox(opts) {
   const els = {};
-  const el = (id) => (els[id] = els[id] || { id, innerHTML: '', dataset: {}, querySelector: () => null, setAttribute() {} });
+  const el = (id) => (els[id] = els[id] || { id, innerHTML: '', dataset: {}, querySelector: () => null, querySelectorAll: () => [], setAttribute() {} });
   el('calendar-email-in').hidden = true;
   el('calendar-add-form').hidden = true;
   const calls = [];
@@ -74,10 +75,10 @@ function makeSandbox(opts) {
       if (url === '/api/meetings/actions') return { ok: true, status: 200, json: async () => ({ drafts: [] }) };
       return { ok: true, status: 200, json: async () => ({}) };
     },
-    _meetingsList: null, _meetingsError: '', _meetingsOpen: null, _meetingsFocusRow: '', _meetingsBudget: {}, _meetingsLedger: null, _meetingsTrusted: [],
+    _meetingsList: null, _meetingsError: '', _meetingsOpen: null, _meetingsFocusRow: '', _meetingsBudget: {}, _meetingsLedger: null, _meetingsTrusted: [], _meetingsSel: new Set(), _meetingsSelAnchor: '', _meetingsDeleting: false,
     _calendarData: null, _calendarError: '', _calendarMeetings: {},
     _meetingDrafts: null, _meetingDraftsError: '', _meetingDraftRepos: ['o/r'],
-    console, Math, Number, Array, Error, Promise, String, Object, Date, Intl, isNaN,
+    console, Math, Number, Array, Error, Promise, String, Object, Date, Intl, Set, isNaN,
   };
   vm.createContext(sb);
   const consts = ['MEETINGS_ERROR_INLINE_CHARS', 'MEETINGS_PLATFORM_LABELS', 'MEETINGS_PILL_STATUS', 'MEETINGS_LIVE_STATES', 'MEETINGS_BUDGET_BADGES',

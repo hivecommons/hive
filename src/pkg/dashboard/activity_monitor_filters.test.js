@@ -94,6 +94,7 @@ add('starred', 'on', { starred: true }, it => onRow(it).some(m => stars.has(app.
 facets({}).all.forEach(c => add('label:' + (app.stageTrackerLabelFamily(c.label) || c.label), c.label, { labels: [c.label] }, it => onRow(it).some(m => m.labels.some(l => l.toLowerCase() === c.label))));
 const prRow = data.items.find(it => it.kind === 'pr' && it.nested_under);
 add('search', 'number', { q: '#' + prRow.number }, it => id(it) === prRow.repo + '#' + prRow.nested_under || (it.linked_prs || []).some(lp => lp.number === prRow.number));
+add('search', 'a list of references', { q: 'nobody/else#1 ' + prRow.repo.toUpperCase() + '#' + prRow.number }, it => id(it) === prRow.repo + '#' + prRow.nested_under);
 add('search', 'title', { q: 'activity monitor' }, it => JSON.stringify([it.title, it.linked_prs, it.linked_issues, nestedOn(it).map(m => m.title)]).toLowerCase().includes('activity monitor'));
 add('search', 'author:', { q: 'author:' + prRow.author }, it => onRow(it).some(m => m.author === prRow.author));
 
