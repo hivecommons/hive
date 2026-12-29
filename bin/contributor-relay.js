@@ -10858,7 +10858,7 @@ function handleFixPRInterrupt(msg, hub) {
   preemptInteractiveSession(msg, hub);
 }
 
-function parallelFixProgressFrame(task) {
+function parallelFixProgressFrame(task) { // no model fields: they describe the primary's session, not this child
   return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working' };
 }
 
