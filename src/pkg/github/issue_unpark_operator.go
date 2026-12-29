@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/askpolicy"
 )
 
 // ErrIssueNotParked is returned when an operator decision is recorded on an
@@ -35,6 +37,25 @@ const operatorDecisionMarkerID = 0
 // kept exactly as the sweep decides for a maintainer's command (#13568);
 // `hold` is never touched.
 func (c *Client) RecordOperatorIssueDecision(ctx context.Context, repo string, number int, actor, decision string) (IssueUnparkEvent, error) {
+	return c.recordOperatorIssueDecision(ctx, repo, number, actor, decision, asWritten)
+}
+
+// asWritten leaves an operator reply's text as it is.
+func asWritten(body string) string { return body }
+
+// RecordOperatorIssueHandOver records that the owner handed the issue's step to
+// an agent (hivecommons/hive#27810): RecordOperatorIssueDecision on a parked
+// issue, RecordOperatorIssueDirection on one no label parks. The reply names
+// people without mentioning anybody.
+func (c *Client) RecordOperatorIssueHandOver(ctx context.Context, repo string, number int, actor, direction string) (IssueUnparkEvent, error) {
+	event, err := c.recordOperatorIssueDecision(ctx, repo, number, actor, direction, askpolicy.PlainLogins)
+	if errors.Is(err, ErrIssueNotParked) {
+		return c.recordOperatorIssueDirection(ctx, repo, number, actor, direction, askpolicy.PlainLogins)
+	}
+	return event, err
+}
+
+func (c *Client) recordOperatorIssueDecision(ctx context.Context, repo string, number int, actor, decision string, wording func(string) string) (IssueUnparkEvent, error) {
 	if c == nil || c.client == nil {
 		return IssueUnparkEvent{}, ErrNoGitHubClient
 	}
@@ -85,7 +106,7 @@ func (c *Client) RecordOperatorIssueDecision(ctx context.Context, repo string, n
 	}
 	body := renderUnparkAcceptedReplyFiltered(actor, decision, removed, hasIssueNeedsHumanLabel(labels), needsHuman, c.unparkIssueFilterNote(labels, removed)) +
 		"\n\n_Recorded from the hive dashboard._"
-	if err := c.postIssueDecisionReply(ctx, owner, name, number, operatorDecisionMarkerID, body); err != nil {
+	if err := c.postIssueDecisionReply(ctx, owner, name, number, operatorDecisionMarkerID, wording(body)); err != nil {
 		return IssueUnparkEvent{}, c.rollbackOperatorDecision(ctx, repo, number, labels, removed, err)
 	}
 	event := IssueUnparkEvent{Repo: owner + "/" + name, Number: number, Actor: actor, Decision: decision}

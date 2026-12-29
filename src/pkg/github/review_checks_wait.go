@@ -49,7 +49,8 @@ func (w ReviewCheckWait) Reason(now time.Time) string {
 
 // ReviewCheckWait decides whether the head's review waits for its checks
 // (review.spare_ci_pending, hivecommons/hive#27819). The planner, the reviewer
-// lane and the relay offer all ask this one question.
+// lane and the relay offer all ask this one question, through
+// LiveReviewCheckWait.
 //
 // When the base's required checks are known, only they count: a slow optional
 // check does not hold a review back, and a required check that has not

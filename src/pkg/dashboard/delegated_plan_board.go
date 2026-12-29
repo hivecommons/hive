@@ -121,6 +121,9 @@ func (s *Server) delegatedPlanFromBoard(ctx context.Context, repoFull string, nu
 		}
 		client := s.deps.GHClient
 		in.Kind = delegatedecision.KindIssue
+		// The row's own question travels with the request, as in the live
+		// gather (hivecommons/hive#27810).
+		in.Question = delegatedIssueQuestion(req)
 		in.Title, in.Body, in.Author = issue.Title, issue.Body, strings.TrimSpace(issue.Author)
 		in.Labels = append([]string(nil), issue.Labels...)
 		in.HiveAuthored = client.IsHiveAuthorLogin(in.Author)

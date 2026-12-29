@@ -50,6 +50,11 @@ type delegatedDecisionPlan struct {
 	// Why is the one plain reason: "Author @Karibhou is untrusted and
 	// their clanker is offline."
 	Why string `json:"why,omitempty"`
+	// Question is what the item asks, whole; Choices is every way to answer
+	// it, the one the hive recommends marked, with its evidence
+	// (delegated_plan_choices.go).
+	Question string                `json:"question,omitempty"`
+	Choices  []delegatedPlanChoice `json:"choices,omitempty"`
 	// Cannot: the hive cannot take this step, so Summary is what the owner
 	// must do and OwnerAction is the button that does it. The dialog then
 	// offers no "Let hive do that", which would change nothing.
@@ -516,6 +521,7 @@ func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision
 	in.OwnerConfirmed = true
 	plan := &delegatedDecisionPlan{Repo: repoFull, Number: number, Type: itemType, Title: strings.TrimSpace(in.Title), Saw: in.Facts(), unread: unread}
 	if s.nextStepPlan(ctx, plan, in, comments) {
+		s.delegatedPlanChoose(plan, in, delegatedecision.Decision{})
 		return plan
 	}
 	if in.Kind == delegatedecision.KindIssue {
@@ -583,6 +589,7 @@ func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision
 		kept = append(kept, alt)
 	}
 	plan.Alternatives = kept
+	s.delegatedPlanChoose(plan, in, d)
 	return plan
 }
 

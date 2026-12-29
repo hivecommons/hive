@@ -1,1 +1,0 @@
-- A missing agent tmux session is now logged at ERROR once per death instead of on every eval tick while the restart is held back, so one dead session no longer adds up to an `agent_lifecycle_repeated` self-report ([#28059](https://github.com/hivecommons/hive/issues/28059)).
