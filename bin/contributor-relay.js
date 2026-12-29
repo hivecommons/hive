@@ -11020,9 +11020,19 @@ function spawnParallelFix(msg, hub) {
     parallelFixes.delete(msg.task_id);
     pausedTasks.delete(msg.task_id);
     if (entry.released) return;
-    const outTail = output.text().split('\n').slice(-TMUX_TAIL_LINES);
+    // Tokens can appear in agent output; redact before the tail leaves the host,
+    // as the one-shot headless path does (and so the verdict reason parsed from
+    // it is scrubbed too).
+    const outTail = redactTokens(output.text()).split('\n').slice(-TMUX_TAIL_LINES);
     if (ok) {
-      sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, result: 'completed', summary: `fix-pr ${fixPRLabel(msg)}: parallel fix session exited 0`, tmux_output: outTail });
+      // The session's HIVE_VERDICT line tells the hive that this head needs no
+      // push; without it the same head goes to the next worker
+      // (hivecommons/hive#28008). Only the verdict fields mirror the one-shot
+      // path — its environmentFailure demotion (#14940), issue labels and
+      // shipped-PR suppression (#3987) stay one-shot-only by design.
+      const noWork = detectNoWorkVerdict(outTail);
+      if (noWork) console.log(`Detected ${noWork.verdict} verdict for ${msg.task_id}: ${noWork.reason || '(no reason)'}`);
+      sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, result: 'completed', summary: `fix-pr ${fixPRLabel(msg)}: parallel fix session exited 0`, tmux_output: outTail, ...verdictWireFields(noWork) });
     } else {
       // #22321: classify the failure from the exit condition the caller knows
       // (timeout, spawn) or, for a non-zero exit, from the session's own
