@@ -17,12 +17,14 @@ import (
 
 // Who may approve a path, as Prow decides it.
 //
-// The hive writes Prow's `lgtm` and `approved` for a person who approved on the
-// dashboard (pr_decision_operator.go). Prow takes an `approved` label that its
-// own bot did not add as approval in itself and asks no OWNERS file again, so
-// the check here is the only one: it must never name an approver Prow would
-// refuse. It follows kubernetes-sigs/prow pkg/repoowners and
-// pkg/plugins/approve, read at 52df65096139:
+// The hive checks a person's dashboard approval against these rules, and —
+// only where the owner has confirmed the mechanism
+// (review.operator_approval_labels.label_write) — writes Prow's `lgtm` and
+// `approved` for an approver they take (pr_decision_operator.go). Prow takes
+// an `approved` label that its own bot did not add as approval in itself and
+// asks no OWNERS file again, so the check here is the only one: it must never
+// name an approver Prow would refuse. It follows kubernetes-sigs/prow
+// pkg/repoowners and pkg/plugins/approve, read at 52df65096139:
 //
 //   - an OWNERS file that names anybody or any label at its top level is that
 //     alone; its `filters` count only when the top level is empty;
@@ -307,6 +309,59 @@ func (c *Client) ownersApproverOfChangedPaths(ctx context.Context, owner, name s
 	return fmt.Sprintf("%s is not an OWNERS approver for %s", actor, paths), nil
 }
 
+// ownersFilesIn picks out of one repository listing the OWNERS files that
+// cover changed paths, by directory, and the aliases file: Prow does not read
+// a symlinked OWNERS file, one in an ignored directory, or one that covers
+// nothing asked about.
+func ownersFilesIn(listing *gh.Tree, changed []string) (files map[string]*gh.TreeEntry, aliases *gh.TreeEntry) {
+	covering := map[string]bool{}
+	for _, p := range changed {
+		for dir := path.Dir(p); ; dir = path.Dir(dir) {
+			covering[dir] = true
+			if dir == "." {
+				break
+			}
+		}
+	}
+	files = map[string]*gh.TreeEntry{}
+	for _, e := range listing.Entries {
+		p := e.GetPath()
+		if e.GetType() != gitBlobType {
+			continue
+		}
+		if p == ownersAliasesFileName {
+			aliases = e
+		}
+		dir := path.Dir(p)
+		if path.Base(p) != ownersFileName || !covering[dir] || e.GetMode() == gitSymlinkMode || ownersDirIgnored(dir) {
+			continue
+		}
+		files[dir] = e
+	}
+	return files, aliases
+}
+
+// readOwnersAliases reads OWNERS_ALIASES, nil when the repository has none.
+// A symlinked aliases file is an error: the hive does not follow it.
+func (c *Client) readOwnersAliases(ctx context.Context, owner, name string, e *gh.TreeEntry) (map[string][]string, error) {
+	if e == nil {
+		return nil, nil
+	}
+	full := owner + "/" + name
+	if e.GetMode() == gitSymlinkMode {
+		return nil, fmt.Errorf("%s of %s is a symbolic link, which the hive does not follow", ownersAliasesFileName, full)
+	}
+	data, _, err := c.client.Git.GetBlobRaw(ctx, owner, name, e.GetSHA())
+	if err != nil {
+		return nil, fmt.Errorf("reading %s of %s: %w", e.GetPath(), full, err)
+	}
+	aliases, err := parseOwnersAliases(data)
+	if err != nil {
+		return nil, fmt.Errorf("parsing %s of %s: %w", ownersAliasesFileName, full, err)
+	}
+	return aliases, nil
+}
+
 // readOwnersTree reads the OWNERS files that cover changed, all at one commit
 // of base. One listing of the repository says which exist, so a pull request
 // that touches many directories costs no more reads than there are files.
@@ -323,56 +378,16 @@ func (c *Client) readOwnersTree(ctx context.Context, owner, name, base string, c
 	if listing.GetTruncated() {
 		return nil, fmt.Errorf("%s has too many files to find its OWNERS files", full)
 	}
-	covering := map[string]bool{}
-	for _, p := range changed {
-		for dir := path.Dir(p); ; dir = path.Dir(dir) {
-			covering[dir] = true
-			if dir == "." {
-				break
-			}
-		}
-	}
-	files := map[string]*gh.TreeEntry{}
-	var aliasesFile *gh.TreeEntry
-	for _, e := range listing.Entries {
-		p := e.GetPath()
-		if e.GetType() != gitBlobType {
-			continue
-		}
-		if p == ownersAliasesFileName {
-			aliasesFile = e
-		}
-		dir := path.Dir(p)
-		if path.Base(p) != ownersFileName || !covering[dir] || e.GetMode() == gitSymlinkMode || ownersDirIgnored(dir) {
-			continue
-		}
-		files[dir] = e
-	}
-	read := func(e *gh.TreeEntry) ([]byte, error) {
-		data, _, err := c.client.Git.GetBlobRaw(ctx, owner, name, e.GetSHA())
-		if err != nil {
-			return nil, fmt.Errorf("reading %s of %s: %w", e.GetPath(), full, err)
-		}
-		return data, nil
-	}
-	var aliases map[string][]string
-	if aliasesFile != nil {
-		if aliasesFile.GetMode() == gitSymlinkMode {
-			return nil, fmt.Errorf("%s of %s is a symbolic link, which the hive does not follow", ownersAliasesFileName, full)
-		}
-		data, err := read(aliasesFile)
-		if err != nil {
-			return nil, err
-		}
-		if aliases, err = parseOwnersAliases(data); err != nil {
-			return nil, fmt.Errorf("parsing %s of %s: %w", ownersAliasesFileName, full, err)
-		}
+	files, aliasesFile := ownersFilesIn(listing, changed)
+	aliases, err := c.readOwnersAliases(ctx, owner, name, aliasesFile)
+	if err != nil {
+		return nil, err
 	}
 	tree := ownersTree{}
 	for dir, e := range files {
-		data, err := read(e)
+		data, _, err := c.client.Git.GetBlobRaw(ctx, owner, name, e.GetSHA())
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("reading %s of %s: %w", e.GetPath(), full, err)
 		}
 		if tree[dir], err = parseOwnersFile(data, aliases); err != nil {
 			return nil, fmt.Errorf("parsing %s of %s: %w", e.GetPath(), full, err)

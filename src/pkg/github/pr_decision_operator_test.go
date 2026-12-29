@@ -834,6 +834,7 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 		opts           PullRequestApprovalOptions
 		actor          string
 		added          []string
+		labelled       bool
 		refusal        string
 		failure        string
 	}{
@@ -861,7 +862,7 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			permission: "admin",
 			files:      []string{"src/a.go"},
 			contents:   map[string]string{"OWNERS": "approvers: [bob]"},
-			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			opts:       PullRequestApprovalOptions{CheckProwApprover: true},
 			refusal:    "not an OWNERS approver for src/a.go",
 		},
 		{
@@ -879,7 +880,7 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			permission: "admin",
 			files:      []string{"docs/a.md"},
 			contents:   map[string]string{"OWNERS": "approvers: [bob]", "src/OWNERS": "approvers: [ann]"},
-			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			opts:       PullRequestApprovalOptions{CheckProwApprover: true},
 			refusal:    "not an OWNERS approver for docs/a.md",
 		},
 		{
@@ -889,7 +890,7 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			files:      []string{"src/new.go"},
 			filePrev:   map[string]string{"src/new.go": "other/old.go"},
 			contents:   map[string]string{"OWNERS": "approvers: [bob]", "src/OWNERS": "approvers: [ann]"},
-			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			opts:       PullRequestApprovalOptions{CheckProwApprover: true},
 			refusal:    "not an OWNERS approver for other/old.go",
 		},
 		{
@@ -898,7 +899,7 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			permission: "admin",
 			files:      []string{"src/a.go"},
 			contents:   map[string]string{"OWNERS": "approvers: [ann]", "src/OWNERS": "options:\n  no_parent_owners: true\napprovers: [bob]"},
-			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			opts:       PullRequestApprovalOptions{CheckProwApprover: true},
 			refusal:    "ann is not an OWNERS approver for src/a.go",
 		},
 		{
@@ -907,7 +908,7 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			permission: "write",
 			files:      []string{"a.go", "b.go", "c.go", "d.go", "e.go"},
 			contents:   map[string]string{"OWNERS": "approvers: [bob]"},
-			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			opts:       PullRequestApprovalOptions{CheckProwApprover: true},
 			refusal:    "ann is not an OWNERS approver for a.go, b.go, c.go and 2 more",
 		},
 		{
@@ -917,7 +918,7 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			files:        []string{"OWNERS"},
 			contents:     map[string]string{"OWNERS": "approvers: [bob]"},
 			headContents: map[string]string{"OWNERS": "approvers: [bob, ann]"},
-			opts:         PullRequestApprovalOptions{ApprovalLabels: true},
+			opts:         PullRequestApprovalOptions{CheckProwApprover: true},
 			refusal:      "ann is not an OWNERS approver for OWNERS",
 		},
 		{
@@ -927,7 +928,7 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			files:      []string{"src/a.go"},
 			contents:   map[string]string{"OWNERS": "approvers: [bob]", "src/OWNERS": "approvers: [ann]"},
 			symlinks:   map[string]bool{"src/OWNERS": true},
-			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			opts:       PullRequestApprovalOptions{CheckProwApprover: true},
 			refusal:    "ann is not an OWNERS approver for src/a.go",
 		},
 		{
@@ -936,7 +937,7 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			permission: "admin",
 			files:      []string{"src/a.go"},
 			contents:   map[string]string{"OWNERS": "approvers: [bob]\nfilters:\n  '.*':\n    approvers: [ann]"},
-			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			opts:       PullRequestApprovalOptions{CheckProwApprover: true},
 			refusal:    "ann is not an OWNERS approver for src/a.go",
 		},
 		{
@@ -946,7 +947,7 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			files:      []string{"src/a.go"},
 			contents:   map[string]string{"OWNERS": "approvers: [ann]"},
 			truncated:  true,
-			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			opts:       PullRequestApprovalOptions{CheckProwApprover: true},
 			failure:    "too many files to find its OWNERS files",
 		},
 		{
@@ -963,7 +964,7 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			labels:     []string{"size/XS", "dco"},
 			permission: "admin",
 			files:      []string{"src/a.go"},
-			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			opts:       PullRequestApprovalOptions{CheckProwApprover: true},
 			refusal:    "not an OWNERS approver for src/a.go",
 		},
 		{
@@ -972,18 +973,18 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			permission: "admin",
 			files:      []string{"src/a.go"},
 			contents:   map[string]string{"OWNERS": "approvers: [sam]"},
-			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			opts:       PullRequestApprovalOptions{CheckProwApprover: true},
 			actor:      "sam",
 			refusal:    "the pull request's author cannot approve it",
 		},
 		{
-			name:           "an OWNERS rule that cannot be read fails the write",
+			name:           "an OWNERS rule that cannot be read fails the approval",
 			labels:         []string{"size/XS", "dco"},
 			permission:     "admin",
 			files:          []string{"src/a.go"},
 			contentsStatus: http.StatusInternalServerError,
 			contents:       map[string]string{"OWNERS": "approvers: [ann]"},
-			opts:           PullRequestApprovalOptions{ApprovalLabels: true},
+			opts:           PullRequestApprovalOptions{CheckProwApprover: true},
 			failure:        "reading OWNERS of org/repo",
 		},
 		{
@@ -992,8 +993,40 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			permission: "read",
 			files:      []string{"src/a.go"},
 			contents:   map[string]string{"OWNERS": "approvers: [ann]"},
+			opts:       PullRequestApprovalOptions{CheckProwApprover: true},
+			refusal:    "ann has no write access to org/repo",
+		},
+		{
+			// The review of #27980: labels a delegated decision or another
+			// person's approval left on the pull request must not be
+			// reported as this approver's without the checks.
+			name:       "both labels already on, an approver Prow would not take",
+			labels:     []string{"size/XS", "lgtm", "approved"},
+			permission: "write",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [bob]"},
+			opts:       PullRequestApprovalOptions{CheckProwApprover: true},
+			refusal:    "not an OWNERS approver for src/a.go",
+		},
+		{
+			name:       "both labels already on, an approver Prow would take",
+			labels:     []string{"size/XS", "lgtm", "approved"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [ann]"},
 			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
-			failure:    "no write access",
+			labelled:   true,
+		},
+		{
+			// Option B as ruled on #27979: the approver is checked and the
+			// answer says plainly what the approval is worth, but no label
+			// is written until the owner confirms the mechanism.
+			name:       "the check without the owner confirming the label write",
+			labels:     []string{"size/XS", "dco"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [ann]"},
+			opts:       PullRequestApprovalOptions{CheckProwApprover: true},
 		},
 		{
 			name:       "a merge train lands it",
@@ -1020,7 +1053,7 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			opts:       PullRequestApprovalOptions{ApprovalLabels: true, Delegated: true},
 		},
 		{
-			name:       "nobody asked for the labels",
+			name:       "nobody asked for the check",
 			labels:     []string{"size/XS"},
 			permission: "admin",
 			files:      []string{"src/a.go"},
@@ -1043,8 +1076,11 @@ func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
 			if err != nil || !event.Recorded {
 				t.Fatalf("approval: %+v, %v", event, err)
 			}
-			if got := rec.added[liveDecisionPR]; !slices.Equal(got, tc.added) || event.ApprovalLabels != (len(tc.added) > 0) {
+			if got := rec.added[liveDecisionPR]; !slices.Equal(got, tc.added) {
 				t.Fatalf("added %v (event %+v), want %v", got, event, tc.added)
+			}
+			if want := len(tc.added) > 0 || tc.labelled; event.ApprovalLabels != want {
+				t.Fatalf("approval labels = %v (event %+v), want %v", event.ApprovalLabels, event, want)
 			}
 			if !strings.Contains(event.ApprovalLabelsRefused, tc.refusal) || (tc.refusal == "") != (event.ApprovalLabelsRefused == "") {
 				t.Fatalf("refusal = %q, want %q", event.ApprovalLabelsRefused, tc.refusal)

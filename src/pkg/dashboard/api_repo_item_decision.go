@@ -313,13 +313,15 @@ type repoItemApproveFacts struct {
 	// ProwRejected: the commands were posted and Prow's reply rejected them
 	// (hivecommons/hive#17475); later approvals on the PR skip them.
 	ProwRejected bool
-	// ApprovalLabels: `lgtm` and `approved` are on the pull request, put there
-	// by the hive for the approver because Prow does not take its commands.
+	// ApprovalLabels: `lgtm` and `approved` are on the pull request, put
+	// there by the hive for the approver because Prow does not take its
+	// commands — only where the owner has confirmed that mechanism
+	// (review.operator_approval_labels.label_write).
 	ApprovalLabels bool
-	// ApprovalLabelsRefused is why they were not put there: the approver is
-	// not an OWNERS approver of the changed paths, or is the pull request's
-	// own author. The approval stands in hive; Prow still counts only its
-	// own rules.
+	// ApprovalLabelsRefused is why Prow would not take the approver's
+	// approval: they are not an OWNERS approver of the changed paths, have
+	// no write access, or are the pull request's own author. The approval
+	// stands in hive; it changes nothing on GitHub.
 	ApprovalLabelsRefused string
 
 	// ToContributor is the contributor whose hive a direction was carried
@@ -1210,7 +1212,8 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 			HumanChangeRequests: repoItemDecisionChangeRequests(),
 			LiftNeedsHuman:      true,
 			SentinelLabel:       s.sentinelLabel(),
-			ApprovalLabels:      true,
+			CheckProwApprover:   true,
+			ApprovalLabels:      s.operatorApprovalLabelWrite(),
 		})
 		head = event.HeadSHA
 		approvalLabels, approvalLabelsRefused = event.ApprovalLabels, event.ApprovalLabelsRefused
@@ -1277,10 +1280,11 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 		}
 	}
 	if approvalLabelsRefused != "" && reportingError == "" {
-		// Recorded here and nothing on GitHub: a failed action, so the row
-		// keeps asking for an approver Prow counts.
-		status = approvalIncompleteStatus
-		result.Outcome = "Approval of #" + numStr + " recorded in the hive, not applied: " + approvalLabelsRefused + "."
+		// The ruled option B on #27979: an approver Prow would not take is
+		// told so plainly — the approval is recorded and changes nothing on
+		// GitHub — not recorded as a failed action. The row keeps asking
+		// for a reviewer Prow's rules count.
+		result.Outcome = "Approval of #" + numStr + " recorded in the hive; it changes nothing on GitHub: " + approvalLabelsRefused + "."
 	}
 	var rebase *StageTrackerRebase
 	if decision == repoItemDecisionApprove {
@@ -1470,6 +1474,19 @@ func repoItemSoakNote(minutes int) string {
 		return ""
 	}
 	return " (≈" + strconv.Itoa(minutes) + " min)"
+}
+
+// operatorApprovalLabelWrite is the owner's answer to the mechanism question
+// of hivecommons/hive#27979: review.operator_approval_labels.label_write, off
+// by default. The ruled option B keeps the hive posting the relayed commands
+// and checking the approver only; writing Prow's `lgtm` and `approved`
+// itself is merge authority under the hive's account, so only an owner who
+// has confirmed the mechanism turns it on.
+func (s *Server) operatorApprovalLabelWrite() bool {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return false
+	}
+	return s.deps.Config.Review.OperatorApprovalLabels.LabelWrite
 }
 
 // approveSoakMinutes is how long the merge sweep soaks an approved head:

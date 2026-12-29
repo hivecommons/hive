@@ -2001,7 +2001,7 @@ dashboard's Review Gate controls. It is owner only.
   changed on the dashboard after the preview: the op never reads the section
   and sends it back whole.
 - **Sub-objects change field by field:** `reviewer_autoscale`, `severity`,
-  `backlog`, `contributor_prs`, `own_threads` and `review_bots`. A list (`reviewer_agents`,
+  `backlog`, `contributor_prs`, `operator_approval_labels`, `own_threads` and `review_bots`. A list (`reviewer_agents`,
   `perspectives`, `require_labels`, ...) and `perspective_prompts` are
   replaced by the value you give. `verdict_labels` and `recommendations` are
   replaced whole by the endpoint, so a key you leave out of them is cleared
