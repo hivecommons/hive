@@ -310,9 +310,10 @@ test('PR row with many open linked issues: chips wrap below a title that keeps i
   const ctx = load();
   ctx.stageTrackerRefOf = it => (it.repo || '') + '#' + (Number(it.number) || 0);
   vm.runInContext(fn('stageTrackerLinkedIssueToolsHtml'), ctx);
+  // The pull request closes the first and mentions the rest.
   const numbers = [22318, 22346, 22348, 22335, 22356, 22315];
   const slotTitle = '✨ [v6] Model rankings: quality and efficiency metrics';
-  const item = { ...pr, number: 22494, linked_issues: numbers.map(n => ({ number: n, state: 'open', via: 'mention', title: n === 22318 ? slotTitle : 'linked ' + n, url: 'https://github.com/hivecommons/hive/issues/' + n })) };
+  const item = { ...pr, number: 22494, linked_issues: numbers.map(n => ({ number: n, state: 'open', via: n === 22318 ? '' : 'mention', title: n === 22318 ? slotTitle : 'linked ' + n, url: 'https://github.com/hivecommons/hive/issues/' + n })) };
   const rendered = ctx.stageTrackerRowHtml(item, [], { nowMs: 1, repoChips: {} });
   const lead = rendered.match(/<li class="ham-seg ham-head-lead[^"]*">([\s\S]*?)<\/li>/)[1];
   assert.ok(lead.includes('Model rankings: quality and efficiency metrics'), 'the slot title renders in the lead');

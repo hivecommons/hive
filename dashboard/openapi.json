@@ -7237,7 +7237,7 @@
                     },
                     "tokens": {
                       "type": "object",
-                      "description": "dashboard.FrontendTokens — the status-embedded token rollup (lookbackHours, sessions, totals, byAgent, byModel, byAgentModel). This is a DIFFERENT shape from GET /api/tokens, which returns tokens.AggregateSummary with snake_case keys."
+                      "description": "dashboard.FrontendTokens — the status-embedded token rollup (lookbackHours, sessions, totals, byAgent, byModel, byAgentModel, and coinsByAgent: agent name to the Bobcoins bobshell recorded, present only when there are any). This is a DIFFERENT shape from GET /api/tokens, which returns tokens.AggregateSummary with snake_case keys."
                     },
                     "budget": {
                       "type": "object",
@@ -8564,6 +8564,13 @@
                     },
                     "session_count": {
                       "type": "integer"
+                    },
+                    "bob_recorded_coins": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "number"
+                      },
+                      "description": "Agent name to the Bobcoins bobshell 2.x recorded in its task store. Omitted when there are none; these carry no token counts."
                     },
                     "status": {
                       "type": "string",
@@ -40905,6 +40912,50 @@
                       "description": "Each row includes backend and current totals. A failed comparison adds error only. A successful comparison adds ccusage totals (sessions, input, output, cache_read, cache_create, total), delta_total, by_agent[] and by_model[] rows (key, current, ccusage, delta). Copilot comparisons include a note explaining the inputs.",
                       "items": {
                         "type": "object"
+                      }
+                    },
+                    "tree_runs": {
+                      "type": "array",
+                      "description": "One row per backend saying which session trees ccusage read. trees is trees_scanned plus trees_failed plus trees_not_finished; complete is true only when every tree was read.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "backend": { "type": "string" },
+                          "trees": { "type": "integer" },
+                          "trees_scanned": { "type": "integer" },
+                          "trees_failed": { "type": "integer" },
+                          "trees_not_finished": { "type": "integer" },
+                          "runs_as_owner": {
+                            "type": "integer",
+                            "description": "Runs started as the tree's owner rather than as the hive server."
+                          },
+                          "runs_network_isolated": {
+                            "type": "integer",
+                            "description": "How many of runs_as_owner had no network."
+                          },
+                          "complete": { "type": "boolean" },
+                          "incomplete_reason": {
+                            "type": "string",
+                            "enum": ["trees_failed", "budget_spent", "version_check", "layout", "settings_changed"]
+                          },
+                          "failures": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "tree": {
+                                  "type": "string",
+                                  "description": "The agent owning the tree, or shared."
+                                },
+                                "reason": {
+                                  "type": "string",
+                                  "enum": ["unreadable", "start_failed", "exit", "timeout", "output_limit", "unparseable", "mismatch"]
+                                },
+                                "detail": { "type": "string" }
+                              }
+                            }
+                          }
+                        }
                       }
                     }
                   }
