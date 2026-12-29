@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.469.2)
+
+### Fixed
+
+- A pull request that no worker is offered any more reads *PR in progress · stuck* with the worker's report, no longer *fix owed*, and a draft never reads *checking*. After a "nothing to change" report on a red head, the author's own relay is offered a base merge once the base has moved, which starts CI again. The hive now takes its own `needs-human` off after a "blocked" report about red checks when a new head is green. A person's claim that ran out of time is no longer started again by the old `/claim` comment or assignment it was read from ([#27998](https://github.com/hivecommons/hive/issues/27998)).
+- Warning-class events that were logged through Go's standard `log` package (config save refusals, deprecation and migration notices, Jev outage backoff, hub tunnel env guards) are now recorded at their real level through the leveled slog stream, so the fleet self-report feed and `log_read`/`/api/logs` filters set to `warn` finally see them ([hivecommons/hive#28110](https://github.com/hivecommons/hive/issues/28110)).
+
 ## 2026-12-29 (v6.469.1)
 
 ### Changed
