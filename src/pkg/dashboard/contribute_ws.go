@@ -7967,14 +7967,14 @@ func (h *ContributeWSHub) blockedClaimsLoop(interval time.Duration) {
 }
 
 func (h *ContributeWSHub) cleanupLoop() {
-	go h.blockedClaimsLoop(5 * time.Minute)
+	spawnBackgroundLoop(h.logger, "contribute-ws-blocked-claims", func() { h.blockedClaimsLoop(5 * time.Minute) })
 	// The rework call (claims_rework.go) has its own, finer clock: the
 	// acceptance window's documented floor is 15s, so the 1-5 minute cleanup
 	// ticks below could miss a whole window.
-	go h.reworkOfferLoop(reworkOfferTickInterval)
-	go h.authorReplyReleaseLoop(authorReplyReleaseInterval)
-	go h.unverifiedAlreadyDoneCleanupLoop(unverifiedAlreadyDoneCleanupInterval)
-	go h.heldTaskReconcileLoop(heldTaskReconcileInterval)
+	spawnBackgroundLoop(h.logger, "contribute-ws-rework-offer", func() { h.reworkOfferLoop(reworkOfferTickInterval) })
+	spawnBackgroundLoop(h.logger, "contribute-ws-author-reply-release", func() { h.authorReplyReleaseLoop(authorReplyReleaseInterval) })
+	spawnBackgroundLoop(h.logger, "contribute-ws-unverified-already-done", func() { h.unverifiedAlreadyDoneCleanupLoop(unverifiedAlreadyDoneCleanupInterval) })
+	spawnBackgroundLoop(h.logger, "contribute-ws-held-task-reconcile", func() { h.heldTaskReconcileLoop(heldTaskReconcileInterval) })
 	if h.doneCh != nil {
 		defer close(h.doneCh)
 	}
@@ -7982,10 +7982,10 @@ func (h *ContributeWSHub) cleanupLoop() {
 	ctx, cancel := context.WithCancel(context.Background())
 	stageTicker := time.NewTicker(30 * time.Second)
 	stageDone := make(chan struct{})
-	go func() {
+	spawnBackgroundLoop(h.logger, "contribute-ws-stage-runner", func() {
 		defer close(stageDone)
 		stageRunnerLoop(ctx, stageTicker.C, func() *Server { return h.server })
-	}()
+	})
 	defer func() {
 		cancel()
 		stageTicker.Stop()

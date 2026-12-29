@@ -30,13 +30,15 @@ func NewContributeWSHub(logger *slog.Logger, server *Server) *ContributeWSHub {
 }
 
 // start launches the background loops. Anything they read without a lock has
-// to be assigned before this call.
+// to be assigned before this call. Every loop runs under the named panic
+// guard (#28086): a panic is logged with the loop's name before the process
+// dies, instead of killing the daemon unattributed.
 func (h *ContributeWSHub) start() {
 	standbyCtx, standbyCancel := context.WithCancel(context.Background())
 	h.standbyReconcileCancel = standbyCancel
 	h.standbyReconcileDone = make(chan struct{})
-	go h.standbyReconcileLoop(standbyCtx)
-	go h.cleanupLoop()
+	spawnBackgroundLoop(h.logger, "contribute-ws-standby-reconcile", func() { h.standbyReconcileLoop(standbyCtx) })
+	spawnBackgroundLoop(h.logger, "contribute-ws-cleanup", h.cleanupLoop)
 }
 
 // startContributeHub assigns the hub to s before starting it: the hub's loops
