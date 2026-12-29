@@ -142,6 +142,16 @@ func (w workRef) timelineKeys() []string {
 // owner on only one side matches any owner, and a bare number ("gh-N") is
 // used only when the decisions it matches agree on one repo.
 func (s *AdvisorDecisionStore) AdvisorDecisionsForRefs(refs ...string) []AdvisorDecision {
+	return s.AdvisorDecisionsForRefsBy("", refs...)
+}
+
+// AdvisorDecisionsForRefsBy is AdvisorDecisionsForRefs with a tiebreak for a
+// bare number ("gh-N") that matches decisions in more than one repo: the
+// decisions made for agent alone are tried, and used when they agree on one
+// repo. Agent beads carry a bare "gh-N" external ref, and on a multi-repo
+// fleet the same number is primed in several repos, so without the tiebreak
+// those beads never joined (hivecommons/hive#28234).
+func (s *AdvisorDecisionStore) AdvisorDecisionsForRefsBy(agent string, refs ...string) []AdvisorDecision {
 	if s == nil {
 		return nil
 	}
@@ -184,6 +194,19 @@ func (s *AdvisorDecisionStore) AdvisorDecisionsForRefs(refs ...string) []Advisor
 				key := sw.owner + "/" + sw.repo
 				bareByRepo[key] = append(bareByRepo[key], i)
 			}
+		}
+	}
+	if agent = strings.ToLower(strings.TrimSpace(agent)); len(bareByRepo) > 1 && agent != "" {
+		mine := map[string][]int{}
+		for key, idx := range bareByRepo {
+			for _, i := range idx {
+				if strings.ToLower(strings.TrimSpace(s.ring[i].Agent)) == agent {
+					mine[key] = append(mine[key], i)
+				}
+			}
+		}
+		if len(mine) == 1 {
+			bareByRepo = mine
 		}
 	}
 	if len(bareByRepo) == 1 {
@@ -229,9 +252,15 @@ type advisorMultiRefReader interface {
 	AdvisorDecisionsForRefs(refs ...string) []AdvisorDecision
 }
 
+// advisorAgentReader is implemented by readers that can break a bare-number
+// tie by the agent that worked the bead; AdvisorDecisionStore does.
+type advisorAgentReader interface {
+	AdvisorDecisionsForRefsBy(agent string, refs ...string) []AdvisorDecision
+}
+
 // advisorDecisionsFor returns the decisions for the bead's refs, deduplicated
 // per decision when the reader supports it.
-func advisorDecisionsFor(reader AdvisorDecisionReader, refs []string) []AdvisorDecision {
+func advisorDecisionsFor(reader AdvisorDecisionReader, agent string, refs []string) []AdvisorDecision {
 	var uniq []string
 	for _, ref := range refs {
 		if ref = strings.TrimSpace(ref); ref != "" && !containsString(uniq, ref) {
@@ -240,6 +269,9 @@ func advisorDecisionsFor(reader AdvisorDecisionReader, refs []string) []AdvisorD
 	}
 	if reader == nil || len(uniq) == 0 {
 		return nil
+	}
+	if by, ok := reader.(advisorAgentReader); ok {
+		return by.AdvisorDecisionsForRefsBy(agent, uniq...)
 	}
 	if multi, ok := reader.(advisorMultiRefReader); ok {
 		return multi.AdvisorDecisionsForRefs(uniq...)
@@ -359,7 +391,7 @@ func (a *AdvisorAttribution) logCoverage(cov AdvisorArmCoverage) {
 func (a *AdvisorAttribution) record(b *beads.Bead, reader AdvisorDecisionReader) RetroRecord {
 	r := Reconstruct(b, a.timeline, a.attempts)
 	enrichForAttribution(b, a.timeline, a.attempts, &r)
-	applyAdvisorDecisionRefs(&r, reader, r.IssueRef, r.PRRef)
+	applyAdvisorDecisionRefs(&r, reader, b.Actor, r.IssueRef, r.PRRef)
 	return r
 }
 
