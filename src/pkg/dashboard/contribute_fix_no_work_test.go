@@ -54,7 +54,8 @@ func TestRelayNoWorkNeededWithholdsTheHead(t *testing.T) {
 	}
 }
 
-// Only a plain no_work_needed on a one-PR task is recorded.
+// Only a plain no_work_needed, or a blocked report with a reason, on a one-PR
+// task is recorded.
 func TestRelayOtherCompletionsRecordNoNoWork(t *testing.T) {
 	one := []WSFixPR{{Repo: oneFixerRepo, Number: oneFixerPR, HeadSHA: "aaa"}}
 	two := append([]WSFixPR{{Repo: oneFixerRepo, Number: oneFixerOther, HeadSHA: "bbb"}}, one...)
