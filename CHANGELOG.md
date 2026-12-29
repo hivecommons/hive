@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.462.1)
+
+### Fixed
+
+- A worker that reported blocked had its report thrown away when a draft, or a pull request opened just before the task, was credited to it: the run was booked as shipped and the issue was handed out again. The blocked report now stands ([#27924](https://github.com/hivecommons/hive/issues/27924)).
+
 ## 2026-12-29 (v6.462.0)
 
 ### Added
