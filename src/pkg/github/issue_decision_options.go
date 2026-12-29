@@ -2,6 +2,7 @@ package github
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
@@ -14,8 +15,9 @@ import (
 // lettered options the "What to reply" notice offers (the issue body, or the
 // newest hive comment that lists them), else a numbered list a cue line
 // introduces as alternatives ("Pick one:", "three competing delivery
-// mechanisms:"). recommended is the label the same text recommends, "" when
-// it names none. Fewer than two options reads as none.
+// mechanisms:"), else the options a contributor worker's own comment offers
+// (hivecommons/hive#27810). recommended is the label the same text
+// recommends, "" when it names none. Fewer than two options reads as none.
 func (c *Client) IssueDecisionOptions(issueBody string, issueAuthor *gh.User, comments []*gh.IssueComment) (options []delegatedecision.Option, recommended string) {
 	m := c.unparkMenuFor(issueBody, issueAuthor, comments)
 	// Options read from the body of an issue a non-hive account filed are
@@ -30,16 +32,220 @@ func (c *Client) IssueDecisionOptions(issueBody string, issueAuthor *gh.User, co
 	// No lettered options: the newest park text with a numbered option list
 	// wins, as for letters.
 	source, fromBody, _ := c.numberedParkSource(issueBody, comments)
-	if source == "" {
-		return nil, ""
+	if source != "" {
+		options = numberedDecisionOptions(source)
+		if fromBody && bodyUntrusted {
+			for i := range options {
+				options[i].Untrusted = true
+			}
+		}
+		return options, numberedRecommendedOption(source, options)
 	}
-	options = numberedDecisionOptions(source)
-	if fromBody && bodyUntrusted {
-		for i := range options {
-			options[i].Untrusted = true
+	// A contributor worker's own ask (hivecommons/hive#27810): its options
+	// are agent prose under a person's login, so they read as untrusted
+	// whoever filed the issue, and a decision names them by label alone.
+	if len(m.workerOptions) >= 2 {
+		options = make([]delegatedecision.Option, 0, len(m.workerOptions))
+		for _, l := range m.workerOptions {
+			text := m.workerOptionText[l]
+			options = append(options, delegatedecision.Option{Label: l, Summary: text, Untrusted: true, Unread: text == ""})
+		}
+		return options, m.workerRecommended
+	}
+	return nil, ""
+}
+
+// workerDecisionComment reports whether cm is a contributor worker's own
+// comment (hivecommons/hive#27810): written by an account that is not the
+// hive's, that the embedder knows as a contributor (SetParkTextContributor,
+// the provenance the park re-check reads — a relay worker comments from the
+// contributor's own account, often with no write access), and carrying the
+// worker's attribution trailer or identity footer anchored at the end of the
+// body the way ParseAttributionTrailer anchors the trailer. Neither half is
+// body text alone: the anchor keeps a quote-reply that preserves the footer
+// under "> " prefixes from being read as the worker's, and the author gate
+// keeps a pasted trailer from making any commenter the option source — so a
+// person's hand-written comment stays a later voice (hivecommons/hive#26502).
+// A true result does not rule out a person: worker tooling stamps the same
+// trailer on what a maintainer sends through it, so laterVoiceFrom still
+// hears a write-access comment that differs from the ask.
+func (c *Client) workerDecisionComment(cm *gh.IssueComment) bool {
+	if cm == nil || c.isHiveAccount(cm.GetUser()) {
+		return false
+	}
+	if _, ok := ParseAttributionTrailer(cm.GetBody()); !ok && !attributionIdentityFooter.MatchString(cm.GetBody()) {
+		return false
+	}
+	return c.isParkTextContributor(cm.GetUser().GetLogin())
+}
+
+// workerDecisionAsk reads the ask a contributor worker stated in its own
+// comments (hivecommons/hive#27810, the forager#137 shape): the options of
+// the newest worker comment that offers any, and the recommendation of the
+// newest one that names one of them (they may be different comments). The
+// ask is untrusted, so it moves no later-voice read point: a comment by a
+// person with write access stays a later voice whether it was posted before
+// or after the ask, and the ask cannot silence a disagreement with it. A
+// withdrawn park takes the earlier ask with it. A worker's comment is not
+// park text — the notice keeps quoting the park's own words — and its
+// options carry no trust: they are agent prose under a person's login.
+// optionsAt is the index of the comment the options were read from.
+func (c *Client) workerDecisionAsk(comments []*gh.IssueComment) (labels []string, texts map[string]string, recommended string, optionsAt int) {
+	withdrawnAt := -1
+	for i, cm := range comments {
+		if cm != nil && c.isHiveAccount(cm.GetUser()) && strings.Contains(cm.GetBody(), parkWithdrawnMarkerPrefix) {
+			labels, texts, withdrawnAt = nil, nil, i
+			continue
+		}
+		if !c.workerDecisionComment(cm) {
+			continue
+		}
+		if l, t := workerCommentOptions(cm.GetBody(), comments); len(l) >= 2 {
+			labels, texts, optionsAt = l, t, i
 		}
 	}
-	return options, numberedRecommendedOption(source, options)
+	offered := slices.Clone(labels)
+	for i := len(comments) - 1; i > withdrawnAt && recommended == ""; i-- {
+		if c.workerDecisionComment(comments[i]) {
+			// Anchored on the phrase: in free agent prose the article in
+			// "waiting on a recommendation. A reply…" is not option A.
+			body := comments[i].GetBody()
+			recommended = unparkRecommendedOptionOnPhrase(body, offered)
+			// An older recommendation of an option a newer comment advises
+			// against no longer stands.
+			offered = slices.DeleteFunc(offered, func(l string) bool { return unparkAdvisesAgainst(body, l) })
+		}
+	}
+	return labels, texts, recommended, optionsAt
+}
+
+// workerCommentOptions reads the options a worker's comment offers: the
+// lettered list lines unparkOptionLabels reads ("Option A:", "- **B.**",
+// "**(c) text"), else parenthesized letters enumerated inline on a line that
+// offers them (hivecommons/hive#27810). texts carries each option's one-line
+// summary, so the delegate's safety rails (irreversible, cross-repo,
+// credential) read the option prose: the list line's own, or the inline
+// stretch after its "(x)" plus that letter's list line in any comment of
+// this thread the enumeration line links ("(a), (b) and (c) in [this
+// comment](…)"). A letter with none of these is left out of texts.
+func workerCommentOptions(body string, comments []*gh.IssueComment) (labels []string, texts map[string]string) {
+	if labels = unparkOptionLabels(body); len(labels) >= 2 {
+		return labels, unparkOptionTexts(body)
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if labels, _ = parenEnumeratedOptions(line); labels == nil {
+			continue
+		}
+		// The link says where the words are; it is not one option's words.
+		_, inline := parenEnumeratedOptions(unparkCommentRefRE.ReplaceAllString(line, ""))
+		texts = map[string]string{}
+		for _, ref := range unparkCommentRefRE.FindAllStringSubmatch(line, -1) {
+			for _, cm := range comments {
+				if cm.GetHTMLURL() != ref[1] {
+					continue
+				}
+				for letter, t := range unparkOptionTexts(cm.GetBody()) {
+					texts[letter] = strings.TrimSpace(texts[letter] + " " + t)
+				}
+			}
+		}
+		for letter, t := range inline {
+			texts[letter] = strings.TrimSpace(texts[letter] + " " + t)
+		}
+		return labels, texts
+	}
+	return nil, nil
+}
+
+// unparkCommentRefRE is a link to an issue comment, bare or in Markdown, with
+// the word that introduces it; the capture is the comment's URL.
+var unparkCommentRefRE = regexp.MustCompile(`(?i)(?:\b(?:in|from|see|per)\s+)?(?:\[[^\]]*\]\()?<?(https?://[^\s()<>\[\]]+#issuecomment-\d+)>?\)?`)
+
+// parenEnumeratedOptions reads parenthesized lettered options enumerated
+// inline on one line that offers them as alternatives: "The options are (a),
+// (b) and (c)", "pick one: (A) keep it, (B) drop it, or (C) defer it"
+// (hivecommons/hive#27810: a worker names its options this way). The cue is
+// numberedOptionCueRE's, and the letters must run (a), (b), (c) … in order;
+// a "(x)" that rides a recommendation phrase ("Recommended: (c)") names an
+// option rather than being one, so it is skipped. Fewer than two options
+// reads as none. texts maps each letter to the text between it and the next
+// option on the line, cleaned like a list-line summary, so "pick one: (a)
+// delete the data, (b) keep it" carries its prose to the rails a list line
+// would reach it with; an option whose stretch is empty ("(a), (b) and
+// (c)") is left out of texts.
+func parenEnumeratedOptions(text string) (labels []string, texts map[string]string) {
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if !numberedOptionCueRE.MatchString(line) {
+			continue
+		}
+		var lineTexts map[string]string
+		matches := unparkParenLetterRE.FindAllStringSubmatchIndex(line, -1)
+		for j, m := range matches {
+			letter := strings.ToUpper(line[m[2]:m[3]])
+			if letter != string(rune('A'+len(labels))) { // #nosec G115 -- len(labels) counts letters parsed from one line; the rune is only compared with the captured letter
+				continue
+			}
+			if unparkParenRecommendationIntroRE.MatchString(line[:m[0]]) {
+				// The letter rides a recommendation phrase, so it names an
+				// option ("Recommended: (c)") instead of being one: a
+				// trailing recommendation cannot fabricate the next option
+				// in the sequence.
+				continue
+			}
+			end := len(line)
+			if j+1 < len(matches) {
+				// The next "(x)" on the line, in sequence or not, ends this
+				// option's stretch: a trailing "Recommended: (a)" is not
+				// option B's prose.
+				end = matches[j+1][0]
+			}
+			labels = append(labels, letter)
+			seg := line[m[1]:end]
+			if at := unparkParenRecommendationIntroRE.FindStringIndex(seg); at != nil {
+				// The recommendation phrase before the next "(x)" ends this
+				// option's prose: "…, (b) keep it. Recommended: (c)." reads
+				// "keep it." as B's summary.
+				seg = seg[:at[0]]
+			}
+			if summary := parenEnumeratedSummary(seg); summary != "" {
+				if lineTexts == nil {
+					lineTexts = map[string]string{}
+				}
+				lineTexts[letter] = summary
+			}
+		}
+		if len(labels) >= 2 {
+			return labels, lineTexts
+		}
+		labels = nil
+	}
+	return nil, nil
+}
+
+// unparkParenRecommendationIntroRE is the phrase that makes a parenthesized
+// letter a recommendation's reference to an option rather than an option
+// itself: a recommend word, with its optional "is" and separator, immediately
+// before the "(x)" — "Recommended: (c)", "I recommend **(b)**". It is the
+// intro half of unparkRecommendationLetterRE's anchor
+// (issue_unpark_menu.go), read against the text ending at one "(x)". The
+// em-dash and en-dash of the optional separator are spelled \x{2014} and
+// \x{2013} like that regex.
+var unparkParenRecommendationIntroRE = regexp.MustCompile(`(?i)\brecommend\w*(?:\s+is)?\s*[:\x{2014}\x{2013}-]?\s*\**\s*$`)
+
+// parenEnumeratedSummary cleans the stretch of a line between one inline
+// option's "(x)" and the next: the list separators and connectors around an
+// enumeration ("(a), (b) and (c)") trimmed before the ordinary option-summary
+// cleaning, so "pick one: (a) delete the data, (b) keep it" reads "delete
+// the data" as A's summary.
+func parenEnumeratedSummary(seg string) string {
+	seg = strings.TrimLeftFunc(seg, func(r rune) bool { return strings.ContainsRune(" \t,;:&", r) })
+	for _, connector := range []string{"and ", "or "} {
+		if len(seg) >= len(connector) && strings.EqualFold(seg[:len(connector)], connector) {
+			seg = strings.TrimSpace(seg[len(connector):])
+			break
+		}
+	}
+	return unparkCleanOptionSummary(strings.TrimRight(seg, " \t,;"))
 }
 
 // numberedParkSource is the newest park text that offers numbered options —
