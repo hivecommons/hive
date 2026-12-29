@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -61,6 +62,15 @@ func TestAITrailerMatcher(t *testing.T) {
 	}
 	if IsAIAttributionLine("Signed-off-by: Claude Code <noreply@anthropic.com>") {
 		t.Error("IsAIAttributionLine matched a Signed-off-by: only the lane and squash rules may")
+	}
+	// A sign-off followed by a blank line reaches the predicate with the
+	// newline a "find all" match drank (branchSignoffs); it is still a tool's
+	// sign-off, and a person's is still not (hivecommons/hive#28036).
+	if !IsAISignoffLine("Signed-off-by: Claude Code <noreply@anthropic.com>\n") {
+		t.Error("IsAISignoffLine refused a sign-off line that keeps its newline")
+	}
+	if IsAISignoffLine("Signed-off-by: Claude Dupont <claude.dupont@example.com>\n") {
+		t.Error("IsAISignoffLine matched a person's sign-off with its newline")
 	}
 }
 
@@ -198,5 +208,133 @@ func TestAICreditLineTable(t *testing.T) {
 	}
 	if got := strings.TrimSpace(string(out)); got != strings.Join(want, "\n") {
 		t.Errorf("bin/lib/ai-trailers.sh disagrees with the table:\n%s", got)
+	}
+}
+
+// TestShellAITrailerTwinIsExhaustive guards the whole vocabulary of the
+// matcher, not a sample of it (hivecommons/hive#28004): every word list and
+// pattern bin/lib/ai-trailers.sh reads is compared with its Go twin here,
+// in both directions, and every word and every adjacent word pair is then
+// matched by both — as a bare name and beside a person's address — so a word
+// added to one copy but not the other, or a rule that drifted, fails here
+// instead of on a spelling the shared table happens to miss.
+func TestShellAITrailerTwinIsExhaustive(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not installed")
+	}
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(filepath.Join(root, "bin", "lib", "ai-trailers.sh"))
+	if err != nil {
+		t.Skipf("the shell twin is not in this checkout: %v", err)
+	}
+	// shellValue reads one AI_TRAILER_<name> assignment, single or double
+	// quoted, from the shell twin.
+	shellValue := func(name string) string {
+		t.Helper()
+		m := regexp.MustCompile(`(?m)^AI_TRAILER_` + name + `=(?:'([^']*)'|"([^"]*)")[[:space:]]*$`).FindStringSubmatch(string(script))
+		if m == nil {
+			t.Fatalf("bin/lib/ai-trailers.sh has no quoted AI_TRAILER_%s assignment", name)
+		}
+		if m[1] == "" && m[2] == "" {
+			t.Fatalf("AI_TRAILER_%s is empty", name)
+		}
+		return m[1] + m[2]
+	}
+	shellList := func(name string) []string {
+		return strings.Split(shellValue(name), "|")
+	}
+	wordSetOf := func(words ...string) map[string]bool {
+		set := map[string]bool{}
+		for _, w := range words {
+			set[w] = true
+		}
+		return set
+	}
+	compare := func(name string, shell []string, twin map[string]bool) {
+		t.Helper()
+		fromShell := wordSetOf(shell...)
+		for _, w := range shell {
+			if !twin[w] {
+				t.Errorf("AI_TRAILER_%s has %q, the Go matcher does not", name, w)
+			}
+		}
+		for w := range twin {
+			if !fromShell[w] {
+				t.Errorf("the Go matcher knows %q from %s, AI_TRAILER_%s does not", w, name, name)
+			}
+		}
+	}
+	compare("GIVEN_NAMES", shellList("GIVEN_NAMES"), aiGivenNames)
+	compare("PRODUCT_WORDS", shellList("PRODUCT_WORDS"), aiProductWords)
+	compare("FILLER_WORDS", shellList("FILLER_WORDS"), aiFillerWords)
+	compare("TOOL_PAIRS", shellList("TOOL_PAIRS"), aiToolPairs)
+	compare("TOOL_ADDRESSES", shellList("TOOL_ADDRESSES"), aiCoauthorAddresses)
+	compare("TOOL_LOGINS", shellList("TOOL_LOGINS"), aiCoauthorLogins)
+	// The patterns are compared as text: "[.]" is the shell spelling of the
+	// Go "\.", everything else must agree character for character.
+	pattern := func(name string) string {
+		return strings.ReplaceAll(shellValue(name), "[.]", `\.`)
+	}
+	if got, want := pattern("TOOL_WORD_RE"), aiToolWordRE.String(); got != want {
+		t.Errorf("AI_TRAILER_TOOL_WORD_RE = %q, the Go matcher uses %q", got, want)
+	}
+	if got, want := pattern("VERSION_RE"), aiVersionRE.String(); got != want {
+		t.Errorf("AI_TRAILER_VERSION_RE = %q, the Go matcher uses %q", got, want)
+	}
+
+	// Every word the lists name, and every adjacent pair of them: the whole
+	// vocabulary a name in a credit line can be built from.
+	var words []string
+	seen := map[string]bool{}
+	for _, list := range [][]string{shellList("GIVEN_NAMES"), shellList("PRODUCT_WORDS"), shellList("FILLER_WORDS")} {
+		for _, w := range list {
+			if !seen[w] {
+				seen[w] = true
+				words = append(words, w)
+			}
+		}
+	}
+	for _, pair := range shellList("TOOL_PAIRS") {
+		for _, w := range strings.Fields(pair) {
+			if !seen[w] {
+				seen[w] = true
+				words = append(words, w)
+			}
+		}
+	}
+	var ids []string
+	for _, a := range words {
+		ids = append(ids, a, a+" <person@example.com>")
+		for _, b := range words {
+			ids = append(ids, a+" "+b)
+		}
+	}
+	run := `source "$1" || exit 3
+while IFS= read -r id || [[ -n "$id" ]]; do
+  if ai_trailer_is_tool "$id"; then echo tool; else echo person; fi
+done`
+	cmd := exec.Command(bash, "-c", run, "bash", filepath.Join(root, "bin", "lib", "ai-trailers.sh"))
+	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("running the shell twin over %d identities: %v", len(ids), err)
+	}
+	verdicts := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(verdicts) != len(ids) {
+		t.Fatalf("the shell twin answered %d of %d identities", len(verdicts), len(ids))
+	}
+	for i, id := range ids {
+		name, email := splitIdentity(id)
+		want := "person"
+		if isAICoauthor(name, email) {
+			want = "tool"
+		}
+		if verdicts[i] != want {
+			t.Errorf("the twins disagree on %q: the shell says %s, Go says %s", id, verdicts[i], want)
+		}
 	}
 }

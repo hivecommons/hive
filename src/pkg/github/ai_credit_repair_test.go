@@ -1,6 +1,8 @@
 package github
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -28,5 +30,27 @@ func TestAICreditRepairNote(t *testing.T) {
 	}
 	if !HasSquashSignoffCheck([]string{"build", "sign-off survives the squash"}) || HasSquashSignoffCheck([]string{"DCO"}) {
 		t.Error("HasSquashSignoffCheck names the wrong check")
+	}
+}
+
+// Every copy of the repair instruction carries the same pipeline, word for
+// word: the note built here, the check's failure message and the docs
+// (hivecommons/hive#28004). A copy that drifts fails here instead of teaching
+// an author a command that no longer exists.
+func TestAICreditRepairNoteCopies(t *testing.T) {
+	if !strings.Contains(AICreditRepairNote("origin", "v6"), AICreditRewritePipeline) {
+		t.Errorf("AICreditRepairNote does not carry the pipeline %q", AICreditRewritePipeline)
+	}
+	for _, path := range []string{
+		filepath.Join("..", "..", "scripts", "check-squash-signoff-attribution.sh"),
+		filepath.Join("..", "..", "docs", "dco-multi-author-signoff.md"),
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Skipf("%s is not in this checkout: %v", path, err)
+		}
+		if !strings.Contains(string(data), AICreditRewritePipeline) {
+			t.Errorf("%s does not carry the repair pipeline %q", path, AICreditRewritePipeline)
+		}
 	}
 }

@@ -108,6 +108,11 @@ var (
 		"pro flash ultra nano mini max turbo preview latest low medium high xhigh thinking reasoning sol swe " +
 		"coding developer action actions autofix powered a an and by in the using via with")
 
+	// aiToolPairs are word pairs that name a tool only together ("Amazon Q"):
+	// neither word alone does, so the pair is matched as one unit. The shell
+	// twin (bin/lib/ai-trailers.sh) reads the same pairs.
+	aiToolPairs = map[string]bool{"amazon q": true}
+
 	// aiNameLinkRE and aiNameURLRE are a Markdown link's target and a bare
 	// URL, which say nothing about the name.
 	aiNameLinkRE = regexp.MustCompile(`\]\([^)]*\)`)
@@ -143,7 +148,7 @@ func aiNameKindOf(name string) aiNameKind {
 		switch {
 		case word == "":
 			continue
-		case aiToolWordRE.MatchString(word), word == "q" && prev == "amazon":
+		case aiToolWordRE.MatchString(word), aiToolPairs[prev+" "+word]:
 			tool = true
 		case aiGivenNames[word]:
 			given = true
@@ -279,8 +284,12 @@ func LaneAttributionLines(s string) []string {
 
 // IsAISignoffLine reports whether line is a Signed-off-by trailer naming an
 // AI tool. A tool cannot certify the DCO; a person's sign-off, including one
-// whose name holds a tool's word, is never matched.
+// whose name holds a tool's word, is never matched. The line is trimmed
+// first: callers hand it the raw match of a multiline "find all" regex, whose
+// last line can keep the newline the match drank (a sign-off followed by a
+// blank line), and `$` alone would refuse that.
 func IsAISignoffLine(line string) bool {
+	line = strings.TrimSpace(line)
 	m := signoffTrailerRE.FindStringSubmatch(line)
 	if m == nil {
 		return false

@@ -18,6 +18,13 @@ import (
 // command an agent runs.
 var shellPlainRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 
+// AICreditRewritePipeline is the pipeline at the heart of the repair
+// command: read ai-trailers.sh from the base branch and rewrite the commits
+// above the head it names. Every copy of the instruction — the note built
+// here, the check's failure message and the docs — carries it word for word;
+// TestAICreditRepairNoteCopies guards them against drift.
+const AICreditRewritePipeline = "git show FETCH_HEAD:bin/lib/ai-trailers.sh | bash -s -- rewrite FETCH_HEAD"
+
 // HasSquashSignoffCheck reports whether checks names SquashSignoffCheck.
 func HasSquashSignoffCheck(checks []string) bool {
 	return slices.ContainsFunc(checks, IsSquashSignoffCheck)
@@ -31,7 +38,7 @@ func AICreditRepairNote(source, baseRef string) string {
 	how := "reword those commits (git rebase --rebase-merges -i onto the base) and delete the lines"
 	if shellPlainRE.MatchString(baseRef) && (source == "origin" || shellPlainRE.MatchString(trimHTTPS(source))) {
 		how = "with the PR checked out at its current head, run `git fetch " + source + " " + baseRef +
-			" && git show FETCH_HEAD:bin/lib/ai-trailers.sh | bash -s -- rewrite FETCH_HEAD` (it changes commit messages only: files, authors, dates and sign-offs stay; if the base has no such file, reword the commits and delete the lines)"
+			" && " + AICreditRewritePipeline + "` (it changes commit messages only: files, authors, dates and sign-offs stay; if the base has no such file, reword the commits and delete the lines)"
 	}
 	return "if the log of \"" + SquashSignoffCheck + "\" says ai-attribution, a commit credits an AI tool and no new commit can clear it: " + how +
 		", then `git push --force-with-lease` to this PR's own branch. This is the one push that changes no file. " +

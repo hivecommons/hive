@@ -45,7 +45,7 @@ func creditRepairTask(t *testing.T, author string, access fixAccess, caps ...str
 }
 
 func TestCreditRepairTaskGoesToTheBranchOwner(t *testing.T) {
-	const ownCommand = "git fetch https://github.com/org/r v6 && git show FETCH_HEAD:bin/lib/ai-trailers.sh | bash -s -- rewrite FETCH_HEAD"
+	const ownCommand = "git fetch https://github.com/org/r v6 && " + github.AICreditRewritePipeline
 	const lentCommand = "$HIVE_FIX_PUSH --pr org/r#7 --drop-ai-credit"
 	for _, tc := range []struct {
 		name, author string
@@ -59,6 +59,7 @@ func TestCreditRepairTaskGoesToTheBranchOwner(t *testing.T) {
 		{name: "a hive PR, own login", author: creditRepairBot, access: fixAccessAllowed, offered: true, rewrite: true, want: ownCommand, not: lentCommand},
 		{name: "a hive PR, lent key", author: creditRepairBot, access: fixAccessDenied, caps: []string{capFixLentRewrite}, offered: true, rewrite: true, want: lentCommand, not: ownCommand},
 		{name: "a hive PR, lent key, older relay", author: creditRepairBot, access: fixAccessDenied, offered: true, want: "push nothing for it", not: "--drop-ai-credit"},
+		{name: "the author's own relay, lent key, older relay", author: "reader", access: fixAccessDenied, offered: true, want: "This branch is yours, but this relay cannot rewrite it", not: "That is not you"},
 		{name: "another contributor's PR", author: "alice", access: fixAccessAllowed},
 		{name: "another contributor's PR, lent key", author: "alice", access: fixAccessDenied, caps: []string{capFixLentRewrite}},
 		{name: "a person named like the bot", author: "hive-bot", access: fixAccessAllowed},
@@ -87,13 +88,23 @@ func TestCreditRepairTaskGoesToTheBranchOwner(t *testing.T) {
 
 func TestCreditRepairPromptOnlyForTheSignoffCheck(t *testing.T) {
 	pr := WSFixPR{Repo: "org/r", Number: 7, HeadSHA: "abc", Author: "reader", BaseRef: "v6", FailingChecks: []string{"build"}}
-	if got := fixPRCreditRepairInstruction(pr); got != "" {
+	if got := fixPRCreditRepairInstruction(pr, "reader"); got != "" {
 		t.Errorf("a build failure got the repair: %q", got)
 	}
 	pr.FailingChecks = []string{github.SquashSignoffCheck}
 	pr.RerouteFrom = "alice"
-	got := fixPRCreditRepairInstruction(pr)
+	got := fixPRCreditRepairInstruction(pr, "reader")
 	if !strings.Contains(got, "on a replacement branch of your own only") || !strings.Contains(got, "authorship and Signed-off-by stay") {
 		t.Errorf("a rerouted PR must be repaired on the replacement branch only: %q", got)
+	}
+	// A relay that is neither the author's nor the hive's is told it may not
+	// rewrite the branch; the author's own relay, which cannot run the
+	// rewrite, is told so without being mistaken for somebody else.
+	pr.RerouteFrom = ""
+	if got := fixPRCreditRepairInstruction(pr, "alice"); !strings.Contains(got, "this task may not rewrite that branch") {
+		t.Errorf("another contributor's relay must be refused the rewrite: %q", got)
+	}
+	if got := fixPRCreditRepairInstruction(pr, "reader"); !strings.Contains(got, "This branch is yours, but this relay cannot rewrite it") {
+		t.Errorf("the author's own relay must not be told the branch is not theirs: %q", got)
 	}
 }

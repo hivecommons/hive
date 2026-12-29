@@ -216,7 +216,7 @@ func fixPRInstructionFor(login string, prs []WSFixPR, mode fixqueue.Mode) string
 		b.WriteString("Do not open a new PR. When the new head is green the PR returns to the normal review → merge path automatically.\n")
 	}
 	for _, pr := range prs {
-		b.WriteString(fixPRCreditRepairInstruction(pr))
+		b.WriteString(fixPRCreditRepairInstruction(pr, login))
 	}
 	// hivecommons/hive#22622 and #22615: a cancelled or cut-off run is
 	// infrastructure, not a broken change. The empty "retrigger CI" commit

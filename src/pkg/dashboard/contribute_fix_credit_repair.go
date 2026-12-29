@@ -72,8 +72,10 @@ func (h *ContributeWSHub) noteMessageRewrite(ctx context.Context, c *Contributor
 }
 
 // fixPRCreditRepairInstruction is the paragraph of the fix-pr prompt for a
-// pull request whose failing check is SquashSignoffCheck, or "".
-func fixPRCreditRepairInstruction(pr WSFixPR) string {
+// pull request whose failing check is SquashSignoffCheck, or "". login is the
+// contributor the task goes to, so the default branch can tell the branch's
+// own owner from a relay that may not rewrite somebody else's branch.
+func fixPRCreditRepairInstruction(pr WSFixPR, login string) string {
 	if !github.HasSquashSignoffCheck(pr.FailingChecks) {
 		return ""
 	}
@@ -88,8 +90,13 @@ func fixPRCreditRepairInstruction(pr WSFixPR) string {
 	case pr.RerouteFrom != "":
 		return "\nFor " + name + ", on a replacement branch of your own only, before you open its PR: " + github.AICreditRepairNote(source, pr.BaseRef) +
 			". Those message lines are the one change you may make to the original author's commits; their authorship and Signed-off-by stay.\n"
+	case strings.TrimSpace(pr.Author) != "" && strings.EqualFold(strings.TrimSpace(pr.Author), strings.TrimSpace(login)):
+		// The branch is this contributor's own, but the relay cannot rewrite
+		// it here: it lacks the repair command, or the hive could not lend a
+		// key for the branch. The owner can still repair it by hand.
+		return fmt.Sprintf("\nFor %s: if the log of \"%s\" says ai-attribution, a commit credits an AI tool and no new commit can clear it. This branch is yours, but this relay cannot rewrite it: push nothing for it and end the run saying that the lines have to be removed by hand — %s.\n", name, github.SquashSignoffCheck, github.AICreditRepairNote(source, pr.BaseRef))
 	default:
-		return fmt.Sprintf("\nFor %s: if the log of \"%s\" says ai-attribution, only the owner of the branch may repair it, by rewriting its commit messages. That is not you: push nothing for it and end the run saying that the author has to remove the lines.\n", name, github.SquashSignoffCheck)
+		return fmt.Sprintf("\nFor %s: if the log of \"%s\" says ai-attribution, a commit credits an AI tool and no new commit can clear it: only a rewrite of the commit messages repairs it, and this task may not rewrite that branch. Push nothing for it and end the run saying that the author has to remove the lines.\n", name, github.SquashSignoffCheck)
 	}
 }
 

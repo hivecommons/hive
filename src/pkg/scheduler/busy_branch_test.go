@@ -316,7 +316,7 @@ func TestRedPRFixSectionCarriesCreditRepairForHivePRsOnly(t *testing.T) {
 	orig := ciFailingPath
 	ciFailingPath = filepath.Join(t.TempDir(), "ci-failing.json")
 	t.Cleanup(func() { ciFailingPath = orig })
-	const command = "git fetch origin v6 && git show FETCH_HEAD:bin/lib/ai-trailers.sh"
+	const command = "git fetch origin v6 && " + github.AICreditRewritePipeline
 	for _, tc := range []struct {
 		name, author string
 		app, check   bool

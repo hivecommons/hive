@@ -59,6 +59,11 @@ AI_TRAILER_PRODUCT_WORDS="code|cli|ai|agent|assistant|opus|sonnet|haiku|fable|in
 # Words that say nothing alone but may stand in a tool's name.
 AI_TRAILER_FILLER_WORDS="assist|bot|app|chat|desktop|web|model|llm|github|google|microsoft|amazon|aws|pro|flash|ultra|nano|mini|max|turbo|preview|latest|low|medium|high|xhigh|thinking|reasoning|sol|swe|coding|developer|action|actions|autofix|powered|a|an|and|by|in|the|using|via|with"
 
+# Word pairs that name a tool only together, "|"-separated: "Amazon Q" is the
+# tool, while "amazon" alone is a vendor's name and "q" alone says nothing.
+# The Go twin (src/crux/prosefilter/attribution.go) reads the same pairs.
+AI_TRAILER_TOOL_PAIRS="amazon q"
+
 # A version or a model number: 5, 5.5, v2, 4o, 1m, o3, 20251001.
 AI_TRAILER_VERSION_RE='^(v?[0-9]+([.][0-9]+)*[a-z]?|o[0-9]+)$'
 
@@ -148,7 +153,7 @@ _ai_trailer_name_kind() {
       tool=1
     elif _ai_trailer_in "$word" "$AI_TRAILER_GIVEN_NAMES"; then
       given=1
-    elif [[ "$word" == q && "$prev" == amazon ]]; then
+    elif _ai_trailer_in "$prev $word" "$AI_TRAILER_TOOL_PAIRS"; then
       tool=1
     elif [[ "$word" =~ $AI_TRAILER_VERSION_RE ]] || _ai_trailer_in "$word" "$AI_TRAILER_PRODUCT_WORDS"; then
       product=1
