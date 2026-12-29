@@ -3,11 +3,15 @@
 Use this page to finish the maintainer half of the v6 readiness bar after the
 conformance suites have already proved the shared guard invariant. Each
 exercise needs one live hive on the `v6` branch, a real operator account, and
-links or screenshots that are posted as an evidence comment on
-[#7563](https://github.com/hivecommons/hive/issues/7563) and linked from that
-surface's live row. #7563 is the single live-evidence tracker: the per-surface
-issues #8041–#8048 were folded into it on 2026-09-22 and closed, so there is no
-surface issue to paste into or close. Do not tick a row from unit tests alone.
+links or screenshots that are posted as an evidence comment and linked from
+that surface's live row. For the round-trips waived at the 2026-11-14 epic
+close, that comment goes on the catch-up tracker
+[#28064](https://github.com/hivecommons/hive/issues/28064): the epic
+[#7563](https://github.com/hivecommons/hive/issues/7563) is closed and must
+not be reopened — it remains the archive for the rows that already passed,
+and the per-surface issues #8041–#8048 folded into it on 2026-09-22 are
+closed too, so there is no surface issue to paste into or close. Do not tick
+a row from unit tests alone.
 
 Common setup for chat surfaces:
 
@@ -35,10 +39,14 @@ Common setup for chat surfaces:
 ## Evidence template
 
 Post one filled block as a comment on
-[#7563](https://github.com/hivecommons/hive/issues/7563), then tick the
-surface's row in its **v6 readiness bar** section and link the comment from the
-row. The sections below add a surface-specific evidence checklist; include
-every item from it in the same comment.
+[#28064](https://github.com/hivecommons/hive/issues/28064) (for the surfaces
+already exercised, the historical evidence comments live on the closed epic
+[#7563](https://github.com/hivecommons/hive/issues/7563)), then tick the
+surface's row in the [live-exercise
+table](v6-readiness.md#3-live-exercise-per-surface) in a PR — and the matching
+checklist row on the tracker — so the doc and the tracker stay in sync, and
+link the comment from the row. The sections below add a surface-specific
+evidence checklist; include every item from it in the same comment.
 
 ```markdown
 ### v6 live exercise evidence — <surface>
@@ -51,7 +59,7 @@ every item from it in the same comment.
 - [ ] Notification/escalation evidence: `<message link, screenshot, email Message-ID, provider event URL>`
 - [ ] Hive evidence: `<redacted log line, audit event, API endpoint evidence, timestamp>`
 - [ ] Guard evidence: `<allowlist/role used; ioscan/capability path unchanged; any relevant audit>`
-- [ ] #7563 **v6 readiness bar** row ticked and linked to this comment: `<link to the tracker edit>`
+- [ ] #28064 tracker checklist row ticked and linked to this comment: `<link to the tracker edit>`
 
 Notes / redactions: `<what was redacted and why>`
 ```
@@ -197,10 +205,10 @@ Evidence checklist:
       `result=accepted` / `result=receipt` audit lines.
 - [ ] Dispatching actor and the Hive identity it resolved to (direct or via
       `identity_map`).
-- [ ] Paste the template as a comment on #7563, tick the GitHub Actions trigger
-      row in its **v6 readiness bar** section, and link the evidence comment
-      from the row. Update both Actions rows in
-      [v6-readiness.md](v6-readiness.md#3-live-exercise-per-surface) with the
+- [ ] Paste the template as a comment on #28064, tick the GitHub Actions
+      trigger rows in the [live-exercise
+      table](v6-readiness.md#3-live-exercise-per-surface) in a PR, and link
+      the evidence comment from the row. Update both Actions rows with the
       same link.
 
 <a id="slack"></a>
@@ -245,8 +253,9 @@ Evidence checklist:
 - [ ] `!status` command link/screenshot and bot reply.
 - [ ] One notification delivery link/screenshot.
 - [ ] Hive log line for `slack bot starting` or Socket Mode activity.
-- [ ] Paste the template as a comment on #7563, tick the Slack row in its
-      **v6 readiness bar** section, and link the evidence comment from the row.
+- [ ] Paste the template as a comment on #28064, tick the Slack row in the
+      [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a
+      PR, and link the evidence comment from the row.
 
 ## Discord
 
@@ -291,8 +300,9 @@ Evidence checklist:
 - [ ] Notification parity screenshot/link after recovery.
 - [ ] `chat: dashboard SSE disconnected` or `discord poll failed` log line plus
       timestamp of subsequent recovery.
-- [ ] Paste the template as a comment on #7563, tick the Discord row in its
-      **v6 readiness bar** section, and link the evidence comment from the row.
+- [ ] Paste the template as a comment on #28064, tick the Discord row in the
+      [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a
+      PR, and link the evidence comment from the row.
 
 <a id="teams"></a>
 
@@ -347,9 +357,10 @@ Evidence checklist:
 - [ ] Teams `!status` screenshot/link and reply.
 - [ ] Teams notification screenshot/link.
 - [ ] Hive log line with `msteams bot starting` or relevant poll evidence.
-- [ ] Paste the template as a comment on #7563, tick the Teams portion of the
-      shared row in its **v6 readiness bar** section, and link the evidence
-      comment from the row.
+- [ ] Paste the template as a comment on #28064, tick the Teams portion of the
+      shared row in the [live-exercise
+      table](v6-readiness.md#3-live-exercise-per-surface) in a PR, and link
+      the evidence comment from the row.
 
 ## Matrix
 
@@ -379,9 +390,10 @@ Evidence checklist:
 - [ ] Matrix `!status` event link/screenshot and reply.
 - [ ] Matrix notification event link/screenshot.
 - [ ] Hive log line with `matrix bot starting` or sync evidence.
-- [ ] Paste the template as a comment on #7563, tick the Matrix portion of the
-      shared row in its **v6 readiness bar** section, and link the evidence
-      comment from the row.
+- [ ] Paste the template as a comment on #28064, tick the Matrix portion of the
+      shared row in the [live-exercise
+      table](v6-readiness.md#3-live-exercise-per-surface) in a PR, and link
+      the evidence comment from the row.
 
 ## Telegram
 
@@ -411,9 +423,10 @@ Evidence checklist:
 - [ ] Telegram `!status` screenshot/link and reply.
 - [ ] Telegram notification screenshot/link.
 - [ ] Hive log line with `telegram bot starting` or poll evidence.
-- [ ] Paste the template as a comment on #7563, tick the Telegram portion of
-      the shared row in its **v6 readiness bar** section, and link the evidence
-      comment from the row.
+- [ ] Paste the template as a comment on #28064, tick the Telegram portion of
+      the shared row in the [live-exercise
+      table](v6-readiness.md#3-live-exercise-per-surface) in a PR, and link
+      the evidence comment from the row.
 
 ## Dashboard chat
 
@@ -529,8 +542,9 @@ Evidence checklist:
 - [ ] Hive log/audit around the escalation producer and email sink.
 - [ ] Explicit inbound reply-to-act deferral (current v6) or allowlisted reply
       action evidence (future v6).
-- [ ] Paste the template as a comment on #7563, tick the Email row in its
-      **v6 readiness bar** section, and link the evidence comment from the row.
+- [ ] Paste the template as a comment on #28064, tick the Email row in the
+      [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a
+      PR, and link the evidence comment from the row.
 
 <a id="push-on-call"></a>
 
@@ -571,10 +585,11 @@ Evidence checklist:
 - [ ] `escalation_delivered` audit/log line showing severity `decision`/`page`
       and provider name.
 - [ ] If no page arrived, include any `escalation_delivery_failed` line and do
-      not tick #7563's **v6 readiness bar** section until a retry succeeds.
-- [ ] Paste the template as a comment on #7563, tick the Push / on-call row in
-      its **v6 readiness bar** section, and link the evidence comment from the
-      row.
+      not tick the Push / on-call row until a retry succeeds.
+- [ ] Paste the template as a comment on #28064, tick the Push / on-call row
+      in the [live-exercise
+      table](v6-readiness.md#3-live-exercise-per-surface) in a PR, and link
+      the evidence comment from the row.
 
 <a id="standby"></a>
 
