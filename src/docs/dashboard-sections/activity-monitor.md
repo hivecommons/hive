@@ -352,7 +352,6 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
 - **One lit chevron**, named after its column, with at most one short qualifier;
   every other detail is a line of the chevron's hover, which opens with the chevron's own words.
   The whole set: *Open*, *Actionable*, *Claimed*, *CI*, *Review* and *Merge queue* alone or with *· hold* or *· blocked*;
-  *Open · likely done* (a merged pull request may have finished it and the hive is checking), *Open · waiting* (no worker is offered it, and the line says why) and *Open · on offer* (for how long, and how many workers gave it back);
   `<Stage> · checking` in any column, such as *CI · checking*;
   *Claimed · 7m* (the claim's age), or, where the row carries `work.claim`, what the holder has shown: *Claimed · starting*, *Claimed · working · updated 4m ago*, *Claimed · quiet for 25m* ([#27658](https://github.com/hivecommons/hive/issues/27658));
   *PR in progress* (somebody is working;
@@ -393,6 +392,11 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   | 4 | *Merge queue · 2nd* | The place in a train of two or more, in the header's order. A row that also waits for a refresh slot shows its place, since the place says when its turn comes |
   | 5 | *Merge queue · waiting its turn* | No place in a train, and every refresh slot of the base is in use |
 
+- **An *Open* issue nobody is asked about says what it waits for** on the line under its title and in the hover ([#28304](https://github.com/hivecommons/hive/issues/28304)).
+  *Merged #5 covers this. The hive is checking whether to close it.*
+  *On offer to workers for 3 h. 2 workers gave it back.*
+  Or why no worker is offered it.
+  A blocked one reads *Open · blocked*, with *Waiting until 29 Jun 2027:* and the reason, or the worker's own report.
 - **Checking** (`simple.checking`) keeps the stage in its column.
   The lit chevron reads `<Stage> · checking` in the usual text colour, for example *CI · checking*.
   The hive shows it when it cannot refresh a fact past its age limit.

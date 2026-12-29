@@ -72,7 +72,7 @@ func TestLikelyDoneRowDoesNotAskWhileHiveCanVerify(t *testing.T) {
 	if it.DecisionNeeded != nil {
 		t.Fatalf("pending likely-done row carries a decision (%+v); a merged pull request to verify is not an ask", it.DecisionNeeded)
 	}
-	if sim := it.Simple; sim != nil && (sim.NeedsDecision || sim.Fact != simpleFactLikelyDone || !strings.Contains(sim.Why, "The hive is checking it")) {
+	if sim := it.Simple; sim != nil && (sim.NeedsDecision || sim.Fact != "" || !strings.Contains(sim.Why, "The hive is checking whether to close it")) {
 		t.Fatalf("pending likely-done row asks: needs_decision=%v why=%q", sim.NeedsDecision, sim.Why)
 	}
 }

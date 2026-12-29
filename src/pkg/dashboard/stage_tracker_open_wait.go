@@ -9,7 +9,7 @@ import (
 	"github.com/hivecommons/hive/pkg/github"
 )
 
-// What an early issue row waits for, said in its chevron and one line.
+// What an early issue row waits for, said in one line.
 //
 // An issue nobody works on read a bare "Open" with no reason, or claimed to be
 // on offer while its `blocked` label kept every worker from it. The one rule
@@ -17,16 +17,11 @@ import (
 //
 //   - blocked: until when or for what, in the words on record;
 //   - likely done: the merged pull request the hive checks it against;
-//   - waiting: why no worker is offered it;
+//   - withheld: why no worker is offered it;
 //   - on offer: for how long, and how many workers gave it back.
-
-// The facts an Open row carries for it. An Actionable row is on offer by its
-// stage's own name, so only its line changes.
-const (
-	simpleFactLikelyDone = "likely done"
-	simpleFactOnOffer    = "on offer"
-	simpleFactWaiting    = "waiting"
-)
+//
+// The chevron gets no word for it beyond "blocked", which it already had: the
+// line stands under the title and on the hover.
 
 // stageTrackerSaysDone reports an issue the hive's own labels call done and
 // (hive/verified-open takes a likely-done back).
@@ -40,24 +35,21 @@ func stageTrackerSayOpenWait(it *StageTrackerItem, o askpolicy.Outcome, now time
 		row.Stage != simpleStageOpen && row.Stage != simpleStageActionable {
 		return
 	}
-	say := func(fact, why string) {
-		if row.Stage == simpleStageOpen || fact == simpleFactBlocked {
-			row.Fact = fact
-		}
+	say := func(why string) {
 		row.Why, row.WhyFull, row.Outcome.Line = why, "", why
 	}
 	switch {
 	case o.State == askpolicy.StateOutsideWait:
-		say(simpleFactBlocked, stageTrackerBlockedLine(*it, now))
-		row.Marker, row.Blocked = simpleMarkerBlocked, true
+		say(stageTrackerBlockedLine(*it, now))
+		row.Marker, row.Blocked, row.Fact = simpleMarkerBlocked, true, simpleFactBlocked
 	case o.Step.Kind == askpolicy.StepWait && stageTrackerSaysDone(*it):
-		say(simpleFactLikelyDone, stageTrackerLikelyDoneLine(*it))
+		say(stageTrackerLikelyDoneLine(*it))
 	case o.Step.Kind == askpolicy.StepWait && it.Withheld != nil:
-		say(simpleFactWaiting, o.Line())
+		say(o.Line())
 	case o.Step.Kind == askpolicy.StepDispatch:
-		say(simpleFactOnOffer, stageTrackerOnOfferLine(*it, now))
+		say(stageTrackerOnOfferLine(*it, now))
 	case o.Step.Kind == askpolicy.StepRedispatch:
-		say(simpleFactOnOffer, o.Line())
+		say(o.Line())
 	}
 }
 
@@ -87,9 +79,9 @@ func stageTrackerBlockedLine(it StageTrackerItem, now time.Time) string {
 
 func stageTrackerLikelyDoneLine(it StageTrackerItem) string {
 	if it.mergedCover == "" {
-		return "A merged pull request may have finished this. The hive is checking it before it closes the issue."
+		return "A merged pull request may have finished this. The hive is checking whether to close it."
 	}
-	return "Merged " + it.mergedCover + " covers this. The hive is checking it before it closes the issue."
+	return "Merged " + it.mergedCover + " covers this. The hive is checking whether to close it."
 }
 
 func stageTrackerOnOfferLine(it StageTrackerItem, now time.Time) string {

@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -8,8 +9,8 @@ import (
 	"github.com/hivecommons/hive/pkg/github"
 )
 
-// Every Open row that is not moving says what it waits for, in its fact and in
-// one line. The shapes are the ones an owner found as a bare "Open", or as "on
+// Every Open row that is not moving says what it waits for, in one
+// line, and its chevron says no word but "blocked" for it. The shapes are the ones an owner found as a bare "Open", or as "on
 // offer" while a label kept every worker away (2026-12-29).
 func TestAnOpenRowSaysWhatItWaitsFor(t *testing.T) {
 	since := time.Now().Add(-3*time.Hour - time.Minute)
@@ -47,18 +48,18 @@ func TestAnOpenRowSaysWhatItWaitsFor(t *testing.T) {
 		"blocked, and nothing says why": {issue(5, []string{"blocked"}, nil), "blocked", github.BlockedReasonUnknown},
 		"done, and the hive is checking it": {issue(5, []string{"help wanted", "hive/already-done", "hive/likely-done"}, func(it *StageTrackerItem) {
 			it.verifyPending, it.mergedCover = true, "#5"
-		}), "likely done", "Merged #5 covers this. The hive is checking it before it closes the issue."},
+		}), "", "Merged #5 covers this. The hive is checking whether to close it."},
 		"withheld from workers": {issue(0, nil, func(it *StageTrackerItem) {
 			it.Withheld = &StageTrackerWithheld{Reason: contributorAdmissionReasonOwnerGrace, Short: "its owner has it first"}
-		}), "waiting", "Waiting: no worker is offered it: its owner has it first"},
-		"on offer": {issue(0, nil, func(it *StageTrackerItem) { it.returnedTurns = 2 }), "on offer", "On offer to workers for 3 h. 2 workers gave it back."},
+		}), "", "Waiting: no worker is offered it: its owner has it first"},
+		"on offer": {issue(0, nil, func(it *StageTrackerItem) { it.returnedTurns = 2 }), "", "On offer to workers for 3 h. 2 workers gave it back."},
 	} {
 		eachRuleMode(t, name, tc.it, func(s StageTrackerSimple) string {
 			switch {
 			case s.NeedsDecision:
 				return "want nobody asked"
 			case s.Stage != simpleStageOpen || s.Fact != tc.fact:
-				return "want Open · " + tc.fact
+				return "want the chevron fact " + strconv.Quote(tc.fact)
 			case s.Why != tc.why || s.Outcome.Line != tc.why:
 				return "want the line " + tc.why
 			case (tc.fact == "blocked") != strings.HasPrefix(s.Outcome.State, "waiting-outside"):
