@@ -762,10 +762,11 @@ func (c *Client) prepareOneVerdict(ctx context.Context, req ReviewRequest, repor
 		}
 		return report, "", auth, false
 	}
-	// A checklist must name the exact head it checked, even when the
-	// ordinary verdict can be rebound across a same-patch head move.
-	if !strings.EqualFold(strings.TrimSpace(report.HeadSHA), auth.HeadSHA) {
-		auth.RequestedChanges = nil
+	// Checklist answers must name the head they checked. Without it, drop
+	// the answers and keep the points outstanding: an empty checklist reads
+	// as never asked and orders another full review every cycle.
+	if !review.SameHeadSHA(report.HeadSHA, auth.HeadSHA) {
+		report.RequestedChanges = nil
 	}
 	// A dispatched verdict is stored under the head its dispatch record names,
 	// whatever the reviewer wrote: the match above already proved the two

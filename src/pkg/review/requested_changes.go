@@ -3,6 +3,7 @@ package review
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -17,6 +18,9 @@ type RequestedChange struct {
 	Point        string `json:"point"`
 	Done         bool   `json:"done"`
 	Evidence     string `json:"evidence"`
+	// Partial marks points from a read that could not account for every
+	// standing request, so finishing them does not settle the PR.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // RequestedChanges is the ordered checklist for one PR head.
@@ -43,6 +47,11 @@ func (points RequestedChanges) AllDone() bool {
 	return true
 }
 
+// Settled is AllDone for a checklist that covers every standing request.
+func (points RequestedChanges) Settled() bool {
+	return points.AllDone() && !slices.ContainsFunc(points, func(p RequestedChange) bool { return p.Partial })
+}
+
 func (points RequestedChanges) Summary() string {
 	if len(points) == 0 {
 		return ""
@@ -66,8 +75,9 @@ func (points RequestedChanges) Covers(live RequestedChanges) bool {
 		if p.ID == "" || p.ReviewID <= 0 || p.Point == "" || p.ReviewedHead == "" || p.Reviewer == "" {
 			return false
 		}
-		p.Done, p.Evidence = false, ""
-		if p != live[i] {
+		want := live[i]
+		p.Done, p.Evidence, p.Partial, want.Partial = false, "", false, false
+		if p != want {
 			return false
 		}
 	}
@@ -84,7 +94,7 @@ func requestedChangesSection(pr PullRequest) string {
 		quoted, _ := json.Marshal(p.Point)
 		fmt.Fprintf(&b, "  %s (%s, reviewed %s): %s\n", p.ID, p.Reviewer, p.ReviewedHead, quoted)
 	}
-	b.WriteString("Include \"requested_changes\" in the first report object, once per kick. Return one object per point: {\"id\":\"<id above>\",\"done\":true,\"evidence\":\"<file and line or test at this head, and what it proves>\"}. Use false for an outstanding point. Mark done only when the entire point is satisfied. For an outstanding point, explain what is missing and request changes in the review.\n")
+	b.WriteString("Include \"requested_changes\" in the first report object, once per kick. That object must carry head_sha, copied verbatim from above, even where other instructions let you leave it out: without it every point is recorded as outstanding. Return one object per point: {\"id\":\"<id above>\",\"done\":true,\"evidence\":\"<file and line or test at this head, and what it proves>\"}. Use false for an outstanding point. Mark done only when the entire point is satisfied. For an outstanding point, explain what is missing and request changes in the review.\n")
 	return b.String()
 }
 

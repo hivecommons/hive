@@ -37,7 +37,10 @@ func (pr PullRequest) HasOlderChangeRequest() bool {
 // A missing review, unknown permission or truncated read cannot authorize
 // dismissal. The planner may still check the points it can identify.
 func (c *Client) RequestedChanges(ctx context.Context, pr PullRequest) (review.RequestedChanges, error) {
-	points, _, err := c.requestedChanges(ctx, pr)
+	points, complete, err := c.requestedChanges(ctx, pr)
+	for i := range points {
+		points[i].Partial = !complete
+	}
 	return points, err
 }
 
@@ -73,10 +76,11 @@ func (c *Client) requestedChanges(ctx context.Context, pr PullRequest) (review.R
 	if err != nil || !all || len(commits) == 0 || commits[len(commits)-1].GetSHA() != pr.HeadSHA {
 		return nil, false, err
 	}
-	inline, err := c.requestedInlineComments(ctx, owner, repo, pr.Number)
+	inline, allInline, err := c.requestedInlineComments(ctx, owner, repo, pr.Number)
 	if err != nil {
 		return nil, false, err
 	}
+	complete = complete && allInline
 	var points review.RequestedChanges
 	for _, rv := range requests {
 		pushed := slices.ContainsFunc(commits, func(commit *gh.RepositoryCommit) bool {
@@ -109,20 +113,22 @@ func (c *Client) requestedChanges(ctx context.Context, pr PullRequest) (review.R
 	return points, complete, nil
 }
 
-func (c *Client) requestedInlineComments(ctx context.Context, owner, repo string, number int) ([]*gh.PullRequestComment, error) {
+// The page cap matches the commit listing. False means GitHub had more.
+func (c *Client) requestedInlineComments(ctx context.Context, owner, repo string, number int) ([]*gh.PullRequestComment, bool, error) {
 	opts := &gh.PullRequestListCommentsOptions{ListOptions: gh.ListOptions{PerPage: 100}}
 	var comments []*gh.PullRequestComment
-	for {
+	for range maxPRCommitPages {
 		batch, resp, err := c.client.PullRequests.ListComments(ctx, owner, repo, number, opts)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		comments = append(comments, batch...)
 		if resp == nil || resp.NextPage == 0 {
-			return comments, nil
+			return comments, true, nil
 		}
 		opts.Page = resp.NextPage
 	}
+	return comments, false, nil
 }
 
 var requestedListItem = regexp.MustCompile(`^(?:[-*+]|[0-9]+[.)])\s+`)
@@ -186,8 +192,12 @@ func (c *Client) DismissCheckedChangeRequests(ctx context.Context, pr PullReques
 		}
 	}
 	live, complete, err := c.requestedChanges(ctx, pr)
-	if err != nil || !complete {
+	if err != nil {
 		return err
+	}
+	if !complete {
+		c.logger.Info("Checked change request not dismissed: not every standing request could be read", "repo", pr.Repo, "pr", pr.Number, "head", pr.HeadSHA)
+		return nil
 	}
 	// A previous pass may have dismissed one review before another
 	// dismissal failed. Match every remaining review in full.

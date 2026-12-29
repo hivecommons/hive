@@ -187,6 +187,11 @@ func TestRequestedChangesOnTrackerRow(t *testing.T) {
 	if row.NeedsDecision || row.Outcome.Step != string(askpolicy.StepDismissStaleReview) {
 		t.Fatalf("trusted contributor: %+v", row)
 	}
+	resp.Items[0].RequestedChanges[0].Partial = true
+	server.stageTrackerApplyAskPolicy(resp)
+	if row.Outcome.Ask != string(askpolicy.AskPRHiveMayNotMerge) || !row.Outcome.Temporary {
+		t.Fatalf("a partial read must keep the re-review ask: %+v", row)
+	}
 	resp.Items[0].RequestedChanges[1].Done = false
 	server.stageTrackerApplyAskPolicy(resp)
 	if row.RequestedChanges != "1 of 2 requested changes done" || row.NeedsDecision || row.Outcome.Step != string(askpolicy.StepSendToFixLane) {

@@ -341,8 +341,8 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	f.ReviewFinished = review.State == reviewStateApproved || review.State == reviewStateHumanDecision
 	f.ChangesRequested = reviewAskedForChanges(review)
-	f.RequestedChangesChecked = it.RequestedChanges.AllDone()
-	if len(it.RequestedChanges) > 0 && !f.RequestedChangesChecked {
+	f.RequestedChangesChecked = it.RequestedChanges.Settled()
+	if len(it.RequestedChanges) > 0 && !it.RequestedChanges.AllDone() {
 		f.ChangesRequested = true
 	}
 	personRequest := len(it.ChangesRequestedBy) > 0 || (!it.reasonOnOtherHead && strings.TrimSpace(it.Reason) == stagelabels.LaneReasonHumanChangesRequested)

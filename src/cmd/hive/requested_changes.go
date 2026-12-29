@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"os"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
@@ -43,6 +45,9 @@ func dismissCheckedChangeRequests(ctx context.Context, cfg *config.Config, clien
 	}
 	artifact, err := review.LoadArtifact("")
 	if err != nil {
+		if logger != nil && !errors.Is(err, os.ErrNotExist) {
+			logger.Warn("Could not read the review verdicts; no checked change request is dismissed", "error", err)
+		}
 		return
 	}
 	for _, pr := range actionable.PRs.Items {
