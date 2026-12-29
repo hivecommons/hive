@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -53,6 +54,39 @@ func PersonClaimReleasedComment(login string, claimedAt time.Time) string {
 		strings.TrimPrefix(strings.TrimSpace(login), "@"), claimedAt.UTC().Format(personClaimReleasedTimeLayout))
 }
 
+// personClaimReleasedDraftMarker opens the hidden line of a release for idle
+// drafts; their numbers follow it, comma separated. The pre-create cover checks
+// (bin/gh-wrapper.sh, bin/hive-pr-cover-gh.sh) read it: such a draft is where
+// the next worker starts and does not refuse that worker's pull request.
+const personClaimReleasedDraftMarker = "<!-- hive:person-claim-released draft="
+
+// PersonClaimReleasedForDraftsComment is PersonClaimReleasedComment for a claim
+// that ended because its drafts were idle.
+func PersonClaimReleasedForDraftsComment(login string, claimedAt time.Time, drafts []int, idle time.Duration) string {
+	numbers, refs := make([]string, len(drafts)), make([]string, len(drafts))
+	for i, n := range drafts {
+		numbers[i], refs[i] = strconv.Itoa(n), "#"+strconv.Itoa(n)
+	}
+	what, them := "draft "+refs[0]+" had", "it"
+	if len(refs) > 1 {
+		what, them = "drafts "+strings.Join(refs, " and ")+" had", "them"
+	}
+	login = strings.TrimPrefix(strings.TrimSpace(login), "@")
+	return personClaimReleasedDraftMarker + strings.Join(numbers, ",") + " -->\n" + fmt.Sprintf("Released: %s held this issue since %s, and %s no push or comment from %s for %s. Another worker may take the issue and start from %s, on a branch and pull request of their own. Comment /claim to take it again.",
+		login, claimedAt.UTC().Format(personClaimReleasedTimeLayout), what, login, idleWords(idle), them)
+}
+
+// idleWords is a duration in whole minutes or hours.
+func idleWords(d time.Duration) string {
+	if d >= time.Hour && d%time.Hour == 0 {
+		if d == time.Hour {
+			return "1 hour"
+		}
+		return strconv.Itoa(int(d/time.Hour)) + " hours"
+	}
+	return strconv.Itoa(int(d/time.Minute)) + " minutes"
+}
+
 // WithdrawPersonClaim finishes, on the issue, the release of login's claim
 // taken at claimedAt: the cached human-claim verdicts are dropped, login's
 // SELF-assignment is removed (an assignment somebody else made is theirs to
@@ -61,6 +95,16 @@ func PersonClaimReleasedComment(login string, claimedAt time.Time) string {
 // or a pull request gets neither. The caller decides comment: it must be false
 // for a claim whose release was already announced.
 func (c *Client) WithdrawPersonClaim(ctx context.Context, repo string, number int, login string, claimedAt time.Time, comment bool) error {
+	notice := ""
+	if comment {
+		notice = PersonClaimReleasedComment(login, claimedAt)
+	}
+	return c.WithdrawPersonClaimNoting(ctx, repo, number, login, notice)
+}
+
+// WithdrawPersonClaimNoting is WithdrawPersonClaim with the notice to post, ""
+// for none. The notice carries one of the release markers.
+func (c *Client) WithdrawPersonClaimNoting(ctx context.Context, repo string, number int, login, notice string) error {
 	if c == nil || c.client == nil {
 		return ErrNoGitHubClient
 	}
@@ -95,9 +139,8 @@ func (c *Client) WithdrawPersonClaim(ctx context.Context, repo string, number in
 			}
 		}
 	}
-	if comment {
-		body := PersonClaimReleasedComment(login, claimedAt) // carries personClaimReleasedMarker
-		if cerr := c.CreateIssueCommentBudgeted(ctx, owner+"/"+name, number, body); cerr != nil && !errors.Is(cerr, ErrIssueCommentBudget) {
+	if notice != "" {
+		if cerr := c.CreateIssueCommentBudgeted(ctx, owner+"/"+name, number, notice); cerr != nil && !errors.Is(cerr, ErrIssueCommentBudget) {
 			errs = append(errs, cerr)
 		}
 	}

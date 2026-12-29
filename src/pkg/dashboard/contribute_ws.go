@@ -1834,6 +1834,9 @@ type ContributeWSHub struct {
 	// personClaimWithdraw overrides the forge half of a person's released
 	// claim (github.Client.WithdrawPersonClaim) in tests.
 	personClaimWithdraw func(ctx context.Context, repo string, number int, login string, claimedAt time.Time, comment bool) error
+	// idleDraftHook replaces readDraftActivity's GitHub reads of a claimant's
+	// draft pull request; a test hook.
+	idleDraftHook func(ctx context.Context, repo string, number int, login string, since time.Time) (draftActivity, error)
 	// workQuestions is what the hive asked quiet workers (work_question.go).
 	workQuestions workQuestionState
 

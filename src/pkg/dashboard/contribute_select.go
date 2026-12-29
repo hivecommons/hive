@@ -2655,6 +2655,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		chosen.targetBranch, chosen.labels, canPush, guide, hints)
 	if chosenDraft != nil {
 		prompt += unfinishedDraftPromptSection(chosen.repoFull, *chosenDraft)
+	} else if rel, released := h.claimsLedger().IdleDraftRelease(chosen.repoFull, chosen.number); released {
+		prompt += releasedDraftPromptSection(chosen.repoFull, chosen.number, rel)
 	}
 	if chosen.bundle != nil {
 		prompt += bundleTaskPromptSection(chosen.repoFull, chosen.number, *chosen.bundle)

@@ -18,6 +18,8 @@
 #     cannot be told from the worker's own change spanning two repositories;
 #   - an open pull request from this turn's own head branch in the issue's
 #     repository: gh answers a second create for the same branch itself;
+#   - a draft the hive's own comment on the issue released for being idle
+#     (hive:person-claim-released draft=N): it is where this turn starts;
 #   - a forge that cannot be read: the create goes ahead (fail open), because
 #     the hive already judged the claim and an outage must not stop every
 #     pull request.
@@ -45,8 +47,8 @@ COVER_NUMBER="${HIVE_PR_COVER_NUMBER:-}"
 
 # The open pull requests that close the issue, one per line:
 # <owner/repo> TAB <number> TAB <url> TAB <head branch>.
-COVER_QUERY='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){closedByPullRequestsReferences(first:20,includeClosedPrs:false){nodes{number url state headRefName repository{nameWithOwner}}}}}}'
-COVER_ROWS='.data.repository.issue.closedByPullRequestsReferences.nodes[]? | select(.state == "OPEN") | [.repository.nameWithOwner, (.number|tostring), .url, (.headRefName // "")] | @tsv'
+COVER_QUERY='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){closedByPullRequestsReferences(first:20,includeClosedPrs:false){nodes{number url state isDraft headRefName repository{nameWithOwner}}}comments(last:100){nodes{body}}}}}'
+COVER_ROWS='.data.repository.issue | [.comments.nodes[]?.body | capture("hive:person-claim-released draft=(?<n>[0-9,]+)")? | .n | split(",")[]] as $released | .closedByPullRequestsReferences.nodes[]? | select(.state == "OPEN") | select((.isDraft == true and (.number | tostring | IN($released[]))) | not) | [.repository.nameWithOwner, (.number|tostring), .url, (.headRefName // "")] | @tsv'
 
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 

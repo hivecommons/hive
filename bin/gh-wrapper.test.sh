@@ -1118,6 +1118,27 @@ else
   _body_fail "the cover refusal names the pull request and the verdict to report" "stderr: $(cat "${CAPTURE_DIR}/stderr")"
 fi
 
+# A draft the hive's comment on the issue released for being idle is where the
+# task starts (hivecommons/hive#28005): it is no cover. Every other open pull
+# request still is. Both scripts carry the same filter.
+_cover_doc() { # $1: a comment on the issue
+  jq -n --arg c "$1" '{data:{repository:{issue:{comments:{nodes:[{body:"hello"},{body:$c}]},closedByPullRequestsReferences:{nodes:[
+    {number:81,url:"u81",state:"OPEN",isDraft:true,headRefName:"a",repository:{nameWithOwner:"o/r"}},
+    {number:82,url:"u82",state:"OPEN",isDraft:false,headRefName:"b",repository:{nameWithOwner:"o/r"}},
+    {number:83,url:"u83",state:"OPEN",isDraft:true,headRefName:"c",repository:{nameWithOwner:"o/r"}}]}}}}}'
+}
+for cover_script in gh-wrapper.sh hive-pr-cover-gh.sh; do
+  cover_filter="$(sed -n "s/^_\{0,1\}\(PR_\)\{0,1\}COVER_ROWS='\(.*\)'\$/\2/p" "$(dirname "${BASH_SOURCE[0]}")/${cover_script}")"
+  released="$(_cover_doc '<!-- hive:person-claim-released draft=81,82 -->' | jq -r "$cover_filter" 2>&1 | cut -f2 | paste -sd, -)"
+  untouched="$(_cover_doc 'nothing was released' | jq -r "$cover_filter" 2>&1 | cut -f2 | paste -sd, -)"
+  if [[ "$released" == "82,83" && "$untouched" == "81,82,83" ]]; then
+    echo "PASS: ${cover_script}: only a released draft is no cover"
+    PASSED=$((PASSED + 1))
+  else
+    _body_fail "${cover_script}: only a released draft is no cover" "released: ${released}; untouched: ${untouched}"
+  fi
+done
+
 # With no --repo the create targets the clone's repository, the task's.
 _capture_run /dev/null pr create --title 'Fix' --body 'Fixes #7'
 _expect_refused "pr create with no --repo is judged by the task issue's cover" \
