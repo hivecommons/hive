@@ -154,16 +154,24 @@ closed set: `rerun-ci`, `rebase`, `ask-author`, `send-to-fix-lane`, `adopt`,
 
 ### One CI failure on several pull requests
 
-When the same check is red on several open pull requests of a repository at
-once (three by default, `limits.shared_ci_failure_min_prs`), that is one
-problem, not one stuck row each. A pull request whose every red check is such
-a check waits: "waiting for the CI fix", naming the check — and, once the
-failure is tracked, the `[shared-ci]` tracker and its fix pull request
-("build (#12, fix in #15)"). It is not sent to a
-fix lane, it never counts as stuck and it never asks. A pull request that also
-has a red check of its own is still its own to fix. The window is the open
-pull requests as they stand: a head that goes green or is pushed leaves the
-count at once. The signature of a failure is the check's name.
+The hive counts open pull requests in each repository by failing check and
+error signature. Each group must reach the threshold on its own (three by
+default, `limits.shared_ci_failure_min_prs`). If two pull requests fail
+`test` with one error and a third fails `test` with another, neither group
+reaches three.
+
+The signature is the check's first failure message in the annotations,
+lower-cased and with each run of digits replaced by `#`. A pull request with
+no readable error counts with the check's largest group. If none has a
+readable error, the hive counts by check name alone. A head that goes green
+or is pushed leaves the count at once.
+
+When every red check on a pull request has a shared failure, the row reads
+"waiting for the CI fix" and names the check. Once the failure is tracked, it
+also names the `[shared-ci]` tracker and its fix pull request ("build (#12,
+fix in #15)"). The hive skips the fix lane,
+the stuck count and any ask for that pull request. A pull request with a red
+check of its own still needs a fix.
 
 A check red on the base branch counts the same way with a single pull
 request: the base itself proves the failure is shared, so the hive files one
@@ -318,7 +326,7 @@ All under `decisions.one_rule` in `hive.yaml`. Unset, each has its default.
 | `limits.rebase` | `2` | Branch updates per head. |
 | `limits.fix_rounds` | `3` | Times one pull request is sent to the fix lane. |
 | `limits.redispatch` | `2` | Times one issue is offered to a worker again. |
-| `limits.shared_ci_failure_min_prs` | `3` | Open pull requests that must fail the same check before it is one shared failure the hive waits on. |
+| `limits.shared_ci_failure_min_prs` | `3` | Minimum open pull requests in one repository that must fail the same check with the same error signature for the hive to wait on a shared fix. Unread errors count with the check's largest group. |
 | `limits.blocker_wait` | `336h` | How long an item waits on a blocker before the dependency is re-checked. |
 | `limits.outside_event_wait` | `1440h` | The same for an event outside the tracker. |
 
