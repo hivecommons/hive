@@ -58,7 +58,7 @@ func TestCreditRepairTaskGoesToTheBranchOwner(t *testing.T) {
 		{name: "the author's own relay", author: "reader", access: fixAccessAllowed, offered: true, rewrite: true, want: ownCommand, not: lentCommand},
 		{name: "a hive PR, own login", author: creditRepairBot, access: fixAccessAllowed, offered: true, rewrite: true, want: ownCommand, not: lentCommand},
 		{name: "a hive PR, lent key", author: creditRepairBot, access: fixAccessDenied, caps: []string{capFixLentRewrite}, offered: true, rewrite: true, want: lentCommand, not: ownCommand},
-		{name: "a hive PR, lent key, older relay", author: creditRepairBot, access: fixAccessDenied, offered: true, want: "push nothing for it", not: "--drop-ai-credit"},
+		{name: "a hive PR, lent key, older relay", author: creditRepairBot, access: fixAccessDenied, offered: true, want: "Push nothing for it", not: "--drop-ai-credit"},
 		{name: "the author's own relay, lent key, older relay", author: "reader", access: fixAccessDenied, offered: true, want: "This branch is yours, but this relay cannot rewrite it", not: "That is not you"},
 		{name: "another contributor's PR", author: "alice", access: fixAccessAllowed},
 		{name: "another contributor's PR, lent key", author: "alice", access: fixAccessDenied, caps: []string{capFixLentRewrite}},
