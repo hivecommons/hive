@@ -147,7 +147,6 @@ function page(opts = {}) {
   api.$ = id => document.getElementById(id);
   api.shown = () => document.querySelectorAll('#hive-dashboard-root > [data-dashboard-section]').filter(s => !s.hidden).map(s => s.id);
   api.menu = () => document.querySelectorAll('.oc-nav-item[data-section]').filter(a => !a.hidden && !a.classList.contains('one-nav-off') && !a.classList.contains('xp-nav-hidden')).map(a => a.getAttribute('data-section'));
-  api.tiles = () => document.querySelectorAll('#one-overview-tiles .one-tile').map(b => b.getAttribute('data-arg0'));
   // Run the scheduler until it has nothing left that may run.
   api.work = async () => { for (let i = 0; i < 60; i++) { const fn = log.idle.shift(); if (fn) fn(); await settle(); } };
   return api;
@@ -202,7 +201,7 @@ test('a section the viewer\'s level hides is not reachable by any way (hivecommo
   p.navigate('audit-section');
   assert.deepEqual(p.shown(), ['overview-section'], 'a click from somewhere else on the page');
   assert.match(p.log.toasts.at(-1).text, /does not show Audit log/);
-  assert.ok(!p.menu().includes('audit-section') && !p.tiles().includes('audit-section'), 'no menu entry and no tile');
+  assert.ok(!p.menu().includes('audit-section'), 'no menu entry');
   p.history.follow('#section-audit-section');
   assert.deepEqual(p.shown(), ['overview-section']);
 });
@@ -392,24 +391,76 @@ test('the page\'s own hiding of a section is kept apart from this layout\'s', as
   assert.equal(p.$('one-section-note').hidden, true);
 });
 
-test('Overview: the health line, what waits, and a tile per section with numbers the page has', async () => {
+// ---- the line that stands in for a section (hivecommons/hive#28178) -----
+// Throughput is hidden in the page until its first good answer. mode: what the loader does.
+const throughput = async load => {
+  const p = await open({ at: '#section-inbox-section' });
+  const sec = p.$('pr-throughput-section'), note = p.$('one-section-note');
+  p.ready();
+  p.schedule('pr-throughput', () => load(() => { sec.hidden = false; })).catch(() => {});
+  p.navigate('pr-throughput-section');
+  const line = () => (note.hidden ? '' : note.textContent);
+  return { p, sec, note, line, capReached: async () => { p.log.timers.filter(x => x.fn && x.ms === 10000).forEach(x => x.fn()); await settle(); } };
+};
+test('a slow section says Loading for as long as it takes, and the line goes when the content comes', async () => {
+  let answer;
+  const q = await throughput(draw => new Promise(ok => { answer = () => { draw(); ok(); }; }));
+  assert.equal(q.line(), 'Loading Throughput…', 'before its loader has started');
+  await q.p.work();
+  await q.capReached();
+  assert.equal(q.line(), 'Loading Throughput…', 'after the placeholder bars gave up');
+  answer(); await settle();
+  assert.equal(q.sec.hidden, false);
+  assert.equal(q.line(), '');
+});
+test('content that is there never has the line beside it', async () => {
+  const q = await throughput(draw => draw());
+  await q.p.work();
+  assert.equal(q.line(), '');
+  // Also between the moment the section shows itself and the next redraw of the line, and wherever a skin put it.
+  const css = q.p.$('hive-one-section-style').textContent;
+  assert.match(css, /#hive-dashboard-root:has\(>#pr-throughput-section:not\(\[hidden\],\[style\*="display: none"\]\)\)>\.one-section-note\{display:none;\}/);
+  assert.match(css, /#pr-throughput-section\[hidden\]\{display:none !important;\}/);
+});
+test('an answer that failed or was set aside is still loading; loaded with nothing is empty', async () => {
+  for (const [what, load] of [['set aside', () => false], ['threw', () => { throw new Error('x'); }]]) {
+    const q = await throughput(load);
+    await q.p.work();
+    assert.equal(q.line(), 'Loading Throughput…', what);
+    q.p.navigate('inbox-section'); q.p.navigate('pr-throughput-section');
+    assert.equal(q.line(), 'Loading Throughput…', what + ', opened again');
+  }
+  const q = await throughput(() => undefined);
+  await q.p.work();
+  assert.equal(q.line(), 'Throughput has nothing to show yet.');
+  q.sec.hidden = false; await settle();
+  assert.equal(q.line(), '', 'and goes when something comes later');
+});
+test('the Throughput loader says when it has no answer to draw', async () => {
+  const run = async (fetch, hold) => {
+    let drawn = 0;
+    const load = new Function('fetch', 'dashboardWarmupHoldPoll', 'draw', `let prtHours = 24, prtRepo = '', prtRole = '', prtLast; function fetchEvidenceSummary() {} function fetchBuzzsawPanel() {} function prtAnswerSize() { return 1; }
+      function renderPRThroughput() { draw(); } async ${fnSrc(js('throughput.js'), 'fetchPRThroughput')} return fetchPRThroughput;`)(fetch, () => hold, () => { drawn++; });
+    return [await load(), drawn];
+  };
+  const ok = async () => ({ ok: true, json: async () => ({}) });
+  assert.deepEqual(await run(ok, false), [undefined, 1]);
+  assert.deepEqual(await run(ok, true), [false, 0], 'the hive is still starting');
+  assert.deepEqual(await run(async () => ({ ok: false }), false), [false, 0]);
+  assert.deepEqual(await run(async () => { throw new Error('offline'); }, false), [false, 0]);
+});
+
+test('Overview: the health line and what waits, and no grid of sections', async () => {
   const p = await open();
   p.tracker = { health: { moving: 4, waiting_for_you: 1, stuck: 2 }, your_turn: { count: 7, items: Array.from({ length: 7 }, (_, i) => ({ repo: 'o/hive', number: i + 1, kind: 'triage' })) }, items: [{ repo: 'o/hive', number: 1, url: 'https://github.com/o/hive/issues/1', simple: { stage: 'Review' } }, { repo: 'o/hive', number: 2, simple: { stage: 'CI' } }] };
-  const badge = p.$('inbox-sidebar-badge'); badge.hidden = false; badge.textContent = '3';
   p.overview();
   assert.match(p.$('one-overview-health').textContent, /4 moving1 waiting for you0 waiting on something else2 stuck/);
   assert.equal(p.document.querySelectorAll('#one-overview-waiting li').length, 5, 'no long lists');
   assert.match(p.$('one-overview-waiting').textContent, /Show all 7/);
   assert.equal(p.document.querySelector('#one-overview-waiting a').getAttribute('href'), 'https://github.com/o/hive/issues/1');
-  const fact = id => p.document.querySelector('[data-one-fact="' + id + '"]').textContent;
-  assert.equal(fact('activity-monitor-section'), '4 moving · 1 waiting for you · 2 stuck');
-  assert.equal(fact('review-queue-section'), '1 in review');
-  assert.equal(fact('inbox-section'), '3 to triage');
-  assert.equal(fact('faq-section'), '');
-  const tile = p.document.querySelector('.one-tile[data-arg0="inbox-section"]');
-  badge.textContent = '4'; p.overview();
-  assert.equal(p.document.querySelector('.one-tile[data-arg0="inbox-section"]'), tile, 'a new count changes the text, not the tile');
-  assert.equal(fact('inbox-section'), '4 to triage');
+  // The left menu has the sections and their counts: no second list of them here (hivecommons/hive#28178).
+  assert.equal(p.document.querySelectorAll('#one-overview nav, #one-overview [data-action="ocNavigate"], .one-tile, .one-tiles').length, 0);
+  assert.doesNotMatch(p.$('one-overview').textContent, /Sections/);
   p.health('stuck');
   assert.deepEqual(p.shown(), ['activity-monitor-section']);
   assert.deepEqual(p.log.ran.slice(-1), ['filter:health=stuck']);
@@ -532,13 +583,12 @@ function checkSkin(p, layout, label) {
   }
   pins.forEach(id => { if (p.document.querySelector('.oc-nav-item[data-section="' + id + '"]') && !p.document.querySelector('.oc-nav-item[data-section="' + id + '"]').hidden) assert.ok(pages.includes(id), label + ': pinned ' + id); });
   p.navigate(neverHide); p.overview();
-  assert.deepEqual(p.tiles(), pages.filter(id => id !== neverHide), label + ': a tile per section, in the skin\'s order');
   const order = (layout.order || []).filter(id => pages.includes(id));
   assert.deepEqual(pages.filter(id => order.includes(id)), order, label + ': the order is the skin\'s');
   // A section that is on screen has no column of the skin's grid.
   assert.match(css, /\[data-one-section\] #hive-dashboard-root > \[data-dashboard-section\] \{ grid-column: auto; grid-row: auto; \}/);
 }
-test('a skin that hides one section, brings one in and re-orders: menu, tiles and routing follow it', async () => {
+test('a skin that hides one section, brings one in and re-orders: menu and routing follow it', async () => {
   const p = await open({ at: '#section-inbox-section', visible: ALL.filter(id => id !== 'audit-section') });
   assert.ok(!p.pages().includes('audit-section') && !p.pages().includes('approvals-section'));
   p.$('approvals-section').style.display = '';
@@ -561,12 +611,6 @@ test('a change of skin keeps the section on screen when the new skin has it', as
   applySkin(p, fixture, 'desktop'); await settle();
   assert.deepEqual(p.shown(), ['overview-section']);
   assert.match(p.log.toasts.at(-1).text, /This skin does not show Inbox/);
-});
-test('a renamed menu entry names the tile', async () => {
-  const p = await open();
-  p.document.querySelector('.oc-nav-item[data-section="inbox-section"] .oc-nav-text').textContent = 'Post';
-  p.overview();
-  assert.match(p.document.querySelector('.one-tile[data-arg0="inbox-section"]').textContent, /Post/);
 });
 test('every shipped skin, on every device', { skip: shipped.length ? false : 'run through TestOneSectionLayout, which compiles the skins' }, async () => {
   const done = new Set(); // many skins share a layout, and most devices of a skin do
