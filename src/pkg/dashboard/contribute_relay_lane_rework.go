@@ -172,17 +172,45 @@ func (h *ContributeWSHub) laneReworkRole(c *ContributorConnection) string {
 	if c == nil || c.profile == nil || !relaySupportsFixPR(c) {
 		return ""
 	}
-	role := normalizeAgentRole(c.role)
+	// Copied under c.mu, which a live role assignment writes them under; the
+	// gate below takes it itself.
+	c.mu.Lock()
+	role, clankerAgent := normalizeAgentRole(c.role), c.clankerAgent
+	c.mu.Unlock()
 	if role == "" {
 		return ""
 	}
-	if ok, _ := h.roleClaimAllowedForRunner(c, role, c.clankerAgent); !ok {
+	if ok, _ := h.roleClaimAllowedForRunner(c, role, clankerAgent); !ok {
 		return ""
 	}
 	if resolveClankerLane(h.server.deps.Config, role).Kind != clankerLaneIssues {
 		return ""
 	}
 	return role
+}
+
+// laneReworkTakers is how many connected relays the hive can hand lane rework
+// to: the same gate selectLaneReworkTask applies per relay, counted over the
+// live connections. The relay hand-out must be on for any to count.
+func (h *ContributeWSHub) laneReworkTakers() int {
+	if h == nil || !h.relayLaneReworkEnabled() {
+		return 0
+	}
+	h.mu.RLock()
+	conns := make([]*ContributorConnection, 0, len(h.connections))
+	for _, c := range h.connections {
+		conns = append(conns, c)
+	}
+	h.mu.RUnlock()
+	// Classified outside the hub lock: laneReworkRole asks the claim gates,
+	// which take their own.
+	n := 0
+	for _, c := range conns {
+		if h.laneReworkRole(c) != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // selectLaneReworkTask hands c one lane rework row as a fix-pr task, or

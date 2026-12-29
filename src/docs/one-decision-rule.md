@@ -355,7 +355,10 @@ A time the hive names is a promise it keeps or restates in the pass in which
 the time passes, and overdue is never a resting state: a step whose time has
 passed either runs — a takeover past its deadline reads that the hive takes it
 over on its next sweep, a bot's or in-flight recheck restates its time in the
-pass that reads it — or the row is stuck with the reason no worker can take it.
+pass that reads it, an offer past its limit is handed out first so the next
+worker that frees up takes it — or the row is stuck with the reason no worker
+can take it, which an offer past its limit that no relay can be handed reads
+as (a lane worker that polls the lane can still take it).
 No row shows a time already past as a promise; a row that would is counted
 (`wait-deadline-in-the-past`, expected to be zero), and the one wait that may
 show a past time is the hive's own close of a replaced pull request, whose
@@ -370,7 +373,8 @@ takeover clock; no takeover runs by itself on a person's own draft, or on one
 under an owner's or authorized user's login, so its row names no time (except
 where the repository opted into the person takeover timer). A hive draft that
 the lane will offer to no worker again on this head reads "stuck", with the
-lane's reason.
+lane's reason; so does a row on offer past its limit that no relay can be
+handed, with that reason.
 
 The hive withholds the decision and its buttons when it cannot refresh a fact
 within its [age limit](dashboard-sections/activity-monitor.md#payload-freshness-and-stage-engine-reference).
