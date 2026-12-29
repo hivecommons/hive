@@ -336,11 +336,14 @@ contributor's pull request does.
 
 The hive withholds the decision and its buttons when it cannot refresh a fact
 within its [age limit](dashboard-sections/activity-monitor.md#payload-freshness-and-stage-engine-reference).
-After a restart, a restored row reads "checking" until the hive verifies it
-and all the facts it relies on are within their limits. If the merge ledger
-records a merge newer than the last reading of the pull request, the hive
-drops that row on the first check. A later webhook confirming a reopen keeps
-the row ([#27710](https://github.com/hivecommons/hive/issues/27710)).
+After a restart, a row the hive has not read again shows the stage it was at
+and offers no decision, and the one line above the table says the hive
+restarted and is reading the board again, until the first listing has read
+the row and all the facts it relies on are within their limits. If the merge
+ledger records a merge newer than the last reading of the pull request, the
+hive drops that row on the first check. A later webhook confirming a reopen
+keeps the row ([#27710](https://github.com/hivecommons/hive/issues/27710),
+[#27873](https://github.com/hivecommons/hive/issues/27873)).
 
 ## What a person can do to a row
 
