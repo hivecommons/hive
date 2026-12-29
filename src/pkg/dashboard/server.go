@@ -255,7 +255,8 @@ type Server struct {
 	// rerouteCandidates overrides the contribute hub as the tracker's
 	// online-clanker source for the Reroute submenu; tests only.
 	rerouteCandidates func(author string) []RerouteCandidate
-	// mergeAttempts overrides the registry for "Merging" rows in tests (stage_tracker_merge_gate.go).
+	// mergeAttempts overrides the process-wide merge-attempt registry for
+	// the tracker's "Merging" rows (stage_tracker_merge_gate.go); tests only.
 	mergeAttempts func() []github.MergeAttempt
 	// stageTrackerCache is the last /api/stage-tracker payload, served until its TTL lapses (stage_tracker_build.go).
 	stageTrackerCache   stageTrackerCache
