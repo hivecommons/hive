@@ -1,1 +1,0 @@
-- Reviewers get a pull request within seconds of it being opened, pushed to or marked ready, once its checks are green: the review queue applies the webhook re-reads instead of waiting for the next full listing. A pull request whose verdicts are all on file is no longer handed to another reviewer (hivecommons/hive#28079).

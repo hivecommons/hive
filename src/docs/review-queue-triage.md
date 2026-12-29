@@ -115,7 +115,12 @@ Where it shows up:
   pending until the next enumeration, and a reason line says `head <sha> from
   a push the stage engine recorded after the snapshot (snapshot <age> old)`.
   `snapshot_at` and `head_known_at` (the snapshot's time, or the push's for a
-  re-headed row) say how old the row's evidence is.
+  re-headed row) say how old the row's evidence is. A row a webhook delivery
+  has re-read since the snapshot is fresher than they say: its head, labels
+  and state are the re-read's. A re-read of the same head keeps the
+  snapshot's check results — a re-read is one GET and knows nothing about
+  checks — while a head the re-read re-headed or first listed has its checks
+  asked for once.
   A contributor PR detected as superseded by the sweep
   ([operator-reference.md](operator-reference.md)) also carries a
   `superseded` object (merged PR) and a `superseded: ...` reason, read from
