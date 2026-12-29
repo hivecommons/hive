@@ -10938,6 +10938,9 @@ function preemptedTaskLabel(task) {
   return `${sanitizeHubText(task.repo)}#${task.number}`;
 }
 
+// preemptingFixProgressFrame is the task_progress for a fix preempting the
+// primary. It names the fix's own task: the primary's reports do not cover it,
+// and after a reconnect only this frame tells the hub about it (#27941).
 function preemptingFixProgressFrame(task) {
   return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working' };
 }
