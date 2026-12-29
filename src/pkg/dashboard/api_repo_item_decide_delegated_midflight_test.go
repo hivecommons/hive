@@ -156,12 +156,15 @@ func TestDelegatedDecisionAllPRsSkipsMidFlight(t *testing.T) {
 }
 
 // A PR whose review state cannot be read at all (no tracker body served, the
-// PR not in a built tracker) is not decided on: the guard fails closed.
+// PR not in a built tracker) is not decided on: the guard fails closed. The
+// built rows must go too (stageTrackerCache.items): the row readers consult
+// them, not the served body, so a body-only reset would leave the settled row
+// newDelegatedServer seeds and read as a settled review.
 func TestDelegatedDecisionUnreadableReviewStateFailsClosed(t *testing.T) {
 	mock := &repoItemDecisionMock{}
 	srv := newDelegatedServer(t, mock)
 	srv.stageTrackerCacheMu.Lock()
-	srv.stageTrackerCache.body = nil
+	srv.stageTrackerCache.body, srv.stageTrackerCache.items = nil, nil
 	srv.stageTrackerCacheMu.Unlock()
 	w := postDelegated(t, srv, 8, "writer", `{"type":"pr"}`, nil)
 	assertMidFlightNoEffect(t, mock, decodeDelegatedJob(t, w), "review state not yet loaded")
