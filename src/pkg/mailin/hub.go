@@ -196,6 +196,8 @@ func (h *HubClient) Deliver(ctx context.Context, d wire.Delivery) error {
 type HostSet struct {
 	hosts  atomic.Pointer[map[string]struct{}]
 	loaded atomic.Bool
+	// Metrics counts Refresh's outcomes; nil counts nothing.
+	Metrics *Metrics
 }
 
 // Set replaces the set.
@@ -247,9 +249,11 @@ func (s *HostSet) Refresh(ctx context.Context, f HostFetcher, interval time.Dura
 		hosts, err := f.FetchHosts(fctx)
 		if err != nil {
 			log.Warn("hive-mx: host list refresh failed, keeping the last list", "err", err, "hosts", s.Len())
+			s.Metrics.hostRefresh(err, 0)
 			return
 		}
 		s.Set(hosts)
+		s.Metrics.hostRefresh(nil, s.Len())
 	}
 	load()
 	t := time.NewTicker(interval)

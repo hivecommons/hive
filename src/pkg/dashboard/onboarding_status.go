@@ -137,6 +137,9 @@ type OnboardingStatus struct {
 	// does not.
 	DescriptionMissing bool `json:"description_missing,omitempty"`
 	PublicHive         bool `json:"public_hive,omitempty"`
+	// DescriptionReminderDismissed is the caller's own: set by GET
+	// /api/onboarding/status only, never on the copy every viewer shares.
+	DescriptionReminderDismissed bool `json:"description_reminder_dismissed,omitempty"`
 }
 
 // onboardingStatusFor derives the required getting-started steps from a
@@ -632,7 +635,9 @@ func (s *Server) handleOnboardingStatus(w http.ResponseWriter, r *http.Request) 
 	} else {
 		out = onboardingStatusFor(s.status, cfg)
 	}
+	mine := *out
 	s.statusMu.RUnlock()
+	mine.DescriptionReminderDismissed = s.noticeDismissed(r, noticeHiveDescription)
 	w.Header().Set("Cache-Control", "no-store")
-	jsonResponse(w, out)
+	jsonResponse(w, &mine)
 }

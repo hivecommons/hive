@@ -36,13 +36,13 @@ func newWatchdogTestManager(t *testing.T, backends map[string]string) (*Manager,
 	termSeams(m).captureVisiblePane = func(a *AgentProcess) string { return panes[a.Name] }
 
 	origExists := tmuxSessionExists
-	tmuxSessionExists = func(_ *Manager, _ *AgentProcess) bool { return true }
+	tmuxSessionExists = func(_ *Manager, _ *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 	// Observe's bounded probe defers to whatever tmuxSessionExists is faked to
 	// at call time, so tests keep scripting the session through one seam.
 	origProbe := tmuxSessionProbe
 	tmuxSessionProbe = func(_ context.Context, m *Manager, a *AgentProcess) (bool, error) {
-		return tmuxSessionExists(m, a), nil
+		return tmuxSessionExists(m, a)
 	}
 	t.Cleanup(func() { tmuxSessionProbe = origProbe })
 
@@ -159,7 +159,7 @@ func TestWatchdogObserveClassificationPerBackend(t *testing.T) {
 func TestWatchdogObserveMissingSession(t *testing.T) {
 	m, panes := newWatchdogTestManager(t, map[string]string{"a1": "claude"})
 	(*panes)["a1"] = "❯"
-	tmuxSessionExists = func(_ *Manager, _ *AgentProcess) bool { return false }
+	tmuxSessionExists = func(_ *Manager, _ *AgentProcess) (bool, error) { return false, nil }
 
 	obs, err := WatchdogFleet{M: m}.Observe("a1")
 	if err != nil {
@@ -360,7 +360,7 @@ func TestDeadSessionRecoveryOwnershipTransfer(t *testing.T) {
 		m, _ := newWatchdogTestManager(t, map[string]string{"a1": "claude"})
 		// The session is gone: the crash loop's missing-session branch.
 		orig := tmuxSessionExists
-		tmuxSessionExists = func(_ *Manager, _ *AgentProcess) bool { return false }
+		tmuxSessionExists = func(_ *Manager, _ *AgentProcess) (bool, error) { return false, nil }
 		t.Cleanup(func() { tmuxSessionExists = orig })
 		started := time.Now().Add(-time.Hour)
 		m.agents["a1"].StartedAt = &started

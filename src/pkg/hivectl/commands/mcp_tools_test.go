@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/hivecommons/hive/pkg/hivectl"
 )
 
 // confirmRelayMCP calls an mcpConfirm tool twice: once for the preview and
@@ -157,6 +159,36 @@ func TestMCPStartsAndStopsRelays(t *testing.T) {
 		}
 	})
 	f.wantRunning(t)
+}
+
+// The relay_start preview names the copies a confirmed call would put back to
+// work, and only those: a drain a person asked for is never cancelled (#28143).
+func TestMCPRelayStartPreviewNamesTheCopiesItResumes(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	f := newFakeRelays(t, h.dir)
+	client := connectRelayMCP(t)
+
+	f.add(t, "acme-opus", false)
+	f.add(t, "acme-opus.2", true)
+	f.running["acme-opus.2"].State, f.running["acme-opus.2"].Reason = hivectl.RelayStateDraining, "drain_requested"
+	f.running["acme-opus.2"].DrainRequestedBy = hivectl.RelayDrainByStartCount
+	f.add(t, "acme-opus.3", true)
+	f.running["acme-opus.3"].State, f.running["acme-opus.3"].Reason = hivectl.RelayStateDraining, "drain_requested"
+
+	preview, isError := callRelayMCP(t, client, "relay_start", map[string]any{"name": "acme-opus", "count": 3})
+	if isError {
+		t.Fatalf("relay_start preview = %q", preview)
+	}
+	var first struct {
+		Resumes []string `json:"resumes"`
+	}
+	if err := json.Unmarshal([]byte(preview), &first); err != nil {
+		t.Fatalf("preview = %q: %v", preview, err)
+	}
+	if len(first.Resumes) != 1 || first.Resumes[0] != "acme-opus.2" {
+		t.Fatalf("resumes = %v, want only acme-opus.2, the copy an earlier count drained", first.Resumes)
+	}
 }
 
 func TestMCPConfirmCodeWorksOnceForItsOwnInputs(t *testing.T) {

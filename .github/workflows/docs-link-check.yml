@@ -54,6 +54,8 @@ on:
       - 'src/scripts/check-security-docs-rot.sh'
       - 'src/scripts/check-api-reference-citations.sh'
       - 'src/scripts/test-check-api-reference-citations.sh'
+      - '.github/scripts/docs-line-breaks.py'
+      - '.github/scripts/test-docs-line-breaks.py'
       - 'src/scripts/check-roadmap-lines.sh'
       - 'src/scripts/test-check-roadmap-lines.sh'
       - '.github/release-lines.yml'
@@ -82,6 +84,8 @@ on:
       - 'src/scripts/check-security-docs-rot.sh'
       - 'src/scripts/check-api-reference-citations.sh'
       - 'src/scripts/test-check-api-reference-citations.sh'
+      - '.github/scripts/docs-line-breaks.py'
+      - '.github/scripts/test-docs-line-breaks.py'
       - 'src/scripts/check-roadmap-lines.sh'
       - 'src/scripts/test-check-roadmap-lines.sh'
       - '.github/release-lines.yml'
@@ -129,6 +133,14 @@ jobs:
 
       - name: Check src/docs file:line citations
         run: python3 src/scripts/check-docs-citations.py src/docs
+
+      # The pages most pull requests edit at once keep one sentence per line,
+      # so edits of different sentences merge (hivecommons/hive#28177).
+      - name: Self-test the docs line-break tool
+        run: python3 .github/scripts/test-docs-line-breaks.py
+
+      - name: Check the most-edited docs pages for paragraph-long lines
+        run: python3 .github/scripts/docs-line-breaks.py --check
 
       # The sidebar and Settings tables in the dashboard UI map are generated
       # from the dashboard source so their labels match the screen (#19182).

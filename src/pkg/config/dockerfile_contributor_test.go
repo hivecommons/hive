@@ -276,6 +276,62 @@ func aptInstallsPackage(dockerfile, pkg string) bool {
 	return false
 }
 
+// dockerfileRun returns the RUN instruction (continuation lines included) that
+// contains marker.
+func dockerfileRun(t *testing.T, dockerfile, marker string) string {
+	t.Helper()
+	for _, chunk := range strings.Split(dockerfile, "\nRUN ")[1:] {
+		lines := strings.Split(chunk, "\n")
+		end := 0
+		for end < len(lines)-1 && strings.HasSuffix(lines[end], `\`) {
+			end++
+		}
+		if run := strings.Join(lines[:end+1], "\n"); strings.Contains(run, marker) {
+			return run
+		}
+	}
+	t.Fatalf("Dockerfile.contributor has no RUN containing %q", marker)
+	return ""
+}
+
+// hivecommons/hive#26172: a new release of a CLI re-downloads its layer and
+// every layer after it, so the frequently bumped ones sit after the large
+// stable ones and only the relay scripts follow them.
+func TestContributorDockerfileOrdersLayersForDeltaPull(t *testing.T) {
+	dockerfile := readContributorDockerfile(t)
+	previous := -1
+	for _, marker := range []string{
+		"\nARG CLINE_VERSION=",
+		"\nARG CODEX_VERSION=",
+		"\nARG CLAUDE_CODE_VERSION=",
+		"\nCOPY bin/contributor-agent.sh ",
+	} {
+		i := strings.Index(dockerfile, marker)
+		if i <= previous {
+			t.Fatalf("Dockerfile.contributor: %q is missing or out of layer order", strings.TrimSpace(marker))
+		}
+		previous = i
+	}
+}
+
+// A later layer cannot reclaim what an earlier one stored, so each cleanup has
+// to happen in the RUN that writes the files (hivecommons/hive#26172).
+func TestContributorDockerfileRemovesDeadWeightInTheSameLayer(t *testing.T) {
+	dockerfile := readContributorDockerfile(t)
+	for marker, wants := range map[string][]string{
+		"@github/copilot@":    {"install-copilot-exec-shim.sh \"$(npm root -g)\"", "rm -rf /root/.cache"},
+		"@kilocode/cli@":      {`rm -rf "$kilo_pkgs/cli-linux-x64"`, "kilo --version"},
+		"/opt/hive/cline; do": {"npm cache clean --force"},
+	} {
+		run := dockerfileRun(t, dockerfile, marker)
+		for _, want := range wants {
+			if !strings.Contains(run, want) {
+				t.Errorf("RUN installing %q missing %q", marker, want)
+			}
+		}
+	}
+}
+
 // The Copilot CLI is pinned via COPILOT_VERSION and installed globally, which
 // the non-root runtime user cannot write; its default auto-update would only
 // print an EACCES error in the pane (#21859).

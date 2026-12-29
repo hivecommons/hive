@@ -3,10 +3,11 @@
 Use this page to finish the maintainer half of the v6 readiness bar after the
 conformance suites have already proved the shared guard invariant. Each
 exercise needs one live hive on the `v6` branch, a real operator account, and
-links or screenshots that are posted as an evidence comment and linked from
-that surface's live row. For the round-trips waived at the 2026-11-14 epic
-close, that comment goes on the catch-up tracker
-[#28064](https://github.com/hivecommons/hive/issues/28064): the epic
+links or screenshots that are posted as an evidence comment on
+[#28064](https://github.com/hivecommons/hive/issues/28064) and linked from that
+surface's row in the [live-exercise table](v6-readiness.md#3-live-exercise-per-surface).
+#28064 is the single live-evidence tracker for the round-trips waived at the
+2026-11-14 epic close. The v6 epic
 [#7563](https://github.com/hivecommons/hive/issues/7563) is closed and must
 not be reopened — it remains the archive for the rows that already passed,
 and the per-surface issues #8041–#8048 folded into it on 2026-09-22 are
@@ -59,7 +60,7 @@ evidence checklist; include every item from it in the same comment.
 - [ ] Notification/escalation evidence: `<message link, screenshot, email Message-ID, provider event URL>`
 - [ ] Hive evidence: `<redacted log line, audit event, API endpoint evidence, timestamp>`
 - [ ] Guard evidence: `<allowlist/role used; ioscan/capability path unchanged; any relevant audit>`
-- [ ] #28064 tracker checklist row ticked and linked to this comment: `<link to the tracker edit>`
+- [ ] `v6-readiness.md` live-exercise row and the matching #28064 tracker checklist row ticked and linked to this comment: `<link to the PR and the tracker edit>`
 
 Notes / redactions: `<what was redacted and why>`
 ```
@@ -115,13 +116,16 @@ Evidence checklist:
 - [ ] Audit/log line containing `agent_mention_kicked` with repo, number,
       comment ID, author, and agent.
 - [ ] Kick/run evidence showing `source=mention`.
-- [ ] Paste the template as a comment on #7563, tick the GitHub @-mention row in
-      its **v6 readiness bar** section, and link the evidence comment from the row.
+- [ ] Paste the template as a comment on #28064, then update the
+      evidence link in the GitHub @-mention row of the
+      [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a PR
+      (the row already passed; this is a re-run).
 
 ## GitHub Actions trigger
 
 Covers both Actions rows in the [live-exercise table](v6-readiness.md#3-live-exercise-per-surface):
-comment relay and hub OIDC dispatch. Both go through the same
+comment relay (passed 2026-10-19) and hub OIDC dispatch (scheduled in #28064).
+Both go through the same
 mention handler, so the guard path, 👀 ack, dedupe, and audit are the ones the
 @-mention section above already exercises; this section proves the
 Actions-originated entry points reach it.
@@ -477,9 +481,10 @@ Evidence checklist:
       exactly (redacted as needed), plus how the session authenticated
       (per-user session or hub proxy, not the shared token).
 - [ ] Hive log line `dashboard chat started`.
-- [ ] Paste the template as a comment on #7563, tick the Dashboard chat row in
-      its **v6 readiness bar** section, and link the evidence comment from the
-      row.
+- [ ] Paste the template as a comment on #28064, then update the
+      evidence link in the Dashboard chat row of the
+      [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a PR
+      (the row already passed; this is a re-run).
 
 ## Inception via chat
 
@@ -692,9 +697,9 @@ Evidence checklist:
 - [ ] URLs of the two closed-unmerged donated PRs, the `suspended` rejection
       from the relay log, and the `contribute_standby_dispatch` /
       `contribute_standby_clear` audit entries.
-- [ ] Paste the template as a comment on #7563, tick the Standby S5–S6 row in
-      its **v6 readiness bar** section, link the evidence comment from the row,
-      and cross-link it from #7629.
+- [ ] Paste the template as a comment on #28064 and cross-link it from #7629.
+      Standby S5–S6 already passed and has no row in the live-exercise table,
+      so there is nothing to tick.
 
 ## Operator admin MCP
 
@@ -764,9 +769,10 @@ Evidence checklist:
       result.
 - [ ] Redaction note confirming no roster token or dashboard token appears in
       the evidence.
-- [ ] Paste the template as a comment on #7563, tick the Operator admin MCP row
-      in its **v6 readiness bar** section, and link the evidence comment from
-      the row.
+- [ ] Paste the template as a comment on #28064, then update the
+      evidence link in the Operator admin MCP row of the
+      [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a PR
+      (the row already passed; this is a re-run).
 
 ## How to close
 

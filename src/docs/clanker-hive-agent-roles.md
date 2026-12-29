@@ -1120,7 +1120,17 @@ status is one of:
   `review_red_ci`, `review_checks_running`, `review_own_pr`,
   `review_not_granted`) and a `reason` that
   says why. Skip the item rather than retry the claim: it comes back on its
-  own when its head or stage changes. On an issue lane, a pull request a fixer
+  own when its head or stage changes. On an issue lane, a pull request an open
+  stack pull request carries at its current head, fixing rows included, is
+  refused `not_in_lane` with `withheld_reason` `in_flight` and a `reason` that
+  names the stack pull request
+  ([#28122](https://github.com/hivecommons/hive/issues/28122)). The claim
+  endpoint refuses it to the current holder too, so claiming again does not
+  extend a claim on a pull request that has become carried. The renew endpoint
+  does not check for a carry: the holder can still extend its claim there. New
+  claims stay refused until the stack pull request closes or drops it, or its
+  head moves past the carried one. Also on an issue lane, a
+  pull request a fixer
   already released as `superseded` or `no_work_needed` answers the same way
   (and so does one on the CI lane, released as either of those, `not_writable`
   or `blocked`),
@@ -1707,7 +1717,13 @@ The check applies to a pull request into the issue's own repository. A pull
 request into another repository is not judged (it cannot be told from one
 change that spans two repositories), an open pull request from the turn's own
 head branch is left to `gh`, and a forge that cannot be read does not block
-the create.
+the create. A draft the hive named when it granted the claim is not a cover
+either: when the issue was taken back from its idle holder, the turn starts
+from that draft, so the scanner worker's wrapper skips it
+(`HIVE_PR_COVER_RELEASED`, the draft numbers, comma separated) and the relay's
+wrapper skips the drafts in the task's `released_drafts`. Only an open draft in
+the issue's own repository that the hive named counts; any other pull request
+still refuses the create.
 
 Should two pull requests for one issue be opened anyway, the duplicate-fix
 sweep still resolves them: it keeps the most ready pull request — merge
@@ -1886,6 +1902,10 @@ ordinary `fix-pr` task at that `ready`. What decides:
   `rework.actor` and the row's holder name that contributor. The author's own
   relays get first refusal for `contribute.rework_author_first_window` (10m)
   from the moment the PR was returned, and only while one of them is online.
+  One kind of rework never changes hands: a PR whose failing check is
+  "Sign-off survives the squash" needs its commit messages rewritten, so it
+  goes only to its author's relay or, when the hive's App opened it, to the
+  contributors `contribute.hive_pr_rewrite_logins` names ([#28004](https://github.com/hivecommons/hive/issues/28004)).
 - **Pacing.** One head is handed out at most once per
   `contribute.rework_requeue_interval` (15m) and at most
   `contribute.relay_rework_max_handouts` (6) times in all, counted on the

@@ -10,6 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/review"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -245,6 +246,14 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 		}
 		if ai.Record.Stage != stagelabels.ReturnedToContributor {
 			continue
+		}
+		if recorded := ai.Record.TakeoverClock().Head; recorded != "" && ai.Record.Reason == stageengineprstage.AutoMergeReasonForkWorkflowUpdate {
+			// The branch update is owed by the recorded head alone: once the
+			// PR moved, the stage pass judges the new head and nudges it if
+			// the update is still owed (hivecommons/hive#28237).
+			if _, _, live := h.fixPRMeta(ctx, repo, number); live != "" && !strings.EqualFold(live, recorded) {
+				continue
+			}
 		}
 		_, baseMerge := h.baseMergeFor(login, repo, number, ai.Record.TakeoverClock().Head)
 		if !baseMerge && h.reworkNeedsOnlyRerun(repo, number, ai.Record) {

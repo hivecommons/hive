@@ -37,6 +37,7 @@ var stageDriverOnlyAtOneSite = map[string]string{
 	"MutationBoundary": "engine loop: b.mutationBoundary; the governor's engine gets the same boundary from the client (automerge.New falls back to transport.MutationBoundary)",
 	// Lane-only (the stage pass does not read them):
 	"SweepTrigger":                 "engine loop: event-driven sweep wake-ups",
+	"VerdictTrigger":               "starts the engine loop's passes for a finished review; the governor's pass runs on its own cadence and the stage pass reads no trigger",
 	"IntegrationSelfAllowed":       "engine loop: integration self-merge admission",
 	"ApprovalDesk":                 "engine loop: self-merge approval desk",
 	"SelfAuthorizationHoldEnabled": "engine loop: self-authored lane hold",
