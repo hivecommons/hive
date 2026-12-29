@@ -379,14 +379,19 @@ func TestRestartRefreshReadsTheRest(t *testing.T) {
 	s.UpdateStatus(fx.status(fx.now.Add(-time.Hour), fx.now.Add(-time.Minute)))
 	var mu sync.Mutex
 	asked, running, most := map[int]int{}, 0, 0
+	// The first two reads wait for each other, so they overlap.
+	both := make(chan struct{})
+	var once sync.Once
 	s.webhookRefresh = newWebhookTrackerRefresher()
 	s.webhookRefresh.fetch = func(_ context.Context, repo string, number int, isPR bool) (github.WebhookItemSnapshot, error) {
 		mu.Lock()
 		asked[number]++
 		running++
-		most = max(most, running)
+		if most = max(most, running); most == 2 {
+			once.Do(func() { close(both) })
+		}
 		mu.Unlock()
-		time.Sleep(5 * time.Millisecond)
+		<-both
 		mu.Lock()
 		running--
 		mu.Unlock()
@@ -408,8 +413,8 @@ func TestRestartRefreshReadsTheRest(t *testing.T) {
 			t.Fatal("the refresh ended before the first listing")
 		}
 	}
-	if asked[9] != 1 || asked[6] != 1 || asked[5] != restartRefreshTries || most > 2 {
-		t.Fatalf("reads = %v, at most %d at a time", asked, most)
+	if asked[9] != 1 || asked[6] != 1 || asked[5] != restartRefreshTries || most != 2 {
+		t.Fatalf("reads = %v, %d at a time", asked, most)
 	}
 	got := fx.show(t, s, s.currentTrackerStatus(), time.Now().UTC())
 	if slices.ContainsFunc(got.Items, func(it StageTrackerItem) bool { return it.Number == 9 }) {
