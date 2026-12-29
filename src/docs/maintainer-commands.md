@@ -122,7 +122,7 @@ no trust, so the decision names them by letter alone
 ([#27810](https://github.com/hivecommons/hive/issues/27810)). Each such option
 needs words the safety rails can read: its list line, the text after its
 letter inline, or its line in a comment of the same thread that the
-enumeration links ("(a), (b) and (c) in [this comment](…)"). When any option
+enumeration links (`(a), (b) and (c) in [this comment](…)`). When any option
 has none, "Let hive decide" leaves the choice to a person.
 Each option bullet ends with `: <summary>`, the rest of the option's first
 line with whitespace collapsed, HTML comments and `@mentions` removed, and cut
