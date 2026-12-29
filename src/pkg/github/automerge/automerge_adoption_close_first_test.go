@@ -709,7 +709,7 @@ func TestAdoptionCloseFirstBurstHoldRetried(t *testing.T) {
 		h.writes = nil
 		other := stageObservation{Owner: "acme", Repo: "widget", Display: "acme/widget", Number: 99, HeadSHA: "aaa", AuthorKind: authorkind.Clanker}
 		item, _ := closeFirstGateItem(other, closeFirstPolicy(), 100)
-		body := AdoptionCloseFirstComment(other, "hive", 100, AdoptReasonGrace, "")
+		body := AdoptionCloseFirstComment(other, "hive", 100, AdoptReasonOffline, "")
 		if d := gate.AllowedPreview("acme/widget", item, writeback.KindContributorAdopt, body); !d.Allowed {
 			t.Fatalf("priming write refused: %+v", d)
 		}
