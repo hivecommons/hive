@@ -216,6 +216,10 @@ type StageTrackerSimple struct {
 	// WhyFull is then the whole reason, for the hover and the opened row.
 	Why     string `json:"why,omitempty"`
 	WhyFull string `json:"why_full,omitempty"`
+	// Facts is, on a row that asks to allow a held CI run, what the person
+	// needs to know to answer: the author, the files, whether a workflow file
+	// is among them. The page draws it under Why.
+	Facts string `json:"facts,omitempty"`
 	// Security is true on a pull request whose review found nothing to change
 	// and that waits for a person's security sign-off: the security check
 	// flagged it, or the review's security perspective handed it to a person.
@@ -756,6 +760,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		out.Stage, out.Fact = simpleStagePR, simpleFactFixOwed
 	case pr && slices.Contains(it.Modifiers, modDraft):
 		out.Stage, out.Fact = simpleStagePR, simpleFactDraft
+	case pr && stageTrackerReChecked(it) && (ci.State == "running" || ci.State == "queued" || flight == midFlightKindCI):
+		// Not a pull request still in CI: it was ready and first, the hive
+		// updated it, and these checks are the last step of its merge.
+		out.Stage = simpleStageMerge
 	case pr && (ci.State == "running" || ci.State == "queued" || flight == midFlightKindCI || flight == midFlightKindHead):
 		out.Stage, out.Fact = simpleStageCI, simpleCount(ci.ChecksPassed, ci.ChecksTotal)
 	case pr && !parked && !parkedBeforeReview && (slices.Contains(simpleReviewOwed, review.State) || flight == midFlightKindReview || (pushed && review.State != reviewStateApproved && review.State != reviewStateHumanDecision && question == "")):
@@ -836,6 +844,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			out.Fact = simpleFactTrainSlot
 		case stageTrackerHoldsRefreshSlot(it):
 			out.Fact = simpleFactRefreshing + strings.TrimSpace(it.BaseRef)
+			if out.Why == "" {
+				out.Why = "The hive is bringing it up to date with " + strings.TrimSpace(it.BaseRef) + ". Its checks run once more, and then it merges."
+			}
 		}
 	}
 
@@ -862,6 +873,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	stageTrackerKeepUnmergeableOutOfReview(&out, review, pr, red, conflict, terminal)
 	stageTrackerReviewVocabulary(it, review, &out)
 	stageTrackerAskOnlyWhereAllowed(it, &out)
+	stageTrackerApplyHeldCI(it, &out, red, conflict, fixOwed, terminal)
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string
@@ -1022,6 +1034,12 @@ const (
 func stageTrackerHoldsRefreshSlot(it StageTrackerItem) bool {
 	p := it.Preparation
 	return p != nil && p.Role == preparationRoleOwner && p.State == preparationStateCurrent && strings.TrimSpace(it.BaseRef) != ""
+}
+
+// stageTrackerReChecked reports the front whose current head is the hive's own
+// update onto the base (StageTrackerPreparation.Refreshing).
+func stageTrackerReChecked(it StageTrackerItem) bool {
+	return stageTrackerHoldsRefreshSlot(it) && it.Preparation.Refreshing
 }
 
 // simpleTrainMin is how many pull requests make a train whose members show

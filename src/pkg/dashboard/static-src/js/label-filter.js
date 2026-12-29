@@ -473,7 +473,7 @@
     // One expandable row under the blocker holding its dependents.
     function cpDependentsHTML(entry, renderRow) {
       if (!entry || !entry.dependents.length) return '';
-      return `<details class="cp-dependents"><summary>${esc(cpCollapsedSummary(entry.item, entry.dependents))}</summary>${entry.dependents.map(renderRow).join('')}</details>`;
+      return `<details class="cp-dependents" data-keep="${esc('waiting-on:' + (entry.item.repo || '') + '#' + entry.item.row.number)}"><summary>${esc(cpCollapsedSummary(entry.item, entry.dependents))}</summary>${entry.dependents.map(renderRow).join('')}</details>`;
     }
     // your-turn critical path helpers end
 

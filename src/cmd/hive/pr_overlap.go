@@ -2,6 +2,7 @@ package main
 
 import (
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -14,7 +15,8 @@ import (
 // Early head comparison wiring (pkg/proverlap, hivecommons/hive#26250). The
 // automerge lanes report every listed head and the file lists they read to
 // the store; the stage tracker asks it, once per build and repository,
-// which open pull requests overlap. Nothing here calls GitHub.
+// which open pull requests overlap. Only trainFilesReader calls GitHub, for
+// the members of a drawn train the lanes have not read.
 
 // prOverlapStatePath is the comparison's durable state on the PVC; a var so
 // tests can point it elsewhere.
@@ -75,6 +77,9 @@ type prOverlapDashSource struct {
 	// hub resolves hub.priority_items for the train order's starvation
 	// guard (ordinary_after); nil keeps the plain sort.
 	hub func() config.HubConfig
+	// files reads the file list of a train member the lanes have not read;
+	// nil leaves such a member unread.
+	files *trainFilesReader
 }
 
 // prOverlapTime is t for the wire, nil when unset.
@@ -95,20 +100,34 @@ func (d prOverlapDashSource) ordinaryAfter() int {
 }
 
 // SharedFiles implements dashboard.TrainSharedFilesSource: the paths more
-// than one of the given pull requests changes, from the file lists the lanes
-// already read (never a GitHub call), and how many of them have no list for
-// their current head yet.
-func (d prOverlapDashSource) SharedFiles(repo string, heads map[int]string) ([]dashboard.TrainSharedFile, int, bool) {
-	if d.store == nil || d.cfg == nil || !d.cfg().IsEnabled() {
-		return nil, 0, false
+// than one of the given pull requests changes, from the stored file lists. A
+// member with no list for its current head is read in the background, whether
+// or not auto_merge.pr_overlap is on, and named as unread until it is there.
+func (d prOverlapDashSource) SharedFiles(repo string, heads map[int]string) ([]dashboard.TrainSharedFile, []dashboard.TrainUnreadFiles, bool) {
+	if d.store == nil {
+		return nil, nil, false
 	}
-	known, pending := d.store.Heads(repo, heads)
+	known, _ := d.store.Heads(repo, heads)
+	have := map[int]bool{}
+	var unread []dashboard.TrainUnreadFiles
+	for _, h := range known {
+		have[h.Number] = true
+		if h.Truncated {
+			unread = append(unread, dashboard.TrainUnreadFiles{PR: h.Number, Why: "it changes more files than the hive reads, so only the first are compared"})
+		}
+	}
+	for n, sha := range heads {
+		if !have[n] {
+			unread = append(unread, dashboard.TrainUnreadFiles{PR: n, Why: d.files.want(repo, n, sha)})
+		}
+	}
+	slices.SortFunc(unread, func(a, b dashboard.TrainUnreadFiles) int { return a.PR - b.PR })
 	shared := proverlap.SharedFiles(known)
 	files := make([]dashboard.TrainSharedFile, 0, len(shared))
 	for _, f := range shared {
 		files = append(files, dashboard.TrainSharedFile{Path: f.Path, PRs: f.PRs})
 	}
-	return files, pending, true
+	return files, unread, true
 }
 
 // HeadOverlaps implements dashboard.HeadOverlapSource.

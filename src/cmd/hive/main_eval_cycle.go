@@ -716,7 +716,7 @@ func runEvalCycle(
 	// recorded permission refusal visible.
 	if !budgetDecision.SkipOptional {
 		enrichGitHubPRs(cfg, actionable.PRs.Items, func(prs []github.PullRequest) {
-			ghClient.SweepWorkflowApprovals(ctx, prs, cfg.Governor.CI)
+			ghClient.SweepWorkflowApprovals(ctx, prs, cfg.Governor.CI, workflowApprovalTrust(cfg, dashSrv))
 		})
 	}
 	// Held PRs need CI status too, or a red held PR can never be repaired:

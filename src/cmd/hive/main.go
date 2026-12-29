@@ -86,6 +86,7 @@ import (
 	"github.com/hivecommons/hive/pkg/planning"
 	"github.com/hivecommons/hive/pkg/policies"
 	"github.com/hivecommons/hive/pkg/promptsrc"
+	"github.com/hivecommons/hive/pkg/proverlap"
 	"github.com/hivecommons/hive/pkg/retro"
 	"github.com/hivecommons/hive/pkg/review/autoscale"
 	"github.com/hivecommons/hive/pkg/rfccoverage"
@@ -3045,7 +3046,9 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	worksource.SetRunStageAccessor(b.dashSrv.RunStageAccessor())
 	b.dashSrv.SetWritebackGate(b.writebackGate())
 	b.dashSrv.SetHotspotSource(hotspotDashSource{store: hotspotStore()})
-	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }, hub: func() config.HubConfig {
+	b.dashSrv.SetHeadOverlapSource(prOverlapDashSource{store: prOverlapStore(), files: newTrainFilesReader(prOverlapStore(), func(ctx context.Context, repo string, number int, sha string) (proverlap.Head, error) {
+		return readTrainMemberFiles(ctx, b.ghClient, repo, number, sha)
+	}), cfg: func() config.PROverlapAutoMergeConfig { return prOverlapConfig(b.cfg) }, hub: func() config.HubConfig {
 		if b.cfg == nil {
 			return config.HubConfig{}
 		}

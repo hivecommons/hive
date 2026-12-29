@@ -4,11 +4,17 @@
 # Annotations (oracle/oci-cloud-controller-manager, load_balancer_spec.go):
 # - load-balancer-type nlb: a network load balancer, which passes UDP through
 #   (the flexible L7 load balancer does not).
-# - security-list-management-mode All: the CCM writes the security-list rules
-#   for this Service, ingress on 53/udp and 53/tcp from loadBalancerSourceRanges
-#   (0.0.0.0/0) plus the node-port and health-check-port rules.
-# - is-preserve-source true: Knot and its rate limiter see the real client IP.
-#   Only valid with externalTrafficPolicy: Local.
+# - security-list-management-mode None: the CCM refuses any other mode for a
+#   UDP Service ("Security rule management mode can only be 'None' for UDP
+#   protocol"). 53/udp and 53/tcp are opened by a network security group that is
+#   attached to this load balancer only (README.md, step 2).
+# - is-preserve-source false: traffic reaches the nodes from the load balancer's
+#   own subnet, which the node rules already allow. With true, the node port
+#   would have to be opened to the internet. The cost is that Knot sees one
+#   client address, so its rate limit is a total (configmap.yaml).
+# Two more annotations hold OCIDs, so they are set at apply time and are not in
+# git (README.md, step 2): the load balancer subnet, which the CCM requires for
+# an NLB, and the network security group. `kubectl apply` keeps them.
 # The same port on both protocols becomes one TCP_AND_UDP listener on the NLB.
 #
 # Reserved IP: the CCM reads spec.loadBalancerIP. The IP must be a RESERVED
@@ -21,8 +27,8 @@ metadata:
   labels: {app: acme-dns}
   annotations:
     oci.oraclecloud.com/load-balancer-type: "nlb"
-    oci-network-load-balancer.oraclecloud.com/security-list-management-mode: "All"
-    oci-network-load-balancer.oraclecloud.com/is-preserve-source: "true"
+    oci-network-load-balancer.oraclecloud.com/security-list-management-mode: "None"
+    oci-network-load-balancer.oraclecloud.com/is-preserve-source: "false"
 spec:
   type: LoadBalancer
   loadBalancerIP: 129.80.107.104

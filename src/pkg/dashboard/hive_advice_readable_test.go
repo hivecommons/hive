@@ -67,7 +67,7 @@ for (const want of order) {
 assert.match(out, /<ul class="hive-advice-why"><li>24 parked until a maintainer decides[^<]*<\/li><li>21 waiting for an approving review/);
 assert.match(out, /<strong>How to help:<\/strong> answer the parked decisions in utah-packages and utah; approve PRs in common and actions\.<\/div>/);
 assert.match(out, /<ul class="hive-advice-items"><li><a href="https:\/\/github\.com\/projectbluefin\/actions\/pull\/675"[^>]*>actions#675<\/a> — REVIEW — Hive&#39;s review is parked for a person<\/li><li>actions#544 — /);
-assert.match(out, /<details class="hive-advice-signals"><summary>Numbers behind this<\/summary>needs_human=59, verbs=1 INSPECT, 24 DECIDE, 34 REVIEW<\/details>/);
+assert.match(out, /<details class="hive-advice-signals"[^>]*><summary>Numbers behind this<\/summary>needs_human=59, verbs=1 INSPECT, 24 DECIDE, 34 REVIEW<\/details>/);
 assert.ok(!out.includes('First: '), 'items are a list, not a comma run');
 assert.ok(!/class="crit-cmp">signals:/.test(out), 'raw signals are folded away');
 assert.match(out, /<s>Widen HIVE_REPOS<\/s>/);

@@ -783,6 +783,13 @@ v5 and v6 spokes) tracking one repo all stay on webhook mode.
   `none` stores `[]`), and the admin MCP `governor.feature_settings`
   operation writes them as `ciAutoApproveWorkflows` and
   `ciAutoApproveWorkflowActors`; the sweep reads them every cycle.
+  A bot in `auto_merge.trusted_bot_authors` is trusted too, for a branch in
+  the base repository only. Whoever is trusted, a head that changes a workflow
+  or action file, or a file the sentinel flags (its sensitive paths plus
+  `security.sensitive_paths`), is left to a person, unless a person already
+  admitted that exact head; so is a head whose file list cannot be read after
+  three tries. Each decision is one audit entry (`held_ci_approved`,
+  `held_ci_refused`, `held_ci_left_to_a_person`).
   Trusting the App as triggering actor
   covers heads the App pushed itself (its own PRs, rebases, review-fix
   commits), and only when the run's head repository is the PR's base

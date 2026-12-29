@@ -4154,6 +4154,10 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
         echo "ERROR: HIVE_K8S_DNS_NAMESPACE='${ISO_DNS_NS}' is not a valid namespace name." >&2
         exit 1
       fi
+      if [[ -n "${HIVE_K8S_SERVICE_ACCOUNT:-}" ]] && ! k8s_iso_valid_name "$HIVE_K8S_SERVICE_ACCOUNT"; then
+        echo "ERROR: HIVE_K8S_SERVICE_ACCOUNT='${HIVE_K8S_SERVICE_ACCOUNT}' is not a valid ServiceAccount name." >&2
+        exit 1
+      fi
       if ! k8s_iso_valid_cidrs "${HIVE_K8S_EGRESS_CIDRS:-}"; then
         echo "ERROR: HIVE_K8S_EGRESS_CIDRS must be a comma-separated list of CIDR blocks (e.g. 140.82.112.0/20,203.0.113.7/32)." >&2
         exit 1
@@ -4513,7 +4517,7 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
       YAML+="      runtimeClassName: ${HIVE_K8S_RUNTIME_CLASS}"$'\n'
     fi
     if [[ "$ISOLATION" == "hardened" ]]; then
-      YAML+="$(k8s_iso_pod_security "      ")"$'\n'
+      YAML+="$(k8s_iso_pod_security "      " "${HIVE_K8S_SERVICE_ACCOUNT:-}")"$'\n'
       if [[ "$ISO_READONLY_ROOT" == "1" ]]; then
         YAML+="      volumes:"$'\n'
         YAML+="$(k8s_iso_volume_items "        ")"$'\n'
