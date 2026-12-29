@@ -2275,9 +2275,9 @@ The **also closes** pill on the primary carries a caret (▾/▸) that folds and
 folded rows still count in the total), remembered per primary in `localStorage` under `hive.tracker.shared.collapsed`.
 A secondary whose primary is not a row of the current list (filtered out, or on another page) stands alone exactly as before, with its **↳ #N · under #M** chip.
 
-#### Produced, Moving, Merged (the title bar)
+#### Produced, Moving, Merged, Net (the title bar)
 
-The title bar carries three gauges after its buttons, in the order work flows.
+The title bar carries four gauges after its buttons: three in the order work flows, then the net of what goes in and what comes out.
 They are in the header, so a collapsed monitor shows them too.
 Hover one for what it counts, the window and its last values;
 a screen reader hears the same text.
@@ -2288,8 +2288,16 @@ a screen reader hears the same text.
   On a repository that is not on GitHub, an issue opened and closed between two snapshots is missed: the sweep there reads merged pull requests only.
 - **Moving**: `health.moving`, the number the health line prints as *Moving N*. It reads a dash when `decisions.one_rule.mode` is off, because the health line is then not counted.
 - **Merged**: the entries of the merged ledger in the same hour, the source of the *Merged* chip's `X/hr`.
+- **Net**: Produced minus Merged, as a signed rate per hour over the same window.
+  `+4/h ▲` means the board is filling, `-11/h ▼` that it is draining, and `▬` that it is flat: at most 1 per hour either way.
+  It compares issues opened with pull requests merged, so an issue closed without a pull request does not lower it.
+  A dash when either number is not known.
 
-Produced and Merged draw 24 hourly points; Moving draws samples taken at least 15 minutes apart. A dash means the hive does not know the number yet, never zero.
+The **Throughput** row of the left menu shows the same numbers as one badge, `produced/moving/merged` and the sign of Net:
+`24/30/43 -` is draining, `43/30/24 +` is filling, and no sign is flat.
+It changes with the gauges, whichever section is open, and stays hidden until the first payload.
+
+Produced, Merged and Net draw 24 hourly points; Moving draws samples taken at least 15 minutes apart. A dash means the hive does not know the number yet, never zero.
 
 One dot in the attention colour marks the gauge that is off, and its hover says why:
 
