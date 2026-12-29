@@ -63,7 +63,7 @@ func TestDraftWhoseIssueIsBeingWorkedIsNotHandedOut(t *testing.T) {
 	}
 	// A draft that was queued before the relay took the issue is not booked.
 	queued := []fixqueue.Item{{Repo: oneFixerRepo, Number: relayDraftPR, Cause: fixqueue.Cause{Signature: finishDraftReason}}}
-	if got := hub.withoutLaneHeldFixes(map[string]fixTake{queued[0].Key(): fixTakeOwn}, queued); len(got) != 0 {
+	if got := hub.withoutHeldFixes(fixerAsker{}, map[string]fixTake{queued[0].Key(): fixTakeOwn}, queued); len(got) != 0 {
 		t.Errorf("takeable = %v, want the queued draft left out", got)
 	}
 	unlock, free := hub.lockFixersForDispatch(queued, fixerAsker{})

@@ -466,7 +466,7 @@ func TestOneFixerHubWithoutLaneFiltersNothing(t *testing.T) {
 	bare := &ContributeWSHub{}
 	queued := []fixqueue.Item{{Repo: oneFixerRepo, Number: oneFixerPR}}
 	takeable := map[string]fixTake{queued[0].Key(): fixTakeOwn}
-	if got := bare.withoutLaneHeldFixes(takeable, queued); len(got) != 1 {
+	if got := bare.withoutHeldFixes(fixerAsker{}, takeable, queued); len(got) != 1 {
 		t.Fatalf("a hub with no lane filtered the takeable set: %+v", got)
 	}
 	unlock, free := bare.lockFixersForDispatch(queued, fixerAsker{})
@@ -479,10 +479,10 @@ func TestOneFixerHubWithoutLaneFiltersNothing(t *testing.T) {
 	}
 
 	s, hub := oneFixerTestServer(t)
-	if got := hub.withoutLaneHeldFixes(nil, queued); got != nil {
+	if got := hub.withoutHeldFixes(fixerAsker{}, nil, queued); got != nil {
 		t.Fatalf("an empty takeable set grew: %+v", got)
 	}
-	if got := hub.withoutLaneHeldFixes(takeable, queued); len(got) != 1 {
+	if got := hub.withoutHeldFixes(fixerAsker{}, takeable, queued); len(got) != 1 {
 		t.Fatalf("an unclaimed PR was filtered: %+v", got)
 	}
 	// With a live lane claim the same call drops exactly that PR, and leaves a
@@ -492,7 +492,7 @@ func TestOneFixerHubWithoutLaneFiltersNothing(t *testing.T) {
 	}
 	both := []fixqueue.Item{queued[0], {Repo: oneFixerRepo, Number: oneFixerOther}, {Repo: oneFixerRepo, Number: 1}}
 	takeable[both[1].Key()] = fixTakeOwn
-	got := hub.withoutLaneHeldFixes(takeable, both)
+	got := hub.withoutHeldFixes(fixerAsker{}, takeable, both)
 	if _, still := got[both[0].Key()]; still || got[both[1].Key()] != fixTakeOwn || len(got) != 1 {
 		t.Fatalf("filtered takeable = %+v, want only #%d", got, oneFixerOther)
 	}
@@ -516,7 +516,7 @@ func TestOneFixerHubWithoutLaneFiltersNothing(t *testing.T) {
 	}
 }
 
-// markFixQueueHolders leaves a row the ledger names a live holder for, and
+// markFixers leaves a row the ledger names a live holder for, and
 // replaces a lapsed record with the relay that is actually on the PR.
 func TestOneFixerListingNamesFixQueueHolder(t *testing.T) {
 	s, hub := oneFixerTestServer(t)
@@ -533,7 +533,7 @@ func TestOneFixerListingNamesFixQueueHolder(t *testing.T) {
 		{Repo: oneFixerRepo, Number: oneFixerPR, ClaimedBy: "ledger#lapsed", ClaimExpiresAt: time.Now().Add(-time.Hour)},
 		{Repo: oneFixerRepo, Number: oneFixerOther},
 	}
-	s.markFixQueueHolders(rows)
+	s.markFixers(rows)
 	if rows[0].ClaimedBy != relay || !rows[0].ClaimExpiresAt.After(time.Now()) {
 		t.Fatalf("unheld row = %q until %v, want the relay %q", rows[0].ClaimedBy, rows[0].ClaimExpiresAt, relay)
 	}
@@ -549,12 +549,12 @@ func TestOneFixerListingNamesFixQueueHolder(t *testing.T) {
 	// No hub, or no rows: nothing to do and nothing to crash on.
 	s.contributeHub = nil
 	lone := []clankerRoleWorkItem{{Repo: oneFixerRepo, Number: oneFixerPR}}
-	s.markFixQueueHolders(lone)
+	s.markFixers(lone)
 	if lone[0].ClaimedBy != "" {
 		t.Fatalf("a server with no hub named a fix-queue holder: %q", lone[0].ClaimedBy)
 	}
 	var none *Server
-	none.markFixQueueHolders(lone)
+	none.markFixers(lone)
 }
 
 // fixDispatchHolderClaim: the lease names the relay and the expiry when there

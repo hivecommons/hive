@@ -491,24 +491,17 @@ func (s *Server) simpleReworkUnheld(it StageTrackerItem, now time.Time) bool {
 	if s.contributeHub.fixHandoutOpen(repo, it.Number, now) {
 		return false
 	}
-	_, fixing := s.contributeHub.liveFixDispatchFor(repo, it.Number, now)
 	want := normalizeClankerLaneRepo(repo)
 	for _, c := range s.clankerLaneClaims().heldClaims() {
+		// A review is not a fix, and still a worker on the item.
 		if c.Number == it.Number && laneRepoMatches(c.Repo, want) {
-			if !clankerLaneClaimIsFix(c) {
-				// A review, not a fix, and still a worker on the item.
-				return false
-			}
-			fixing = true
+			return false
 		}
 	}
 	e := s.fixerStores(repo, it.Number, fixerAsker{display: true}, now)
 	e.readLive()
-	hold, held := e.whoIsFixing(repo, it.Number, it.Head)
-	if s.takesFixerHold(fixerCallerSimple, repo, it.Number, fixing, hold, held) {
-		return !held
-	}
-	return !fixing
+	_, held := e.whoIsFixing(repo, it.Number, it.Head)
+	return !held
 }
 
 // simpleUnmovedAction is the stall fallback's own needs-human write.

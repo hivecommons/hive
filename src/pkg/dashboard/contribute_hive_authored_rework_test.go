@@ -402,8 +402,16 @@ func TestHiveAuthoredReworkExclusivitySurvivesRestart(t *testing.T) {
 		t.Fatalf("after the restart the lane claim reads %q, %v; want the worker from the ledger", holder, held)
 	}
 	holder, held := s.ReviewFixerHeld(oneFixerRepo, relayPR)
+	if !held || holder != laneReworkOther {
+		t.Fatalf("after the restart the relay's PR reads %q, %v; want the relay the earlier hub handed it to", holder, held)
+	}
+	// Past the relays' window to come back, the booked hand-out still holds it.
+	restarted.leaseMu.Lock()
+	restarted.leasesLoadedAt = now.Add(-leaseHandoverWindow)
+	restarted.leaseMu.Unlock()
+	holder, held = s.ReviewFixerHeld(oneFixerRepo, relayPR)
 	if !held || holder != reviewFixerHeldHandout {
-		t.Fatalf("after the restart the relay's PR reads %q, %v; want the booked hand-out to hold it", holder, held)
+		t.Fatalf("after the window the relay's PR reads %q, %v; want the booked hand-out to hold it", holder, held)
 	}
 	// The booked hand-out holds only for contribute.rework_requeue_interval.
 	key := stagelabels.Key(oneFixerRepo, relayPR)

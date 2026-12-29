@@ -24,22 +24,12 @@ func (h *ContributeWSHub) draftFixStores(now time.Time) *fixerEvidence {
 	return h.fixerStores(fixerAsker{forIssue: true}, now)
 }
 
-// draftFixHolder returns who is fixing draft pull request repo#number now: a
-// relay from the fix queue, or a role-work lane worker. e is draftFixStores.
-func (h *ContributeWSHub) draftFixHolder(e *fixerEvidence, repo string, number int) (clankerLaneClaim, bool) {
-	var holder clankerLaneClaim
-	d, own := h.liveFixDispatchFor(repo, number, e.now)
-	if own {
-		holder = h.fixDispatchHolderClaim(d, repo, number)
-	} else {
-		holder, own = laneFixClaimOn(h.liveLaneFixClaims(), repo, number)
-	}
+// draftFixHolder returns who is fixing draft pull request repo#number now. e is
+// draftFixStores.
+func (e *fixerEvidence) draftFixHolder(repo string, number int) (clankerLaneClaim, bool) {
 	e.readLive()
 	hold, held := e.whoIsFixing(repo, number, "")
-	if h.server.takesFixerHold(fixerCallerDraft, repo, number, own, hold, held) {
-		return hold.claim, held
-	}
-	return holder, own
+	return hold.claim, held
 }
 
 // draftIssueWorker returns the relay whose current task is the issue that

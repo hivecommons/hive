@@ -2456,7 +2456,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// The draft that covers the issue, on a branch of the repository or
 		// of a fork, may have gone out as rework since the live check.
 		if claim, ok := h.neverMergePRClaim(chosen.repoFull, chosen.number); ok {
-			if fixer, held := h.draftFixHolder(draftFixers, chosen.repoFull, claim.PRNumber); held {
+			if fixer, held := draftFixers.draftFixHolder(chosen.repoFull, claim.PRNumber); held {
 				laneHolder = &fixer
 			}
 		}

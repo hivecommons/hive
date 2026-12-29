@@ -72,7 +72,7 @@ func TestForkDraftWhoseIssueIsBeingWorkedIsNotHandedOut(t *testing.T) {
 
 	queued := []fixqueue.Item{{Repo: oneFixerRepo, Number: oneFixerPR, Cause: fixqueue.Cause{Signature: stagelabels.LaneReasonDraftIdle}}}
 	takeable := func() map[string]fixTake { return map[string]fixTake{queued[0].Key(): fixTakeOwn} }
-	if got := hub.withoutLaneHeldFixes(takeable(), queued); len(got) != 0 {
+	if got := hub.withoutHeldFixes(fixerAsker{}, takeable(), queued); len(got) != 0 {
 		t.Errorf("a relay is working issue #%d, but its queued draft #%d is still offered to a second relay: takeable = %v", issue, oneFixerPR, got)
 	}
 	unlock, free := hub.lockFixersForDispatch(queued, fixerAsker{})
@@ -89,7 +89,7 @@ func TestForkDraftWhoseIssueIsBeingWorkedIsNotHandedOut(t *testing.T) {
 	worker.mu.Lock()
 	worker.currentTask = nil
 	worker.mu.Unlock()
-	if got := hub.withoutLaneHeldFixes(takeable(), queued); len(got) != 1 {
+	if got := hub.withoutHeldFixes(fixerAsker{}, takeable(), queued); len(got) != 1 {
 		t.Errorf("after the issue's task ended the draft is still withheld: takeable = %v", got)
 	}
 	unlock, free = hub.lockFixersForDispatch(queued, fixerAsker{})

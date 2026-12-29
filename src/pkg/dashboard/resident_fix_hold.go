@@ -154,7 +154,7 @@ func (s *Server) ReserveResidentFix(repo string, number int, head, agent string)
 	claims.fixerExclusionMu.Lock()
 	defer claims.fixerExclusionMu.Unlock()
 	now := time.Now()
-	if holder, held := s.hiveFixerHeldLocked(claims, e, repo, number); held {
+	if holder, held := e.hiveFixerHeldLocked(repo, number); held {
 		return noop, holder, false
 	}
 	b := &s.residentHolds

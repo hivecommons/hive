@@ -73,7 +73,6 @@ func metricsToken() string {
 //	hive_stage_transition_anomaly_total{hive_id,kind,from,to}    — transitions the admission table rejected
 //	hive_stage_writer_writes_total{hive_id,kind,op}        — label writes by the single StageWriter
 //	hive_stage_duplicate_pills_healed_total{hive_id,kind}  — duplicate stage pills the writer removed
-//	hive_fixer_authority_disagreements_total{hive_id,caller,answer,source} — whoIsFixing against each caller's own check (#28120)
 //	hive_github_comments_total{hive_id,op}                — hive comments created / edited / suppressed
 //	hive_github_notification_<metric>_total{hive_id,producer,class} — github.notifications.shadow counters
 //	hive_github_notification_active_items{hive_id}         — items with a notification-capable write in 24h (shadow)
@@ -192,8 +191,6 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeTrajectoryMetrics(&b, hiveID, writeHeader)
 	writeStageEngineMetrics(&b, hiveID, writeHeader, stageengine.DefaultCounters())
 	writeForgeStateMetrics(&b, hiveID, writeHeader, forgestate.DefaultCounters())
-	fixerDiffs, _ := s.fixerDiffs.snapshot()
-	writeFixerAuthorityMetrics(&b, hiveID, writeHeader, fixerDiffs)
 	var stackCfg *config.Config
 	if s.deps != nil {
 		stackCfg = s.deps.Config

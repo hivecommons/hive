@@ -891,6 +891,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 	}
 	sched := h.fixQueue()
 	cap := h.fixCapacity(target)
+	asker := fixerAsker{relay: target, idle: boundary}
 	var first *WSMessage
 	held := false
 	for {
@@ -916,7 +917,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// fixing already is not this relay's to take, so the preview skips to
 		// the next candidate. bookFixDispatch decides again under the
 		// exclusion lock.
-		takeable = h.withoutHeldFixes(target, boundary, takeable, queued)
+		takeable = h.withoutHeldFixes(asker, takeable, queued)
 		// Fixes outside merge trains first; a waiting train member is not
 		// taken for rework that is only its base (hivecommons/hive#26263).
 		takeable = h.withoutTrainWaitingFixes(takeable, queued, time.Now())
@@ -962,7 +963,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 			// The queue changed under the preview: look again.
 			continue
 		}
-		d := h.bookFixDispatch(sched, cap, atBoundary, next, accept, fixerAsker{relay: target, idle: boundary})
+		d := h.bookFixDispatch(sched, cap, atBoundary, next, accept, asker)
 		if d == nil {
 			continue // A concurrent nudge or dispatch changed the preview.
 		}

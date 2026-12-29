@@ -200,35 +200,6 @@ func (h *ContributeWSHub) readFixTaskRecords() []fixTaskRecord {
 	return out
 }
 
-// recordedFixPRs returns the keys of the PRs of earlierHubFixTasks. ready is
-// the relay asking for work, or nil. A non-nil ready says it runs nothing, so
-// its own tasks are not kept from it; a nil ready exempts nobody.
-func (h *ContributeWSHub) recordedFixPRs(ready *ContributorConnection, now time.Time) map[string]bool {
-	held := map[string]bool{}
-	tasks, _ := h.earlierHubFixTasks(now, 0)
-	for _, rec := range tasks {
-		if ready.isRecordedHolder(rec) {
-			continue
-		}
-		for _, it := range rec.Items {
-			held[it.Key()] = true
-		}
-	}
-	return held
-}
-
-// withoutRecordedFixes drops from takeable the queued PRs of recordedFixPRs.
-// They stay queued and are offered again once the window is over.
-func (h *ContributeWSHub) withoutRecordedFixes(ready *ContributorConnection, takeable map[string]fixTake) map[string]fixTake {
-	if len(takeable) == 0 {
-		return takeable
-	}
-	for key := range h.recordedFixPRs(ready, time.Now()) {
-		delete(takeable, key)
-	}
-	return takeable
-}
-
 // dropEndedFixRecords removes the files of the fix tasks this hub booked that
 // are no longer in flight, and files nobody claimed within fixRecordMaxAge.
 func (h *ContributeWSHub) dropEndedFixRecords(sched *fixqueue.Scheduler, now time.Time) {

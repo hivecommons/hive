@@ -161,7 +161,7 @@ func TestResidentFixerListingNamesHolder(t *testing.T) {
 		{Repo: oneFixerRepo, Number: oneFixerPR, ClaimedBy: "ledger#live", ClaimExpiresAt: future},
 		{Repo: oneFixerRepo, Number: oneFixerOther},
 	}
-	s.markResidentFixerHolders(rows)
+	s.markFixers(rows)
 	if rows[0].ClaimedBy != "scanner" || !rows[0].ClaimExpiresAt.After(time.Now()) {
 		t.Fatalf("resident-held row = %q until %v, want the fixer agent", rows[0].ClaimedBy, rows[0].ClaimExpiresAt)
 	}

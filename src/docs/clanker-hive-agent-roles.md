@@ -1735,7 +1735,7 @@ decides, not against the Activity Monitor's cached payload:
 - **The fix queue does not dispatch a PR a lane worker is fixing.** The PR
   stays queued, the relay is handed the next queued fix it can take (or
   ordinary work when there is none), and the hub logs `fix queue: skipped a PR
-  a lane worker is fixing` with the holder at debug level. It is dispatchable
+  somebody is fixing already` with the source and the holder at debug level. It is dispatchable
   again as soon as the lane claim is released or lapses.
 - **The hive's resident fixer yields, and is yielded to.** See
   [The resident fixer joins the rule](#the-resident-fixer-joins-the-rule).
@@ -1766,10 +1766,8 @@ dispatch pass, but the fix queue itself lives in one process's memory.
 
 ### One answer for every caller
 
-Each hand-out, claim and kick above began with its own check, and each check
-reads some of the places a fixer leaves a trace, not all of them. A relay that
-still works a pull request after it left stage 072 is known to the relay
-hand-out and to nobody else, for example. One shared answer now reads them all
+Every hand-out, claim and kick above asks one function, `whoIsFixing`, which
+reads every place a fixer leaves a trace
 ([#28120](https://github.com/hivecommons/hive/issues/28120)):
 
 | Source | Who holds the pull request | Until |
@@ -1782,15 +1780,8 @@ hand-out and to nobody else, for example. One shared answer now reads them all
 | `earlier_hub_task` | a relay handed the task before the hive restarted | five minutes after the restart |
 | `booked_handout` | a hand-out booked moments ago; only the hive's own fixer waits for it | `contribute.rework_requeue_interval` |
 
-`contribute.fixer_authority` says which answer counts. In `shadow`, the
-default, every caller keeps its own check. In `enforce` the shared answer
-decides, and a refusal looks the same as before: `held`, the holder and the
-expiry. In both modes a difference is logged as `one fixer: whoIsFixing and the
-caller disagree` and counted, at most once in ten minutes for one pull request
-and caller, in `fixerAuthority` on `/api/status` and in
-`hive_fixer_authority_disagreements_total{caller,answer,source}` on `/metrics`.
-`answer` is `authority_held` when the shared answer names a holder the caller
-did not see, and `caller_held` the other way round.
+A hold ends by itself in every row, so a worker that is gone never keeps a pull
+request for good.
 
 ## One issue, one worker
 
