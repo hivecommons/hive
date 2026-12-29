@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
+	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/github"
@@ -40,7 +41,7 @@ func workflowRepoFiles(client func() *github.Client) func(ctx context.Context, r
 		}
 		switch rules, err := c.FetchBranchRules(ctx, repo, co.Ref); {
 		case err != nil:
-			log.Printf("workflow ingest: %s branch rules: %v", repo, err)
+			slog.Default().Warn(fmt.Sprintf("workflow ingest: %s branch rules: %v", repo, err))
 		case rules != nil:
 			if b, err := json.Marshal(rules); err == nil {
 				files[ingest.BranchRulesPath] = b

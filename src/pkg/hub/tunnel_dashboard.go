@@ -6,7 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"log"
+	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -69,7 +70,7 @@ func tunnelDashboardDomainFromEnv() string {
 		return ""
 	}
 	if reason := tunnelDashboardDomainProblem(v, hubCanonicalHost()); reason != "" {
-		log.Printf("hub: ignoring %s=%q (%s); tunnelled dashboards are off", tunnelDashboardDomainEnv, raw, reason)
+		slog.Default().Warn(fmt.Sprintf("hub: ignoring %s=%q (%s); tunnelled dashboards are off", tunnelDashboardDomainEnv, raw, reason))
 		return ""
 	}
 	return v

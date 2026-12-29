@@ -6,6 +6,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/review"
 )
 
@@ -175,6 +176,7 @@ func (c *Client) classifyWebhookPR(repo string, pr *gh.PullRequest, labels []str
 		URL:                            pr.GetHTMLURL(),
 		ReviewClass:                    ClassifyReviewClass(pr.GetTitle(), labels),
 		HiveAttributed:                 hasAttr,
+		WorkflowOpened:                 authorkind.WorkflowRun(pr.GetBody(), pr.GetHTMLURL()),
 		HiveAgent:                      attrMeta.Agent,
 		HiveBackend:                    attrMeta.Backend,
 		HiveModel:                      attrMeta.Model,
