@@ -966,11 +966,9 @@ explicitly not to.
 
 **Cannot work**
 
-- **`POST /api/self-upgrade`.** The upgrade restarts the process serving the API the request
-  arrived on, so the call severs its own connection and cannot report its outcome. The
-  operator would be unable to distinguish a successful upgrade from a failed one. (It also
-  needs the spoke's own dashboard token to prove itself to the hub, which is a separate
-  matter.)
+- **`POST /api/self-upgrade`.** hive.upgrade covers a Podman/Quadlet hive whose host bridge is installed: there the host applies the upgrade, and version_read reports the outcome once the hive is back. On every other deployment the upgrade restarts the process serving the API the request arrived on, so the call severs its own connection and cannot report its outcome. The operator would be unable to distinguish a successful upgrade from a failed one.
+  (Off Podman it also needs the spoke's own dashboard token to prove itself to the hub,
+  which is a separate matter.)
 - **`POST /api/contribute/invite`.** `handleContributeInvite` resolves the caller's identity
   server-side via `resolveViewerUsername` and requires *that user's* contributor profile to
   hold a `trusted`, `merger` or `advisor` tier — `inviteTrustTiers`. Authority here is derived

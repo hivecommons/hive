@@ -1276,6 +1276,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | GitHub                       | `github.agent_api_hourly_cap`, `github.settings`                                                                                                                                                                                        |
 | Fleet                        | `fleet.autonomy_level`                                                                                                                                                                                                                  |
 | Hive restart                 | `hive.restart` (owner only; current image, no upgrade) |
+| Hive upgrade                 | `hive.upgrade` (owner only; Podman/Quadlet with the host bridge) |
 | Upgrade pause                | `upgrade.pause`, `upgrade.resume` (owner only; automatic upgrades of this hive) |
 | Skins                        | `skins.import`, `skins.delete`, `skins.select` (see [Skins](#skins)) |
 | Plans                        | `plan.propose`, `plan.approve`, `plan.reject`                                                                                                                                                                                           |
@@ -1320,8 +1321,16 @@ Confirmation checks the deployment again, then calls the existing owner-only
 in that endpoint. Podman requires a host bridge helper with restart support;
 an older helper rejects the request. The reply acknowledges a request, not a
 completed restart, and the connection may close. Reconnect and check
-`version_read.startedAt` for a new process start before retrying. `hive.upgrade`
-is not exposed; the self-upgrade exclusion is unchanged.
+`version_read.startedAt` for a new process start before retrying.
+
+`hive.upgrade` takes no arguments and upgrades a Podman/Quadlet hive to the
+newest image of the release channel it already follows, through the owner-only
+`POST /api/self-upgrade` and the host bridge. It takes no image, version or
+channel. The preview shows the running and target commits and is refused when
+the hive is up to date, when the bridge is not installed, and on any other
+deployment. The reply acknowledges a request, not a completed upgrade:
+reconnect and read `version_read`, where `hash` is the running commit and
+`manualUpgrade.state` is `started`, `done` or `failed`.
 
 `upgrade.pause` takes `minutes` (1 to 10080, which is 7 days) and holds the
 hive's automatic upgrades for that long; `upgrade.resume` takes no arguments
