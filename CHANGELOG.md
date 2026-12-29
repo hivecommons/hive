@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.460.1)
+
+### Fixed
+
+- A worker repairing a returned pull request keeps its task when the hive restarts, instead of being stopped while another worker gets the same commit; for 5 minutes after the restart that pull request is kept for it ([#27757](https://github.com/hivecommons/hive/issues/27757)).
+- "Let hive decide" no longer takes the same decision on an issue that came back without progress: it says that nothing changed, why workers stopped and what only a person can do, and the row then waits for you with that reason instead of asking again. The action history says "sent back to workers" for an issue instead of "approved for merge", and a worker's report is cut between words ([#27810](https://github.com/hivecommons/hive/issues/27810)).
+
 ## 2026-12-29 (v6.460.0)
 
 ### Added
