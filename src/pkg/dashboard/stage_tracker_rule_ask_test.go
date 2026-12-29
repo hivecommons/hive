@@ -1,0 +1,97 @@
+package dashboard
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+var ruleModes = []string{config.OneRuleModeReport, config.OneRuleModeEnforce}
+
+// readyContributorPR is hivecommons/hive#27832: an outside contributor's pull
+// request, reviewed and green, that no earlier signal made ask.
+func readyContributorPR() StageTrackerItem {
+	it := consistencyPR(80, "passing", reviewStateApproved)
+	it.CIActivity.ChecksPassed, it.CIActivity.ChecksTotal = 70, 70
+	it.Author = "sam"
+	return it
+}
+
+func wantWholeAsk(t *testing.T, name string, s StageTrackerSimple, why string) {
+	t.Helper()
+	if !s.NeedsDecision || s.Approve == "" || s.NoDelegate || s.Stage != simpleStageReview || s.Fact != simpleFactPassed {
+		t.Errorf("%s: %+v, want Review, passed, with the pill, an approval and Let hive decide", name, s)
+	}
+	if !strings.Contains(s.wholeWhy(), why) || s.Why == simpleWhyDefault {
+		t.Errorf("%s: why %q, want it to say %q", name, s.Why, why)
+	}
+	if s.Outcome == nil || s.Outcome.State != string(askpolicy.StateAsks) {
+		t.Errorf("%s: outcome %+v, want the same ask", name, s.Outcome)
+	}
+	if s.Surface == nil || len(s.Surface.Buttons) == 0 || len(s.Surface.Menu) == 0 {
+		t.Errorf("%s: surface %+v, want the buttons and the menu", name, s.Surface)
+	}
+}
+
+func TestAnAllowedAskHasItsControlsInEveryMode(t *testing.T) {
+	flagged := readyContributorPR()
+	flagged.authorTrusted, flagged.SentinelAlert = true, true
+	for _, mode := range ruleModes {
+		wantWholeAsk(t, "outside contributor, "+mode, settledRow(mode, time.Now(), readyContributorPR()), "outside contributor")
+		wantWholeAsk(t, "security flag, "+mode, settledRow(mode, time.Now(), flagged), "ecurity")
+	}
+}
+
+// Nothing asks before the head can be decided, nor after a person approved it.
+func TestARowTheRuleDoesNotAskAboutHasNoAsk(t *testing.T) {
+	edit := func(change func(*StageTrackerItem)) StageTrackerItem {
+		it := readyContributorPR()
+		change(&it)
+		it.MidFlight = stageTrackerMidFlightFor(it)
+		return it
+	}
+	worker := "A worker found nothing it could change here. Send it back, adopt it, or close it?"
+	hives := func(review string) StageTrackerItem {
+		return edit(func(it *StageTrackerItem) {
+			// hivecommons/hive#27792 at 01:45 UTC on 2026-12-29.
+			it.Stage, it.hiveAuthored, it.workerFinding = trackerNumberFixing, true, worker
+			it.ReviewActivity = consistencyActivity(review)
+			it.DecisionNeeded = decisionForWorkerFinding(*it, worker, false)
+		})
+	}
+	for name, it := range map[string]StageTrackerItem{
+		"still in review":             edit(func(it *StageTrackerItem) { it.ReviewActivity = consistencyActivity("reviewing") }),
+		"checks running":              edit(func(it *StageTrackerItem) { it.CIActivity = consistencyActivity("running") }),
+		"admitted by the owner":       edit(func(it *StageTrackerItem) { it.AdmittedBy = stagelabels.OperatorApprovalAdmission("ann") }),
+		"approved in a GitHub review": edit(func(it *StageTrackerItem) { it.HumanApprover = "ann" }),
+		"approval on its way":         edit(func(it *StageTrackerItem) { it.Decided = &StageTrackerDecided{Effect: decidedEffectPending} }),
+		"no verdict yet (27793)":      edit(func(it *StageTrackerItem) { it.hiveAuthored, it.Reason = true, "contributor-lane:no-verdict" }),
+		"27792, review not started":   hives(reviewStateNotStarted),
+		"27792, review under way":     hives("reviewing"),
+		"27792, review passed":        hives(reviewStateApproved),
+	} {
+		for _, mode := range ruleModes {
+			s := settledRow(mode, time.Now(), it)
+			if s.NeedsDecision || s.Approve != "" || s.Outcome == nil || s.Outcome.State == string(askpolicy.StateAsks) {
+				t.Errorf("%s, %s: %+v (outcome %+v), want no ask", name, mode, s, s.Outcome)
+			}
+		}
+	}
+}
+
+// The issue such a pull request closes shows the same ask.
+func TestAnIssueShowsItsPullRequestsRuleAsk(t *testing.T) {
+	pr := readyContributorPR()
+	issue := StageTrackerItem{Repo: pr.Repo, Number: 5, Kind: "issue", Stage: 40, LinkedPRs: []StageTrackerLinkedPR{{Number: pr.Number, Stage: pr.Stage, State: "open"}}}
+	cfg := &config.Config{}
+	resp := StageTrackerResponse{Items: []StageTrackerItem{issue, pr}}
+	(&Server{deps: &Dependencies{Config: cfg}}).stageTrackerApplyConsistency(&resp)
+	wantWholeAsk(t, "the issue's row", *resp.Items[0].Simple, "outside contributor")
+	if resp.WaitingOnHuman.Count == 0 {
+		t.Error("the ask is not in the count of decisions")
+	}
+}

@@ -116,14 +116,15 @@ func (s *Server) oneRuleSettings() askpolicy.Settings {
 
 // stageTrackerApplyAskPolicy sets every row from the one rule's answer and
 // returns, per item index, the rules the row broke. It also publishes the
-// health summary. In report mode it changes no row and still counts.
+// health summary. A row says what the rule says in report mode too: that mode
+// leaves the labels on GitHub alone, and a row GitHub still parks keeps its ask
+// (hivecommons/hive#27810).
 func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int][]string {
 	mode := s.oneRuleMode()
 	if mode == config.OneRuleModeOff {
 		return nil
 	}
 	settings := s.oneRuleSettings()
-	enforce := mode == config.OneRuleModeEnforce
 	key := func(repo string, number int) string { return repo + "#" + strconv.Itoa(number) }
 	outcomes := make([]*askpolicy.Outcome, len(resp.Items))
 	prs := map[string]int{}
@@ -224,7 +225,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			parked := askpolicy.Outcome{State: askpolicy.StateParked}
 			outcomes[i] = &parked
 			it.Simple.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateParked), Line: stageTrackerParkedLine(*it, o)}
-		} else if enforce {
+		} else {
 			stageTrackerSetRowFromOutcome(it.Simple, o)
 		}
 		kind := askpolicy.KindIssue
@@ -443,6 +444,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 			f.ReviewOwnerQuestion = stageTrackerOwnerQuestion(review.Blocker)
 		}
 	}
+	f.OwnerApproved = stageTrackerOwnerApproved(it)
 	f.Superseded = stageTrackerSupersededAsks(it)
 	if reason := strings.TrimSpace(it.HumanMergeReason); reason != "" {
 		f = askpolicy.ApplyReason(f, reason)
