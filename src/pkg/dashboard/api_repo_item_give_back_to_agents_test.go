@@ -93,14 +93,20 @@ func TestGiveBackToAgentsNote(t *testing.T) {
 	}
 }
 
-// seedTrackerRows serves rows as the current board.
+// seedTrackerRows serves rows as the current board: the body the page is
+// served and the rows the hive's own readers act on, kept as one build left
+// them.
 func seedTrackerRows(s *Server, rows ...map[string]any) {
 	if s.status == nil {
 		s.status = &StatusPayload{}
 	}
 	body, _ := json.Marshal(map[string]any{"items": rows})
+	var seeded struct {
+		Items []StageTrackerItem `json:"items"`
+	}
+	_ = json.Unmarshal(body, &seeded)
 	s.stageTrackerCacheMu.Lock()
-	s.stageTrackerCache.body, s.stageTrackerCache.generatedAt = body, time.Now()
+	s.stageTrackerCache.body, s.stageTrackerCache.items, s.stageTrackerCache.generatedAt = body, seeded.Items, time.Now()
 	s.stageTrackerCacheMu.Unlock()
 }
 
