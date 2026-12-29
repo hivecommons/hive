@@ -365,6 +365,9 @@ func TestFixLentPushNeedsWorkflowFiles(t *testing.T) {
 // or a person's decision ends the question.
 func TestFixLentPushWorkflowFilesQuestion(t *testing.T) {
 	lp := newLentPushHub(t, config.FixLentPushAlways)
+	// The server reads a person's decision from the hub's store, as in
+	// production, where both use the shared one.
+	lp.srv.stageStore = lp.store
 	simpleMode(lp.srv, true)
 	lp.enqueue()
 	msg := lp.hub.selectFixTask(lp.reader)
