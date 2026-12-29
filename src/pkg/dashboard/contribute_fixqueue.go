@@ -956,6 +956,10 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// itself; pushing it here as well delivered the same task twice,
 		// and the relay ran it both as its primary task and in a parallel
 		// fix session.
+		// A lent hand-out reads the head in markFixTaskLent.
+		if !lent {
+			h.refreshFixHeads(d)
+		}
 		msg := h.sendFixTaskFor(target, d, !boundary, lent)
 		if !boundary {
 			// A relay handed a fix outside a `ready` is busy now: it no
@@ -1255,6 +1259,25 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (f
 		}
 	}
 	return fixPRStateOpen, "", nil
+}
+
+// refreshFixHeads puts on d the head each of its PRs has now, before the task
+// is built. A queued item can hold an older head (one that went back to the
+// queue keeps the head of its first hand-out), and the relay counts any head
+// other than the one it was handed as its own push. A read that fails or is
+// deferred keeps the queued head.
+func (h *ContributeWSHub) refreshFixHeads(d *fixqueue.Dispatch) {
+	items := slices.Clone(d.Items)
+	for i := range items {
+		pr, err := h.fixPRRead(context.Background(), items[i].Repo, items[i].Number)
+		if err != nil && !fixPRReadDeferred(err) {
+			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's head; the task goes out with the queued one", "pr", items[i].Key(), "error", err)
+		}
+		if head := strings.TrimSpace(pr.GetHead().GetSHA()); head != "" {
+			items[i].HeadSHA = head
+		}
+	}
+	d.Items = items
 }
 
 // sendFixTask builds the fix-pr task_assign for d and, when push is true,
