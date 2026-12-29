@@ -117,7 +117,12 @@ func TestIssueDecisionWorkerAskKeepsALaterDisagreement(t *testing.T) {
 		"status ping":     "Waiting on a recommendation. A reply from the owner would unblock this." + trailer,
 		"worker restates": "I still recommend (c)." + trailer,
 	} {
-		for _, disagreement := range []string{"I recommend option B.", "I recommend (b) instead."} {
+		for disagreement, want := range map[string]string{
+			"I recommend option B.":                     "recommends option B",
+			"I recommend (b) instead.":                  "recommends option B",
+			"I don't recommend (c); option B is safer.": "recommends option B",
+			"I don't recommend (c).":                    "advises against option C",
+		} {
 			comments := []*gh.IssueComment{
 				writeComment("Danathar", "COLLABORATOR", forager137WorkerAsk),
 				writeComment("clubanderson", "MEMBER", disagreement),
@@ -126,10 +131,38 @@ func TestIssueDecisionWorkerAskKeepsALaterDisagreement(t *testing.T) {
 			if opts, rec := c.IssueDecisionOptions(forager137Body, person, comments); optionLabels(opts) != "A,B,C" || rec != "C" {
 				t.Errorf("%s: options = %+v rec=%q, want A,B,C recommending C", name, opts, rec)
 			}
-			if note := c.IssueDecisionConflictNote(forager137Body, person, comments); !strings.Contains(note, "recommends option B") {
-				t.Errorf("%s after %q: conflict note = %q, want the B disagreement", name, disagreement, note)
+			if note := c.IssueDecisionConflictNote(forager137Body, person, comments); !strings.Contains(note, want) {
+				t.Errorf("%s after %q: conflict note = %q, want %q", name, disagreement, note, want)
 			}
 		}
+	}
+}
+
+// A hive comment moves the read point, but none of a worker's options came
+// from it: a disagreement older than a withdrawal or a one-option park, both
+// of which a worker can bring about, stays visible. A worker that takes its
+// recommendation back leaves none to approve.
+func TestIssueDecisionWorkerAskIgnoresTheHivesReadPoint(t *testing.T) {
+	c := workerTestClient()
+	person := &gh.User{Login: gh.Ptr("someone")}
+	ask := writeComment("Danathar", "COLLABORATOR", forager137WorkerAsk)
+	disagree := writeComment("clubanderson", "MEMBER", "I recommend option B.")
+
+	for name, hive := range map[string]string{
+		"withdrawn park":  parkWithdrawnMarker("scanner"),
+		"one-option park": "Option A: keep the bundles.",
+		"hive recommends": "I recommend waiting.",
+	} {
+		comments := []*gh.IssueComment{disagree, ghComment("hive[bot]", hive), ask}
+		if note := c.IssueDecisionConflictNote(forager137Body, person, comments); !strings.Contains(note, "recommends option B") {
+			t.Errorf("%s: conflict note = %q, want the B disagreement", name, note)
+		}
+	}
+
+	retract := writeComment("Danathar", "NONE",
+		"I no longer recommend (c).\n\n-- hive: backend=copilot model=claude-opus-5.6 effort=medium\n")
+	if _, rec := c.IssueDecisionOptions(forager137Body, person, []*gh.IssueComment{ask, retract}); rec != "" {
+		t.Errorf("recommendation = %q after the worker took it back, want none", rec)
 	}
 }
 

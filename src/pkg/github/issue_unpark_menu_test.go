@@ -92,6 +92,15 @@ func TestUnparkRecommendedOptionReadsParenthesisedLetter(t *testing.T) {
 		"Recommendation: (d) is not offered":                                "",
 		"Recommended: (c). A smaller change.":                               "C",
 		"I recommend a pause":                                               "",
+		// An option the line advises against is not the recommendation.
+		"I don't recommend (c).":                              "",
+		"I don't recommend (c). A smaller change is enough.":  "",
+		"I no longer recommend option C.":                     "",
+		"I do **not** recommend C.":                           "",
+		"I recommend against (c).":                            "",
+		"I don't recommend (c); option B is safer.":           "B",
+		"I recommend (b), not (c).":                           "B",
+		"If the tap is not ready, (a) is what I'd recommend.": "A",
 	} {
 		if got := unparkRecommendedOption(text, options); got != want {
 			t.Errorf("unparkRecommendedOption(%q) = %q, want %q", text, got, want)

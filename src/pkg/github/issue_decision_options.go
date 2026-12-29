@@ -2,6 +2,7 @@ package github
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
@@ -103,11 +104,16 @@ func (c *Client) workerDecisionAsk(comments []*gh.IssueComment) (labels []string
 			labels, texts, optionsAt = l, t, i
 		}
 	}
+	offered := slices.Clone(labels)
 	for i := len(comments) - 1; i > withdrawnAt && recommended == ""; i-- {
 		if c.workerDecisionComment(comments[i]) {
 			// Anchored on the phrase: in free agent prose the article in
 			// "waiting on a recommendation. A reply…" is not option A.
-			recommended = unparkRecommendedOptionOnPhrase(comments[i].GetBody(), labels)
+			body := comments[i].GetBody()
+			recommended = unparkRecommendedOptionOnPhrase(body, offered)
+			// An older recommendation of an option a newer comment advises
+			// against no longer stands.
+			offered = slices.DeleteFunc(offered, func(l string) bool { return unparkAdvisesAgainst(body, l) })
 		}
 	}
 	return labels, texts, recommended, optionsAt

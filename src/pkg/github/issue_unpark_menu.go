@@ -129,6 +129,9 @@ type unparkLaterVoice struct {
 	// recommended is the offered option label (a letter or a number) that
 	// the comment's recommendation names; "" when it names none.
 	recommended string
+	// against is the menu's recommended letter when the comment advises
+	// against it and recommends no offered option instead.
+	against string
 	// differs is true when the comment's options or recommendation differ
 	// from the menu's.
 	differs bool
@@ -150,6 +153,9 @@ func (v *unparkLaterVoice) optionLabels() []string {
 // does not, because prose that merely contains the word "recommend" is not
 // a recommendation the hive can compare.
 func (v *unparkLaterVoice) differsFrom(m unparkMenu) bool {
+	if v.against != "" {
+		return true
+	}
 	if theirs := v.optionLabels(); len(theirs) > 0 && !sameUnparkOptionLabels(theirs, m.parkOptionLabels()) {
 		return true
 	}
@@ -284,8 +290,9 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 	// readAt is the index of the newest hive comment the menu's options or
 	// recommendation came from, or was voided by (a withdrawn park); -1
 	// while the body is the newest such text. Only the hive's own text moves
-	// it: a contributor worker's ask is untrusted and never does, so a
-	// write-access disagreement counts wherever it was posted. laterCandidates
+	// it: a contributor worker's ask is untrusted and never does, and it is
+	// reset to -1 when the menu reads a worker's ask, so a write-access
+	// disagreement then counts wherever it was posted. laterCandidates
 	// keeps the write-access comments that may name an option; the newest one
 	// that sits after readAt and does name one becomes the menu's laterVoice.
 	readAt := -1
@@ -437,6 +444,11 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 			// ask, so the ask cannot silence a disagreement with it.
 			if labels, texts, recommended, optionsAt := c.workerDecisionAsk(comments); labels != nil {
 				m.workerOptions, m.workerOptionText, m.workerRecommended = labels, texts, recommended
+				// None of these options came from hive text, so a read
+				// point a hive comment set (a withdrawal, a park naming one
+				// option), which a worker can bring about, must not hide an
+				// older disagreement.
+				readAt = -1
 				// A write-access comment with a worker's marks may be the
 				// worker repeating its ask or a person disagreeing through
 				// worker tooling, so it stays a candidate and counts only
@@ -472,9 +484,10 @@ type unparkLaterCandidate struct {
 }
 
 // laterVoiceFrom picks the menu's later voice from the write-access
-// candidates the scan kept: the newest one that sits after the park text
-// and names an option — it lists options, or states a recommendation that
-// names one of the options either text offers. Prose that merely mentions a
+// candidates the scan kept: the newest one that sits after readAt and names
+// an option — it lists options, states a recommendation that names one of
+// the options either text offers, or advises against the recommended one.
+// Prose that merely mentions a
 // recommendation without naming an offered option is not a later voice, and
 // it must not mask an earlier comment that did disagree
 // (hivecommons/hive#26502). Neither does a worker-marked comment that agrees
@@ -499,7 +512,10 @@ func laterVoiceFrom(candidates []unparkLaterCandidate, readAt int, m unparkMenu)
 				v.recommended = numberedRecommendedOptionLabel(cand.body, offered)
 			}
 		}
-		if len(v.letters) == 0 && len(v.numbers) == 0 && v.recommended == "" {
+		if rec := m.parkRecommended(); v.recommended == "" && rec != "" && unparkAdvisesAgainst(cand.body, rec) {
+			v.against = rec
+		}
+		if len(v.letters) == 0 && len(v.numbers) == 0 && v.recommended == "" && v.against == "" {
 			// Names no option: not a later voice, and not a mask for an
 			// earlier disagreement either.
 			continue
@@ -594,6 +610,8 @@ func (m unparkMenu) writeLaterVoiceDifference(b *strings.Builder, source string)
 		fmt.Fprintf(b, "recommends option %s, while %s recommends option %s", v.recommended, source, parkRec)
 	case v.recommended != "" && parkRec == "":
 		fmt.Fprintf(b, "recommends option %s, while %s names no recommendation", v.recommended, source)
+	case v.against != "":
+		fmt.Fprintf(b, "advises against option %s, while %s recommends it", v.against, source)
 	case len(park) > 0:
 		fmt.Fprintf(b, "lists options %s, while %s offers %s", strings.Join(v.optionLabels(), ", "), source, strings.Join(park, ", "))
 	default:
@@ -892,6 +910,41 @@ func unparkMentionsRecommendation(text string) bool {
 // (hivecommons/hive#27810).
 var unparkParenLetterRE = regexp.MustCompile(`(?i)\(([a-f])\)`)
 
+// unparkRejectedOptionRE is an option a line advises against: "I don't
+// recommend (c)", "no longer recommend option C", "recommend against (c)",
+// "(b), not (c)". Only adverbs and the words of the advice may sit between the
+// negator and the letter, so "if not, (a)" rejects nothing. A bare letter must
+// be uppercase. The em-dash and en-dash are spelled as above.
+var unparkRejectedOptionRE = regexp.MustCompile(`(?i)(?:\bnot|\bcannot|n['’]t|\bnever|\bno longer|\brecommend\w*[\s*_]+against)` +
+	`(?:[\s*_]+(?:\w+ly|be|to|yet|even|ever|recommend\w*|go|going|with|using|choosing|picking|taking))*` +
+	`[\s*_]*[:\x{2014}\x{2013}-]?[\s*_]*(?:(?:option|choice|alternative)[\s*_]*)?(?:\(([a-f])\)|(?-i:([A-F]))\b)`)
+
+// unparkStripRejected blanks the letter of every option line advises against,
+// so no reader takes it for the recommendation, and returns those letters.
+func unparkStripRejected(line string) (stripped string, rejected []string) {
+	b := []byte(line)
+	for _, m := range unparkRejectedOptionRE.FindAllStringSubmatchIndex(line, -1) {
+		at := max(m[2], m[4]) // the other capture is -1
+		rejected = append(rejected, strings.ToUpper(line[at:at+1]))
+		b[at] = '_'
+	}
+	return string(b), rejected
+}
+
+// unparkAdvisesAgainst reports whether a line of text that mentions a
+// recommendation advises against option.
+func unparkAdvisesAgainst(text, option string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		if !unparkMentionsRecommendation(line) {
+			continue
+		}
+		if _, rejected := unparkStripRejected(line); slices.Contains(rejected, option) {
+			return true
+		}
+	}
+	return false
+}
+
 // unparkRecommendedOption returns the option letter named on the first line
 // of text that mentions a recommendation, e.g. "Recommendation: option A.",
 // "My recommendation is **B**" or "Recommended: (c)". Only letters among
@@ -908,11 +961,17 @@ func unparkRecommendedOption(text string, options []string) string {
 		if !unparkMentionsRecommendation(line) {
 			continue
 		}
+		line, rejected := unparkStripRejected(line)
 		// "Recommended: (c). A smaller change" names C, not the article.
-		if unparkParenLetterRE.MatchString(line) {
+		if rejected != nil || unparkParenLetterRE.MatchString(line) {
 			if letter := unparkRecommendedOptionOnPhrase(line, options); letter != "" {
 				return letter
 			}
+		}
+		if rejected != nil {
+			// Only the phrase can say what a line that dismisses an option
+			// recommends instead.
+			continue
 		}
 		for _, tok := range strings.FieldsFunc(line, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 			if offered[tok] {
@@ -964,6 +1023,7 @@ func unparkRecommendedOptionOnPhrase(text string, options []string) string {
 		if !unparkMentionsRecommendation(line) {
 			continue
 		}
+		line, _ = unparkStripRejected(line)
 		// "I recommend (b)" names B the way "I recommend B" does.
 		line = unparkParenLetterRE.ReplaceAllStringFunc(line, func(s string) string { return strings.ToUpper(s[1:2]) })
 		matches := unparkRecommendationLetterRE.FindAllStringSubmatchIndex(line, -1)
