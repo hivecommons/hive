@@ -334,6 +334,11 @@ func (h *ContributeWSHub) loadNoWorkVerdicts() {
 		if h.verdictLapsed(rec, time.Now()) {
 			continue
 		}
+		// Booked before the hub told a worker's own failure from a finding
+		// about the issue (hivecommons/hive#27695): it would offer to close.
+		if rec.saysDone() && !rec.WrongBase && !rec.Unmoved && isWorkerFailureReport(rec.Reason) {
+			continue
+		}
 		if h.noWorkVerdicts != nil {
 			h.noWorkVerdicts[k] = rec
 		}
