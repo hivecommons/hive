@@ -760,6 +760,7 @@ without a class. Review submissions and review requests are always counted as
 | `dashboard.(*Server).applyStallFallback` | `attention` | the terminating fallback for a reason that kept returning an item: adoption or reroute requested, or the escalation to a person when the cycle budget is spent |
 | `dashboard.(*Server).handleReviewPipelineSendToHuman` | `attention` |  |
 | `dashboard.(*Server).reroutePickupLapsed` | `attention` |  |
+| `dashboard.(*Server).reportDelegatedNotLanded` | `attention` | says an accepted "Let hive decide" did not finish, with the reason, and asks for a check (#28091) |
 | `dashboard.(*Server).rerouteRepoItem` | `attention` |  |
 | `dashboard.(*Server).settleRebaseMergeLedger` | `attention` |  |
 | `github.(*Client).PostIssueAttention` | `attention` | the one explicit announcement of a newly required action (`attention_pilot`) |

@@ -28,6 +28,9 @@ func takeoverServer(t *testing.T, mock *repoItemDecisionMock) (*Server, *stagela
 	srv.stageStore = store
 	srv.adoptNowWait = 50 * time.Millisecond
 	srv.contributeHub.fixAckGrace = 10 * time.Millisecond
+	// A dispatch saves the activity feed under the test's TempDir; on its own
+	// goroutine that save races the directory's cleanup.
+	srv.contributeHub.asyncActivitySave = false
 	return srv, store
 }
 

@@ -112,6 +112,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"dashboard.(*Server).applyStallFallback":                 {Class: NotificationClassAttention},
 	"dashboard.(*Server).handleReviewPipelineSendToHuman":    {Class: NotificationClassAttention},
 	"dashboard.(*Server).reroutePickupLapsed":                {Class: NotificationClassAttention},
+	"dashboard.(*Server).reportDelegatedNotLanded":           {Class: NotificationClassAttention},
 	"dashboard.(*Server).rerouteRepoItem":                    {Class: NotificationClassAttention},
 	"dashboard.(*Server).settleRebaseMergeLedger":            {Class: NotificationClassAttention},
 	"github.(*Client).NudgeTrackingIssueClosingRefs":         {Class: NotificationClassAttention},
