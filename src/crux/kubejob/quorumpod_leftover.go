@@ -35,7 +35,7 @@ func (l *Launcher) RemoveLeftoverQuorumJobs(ctx context.Context) ([]string, erro
 	if err != nil {
 		return nil, fmt.Errorf("kubejob: telling hive's own quorum jobs from another's: %w", err)
 	}
-	pod, err := l.selfPod(ctx, ns)
+	pod, err := l.selfPod(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("kubejob: reading hive's own pod to tell its quorum jobs from another's: %w", err)
 	}

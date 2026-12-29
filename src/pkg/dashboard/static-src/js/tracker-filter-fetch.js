@@ -20,6 +20,21 @@
     // stageTrackerLoadFilter starts at page 1 and would take the viewer off
     // the page they were on (hivecommons/hive#27000).
     var _stageTrackerFilterLoaded = false;
+    // A hive that has just restarted answers 'initializing', then with the
+    // part of its list it has read so far. Below this share of the rows on
+    // screen, an answer given while the hive is still starting is not drawn.
+    const STAGE_TRACKER_WARMING_KEEP_RATIO = 0.5;
+    // Pure: true when `next` must not replace `prev` on screen. prev is the
+    // payload drawn now, next the one just read, warming whether the hive
+    // says it is still starting (refresh.js hiveWarmingUp). With no rows on
+    // screen there is nothing to keep. Outside the starting window a short or
+    // empty list is the truth and is drawn.
+    function stageTrackerKeepLastGood(prev, next, warming) {
+      const have = prev && Array.isArray(prev.items) ? prev.items.length : 0;
+      if (!have) return false;
+      if (!next || next.status === 'initializing' || !Array.isArray(next.items)) return true;
+      return !!warming && next.items.length < have * STAGE_TRACKER_WARMING_KEEP_RATIO;
+    }
     async function fetchStageTracker() {
       try {
         const firstLoad = !_stageTrackerFilterLoaded;
@@ -28,6 +43,7 @@
         if (firstLoad) { stageTrackerLoadFilter(); stageTrackerSoundInit(); }
         if (firstLoad) stageTrackerApplyUrlFilter();
         if (firstLoad && typeof hamReloadPlacePage === 'function') hamReloadPlacePage();
+        if (firstLoad && typeof dashboardPlacePage === 'function') dashboardPlacePage();
         if (typeof hamStarsLoad === 'function' && !_hamStarsLoaded && window._hiveUser) hamStarsLoad();
         const r = await fetch('/api/stage-tracker', _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : undefined);
         if (r.status === 304) {
@@ -43,13 +59,26 @@
           return;
         }
         if (!r.ok) { stageTrackerPollFailed('HTTP ' + r.status); return; }
-        _stageTrackerEtag = r.headers.get('ETag') || '';
+        const etag = r.headers.get('ETag') || '';
         const text = await r.text();
+        if (text === _stageTrackerSig) { _stageTrackerEtag = etag; stageTrackerPollOk(); stageTrackerTickClock(); return; }
+        const next = JSON.parse(text);
+        // The hive restarted and has not caught up: keep the rows on screen
+        // (and the cached payload a reload draws from) and ask again, without
+        // the etag, so the full list is read as soon as it is there.
+        // Right after a reload nothing is drawn yet: what the tab cached counts.
+        const shown = _stageTracker && Array.isArray(_stageTracker.items) ? _stageTracker : (typeof stageTrackerCacheLoad === 'function' ? stageTrackerCacheLoad() : null);
+        if (typeof stageTrackerKeepLastGood === 'function' && stageTrackerKeepLastGood(shown, next, typeof hiveWarmingUp === 'function' && hiveWarmingUp())) {
+          _stageTrackerEtag = '';
+          if (shown !== _stageTracker) renderStageTracker(shown);
+          stageTrackerPollFailed('starting');
+          return;
+        }
+        _stageTrackerEtag = etag;
         stageTrackerPollOk();
-        if (text === _stageTrackerSig) { stageTrackerTickClock(); return; }
         _stageTrackerSig = text;
         stageTrackerCacheSave(text);
-        renderStageTracker(JSON.parse(text));
+        renderStageTracker(next);
         if (!_hamNotesLoaded && typeof hamNotesLoad === 'function') hamNotesLoad();
         dashboardSetInterval('stage-tracker-clock', stageTrackerTickClock, STAGE_TRACKER_CLOCK_MS);
       } catch (e) {
@@ -197,6 +226,7 @@
       "return-to-contributor": {"kind": "rule", "plain": "the author's clanker or hive is connected; returned to them with the fix list", "detail": "The author's clanker or hive is connected (or has picked the rework up), so the hive hands the PR back to them with the exact fix list instead of adopting it."},
       "review-backlog": {"kind": "rule", "plain": "the PR closed without merging, so the issue stays open", "detail": "The fixing PR closed unmerged; the issue stays open and is re-triaged rather than auto-closed."},
       "reviewer-verdict:request_changes": {"kind": "reason", "plain": "a reviewer asked for changes; a new commit is needed", "detail": "A reviewer asked for changes on this branch. Approving cannot override that: only a new commit, or a maintainer merging by hand, moves it."},
+      "security-read-only-scopes": {"kind": "rule", "plain": "the security hold was only an added read-only workflow permission; proved from the diff and released", "detail": "The security review handed this PR to a person only because the workflow newly grants a permission at read level. The hive proved from the diff that read-level permission lines are the entire change — never write, never id-token, no triggers, no new actions — that every other perspective approved, and that checks are green, so it released the hold itself. The decision text and the audit row name the exact permission lines. Off unless the operator turns on decisions.delegate.requires_human_default_approve.read_only_scopes."},
       "self-decision-read-as-changes": {"kind": "reason", "plain": "hive's own decision comment was read as a reviewer asking for changes", "detail": "The merge queue read the hive's own `/hive decision` comment as a reviewer asking for changes, so the decision blocked the PR it meant to advance (hivecommons/hive#14822). A new commit or a maintainer merge clears it."},
       "selfreport-operator-action": {"kind": "rule", "plain": "a spoke self-report only its operator can fix; not code work", "detail": "The issue is a fleet self-report (expired login, credentials, disk, network, App setup) whose remedy is on the reporting spoke. The hive tells that spoke's owner what to do and keeps it out of the actionable set; no agent is sent to code."},
       "sentinel": {"kind": "reason", "plain": "security-sensitive files changed; a maintainer must approve", "detail": "Security-sensitive files changed. The hive never merges until a maintainer reviews and removes the sentinel label."},

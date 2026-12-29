@@ -527,6 +527,7 @@ func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host, decisi
 			"On an existing checkout verify upstream points to that exact URL. "+
 			"Read and follow AGENTS.md and CONTRIBUTING; preserve any pre-existing uncommitted work, never discard it. "+
 			"Fetch upstream, branch from %s, implement the issue, and sign commits with git commit -s. "+
+			stagelabels.AdoptedCommitRule+" "+
 			"Push your branch to upstream, then POST /repos/%s/pulls with JSON title, body, head and base to open a ready-for-review pull request; "+
 			"verify its base and print its URL. Never merge your own PR. %s"+
 			"If nothing is shippable, print 'HIVE_VERDICT: no_work_needed — <reason>'; "+
@@ -775,7 +776,7 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			// exception, so say it.
 			"Commit with 'git commit -s' so every commit carries a Signed-off-by "+
 			"trailer — the DCO check blocks the merge without it, and the trailer's "+
-			"email must match the commit author's email. "+
+			"email must match the commit author's email. "+stagelabels.AdoptedCommitRule+" "+
 			// #20678: per-PR session notes appended to a shared file make
 			// every concurrent PR conflict on it.
 			stagelabels.SessionNotesRule+" "+stagelabels.SessionNotesRebaseRule+" "+
@@ -885,6 +886,26 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			"the first line of that comment instead (omit recheck when no date "+
 			"applies): the row then reads 'Waiting on an outside event', is "+
 			"nobody's turn, and the hive re-triages it on the recheck date. "+
+			// hivecommons/hive#27719: a worker's "this needs doing and I may
+			// not do it" is a step the hive takes at once, not a block and not
+			// an owner action. A session that could not re-run a failed
+			// workflow run printed blocked for it, the relay recorded an
+			// owner-action marker, and the pull request sat behind a block
+			// nothing would lift. The structured marker names the step; the
+			// blocked sweep takes it (re-run, update from base, open the PR
+			// from the pushed branch, re-offer) and lifts the block itself.
+			"And when what you cannot do is one of the hive's own automatic "+
+			"steps — re-run a failed, cancelled or timed-out CI job; update the "+
+			"branch from its base; open the pull request for a branch you "+
+			"pushed; hand the issue to a worker that has the permission you "+
+			"lack — still print blocked with that step as the whole reason, and put "+
+			"'<!-- hive:request step=<rerun-ci|rebase|open-pr-from-branch|"+
+			"redispatch> branch=<your pushed branch> -->' on the first line of "+
+			"the comment (branch= only for open-pr-from-branch, and the branch "+
+			"must be one you pushed for this issue with the issue number in "+
+			"its name, like fix/123-short-name): the hive has "+
+			"the permission your session lacks, takes the step itself and "+
+			"lifts the block, so the issue never waits on a person for it. "+
 			"Never edit someone else's PR "+
 			"body to add 'Fixes #N': if that PR's merge should close this issue, say so "+
 			"in a comment on the PR instead, noting that only a maintainer editing the "+

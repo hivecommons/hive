@@ -47,7 +47,7 @@ const (
 var copyAdmissionVerified sync.Map
 
 // VerifyCopyAdmission probes that the copy transport's admission policy is
-// enforced in hive's namespace and logs an ERROR when it is not. Hive calls it
+// enforced in the namespace the Jobs run in and logs an ERROR when it is not. Hive calls it
 // at boot when an agent uses workspace_transport: copy; every copy kick runs
 // the same check before it creates anything.
 func (l *Launcher) VerifyCopyAdmission(ctx context.Context) error {
@@ -106,6 +106,12 @@ func (l *Launcher) probeCopyAdmission(ctx context.Context, ns string) error {
 	path := fmt.Sprintf("/api/v1/namespaces/%s/secrets?dryRun=All", ns)
 	_, err = l.do(ctx, http.MethodPost, path, probe)
 	fix := fmt.Sprintf("apply deploy/k8s/sandbox-job-copy-admission.yaml and run `kubectl label namespace %s hivecommons.dev/service-account=<hive's service account>`, or use workspace_transport: claim", ns)
+	// As in job_admission.go: with the Jobs in a namespace of their own
+	// (#27248), the missing piece is usually the annotation that names
+	// hive's own namespace, without which the policy checks nobody.
+	if own, err := l.hiveNamespace(); err == nil && own != ns {
+		fix = fmt.Sprintf("apply deploy/k8s/sandbox-job-copy-admission.yaml, run `kubectl label namespace %s hivecommons.dev/service-account=<hive's service account>` and annotate it hivecommons.dev/sandbox-job-hive-namespace=%s (an empty or blank value counts as absent), or use workspace_transport: claim", ns, own)
+	}
 	if err == nil {
 		return fmt.Errorf("kubejob: workspace_transport: copy is refused: a server-side dry run of a Secret the admission policy %s must deny was admitted in namespace %s, so the copy Role's create and patch grants are unconstrained; %s", CopyAdmissionPolicyName, ns, fix)
 	}

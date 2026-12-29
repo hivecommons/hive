@@ -2149,8 +2149,8 @@ func (b *boot) taskMCPURLForAgents() string {
 // hub.url still carries a default) falls back to the local dashboard port,
 // which co-located agents can always reach.
 func resolveSpokeDashboardURL(cfg *config.Config, servedHost func() string) string {
-	if cfg.Hub.Enabled && cfg.Hub.DashboardURL != "" {
-		return cfg.Hub.DashboardURL
+	if cfg.HubView().Enabled && cfg.HubView().DashboardURL != "" {
+		return cfg.HubView().DashboardURL
 	}
 	if cfg.Dashboard.PublicURL != "" {
 		return cfg.Dashboard.PublicURL
@@ -2160,8 +2160,8 @@ func resolveSpokeDashboardURL(cfg *config.Config, servedHost func() string) stri
 			return "https://" + host
 		}
 	}
-	if cfg.Hub.Enabled && cfg.HiveID != "" && cfg.Hub.URL != "" {
-		if u, err := url.Parse(cfg.Hub.URL); err == nil && u.Host != "" {
+	if cfg.HubView().Enabled && cfg.HiveID != "" && cfg.HubView().URL != "" {
+		if u, err := url.Parse(cfg.HubView().URL); err == nil && u.Host != "" {
 			return fmt.Sprintf("https://%s.%s", cfg.HiveID, u.Host)
 		}
 	}
@@ -2295,7 +2295,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	if sharedAgentPoolEnabled() {
 		hubURL := strings.TrimSpace(os.Getenv("HIVE_HUB_URL"))
 		if hubURL == "" {
-			hubURL = b.cfg.Hub.URL
+			hubURL = b.cfg.HubView().URL
 		}
 		pool, poolErr := cruxruntime.NewSharedSessionPoolClient(hubURL, b.cfg.HiveID, hub.SpokeHeartbeatKey())
 		if poolErr != nil {
@@ -2618,7 +2618,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	autoMergeOpts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
 		t := b.cfg.AutoMerge.TrainPullRequest
 		return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(),
-			BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery()}
+			BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery(), MemberWait: t.EffectiveMemberWait()}
 	}
 	autoMergeOpts.IntegrationSelfAllowed = func() bool {
 		return b.cfg.AutoMerge.SelfAuthoredAutoMergeAllowed(b.cfg.ACMMLevel)
@@ -3049,7 +3049,7 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 		if b.cfg == nil {
 			return config.HubConfig{}
 		}
-		return b.cfg.Hub
+		return b.cfg.HubView()
 	}})
 	github.SetPriorityItemSource(func() (*github.PriorityItemClassifier, string) {
 		return b.dashSrv.PriorityItemClassifier(), b.cfg.Project.Org
@@ -3198,8 +3198,9 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// Reap sandbox Jobs the previous process lost track of, now that the
 	// audit log can record each one (hivecommons/hive#18525).
 	startSandboxJobBootSweep(b.ctx, b.cfg, b.agentMgr, b.dashSrv.AuditLog, b.logger)
-	// That sweep skips Quorum Jobs (#27251).
-	startLeftoverQuorumJobRemoval(b.ctx, b.dashSrv.AuditLog, b.logger)
+	// That sweep skips Quorum Jobs (#27251); with the Quorum pod mode on the
+	// pod start's takeover owns them instead.
+	startLeftoverQuorumJobRemoval(b.ctx, b.cfg, b.dashSrv.AuditLog, b.logger)
 	// Say at boot, in the log and on the dashboard, when nothing limits the
 	// Jobs hive's service account may create (hivecommons/hive#27248).
 	startSandboxJobAdmissionCheck(b.ctx, b.cfg, b.dashSrv, b.logger)
@@ -3434,19 +3435,11 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 		b.tokenCollector.SetWireLedgerPath(tokens.WireLedgerPath(b.cfg.Data.MetricsDir))
 	}
 	// #26111 stage 3: report-only ccusage parallel run. Mode current (the
-	// default) leaves it off; totals and budget input never change.
-	if src := b.cfg.Tokens.Source; src != nil && b.cfg.Tokens.SourceMode() != config.TokenSourceModeCurrent {
-		if err := b.tokenCollector.SetSourceDiff(tokens.SourceDiffSettings{
-			Mode:           b.cfg.Tokens.SourceMode(),
-			Path:           src.CCUsage.Path,
-			Version:        src.CCUsage.Version,
-			Backends:       src.CCUsage.Backends,
-			ParallelDiff:   src.CCUsage.ParallelDiff,
-			Timeout:        src.CCUsage.ScanTimeout(),
-			MaxOutputBytes: src.CCUsage.ScanMaxOutputBytes(),
-		}); err != nil {
-			b.logger.Warn("ccusage parallel run disabled", "error", err)
-		}
+	// default) leaves it off; totals and budget input never change. The
+	// settings endpoint (PUT /api/config/tokens/source) applies a later
+	// change through the same call, without a restart.
+	if err := b.tokenCollector.SetSourceDiff(dashboard.TokenSourceDiffSettings(b.cfg.Tokens)); err != nil {
+		b.logger.Warn("ccusage parallel run disabled", "error", err)
 	}
 	tokenStop := make(chan struct{})
 	deps.startTokenCollector(b.tokenCollector, tokenStop)
@@ -4881,6 +4874,17 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 		b.syncConfigContradictionAlerts()
 	})
 	b.dashSrv.SetSkipReloadFunc(b.configWatcher.SkipNext)
+	// A settings save that did not reach the boot source is answered as not
+	// saved; the config is then re-read from disk so the dashboard shows the
+	// stored values, not the ones that were asked for (hivecommons/hive#27678).
+	b.dashSrv.SetReloadConfigFromDiskFunc(func() error {
+		newCfg, err := b.loadConfigFromDisk()
+		if err != nil {
+			return err
+		}
+		b.submitConfigReload(newCfg)
+		return nil
+	})
 	// A save that refuses to overwrite a file edited on disk asks for a
 	// reload, so the edit reaches memory even if no watch event arrived
 	// (hivecommons/hive#19561).
@@ -5848,10 +5852,12 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 	// before the first heartbeat can apply a self-experiment flag.
 	startNousSelfScheduler(b.ctx, b.cfg, nousstore.Resolve(b.cfg.Data.NousDir, os.Getenv), b.logger)
 	// Start hub heartbeat push if configured (env var or config)
-	hubTgt := resolveHubTarget(b.cfg.Hub, os.Getenv("HIVE_HUB_URL"), os.Getenv("HIVE_CLUSTER_ID"))
+	hubTgt := resolveHubTarget(b.cfg.HubView(), os.Getenv("HIVE_HUB_URL"), os.Getenv("HIVE_CLUSTER_ID"))
 	b.hubURL = hubTgt.url
-	b.cfg.Hub.Enabled, b.cfg.Hub.URL, b.cfg.Hub.ClusterID = hubTgt.enabled, hubTgt.url, hubTgt.clusterID
-	spoke.SetHeartbeatOmit(b.cfg.Hub.HeartbeatOmit)
+	b.cfg.UpdateHub(func(h *config.HubConfig) {
+		h.Enabled, h.URL, h.ClusterID = hubTgt.enabled, hubTgt.url, hubTgt.clusterID
+	})
+	spoke.SetHeartbeatOmit(b.cfg.HubView().HeartbeatOmit)
 	if hubTgt.heartbeatsToHub() {
 		b.startHubTunnel()
 		// Publish the collect-independent identity BEFORE the loop starts, so
@@ -5872,7 +5878,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 			b.cfg.HeartbeatForge(),
 		)
 		deps.startHeartbeat(b.ctx, b.hubURL, func() *spoke.HeartbeatPayload {
-			if !b.cfg.Hub.Enabled {
+			if !b.cfg.HubView().Enabled {
 				return nil
 			}
 			// Every sub-collector below is a named TimedSection so that when the
@@ -6139,10 +6145,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				GitHubAPIURL: b.cfg.GitHub.ResolvedAPIURL(),
 				Health:       spoke.TimedSection("health", b.dashSrv.HealthSummary),
 				DashboardURL: spoke.TimedSection("dashboard_url", b.dashboardURLForHeartbeat),
-				SnapshotURL:  b.cfg.Hub.SnapshotURL,
-				HiveType:     b.cfg.Hub.HiveType,
-				ClusterID:    b.cfg.Hub.ClusterID,
-				IsPublic:     b.cfg.Hub.IsPublic,
+				SnapshotURL:  b.cfg.HubView().SnapshotURL,
+				HiveType:     b.cfg.HubView().HiveType,
+				ClusterID:    b.cfg.HubView().ClusterID,
+				IsPublic:     b.cfg.HubView().IsPublic,
 				Version:      reportedVersion(),
 				GitHash:      gitShort,
 				GitBranch:    gitBranch,
@@ -6194,11 +6200,11 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					}
 					return dashboard.SelfServiceUpgradeHeartbeat(b.cfg)
 				}(),
-				AutoUpgrade:       b.cfg.Hub.AutoUpgrade,
+				AutoUpgrade:       b.cfg.HubView().AutoUpgrade,
 				UpgradeDrainUntil: upgradeDrainUntilForHeartbeat(selfUpgradeDrainNow()),
 				UpgradeDrain:      selfUpgradeDrain.Report(selfUpgradeDrainNow()),
 				ClusterHealth: spoke.TimedSection("cluster_health", func() *spoke.HeartbeatClusterHealthReport {
-					if !shouldCollectHeartbeatClusterHealth(b.cfg.Hub.ClusterID) {
+					if !shouldCollectHeartbeatClusterHealth(b.cfg.HubView().ClusterID) {
 						return nil
 					}
 					return spoke.CollectClusterHealth(b.logger)
@@ -6255,7 +6261,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 			}
 
 		}, heartbeatSendInterval, b.logger,
-			spoke.NewOwnerActionPolicy(b.cfg.HiveID, b.cfg.Hub, b.cfg.Dashboard),
+			spoke.NewOwnerActionPolicy(b.cfg.HiveID, b.cfg.HubView(), b.cfg.Dashboard),
 			spoke.OwnerActionCallback(b.runOwnerAction),
 			spoke.RestartSpokeCallback(func() {
 				if up := time.Since(b.processStartedAt); up < spokeRestartMinUptime {
@@ -6422,7 +6428,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 							kickTimes[name] = at
 						}
 					}
-					drainTimeout := b.cfg.Hub.EffectiveUpgradeDrainTimeout()
+					drainTimeout := b.cfg.HubView().EffectiveUpgradeDrainTimeout()
 					if spoke.UpgradeInterruptRequested() && drainTimeout > 0 && len(inFlight) > 0 {
 						// The owner chose "Upgrade now (interrupt turns)" on the
 						// hub: cut the drain rather than wait for these turns.
@@ -6487,7 +6493,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				)
 
 				spoke.SendUpgradingHeartbeat(b.hubURL, func() *spoke.HeartbeatPayload {
-					if !b.cfg.Hub.Enabled {
+					if !b.cfg.HubView().Enabled {
 						return nil
 					}
 					statuses := b.agentMgr.AllStatuses()
@@ -6539,9 +6545,9 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						ACMMLevel:               acmmLvl,
 						Agents:                  agents,
 						GitHash:                 gitShort,
-						ClusterID:               b.cfg.Hub.ClusterID,
-						HiveType:                b.cfg.Hub.HiveType,
-						IsPublic:                b.cfg.Hub.IsPublic,
+						ClusterID:               b.cfg.HubView().ClusterID,
+						HiveType:                b.cfg.HubView().HiveType,
+						IsPublic:                b.cfg.HubView().IsPublic,
 						Version:                 reportedVersion(),
 						RepoTargetMisconfigured: b.repoTargetMisconfigured(),
 						RepoTargetIssue:         b.repoTargetIssueMessage(),
@@ -6971,10 +6977,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				go b.dashSrv.ApplySkinUpdates(context.Background(), copied)
 			}),
 			spoke.VisibilityCallback(func(isPublic bool) {
-				if b.cfg.Hub.IsPublic != isPublic {
+				if b.cfg.HubView().IsPublic != isPublic {
 					b.logger.Info("hub overrode visibility via heartbeat",
-						"was", b.cfg.Hub.IsPublic, "now", isPublic)
-					b.cfg.Hub.IsPublic = isPublic
+						"was", b.cfg.HubView().IsPublic, "now", isPublic)
+					b.cfg.UpdateHub(func(h *config.HubConfig) { h.IsPublic = isPublic })
 				}
 
 			}),
@@ -7068,10 +7074,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					// owns this value; the dashboard renders the field read-only
 					// from here on (#7451).
 					b.dashSrv.SetHubPushedDashboardURL(pc.DashboardURL)
-					if pc.DashboardURL != "" && b.cfg.Hub.DashboardURL != pc.DashboardURL {
+					if pc.DashboardURL != "" && b.cfg.HubView().DashboardURL != pc.DashboardURL {
 						b.logger.Info("adopting vanity dashboard URL from hub heartbeat (url-only push)",
-							"was", b.cfg.Hub.DashboardURL, "now", pc.DashboardURL)
-						b.cfg.Hub.DashboardURL = pc.DashboardURL
+							"was", b.cfg.HubView().DashboardURL, "now", pc.DashboardURL)
+						b.cfg.UpdateHub(func(h *config.HubConfig) { h.DashboardURL = pc.DashboardURL })
 						if err := b.cfg.Save(); err != nil {
 							b.logger.Error("failed to save adopted vanity dashboard URL", "error", err)
 						}
@@ -7098,11 +7104,11 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					curACMM = *b.cfg.ACMMLevel
 				}
 				// Adopt the vanity dashboard URL delivered on claim, if any. We
-				// report cfg.Hub.DashboardURL in our heartbeats, so once set the hub
+				// report cfg.HubView().DashboardURL in our heartbeats, so once set the hub
 				// registry's dashboardUrl becomes the vanity URL (not the placeholder
 				// host). Track it in the already-reconciled check so a URL-only change
 				// still gets applied and persisted.
-				vanityMatched := pc.DashboardURL == "" || b.cfg.Hub.DashboardURL == pc.DashboardURL
+				vanityMatched := pc.DashboardURL == "" || b.cfg.HubView().DashboardURL == pc.DashboardURL
 				b.dashSrv.SetHubPushedDashboardURL(pc.DashboardURL) // #7451: hub-owned from here on
 				authorMatched := pc.AIAuthor == "" || b.cfg.Project.AIAuthor == pc.AIAuthor
 				apiURLMatched := pc.GitHubAPIURL == "" || b.cfg.GitHub.APIURL == pc.GitHubAPIURL
@@ -7133,10 +7139,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					vanityMatched {
 					return // already reconciled
 				}
-				if pc.DashboardURL != "" && b.cfg.Hub.DashboardURL != pc.DashboardURL {
+				if pc.DashboardURL != "" && b.cfg.HubView().DashboardURL != pc.DashboardURL {
 					b.logger.Info("adopting vanity dashboard URL from hub heartbeat",
-						"was", b.cfg.Hub.DashboardURL, "now", pc.DashboardURL)
-					b.cfg.Hub.DashboardURL = pc.DashboardURL
+						"was", b.cfg.HubView().DashboardURL, "now", pc.DashboardURL)
+					b.cfg.UpdateHub(func(h *config.HubConfig) { h.DashboardURL = pc.DashboardURL })
 				}
 				b.logger.Info("project config updated from hub heartbeat (placeholder claimed)",
 					"was_org", b.cfg.Project.Org, "now_org", pc.Org,
@@ -7265,17 +7271,19 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// rendered (#11432) on pull_only clusters the hub cannot re-render.
 				// Adopting it gates cluster_health on from the next beat; persist
 				// so it survives restarts.
-				if !adoptHubDeliveredClusterID(&b.cfg.Hub, clusterID) {
+				adopted := false
+				b.cfg.UpdateHub(func(h *config.HubConfig) { adopted = adoptHubDeliveredClusterID(h, clusterID) })
+				if !adopted {
 					return
 				}
 				b.logger.Info("adopted cluster_id from hub heartbeat; cluster_health will be reported from the next beat",
-					"cluster_id", b.cfg.Hub.ClusterID)
+					"cluster_id", b.cfg.HubView().ClusterID)
 				if err := b.cfg.Save(); err != nil {
 					b.logger.Error("failed to save hub-delivered cluster_id", "error", err)
 				}
 			}),
 			spoke.FreshStatusCollector(func() *spoke.HeartbeatPayload {
-				if !b.cfg.Hub.Enabled {
+				if !b.cfg.HubView().Enabled {
 					return nil
 				}
 				govState := b.gov.GetState()
@@ -7330,9 +7338,9 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					GitHash:                 gitShort,
 					GitBranch:               gitBranch,
 					Version:                 reportedVersion(),
-					HiveType:                b.cfg.Hub.HiveType,
-					ClusterID:               b.cfg.Hub.ClusterID,
-					IsPublic:                b.cfg.Hub.IsPublic,
+					HiveType:                b.cfg.HubView().HiveType,
+					ClusterID:               b.cfg.HubView().ClusterID,
+					IsPublic:                b.cfg.HubView().IsPublic,
 					RepoTargetMisconfigured: b.repoTargetMisconfigured(),
 					RepoTargetIssue:         b.repoTargetIssueMessage(),
 				}
@@ -7343,9 +7351,9 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 			spoke.ActivitySource{
 				Options: func() spoke.ActivityOptions {
 					return spoke.ActivityOptions{
-						Enabled:      b.cfg.Hub.Enabled && b.cfg.Hub.ActivityEnabled(),
-						MaxItems:     b.cfg.Hub.Activity.MaxItems,
-						SharePrivate: b.cfg.Hub.Activity.SharePrivate,
+						Enabled:      b.cfg.HubView().Enabled && b.cfg.HubView().ActivityEnabled(),
+						MaxItems:     b.cfg.HubView().Activity.MaxItems,
+						SharePrivate: b.cfg.HubView().Activity.SharePrivate,
 					}
 				},
 				Items: func(ctx context.Context) ([]hubactivity.Item, bool) {
@@ -7369,7 +7377,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				},
 			})
 
-		if b.cfg.Hub.TaskStatusPushEnabled() {
+		if b.cfg.HubView().TaskStatusPushEnabled() {
 			deps.startTaskStatusPush(b.ctx, b.hubURL, func() *spoke.TaskStatusPayload {
 				reg, active := b.dashSrv.ContributorSummary()
 				out := leaderboardForSpoke(b.dashSrv.LeaderboardForHub())
@@ -7628,6 +7636,15 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 		// it enumerates, so a failure here only delays the rest.
 		if _, err := b.ghClient.MigrateIssueNeedsDecisionStage(b.ctx, github.IssueNeedsDecisionMigrationOptions{Logger: b.logger}); err != nil {
 			b.logger.Warn("issue needs-decision stage migration incomplete; open issues may still carry "+github.PRNeedsDecisionStageLabel+" instead of "+github.NeedsDecisionStageLabel, "error", err)
+		}
+		// The one rule for asking a person (hivecommons/hive#27691): once per
+		// data directory, items the hive itself parked on `needs-human` before
+		// the rule are re-evaluated and released where the rule does not ask.
+		// decisions.one_rule.upgrade_sweep: dry-run (default), on, off.
+		if sweep := b.cfg.Decisions.OneRuleUpgradeSweep(); sweep != config.OneRuleSweepOff {
+			if _, err := b.ghClient.SweepOneRuleUpgrade(b.ctx, github.OneRuleSweepOptions{DryRun: sweep == config.OneRuleSweepDryRun, Logger: b.logger}); err != nil {
+				b.logger.Warn("one rule upgrade sweep incomplete; it retries at the next start", "error", err)
+			}
 		}
 		// The hive/<hive-id> provenance label is retired (#12539): the origin
 		// marker in every agent-written body carries the same fact. Runs

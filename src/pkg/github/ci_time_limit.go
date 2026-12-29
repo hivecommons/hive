@@ -209,20 +209,27 @@ func (c *Client) readWorkflowJobTimeouts(ctx context.Context, owner, repo string
 // jobAnnotationMessages returns the annotation messages of one job, nil when a
 // page cannot be read.
 func (c *Client) jobAnnotationMessages(ctx context.Context, owner, repo string, jobID int64) []string {
-	var msgs []string
+	msgs, _ := c.readJobAnnotations(ctx, owner, repo, jobID)
+	return msgs
+}
+
+// readJobAnnotations returns the annotation messages of one job. all is false
+// when a page cannot be read (the messages are then nil) or when the job has
+// more annotations than timeLimitAnnotationPages pages hold.
+func (c *Client) readJobAnnotations(ctx context.Context, owner, repo string, jobID int64) (msgs []string, all bool) {
 	opts := &gh.ListOptions{PerPage: 100}
 	for page := 0; page < timeLimitAnnotationPages; page++ {
 		anns, resp, err := c.client.Checks.ListCheckRunAnnotations(ctx, owner, repo, jobID, opts)
 		if err != nil {
-			return nil
+			return nil, false
 		}
 		for _, a := range anns {
 			msgs = append(msgs, a.GetMessage())
 		}
 		if resp == nil || resp.NextPage == 0 {
-			break
+			return msgs, true
 		}
 		opts.Page = resp.NextPage
 	}
-	return msgs
+	return msgs, false
 }

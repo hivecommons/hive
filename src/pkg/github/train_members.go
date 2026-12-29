@@ -2,6 +2,7 @@ package github
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -135,4 +136,157 @@ func (c *Client) parkMergeRequestForTrain(path string, req MergeRequest, attempt
 		SHA: req.ExpectSHA, Attempts: attempts - 1, NextPollAt: now.Add(mergeCIPendingDelay(0)), Reason: hold.Error(), At: now,
 	})
 	c.info("merge-request watcher: request waits for the open train pull request", "repo", req.Repo, "number", req.Number, "train", hold.Train, "agent", req.Agent)
+}
+
+// trainServing is the merge engine's own last word on the train pull request
+// of one base: whether it serves the base, why not, and the batch size it
+// uses. The engine writes it on every lane pass, so the dashboard shows what
+// the engine does and not what the saved setting says
+// (hivecommons/hive#27656).
+type trainServing struct {
+	served bool
+	why    string
+	batch  int
+	at     time.Time
+}
+
+// TrainLive is how the merge train of one base is merging right now.
+type TrainLive struct {
+	Repo, Base string
+	// Reported is false until the merge engine has passed over the base.
+	Reported bool
+	// Served is the engine's answer to "may a train pull request run here";
+	// NotServedWhy is its reason when it may not.
+	Served       bool
+	NotServedWhy string
+	BatchSize    int
+	ReportedAt   time.Time
+	// Stale is true when the engine's last report is older than
+	// TrainServingTTL; Served is then false.
+	Stale bool
+	// Train is the open train pull request, 0 when none is under test, and
+	// Members the pull requests it carries, lowest number first.
+	Train   int
+	Members []int
+}
+
+// SetTrainServing records the merge engine's answer for repo's base.
+func (c *Client) SetTrainServing(repo, base string, served bool, why string, batch int) {
+	if c == nil || strings.TrimSpace(base) == "" {
+		return
+	}
+	key := c.stackRepoKey(repo)
+	c.stacked.mu.Lock()
+	defer c.stacked.mu.Unlock()
+	if c.stacked.serving == nil {
+		c.stacked.serving = map[string]map[string]trainServing{}
+	}
+	if c.stacked.serving[key] == nil {
+		c.stacked.serving[key] = map[string]trainServing{}
+	}
+	c.stacked.serving[key][base] = trainServing{served: served, why: strings.TrimSpace(why), batch: batch, at: time.Now()}
+}
+
+// TrainLive reports how the merge train of repo's base is merging right now.
+func (c *Client) TrainLive(repo, base string) TrainLive {
+	live := TrainLive{Repo: repo, Base: base}
+	if c == nil {
+		return live
+	}
+	key := c.stackRepoKey(repo)
+	c.stacked.mu.Lock()
+	defer c.stacked.mu.Unlock()
+	return c.trainLiveLocked(key, base, live)
+}
+
+// TrainLiveAll lists every base the merge engine has reported on or that has
+// an open train pull request, ordered by repository and base.
+func (c *Client) TrainLiveAll() []TrainLive {
+	if c == nil {
+		return nil
+	}
+	c.stacked.mu.Lock()
+	defer c.stacked.mu.Unlock()
+	seen := map[string]bool{}
+	var out []TrainLive
+	add := func(key, base string) {
+		if id := key + "#" + base; !seen[id] {
+			seen[id] = true
+			out = append(out, c.trainLiveLocked(key, base, TrainLive{Repo: key, Base: base}))
+		}
+	}
+	for key, bases := range c.stacked.serving {
+		for base := range bases {
+			add(key, base)
+		}
+	}
+	for key, bases := range c.stacked.trains {
+		for base := range bases {
+			add(key, base)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Repo != out[j].Repo {
+			return out[i].Repo < out[j].Repo
+		}
+		return out[i].Base < out[j].Base
+	})
+	return out
+}
+
+// trainLiveLocked fills live for the repository key and base. The caller
+// holds stacked.mu.
+func (c *Client) trainLiveLocked(key, base string, live TrainLive) TrainLive {
+	if sv, ok := c.stacked.serving[key][base]; ok {
+		live.Reported, live.Served, live.NotServedWhy, live.BatchSize, live.ReportedAt = true, sv.served, sv.why, sv.batch, sv.at
+		// The engine reports on every lane pass. A report older than
+		// TrainServingTTL means the lanes stopped (the repository's
+		// auto-merge went off, the hive is paused, a pass hangs): nothing
+		// lands by train then, whatever the last report said, so it is not
+		// read as serving (hivecommons/hive#27720).
+		if age := trainServingNow().Sub(sv.at); age > TrainServingTTL {
+			live.Stale = true
+			if live.Served {
+				live.Served, live.NotServedWhy = false, fmt.Sprintf("the merge engine has not passed over this base for %s", age.Round(time.Minute))
+			}
+		}
+	}
+	if t, ok := c.stacked.trains[key][base]; ok {
+		live.Train = t.number
+		for n := range t.heads {
+			live.Members = append(live.Members, n)
+		}
+		sort.Ints(live.Members)
+	}
+	return live
+}
+
+// TrainTideHoldLabel is the label a pull request wears while a merge train
+// will land it (hivecommons/hive#27720). Prow Tide's query for the
+// repository lists it under missingLabels, so Tide does not merge a pull
+// request that wears it, whatever other labels it has. It is deliberately
+// not a `do-not-merge/*` label: the hive reads every label of that family as
+// a person's hold and would park the pull request it is trying to land.
+const TrainTideHoldLabel = "lands-with-merge-train"
+
+// TrainServingTTL is how long the merge engine's last word on a base is
+// believed. The engine reports on every lane pass, a few minutes apart at
+// most; past this the lanes are taken to have stopped.
+const TrainServingTTL = 15 * time.Minute
+
+// trainServingNow is the clock the serving reports are aged against; tests
+// replace it.
+var trainServingNow = time.Now
+
+// TrainLandsBase reports whether the merge engine lands repo's base with
+// train pull requests right now: its last report is recent, and it serves
+// the base or has a train pull request open there. With no recent report
+// (a restart before the first lane pass, lanes that stopped) nothing lands
+// by train and the answer is no.
+func (c *Client) TrainLandsBase(repo, base string) bool {
+	if strings.TrimSpace(base) == "" {
+		return false
+	}
+	live := c.TrainLive(repo, base)
+	return live.Reported && !live.Stale && (live.Served || live.Train > 0)
 }

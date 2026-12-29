@@ -101,9 +101,9 @@ func (s *Server) rotationConfig() (rotationSettings, bool) {
 	return rotationSettings{
 		TurnPassAfter:    cfg.Contribute.EffectiveRoundRobinTurnPassAfter(),
 		ContinuityWindow: cfg.Contribute.EffectiveRoundRobinContinuityWindow(),
-		ModelPreference:  cfg.Hub.ContributeModelPreference,
+		ModelPreference:  cfg.HubView().ContributeModelPreference,
 		PreferenceOnly:   !shared,
-	}, shared || len(cfg.Hub.ContributeModelPreference) > 0
+	}, shared || len(cfg.HubView().ContributeModelPreference) > 0
 }
 
 // rotationRetryAfter is how soon an idle worker should ask again while other
@@ -206,8 +206,9 @@ func (h *ContributeWSHub) rotationFixItem(role string, it fixqueue.Item, prio *g
 // rotationReworkAcrossRoles adds to a pull request's rework the other roles
 // with a more preferred model than rank, and which of their idle relays could
 // push the fix. A lane whose items are issues lists every returned pull
-// request; a relay with no role is served from the fix queue only, so it
-// counts when the item is queued. It may read GitHub (takeableFixes): call it
+// request; a relay with no role is served from the fix queue, or handed a
+// stale draft as its issue, so it counts when queued says one of the two
+// holds. It may read GitHub (takeableFixes): call it
 // outside the turn-keeper's lock. ctx bounds every read the probe makes, so
 // one deadline covers a whole pass of them; a relay not read in time counts
 // as unable to push, exactly as a PR not read in time counts as untakeable.
@@ -227,7 +228,7 @@ func (h *ContributeWSHub) rotationReworkAcrossRoles(ctx context.Context, item *r
 		c.mu.Lock()
 		model, other := c.model, normalizeAgentRole(c.role)
 		c.mu.Unlock()
-		if slices.Contains(item.OtherRoles, other) && config.ModelPreferenceRank(model, cfg.Hub.ContributeModelPreference) < rank {
+		if slices.Contains(item.OtherRoles, other) && config.ModelPreferenceRank(model, cfg.HubView().ContributeModelPreference) < rank {
 			ahead = append(ahead, c)
 		}
 	}
@@ -415,6 +416,78 @@ func (h *ContributeWSHub) rotationRelayGrant(c *ContributorConnection, item rota
 	}
 	pass.grant = rot.Grant(pass.role, relayRotationWorker(c), relayRotationLogin(c), item, continuity, now)
 	pass.granted = true
+}
+
+// rotationRelayUngrant takes back the hand-out booked on this `ready` after
+// its claim was refused at commit. The relay scans again, behind every relay
+// that waits for the selection lock: until then it is idle, and what was kept
+// for it stays kept. Call it with the selection lock held.
+func (h *ContributeWSHub) rotationRelayUngrant(c *ContributorConnection) {
+	rot, _ := h.rotationOn(c)
+	pass := c.rotationPassRef()
+	if rot == nil || pass == nil || !pass.granted {
+		return
+	}
+	rot.Undo(pass.grant)
+	pass.granted = false
+}
+
+// betterFixTarget reports whether a pushed fix goes to c rather than to cur,
+// two relays that may both take it. Without a model preference the fresher one
+// wins. With one, a relay with a free fix slot comes before a full one, which
+// could not be handed anything, then an idle relay before a busy one, then the
+// more preferred model, then the fresher.
+func (h *ContributeWSHub) betterFixTarget(c, cur *ContributorConnection, fresher bool) bool {
+	if h.server == nil {
+		return fresher
+	}
+	cfg, on := h.server.rotationConfig()
+	if !on || len(cfg.ModelPreference) == 0 {
+		return fresher
+	}
+	if room := h.fixTargetHasRoom(c); room != h.fixTargetHasRoom(cur) {
+		return room
+	}
+	if idle := fixTargetIdle(c); idle != fixTargetIdle(cur) {
+		return idle
+	}
+	if rank, curRank := h.server.modelPreferenceRank(relayModel(c)), h.server.modelPreferenceRank(relayModel(cur)); rank != curRank {
+		return rank < curRank
+	}
+	return fresher
+}
+
+// fixTargetHasRoom reports whether c has a free slot for a pushed fix, by the
+// limits the scheduler applies to it: the whole capacity when it runs nothing,
+// the slots beside its primary session otherwise.
+func (h *ContributeWSHub) fixTargetHasRoom(c *ContributorConnection) bool {
+	limit := h.fixCapacity(c)
+	slots := limit.Slots()
+	if fixTargetIdle(c) {
+		slots = limit.BoundarySlots()
+	}
+	return h.connectionHeldFixes(c) < slots
+}
+
+// relayModel is the model a connection runs.
+func relayModel(c *ContributorConnection) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.model
+}
+
+// logPushedFix records which model got a fix pushed outside a `ready`, as
+// rotationRelaySettle does for the hand-outs that answer one.
+func (h *ContributeWSHub) logPushedFix(c *ContributorConnection, msg WSMessage) {
+	if h.server == nil {
+		return
+	}
+	cfg, on := h.server.rotationConfig()
+	if !on || len(cfg.ModelPreference) == 0 {
+		return
+	}
+	model := relayModel(c)
+	h.server.logPreferredHandOut(normalizeAgentRole(c.role), msg.Repo, msg.Number, relayRotationLogin(c), model, h.server.modelPreferenceRank(model))
 }
 
 // rotationUnkeep ends what is kept of an issue the live check refused.
@@ -763,7 +836,13 @@ func (s *Server) laneRotationItem(ctx context.Context, role, model, repo string,
 		it := fixqueue.Item{Repo: repo, Number: number, Author: author, HeadSHA: s.lanePRHead(ctx, repo, number)}
 		probeCtx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
 		defer cancel()
-		hub.rotationReworkAcrossRoles(probeCtx, &item, role, s.modelPreferenceRank(model), it, hub.fixQueueHolds(it.Key()))
+		queued := hub.fixQueueHolds(it.Key())
+		if !queued && hub.draftOfferedAsIssue(repo, number) {
+			// A relay with no role can take the draft as its issue. A lent key
+			// does not count: it cannot finish a draft (takeableFixes).
+			queued, it.Cause.Signature = true, finishDraftReason
+		}
+		hub.rotationReworkAcrossRoles(probeCtx, &item, role, s.modelPreferenceRank(model), it, queued)
 	}
 	return item
 }

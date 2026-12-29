@@ -81,6 +81,11 @@ type Detail struct {
 	// material), or signed by nobody involved (no merge method repairs it).
 	DCOSquashUnsafeOther int
 	DCOMismatchedSignoff int
+	// DCOHiveCommits are the SHAs counted in DCOSquashUnsafeHive, oldest
+	// first; DCOHiveCommitsFirst is true when every other commit on the
+	// head comes after them.
+	DCOHiveCommits      []string
+	DCOHiveCommitsFirst bool
 	// MergeCommit says the pass elected a merge commit for the head
 	// (mergeCommitElection); MergeCommitRefused names why it could not
 	// when squash-unsafe hive commits are present ("" when it did or the

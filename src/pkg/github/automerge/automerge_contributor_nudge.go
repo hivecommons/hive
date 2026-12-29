@@ -851,12 +851,12 @@ func (c *Engine) nudgeParkedIssueReason(ctx context.Context, obs stageObservatio
 		return "", nil
 	}
 	fullRepo := obs.Owner + "/" + obs.Repo
-	issues := contributorLaneLinkedIssues(obs.Body, fullRepo)
-	issues = append(issues, referencedOnlyIssues(obs.Body, fullRepo, issues)...)
+	closing := contributorLaneLinkedIssues(obs.Body, fullRepo)
+	issues := append(slices.Clone(closing), referencedOnlyIssues(obs.Body, fullRepo, closing)...)
 	if len(issues) == 0 {
 		return "", nil
 	}
-	return c.referencedIssueReason(ctx, obs.Owner, obs.Repo, obs.Number, issues, sync.OnceValues(func() (string, bool) {
+	return c.referencedIssueReason(ctx, obs.Owner, obs.Repo, obs.Number, issues, closing, map[int]bool{}, sync.OnceValues(func() (string, bool) {
 		return c.humanDecisionForHead(ctx, obs.Owner, obs.Repo, obs.Number, obs.HeadSHA)
 	}))
 }

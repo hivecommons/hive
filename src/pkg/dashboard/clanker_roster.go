@@ -406,13 +406,22 @@ type ClankerRosterResponse struct {
 	Agents []FrontendClankerAgent `json:"agents"`
 	// Mismatches counts the rows whose heartbeat and ledger disagree.
 	Mismatches int `json:"mismatches"`
+	// TaskAgents are the live task-driven sessions: connections that
+	// declared no role (ContributeWSHub.ClankerTaskAgents). They are listed
+	// apart from Agents, so Count and Groups keep meaning what they meant.
+	// TaskCount is counted from TaskAgents.
+	TaskCount  int                    `json:"task_count"`
+	TaskAgents []FrontendClankerAgent `json:"task_agents"`
 }
 
 // clankerRoster builds the roster answer at now.
 func (s *Server) clankerRoster(now time.Time) ClankerRosterResponse {
-	agents := s.clankerRosterAgents(now)
+	agents, taskAgents := s.clankerRosterBoth(now)
 	if agents == nil {
 		agents = []FrontendClankerAgent{}
+	}
+	if taskAgents == nil {
+		taskAgents = []FrontendClankerAgent{}
 	}
 	resp := ClankerRosterResponse{
 		OK:          true,
@@ -420,6 +429,8 @@ func (s *Server) clankerRoster(now time.Time) ClankerRosterResponse {
 		Count:       len(agents),
 		Groups:      []ClankerRosterGroup{},
 		Agents:      agents,
+		TaskCount:   len(taskAgents),
+		TaskAgents:  taskAgents,
 	}
 	index := map[string]int{}
 	for _, a := range agents {

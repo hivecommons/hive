@@ -27,4 +27,8 @@ type LoggingConfig struct {
 	// log read may scan (hivecommons/hive#11942). Zero or a value above the
 	// built-in bound keeps the built-in bound; it can only be lowered.
 	ReadScanMaxMB int `yaml:"read_scan_max_mb,omitempty" json:"read_scan_max_mb,omitempty"`
+	// compressSet records that compress was written explicitly, in the file
+	// or by a settings save, so the default (on) is applied only to a config
+	// that never said (logging_compress.go, hivecommons/hive#27678).
+	compressSet bool
 }

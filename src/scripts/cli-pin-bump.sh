@@ -23,10 +23,12 @@
 #   cli-pin-bump.sh resolve <cli> [out]      network: resolve the latest release and
 #                                            its digests; writes KEY=VALUE lines to
 #                                            <out> (default stdout)
-#   cli-pin-bump.sh apply <cli> <kv-file>    edit both Dockerfiles (and the Go test
-#                                            that pins pi's ARG line) from a KEY=VALUE
+#   cli-pin-bump.sh apply <cli> <kv-file>    edit both Dockerfiles (and, for pi, the Go
+#                                            test that pins its ARG line and the pin in
+#                                            src/deploy/pi/package.json) from a KEY=VALUE
 #                                            file; no network
-#   cli-pin-bump.sh bump <cli> [out]         resolve + apply; writes OLD=/NEW=/MAJOR=
+#   cli-pin-bump.sh bump <cli> [out]         resolve + apply (and, for pi, rebuild
+#                                            src/deploy/pi/package-lock.json); writes OLD=/NEW=/MAJOR=
 #                                            /CHANGED= lines to <out> (default stdout);
 #                                            exit 0 whether or not anything changed
 #   cli-pin-bump.sh list                     print the known CLI names
@@ -40,6 +42,8 @@
 #   HIVE_PIN_CONTRIB_DOCKERFILE  override src/Dockerfile.contributor
 #   HIVE_PIN_RUNNER_DOCKERFILE   override src/deploy/ci-runners/Dockerfile (gh's GITHUB_CLI_VERSION)
 #   HIVE_PIN_PI_TEST             override src/pkg/config/dockerfile_contributor_test.go
+#   HIVE_PIN_PI_LOCK_DIR         override src/deploy/pi (the tree both images `npm ci`)
+#   HIVE_PIN_NPM                 override the npm command that rebuilds pi's lockfile (tests only)
 #   HIVE_PIN_WORKDIR             where downloads land (default: mktemp -d, removed on exit)
 #   GH_TOKEN / GITHUB_TOKEN      optional; raises the GitHub API rate limit
 #   HIVE_PIN_HTTP                override the fetch command (tests only)
@@ -55,6 +59,8 @@ DOCKERFILE="${HIVE_PIN_DOCKERFILE:-$ROOT/src/Dockerfile}"
 CONTRIB="${HIVE_PIN_CONTRIB_DOCKERFILE:-$ROOT/src/Dockerfile.contributor}"
 RUNNER="${HIVE_PIN_RUNNER_DOCKERFILE:-$ROOT/src/deploy/ci-runners/Dockerfile}"
 PI_TEST="${HIVE_PIN_PI_TEST:-$ROOT/src/pkg/config/dockerfile_contributor_test.go}"
+PI_LOCK_DIR="${HIVE_PIN_PI_LOCK_DIR:-$ROOT/src/deploy/pi}"
+readonly PI_NPM_PACKAGE='@earendil-works/pi-coding-agent'
 
 # Every CLI this script knows. Order is the order the workflow's matrix uses.
 CLIS="claude codex copilot pi goose agy omp muse bob gh pluk"
@@ -450,6 +456,15 @@ apply_cli() {
         local tmp; tmp="$(mktemp)"
         sed -E "s|\"ARG PI_CODING_AGENT_VERSION=[^\"]*\"|\"ARG PI_CODING_AGENT_VERSION=${v}\"|" "$PI_TEST" > "$tmp"
         cat "$tmp" > "$PI_TEST"; rm -f "$tmp"
+      fi
+      # Both images `npm ci` the tree in src/deploy/pi (#27712), and their
+      # builds fail when its pi pin differs from the ARG, so it moves too.
+      # The lockfile next to it needs the registry: relock_pi, run by `bump`.
+      if [ -f "$PI_LOCK_DIR/package.json" ]; then
+        local pkg_tmp; pkg_tmp="$(mktemp)"
+        jq --arg pkg "$PI_NPM_PACKAGE" --arg v "$v" '.dependencies[$pkg] = $v' "$PI_LOCK_DIR/package.json" > "$pkg_tmp" \
+          || die "could not rewrite the pi pin in $PI_LOCK_DIR/package.json"
+        cat "$pkg_tmp" > "$PI_LOCK_DIR/package.json"; rm -f "$pkg_tmp"
       fi ;;
     goose)
       for f in "$DOCKERFILE" "$CONTRIB"; do set_arg "$f" GOOSE_VERSION "$v"; apply_sha_pair "$f" GOOSE "$kv" 256; done ;;
@@ -495,6 +510,19 @@ cmd_resolve() {
   resolve_cli "$cli" > "$out"
 }
 
+relock_pi() {
+  # Network: resolve pi's dependency tree for the pin apply_cli just wrote and
+  # record it in src/deploy/pi/package-lock.json. This is the only place the
+  # tree is resolved; the image builds install exactly what is recorded here.
+  [ -f "$PI_LOCK_DIR/package.json" ] || return 0
+  local v locked
+  v="$(jq -r --arg pkg "$PI_NPM_PACKAGE" '.dependencies[$pkg] // empty' "$PI_LOCK_DIR/package.json")"
+  (cd "$PI_LOCK_DIR" && "${HIVE_PIN_NPM:-npm}" install --package-lock-only --ignore-scripts --no-audit --no-fund >&2) \
+    || die "npm could not rebuild $PI_LOCK_DIR/package-lock.json for pi $v"
+  locked="$(jq -r --arg key "node_modules/$PI_NPM_PACKAGE" '.packages[$key].version // empty' "$PI_LOCK_DIR/package-lock.json")"
+  [ "$locked" = "$v" ] || die "$PI_LOCK_DIR/package-lock.json pins pi '$locked' after the rebuild, expected '$v'"
+}
+
 cmd_apply() {
   local cli="$1" kv="$2"
   [ -f "$kv" ] || die "no such KEY=VALUE file: $kv"
@@ -526,6 +554,7 @@ cmd_bump() {
     return 0
   fi
   apply_cli "$cli" "$kv"
+  if [ "$cli" = "pi" ]; then relock_pi; fi
   printf 'OLD=%s\nNEW=%s\nMAJOR=%s\nCHANGED=true\n' "$old_report" "$new_report" "$(is_major_bump "$old_report" "$new_report")" > "$out"
   log "$cli: $old_report -> $new_report"
 }

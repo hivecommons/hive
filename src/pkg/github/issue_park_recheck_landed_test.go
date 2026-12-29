@@ -72,7 +72,7 @@ func TestParkRecheckNamedIssueClosedByPRThatLandedTheChange(t *testing.T) {
 	}
 	wantNote(t, f.posted[0],
 		"- #633 was closed on 2026-10-04 by merged #635, which changed the lines this issue asks to change in `.github/workflows/build.yml` (the park reason names it).",
-		"**The change this issue asks for has landed in #635.**", "`/fixed`")
+		"**The change this issue asks for has landed in #635.**", "`/hive close`")
 	if got := parkRecheckLandedBy(f.posted[0]); got != "#635" {
 		t.Fatalf("landed marker = %q, want #635:\n%s", got, f.posted[0])
 	}
@@ -141,7 +141,7 @@ func TestParkRecheckNoLandingKeepsPlainNote(t *testing.T) {
 	}
 }
 
-// The "What to reply" notice leads with `/fixed`, the one recommended reply,
+// The "What to reply" notice leads with `/hive close`, the one recommended reply,
 // once the note says the change landed; an accepted reply after it clears it.
 func TestUnparkMenuOffersFixedWhenChangeLanded(t *testing.T) {
 	c := &Client{}
@@ -152,12 +152,12 @@ func TestUnparkMenuOffersFixedWhenChangeLanded(t *testing.T) {
 	comments := []*gh.IssueComment{{User: hive, Body: gh.Ptr(note)}}
 	m := c.unparkMenuFor(body, hive, comments)
 	replies := m.replies(false)
-	if len(replies) == 0 || replies[0].command != "/fixed" || !replies[0].recommended || !strings.Contains(replies[0].does, "#635") {
-		t.Fatalf("first reply = %+v, want /fixed recommended naming #635", replies)
+	if len(replies) == 0 || replies[0].command != "/hive close" || !replies[0].recommended || !strings.Contains(replies[0].does, "#635") {
+		t.Fatalf("first reply = %+v, want /hive close recommended naming #635", replies)
 	}
 	for _, r := range replies[1:] {
 		if r.recommended {
-			t.Fatalf("only /fixed is recommended once the change landed: %+v", replies)
+			t.Fatalf("only /hive close is recommended once the change landed: %+v", replies)
 		}
 	}
 	if got := renderUnparkReplies(replies); strings.Count(got, "(recommended)") != 1 {
@@ -167,7 +167,7 @@ func TestUnparkMenuOffersFixedWhenChangeLanded(t *testing.T) {
 	if m := c.unparkMenuFor(body, hive, comments); m.landedBy != "" {
 		t.Fatalf("an accepted reply after the note must clear the offer, got %q", m.landedBy)
 	}
-	if m := c.unparkMenuFor(body, hive, nil); m.landedBy != "" || m.replies(false)[0].command == "/fixed" {
-		t.Fatalf("no note, no /fixed offer: %+v", m.replies(false))
+	if m := c.unparkMenuFor(body, hive, nil); m.landedBy != "" || m.replies(false)[0].command == "/hive close" {
+		t.Fatalf("no note, no /hive close offer: %+v", m.replies(false))
 	}
 }

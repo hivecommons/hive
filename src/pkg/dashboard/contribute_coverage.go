@@ -34,6 +34,16 @@ const clankerDoctorRole = "hive-doctor"
 // the row on the next build rather than at the relay's next reconnect.
 // Admitted distinguishes the two on the row itself.
 func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent {
+	roles, _ := h.clankerRosterRuns(now)
+	return roles
+}
+
+// clankerRosterRuns is clankerAgentRuns plus the task-driven rows
+// (ClankerTaskAgents), both collected in the same pass over the connections
+// under one acquisition of the hub lock. A connection can change its role
+// while it is connected; read in two passes it could be listed under its
+// role and as task-driven in one answer, or in neither.
+func (h *ContributeWSHub) clankerRosterRuns(now time.Time) (roleRows, taskRows []FrontendClankerAgent) {
 	type run struct {
 		conn                              *ContributorConnection
 		connID                            string
@@ -44,12 +54,20 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		modelPending                      bool
 	}
 	var runs []run
+	var taskRuns []clankerTaskRun
 	h.mu.RLock()
 	for id, c := range h.connections {
 		if c == nil {
 			continue
 		}
 		c.mu.Lock()
+		// A connection with no role is a task-driven session, never a role
+		// row: its row is built by the task list's own rule.
+		if taskRow, listed := clankerTaskRowLocked(c, now); listed {
+			c.mu.Unlock()
+			taskRuns = append(taskRuns, clankerTaskRun{connID: id, row: taskRow})
+			continue
+		}
 		role := normalizeAgentRole(c.role)
 		fresh := now.Sub(c.lastPong) <= wsHeartbeatTimeout
 		login := ""
@@ -155,7 +173,7 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		s.row.InstanceID = clankerInstanceID(s.row.ContributorID, s.row.Login, ordinals[group])
 		out = append(out, s.row)
 	}
-	return out
+	return out, clankerTaskRowsOrdered(taskRuns)
 }
 
 // clankerInstanceID is a human-distinguishable label for one instance (not a
@@ -312,10 +330,18 @@ func frontendClankerItem(t *WSTaskAssign, fallbackKind string) FrontendClankerAg
 // lane claim, satisfy contributor-first coverage, keep a task alive, count
 // toward max_runners, or make liveness true. Transport names which is which.
 func (h *ContributeWSHub) ClankerAgents(now time.Time) []FrontendClankerAgent {
+	out, _ := h.ClankerAgentsAndTasks(now)
+	return out
+}
+
+// ClankerAgentsAndTasks is ClankerAgents plus the task-driven sessions
+// (ClankerTaskAgents), read from the connections in one pass under one
+// acquisition of the hub lock (clankerRosterRuns).
+func (h *ContributeWSHub) ClankerAgentsAndTasks(now time.Time) (agents, taskAgents []FrontendClankerAgent) {
 	if h == nil {
-		return nil
+		return nil, nil
 	}
-	out := h.clankerAgentRuns(now)
+	out, tasks := h.clankerRosterRuns(now)
 	if h.server != nil {
 		out = append(out, h.server.externalWorkerAgents(now)...)
 	}
@@ -338,7 +364,7 @@ func (h *ContributeWSHub) ClankerAgents(now time.Time) []FrontendClankerAgent {
 	stampClankerProducerDrain(out, h.producerDrainConfig(), now)
 	// The governor's cadence for each row's role (hivecommons/hive#26195).
 	h.roleCadenceServer().stampClankerRoleCadence(out, now)
-	return out
+	return out, tasks
 }
 
 // ClankerDoctors reports the hive doctors currently connected: live
@@ -643,7 +669,7 @@ func (c *ContributorConnection) busyElsewhereLocked() bool {
 // work, whatever role it holds.
 func (h *ContributeWSHub) contributionsSuspended() bool {
 	return h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil &&
-		h.server.deps.Config.Hub.ContributeSuspended
+		h.server.deps.Config.HubView().ContributeSuspended
 }
 
 // ContributorRoleCoverage is the eval cycle's entry point to RoleCoverage. It

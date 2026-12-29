@@ -257,6 +257,7 @@ func TestStageTrackerRecordedDecisionStopsTheAsk(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newFullServer(t)
+			upstreamOfTheOneRule(s)
 			store := stagelabels.NewStore("", nil)
 			s.stageStore = store
 			tc.setup(s, store, stagelabels.Key("testorg/testrepo", number))
@@ -348,7 +349,7 @@ func TestVerifiedDoneAskSurvivesTheEarlyStageRule(t *testing.T) {
 				it.DecisionNeeded = decisionForVerifyClose(it, false)
 				resp := consistencyApply(it)
 				row := resp.Items[0]
-				if !row.Simple.NeedsDecision || !strings.Contains(row.Simple.Why, "Close it, or remove "+label) {
+				if !row.Simple.NeedsDecision || !strings.Contains(row.Simple.wholeWhy(), "Close it, or remove "+label) {
 					t.Fatalf("%s, %s: simple = %+v, want the close question", label, name, row.Simple)
 				}
 				body, err := json.Marshal(resp)
@@ -441,6 +442,7 @@ func TestDecidedRowReadsDifferently(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newFullServer(t)
+			upstreamOfTheOneRule(s)
 			s.operatorActionStore = newOperatorActionStore(filepath.Join(t.TempDir(), "actions.json"))
 			store := stagelabels.NewStore("", nil)
 			s.stageStore = store
@@ -500,6 +502,7 @@ func TestDecidedRowReadsDifferently(t *testing.T) {
 	// refusal, so the stamp is replicated and the row resolved again.
 	t.Run("decided, still held", func(t *testing.T) {
 		s := newFullServer(t)
+		upstreamOfTheOneRule(s)
 		s.operatorActionStore = newOperatorActionStore(filepath.Join(t.TempDir(), "actions.json"))
 		store := stagelabels.NewStore("", nil)
 		s.stageStore = store

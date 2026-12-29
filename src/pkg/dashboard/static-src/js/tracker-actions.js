@@ -729,6 +729,18 @@
       const why = owner || mine ? (ledger ? '' : 'The hive did not record this claim: ' + (c.source === 'assignee' || c.source === 'claim-comment' ? 'take ' + who + ' off the issue on GitHub' : 'it ends when ' + who + ' stops working on the issue')) : ctx.user && !ctx.authPending ? 'Needs the owner role' : STAGE_TRACKER_WHY_WRITE;
       return { id: 'claim:release', label: STAGE_TRACKER_ACTION_LABELS['claim:release'] + '…', hint: 'held by ' + who, enabled: !why, why };
     }
+    // The row's menu as it is drawn. With `simple.surface` on the row
+    // (hivecommons/hive#27691) it is exactly the entries the server lists
+    // there, each carried out by the action stageTrackerRowActions already
+    // has for it; the other actions stay reachable through the API only. A
+    // row with no surface (an older spoke) and a merged row keep the full list.
+    function stageTrackerRowMenu(item, ctx) {
+      const all = stageTrackerRowActions(item, ctx);
+      const surface = item && item.simple && item.simple.surface;
+      if (!surface || !Array.isArray(surface.menu) || typeof stageTrackerSurfaceMenu !== 'function') return all;
+      if (typeof stageTrackerMergedPRKnown === 'function' && stageTrackerMergedPRKnown(item)) return all;
+      return stageTrackerSurfaceMenu(item, all, surface.menu);
+    }
     function stageTrackerRowActions(item, ctx) {
       ctx = ctx || {};
       if (typeof stageTrackerMergedPRKnown === 'function' && stageTrackerMergedPRKnown(item)) {
@@ -1275,7 +1287,7 @@
     function stageTrackerOpenMenu(items, at) {
       stageTrackerCloseMenu(false);
       if (!items.length) return;
-      let actions = items.length === 1 ? stageTrackerRowActions(items[0], stageTrackerActionCtx(items[0].repo)) : stageTrackerSelectionActions(items, stageTrackerActionCtx);
+      let actions = items.length === 1 ? (typeof stageTrackerRowMenu === 'function' ? stageTrackerRowMenu : stageTrackerRowActions)(items[0], stageTrackerActionCtx(items[0].repo)) : stageTrackerSelectionActions(items, stageTrackerActionCtx);
       // Phone rows fold the gate verbs into this one kebab menu: every
       // reason-bound verb stays visible with its reason, and bulk selection
       // enters through "Select multiple rows" rather than a permanent

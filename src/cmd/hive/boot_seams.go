@@ -46,7 +46,7 @@ func canonicalGitShort(sha string) string {
 }
 
 // hubTarget is what main() should use to reach the hub after the environment
-// has been applied over cfg.Hub.
+// has been applied over cfg.HubView().
 type hubTarget struct {
 	url       string
 	enabled   bool

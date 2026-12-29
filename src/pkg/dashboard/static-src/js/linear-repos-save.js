@@ -654,6 +654,14 @@
         block = !d.primaryRepo || !d.repos.includes(d.primaryRepo);
         why = 'Set a default repo before saving — click a ☆ star in the Repos tab.';
       }
+      // The hive is restarting or cannot store a change: Save stays off and
+      // says why (hivecommons/hive#27678).
+      const writeBlocked = typeof settingsWriteBlockedMessage === 'function' ? settingsWriteBlockedMessage() : '';
+      if (!block && writeBlocked) {
+        block = true;
+        why = writeBlocked;
+      }
+      if (typeof settingsDecorateControls === 'function') settingsDecorateControls();
       saveBtn.disabled = block;
       saveBtn.style.opacity = block ? '0.5' : '';
       saveBtn.style.cursor = block ? 'not-allowed' : '';
@@ -835,6 +843,16 @@
         return;
       }
 
+      // Guard: the hive is restarting or cannot store a change right now
+      // (hivecommons/hive#27678). Save is disabled in this state; a racy
+      // click is refused here with the reason, never sent and never toasted
+      // as saved. The server refuses it too.
+      const writeBlocked = typeof settingsWriteBlockedMessage === 'function' ? settingsWriteBlockedMessage() : '';
+      if (writeBlocked) {
+        showToast(writeBlocked, 'error', true);
+        return;
+      }
+
       // Guard: a governor config with repos must always name a default that is
       // one of them (requirement #4). The Save button is disabled in this state,
       // but a keyboard/racy click could still reach here — refuse and point the
@@ -967,7 +985,12 @@
       // success path knows to repaint the governor cadence matrix even when
       // no `general` field changed (#5492).
       let savedCadences = false;
+      if (typeof settingsSaveBegin === 'function') settingsSaveBegin();
       for (const [section, values] of Object.entries(dirty)) {
+        // Every request of every section goes through the one settings save
+        // helper (config-save.js, hivecommons/hive#27678): it notes fields
+        // the server did not apply and a hive that is restarting.
+        const fetch = typeof settingsSaveFetch === 'function' ? settingsSaveFetch(section) : globalThis.fetch;
         try {
           if (_configState.type === 'governor' && section === 'general' && values.hiveId !== undefined) {
             const idRes = await fetch('/api/hive-id', {
@@ -1086,6 +1109,17 @@
             });
             if (!ioRes.ok) throw new Error(await saveErrorMessage(ioRes));
             _configState.data.integration_orchestration = await ioRes.json();
+          } else if (_configState.type === 'governor' && section === 'tokens-source') {
+            // tokens.source is a TOP-LEVEL config block; it saves through its
+            // own owner-only /api/config/tokens/source endpoint, which applies
+            // the change to the running token collector without a restart.
+            const tsRes = await fetch('/api/config/tokens/source', {
+              method: 'PUT',
+              headers: _inceptionAuthHeaders(),
+              body: JSON.stringify(tokensSourceSaveBody(values))
+            });
+            if (!tsRes.ok) throw new Error(await saveErrorMessage(tsRes));
+            _configState.data.tokens_source = await tsRes.json().catch(() => _configState.data.tokens_source);
           } else if (_configState.type === 'governor' && section === 'decisions-delegate') {
             // decisions.delegate is a TOP-LEVEL config block; it saves through
             // its own owner-only /api/config/decisions/delegate endpoint.
@@ -1217,7 +1251,8 @@
             }
           }
         } catch (err) {
-          showToast(`Failed to save ${section}: ${err.message}`, 'error');
+          if (typeof settingsSaveSectionFailed === 'function') settingsSaveSectionFailed(section, err);
+          else showToast(`Failed to save ${section}: ${err.message}`, 'error');
           success = false;
         }
       }
@@ -1225,8 +1260,22 @@
       // its own error toast and returns false on failure, which keeps the
       // dialog open rather than silently discarding the edit.
       if (templateDirty && !(await savePromptTemplate())) success = false;
+      // What the server holds decides the outcome, not the 2xx answers: the
+      // settings are read back and compared with what was sent. Anything
+      // that did not move is named in a "Not saved" message, the form goes
+      // back to the stored values and the dialog stays open
+      // (hivecommons/hive#27678).
+      if (!success) {
+        if (typeof settingsSaveFailed === 'function') await settingsSaveFailed();
+      } else if (typeof settingsVerifySaved === 'function' && !(await settingsVerifySaved(dirty))) {
+        success = false;
+      }
       if (success) {
-        showToast('Configuration saved', 'success');
+        // Names what was stored and takes down the problem messages of
+        // earlier attempts (hivecommons/hive#27780).
+        if (typeof settingsAnnounceSaved === 'function') settingsAnnounceSaved(dirty);
+        else showToast('Configuration saved', 'success');
+        if (typeof settingsNoteRestartRequired === 'function') settingsNoteRestartRequired(dirty);
         // Optimistically reflect agent-level identity fields that render
         // outside this dialog (sidebar rows, agent cards, token panel,
         // focused detail header) before the confirming refetch lands —

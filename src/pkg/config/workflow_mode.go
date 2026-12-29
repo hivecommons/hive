@@ -116,7 +116,7 @@ func (h HubConfig) EffectivePRWaitRecheck() time.Duration {
 // switches that keep rework for its author or for the hive's own fixer. The
 // stored settings are not changed, so going back to detailed restores them.
 func (c *Config) OfferView() *Config {
-	if c == nil || !c.Hub.SimpleWorkflow() {
+	if c == nil || !c.HubView().SimpleWorkflow() {
 		return c
 	}
 	on, off := true, false

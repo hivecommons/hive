@@ -67,7 +67,7 @@ func askEffective(cfg *config.Config) (config.AskSettings, string) {
 		return st, st.Problem
 	}
 	if st.Mode == config.AskModeHub {
-		if cfg == nil || strings.TrimSpace(cfg.Hub.URL) == "" || strings.TrimSpace(cfg.HiveID) == "" {
+		if cfg == nil || strings.TrimSpace(cfg.HubView().URL) == "" || strings.TrimSpace(cfg.HiveID) == "" {
 			return st, askNoHubProblem
 		}
 	}
@@ -110,7 +110,7 @@ func (s *Server) askAsker() askai.Asker {
 	}
 	hubURL, hiveID := "", ""
 	if cfg != nil {
-		hubURL, hiveID = strings.TrimSpace(cfg.Hub.URL), strings.TrimSpace(cfg.HiveID)
+		hubURL, hiveID = strings.TrimSpace(cfg.HubView().URL), strings.TrimSpace(cfg.HiveID)
 	}
 	fingerprint := fmt.Sprintf("%s|%s|%s|%s|%t|%+v|%s|%s", st.Mode, st.ProjectID, st.IntegrationID, st.APIKeyFile,
 		st.SendSectionLabel, st.Limits, hubURL, hiveID)
@@ -387,7 +387,7 @@ func featuresAskResponse(cfg *config.Config) map[string]interface{} {
 		"askServedBy":         askServedBy(st, problem),
 	}
 	hubProblem := askHubGate(cfg)
-	out["askHubLinked"] = cfg != nil && strings.TrimSpace(cfg.Hub.URL) != "" && strings.TrimSpace(cfg.HiveID) != ""
+	out["askHubLinked"] = cfg != nil && strings.TrimSpace(cfg.HubView().URL) != "" && strings.TrimSpace(cfg.HiveID) != ""
 	out["askHubAvailable"], out["askHubProblem"] = hubProblem == "", hubProblem
 	// askHubVouches: the hub can ask as the owner's hub login over this hive's
 	// tunnel (#25116) whenever Ask is on here, in hub or direct mode:
@@ -398,7 +398,7 @@ func featuresAskResponse(cfg *config.Config) map[string]interface{} {
 	// env-aware settings, so HIVE_ASK_ENABLED=false or HIVE_ASK_MODE=off over a
 	// saved hub mode does not count: the tunnel Ask route 404s then.
 	askInUse := (st.Requested && st.Mode != config.AskModeOff) || (st.Enabled && problem == "")
-	out["askHubVouches"] = cfg != nil && cfg.Hub.Tunnel && out["askHubLinked"] == true && askInUse && !config.IsHostedHiveType(cfg.Hub.HiveType)
+	out["askHubVouches"] = cfg != nil && cfg.HubView().Tunnel && out["askHubLinked"] == true && askInUse && !config.IsHostedHiveType(cfg.HubView().HiveType)
 	return out
 }
 
@@ -410,7 +410,7 @@ func askHubGate(cfg *config.Config) string {
 		return askNoHubProblem
 	}
 	on := true
-	probe := &config.Config{HiveID: cfg.HiveID, Hub: cfg.Hub, Ask: config.AskConfig{Enabled: &on, Mode: config.AskModeHub}}
+	probe := &config.Config{HiveID: cfg.HiveID, Hub: cfg.HubView(), Ask: config.AskConfig{Enabled: &on, Mode: config.AskModeHub}}
 	_, problem := askEffective(probe)
 	return problem
 }
@@ -419,10 +419,10 @@ func askHubGate(cfg *config.Config) string {
 // Help menus still show Ask Hive, in a "register with the hub" state, so
 // nobody has to hunt for how to get it. Hosted hives never need this.
 func askNeedsHub(cfg *config.Config) bool {
-	if cfg == nil || askOn(cfg) || config.IsHostedHiveType(cfg.Hub.HiveType) {
+	if cfg == nil || askOn(cfg) || config.IsHostedHiveType(cfg.HubView().HiveType) {
 		return false
 	}
-	return strings.TrimSpace(cfg.Hub.URL) == "" || strings.TrimSpace(cfg.HiveID) == ""
+	return strings.TrimSpace(cfg.HubView().URL) == "" || strings.TrimSpace(cfg.HiveID) == ""
 }
 
 // askServedBy is the plain-language state for hub mode, so the settings view

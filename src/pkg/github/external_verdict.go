@@ -1235,7 +1235,7 @@ func (c *Client) externalVerdictHeadRedCI(ctx context.Context, repo string, numb
 	facts := newProtectionCollector(c)
 	reported := c.enrichPRCI(ctx, &pr)
 	facts.attach(ctx, &pr, reported)
-	return pr.FailingGatingChecks()
+	return pr.ReviewBlockingChecks()
 }
 
 // externalVerdictHeadRed is the CI read behind the red_ci refusal. A var so

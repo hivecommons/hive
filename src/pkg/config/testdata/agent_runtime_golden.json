@@ -863,7 +863,11 @@
   },
   "retro": {},
   "meetings": {
-    "quorum": {},
+    "quorum": {
+      "pod": {
+        "resources": {}
+      }
+    },
     "vexa": {},
     "discord": {},
     "budget": {},

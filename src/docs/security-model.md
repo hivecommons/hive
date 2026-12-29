@@ -1111,6 +1111,16 @@ importance:
     hive can read through one descriptor, so it takes the session off this
     tier until its next commit makes the ref loose again.
 
+  Before minting a GitHub Workflows push token, the hive checks the
+  outgoing commits in the private repository against the remote session
+  branch, or the default branch on the first push. If they touch
+  `.github/workflows/`, the hive returns the commit and file names and
+  waits for the owner's explicit confirmation in the publish HTTP request.
+  Both publish routes recompute the list and check it against the approved
+  commit on retry. A session's hand-over file cannot supply this approval.
+  The hive stops before pushing or filing issues if the check fails or the
+  approval is missing or stale (#27675).
+
   GitHub enforces the refusal of a contributor-tier push, not the hive: on another
   forge, such as Forgejo, what the push token may change is up to how the
   operator set up that token. See

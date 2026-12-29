@@ -165,3 +165,29 @@ func TestOutOfReviewStageLeavesUnstagedPRsReviewable(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#27633: whose name is on a commit says nothing about the
+// change, so the sign-off gate never takes a head out of review.
+func TestSignoffGateDoesNotHoldTheReview(t *testing.T) {
+	for _, stage := range []stagelabels.Stage{stagelabels.NeedsAuthor, stagelabels.ReturnedToContributor, stagelabels.NeedsDecision} {
+		e := ReviewQueueEntry{Stage: &ReviewQueueStage{Stage: stage.String(), Reason: stagelabels.LaneReasonHiveSignoffAttribution}}
+		if name, out := e.OutOfReviewStage(); out {
+			t.Errorf("%s on the sign-off gate is withheld from review", name)
+		}
+		e.Stage.Reason = stagelabels.LaneReasonAdoptionStalledPrefix + stagelabels.LaneReasonHiveSignoffAttribution
+		if name, out := e.OutOfReviewStage(); out {
+			t.Errorf("%s on an adoption stalled on the sign-off gate is withheld from review", name)
+		}
+		e.Stage.Reason = stagelabels.LaneReasonDCOMissing
+		if _, out := e.OutOfReviewStage(); !out {
+			t.Errorf("%s for another reason is offered for review", stage)
+		}
+	}
+
+	if e := headRefusalEntry(t, "o/r", "someone", []string{SquashSignoffCheck}); e.ReviewState == ReviewQueueStateReworkRequired {
+		t.Errorf("a red %q check sent the head to rework", SquashSignoffCheck)
+	}
+	if e := headRefusalEntry(t, "o/r", "someone", []string{SquashSignoffCheck, "unit"}); e.ReviewState != ReviewQueueStateReworkRequired {
+		t.Errorf("review state = %q, want rework for the red unit check", e.ReviewState)
+	}
+}

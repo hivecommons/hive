@@ -610,17 +610,21 @@
     // auto_merge.train_pull_request (hivecommons/hive#26688): one pull request
     // lands a merge train. saved is the server's block with defaults resolved;
     // staged holds only the keys edited since the last save and wins over it.
-    function trainPullRequestSettingsHtml(saved, staged) {
-      const v = Object.assign({ enabled: false, repos: [], bases: [], batch_size: 5, max_builds: 8, proof_ttl: '1h30m0s', check_every: '3m0s' }, saved || {}, staged || {});
+    // live is the server's train_pull_request_live (hivecommons/hive#27656):
+    // what the merge engine does right now, printed beside the toggle so a
+    // saved "on" the engine has not picked up does not read as on.
+    function trainPullRequestSettingsHtml(saved, staged, live) {
+      const v = Object.assign({ enabled: false, repos: [], bases: [], batch_size: 5, max_builds: 8, proof_ttl: '1h30m0s', check_every: '3m0s', member_wait: '10m0s' }, saved || {}, staged || {});
       const list = items => esc((Array.isArray(items) ? items : []).join(', '));
       const help = (label, tip) => settingHelpMark('hive-merge', 'the-train-pull-request-one-pull-request-lands-a-train', label, tip);
       return `
           <div class="config-field mt-4" id="am-train-pr">
             <label>Train pull request ${yamlHint('auto_merge.train_pull_request')} ${help('Train pull request', `Default off. On a base without GitHub&apos;s native merge queue, the hive puts the next few ready pull requests of a merge train on one branch, opens one pull request for them, and merges it when the base&apos;s own checks pass. GitHub then marks each of them merged. One CI run lands several pull requests.`)}</label>
             <div class="config-toggle">
-              <div data-ux-tier="advanced" class="config-toggle-switch ${v.enabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="train-pull-request" data-arg2="enabled" data-prevent="1" data-section="train-pull-request" data-key="enabled" role="switch" tabindex="0" aria-label="Land a merge train as one pull request" aria-checked="${v.enabled ? 'true' : 'false'}"></div>
-              <span class="config-toggle-label">Land a merge train as one pull request (default OFF) ${yamlHint('auto_merge.train_pull_request.enabled')}</span>
+              <div data-ux-tier="advanced" class="config-toggle-switch ${v.enabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="train-pull-request" data-arg2="enabled" data-prevent="1" data-section="train-pull-request" data-key="enabled" role="switch" tabindex="0" aria-label="Merge trains: test a temporary combined branch before merging" aria-checked="${v.enabled ? 'true' : 'false'}"></div>
+              <span class="config-toggle-label">Merge trains: test a temporary combined branch before merging (default OFF) ${yamlHint('auto_merge.train_pull_request.enabled')}</span>
             </div>
+            <p class="am-trusted-authors-note" id="am-train-pr-live" data-live-state="${esc(String((live && live.state) || ''))}">The next ready pull requests are merged onto the base on a temporary branch, tested once together, and landed exactly as tested.${live && live.text ? ` <strong>Now: ${esc(String(live.text))}.</strong>` : ''}</p>
             <p class="am-trusted-authors-note">Before you turn this on: while a train pull request is open, every other pull request on that base waits behind it. If anything else merges into the base meanwhile, for example a merge bot that acts on labels, the train pull request is thrown away and built and tested again.</p>
           </div>
           <div class="config-field">
@@ -653,6 +657,11 @@
               <label for="am-train-pr-every">Train pull request check interval ${yamlHint('auto_merge.train_pull_request.check_every')} ${help('Train pull request check interval', `How often an open train pull request is read while its checks run. Lower is faster and spends more GitHub API calls.`)}</label>
               <input data-ux-tier="advanced" id="am-train-pr-every" type="text" value="${esc(String(v.check_every))}" placeholder="3m" data-change-action="markDirtyTrainPullRequest" data-arg0="check_every" data-arg-types="s,w">
               <p class="config-help">Go duration, for example 3m; empty uses the default (3m).</p>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-member-wait">Wait for a member's own checks ${yamlHint('auto_merge.train_pull_request.member_wait')} ${help('Wait for a member&apos;s own checks', `How long an open train pull request waits when the checks of one of its pull requests are running again. Past it that pull request leaves and the train is built again without it. Keep it short: while a train is open, every other merge on the base waits.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-member-wait" type="text" value="${esc(String(v.member_wait))}" placeholder="10m" data-change-action="markDirtyTrainPullRequest" data-arg0="member_wait" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 10m; empty uses the default (10m).</p>
             </div>
           </details>`;
     }
@@ -972,7 +981,7 @@
           </div>
           <div class="config-toggle mt-4">
             <div data-ux-tier="advanced" class="config-toggle-switch ${am.ci_rerun_enabled === true ? 'on' : ''}" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="auto-merge" data-arg2="ci_rerun_enabled" data-prevent="1" data-section="auto-merge" data-key="ci_rerun_enabled" role="switch" tabindex="0" aria-label="Re-run red optional CI runs" aria-checked="${am.ci_rerun_enabled === true ? 'true' : 'false'}"></div>
-            <span class="config-toggle-label">Re-run red optional CI runs (default OFF) ${yamlHint('auto_merge.ci_rerun.enabled')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-run red optional CI runs', `Off by default. On: when an optional workflow run holds an approved pull request because it timed out, or because GitHub never gave its jobs a runner, the hive re-runs it. It also re-runs red runs on a head a worker reported as needing no change, and on another bot's pull request (a dependency bot, a workflow's deploy PR), which nobody here pushes to. An optional run that ended cancelled is re-run only when GitHub says each cancelled job hit its time limit and ran at least the timeout-minutes its workflow gives it (not on the needing-no-change path); any other cancelled run is left alone. It never pushes a commit. The GitHub App needs Actions write; without it a timed-out run parks the pull request as unauthorized:rerun-ci. Applies on the next pass, without a restart.`)}</span>
+            <span class="config-toggle-label">Re-run red optional CI runs (default OFF) ${yamlHint('auto_merge.ci_rerun.enabled')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-run red optional CI runs', `Off by default, with one exception: while this was never switched, the hive still re-runs the red runs on a head a worker reported as needing no change, because the worker asked for that re-run. Switching this on and off again turns that re-run off too. On: when an optional workflow run holds an approved pull request because it timed out, or because GitHub never gave its jobs a runner, the hive re-runs it. It also re-runs red runs on a head a worker reported as needing no change, and on another bot's pull request (a dependency bot, a workflow's deploy PR), which nobody here pushes to. An optional run that ended cancelled is re-run only when GitHub says each cancelled job hit its time limit and ran at least the timeout-minutes its workflow gives it (not on the needing-no-change path); any other cancelled run is left alone. It never pushes a commit. The GitHub App needs Actions write; without it a timed-out run parks the pull request as unauthorized:rerun-ci. Applies on the next pass, without a restart.`)}</span>
           </div>
           <div class="config-field">
             <label for="am-ci-rerun-max">Re-runs per workflow run ${yamlHint('auto_merge.ci_rerun.max_per_head')} ${settingHelpMark('hive-merge', 'ci-aware-merge-gate', 'Re-runs per workflow run', `How many times the hive re-runs one workflow run on a head before the pull request is parked for a person. GitHub counts a person&apos;s re-run too. Default 2; 0 uses that default.`)}</label>
@@ -1182,7 +1191,7 @@
             <p class="config-help">Go duration, for example 3m; an empty field uses the default (3m). 0 is refused.</p>
           </div>
           <p class="config-help">YAML keys: <code>auto_merge.merge_train.stack.repos[].repo</code>, <code>auto_merge.merge_train.stack.repos[].required_checks[]</code>, <code>auto_merge.merge_train.stack.repos[].depth</code>, <code>auto_merge.merge_train.stack.depth</code>, <code>auto_merge.merge_train.stack.max_per_repo</code>, <code>auto_merge.merge_train.stack.rerun_failed</code>, <code>auto_merge.merge_train.stack.proof_timeout</code>, <code>auto_merge.merge_train.stack.check_every</code>. The Activity Monitor&apos;s Merge queue popover shows, per base, the refs being tested and the running totals, next to the one-at-a-time numbers.</p>
-          ${trainPullRequestSettingsHtml(am.train_pull_request, ((_configState.dirty || {})['auto-merge'] || {}).train_pull_request)}
+          ${trainPullRequestSettingsHtml(am.train_pull_request, ((_configState.dirty || {})['auto-merge'] || {}).train_pull_request, am.train_pull_request_live)}
           <div class="config-subgroup">Self-satisfied merge gate</div>
           <div class="config-toggle">
             <div class="config-toggle-switch ${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="governor" data-arg2="merge_gate_self_satisfy_enabled" data-prevent="1" data-section="governor" data-key="merge_gate_self_satisfy_enabled" role="switch" tabindex="0" aria-label="Self-satisfy the Prow merge gate" aria-checked="${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'true' : 'false'}"></div>
@@ -1566,7 +1575,7 @@
             <div class="config-help">Blank uses the default (${esc(f.claimsNeverClaimDefault || 'epic')}); "none" turns the gate off. Applies immediately.</div>
           </div>
           <div class="config-field mt-3">
-            <label>Release after no work ${yamlHint('governor.claims.no_evidence_release_s')} ${settingHelpMark('settings', 'features', 'Release after no work', `How long a relay contributor or one of this hive's agents may hold an issue with no pull request, commit or comment on it. After that the claim is released and the task is taken back, so another worker can have the issue. Raise it when workers need longer before their first push.`)}</label>
+            <label>Release after no work ${yamlHint('governor.claims.no_evidence_release_s')} ${settingHelpMark('settings', 'features', 'Release after no work', `How long any claimant — a relay contributor, one of this hive's agents, or a person — may hold an issue with no pull request, commit or comment of their own on it. After that the claim is released and the task is taken back, so another worker can have the issue. Raise it when workers need longer before their first push.`)}</label>
             <input type="text" data-ux-tier="advanced" value="${esc(f.claimsNoEvidenceRelease || '')}" placeholder="${esc(f.claimsNoEvidenceDefault || '30m0s')}" data-change-action="markDirty" data-arg0="features" data-arg1="claimsNoEvidenceRelease" data-arg-types="s,s,s">
             <div class="config-help">A duration such as 45m, from 5m to 24h. Blank uses the default (${esc(f.claimsNoEvidenceDefault || '30m0s')}); "off" turns the rule off. Applies immediately, also to claims already held.</div>
           </div>

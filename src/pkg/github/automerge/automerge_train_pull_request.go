@@ -14,9 +14,11 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/effects"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // Train pull request (hivecommons/hive#26268), engine side.
@@ -125,6 +127,20 @@ type TrainPullRequestPolicy struct {
 	ProofTTL time.Duration
 	// CheckEvery bounds how often an open train pull request is re-read.
 	CheckEvery time.Duration
+	// MemberWait bounds the wait for a member whose own checks are running
+	// again; past it the member leaves and the train is rebuilt.
+	MemberWait time.Duration
+}
+
+// DefaultTrainPullRequestMemberWait is the wait for a member's own
+// re-running checks when the policy names none.
+const DefaultTrainPullRequestMemberWait = 10 * time.Minute
+
+func (p TrainPullRequestPolicy) memberWait() time.Duration {
+	if p.MemberWait <= 0 {
+		return DefaultTrainPullRequestMemberWait
+	}
+	return p.MemberWait
 }
 
 func (p TrainPullRequestPolicy) repoAllowed(repo string) bool {
@@ -185,6 +201,26 @@ type trainPRSession struct {
 	Builds   int
 	BuiltAt  time.Time
 	LastRead time.Time
+	// Rest is the other half of the red batch this session is a bisection
+	// of, and FailedCheck the check that failed on that batch. When this
+	// half lands green and Rest is one pull request, that one is the
+	// culprit (trainPRFinish). Kept in memory: a restart costs one more
+	// build, never a wrong verdict.
+	Rest        []trainPRMemberRef
+	FailedCheck string
+	// WaitingFor is the member whose own checks are running again and
+	// WaitingSince when the train first saw that. In memory: a restart
+	// starts the wait again.
+	WaitingFor   int
+	WaitingSince time.Time
+}
+
+// trainPREjection is a pull request a train found to fail on the combined
+// tree, at the head it failed with.
+type trainPREjection struct {
+	Head  string
+	Check string
+	Train int
 }
 
 // trainPRMemberRef pins one member: its PR number and exact head.
@@ -206,6 +242,15 @@ type trainPRState struct {
 	// adoptionAsked marks the bases whose open train pull requests this
 	// process already listed.
 	adoptionAsked map[string]bool
+	// ejected maps owner/repo#number to the head a train sent back for a
+	// check that failed on the combined tree. No lane seats that head in a
+	// train again; a new head is judged afresh
+	// (hivecommons/hive#27720).
+	ejected map[string]trainPREjection
+	// holdLabelled marks the repositories this process put a hold label
+	// in, until the labels are taken off after their lanes stopped
+	// (releaseTrainHoldLabels).
+	holdLabelled map[string]bool
 }
 
 func (c *Engine) trainPRPolicy() TrainPullRequestPolicy {
@@ -401,6 +446,23 @@ func trainPRBisect(members []trainPRMemberRef) []trainPRMemberRef {
 // open: `train-pr:open#<n>:<pos>/<size>`.
 func trainPROpenReason(number, position, size int) string {
 	return fmt.Sprintf("%s:open#%d:%d/%d", prstage.AutoMergeReasonTrainPRPrefix, number, position, size)
+}
+
+// trainPRBaseHoldReason is the reason every pull request on a base waits
+// while that base's train pull request is open, `train-pr:open#<n>`, and ""
+// when none is. It is the base-wide form of trainPRHoldReason, for a pass
+// whose write would make another merger move the base: the Prow
+// self-satisfaction pass, whose labels Tide merges on within the minute
+// (hivecommons/hive#27654).
+func (c *Engine) trainPRBaseHoldReason(owner, repo, base string) string {
+	if c == nil || strings.TrimSpace(base) == "" {
+		return ""
+	}
+	s := c.trainPRSessionFor(trainPRSessionKey(owner, repo, strings.TrimSpace(base)))
+	if s == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s:open#%d", prstage.AutoMergeReasonTrainPRPrefix, s.Number)
 }
 
 // trainPRMergedReason is the one-pass reason after the train pull
@@ -849,6 +911,9 @@ func (c *Engine) trainPRMemberEligible(ctx context.Context, plan *mergeTrainPlan
 	}
 	plan.noteTrainPRMember(pr)
 	if pr.GetState() != "open" {
+		if pr.GetMerged() {
+			return false, trainPRMemberMerged, nil
+		}
 		return false, "closed", nil
 	}
 	if pr.GetDraft() {
@@ -859,6 +924,15 @@ func (c *Engine) trainPRMemberEligible(ctx context.Context, plan *mergeTrainPlan
 	}
 	if pr.GetHead().GetSHA() != m.Head {
 		return false, "head-moved", nil
+	}
+	if ej, ok := c.trainPREjected(plan.owner, plan.repo, m.PR); ok && ej.Head == m.Head {
+		return false, trainPRMemberEjectedPrefix + ej.Check, nil
+	}
+	// A pull request the hive may not put its hold label on cannot be kept
+	// from another merger while a train tests it, so it is not seated: it
+	// merges the ordinary way.
+	if !c.trainHoldLabelable(ctx, plan.owner+"/"+plan.repo, pr) {
+		return false, trainPRMemberNotLabelable, nil
 	}
 	if mergeTrainDirty(pr.GetMergeableState()) {
 		return false, "conflicting", nil
@@ -876,6 +950,12 @@ func (c *Engine) trainPRMemberEligible(ctx context.Context, plan *mergeTrainPlan
 		return false, "", err
 	}
 	if !st.Green {
+		// ReasonAwaitsCheck, not CommitCIReasonIsPending: the latter does not
+		// know "required-check-pending:<name>", the reason a re-running
+		// required check gives.
+		if cistatus.ReasonAwaitsCheck(st.Reason) {
+			return false, trainPRMemberChecksRunningPrefix + st.Reason, nil
+		}
 		return false, "checks-" + st.Reason, nil
 	}
 	// Two lanes ask CI awareness only after the point a waiting member is
@@ -927,18 +1007,23 @@ func (c *Engine) trainPRReconcile(ctx context.Context, plan *mergeTrainPlan, g *
 	c.trainPRTouchSession(key, s.Number, s.LastRead)
 
 	if pr.GetMerged() {
+		// Merged outside trainPRMergeGreen, possibly by a person before its
+		// checks were green: that proves nothing about the other half of a
+		// red batch, so nobody is blamed by elimination.
+		s.Rest = nil
 		c.trainPRFinish(ctx, plan, s, pr.GetMergeCommitSHA())
 		return trainPRMergedReason(s.Number), nil
 	}
 	if pr.GetState() != "open" {
 		// Closed by a person or by an earlier bisection: nothing to land,
-		// nothing to keep.
-		c.trainPRVoid(ctx, plan, s)
+		// nothing to keep, and nothing to say on a pull request that is
+		// already closed.
+		c.trainPRVoid(ctx, plan, s, "")
 		return "", nil
 	}
 	if pr.GetHead().GetSHA() != s.HeadSHA {
 		c.warn("train pull request: head moved; voiding and rebuilding", "repo", plan.displayRepo, "pr", s.Number)
-		c.trainPRVoid(ctx, plan, s)
+		c.trainPRVoid(ctx, plan, s, "its own branch was changed after the hive built it, so its checks no longer prove what it would merge")
 		return c.trainPRRebuild(ctx, plan, g, s.Builds+1)
 	}
 	// The branch's own tip: GitHub keeps a pull request's base.sha at the tip
@@ -949,22 +1034,55 @@ func (c *Engine) trainPRReconcile(ctx context.Context, plan *mergeTrainPlan, g *
 	}
 	if tip != s.BaseSHA && !c.trainPRBaseMovedByChangelog(ctx, plan, s) {
 		c.info("train pull request: the base moved under the proof; voiding and rebuilding from the new tip", "repo", plan.displayRepo, "pr", s.Number)
-		c.trainPRVoid(ctx, plan, s)
+		c.trainPRVoid(ctx, plan, s, fmt.Sprintf("something else was merged into `%s` after this merge train was built, so its checks no longer prove the tree `%s` would have", s.Base, s.Base))
 		return c.trainPRRebuild(ctx, plan, g, s.Builds+1)
 	}
 	// A member that lost eligibility (a hold, a push, a closed pull
 	// request, a change request, its own checks) leaves the batch; the
 	// proof is only valid for the heads it was built on.
+	// A member whose own checks are only running again, on the head the
+	// train carries, has lost nothing: a label the hive or a person puts on
+	// it re-runs its label-triggered checks for about a minute, and the
+	// train used to be thrown away for that (hivecommons/hive#27720). The
+	// train waits and merges nothing until they are green again. The wait
+	// is short (member_wait): while a train is open every other merge on
+	// the base waits behind it, so a member that stays busy leaves and the
+	// train is rebuilt without it, with no cooldown.
+	waiting := 0
 	for _, m := range s.Members {
 		eligible, reason, err := c.trainPRMemberEligible(ctx, plan, m)
 		if err != nil {
 			return "", err
 		}
-		if !eligible {
-			c.info("train pull request: member lost eligibility; rebuilding without it", "repo", plan.displayRepo, "pr", m.PR, "reason", reason, "train_pr", s.Number)
-			c.trainPRVoid(ctx, plan, s)
-			return c.trainPRRebuild(ctx, plan, g, s.Builds+1)
+		if eligible {
+			continue
 		}
+		if trainPRMemberWaits(reason) {
+			if waiting == 0 {
+				waiting = m.PR
+			}
+			continue
+		}
+		c.info("train pull request: member lost eligibility; rebuilding without it", "repo", plan.displayRepo, "pr", m.PR, "reason", reason, "train_pr", s.Number)
+		c.trainPRVoid(ctx, plan, s, trainPRMemberLeftWords(m.PR, reason))
+		return c.trainPRRebuild(ctx, plan, g, s.Builds+1)
+	}
+	if waiting != 0 {
+		if s.WaitingFor != waiting || s.WaitingSince.IsZero() {
+			s.WaitingFor, s.WaitingSince = waiting, c.clock()
+			c.trainPRSetSession(key, s)
+			c.info("train pull request: a member's own checks are running again; the train waits for them", "repo", plan.displayRepo, "pr", waiting, "train_pr", s.Number, "at_most", c.trainPRPolicy().memberWait())
+		}
+		if waited := c.clock().Sub(s.WaitingSince); waited > c.trainPRPolicy().memberWait() {
+			c.info("train pull request: a member's own checks are still running; rebuilding without it", "repo", plan.displayRepo, "pr", waiting, "train_pr", s.Number, "waited", waited.Round(time.Second))
+			c.trainPRVoid(ctx, plan, s, fmt.Sprintf("the checks of #%d itself were still running after %s. The merge train is built again without it, and #%d takes a later one", waiting, c.trainPRPolicy().memberWait(), waiting))
+			return c.trainPRRebuild(ctx, plan, g, s.Builds+1, waiting)
+		}
+		return trainPROpenReason(s.Number, 1, len(s.Members)), nil
+	}
+	if s.WaitingFor != 0 {
+		s.WaitingFor, s.WaitingSince = 0, time.Time{}
+		c.trainPRSetSession(key, s)
 	}
 
 	st, _, err := c.commitCIForPRSkipping(ctx, plan.owner, plan.repo, s.Base, s.HeadSHA, s.Number, time.Time{}, nil, nil)
@@ -982,7 +1100,7 @@ func (c *Engine) trainPRReconcile(ctx context.Context, plan *mergeTrainPlan, g *
 	if !red {
 		if c.clock().Sub(s.BuiltAt) > c.trainPRPolicy().proofTTL() {
 			c.warn("train pull request: checks did not finish in time; the base merges one front at a time for now", "repo", plan.displayRepo, "pr", s.Number, "reason", st.Reason, "waited", c.clock().Sub(s.BuiltAt).Round(time.Minute))
-			c.trainPRVoid(ctx, plan, s)
+			c.trainPRVoid(ctx, plan, s, fmt.Sprintf("its checks did not finish within %s", c.trainPRPolicy().proofTTL()))
 			c.trainPRSetCooldown(key, c.clock().Add(trainPRCooldownProof))
 			return "", nil
 		}
@@ -997,14 +1115,28 @@ func (c *Engine) trainPRReconcile(ctx context.Context, plan *mergeTrainPlan, g *
 	if len(s.Members) == 1 {
 		culprit := s.Members[0]
 		c.info("train pull request: the member failed on the combined tree and leaves the train", "repo", plan.displayRepo, "pr", culprit.PR, "check", failing)
-		c.noteMergeTrainOutcome(plan.lane, plan.owner, plan.repo, culprit.PR, culprit.Head, "required-check-failing:"+failing)
-		c.trainPRVoid(ctx, plan, s)
+		c.trainPRSendBack(ctx, plan, culprit, failing, s.Number, "it was tested alone on top of the base")
+		c.trainPRVoid(ctx, plan, s, fmt.Sprintf("check `%s` failed with #%d alone on top of `%s`. #%d leaves the merge train and goes back to its author with that check named; the others form the next train", failing, culprit.PR, s.Base, culprit.PR))
 		return c.trainPRRebuild(ctx, plan, g, s.Builds+1, culprit.PR)
 	}
 	half := trainPRBisect(s.Members)
+	rest := trainPRRest(s.Members, half)
 	c.info("train pull request: a check failed on the combined tree; bisecting", "repo", plan.displayRepo, "pr", s.Number, "members", trainPRMemberNumbers(s.Members), "next", trainPRMemberNumbers(half), "check", failing)
-	c.trainPRVoid(ctx, plan, s)
-	return c.trainPRRebuildWith(ctx, plan, g, half, s.Builds+1)
+	c.trainPRVoid(ctx, plan, s, fmt.Sprintf("check `%s` failed on the combined tree of %s. To find the pull request that causes it, the hive now tests %s without %s", failing, trainPRMemberNumbers(s.Members), trainPRMemberNumbers(half), trainPRMemberNumbers(rest)))
+	reason, err := c.trainPRRebuildWith(ctx, plan, g, half, s.Builds+1)
+	if err == nil {
+		// The half that is now under test remembers what it was split from:
+		// if it lands green, the fault is in the rest (trainPRFinish). The
+		// rest is every member of the red batch the new train does not
+		// carry, read from what was built: a member of the half that left
+		// during the build (trainPRBuild shrinks the batch) is as suspect
+		// as the other half, and must not let that half be blamed alone.
+		if next := c.trainPRSessionFor(key); next != nil && next.Number != s.Number {
+			next.Rest, next.FailedCheck = trainPRRest(s.Members, next.Members), failing
+			c.trainPRSetSession(key, next)
+		}
+	}
+	return reason, err
 }
 
 // trainPRFirstFailing names one failing check (sorted, so the reason is
@@ -1093,14 +1225,40 @@ func (c *Engine) trainPRFinish(ctx context.Context, plan *mergeTrainPlan, s *tra
 	}
 	c.trainPRClearSession(trainPRSessionKey(plan.owner, plan.repo, s.Base))
 	c.info("train pull request: merged", "repo", plan.displayRepo, "base", s.Base, "pr", s.Number, "members", trainPRMemberNumbers(s.Members), "merge_sha", mergeSHA)
+	// This train was one half of a batch that failed a check. It passed and
+	// is on the base now, so the tree that failed is the base plus the other
+	// half: when that half is one pull request, it is the culprit, found
+	// without another build.
+	if len(s.Rest) == 1 && s.FailedCheck != "" {
+		c.info("train pull request: the other half of the red batch is one pull request; it is the culprit", "repo", plan.displayRepo, "pr", s.Rest[0].PR, "check", s.FailedCheck, "landed", trainPRMemberNumbers(s.Members))
+		c.trainPRSendBack(ctx, plan, s.Rest[0], s.FailedCheck, s.Number, fmt.Sprintf("%s passed without it and merged", trainPRMemberNumbers(s.Members)))
+	}
 }
 
 // trainPRVoid closes the train pull request and deletes its branch. The
 // closed pull request is left closed (GitHub keeps the record); the
 // branch is throwaway.
-func (c *Engine) trainPRVoid(ctx context.Context, plan *mergeTrainPlan, s *trainPRSession) {
+//
+// why is the plain reason, left as one comment before the close so nobody
+// has to read the hive's log to learn why a train ended
+// (hivecommons/hive#27720: a train closed a minute after it opened, with no
+// word). "" leaves none: the pull request was already closed by someone.
+func (c *Engine) trainPRVoid(ctx context.Context, plan *mergeTrainPlan, s *trainPRSession, why string) {
 	t := c.trainPRTransport()
 	full := plan.owner + "/" + plan.repo
+	if why = strings.TrimSpace(why); why != "" {
+		// The train pull request is the hive's own, so the write-back gate
+		// refuses this only where the repository's write-backs are off. The
+		// comment carries trainPRCloseMarker and is written once: the pull
+		// request is closed and its session cleared right below.
+		body := trainPRCloseComment(why)
+		commenter, ok := c.transport.(trainPRCommenter)
+		if d := c.writebackAllowed(plan.displayRepo, writeback.Item{Number: s.Number, IsPR: true, HiveAuthored: true}, writeback.KindHoldGateNotice, body); !ok || !d.Allowed {
+			c.debug("train pull request: closing comment not written", "repo", plan.displayRepo, "pr", s.Number, "writeback", d.Reason)
+		} else if err := commenter.CreateIssueComment(ctx, full, s.Number, body); err != nil { // writeback:gated - writebackAllowed ran on the line above
+			c.warn("train pull request: could not leave the closing comment", "repo", plan.displayRepo, "pr", s.Number, "error", err)
+		}
+	}
 	if err := t.CloseTrainPullRequest(ctx, full, s.Number); err != nil {
 		c.debug("train pull request: could not close the voided train pull request", "repo", plan.displayRepo, "pr", s.Number, "error", err)
 	}
@@ -1226,4 +1384,171 @@ func (c *Engine) trainPRBypassCurrentBase(ctx context.Context, owner, repo, base
 		}
 	}
 	return false
+}
+
+// ---- why a train ended, and who it sends back ----
+
+const (
+	// trainPRMemberMerged is the eligibility reason of a member that merged
+	// outside its train.
+	trainPRMemberMerged = "merged"
+	// trainPRMemberChecksRunningPrefix starts the reason of a member whose
+	// own required checks are running again on the head the train carries.
+	trainPRMemberChecksRunningPrefix = "checks-running-"
+	// trainPRMemberNotLabelable is the reason of a pull request the hive
+	// may not put its merge-train hold label on.
+	trainPRMemberNotLabelable = "hold-label-not-allowed"
+	// trainPRMemberEjectedPrefix starts the reason of a member a train
+	// already sent back at this head; the failing check follows.
+	trainPRMemberEjectedPrefix = "ejected-required-check-failing:"
+	// trainPRCloseMarker and trainPRSentBackMarker mark the hive's two
+	// train comments, so tools can find them.
+	trainPRCloseMarker    = "<!-- hive-train-closed -->"
+	trainPRSentBackMarker = "<!-- hive-train-sent-back -->"
+)
+
+// trainPRCommenter is the comment surface of the transport.
+type trainPRCommenter interface {
+	CreateIssueComment(ctx context.Context, repo string, number int, body string) error
+}
+
+// trainPRMemberWaits reports whether a member's ineligibility is only a
+// wait: its own checks, or a workflow on its head, are running. Nothing
+// about the head the train carries has changed.
+func trainPRMemberWaits(reason string) bool {
+	return strings.HasPrefix(reason, trainPRMemberChecksRunningPrefix) || strings.HasPrefix(reason, prstage.CIAwarenessReasonInFlight)
+}
+
+// trainPRMemberLeftWords says in plain words why a member can no longer
+// ride the train.
+func trainPRMemberLeftWords(number int, reason string) string {
+	ref := "#" + strconv.Itoa(number)
+	switch {
+	case reason == trainPRMemberMerged:
+		return ref + " was merged by itself, outside this merge train, which moved the base under it"
+	case reason == "closed":
+		return ref + " was closed"
+	case reason == "draft":
+		return ref + " was turned back into a draft"
+	case reason == "held":
+		return ref + " was put on hold"
+	case reason == "head-moved":
+		return ref + " got a new commit, and this merge train was built from its earlier one"
+	case reason == "conflicting":
+		return ref + " no longer merges cleanly"
+	case reason == "changes-requested":
+		return "a reviewer asked for changes on " + ref
+	case reason == trainPRMemberNotLabelable:
+		return "the hive may not label " + ref + " in this repository, so it cannot keep another merger off it while a merge train tests it; " + ref + " merges the ordinary way"
+	case strings.HasPrefix(reason, trainPRMemberEjectedPrefix):
+		return ref + " already failed check `" + strings.TrimPrefix(reason, trainPRMemberEjectedPrefix) + "` in a merge train at this commit"
+	case strings.HasPrefix(reason, "checks-"):
+		return "a required check of " + ref + " is no longer green (" + strings.TrimPrefix(reason, "checks-") + ")"
+	default:
+		return ref + " can no longer be merged by the hive (" + reason + ")"
+	}
+}
+
+// trainPRCloseComment is the one comment the hive leaves on a train pull
+// request it closes without merging.
+func trainPRCloseComment(why string) string {
+	return "Closing this merge train without merging it: " + strings.TrimSuffix(why, ".") + ".\n\n" +
+		"The pull requests it carried are untouched. The ones that can still merge take their place in the next merge train.\n\n" + trainPRCloseMarker
+}
+
+// trainPRRest is the members of a red batch that the bisection's next
+// build leaves out.
+func trainPRRest(members, half []trainPRMemberRef) []trainPRMemberRef {
+	in := map[int]bool{}
+	for _, m := range half {
+		in[m.PR] = true
+	}
+	var rest []trainPRMemberRef
+	for _, m := range members {
+		if !in[m.PR] {
+			rest = append(rest, m)
+		}
+	}
+	return rest
+}
+
+func trainPREjectionKey(owner, repo string, number int) string {
+	return strings.ToLower(owner+"/"+repo) + "#" + strconv.Itoa(number)
+}
+
+// trainPREjected returns the head a train sent number back at.
+func (c *Engine) trainPREjected(owner, repo string, number int) (trainPREjection, bool) {
+	st := &c.memory().trainPR
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	ej, ok := st.ejected[trainPREjectionKey(owner, repo, number)]
+	return ej, ok
+}
+
+// trainPRSendBack tells m's author that it fails check on the combined tree
+// and keeps that commit out of every lane's trains (trainPRMemberEligible).
+// The lane that found it also keeps its required-check-failing verdict,
+// which sends the pull request to the fix lane with the check named. how
+// says how the hive knows.
+//
+// Nothing is kept out silently: the word goes on the pull request itself
+// when the write-back gate allows it there, otherwise on the train pull
+// request, which is the hive's own and names the pull request. When neither
+// can be written the commit is not kept out, and the next train finds it
+// again.
+func (c *Engine) trainPRSendBack(ctx context.Context, plan *mergeTrainPlan, m trainPRMemberRef, check string, train int, how string) {
+	full := plan.owner + "/" + plan.repo
+	body := fmt.Sprintf("This pull request left the merge train: check `%s` failed when it was merged together with the current base in merge train #%d (%s).\n\n"+
+		"Its own checks can be green and this still be true: the failure shows on the combined tree, with what is on the base now. "+
+		"Update this branch from the base and fix what `%s` reports there; a new commit puts it back in line for a merge train.\n\n%s",
+		check, train, how, check, trainPRSentBackMarker)
+	// A forge with no comment surface has nothing to tell with; there the
+	// verdict alone stands, as it always did.
+	commenter, canComment := c.transport.(trainPRCommenter)
+	told := !canComment
+	if canComment {
+		// The gate's view of the pull request, read fresh: a culprit found
+		// by elimination was never read by this pass.
+		item := writeback.Item{Number: m.PR, IsPR: true}
+		pr := plan.trainPRMembers[m.PR]
+		if pr == nil {
+			if t := c.trainPRTransport(); t != nil {
+				pr, _ = t.ReadTrainPullRequest(ctx, full, m.PR)
+			}
+		}
+		if pr != nil {
+			item.Author, item.Labels, item.CreatedAt = hgithub.SafeGetLogin(pr.GetUser()), labelNames(pr.Labels), pr.GetCreatedAt().Time
+			item.HiveAuthored = hasLabel(item.Labels, selfSatisfyAuthorHive)
+		}
+		if d := c.writebackAllowed(plan.displayRepo, item, writeback.KindHoldGateNotice, body); !d.Allowed {
+			c.info("train pull request: the write-back gate keeps the hive off the pull request that left the train; the train pull request carries the word instead", "repo", plan.displayRepo, "pr", m.PR, "writeback", d.Reason)
+		} else if err := commenter.CreateIssueComment(ctx, full, m.PR, body); err != nil { // writeback:gated - writebackAllowed ran on the line above
+			c.warn("train pull request: could not tell the pull request why it left the train", "repo", plan.displayRepo, "pr", m.PR, "error", err)
+		} else {
+			told = true
+		}
+		if !told {
+			note := fmt.Sprintf("#%d left the merge train: check `%s` failed when it was merged together with the base in this merge train (%s). Its author needs to update that branch from the base and fix what `%s` reports there; a new commit puts it back in line.\n\n%s",
+				m.PR, check, how, check, trainPRSentBackMarker)
+			if d := c.writebackAllowed(plan.displayRepo, writeback.Item{Number: train, IsPR: true, HiveAuthored: true}, writeback.KindHoldGateNotice, note); !d.Allowed {
+				c.warn("train pull request: nowhere to say which pull request failed", "repo", plan.displayRepo, "pr", m.PR, "train_pr", train, "writeback", d.Reason)
+			} else if err := commenter.CreateIssueComment(ctx, full, train, note); err != nil { // writeback:gated - writebackAllowed ran on the line above
+				c.warn("train pull request: could not say which pull request failed", "repo", plan.displayRepo, "pr", m.PR, "train_pr", train, "error", err)
+			} else {
+				told = true
+			}
+		}
+	}
+	if !told {
+		c.warn("train pull request: the pull request that failed is not kept out of trains, because nobody could be told why", "repo", plan.displayRepo, "pr", m.PR, "check", check)
+		return
+	}
+	st := &c.memory().trainPR
+	st.mu.Lock()
+	if st.ejected == nil {
+		st.ejected = map[string]trainPREjection{}
+	}
+	st.ejected[trainPREjectionKey(plan.owner, plan.repo, m.PR)] = trainPREjection{Head: m.Head, Check: check, Train: train}
+	st.mu.Unlock()
+	c.noteMergeTrainOutcome(plan.lane, plan.owner, plan.repo, m.PR, m.Head, "required-check-failing:"+check)
 }

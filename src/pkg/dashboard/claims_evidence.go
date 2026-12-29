@@ -65,10 +65,10 @@ import (
 //
 // Deliberately out of scope: a paused or parked task (the pause and park
 // clocks hold those to the hive's maximum hold and release them there), a
-// PR-held claim (the PR sweep owns it), a human's claim (never overridden
-// behind their back; the row asks about it), and a holder whose connection is
+// PR-held claim (the PR sweep owns it), and a holder whose connection is
 // not working the item (the liveness reaper owns that case). A hive agent's
-// claim has the same window under a rule of its own (releaseQuietAgentClaim).
+// claim has the same window under a rule of its own (releaseQuietAgentClaim),
+// and so has a person's (releaseQuietPersonClaim, claims_person_quiet.go).
 
 // claimReleaseReasonNoEvidence is the ledger release reason recorded when the
 // no-evidence window runs out. It is not an expiry, so OnReleased posts the
@@ -127,7 +127,11 @@ func (h *ContributeWSHub) recentWorkSign(c claims.Claim, now time.Time, window t
 		return true
 	}
 	for _, e := range events {
-		if h.workSignBy(c, e) && e.At.After(last) {
+		if !h.workSignBy(c, e) {
+			continue
+		}
+		h.rememberWorkSeen(key, e.At, claimSignKindOf(e.Event))
+		if e.At.After(last) {
 			last = e.At
 		}
 	}
@@ -141,6 +145,7 @@ func (h *ContributeWSHub) recentWorkSign(c claims.Claim, now time.Time, window t
 		if pushed.After(now) {
 			pushed = now // a worker's clock may run ahead
 		}
+		h.rememberWorkSeen(key, pushed, claimSignPush)
 		if pushed.After(last) {
 			last = pushed
 		}
@@ -192,15 +197,21 @@ func (h *ContributeWSHub) pruneWorkSigns(live []claims.Claim) {
 			delete(h.workSigns, key)
 		}
 	}
-}
-
-// personClaimWindow is the same window for a person's claim, which this rule
-// never ends: past it the row asks (stage_tracker_next_step.go).
-func (s *Server) personClaimWindow() time.Duration {
-	if s == nil {
-		return 0
+	for key := range h.workSeen {
+		if !keep[key] {
+			delete(h.workSeen, key)
+		}
 	}
-	return s.contributeHub.claimNoEvidenceWindow()
+	for key := range h.workLooked {
+		if !keep[key] {
+			delete(h.workLooked, key)
+		}
+	}
+	for key := range h.workPRBehind {
+		if !keep[key] {
+			delete(h.workPRBehind, key)
+		}
+	}
 }
 
 // claimWorkEvidence reports whether the claim carries a sign of work on its
@@ -268,8 +279,8 @@ func (h *ContributeWSHub) connectionsWorkingClaimItem(c claims.Claim, now time.T
 
 // releaseEvidencelessClaims releases a contributor claim that its holder's
 // presence has kept alive past the no-evidence window with no sign of work on
-// the item, and a hive agent's claim past the same window
-// (releaseQuietAgentClaim), and returns how many it released. Safe to call every cleanup tick:
+// the item, and a hive agent's claim (releaseQuietAgentClaim) and a person's
+// (releaseQuietPersonClaim) past the same window, and returns how many it released. Safe to call every cleanup tick:
 // a claim inside the window, with evidence, paused or parked, or whose holder
 // is not working the item is skipped, and the release only ever drops the
 // exact claim revision that was observed.
@@ -278,10 +289,13 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 		return 0
 	}
 	window := h.claimNoEvidenceWindow()
+	ledger := h.claimsLedger()
 	if window <= 0 {
+		// Off: switching the rule on again later is a new start for the
+		// person's claims held then (claims.Ledger.PersonRuleStart).
+		ledger.ClearPersonRuleStart()
 		return 0
 	}
-	ledger := h.claimsLedger()
 	if ledger == nil {
 		return 0
 	}
@@ -294,9 +308,15 @@ func (h *ContributeWSHub) releaseEvidencelessClaims(now time.Time) int {
 			released++
 			continue
 		}
+		if c.Kind == claims.KindHuman && h.releaseQuietPersonClaim(ledger, c, window, now) {
+			released++
+			continue
+		}
 		if c.Kind != claims.KindContributor || c.HolderID == "" || c.PRNumber != 0 {
 			continue
 		}
+		// For the row only: it releases nothing (stage_tracker_claim_progress.go).
+		h.lookForWorkSign(c, now)
 		// The clock runs from ClaimedAt, which a renewal does not move, so a
 		// claim kept alive by pings cannot reset it. A claim younger than the
 		// window is a working holder's ordinary quiet stretch.

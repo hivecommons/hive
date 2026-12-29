@@ -173,6 +173,15 @@ func (s *Server) handleAgentCreate(w http.ResponseWriter, r *http.Request) {
 	// (#5706, same ownership contract as ModelOwner/#5632).
 	agent.PauseOwner = config.FieldOwnerOperator
 
+	// The Quorum pod mode's gate (#27251): a new agent that would run in the
+	// hive pod may not be created while the mode is on. Checked before
+	// anything is persisted — the prompt source bake and template write
+	// below both leave a file behind, and a refused create must not.
+	if err := s.deps.Config.ValidateQuorumPodAgent(body.Name, agent); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
 	// If a GitHub prompt source is declared, validate it against the seed-only
 	// allowlist and bake an initial copy so the very first kick has content even
 	// if GitHub is momentarily unreachable. A bad/denied source is a hard error
@@ -582,6 +591,10 @@ func (s *Server) addDefinedAgent(name string, agentCfg config.AgentConfig, promp
 	}
 	if _, exists := s.deps.Config.Agents[name]; exists {
 		return http.StatusConflict, fmt.Errorf("agent already exists: %s", name)
+	}
+	// The Quorum pod mode's gate (#27251), before anything is persisted.
+	if err := s.deps.Config.ValidateQuorumPodAgent(name, agentCfg); err != nil {
+		return http.StatusBadRequest, err
 	}
 
 	// Save prompt template if provided

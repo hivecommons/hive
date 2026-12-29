@@ -313,7 +313,7 @@ func TestCadenceWriteStillSurfacesFailure(t *testing.T) {
 			"response — a failed cadence write would be indistinguishable from a slow one")
 	}
 	between := html[throwIdx:ackIdx]
-	if strings.Contains(between, "showToast('Configuration saved'") {
+	if strings.Contains(between, "showToast('Configuration saved'") || strings.Contains(between, "settingsAnnounceSaved(") {
 		t.Error("index.html: the cadence floor bump happens after the success toast — " +
 			"it must be gated on the same non-OK throw so a failed write never advances " +
 			"the floor (#5492)")

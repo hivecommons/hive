@@ -458,6 +458,10 @@ func selfSatisfySkipReason(f selfSatisfyFacts) string {
 	return ""
 }
 
+// selfSatisfyReasonTrainInLine is the skip reason of a pull request that is
+// in line for a merge train.
+const selfSatisfyReasonTrainInLine = "train-pr:in-line"
+
 // selfSatisfyRoutineSkipReasons are the skip reasons that say "not a
 // candidate" rather than "a candidate the pass declined": a PR that is
 // closed, a draft, on a side branch, untrusted, already labelled or already
@@ -729,6 +733,25 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			if reason := selfSatisfySkipReason(pre); reason != "" {
 				result.Skipped++
 				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, pre.HeadSHA, reason)
+				continue
+			}
+			// An open train pull request is being tested on this base. The
+			// labels would have Tide merge this pull request within the
+			// minute, and any merge on the base throws the train away, so the
+			// pass waits for the train like the merge lanes do
+			// (hivecommons/hive#27654).
+			if hold := c.trainPRBaseHoldReason(owner, repo, pre.BaseRef); hold != "" {
+				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, pre.HeadSHA, hold)
+				continue
+			}
+			// A pull request in line for a merge train (it wears the hive's
+			// hold label) is the hive's to land: it is not handed to Tide,
+			// with a train open or not. A pull request the hive did not put
+			// in line keeps this path (hivecommons/hive#27720).
+			if hasLabel(pre.Labels, hgithub.TrainTideHoldLabel) && c.trainPRLandsBase(owner, repo, pre.BaseRef) {
+				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, pre.HeadSHA, selfSatisfyReasonTrainInLine)
 				continue
 			}
 			pr, _, err := c.gh.PullRequests.Get(ctx, owner, repo, number)

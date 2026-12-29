@@ -529,7 +529,7 @@ func (s *Server) publicRepos() publicRepoSet {
 		return pub
 	}
 	cfg := s.deps.Config
-	return registryPublicRepos(pub, cfg.Hub.IsPublic, cfg.Project.Org, cfg.Project.PrimaryRepo, cfg.Project.Repos)
+	return registryPublicRepos(pub, cfg.HubView().IsPublic, cfg.Project.Org, cfg.Project.PrimaryRepo, cfg.Project.Repos)
 }
 
 // registryPublicRepos adds a public hive's own project repos to pub. Config

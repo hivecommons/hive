@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/crux"
 )
 
 // Publish attempt receipts (hivecommons/hive#23691): a dashboard whose
@@ -25,10 +27,10 @@ type gatedPushRuntime struct {
 	release chan struct{}
 }
 
-func (g *gatedPushRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool) (string, string, error) {
+func (g *gatedPushRuntime) PushSessionBranch(ctx context.Context, id, repo string, workflows func() bool, confirmed *crux.UserSessionWorkflowConfirmation) (string, string, error) {
 	close(g.started)
 	<-g.release
-	return g.publishRequestRuntime.PushSessionBranch(ctx, id, repo, workflows)
+	return g.publishRequestRuntime.PushSessionBranch(ctx, id, repo, workflows, confirmed)
 }
 
 func (e *sessionTestEnv) publishAttemptReq(t *testing.T, c sessionCaller, id, attempt string) *httptest.ResponseRecorder {
@@ -149,6 +151,22 @@ func TestSessionPublishAttemptRefusalLeavesItUnknown(t *testing.T) {
 	}
 	if gh.writes() != 0 || rt.pushCount() != 0 {
 		t.Errorf("refusals wrote %d and pushed %d times, want nothing", gh.writes(), rt.pushCount())
+	}
+}
+
+func TestSessionPublishAttemptRecordsWorkflowConfirmation(t *testing.T) {
+	e, gh, rt := newPublishRequestEnv(t, publishOn())
+	id := e.create(t, callerOwner, "spec")
+	rt.workflowFiles = []string{".github/workflows/ci.yml"}
+	rec := e.publishRequestReq(t, callerOwner, id, `{"name":"plan","attempt":"`+testPublishAttempt+`"}`)
+	if rec.Code != http.StatusConflict || rt.pushCount() != 0 || gh.writes() != 0 {
+		t.Fatalf("publish = %d %s", rec.Code, rec.Body.String())
+	}
+	attempt := publishAttemptState(t, e.publishAttemptReq(t, callerOwner, id, testPublishAttempt))
+	changes, _ := attempt["workflow_confirmation"].(map[string]any)
+	if attempt["state"] != sessionPublishOutcomeFailed || changes["commit"] != publishTestCommit ||
+		fmt.Sprint(changes["files"]) != "[.github/workflows/ci.yml]" {
+		t.Fatalf("attempt = %v", attempt)
 	}
 }
 

@@ -518,6 +518,12 @@
         return closest;
       };
 
+      // The tree element outlives its rows (they are redrawn on every roster
+      // poll), so its own two listeners are added once: adding them on every
+      // redraw left two more on the tree each time, for the life of the tab
+      // (measured: about 24 a minute, hivecommons/hive#27640).
+      if (tree.dataset.dragListeners === '1') return;
+      tree.dataset.dragListeners = '1';
       tree.addEventListener('dragover', e => {
         if (!_sidebarDragAgent && !_sidebarDragGroup) return;
         e.preventDefault();
@@ -705,6 +711,20 @@
     // interval, while a status payload is only as new as the last status
     // answer this tab received (hivecommons/hive#26140). A hub without the
     // roster route leaves the two older channels in charge.
+    // The task-driven sessions (connections that declared no role) travel the
+    // same three channels as the role rows, in the same order of trust: the
+    // live roster once it has answered WITH the list, then the explicit
+    // assignment from a status render or the fast frame, then the snapshot.
+    // A hub whose roster answer has no task list (an older hub) leaves the
+    // status channels in charge (hivecommons/hive#27652).
+    function _sidebarClankerTaskAgents() {
+      const live = typeof clankerRosterTaskAgents === 'function' ? clankerRosterTaskAgents(_clankerRoster) : null;
+      if (live) return live;
+      if (Array.isArray(window._lastClankerTaskAgents)) return window._lastClankerTaskAgents;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.clankerTaskAgents) ? status.clankerTaskAgents : [];
+    }
+
     function _sidebarClankerAgents() {
       const live = typeof clankerRosterAgents === 'function' ? clankerRosterAgents(_clankerRoster) : null;
       if (live) return live;
@@ -752,7 +772,7 @@
     // agents is null until the first answer. receivedAtMs and failedAtMs are
     // this tab's clock; generatedAtMs is the hub's, and only ever compared
     // with the hub's own row times.
-    const _clankerRoster = { agents: null, generatedAtMs: 0, receivedAtMs: 0, failedAtMs: 0, failure: '', unsupported: false, inFlight: false, shownStale: false };
+    const _clankerRoster = { agents: null, taskAgents: null, generatedAtMs: 0, receivedAtMs: 0, failedAtMs: 0, failure: '', unsupported: false, inFlight: false, shownStale: false };
 
     // The roster's rows, or null while the status channels are still the
     // source (no answer yet, or a hub that does not serve the route).
@@ -761,8 +781,16 @@
       return state.agents;
     }
 
+    // The roster's task-driven rows, or null when the roster is not their
+    // source: no answer yet, or a hub whose answer does not carry the list.
+    function clankerRosterTaskAgents(state) {
+      if (!state || state.unsupported || !Array.isArray(state.agents) || !Array.isArray(state.taskAgents)) return null;
+      return state.taskAgents;
+    }
+
     function clankerRosterNoteSuccess(state, payload, nowMs) {
       state.agents = Array.isArray(payload && payload.agents) ? payload.agents : [];
+      state.taskAgents = Array.isArray(payload && payload.task_agents) ? payload.task_agents : null;
       const generated = Date.parse(String((payload && payload.generated_at) || ''));
       state.generatedAtMs = isNaN(generated) ? nowMs : generated;
       state.receivedAtMs = nowMs;
@@ -990,6 +1018,11 @@
       const id = String((instance && instance.instanceId) || (instance && instance.instance) || '') || ('instance ' + (index + 1));
       const since = String((instance && instance.since) || '');
       const transport = String((instance && instance.transport) || 'relay');
+      // The client behind a task-driven session, when the hub named it: the
+      // CLI the relay drives and the relay's own release.
+      const cliBackend = String((instance && instance.cliBackend) || '');
+      const relayVersion = String((instance && instance.relayVersion) || '');
+      const client = (cliBackend ? ' · ' + cliBackend : '') + (relayVersion ? ' · relay ' + relayVersion : '');
       const rawItems = Array.isArray(instance && instance.items) ? instance.items : [];
       // The hub's one word for the instance (reviewing, delivering, claiming,
       // connecting, ...) is what the row prints. With a single item it
@@ -1020,7 +1053,7 @@
       return (rowState
         ? '<div class="oc-clanker-instance" data-clanker-state="' + esc(rowState) + '">'
         : '<div class="oc-clanker-instance">') +
-        '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
+        '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '') + client) + '">' + esc(id) + '</span>' +
         transportBadge +
         unauthBadge +
         '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
@@ -1084,6 +1117,504 @@
 
     function ocClankerBlock(el) { return ocClankerRunnerAuthAction(el, 'block'); }
 
+    // agent tree helpers begin
+    // ── "All agents" as a tree (hivecommons/hive#27652) ────────────────────
+    // All agents (total)
+    //   Hive agents (n)          the hive's own agents, rows as before
+    //   ClankeRs as agents (n)   instances that declared a role
+    //     <face> login (n)       one heading per person, rows as before
+    //   ClankeRs with tasks (n)  sessions that declared no role
+    //     <face> login (n)       one heading per person, the same row
+    //
+    // Every heading is a disclosure button (aria-expanded, aria-controls),
+    // like the person+role rows it now sits above. What is folded is saved
+    // through agentTreeFoldsRead / agentTreeFoldSave below. A
+    // folded person contributes no row markup, so a person running dozens of
+    // instances costs one heading until somebody opens it. Under an open
+    // person the rows are exactly the rows the flat list had.
+    const AGENT_TREE_SECTION_HIVE = 'hive';
+    const AGENT_TREE_SECTION_ROLE = 'role';
+    const AGENT_TREE_SECTION_TASK = 'task';
+    const AGENT_TREE_SECTION_LABELS = { hive: 'Hive agents', role: 'ClankeRs as agents', task: 'ClankeRs with tasks' };
+    // A person with more live instances than this starts folded.
+    const AGENT_TREE_USER_FOLD_OVER = 12;
+    const AGENT_TREE_PERSIST_PREFIX = 'agent-tree:';
+    // The view level every heading and row of the tree is tagged with: the
+    // lowest, so the tree can be read and opened at every level.
+    const AGENT_TREE_HEADING_TIER = 'beginner';
+    // What a task-driven session shows where a role row shows its role.
+    const CLANKER_TASK_ROLE = 'task';
+    // A task-driven session takes queued work and finishes it, so the
+    // Drainers chip keeps it and the Producers and Checkers chips hide it.
+    // Drain mode holds producers only, so the Paused chip never lists one.
+    const CLANKER_TASK_QUEUE_EFFECT = 'resolves';
+    // The patch path of the hive rows, whose elements carry drag handlers.
+    const AGENT_TREE_HIVE_ROWS_PATH = 's:hive/body/rows';
+    const AGENT_TREE_HEADER_SELECTOR = '.oc-agent-section-header, .oc-agent-user-header, .oc-clanker-group-header';
+    const AGENT_TREE_FOCUS_ATTRS = ['data-agent-tree-node', 'data-clanker-group'];
+
+    // A task-driven row's own keys. CLANKER_TASK_ROLE is only the word shown
+    // where a role row shows its role: a hive may well have a real role
+    // named "task", and "task:<login>" would then name both that person's
+    // role row and their task sessions (one saved fold, one element id and
+    // one data key for two rows). So a task row is never keyed by that word:
+    // its saved fold, its element id and its data attribute each have a
+    // name of their own that no (role, login) pair can produce, whatever the
+    // role is called.
+    const CLANKER_TASK_PERSIST_PREFIX = 'clanker-task:';
+    const CLANKER_TASK_DOM_PREFIX = 'oc-clanker-task-instances-';
+    const CLANKER_TASK_DATA_ATTR = 'data-clanker-task';
+    function clankerTaskPersistKey(login) {
+      return CLANKER_TASK_PERSIST_PREFIX + String(login || '');
+    }
+    function clankerTaskDomKey(login) {
+      return CLANKER_TASK_DOM_PREFIX + String(login || '').replace(/[^A-Za-z0-9_-]/g, '_');
+    }
+
+    // Task-driven sessions as the role row reads them: the hub sends an empty
+    // role, the row shows CLANKER_TASK_ROLE in that slot.
+    function agentTreeTaskRows(list) {
+      return (Array.isArray(list) ? list : []).map(function(a) {
+        return Object.assign({}, a, { role: CLANKER_TASK_ROLE, taskDriven: true, effect: CLANKER_TASK_QUEUE_EFFECT });
+      });
+    }
+
+    // One entry per person: the hive owner first, then the most instances,
+    // then the login. Logins differing only in case are one person.
+    function agentTreeUsers(rows, ownerLogin) {
+      const byKey = {};
+      const order = [];
+      (Array.isArray(rows) ? rows : []).forEach(function(a) {
+        const login = String((a && a.login) || '');
+        const key = login.toLowerCase();
+        if (!byKey[key]) { byKey[key] = { login: login, key: key, count: 0, rows: [] }; order.push(key); }
+        byKey[key].rows.push(a);
+        byKey[key].count++;
+      });
+      const owner = String(ownerLogin || '').toLowerCase();
+      return order.map(function(key) { return byKey[key]; }).sort(function(x, y) {
+        const xo = owner && x.key === owner ? 0 : 1;
+        const yo = owner && y.key === owner ? 0 : 1;
+        if (xo !== yo) return xo - yo;
+        if (x.count !== y.count) return y.count - x.count;
+        return x.key < y.key ? -1 : (x.key > y.key ? 1 : 0);
+      });
+    }
+
+    function agentTreeSectionKey(section) {
+      return AGENT_TREE_PERSIST_PREFIX + 'section:' + String(section || '');
+    }
+
+    function agentTreeUserKey(section, login) {
+      return AGENT_TREE_PERSIST_PREFIX + 'user:' + String(section || '') + ':' + String(login || '').toLowerCase();
+    }
+
+    // ── Fold persistence: the ONE place the tree's folded state is stored ──
+    // Two functions and one key. The state is a dashboard preference of this
+    // browser, kept through hivePrefs (js/dashboard-prefs.js) beside the
+    // section sizes, so it survives reloads and hive restarts on this browser
+    // profile and storage that is denied or full never throws. To keep it
+    // somewhere else (a per-user store on the hive), replace the bodies of
+    // these two functions and nothing else.
+    const AGENT_TREE_FOLDS_STORAGE_KEY = 'hive.dashboard.agentTreeFolds';
+    const AGENT_TREE_FOLDS_VERSION = 1;
+    // Where the first build of the tree kept its folds: inside the object the
+    // menu's other folds use. Read for one release so nobody's tree springs
+    // back open on the upgrade, never written; the first fold saved after the
+    // upgrade carries the old choices into the new key.
+    const AGENT_TREE_FOLDS_LEGACY_KEY = 'hive-sidebar-collapsed';
+
+    // Every saved fold: { "<node key>": true when folded, false when open }.
+    // A choice in the new key wins over the same heading in the old one.
+    function agentTreeFoldsRead() {
+      const folds = {};
+      const take = from => {
+        if (!from || typeof from !== 'object') return;
+        Object.keys(from).forEach(key => {
+          if (key.indexOf(AGENT_TREE_PERSIST_PREFIX) === 0) folds[key] = from[key] === true;
+        });
+      };
+      take(hivePrefs.get(AGENT_TREE_FOLDS_LEGACY_KEY, null));
+      const stored = hivePrefs.get(AGENT_TREE_FOLDS_STORAGE_KEY, null);
+      if (stored && typeof stored === 'object' && stored.v === AGENT_TREE_FOLDS_VERSION) take(stored.folds);
+      return folds;
+    }
+
+    // Saves one heading's state and returns every saved fold.
+    function agentTreeFoldSave(key, collapsed) {
+      const folds = agentTreeFoldsRead();
+      folds[String(key)] = !!collapsed;
+      hivePrefs.set(AGENT_TREE_FOLDS_STORAGE_KEY, { v: AGENT_TREE_FOLDS_VERSION, folds: folds });
+      return folds;
+    }
+
+    // A saved choice wins; without one the heading takes its default.
+    function agentTreeNodeCollapsed(saved, key, byDefault) {
+      if (saved && typeof saved === 'object' && key in saved) return saved[key] === true;
+      return !!byDefault;
+    }
+
+    // The tree as data: counts, order and what is folded. input.matches is
+    // the active chip filter as a predicate (null when no chip is on); a
+    // heading then reports how many of its rows the chip keeps, and a person
+    // with none is left out. Counts are instances, never people.
+    function agentTreeModel(input) {
+      const saved = (input && input.saved) || {};
+      const matches = input && typeof input.matches === 'function' ? input.matches : null;
+      const agents = Array.isArray(input && input.agents) ? input.agents : [];
+      const hiveKey = agentTreeSectionKey(AGENT_TREE_SECTION_HIVE);
+      const sections = [{
+        id: AGENT_TREE_SECTION_HIVE, label: AGENT_TREE_SECTION_LABELS.hive,
+        count: agents.length, shown: matches ? agents.filter(matches).length : agents.length,
+        filtered: !!matches, people: 0, persistKey: hiveKey,
+        collapsed: agentTreeNodeCollapsed(saved, hiveKey, false), users: [],
+      }];
+      let total = agents.length;
+      [[AGENT_TREE_SECTION_ROLE, input && input.roleRows], [AGENT_TREE_SECTION_TASK, input && input.taskRows]].forEach(function(pair) {
+        const id = pair[0];
+        const rows = Array.isArray(pair[1]) ? pair[1] : [];
+        const everyone = agentTreeUsers(rows, input && input.ownerLogin);
+        let shown = 0;
+        const users = [];
+        everyone.forEach(function(u) {
+          const kept = matches ? u.rows.filter(matches) : u.rows;
+          if (matches && !kept.length) return;
+          shown += kept.length;
+          const persistKey = agentTreeUserKey(id, u.login);
+          users.push({
+            login: u.login, key: u.key, count: u.count, shown: kept.length, filtered: !!matches, rows: kept,
+            persistKey: persistKey,
+            collapsed: agentTreeNodeCollapsed(saved, persistKey, u.count > AGENT_TREE_USER_FOLD_OVER),
+          });
+        });
+        const sectionKey = agentTreeSectionKey(id);
+        sections.push({
+          id: id, label: AGENT_TREE_SECTION_LABELS[id], count: rows.length, shown: shown, filtered: !!matches,
+          people: everyone.length, persistKey: sectionKey,
+          collapsed: agentTreeNodeCollapsed(saved, sectionKey, false), users: users,
+        });
+        total += rows.length;
+      });
+      return { total: total, sections: sections };
+    }
+
+    // "51", or "30 of 51" while a chip is hiding some of the rows.
+    function agentTreeCountText(node) {
+      const count = Number((node && node.count) || 0);
+      const shown = Number((node && node.shown) || 0);
+      return node && node.filtered && shown !== count ? shown + ' of ' + count : String(count);
+    }
+
+    // What each section's number counts, said on its hover, with the pool's
+    // own figure beside it where the two are counted differently.
+    function agentTreeSectionTip(section, pool) {
+      const n = Number((section && section.count) || 0);
+      const people = Number((section && section.people) || 0);
+      const from = ' from ' + people + (people === 1 ? ' person' : ' people');
+      if (!section || section.id === AGENT_TREE_SECTION_HIVE) {
+        return n + (n === 1 ? ' agent' : ' agents') + ' the hive runs itself, including configured agents that are turned off.';
+      }
+      if (section.id === AGENT_TREE_SECTION_ROLE) {
+        return n + ' live ' + (n === 1 ? 'instance' : 'instances') + from + ' that connected with a role.' +
+          '\nLive means a relay whose heartbeat is current, or an external worker whose presence heartbeat has not lapsed.' +
+          '\nThe contributor pool counts relay connections only, and keeps counting one after its heartbeat stops, so its per-role figures can differ.';
+      }
+      const byRole = (pool && pool.by_role) || {};
+      const poolCount = byRole['task-driven'];
+      return n + ' live ' + (n === 1 ? 'session' : 'sessions') + from + ' that connected without a role and take whatever task the hive offers.' +
+        '\nLive means a signed-in relay whose heartbeat is current.' +
+        (typeof poolCount === 'number'
+          ? '\nThe contributor pool counts ' + poolCount + ' task-driven ' + (poolCount === 1 ? 'connection' : 'connections') +
+            ': every connection with no role, including one whose heartbeat has stopped or that has not signed in.'
+          : '');
+    }
+
+    // The total's hover: the three parts, and how it differs from the
+    // "contributors active" figure, which counts people.
+    function agentTreeTotalTip(hive, role, task, pool) {
+      const active = pool && typeof pool.active === 'number' ? pool.active : null;
+      const window_ = pool && pool.presence_window ? String(pool.presence_window) : '';
+      return hive + ' hive agents + ' + role + ' ClankeR role instances + ' + task + ' ClankeR task sessions.' +
+        '\nThese are instances, not people.' +
+        (active === null ? '' : ' "Contributors active" (' + active + ') counts people seen' + (window_ ? ' in the last ' + window_ : ' recently') + '.');
+    }
+
+    function _agentTreeDisclosure(cls, persistKey, collapsed, bodyId, tip, tier, inner) {
+      return '<button type="button" class="' + cls + (collapsed ? ' collapsed' : '') + '"' +
+        ' data-action="ocToggleAgentTreeNode"' +
+        ' data-agent-tree-node="' + esc(persistKey) + '"' +
+        ' data-ux-tier="' + esc(tier) + '"' +
+        ' aria-expanded="' + (collapsed ? 'false' : 'true') + '"' +
+        ' aria-controls="' + esc(bodyId) + '"' +
+        ' title="' + esc(tip) + '">' +
+        '<span class="oc-clanker-arrow" aria-hidden="true">▼</span>' + inner + '</button>';
+    }
+
+    // One section as patch nodes: its heading and its body. A folded section
+    // builds no body rows unless keepBuilt says its rows must stay in the
+    // DOM (the hive rows: drag ordering and the agent selection read them).
+    function agentTreeSectionNode(section, bodyNodes, tip, keepBuilt) {
+      const bodyId = 'oc-agent-section-' + section.id;
+      const collapsed = !!section.collapsed;
+      return {
+        key: 's:' + section.id,
+        open: '<div class="oc-agent-section" data-agent-section="' + esc(section.id) + '">',
+        close: '</div>',
+        children: [
+          {
+            key: 'head',
+            html: _agentTreeDisclosure('oc-agent-section-header', section.persistKey, collapsed, bodyId, tip, 'beginner',
+              '<span class="oc-nav-text">' + esc(section.label) + '</span>' +
+              '<span class="oc-tree-count">(' + esc(agentTreeCountText(section)) + ')</span>'),
+          },
+          {
+            key: 'body',
+            open: '<div class="oc-agent-section-body' + (collapsed ? ' collapsed' : '') + '" id="' + esc(bodyId) + '"' +
+              ' role="group" aria-label="' + esc(section.label) + '">',
+            close: '</div>',
+            children: collapsed && !keepBuilt ? [] : (bodyNodes || []),
+          },
+        ],
+      };
+    }
+
+    // What a folded person heading says on hover, so the fold loses nothing
+    // an operator needs at a glance: the roles and how many of each, or how
+    // many of the sessions hold an item.
+    function agentTreeUserTip(section, user) {
+      const n = Number(user.count || 0);
+      const login = user.login || 'unknown';
+      if (section.id === AGENT_TREE_SECTION_TASK) {
+        const busy = (user.rows || []).filter(function(a) { return a && Array.isArray(a.items) && a.items.length > 0; }).length;
+        return login + ': ' + n + ' live ' + (n === 1 ? 'session' : 'sessions') + ' with no role, ' + busy + ' holding an item now.';
+      }
+      const byRole = {};
+      const order = [];
+      (user.rows || []).forEach(function(a) {
+        const role = String((a && a.role) || '');
+        if (!byRole[role]) { byRole[role] = 0; order.push(role); }
+        byRole[role]++;
+      });
+      order.sort(function(x, y) { return byRole[y] - byRole[x] || (x < y ? -1 : (x > y ? 1 : 0)); });
+      return login + ': ' + n + ' live ' + (n === 1 ? 'instance' : 'instances') + '.' +
+        (order.length ? '\n' + order.map(function(role) { return role + (byRole[role] > 1 ? ' ×' + byRole[role] : ''); }).join(', ') : '');
+    }
+
+    // One person as patch nodes: the heading (face, login, count) and the
+    // rows under it. rowNodes is empty for a folded person.
+    function agentTreeUserNode(section, user, rowNodes) {
+      const login = String(user.login || '');
+      const bodyId = ('oc-agent-user-' + section.id + '-' + user.key).replace(/[^A-Za-z0-9_-]/g, '_');
+      const collapsed = !!user.collapsed;
+      // The same face the rows use: the GitHub avatar of the login through
+      // the shared helpers, the robot glyph when there is no login.
+      const face = login && typeof avatarImg === 'function' && typeof ghAvatarURL === 'function'
+        ? avatarImg(ghAvatarURL(login, OC_NAV_AVATAR_PX * 2), OC_NAV_AVATAR_PX, 'margin-right:var(--sp-1);flex:0 0 auto')
+        : '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>';
+      return {
+        key: 'u:' + user.key,
+        open: '<div class="oc-agent-user" data-agent-user="' + esc(login) + '">',
+        close: '</div>',
+        children: [
+          {
+            key: 'head',
+            html: _agentTreeDisclosure('oc-nav-item oc-agent-user-header', user.persistKey, collapsed, bodyId,
+              // Beginner, like the section headings: a heading hidden at
+              // the beginner view left "ClankeRs as agents (45)" with nothing
+              // under it and no way to open it (hivecommons/hive#27779).
+              agentTreeUserTip(section, user), AGENT_TREE_HEADING_TIER,
+              face + '<span class="oc-nav-text">' + esc(login || 'unknown') + '</span>' +
+              '<span class="oc-tree-count">(' + esc(agentTreeCountText(user)) + ')</span>'),
+          },
+          {
+            key: 'body',
+            open: '<div class="oc-agent-user-body' + (collapsed ? ' collapsed' : '') + '" id="' + esc(bodyId) + '"' +
+              ' role="group" aria-label="' + esc((login || 'unknown') + ', ' + section.label) + '">',
+            close: '</div>',
+            children: collapsed ? [] : (rowNodes || []),
+          },
+        ],
+      };
+    }
+
+    // ── Applying the tree without rebuilding it ────────────────────────────
+    // A patch node is a leaf { key, html } (one whole element) or a branch
+    // { key, open, close, children }. Each poll the menu is described again
+    // as such nodes and laid over the elements already there: an element
+    // whose markup did not change is left alone, so a row keeps its hover,
+    // its focus and its place, and the menu's scroll position is never
+    // reset. Only what changed is replaced, added or removed.
+    function agentTreeNodeHTML(node) {
+      if (!node) return '';
+      return Array.isArray(node.children)
+        ? node.open + node.children.map(agentTreeNodeHTML).join('') + node.close
+        : String(node.html || '');
+    }
+
+    function _agentTreeElement(html) {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      return tpl.content.firstElementChild;
+    }
+
+    function _agentTreePatch(parent, nodes, path, stats) {
+      const have = {};
+      Array.prototype.slice.call(parent.children).forEach(function(el) {
+        // Anything the tree did not put there (or a duplicate) goes.
+        if (typeof el._ocKey === 'string' && !have[el._ocKey]) have[el._ocKey] = el;
+        else parent.removeChild(el);
+      });
+      let cursor = parent.firstElementChild;
+      (nodes || []).forEach(function(node) {
+        if (!node) return;
+        const branch = Array.isArray(node.children);
+        const src = branch ? node.open + node.close : String(node.html || '');
+        const at = path ? path + '/' + node.key : String(node.key);
+        let el = have[node.key];
+        delete have[node.key];
+        if (!el) {
+          el = _agentTreeElement(src);
+          if (!el) return;
+          stats.created++;
+          stats.touched.push(at);
+        } else if (el._ocSrc !== src) {
+          const next = _agentTreeElement(src);
+          if (!next) return;
+          // A branch whose own tag changed keeps its children: they are
+          // patched below, not rebuilt.
+          if (branch && el._ocBranch) { while (el.firstChild) next.appendChild(el.firstChild); }
+          else stats.touched.push(at);
+          if (el === cursor) cursor = next;
+          parent.replaceChild(next, el);
+          el = next;
+          stats.replaced++;
+        } else {
+          stats.kept++;
+        }
+        el._ocKey = String(node.key);
+        el._ocSrc = src;
+        el._ocBranch = branch;
+        if (el !== cursor) parent.insertBefore(el, cursor || null);
+        else cursor = cursor.nextElementSibling;
+        if (branch) _agentTreePatch(el, node.children, at, stats);
+      });
+      Object.keys(have).forEach(function(key) {
+        parent.removeChild(have[key]);
+        stats.removed++;
+      });
+    }
+
+    // The heading that has the keyboard focus, named by the attribute that
+    // survives a replaced element.
+    function _agentTreeFocusKey(tree) {
+      const active = typeof document !== 'undefined' ? document.activeElement : null;
+      if (!active || typeof active.getAttribute !== 'function' || typeof tree.contains !== 'function' || !tree.contains(active)) return null;
+      for (const attr of AGENT_TREE_FOCUS_ATTRS) {
+        const value = active.getAttribute(attr);
+        if (value) return { attr: attr, value: value };
+      }
+      return null;
+    }
+
+    function _agentTreeRestoreFocus(tree, focusKey) {
+      const active = document.activeElement;
+      if (active && active !== document.body && tree.contains(active)) return;
+      const candidates = tree.querySelectorAll('[' + focusKey.attr + ']');
+      for (const el of candidates) {
+        if (el.getAttribute(focusKey.attr) !== focusKey.value) continue;
+        // preventScroll: giving the focus back must never move the page.
+        try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+        return;
+      }
+    }
+
+    // Lays nodes over the tree's current elements. Returns what it did:
+    // touched lists the patch paths of leaves that were built or rebuilt.
+    // Without a DOM to patch (no template element) the markup is written
+    // whole, which is also what a first paint amounts to.
+    function agentTreeApply(tree, nodes) {
+      const stats = { whole: false, created: 0, replaced: 0, kept: 0, removed: 0, touched: [] };
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function' || typeof tree.insertBefore !== 'function') {
+        tree.innerHTML = (nodes || []).map(agentTreeNodeHTML).join('');
+        stats.whole = true;
+        return stats;
+      }
+      const focusKey = _agentTreeFocusKey(tree);
+      _agentTreePatch(tree, nodes, '', stats);
+      if (focusKey) _agentTreeRestoreFocus(tree, focusKey);
+      return stats;
+    }
+
+    // Fold or open one heading of the tree and remember the choice. The new
+    // state is the opposite of what the heading shows, whatever its default
+    // was, so the saved value is always explicit.
+    function ocToggleAgentTreeNode(el) {
+      if (!el) return;
+      const key = String((el.dataset && el.dataset.agentTreeNode) || '');
+      if (!key) return;
+      agentTreeFoldSave(key, el.getAttribute('aria-expanded') === 'true');
+      if (typeof ocUpdateSidebarAgents === 'function') ocUpdateSidebarAgents();
+    }
+
+    // The heading one level up: a person for a role row, a section for a
+    // person.
+    function _agentTreeParentHeader(el) {
+      if (!el || typeof el.closest !== 'function') return null;
+      if (el.matches('.oc-clanker-group-header')) {
+        const user = el.closest('.oc-agent-user');
+        return user ? user.querySelector('.oc-agent-user-header') : null;
+      }
+      if (el.matches('.oc-agent-user-header')) {
+        const section = el.closest('.oc-agent-section');
+        return section ? section.querySelector('.oc-agent-section-header') : null;
+      }
+      return null;
+    }
+
+    // Arrow keys on a heading: up and down move between the visible
+    // headings, right opens (or steps in), left folds (or steps out), Home
+    // and End go to the first and last. Enter and Space already toggle,
+    // because every heading is a button.
+    function agentTreeKeydown(tree, e) {
+      const target = e && e.target;
+      if (!target || typeof target.matches !== 'function' || !target.matches(AGENT_TREE_HEADER_SELECTOR)) return;
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const headers = Array.prototype.filter.call(tree.querySelectorAll(AGENT_TREE_HEADER_SELECTOR), function(el) {
+        return el.offsetParent !== null;
+      });
+      const at = headers.indexOf(target);
+      const open = target.getAttribute('aria-expanded') === 'true';
+      let to = null;
+      if (e.key === 'ArrowDown') to = headers[at + 1] || null;
+      else if (e.key === 'ArrowUp') to = at > 0 ? headers[at - 1] : null;
+      else if (e.key === 'Home') to = headers[0] || null;
+      else if (e.key === 'End') to = headers[headers.length - 1] || null;
+      else if (e.key === 'ArrowRight') { if (open) to = headers[at + 1] || null; else target.click(); }
+      else if (e.key === 'ArrowLeft') { if (open) target.click(); else to = _agentTreeParentHeader(target); }
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (to && to !== target) to.focus();
+    }
+
+    // Bound once per tree element: the listeners sit on the tree, not on
+    // rows, so rows can come and go without leaving handlers behind.
+    function agentTreeBindKeys(tree) {
+      if (!tree || tree._ocTreeKeysBound || typeof tree.addEventListener !== 'function') return;
+      tree._ocTreeKeysBound = true;
+      tree.addEventListener('keydown', function(e) { agentTreeKeydown(tree, e); });
+      // A drag moves hive rows by hand. If the saved layout then turns out
+      // unchanged the markup is unchanged too, so mark the rows for a
+      // rebuild; the next render puts them back where the layout says.
+      const rebuildHiveRows = function() {
+        const rows = tree.querySelector('.oc-agent-hive-rows');
+        if (rows) rows._ocSrc = null;
+      };
+      tree.addEventListener('drop', rebuildHiveRows);
+      tree.addEventListener('dragend', rebuildHiveRows);
+    }
+    // agent tree helpers end
+
     function ocUpdateSidebarAgents() {
       const tree = document.getElementById('oc-agent-tree');
       if (!tree) return;
@@ -1094,8 +1625,14 @@
       const doctorKeys = new Set(_sidebarDoctors().map(function(d) { return String((d && d.role) || '') + ':' + String((d && d.login) || ''); }));
       const clankerAgents = _sidebarClankerAgents()
         .filter(function(a) { return !doctorKeys.has(String((a && a.role) || '') + ':' + String((a && a.login) || '')); });
+      // Task-driven sessions declared no role, so they are never doctors. Each
+      // is drawn with the role row, with CLANKER_TASK_ROLE where the role goes.
+      const taskAgents = agentTreeTaskRows(_sidebarClankerTaskAgents());
       const count = document.getElementById('oc-agent-tree-count');
-      if (count) count.textContent = '(' + (agents.length + clankerAgents.length) + ')';
+      if (count) {
+        count.textContent = '(' + (agents.length + clankerAgents.length + taskAgents.length) + ')';
+        count.title = agentTreeTotalTip(agents.length, clankerAgents.length, taskAgents.length, (window._lastStatus || {}).contributorPool);
+      }
       const agentMap = {};
       agents.forEach(a => { agentMap[a.name] = a; });
       const groups = _sidebarBuildGroups(agents);
@@ -1150,19 +1687,30 @@
         ? clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock)
         : null;
       if (rosterFresh) _clankerRoster.shownStale = rosterFresh.stale;
-      if (rosterFresh && rosterFresh.show && (clankerAgents.length || rosterFresh.stale)) {
-        html += '<div class="oc-clanker-freshness' + (rosterFresh.stale ? ' oc-clanker-freshness-stale' : '') + '" id="oc-clanker-freshness" role="status"' +
+      let freshnessHtml = '';
+      if (rosterFresh && rosterFresh.show && (clankerAgents.length || taskAgents.length || rosterFresh.stale)) {
+        freshnessHtml = '<div class="oc-clanker-freshness' + (rosterFresh.stale ? ' oc-clanker-freshness-stale' : '') + '" id="oc-clanker-freshness" role="status"' +
           ' title="' + esc(rosterFresh.stale
             ? 'The rows below are the last ones the hive sent' + (_clankerRoster.failure ? ' (' + _clankerRoster.failure + ')' : '') + '. They may no longer be true.'
             : 'Read from the hive\'s live connections, presence heartbeats and claim ledger.') + '">' +
           esc(rosterFresh.text) + '</div>';
       }
-      if (clankerAgents.length) {
-        html += '<div class="oc-clanker-agent-list' + (rosterFresh && rosterFresh.show && rosterFresh.stale ? ' oc-clanker-stale' : '') + '" role="group" aria-label="Hive agents a ClankeR runs">' +
-          _clankerRowGroups(clankerAgents).map(function(group) {
+      const clankerListStale = !!(rosterFresh && rosterFresh.show && rosterFresh.stale);
+      // A task-driven row is open by default: its person heading is already
+      // the fold, and the row under it is the only one that person has. A
+      // saved choice still wins.
+      agentTreeUsers(taskAgents, '').forEach(function(u) {
+        const key = clankerTaskPersistKey(u.login);
+        if (!Object.prototype.hasOwnProperty.call(clankerCollapsed, key)) clankerCollapsed[key] = false;
+      });
+      const clankerGroupHTML = function(group) {
             const first = group[0] || {};
             const login = String((first && first.login) || '');
             const role = String((first && first.role) || '');
+            // A task-driven group: sessions that declared no role. It is the
+            // same row; only the sentences that speak of a role claim, a
+            // grant or a role cadence do not apply to it.
+            const isTask = !!(first && first.taskDriven);
             // The count is the number of live instances in the group, relay
             // sockets and presence heartbeats together.
             const n = group.length;
@@ -1199,7 +1747,7 @@
             const drainHeld = group.filter(agentDrainPaused)[0] || null;
             // The governor's cadence for the role (hivecommons/hive#26195).
             // Drain mode's answer wins, so a drained row shows only that.
-            const roleCadence = drainHeld ? null : roleCadenceFor(roleCadences, role);
+            const roleCadence = drainHeld || isTask ? null : roleCadenceFor(roleCadences, role);
             const itemsText = _clankerItemsText(group);
             // The shared actor card when it is on the page; the row's own
             // sentence otherwise. A run is admitted unless the server said not;
@@ -1209,8 +1757,8 @@
             // builder never sets it), and it is display only, not a relay role
             // claim, so it must not flip a mixed group's admitted status.
             const unadmitted = group.filter(function(m) { return m && m.transport !== 'external' && m.admitted === false; }).length;
-            const admitted = unadmitted === 0;
-            const cardActor = typeof actorCardForLogin === 'function' && typeof actorCardText === 'function'
+            const admitted = isTask || unadmitted === 0;
+            const cardActor = !isTask && typeof actorCardForLogin === 'function' && typeof actorCardText === 'function'
               ? actorCardForLogin(login, Object.assign({ kind: 'clanker', role, admitted }, cid ? { id: cid } : {}))
               : null;
             const cardText = cardActor ? actorCardText(cardActor) : '';
@@ -1228,6 +1776,9 @@
                   ' - presence heartbeat only, display only'
                 : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
                   (admitted ? '' : ' - an ordinary relay role claim, not a granted agent'));
+            if (isTask) {
+              tip = login + "'s ClankeR, connected without a role: it takes whatever task the hive offers" + (cid ? ' (' + cid + ')' : '');
+            }
             if (!external && externalCount > 0) {
               tip += '\n' + externalCount + ' of ' + n + ' instances are presence heartbeats, display only';
             }
@@ -1280,19 +1831,22 @@
               : '';
             // One DOM/persistence key per person+role: a group is the group,
             // whatever mix of transports its instances arrived by.
-            const domKey = _clankerDomKey(role, login);
-            const persistKey = _clankerPersistKey(role, login);
+            // A task-driven row has keys of its own (clankerTaskPersistKey).
+            const domKey = isTask ? clankerTaskDomKey(login) : _clankerDomKey(role, login);
+            const persistKey = isTask ? clankerTaskPersistKey(login) : _clankerPersistKey(role, login);
             // Absent means collapsed: an expanded row is an explicit choice.
             const isCollapsed = clankerCollapsed[persistKey] !== false;
             const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
               .map(_clankerInstanceHTML).join('');
             return '<div class="oc-clanker-group"' + (unauthorizedCount > 0 ? ' data-clanker-unauthorized="' + esc(role + ':' + login) + '"' : '') + '>' +
               '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + (drainHeld ? ' drain-paused' : '') + (roleCadenceMarkerHTML(roleCadence) ? ' has-role-cadence' : '') + '"' +
-              ' data-clanker-agent="' + esc(role + ':' + login) + '"' +
+              (isTask ? ' ' + CLANKER_TASK_DATA_ATTR + '="' + esc(login) + '"' : ' data-clanker-agent="' + esc(role + ':' + login) + '"') +
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               ' data-clanker-group="' + esc(persistKey) + '"' +
-              ' data-ux-tier="intermediate"' +
+              // The rows are the tree's content: shown at every view level,
+              // like the headings above them. Owner actions stay advanced.
+              ' data-ux-tier="' + AGENT_TREE_HEADING_TIER + '"' +
               ' data-action="ocToggleClankerInstances"' +
               ' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"' +
               ' aria-controls="' + esc(domKey) + '"' +
@@ -1310,16 +1864,16 @@
               '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
               ' role="group" aria-label="' + esc(role + ' instances for ' + login) + '">' + instances + '</div>' +
               '</div>';
-          }).join('') + '</div>';
-      }
+      };
 
       // Granted Clanker roles nobody is running: the invariant the operator
       // asked for is that nothing a Clanker may run is silently invisible.
       // These rows are WARNINGS, not agents: they carry no login, no count,
       // and never add to "All agents (n)".
       const unregistered = _sidebarUnregisteredClankerRoles();
+      let unregisteredHtml = '';
       if (unregistered.length) {
-        html += '<div class="oc-clanker-agent-list oc-clanker-unregistered" role="group" aria-label="Granted Clanker roles with no registered runner">' +
+        unregisteredHtml = '<div class="oc-clanker-agent-list oc-clanker-unregistered" role="group" aria-label="Granted Clanker roles with no registered runner">' +
           unregistered.map(function(u) {
             const role = String((u && u.role) || '');
             const logins = Array.isArray(u && u.grantedLogins) ? u.grantedLogins : [];
@@ -1342,7 +1896,46 @@
               roleCadenceMarkerHTML(roleCadence) + '</div>';
           }).join('') + '</div>';
       }
-      tree.innerHTML = html;
+      // The tree: three folding sections, a heading per person under the two
+      // ClankeR sections, and the rows above under each heading
+      // (hivecommons/hive#27652). The model decides counts, order and what is
+      // folded; a folded person contributes no row markup at all.
+      const treeSaved = agentTreeFoldsRead();
+      const filter = typeof agentQueueEffectActiveFilter === 'function' ? agentQueueEffectActiveFilter() : '';
+      const model = agentTreeModel({
+        agents: agents, roleRows: clankerAgents, taskRows: taskAgents, saved: treeSaved,
+        ownerLogin: window._hiveRole === 'owner' ? String(window._hiveUser || '') : '',
+        matches: filter ? function(a) { return agentQueueEffectMatches(a, filter); } : null,
+      });
+      const pool = (window._lastStatus || {}).contributorPool;
+      const nodes = [];
+      model.sections.forEach(function(section) {
+        if (section.id === AGENT_TREE_SECTION_HIVE) {
+          nodes.push(agentTreeSectionNode(section, [{ key: 'rows', html: '<div class="oc-agent-hive-rows">' + html + '</div>' }], agentTreeSectionTip(section, pool), true));
+          if (freshnessHtml) nodes.push({ key: 'freshness', html: freshnessHtml });
+          return;
+        }
+        const users = section.users.map(function(user) {
+          const rowNodes = user.collapsed ? [] : _clankerRowGroups(user.rows).map(function(group) {
+            const first = group[0] || {};
+            return { key: 'g:' + _clankerGroupKey(first), html: clankerGroupHTML(group) };
+          });
+          return agentTreeUserNode(section, user, rowNodes);
+        });
+        const body = [];
+        if (users.length) {
+          body.push({
+            key: 'list',
+            open: '<div class="oc-clanker-agent-list' + (clankerListStale ? ' oc-clanker-stale' : '') + '" role="group" aria-label="' +
+              esc(section.id === AGENT_TREE_SECTION_TASK ? 'ClankeR sessions that take tasks' : 'Hive agents a ClankeR runs') + '">',
+            close: '</div>',
+            children: users,
+          });
+        }
+        if (section.id === AGENT_TREE_SECTION_ROLE && unregisteredHtml) body.push({ key: 'unregistered', html: unregisteredHtml });
+        nodes.push(agentTreeSectionNode(section, body, agentTreeSectionTip(section, pool), false));
+      });
+      const applied = agentTreeApply(tree, nodes);
       // Queue-effect chips (Producers / Drainers / Checkers / Paused) filter
       // the rows in place; hidden rows keep their DOM for drag ordering.
       agentQueueEffectRenderChips(agents, clankerAgents);
@@ -1357,7 +1950,10 @@
           if (children) children.classList.add('collapsed');
         }
       });
-      _sidebarAttachDragHandlers();
+      // Drag handlers belong to the hive rows' own elements: attach them only
+      // when those rows were (re)built, never again to elements that stayed.
+      if (applied.whole || applied.touched.indexOf(AGENT_TREE_HIVE_ROWS_PATH) !== -1) _sidebarAttachDragHandlers();
+      agentTreeBindKeys(tree);
       // Refresh Drain mode state (throttled) so an automatic expiry release is
       // reflected here without its own poller. When the rows' own drain marks
       // appear or disappear (engaged elsewhere, released, or the timer ran

@@ -174,8 +174,11 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// pkg/stageengine, plus pkg/contributorqueue, pkg/contributortrust and
 	// pkg/contributorusage, the claim queue, trust policy and usage states
 	// that POST /api/contribute/mcp/tools joins to the enrollments the
-	// dashboard owns (hivecommons/hive#27370).
-	const maxDashboardInternalImports = 105
+	// dashboard owns (hivecommons/hive#27370), plus pkg/askpolicy, the one
+	// rule for asking a person: a leaf package (it imports nothing from the
+	// hive) that the tracker's last pass, the stall fallback and the review
+	// loop's cap state their facts to (hivecommons/hive#27691).
+	const maxDashboardInternalImports = 106
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

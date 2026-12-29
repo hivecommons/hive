@@ -88,9 +88,11 @@ func clearSelfReportFailure(msg, fingerprint string) {
 const (
 	selfReportWriteFailedMsg   = "fleet report: upstream write failed"
 	selfReportClearedFailedMsg = "fleet report: cleared comment failed"
+	selfReportLookupFailedMsg  = "fleet report: recovery lookup failed"
 )
 
-// Retry pacing for a report's own upstream write (#21807). The governor runs
+// Retry pacing for a report's own upstream write (#21807), shared with the
+// same fingerprint's recovery lookup (#27475). The governor runs
 // the publisher every cycle; without pacing a hub or GitHub outage
 // re-attempts every pending report on every cycle, and each fingerprint's
 // first failure logs a WARN that the log feed keys on the message alone — six
@@ -210,8 +212,8 @@ func newSelfReportPublishDeps(cfg *config.Config, ghClient *github.Client, dashS
 	if cfg != nil {
 		d.repo = cfg.Governor.FleetReport.EffectiveRepo()
 		d.limits = d.limits.WithMaxPerDay(cfg.Governor.FleetReport.EffectiveMaxPerDay())
-		if d.hubLinked && strings.TrimSpace(cfg.Hub.URL) != "" {
-			d.relay = hubSelfReportRelay(strings.TrimRight(strings.TrimSpace(cfg.Hub.URL), "/"), spoke.SpokeHeartbeatKey)
+		if d.hubLinked && strings.TrimSpace(cfg.HubView().URL) != "" {
+			d.relay = hubSelfReportRelay(strings.TrimRight(strings.TrimSpace(cfg.HubView().URL), "/"), spoke.SpokeHeartbeatKey)
 		}
 	}
 	return d
@@ -474,10 +476,24 @@ func publishFleetReportsWith(ctx context.Context, logger *slog.Logger, dashSrv *
 			if deps.gh == nil {
 				continue
 			}
+			// The lookup shares the write backoff: a GitHub outage or a
+			// suspended App installation fails it on every cycle (#27475).
+			retry, retrying := state.WriteRetries[report.Fingerprint]
+			if retrying && now.Before(retry.NextAttemptAt) {
+				continue
+			}
 			issue, found, err := deps.gh.FleetReportIssue(ctx, report.Fingerprint)
 			if err != nil {
-				logger.Warn("fleet report: recovery lookup failed", "fingerprint", report.Fingerprint, "error", err)
+				attempts, next := scheduleSelfReportRetry(dashSrv, report.Fingerprint, now)
+				logSelfReportFailure(logger, selfReportLookupFailedMsg, report.Fingerprint, err,
+					"attempt", attempts, "next_attempt", next)
 				continue
+			}
+			clearSelfReportFailure(selfReportLookupFailedMsg, report.Fingerprint)
+			if retrying {
+				dashSrv.UpdateFleetReportState(func(st *fleetreport.State) {
+					delete(st.WriteRetries, report.Fingerprint)
+				})
 			}
 			if !found {
 				dashSrv.ClearFleetReportOpen(report.Fingerprint)
@@ -630,7 +646,15 @@ const (
 // NOT in Open, so a failed write does not look like an issue this hive has
 // posted; the success path deletes the entry.
 func recordSelfReportWriteFailure(logger *slog.Logger, dashSrv *dashboard.Server, report fleetreport.Report, err error, now time.Time) {
-	attempts := dashSrv.FleetReportState().WriteRetries[report.Fingerprint].Attempts + 1
+	attempts, next := scheduleSelfReportRetry(dashSrv, report.Fingerprint, now)
+	logSelfReportFailure(logger, selfReportWriteFailedMsg, report.Fingerprint, err,
+		"class", report.Class, "attempt", attempts, "next_attempt", next)
+}
+
+// scheduleSelfReportRetry persists one more failed upstream call for the
+// fingerprint and returns the attempt count and the next attempt time.
+func scheduleSelfReportRetry(dashSrv *dashboard.Server, fingerprint string, now time.Time) (int, time.Time) {
+	attempts := dashSrv.FleetReportState().WriteRetries[fingerprint].Attempts + 1
 	shift := attempts - 1
 	if shift > selfReportWriteMaxShift {
 		shift = selfReportWriteMaxShift
@@ -641,10 +665,9 @@ func recordSelfReportWriteFailure(logger *slog.Logger, dashSrv *dashboard.Server
 	}
 	next := now.Add(backoff).UTC()
 	dashSrv.UpdateFleetReportState(func(st *fleetreport.State) {
-		st.WriteRetries[report.Fingerprint] = fleetreport.WriteRetry{Attempts: attempts, NextAttemptAt: next}
+		st.WriteRetries[fingerprint] = fleetreport.WriteRetry{Attempts: attempts, NextAttemptAt: next}
 	})
-	logSelfReportFailure(logger, selfReportWriteFailedMsg, report.Fingerprint, err,
-		"class", report.Class, "attempt", attempts, "next_attempt", next)
+	return attempts, next
 }
 
 // queueSelfReportOutbox keeps a report no writer could deliver (the fail-open

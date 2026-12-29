@@ -120,7 +120,7 @@ func wrongBaseParkComment(taskID, reporter, target, detail, agentReason, label s
 	if agentReason != "" {
 		said = "The agent said: \u201c" + agentReason + "\u201d"
 	}
-	return fmt.Sprintf("%s %s %s Reply `/hive decision <your instructions>` to send the issue back with direction.",
+	return fmt.Sprintf("%s %s %s Reply `/hive note <your instructions>` to send the issue back with direction.",
 		wrongBaseParkMarker(taskID), line, said)
 }
 

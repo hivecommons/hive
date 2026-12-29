@@ -1810,9 +1810,22 @@ type ContributeWSHub struct {
 	// function's synthetic retry timestamp instead, which is not a sign and
 	// can lie in the future); itemActivity overrides the forge read in
 	// tests, nil means deps.GHClient.
-	workSignsMu  sync.Mutex
-	workSigns    map[string]time.Time
+	workSignsMu sync.Mutex
+	workSigns   map[string]time.Time
+	// workSeen is the newest sign of work the forge really showed per claim,
+	// for the tracker row (stage_tracker_claim_progress.go): never the retry
+	// timestamp workSigns may hold. workLooked is when the hive last read
+	// the issue for one. Both guarded by workSignsMu.
+	workSeen   map[string]claimWorkSeen
+	workLooked map[string]time.Time
+	// workPRBehind is until when a person's claim is kept for the claimant's
+	// open pull request that no ledger records as covering the issue
+	// (personOpenPullRequest). Guarded by workSignsMu.
+	workPRBehind map[string]time.Time
 	itemActivity func(ctx context.Context, repo string, number int, since time.Time) ([]ghpkg.IssueEvent, error)
+	// personClaimWithdraw overrides the forge half of a person's released
+	// claim (github.Client.WithdrawPersonClaim) in tests.
+	personClaimWithdraw func(ctx context.Context, repo string, number int, login string, claimedAt time.Time, comment bool) error
 	// workQuestions is what the hive asked quiet workers (work_question.go).
 	workQuestions workQuestionState
 
@@ -2396,6 +2409,11 @@ type ContributeWSHub struct {
 	retiredRuns map[string]string // guarded by leaseMu; persisted with leases
 	leases      map[string]*taskLease
 	leaseMu     sync.Mutex
+	// leaseSeen is the highest generation of each lease this hub loaded, wrote
+	// or adopted, and leasesLoadedAt when it read the file at boot
+	// (contribute_leases_xprocess.go). Both are guarded by leaseMu.
+	leaseSeen      map[string]uint64
+	leasesLoadedAt time.Time
 	// evalRunLogFile is the eval result log (contribute_eval_store.go,
 	// #22316 family): a store SEPARATE from taskRunLogFile so eval rows can
 	// never enter a production score. The operator-enqueued eval queue itself
@@ -4778,10 +4796,10 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	if h.server != nil {
 		announcement = h.server.activeContributeAnnouncement()
 		if h.server.deps != nil && h.server.deps.Config != nil {
-			needsDecisionLabel = h.server.deps.Config.Hub.ContributeNeedsDecisionLabelOrDefault()
+			needsDecisionLabel = h.server.deps.Config.HubView().ContributeNeedsDecisionLabelOrDefault()
 			managedRepos = qualifiedManagedRepos(h.server.deps.Config)
 			// Check relay version against configured floor.
-			minRelayVersion := h.server.deps.Config.Hub.ContributeMinRelayVersion
+			minRelayVersion := h.server.deps.Config.HubView().ContributeMinRelayVersion
 			if RelayVersionBelowFloor(declared.RelayVersion, minRelayVersion) {
 				relayVersionFloorWarning = fmt.Sprintf("Your relay version %q is below this hub's minimum required version %q. Please update your relay to the latest release.", declared.RelayVersion, minRelayVersion)
 				h.logger.Info("[contribute-ws] relay below version floor",
@@ -5145,8 +5163,8 @@ func (h *ContributeWSHub) QualifiedStandbyCounts(lanes []string, laneItems map[s
 		return nil
 	}
 	cfg := h.server.deps.Config
-	tiers := standbyTierMapFromConfig(cfg.Hub.StandbyModelTiers)
-	itemTiers := standbyItemTiersFromConfig(cfg.Hub.StandbyItemTiers)
+	tiers := standbyTierMapFromConfig(cfg.HubView().StandbyModelTiers)
+	itemTiers := standbyItemTiersFromConfig(cfg.HubView().StandbyItemTiers)
 	out := make(map[string]int, len(lanes))
 	now := time.Now()
 	h.mu.RLock()
@@ -5179,7 +5197,7 @@ func (h *ContributeWSHub) QualifiedStandbyCounts(lanes []string, laneItems map[s
 			suspended, _ := h.standbySuspended(standbyOutcomeKey(conn.profile.GitHubUsername, candidateConfig))
 			candidate := standbypkg.Candidate{
 				Contributor: conn.profile.GitHubUsername,
-				Approved:    cfg.Hub.IsStandbyContributorApproved(conn.profile.GitHubUsername),
+				Approved:    cfg.HubView().IsStandbyContributorApproved(conn.profile.GitHubUsername),
 				Suspended:   suspended,
 				Dispatches:  h.standbyDispatchWindow(conn.profile.GitHubUsername, lane, now),
 				Config:      candidateConfig,
@@ -7802,7 +7820,7 @@ func (h *ContributeWSHub) checkModelAllowed(model string) (bool, []string) {
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return true, nil
 	}
-	cfg := h.server.deps.Config.Hub
+	cfg := h.server.deps.Config.HubView()
 	if len(cfg.ContributeAllowModels) == 0 {
 		return true, nil
 	}
@@ -7829,7 +7847,7 @@ func (h *ContributeWSHub) checkEffortAllowed(backend, effort string) (bool, stri
 	if h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		return true, ""
 	}
-	cfg := h.server.deps.Config.Hub
+	cfg := h.server.deps.Config.HubView()
 	floor := cfg.ContributeMinReasoningEffort
 	if config.ReasoningEffortRank(floor) < 0 {
 		return true, ""

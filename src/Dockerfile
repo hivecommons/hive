@@ -536,8 +536,17 @@ RUN npm install -g --ignore-scripts --no-fund --no-audit @openai/codex@${CODEX_V
 # /usr/local/bin/ccusage and version equal to this pin; the default (current)
 # never runs it. --ignore-scripts: no postinstall code runs during the build.
 # Keep CCUSAGE_VERSION in step with tokens.source.ccusage.version.
+#
+# ccusage ships its parser as a native binary in a platform sub-package, and
+# npm unpacks it without the execute bit. The launcher sets the bit itself on
+# first run, which only works for the file's owner: the hive server runs as a
+# non-root user, so every run failed with "ccusage native binary is not
+# executable: EPERM ... chmod" (#26111). Set the bit here, where the build is
+# root, and fail this step if no native binary ends up executable.
 ARG CCUSAGE_VERSION=20.0.20
-RUN npm install -g --ignore-scripts --no-fund --no-audit "ccusage@${CCUSAGE_VERSION}" && npm cache clean --force || \
+RUN { npm install -g --ignore-scripts --no-fund --no-audit "ccusage@${CCUSAGE_VERSION}" && npm cache clean --force \
+      && chmod 0755 /usr/local/lib/node_modules/ccusage/node_modules/@ccusage/*/bin/ccusage \
+      && ls -l /usr/local/lib/node_modules/ccusage/node_modules/@ccusage/*/bin/ccusage; } || \
     echo "WARN: ccusage install failed — skipping (parallel run reports a source failure)"
 
 # --- Layer 7: Claude Code (most frequent updates) ---
@@ -677,8 +686,8 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 # Bump note: see src/docs/cli-pins.md (quorum row); update QUORUM_VERSION and
 # QUORUM_SHA256 together from the release's quorum.mjs.sha256, and
 # QUORUM_DAVEY_VERSION from quorum's package-lock.json.
-ARG QUORUM_VERSION=v0.7.5
-ARG QUORUM_SHA256=755a77eafb31993db64b460959724746ea8296cbc27df9ad051cfa7cb26aa36e
+ARG QUORUM_VERSION=v0.8.0
+ARG QUORUM_SHA256=84914efbb2512a6e5bc51ba8149ab88e5011384678465a20475dc4bb53e2bcdc
 ARG QUORUM_DAVEY_VERSION=0.1.12
 RUN if [ -n "${QUORUM_VERSION}" ]; then \
       test -n "${QUORUM_SHA256}" || { echo "QUORUM_SHA256 is required with QUORUM_VERSION" >&2; exit 1; } && \
@@ -813,12 +822,24 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
     muse --version
 
 # --- Layer 8.5: pi CLI (@earendil-works/pi-coding-agent — backend: pi) ---
-# Tolerant of failure like the copilot/codex layers: agents configured for
-# backend: pi simply won't launch if this is absent, same degradation as
-# any other missing backend binary.
+# Installed from the committed lockfile (src/deploy/pi), like cline in Layer 5:
+# pi ships no lockfile, so `npm install pi@X` resolves its whole dependency
+# tree again on every build, and a dependency that is mid-publish fails the
+# install (#27712: an ETARGET for @aws-sdk/credential-provider-login on
+# 2026-12-28). This layer tolerates a failed install, so in that window the
+# image would have been built without pi and said nothing. `npm ci` resolves
+# nothing, so a new publish can neither change nor break the build. The drift
+# check fails the build if the lockfile's pi pin and PI_VERSION are bumped
+# apart (src/scripts/cli-pin-bump.sh moves both). Keep in sync with
+# src/Dockerfile.contributor.
+# The install itself stays tolerant of failure like the copilot/codex layers:
+# agents configured for backend: pi simply won't launch if this is absent,
+# same degradation as any other missing backend binary.
 ARG PI_VERSION=1.12.0
-RUN npm install -g --ignore-scripts --no-fund --no-audit \
-    "@earendil-works/pi-coding-agent@${PI_VERSION}" && npm cache clean --force || \
+COPY src/deploy/pi/package.json src/deploy/pi/package-lock.json /opt/hive/pi/
+RUN node -e 'const lock=require("/opt/hive/pi/package-lock.json"); const pinned=lock.packages["node_modules/@earendil-works/pi-coding-agent"].version; if(pinned!==process.env.PI_VERSION){console.error("src/deploy/pi lockfile pins pi-coding-agent@"+pinned+" but PI_VERSION="+process.env.PI_VERSION+" - bump them together"); process.exit(1)}'
+RUN npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/pi && npm cache clean --force && \
+    ln -sf /opt/hive/pi/node_modules/.bin/pi /usr/local/bin/pi || \
     echo "WARN: pi CLI install failed — skipping"
 
 # pi-kiro-api: the Kiro API-key provider (kiro-api-key/* models). pi only

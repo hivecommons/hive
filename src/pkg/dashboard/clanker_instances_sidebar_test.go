@@ -94,15 +94,16 @@ func TestClankerGroupKeyIsRoleAndLoginOnly(t *testing.T) {
 	if !strings.Contains(keyFn, `String((a && a.role) || '') + ':' + String((a && a.login) || '')`) {
 		t.Errorf("_clankerGroupKey lost its role:login key: %s", keyFn)
 	}
-	// The aggregate row and its panel are keyed by the pair alone, so two
-	// instances of one pair can never render two parents.
+	// Role rows use the pair alone. Sessions without a role need separate
+	// keys so they can coexist with a real role named "task" for the same login.
 	renderFn := jsFunc(t, page, "ocUpdateSidebarAgents")
 	for _, want := range []string{
-		`const domKey = _clankerDomKey(role, login);`,
-		`const persistKey = _clankerPersistKey(role, login);`,
+		`const isTask = !!(first && first.taskDriven);`,
+		`const domKey = isTask ? clankerTaskDomKey(login) : _clankerDomKey(role, login);`,
+		`const persistKey = isTask ? clankerTaskPersistKey(login) : _clankerPersistKey(role, login);`,
 	} {
 		if !strings.Contains(renderFn, want) {
-			t.Errorf("ocUpdateSidebarAgents must key a group's DOM by role+login only, missing %q", want)
+			t.Errorf("ocUpdateSidebarAgents must use role+login for role groups and separate keys for task sessions, missing %q", want)
 		}
 	}
 }

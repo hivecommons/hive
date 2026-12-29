@@ -17,7 +17,7 @@ import (
 // load fails and names the fix.
 func (c *Config) validateContributorFirst() error {
 	for _, name := range sortedAgentNames(c.Agents) {
-		if err := ValidateContributorFirstAgent(name, c.Agents[name], c.Hub); err != nil {
+		if err := ValidateContributorFirstAgent(name, c.Agents[name], c.HubView()); err != nil {
 			return err
 		}
 	}

@@ -78,6 +78,72 @@ type StageTrackerPRWait struct {
 	Overdue bool `json:"overdue,omitempty"`
 }
 
+// The words a waiting chevron reads after "PR waiting" (StageTrackerSimple.Wait),
+// short enough for the chevron. Where the wait ends on its own the page puts
+// the time after them: "worker takes it at 16:27".
+const (
+	prWaitWordsHold        = "on hold"
+	prWaitWordsOffered     = "offered to a worker"
+	prWaitWordsOwnDraft    = "worker takes it"
+	prWaitWordsHiveCloses  = "hive closes it"
+	prWaitWordsHiveReruns  = "hive re-runs its CI"
+	prWaitWordsCIRunning   = "CI is running again"
+	prWaitWordsHiveStep    = "the hive has it"
+	prWaitWordsTakeover    = "hive takes it over from "
+	prWaitWordsAuthorPush  = " to push"
+	prWaitWordsNextRunOf   = "'s next run"
+	prWaitWordsUnowned     = "nobody has it"
+	prWaitWordsOwnDraftFor = "this draft to rest for its idle limit"
+)
+
+// words is what the chevron says the row waits for, and until is when that
+// wait ends on its own (nil where the row names no time worth showing: an
+// offer's deadline only says when it is counted, unless it has passed).
+// Never empty: a row in no state says that nobody has it.
+func (w *StageTrackerPRWait) words() (text string, until *time.Time) {
+	if w == nil {
+		return "", nil
+	}
+	owner := strings.TrimSuffix(strings.TrimSpace(w.Owner), botLoginSuffix)
+	switch w.State {
+	case prWaitHold:
+		return prWaitWordsHold, nil
+	case prWaitOffered:
+		if w.For == prWaitWordsOwnDraftFor {
+			return prWaitWordsOwnDraft, w.Deadline
+		}
+		if w.Overdue {
+			return prWaitWordsOffered, w.Deadline
+		}
+		return prWaitWordsOffered, nil
+	case prWaitContributorOnline, prWaitContributorOffline:
+		if w.Deadline == nil {
+			// No takeover is coming (adoption off): the author's push is
+			// all there is to wait for.
+			return nonEmpty(owner, "its author") + prWaitWordsAuthorPush, nil
+		}
+		return prWaitWordsTakeover + nonEmpty(owner, "its author"), w.Deadline
+	case prWaitOutside:
+		switch {
+		case w.Owner != prWaitOwnerHive:
+			text = nonEmpty(owner, "the bot") + prWaitWordsNextRunOf
+		case w.For == noChangeWaitRerun:
+			text = prWaitWordsHiveReruns
+		case w.For == noChangeWaitRunning:
+			text = prWaitWordsCIRunning
+		case strings.HasPrefix(w.Then, "the hive closes it"):
+			return prWaitWordsHiveCloses, w.Deadline
+		default:
+			text = prWaitWordsHiveStep
+		}
+		if w.Overdue {
+			return text, w.Deadline
+		}
+		return text, nil
+	}
+	return prWaitWordsUnowned, nil
+}
+
 // unowned reports the rows the consistency rule counts.
 func (w *StageTrackerPRWait) unowned() bool {
 	return w != nil && w.State != prWaitHold && (w.State == "" || w.Overdue)
@@ -103,6 +169,10 @@ type prWaitFacts struct {
 	// draftTakeoverOff: the hive takes no contributor's draft over
 	// (config.HubConfig.DraftTakeoverEnabled).
 	draftTakeoverOff bool
+	// withheld is why the lane does not offer the row though nothing is in
+	// flight on it: its base is red, a worker left a finding, its turns are
+	// spent. "" when the lane offers it or skips it.
+	withheld string
 }
 
 // stageTrackerPRWaits reports the rows the invariant is about: a pull request
@@ -149,8 +219,15 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 			at := f.ownDraftAt.Add(f.offerLimit)
 			out.Deadline = &at
 		}
+	case f.ownDraft && !f.now.Before(f.ownDraftAt) && f.withheld != "":
+		// Its idle limit ran out and the lane still does not offer it. The
+		// promise "a worker takes it at <time>" is over: say what holds it
+		// and when the hive looks again (hivecommons/hive#27691).
+		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, f.withheld
+		at := f.now.Add(f.recheck)
+		out.Deadline, out.Then = &at, "the hive looks at it again"
 	case f.ownDraft:
-		out.State, out.Owner, out.For = prWaitOffered, prWaitOwnerWorker, "this draft to rest for its idle limit"
+		out.State, out.Owner, out.For = prWaitOffered, prWaitOwnerWorker, prWaitWordsOwnDraftFor
 		at := f.ownDraftAt
 		out.Deadline, out.Then = &at, "it is offered to a worker to finish or close"
 	case it.Actor == StageActorBot || stageTrackerBotAuthor(it.Author, it.AuthorKind):
@@ -239,9 +316,9 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	if s == nil || s.deps == nil || s.deps.Config == nil {
 		return f
 	}
-	f.offerLimit, f.recheck = s.deps.Config.Hub.EffectivePRWaitOfferLimit(), s.deps.Config.Hub.EffectivePRWaitRecheck()
+	f.offerLimit, f.recheck = s.deps.Config.HubView().EffectivePRWaitOfferLimit(), s.deps.Config.HubView().EffectivePRWaitRecheck()
 	f.clock = s.stageTrackerAdoptionClock()
-	f.draftTakeoverOff = !s.deps.Config.Hub.DraftTakeoverEnabled()
+	f.draftTakeoverOff = !s.deps.Config.HubView().DraftTakeoverEnabled()
 	if !s.simpleWorkflow() {
 		// The own-draft offer is the simple workflow's lane (detailed mode
 		// offers no draft), so pr_wait must not name an offer that does not
@@ -255,6 +332,12 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims())
 	f.offered = v.admitted
 	inFlight := v.withheldReason == withheldReasonInFlight || v.withheldReason == withheldReasonSettledAfterPush
+	if !v.admitted && !v.skip && !inFlight {
+		f.withheld = strings.TrimSpace(v.detail)
+		if f.withheld == "" {
+			f.withheld = strings.TrimSpace(v.withheldReason)
+		}
+	}
 	if !v.admitted && !v.skip && inFlight && v.detail != simpleHeldFork {
 		// A fork nobody here may push to is its author's to move, or the
 		// adoption's: it is a contributor wait, not a step in flight.
@@ -271,5 +354,52 @@ func (s *Server) stageTrackerSetPRWait(it *StageTrackerItem, simple StageTracker
 		return false
 	}
 	it.PRWait = stageTrackerPRWaitOf(*it, simple, s.stageTrackerPRWaitFacts(*it, now))
+	stageTrackerSayPRWait(it)
+	stageTrackerMarkPastWait(it, now)
 	return it.PRWait.unowned()
+}
+
+// conflictRuleWaitDeadlinePast: a row names a time that has passed. A wait
+// with a time is a promise the hive keeps or restates in the pass in which
+// the time passes; this must be zero (hivecommons/hive#27691).
+const conflictRuleWaitDeadlinePast = "wait-deadline-in-the-past"
+
+// stageTrackerMarkPastWait marks a row whose wait names a time already past
+// as overdue at once, without the slack the count of unowned waits allows, so
+// the page says "overdue" and never shows a past time as if it were ahead.
+func stageTrackerMarkPastWait(it *StageTrackerItem, now time.Time) {
+	if it.Simple == nil || it.Simple.WaitUntil == nil || !now.After(*it.Simple.WaitUntil) {
+		return
+	}
+	it.Simple.WaitOverdue = true
+}
+
+// stageTrackerWaitDeadlinePast reports a row that shows a past time.
+func stageTrackerWaitDeadlinePast(it StageTrackerItem, now time.Time) bool {
+	return it.Simple != nil && it.Simple.WaitUntil != nil && now.After(*it.Simple.WaitUntil)
+}
+
+// stageTrackerSayPRWait puts the wait on the Simple row itself, so the
+// chevron reads "PR waiting · worker takes it at 16:27" and never a bare
+// "PR waiting" (hivecommons/hive#27632). A bot's pull request that the lane
+// offers to workers also stops saying, in its caption and its finisher
+// reason, that the hive does not fix bot pull requests: both cannot be true,
+// and the offer is the one the lane acts on.
+func stageTrackerSayPRWait(it *StageTrackerItem) {
+	w := it.PRWait
+	if w == nil || it.Simple == nil {
+		return
+	}
+	it.Simple.Wait, it.Simple.WaitUntil = w.words()
+	it.Simple.WaitOverdue = w.Overdue
+	if w.State != prWaitOffered || !(it.Actor == StageActorBot || stageTrackerBotAuthor(it.Author, it.AuthorKind)) {
+		return
+	}
+	offer := "offered to a hive worker to fix; the bot's next run also replaces it"
+	if strings.Contains(it.Caption, stageTrackerBotWaitWords) {
+		it.Caption = strings.Replace(it.Caption, stageTrackerBotWaitWords, offer, 1)
+	}
+	if strings.Contains(it.FinisherReason, stageTrackerBotWaitWords) {
+		it.FinisherReason = strings.Replace(it.FinisherReason, stageTrackerBotWaitWords, offer, 1)
+	}
 }
