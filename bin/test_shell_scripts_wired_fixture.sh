@@ -3,6 +3,7 @@
 # paths alone leave scripts orphaned, run steps wire them, and testdata is
 # ignored. src/scripts/ is inventoried too: its run steps and its own test-*
 # suites wire a script, and a suite itself is not production inventory.
+# hack/ is inventoried as well (#28216), without its installed node_modules.
 #
 # Run: bash bin/test_shell_scripts_wired_fixture.sh
 # Exit codes: 0 every assertion holds, 1 at least one failed.
@@ -13,7 +14,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-mkdir -p "$work/bin/lib" "$work/dashboard" "$work/scripts/testdata" "$work/src/scripts" "$work/.github/workflows"
+mkdir -p "$work/bin/lib" "$work/dashboard" "$work/scripts/testdata" "$work/src/scripts" "$work/.github/workflows" \
+  "$work/hack/tool/node_modules/dep"
 # Replace the production census with a single declaration for this fixture.
 sed '/^UNWIRED_ON_PURPOSE=(/,/^)/c\UNWIRED_ON_PURPOSE=("dashboard/manual.py|host-only fixture")' \
   "${ROOT}/bin/test_shell_scripts_wired.sh" >"$work/bin/test_shell_scripts_wired.sh"
@@ -30,7 +32,9 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bash "${script_dir}/zz-fixture-suite-run.sh"
 SUITE
 touch "$work/bin/lib/trigger-only.py" "$work/dashboard/orphan.py" "$work/dashboard/manual.py" \
-  "$work/scripts/orphan-tool.py" "$work/scripts/run-step.py" "$work/scripts/testdata/fixture.py"
+  "$work/scripts/orphan-tool.py" "$work/scripts/run-step.py" "$work/scripts/testdata/fixture.py" \
+  "$work/hack/tool/orphan-harness.py" "$work/hack/tool/orphan-record.sh" \
+  "$work/hack/tool/node_modules/dep/vendored.sh"
 cat >"$work/.github/workflows/fixture.yml" <<'YAML'
 on:
   pull_request:
@@ -75,6 +79,12 @@ check "a Python run step counts as wiring" "  PASS: scripts/run-step.py"
 check "src/scripts shell is inventoried" "  FAIL: src/scripts/zz-fixture-orphan.sh is not run by any workflow"
 check "a src/scripts run step is wiring" "  PASS: src/scripts/zz-fixture-run-step.sh"
 check "a src/scripts test suite is wiring" "  PASS: src/scripts/zz-fixture-suite-run.sh"
+check "hack Python is inventoried" "  FAIL: hack/tool/orphan-harness.py is not run by any workflow"
+check "hack shell is inventoried" "  FAIL: hack/tool/orphan-record.sh is not run by any workflow"
+if [[ "$out" == *node_modules* ]]; then
+  printf '  FAIL: node_modules entered the production inventory\n'
+  failures=$((failures + 1))
+fi
 if [[ "$out" == *scripts/testdata/fixture.py* ]]; then
   printf '  FAIL: testdata entered the production inventory\n'
   failures=$((failures + 1))
