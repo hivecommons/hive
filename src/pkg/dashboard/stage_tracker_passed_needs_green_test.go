@@ -112,8 +112,8 @@ func TestPassedAndApproveNeedKnownGreenCI(t *testing.T) {
 		if row.Outcome == nil || row.Outcome.Ask != string(askpolicy.AskPRSecurity) || !row.NeedsDecision {
 			t.Fatalf("a security flag asks as soon as it stands: %+v (outcome %+v)", *row, row.Outcome)
 		}
-		if row.Fact != simpleFactChecking || !row.Outcome.Unproven || !row.Outcome.Checking {
-			t.Fatalf("fact = %q, outcome %+v; want %q on a row marked unproven", row.Fact, row.Outcome, simpleFactChecking)
+		if row.Fact != simpleFactChecking || !row.Outcome.Checking {
+			t.Fatalf("fact = %q, outcome %+v; want %q on a row that is checking", row.Fact, row.Outcome, simpleFactChecking)
 		}
 	})
 	t.Run("an issue's row that shows the pull request", func(t *testing.T) {

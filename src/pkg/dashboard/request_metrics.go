@@ -7,8 +7,8 @@ package dashboard
 // concrete path, which can name an agent or a session) and the status class.
 //
 // The instruments sit on the global OTel MeterProvider, a no-op until
-// pkg/tracing Init installs the OTLP pipeline, so recording costs next to
-// nothing by default.
+// pkg/tracing Init installs the OTLP pipeline or the /metrics reader (#28204),
+// so recording costs next to nothing by default.
 
 import (
 	"context"

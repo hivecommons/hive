@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.474.1)
+
+### Changed
+
+- A pull request on offer past its limit no longer rests as a bare offer: the lane hands it out first (the `offer_past_limit` priority reason, ahead of ordinary work whatever `hub.priority_items` says), the row says the next worker that frees up takes it, and where no relay can be handed lane rework it reads stuck with that reason instead (hivecommons/hive#27710).
+- Ready pull requests now merge in one order everywhere: the ones in no merge train first, then end users' items (people the Customers feature tags `end-user`), then the oldest, counted from the issue where there is one. A star or a high-priority label still goes ahead of all. Before, refresh slots went to the one ready longest, a train kept the order its members joined in, and a lane went through a repository newest first ([#28277](https://github.com/hivecommons/hive/issues/28277)).
+- While the hive restarts and the page reconnects, the upgrade animation in the top bar is the one indicator, with the attempt count in its hover; the separate "Hive is restarting, reconnecting…" line is gone (#28294).
+
+### Fixed
+
+- The "Let hive decide" preview no longer proposes an approval for a pull request whose CI or review is still running: the decision itself writes nothing on such a commit, so the request was accepted and nothing followed. A decision that fails after it was accepted, or that a hive restart interrupts, or whose approval was recorded in the hive but not fully written to GitHub, now leaves one comment on the item with the reason ([#28091](https://github.com/hivecommons/hive/issues/28091)).
+- A fix task no longer asks a worker to clear a trust gate such as `author-permission-missing`: it names the failing check, requested changes or conflict on the pull request's head, and with none of those, and no base merge offered, it is not handed out ([#28149](https://github.com/hivecommons/hive/issues/28149)).
+- A task the old hive process handed out during a restart keeps its claim when the new process cannot read GitHub: the claim is recorded without the admission check, a failed read is no longer reported to the worker as a lapsed claim, and a pushed branch whose pull request could not be opened is tried again later (#28202).
+- A container relay with auto-update on no longer leaves one more waiting `just` process and temporary folder behind each time it restarts on a new contributor image ([#28226](https://github.com/hivecommons/hive/issues/28226)).
+- The model statistics and the benchmark records now read who wrote a pull request from the hive's own audit log, and the statistics use the `-- hive:` footer in the description only when the log has no record ([#28260](https://github.com/hivecommons/hive/issues/28260)). A contributor relay's pull request keeps its model when the footer is edited away, and its evidence names the relay's backend and model instead of a person. A relay is no longer credited with a pull request that was opened before its run started, which happened when the relay and a local session shared a login. A pull request the hive cannot name a model for counts as `unknown`. `hivectl evidence backfill --audit-log` applies the same record to past pull requests, and `hivectl evidence record-model` records the model of one opened by a session the hive did not launch.
+- The Activity Monitor's merge line no longer calls every waiting pull request one merge train. Its header says how many wait to merge, how many are refreshing out of the slot limit, and how many real trains (pull requests that share files) there are with their sizes; the hover lists the shared files of each train and, apart from them, the pull requests that share none ([#28277](https://github.com/hivecommons/hive/issues/28277)).
+- An error in a running dashboard no longer replaces it with "Dashboard could not finish loading". While the hive restarts, the page stays, the upgrade animation in the top bar runs, and the page reloads once by itself when a new build is served; the block with the Reload button appears only after five minutes, or for a script that cannot run, in the style of the skin (#28278).
+
 ## 2026-12-29 (v6.474.0)
 
 ### Added

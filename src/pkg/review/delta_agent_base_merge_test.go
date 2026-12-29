@@ -55,6 +55,47 @@ func TestPlanDeltaAgentBaseMergeScopesBaseContent(t *testing.T) {
 	}
 }
 
+// A file the PR changed at the previous head and no longer does was put back
+// by the push, so it is not passed off as the base's (hivecommons/hive#28244).
+func TestPlanDeltaBaseMergeKeepsDroppedPRFiles(t *testing.T) {
+	prior := priorAggregate("sha1", VerdictRequiresHuman, deltaNow.Add(-time.Hour))
+	pr := dispatchPR("sha2")
+	pr.DeltaDiff = agentMergeDelta("sha1")
+	pr.DeltaDiff.MergeDroppedFiles = []string{"style.css"}
+	plan := PlanDispatch([]PullRequest{pr}, Artifact{Items: []Aggregate{prior}}, DispatchState{}, deltaOpts(reviewer("r1")))
+	if len(plan.ReviewKicks) != 1 {
+		t.Fatalf("kicks=%d, want one delta review", len(plan.ReviewKicks))
+	}
+	msg := plan.ReviewKicks[0].Message
+	for _, want := range []string{
+		"not in this PR's diff against its base: CONTRIBUTING.md, scripts/viewport-layout.mjs, scripts/viewport-layout.test.mjs. ",
+		"its diff no longer holds: style.css",
+		"across 3 file(s): .github/workflows/links.yml, README.md, style.css",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("delta prompt lacks %q:\n%s", want, msg)
+		}
+	}
+}
+
+// A base merge that changed nothing of the PR's own asks for no reading of
+// the compare, only the previous findings (hivecommons/hive#28244).
+func TestPlanDeltaBaseMergeWithNoOwnChange(t *testing.T) {
+	prior := priorAggregate("sha1", VerdictRequiresHuman, deltaNow.Add(-time.Hour))
+	pr := dispatchPR("sha2")
+	pr.DeltaDiff = knownDelta("sha1", DeltaFile{Path: "style.css", Additions: 5})
+	pr.DeltaDiff.MergeOwnFilesKnown = true
+	pr.DeltaDiff.MergeOwnFiles = []string{"README.md"}
+	plan := PlanDispatch([]PullRequest{pr}, Artifact{Items: []Aggregate{prior}}, DispatchState{}, deltaOpts(reviewer("r1")))
+	if len(plan.ReviewKicks) != 1 {
+		t.Fatalf("kicks=%d, want one delta review", len(plan.ReviewKicks))
+	}
+	msg := plan.ReviewKicks[0].Message
+	if !strings.Contains(msg, "The PR's own change since the previous head is empty") || strings.Contains(msg, "Review ONLY what changed since that head") {
+		t.Fatalf("delta prompt still asks for the compare to be reviewed:\n%s", msg)
+	}
+}
+
 func TestScopeDeltaMergedBaseContent(t *testing.T) {
 	// The base's code file leaves the scope; the PR's docs file stays; DocsOnly
 	// is not widened to true by dropping the base's code file.

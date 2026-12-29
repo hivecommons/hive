@@ -1,1 +1,0 @@
-- While the hive restarts and the page reconnects, the upgrade animation in the top bar is the one indicator, with the attempt count in its hover; the separate "Hive is restarting, reconnecting…" line is gone (#28294).
