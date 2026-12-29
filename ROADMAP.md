@@ -150,11 +150,27 @@ Structural changes were gated by public
   ([#5691](https://github.com/hivecommons/hive/issues/5691),
   [RFC doc](https://github.com/hivecommons/hive/blob/v5/docs/rfc-5691-constellation.md),
   [#5796](https://github.com/hivecommons/hive/pull/5796)).
-  Of those, only phase 1 (repo-claim overlap warnings) shipped; the
-  remaining slices are enumerated with their RFC-settled shapes —
-  charters first, because a charter makes an overlap warning
-  actionable — in the constellation follow-ups tracker
-  ([#26148](https://github.com/hivecommons/hive/issues/26148)).
+  Phase 1 (repo-claim overlap warnings) shipped on v5; the five
+  remaining slices, with their RFC-settled shapes — charters first,
+  because a charter makes an overlap warning actionable — all merged
+  to v6 on 2026-12-24: spoke charters
+  ([#26196](https://github.com/hivecommons/hive/pull/26196)), fleet
+  provider headroom
+  ([#26737](https://github.com/hivecommons/hive/pull/26737)), GitHub
+  App budget visibility
+  ([#26772](https://github.com/hivecommons/hive/pull/26772)),
+  shared-credential guidance
+  ([#26658](https://github.com/hivecommons/hive/pull/26658)), and
+  route recommendations
+  ([#26849](https://github.com/hivecommons/hive/pull/26849)). The
+  follow-ups tracker
+  ([#26148](https://github.com/hivecommons/hive/issues/26148), closed
+  as completed) is preserved as the record of those shapes, and the
+  public roadmap records the direction as shipped
+  ([src/docs/roadmap.md](src/docs/roadmap.md#now)). Cooperative
+  budget negotiation stays deferred until steady-state evidence shows
+  display and stagger are insufficient
+  ([guidance](docs/constellation-github-app-budget.md)).
 - **Per-repo policy scoping.** Decided on [#6208](https://github.com/hivecommons/hive/issues/6208) (closed 2026-09-09): one repo-scoped policy model for pause ([#6211](https://github.com/hivecommons/hive/issues/6211)) and per-repo agents ([#6215](https://github.com/hivecommons/hive/issues/6215)) is accepted and shipped — see [repo pause](src/docs/repo-pause.md) and [per-repo agents](src/docs/per-repo-agents.md); per-repo ACMM levels were **not** accepted (#6111 on hold, #6235 declined). Hive-wide ACMM remains the ceiling.
 - **Commons contributor-onboarding health.** Gap, not yet a workstream —
   the public Commons join funnel (`just contribute-tui` →
@@ -623,7 +639,12 @@ Direction:
   ([#5691](https://github.com/hivecommons/hive/issues/5691)) and backend
   capacity/placement ([#5698](https://github.com/hivecommons/hive/issues/5698))
   workstreams are exercised by the hosted fleet before they are
-  recommended to self-hosted operators.
+  recommended to self-hosted operators. The constellation's five v6
+  slices (shipped 2026-12-24) get that exercise through the
+  hosted-fleet validation tracker
+  ([#28063](https://github.com/hivecommons/hive/issues/28063)) — one
+  live exercise per surface — before the roadmap's multi-spoke row
+  recommends them to self-hosted operators.
 - **Best-effort service, explicit expectations.** The hosted hub carries
   no SLA today; treat hosted hives as evaluation-grade unless an operator
   makes a separate commitment. Account creation is OAuth/OIDC-backed and
