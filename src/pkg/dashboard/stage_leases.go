@@ -575,10 +575,10 @@ func (s *Server) VisitActiveStageLeases(visit func(runKey, key, stage, identity,
 }
 
 // AdvanceStageLease persists the receipt for the lease's current generation,
-// advances the lease to stage `to` through the same path the API uses (so
-// the stage_completed hook, CEL trigger, and lease_stage_advanced audit fire
-// exactly as a manual advance would), and records a stage_receipt timeline
-// event on the lease's journey.
+// records a stage_receipt timeline event on the lease's journey, and then
+// advances the lease to stage `to` through the same path the API uses (so the
+// stage_completed hook, CEL trigger, and lease_stage_advanced audit fire
+// exactly as a manual advance would).
 func (s *Server) AdvanceStageLease(identity, taskID, to string, now time.Time, receipt []byte, attrs map[string]string) error {
 	if s == nil || s.contributeHub == nil {
 		return errors.New("run lease registry unavailable")
