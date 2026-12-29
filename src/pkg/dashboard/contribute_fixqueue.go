@@ -736,8 +736,11 @@ func (h *ContributeWSHub) fixRunsForFailedCheck(repo string, number int, now tim
 	}
 	for _, it := range d.Items {
 		if it.Number == number && sameLaneRepo(it.Repo, repo) {
+			// A dispatch built from the stage reason names the check in
+			// Cause and lists bare check names; the lane's own ask for a
+			// waiting head clears Cause.Check and opens with a lead.
 			return strings.EqualFold(it.HeadSHA, rec.ActivityHead) &&
-				(strings.HasPrefix(it.Summary, laneReworkChecksLead) || strings.HasPrefix(it.Summary, laneReworkCheckAsk))
+				(it.Cause.Check != "" || strings.HasPrefix(it.Summary, laneReworkChecksLead) || strings.HasPrefix(it.Summary, laneReworkCheckAsk))
 		}
 	}
 	return false
