@@ -68,7 +68,7 @@
     }
 
     function fmtBobcoins(n) {
-      return Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+      return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(n));
     }
 
     function agentTokenRow(name, cadence) {
