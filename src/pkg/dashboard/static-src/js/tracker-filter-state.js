@@ -454,8 +454,14 @@
       }, undefined, '.primary', null, close => close());
     }
 
-    function stageTrackerLabelChipHtml(c) {
-      return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}">${esc(c.label)}<span class="ham-chip-n">${c.count}</span></button>`;
+    // One generator for every surface that draws a label chip: this row and
+    // the All labels dialog, which passes a name class so a long label can
+    // be shortened in place (the tooltip keeps the full name). The chips
+    // carry no experience tier on either surface, so a beginner-tier viewer
+    // sees the same labels the row shows.
+    function stageTrackerLabelChipHtml(c, nameClass) {
+      const name = nameClass ? `<span class="${nameClass}">${esc(c.label)}</span>` : esc(c.label);
+      return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}">${name}<span class="ham-chip-n">${c.count}</span></button>`;
     }
     function stageTrackerYourTurnChipHtml(y) {
       if (!y) return '';
@@ -491,7 +497,7 @@
         + stageTrackerYourTurnFiltersHtml(facets.filter)
         + stageTrackerStageChipsHtml(facets.stages)
         + stageTrackerStarredChipHtml(facets.starred)
-        + facets.chips.map(stageTrackerLabelChipHtml).join('')
+        + facets.chips.map(c => stageTrackerLabelChipHtml(c)).join('')
         + (facets.hidden ? `<button type="button" class="ham-chip ham-labels-more" data-action="openStageTrackerLabelDialog" aria-haspopup="dialog" title="Show all ${facets.all.length} labels with counts; pick any to filter">+${facets.hidden} more</button>` : '');
     }
 

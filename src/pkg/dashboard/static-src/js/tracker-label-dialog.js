@@ -30,12 +30,13 @@
       return other.length ? groups.concat({ name: STAGE_TRACKER_LABEL_GROUP_OTHER, rows: other }) : groups;
     }
 
-    function stageTrackerLabelDialogChipHtml(c) {
-      return `<button type="button" class="ham-chip ham-label-chip" data-ux-tier="intermediate" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}"><span class="ham-label-dialog-name">${esc(c.label)}</span><span class="ham-chip-n">${c.count}</span></button>`;
-    }
+    // The chips are the board's own generator (stageTrackerLabelChipHtml in
+    // tracker-filter-state.js): same action, same tooltip, no experience
+    // tier — the ungated "+N more" button that opens this dialog must lead
+    // to the same labels the row's chips show.
     function stageTrackerLabelDialogListHtml(data) {
       if (!data.rows.length) return `<div class="ham-empty">No label matches “${esc(data.query)}”</div>`;
-      return stageTrackerLabelGroups(data.rows, data.all).map(g => `<div class="ham-label-dialog-group" role="group" aria-label="${esc(g.name)}"><span class="ham-label-dialog-prefix" title="${esc(g.name)}">${esc(g.name)}</span><div class="ham-label-dialog-chips">${g.rows.map(stageTrackerLabelDialogChipHtml).join('')}</div></div>`).join('');
+      return stageTrackerLabelGroups(data.rows, data.all).map(g => `<div class="ham-label-dialog-group" role="group" aria-label="${esc(g.name)}"><span class="ham-label-dialog-prefix" title="${esc(g.name)}">${esc(g.name)}</span><div class="ham-label-dialog-chips">${g.rows.map(c => stageTrackerLabelChipHtml(c, 'ham-label-dialog-name')).join('')}</div></div>`).join('');
     }
     function stageTrackerLabelDialogStagesHtml(data) {
       return stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerStageChipsHtml(data.stages);
@@ -58,7 +59,7 @@
       const overlay = document.getElementById('activity-monitor-labels-overlay');
       if (!overlay || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
       const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter, stageTrackerYourTurn(_stageTracker).count, _hamStars, _stageTrackerFilterCtx);
-      const data = Object.assign(stageTrackerLabelDialogData(facets, _stageTrackerLabelQuery), { all: facets.all });
+      const data = stageTrackerLabelDialogData(facets, _stageTrackerLabelQuery);
       const count = overlay.querySelector('.ham-label-dialog-tools .ham-count');
       if (count.textContent !== stageTrackerLabelDialogCountText(data)) count.textContent = stageTrackerLabelDialogCountText(data);
       overlay.querySelector('.ham-label-dialog-tools .hv-btn').disabled = !data.selected;

@@ -36031,13 +36031,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // Rows of the "all labels" dialog: `facets.all` narrowed by a
     // case-insensitive substring query; selected labels always stay listed
-    // so they can be cleared.
+    // so they can be cleared. `all` rides along unfiltered — the dialog's
+    // grouping reads it, so typing never moves a label to another group.
     function stageTrackerLabelDialogData(facets, query) {
       const q = String(query || '').trim().toLowerCase();
       const all = facets && Array.isArray(facets.all) ? facets.all : [];
       const rows = q ? all.filter(c => c.on || c.label.indexOf(q) >= 0) : all;
       const selected = all.filter(c => c.on).length + (facets && facets.yourTurn && facets.yourTurn.on ? 1 : 0) + (facets && facets.stages ? facets.stages.filter(c => c.on).length : 0);
-      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, stages: facets ? facets.stages : null };
+      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, stages: facets ? facets.stages : null, all };
     }
     // label facet model end
 
@@ -36573,8 +36574,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }, undefined, '.primary', null, close => close());
     }
 
-    function stageTrackerLabelChipHtml(c) {
-      return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}">${esc(c.label)}<span class="ham-chip-n">${c.count}</span></button>`;
+    // One generator for every surface that draws a label chip: this row and
+    // the All labels dialog, which passes a name class so a long label can
+    // be shortened in place (the tooltip keeps the full name). The chips
+    // carry no experience tier on either surface, so a beginner-tier viewer
+    // sees the same labels the row shows.
+    function stageTrackerLabelChipHtml(c, nameClass) {
+      const name = nameClass ? `<span class="${nameClass}">${esc(c.label)}</span>` : esc(c.label);
+      return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}">${name}<span class="ham-chip-n">${c.count}</span></button>`;
     }
     function stageTrackerYourTurnChipHtml(y) {
       if (!y) return '';
@@ -36610,7 +36617,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + stageTrackerYourTurnFiltersHtml(facets.filter)
         + stageTrackerStageChipsHtml(facets.stages)
         + stageTrackerStarredChipHtml(facets.starred)
-        + facets.chips.map(stageTrackerLabelChipHtml).join('')
+        + facets.chips.map(c => stageTrackerLabelChipHtml(c)).join('')
         + (facets.hidden ? `<button type="button" class="ham-chip ham-labels-more" data-action="openStageTrackerLabelDialog" aria-haspopup="dialog" title="Show all ${facets.all.length} labels with counts; pick any to filter">+${facets.hidden} more</button>` : '');
     }
 
@@ -36650,12 +36657,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return other.length ? groups.concat({ name: STAGE_TRACKER_LABEL_GROUP_OTHER, rows: other }) : groups;
     }
 
-    function stageTrackerLabelDialogChipHtml(c) {
-      return `<button type="button" class="ham-chip ham-label-chip" data-ux-tier="intermediate" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}"><span class="ham-label-dialog-name">${esc(c.label)}</span><span class="ham-chip-n">${c.count}</span></button>`;
-    }
+    // The chips are the board's own generator (stageTrackerLabelChipHtml in
+    // tracker-filter-state.js): same action, same tooltip, no experience
+    // tier — the ungated "+N more" button that opens this dialog must lead
+    // to the same labels the row's chips show.
     function stageTrackerLabelDialogListHtml(data) {
       if (!data.rows.length) return `<div class="ham-empty">No label matches “${esc(data.query)}”</div>`;
-      return stageTrackerLabelGroups(data.rows, data.all).map(g => `<div class="ham-label-dialog-group" role="group" aria-label="${esc(g.name)}"><span class="ham-label-dialog-prefix" title="${esc(g.name)}">${esc(g.name)}</span><div class="ham-label-dialog-chips">${g.rows.map(stageTrackerLabelDialogChipHtml).join('')}</div></div>`).join('');
+      return stageTrackerLabelGroups(data.rows, data.all).map(g => `<div class="ham-label-dialog-group" role="group" aria-label="${esc(g.name)}"><span class="ham-label-dialog-prefix" title="${esc(g.name)}">${esc(g.name)}</span><div class="ham-label-dialog-chips">${g.rows.map(c => stageTrackerLabelChipHtml(c, 'ham-label-dialog-name')).join('')}</div></div>`).join('');
     }
     function stageTrackerLabelDialogStagesHtml(data) {
       return stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerStageChipsHtml(data.stages);
@@ -36678,7 +36686,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const overlay = document.getElementById('activity-monitor-labels-overlay');
       if (!overlay || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
       const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter, stageTrackerYourTurn(_stageTracker).count, _hamStars, _stageTrackerFilterCtx);
-      const data = Object.assign(stageTrackerLabelDialogData(facets, _stageTrackerLabelQuery), { all: facets.all });
+      const data = stageTrackerLabelDialogData(facets, _stageTrackerLabelQuery);
       const count = overlay.querySelector('.ham-label-dialog-tools .ham-count');
       if (count.textContent !== stageTrackerLabelDialogCountText(data)) count.textContent = stageTrackerLabelDialogCountText(data);
       overlay.querySelector('.ham-label-dialog-tools .hv-btn').disabled = !data.selected;

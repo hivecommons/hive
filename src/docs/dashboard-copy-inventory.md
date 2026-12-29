@@ -227,7 +227,7 @@ Left for a follow-up under the same issue: the ⋯ decision consequences and
 
 | Words | Where | Held by |
 |---|---|---|
-| *Stages* | heading over **Your turn** and the stage chips | `src/scripts/fixtures/dashboard-labels-dialog.mjs` (layout) |
+| *Stages* | heading over **Your turn** and the stage chips | `labels_dialog.test.js` |
 | *Labels* | heading over the label chips | same |
 | the shared prefix (*kind*, *size*) | name of a group of two or more labels | `labels_dialog.test.js` |
 | *Other* | name of the last group: labels with no shared prefix | `labels_dialog.test.js` |
