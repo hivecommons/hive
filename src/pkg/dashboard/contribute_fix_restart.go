@@ -137,6 +137,57 @@ func (h *ContributeWSHub) restoreFixTask(c *ContributorConnection, taskID string
 	return true
 }
 
+// recordedFixPRs returns the keys of the PRs an earlier hub handed out in fix
+// tasks this hub has not booked. For leaseHandoverWindow after boot their
+// relays may still report on them (restoreFixTask), so nobody else is handed
+// one of these PRs. nil after that.
+func (h *ContributeWSHub) recordedFixPRs(now time.Time) map[string]bool {
+	if !h.persistTaskLedgers {
+		return nil
+	}
+	h.leaseMu.Lock()
+	handover := h.inLeaseHandover(now)
+	h.leaseMu.Unlock()
+	if !handover {
+		return nil
+	}
+	entries, err := os.ReadDir(h.fixRecordDir())
+	if err != nil {
+		return nil
+	}
+	held := map[string]bool{}
+	for _, e := range entries {
+		id, isRecord := strings.CutSuffix(e.Name(), ".json")
+		h.fixRecordsMu.Lock()
+		known := h.fixRecords[id]
+		h.fixRecordsMu.Unlock()
+		if !isRecord || known || !fixTaskIDPattern.MatchString(id) {
+			continue
+		}
+		data, err := os.ReadFile(h.fixRecordPath(id))
+		var rec fixTaskRecord
+		if err != nil || json.Unmarshal(data, &rec) != nil || rec.ID != id {
+			continue
+		}
+		for _, it := range rec.Items {
+			held[it.Key()] = true
+		}
+	}
+	return held
+}
+
+// withoutRecordedFixes drops from takeable the queued PRs of recordedFixPRs.
+// They stay queued and are offered again once the window is over.
+func (h *ContributeWSHub) withoutRecordedFixes(takeable map[string]fixTake) map[string]fixTake {
+	if len(takeable) == 0 {
+		return takeable
+	}
+	for key := range h.recordedFixPRs(time.Now()) {
+		delete(takeable, key)
+	}
+	return takeable
+}
+
 // dropEndedFixRecords removes the files of the fix tasks this hub booked that
 // are no longer in flight, and files nobody claimed within fixRecordMaxAge.
 func (h *ContributeWSHub) dropEndedFixRecords(sched *fixqueue.Scheduler, now time.Time) {

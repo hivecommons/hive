@@ -855,6 +855,9 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// ledger, not the tracker payload; bookFixDispatch decides again
 		// under the exclusion lock.
 		takeable = h.withoutLaneHeldFixes(takeable, queued)
+		// A PR whose fix task an earlier hub handed out is kept for that
+		// task's relay just after a restart (hivecommons/hive#27757).
+		takeable = h.withoutRecordedFixes(takeable)
 		// One PR, one fixer, the resident fixer included
 		// (hivecommons/hive#26253): a PR the hive's own fix kick holds a
 		// pending fix on is not this relay's to take either, so the preview

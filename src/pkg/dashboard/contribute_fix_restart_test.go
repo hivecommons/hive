@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // runningFix is a hub with a fix task handed to alice.
@@ -84,6 +85,51 @@ func TestRunningLentFixTaskGetsANewPushKeyAfterARestart(t *testing.T) {
 	}
 	if len(*sent) != 1 || (*sent)[0].Type != "fix_push_credential" || (*sent)[0].TaskID != msg.TaskID {
 		t.Fatalf("frames = %d, want one new push key for the task", len(*sent))
+	}
+}
+
+// Between the restart and the old relay's first report, the PR is neither
+// handed to another relay nor requeued, and its requeue budget is not spent.
+func TestRunningFixTaskIsKeptForItsRelayAfterARestart(t *testing.T) {
+	_, _, task := runningFix(t)
+	next := restartedHub(t)
+	fixPRStates(next, nil)
+	next.prOpenFn = func(string, int) (bool, bool) { return true, true }
+	got := captureFixDispatch(next)
+	key := stagelabels.Key("org/hive", 21833)
+	next.stageStore = stagelabels.NewStore("", nil)
+	noteRework(next.stageStore, "org/hive", 21833, stagelabels.ReturnedToContributor, "alice")
+	next.stageStore.MarkNudged(key, "abc123", 1, true, time.Now())
+
+	other := fixConn(next, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	if msg := next.selectFixTask(other); msg != nil && msg.Kind == taskKindFixPR {
+		t.Fatal("a relay that asked first was handed the PR of a running fix task")
+	}
+	if rec, _ := next.stageStore.Get(key); rec.ReworkRequeue.Count != 0 {
+		t.Fatalf("requeue budget spent on a running fix task: %+v", rec.ReworkRequeue)
+	}
+	next.Nudge(context.Background(), fixNudge("hive", 21833, "build"))
+	if len(*got) != 0 {
+		t.Fatal("a nudge handed the PR of a running fix task to another relay")
+	}
+	if _, revoked := reportFix(t, next, "alice", task); revoked {
+		t.Fatal("the relay that was working on the PR lost its fix task")
+	}
+}
+
+// A relay that never comes back holds its PR only for leaseHandoverWindow.
+func TestRecordedFixPRIsOfferedAgainAfterTheHandover(t *testing.T) {
+	runningFix(t)
+	next := restartedHub(t)
+	fixPRStates(next, nil)
+	next.leaseMu.Lock()
+	next.leasesLoadedAt = time.Now().Add(-leaseHandoverWindow)
+	next.leaseMu.Unlock()
+	got := captureFixDispatch(next)
+	fixConn(next, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	next.Nudge(context.Background(), fixNudge("hive", 21833, "build"))
+	if len(*got) != 1 {
+		t.Fatalf("dispatches after the handover window = %d, want 1", len(*got))
 	}
 }
 

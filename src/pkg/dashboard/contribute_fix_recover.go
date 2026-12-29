@@ -194,6 +194,9 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			held[it.Key()] = true
 		}
 	}
+	for key := range h.recordedFixPRs(time.Now()) {
+		held[key] = true
+	}
 	open := h.openPRIndex()
 	h.warmReworkPRStatesForUsers(nil, open)
 	// One deadline for the whole pass: a PR not read in time counts as
