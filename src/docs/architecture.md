@@ -463,8 +463,8 @@ flowchart LR
   UTC, or an IANA zone. **Time format** beside it picks the clock for every
   dashboard time: the browser locale (default), 12-hour, or 24-hour. Both are
   kept per browser in `localStorage`.
-- **Settings → Appearance → Dashboard layout** picks one long page (default) or
-  one section at a time, also per browser; see
+- **Settings → Appearance → Dashboard layout** picks one section at a
+  time (default) or one long page, also per browser; see
   [One section at a time](dashboard.md#one-section-at-a-time).
 - `/api/audit` — recent audit entries for read-write users: dashboard config changes, logins, GitHub App setup changes, and agent lifecycle events such as start, stop, launch failure, pause/resume/kick, add/remove, backend changes, and model changes. Entries are kept in memory and, when `/data` exists, appended to `/data/audit.jsonl` with lumberjack rotation (5 MB files, 3 backups, 90 days).
 - The machine-readable dashboard API reference is [dashboard/openapi.json](../../dashboard/openapi.json).
