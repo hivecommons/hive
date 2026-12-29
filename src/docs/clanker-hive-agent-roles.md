@@ -782,7 +782,11 @@ hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
   no change at its current head.
 - `outcome: "not_writable"` with a one-line `reason`: the pull request still
   needs a push, and this worker may not push to its branch. It is withheld until
-  its head moves, as `pr_no_work_needed`.
+  its head moves, as `pr_no_work_needed`. Under the simple workflow, while the
+  author's own relay is connected and can be handed the fix, the report binds its
+  reporter only: that login is not offered or granted the head again, others
+  that can push are, and the limit on turns that move nothing still applies
+  ([#28233](https://github.com/hivecommons/hive/issues/28233)).
 
 On an issue, `no_work_needed` and `blocked` (each with a one-line `reason`) are
 booked exactly as a relay's completion verdict is.
@@ -1894,7 +1898,10 @@ ordinary `fix-pr` task at that `ready`. What decides:
   a fork that allows maintainer edits), or one the hive lends a push key under
   `hub.contribute_fix_lent_push`. The relay needs the role (and, for a Clanker,
   the grant) and the repository inside its acknowledged scope. No other
-  credential is involved.
+  credential is involved. A relay with no role is offered one kind of
+  row only, under the simple workflow: its own contributor's pull request that
+  another login reported `not_writable`
+  ([#28233](https://github.com/hivecommons/hive/issues/28233)).
 - **Whose rework it is.** With `contribute.rework_takeover` on (the default)
   the PR's author keeps no monopoly: another contributor's relay takes the
   rework over, adds its own signed-off commits on top of the author's (the
