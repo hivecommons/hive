@@ -26,7 +26,10 @@ package automerge
 //     own lgtm plugin, or the App) and then removed by a bot account other
 //     than the App. A person's take-back (or the App's) is final for the
 //     head; a new push re-arms nothing, because a label applied before the
-//     push was never applied to this head;
+//     push was never applied to this head. A person's `/lgtm cancel` is a
+//     take-back too, even though the label event's actor is Prow: the pass
+//     reads the PR's comments and review bodies and never restores past a
+//     human cancel at or after the application it would restore;
 //   - the bot's removal is older than the self-satisfaction soak, so the
 //     pass does not race an in-flight pool reset;
 //   - a bot has consumed `lgtm` at most lgtmRestoreMaxConsumptions times on
@@ -145,6 +148,62 @@ func (c *Engine) lgtmConsumedOnHead(ctx context.Context, owner, repo string, num
 		opts.Page = resp.NextPage
 	}
 	return out, nil
+}
+
+// lgtmRestoreHumanCancel reports whether a person withdrew `lgtm` with a
+// `/lgtm cancel` command at or after appliedAt. The label events alone
+// cannot show this withdrawal: Prow's lgtm plugin removes the label on the
+// person's behalf, so the `unlabeled` event's actor is the bot and the
+// removal reads exactly like a pool consumption. The command the repo
+// already honours as a withdrawal (pr_feedback_stale_approval.go) decides:
+// a comment or review body from a human account (not a bot, not the App)
+// carrying `/lgtm cancel` at or after the application the pass would
+// restore makes the head untouchable.
+func (c *Engine) lgtmRestoreHumanCancel(ctx context.Context, owner, repo string, number int, appliedAt time.Time) (bool, error) {
+	app := strings.TrimSpace(c.transport.AppBotLogin())
+	isHuman := func(author string) bool {
+		login := strings.TrimSpace(author)
+		return login != "" && !strings.EqualFold(login, app) && !lgtmRestoreBotLogin(login)
+	}
+	commentOpts := &gh.IssueListCommentsOptions{ListOptions: gh.ListOptions{PerPage: 100}}
+	for {
+		comments, resp, err := c.gh.Issues.ListComments(ctx, owner, repo, number, commentOpts)
+		if err != nil {
+			return false, err
+		}
+		for _, comment := range comments {
+			if comment == nil || !isHuman(hgithub.SafeGetLogin(comment.GetUser())) {
+				continue
+			}
+			if !comment.GetCreatedAt().Before(appliedAt) && hgithub.LGTMCancelCommandIn(comment.GetBody()) {
+				return true, nil
+			}
+		}
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		commentOpts.Page = resp.NextPage
+	}
+	reviewOpts := &gh.ListOptions{PerPage: 100}
+	for {
+		reviews, resp, err := c.gh.PullRequests.ListReviews(ctx, owner, repo, number, reviewOpts)
+		if err != nil {
+			return false, err
+		}
+		for _, review := range reviews {
+			if review == nil || !isHuman(hgithub.SafeGetLogin(review.GetUser())) {
+				continue
+			}
+			if !review.GetSubmittedAt().Before(appliedAt) && hgithub.LGTMCancelCommandIn(review.GetBody()) {
+				return true, nil
+			}
+		}
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		reviewOpts.Page = resp.NextPage
+	}
+	return false, nil
 }
 
 // lgtmRestoreExcludedLabel returns the first label that forbids a restore,
@@ -400,6 +459,21 @@ func (c *Engine) SweepLGTMRestore(ctx context.Context, opts AutoMergeSweepOption
 			if reason := lgtmRestoreSkipReason(facts); reason != "" {
 				result.Skipped++
 				c.noteLGTMRestoreSkip(displayRepo, owner, repo, number, head, reason)
+				continue
+			}
+			// A person's `/lgtm cancel` is the one withdrawal the label
+			// events cannot show: Prow removes the label for them, so the
+			// bot's removal reads like a consumption. The comments and
+			// review bodies decide before anything is written.
+			cancelled, err := c.lgtmRestoreHumanCancel(ctx, owner, repo, number, consumption.AppliedAt)
+			if err != nil {
+				c.warn("lgtm restore could not read comments", "repo", displayRepo, "pr", number, "head", head, "error", err)
+				result.Skipped++
+				continue
+			}
+			if cancelled {
+				result.Skipped++
+				c.noteLGTMRestoreSkip(displayRepo, owner, repo, number, head, "lgtm-taken-back")
 				continue
 			}
 			// An open train pull request is being tested on this base: a

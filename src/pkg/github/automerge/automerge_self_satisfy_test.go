@@ -177,6 +177,9 @@ type selfSatisfyPRSpec struct {
 	NoTide bool
 	// Events are the PR's issue events (label history).
 	Events []map[string]any
+	// Comments are the PR's issue comments, served for the lgtm-restore
+	// pass's `/lgtm cancel` withdrawal read.
+	Comments []map[string]any
 	// Reviews are the PR's reviews (pull request review listing), served
 	// for the change-request gate the lgtm-restore pass runs.
 	Reviews []map[string]any
@@ -319,6 +322,14 @@ func (a *selfSatisfyAPI) server(t *testing.T) *httptest.Server {
 				events = []map[string]any{}
 			}
 			_ = json.NewEncoder(w).Encode(events)
+			return
+		case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/acme/widget/issues/") && strings.HasSuffix(path, "/comments"):
+			number, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(path, "/repos/acme/widget/issues/"), "/comments"))
+			comments := a.specs[number].Comments
+			if comments == nil {
+				comments = []map[string]any{}
+			}
+			_ = json.NewEncoder(w).Encode(comments)
 			return
 		case r.Method == http.MethodGet && strings.Contains(path, "/commits/") && strings.HasSuffix(path, "/status"):
 			statuses := []map[string]any{}

@@ -329,3 +329,28 @@ func TestStaleApprovals_LGTMLabel(t *testing.T) {
 		t.Fatalf("review and lgtm by one person report once, as the review: got %+v", got)
 	}
 }
+
+// LGTMCancelCommandIn is the one matcher for a person's `/lgtm cancel`: the
+// automerge `lgtm` restore pass reads the same withdrawal the stale-approval
+// sweep honours instead of growing a second pattern that can drift.
+func TestLGTMCancelCommandIn(t *testing.T) {
+	tests := []struct {
+		body string
+		want bool
+	}{
+		{body: "/lgtm cancel", want: true},
+		{body: "  /lgtm cancel  ", want: true},
+		{body: "looks good\n/lgtm cancel\nthanks", want: true},
+		{body: "/LGTM CANCEL", want: true},
+		{body: "/lgtm", want: false},
+		{body: "/lgtm cancel please", want: false},
+		{body: "please /lgtm cancel", want: false},
+		{body: "/lgtm-cancel", want: false},
+		{body: "", want: false},
+	}
+	for _, tc := range tests {
+		if got := LGTMCancelCommandIn(tc.body); got != tc.want {
+			t.Errorf("LGTMCancelCommandIn(%q) = %v, want %v", tc.body, got, tc.want)
+		}
+	}
+}

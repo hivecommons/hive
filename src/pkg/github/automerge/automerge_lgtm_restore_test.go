@@ -32,6 +32,11 @@ func lgtmRestoreBotConsumption() []map[string]any {
 	}
 }
 
+// lgtmRestoreComment builds one issue comment.
+func lgtmRestoreComment(author, body string, at time.Time) map[string]any {
+	return map[string]any{"user": map[string]string{"login": author}, "body": body, "created_at": at}
+}
+
 func TestLGTMRestoreSkipReasonMatrix(t *testing.T) {
 	base := lgtmRestoreFacts{
 		State:            "open",
@@ -295,6 +300,47 @@ func TestLGTMRestorePassDeclines(t *testing.T) {
 				"commit_id": "head7", "submitted_at": now.Add(-20 * time.Minute),
 			}},
 		}},
+		// A person's `/lgtm cancel` makes Prow remove the label for them, so
+		// the label event's actor is the bot: without reading the comments the
+		// pass would count the withdrawal as a consumption and put the label
+		// back after the soak, and Tide could merge a PR a reviewer withdrew
+		// from (#27786 review).
+		{name: "a person's /lgtm cancel comment", spec: selfSatisfyPRSpec{
+			Number: 7, Author: "Danathar", Labels: []string{"approved"}, Mergeable: "unstable",
+			Events: lgtmRestoreBotConsumption(),
+			Comments: []map[string]any{
+				lgtmRestoreComment("maintainer", "/lgtm cancel", now.Add(-30*time.Minute)),
+			},
+		}},
+		{name: "a person's /lgtm cancel in a review body", spec: selfSatisfyPRSpec{
+			Number: 7, Author: "Danathar", Labels: []string{"approved"}, Mergeable: "unstable",
+			Events: lgtmRestoreBotConsumption(),
+			Reviews: []map[string]any{{
+				"id": 1, "user": map[string]string{"login": "reviewer"}, "state": "COMMENTED",
+				"body": "/lgtm cancel", "commit_id": "head7", "submitted_at": now.Add(-30 * time.Minute),
+			}},
+		}},
+		{name: "a /lgtm cancel before the application predates the head's take", spec: selfSatisfyPRSpec{
+			Number: 7, Author: "Danathar", Labels: []string{"approved"}, Mergeable: "unstable",
+			Events: lgtmRestoreBotConsumption(),
+			Comments: []map[string]any{
+				lgtmRestoreComment("maintainer", "/lgtm cancel", now.Add(-45*time.Minute)),
+			},
+		}, wantCalls: 1},
+		{name: "a bot's /lgtm cancel comment is not a human withdrawal", spec: selfSatisfyPRSpec{
+			Number: 7, Author: "Danathar", Labels: []string{"approved"}, Mergeable: "unstable",
+			Events: lgtmRestoreBotConsumption(),
+			Comments: []map[string]any{
+				lgtmRestoreComment("kubestellar-prow[bot]", "/lgtm cancel", now.Add(-30*time.Minute)),
+			},
+		}, wantCalls: 1},
+		{name: "a /lgtm give comment is not a cancel", spec: selfSatisfyPRSpec{
+			Number: 7, Author: "Danathar", Labels: []string{"approved"}, Mergeable: "unstable",
+			Events: lgtmRestoreBotConsumption(),
+			Comments: []map[string]any{
+				lgtmRestoreComment("maintainer", "/lgtm", now.Add(-30*time.Minute)),
+			},
+		}, wantCalls: 1},
 		{name: "no tide status", spec: selfSatisfyPRSpec{
 			Number: 7, Author: "Danathar", Labels: []string{"approved"}, Mergeable: "unstable", NoTide: true,
 			Events: lgtmRestoreBotConsumption(),

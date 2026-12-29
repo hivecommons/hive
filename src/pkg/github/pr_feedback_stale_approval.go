@@ -36,6 +36,20 @@ const (
 // lgtmCommandPattern matches a `/lgtm` or `/lgtm cancel` command line.
 var lgtmCommandPattern = regexp.MustCompile(`(?im)^\s*/lgtm(\s+cancel)?\s*$`)
 
+// LGTMCancelCommandIn reports whether body carries a `/lgtm cancel` command
+// line — a person withdrawing Prow's `lgtm`. It is the command
+// lgtmCommandPattern and staleLGTMs honour, shared with the automerge
+// package's `lgtm` restore pass, which must read the same withdrawal the
+// same way instead of growing a second pattern that can drift.
+func LGTMCancelCommandIn(body string) bool {
+	for _, m := range lgtmCommandPattern.FindAllStringSubmatch(body, -1) {
+		if strings.TrimSpace(m[1]) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // StaleApproval is a person's approval that predates the PR's head.
 type StaleApproval struct {
 	// Reviewer is the person whose approval is stale.
