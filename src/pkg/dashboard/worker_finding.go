@@ -56,7 +56,8 @@ var workerFindingLinkRE = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
 var workerFindingURLRE = regexp.MustCompile(`(?i)<?\b(?:https?://|www\.)[^\s>]+>?`)
 
 // workerFindingText makes a worker's sentence safe to show: one line, bounded,
-// no mention that would notify anybody, no closing punctuation.
+// no mention that would notify anybody, no closing punctuation. A sentence over
+// the bound is cut between words and ends in "...".
 func workerFindingText(raw string) string {
 	text := strings.Join(strings.Fields(raw), " ")
 	text = workerFindingURLRE.ReplaceAllString(workerFindingLinkRE.ReplaceAllString(text, "$1"), "(link removed)")
@@ -477,6 +478,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		if it.LiveHolder != nil {
 			continue
 		}
+		it.baseMergeNote = v.baseMerge
 		if it.Kind == "pr" && v.withheldReason == fixingWithheldBaseRed && !simpleParked(*it) {
 			// Red only because its base is: the row says what it waits for. A
 			// pull request parked on a person keeps its own question, and one

@@ -3,6 +3,7 @@ package dashboard
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/github"
@@ -21,6 +22,7 @@ func stageTrackerSetMergeKinds(it *StageTrackerItem, pr github.PullRequest, ci *
 	it.forwardMerge = !pr.FromFork && github.IsForwardMergeHead(pr.HeadRef)
 	it.signOffRed = stageTrackerSignOffRed(ci, pr.HeadSHA)
 	it.laneMergeKind = askpolicy.MergeKind(rec.MergeKindFor(pr.HeadSHA))
+	it.laneTakesAuthor = rec.LaneAcceptsAuthor(pr.HeadSHA, time.Now())
 	it.levelGateOnly = it.Hold == nil && stageTrackerLevelGateOnly(labels, hiveID)
 }
 

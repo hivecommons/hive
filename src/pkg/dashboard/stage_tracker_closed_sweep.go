@@ -165,7 +165,7 @@ func (s *Server) sweepClosedRows(ctx context.Context, now time.Time) (int, error
 	}
 	var firstErr error
 	allRead := true
-	var evict, merged []github.WebhookItemSnapshot
+	var evict, merged, issues []github.WebhookItemSnapshot
 	for _, repo := range status.Repos {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
@@ -202,6 +202,9 @@ func (s *Server) sweepClosedRows(ctx context.Context, now time.Time) (int, error
 			if snap.IsPR && snap.Merged {
 				merged = append(merged, snap)
 			}
+			if !snap.IsPR {
+				issues = append(issues, snap)
+			}
 			if frontendRepoLists(repo, snap.Number, snap.IsPR) {
 				evict = append(evict, snap)
 			}
@@ -210,6 +213,8 @@ func (s *Server) sweepClosedRows(ctx context.Context, now time.Time) (int, error
 	// Every merged PR feeds the ledger, listed or not: a PR that left the
 	// tracker before the sweep saw it close still counts as merged.
 	s.recordMergedSnapshots(merged)
+	// An issue opened and closed between two snapshots was still produced.
+	s.recordOpenedSnapshots(issues)
 	if backfill && allRead {
 		s.mergedLedger().Backfilled()
 		s.webhookLogger().Info("merged ledger backfilled from GitHub", "merged", len(merged), "since", since.UTC().Format(time.RFC3339))

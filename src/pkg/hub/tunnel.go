@@ -1,7 +1,8 @@
 package hub
 
 import (
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"strconv"
@@ -90,7 +91,7 @@ func tunnelLimitEnv(name string) int {
 	}
 	n, err := strconv.Atoi(raw)
 	if err != nil {
-		log.Printf("hub: ignoring %s=%q (not an integer); using the default", name, raw)
+		slog.Default().Warn(fmt.Sprintf("hub: ignoring %s=%q (not an integer); using the default", name, raw))
 		return 0
 	}
 	return n
