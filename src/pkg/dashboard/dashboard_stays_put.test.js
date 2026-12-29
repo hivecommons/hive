@@ -808,7 +808,7 @@ test('each of the three pollers asks before it draws, and a held answer is not k
     fetchEvidenceSummary() {}, fetchBuzzsawPanel() {},
   };
   const names = Object.keys(env);
-  const api = new Function(...names, `let prtHours = 24, prtRepo = '', prtRole = 'all', prtLast = null;
+  const api = new Function(...names, `let prtHours = 24, prtRepo = '', prtRole = 'all', prtLast = null; function prtSayCounts() {} function prtKeep() {}
     ${between('const DASHBOARD_WARMUP_POLL_KEEP_RATIO', 'var SCROLL_SETTLE_DELAY_MS')}
     ${fnSrc('prtAnswerSize')}\nasync ${fnSrc('fetchPRThroughput')}
     return { poll: fetchPRThroughput, last: () => prtLast };`)(...names.map(n => env[n]));
