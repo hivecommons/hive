@@ -52,13 +52,20 @@ func (c Cause) coalescable() bool { return c.Check != "" && c.Signature != "" }
 
 // Item is one red PR waiting for a fix.
 type Item struct {
-	Repo     string
-	Number   int
-	HeadSHA  string
-	Title    string
-	URL      string
-	OpenedAt time.Time
-	Cause    Cause
+	Repo    string
+	Number  int
+	HeadSHA string
+	// HandedHead is the head the task now running this item was handed
+	// (NoteHandOut). HeadSHA moves when the PR is enqueued again during the
+	// task; HandedHead stays (hivecommons/hive#28094).
+	HandedHead string
+	// HeadUnread says the head could not be read at hand-out, so HandedHead
+	// may be older than the PR's head was then, or empty.
+	HeadUnread bool
+	Title      string
+	URL        string
+	OpenedAt   time.Time
+	Cause      Cause
 	// HumanChangesRequested is true when a human reviewer asked for changes;
 	// such PRs outrank CI-red ones in the queue.
 	HumanChangesRequested bool
@@ -393,6 +400,7 @@ func (s *Scheduler) Enqueue(user string, it Item) bool {
 	for _, d := range s.inflight {
 		if old, ok := d.items[key]; ok {
 			it.EnqueuedAt, it.Attempts, it.NotBefore = old.EnqueuedAt, old.Attempts, old.NotBefore
+			it.HandedHead, it.HeadUnread = old.HandedHead, old.HeadUnread
 			d.items[key] = it
 			return false
 		}
@@ -410,6 +418,25 @@ func (s *Scheduler) Enqueue(user string, it Item) bool {
 	sortQueue(s.queue)
 	s.log("enqueue", "", Dispatch{Items: []Item{it}}, len(s.queue))
 	return true
+}
+
+// NoteHandOut keeps on in-flight dispatch id the head each of items was handed
+// out at (Item.HandedHead and Item.HeadUnread), for a caller that rebuilds the
+// task from the dispatch.
+func (s *Scheduler) NoteHandOut(id string, items []Item) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range s.inflight {
+		if d.id != id {
+			continue
+		}
+		for _, it := range items {
+			if old, ok := d.items[it.Key()]; ok {
+				old.HandedHead, old.HeadUnread = it.HandedHead, it.HeadUnread
+				d.items[it.Key()] = old
+			}
+		}
+	}
 }
 
 // sortQueue orders the queue the way the lane offers it: the OLDEST PR first,

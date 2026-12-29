@@ -223,6 +223,10 @@ the table columns are **Hive**, **ACMM**, **Mode**, **Version**, **Divergence
 
 Key signals:
 
+- A **Spoke charter** under the hive name comes from `project.charter`. A
+  **Hub override** takes precedence until a hub admin removes it. Hive owners
+  and hub admins also see who set the override. Select **show healthy** if the
+  hive is hidden by the default filter.
 - The left dot summarizes the hive as problem, warning, ok, unknown, offline, or
   parked.
 - The **WHY** chip and remediation line explain non-green rows when the hub has a

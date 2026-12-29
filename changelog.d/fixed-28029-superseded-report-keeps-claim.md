@@ -1,1 +1,0 @@
-- When a scanner worker reported a pull request as superseded, the hive freed it before it had checked the report, so a relay could be given the same commit in between. The pull request now stays with the worker until the report is recorded ([#28029](https://github.com/hivecommons/hive/issues/28029)).

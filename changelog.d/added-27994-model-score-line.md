@@ -1,1 +1,0 @@
-- PRs by model: each judged model now shows its score on the page, in the color of its verdict, with the figure it must be above to be Good. Before, the score was only in the tooltip, and nothing on the row could be compared with the baseline. (#27994)

@@ -74,7 +74,6 @@
     .overview-carousel-dot.ticked { border-color: var(--accent); }
     .overview-carousel-dot.active { background: var(--accent); border-color: var(--accent); }
     .overview-chart-bar-label { fill: var(--text); font-size: var(--fs-2xs); font-weight: 800; dominant-baseline: central; }
-    .overview-chart-bar-value, .overview-chart-axis-label { fill: var(--muted); font-size: var(--fs-2xs); dominant-baseline: central; }
     .overview-chart-fill { fill: var(--slice-c); }
     .overview-chart-line { fill: none; stroke: var(--slice-c); stroke-width: 1.5; }
     .overview-chart-area { opacity: 1; transition: opacity var(--anim-band-grow) var(--anim-ease-out-cubic); transition-delay: var(--anim-chart-slow); }
@@ -95,7 +94,6 @@
     .overview-animate .overview-line-draw.overview-stagger-6 { animation-delay: calc(6 * var(--anim-chart-stagger)); }
     .overview-animate .overview-line-draw.overview-stagger-7 { animation-delay: calc(7 * var(--anim-chart-stagger)); }
     .overview-animate .overview-chart-area { opacity: 0; animation: overview-area-fade var(--anim-band-grow) var(--anim-ease-out-cubic) both; animation-delay: var(--anim-chart-slow); }
-    .overview-chart-point { fill: var(--slice-c); }
     .overview-chart-hist-cell { fill: var(--slice-c); }
     .overview-panel-in { animation-duration: var(--overview-transition-duration, var(--overview-transition-normal, 2000ms)); animation-timing-function: ease; animation-fill-mode: both; }
     .overview-panel-out { animation-duration: var(--overview-transition-duration, var(--overview-transition-normal, 2000ms)); animation-timing-function: ease; animation-fill-mode: both; }

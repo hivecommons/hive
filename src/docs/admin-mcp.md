@@ -1277,6 +1277,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | GitHub                       | `github.agent_api_hourly_cap`, `github.settings`                                                                                                                                                                                        |
 | Fleet                        | `fleet.autonomy_level`                                                                                                                                                                                                                  |
 | Hive restart                 | `hive.restart` (owner only; current image, no upgrade) |
+| Hive upgrade                 | `hive.upgrade` (owner only; Podman/Quadlet with the host bridge) |
 | Upgrade pause                | `upgrade.pause`, `upgrade.resume` (owner only; automatic upgrades of this hive) |
 | Skins                        | `skins.import`, `skins.delete`, `skins.select` (see [Skins](#skins)) |
 | Plans                        | `plan.propose`, `plan.approve`, `plan.reject`                                                                                                                                                                                           |
@@ -1291,7 +1292,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Let hive decide              | `decisions.delegate_settings`                                                                                                                                                                                                           |
 | Code scanning sweep          | `code_scanning.settings`                                                                                                                                                                                                                |
 | Review settings              | `review.settings`                                                                                                                                                                                                                       |
-| Scanner settings             | `scanner.settings` |
+| Scanner settings             | `scanner.settings`, `scanner.dedupe_findings` |
 | Session publishing           | `sessions.publish` |
 | PR notifications             | `pr_events_set` (owner only), `pr_prefs_set`, `pr_follow_set` (see [Operator PR notifications](#operator-pr-notifications)) |
 | Model effectiveness rank     | `dashboard.effective_models` |
@@ -1321,8 +1322,16 @@ Confirmation checks the deployment again, then calls the existing owner-only
 in that endpoint. Podman requires a host bridge helper with restart support;
 an older helper rejects the request. The reply acknowledges a request, not a
 completed restart, and the connection may close. Reconnect and check
-`version_read.startedAt` for a new process start before retrying. `hive.upgrade`
-is not exposed; the self-upgrade exclusion is unchanged.
+`version_read.startedAt` for a new process start before retrying.
+
+`hive.upgrade` takes no arguments and upgrades a Podman/Quadlet hive to the
+newest image of the release channel it already follows, through the owner-only
+`POST /api/self-upgrade` and the host bridge. It takes no image, version or
+channel. The preview shows the running and target commits and is refused when
+the hive is up to date, when the bridge is not installed, and on any other
+deployment. The reply acknowledges a request, not a completed upgrade:
+reconnect and read `version_read`, where `hash` is the running commit and
+`manualUpgrade.state` is `started`, `done` or `failed`.
 
 `upgrade.pause` takes `minutes` (1 to 10080, which is 7 days) and holds the
 hive's automatic upgrades for that long; `upgrade.resume` takes no arguments
@@ -1839,8 +1848,10 @@ only.
   the steps it otherwise takes itself (re-running cut-off CI, sending a pull
   request back to be rebased or to get CI green); turning it back on is named
   as widening.
-  The preview does not check that the GitHub App has Actions
-  write, which the re-runs need.
+  `ci_rerun_request_workflow` (on by default) lets the hive ask the
+  repository's `ci-rerun-request.yml` workflow for a re-run its App may not
+  make. The preview does not check that the GitHub App has Actions
+  write or that the repository has that workflow; the re-runs need one of them.
 - **Entries you do not name are kept.** The endpoint replaces each list and
   map it is sent, so the preview reads the current settings and sends the
   merged whole value. It shows every change before and after.
@@ -2051,6 +2062,13 @@ dashboard's Review Gate controls. It is owner only.
   cooldown or both lanes scaling one agent, come back unchanged.
 - The endpoint records a `config_scanner` audit entry naming you.
   This operation merges, approves and closes nothing itself.
+
+`scanner.dedupe_findings` turns `scanner.act_on_dedupe_findings` on or off
+through the same endpoint. Pass `{"enabled": true}` or `{"enabled": false}`;
+no other scanner setting is sent. Turning it on is disclosed as widening,
+because the [dedupe-action sweep](operator-reference/sweeps-and-operations.md#dedupe-action-sweep-dedupe_action)
+may then close duplicates it has verified. The change applies on the sweep's
+next pass, without a restart.
 
 `sessions.publish` turns `dashboard.sessions.publish` on or off through the
 same owner-only `PUT /api/config/dashboard` endpoint as Settings → Dashboard →
