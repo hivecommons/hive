@@ -969,6 +969,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 			// longer waits for a turn in the round-robin.
 			h.rotationRelayForget(target)
 			h.logPushedFix(target, msg)
+			h.recordPushedFix(target, msg)
 		}
 		if first == nil {
 			first = &msg
@@ -1919,6 +1920,32 @@ func (h *ContributeWSHub) recordFixTaskFinished(c *ContributorConnection, taskID
 		kv = append(kv, "duration_s", int(d))
 	}
 	h.auditRelay(c, agentaudit.AuditRelayFixTaskFinished, task, kv...)
+}
+
+// recordPushedFix records a fix task pushed to c outside a `ready` the way
+// the `ready` answer records one it ships: the relay_task_assigned audit row,
+// the connection's task count, the "picked up" activity row and the log line
+// (hivecommons/hive#27874).
+func (h *ContributeWSHub) recordPushedFix(c *ContributorConnection, msg WSMessage) {
+	if c == nil || c.profile == nil {
+		return
+	}
+	c.mu.Lock()
+	c.auditTasks++
+	role, cli, model := c.role, c.cliBackend, c.model
+	effort, effortSource, adv := c.reasoningEffort, c.reasoningEffortSource, c.advisor()
+	c.mu.Unlock()
+	h.auditRelay(c, agentaudit.AuditRelayTaskAssigned,
+		&WSTaskAssign{TaskID: msg.TaskID, Repo: msg.Repo, Number: msg.Number},
+		"generation", msg.TaskGen, "kind", msg.Kind, "mcp", false)
+	desc := assignDesc(msg.Kind, fmt.Sprintf("%s#%d", msg.Repo, msg.Number), msg.Title, msg.TaskID)
+	h.addActivity(c.profile.GitHubUsername, "picked up", role, cli, model, effort, effortSource, desc, adv)
+	h.logger.Info("[contribute-ws] task assigned",
+		"username", c.profile.GitHubUsername,
+		"task", msg.TaskID,
+		"repo", msg.Repo,
+		"number", msg.Number,
+	)
 }
 
 // activityFixAttemptFinished is the feed action for a fix-pr task the relay

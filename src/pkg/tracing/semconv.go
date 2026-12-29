@@ -38,6 +38,7 @@ const (
 	// generic HTTP views in any backend instead of a hive-only vocabulary.
 	AttrHTTPRequestMethod      = "http.request.method"
 	AttrURLPath                = "url.path"
+	AttrHTTPRoute              = "http.route"
 	AttrHTTPResponseStatusCode = "http.response.status_code"
 )
 
