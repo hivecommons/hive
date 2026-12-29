@@ -116,7 +116,13 @@ func (h *ContributeWSHub) askPROpenPermission(c *ContributorConnection, repo str
 		if l := h.claimsLedger(); l != nil {
 			claim, ok := l.Lookup(task.Repo, number)
 			if !ok {
-				claim, ok = h.regrantLapsedClaim(c, task)
+				var unknown bool
+				claim, ok, unknown = h.regrantLapsedClaim(c, task)
+				if unknown {
+					// Could not record the claim: that is not a lapsed claim
+					// (hivecommons/hive#28202). The worker may ask again.
+					return false, fmt.Sprintf("the hive could not check the claim on %s#%d just now; ask again shortly", task.Repo, number)
+				}
 			}
 			if !ok {
 				return false, fmt.Sprintf("no live hive claim on %s#%d: the claim has lapsed", task.Repo, number)
