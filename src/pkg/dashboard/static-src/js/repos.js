@@ -184,7 +184,7 @@
           ? `<div class="repo-lane-row"><span class="repo-lane-key">last left</span>${repoLanePRLink(repoUrl, l.last_exit.pr, '', changePath)}<div class="repo-lane-muted">${esc(l.last_exit.reason)}</div></div>`
           : '';
         const reasons = (l.reasons || []).length
-          ? `<details class="repo-lane-reasons"><summary>no-merge reasons (${l.reasons.length})</summary><ul>${l.reasons.map(x => `<li>${x.pr ? repoLanePRLink(repoUrl, x.pr, '', changePath) + ' ' : ''}${esc(x.reason)}</li>`).join('')}</ul></details>`
+          ? `<details class="repo-lane-reasons" data-keep="${esc('repo-lane:' + repoUrl + '|' + l.branch)}"><summary>no-merge reasons (${l.reasons.length})</summary><ul>${l.reasons.map(x => `<li>${x.pr ? repoLanePRLink(repoUrl, x.pr, '', changePath) + ' ' : ''}${esc(x.reason)}</li>`).join('')}</ul></details>`
           : '';
         const reco = l.recommend_up_to_date_rule && l.recommendation ? `<div class="repo-lane-reco">⚠ ${esc(l.recommendation)}</div>` : '';
         return `<div class="repo-lane"><div class="repo-lane-row"><span class="repo-lane-key">branch</span><code>${esc(l.branch)}</code> ${enf}</div>${front}${waiting}${last}${reasons}${reco}</div>`;
@@ -1243,7 +1243,7 @@
           ? `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(tip)}">${esc(ref)}</a>`
           : `<span class="${cls}" title="${esc(tip)}">${esc(ref)}</span>`;
       }).join('');
-      return `<details class="cp-dependents${hiddenClass || ''}"><summary>${esc('PRs on this issue: ' + parts.join(', '))}</summary>${links}</details>`;
+      return `<details class="cp-dependents${hiddenClass || ''}" data-keep="${esc('issue-prs:' + home + '#' + issue.number)}"><summary>${esc('PRs on this issue: ' + parts.join(', '))}</summary>${links}</details>`;
     }
 
     // Issues GitHub reports the PR will close (closingIssuesReferences), as

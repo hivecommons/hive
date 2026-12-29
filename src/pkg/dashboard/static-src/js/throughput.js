@@ -202,6 +202,37 @@
       } catch (e) { /* transient — leave last render in place */ }
     }
 
+    // Pure: what it costs when open pull requests change the same files,
+    // measured on the merged ones: the ones that overlapped another open pull
+    // request against the rest (/api/stage-tracker, head_overlap.repos[]).
+    function prtOverlapHtml(data, repoFilter) {
+      const want = String(repoFilter || '').toLowerCase();
+      const number = x => String(Math.round((Number(x) || 0) * 10) / 10);
+      const side = (o, lead) => {
+        const merged = Number((o || {}).merged) || 0;
+        if (!merged) return '';
+        const rebases = Number(o.sibling_rebases) || 0;
+        return `${lead}: ${merged}${merged === 1 ? ' PR' : ' PRs'} · ${number(o.heads_per_pr)} heads per PR · ${rebases}${rebases === 1 ? ' sibling rebase' : ' sibling rebases'} · ${number(o.minutes_first_head_to_merge)} min from first head to merge`;
+      };
+      const lines = (((data || {}).head_overlap || {}).repos || []).map(r => {
+        const name = String((r || {}).repo || ''), low = name.toLowerCase();
+        if (want && low !== want && !low.endsWith('/' + want)) return '';
+        const text = r ? [side(r.merged_in_train, 'overlapping'), side(r.merged_solo, 'solo')].filter(Boolean).join(' — ') : '';
+        return text ? `<div class="prt-sla-window">${esc(name)} · ${esc(text)}</div>` : '';
+      }).join('');
+      if (!lines) return '';
+      const tip = 'A measurement of merged pull requests, kept for 14 days. Overlapping: it changed the same code as another open pull request. A head is one pushed commit the hive saw; a sibling rebase is a new head after a pull request changing the same lines merged.';
+      return `<div class="prt-sla-head" title="${esc(tip)}"><strong>Measured: overlapping and solo pull requests</strong></div>${lines}`;
+    }
+    // Every stage-tracker answer and a change of the section's Repo draw it.
+    function prtOverlapSync(data) {
+      const el = document.getElementById('pr-overlap-measure');
+      if (!el) return;
+      const html = prtOverlapHtml(data, prtRepo);
+      el.hidden = !html;
+      setIfChanged(el, html);
+    }
+
     function setPRThroughputHours(hours) {
       const h = Number(hours);
       prtHours = PRT_WINDOWS.some(([v]) => v === h) ? h : 24;
@@ -211,6 +242,7 @@
     function setPRThroughputRepo(repo) {
       prtRepo = String(repo || '').trim();
       try { prtRepo ? localStorage.setItem(PRT_REPO_STORAGE_KEY, prtRepo) : localStorage.removeItem(PRT_REPO_STORAGE_KEY); } catch {}
+      if (typeof _stageTracker !== 'undefined') prtOverlapSync(_stageTracker);
       if (prtLast) renderPRThroughput(prtLast);
       return fetchPRThroughput();
     }

@@ -224,7 +224,7 @@ test('merge-gate claim decisions wrap the complete gate caption and use only the
   assert.match(dialog, /role="dialog"/);
   assert.match(dialog, /data-ham-act="decide:direction"/);
   assert.match(dialog, /data-ham-more="1"/);
-  const details = dialog.match(/<details class="ham-decision-details"><summary>Details<\/summary>([^]*?)<\/details>/)[1];
+  const details = dialog.match(/<details class="ham-decision-details"[^>]*><summary>Details<\/summary>([^]*?)<\/details>/)[1];
   for (const full of [gate.word, gate.detail, item.reason, item.decision_needed.blocker, 'head head']) assert.ok(details.includes(full), full + ' is keyboard-accessible without a second popup');
   const css = fs.readFileSync(path.join(__dirname, 'static-src/css/tracker.css'), 'utf8');
   assert.match(css, /\.ham-chevron-copy > \.ham-decision-trigger \{[^}]*-webkit-line-clamp: var\(--ham-chevron-text-lines\);[^}]*white-space: normal; overflow-wrap: anywhere;/);

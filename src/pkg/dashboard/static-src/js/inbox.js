@@ -1019,6 +1019,7 @@
       const items = data.items || [];
       const unprocessed = Number(data.unprocessed) || 0;
       if (badge) setSidebarCountBadge(badge, unprocessed, unprocessed + ' unprocessed');
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('inbox-section', 'inbox', renderInbox)) return;
       setSectionSummary('inbox-section', unprocessed + ' to triage · ' + items.length + ' total');
       const owner = viewerIsOwner();
       const settings = data.settings || {};

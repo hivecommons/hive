@@ -195,6 +195,9 @@ function sectionSizeMigrateLegacy() {
   // One section full screen: nothing to size.
   if (window.HIVE_KIOSK || window.HIVE_POPOUT || window.HIVE_DISPLAY || window.HIVE_READER) return;
   var root = document.documentElement;
+  // One section at a time (js/one-section-boot.js): the section is still the
+  // scroll box, but it fills the window. No heights to set, no boxes to hold.
+  if (typeof oneSectionOn === 'function' && oneSectionOn()) { root.classList.add(SECTION_SIZED_CLASS); return; }
   root.classList.add(SECTION_SIZED_CLASS, SECTION_BOOTING_CLASS);
   sectionSizeMigrateLegacy();
   sectionSizeStyleEl(SECTION_SIZE_STYLE_ID).textContent = sectionSizeCSS(sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY)));

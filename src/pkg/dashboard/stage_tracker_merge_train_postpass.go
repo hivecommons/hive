@@ -32,7 +32,8 @@ func stageTrackerMergeTrainFrontGate(front *StageTrackerItem, size int, files []
 // the PRs ahead of it. Members are matched on repo and base. A member
 // under repair (stageTrackerTrainUnderRepair) leaves the train first —
 // the front included — as does one short of the merge queue
-// (stageTrackerBelowMergeQueue, which keeps an overlap hint instead);
+// (stageTrackerBelowMergeQueue) or whose checks still run
+// (stageTrackerChecksRunning), which keep an overlap hint instead;
 // the rest close ranks (size, place, front and ahead recomputed), and a
 // train left with one member is no train at all: no header, no ordinal
 // (hivecommons/hive#15405 led a header as "1st: #15405" while its own
@@ -101,7 +102,7 @@ func stageTrackerMergeTrainPostPass(items []StageTrackerItem, opts mergeTrainQue
 					stageTrackerLeaveMergeTrain(it, "checks-failing")
 					continue
 				}
-				if stageTrackerBelowMergeQueue(it.Stage) {
+				if stageTrackerBelowMergeQueue(it.Stage) || stageTrackerChecksRunning(it) {
 					stageTrackerLeaveMergeTrainBelowQueue(it, sample.Front, roster(it.Number))
 					continue
 				}
@@ -117,7 +118,7 @@ func stageTrackerMergeTrainPostPass(items []StageTrackerItem, opts mergeTrainQue
 			} else if front.ciRed {
 				front.LeftTrain = &StageTrackerLeftTrain{Why: "checks-failing", Note: stageTrackerLeftTrainNote, trainID: sample.ID, position: 1}
 				frontLeft = true
-			} else if stageTrackerBelowMergeQueue(front.Stage) {
+			} else if stageTrackerBelowMergeQueue(front.Stage) || stageTrackerChecksRunning(front) {
 				front.Overlap = stageTrackerOverlapHint(front.Number, sample.Front, roster(front.Number), sample.OverlapFiles)
 				front.Overlap.trainID, front.Overlap.position = sample.ID, 1
 				frontLeft = true
@@ -381,7 +382,7 @@ func stageTrackerKeepSeatWordsOrLeave(it *StageTrackerItem, items []StageTracker
 			}
 		}
 	}
-	if front == nil || !stageTrackerBelowMergeQueue(front.Stage) || front.ciRed || stageTrackerTrainUnderRepair(front.Stage, front.Reason) != "" {
+	if front == nil || !(stageTrackerBelowMergeQueue(front.Stage) || stageTrackerChecksRunning(front)) || front.ciRed || stageTrackerTrainUnderRepair(front.Stage, front.Reason) != "" {
 		stageTrackerLeaveMergeTrain(it, "")
 		return
 	}

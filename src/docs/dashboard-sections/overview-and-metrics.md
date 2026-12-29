@@ -279,6 +279,7 @@ How many pull requests were opened, merged and closed over a chosen time window,
 - **Time to merge** shows the middle value and the slowest 10% of merges.
 - **Hive vs human** is Hive's share of the work, leaving out work with no known author.
 - The default window is 24 hours. You can choose from 1 hour up to all time, and filter by repository.
+- **Measured: overlapping and solo pull requests** compares the pull requests merged in the last 14 days that changed the same code as another open one with the rest: pushed commits (heads) per pull request, sibling rebases (new heads after one changing the same lines merged), and minutes from the first head to the merge. It follows the repository filter, not the window.
 
 **What it is good for.** Watch it over a week. If merged stays well below opened, work is piling up in review.
 

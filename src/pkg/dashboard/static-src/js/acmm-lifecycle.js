@@ -116,7 +116,7 @@
         // The raw signals are the evidence behind the numbers, not advice:
         // folded away so the card reads as why / how to help / where to start.
         const sigs = Array.isArray(r.signals) ? r.signals : [];
-        const sigHtml = sigs.length ? `<details class="hive-advice-signals"><summary>Numbers behind this</summary>${sigs.map((s) => `${escapeHtml(s.name || '')}=${escapeHtml(s.value || '')}`).join(', ')}</details>` : '';
+        const sigHtml = sigs.length ? `<details class="hive-advice-signals" data-keep="${escapeHtml('advice:signals:' + (r.id || r.title || i))}"><summary>Numbers behind this</summary>${sigs.map((s) => `${escapeHtml(s.name || '')}=${escapeHtml(s.value || '')}`).join(', ')}</details>` : '';
         const why = Array.isArray(r.why) ? r.why : [];
         const whyHtml = why.length ? `<div class="hive-advice-sub">Why they wait</div><ul class="hive-advice-why">${why.map((w) => `<li>${escapeHtml(w)}</li>`).join('')}</ul>` : '';
         const helpHtml = r.help ? `<div class="hive-advice-help"><strong>How to help:</strong> ${escapeHtml(r.help)}.</div>` : '';
@@ -144,7 +144,7 @@
       };
       const bandRows = bands.map((b) => `<dt><span class="${escapeHtml(bandPillClass(b))}">${escapeHtml(b.label || b.key || '')}</span></dt><dd>${escapeHtml(b.rule || '')}</dd>`).join('');
       const bandOpen = bands.length > 2 ? '' : ' open';
-      const bandHtml = bands.length ? `<details class="hive-advice-bands"${bandOpen}><summary><span class="hive-advice-band-title">Band definitions</span><span class="hive-advice-band-toggle" aria-hidden="true"></span></summary><dl class="hive-advice-band-list">${bandRows}</dl></details>` : '';
+      const bandHtml = bands.length ? `<details class="hive-advice-bands" data-keep="advice:bands"${bandOpen}><summary><span class="hive-advice-band-title">Band definitions</span><span class="hive-advice-band-toggle" aria-hidden="true"></span></summary><dl class="hive-advice-band-list">${bandRows}</dl></details>` : '';
       section.style.display = '';
       card.innerHTML = `<div class="reco-level-flow"><span class="reco-badge raise">owner advice</span><span class="reco-rationale hive-advice-review">${review}</span></div>${countsHtml}<ul class="reco-checklist">${items}</ul>${bandHtml}`;
       applySectionCollapse('hive-advice-section');
