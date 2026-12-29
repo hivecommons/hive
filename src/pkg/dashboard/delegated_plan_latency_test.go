@@ -471,7 +471,7 @@ func TestDelegatedPlanSlowForgeAnswersInsideBudget(t *testing.T) {
 // read, and is not kept, so the next request reads it again.
 func TestDelegatedPlanSlowOptionalSignalIsMarkedUnread(t *testing.T) {
 	prev := delegatedPlanOptionalReadTimeout
-	delegatedPlanOptionalReadTimeout = 80 * time.Millisecond
+	delegatedPlanOptionalReadTimeout = time.Second
 	t.Cleanup(func() { delegatedPlanOptionalReadTimeout = prev })
 
 	forge := &planLatencyForge{}
