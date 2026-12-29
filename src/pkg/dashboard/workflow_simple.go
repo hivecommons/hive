@@ -97,7 +97,7 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 	if !needsFix && !inRework && !finishDraft {
 		return skip
 	}
-	if it.OnHold || slices.Contains(it.Modifiers, modHold) {
+	if (it.OnHold || slices.Contains(it.Modifiers, modHold)) && !stageTrackerLevelGateOnly(it) {
 		return authorOwnedLaneVerdict{withheldReason: contributorAdmissionReasonHeld, detail: simpleHeldHold}
 	}
 	// A live holder is on the same job the row would be offered for.

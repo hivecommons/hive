@@ -264,6 +264,49 @@ func stageTrackerPersonHold(it StageTrackerItem) bool {
 	return personHoldLabel(it.Labels, it.hiveID) || !slices.ContainsFunc(it.Labels, ghpkg.IsHiveGateLabel)
 }
 
+// stageTrackerHeldAside reports a row the hive leaves alone: an issue under any
+// hold, a pull request under a person's. A gate label of the hive's own on a
+// pull request is a question, and the row asks it.
+func stageTrackerHeldAside(it StageTrackerItem) bool {
+	if it.Kind == "pr" {
+		return stageTrackerPersonHold(it)
+	}
+	return stageTrackerOnHold(it) || it.Hold != nil
+}
+
+// stageTrackerLevelGateOnly reports a pull request held by nothing but the
+// hive's ready-for-review label. That label stops the merge, not the work a
+// review asks for.
+func stageTrackerLevelGateOnly(it StageTrackerItem) bool {
+	return it.Kind == "pr" && stageTrackerOnHold(it) && !stageTrackerPersonHold(it) && !slices.ContainsFunc(it.Labels, func(l string) bool {
+		_, level := stageTrackerGateLabel([]string{l})
+		return ghpkg.IsHiveGateLabel(l) && !level
+	})
+}
+
+const (
+	gateAskReview   = "Waits for a maintainer's review. Anyone with write access may release it to merge."
+	gateAskQuestion = "Waits for an answer to the hive's comment. Anyone with write access may release it."
+)
+
+// stageTrackerApplyGateAsk makes a finished pull request that only a gate label
+// holds ask for the one thing left: somebody looks at it and takes the label
+// off. Approving would not, so the button is Release.
+func stageTrackerApplyGateAsk(it StageTrackerItem, review StageTrackerActivity, out *StageTrackerSimple) {
+	out.Answer = gateAskReview
+	if !stageTrackerLevelGateOnly(it) {
+		out.Answer = gateAskQuestion
+	}
+	label, _ := stageTrackerGateLabel(it.Labels)
+	out.NeedsDecision, out.NoDelegate, out.gateAsk = true, true, true
+	out.Stage, out.Fact, out.Approve = simpleStageReview, "", ""
+	if review.State == reviewStateApproved {
+		out.Fact = simpleFactPassed
+	}
+	out.Why = out.Answer + " Label: " + label
+	out.Actions = []StageTrackerSimpleAction{{decisionActionRelease, "Release"}}
+}
+
 // personHoldLabel reports a hold among labels that is not one of the hive's
 // own gate labels: holdLabels' vocabulary, less the questions.
 func personHoldLabel(labels []string, hiveID string) bool {

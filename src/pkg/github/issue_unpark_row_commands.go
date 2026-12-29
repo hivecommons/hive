@@ -53,6 +53,7 @@ func (c *Client) holdIssueByCommand(ctx context.Context, displayRepo, owner, rep
 	}
 	notifyItemRefresh(owner+"/"+repo, number, issue.IsPullRequest())
 	result.Replies++
+	result.Held = append(result.Held, IssueUnparkEvent{Repo: owner + "/" + repo, Number: number, Actor: actor, Decision: command.Decision})
 	if c.logger != nil {
 		c.logger.Info("item held by maintainer command",
 			"repo", displayRepo, "item", number, "actor", actor, "label", label, "note", command.Decision)

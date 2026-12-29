@@ -639,6 +639,7 @@ repo *and* be in the hive's trusted-merger set (the bar a human approval
 already meets). `/hive decision <text>` on a PR the hive did **not** open, or
 `/hive approve` / `/hive help` on any PR, gets one reply naming the review-side
 equivalents instead of silence; the hive never pushes to a PR it did not open.
+A PR stamped `author/clanker`, or unstamped and opened by a login that runs a registered relay, is different: the direction is recorded and goes back to its author's own hive, as with **Send back with a note** on the dashboard.
 A `/hive decision approve`, alone or with a reason after it, on such a PR is
 recorded as the approval for the current head, as the dashboard's approval
 is, and answers its `requires_human` question: on the owner's own PR GitHub

@@ -425,7 +425,8 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   If the same claim is still there after half an hour the hover says *Release was recorded but the claim came back.*
 - **On hold and blocked say so in the chevron**, in place of the column's own fact at any column while the row is current: *Open · hold*, *Review · hold*, *Open · blocked*.
   The same goes for the Detailed row, with one exception: a parent blocked on its own open child issues reads *Actionable · blocked* in the Simple view, while the Detailed row keeps `Tracking · 3/4` ([#27312](https://github.com/hivecommons/hive/issues/27312)).
-  A held row's hover says who parked it and when (*On hold since Dec 20, 2026 by ann.*).
+  A held row's hover says who parked it, when, and the reason given with `/hive hold` (*On hold since Dec 20, 2026 by ann: the counts are read first.*).
+  A pull request held only by a label of the hive's own (`ready-for-review`, `decision-needed`) is not *On hold*: it asks, with what it waits for and a **Release** button for anyone with write access, and `ready-for-review` does not keep workers off the fixes its review asks for ([#28341](https://github.com/hivecommons/hive/issues/28341)).
   A blocked row says why in one plain sentence, in the hover and beside its marker: *Waiting for #194 to be done.*, *Waiting for #335, then #336.*, *Waiting until 5 Feb 2027.*, *Waiting for you: create the self-signed certificate.*
   **Let hive decide** answers with the same sentence while the block stands.
   *Blocked, and nobody recorded why.*

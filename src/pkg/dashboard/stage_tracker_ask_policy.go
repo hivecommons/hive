@@ -182,6 +182,14 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			it.Simple.Surface = &surface
 			continue
 		}
+		if it.Simple.gateAsk {
+			// The rule asks nothing about a head that is ready; the label on
+			// GitHub still stops the merge until a person takes it off.
+			parked, surface := askpolicy.Outcome{State: askpolicy.StateParked}, askpolicy.RowActions(askpolicy.KindPR, true)
+			outcomes[i], it.Simple.Surface = &parked, &surface
+			it.Simple.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateParked), Line: it.Simple.Answer}
+			continue
+		}
 		o := *outcomes[i]
 		// An issue whose row shows its pull request's state reads that pull
 		// request's answer, unless the state is the issue's own.
@@ -379,7 +387,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	// A person's hold. A park label the hive wrote beside its stuck or
 	// hand-off record is not one: the record says whose it is.
-	f.Held = stageTrackerOnHold(it) || it.Hold != nil || (row != nil && row.Marker == simpleMarkerHold)
+	f.Held = stageTrackerHeldAside(it) || (row != nil && row.Marker == simpleMarkerHold)
 	if it.rerunRefused {
 		f.OwnerOnlyStep = rerunRefusedStep
 	}
@@ -555,7 +563,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		f.WorkflowRunNeedsApproval, f.WorkflowRunIsPersons = held.Asks, held.Asks
 	}
 	if gateRecord && parkLabel {
-		f.Held = stageTrackerOnHold(it) || it.Hold != nil
+		f.Held = stageTrackerHeldAside(it)
 	}
 	if !f.Untrusted() && f.MergeKind == "" && everyReviewerApproved(review) {
 		// Nobody is asked about it, so nothing waits for the hive's own
@@ -760,7 +768,7 @@ func stageTrackerParkIsHandOff(it StageTrackerItem) bool {
 // a park label the rule only reads as one: a row that asks under such a label
 // has a question, and nobody asked for it to be left alone.
 func stageTrackerPersonHeld(it StageTrackerItem) bool {
-	return stageTrackerOnHold(it) || it.Hold != nil || it.Simple != nil && it.Simple.Marker == simpleMarkerHold
+	return stageTrackerHeldAside(it) || it.Simple != nil && it.Simple.Marker == simpleMarkerHold
 }
 
 // stageTrackerParkedLine says why a row still asks though the rule does not:

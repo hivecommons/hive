@@ -389,6 +389,15 @@ func (c *Client) prAuthorKind(labels []string) authorkind.Kind {
 	return authorkind.FromLabels(labels, names)
 }
 
+// prOpenedByClanker reports a pull request whose author's own hive takes a
+// direction: stamped author/clanker, or not stamped at all and opened by a login
+// that runs a registered relay, as the dashboard's row reads it. An author/human
+// stamp outranks the registry.
+func (c *Client) prOpenedByClanker(labels []string, author string) bool {
+	kind := c.prAuthorKind(labels)
+	return kind == authorkind.Clanker || kind == authorkind.Unknown && c.IsRelayContributorLogin(author)
+}
+
 func (c *Client) openPullRequestDecisionTarget(ctx context.Context, owner, name string, number int) (prDecisionTarget, error) {
 	pr, resp, err := c.client.PullRequests.Get(ctx, owner, name, number)
 	if err != nil {
@@ -412,7 +421,7 @@ func (c *Client) openPullRequestDecisionTarget(ctx context.Context, owner, name 
 		// Require the repository's classification stamp here. PR-body
 		// markers are author-controlled hints for the sweep, not sufficient
 		// evidence to accept a dashboard direction on a person's PR.
-		t.clanker = kind == authorkind.Clanker
+		t.clanker = c.prOpenedByClanker(t.labels, t.author)
 		t.adoptedInPlace = t.clanker && c.hiveOwnsAdoptedBranch(ctx, owner, name, number, t.head, pr)
 	}
 	return t, nil

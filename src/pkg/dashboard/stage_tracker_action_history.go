@@ -84,7 +84,7 @@ var actionHistoryLabels = map[string]actionHistoryWords{
 
 // actionHistoryTypedNote lists the actions whose stored note is text a
 // person typed for the item; other notes name the button they pressed.
-var actionHistoryTypedNote = []string{operatorActionGiveDirection, operatorActionMarkNeedsHuman, operatorActionReleaseClaim}
+var actionHistoryTypedNote = []string{operatorActionGiveDirection, operatorActionMarkNeedsHuman, operatorActionReleaseClaim, operatorActionHold}
 
 // actionHistoryKeptVerdicts are the verdicts that change nothing and leave the
 // step to a person.
@@ -296,4 +296,16 @@ func (s *Server) recordClaimRelease(c claims.Claim, repo string, number int, by,
 		s.logger.Warn("operator action ledger write failed", "path", operatorActionsPath, "error", err)
 	}
 	s.invalidateStageTrackerCache()
+}
+
+// RecordHeldByCommand remembers a `/hive hold` comment, so the row says who held
+// the item and why, as it does for a hold set on the dashboard.
+func (s *Server) RecordHeldByCommand(repo string, number int, actor, note string) {
+	if s == nil {
+		return
+	}
+	a := OperatorAction{Action: operatorActionHold, Actor: actor, ActorKind: actorKindHuman, At: time.Now(), Note: note, Outcome: operatorActionOutcomeApplied, Detail: "/hive hold"}
+	if err := s.operatorActions().Record(repo, number, a); err != nil && s.logger != nil {
+		s.logger.Warn("operator action ledger write failed", "path", operatorActionsPath, "error", err)
+	}
 }
