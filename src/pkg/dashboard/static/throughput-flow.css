@@ -1,0 +1,72 @@
+/* Throughput flow diagram (hivecommons/hive#28087) — the styles the
+   Throughput section loads with /throughput-flow.js when it first comes
+   into view. Colours, type and spacing come from the page's --chart-*,
+   --fs-* and --sp-* tokens, so every skin retints the diagram in light
+   and dark without this file knowing a skin exists. */
+
+.tpf-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+.tpf-head strong { font-size: var(--fs-sm); }
+.tpf-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-left: auto;
+}
+
+.tpf-caption { color: var(--text-muted); font-size: var(--fs-2xs); margin-bottom: var(--sp-2); }
+.tpf-coverage {
+  color: var(--text-muted);
+  font-size: var(--fs-2xs);
+  margin-bottom: var(--sp-3);
+  padding: var(--sp-1) var(--sp-3);
+  border-left: var(--line-width) solid var(--line-subtle);
+}
+.tpf-coverage-partial {
+  color: var(--status-warn);
+  border-left-color: var(--status-warn);
+}
+.tpf-empty { color: var(--text-muted); font-size: var(--fs-xs); padding: var(--sp-4) 0; }
+
+.tpf-diagram { margin-bottom: var(--sp-3); }
+.tpf-svg { display: block; max-width: 100%; overflow: visible; }
+.tpf-ribbon { fill-opacity: 0.45; }
+.tpf-band { fill-opacity: 0.9; }
+.tpf-band-label { fill: var(--chart-axis); font-size: var(--fs-2xs); }
+.tpf-band-count { fill: var(--text); font-size: var(--fs-2xs); font-weight: var(--fw-semibold); }
+/* The middle column's labels sit over the ribbons they name, haloed by
+   the card background so they stay readable in every skin. */
+.tpf-middle-label {
+  font-weight: var(--fw-semibold);
+  paint-order: stroke;
+  stroke: var(--card-bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+/* The narrow fallback: below 48rem the diagram hides and the ranked bar
+   list takes over; both carry the same numbers, and the table below
+   either carries them too. */
+.tpf-bars { display: none; margin-bottom: var(--sp-3); }
+.tpf-bars-svg { display: block; max-width: 100%; overflow: visible; }
+@media (max-width: 48rem) {
+  .tpf-diagram { display: none; }
+  .tpf-bars { display: block; }
+}
+
+.tpf-data { color: var(--text-muted); font-size: var(--fs-2xs); }
+.tpf-data summary { cursor: pointer; user-select: none; }
+.tpf-table { border-collapse: collapse; margin-top: var(--sp-2); }
+.tpf-table th, .tpf-table td {
+  padding: var(--sp-1) var(--sp-3);
+  border: var(--line-width) solid var(--line-subtle);
+  text-align: right;
+}
+.tpf-table th { color: var(--text); font-weight: var(--fw-semibold); }
+.tpf-table tbody th, .tpf-table thead th:first-child { text-align: left; }

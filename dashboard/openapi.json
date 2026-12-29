@@ -41807,6 +41807,101 @@
         }
       }
     },
+    "/api/throughput-flow": {
+      "get": {
+        "tags": [
+          "History"
+        ],
+        "summary": "Get the Throughput flow diagram",
+        "description": "The income-statement view of one cohort — every issue opened in the window (24 hours, 7 days or 30 days) — traced to where the work came from and where it went. Sources come from the issue-activity rollup's author kind (no second classifier), the merged outcome from the merged ledger's PR-to-issue nesting, and the current stage and wait of still-open issues from the Activity monitor's rows. Answers are cached per (hours, repo) for five minutes.",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Cohort window in hours; default 24, capped at 720 (30 days). The cohort is every issue opened at or after window_start."
+          },
+          {
+            "name": "repo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional exact owner/name repository filter."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ThroughputFlow DTO",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "hours": {
+                      "type": "integer",
+                      "description": "Window actually applied after clamping."
+                    },
+                    "window_start": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When the cohort window opens: the cohort is every issue opened at or after it."
+                    },
+                    "repo": {
+                      "type": "string",
+                      "description": "Exact repository filter applied; omitted for all repos."
+                    },
+                    "cohort": {
+                      "type": "integer",
+                      "description": "Issues opened in the window — the total every column of the diagram sums to."
+                    },
+                    "coverage": {
+                      "type": "object",
+                      "properties": {
+                        "complete": {
+                          "type": "boolean",
+                          "description": "True when the issue record covers the whole window."
+                        },
+                        "since": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "Earliest instant the issue record covers completely."
+                        },
+                        "note": {
+                          "type": "string",
+                          "description": "One-sentence caption: what a partial window means, or that the record covers it all."
+                        }
+                      }
+                    },
+                    "outcome": {
+                      "type": "object",
+                      "description": "The 'Where the work went' view: sources, outcomes and source-to-outcome edges."
+                    },
+                    "stage": {
+                      "type": "object",
+                      "description": "The 'By stage' view: stages, fates and stage-to-fate edges."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "hours must be a positive integer, or repo must be owner/name"
+          }
+        }
+      }
+    },
+
     "/api/buzzsaw/panel": {
       "get": {
         "tags": [

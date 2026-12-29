@@ -318,6 +318,11 @@ type Server struct {
 	// "Merged" chip (merged_ledger.go); built lazily by mergedLedger.
 	merged     *MergedLedger
 	mergedOnce sync.Once
+	// throughputFlowCache memoises /api/throughput-flow answers per
+	// (hours, repo) for throughputFlowCacheTTL
+	// (api_throughput_flow.go); guarded by throughputFlowCacheMu.
+	throughputFlowCacheMu sync.Mutex
+	throughputFlowCache   map[string]throughputFlowCacheEntry
 	// clanker is the clanker MTTR / rework ledger (clanker_resolution.go,
 	// hivecommons/hive#20604); built lazily by clankerLedger.
 	clanker     *clankerLedger

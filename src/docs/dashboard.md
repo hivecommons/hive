@@ -556,6 +556,24 @@ the historical `/api/pr-throughput` path and `pr-throughput-*` element IDs for
 compatibility, and reports opened, observed merged, and observed
 closed-without-merging terminal states.
 
+Below the counts sits the flow diagram (`throughput-flow-card`,
+hivecommons/hive#28087): an income-statement view of one cohort — every issue
+opened in a chosen window (24 hours, 7 days or 30 days) — read from
+`GET /api/throughput-flow`. "Where the work went" draws one band per source on
+the left (people, agents, other automation — the issue rollup's author kind),
+the cohort total in the middle, and one band per outcome on the right (merged,
+closed without a merge, still open); "By stage" draws the same items through
+Open, Claimed, PR in progress, CI, Review, Merge queue, Merged and Closed,
+with what stopped or waits at each stage leaving there (waiting on a person,
+held, moving, not on the board). Every column sums to the cohort: each issue
+is in exactly one band per column, and a test asserts it. The diagram is
+hand-drawn SVG styled by the `--chart-*` tokens (no charting library); its
+drawing code and styles are separate page assets (`/throughput-flow.js`,
+`/throughput-flow.css`) injected only when the section first comes into view,
+so the first page does not grow by them. A ranked bar list takes over below
+48rem, a "Show data" table carries the same numbers, and the PNG export
+carries counts and category names only.
+
 Actor attribution splits created, reviewed, and merged/closed activity into
 precise buckets:
 

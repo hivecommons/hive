@@ -268,3 +268,51 @@
     window.setPRThroughputTrendView = setPRThroughputTrendView;
     window.exportPRThroughputCSV = exportPRThroughputCSV;
 
+    // ── Throughput flow diagram (hivecommons/hive#28087) ─────────────────
+    // An income-statement view of one cohort — every issue opened in the
+    // window — showing where the work came from and where it went. The
+    // drawing code and its styles are a separate page asset
+    // (/throughput-flow.js, /throughput-flow.css) injected only when the
+    // Throughput section first comes into view, so the first page does not
+    // grow by them. Until then the card stays empty and costs nothing.
+    const THROUGHPUT_FLOW_SCRIPT = '/throughput-flow.js';
+    const THROUGHPUT_FLOW_STYLE = '/throughput-flow.css';
+    let _tpFlowLoading = false;
+    let _tpFlowObserver = null;
+    // Pure: whether the chart asset still has to be fetched.
+    function throughputFlowNeedsLoad() { return typeof window.renderThroughputFlow !== 'function'; }
+    function throughputFlowLoad() {
+      if (_tpFlowLoading || !throughputFlowNeedsLoad()) return;
+      _tpFlowLoading = true;
+      const style = document.createElement('link');
+      style.rel = 'stylesheet';
+      style.href = THROUGHPUT_FLOW_STYLE;
+      document.head.appendChild(style);
+      const script = document.createElement('script');
+      script.src = THROUGHPUT_FLOW_SCRIPT;
+      script.addEventListener('load', () => { if (typeof window.renderThroughputFlow === 'function') window.renderThroughputFlow(); });
+      script.addEventListener('error', () => { _tpFlowLoading = false; });
+      document.head.appendChild(script);
+    }
+    // throughputFlowMaybeLoad starts the load when the section is (or comes
+    // into) view: an IntersectionObserver when the browser has one, so a
+    // reader who never opens Throughput never downloads the chart. Falls
+    // back to loading on the first render when the observer is missing.
+    function throughputFlowMaybeLoad() {
+      if (!throughputFlowNeedsLoad() || _tpFlowLoading || _tpFlowObserver) return;
+      const section = document.getElementById('pr-throughput-section');
+      if (!section) return;
+      if (!('IntersectionObserver' in window)) { throughputFlowLoad(); return; }
+      _tpFlowObserver = new IntersectionObserver(entries => {
+        if (entries.some(e => e.isIntersecting)) {
+          _tpFlowObserver.disconnect();
+          _tpFlowObserver = null;
+          throughputFlowLoad();
+        }
+      }, { rootMargin: '120px' });
+      _tpFlowObserver.observe(section);
+    }
+    // getPRThroughputRepo lets the lazily-loaded chart follow the section's
+    // Repo filter without the main script's closure leaking to window.
+    window.getPRThroughputRepo = function () { return prtRepo; };
+

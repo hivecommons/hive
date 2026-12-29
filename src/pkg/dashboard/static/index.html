@@ -12447,6 +12447,7 @@ function sectionSizeMigrateLegacy() {
     <h2 class="section-label section-header-toggle mb-4" data-action="toggleSection" data-arg0="pr-throughput-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Throughput section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 📈 Throughput <span class="dash-card-subtitle">pull/merge requests across tracked forges</span></h2>
     <div class="section-body">
       <div id="pr-throughput-card" class="prt-card advisory-subsection-card"></div>
+      <div id="throughput-flow-card" class="prt-card advisory-subsection-card" data-throughput-flow aria-live="polite"></div>
       <div id="pr-overlap-measure" class="prt-card advisory-subsection-card" hidden></div>
       <div id="evidence-card" class="prt-card advisory-subsection-card evidence-card" aria-live="polite" aria-busy="true"><div class="ev-status ev-status-loading" role="status"><span class="ev-spinner" aria-hidden="true"></span>Loading evidence…</div></div>
       <div id="buzzsaw-card" class="prt-card advisory-subsection-card" aria-live="polite"></div>
@@ -62966,6 +62967,11 @@ function burnAreaChart() {
           ${prtHiveHumanTile(dto)}
         </div>${metricsHtml}${renderThroughputSLA()}<div class="prt-attribution">${prtActorMatrix(dto)}${prtActorTrend(dto)}</div>${pathsHtml}${breakdowns ? `<div class="prt-breakdowns">${breakdowns}</div>` : ''}`;
       applySectionCollapse('pr-throughput-section');
+      // The flow diagram's asset loads once the section is in view, and a
+      // loaded chart re-reads its answer when the card re-renders (a new
+      // window or repo selection), so the two cards never disagree.
+      throughputFlowMaybeLoad();
+      if (typeof window.refreshThroughputFlow === 'function') window.refreshThroughputFlow();
     }
 
     // ── Delivery SLA (Throughput) ─────────────────────────────────────────────
@@ -63237,6 +63243,54 @@ function burnAreaChart() {
     window.setPRThroughputRole = setPRThroughputRole;
     window.setPRThroughputTrendView = setPRThroughputTrendView;
     window.exportPRThroughputCSV = exportPRThroughputCSV;
+
+    // ── Throughput flow diagram (hivecommons/hive#28087) ─────────────────
+    // An income-statement view of one cohort — every issue opened in the
+    // window — showing where the work came from and where it went. The
+    // drawing code and its styles are a separate page asset
+    // (/throughput-flow.js, /throughput-flow.css) injected only when the
+    // Throughput section first comes into view, so the first page does not
+    // grow by them. Until then the card stays empty and costs nothing.
+    const THROUGHPUT_FLOW_SCRIPT = '/throughput-flow.js';
+    const THROUGHPUT_FLOW_STYLE = '/throughput-flow.css';
+    let _tpFlowLoading = false;
+    let _tpFlowObserver = null;
+    // Pure: whether the chart asset still has to be fetched.
+    function throughputFlowNeedsLoad() { return typeof window.renderThroughputFlow !== 'function'; }
+    function throughputFlowLoad() {
+      if (_tpFlowLoading || !throughputFlowNeedsLoad()) return;
+      _tpFlowLoading = true;
+      const style = document.createElement('link');
+      style.rel = 'stylesheet';
+      style.href = THROUGHPUT_FLOW_STYLE;
+      document.head.appendChild(style);
+      const script = document.createElement('script');
+      script.src = THROUGHPUT_FLOW_SCRIPT;
+      script.addEventListener('load', () => { if (typeof window.renderThroughputFlow === 'function') window.renderThroughputFlow(); });
+      script.addEventListener('error', () => { _tpFlowLoading = false; });
+      document.head.appendChild(script);
+    }
+    // throughputFlowMaybeLoad starts the load when the section is (or comes
+    // into) view: an IntersectionObserver when the browser has one, so a
+    // reader who never opens Throughput never downloads the chart. Falls
+    // back to loading on the first render when the observer is missing.
+    function throughputFlowMaybeLoad() {
+      if (!throughputFlowNeedsLoad() || _tpFlowLoading || _tpFlowObserver) return;
+      const section = document.getElementById('pr-throughput-section');
+      if (!section) return;
+      if (!('IntersectionObserver' in window)) { throughputFlowLoad(); return; }
+      _tpFlowObserver = new IntersectionObserver(entries => {
+        if (entries.some(e => e.isIntersecting)) {
+          _tpFlowObserver.disconnect();
+          _tpFlowObserver = null;
+          throughputFlowLoad();
+        }
+      }, { rootMargin: '120px' });
+      _tpFlowObserver.observe(section);
+    }
+    // getPRThroughputRepo lets the lazily-loaded chart follow the section's
+    // Repo filter without the main script's closure leaking to window.
+    window.getPRThroughputRepo = function () { return prtRepo; };
 
     // ── Buzzsaw CI panel (Throughput section, #24523) ────────────────────────
     // Reads /api/buzzsaw/panel, which proxies Buzzsaw's read-only serve API and

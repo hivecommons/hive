@@ -1248,5 +1248,10 @@
           ${prtHiveHumanTile(dto)}
         </div>${metricsHtml}${renderThroughputSLA()}<div class="prt-attribution">${prtActorMatrix(dto)}${prtActorTrend(dto)}</div>${pathsHtml}${breakdowns ? `<div class="prt-breakdowns">${breakdowns}</div>` : ''}`;
       applySectionCollapse('pr-throughput-section');
+      // The flow diagram's asset loads once the section is in view, and a
+      // loaded chart re-reads its answer when the card re-renders (a new
+      // window or repo selection), so the two cards never disagree.
+      throughputFlowMaybeLoad();
+      if (typeof window.refreshThroughputFlow === 'function') window.refreshThroughputFlow();
     }
 

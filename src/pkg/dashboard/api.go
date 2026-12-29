@@ -134,6 +134,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/timeline", s.handleTimeline)
 	s.mux.HandleFunc("GET /api/lifecycle-timeline", s.handleLifecycleTimeline)
 	s.mux.HandleFunc("GET /api/pr-throughput", s.handlePRThroughput)
+	// Throughput flow diagram (hivecommons/hive#28087): the issue cohort's
+	// income statement — sources, outcomes, stages and waits.
+	s.mux.HandleFunc("GET /api/throughput-flow", s.handleThroughputFlow)
 	s.mux.HandleFunc("GET /api/runs", s.handleRunsList)
 	s.mux.HandleFunc("GET /api/runs/audit", s.handleRunAuditIndex)
 	s.mux.HandleFunc("POST /api/runs/audit", s.handleRunAudit)
