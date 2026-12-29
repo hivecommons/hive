@@ -247,6 +247,14 @@ applied `hive/stuck` or the park label, when a person has since given a `/hive`
 command (the command decides), or while a security flag or an unsettled
 supersession holds the pull request. A `hold` is never removed.
 
+A stale draft of the hive's own that the lane will offer to no worker again on
+this head (its turns are spent, or a worker found it cannot move it) also reads
+stuck, with that reason, without going through the adjudicator. This is only how
+the row reads
+([hivecommons/hive#27710](https://github.com/hivecommons/hive/issues/27710)):
+no `hive/stuck` label and no notification. It is counted as **Stuck** and ends
+when someone pushes to the draft or closes it.
+
 ## On GitHub
 
 | label | meaning |
