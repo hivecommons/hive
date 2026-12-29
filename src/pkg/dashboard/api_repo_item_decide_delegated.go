@@ -1656,7 +1656,14 @@ func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedeci
 				store := s.stageStoreOrShared()
 				key := stagelabels.Key(repoFull, number)
 				ensureStageRecord(store, key)
-				store.NoteAdoptionForced(key, user, time.Now())
+				by := user
+				if unattended {
+					// Nobody asked: it runs under the guards of the hive's own
+					// takeovers and never as an operator's Adopt now
+					// (hivecommons/hive#28269).
+					by = stagelabels.AdoptForcedByAbandoned
+				}
+				store.NoteAdoptionForced(key, by, time.Now())
 				if superseding := s.nudgeSweepAndAwaitAdoption(ctx, store, key, repoFull, number); superseding > 0 {
 					notes = append(notes, fmt.Sprintf("adopted now → #%d (hive's copy)", superseding))
 				} else {
