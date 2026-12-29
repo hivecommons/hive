@@ -1122,10 +1122,12 @@ status is one of:
   stack pull request carries at its current head, fixing rows included, is
   refused `not_in_lane` with `withheld_reason` `in_flight` and a `reason` that
   names the stack pull request
-  ([#28122](https://github.com/hivecommons/hive/issues/28122)). The refusal
-  comes ahead of renewal, so a worker whose claimed pull request becomes
-  carried cannot renew it. It stays refused until the stack pull request closes
-  or drops it, or its head moves past the carried one. Also on an issue lane, a
+  ([#28122](https://github.com/hivecommons/hive/issues/28122)). The claim
+  endpoint refuses it to the current holder too, so claiming again does not
+  extend a claim on a pull request that has become carried. The renew endpoint
+  does not check for a carry: the holder can still extend its claim there. New
+  claims stay refused until the stack pull request closes or drops it, or its
+  head moves past the carried one. Also on an issue lane, a
   pull request a fixer
   already released as `superseded` or `no_work_needed` answers the same way
   (and so does one on the CI lane, released as either of those, `not_writable`
