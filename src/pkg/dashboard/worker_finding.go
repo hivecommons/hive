@@ -342,6 +342,14 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 	return map[string]any{"outcome": outcome, "withheld": true}
 }
 
+// notWritableByAnother reports a "may not push" report made by a worker of a
+// login other than login. It speaks for its reporter only: another login may
+// be able to push the same branch (hivecommons/hive#27988).
+func notWritableByAnother(rec clankerLaneNoWork, login string) bool {
+	reporter := laneClaimHolderLogin(rec.Holder)
+	return rec.Outcome == clankerLaneOutcomeNotWritable && reporter != "" && !strings.EqualFold(reporter, strings.TrimSpace(login))
+}
+
 // simplePRFinding is why no worker may be handed this head again, "" when one
 // may: a worker's own report, or the full number of turns that moved nothing.
 func (s *Server) simplePRFinding(it StageTrackerItem, claims *clankerLaneClaimStore) string {
@@ -359,6 +367,12 @@ func (s *Server) simplePRFinding(it StageTrackerItem, claims *clankerLaneClaimSt
 // simplePRFindingText is simplePRFinding before the head's red checks are named.
 func (s *Server) simplePRFindingText(it StageTrackerItem, claims *clankerLaneClaimStore) string {
 	if rec, ok := s.standingNoWork(claims, it.Repo, it.Number, it.Head); ok {
+		if notWritableByAnother(rec, it.Author) && s.contributeHub.fixHolderLiveAt(time.Now(), it.Author) {
+			// The author's relay can push what the reporter could not, so it
+			// is offered the fix and nobody is asked while it is connected
+			// (hivecommons/hive#27988).
+			return ""
+		}
 		return rec.finding(stageTrackerReworkDefects(it).Conflicting, it.BaseRef)
 	}
 	key := stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number)
