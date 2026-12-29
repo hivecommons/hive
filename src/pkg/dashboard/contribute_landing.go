@@ -8725,8 +8725,9 @@ function opsLeftWidthNow(){var col=document.getElementById('ops-left-column');re
 function opsLeftWidthRead(){try{var w=parseInt(localStorage.getItem(OPS_LEFT_WIDTH_KEY),10);return w>=OPS_LEFT_WIDTH_MIN?w:null;}catch(e){return null;}}
 function opsLeftWidthWrite(w){try{if(w===null)localStorage.removeItem(OPS_LEFT_WIDTH_KEY);else localStorage.setItem(OPS_LEFT_WIDTH_KEY,String(Math.max(OPS_LEFT_WIDTH_MIN,w)));}catch(e){}}
 // The width to use when going from one width towards another, or null when the
-// viewer asks for more and there is no room: the saved or default width stays.
-function opsLeftWidthNext(from,want){var next=Math.round(Math.min(opsLeftWidthMax(),Math.max(OPS_LEFT_WIDTH_MIN,want)));return want>from&&next<=from?null:next;}
+// saved or default width stays: the viewer asks for more and there is no room, or
+// a drag is back where it started, which must not shrink the column to the cap.
+function opsLeftWidthNext(from,want){var next=Math.round(Math.min(opsLeftWidthMax(),Math.max(OPS_LEFT_WIDTH_MIN,want)));return want>=from&&next<=from?null:next;}
 function opsLeftWidthAria(){
   var handle=document.getElementById('ops-left-resize');if(!handle)return;
   var now=opsLeftWidthNow(),max=opsLeftWidthMax();

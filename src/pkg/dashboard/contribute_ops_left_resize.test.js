@@ -177,6 +177,22 @@ test('dragging wider where there is no room does not shrink the default column',
   assert.equal(p.store[KEY], undefined);
 });
 
+test('a drag that returns to where it started changes and saves nothing', () => {
+  // Default 340px above the cap, a saved width drawn at the cap, and plenty of room.
+  for (const [room, saved] of [[600, undefined], [800, '900'], [1300, undefined], [1300, '640']]) {
+    const p = page(room, saved);
+    const before = p.drawn();
+    p.fire('pointerdown', { clientX: 400 });
+    p.fire('pointermove', { clientX: 380 });
+    assert.ok(p.drawn() < before);
+    p.fire('pointermove', { clientX: 400 });
+    assert.equal(p.drawn(), before);
+    p.fire('pointerup', { clientX: 400 });
+    assert.equal(p.drawn(), before);
+    assert.equal(p.store[KEY], saved);
+  }
+});
+
 test('a width chosen where the cap is below 280px is saved as 280px and still read back', () => {
   const p = page(500);
   p.fire('keydown', { key: 'ArrowLeft' });

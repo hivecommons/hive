@@ -1,0 +1,1 @@
+- When the hub shuts down, it now waits for contributor activity-feed saves that are still being written, so the last feed entries are not cut off and nothing writes to the contributors directory after the hub has closed ([#28104](https://github.com/hivecommons/hive/pull/28104)).
