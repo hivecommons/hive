@@ -4,9 +4,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -208,7 +210,8 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			broke[i] = append(broke[i], conflictRuleRuleAsksUndrawn)
 		}
 		it.Simple.Outcome = stageTrackerOutcomeOf(o)
-		it.Simple.Outcome.Checking = isPR && ci == askpolicy.CIUnknown && !o.Asks() && o.State == askpolicy.StateMoving
+		it.Simple.Outcome.Checking = isPR && ci == askpolicy.CIUnknown && !o.Asks() && o.State == askpolicy.StateMoving &&
+			it.Simple.Fact != simpleFactDraft // a draft waits for its author, whatever its checks say
 		if withheld {
 			// Ahead of everything below, a parked row included: no approval
 			// of a review is offered on a head whose checks are not known to
@@ -231,11 +234,23 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		} else {
 			stageTrackerSetRowFromOutcome(it.Simple, o)
 		}
+		if o.Asks() && !it.Simple.NeedsDecision {
+			// The row cannot be answered now: it says what it waits for,
+			// never a reason to press a button it does not have.
+			unready := stageTrackerUnansweredAsk(*it)
+			outcomes[i] = &unready
+			it.Simple.Outcome = &StageTrackerOutcome{State: string(unready.State), Line: unready.Line(), Unproven: true}
+		} else if o.Asks() && it.Simple.Fact != simpleFactPassed {
+			it.Simple.Outcome.Unproven = true
+		}
 		kind := askpolicy.KindIssue
 		if it.Kind == "pr" || it.Simple.PR != 0 {
 			kind = askpolicy.KindPR
 		}
 		surface := askpolicy.RowActions(kind, it.Simple.NeedsDecision)
+		if it.Kind == "issue" && !it.Simple.NeedsDecision && stageTrackerHasLabel(it.Labels, github.BlockedLabel) {
+			surface = surface.WithUnblock()
+		}
 		if it.Simple.Approve == decisionActionAllowCI {
 			surface = askpolicy.RunApprovalActions()
 		}
@@ -272,10 +287,18 @@ func stageTrackerSetRowFromOutcome(row *StageTrackerSimple, o askpolicy.Outcome)
 			row.Fact, row.WaitsFor = simpleFactPassed, ""
 			row.Why, row.WhyFull = o.Ask.Reason, o.Ask.Reason
 		}
-		if o.Ask.Kind == askpolicy.AskIssueChoice && row.NeedsDecision && row.Stage == simpleStageReview {
-			// A pull request that asks a choice asks the review's question
-			// to the owner: the row says the question, in full on the hover.
-			row.Why, row.WhyFull = simpleWhyCut(o.Ask.Reason), o.Ask.Reason
+		if o.Ask.Review && row.NeedsDecision && row.Stage == simpleStageReview {
+			// The review's verdict asks: the row says its question, whole,
+			// and never that the review passed.
+			row.Why, row.WhyFull = o.Ask.Reason, ""
+			if row.Fact == simpleFactPassed {
+				row.Fact = ""
+			}
+			if o.Ask.Kind == askpolicy.AskPRSecurity {
+				// A security sign-off is the owner's, whoever the question
+				// names.
+				row.Security, row.WaitsFor = true, ""
+			}
 		}
 		return
 	}
@@ -326,6 +349,9 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	// A person's hold. A park label the hive wrote beside its stuck or
 	// hand-off record is not one: the record says whose it is.
 	f.Held = stageTrackerOnHold(it) || it.Hold != nil || (row != nil && row.Marker == simpleMarkerHold)
+	if it.rerunRefused {
+		f.OwnerOnlyStep = rerunRefusedStep
+	}
 	if it.workerFinding != "" || it.hiveFixStalled != "" {
 		f.WorkerFailed = true
 	}
@@ -439,17 +465,22 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		// alone says nothing about when a maintainer asked for changes.
 		f.PushedSinceChangeRequest = it.changesRequestedOnOlderCommit && !f.ChangesRequested
 	}
-	f.SentinelFlag = it.SentinelAlert || stageTrackerSentinelHeld(it)
+	// Only a finding that blocks the merge asks. An informational notice (a
+	// trusted author, no label) says itself that the merge is not blocked.
+	f.SentinelFlag = stageTrackerSentinelHeld(it)
 	if review.State == reviewStateHumanDecision && !it.reviewAnswered {
 		security := slices.ContainsFunc(review.Perspectives, func(p StageTrackerPerspective) bool {
 			return p.Verdict == reviewVerdictRequiresHuman && strings.EqualFold(strings.TrimSpace(p.Name), reviewPerspectiveSecurity)
 		})
+		// The review's own question, when it recorded one, is for the owner:
+		// the ask is that question, never a note to the author.
+		f.ReviewOwnerQuestion, f.ReviewRiskHigh = strings.TrimSpace(review.askedQuestion), review.askedRiskHigh
 		if security {
 			f.SecurityReviewRequiresPerson = true
-		} else if !f.ChangesRequested {
+		} else if f.ReviewOwnerQuestion != "" || !f.ChangesRequested {
 			f.ReviewRequiresPerson = true
-			// The review's own question, when it recorded one, is for the
-			// owner: the ask is that question, never a note to the author.
+		}
+		if f.ReviewOwnerQuestion == "" && f.ReviewRequiresPerson {
 			f.ReviewOwnerQuestion = stageTrackerOwnerQuestion(review.Blocker)
 		}
 	}
@@ -468,6 +499,13 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		if reason != stagelabels.LaneReasonReviewerQuestion {
 			f = askpolicy.ApplyReason(f, reason)
 		}
+	}
+	if f.Unreadable == "" {
+		readFailures.clear(readFailureKey(it))
+	} else if !readFailures.stands(readFailureKey(it), time.Now()) {
+		// One read that failed, or one the hive has not made since it
+		// started, is read again; only a failure that stays is a person's.
+		f.SecurityUnknown = false
 	}
 	// What GitHub was seen holding outranks the lane's reason, which can be
 	// a pass old: the runs may have started since.

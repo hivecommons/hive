@@ -47,15 +47,43 @@ func stageTrackerDrawRuleAsk(it StageTrackerItem, out *StageTrackerSimple, setti
 		return
 	}
 	out.Stage, out.Fact = simpleStageReview, ""
-	if facts.CI == askpolicy.CIGreen && facts.ReviewFinished {
+	if facts.CI == askpolicy.CIGreen && facts.ReviewFinished && !facts.Draft {
 		out.Fact = simpleFactPassed
 	}
 	review := StageTrackerActivity{}
 	if stageTrackerHumanGateOnHead(it.ReviewActivity, it.Head) {
 		review = *it.ReviewActivity
 	}
+	ready := out.Fact == simpleFactPassed
 	stageTrackerReviewVocabulary(it, review, out)
+	if !ready && out.Fact == simpleFactPassed {
+		out.Fact, out.Security = "", false // a draft, or checks not known to be green
+	}
 	stageTrackerAskOnlyWhereAllowed(it, out)
+}
+
+// What a row says while the rule asks and the ask cannot be answered yet.
+const (
+	askWaitAnswered = "your decision is being carried out"
+	askWaitOnPR     = "its pull request asks you on its own row"
+	askWaitHead     = "the hive asks you once this head can be decided"
+	askWaitAfter    = "; then the hive asks you"
+)
+
+// stageTrackerUnansweredAsk is the outcome of a row whose ask nobody can
+// answer now, so that a reason and its buttons always come together
+// (hivecommons/hive#27866).
+func stageTrackerUnansweredAsk(it StageTrackerItem) askpolicy.Outcome {
+	why := askWaitHead
+	switch {
+	case stageTrackerDecisionTaken(it):
+		why = askWaitAnswered
+	case it.MidFlight != nil && strings.TrimSpace(it.MidFlight.Text) != "":
+		why = strings.TrimSpace(it.MidFlight.Text) + askWaitAfter
+	case it.Kind != "pr" && it.Simple != nil && it.Simple.PR != 0:
+		why = askWaitOnPR
+	}
+	return askpolicy.Outcome{State: askpolicy.StateMoving, Step: &askpolicy.Step{Kind: askpolicy.StepWait, Why: why}}
 }
 
 // stageTrackerDecisionTaken reports a decision that is being carried out, or
@@ -71,6 +99,9 @@ func stageTrackerDecisionTaken(it StageTrackerItem) bool {
 func stageTrackerOwnerApproved(it StageTrackerItem) bool {
 	if it.Kind != "pr" || strings.TrimSpace(it.HumanMergeReason) == stageengineprstage.HumanMergeReasonBreakingChange {
 		return false
+	}
+	if a := it.LastOperatorAction; a != nil && a.Outcome == operatorActionOutcomeFailed && a.Action == operatorActionApprove && strings.EqualFold(a.HeadSHA, it.Head) {
+		return false // it did not reach GitHub: the pull request is not approved there
 	}
 	by, via := stageTrackerHumanGateAnswerer(it)
 	return stagelabels.AdmissionLogin(it.AdmittedBy) != "" || by != "" || via != "" || stageTrackerDecisionTaken(it)
