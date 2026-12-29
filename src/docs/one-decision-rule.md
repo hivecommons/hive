@@ -254,7 +254,8 @@ command (the command decides), or while a security flag or an unsettled
 supersession holds the pull request. A `hold` is never removed.
 
 A stale draft of the hive's own that the lane will offer to no worker again on
-this head (its turns are spent, or a worker found it cannot move it) also reads
+this head (its turns are spent, or a worker found it cannot move it), and a
+waiting contributor pull request whose adoption the engine holds, also read
 stuck, with that reason, without going through the adjudicator. This is only how
 the row reads
 ([hivecommons/hive#27710](https://github.com/hivecommons/hive/issues/27710)):
@@ -352,10 +353,16 @@ title ("Why you: ...", "Waiting for you: ...") appears only on a row that asks
 one of the five decisions or shows a plain wait.
 
 A time the hive names is a promise it keeps or restates in the pass in which
-the time passes. A row that would show a time already past is counted
-(`wait-deadline-in-the-past`, expected to be zero) and the page says "overdue
-by Nm" instead of the time. A draft whose idle limit ran out and that the lane
-still does not offer now says what holds it and when the hive looks again.
+the time passes, and overdue is never a resting state: a step whose time has
+passed either runs — a takeover past its deadline reads that the hive takes it
+over on its next sweep, a bot's or in-flight recheck restates its time in the
+pass that reads it — or the row is stuck with the reason no worker can take it.
+No row shows a time already past as a promise; a row that would is counted
+(`wait-deadline-in-the-past`, expected to be zero), and the one wait that may
+show a past time is the hive's own close of a replaced pull request, whose
+lateness the supersession sweep owns. A draft whose idle limit ran out and that
+the lane still does not offer now says what holds it and when the hive looks
+again.
 
 Only a draft the hive's own App opened is offered to a worker once it rests. A
 draft under a person's login (an owner's account, a maintainer's relay) is its
