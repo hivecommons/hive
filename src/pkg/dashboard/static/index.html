@@ -2927,6 +2927,10 @@
     .verdict-good .gov-pr-verdict-why { color:var(--green); }
     .verdict-mixed .gov-pr-verdict-why { color:var(--amber); }
     .verdict-poor .gov-pr-verdict-why { color:var(--red); }
+    .gov-pr-verdict-score { white-space:normal; }
+    .verdict-good .gov-pr-verdict-score b { color:var(--green); }
+    .verdict-mixed .gov-pr-verdict-score b { color:var(--amber); }
+    .verdict-poor .gov-pr-verdict-score b { color:var(--red); }
     .gov-pr-verdict-reason { white-space:normal; }
     @media (max-width: 620px) {
       .gov-pr-verdict-row { grid-template-columns:1fr; }
@@ -2942,10 +2946,6 @@
     .gov-pr-model-table th, .gov-pr-model-table td { padding:5px 6px; border-bottom:1px solid var(--border); text-align:right; font-variant-numeric:tabular-nums; }
     .gov-pr-model-table th:first-child, .gov-pr-model-table td:first-child { text-align:left; }
     .gov-pr-model-table th { color:var(--muted); font-size:0.64rem; text-transform:uppercase; letter-spacing:0.08em; }
-    .gov-pr-model-sort { appearance:none; margin:0; padding:0; border:0; background:none; color:inherit; font:inherit; text-transform:inherit; letter-spacing:inherit; text-align:inherit; white-space:normal; cursor:pointer; }
-    .gov-pr-model-sort:hover, .gov-pr-model-sort.active { color:var(--text); }
-    .gov-pr-model-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .gov-pr-model-sort-arrow { display:inline-block; margin-left:var(--sp-1); }
     .gov-pr-model-reworked { margin-top:var(--sp-5); padding-top:10px; border-top:1px solid var(--border); }
     .gov-pr-model-reworked-title { color:var(--amber); font-size:var(--fs-xs); font-weight:800; letter-spacing:0.1em; text-transform:uppercase; margin-bottom:var(--sp-3); }
     .gov-pr-model-reworked ol { margin:var(--sp-0); padding-left:18px; color:var(--muted); font-size:0.74rem; }
@@ -29270,6 +29270,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       issue: '<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5"/>',
       human: '<circle cx="8" cy="5" r="3"/><path d="M2.5 14.5a5.5 5.5 0 0 1 11 0"/>',
       clanker: '<rect x="3" y="5" width="10" height="8" rx="1.5"/><path d="M8 5V2M5 2h6"/><circle cx="6" cy="9" r="0.9"/><circle cx="10" cy="9" r="0.9"/>',
+      // A contributor's relay: a mast sending both ways, unlike the robot head
+      // of a worker loop.
+      relay: '<circle cx="8" cy="6" r="1.4"/><path d="M8 7.4V14M5.2 14h5.6M4.6 9.2a4.5 4.5 0 0 1 0-6.4M11.4 9.2a4.5 4.5 0 0 0 0-6.4"/>',
       hive: '<path d="M8 1.5 13.6 4.75v6.5L8 14.5 2.4 11.25v-6.5z"/>',
       // A non-hive automation account (github-actions[bot], renovate): a cog,
       // distinct from the clanker's robot head.
@@ -31150,6 +31153,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return 'On hold' + (day ? ' since ' + day : '') + (h.by ? ' by ' + (h.by === 'hive' ? 'the hive' : String(h.by).replace(/^@/, '')) : '') + '.';
     }
     // ---- who holds a Claimed row, and for how long ----
+    // What holds an item, in words, by the server's work.via / simple.actor.kind
+    // (stage_tracker_chevron_actor.go), and the badge its face wears. A session
+    // under somebody's login cannot be told from the person, so it wears theirs.
+    const STAGE_TRACKER_VIA_WORDS = { agent: 'hive agent', worker: 'ClankeR worker', relay: 'contributor relay', session: 'person, or a session under their login', person: 'person', clanker: 'clanker' };
+    const STAGE_TRACKER_VIA_BADGES = { agent: 'hive', worker: 'clanker', clanker: 'clanker', relay: 'relay', session: 'human', person: 'human' };
     const STAGE_TRACKER_CLAIM_KINDS = { person: 'person', clanker: 'clanker', 'hive-agent': 'hive agent' };
     // Pure: { who, kind, age }: age counts from when the claim was taken
     // (claimant.since); a renewal does not move it. null when nobody is named.
@@ -31158,7 +31166,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const who = c && String((c.kind === 'hive-agent' ? c.agent || c.login : c.login) || '').replace(/^@/, '');
       if (!who) return null;
       const since = Date.parse(c.since || '');
-      return { who, kind: STAGE_TRACKER_CLAIM_KINDS[c.kind] || String(c.kind || ''), age: since ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - since) : '' };
+      const actor = ((item.simple || {}).actor) || {};
+      const via = String(actor.login || '').toLowerCase() === who.toLowerCase() ? STAGE_TRACKER_VIA_WORDS[actor.kind] : '';
+      return { who, kind: via || STAGE_TRACKER_CLAIM_KINDS[c.kind] || String(c.kind || ''), age: since ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - since) : '' };
     }
     // Pure: "Claimed by sam (clanker) 3h ago. No pull request yet."
     function stageTrackerClaimLine(item, nowMs) {
@@ -31207,7 +31217,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return short ? `<span class="ham-chevron-fit" data-short="${esc(short)}"><span class="ham-chevron-full">${html}</span></span>` : html;
     }
     // The holder's face for the chevron: a person's or a clanker's GitHub
-    // avatar (a clanker's with the robot on its corner), the hive's own mark for its
+    // avatar with the badge of its kind on the corner, the hive's own mark for its
     // agent. The chevron's hover names them, so the face has no title.
     function stageTrackerClaimFaceHtml(item) {
       const c = item && item.claimant;
@@ -31215,15 +31225,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!f) return '';
       return stageTrackerWhoFaceHtml({ clanker: 'clanker', 'hive-agent': 'hive' }[c.kind] || 'human', f.who, f.kind);
     }
-    // The face itself, shared by the Claimed chevron and the worker's face
-    // below. kind: 'clanker', 'hive' or 'human' — one vocabulary for both
-    // call sites, recorded on data-claim-kind; word: the kind in words.
+    // The face on a Simple row's lit chevron, whatever its stage: whoever the
+    // server names there (simple.actor), at work or waited for. '' for nobody.
+    function stageTrackerChevronFaceHtml(state) {
+      const a = (state && state.actor) || {};
+      const who = String(a.login || '').trim().replace(/^@/, '');
+      return who ? stageTrackerWhoFaceHtml(STAGE_TRACKER_VIA_BADGES[a.kind] || 'human', who, (a.waiting ? 'waiting for this ' : '') + (STAGE_TRACKER_VIA_WORDS[a.kind] || 'person')) : '';
+    }
+    // The face itself, the one component behind every chevron's. kind is its
+    // badge: 'clanker' (a worker), 'relay', 'human' or 'hive', whose mark is the
+    // face; it is recorded on data-claim-kind. word: the kind in words.
     function stageTrackerWhoFaceHtml(kind, who, word) {
       const label = who + ' (' + word + ')';
       const face = kind !== 'hive' && typeof clankerFace === 'function'
         ? clankerFace(kind, who, 'ham-claim-face', label, STAGE_TRACKER_CLAIM_FACE_PX, true).replace(/ title="[^"]*"/, '').replace(' alt=""', ' alt="' + esc(label) + '"')
         : stageTrackerIcon(kind, 'ham-ico', label);
-      return `<span class="ham-claim-who" data-claim-kind="${esc(String(kind || ''))}">${face}${kind === 'clanker' ? stageTrackerIcon('clanker', 'ham-ico ham-claim-bot', '') : ''}</span>`;
+      return `<span class="ham-claim-who" data-claim-kind="${esc(String(kind || ''))}">${face}${kind !== 'hive' ? stageTrackerIcon(kind, 'ham-ico ham-claim-bot', '') : ''}</span>`;
     }
     // ---- working or waiting, said by the chevron itself (Simple row) ----
     const STAGE_TRACKER_WORK_WORKING = 'working';
@@ -31297,7 +31314,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!w || stageTrackerParkedWord(item)) return '';
       const ago = at => { const ms = Date.parse(at || ''); return ms ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - ms) : ''; };
       const since = ago(w.since), push = ago(w.last_push_at), progress = ago(w.last_progress_at);
-      const who = String(w.login || '') + (w.kind ? ' (' + w.kind + ')' : '');
+      const kind = STAGE_TRACKER_VIA_WORDS[w.via] || w.kind;
+      const who = String(w.login || '') + (kind ? ' (' + kind + ')' : '');
       const lasting = since && since !== 'now' ? ', for ' + since : '';
       if (review) return w.active ? 'Reviewing it now: ' + who + lasting + '.' : stageTrackerReviewIdleLine(w, since);
       const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
@@ -33830,9 +33848,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerSimpleStripRowHtml(item, subject, state, train, key, open, nowMs) {
       const age = stageTrackerSimpleAge(subject);
       const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
-      // A Claimed row shows who holds it and for how long, once somebody is
-      // seen working on it: before that it has nobody's face (simple.claim).
-      // Its session is connected in "starting" and "quiet", so those keep it.
+      // A Claimed row says for how long it is held once somebody is seen
+      // working on it (simple.claim). Whose face it shows, waited for or at
+      // work, is the server's simple.actor, as on every other stage.
       const held = !state.claim || STAGE_TRACKER_SIMPLE_CLAIM_ON.indexOf(state.claim) >= 0;
       const claim = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED && held && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
       // Is somebody on it? Asked of Claimed, PR in progress and Review, and
@@ -33865,7 +33883,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const having = offer ? offer.charAt(0).toUpperCase() + offer.slice(1) + '.' : workLine;
       const owing = state.word && !label.parked ? [state.owed, having].filter(Boolean).join(' ') : workLine;
       const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', owing].concat(reasons, stageTrackerSimpleSecurityHtml(state) ? [STAGE_TRACKER_SIMPLE_SECURITY_LABEL + '.'] : [], state.needs_decision ? [stageTrackerSimpleWaitsWhy(stageTrackerSimpleWaitsFor(state))] : []), parked: label.parked,
-        face: (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
+        face: (!label.parked && !state.checking ? stageTrackerChevronFaceHtml(state) : '') || (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
         // A row that waits for the reader is never drawn dim.
         state: state.needs_decision || (state.outcome && state.outcome.state === 'waiting-for-you') ? '' : on && !claimed ? stageTrackerWorkState(item, review) : state.claim === 'waiting' && !label.parked ? state.claim : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
       return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${typeof stageTrackerRowHistoryHtml === 'function' ? stageTrackerRowHistoryHtml(item, nowMs) : ''}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}${stageTrackerSimpleActiveHtml(item, nowMs)}</span></div>`;
@@ -50860,13 +50878,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const whyHtml = short
             ? `<div class="gov-pr-model-sub gov-pr-verdict-why"><b>${escapeHtml(label)}:</b> ${escapeHtml(short)}<span class="gov-pr-verdict-sr-only"> ${escapeHtml(r.verdict_why.data || '')}</span></div>`
             : '';
+          // The score the verdict compares, and what it must beat.
+          const scoreText = (r.verdict_why && r.verdict_why.score_text) || '';
+          const goodNeeds = (r.verdict_why && r.verdict_why.good_needs) || '';
+          const scoreHtml = scoreText
+            ? `<div class="gov-pr-model-sub gov-pr-verdict-score"><b>${escapeHtml(scoreText)}</b>${goodNeeds ? ` · ${escapeHtml(goodNeeds)}` : ''}</div>`
+            : '';
           const reasonHtml = short
             ? (r.numbers ? `<div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.numbers)}</div>` : '')
             : `<div class="gov-pr-model-sub gov-pr-verdict-reason">${why ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(why.replace('\n', ' '))} </span>` : ''}${escapeHtml(r.reason || '')}</div>`;
           const merged = Number(r.merged_prs) || 0;
           const sampleNote = merged < minMerged ? `Only ${merged} merged ${merged === 1 ? 'PR' : 'PRs'}. These numbers move a lot until ${minMerged}.` : '';
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
-            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div>${whyHtml}<div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div>${reasonHtml}</div>
+            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div>${whyHtml}${scoreHtml}<div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div>${reasonHtml}</div>
             <div class="gov-pr-verdict-nums">${cols.map(c => governorPRModelSummaryCell(r, c, sampleNote)).join('')}</div>
             ${sampleNote ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(sampleNote)}</span>` : ''}
           </button>${governorPRModelSummaryBreakdownHtml(r)}`;

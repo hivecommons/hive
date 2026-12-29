@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.465.0)
+
+### Added
+
+- A pull request made red by a flaky test gets its failed jobs re-run once by itself, and a new workflow, `ci-rerun-request.yml`, re-runs a pull request's red CI run on request, at most twice per run. The hive's GitHub App needs no write access to Actions for either. Repository variables `HIVE_CI_FLAKE_RERUN=off` and `HIVE_CI_RERUN_REQUEST=off` turn them off ([#27894](https://github.com/hivecommons/hive/issues/27894)).
+
+### Fixed
+
+- **The ccusage comparison can read private agent transcripts ([#26111](https://github.com/hivecommons/hive/issues/26111)).** ccusage ran as the hive server, was refused on every agent's private transcript tree and reported zero usage. It now runs once per tree as that tree's owner, with a minimal environment and an overall time limit. `GET /api/cost/source-diff` gains `tree_runs[]`: the trees read, the trees that failed and why, and whether the comparison is complete. A tree that was not read, or where ccusage found nothing and Hive found sessions, is an error instead of zero usage. Totals and budget input are unchanged.
+- A role-work lane worker could claim an issue whose unfinished hive draft a relay was meant to finish, report it blocked on that draft, and leave the issue parked until the draft closed; such a claim is now refused ([#27863](https://github.com/hivecommons/hive/issues/27863)).
+- `blocked` comes off an issue when the pull request it waits on merges or closes, not at the next sweep; a blocked issue's menu has "Unblock"; and the sentence that says what it waits for is no longer cut inside a clause. (#27866)
+- An informational Sentinel notice on a trusted author's pull request no longer asks for a security sign-off, and no longer keeps a fixer from its red checks. Only a finding that blocks the merge asks. A review whose verdict is that a person decides asks the reviewer's own question, whole and with its risk, has both buttons, and never reads "passed". (#27866)
+- An issue is no longer marked `blocked` on the pull request that closes it, and a pull request no longer reads "hold" because its issue is held or blocked. (#27866)
+- Activity monitor rows: a "Why you" line never stands without its buttons; a security sign-off is asked in Review, also on a draft, and offers no merge there; a draft no longer reads "checking"; a pull request that only needs a re-run the hive may not start says so and is offered to no worker; a closed issue, or one the text only mentions among others, is not shown as the row's issue; the age has the time of the last activity under it; a read that failed asks a person only after it has failed for 30 minutes. (#27866)
+- A ClankeR reviewer worker whose token is mounted outside `~/.config/hive/reviewer-token`, as in the pods `bin/clanker-worker-k8s.sh` generates, can now deliver its reviews: `bin/reviewer-farm.sh` tells the review turn which file holds the token instead of removing the path, which left the turn with "no reviewer token" after a full review ([#27875](https://github.com/hivecommons/hive/issues/27875)).
+- Hub auto-upgrade no longer rolls the hub after every merge ([#27896](https://github.com/hivecommons/hive/issues/27896)). Each roll makes hosted dashboards answer 500 until the new pod is up, so an automatic roll now waits until the hub has been running for 30 minutes (`HIVE_HUB_UPGRADE_COOLDOWN_SECONDS`, negative disables); the Upgrade button still rolls at once.
+- The dashboard shows Bob 2.x usage again: the Bobcoins each agent's tasks record are read from Bob's task store, shown on the agent card, agent page and Cost panel, and counted against the Bob coin budget ([#27968](https://github.com/hivecommons/hive/issues/27968)).
+- A hive no longer files an `unclassified_error_repeated` self-report when its write-back gate paces a run of identical notices: the burst hold now logs at info, and the stale gate-proposal and filed-for-help close sweeps log content-layer holds at debug ([#27992](https://github.com/hivecommons/hive/issues/27992)).
+
 ## 2026-12-29 (v6.464.0)
 
 ### Added

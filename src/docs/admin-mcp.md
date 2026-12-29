@@ -880,9 +880,10 @@ What the audit log records about a PR's life:
 | A close by the hive        | `pr_closed` or `agent_issue_closed`                                                                                                               |
 
 Not recorded today:
-- **Fixes after a red check.** The fix queue sends a contributor's `fix-pr`
-  task without a `relay_task_assigned` row, `agent_branch_pushed` has no issue
-  or PR number, and a contributor's own pushes aren't audited.
+- **Fixes after a red check.** `agent_branch_pushed` has no issue or PR
+  number, and a contributor's own pushes aren't audited. The `fix-pr` task
+  itself is recorded either way: a push outside a `ready` writes its
+  `relay_task_assigned` row like the `ready` answer does.
 - **A person's merge.** It has no audit row; it appears only in `merged`.
 - **A PR's link to its issue,** when the merged ledger and the monitor row both
   lack it. Then the issue's rows (an agent's claim) are not included; ask for

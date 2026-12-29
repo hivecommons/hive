@@ -1,1 +1,0 @@
-- A hive no longer files an `unclassified_error_repeated` self-report when its write-back gate paces a run of identical notices: the burst hold now logs at info, and the stale gate-proposal and filed-for-help close sweeps log content-layer holds at debug ([#27992](https://github.com/hivecommons/hive/issues/27992)).
