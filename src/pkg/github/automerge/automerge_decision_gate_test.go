@@ -17,8 +17,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/intent"
+	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -198,6 +200,60 @@ func TestTrustedAuthorSweepSentinelLabelNeedsDecision(t *testing.T) {
 			}
 			if reason != tc.wantReason || fx.merges != tc.wantMerges {
 				t.Fatalf("reason = %q, merges = %d; want %q / %d", reason, fx.merges, tc.wantReason, tc.wantMerges)
+			}
+		})
+	}
+}
+
+// A trusted author's sensitive-path (or sentinel-flagged) PR whose linked issue
+// is parked too asks for the security sign-off: the linked issue is read first
+// and must not hide it. Under the one rule's enforce settings the reason is
+// the security ask, and the stage stays 085, which is what keeps the merge
+// relay off the PR.
+func TestTrustedAuthorSweepParkedLinkedIssueDoesNotHideTheSecurityAsk(t *testing.T) {
+	const linked = "linked-issue:needs-decision:#42:stage/045-needs-decision"
+	for _, tc := range []struct {
+		name        string
+		files       []string
+		labels      []string
+		filesStatus int
+		reviews     []map[string]any
+		wantReason  string
+		wantMerges  int
+		wantAsk     askpolicy.AskKind
+	}{
+		{name: "sensitive path", files: []string{testCredentialFile}, wantReason: autoMergeReasonSensitivePathDecision, wantAsk: askpolicy.AskPRSecurity},
+		{name: "sentinel alert", files: []string{"src/a.go"}, labels: []string{"sentinel-alert"}, wantReason: autoMergeReasonSentinelDecision, wantAsk: askpolicy.AskPRSecurity},
+		{name: "ordinary path keeps the linked issue's reason", files: []string{"src/a.go"}, wantReason: linked},
+		{name: "unreadable files keep the park", filesStatus: http.StatusInternalServerError, wantReason: linked},
+		{name: "a person's decision on the head settles both", files: []string{testCredentialFile}, reviews: []map[string]any{decisionApprovedReview("carol", "sha7")}, wantMerges: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := trustedSweepFixture{labels: tc.labels}
+			api := newTrustedSweepAPI(t, &fx)
+			defer api.Close()
+			_, issues := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "open", labels: []string{"stage/045-needs-decision"}})
+			defer issues.Close()
+			srv := newDecisionFront(t, issues.URL, &decisionFront{files: tc.files, filesStatus: tc.filesStatus, reviews: tc.reviews})
+			defer srv.Close()
+
+			engine, policy := newDecisionTrustedEngine(srv.URL, decisionGateOn())
+			_, reason, err := engine.trySweepTrustedAuthorPR(context.Background(), "widget", "acme", "widget", 7, policy)
+			if err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+			if reason != tc.wantReason || fx.merges != tc.wantMerges {
+				t.Fatalf("reason = %q, merges = %d; want %q / %d", reason, fx.merges, tc.wantReason, tc.wantMerges)
+			}
+			if reason == "" {
+				return
+			}
+			if v := stageengine.ClassifyStage(stageObservation{Lane: stageLaneTrusted, Reason: reason, HeadSHA: "sha7"}); v.Stage != stagelabels.NeedsDecision || !v.Human {
+				t.Fatalf("stage = %v human %v, want 085 on a person", v.Stage, v.Human)
+			}
+			ask := askpolicy.Decide(askpolicy.ApplyReason(askpolicy.Facts{Kind: askpolicy.KindPR, Author: askpolicy.TrustTrusted, ReviewFinished: true, CI: askpolicy.CIGreen}, reason))
+			if (tc.wantAsk == "") != (ask == nil) || (ask != nil && ask.Kind != tc.wantAsk) {
+				t.Fatalf("ask = %+v, want %q", ask, tc.wantAsk)
 			}
 		})
 	}

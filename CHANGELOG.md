@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.459.3)
+
+### Fixed
+
+- Merge trains on a repository Prow Tide also merges: a pull request the hive puts in line for a train wears `lands-with-merge-train` (which Tide's query must exclude) and its approval no longer writes the second label Tide merges on, while every other pull request is approved as before; the hive only labels pull requests it may label and can always take the label off again; a member whose own checks only re-run makes the train wait for `auto_merge.train_pull_request.member_wait` (default 10m) instead of ending it; every train the hive closes says why in a comment; and the pull request that breaks a batch is named and told which check failed ([#27720](https://github.com/hivecommons/hive/issues/27720)).
+- When a relay finishes a fix, the next queued one now goes to the contributor's idle relay on the most preferred model instead of the one that answered a ping last, a relay with no free fix slot is passed over for one that has room, and the hand-out is listed with the others under Model preference ([#27726](https://github.com/hivecommons/hive/issues/27726)).
+- A stale draft is kept for an idle relay on a preferred model that can take it through its issue, instead of going at once to a role-work worker outside the model preference ([#27749](https://github.com/hivecommons/hive/issues/27749)).
+- A trusted merger's Approve on the current head now lifts the decision park the hive put on a pull request, as the hive's comment says it does, so an approved pull request no longer waits for a second `/hive` command (#27759).
+- A meetings stream that reconnects while Quorum is stopped or restarting no longer files a fleet self-report when the drop reads `quorum stopped`, as was already the case for a refused connection; a Quorum that keeps stopping is still reported through the supervisor's own restart warning ([#27769](https://github.com/hivecommons/hive/issues/27769)).
+- After a reload the dashboard no longer pulls the reader back once they scroll: the restore ends for good at their first scroll, wheel, touch or key input, even when the page's data arrives later. A section whose content is at its top or end now lets the wheel scroll the page, the Projects, Review and Lifecycle lists no longer scroll inside their section, and the All agents tree can be read and opened at every view level, with the view level of the last visit applied before the first paint ([#27779](https://github.com/hivecommons/hive/issues/27779)).
+- A saved setting no longer goes back to an older value minutes later: the hive could read its config file in the middle of its own save, hold that older copy, then apply it and write it over every setting saved since. In Settings, an out-of-date "failed to load" or "not saved" message is taken down once a later load or save works, nothing can be saved from a dialog whose settings did not load, a refusal names the setting by its label, and "Configuration saved" names what was saved (#27780).
+
 ## 2026-12-28 (v6.459.2)
 
 ### Fixed

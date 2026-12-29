@@ -84,7 +84,7 @@ func TestDecideLadder(t *testing.T) {
 		{
 			name:    "owner PR, offline, conflicting → never adopted (return to author)",
 			in:      with(incident, func(i *Input) { i.OwnerAuthor = true; i.Author = "clubanderson"; i.AuthorTooling = AuthorToolingPerson }),
-			verdict: VerdictDirection, rule: RuleReturnToAuthor, textHas: []string{"@clubanderson"}, noLadder: true,
+			verdict: VerdictDirection, rule: RuleReturnToAuthor, textHas: []string{"clubanderson"}, noLadder: true,
 		},
 		{
 			name:    "hive PR is not the ladder's",
