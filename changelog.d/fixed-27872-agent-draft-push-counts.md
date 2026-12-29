@@ -1,1 +1,0 @@
-- A push by one of the hive's own agents to the draft pull request for an issue now counts as work, so the issue is no longer marked `needs-human` after two claims that each moved the draft (hivecommons/hive#27872).
