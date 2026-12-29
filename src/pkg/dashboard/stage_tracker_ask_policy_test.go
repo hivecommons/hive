@@ -59,6 +59,26 @@ func TestAskFactsOfAnIssueRow(t *testing.T) {
 	}
 }
 
+// The hand-off record says the park beside it is the hive's: the row moves to
+// the adjudicator and does not read as a person's hold.
+func TestAskFactsOfAHandedOffPullRequest(t *testing.T) {
+	it := StageTrackerItem{Kind: "pr", Repo: "acme/repo", Number: 4, hiveAuthored: true,
+		Labels: []string{askpolicy.LabelNeedsHuman, askpolicy.LabelAdjudicating},
+		Simple: &StageTrackerSimple{Fact: simpleFactRed, Marker: simpleMarkerHold}}
+	o := askpolicy.Resolve(stageTrackerAskFacts(it), stageTrackerAskTried(it))
+	if o.State != askpolicy.StateMoving || o.Step == nil || o.Step.Kind != askpolicy.StepEscalate {
+		t.Fatalf("a handed-off pull request = %q (%s), want it moving to the adjudicator", o.State, o.Line())
+	}
+
+	s := newTestServer()
+	s.deps = &Dependencies{Config: testConfigForAskPolicy()}
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{it}}
+	s.stageTrackerApplyAskPolicy(resp)
+	if got := resp.Items[0].Simple.Outcome; got.State != string(askpolicy.StateMoving) {
+		t.Fatalf("the adjudicator's own park reads as %q (%s), want %q", got.State, got.Line, askpolicy.StateMoving)
+	}
+}
+
 // TestRowFollowsTheRule: a row the rule does not let ask loses its pill and
 // buttons and says what the hive is doing; one it lets ask keeps them.
 func TestRowFollowsTheRule(t *testing.T) {

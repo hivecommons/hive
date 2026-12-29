@@ -1784,6 +1784,12 @@ func overviewCardClassify(status *StatusPayload, in cardInputs) overviewCardResu
 			if band.Key == "" {
 				return
 			}
+			// The hive writes nothing to a paused repository, so a stage
+			// label there can outlive what it was waiting for. Such a row
+			// is paused from the dashboard, not a hive bug.
+			if repo.Paused && band.Key == cardBandUnexplained {
+				band = cardBand(cardBandHumanHold, "wait:repo_paused", "The repository is paused from the dashboard; the hive does nothing with it until it is resumed.")
+			}
 			res.rows[cardRowKey(kind, repoFull, number)] = band
 			tally.add(kind, band, o)
 			counts := res.repoRows[repoKey]

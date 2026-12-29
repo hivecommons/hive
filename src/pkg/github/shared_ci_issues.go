@@ -512,10 +512,11 @@ func (c *Client) SweepSharedCIIssues(ctx context.Context, actionable *Actionable
 	}
 	ctx = WithRESTCaller(ctx, "hive:shared_ci_issues")
 	openByRepo := map[string]map[string]*gh.Issue{}
+	var folded []sharedCIOwnedTracker
 	writes := 0
 	for _, cl := range clusters {
 		if ctx.Err() != nil {
-			c.rememberSharedCITrackers(openByRepo)
+			c.rememberSharedCITrackers(openByRepo, folded)
 			return res, ctx.Err()
 		}
 		repoKey := strings.ToLower(cl.Repo)
@@ -562,6 +563,11 @@ func (c *Client) SweepSharedCIIssues(ctx context.Context, actionable *Actionable
 		}
 		if n := sharedCIOverlappingIncident(open, cl); n != 0 {
 			c.logger.Info("shared-ci issues: check folded into the open incident for the same pull requests", "repo", cl.Repo, "check", cl.Check, "issue", n)
+			prs := make(map[int]bool, len(cl.PRs))
+			for _, pr := range cl.PRs {
+				prs[pr] = true
+			}
+			folded = append(folded, sharedCIOwnedTracker{repo: repoKey, check: strings.ToLower(cl.Check), issue: n, prs: prs})
 			res.Skipped++
 			continue
 		}
@@ -604,7 +610,7 @@ func (c *Client) SweepSharedCIIssues(ctx context.Context, actionable *Actionable
 			opts.Audit(ev)
 		}
 	}
-	c.rememberSharedCITrackers(openByRepo)
+	c.rememberSharedCITrackers(openByRepo, folded)
 	return res, nil
 }
 
@@ -693,7 +699,12 @@ func sharedCIIssueListedPRs(body string) map[int]bool {
 // listing did not read is forgotten until a later pass reads it again, which
 // releases its pull requests to the repair lists for one cycle rather than
 // holding them on an incident nobody has seen this pass.
-func (c *Client) rememberSharedCITrackers(openByRepo map[string]map[string]*gh.Issue) {
+//
+// folded are the checks this pass folded into another check's tracker
+// (sharedCIOverlappingIncident). An owned tracker covers them too, for the
+// pull requests it lists that are also in the folded check's cluster
+// (hivecommons/hive#27711).
+func (c *Client) rememberSharedCITrackers(openByRepo map[string]map[string]*gh.Issue, folded []sharedCIOwnedTracker) {
 	remembered := make([]sharedCIOwnedTracker, 0, len(openByRepo))
 	for repoKey, open := range openByRepo {
 		if len(open) == 0 {
@@ -709,6 +720,16 @@ func (c *Client) rememberSharedCITrackers(openByRepo map[string]map[string]*gh.I
 				issue: issue.GetNumber(),
 				prs:   sharedCIIssueListedPRs(issue.GetBody()),
 			})
+		}
+	}
+	for _, f := range folded {
+		for _, t := range remembered {
+			if t.repo != f.repo || t.issue != f.issue {
+				continue
+			}
+			maps.DeleteFunc(f.prs, func(pr int, _ bool) bool { return !t.prs[pr] })
+			remembered = append(remembered, f)
+			break
 		}
 	}
 	sort.Slice(remembered, func(i, j int) bool {

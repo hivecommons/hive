@@ -305,6 +305,7 @@ type PRFacts struct {
 	Review            ReviewFacts
 	Soak, SoakElapsed time.Duration
 	SharedCIIncident  int
+	OneRuleEnforced   bool // decisions.one_rule.mode: enforce
 	// BaseRedChecks are the head's failing checks that are also red on the
 	// base branch tip; non-empty only when every failing check is (the PR
 	// is then kept out of the repair stages with reason base-branch-red).

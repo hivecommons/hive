@@ -280,7 +280,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			filtered[filterReworkClaimed]++
 			continue
 		}
-		if config.RepoMatchesAny(repo, row.Repo, cfg.HubView().DisabledRepos) {
+		if repoSwitchedOff(cfg, repo, row.Repo, cfg.HubView().DisabledRepos) {
 			filtered[filterReworkDisabledRepo]++
 			continue
 		}

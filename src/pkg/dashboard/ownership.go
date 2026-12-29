@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/classify"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
@@ -160,7 +161,7 @@ const (
 	ownershipAdjudicatorMinLevel = 5
 	// ownershipAdjudicatorWait is how long a hive needs-human PR waits for the
 	// adjudicator before it becomes your turn.
-	ownershipAdjudicatorWait = 4 * time.Hour
+	ownershipAdjudicatorWait = askpolicy.DefaultAdjudicatorWait
 
 	ownershipReviewerRole = "reviewer"
 )
