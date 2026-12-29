@@ -40,7 +40,7 @@ func (h *ContributeWSHub) recordFixNoWork(c *ContributorConnection, prs []WSFixP
 	}
 	if pr, ok := s.listedPR(repo, number); ok && strings.EqualFold(pr.HeadSHA, rec.HeadSHA) {
 		seen := clankerLaneHeadSignalsOf(pr)
-		rec.Seen = &seen
+		rec.Seen, rec.BaseTip = &seen, baseTipSHA(repo, pr.BaseRef)
 	}
 	s.clankerLaneClaims().recordNoWork(repo, number, rec)
 }

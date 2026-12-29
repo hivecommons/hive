@@ -233,6 +233,34 @@ func NewCIAwarenessCache() *CIAwarenessCache { return &CIAwarenessCache{} }
 
 var sharedCIAwarenessCache = NewCIAwarenessCache()
 
+// TypicalPullRequestCITime is how long repo's slowest pull request workflow
+// usually takes (the lanes' percentile of its recent runs), leaving out the
+// ignored workflows; 0 when no lane has read the run times. It reads the
+// lanes' process-wide cache only, never GitHub, so the Activity monitor may
+// call it on every build. A figure past its refresh time still answers.
+func TypicalPullRequestCITime(repo string, ignore []string) time.Duration {
+	return sharedCIAwarenessCache.typicalPullRequest(repo, ignore)
+}
+
+func (cache *CIAwarenessCache) typicalPullRequest(repo string, ignore []string) time.Duration {
+	prefix := "repo:" + strings.ToLower(strings.TrimSpace(repo)) + "|"
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	var newest ciStatsEntry
+	for key, entry := range cache.stats {
+		if strings.HasPrefix(key, prefix) && entry.err == nil && entry.at.After(newest.at) {
+			newest = entry
+		}
+	}
+	var typical time.Duration
+	for _, st := range newest.stats {
+		if st.PR && st.Samples > 0 && !ciWorkflowIgnored(st.Name, st.Path, ignore) {
+			typical = max(typical, st.Typical)
+		}
+	}
+	return typical
+}
+
 func (c *Engine) ciCache() *CIAwarenessCache {
 	if c != nil && c.ciAwarenessCache != nil {
 		return c.ciAwarenessCache

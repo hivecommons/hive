@@ -390,6 +390,9 @@ func (s *Server) nextStepOutcome(ctx context.Context, in delegatedecision.Input,
 		return delegatedOutcome{Err: err}, true
 	}
 	result := nextStepResult(in, d.Decision)
+	if row.Simple != nil && row.Simple.blockerWork != "" && d.KeepsPark {
+		result.Next = row.Simple.blockerWork + " " + result.Next
+	}
 	return delegatedOutcome{Decision: &d.Decision, Notes: notes, Result: &result}, true
 }
 
@@ -496,7 +499,16 @@ func (s *Server) nextStepPlan(ctx context.Context, plan *delegatedDecisionPlan, 
 	plan.Would, plan.Rule = string(d.Verdict), d.Rule
 	plan.Summary = delegatedecision.CapitalizeFirst(d.Text) + "."
 	if row.Simple != nil {
-		plan.Why = row.Simple.wholeWhy() + "."
+		plan.Why = strings.TrimSpace(strings.TrimSuffix(row.Simple.wholeWhy(), ".") + ". " + row.Simple.blockerWork)
+	}
+	if row.DecisionNeeded != nil {
+		// What the owner can press on the row instead: listed as the other
+		// ways to answer (delegatedPlanChoose).
+		for _, o := range row.DecisionNeeded.Options {
+			if o.Enabled && o.Action != decisionActionDelegate {
+				plan.Alternatives = append(plan.Alternatives, o)
+			}
+		}
 	}
 	if d.KeepsPark {
 		plan.Primary = nextStepSayButton

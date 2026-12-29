@@ -77,10 +77,6 @@ const (
 	// member of the batch an open merge train pull request is testing now
 	// (StageTrackerItem.TrainBatch, stage_tracker_merge_train_mode.go).
 	simpleFactTestingInBatch = "testing in batch"
-	// simpleFactRefreshing opens the fact of a pull request at the merge queue
-	// that holds its base's refresh slot: "refreshing onto v6"
-	// (StageTrackerItem.Preparation, role owner).
-	simpleFactRefreshing = "refreshing onto "
 	// simpleTestingInBatchWaits is what such a row waits on, for its work line.
 	simpleTestingInBatchWaits = "A merge train pull request is testing it in a batch"
 	// simpleFactDeferred follows "red" or "conflicts" on a pull request that
@@ -205,6 +201,10 @@ type StageTrackerSimple struct {
 	// "passed", "12/14".
 	Fact             string `json:"fact,omitempty"`
 	RequestedChanges string `json:"requested_changes,omitempty"`
+	// Checks is, on a draft at "PR in progress", how many of the head's
+	// checks have passed, as "90/95": a draft's chevron stays in its column
+	// and shows its CI all the same (hivecommons/hive#27710).
+	Checks string `json:"checks,omitempty"`
 	// Marker is "hold" or "blocked" on a row that waits on neither the hive
 	// nor an answer.
 	Marker string `json:"marker,omitempty"`
@@ -281,6 +281,9 @@ type StageTrackerSimple struct {
 	// reviewAsks is true when the review's own verdict left the decision to a
 	// person, whatever Fact reads (stageTrackerReviewVocabulary).
 	reviewAsks bool
+	// blockerWork says who works on the one item a blocked row waits for
+	// (stage_tracker_blocker_work.go).
+	blockerWork string
 	// stuckOn is, on a row that reads simpleFactStuck, the fact it would have
 	// read: "red", "conflicts", "changes requested", "not started".
 	stuckOn string
@@ -354,6 +357,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
 		stageTrackerApplyNoProgress(it, &simple)
+		stageTrackerApplyOwnerWillDo(it, &simple)
 		if ruleOn {
 			stageTrackerDrawRuleAsk(*it, &simple, ruleSettings)
 		}
@@ -376,6 +380,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 				simple.WaitsFor = stageTrackerAskedLogin(*it, simple, swarm.ignoredDeciderMention, now)
 			}
 		}
+		stageTrackerBlockedNoDelegate(it, &simple)
 		if stageTrackerNextStepUncontrolled(*it, simple) {
 			rules = append(rules, conflictRuleNextStepNoControl)
 		}
@@ -423,6 +428,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		conflicts[i] = append(conflicts[i], rules...)
 	}
 	stageTrackerSetWaitingFor(resp.Items, now)
+	s.stageTrackerSetWorkNext(resp.Items, now)
 	own := map[int]StageTrackerSimple{}
 	for i := range resp.Items {
 		if it := &resp.Items[i]; it.Kind == "issue" {
@@ -435,6 +441,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		conflicts[i] = append(conflicts[i], conflictRuleDecisionUndrawn)
 	}
 	stageTrackerPointAtAskingBlocker(resp.Items)
+	stageTrackerSetBlockerWork(resp.Items, now)
 	stageTrackerShortWhys(resp.Items)
 	for i := range resp.Items {
 		conflicts[i] = append(conflicts[i], stageTrackerAskOffGrammar(resp.Items[i])...)
@@ -848,9 +855,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		case stageTrackerWaitsForTrainSlot(it):
 			out.Fact = simpleFactTrainSlot
 		case stageTrackerHoldsRefreshSlot(it):
-			out.Fact = simpleFactRefreshing + strings.TrimSpace(it.BaseRef)
+			fact, why := stageTrackerRerunWords(it, ci)
+			out.Fact = fact
 			if out.Why == "" {
-				out.Why = "The hive is bringing it up to date with " + strings.TrimSpace(it.BaseRef) + ". Its checks run once more, and then it merges."
+				out.Why = why
 			}
 		}
 	}
@@ -879,6 +887,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	stageTrackerReviewVocabulary(it, review, &out)
 	stageTrackerAskOnlyWhereAllowed(it, &out)
 	stageTrackerApplyHeldCI(it, &out, red, conflict, fixOwed, terminal)
+	if pr && !terminal && out.Stage == simpleStagePR && slices.Contains(it.Modifiers, modDraft) {
+		out.Checks = simpleCount(ci.ChecksPassed, ci.ChecksTotal)
+	}
 
 	// The contradictions, read off the signals as they arrived.
 	var rules []string
@@ -1075,10 +1086,10 @@ func stageTrackerMergeQueueBare(it StageTrackerItem) bool {
 }
 
 // stageTrackerWaitsForTrainSlot reports whether the lane left this head
-// waiting for a base-refresh slot.
+// waiting for a base-refresh slot, or for the merge another one is making.
 func stageTrackerWaitsForTrainSlot(it StageTrackerItem) bool {
 	reason := strings.TrimSpace(it.Reason)
-	return !it.reasonOnOtherHead && (reason == baseRefreshSlotsInUse || reason == baseRefreshGitHubCurrent)
+	return !it.reasonOnOtherHead && (reason == baseRefreshSlotsInUse || reason == baseRefreshGitHubCurrent || reason == stageengineprstage.StageReasonBaseRefreshMergeGuard)
 }
 
 // stageTrackerRowBlocked is what a row waits for outside the hive, "" when
@@ -1160,7 +1171,7 @@ func stageTrackerRowWhy(it StageTrackerItem, question string) string {
 	if it.WaitKind == waitKindReturnedOffline {
 		return simpleOfflineQuestion
 	}
-	return "The hive asks for your decision"
+	return simpleAskUnknown
 }
 
 // simpleApproveAction is the existing row action the lead button runs for the

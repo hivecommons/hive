@@ -431,7 +431,7 @@ not read as the issue regressing.
 > | `shadow` | engine | nobody (pause; labels stay as found) | `stage_derivations_total{kind,stage}` only |
 >
 > Mode and the derivation / anomaly / healed counts are on
-> `/api/status.stageEngine` and in the activity tracker's status strip;
+> `/api/status.stageEngine` and `/metrics`;
 > the operator notes are in
 > [operator-reference.md](../operator-reference.md#central-stage-engine-rollout)
 > and the plan in [stage-engine-plan.md](../stage-engine-plan.md).

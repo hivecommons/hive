@@ -171,8 +171,8 @@ so the import would cycle; `TestClaimLabelConstantsMatchStages` in
 Landed (hivecommons/hive#13010): `cmd/hive/stage_engine.go` builds the one
 `stageengine.Options`, `Client.StageReconciler` the one reconciler; the mode
 is a runtime switch (`stageengine.ModeSwitch`) re-read before each sweep,
-`off` was legacy pass-through (retired by PR-F); `/api/status.stageEngine` and the tracker strip
-report mode / anomalies. The original scope follows.
+`off` was legacy pass-through (retired by PR-F); `/api/status.stageEngine`
+reports mode / anomalies. The original scope follows.
 
 - `src/pkg/config`: `governor.labels.stage.engine.mode` (`off|shadow|enforce`,
   default `shadow` during the rollout, `enforce` since the default flip); Settings → Labels tab exposes it; `hivectl config`
