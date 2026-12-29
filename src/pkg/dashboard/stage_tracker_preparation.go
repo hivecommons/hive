@@ -51,6 +51,10 @@ type StageTrackerPreparationQueue struct {
 	// history is the train's length over time as the engine sampled it; the
 	// merge train mode of the base carries it (stage_tracker_merge_train_history.go).
 	history []automerge.TrainLengthSample
+	// refreshing are the open pull requests of the base that hold a refresh
+	// slot, and slots the limit; the mode's Waiting carries them.
+	refreshing []int
+	slots      int
 }
 
 func (s *Server) stageTrackerPreparation(items []StageTrackerItem, now time.Time, state ...func(string, int) string) []StageTrackerPreparationQueue {
@@ -98,6 +102,14 @@ func (s *Server) stageTrackerPreparation(items []StageTrackerItem, now time.Time
 		}
 		q.State, q.ObservedAt = "observed", snapshot.ObservedAt
 		q.history = snapshot.History
+		q.slots = snapshot.Slots
+		for _, n := range snapshot.Refreshing {
+			if slices.ContainsFunc(items, func(it StageTrackerItem) bool {
+				return it.Kind == "pr" && it.Number == n && it.BaseRef == d.base && strings.EqualFold(it.Repo, d.repo) && it.Stage < stageTrackerMergedStage
+			}) {
+				q.refreshing = append(q.refreshing, n)
+			}
+		}
 		front := 0
 		project := func(m automerge.BasePreparationMember, role string, behind int) *StageTrackerPreparation {
 			p := &StageTrackerPreparation{Role: role, Behind: behind, Number: m.Number, HeadSHA: m.HeadSHA, Since: m.Since, State: "unverified", Detail: "PR absent from current open snapshot"}

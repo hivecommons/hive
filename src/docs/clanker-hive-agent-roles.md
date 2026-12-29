@@ -910,6 +910,12 @@ issue gains or loses reaches its pull request with the next build. There is no
 separate switch: it follows `hub.priority_items` and the switch of each
 signal.
 
+One more reason, `offer_past_limit` (`PriorityReasonOfferPastLimit` in the same
+file), is internal to the lanes and does not follow `hub.priority_items`: an
+author-owned rework row on offer past `hub.pr_wait_offer_limit` is stamped with it
+and handed out first whatever the rule says, so the next worker that frees up
+takes it instead of the offer resting behind newer work.
+
 What it changes, and what it does not:
 
 - **Order only.** A lane first decides what it may offer, exactly as before:
@@ -979,11 +985,11 @@ A change takes effect on the next lane build (an issue lane is rebuilt at most
 every 5 seconds) and the next stage-tracker rebuild; no restart is needed.
 
 The hive's own agents are kicked with the same order: priority items lead its
-issue list. The merge train reads the mark too: among the ready pull requests
-waiting on a base, a priority item leads an ordinary one
-(`mergeTrainPriorityClass`, see `hive-merge.md`); the train has no
-`ordinary_after` guard. Not covered yet: the hive fixer's kick order and the
-branch-update order do not read the mark (hivecommons/hive#26234).
+issue list. Merging reads the mark too: among the ready pull requests waiting
+on a base, a starred or high-priority one leads, and an end user's comes before
+an ordinary one of the same standing (see "Merge order" in `hive-merge.md`);
+there is no `ordinary_after` guard there. Not covered yet: the hive fixer's
+kick order does not read the mark (hivecommons/hive#26234).
 
 ## The claim contract
 

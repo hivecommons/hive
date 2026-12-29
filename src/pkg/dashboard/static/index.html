@@ -4218,7 +4218,6 @@
     .tl-busy { color: var(--yellow); }
     .tl-surge { color: var(--red); }
 
-    .hive-reconnect { position: fixed; top: var(--sp-4); left: 50%; transform: translateX(-50%); z-index: 1200; max-width: 92vw; padding: var(--sp-2) var(--sp-6); background: var(--panel); color: var(--text); border: 1px solid var(--yellow); border-radius: var(--r-pill); font-size: var(--fs-sm); white-space: nowrap; pointer-events: none; }
     #hive-dashboard-load-error { margin: auto; max-width: 440px; padding: var(--sp-8); background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: var(--r); }
     #hive-dashboard-load-error h2 { margin: 0 0 var(--sp-4); font-size: var(--fs-lg); }
     #hive-dashboard-load-error p { margin: 0 0 var(--sp-6); font-size: var(--fs-sm); color: var(--muted); }
@@ -12184,7 +12183,7 @@ function sectionSizeMigrateLegacy() {
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
       <span id="dashboard-custom-style-note" class="nav-chip nav-chip--status nav-chip--neutral dashboard-custom-style-note" style="display:none" role="status"></span>
       <!-- Agent Logs hidden (redundant with per-agent output) -->
-      <button type="button" id="oc-navbar-upgrade" class="nav-chip nav-chip--status nav-chip--warn oc-navbar-upgrade" data-action="focusVersionBlock" title="Upgrade progress — jump to Version details" aria-label="Upgrade progress" hidden></button>
+      <button type="button" id="oc-navbar-upgrade" class="nav-chip nav-chip--status nav-chip--warn oc-navbar-upgrade" data-action="focusVersionBlock" title="Upgrade progress — jump to Version details" aria-label="Upgrade progress" hidden><span class="oc-version-navbar-upgrade" data-upgrade-key="target|0" role="status" aria-live="polite"><span class="oc-version-hive" data-upgrade-hive-key="target|0" aria-hidden="true"><svg viewBox="0 0 64 64" focusable="false"><path d="M32 4 56 18v28L32 60 8 46V18Z" fill="none" stroke="currentColor" stroke-width="4"/><path d="M32 4v56M8 18l48 28M56 18 8 46" fill="none" stroke="currentColor" stroke-width="2" opacity="0.38"/></svg><span class="oc-version-bee-orbit oc-version-bee--phase-a" aria-hidden="true"><span class="oc-version-bee"><svg class="oc-version-bee-glyph" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg></span></span><span class="oc-version-bee-orbit oc-version-bee--phase-b" aria-hidden="true"><span class="oc-version-bee"><svg class="oc-version-bee-glyph" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg></span></span><span class="oc-version-bee-orbit oc-version-bee--phase-c" aria-hidden="true"><span class="oc-version-bee"><svg class="oc-version-bee-glyph" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg></span></span><span class="oc-version-honey-dot"></span></span><span class="oc-version-progress-copy"><span class="oc-version-progress-title" data-upgrade-title="1">Restarting hive… </span><span class="oc-version-progress-status" data-upgrade-status="1">reconnecting</span></span></span></button>
       <span class="nav-chip nav-chip--status oc-providers-chip" id="oc-providers" data-status="warn" role="status" title="AI providers: all usable" aria-label="AI providers: all usable" hidden></span>
       <button type="button" class="nav-chip nav-chip--status subscription-gauge-chip" id="oc-subscription-gauge" data-action="openSubscriptionGaugeOverview" data-status="neutral" aria-label="Plan usage left" hidden><span class="subscription-gauge-chip__dial" aria-hidden="true"></span><span class="nav-chip__label"></span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--attention oc-waiting-on-you" id="oc-waiting-on-you" data-action="showYourTurn" data-arg0="all" data-count="0" title="Nothing is in your turn" aria-label="0 in your turn — show in the activity monitor" hidden><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Your turn · 0</span></button>
@@ -36990,7 +36989,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const values = h && Array.isArray(h.n) ? h.n.map(Number).filter(v => Number.isFinite(v) && v > STAGE_TRACKER_TRAIN_SPARK_NO_SAMPLE) : [];
       const drawn = values.length > 0 && typeof renderSparkline === 'function';
       const svg = drawn ? renderSparkline(null, values, { width: STAGE_TRACKER_TRAIN_SPARK_W, height: STAGE_TRACKER_TRAIN_SPARK_H, min: 0,
-        label: 'Train length', ariaLabel: String(h.alt || ''), title: String(h.title || h.alt || ''), id: 'train-length:' + m.repo + '|' + m.base_ref, wrapper: false }) : '';
+        label: 'Merge queue length', ariaLabel: String(h.alt || ''), title: String(h.title || h.alt || ''), id: 'train-length:' + m.repo + '|' + m.base_ref, wrapper: false }) : '';
       const trend = values.length ? STAGE_TRACKER_TRAIN_TRENDS[h.trend] || '' : '';
       // No hover of its own: the pill's popover leads with the same summary
       // (stageTrackerMergeTrainPopHtml), so two hovers never fight on one
@@ -37030,10 +37029,49 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return { m: null, train: '' };
     }
+    // Pure: everything that waits to merge on the base, split into the trains
+    // it really forms (merge_train_modes[].waiting, hivecommons/hive#28277),
+    // for the header above the base's own line; null for one train's header.
+    function stageTrackerMergeWaiting(m, train) {
+      const w = !train && m && m.waiting;
+      return w && Array.isArray(w.trains) ? w : null;
+    }
+    // Pure: "7 PRs waiting to merge · 3 of 6 refreshing · 2 trains (2, 2)".
+    // A train is a group that shares files; the others are in none.
+    function stageTrackerMergeWaitingWords(w) {
+      const on = (Array.isArray(w.refreshing) ? w.refreshing : []).length, slots = Number(w.slots) || 0;
+      const sizes = w.trains.map(t => (Array.isArray(t.prs) ? t.prs : []).length);
+      const known = (Array.isArray(w.unread) ? w.unread : []).length ? ' known' : '';
+      return Number(w.prs) + ' PRs waiting to merge · ' + on + (slots ? ' of ' + Math.max(slots, on) : '') + ' refreshing · '
+        + (sizes.length ? sizes.length + (sizes.length === 1 ? ' train' : ' trains') + known + ' (' + sizes.join(', ') + ')' : 'no trains' + known);
+    }
+    function stageTrackerTrainPopFilesHtml(files) {
+      return `<ul class="ham-train-pop-files">${files.map(f => `<li><code class="ham-train-pop-path">${esc(f.path)}</code><span class="ham-train-pop-prs">${esc(stageTrackerPRRefs(f.prs))}</span></li>`).join('')}</ul>`;
+    }
+    function stageTrackerPRRefs(prs) {
+      return (Array.isArray(prs) ? prs : []).map(n => '#' + Number(n)).join(' ');
+    }
+    // Pure: the hover's body for the base's line: one block a train with the
+    // files it shares, then the pull requests that are in none.
+    function stageTrackerMergeWaitingHtml(m, w) {
+      const line = text => `<div class="ham-train-pop-more">${esc(text)}</div>`;
+      const title = text => `<div class="ham-train-pop-head">${esc(text)}</div>`;
+      const refs = stageTrackerPRRefs, on = refs(w.refreshing), alone = Array.isArray(w.alone) ? w.alone : [];
+      return (m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH ? line('Tested together now: ' + refs(m.members)) : '')
+        + (on ? line('Refreshing on the new base now: ' + on) : '')
+        + w.trains.map(t => {
+          const files = (Array.isArray(t.files) ? t.files : []).filter(f => f && f.path), total = Math.max(Number(t.total) || 0, files.length);
+          return title('Train of ' + (Array.isArray(t.prs) ? t.prs : []).length + ': ' + refs(t.prs) + ' · ' + total + (total === 1 ? ' shared file' : ' shared files'))
+            + stageTrackerTrainPopFilesHtml(files) + (total > files.length ? line('and ' + (total - files.length) + ' more') : '');
+        }).join('')
+        + (alone.length ? title('In no train, no shared files (' + alone.length + ')') + line(refs(alone)) : '')
+        + (Array.isArray(w.unread) ? w.unread : []).filter(u => u && u.pr).map(u => line('Files of #' + Number(u.pr) + ' not known: ' + (u.why || 'no reason given') + '.')).join('');
+    }
     // Pure: what a screen reader hears for the pill: the mode, the size of
     // the line, how many files more than one member changes, and the length
     // summary.
     function stageTrackerMergeTrainLabel(m, text, train) {
+      if (stageTrackerMergeWaiting(m, train)) return [String(text).replace(/ · /g, ', '), m.history && m.history.alt].filter(Boolean).join(', ');
       const o = stageTrackerMergeTrainOverlap(m, train);
       const parts = o ? ['Merge train', String(m.text || ''), Number(o.members) + ' pull requests', Number(o.total) + ' files changed by more than one pull request'] : [String(text || 'Merge train').replace(/ · /g, ', ')];
       if (m && m.history && m.history.alt) parts.push(String(m.history.alt));
@@ -37044,19 +37082,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const h = m && m.history, o = stageTrackerMergeTrainOverlap(m, train);
       const top = h && (h.title || h.alt) ? `<div class="ham-train-pop-length">${esc(h.title || h.alt)}</div>` : '';
       let body;
-      if (!o) {
+      const waiting = stageTrackerMergeWaiting(m, train);
+      if (waiting) {
+        body = stageTrackerMergeWaitingHtml(m, waiting);
+      } else if (!o) {
         body = '<div class="ham-train-pop-none">This train changed since the page loaded; its files come with the next refresh.</div>';
       } else {
         const files = (Array.isArray(o.files) ? o.files : []).filter(f => f && f.path).slice(0, STAGE_TRACKER_TRAIN_POP_FILES);
         const total = Math.max(Number(o.total) || 0, files.length);
-        const rows = files.map(f => `<li><code class="ham-train-pop-path">${esc(f.path)}</code><span class="ham-train-pop-prs">${esc((Array.isArray(f.prs) ? f.prs : []).map(n => '#' + Number(n)).join(' '))}</span></li>`).join('');
         // A member the hive could not read is named with the reason; "share
         // no files" is then said of the others only, if two are left.
         const unread = (Array.isArray(o.unread) ? o.unread : []).filter(u => u && u.pr);
         const read = Number(o.members) - unread.length;
         const none = !unread.length ? STAGE_TRACKER_TRAIN_POP_NONE : read >= 2 ? 'The other ' + read + ' pull requests share no files.' : '';
         body = `<div class="ham-train-pop-head">Files changed by more than one PR in this train (${total}${unread.length ? ' known' : ''})</div>`
-          + (total ? `<ul class="ham-train-pop-files">${rows}</ul>` + (total > files.length ? `<div class="ham-train-pop-more">and ${total - files.length} more</div>` : '')
+          + (total ? stageTrackerTrainPopFilesHtml(files) + (total > files.length ? `<div class="ham-train-pop-more">and ${total - files.length} more</div>` : '')
             : none ? `<div class="ham-train-pop-none">${esc(none)}</div>` : '')
           + unread.map(u => `<div class="ham-train-pop-more">Files of #${Number(u.pr)} not known: ${esc(u.why || 'no reason given')}.</div>`).join('');
       }
@@ -37074,8 +37114,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // train names a train of overlapping pull requests on the base.
     function stageTrackerMergeTrainHead(repo, base, rest, train) {
       const m = stageTrackerMergeTrainMode(repo, base);
-      const batch = m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH;
-      const text = 'Merge train · ' + m.text + (!batch && rest ? ' · ' + rest : '');
+      // A train on the base that the batch under test takes nobody from is
+      // not what the batch's words are about.
+      const own = train && stageTrackerMergeTrainOverlap(m, train);
+      const elsewhere = !!(own && Array.isArray(own.prs) && Array.isArray(m.members)) && !own.prs.some(n => m.members.includes(n));
+      const batch = m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH && !elsewhere;
+      const waiting = stageTrackerMergeWaiting(m, train);
+      const words = waiting ? stageTrackerMergeWaitingWords(waiting) : batch ? '' : rest;
+      const text = waiting && m.mode === 'one-at-a-time' ? 'Merge queue · ' + words
+        : 'Merge train · ' + (elsewhere ? STAGE_TRACKER_TRAIN_ONE_AT_A_TIME : m.text) + (words ? ' · ' + words : '');
       return { text, key: stageTrackerMergeTrainKey({ repo, base_ref: base }, train), label: stageTrackerMergeTrainLabel(m, text, train),
         spark: stageTrackerMergeTrainSparkHtml(m),
         link: batch && /^https:\/\//.test(String(m.url || ''))
@@ -94524,10 +94571,24 @@ function burnAreaChart() {
       chip.setAttribute('aria-label', upgrading ? 'Upgrade in progress' + (progress.targetShort ? ' to ' + progress.targetShort : '') + ' — Version & upgrade details' : 'Version & upgrade details');
     }
 
+    // The page is reconnecting to the hive (js/sse-bootstrap.js): the upgrade
+    // animation in the top bar says so, whether or not a roll was announced.
+    // attempt 0 is connected again. Not a roll record: nothing is stored, and
+    // when an announced roll starts and ends stays with the records above
+    // (hivecommons/hive#28294).
+    var _versionReconnect = null;
+    function versionNoteReconnecting(attempt) {
+      if (!attempt && !_versionReconnect) return;
+      _versionReconnect = attempt ? { source: 'roll', phase: 'restarting', attempt: attempt } : null;
+      renderNavbarUpgradeIndicator(window._lastVersionData || {}, window._lastVersionContext || {});
+    }
+
     function renderNavbarUpgradeIndicator(v, ctx) {
       const el = document.getElementById('oc-navbar-upgrade');
       if (!el) return;
-      const progress = ctx && ctx.upgradeProgress || null;
+      const reconnect = typeof _versionReconnect !== 'undefined' ? _versionReconnect : null;
+      const known = ctx && ctx.upgradeProgress || null;
+      const progress = reconnect && (!known || known.completedAt) ? reconnect : known;
       if (!progress) {
         el.hidden = true;
         el.innerHTML = '';
@@ -94537,7 +94598,7 @@ function burnAreaChart() {
       el.hidden = false;
       versionSetHTMLPreservingUpgradeBee(el, versionNavbarUpgradeHTML(progress, v || {}), versionUpgradeKey(progress));
       const detail = versionUpgradeProgressStatus(v || {}, progress);
-      el.title = (complete ? 'Upgrade complete' : 'Upgrade in progress') + (detail ? ' — ' + detail : '') + ' — jump to Version details';
+      el.title = (complete ? 'Upgrade complete' : 'Upgrade in progress') + (detail ? ' — ' + detail : '') + (reconnect ? ' — attempt ' + reconnect.attempt : '') + ' — jump to Version details';
       el.setAttribute('aria-label', complete ? 'Upgrade complete — Version details' : 'Upgrade in progress' + (progress.targetShort ? ' to ' + progress.targetShort : '') + ' — Version details');
     }
 
@@ -95472,19 +95533,19 @@ function burnAreaChart() {
     function noteSSEFrame() {
       _sseLastFrameAtMs = _sseEverFrameAtMs = Date.now();
       if (typeof hiveNoteStream === 'function') hiveNoteStream(false);
-      if (_sseWasDown) { _sseWasDown = false; sseReconnectLine(0); sseRecovered(); }
+      if (_sseWasDown) { _sseWasDown = false; sseNoteFailures(0); sseRecovered(); }
       if (typeof stageTrackerDisplayNoteFrame === 'function') stageTrackerDisplayNoteFrame();
     }
     // The stream is back after it dropped or fell silent: the hive may have
     // restarted, on another build. Read the board, the status and the version
     // now instead of on their next ticks (hivecommons/hive#28040).
     var _sseWasDown = false;
-    // The line in the header while the stream is down. The first failure is not
-    // shown: a proxy that closed an idle stream is back at the next try.
+    // The upgrade animation runs while the stream is down. The first failure is
+    // not shown: a proxy that closed an idle stream is back at the next try.
     var _sseFailures = 0;
-    function sseReconnectLine(failures) {
+    function sseNoteFailures(failures) {
       _sseFailures = failures;
-      if (typeof window.hiveReconnectLine === 'function') window.hiveReconnectLine(Math.max(0, failures - 1));
+      if (typeof versionNoteReconnecting === 'function') versionNoteReconnecting(Math.max(0, failures - 1));
     }
     function sseRecovered() {
       refreshStatus();
@@ -95667,7 +95728,7 @@ function burnAreaChart() {
         // Ask the board once: with the hive gone the header says so now.
         if (!_sseWasDown && _stageTracker) stageTrackerNudge();
         _sseWasDown = true;
-        sseReconnectLine(_sseFailures + 1);
+        sseNoteFailures(_sseFailures + 1);
         if (typeof hiveNoteStream === 'function') hiveNoteStream(true);
         if (conn) {
           const roll = typeof versionReadUpgradeProgress === 'function' ? versionReadUpgradeProgress() : null;

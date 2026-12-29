@@ -150,9 +150,13 @@ func stageTrackerMemberNumbers(members []*StageTrackerItem) []int {
 
 // stageTrackerOverlapOfMembers compares exactly members.
 func stageTrackerOverlapOfMembers(repo string, members []*StageTrackerItem, src TrainSharedFilesSource) *StageTrackerTrainOverlap {
-	prs := stageTrackerMemberNumbers(members)
-	var files []TrainSharedFile
-	var unread []TrainUnreadFiles
+	files, unread := stageTrackerSharedFilesOf(repo, members, src)
+	return mergeTrainOverlapOf(stageTrackerMemberNumbers(members), files, unread)
+}
+
+// stageTrackerSharedFilesOf lists every file more than one of members
+// changes, and the members whose files are not known.
+func stageTrackerSharedFilesOf(repo string, members []*StageTrackerItem, src TrainSharedFilesSource) (files []TrainSharedFile, unread []TrainUnreadFiles) {
 	heads := map[int]string{}
 	for _, it := range members {
 		if head := strings.TrimSpace(it.Head); head != "" {
@@ -174,7 +178,7 @@ func stageTrackerOverlapOfMembers(repo string, members []*StageTrackerItem, src 
 		}
 	}
 	slices.SortFunc(unread, func(a, b TrainUnreadFiles) int { return a.PR - b.PR })
-	return mergeTrainOverlapOf(prs, files, unread)
+	return files, unread
 }
 
 // stageTrackerSettleTrains runs on the finished rows: it writes each base's
@@ -197,6 +201,7 @@ func stageTrackerSettleTrains(modes []StageTrackerMergeTrainMode, queues []Stage
 			}
 			if members := stageTrackerLineMembers(q, items); len(members) >= simpleTrainMin {
 				m.Overlap = stageTrackerOverlapOfMembers(repo, members, src)
+				m.Waiting = stageTrackerMergeWaitingOf(q, members, items, repo, src)
 			}
 			break
 		}

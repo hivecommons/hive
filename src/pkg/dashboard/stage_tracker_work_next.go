@@ -99,10 +99,17 @@ func stageTrackerWaitNext(it StageTrackerItem, waiting string, now time.Time) st
 		switch {
 		case w.For == prWaitWordsOwnDraftFor && left != "":
 			return "a hive worker takes it in " + left
+		case late != "":
+			// Past the limit the offer does not rest: the lane hands the row
+			// out first (arrangeLanePriority), so the next worker that frees
+			// up takes it, and the miss stays counted
+			// (pr-waiting-without-owner-or-deadline,
+			// hivecommons/hive#27710).
+			return "it is on offer to workers now and is handed out first"
 		default:
-			// Also past the offer limit: the offer still runs, and the
-			// miss is counted (pr-waiting-without-owner-or-deadline), not
-			// restated as a past time on the row.
+			// The offer still runs, and the miss is counted
+			// (pr-waiting-without-owner-or-deadline), not restated as a
+			// past time on the row.
 			return "it is on offer to workers now"
 		}
 	}

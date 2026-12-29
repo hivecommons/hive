@@ -152,6 +152,16 @@ func TestPRWaitHasAnOwnerAndADeadline(t *testing.T) {
 		{name: "a pull request on offer that no worker took within the limit is counted",
 			item: row(2*time.Hour, nil), simple: waiting, facts: facts(func(f *prWaitFacts) { f.offered = true }),
 			state: prWaitOffered, owner: prWaitOwnerWorker, deadline: now.Add(-90 * time.Minute), unowned: true},
+		{name: "an offer past its limit that no relay can be handed is stuck, not a resting offer",
+			item: row(2*time.Hour, nil), simple: waiting, facts: facts(func(f *prWaitFacts) {
+				f.offered, f.noTaker = true, true
+			}),
+			state: prWaitStuck, owner: prWaitOwnerPerson},
+		{name: "an offer inside its limit keeps reading offered even with no relay connected",
+			item: row(10*time.Minute, nil), simple: waiting, facts: facts(func(f *prWaitFacts) {
+				f.offered, f.noTaker = true, true
+			}),
+			state: prWaitOffered, owner: prWaitOwnerWorker, deadline: now.Add(20 * time.Minute)},
 		{name: "replaced by a merged pull request, grace window running: the hive closes it when the window ends",
 			item: row(30*time.Minute, func(it *StageTrackerItem) {
 				draft(it)
@@ -317,6 +327,7 @@ func TestPRWaitWordsForTheChevron(t *testing.T) {
 		{"another step of the hive's", StageTrackerPRWait{State: prWaitOutside, Owner: prWaitOwnerHive, For: stageTrackerAdoptHeldCI, Deadline: &at}, "the hive has it", false},
 		{"a hold", StageTrackerPRWait{State: prWaitHold, Owner: prWaitOwnerPerson}, "on hold", false},
 		{"stuck", StageTrackerPRWait{State: prWaitStuck, Owner: prWaitOwnerPerson, For: "3 worker turns ended here without a push or a close"}, "stuck", false},
+		{"stuck with no relay to be handed the offer", StageTrackerPRWait{State: prWaitStuck, Owner: prWaitOwnerPerson, For: prWaitForNoTaker}, "stuck", false},
 		{"in no state", StageTrackerPRWait{}, "nobody has it", false},
 	} {
 		words, until := tc.wait.words()
@@ -354,7 +365,7 @@ func TestWaitingRowSaysWhatHappensNextAndWhetherItMoves27710(t *testing.T) {
 		{"just pushed", row(clocked, func(it *StageTrackerItem) { it.Work.LastPushAt = &pushed }),
 			"the hive takes it over in 10m if nothing is pushed", "pushed 5m ago"},
 		{"takeover past its time: due, never resting overdue", row(overdueClock, nil), "the hive takes it over on its next sweep", ""},
-		{"on offer past the limit: the offer runs, the miss is counted", row(overdueOffer, nil), "it is on offer to workers now", ""},
+		{"on offer past the limit: the row is handed out first, the miss is counted", row(overdueOffer, nil), "it is on offer to workers now and is handed out first", ""},
 		{"a person's own, checks running",
 			row(StageTrackerPRWait{State: prWaitContributorOffline, Owner: "sam", Then: prWaitThenOwnAuthor}, running),
 			"the hive does not take it over", "checks are running on this head"},

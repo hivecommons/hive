@@ -133,8 +133,8 @@ func (c *Engine) releaseGoneFront(ctx context.Context, owner, repo, base, prep s
 }
 
 // addStrandedQueueTurns adds to targets the hive's own pull requests whose
-// recorded front is not open in prs or holds no slot, in train order
-// (priority class, then the oldest), at most
+// recorded front is not open in prs or holds no slot, in the one order
+// (mergeOrder), at most
 // auto_merge.merge_train.requeue_turns_per_pass of them. prs is the
 // repository's whole open list. Admission itself still orders the line.
 func (c *Engine) addStrandedQueueTurns(targets SweepTargets, owner, repo string, prs []*gh.PullRequest) {
@@ -185,10 +185,7 @@ func (c *Engine) addStrandedQueueTurns(targets SweepTargets, owner, repo string,
 		stranded = append(stranded, pr)
 	}
 	slices.SortStableFunc(stranded, func(a, b *gh.PullRequest) int {
-		if pa, pb := c.mergeTrainPriorityClass(owner, repo, a), c.mergeTrainPriorityClass(owner, repo, b); pa != pb {
-			return pa - pb
-		}
-		return a.GetNumber() - b.GetNumber()
+		return c.mergeOrderOf(owner, repo, a).compare(c.mergeOrderOf(owner, repo, b))
 	})
 	for _, pr := range stranded {
 		if limit == 0 {
