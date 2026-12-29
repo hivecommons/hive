@@ -164,9 +164,10 @@ func escalationObservation(cfg *config.Config, pr github.PullRequest, owners map
 // label is on that check cannot pass and its red says nothing about the
 // code. Without this, the hive's own needs-human kept its escalation "red"
 // on a repository with no required checks, and the green un-park never
-// fired (hivecommons/hive#25403, seen on #25338). The annotation must
-// name needs-human as the only blocking label, so a red provider, a draft,
-// another hold or a fork head still reads as red.
+// fired (hivecommons/hive#25403, seen on #25338). The failure message read
+// for the check — the annotations, or the excerpt a restored listing keeps —
+// must name needs-human as the only blocking label, so a red provider, a
+// draft, another hold or a fork head still reads as red.
 func heldOnlyByNeedsHuman(pr github.PullRequest) bool {
 	if pr.CIStatus != "failure" || pr.CIChecksRunning || !escalation.HasNeedsHumanLabel(pr.Labels) {
 		return false
