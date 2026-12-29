@@ -35,6 +35,13 @@ const forager137OptionTexts = "## The options (the owner's choice; none is taken
 
 const forager137Body = "Forager needs a permanent install source."
 
+// forager137OptionTextsAt is texts posted where forager137WorkerAsk links.
+func forager137OptionTextsAt(texts string) *gh.IssueComment {
+	cm := writeComment("clubanderson", "MEMBER", texts)
+	cm.HTMLURL = gh.Ptr("https://github.com/hivecommons/forager/issues/137#issuecomment-1")
+	return cm
+}
+
 // workerTestClient is menuTestClient with the contributor-provenance
 // predicate the worker fallback gates on: Danathar is the login the
 // forager#137 fixture's relay worker comments from.
@@ -52,7 +59,7 @@ func TestIssueDecisionOptionsReadsAWorkersAsk(t *testing.T) {
 	c := workerTestClient()
 	person := &gh.User{Login: gh.Ptr("someone")}
 	comments := []*gh.IssueComment{
-		writeComment("clubanderson", "MEMBER", forager137OptionTexts),
+		forager137OptionTextsAt(forager137OptionTexts),
 		writeComment("Danathar", "COLLABORATOR", forager137WorkerAsk),
 	}
 
@@ -181,6 +188,48 @@ func TestIssueDecisionWorkerAskInlineTextReachesTheRails(t *testing.T) {
 		Labels: []string{delegatedecision.LabelIssueNeedsDecision}, Options: opts, RecommendedOption: rec}
 	if d := delegatedecision.ApplyRails(delegatedecision.Decide(in), delegatedecision.Rails{}); d.Verdict != delegatedecision.VerdictRefused || d.Rule != delegatedecision.RuleCompetingOptions {
 		t.Fatalf("irreversible inline option = %+v, want a refusal under %s", d, delegatedecision.RuleCompetingOptions)
+	}
+}
+
+// The rails read the words of an option the ask names by letter alone from
+// the comment it links, and an option whose words are not found leaves the
+// choice to a person (the #28152 review of #27810).
+func TestIssueDecisionWorkerAskOptionWordsReachTheRails(t *testing.T) {
+	c := workerTestClient()
+	person := &gh.User{Login: gh.Ptr("someone")}
+	trailer := "\n\n-- hive: backend=copilot model=claude-opus-5.6 effort=medium\n"
+	destructive := strings.Replace(forager137OptionTexts,
+		"A Flatpak repository hosted by hivecommons.", "Delete the published releases.", 1)
+
+	for name, tc := range map[string]struct {
+		linked, ask, unread string
+	}{
+		"linked option is irreversible": {linked: destructive, ask: forager137WorkerAsk},
+		"link not in this thread":       {ask: forager137WorkerAsk, unread: "A,B,C"},
+		"letters alone": {
+			ask:    "The options are (a), (b) and (c). Recommended: (c)." + trailer,
+			unread: "A,B,C",
+		},
+		"last option only linked": {
+			ask: "Pick one: (a) keep it, (b) mirror it, or (c) in " +
+				"[this comment](https://github.com/hivecommons/forager/issues/137#issuecomment-9). Recommended: (c)." + trailer,
+			unread: "C",
+		},
+	} {
+		comments := []*gh.IssueComment{writeComment("Danathar", "COLLABORATOR", tc.ask)}
+		if tc.linked != "" {
+			comments = append([]*gh.IssueComment{forager137OptionTextsAt(tc.linked)}, comments...)
+		}
+		opts, rec := c.IssueDecisionOptions(forager137Body, person, comments)
+		if got := strings.Join(delegatedecision.UnreadOptions(opts), ","); got != tc.unread || rec != "C" {
+			t.Errorf("%s: options = %+v rec=%q, want unread %q and recommendation C", name, opts, rec, tc.unread)
+		}
+		in := delegatedecision.Input{Kind: delegatedecision.KindIssue, Number: 137, Repo: "hivecommons/forager",
+			Title: "Decide Forager's permanent install source", Body: forager137Body,
+			Labels: []string{delegatedecision.LabelIssueNeedsDecision}, Options: opts, RecommendedOption: rec}
+		if d := delegatedecision.ApplyRails(delegatedecision.Decide(in), delegatedecision.Rails{}); d.Verdict != delegatedecision.VerdictRefused || d.Rule != delegatedecision.RuleCompetingOptions {
+			t.Errorf("%s: decision = %+v, want a refusal under %s", name, d, delegatedecision.RuleCompetingOptions)
+		}
 	}
 }
 

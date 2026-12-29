@@ -704,6 +704,10 @@ func delegatedPlanWordingWith(in delegatedecision.Input, d delegatedecision.Deci
 			return fmt.Sprintf("Leave the choice to you: %s.", delegatedPlanPlain(conflict)),
 				[]string{"Nothing changes; " + ref + " stays waiting for you.", "Read the comment named above before choosing; it differs from the recommendation the hive would have followed.", "Use Give direction to name the option the hive should build."}
 		}
+		if len(delegatedecision.UnreadOptions(in.Options)) > 0 {
+			return "Leave the choice to you: " + delegatedPlanPlain(d.Rationale) + ".",
+				[]string{"Nothing changes; " + ref + " stays waiting for you.", "Read what each option proposes, then use Give direction to name the one the hive should build."}
+		}
 		return fmt.Sprintf("Leave the choice to you: %s asks a person to choose between %d options (%s) and recommends none.", ref, len(in.Options), strings.Join(labels, ", ")),
 			[]string{"Nothing changes; " + ref + " stays waiting for you.", "Use Give direction to name the option the hive should build."}
 	case d.Verdict == delegatedecision.VerdictRefused:

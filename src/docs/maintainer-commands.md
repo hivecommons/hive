@@ -119,7 +119,11 @@ of the comment — never by body text alone, so a pasted or quoted marker
 cannot speak for a worker), including a list written as `(a)`, `(b)`, `(c)`
 or named inline as "the options are (a), (b) and (c)" — its options carry
 no trust, so the decision names them by letter alone
-([#27810](https://github.com/hivecommons/hive/issues/27810)).
+([#27810](https://github.com/hivecommons/hive/issues/27810)). Each such option
+needs words the safety rails can read: its list line, the text after its
+letter inline, or its line in a comment of the same thread that the
+enumeration links ("(a), (b) and (c) in [this comment](…)"). When any option
+has none, "Let hive decide" leaves the choice to a person.
 Each option bullet ends with `: <summary>`, the rest of the option's first
 line with whitespace collapsed, HTML comments and `@mentions` removed, and cut
 to 160 characters with a trailing `…`. When the options came from a comment

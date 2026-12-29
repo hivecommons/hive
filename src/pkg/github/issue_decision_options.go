@@ -46,7 +46,8 @@ func (c *Client) IssueDecisionOptions(issueBody string, issueAuthor *gh.User, co
 	if len(m.workerOptions) >= 2 {
 		options = make([]delegatedecision.Option, 0, len(m.workerOptions))
 		for _, l := range m.workerOptions {
-			options = append(options, delegatedecision.Option{Label: l, Summary: m.workerOptionText[l], Untrusted: true})
+			text := m.workerOptionText[l]
+			options = append(options, delegatedecision.Option{Label: l, Summary: text, Untrusted: true, Unread: text == ""})
 		}
 		return options, m.workerRecommended
 	}
@@ -98,7 +99,7 @@ func (c *Client) workerDecisionAsk(comments []*gh.IssueComment) (labels []string
 		if !c.workerDecisionComment(cm) {
 			continue
 		}
-		if l, t := workerCommentOptions(cm.GetBody()); len(l) >= 2 {
+		if l, t := workerCommentOptions(cm.GetBody(), comments); len(l) >= 2 {
 			labels, texts, optionsAt = l, t, i
 		}
 	}
@@ -116,15 +117,43 @@ func (c *Client) workerDecisionAsk(comments []*gh.IssueComment) (labels []string
 // lettered list lines unparkOptionLabels reads ("Option A:", "- **B.**",
 // "**(c) text"), else parenthesized letters enumerated inline on a line that
 // offers them (hivecommons/hive#27810). texts carries each option's one-line
-// summary, the list line's own or the inline stretch after its "(x)", so the
-// delegate's safety rails (irreversible, cross-repo, credential) read the
-// option prose either form carries.
-func workerCommentOptions(body string) (labels []string, texts map[string]string) {
+// summary, so the delegate's safety rails (irreversible, cross-repo,
+// credential) read the option prose: the list line's own, or the inline
+// stretch after its "(x)" plus that letter's list line in any comment of
+// this thread the enumeration line links ("(a), (b) and (c) in [this
+// comment](…)"). A letter with none of these is left out of texts.
+func workerCommentOptions(body string, comments []*gh.IssueComment) (labels []string, texts map[string]string) {
 	if labels = unparkOptionLabels(body); len(labels) >= 2 {
 		return labels, unparkOptionTexts(body)
 	}
-	return parenEnumeratedOptions(body)
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if labels, _ = parenEnumeratedOptions(line); labels == nil {
+			continue
+		}
+		// The link says where the words are; it is not one option's words.
+		_, inline := parenEnumeratedOptions(unparkCommentRefRE.ReplaceAllString(line, ""))
+		texts = map[string]string{}
+		for _, ref := range unparkCommentRefRE.FindAllStringSubmatch(line, -1) {
+			for _, cm := range comments {
+				if cm.GetHTMLURL() != ref[1] {
+					continue
+				}
+				for letter, t := range unparkOptionTexts(cm.GetBody()) {
+					texts[letter] = strings.TrimSpace(texts[letter] + " " + t)
+				}
+			}
+		}
+		for letter, t := range inline {
+			texts[letter] = strings.TrimSpace(texts[letter] + " " + t)
+		}
+		return labels, texts
+	}
+	return nil, nil
 }
+
+// unparkCommentRefRE is a link to an issue comment, bare or in Markdown, with
+// the word that introduces it; the capture is the comment's URL.
+var unparkCommentRefRE = regexp.MustCompile(`(?i)(?:\b(?:in|from|see|per)\s+)?(?:\[[^\]]*\]\()?<?(https?://[^\s()<>\[\]]+#issuecomment-\d+)>?\)?`)
 
 // parenEnumeratedOptions reads parenthesized lettered options enumerated
 // inline on one line that offers them as alternatives: "The options are (a),
