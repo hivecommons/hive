@@ -95,15 +95,17 @@ func TestUnfinishedDraft_LaneClaimRefusalHidesTheForgeError(t *testing.T) {
 	}
 }
 
-func TestUnfinishedDraft_LaneClaimOnAnotherForgeReadsNoDraft(t *testing.T) {
+// A Forgejo repository can pass the admission ladder, so the draft gate itself
+// must not read GitHub for it.
+func TestUnfinishedDraft_LaneDraftGateReadsNothingOnAnotherForge(t *testing.T) {
 	s := laneDraftServer(t, unfinishedDraftTestFacts(time.Now().Add(-5*time.Minute)))
-	s.deps.Config.Project.RepoPolicies = []config.RepoPolicy{{Repo: oneWorkerRepo, Forge: config.ForgeGitLab}}
+	s.deps.Config.Project.RepoPolicies = []config.RepoPolicy{{Repo: oneWorkerRepo, Forge: config.ForgeForgejo}}
 	s.contributeHub.unfinishedDraftHook = func(context.Context, string, int) (unfinishedDraftFacts, error) {
 		t.Errorf("a draft was read from GitHub for a repository on another forge")
 		return unfinishedDraftFacts{}, errors.New("not on GitHub")
 	}
-	if code, body := oneWorkerLaneClaim(t, s, "farm-w1", 1); code != http.StatusOK || body["status"] != "claimed" {
-		t.Fatalf("claim on another forge = %d %v, want claimed", code, body)
+	if reason := s.issueLaneDraftRefusal(context.Background(), s.contributeHub, oneWorkerRepo, 1); reason != "" {
+		t.Fatalf("draft gate on another forge refused with %q, want it to admit", reason)
 	}
 }
 
