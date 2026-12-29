@@ -372,9 +372,9 @@ func (h *ContributeWSHub) fixQueueRowClaimableBy(ctx context.Context, login, rep
 //     prompt already says to open a replacement PR when the branch cannot
 //     be pushed. A relay that holds no GitHub credential of its own can do
 //     neither, so it takes one only lent a key (hivecommons/hive#26397);
-//  4. a PR whose sign-off check failed is offered to its author's relay, or to
-//     anyone when the hive opened it: no added commit clears that check, and
-//     nobody else may rewrite the branch (hivecommons/hive#28004);
+//  4. a PR whose sign-off check failed is offered to its author's relay or,
+//     when the hive opened it, to a contributor hive_pr_rewrite_logins names:
+//     no added commit clears that check, and nobody else may rewrite the branch (hivecommons/hive#28004);
 //  5. otherwise the relay's contributor must be able to push to the PR's
 //     head branch, or the hive must be willing to lend the relay a push key
 //     for it (fixTakeFor, hivecommons/hive#25022). A relay that holds no

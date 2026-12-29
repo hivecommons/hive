@@ -19,8 +19,9 @@ import (
 const creditRepairBot = "hive-bot[bot]"
 
 // creditRepairTask hands the reader relay org/r#7, opened by author and red on
-// the sign-off check, and returns the task it gets, or nil.
-func creditRepairTask(t *testing.T, author string, access fixAccess, caps ...string) *WSMessage {
+// the sign-off check, and returns the task it gets, or nil. named is
+// contribute.hive_pr_rewrite_logins.
+func creditRepairTask(t *testing.T, author string, access fixAccess, named []string, headRepo string, caps ...string) *WSMessage {
 	t.Helper()
 	lp := newLentPushHub(t, config.FixLentPushAlways)
 	api := httptest.NewServer(http.NotFoundHandler())
@@ -28,11 +29,12 @@ func creditRepairTask(t *testing.T, author string, access fixAccess, caps ...str
 	client := github.NewClientForTest(api.URL, "org", []string{"r"}, lp.hub.logger)
 	client.SetAppBotLogin(creditRepairBot)
 	lp.srv.deps.GHClient = client
+	lp.srv.deps.Config.Contribute.HivePRRewriteLogins = named
 	lp.hub.fixPushAccessHook = fixAccessByLogin(map[string]fixAccess{"reader": access}, fixAccessAllowed)
-	live := &gh.PullRequest{State: gh.Ptr("open"), Head: &gh.PullRequestBranch{SHA: gh.Ptr("abc")}, Base: &gh.PullRequestBranch{Ref: gh.Ptr("v6")}}
+	live := &gh.PullRequest{State: gh.Ptr("open"), Head: &gh.PullRequestBranch{SHA: gh.Ptr("abc"), Ref: gh.Ptr("feat"), Repo: &gh.Repository{FullName: gh.Ptr(headRepo)}}, Base: &gh.PullRequestBranch{Ref: gh.Ptr("v6")}}
 	lp.hub.fixPRReadHook = func(context.Context, string, int) (*gh.PullRequest, error) { return live, nil }
 	noteRework(lp.store, "org/r", 7, stagelabels.ReturnedToContributor, author)
-	lp.seedFacts(fixPushFactsEntry{author: author, headRepo: "org/r", headRef: "feat", headSHA: "abc"})
+	lp.seedFacts(fixPushFactsEntry{author: author, headRepo: headRepo, headRef: "feat", headSHA: "abc", maintainerCanModify: true})
 	lp.reader.capabilities = fixCaps(append([]string{capFixPRInterrupt, capFixLentPush}, caps...)...)
 	lp.hub.fixQueue().Enqueue("", fixqueue.Item{
 		Repo: "org/r", Number: 7, HeadSHA: "abc", Author: author, OpenedAt: time.Now().Add(-time.Hour),
@@ -45,27 +47,41 @@ func creditRepairTask(t *testing.T, author string, access fixAccess, caps ...str
 }
 
 func TestCreditRepairTaskGoesToTheBranchOwner(t *testing.T) {
-	const ownCommand = "git fetch https://github.com/org/r v6 && " + github.AICreditRewritePipeline
-	const lentCommand = "$HIVE_FIX_PUSH --pr org/r#7 --drop-ai-credit"
+	const command = "$HIVE_FIX_PUSH --pr org/r#7 --drop-ai-credit"
+	able := []string{capFixMessageRewrite}
+	named := []string{"reader"}
 	for _, tc := range []struct {
 		name, author string
 		access       fixAccess
 		caps         []string
+		named        []string
+		headRepo     string
 		offered      bool
 		rewrite      bool
 		want, not    string
 	}{
-		{name: "the author's own relay", author: "reader", access: fixAccessAllowed, offered: true, rewrite: true, want: ownCommand, not: lentCommand},
-		{name: "a hive PR, own login", author: creditRepairBot, access: fixAccessAllowed, offered: true, rewrite: true, want: ownCommand, not: lentCommand},
-		{name: "a hive PR, lent key", author: creditRepairBot, access: fixAccessDenied, caps: []string{capFixLentRewrite}, offered: true, rewrite: true, want: lentCommand, not: ownCommand},
-		{name: "a hive PR, lent key, older relay", author: creditRepairBot, access: fixAccessDenied, offered: true, want: "Push nothing for it", not: "--drop-ai-credit"},
-		{name: "the author's own relay, lent key, older relay", author: "reader", access: fixAccessDenied, offered: true, want: "This branch is yours, but this relay cannot rewrite it", not: "That is not you"},
-		{name: "another contributor's PR", author: "alice", access: fixAccessAllowed},
-		{name: "another contributor's PR, lent key", author: "alice", access: fixAccessDenied, caps: []string{capFixLentRewrite}},
-		{name: "a person named like the bot", author: "hive-bot", access: fixAccessAllowed},
+		{name: "the author's own relay, own login", author: "reader", access: fixAccessAllowed, caps: able, offered: true, rewrite: true, want: command, not: "git push --force-with-lease"},
+		{name: "the author's own relay, own login, from a fork", author: "reader", access: fixAccessAllowed, caps: able, headRepo: "reader/r", offered: true, rewrite: true, want: command, not: "git push --force-with-lease"},
+		{name: "the author's own relay, lent key", author: "reader", access: fixAccessDenied, caps: able, offered: true, rewrite: true, want: command, not: "may not rewrite"},
+		{name: "the author's own relay, own login, older relay", author: "reader", access: fixAccessAllowed, offered: true, want: "This branch is yours, but this relay cannot rewrite it", not: command},
+		{name: "the author's own relay, lent key, older relay", author: "reader", access: fixAccessDenied, offered: true, want: "This branch is yours, but this relay cannot rewrite it", not: command},
+		{name: "a hive PR, nobody named", author: creditRepairBot, access: fixAccessAllowed, caps: able},
+		{name: "a hive PR, lent key, nobody named", author: creditRepairBot, access: fixAccessDenied, caps: able},
+		{name: "a hive PR, somebody else named", author: creditRepairBot, access: fixAccessAllowed, caps: able, named: []string{"bob"}},
+		{name: "a hive PR, named, own login", author: creditRepairBot, access: fixAccessAllowed, caps: able, named: named, offered: true, rewrite: true, want: command, not: "may not rewrite"},
+		{name: "a hive PR, named, lent key", author: creditRepairBot, access: fixAccessDenied, caps: able, named: named, offered: true, rewrite: true, want: command, not: "may not rewrite"},
+		{name: "a hive PR, named, older relay", author: creditRepairBot, access: fixAccessDenied, named: named, offered: true, want: "this task may not rewrite that branch. Push nothing for it", not: command},
+		{name: "a hive PR whose branch is in a fork, named", author: creditRepairBot, access: fixAccessAllowed, caps: able, named: named, headRepo: "bob/r", offered: true, want: "this task may not rewrite that branch", not: command},
+		{name: "another contributor's PR", author: "alice", access: fixAccessAllowed, caps: able, named: named},
+		{name: "another contributor's PR, lent key", author: "alice", access: fixAccessDenied, caps: able, named: named},
+		{name: "a person named like the bot", author: "hive-bot", access: fixAccessAllowed, caps: able, named: named},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			msg := creditRepairTask(t, tc.author, tc.access, tc.caps...)
+			headRepo := tc.headRepo
+			if headRepo == "" {
+				headRepo = "org/r"
+			}
+			msg := creditRepairTask(t, tc.author, tc.access, tc.named, headRepo, tc.caps...)
 			if !tc.offered {
 				if msg != nil {
 					t.Fatalf("offered a repair it may not make:\n%s", msg.Prompt)
@@ -78,6 +94,9 @@ func TestCreditRepairTaskGoesToTheBranchOwner(t *testing.T) {
 			pr := msg.FixPRs[0]
 			if pr.MessageRewrite != tc.rewrite || pr.BaseRef != "v6" {
 				t.Errorf("message_rewrite = %v, base_ref = %q; want %v and v6", pr.MessageRewrite, pr.BaseRef, tc.rewrite)
+			}
+			if tc.rewrite && (pr.HeadRepo != headRepo || pr.HeadRef != "feat" || pr.HeadSHA != "abc") {
+				t.Errorf("the repair names %s %s at %s, want %s feat at abc", pr.HeadRepo, pr.HeadRef, pr.HeadSHA, headRepo)
 			}
 			// A lent repair is a rewrite, so the standing rule must allow it.
 			blanket := strings.Contains(msg.Prompt, "It cannot force-push, so never rebase, squash or amend")

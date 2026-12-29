@@ -2471,7 +2471,7 @@ function ownsGitHubCredential(env = process.env) {
 // rework a push key or leaves it queued instead of handing out work the relay
 // could never push.
 const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1', 'clanker_review_v1', 'work_question_v1'];
-if (!CHECK_ADMISSION && fixPush.supportsGit() && !REMOTE_TASKS) RELAY_CAPABILITIES.push('fix_lent_push_v1', 'fix_lent_rewrite_v1');
+if (!CHECK_ADMISSION && fixPush.supportsGit() && !REMOTE_TASKS) RELAY_CAPABILITIES.push('fix_lent_push_v1', 'fix_message_rewrite_v1');
 if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.push('no_own_github_credential_v1');
 // Remote-task mode (#26330) runs every CLI in a task pod, so the
 // capabilities whose work this process would run LOCALLY are not advertised:
@@ -2485,7 +2485,7 @@ if (!CHECK_ADMISSION && ownsGitHubCredential() === false) RELAY_CAPABILITIES.pus
 // a remote-task relay, and the handlers below decline one that arrives
 // anyway from an older hub.
 if (REMOTE_TASKS) {
-  for (const cap of ['clanker_review_v1', 'fix_lent_push_v1', 'fix_lent_rewrite_v1', 'forgejo_contributor_v1']) {
+  for (const cap of ['clanker_review_v1', 'fix_lent_push_v1', 'fix_message_rewrite_v1', 'forgejo_contributor_v1']) {
     const i = RELAY_CAPABILITIES.indexOf(cap);
     if (i >= 0) RELAY_CAPABILITIES.splice(i, 1);
   }
@@ -10572,7 +10572,7 @@ function resolveTaskPrompt(task) {
   }
   if (task.kind !== FIX_PR_KIND) return resolved;
   const withPush = lentFixPR(task) ? resolved.replace(/\$HIVE_FIX_PUSH\b/g, () =>
-    `HIVE_FIX_PUSH_DIR=${shellQuote(FIX_PUSH_DIR)} HIVE_FIX_PUSH_TASK=${shellQuote(task.task_id)} ${shellQuote(process.execPath)} ${shellQuote(path.join(__dirname, 'lib', 'fix-push.js'))}`) : resolved;
+    `HIVE_FIX_PUSH_DIR=${shellQuote(FIX_PUSH_DIR)} HIVE_FIX_PUSH_TASK=${shellQuote(task.task_id)} ${shellQuote(process.execPath)} ${shellQuote(path.join(__dirname, 'lib', 'fix-push.js'))}`) : resolved.replace(/\$HIVE_FIX_PUSH\b/g, () => ownRepairCommand(task));
   return `${withPush}\n\n${FIX_PR_SIGNOFF_REQUIREMENT}`;
 }
 
@@ -10767,6 +10767,17 @@ function fixPRHeldTask(taskId) {
   if (heldBehind) return heldBehind.task;
   if (preemptingFix && preemptingFix.task_id === taskId) return preemptingFix;
   return null;
+}
+
+// ownRepairCommand is $HIVE_FIX_PUSH for a fix this relay pushes with its own
+// login (hivecommons/hive#28004): it can only make the message-only repair, and
+// only on the pull requests the hub marked for it.
+function ownRepairCommand(task) {
+  const prs = (Array.isArray(task.fix_prs) ? task.fix_prs : []).filter(pr => pr?.message_rewrite === true).map(pr => ({
+    host: task.host, repo: pr.repo, number: pr.number, head_repo: pr.head_repo, head_ref: pr.head_ref,
+    head_sha: pr.head_sha, base_ref: pr.base_ref, message_rewrite: true,
+  }));
+  return `HIVE_FIX_OWN_PRS=${shellQuote(JSON.stringify(prs))} ${shellQuote(process.execPath)} ${shellQuote(path.join(__dirname, 'lib', 'fix-push.js'))}`;
 }
 
 function lentFixPR(task) {

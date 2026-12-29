@@ -134,8 +134,9 @@ type WSFixPR struct {
 	HeadRef  string `json:"head_ref,omitempty"`
 	// MessageRewrite says this task may rewrite commit messages on the PR's
 	// branch, and nothing else of its history, to take out lines crediting an
-	// AI tool (hivecommons/hive#28004): the branch is the relay's own or the
-	// hive's. BaseRef is set with it.
+	// AI tool (hivecommons/hive#28004): the PR is the contributor's own, or the
+	// hive's and contribute.hive_pr_rewrite_logins names them. BaseRef,
+	// HeadRepo and HeadRef are set with it, lent key or not.
 	MessageRewrite bool `json:"message_rewrite,omitempty"`
 	// headUnread says the head could not be read at hand-out, so HeadSHA may
 	// be older than the PR's head was then (hivecommons/hive#28094).
