@@ -1,1 +1,0 @@
-- A relay's own review round now keeps to the pull requests that relay opened, and does not wait for CI. Relays that share one GitHub account used to review the same pull requests at the same time, write the same fix twice and take no new work meanwhile ([#27812](https://github.com/hivecommons/hive/issues/27812)).
