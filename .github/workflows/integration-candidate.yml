@@ -284,6 +284,10 @@ jobs:
       if: steps.select.outputs.run == 'true'
       working-directory: .
       run: python3 .github/scripts/test-ci-infra.py
+    - name: CI rerun request tests
+      if: steps.select.outputs.run == 'true'
+      working-directory: .
+      run: python3 .github/scripts/test-ci-rerun-request.py
     - name: Docker base registry retry tests
       if: steps.select.outputs.run == 'true'
       working-directory: .
@@ -431,6 +435,9 @@ jobs:
     - name: nous-hive-gate contract tests (file-based gate protocol)
       working-directory: .
       run: bash bin/test_nous_hive_gate.sh
+    - name: nous-sync contract tests (decay, recommendations and conflicts)
+      working-directory: .
+      run: bash bin/test_nous_sync.sh
     - name: hive-gh compact projection contract tests
       working-directory: .
       run: bash bin/test_hive_gh.sh

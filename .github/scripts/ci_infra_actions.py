@@ -8,8 +8,10 @@ Two subcommands, each driven by its own workflow:
          ci_infra_classify.py, writes the verdicts to a JSON file (uploaded as
          an artifact so `rate` can count them), and reruns the failed jobs
          ONCE when every failed job is infra (or only reports other jobs'
-         failures). Never for a `code` failure, never past the first attempt,
-         never for a run from a fork.
+         failures). A `code` failure is rerun once too, but only in a workflow
+         that runs tests and only on the current head of an open pull request,
+         where it may be a flake (#27894). Never past the first attempt, never
+         for a run from a fork.
 
   rate   (.github/workflows/ci-infra-rate.yml, hourly)
          Computes the share of the last N completed CI runs that hit at least
@@ -52,6 +54,16 @@ MAX_AUTO_RERUN_ATTEMPT = 1
 FAILED_JOB_CONCLUSIONS = ("failure", "timed_out")
 ANNOTATIONS_PER_PAGE = 50
 JOBS_PER_PAGE = 100
+# Workflows whose `code` failures may be a flaky test, a subset of
+# DEFAULT_WATCHED_WORKFLOWS (the test suite enforces it). Lint, build and scan
+# workflows are absent: they fail the same way twice (#27894).
+FLAKE_RERUN_WORKFLOWS = (
+    "v2 Tests",
+    "Backend smoke",
+    "Flue smoke",
+    "SUID + NET_ADMIN Contract",
+    "Podman Rootless Contract",
+)
 RERUN_SWITCH_OFF = ("off", "false", "0", "no")
 
 VERDICTS_ARTIFACT_PREFIX = "ci-infra-verdicts"
@@ -215,7 +227,7 @@ class GhApi:
 # rerun
 
 
-def decide_rerun(run_attempt, current_attempt, same_repo, enabled, verdicts):
+def decide_rerun(run_attempt, current_attempt, same_repo, enabled, verdicts, maybe_flaky=False):
     """Decide whether to rerun a failed run's failed jobs.
 
     run_attempt is the attempt that was classified; current_attempt is the
@@ -225,7 +237,8 @@ def decide_rerun(run_attempt, current_attempt, same_repo, enabled, verdicts):
     Reruns only when every failed job is infra or derived and at least one is
     infra, on the first attempt, while that attempt is still the latest (so
     re-running this workflow cannot rerun the run a second time), for a
-    same-repo run, with the switch on.
+    same-repo run, with the switch on. maybe_flaky (see run_maybe_flaky) lifts
+    only the infra condition: the once, same-repo and switch guards stay.
     """
     if not enabled:
         return False, "auto-rerun is switched off (HIVE_CI_INFRA_RERUN)"
@@ -237,11 +250,32 @@ def decide_rerun(run_attempt, current_attempt, same_repo, enabled, verdicts):
         return False, "the run has moved on to attempt %d" % current_attempt
     if not verdicts:
         return False, "no failed jobs to classify"
+    if maybe_flaky:
+        return True, "one automatic rerun of a pull request's tests, in case the failure is a flake"
     if any(v == classifier.VERDICT_CODE for v in verdicts):
         return False, "at least one failed job is a code failure"
     if not any(classifier.is_infra(v) for v in verdicts):
         return False, "no failed job is classified infra"
     return True, "every failed job is runner infrastructure"
+
+
+def run_maybe_flaky(api, repo, workflow, run):
+    """Whether a `code` failure of run may be answered with its one rerun.
+
+    True for a `pull_request` run of a test workflow whose head is still the
+    head of an open pull request: a superseded head is not worth a runner.
+    """
+    if workflow not in FLAKE_RERUN_WORKFLOWS or run.get("event") != "pull_request":
+        return False
+    sha, branch = run.get("head_sha"), run.get("head_branch")
+    if not sha or not branch:
+        return False
+    try:
+        pulls = api.get_json("repos/%s/pulls" % repo,
+                             {"state": "open", "head": "%s:%s" % (repo.split("/")[0], branch)}) or []
+    except ApiError:
+        return False  # keep the verdicts; the rate still needs them
+    return any((p.get("head") or {}).get("sha") == sha for p in pulls)
 
 
 def classify_job(api, repo, job, signatures):
@@ -257,8 +291,8 @@ def classify_job(api, repo, job, signatures):
     return classifier.classify(log, ann_text, signatures)
 
 
-def run_rerun(api, repo, run_id, run_attempt, workflow, same_repo, enabled, signatures):
-    """Classify one run attempt's failed jobs and rerun them once if infra.
+def run_rerun(api, repo, run_id, run_attempt, workflow, same_repo, enabled, signatures, flake_rerun=False):
+    """Classify one run attempt's failed jobs; rerun them once if infra or maybe a flake.
 
     Returns the verdict record (what gets uploaded for `rate`).
     """
@@ -279,6 +313,9 @@ def run_rerun(api, repo, run_id, run_attempt, workflow, same_repo, enabled, sign
     current_attempt = run.get("run_attempt") or run_attempt
     rerun, reason = decide_rerun(run_attempt, current_attempt, same_repo, enabled,
                                  [j["verdict"] for j in jobs])
+    if not rerun and flake_rerun and run_maybe_flaky(api, repo, workflow, run):
+        rerun, reason = decide_rerun(run_attempt, current_attempt, same_repo, enabled,
+                                     [j["verdict"] for j in jobs], maybe_flaky=True)
     error = ""
     if rerun:
         try:
@@ -633,6 +670,7 @@ def main(argv=None, api=None):
                 return EXIT_USAGE
             head_repo = os.environ.get("CI_INFRA_HEAD_REPO", "")
             enabled = os.environ.get("CI_INFRA_RERUN", "on").strip().lower() not in RERUN_SWITCH_OFF
+            flake_rerun = os.environ.get("CI_FLAKE_RERUN", "on").strip().lower() not in RERUN_SWITCH_OFF
             try:
                 sigs = classifier.load_signatures(
                     os.environ.get("CI_INFRA_SIGNATURES") or classifier.DEFAULT_SIGNATURES
@@ -641,7 +679,7 @@ def main(argv=None, api=None):
                 print("ci-infra: signature table: %s" % err, file=sys.stderr)
                 return EXIT_USAGE
             record = run_rerun(api, repo, run_id, attempt, os.environ.get("CI_INFRA_WORKFLOW", ""),
-                               head_repo == repo, enabled, sigs)
+                               head_repo == repo, enabled, sigs, flake_rerun)
             out_dir = os.path.dirname(args.out)
             if out_dir:
                 os.makedirs(out_dir, exist_ok=True)

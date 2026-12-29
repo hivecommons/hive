@@ -25,6 +25,8 @@ import (
 	"strings"
 	"sync"
 
+	gh "github.com/google/go-github/v72/github"
+
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -94,6 +96,10 @@ const (
 	VerdictBlockerAlreadyMarked VerdictBlockerOutcome = "already_marked"
 	// VerdictBlockerClosed: the blocker is already closed; nothing recorded.
 	VerdictBlockerClosed VerdictBlockerOutcome = "closed"
+	// VerdictBlockerOwnFix: the named pull request closes the issue itself.
+	// That is work in progress, not a block: nothing is recorded, and a
+	// `blocked` label the hive put on for the report is taken off.
+	VerdictBlockerOwnFix VerdictBlockerOutcome = "own_fix"
 )
 
 // RecordVerdictBlocker records blocker as what repo#number is blocked on. It
@@ -136,6 +142,16 @@ func (c *Client) writeVerdictBlocker(ctx context.Context, owner, repoName string
 		return VerdictBlockerClosed, nil
 	}
 	if issue.IsPullRequest() {
+		if pullRequestFixes(issue, bOwner+"/"+bRepo, owner+"/"+repoName, number) {
+			// Blocked on its own fix, the issue would hold back the pull
+			// request that ends the block (hivecommons/hive#27782).
+			if ours, err := c.BlockedLabelAppliedByHive(ctx, owner+"/"+repoName, number); err == nil && ours {
+				if err := c.LiftBlocked(ctx, owner+"/"+repoName, number); err != nil {
+					return "", fmt.Errorf("lifting a block on its own fix from %s/%s#%d: %w", owner, repoName, number, err)
+				}
+			}
+			return VerdictBlockerOwnFix, nil
+		}
 		posted, err := c.postBlockedOnPRMarker(ctx, owner+"/"+repoName, number, bOwner+"/"+bRepo, blocker.Number, verdictBlockerMarkerComment(bOwner+"/"+bRepo, blocker.Number))
 		if err != nil {
 			return "", err
@@ -158,6 +174,28 @@ func (c *Client) writeVerdictBlocker(ctx context.Context, owner, repoName string
 		return "", err
 	}
 	return VerdictBlockerLinked, nil
+}
+
+// pullRequestFixes reports a pull request whose own title or body closes
+// issueRepo#number.
+func pullRequestFixes(pr *gh.Issue, prRepo, issueRepo string, number int) bool {
+	_, closes := FindClosingKeywordReference(pr.GetTitle()+"\n"+pr.GetBody(), prRepo, issueRepo, number)
+	return closes
+}
+
+// PullRequestFixesIssue reports whether prRepo#pr is an open pull request that
+// closes issueRepo#number. A number that names an issue is not one.
+func (c *Client) PullRequestFixesIssue(ctx context.Context, prRepo string, pr int, issueRepo string, number int) (bool, error) {
+	if c == nil || c.client == nil {
+		return false, ErrNoGitHubClient
+	}
+	owner, name := c.splitRepo(prRepo)
+	iOwner, iName := c.splitRepo(issueRepo)
+	item, _, err := c.client.Issues.Get(ctx, owner, name, pr)
+	if err != nil {
+		return false, fmt.Errorf("reading %s/%s#%d: %w", owner, name, pr, err)
+	}
+	return item.IsPullRequest() && strings.EqualFold(item.GetState(), "open") && pullRequestFixes(item, owner+"/"+name, iOwner+"/"+iName, number), nil
 }
 
 // refusedVerdictBlockers remembers the blocker of a blocked verdict whose

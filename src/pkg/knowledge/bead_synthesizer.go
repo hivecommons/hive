@@ -273,13 +273,7 @@ func (s *BeadSynthesizer) RunSynthesis(ctx context.Context) (int, error) {
 
 		publisher.enqueue(cf.fact)
 
-		store := s.beadStores[cf.candidate.agent]
-		if err := store.SetMetadata(cf.candidate.bead.ID, beadSynthMetaKeySynthesizedAt, time.Now().UTC().Format(time.RFC3339)); err != nil {
-			s.logger.Warn("failed to mark bead as synthesized",
-				"bead_id", cf.candidate.bead.ID,
-				"error", err,
-			)
-		}
+		s.markBead(cf.candidate, beadSynthMetaKeySynthesizedAt, "failed to mark bead as synthesized")
 
 		ingested++
 	}
@@ -303,12 +297,24 @@ func (s *BeadSynthesizer) shouldSkipSynthesisCandidate(b *beads.Bead) bool {
 }
 
 func (s *BeadSynthesizer) markSynthesisSkipped(c beadCandidate) {
+	s.markBead(c, beadSynthMetaKeySkippedAt, "failed to mark bead synthesis skipped")
+}
+
+// markBead stamps a synthesis marker on a candidate's bead. The bead can be
+// archived or removed while the cycle waits on GitHub or the wiki, and a bead
+// that is gone needs no marker (hivecommons/hive#27956).
+func (s *BeadSynthesizer) markBead(c beadCandidate, key, failureMsg string) {
 	store := s.beadStores[c.agent]
 	if store == nil {
 		return
 	}
-	if err := store.SetMetadata(c.bead.ID, beadSynthMetaKeySkippedAt, time.Now().UTC().Format(time.RFC3339)); err != nil {
-		s.logger.Warn("failed to mark bead synthesis skipped",
+	err := store.SetMetadata(c.bead.ID, key, time.Now().UTC().Format(time.RFC3339))
+	switch {
+	case errors.Is(err, beads.ErrNotFound):
+		s.logger.Debug("bead removed before it could be marked",
+			"bead_id", c.bead.ID, "agent", c.agent, "marker", key)
+	case err != nil:
+		s.logger.Warn(failureMsg,
 			"bead_id", c.bead.ID,
 			"agent", c.agent,
 			"error", err,
