@@ -171,10 +171,7 @@ func heldOnlyByNeedsHuman(pr github.PullRequest) bool {
 	if pr.CIStatus != "failure" || pr.CIChecksRunning || !escalation.HasNeedsHumanLabel(pr.Labels) {
 		return false
 	}
-	if len(pr.FailingChecks) != 1 || !strings.EqualFold(strings.TrimSpace(pr.FailingChecks[0]), github.NativeQueuePolicyCheck) {
-		return false
-	}
-	return strings.Contains(pr.CIFailureAnnotations, "is held by label "+escalation.NeedsHumanLabel+"; not eligible for admission")
+	return len(pr.FailingChecks) == 1 && pr.RedOnlyForNeedsHuman(pr.FailingChecks[0])
 }
 
 // requiredChecksGreenOnly reports a head whose CI has settled red while
