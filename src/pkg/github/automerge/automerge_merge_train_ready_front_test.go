@@ -50,7 +50,8 @@ func TestReadyMemberPassesTicketsStillInCI(t *testing.T) {
 	}
 }
 
-func TestReadyLongestLeads(t *testing.T) {
+// Age decides, not who was ready first (hivecommons/hive#28277).
+func TestOldestLeadsTheOneReadyLongest(t *testing.T) {
 	h := newDrainHarness(t, 3)
 	h.gate(1)
 	h.now = h.now.Add(time.Minute)
@@ -60,11 +61,8 @@ func TestReadyLongestLeads(t *testing.T) {
 	h.refreshLands(1)
 	h.gate(1)
 	h.merged(1)
-	if ev, _, _ := h.gate(2); ev.BranchUpdated {
-		t.Fatal("#2 took the slot from #3, which has been ready longer")
-	}
-	if ev, _, _ := h.gate(3); !ev.BranchUpdated {
-		t.Fatal("#3, ready longest, did not lead")
+	if ev, reason, _ := h.gate(2); !ev.BranchUpdated {
+		t.Fatalf("#2, the oldest, did not lead: %q", reason)
 	}
 }
 

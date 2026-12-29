@@ -101,6 +101,22 @@ func TestQueuePRAutoMergeInLineForATrainDoesNotHandThePullRequestToTide(t *testi
 	}
 }
 
+// A member of the open train is in line even when the hive may not label it
+// (hivecommons/hive#28243).
+func TestQueuePRAutoMergeOfAnOpenTrainsMemberDoesNotHandItToTide(t *testing.T) {
+	rec := &trainQueueRecorder{}
+	c := trainQueueClient(t, rec)
+	c.SetTrainServing("acme/widget", "main", true, "", 2)
+	c.SetOpenTrain("acme/widget", "main", 50, map[int]string{7: "head"})
+	res, err := c.QueuePRAutoMergeWithNoteResult(context.Background(), "acme/widget", 7, "alice", "")
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	if !res.LandsWithTrain || slices.Contains(rec.added, prowApprovedLabel) {
+		t.Fatalf("lands_with_train = %v added = %v, want no %q", res.LandsWithTrain, rec.added, prowApprovedLabel)
+	}
+}
+
 // Every other pull request keeps the path it had, both labels: one the
 // engine did not put in line (not ready, a person's merge, not the hive's
 // to label) even on a train-served base, so it is never left with an

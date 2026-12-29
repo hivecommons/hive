@@ -3,6 +3,7 @@ package dashboard
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -176,4 +177,25 @@ func TestPriorityInheritedMarkFollowsTheSwitches(t *testing.T) {
 	// turned off: the next tracker build works them out again.
 	s.deps.Config.Hub.PriorityItems = nil
 	wantPriorityReasons(t, "after the rule comes back and before the next tracker build, the lanes' classifier", s.priorityClassifier().Reasons(30, nil, false, "repo1", "myorg/repo1"), nil)
+}
+
+// The merge order counts a pull request's age from the oldest open issue it
+// closes; an issue it only refers to does not count (hivecommons/hive#28277).
+func TestPullRequestTakesTheAgeOfTheIssueItCloses(t *testing.T) {
+	s := priorityLaneServer(t)
+	old, older, oldest := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s.stageTrackerApplyPriority([]StageTrackerItem{
+		{Kind: "issue", Repo: "myorg/repo1", Number: 1, CreatedAt: &old},
+		{Kind: "issue", Repo: "myorg/repo1", Number: 2, CreatedAt: &older},
+		{Kind: "issue", Repo: "myorg/repo1", Number: 3, CreatedAt: &oldest},
+		{Kind: "pr", Repo: "myorg/repo1", Number: 21, LinkedIssues: []StageTrackerLinkedIssue{{Number: 1}, {Number: 2}, {Number: 3, Via: "reference"}}},
+		{Kind: "pr", Repo: "myorg/repo1", Number: 22},
+	})
+	c := s.priorityClassifier()
+	if got := c.IssueOpened(21, "myorg/repo1"); !got.Equal(older) {
+		t.Fatalf("age of #21 counts from %v, want %v", got, older)
+	}
+	if got := c.IssueOpened(22, "myorg/repo1"); !got.IsZero() {
+		t.Fatalf("#22 closes no issue, yet its age counts from %v", got)
+	}
 }

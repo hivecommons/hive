@@ -3,6 +3,7 @@ package stageengine
 import (
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -16,6 +17,7 @@ func TestClassifyStageAppAuthoredHandoffsAreNoOpinion(t *testing.T) {
 		lane, reason string
 	}{
 		{stageLaneTrusted, trustedAuthorReasonAppAuthored},
+		{stageLaneTrusted, prstage.TrustedAuthorReasonLeftToContributor},
 		{stageLaneContributor, contributorLaneReasonAppAuthored},
 	} {
 		v := ClassifyStage(stageObservation{Lane: tc.lane, Reason: tc.reason, HeadSHA: goldenHead})

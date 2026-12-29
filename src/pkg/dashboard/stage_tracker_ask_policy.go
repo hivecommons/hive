@@ -84,12 +84,17 @@ type StageTrackerOutcome struct {
 	RunApproval bool `json:"run_approval,omitempty"`
 	// Temporary marks the request for a re-review while a person’s review stands.
 	Temporary bool `json:"temporary,omitempty"`
+	// ownerWait is the kind of a plain "Waiting for you".
+	ownerWait askpolicy.OwnerWaitKind
 }
 
 func stageTrackerOutcomeOf(o askpolicy.Outcome) *StageTrackerOutcome {
 	out := &StageTrackerOutcome{State: string(o.State), Line: o.Line()}
 	if o.Ask != nil {
 		out.Ask, out.RunApproval, out.Temporary = string(o.Ask.Kind), o.Ask.RunApproval, o.Ask.Temporary
+	}
+	if o.Wait != nil {
+		out.ownerWait = o.Wait.Kind
 	}
 	if o.Step != nil {
 		out.Step = string(o.Step.Kind)
@@ -533,7 +538,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		reason := strings.TrimSpace(it.Reason)
 		// A review verdict's reason is read from the review itself, above,
 		// where the perspective that asked is known.
-		if reason != stagelabels.LaneReasonReviewerQuestion {
+		if reason != stagelabels.LaneReasonReviewerQuestion && !(reason == simpleReasonNeedsHumanLabel && it.guardParkOfOldHead() && !f.ReviewFinished) {
 			f = askpolicy.ApplyReason(f, reason)
 		}
 	}
@@ -553,6 +558,11 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	if gateRecord && parkLabel {
 		f.Held = stageTrackerOnHold(it) || it.Hold != nil
+	}
+	if !f.Untrusted() && f.MergeKind == "" && everyReviewerApproved(review) {
+		// Nobody is asked about it, so nothing waits for the hive's own
+		// summary of the verdicts: the review is finished.
+		f.ReviewFinished = true
 	}
 	if f.BaseRed {
 		// The base-red wait names the tracker the head's shared failure is

@@ -62,20 +62,29 @@ type bootKnowledgeDeps struct {
 	startPublishMirror func(ctx context.Context, m *connector.Mirror)
 }
 
-func defaultBootKnowledgeDeps() bootKnowledgeDeps {
+// defaultBootKnowledgeDeps takes the daemon's logger so the loops it
+// starts directly are named and panic-attributed (#26055, extended to
+// every spawn path in #28086). startBeadSynth, startPromotion and
+// startNousGateWatch spawn inside the knowledge and dashboard packages,
+// which carry their own guards.
+func defaultBootKnowledgeDeps(logger *slog.Logger) bootKnowledgeDeps {
 	return bootKnowledgeDeps{
 		initVaultRepo: knowledge.InitVaultRepo,
 		seedVaultContent: func(vaultPath string, logger *slog.Logger) error {
 			return knowledge.SeedVaultContent(vaultPath, vaultSeedDataDir, logger)
 		},
-		startGitSyncer: func(ctx context.Context, g *knowledge.GitSyncer) { go g.Start(ctx) },
+		startGitSyncer: func(ctx context.Context, g *knowledge.GitSyncer) {
+			spawnBackgroundLoop(logger, "knowledge-git-syncer", func() { g.Start(ctx) })
+		},
 		startBeadSynth: func(ctx context.Context, s *knowledge.BeadSynthesizer) { s.StartBackground(ctx) },
 		startPromotion: func(ctx context.Context, p *knowledge.PromotionScheduler) { p.StartBackground(ctx) },
 		openGraphStoreAsync: func(logger *slog.Logger, wire func(*knowledge.GraphStore, error)) {
 			go func() { wire(knowledge.NewGraphStore(knowledgeGraphStorePath, logger)) }()
 		},
 		startWorkspaceCleanup: func(ctx context.Context, logger *slog.Logger, audit *dashboard.AuditLog) {
-			go dashboard.StartWorkspaceCleanup(ctx, logger, audit)
+			spawnBackgroundLoop(logger, "workspace-cleanup", func() {
+				dashboard.StartWorkspaceCleanup(ctx, logger, audit)
+			})
 		},
 		ensureNousDirs:     ensureNousDirs,
 		loadNousState:      loadNousState,
@@ -84,8 +93,12 @@ func defaultBootKnowledgeDeps() bootKnowledgeDeps {
 			knowledge.ReconnectInceptionWiki(inceptionDataDir, api, logger)
 		},
 		exportRetiredCampaigns: exportRetiredCampaigns,
-		startConnectorSyncer:   func(ctx context.Context, s *connector.Syncer) { go s.Run(ctx) },
-		startPublishMirror:     func(ctx context.Context, m *connector.Mirror) { go m.Start(ctx) },
+		startConnectorSyncer: func(ctx context.Context, s *connector.Syncer) {
+			spawnBackgroundLoop(logger, "knowledge-connector-syncer", func() { s.Run(ctx) })
+		},
+		startPublishMirror: func(ctx context.Context, m *connector.Mirror) {
+			spawnBackgroundLoop(logger, "knowledge-publish-mirror", func() { m.Start(ctx) })
+		},
 	}
 }
 

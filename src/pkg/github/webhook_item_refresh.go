@@ -94,7 +94,7 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 	if mode, _ := c.APIBudgetMode(); mode == APIBudgetCritical {
 		return WebhookItemSnapshot{}, ErrAPIBudgetCritical
 	}
-	if RateLimitCautionEngaged() {
+	if rateLimitRefusalCaution() {
 		return WebhookItemSnapshot{}, ErrRateLimitCaution
 	}
 	owner, repoName := c.splitRepo(repo)

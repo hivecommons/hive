@@ -323,14 +323,15 @@ func RunNousGateWatch(ctx context.Context, ns *NousState, ticks <-chan time.Time
 
 // StartNousGateWatch runs RunNousGateWatch on a ticker with the given
 // interval in a goroutine; it returns immediately. A non-positive interval
-// disables the watch (GET /api/nous/gate-pending still syncs on demand).
+// disables the watch (GET /api/nous/gate-pending still syncs on demand). The
+// loop runs under the named panic guard (#28086).
 func StartNousGateWatch(ctx context.Context, ns *NousState, interval time.Duration, logger *slog.Logger) {
 	if ns == nil || ns.GateStore == nil || interval <= 0 {
 		return
 	}
-	go func() {
+	spawnBackgroundLoop(logger, "nous-gate-watch", func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		RunNousGateWatch(ctx, ns, ticker.C, logger)
-	}()
+	})
 }

@@ -11,16 +11,17 @@
 # the gh reaper that systemd units ExecStart — all shipped green because
 # nothing FAILS when a script is simply never named by anything that runs.
 #
-# The rule: a production .sh or .py under bin/, dashboard/, scripts/ or
-# src/scripts/, or the root install.sh/uninstall.sh, must be named by at
-# least one workflow, the Justfile, a hook, or a test suite in those trees —
+# The rule: a production .sh or .py under bin/, dashboard/, scripts/,
+# src/scripts/ or hack/, or the root install.sh/uninstall.sh, must be named by
+# at least one workflow, the Justfile, a hook, or a test suite —
 # or carry an entry in UNWIRED_ON_PURPOSE with a reason. The list is the
 # point, not an apology: "not in CI" becomes a decision someone wrote down
 # rather than something that happened, and every entry is a place a future
 # suite can land. src/scripts/ joined in #28039: until then its production
 # scripts were invisible to every census — test-scripts-suites-wired.sh
 # (#26015) covers only test-* suites there, so a non-test script named by
-# nothing that runs shipped green silently.
+# nothing that runs shipped green silently. hack/ joined in #28216: it holds
+# operator tooling that acts on the live repository.
 #
 # What counts as "named" is deliberately stricter than the suite guard's
 # grep, because a production script is mentioned everywhere without being
@@ -57,7 +58,7 @@ TRIGGER_PATH_ITEM="^[[:space:]]*-[[:space:]]+[\"']?[!A-Za-z0-9_.*/-]+[\"']?[[:sp
 # that a reviewer can judge whether it still holds. Format: path|reason.
 #
 # The entries below are the census (#26040 for the root trees, #28039 for
-# src/scripts/): scripts that run only on a deployed hive or an operator's
+# src/scripts/, #28216 for hack/): scripts that run only on a deployed hive or an operator's
 # host, where CI has nothing to drive them against, plus sourced libraries
 # with no standalone behaviour. They are the backlog this guard now keeps
 # visible.
@@ -102,6 +103,7 @@ UNWIRED_ON_PURPOSE=(
   "dashboard/publish-snapshot-v2.sh|multi-instance snapshot publisher on deployed v2 hives; opens and merges a real docs PR (#26040)"
   "dashboard/publish-snapshot.sh|systemd-timer runtime; clones the docs repo with an App token and opens/merges a real PR (#26040)"
   "dashboard/token-collector.sh|runtime; scans live ~/.claude session JSONL on the host"
+  "hack/dashboard-stillness/record.sh|manual only; records a live hive's data for the stillness harness, which needs browsers (hack/dashboard-stillness/README.md); the causes it found are covered by src/pkg/dashboard/dashboard_stays_put.test.js, which CI runs"
   "scripts/betty-live-smoke.sh|manual only; needs a real meetings model — CI runs the deterministic suite in pkg/meetings/betty against fakes"
   "scripts/bob-guard-validate.sh|validation kit that needs a real Bob client (#24445); manual only"
   "scripts/bump-litellm-catalog.sh|maintainer bump tool; rewrites the pinned catalog and fixture against the live GitHub API"
@@ -222,8 +224,8 @@ while IFS= read -r f; do
     bin/test_*.sh|bin/*/test_*.sh|bin/*.test.sh|*/test_*.py|*/*_test.py|src/scripts/test-*) continue ;;
   esac
   production+=("$f")
-done < <(cd "${ROOT}" && find bin dashboard scripts src/scripts \( -name '*.sh' -o -name '*.py' \) \
-  -not -path '*/testdata/*' -not -path 'dashboard/test/*' | sort)
+done < <(cd "${ROOT}" && find bin dashboard scripts src/scripts hack \( -name '*.sh' -o -name '*.py' \) \
+  -not -path '*/testdata/*' -not -path '*/node_modules/*' -not -path 'dashboard/test/*' | sort)
 shopt -s nullglob
 for f in "${ROOT}"/*.sh; do
   production+=("$(basename "$f")")

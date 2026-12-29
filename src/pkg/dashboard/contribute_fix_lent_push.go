@@ -8,6 +8,8 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/fixqueue"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // A push key the hive lends to one rework task (hivecommons/hive#25022).
@@ -184,7 +186,17 @@ func (h *ContributeWSHub) fixLentPushRefusal(c *ContributorConnection, repo stri
 	if hasRec && rec.LentPushRefusedHead != "" && strings.EqualFold(rec.LentPushRefusedHead, facts.headSHA) {
 		return "refused-at-head"
 	}
-	if facts.mergeNeedsWorkflows && now.Sub(facts.mergeCheckedAt) < fixLentMergeCheckTTL {
+	if _, needs := h.fixNeedsWorkflows(repo, number, facts.headSHA); needs {
+		return "needs-workflow-files"
+	}
+	// A PR sent back for a base merge the App could not push because it
+	// brings in workflow files does not conflict, so readFixLentMerge does
+	// not see it, and a lent key may not push that merge either
+	// (hivecommons/hive#28230). The stage matters: a parked PR keeps the
+	// reason but may be offered for its red checks alone.
+	sentBackForWorkflows := hasRec && rec.Stage == stagelabels.ReturnedToContributor &&
+		rec.Reason == stageengineprstage.AutoMergeReasonForkWorkflowUpdate
+	if sentBackForWorkflows || (facts.mergeNeedsWorkflows && now.Sub(facts.mergeCheckedAt) < fixLentMergeCheckTTL) {
 		return "merge-needs-workflow-files"
 	}
 	if mode == config.FixLentPushFallback && !h.fixNoPusher(repo, number) &&

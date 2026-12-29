@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { test } = require('node:test');
-const { rejectedField, writeRecord, readResult, deleteRecord, deleteLeftovers } = require('./fix-push.js');
+const { rejectedField, writeRecord, readResult, deleteRecord, deleteLeftovers, rewriteProblem } = require('./fix-push.js');
 
 const token = 'ghs_test_not_a_real_secret';
 const taskID = 'task/123';
@@ -291,4 +291,149 @@ test('#26730 a lent push refuses a commit a model signed off, and a tool co-auth
   git('reset', '--soft', 'HEAD~2');
   git('commit', '--allow-empty', '-m', `fix: reworded\n\nCo-authored-by: Dana <dana@example.invalid>\n${own}`);
   assert.equal(run().status, reachedPush);
+});
+
+// repairFixture is a PR branch in a local "forge": the stand-in git sends the
+// one https URL to a bare repository, so fetch, lease and push are real.
+function repairFixture(t) {
+  const f = fixture(t);
+  const forge = path.join(f.root, 'forge.git');
+  execFileSync(f.realGit, ['init', '--bare', '-q', forge]);
+  fs.writeFileSync(f.dummyGit, `#!/usr/bin/env node
+const args = process.argv.slice(2).map(a => /^https:\\/\\/github\\.com\\//.test(a) ? ${JSON.stringify(forge)} : a);
+const result = require('child_process').spawnSync(${JSON.stringify(f.realGit)}, args, { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`, { mode: 0o700 });
+  const own = 'Signed-off-by: Test Contributor <test@example.invalid>';
+  const human = 'Co-authored-by: Dana <dana@example.invalid>';
+  const credit = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>';
+  const write = (name, message) => {
+    fs.writeFileSync(path.join(f.checkout, name), name);
+    f.git('add', name);
+    f.git('commit', '-m', message);
+  };
+  f.git('push', '-q', forge, 'HEAD:refs/heads/main');
+  write('a', `fix: credited\n\n${human}\n${credit}\n${own}`);
+  write('b', `fix: clean\n\n${own}`);
+  const prHead = f.git('rev-parse', 'HEAD');
+  f.git('push', '-q', forge, 'HEAD:refs/heads/fix/branch');
+  const remote = (...args) => execFileSync(f.realGit, ['-C', forge, ...args], { encoding: 'utf8' }).trim();
+  const drop = (extra = {}) => spawnSync(process.execPath, [script, '--pr', 'base/project#42', '--drop-ai-credit'], {
+    cwd: f.checkout, env: { ...process.env, HOME: f.home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(f.home, '.gitconfig'),
+      HIVE_FIX_PUSH_DIR: f.dir, HIVE_FIX_PUSH_TASK: taskID, PATH: `${f.root}${path.delimiter}${process.env.PATH}`, ...extra }, encoding: 'utf8',
+  });
+  const allowed = { head_sha: prHead, message_rewrite: true, base_ref: 'main' };
+  return { ...f, forge, own, human, credit, prHead, remote, drop, allowed };
+}
+
+test('#28004 a repair removes only the credit lines from the PR branch, and later pushes build on it', t => {
+  const { git, persist, run, remote, drop, allowed, prHead, credit, human, own, dir } = repairFixture(t);
+  persist(allowed);
+  // An explicit off of the worker's own switch does not weaken a repair.
+  const done = drop({ HIVE_AGENT_STRIP_AI_COAUTHORS: 'off' });
+  assert.equal(done.status, 0, done.stderr);
+  const head = remote('rev-parse', 'refs/heads/fix/branch');
+  assert.notEqual(head, prHead);
+  const facts = '--format=%s|%T|%an|%ae|%at|%cn|%ce|%ct';
+  assert.equal(remote('log', facts, 'main..fix/branch'), git('log', facts, `${prHead}~2..${prHead}`));
+  const messages = remote('log', '--format=%B', 'main..fix/branch');
+  assert.ok(!messages.includes(credit));
+  assert.ok(messages.includes(human) && messages.includes(own));
+  assert.deepEqual(readResult(dir, taskID), { lent_push_result: 'pushed', lent_push_detail: '' });
+
+  // The checkout still has the old history: a normal push from it is refused,
+  // and works once the worker is on the repaired head.
+  git('commit', '--allow-empty', '-m', `fix: more\n\n${own}`);
+  assert.equal(run().status, 5);
+  git('fetch', '-q', path.join(dir, '..', 'forge.git'), 'fix/branch');
+  git('reset', '-q', '--hard', 'FETCH_HEAD');
+  git('commit', '--allow-empty', '-m', `fix: more\n\n${own}`);
+  const more = run();
+  assert.equal(more.status, 0, more.stderr);
+  assert.equal(remote('rev-parse', 'refs/heads/fix/branch'), git('rev-parse', 'HEAD'));
+  // And once more: the task still knows which head it pushed.
+  git('commit', '--allow-empty', '-m', `fix: again\n\n${own}`);
+  assert.equal(run().status, 0);
+});
+
+test('#28004 a repair is refused on a branch that is not the hive\'s or the worker\'s own, or that moved', t => {
+  const { git, persist, remote, drop, allowed, prHead, own, forge } = repairFixture(t);
+  for (const patch of [{ message_rewrite: false }, { message_rewrite: undefined }, { message_rewrite: 'true' }, { base_ref: undefined }]) {
+    persist({ ...allowed, ...patch });
+    assert.equal(drop().status, 11, JSON.stringify(patch));
+  }
+  assert.equal(remote('rev-parse', 'refs/heads/fix/branch'), prHead);
+  git('commit', '--allow-empty', '-m', `fix: somebody else\n\n${own}`);
+  git('push', '-q', forge, 'HEAD:refs/heads/fix/branch');
+  const moved = git('rev-parse', 'HEAD');
+  persist(allowed);
+  assert.equal(drop().status, 7);
+  assert.equal(remote('rev-parse', 'refs/heads/fix/branch'), moved);
+});
+
+test('#28004 only a message-only rewrite passes the check before the push', t => {
+  const { git, checkout, prHead, own, human } = repairFixture(t);
+  const runGit = args => spawnSync('git', args, { cwd: checkout, encoding: 'utf8' });
+  const base = git('rev-parse', `${prHead}~2`);
+  const old = git('rev-parse', `${prHead}~1`);
+  const date = { GIT_COMMITTER_DATE: git('log', '-1', '--format=%cI', old) };
+  Object.assign(process.env, date);
+  t.after(() => { delete process.env.GIT_COMMITTER_DATE; });
+  const env = { ...process.env };
+  const amend = (message, ...args) => {
+    execFileSync('git', ['commit', '--allow-empty', '--amend', '-q', '-m', message, ...args], { cwd: checkout, env: { ...env, HOME: path.dirname(checkout) } });
+    return git('rev-parse', 'HEAD');
+  };
+  const clean = `fix: credited\n\n${human}\n${own}`;
+  git('checkout', '-q', '--detach', old);
+  assert.equal(rewriteProblem(runGit, base, old, amend(clean)), '');
+  assert.match(rewriteProblem(runGit, base, old, amend(`fix: credited\n\n${own}`)), /lose more than its credit lines/);
+  assert.match(rewriteProblem(runGit, base, old, amend(clean, '--author', 'Dana <dana@example.invalid>')), /author/);
+  git('checkout', '-q', '--detach', old);
+  fs.writeFileSync(path.join(checkout, 'a'), 'changed');
+  git('add', 'a');
+  assert.match(rewriteProblem(runGit, base, old, amend(clean)), /change files/);
+  assert.match(rewriteProblem(runGit, base, old, base), /not the pull request's own/);
+});
+
+test('#28004 a relay repairs with its own login under the same check and the same lease', t => {
+  const f = repairFixture(t);
+  const { git, remote, prHead, credit, human, own, dir } = f;
+  const pr = { host: 'github.com', repo: 'base/project', number: 42, head_repo: 'fork/project', head_ref: 'fix/branch', head_sha: prHead, base_ref: 'main', message_rewrite: true };
+  const log = path.join(f.root, 'pushes.log');
+  fs.writeFileSync(f.dummyGit, fs.readFileSync(f.dummyGit, 'utf8').replace('const result',
+    `if (process.argv[2] === 'push') require('fs').appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n');\nconst result`), { mode: 0o700 });
+  const repair = (prs, args = ['--pr', 'base/project#42', '--drop-ai-credit']) => {
+    const env = { ...process.env, HOME: f.home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(f.home, '.gitconfig'),
+      HIVE_FIX_OWN_PRS: JSON.stringify(prs), PATH: `${f.root}${path.delimiter}${process.env.PATH}` };
+    delete env.HIVE_FIX_PUSH_DIR; delete env.HIVE_FIX_PUSH_TASK;
+    return spawnSync(process.execPath, [script, ...args], { cwd: f.checkout, env, encoding: 'utf8' });
+  };
+  // Not allowed, or not this pull request: nothing is read or pushed.
+  for (const patch of [{ message_rewrite: false }, { message_rewrite: 'true' }, { base_ref: '' }, { number: 43 }, { head_sha: 'abc' }]) {
+    assert.equal(repair([{ ...pr, ...patch }]).status, 11, JSON.stringify(patch));
+  }
+  assert.equal(repair([]).status, 11);
+  // Only the repair: this command pushes nothing else with the own login.
+  assert.equal(repair([pr], ['--pr', 'base/project#42']).status, 2);
+  assert.equal(remote('rev-parse', 'refs/heads/fix/branch'), prHead);
+
+  const done = repair([pr]);
+  assert.equal(done.status, 0, done.stderr);
+  const head = remote('rev-parse', 'refs/heads/fix/branch');
+  const facts = '--format=%s|%T|%an|%ae|%at|%cn|%ce|%ct';
+  assert.equal(remote('log', facts, 'main..fix/branch'), git('log', facts, `${prHead}~2..${prHead}`));
+  const messages = remote('log', '--format=%B', 'main..fix/branch');
+  assert.ok(!messages.includes(credit) && messages.includes(human) && messages.includes(own));
+  assert.equal(git('rev-parse', 'HEAD'), prHead, 'the checkout stays as it was');
+  assert.ok(fs.readFileSync(log, 'utf8').includes(`--force-with-lease=refs/heads/fix/branch:${prHead} `), 'the lease names the assigned head');
+  assert.ok(!fs.existsSync(dir), 'no lent key record is involved');
+
+  // The branch is no longer at the assigned head: refused, whoever moved it.
+  const moved = repair([pr]);
+  assert.equal(moved.status, 7, moved.stderr);
+  assert.equal(remote('rev-parse', 'refs/heads/fix/branch'), head);
+  const again = repair([{ ...pr, head_sha: head }]);
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.stdout, /nothing pushed/);
 });

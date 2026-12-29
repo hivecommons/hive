@@ -171,7 +171,14 @@ func TestRepoItemDecisionDirectionPRRecordsChangeRequest(t *testing.T) {
 		t.Fatalf("audit = %v", actions)
 	}
 
+	// The hive-authored direction above left the stage engine's stamps on
+	// PR #8 — `author/hive` among them — and the mock now shows a label it
+	// POSTed on the next read, as GitHub would. A person's PR carries none
+	// of the hive's stamps, and the author-kind one would read it back as
+	// the hive's own, so the refusal under test never happens: drop them
+	// with the author.
 	mock.prForeign = true
+	delete(mock.prLabelsPosted, 8)
 	if w := postRepoItemDecision(t, srv, 8, "writer", `{"decision":"direction","type":"pr","comment":"x"}`); w.Code != http.StatusConflict {
 		t.Fatalf("foreign PR direction: code=%d want 409 body=%s", w.Code, w.Body.String())
 	}

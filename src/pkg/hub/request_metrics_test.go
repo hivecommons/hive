@@ -205,6 +205,47 @@ func TestHubTestMetricsSwapDuringRequests(t *testing.T) {
 	}
 }
 
+// A reverse proxy panics with ErrAbortHandler when a client leaves
+// mid-response; that keeps the answered status. With the client still there
+// the response failed, which is a 5xx, and so is any other panic even if the
+// client has left.
+func TestHubRequestClientAbortIsNotAServerError(t *testing.T) {
+	reader := useTestHubMetrics(t)
+	for _, tc := range []struct {
+		clientGone bool
+		panics     any
+	}{
+		{true, http.ErrAbortHandler},
+		{false, http.ErrAbortHandler},
+		{true, "handler defect"},
+	} {
+		h := instrumentRoute("stream", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			panic(tc.panics)
+		}))
+		ctx, cancel := context.WithCancel(context.Background())
+		if tc.clientGone {
+			cancel()
+		}
+		func() {
+			defer func() {
+				if p := recover(); p != tc.panics {
+					t.Errorf("panic = %v, want %v to continue", p, tc.panics)
+				}
+			}()
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
+		}()
+		cancel()
+	}
+	counts := tdMetricCounts(t, reader)
+	for class, want := range map[string]int64{"2xx": 1, "5xx": 2} {
+		key := MetricHubRequests + "|GET|stream|" + class
+		if counts[key] != want {
+			t.Errorf("count for %q = %d, want %d (all: %v)", key, counts[key], want, counts)
+		}
+	}
+}
+
 // TestHubBoundedMethod: non-standard methods collapse to _OTHER so a
 // client cannot mint label cardinality.
 func TestHubBoundedMethod(t *testing.T) {
@@ -300,6 +341,27 @@ func TestHubHijackedConnectionIsNotARequest(t *testing.T) {
 	route, _ := dp.Attributes.Value(attrHubRoute)
 	if dp.Attributes.Len() != 2 || method.AsString() != "GET" || route.AsString() != "GET /api/tunnel" {
 		t.Errorf("connection attributes = %v, want exactly method and route", dp.Attributes)
+	}
+}
+
+// An upgrade on a handler outside the mux has no matched pattern, so the
+// connection is counted under the fixed route.
+func TestHubHijackedConnectionKeepsFixedRoute(t *testing.T) {
+	reader := useTestHubMetrics(t)
+	h := instrumentRoute(hubRouteTunnelDashboard, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, _, err := http.NewResponseController(w).Hijack(); err != nil {
+			t.Errorf("Hijack through the wrapper: %v", err)
+		}
+	}))
+	h.ServeHTTP(&hijackableRecorder{ResponseRecorder: httptest.NewRecorder()},
+		httptest.NewRequest(http.MethodGet, "/ws", nil))
+
+	_, conns := collectHubMetrics(t, reader)
+	if len(conns) != 1 {
+		t.Fatalf("hub.connections datapoints = %v, want exactly one", conns)
+	}
+	if route, _ := conns[0].Attributes.Value(attrHubRoute); route.AsString() != hubRouteTunnelDashboard {
+		t.Errorf("route = %q, want %q", route.AsString(), hubRouteTunnelDashboard)
 	}
 }
 

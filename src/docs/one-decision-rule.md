@@ -14,7 +14,7 @@ that a person is asked.
 | kind | when |
 |---|---|
 | `pr-security` | A security flag stands on a pull request: the Sentinel flag (its blocking label; an informational notice on a trusted author's pull request is not one) or the sensitive-path decision gate, as soon as it stands, whatever else the head still needs; or the hive's own security review perspective returning "requires a person" on a head that is otherwise ready, also when another perspective wants changes. The row shows the reviewer's own question, whole, with "High risk" when the reviewer marked it so. Also a pull request whose changed files or reviews the hive could not read at all, so it cannot tell whether the change is security-relevant. |
-| `pr-untrusted-author` | The author is an outside contributor and the pull request is otherwise ready: its review finished with no change request, CI is green, it merges cleanly, it is signed off. An author without write access is this case. A trust hold on the person behind the work (the reporter-trust hold, a self-authorization hold) is this case too and asks as soon as it stands. Once a person approved the head, it is not asked again. |
+| `pr-untrusted-author` | The author is an outside contributor and the pull request is otherwise ready: its review finished with no change request, CI is green, it merges cleanly, it is signed off. An author without write access is this case, unless a merge lane trusts them (a registry tier the contributor lane accepts): the board asks the lanes' own rule, so a trusted author's pull request that only waits its turn asks nothing. A trust hold on the person behind the work (the reporter-trust hold, a self-authorization hold) is this case too and asks as soon as it stands. Once a person approved the head, it is not asked again. |
 | `issue-triage` | The issue's triage has not been accepted. |
 | `issue-choice` | The hive proposed options or a recommendation and a choice is owed. A decision that policy reserves to a maintainer (a sign-off waiver, branch protection, repository governance) arrives as a proposal with a recommendation, never as a bare "a person must decide". |
 | `pr-hive-may-not-merge` | The pull request is ready and is of a kind the hive may not merge by itself. The row reads "Ready: the hive may not merge this kind" and offers the merge. |
@@ -297,7 +297,7 @@ A row that needs nothing from the owner gives him nothing to read.
 | `CI · 53/78`, `Review · 3/5`, `PR in progress · 90/95` | A progress count, where one is counted. A draft stays at "PR in progress" and shows its head's checks there. |
 | `· hold` | A person put this item on hold: its own `hold` label. A pull request never reads "hold" because the issue it closes is held or blocked; it waits for that issue, and the hover names it. |
 | `· blocked` | It waits on something named. On a pull request, for a step only the owner can take, which the second line says. |
-| `Review · passed` | Only on a row that asks, and never when what asks is the review's own verdict: that row reads `Review`. A security icon follows when the ask is a security one. |
+| `Review · passed` | Every reviewer approved, whether or not the row asks. Never when what asks is the review's own verdict: that row reads `Review`. A security icon follows when the ask is a security one. |
 | `Review` with a security icon | A security flag asks for the sign-off before the head is ready, a draft included. No merge is offered. |
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
 | `Claimed` | The holder commented, committed or opened a pull request inside the no-output window, or a person claimed it. |
@@ -310,7 +310,6 @@ A row that needs nothing from the owner gives him nothing to read.
 | `PR in progress · stuck` | Something is owed and no worker is offered it, because one reported that it cannot do it. It comes before the words in the row above, except on a draft, which reads `· draft`. The hover has the report. |
 | `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed", and never on a draft: it waits for its author whatever its checks say. |
 | `CI · held` | GitHub holds the workflow runs until the hive or a maintainer allows them. No check is on its way. |
-| `Merge queue · CI re-running on latest v6 (41 of 77 checks done)` | The front of the merge train. It was ready and first, the hive merged the latest base into it, and its checks run once more before it merges. The hover says how long ago that started and how long CI usually takes. Past that time the row says "longer than usual" and the hover names checks that still run. |
 
 "Passed" and an approval need positive knowledge that the checks on the pull
 request's current head are green: the required checks passed, or, where no
@@ -356,7 +355,10 @@ A time the hive names is a promise it keeps or restates in the pass in which
 the time passes, and overdue is never a resting state: a step whose time has
 passed either runs — a takeover past its deadline reads that the hive takes it
 over on its next sweep, a bot's or in-flight recheck restates its time in the
-pass that reads it — or the row is stuck with the reason no worker can take it.
+pass that reads it, an offer past its limit is handed out first so the next
+worker that frees up takes it — or the row is stuck with the reason no worker
+can take it, which an offer past its limit that no relay can be handed reads
+as (a lane worker that polls the lane can still take it).
 No row shows a time already past as a promise; a row that would is counted
 (`wait-deadline-in-the-past`, expected to be zero), and the one wait that may
 show a past time is the hive's own close of a replaced pull request, whose
@@ -371,14 +373,16 @@ takeover clock; no takeover runs by itself on a person's own draft, or on one
 under an owner's or authorized user's login, so its row names no time (except
 where the repository opted into the person takeover timer). A hive draft that
 the lane will offer to no worker again on this head reads "stuck", with the
-lane's reason.
+lane's reason; so does a row on offer past its limit that no relay can be
+handed, with that reason.
 
 The hive withholds the decision and its buttons when it cannot refresh a fact
 within its [age limit](dashboard-sections/activity-monitor.md#payload-freshness-and-stage-engine-reference).
-After a restart, a row the hive has not read again shows the stage it was at
-and offers no decision, and the one line above the table says the hive
-restarted and is reading the board again, until the first listing has read
-the row and all the facts it relies on are within their limits. If the merge
+After a restart, a row is shown as it last was, with its decision, while the
+saved facts it relies on are within those limits; past them it offers no
+decision until the hive has read it again. When no row can be shown that way,
+the one line above the table says the hive restarted and is reading the board
+again. If the merge
 ledger records a merge newer than the last reading of the pull request, the
 hive drops that row on the first check. A later webhook confirming a reopen
 keeps the row ([#27710](https://github.com/hivecommons/hive/issues/27710),

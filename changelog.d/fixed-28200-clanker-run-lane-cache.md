@@ -1,1 +1,0 @@
-- `clanker-run.sh` could at random miss a role's cached lane, ask the hive again and, if that read failed, start the wrong entry point. The cache is now read reliably ([#28200](https://github.com/hivecommons/hive/issues/28200)).

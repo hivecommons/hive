@@ -1870,13 +1870,34 @@
             setTimeout(function() {
               if (isEditableElement(document.activeElement)) return;
               document.removeEventListener('focusout', onFocusOut);
-              window.location.reload();
+              versionReloadWhenServed();
             }, 0);
           });
         }
         return;
       }
-      window.location.reload();
+      versionReloadWhenServed();
+    }
+    // Reload once, onto the new build. While pods swap, one address may still
+    // answer with the old page, or with a page whose script is not there: ask
+    // until the script served is another one. When it stays the same the build
+    // changed something else, and the page reloads all the same.
+    const VERSION_SERVED_ASK_MS = 5000;
+    const VERSION_SERVED_ASKS = 12;
+    var _versionReloading = false;
+    function versionReloadWhenServed() {
+      if (_versionReloading) return;
+      _versionReloading = true;
+      const script = document.getElementById('hive-dashboard-main-script');
+      if (!script || typeof window.hiveServedScript !== 'function') { window.location.reload(); return; }
+      let same = 0;
+      const ask = function() {
+        window.hiveServedScript().then(function(path) {
+          if (!String(script.src).endsWith(path) || ++same >= VERSION_SERVED_ASKS) window.location.reload();
+          else setTimeout(ask, VERSION_SERVED_ASK_MS);
+        }, function() { setTimeout(ask, VERSION_SERVED_ASK_MS); });
+      };
+      ask();
     }
     // Asked every VERSION_CHECK_INTERVAL_MS and when the event stream comes
     // back (sse-bootstrap.js): a page of another build reloads itself.

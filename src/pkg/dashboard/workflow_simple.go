@@ -159,6 +159,9 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 	if wait := s.simpleBaseRedWaitFor(it, claims, time.Now()); wait != "" {
 		return authorOwnedLaneVerdict{withheldReason: fixingWithheldBaseRed, detail: wait}
 	}
+	if !finishDraft && s.simpleNothingLeftToFix(it, claims) {
+		return held(simpleHeldReview)
+	}
 	if finding := s.simplePRFinding(it, claims); finding != "" {
 		if offer, open := s.baseMergeOffered(claims, it.Repo, it.Number, it.Head); open {
 			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: offer.detail(), baseMerge: offer.detail()}
@@ -386,6 +389,7 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 	case "pr":
 		claims, repo := s.clankerLaneClaims(), s.canonicalLaneRepo(it.Repo)
 		rec, standing := s.simpleSettlePRFinding(it, labelled, now)
+		s.simpleSettleNothingLeft(it, claims, store, now)
 		v := s.simpleReworkLaneVerdict(it, claims)
 		if v.parkedFix != "" {
 			// The row asks its own question already: its turns still count, and
@@ -411,13 +415,25 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		if !s.simpleReworkUnheld(it, now) || s.simpleAwaitsCIRerun(it, now) {
 			return false
 		}
-		if !standing {
+		switch {
+		case !standing:
 			// The turns are spent. Pin that to the head before the count starts
 			// over: needs-human alone does not keep a pull request that needs a
 			// push off the lanes (hivecommons/crux#222).
 			claims.recordNoWork(repo, it.Number, clankerLaneNoWork{HeadSHA: it.Head, Outcome: clankerLaneOutcomeUnmoved, Asked: labelled,
 				Seen: &clankerLaneHeadSignals{Conflict: simpleConflictsNow(it)}})
 			rec, standing = claims.noWorkAtHead(repo, it.Number, it.Head)
+		case rec.Outcome == clankerLaneOutcomeNotWritable && !rec.TurnsSpent:
+			// A "may not push" report binds its reporters alone, so spent turns
+			// are pinned on it: the count starts over below
+			// (hivecommons/hive#28233).
+			if srec, _ := store.Get(key); simpleTurnsSpent(srec, it.Head) {
+				claims.changeNoWork(repo, it.Number, rec, func(k string, cur clankerLaneNoWork) {
+					cur.TurnsSpent = true
+					claims.noWork[k] = cur
+				})
+				rec.TurnsSpent = true
+			}
 		}
 		if labelled || !rec.ParkedAt.IsZero() {
 			store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
@@ -426,7 +442,9 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		// The hive does not ask for a step it may take itself: where "Let
 		// hive decide" would only send the pull request back to be rebased
 		// or to get CI green, it does that now (simple_auto_action.go).
-		if s.simpleActBeforeAsking(ctx, it, rec, standing, store, now) {
+		// Neither step delivers a workflow change no worker can push
+		// (hivecommons/hive#28151).
+		if s.simpleWorkflowsFinding(it) == "" && s.simpleActBeforeAsking(ctx, it, rec, standing, store, now) {
 			return true
 		}
 		if !s.parkUnmoved(ctx, it, v.detail) {
@@ -470,16 +488,24 @@ func (s *Server) simpleReworkUnheld(it StageTrackerItem, now time.Time) bool {
 	if s.contributeHub.fixHandoutOpen(repo, it.Number, now) {
 		return false
 	}
-	if _, working := s.contributeHub.liveFixDispatchFor(repo, it.Number, now); working {
-		return false
-	}
-	repo = normalizeClankerLaneRepo(repo)
+	_, fixing := s.contributeHub.liveFixDispatchFor(repo, it.Number, now)
+	want := normalizeClankerLaneRepo(repo)
 	for _, c := range s.clankerLaneClaims().heldClaims() {
-		if c.Number == it.Number && laneRepoMatches(c.Repo, repo) {
-			return false
+		if c.Number == it.Number && laneRepoMatches(c.Repo, want) {
+			if !clankerLaneClaimIsFix(c) {
+				// A review, not a fix, and still a worker on the item.
+				return false
+			}
+			fixing = true
 		}
 	}
-	return true
+	e := s.fixerStores(repo, it.Number, fixerAsker{display: true}, now)
+	e.readLive()
+	hold, held := e.whoIsFixing(repo, it.Number, it.Head)
+	if s.takesFixerHold(fixerCallerSimple, repo, it.Number, fixing, hold, held) {
+		return !held
+	}
+	return !fixing
 }
 
 // simpleUnmovedAction is the stall fallback's own needs-human write.

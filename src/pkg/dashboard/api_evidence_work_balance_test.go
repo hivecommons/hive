@@ -204,6 +204,7 @@ func TestMergeIssueActivity(t *testing.T) {
 	if !r.Since.Equal(now.Add(-issueActivityLookback)) || r.Issues["o/r#1"].ClosedAt.IsZero() || len(r.Repos) != 2 || !r.FetchedAt.Equal(later) {
 		t.Errorf("second merge = %+v", r)
 	}
+	r.Fill = map[string]int{"o/r": issueActivityFilled}
 	path := filepath.Join(t.TempDir(), "sub", "issue-activity.json")
 	if err := saveIssueActivityRollup(path, r); err != nil {
 		t.Fatal(err)

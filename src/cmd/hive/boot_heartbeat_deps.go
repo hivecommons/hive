@@ -31,14 +31,23 @@ type bootHeartbeatDeps struct {
 // on the hub.
 const heartbeatSendInterval = 2 * time.Minute
 
+// defaultBootHeartbeatDeps routes both hub push loops through the
+// panic-attributed spawn guard (#26055, extended to every spawn path in
+// #28086), using the logger bootHeartbeat hands them so a panic in a push
+// loop is logged with the loop's name before the process dies as it
+// always did.
 func defaultBootHeartbeatDeps() bootHeartbeatDeps {
 	return bootHeartbeatDeps{
 		publishIdentity: spoke.PublishHeartbeatIdentity,
 		startHeartbeat: func(ctx context.Context, hubURL string, collect spoke.StatusCollector, interval time.Duration, logger *slog.Logger, callbacks ...any) {
-			go spoke.StartHeartbeat(ctx, hubURL, collect, interval, logger, callbacks...)
+			spawnBackgroundLoop(logger, "hub-heartbeat", func() {
+				spoke.StartHeartbeat(ctx, hubURL, collect, interval, logger, callbacks...)
+			})
 		},
 		startTaskStatusPush: func(ctx context.Context, hubURL string, collect spoke.TaskStatusCollector, logger *slog.Logger) {
-			go spoke.StartTaskStatusPush(ctx, hubURL, collect, logger)
+			spawnBackgroundLoop(logger, "hub-task-status-push", func() {
+				spoke.StartTaskStatusPush(ctx, hubURL, collect, logger)
+			})
 		},
 	}
 }
