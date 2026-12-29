@@ -350,18 +350,54 @@ func TestTreeRunJSON(t *testing.T) {
 	}
 }
 
+// groupKillLimit is well under the WaitDelay a run needs when a child it
+// started survives and keeps the output pipe open.
+const groupKillLimit = 4 * time.Second
+
+// sleepingChild is a launcher that waits for a child holding its stdout.
+const sleepingChild = "sleep 30 & wait"
+
 // The real exec path: stopping a run ends the whole group, so the parser the
 // launcher started does not outlive it.
 func TestRunCCUsageKillsTheGroup(t *testing.T) {
-	marker := filepath.Join(t.TempDir(), "survived")
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	_, err := runCCUsage(ctx, "/bin/sh", []string{"-c", `(sleep 1; : > "$1") & wait`, "sh", marker}, []string{"PATH=/usr/bin:/bin"}, 64)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v", err)
+	start := time.Now()
+	_, err := runCCUsage(ctx, "/bin/sh", []string{"-c", sleepingChild}, []string{"PATH=/usr/bin:/bin"}, 64)
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > groupKillLimit {
+		t.Fatalf("err = %v after %s: a child of the stopped run kept going", err, time.Since(start))
 	}
-	time.Sleep(1500 * time.Millisecond)
-	if _, err := os.Stat(marker); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatal("a child of the stopped run kept going")
+}
+
+// The su-exec command line as a real process, with a stand-in su-exec that
+// records the user and replaces HOME the way su-exec does: the program still
+// gets exactly env, and stopping the run is delegated to the same user.
+func TestOwnerRunCommandLine(t *testing.T) {
+	bin := t.TempDir()
+	users := filepath.Join(bin, "users")
+	script := "#!/bin/sh\necho \"$1 $2\" >> '" + users + "'\nshift\nHOME=/replaced exec \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, suExecBinary), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("HIVE_FAKE_GITHUB_TOKEN", "not-a-real-value")
+	const spec = "2001:1000"
+	env := []string{"HOME=/shared", "PATH=/usr/bin:/bin"}
+	run := func(ctx context.Context, script string) ([]byte, error) {
+		return runCCUsage(ctx, suExecBinary, ownerArgs(spec, env, []string{"/bin/sh", "-c", script}), env, 256)
+	}
+	out, err := run(context.Background(), `printf '%s %s' "$HOME" "${HIVE_FAKE_GITHUB_TOKEN-unset}"`)
+	if err != nil || string(out) != "/shared unset" {
+		t.Fatalf("child saw %q, %v", out, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := run(ctx, sleepingChild); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > groupKillLimit {
+		t.Fatalf("err = %v after %s", err, time.Since(start))
+	}
+	got, err := os.ReadFile(users)
+	if want := spec + " env\n" + spec + " env\n" + spec + " sh\n"; err != nil || string(got) != want {
+		t.Fatalf("su-exec calls = %q, want %q (%v)", got, want, err)
 	}
 }
