@@ -365,6 +365,7 @@
       scrollPendingAuditSensitiveEntry();
     }
 
+    var _auditPendingSensitiveAt = 0;
     function scrollPendingAuditSensitiveEntry() {
       if (!_auditPendingSensitiveScroll) return;
       requestAnimationFrame(function() {
@@ -372,6 +373,7 @@
         var row = panel && panel.querySelector('.audit-entry-sensitive');
         if (!row) return;
         _auditPendingSensitiveScroll = false;
+        if (typeof sectionReaderScrolledAt === 'function' && sectionReaderScrolledAt() > _auditPendingSensitiveAt) return;
         row.scrollIntoView({ block: 'center', behavior: 'smooth' });
       });
     }
@@ -389,14 +391,14 @@
 
     function toggleAuditSensitiveFilter() {
       _auditSensitiveOnly = !_auditSensitiveOnly;
-      _auditPendingSensitiveScroll = _auditSensitiveOnly;
+      _auditPendingSensitiveScroll = _auditSensitiveOnly; _auditPendingSensitiveAt = performance.now();
       fetchAuditLog();
     }
 
     function showAuditSensitiveEntries() {
       if (isSectionCollapsed('audit-section')) toggleSection('audit-section', { collapsed: false });
       _auditSensitiveOnly = true;
-      _auditPendingSensitiveScroll = true;
+      _auditPendingSensitiveScroll = true; _auditPendingSensitiveAt = performance.now();
       fetchAuditLog();
     }
 

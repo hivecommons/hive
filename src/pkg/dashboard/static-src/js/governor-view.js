@@ -596,7 +596,7 @@
       const refocus = focused?.classList?.contains('gov-pr-models-colsort') ? '.gov-pr-models-colsort'
         : focused?.classList?.contains('gov-pr-model-sort') ? `.gov-pr-model-head .gov-pr-model-sort[data-arg0="${key}"]` : '';
       renderGovernorFromLastStatus();
-      if (refocus) document.querySelector(refocus)?.focus();
+      if (refocus) document.querySelector(refocus)?.focus({ preventScroll: true });
     }
     window.setGovernorPRModelsColumnSort = setGovernorPRModelsColumnSort;
 
@@ -1021,7 +1021,7 @@
       } catch (_) { /* storage unavailable: keep the choice for this page only */ }
       renderGovernorFromLastStatus();
       // The card re-renders from scratch; keep keyboard focus on the header.
-      if (typeof document !== 'undefined') document.querySelector(`.gov-pr-model-table .gov-pr-model-sort[data-arg0="${key}"]`)?.focus();
+      if (typeof document !== 'undefined') document.querySelector(`.gov-pr-model-table .gov-pr-model-sort[data-arg0="${key}"]`)?.focus({ preventScroll: true });
     }
     window.setGovernorPRModelReworkSort = setGovernorPRModelReworkSort;
 
@@ -1592,7 +1592,8 @@
         ${renderGovernorEvalHeadToHeadTile()}
         ${renderReviewerAccuracyTile()}
         ${renderCadenceMatrix(cadenceMatrix, currentMode, modes)}`;
-      el.innerHTML = sectionCardShell({ id: 'governor', title: '🚦 Governor', gripLabel: 'Governor', panelClass: 'governor-card', settingsHtml: DASHBOARD_SECTION_CARD_CONFIG.governor.settingsHtml, summaryHtml: `${esc(currentMode)} · ${govPressure} pressure`, summaryTitle: 'Governor mode and queue pressure' }, governorBody.replace(/<div class="gov-title"[\s\S]*?<\/div>\n?/, ''));
+      const paint = () => { el.innerHTML = sectionCardShell({ id: 'governor', title: '🚦 Governor', gripLabel: 'Governor', panelClass: 'governor-card', settingsHtml: DASHBOARD_SECTION_CARD_CONFIG.governor.settingsHtml, summaryHtml: `${esc(currentMode)} · ${govPressure} pressure`, summaryTitle: 'Governor mode and queue pressure' }, governorBody.replace(/<div class="gov-title"[\s\S]*?<\/div>\n?/, '')); };
+      if (typeof sectionPaintKeep === 'function') sectionPaintKeep(el, paint); else paint();
       applySectionCollapse('governor');
       applySectionCollapse('governor-pr-models-section');
     }

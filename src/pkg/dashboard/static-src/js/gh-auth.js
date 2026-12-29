@@ -196,7 +196,7 @@
       menu.hidden = false;
       hiveSyncHelpMenuTrigger();
       const items = hiveHelpMenuItems();
-      if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus();
+      if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus({ preventScroll: true });
     }
     function closeHelpMenu(returnFocus) {
       const menu = document.getElementById('oc-help-menu');
@@ -205,7 +205,7 @@
       hiveSyncHelpMenuTrigger();
       if (returnFocus) {
         const btn = document.getElementById('welcome-topbar-btn');
-        if (btn) btn.focus();
+        if (btn) btn.focus({ preventScroll: true });
       }
     }
     function toggleHelpMenu() {
@@ -242,7 +242,7 @@
       else if (e.key === 'End') next = items.length - 1;
       if (next < 0) return;
       e.preventDefault();
-      items[next].focus();
+      items[next].focus({ preventScroll: true });
     });
 
     document.addEventListener('click', function(e) {
@@ -271,7 +271,7 @@
       e.preventDefault();
       const idx = items.indexOf(document.activeElement);
       const next = e.key === 'ArrowDown' ? (idx + 1) % items.length : (idx <= 0 ? items.length - 1 : idx - 1);
-      items[next].focus();
+      items[next].focus({ preventScroll: true });
     });
 
     /* Owner-only self-service backup.
@@ -846,7 +846,7 @@
 
       var input = document.getElementById('bob-key-input');
       var statusEl = document.getElementById('bob-key-status');
-      if (input) input.focus();
+      if (input) input.focus({ preventScroll: true });
 
       function closeDialog() {
         // Drop the secret from the DOM before removing the node.

@@ -459,7 +459,7 @@
       field.value = url;
       field.hidden = false;
       stageTrackerDisplayControlsPing();
-      try { field.focus(); field.select(); } catch {}
+      try { field.focus({ preventScroll: true }); field.select(); } catch {}
     }
     // 🔗 Copy display link: the clipboard when it works, otherwise the link
     // in a selectable field with a toast.

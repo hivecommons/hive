@@ -527,7 +527,7 @@
       }
       if (opts && opts.focus) {
         const el = document.querySelector(opts.focus);
-        if (el) el.focus();
+        if (el) el.focus({ preventScroll: true });
       }
     }
 
