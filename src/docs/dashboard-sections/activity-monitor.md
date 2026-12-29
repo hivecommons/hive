@@ -396,7 +396,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
 - **An *Open* issue nobody is asked about says what it waits for** on the line under its title and in the hover ([#28304](https://github.com/hivecommons/hive/issues/28304)).
   *Merged #5 covers this. The hive is checking whether to close it.*
   *On offer to workers for 3 h. 2 workers gave it back.*
-  Or why no worker is offered it.
+  *Waiting: no worker is offered it:* and the reason on record.
   A blocked one reads *Open · blocked*, with *Waiting until 29 Jun 2027:* and the reason, or the worker's own report.
 - **A shield icon follows *Review · passed*, a review's count (*Review · 2/5*) and a bare *Review* while nothing is counted yet** when a security sign-off is what the row waits for: it reads *Security sign-off needed*.
   No merge is offered while the head is not ready, a draft included.

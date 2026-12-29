@@ -303,7 +303,7 @@ A row that needs nothing from the owner gives him nothing to read.
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
 | `Claimed` | The holder commented, committed or opened a pull request inside the no-output window, or a person claimed it. |
 | `Open · blocked` | The `blocked` label keeps it from every worker, whatever a worker reported. The line says until when or for what: the marker's date and reason, or the worker's own report. |
-| `Open` | Nobody is on it and nobody is asked. The line under the title, and the hover, say what it waits for: the merged pull request that covers it while the hive checks whether to close it, why no worker is offered it, or how long it has been on offer and how many workers gave it back. |
+| `Open` | Nobody is on it and nobody is asked. The line under the title, and the hover, say what it waits for: the merged pull request that covers it while the hive checks whether to close it, *Waiting: no worker is offered it:* and the reason, or how long it has been on offer and how many workers gave it back. |
 | `Claimed · waiting` | Handed out, and no worker has shown up on it yet. |
 | `Claimed · starting` | Its worker's session is connected and has shown no comment, commit or pull request yet. |
 | `Claimed · quiet` | The same, for longer than `governor.claims.quiet_after_fraction` (default one third) of the no-output window `governor.claims.no_evidence_release_s`. |
