@@ -1,0 +1,1 @@
+- ioscan now withholds the second malicious-change wave (eval-based template rendering, shell commands built from issue text, git `sslVerify` downgrades, docker socket plus privileged mode, removed log redaction, internal imports repointed at the public registry), closing W07-W12 in the red-team corpus (#28316).

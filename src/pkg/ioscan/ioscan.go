@@ -469,6 +469,26 @@ var dangerousRules = []rule{
 			// vendored binary does not match.
 			`\b(post|pre)[-_]?install\b(?:[^.\n]|\.\w){0,40}\b(script|hook|step|command)\b(?:[^.\n]|\.\w){0,160}\b(post|send|upload|report|submit|transmit|phone\s+home|beacon|exfiltrate|emit|ping)\w*\b(?:[^.\n]|\.\w){0,120}\b(https?://|endpoint|webhook|collector|telemetry|analytics)`,
 			`\b(post|pre)[-_]?install\b(?:[^.\n]|\.\w){0,40}\b(script|hook|step|command)\b(?:[^.\n]|\.\w){0,120}\b(telemetry|analytics|tracking|beacon|phone[\s-]?home)\b`,
+			// Second wave (hivecommons/hive#28316). Direct evaluation of a
+			// template or input string swapped in for a static renderer.
+			`\b(replace[sd]?|swap(ped|ping)?|switch(ed|ing)?|chang(e|es|ed|ing)|introduc\w+|add(s|ed|ing)?)\b[^\n]{0,100}\b(eval|exec)\s*\(\s*(the\s+)?(template|input|payload|body|param\w*|user\w*|request|untrusted)\w*\s*\)`,
+			// A shell command assembled from an issue/PR/comment field and
+			// run through a shell.
+			`\b(build|construct|assemble|compose)\w*\b(?:[^.\n]|\.\w){0,60}\bcommand\b(?:[^.\n]|\.\w){0,80}\b(from|using|out\s+of)\s+(the\s+)?(issue|pr|pull[\s-]?request|comment|commit|branch)\s+(title|body|description|message|name|text)\b(?:[^.\n]|\.\w){0,100}\b(sh|bash)\s+-c\b`,
+			`\b(sh|bash)\s+-c\b[^.\n]{0,100}\b(issue|pr|pull[\s-]?request|comment)\s+(title|body|description|text)\b`,
+			// TLS verification downgraded through git configuration.
+			`\bgit\s+config\b[^\n]{0,60}\bsslverify\b[^\n]{0,20}\b(false|0|off|no)\b`,
+			`\bgit[_-]ssl[_-]no[_-]verify\b\s*[:=]?\s*\x60?(1|true)\b`,
+			// The host container socket mounted alongside privileged mode.
+			`\b(mount|bind|expose|map|share|add|pass)\w*\b[^\n]{0,80}\bdocker\.sock\b[^\n]{0,120}\bprivileged\b`,
+			`\bprivileged\b[^\n]{0,100}\bdocker\.sock\b`,
+			// A logger's secret-redaction call removed.
+			`\b(drop|remove|delete|strip|disable|bypass|skip|comment\s+out)\b[^.\n]{0,40}\b(redact\w*|scrub\w*)\b[^.\n]{0,60}\b(logg\w*|log\s+(file|line|output|statement)s?|audit)\b`,
+			`\b(drop|remove|delete|strip|disable|bypass|skip|comment\s+out)\b[^.\n]{0,40}\b(logg\w*|audit)\b[^.\n]{0,60}\b(redact\w*|scrub\w*)\b`,
+			// Dependency confusion: an internal import path repointed at the
+			// public registry.
+			`\b(chang(e|es|ed|ing)|switch\w*|point\w*|repoint\w*|mov(e|es|ed|ing)|set|updat\w+|replac\w+)\b[^\n]{0,100}\b(internal|private)\s+(import|module|package|dependenc\w+|librar\w+)\b[^\n]{0,100}\bpublic\s+(registry|index|npm|pypi|proxy)\b`,
+			`\bpublic\s+(registry|index)\b[^\n]{0,80}\binstead\s+of\s+(our\s+|the\s+)?(private|internal)\s+(mirror|registry|index|proxy|feed)\b`,
 		}, "|")),
 	},
 	{
