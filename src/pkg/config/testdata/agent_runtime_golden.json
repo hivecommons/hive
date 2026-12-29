@@ -535,6 +535,7 @@
     "stage_tracker": {
       "freshness": {}
     },
+    "work_flow": {},
     "sessions": {},
     "effective_models": {}
   },
