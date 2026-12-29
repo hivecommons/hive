@@ -76,6 +76,8 @@ func workFlowClosed(a ghpkg.IssueActivity, merged bool, in workFlowInputs) (stri
 		return workFlowOutcomeDuplicate, workFlowFurthest(a, churn, in)
 	case refused:
 		return workFlowOutcomeNotPlanned, workFlowFurthest(a, churn, in)
+	case !a.Detailed():
+		return workFlowOutcomeUnread, workFlowFurthest(a, churn, in)
 	}
 	return workFlowOutcomeDoneNoPR, workFlowFurthest(a, churn, in)
 }
