@@ -14712,7 +14712,9 @@ function fixTaskMayOpenPR(task) {
 //      known — contributor-agent.sh defaults HIVE_CONTRIBUTOR_USERNAME to the
 //      literal "unknown", which is not a login and must not be compared as one.
 //
-// Anything else is `confirmed`. UNKNOWN is reserved for "we could not look",
+// Anything else is `confirmed`, except that a fix-pr task told not to open a new
+// pull request (see fixTaskMayOpenPR) is refuted for every PR but its target
+// (#27950). UNKNOWN is reserved for "we could not look",
 // and the caller treats it as weaker than the agent's explicit sentinel rather
 // than as a refutation — a lookup failure must not start discarding real PRs.
 //
