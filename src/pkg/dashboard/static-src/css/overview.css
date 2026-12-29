@@ -1,7 +1,12 @@
     .overview-card { position: relative; margin: var(--sp-0) var(--sp-0) var(--sp-6); padding: var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2); }
     .overview-header { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .overview-settings-modal { width: min(44rem, calc(100vw - var(--modal-gap) - var(--modal-gap))); }
-    .overview-settings-body { display: grid; gap: var(--sp-4); }
+    /* As tall as its content, up to .config-modal's max-height. */
+    .config-modal.overview-settings-modal { height: auto; }
+    /* align-content: start, because a grid with free height otherwise shares it
+       out over every row, the ::before spacer included: an empty band on top
+       and stretched rows below it (#27917). */
+    .overview-settings-body { display: grid; align-content: start; gap: var(--sp-4); }
     .overview-settings-section { display: grid; gap: var(--sp-3); padding-top: var(--sp-3); margin-top: var(--sp-3); border-top: 1px solid var(--border); }
     .overview-settings-section:first-child { padding-top: var(--sp-0); margin-top: var(--sp-0); border-top: 0; }
     .overview-settings-card-title { color: var(--text); font-size: var(--fs-xs); font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; }

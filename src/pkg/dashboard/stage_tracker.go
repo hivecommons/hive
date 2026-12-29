@@ -108,6 +108,9 @@ type StageTrackerResponse struct {
 	// drawn from (stageTrackerApplyAskPolicy), so the line and the rows
 	// cannot disagree. nil when decisions.one_rule.mode is off.
 	Health *askpolicy.Health `json:"health,omitempty"`
+	// Restart is set while the board shows the previous process's snapshot
+	// (stage_tracker_freshness.go).
+	Restart *StageTrackerRestart `json:"restart,omitempty"`
 	// WaitingOnHuman lists the items parked on the operator / maintainers
 	// (stage_tracker_waiting.go): the sidebar badge, topbar pill and
 	// toast read it so a human wait is never silent.
@@ -664,6 +667,10 @@ type StageTrackerItem struct {
 	// because its base branch is: what it waits for
 	// (workflow_simple_base_red.go).
 	baseRedWait string
+	// rerunRefused is set by the same pass on a pull request that needs only a
+	// re-run of its checks GitHub does not let the hive start
+	// (stage_tracker_rerun_refused.go).
+	rerunRefused bool
 	// remainderDone is set with it when the worker says nothing is left of a
 	// partly done issue: the row offers Close and "Say what is left".
 	remainderDone bool
@@ -964,7 +971,7 @@ type StageTrackerItem struct {
 	// noProgress is why "Let hive decide" stopped sending the issue back to
 	// workers, while that stands (delegated_no_progress.go).
 	noProgress string
-	hiveID         string
+	hiveID     string
 	// Work is who is working on the item right now, or why nobody counts as
 	// doing so (stage_tracker_work.go). On an issue it is its covering PR's.
 	Work *StageTrackerWork `json:"work,omitempty"`

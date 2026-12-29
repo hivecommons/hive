@@ -28,7 +28,7 @@ For every non-merge, non-exempt commit that carries a `Signed-off-by:`:
    `<id>+<login>@users.noreply.github.com`), by account.
 3. A commit authored by an agent follows the same rule: it needs the sign-off of
    the human who owns or dispatched it. `Assisted-by:` and `Co-authored-by:`
-   agent trailers are allowed and never count as sign-offs.
+   agent trailers never count as sign-offs.
 4. No `Signed-off-by:` may name an **AI tool or model**. A line like
    `Signed-off-by: Claude Opus 5.5` beside a real human's sign-off fails as
    `tool-signoff`: the squash would copy both onto the protected branch, and a
@@ -41,11 +41,12 @@ For every non-merge, non-exempt commit that carries a `Signed-off-by:`:
    backstop, and it judges that shape even when the worker-side switches are
    off.
 
-An agent `Co-authored-by:` or `Assisted-by:` trailer stays welcome and is never
-judged here. A repository that turned `HIVE_AGENT_STRIP_AI_COAUTHORS` on for
-its workers can have this check report those lines too:
-`AI_TRAILER_CHECK_MODE=warn` annotates them, `fail` fails the check on them;
-unset (the default) says nothing about them.
+In this repository the check also fails an AI tool's `Co-authored-by:` or
+`Assisted-by:` line, a "Generated with" footer, and a commit authored under a
+tool's own address (`ai-attribution`), merge commits included: Tide's squash
+would copy each of them onto the protected branch. The workflow sets
+`AI_TRAILER_CHECK_MODE=fail` for this; `warn` only annotates, and unset, the
+script's default, says nothing about them.
 
 ## What still fails
 
@@ -54,6 +55,7 @@ unset (the default) says nothing about them.
 | Only a bot's `Signed-off-by:` (including a bot signing its own commit) | `bot-signoff` |
 | A `Signed-off-by:` naming an AI tool or model beside a real human sign-off (standing alone, it was already failed as `bot-signoff` or `foreign-signoff`) | `tool-signoff` |
 | A human sign-off tied to no commit author, PR author or co-author in the PR (impersonation guard) | `foreign-signoff` |
+| An AI tool's `Co-authored-by:`, `Assisted-by:` or "Generated with" line, or a commit authored under a tool's own address | `ai-attribution` |
 | No sign-off at all | Reported by the DCO app, not this gate |
 
 Unchanged exemptions: the automated release commit (bot-authored, self-signed,
@@ -66,11 +68,11 @@ already reachable from the default branch.
 - Your own commit: `git commit --amend -s --no-edit`, then
   `git push --force-with-lease`.
 - A tool's or model's `Signed-off-by:` on your commit: remove that line — a
-  tool does not sign off. Keep your own sign-off and any agent co-author
-  trailer (`git commit --amend`, delete the line, then
+  tool does not sign off. Keep your own sign-off
+  (`git commit --amend`, delete the line, then
   `git push --force-with-lease`).
-- An agent commit made for you: add your `Signed-off-by:`; keep the agent
-  trailer.
+- An agent commit made for you: add your `Signed-off-by:` and remove any line
+  that credits the tool.
 - A bot's commit you started your branch from (a hive candidate branch, a
   closed hive PR): make it yours with `git commit --amend --reset-author -s` on
   that commit, and change the bot's `Signed-off-by:` line to `Co-authored-by:`.

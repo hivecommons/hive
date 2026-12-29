@@ -182,6 +182,17 @@
         + '</div>';
     }
 
+    // Pure: a run that is over.
+    function runIsFinished(run) { return !!run && !!((run.outcome && run.outcome !== 'active') || run.status === 'finished' || run.waiting_on === 'none'); }
+    // The Runs count in the left menu, also while the section is away.
+    function runsSidebarBadgeSync(runs) {
+      const el = document.getElementById('runs-sidebar-badge');
+      if (!el) return;
+      const active = Array.isArray(runs) ? runs.filter(run => !runIsFinished(run)).length : 0;
+      el.style.display = active ? 'inline-flex' : 'none';
+      if (Array.isArray(runs)) el.textContent = active;
+    }
+
     function renderRuns(runs) {
       const el = document.getElementById('runs');
       const badge = document.getElementById('runs-summary-badge');
@@ -244,7 +255,7 @@
         </div>`;
       }).join('');
       const history = finishedRuns.length
-        ? `<details style="grid-column:1/-1;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;padding:10px"><summary style="cursor:pointer">Run history (${finishedRuns.length})</summary><div style="margin-top:8px">${finishedRuns.map(run => `<div style="font-size:0.8rem;padding:4px 0;border-top:1px solid var(--border)"><button class="btn" data-action="openRunDetail" data-arg0="${escapeHtml(run.key || '')}" style="font-size:0.68rem;padding:2px 6px">detail</button> ${escapeHtml(run.key || run.title || 'run')} <span class="status-badge">${escapeHtml(run.outcome || run.status || 'finished')}</span>${run.stage ? ` <span class="status-badge" title="Last completed stage (gen ${escapeHtml(String(run.gen || ''))})">${escapeHtml(run.stage)}</span>` : ''}${run.completed_at ? ` <span style="color:var(--muted)" title="${escapeHtml(run.completed_at)}">${escapeHtml(formatRunDurationSince(run.completed_at))} ago</span>` : ''}</div>`).join('')}</div></details>`
+        ? `<details data-keep="runs:history" style="grid-column:1/-1;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;padding:10px"><summary style="cursor:pointer">Run history (${finishedRuns.length})</summary><div style="margin-top:8px">${finishedRuns.map(run => `<div style="font-size:0.8rem;padding:4px 0;border-top:1px solid var(--border)"><button class="btn" data-action="openRunDetail" data-arg0="${escapeHtml(run.key || '')}" style="font-size:0.68rem;padding:2px 6px">detail</button> ${escapeHtml(run.key || run.title || 'run')} <span class="status-badge">${escapeHtml(run.outcome || run.status || 'finished')}</span>${run.stage ? ` <span class="status-badge" title="Last completed stage (gen ${escapeHtml(String(run.gen || ''))})">${escapeHtml(run.stage)}</span>` : ''}${run.completed_at ? ` <span style="color:var(--muted)" title="${escapeHtml(run.completed_at)}">${escapeHtml(formatRunDurationSince(run.completed_at))} ago</span>` : ''}</div>`).join('')}</div></details>`
         : '';
       setIfChanged(el, (cards || '<div style="color:var(--muted);font-size:0.85rem">No active runs.</div>') + history);
     }
@@ -1208,7 +1219,7 @@
             `<td class="gov-pr-model-metric">${escapeHtml(governorPRModelComparisonCellHtml(r.tokens_per_merged_pr))}</td>` +
             `<td>${escapeHtml(vsSolo)}</td></tr>`;
         }).join('');
-        return `<details class="gov-pr-model-compare"><summary>${escapeHtml(g.model || 'unknown')}${g.effort ? ` · effort ${escapeHtml(g.effort)}` : ''}</summary>` +
+        return `<details class="gov-pr-model-compare" data-keep="${escapeHtml('pr-models:compare:' + (g.model || '') + '|' + (g.effort || ''))}"><summary>${escapeHtml(g.model || 'unknown')}${g.effort ? ` · effort ${escapeHtml(g.effort)}` : ''}</summary>` +
           `<table class="gov-pr-model-compare-table"><thead><tr><th>Configuration</th><th>PRs</th><th>Merged</th><th>Merge rate</th><th>Review rounds</th><th>Runs</th><th>Tokens / merged PR</th><th>vs solo</th></tr></thead><tbody>${rows}</tbody></table></details>`;
       }).join('');
       return `<div class="gov-pr-model-sub gov-pr-model-sub-spaced">Prewalk and advisor by executor</div>${groups}`;
@@ -1444,7 +1455,17 @@
       return `<div class="gov-stat${owner ? ' wh-clickable' : ''}"${action} title="${escapeHtml(tip)}"><div class="label">${label}</div><div class="val${cls}">${escapeHtml(val)}</div></div>`;
     }
 
+    // The Governor count in the left menu, from the status frame alone: also
+    // called while the section is not on screen (js/one-section.js).
+    function governorSidebarBadgeSync(data) {
+      if (!data || !data.actionableNow) return;
+      const now = data.actionableNow, gov = data.governor || {};
+      const issues = Number(now.issues ?? gov.issues ?? 0) || 0, prs = Number(now.prs ?? gov.prs ?? 0) || 0;
+      setSidebarPairBadge(document.getElementById('governor-sidebar-badge'), issues, prs, 'actionable: ' + issues + ' issues / ' + prs + ' PRs');
+    }
+
     function renderGovernor(gov, cadenceMatrix, data) {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('governor', 'governor', renderGovernorFromLastStatus)) { governorSidebarBadgeSync(data); return; }
       const el = document.getElementById('governor');
       const isStarting = !gov.active && !gov.mode;
       const cls = gov.active ? 'active' : (isStarting ? 'starting' : 'dead');

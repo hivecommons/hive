@@ -51,14 +51,24 @@
       return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + parts.join(sep) + '</span>';
     }
 
+    // Pure: the one notice while the board shows what the hive had before it
+    // restarted (`restart` on the tracker payload, hivecommons/hive#27873).
+    function stageTrackerRestartHtml(r) {
+      const at = r && r.at ? new Date(r.at) : null;
+      if (!at || !Number.isFinite(at.getTime())) return '';
+      const time = formatDashboardTime(r.at, { hour: '2-digit', minute: '2-digit' });
+      return '<span class="ham-health" role="status">' + esc('The hive restarted at ' + time + ' and is reading the board again.') + '</span>';
+    }
+
     // Called on every payload, beside the attention line.
     function stageTrackerRenderHealth(d) {
       const el = document.getElementById('activity-monitor-health');
       if (!el) return;
       const h = d && d.health;
-      el.hidden = !h;
+      const restart = stageTrackerRestartHtml(d && d.restart);
+      el.hidden = !h && !restart;
       const active = typeof _stageTrackerFilter === 'object' && _stageTrackerFilter ? String(_stageTrackerFilter.health || '') : '';
-      const html = stageTrackerHealthHtml(h, active);
+      const html = restart || stageTrackerHealthHtml(h, active);
       if (el.innerHTML !== html) el.innerHTML = html;
     }
 
@@ -74,6 +84,8 @@
         if (entry.verb === 'send-back') a = find(['decide:direction']);
         else if (entry.verb === 'close') a = find(item.kind === 'issue' ? ['decide:close-issue', 'decide:close-wontfix', 'decide:close-superseded'] : ['decide:close-superseded', 'decide:close-wontfix']);
         else if (entry.verb === 'hold') a = find(['release', 'hold']);
+        // "Unblock" on a blocked issue is its approval, which takes `blocked` off.
+        else if (entry.verb === 'approve') a = find(['decide:approve']) || { id: 'decide:approve', enabled: true };
         if (!a) {
           out.push({ id: 'surface:' + entry.verb, label: entry.label, enabled: false, why: 'Not available on this row right now' });
           return;
@@ -91,7 +103,7 @@
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held', 'refreshing'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -99,11 +111,16 @@
       const held = opts.parked === 'hold' || fact === 'hold' || state.marker === 'hold' || o.state === 'held';
       const blocked = opts.parked === 'blocked' || fact === 'blocked' || state.marker === 'blocked';
       const count = /^\d+\/\d+$/.test(fact) ? fact : '';
+      const refreshing = state.stage === 'Merge queue' && fact.indexOf('refreshing onto ') === 0;
       let said = '';
       if (state.checking) said = 'checking';
       else if (o.state === 'stuck') said = 'stuck';
       else if (held) said = 'hold';
       else if (blocked) said = 'blocked';
+      else if (state.stage === 'CI' && fact === 'held') said = 'held';
+      // The front of the train on the hive's own merge of its base: the checks
+      // run once more before it merges (hivecommons/hive#27841).
+      else if (refreshing) said = 'refreshing';
       else if (o.checking) said = 'checking';
       else if (o.temporary && state.stage === 'Review') said = 'fix pushed';
       // A claim with nothing to show yet (simple.claim, hivecommons/hive#27807).
@@ -115,7 +132,7 @@
       else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word;
       else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
-      const hover = o.line || state.why || '';
+      const hover = (refreshing && state.why) || o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       return { words: state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }

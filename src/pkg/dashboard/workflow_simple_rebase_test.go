@@ -141,7 +141,7 @@ func TestParkedPullRequestIsOfferedForItsRedChecksAlone(t *testing.T) {
 		"a security requires-human summary": {func(it *StageTrackerItem) {
 			it.DecisionNeeded.Blocker = "security requires human: a person signs off the new egress"
 		}, false, ""},
-		"a sentinel notice":    {func(it *StageTrackerItem) { it.SentinelAlert, it.SentinelNotice = true, true }, false, ""},
+		"a sentinel notice":    {func(it *StageTrackerItem) { it.SentinelAlert, it.SentinelNotice = true, true }, false, parkedFixCI},
 		"needs-owner":          {func(it *StageTrackerItem) { it.Labels = append(it.Labels, "needs-owner") }, false, ""},
 		"human-only":           {func(it *StageTrackerItem) { it.Labels = append(it.Labels, "human-only") }, false, ""},
 		"an owner-only reason": {func(it *StageTrackerItem) { it.Reason = "GITHUB_TOKEN lacks packages:write" }, false, ""},

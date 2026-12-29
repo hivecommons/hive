@@ -196,6 +196,10 @@ type Observation struct {
 	// SharedCIIncident is the open shared-CI incident the head is deferred
 	// to (StageLabelPolicy.SharedCIIncident), 0 when none.
 	SharedCIIncident int
+	// OneRuleEnforced is decisions.one_rule.mode: enforce. Under it the head
+	// is not parked for a linked issue's decision or a repeated merge-queue
+	// rejection (hivecommons/hive#27747).
+	OneRuleEnforced bool
 	// BaseRedChecks are the head's failing checks that are also red on the
 	// base branch (StageLabelPolicy.BaseBranchRed); non-empty only when
 	// every failing check is.

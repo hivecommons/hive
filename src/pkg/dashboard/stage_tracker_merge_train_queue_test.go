@@ -384,17 +384,16 @@ func TestStageTrackerMergeTrainPayloadStates(t *testing.T) {
 	now := time.Date(2026, 10, 29, 15, 6, 0, 0, time.UTC)
 	s, store := stageTrackerFixture(t, now)
 	overlap := []string{"tracker-row.js", "index.html"}
-	store.Observe(stagelabels.Key("acme/console", 15425), stagelabels.ReadyForHumanMerge, "")
+	// The head waits to merge like its riders: a pull request at a person's
+	// gate rides no train (TestUnapprovedPullRequestLeavesItsOverlapTrain).
+	store.Observe(stagelabels.Key("acme/console", 15425), stagelabels.AwaitingMergeAdmission, "")
 	for i, n := range []int{15529, 15530} {
 		store.Observe(stagelabels.Key("acme/console", n), stagelabels.AwaitingMergeAdmission,
 			prstage.MergeTrain{State: prstage.MergeTrainStateQueuedBehind, Front: 15425, Position: i + 2, Size: 3, OverlapFiles: overlap}.Reason())
 	}
 	s.statusMu.Lock()
 	for _, n := range []int{15425, 15529, 15530} {
-		stage := "stage/080-awaiting-merge-admission"
-		if n == 15425 {
-			stage = "stage/090-ready-for-human-merge"
-		}
+		const stage = "stage/080-awaiting-merge-admission"
 		s.status.Repos[0].OpenPrs = append(s.status.Repos[0].OpenPrs,
 			FrontendPR{PullRequest: github.PullRequest{Number: n, Title: "Tracker change", Author: "someone", BaseRef: "v5", Labels: []string{stage}}})
 	}

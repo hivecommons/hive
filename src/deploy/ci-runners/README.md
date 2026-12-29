@@ -439,7 +439,8 @@ fleet into "fixing" code. Three pieces now catch them automatically:
 | Piece | Where | What it does |
 | --- | --- | --- |
 | Classifier | `.github/scripts/ci_infra_classify.py` + `ci-infra-signatures.tsv` | Sorts one failed job into `infra:<class>`, `derived` (a shard gate that only reports other jobs) or `code`, from the failing step's output and the job's annotations. Anything unrecognised is `code`. |
-| Rerun once | `.github/workflows/ci-infra-rerun.yml` | On every failed run of the watched CI workflows, classifies the failed jobs and reruns them once when all are infra. Never past attempt 1, never when any job is `code`, never for a fork. |
+| Rerun once | `.github/workflows/ci-infra-rerun.yml` | On every failed run of the watched CI workflows, classifies the failed jobs and reruns them once when all are infra. Never past attempt 1, never for a fork. A `code` failure is rerun once only in a workflow that runs tests (`FLAKE_RERUN_WORKFLOWS` in the script) and only on the current head of an open pull request, where it may be a flaky test (#27894). |
+| Rerun on request | `.github/workflows/ci-rerun-request.yml` | Re-runs one red pull request run when the hive's App or a person with write access sends `repository_dispatch` `hive.ci-rerun.v1`. See [CI re-runs without Actions write](../../docs/github-app-setup.md#ci-re-runs-without-actions-write). |
 | Runner canary | `.github/workflows/ci-runner-canary.yml` (every 20 min) | Four parallel self-hosted jobs run setup-go/setup-node, verify tool-cache integrity, dind and free disk, while a GitHub-hosted watchdog fails if they are not picked up within 10 minutes or any run has been queued over 15 minutes. One `ci-runner-canary` issue is opened/updated on red and closed on the next green. |
 | Rate alert | `.github/workflows/ci-infra-rate.yml` (hourly) | Share of the last 100 completed CI runs with at least one infra failure. At 15% or more it opens or updates one tracking issue with a class x runner breakdown; below that it closes it. |
 
@@ -458,6 +459,7 @@ Repository variables, all optional:
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `HIVE_CI_INFRA_RERUN` | `on` | `off` keeps classifying (the rate still counts) but never reruns. |
+| `HIVE_CI_FLAKE_RERUN` | `on` | `off` stops only the rerun of a possibly flaky test; infra reruns go on. |
 | `HIVE_CI_INFRA_ALERT` | on | `off` disables the rate workflow. |
 | `HIVE_CI_INFRA_WINDOW_RUNS` | `100` | Completed runs in the window. |
 | `HIVE_CI_INFRA_ALERT_THRESHOLD` | `0.15` | Alert fraction, 0-1, inclusive. |

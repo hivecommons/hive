@@ -133,6 +133,25 @@ func TestParseEmpty(t *testing.T) {
 	}
 }
 
+func TestParamDisplayName(t *testing.T) {
+	doc := func(label string) string {
+		return strings.Replace(base("    - {id: a, agent: scanner, prompt: 'go {{params.p}}'}\n"),
+			"{name: p}", "{name: p, display_name: '"+label+"'}", 1)
+	}
+	// The limit counts characters, not bytes.
+	longest := strings.Repeat("é", MaxNameLen)
+	w := mustParse(t, doc(longest))
+	if got := w.Spec.Params[0].DisplayName; got != longest {
+		t.Fatalf("DisplayName = %q, want %q", got, longest)
+	}
+	if diags := Validate(w, bobEnv()); len(diags) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", diags)
+	}
+	if diags := Validate(mustParse(t, doc(longest+"x")), bobEnv()); !hasCode(diags, CodeLimit) {
+		t.Fatalf("want limit diagnostic for long display_name, got %v", codes(diags))
+	}
+}
+
 func base(steps string) string {
 	return "apiVersion: workflow.hivecommons.dev/v1alpha1\nkind: TaskWorkflow\nmetadata: {name: t}\nspec:\n  params: [{name: p}]\n  pools: {bob: [bob-1, bob-2]}\n  steps:\n" + steps
 }

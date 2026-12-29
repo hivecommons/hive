@@ -21,13 +21,6 @@
     .run-live-last.stall { color: var(--red); }
     @keyframes run-live-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 45%, transparent); } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
     @media (prefers-reduced-motion: reduce) { .run-live-dot.active { animation: none; } }
-    .run-detail-panel { grid-column: 1 / -1; margin-top: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--card-bg); padding: var(--sp-4); display: grid; gap: var(--sp-4); }
-    .run-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--sp-3); }
-    .run-detail-box { border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-3); background: color-mix(in srgb, var(--border) 7%, transparent); }
-    .run-detail-box h4 { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); }
-    .run-detail-linklist { display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }
-    .run-stage-detail { border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-3); margin-top: var(--sp-2); }
-    .run-stage-detail summary { cursor: pointer; font-weight: 700; }
     .run-transcript { margin-top: var(--sp-2); display: grid; gap: var(--sp-2); }
     .run-transcript-entry { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-2); }
     .run-transcript-entry pre { margin: var(--sp-2) 0 0; max-height: 260px; overflow: auto; white-space: pre-wrap; font-size: var(--fs-xs); color: var(--muted); }

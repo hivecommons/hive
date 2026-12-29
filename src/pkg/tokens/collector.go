@@ -237,6 +237,10 @@ type AggregateSummary struct {
 	// BillingBasis is unknown in P2: the proxy cannot observe whether a
 	// request was metered or subscription-covered.
 	BillingBasis string `json:"billing_basis,omitempty"`
+	// BobRecordedCoins is the Bobcoins bobshell 2.x recorded per agent
+	// (bob_store.go). bobshell 2.x stores no input/output tokens, so these are
+	// part of no token total; add them to any coin estimate made from tokens.
+	BobRecordedCoins map[string]float64 `json:"bob_recorded_coins,omitempty"`
 }
 
 // Diagnostics is the collector's non-secret explanation channel for consumers
@@ -292,11 +296,16 @@ type Collector struct {
 	// persistent failure (an unreadable per-UID tree, #19307) is logged once
 	// when it starts and once when it clears, not on every 30s scan.
 	claudeTreeErrs map[string]string
+	// claudeScanStarved is set while the host cannot start the su-exec helper
+	// (isProcessStartFailure). Only the scan goroutine uses it.
+	claudeScanStarved bool
 	// codexScanErr is the last codex rollout scan error logged, and
 	// codexSinceMs the cached codex metering start (codex_scanner.go). Both
 	// are used only by the scan goroutine.
 	codexScanErr     string
 	codexSinceMs     int64
+	bobLedger        *bobCoinLedger    // bob_store.go; scan goroutine only
+	bobStoreErrs     map[string]string // last error logged per bob store
 	diagnostics      Diagnostics
 	scanInterval     time.Duration
 	prevSessionCount int
@@ -453,6 +462,7 @@ func (c *Collector) scan() {
 		return
 	}
 	diag := Diagnostics{LiveCaptureEnabled: c.copilotLiveCaptureSince() > 0}
+	treeSessions := map[string]int{}
 	c.mergeClineUsage(agg)
 	c.mergeCodexUsage(agg, &diag)
 
@@ -469,15 +479,18 @@ func (c *Collector) scan() {
 		// Shared tree plus every per-agent ~/.claude/projects: since
 		// hivecommons/hive#17031 each agent's transcripts live under its own
 		// HOME, so the shared path alone would miss every new session.
+		starved := false
 		for _, tree := range ClaudeSessionTrees(c.claudeSessionsDir) {
 			claudeAgg, err := claudeTreeSource{tree: tree}.Scan()
-			c.noteClaudeTreeErr(tree.Dir, err)
+			starved = c.noteClaudeTreeErr(tree.Dir, err) || starved
 			if err != nil {
 				diag.LastClaudeScanError = err.Error()
 			} else {
+				treeSessions[tree.Dir] = claudeAgg.SessionCount
 				mergeSourceUsage(agg, claudeAgg)
 			}
 		}
+		c.claudeScanStarved = starved
 	}
 
 	if c.copilotSessionsDir != "" {
@@ -532,6 +545,7 @@ func (c *Collector) scan() {
 		c.mu.Lock()
 		c.errorStreaks = streaks
 		c.mu.Unlock()
+		agg.BobRecordedCoins = c.scanBobStores(&diag)
 	}
 
 	if c.geminiSessionsDir != "" {
@@ -542,6 +556,7 @@ func (c *Collector) scan() {
 				c.logger.Warn("gemini session scan failed", "dir", tree.Dir, "error", err)
 				diag.LastGeminiScanError = err.Error()
 			} else {
+				treeSessions[filepath.Join(tree.Dir, "tmp")] = geminiAgg.SessionCount
 				mergeSourceUsage(agg, geminiAgg)
 			}
 		}
@@ -616,13 +631,27 @@ func (c *Collector) scan() {
 	c.mu.Unlock()
 
 	c.saveSnapshot(agg)
+	c.recordTreeSessions(treeSessions, agg)
 	c.maybeRunSourceDiff(agg)
 }
 
 // noteClaudeTreeErr logs a Claude session tree's scan error when it differs
-// from the last one logged for that tree, and logs recovery once. Only the
-// scan goroutine calls it.
-func (c *Collector) noteClaudeTreeErr(dir string, err error) {
+// from the last one logged for that tree, and logs recovery once. It reports
+// whether err is the host refusing to start the helper: that is one host
+// condition, so a stretch of it is one WARN (INFO after that) and not one per
+// tree, which self-reported as unclassified_error_repeated
+// (hivecommons/hive#27850). Only the scan goroutine calls it.
+func (c *Collector) noteClaudeTreeErr(dir string, err error) bool {
+	if isProcessStartFailure(err) {
+		const msg = "claude session scan: host cannot start a process"
+		if !c.claudeScanStarved {
+			c.claudeScanStarved = true
+			c.logger.Warn(msg, "dir", dir, "error", err)
+		} else {
+			c.logger.Info(msg, "dir", dir, "error", err)
+		}
+		return true
+	}
 	if c.claudeTreeErrs == nil {
 		c.claudeTreeErrs = make(map[string]string)
 	}
@@ -632,12 +661,13 @@ func (c *Collector) noteClaudeTreeErr(dir string, err error) {
 			delete(c.claudeTreeErrs, dir)
 			c.logger.Info("claude session scan recovered", "dir", dir)
 		}
-		return
+		return false
 	}
 	if msg := err.Error(); !had || msg != prev {
 		c.claudeTreeErrs[dir] = msg
 		c.logger.Warn("claude session scan failed", "dir", dir, "error", err)
 	}
+	return false
 }
 
 func (c *Collector) Diagnostics() Diagnostics {

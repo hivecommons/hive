@@ -107,7 +107,7 @@
       // needs the SVG.
       function hcDataTable(head, rows) {
         if (!rows.length) return '';
-        return '<details class="hc-data"><summary>Show data</summary><table>' +
+        return '<details class="hc-data" data-keep=""><summary>Show data</summary><table>' +
           '<thead><tr>' + head.map(function (h) { return '<th scope="col">' + hcEsc(h) + '</th>'; }).join('') + '</tr></thead>' +
           '<tbody>' + rows.map(function (r) {
             return '<tr>' + r.map(function (c) { return '<td>' + hcEsc(c) + '</td>'; }).join('') + '</tr>';
@@ -129,6 +129,10 @@
           '" role="img" aria-label="' + hcEsc(aria) + '"' + (extra || '') + '>';
       }
       function hcWrap(kind, inner, table, opts) {
+        // The table's expander is kept per chart (disclosure.js); a chart with
+        // no name of its own cannot be told apart and is not.
+        var name = opts && (opts.widget || opts.id || opts.label);
+        if (name && table) table = table.replace('class="hc-data" data-keep=""', 'class="hc-data" data-keep="' + hcEsc('chart:' + kind + ':' + name) + '"');
         return '<span class="hc-chart hc-' + kind + (opts && opts.className ? ' ' + hcEsc(opts.className) : '') + '"' +
           (opts && opts.widget ? ' data-hc-widget="' + hcEsc(opts.widget) + '"' : '') +
           (kind === 'table' && opts && opts.ariaLabel ? ' role="img" aria-label="' + hcEsc(opts.ariaLabel) + '"' : '') +

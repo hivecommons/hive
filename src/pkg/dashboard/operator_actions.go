@@ -58,6 +58,8 @@ const (
 	// App, or queued for the hive's merge sweep.
 	operatorActionMergeNow   = "merge-now"
 	operatorActionQueueMerge = "queue-merge"
+	// operatorActionAllowCI: held workflow runs approved by a person.
+	operatorActionAllowCI = "allow-ci"
 	// The operator's explicit re-authoring of a head that cannot merge
 	// as-is (hivecommons/hive#15136).
 	operatorActionReauthor = "re-author"
@@ -444,6 +446,8 @@ func operatorActionFromBody(endpoint string, body []byte) (operatorActionRequest
 			out.Action = operatorActionGiveBackToAgents
 		case repoItemDecisionMergeNow:
 			out.Action = operatorActionMergeNow
+		case repoItemDecisionAllowCI:
+			out.Action = operatorActionAllowCI
 		case repoItemDecisionQueueMerge:
 			out.Action = operatorActionQueueMerge
 		case repoItemDecisionReauthor:
@@ -555,7 +559,7 @@ func operatorActionOutcome(status int, body []byte) (outcome, detail, head strin
 		// A 200 that refused the action (a paused repo, an unreachable
 		// head) is a failure on the ledger, with the result's one-line why
 		// as the detail (hivecommons/hive#15436).
-		if detail == rowActionRefused {
+		if detail == rowActionRefused || detail == approvalIncompleteStatus {
 			if res, ok := resp["result"].(map[string]any); ok {
 				if why, _ := res["outcome"].(string); strings.TrimSpace(why) != "" {
 					detail = strings.TrimSpace(why)

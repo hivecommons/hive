@@ -723,6 +723,7 @@ func persistLatestSHAs(logger *slog.Logger) {
 // test, which otherwise races the package-level saas path state that per-test
 // temp-dir setup rewrites — same class as startProvisionWatcher).
 func (s *HubServer) StartLatestSHAPoller(ctx context.Context) {
+	s.shaPollerStartedAt = time.Now()
 	trackReleases := !releaseTrackingDisabled()
 	if trackReleases {
 		// Serve last-known-good SHAs immediately; live fetches below refresh them.
@@ -883,6 +884,9 @@ func (s *HubServer) pollLatestSHAsTick(ctx context.Context, now time.Time) {
 	// a rollout restart. A debounce prevents re-restarting every 2min while a
 	// restart is already rolling out (the new pod reports the new hash, which
 	// clears the condition, but the poll can fire before the rollout lands).
+	// A cooldown counted from this process's start also spaces automatic rolls,
+	// because each one 500s every hosted dashboard (#27896). Counting from the
+	// last trigger would not work: the roll restarts the process and loses it.
 	// Use the hub's OWN branch, not a hardcoded "v2": hubUpgradeState() and
 	// handleHubSelfUpgrade() both read s.hubGitBranch, so hardcoding here
 	// made the badge and the poller disagree the moment a hub ran on v3.
@@ -899,7 +903,8 @@ func (s *HubServer) pollLatestSHAsTick(ctx context.Context, now time.Time) {
 			s.logger.Debug("hub auto-upgrade suppressed — hub upgrades are paused",
 				"behind", hubBranchSHA, "paused_by", hubPauseSw.By, "paused_at", hubPauseSw.At)
 		}
-	} else if isHubAutoUpgrade() && hubBranchSHA != "" && !sameCommit(hubBranchSHA, s.hubGitHash) && debounced {
+	} else if isHubAutoUpgrade() && hubBranchSHA != "" && !sameCommit(hubBranchSHA, s.hubGitHash) && debounced &&
+		autoUpgradeCooldownRemaining(s.shaPollerStartedAt, hubUpgradeCooldown(), now) == 0 {
 		s.logger.Info("audit: hub auto-upgrade triggered", "from", s.hubGitHash, "to", hubBranchSHA)
 		// rolloutHubToSHA verifies the hub image exists (skips a doomed roll
 		// when the hive-hub build for this SHA failed) and pins the SHA so a

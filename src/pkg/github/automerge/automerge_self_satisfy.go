@@ -559,13 +559,7 @@ func (c *Engine) selfSatisfyAdoptersPR(ctx context.Context, owner, repo string, 
 	if err != nil {
 		return false, err
 	}
-	for _, f := range files {
-		name := strings.ToLower(strings.TrimSpace(f.Filename))
-		if name == "adopters.md" || strings.HasSuffix(name, "/adopters.md") {
-			return true, nil
-		}
-	}
-	return false, nil
+	return len(adoptersFiles(files)) > 0, nil
 }
 
 // noteAdoptersMergeKind records that the head's ADOPTERS change is a person's

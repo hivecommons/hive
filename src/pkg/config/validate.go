@@ -278,6 +278,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Review.ValidatePendingReviewTTL(); err != nil {
 		return err
 	}
+	if err := c.Review.ValidateChecksWaits(); err != nil {
+		return err
+	}
 	if err := c.Review.SpareCIPending.Validate(); err != nil {
 		return err
 	}

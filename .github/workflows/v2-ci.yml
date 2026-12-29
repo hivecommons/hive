@@ -353,6 +353,13 @@ jobs:
         working-directory: .
         run: python3 .github/scripts/test-ci-infra.py
 
+      # The workflow that re-runs failed jobs when the hive asks (#27894): its
+      # own script against a fake gh, plus its trigger and permissions.
+      - name: CI rerun request tests
+        if: steps.select.outputs.run == 'true'
+        working-directory: .
+        run: python3 .github/scripts/test-ci-rerun-request.py
+
       # mirror.gcr.io 429 build retry decision (#20622): hermetic, buildx
       # output excerpts from real 2026-11-30 failures, under a second.
       - name: Docker base registry retry tests
@@ -873,6 +880,10 @@ jobs:
       - name: nous-hive-gate contract tests (file-based gate protocol)
         working-directory: .
         run: bash bin/test_nous_hive_gate.sh
+
+      - name: nous-sync contract tests (decay, recommendations and conflicts)
+        working-directory: .
+        run: bash bin/test_nous_sync.sh
 
       # bin/hive-gh.sh is the compact `gh --json` projection front for the
       # common read verbs (#12127). Its one job is to shrink what lands in an

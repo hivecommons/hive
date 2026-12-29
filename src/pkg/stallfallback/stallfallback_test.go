@@ -446,3 +446,31 @@ func TestMergeTrainRebaseExhaustedStillFiresFallback(t *testing.T) {
 		t.Fatalf("Next = (%q, ok=%v), want needs-human for a merge-train reason that is not the queue wait", action, ok)
 	}
 }
+
+// TestIncidentWaitFlapNeverFiresFallback: a pull request red because of an
+// open shared-CI incident flapped 060 <-> 050 on one head and the default rule
+// labelled it needs-human after 2 cycles (Danathar/exult#681). The hive holds
+// it until the incident closes, so there is nothing for a person to do on it.
+func TestIncidentWaitFlapNeverFiresFallback(t *testing.T) {
+	start := time.Date(2026, 12, 29, 0, 48, 46, 0, time.UTC)
+	head := "0889f23f8020fabd8ff700458a3888a23f4a7880"
+	for _, reason := range []string{"shared-ci-incident:682", "base-branch-red:ci-android"} {
+		history := []stagelabels.Hop{
+			hop(stagelabels.AwaitingMergeAdmission, stagelabels.Reviewed, reason, head, start),
+			hop(stagelabels.Reviewed, stagelabels.ReviewPending, reason, head, start.Add(81*time.Minute+29*time.Second)),
+			hop(stagelabels.ReviewPending, stagelabels.Reviewed, reason, head, start.Add(83*time.Minute+3*time.Second)),
+			hop(stagelabels.Reviewed, stagelabels.ReviewPending, reason, head, start.Add(109*time.Minute+42*time.Second)),
+		}
+		if got, want := Cycles(history, reason, head), 2; got != want {
+			t.Fatalf("%s: Cycles = %d, want %d (the live count)", reason, got, want)
+		}
+		rec := stagelabels.Record{History: history, Reason: reason}
+		action, stall, ok := Next(rec, reason, head)
+		if ok || action != "" {
+			t.Fatalf("%s: Next = (%q, ok=%v), want no fallback while the PR waits on an incident", reason, action, ok)
+		}
+		if stall.Spent {
+			t.Fatalf("%s: stall.Spent = true, want false", reason)
+		}
+	}
+}

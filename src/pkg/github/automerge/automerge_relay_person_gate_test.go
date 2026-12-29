@@ -39,6 +39,7 @@ func TestRelayMergeRefusalRunsThePersonGatesWithoutAStageLabel(t *testing.T) {
 	open := linkedIssue{state: "open"}
 	parked := linkedIssue{state: "open", labels: []string{"stage/045-needs-decision"}}
 	credential := []map[string]any{{"filename": testCredentialFile, "status": "modified", "additions": 1}}
+	adopters := []map[string]any{{"filename": "ADOPTERS.md", "status": "modified", "additions": 1}}
 	approved := []map[string]any{decisionApprovedReview("carol", "sha7")}
 	cases := []struct {
 		name        string
@@ -54,6 +55,8 @@ func TestRelayMergeRefusalRunsThePersonGatesWithoutAStageLabel(t *testing.T) {
 		{name: "parked linked issue", issue: parked, wantReason: "linked-issue:needs-decision:#42:stage/045-needs-decision"},
 		{name: "on-hold linked issue", issue: linkedIssue{state: "open", labels: []string{"on-hold"}}, wantReason: "linked-issue:hold:#42:on-hold"},
 		{name: "credential path owes a decision", issue: open, files: credential, wantReason: autoMergeReasonSensitivePathDecision},
+		{name: "ADOPTERS change owes a decision", issue: open, files: adopters, wantReason: autoMergeReasonAdoptersDecision},
+		{name: "decision on the head releases an ADOPTERS change", issue: open, files: adopters, reviews: approved},
 		{name: "sentinel alert owes a decision", issue: open, labels: []string{"hive-sentinel"}, wantReason: autoMergeReasonSentinelDecision},
 		{name: "decision on the head releases both", issue: parked, files: credential, reviews: approved},
 		{name: "unreadable linked issue fails closed", issue: linkedIssue{status: http.StatusInternalServerError}, wantErr: linkedIssueReasonCheck},

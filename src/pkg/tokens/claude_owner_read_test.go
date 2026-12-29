@@ -8,7 +8,10 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -302,6 +305,128 @@ func TestParseOwnerListing(t *testing.T) {
 	}
 	if f := files[0]; f.size != 120 || f.mtime != 1795107600 || !strings.HasSuffix(f.path, "a b.jsonl") {
 		t.Errorf("parsed %+v", f)
+	}
+}
+
+// TestOwnerListScript_NeverForks: a stat per transcript failed with "Cannot
+// fork" on a host at its process limit (#27850). The stub find prints its pid,
+// which is the shell's own pid only if the script exec'd it.
+func TestOwnerListScript_NeverForks(t *testing.T) {
+	tree := t.TempDir()
+	writeClaudeTranscript(t, filepath.Join(tree, "p", "a.jsonl"), "claude-sonnet-5-5", 1, 1)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "find"), []byte("#!/bin/sh\necho $$\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", ownerListScript, "sh", tree)
+	cmd.Env = []string{"PATH=" + bin}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("list script: %v", err)
+	}
+	if got, want := strings.TrimSpace(string(out)), strconv.Itoa(cmd.ProcessState.Pid()); got != want {
+		t.Errorf("listing ran in pid %q, want the shell's own pid %s (no fork)", got, want)
+	}
+}
+
+// TestOwnerListScript_ListsTranscripts runs the real script: transcripts and
+// subagent transcripts are listed, including through a symlinked project dir;
+// symlinked, hidden, deeper and non-jsonl files are not.
+func TestOwnerListScript_ListsTranscripts(t *testing.T) {
+	if err := exec.Command("find", os.DevNull, "-printf", "").Run(); err != nil {
+		t.Skip("needs GNU find")
+	}
+	tree, outside := t.TempDir(), t.TempDir()
+	want := []string{
+		filepath.Join(tree, "p", "a.jsonl"),
+		filepath.Join(tree, "p", "subagents", "s.jsonl"),
+		filepath.Join(tree, "p with space", "b c.jsonl"),
+		filepath.Join(tree, "linked", "l.jsonl"),
+	}
+	for _, path := range []string{
+		want[0], want[1], want[2],
+		filepath.Join(outside, "l.jsonl"),
+		filepath.Join(tree, "p", ".hidden.jsonl"),
+		filepath.Join(tree, "p", "notes.txt"),
+		filepath.Join(tree, "p", "other", "deep.jsonl"),
+	} {
+		writeClaudeTranscript(t, path, "claude-sonnet-5-5", 1, 1)
+	}
+	if err := os.Symlink(outside, filepath.Join(tree, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(want[0], filepath.Join(tree, "p", "link.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+
+	list := func(dir string) []ownerFile {
+		t.Helper()
+		out, err := exec.Command("sh", "-c", ownerListScript, "sh", dir).Output()
+		if err != nil {
+			t.Fatalf("list %s: %v", dir, err)
+		}
+		return parseOwnerListing(dir, out)
+	}
+	var got []string
+	for _, f := range list(tree) {
+		got = append(got, f.path)
+		info, err := os.Stat(f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.size != info.Size() || f.mtime != info.ModTime().Unix() {
+			t.Errorf("%s listed as %d bytes at %d, want %d at %d", f.path, f.size, f.mtime, info.Size(), info.ModTime().Unix())
+		}
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("listed %v, want %v", got, want)
+	}
+	for _, dir := range []string{t.TempDir(), filepath.Join(tree, "missing")} {
+		if files := list(dir); len(files) != 0 {
+			t.Errorf("list %s = %+v, want nothing", dir, files)
+		}
+	}
+}
+
+// TestCollectorScan_HostProcessExhaustionWarnsOnce: when the host cannot start
+// su-exec, every tree fails at once; that is one WARN per stretch, not one per
+// tree (#27850).
+func TestCollectorScan_HostProcessExhaustionWarnsOnce(t *testing.T) {
+	seams := installOwnerSeams(t)
+	metricsDir, home := t.TempDir(), t.TempDir()
+	shared := filepath.Join(home, ".claude", "projects")
+	for _, agent := range []string{"reviewer", "scanner"} {
+		writeClaudeTranscript(t, filepath.Join(home, "agents", agent, ".claude", "projects", "p", "s.jsonl"), "claude-sonnet-5-5", 1, 1)
+	}
+	var buf bytes.Buffer
+	c := NewCollector(metricsDir, slog.New(slog.NewTextHandler(&buf, nil)))
+	c.SetPersistPath(filepath.Join(metricsDir, "token-summary.json"))
+	c.SetClaudeSessionsDir(shared)
+	starved := ownerHelperErr(fakeOwnerSpec, &os.PathError{Op: "fork/exec", Path: "/usr/bin/su-exec", Err: syscall.EAGAIN}, nil)
+
+	warns := func() int {
+		n := 0
+		for _, line := range strings.Split(buf.String(), "\n") {
+			if strings.Contains(line, "level=WARN") && strings.Contains(line, "claude session scan") {
+				n++
+			}
+		}
+		return n
+	}
+	seams.listErr = starved
+	c.scan()
+	c.scan()
+	if n := warns(); n != 1 {
+		t.Fatalf("one stretch of exhaustion logged %d WARNs, want 1:\n%s", n, buf.String())
+	}
+	seams.listErr = nil
+	c.scan()
+	seams.listErr = starved
+	c.scan()
+	if n := warns(); n != 2 {
+		t.Errorf("a new stretch brought the total to %d WARNs, want 2:\n%s", n, buf.String())
 	}
 }
 

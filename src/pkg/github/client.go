@@ -1730,6 +1730,9 @@ type PullRequest struct {
 	// first failure while its last shard was still twelve minutes from
 	// finishing).
 	CIChecksRunning bool `json:"ci_checks_running,omitempty"`
+	// HeadSeenAt is when the hive first listed this head
+	// (StampReviewHeadSeen); it bounds how long a review waits for checks.
+	HeadSeenAt time.Time `json:"head_seen_at,omitzero"`
 	// HeadTree is the tree OID of the head commit, fetched only for red PRs.
 	// It is what distinguishes a real fix attempt from a `ci: retrigger`
 	// commit, which is a new SHA over an identical tree (hivecommons/hive#9473).
@@ -3799,7 +3802,7 @@ func (c *Client) EnrichCIStatus(ctx context.Context, prs []PullRequest) {
 		reported := c.enrichPRCI(ctx, &prs[i])
 		if prs[i].CIStatus == "failure" {
 			if texts, hiveTexts, ok := c.redPRCommentTexts(ctx, &prs[i]); ok {
-				prs[i].SharedCIIncident = c.openSharedCIIncident(ctx, &prs[i], texts, incidents)
+				prs[i].SharedCIIncident = c.openSharedCIIncident(ctx, &prs[i], hiveTexts, incidents)
 				prs[i].ExternalCIDeferred = externalCIDeferred(texts, prs[i].HeadSHA, prs[i].FailingCheckRunIDs)
 				prs[i].TransientCITriaged = transientCITriaged(hiveTexts, prs[i].HeadSHA, prs[i].FailingCheckRunIDs)
 			}

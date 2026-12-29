@@ -165,14 +165,12 @@ var hubAutoUpgradePath = "/data/saas/hub-auto-upgrade"
 //   - The hub is the control plane. It is what DELIVERS every spoke upgrade,
 //     serves the dashboard, and receives every heartbeat. Holding a hub fix for
 //     up to 24 hours means holding back fixes to the upgrade machinery itself,
-//     including any fix to this scheduler. A hub restart is also cheap: it is a
-//     single stateless pod whose state lives on the PVC, and spokes tolerate a
-//     missed heartbeat cycle by design.
+//     including any fix to this scheduler.
 //
-// Deferring hub upgrades would therefore add real risk (a known-bad hub stays
-// up all day) to avoid a disruption the hub does not really suffer. It stays a
-// plain on/off toggle. Revisit only if hub restarts are ever shown to disrupt
-// in-flight spoke work.
+// A hub restart is not free, though: the single replica is down while it rolls,
+// and every gated hosted dashboard request 500s for that long. So there is no
+// daily schedule and it stays a plain on/off toggle, but automatic rolls are
+// spaced by hubUpgradeCooldown (#27896). The admin Upgrade button is not.
 func isHubAutoUpgrade() bool {
 	data, err := os.ReadFile(hubAutoUpgradePath)
 	if err != nil {
@@ -294,13 +292,16 @@ func (s *HubServer) rolloutHubToSHA(sha string) error {
 	s.hubWatcherRunning = true
 	s.hubUpgradeMu.Unlock()
 	if startWatcher {
+		// Read the variable here, not in the goroutine: the goroutine can be
+		// scheduled after a later test has started replacing it (#27974).
+		watch := hubRolloutWatch
 		go func() {
 			defer func() {
 				s.hubUpgradeMu.Lock()
 				s.hubWatcherRunning = false
 				s.hubUpgradeMu.Unlock()
 			}()
-			hubRolloutWatch(s, sha, image)
+			watch(s, sha, image)
 		}()
 	}
 	return nil
@@ -522,7 +523,7 @@ func (s *HubServer) HubUpgradeFault() string {
 //   - "upgrading" — a rollout we triggered is in flight (within the debounce
 //     window after the trigger, before the new pod reports the new hash)
 //   - "queued"    — behind latest, auto-upgrade ON, no rollout in flight yet
-//     (the poller will trigger one shortly)
+//     (the poller triggers one once hubUpgradeCooldown has passed)
 //   - "behind"    — behind latest, auto-upgrade OFF (admin must click Upgrade)
 //   - "failed"    — an upgrade was REFUSED (malformed image tag) or its rollout
 //     never became Ready. The hub is behind and cannot self-heal;

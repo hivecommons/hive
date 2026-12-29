@@ -322,3 +322,46 @@ func TestReviewGateAndReviewerLaneReadOneVerdict(t *testing.T) {
 		t.Fatalf("a bare repo name matched another repository's aggregate: %+v", v)
 	}
 }
+
+// hivecommons/hive#27880 on 2026-12-29: five approvals on file, and the
+// contributor lane's own reading of the verdict stayed empty until the next
+// eval cycle. The collector the merge gate installs settles that reading too,
+// and a review short of a perspective or with a change request stays
+// unapproved.
+func TestReviewGateCollectSettlesTheContributorLaneVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		reports map[review.Perspective]review.Verdict
+		want    bool
+	}{
+		{name: "all approve", want: true},
+		{name: "one asks for changes", reports: map[review.Perspective]review.Verdict{review.PerspectiveCorrectness: review.VerdictChangesRequested}},
+		{name: "security asks a person", reports: map[review.Perspective]review.Verdict{review.PerspectiveSecurity: review.VerdictRequiresHuman}},
+		{name: "one is missing", reports: map[review.Perspective]review.Verdict{review.PerspectiveStyle: ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := redirectReviewPaths(t)
+			cfg := hotshotGateConfig()
+			gate := selfMergeReviewGate(cfg, restoreTestLogger(), nil)
+			verdict := contributorLaneVerdictFunc(cfg, restoreTestLogger())
+			for _, p := range review.DefaultPerspectives {
+				v, set := tc.reports[p]
+				if !set {
+					v = review.VerdictApprove
+				}
+				if v != "" {
+					writeHotshotReport(t, dir, 421, hotshotHead421, p, v, time.Now().UTC().Add(-time.Minute))
+				}
+			}
+			if v := verdict(hotshotRepo, 421, hotshotHead421); v.Approved || v.Verdict != "" {
+				t.Fatalf("before a collect the lane reads %+v, want no verdict", v)
+			}
+			if !gate.Collect(hotshotRepo, 421, hotshotHead421, nil) {
+				t.Fatal("Collect = false with uncollected reports on file")
+			}
+			if v := verdict(hotshotRepo, 421, hotshotHead421); v.Approved != tc.want || v.Verdict == "" {
+				t.Fatalf("after a collect the lane reads %+v, want approved = %v", v, tc.want)
+			}
+		})
+	}
+}

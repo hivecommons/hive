@@ -34,6 +34,7 @@ const (
 	autoMergeReasonSensitivePathDecision   = prstage.AutoMergeReasonSensitivePathDecision
 	autoMergeReasonSensitivePathEvidence   = prstage.AutoMergeReasonSensitivePathEvidence
 	autoMergeReasonSentinelDecision        = prstage.AutoMergeReasonSentinelDecision
+	autoMergeReasonAdoptersDecision        = prstage.AutoMergeReasonAdoptersDecision
 	autoMergeReasonHumanMergeRequired      = prstage.AutoMergeReasonHumanMergeRequired
 	autoMergeReasonIntentEvidence          = prstage.AutoMergeReasonIntentEvidence
 	autoMergeReasonIntentUnauthorized      = prstage.AutoMergeReasonIntentUnauthorized
@@ -345,7 +346,7 @@ var stageNeedsHumanReasons = map[string]bool{
 	// A credential, keystore, auth or secret path, or a sentinel alert,
 	// waits for a person's decision on the head (auto_merge.decision_gate).
 	autoMergeReasonSensitivePathDecision: true, autoMergeReasonSensitivePathEvidence: true,
-	autoMergeReasonSentinelDecision:   true,
+	autoMergeReasonSentinelDecision: true, autoMergeReasonAdoptersDecision: true,
 	autoMergeReasonIntentUnauthorized: true, autoMergeReasonIntentEvidence: true,
 	autoMergeReasonWorkflowPermission: true, autoMergeReasonForkWorkflowUpdate: true,
 	// GitHub shows an older commit than the branch has. No retry cures it:
@@ -583,6 +584,50 @@ func authorRedCheck(o stageObservation) string {
 		return ""
 	}
 	return o.Detail.RedCheck(o.HeadSHA)
+}
+
+// oneRuleLiftedParkStage derives the two heads the one decision rule does not
+// park on a person, under decisions.one_rule.mode: enforce
+// (hivecommons/hive#27747). A linked issue's open decision is asked on the
+// issue, so the PR waits like a deferred one (050, or 060 once approved) with
+// the issue named in the reason; a linked issue's hold stays a person's. A
+// head the merge queue keeps rejecting is CI-red work. Neither stage lets a
+// lane merge: the linked-issue gate and the queue rejection mark still refuse.
+func oneRuleLiftedParkStage(o stageObservation) (stageVerdict, bool) {
+	if !o.OneRuleEnforced {
+		return stageVerdict{}, false
+	}
+	if o.Reason == prstage.AutoMergeReasonNativeQueueRejectedRepeatedly {
+		return stageVerdict{Stage: FixingStage(o), Rank: stageRankOwned, Reason: o.Reason}, true
+	}
+	if kind, _, _, ok := prstage.ParseLinkedIssueReason(o.Reason); !ok || kind != prstage.LinkedIssueReasonNeedsDecisionPrefix {
+		return stageVerdict{}, false
+	}
+	// The PR's own evidence still comes first: the issue's question does not
+	// answer the reviewer's, nor release a hold on the PR.
+	if verdictBlocksHead(o) {
+		return stageVerdict{Stage: FixingStage(o), Rank: stageRankOwned, Reason: StageVerdictReason(o.Detail)}, true
+	}
+	if v, ok := RequiresHumanStage(o, stageRankOwned); ok {
+		return v, true
+	}
+	if d := o.Detail; d.VerdictKnown && d.Verdict.DecisionRequested && (strings.TrimSpace(d.HumanApprover) == "" || strings.TrimSpace(d.HumanApprovalHead) != strings.TrimSpace(o.HeadSHA)) {
+		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true, Reason: StageVerdictReason(d)}, true
+	}
+	if o.Detail.SentinelAlert || len(stagelabels.Holds(o.Labels)) > 0 {
+		return stageVerdict{}, false
+	}
+	if v, ok := ForkGuardStage(o); ok {
+		return v, true
+	}
+	if name := authorRedCheck(o); name != "" {
+		return stageVerdict{Stage: FixingStage(o), Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}, true
+	}
+	stage := stagelabels.ReviewPending
+	if headReviewApproved(o) || StageHumanApprovalReason(o.Detail, o.HeadSHA) != "" {
+		stage = stagelabels.Reviewed
+	}
+	return stageVerdict{Stage: stage, Rank: stageRankOwned, Reason: o.Reason}, true
 }
 
 // ClassifyStage maps one lane observation to a stage opinion. Reason
@@ -840,6 +885,9 @@ func ClassifyStage(o stageObservation) stageVerdict {
 			// author acts next. Without this the sentinel-blocked
 			// contributor lane re-derived 085 over the owner's 072 every
 			// sweep (hivecommons/hive#15159); a new head re-asks.
+			return v
+		}
+		if v, ok := oneRuleLiftedParkStage(o); ok {
 			return v
 		}
 		return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true}

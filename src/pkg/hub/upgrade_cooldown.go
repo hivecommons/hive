@@ -40,6 +40,32 @@ func autoUpgradeCooldown() time.Duration {
 	return time.Duration(secs) * time.Second
 }
 
+// defaultHubUpgradeCooldown is how long a hub must have been running before it
+// rolls ITSELF automatically (#27896). The hub is one Recreate replica and every
+// gated hosted Ingress asks it to authorise each request, so each roll 500s
+// every hosted dashboard until the new pod is up. Following every merge did that
+// many times a night.
+const defaultHubUpgradeCooldown = 30 * time.Minute
+
+// hubUpgradeCooldown resolves HIVE_HUB_UPGRADE_COOLDOWN_SECONDS, read on every
+// poll tick: unset/0/unparseable uses the default and a NEGATIVE value disables
+// the cooldown.
+func hubUpgradeCooldown() time.Duration {
+	secs := 0
+	if v := os.Getenv("HIVE_HUB_UPGRADE_COOLDOWN_SECONDS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			secs = n
+		}
+	}
+	if secs < 0 {
+		return 0
+	}
+	if secs == 0 {
+		return defaultHubUpgradeCooldown
+	}
+	return time.Duration(secs) * time.Second
+}
+
 // autoUpgradeCooldownApplies reports whether the per-hive cooldown gates this
 // hive. Only instant-mode hives are gated: daily/weekly already fire at most
 // once per window. A candidate hive whose schedule is bypassed (candidate-

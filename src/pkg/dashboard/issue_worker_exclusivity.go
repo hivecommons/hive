@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -65,8 +66,8 @@ const (
 	// relay's current task (relayIssueHolderRecord). It is never stored in the
 	// ledger.
 	issueHolderSourceRelayTask = "relay_task"
-	// laneClaimLiveGateTimeout bounds the live forge read one issue-lane claim
-	// makes. The read runs before the exclusion lock is taken.
+	// laneClaimLiveGateTimeout bounds each live forge read an issue-lane claim
+	// makes. The reads run before the exclusion lock is taken.
 	laneClaimLiveGateTimeout = 10 * time.Second
 )
 
@@ -251,7 +252,8 @@ type issueLaneClaimRefusal struct {
 // worker must not be able to claim an issue its own listing would show as
 // withheld. It then asks the forge whether an open pull request already closes
 // the issue (issueLaneCoverRefusal), the same question a relay's assignment
-// asks through its ledger claim.
+// asks through its ledger claim, and last whether an unfinished draft holds the
+// issue (issueLaneDraftRefusal): up to two forge reads.
 //
 // nil means the claim may go on. What it leaves alone:
 //   - the caller's own live claim: re-claiming is the holder's renewal, and
@@ -331,7 +333,52 @@ func (s *Server) issueLaneClaimAdmission(ctx context.Context, role, repo string,
 		w.Detail = withheldReasonLabel(code) + ": " + reason
 		return &issueLaneClaimRefusal{withheld: &w}
 	}
+	if reason := s.issueLaneDraftRefusal(ctx, hub, repoFull, number); reason != "" {
+		w := newWithheldItem(cand, withheldReasonLiveGate)
+		w.Detail = withheldReasonLabel(withheldReasonLiveGate) + ": " + reason
+		return &issueLaneClaimRefusal{withheld: &w}
+	}
 	return nil
+}
+
+// issueLaneDraftRefusal is the relay hand-out's unfinished-draft rule
+// (unfinishedDraftFor, hivecommons/hive#26549) for a lane claim. A lane claim
+// carries no instruction to finish a draft, so any verdict but "none" refuses
+// it, and so does a draft that cannot be read. "" admits. A repository on
+// another forge has no read to make.
+//
+// The refusal is not remembered with markAssignBlocked: that would keep the
+// issue from the relay that is meant to finish the draft.
+func (s *Server) issueLaneDraftRefusal(ctx context.Context, hub *ContributeWSHub, repoFull string, number int) string {
+	if s.deps != nil && s.deps.Config != nil && !s.deps.Config.RepoOnGitHub(repoFull) {
+		return ""
+	}
+	readCtx, cancel := context.WithTimeout(ctx, laneClaimLiveGateTimeout)
+	defer cancel()
+	// No username: a lane claim is refused whether or not its worker can push.
+	draft, verdict, err := hub.unfinishedDraftFor(readCtx, repoFull, number, "", "", time.Now())
+	if err != nil {
+		// The forge's own error stays in the log, not in the worker's answer.
+		if s.logger != nil {
+			s.logger.Warn("[role-work] unfinished draft read failed before a lane claim; refusing the claim",
+				"repo", repoFull, "number", number, "error", err)
+		}
+		return "the draft pull request that covers the issue could not be read"
+	}
+	switch verdict {
+	case unfinishedDraftNone:
+		return ""
+	case unfinishedDraftFresh:
+		return unfinishedDraftFreshReason(*draft)
+	case unfinishedDraftHeld:
+		return unfinishedDraftHeldReason(*draft)
+	case unfinishedDraftTakeover:
+		return unfinishedDraftTakeoverReason(*draft)
+	default:
+		// A quiet task draft: unfinishedDraftCannotPush, with no username
+		// (which also means unfinishedDraftAdopt is never answered).
+		return fmt.Sprintf("unfinished draft pull request #%d from an ended hive task covers the issue; a relay is handed it to finish, a lane claim is not", draft.Number)
+	}
 }
 
 // issueLaneCoverRefusal is the last-moment forge read of an issue-lane claim:

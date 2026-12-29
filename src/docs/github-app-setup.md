@@ -272,6 +272,43 @@ unrelated Apps or repositories or silently substitute a PAT. Leaving the grant
 at read is supported; an operator may disable the optional sweep instead.
 Neither action grants merge approval or bypasses required checks.
 
+### CI re-runs without Actions write
+
+A flaky job needs "Re-run failed jobs", and GitHub allows that only with
+**Actions: Read and write**. For a GitHub App that one permission also covers
+starting any `workflow_dispatch` workflow, cancelling runs, deleting runs, logs,
+artifacts and caches, turning workflows on and off, changing the repository's
+OIDC subject template, and approving fork pull request runs that wait for a
+maintainer ([endpoint list](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps#repository-permissions-for-actions)).
+It does not cover editing files under `.github/workflows/` (the **Workflows**
+permission) or writing secrets (the **Secrets** permission).
+
+The App can stay on Read. The workflow
+[`ci-rerun-request.yml`](../../.github/workflows/ci-rerun-request.yml) holds the
+permission instead, in its own `GITHUB_TOKEN`, which GitHub issues per job and
+which ends with the job. It is started by a `repository_dispatch` event of type
+`hive.ci-rerun.v1`, which needs only **Contents: Read and write**, and GitHub
+always runs it from the default branch. To use it in another repository, copy
+the file to that repository's default branch and set the variable
+`HIVE_CI_RERUN_APP_LOGINS` to your App's bot login.
+
+A person with write access can send the same request:
+
+```bash
+gh api repos/OWNER/REPO/dispatches -f event_type=hive.ci-rerun.v1 \
+  -F 'client_payload[pr]=123' -f 'client_payload[head_sha]=<full head SHA>' \
+  -F 'client_payload[run_id]=<run id>'
+```
+
+It re-runs only a finished, red `pull_request` run on the current head of an
+open pull request. A run is re-run at most `HIVE_CI_RERUN_MAX` times (default 2),
+counted by GitHub's own attempt number, and re-runs a person or another workflow
+started count too. `HIVE_CI_RERUN_REQUEST=off` stops the workflow.
+
+It does not start a fork's run that waits for approval (`action_required`): a
+person with write access still presses **Approve and run**, or the App needs
+Actions write.
+
 ### The optional Visual Hive App (#4030)
 
 Visual Hive needs two grants the Hive App does not otherwise require — Actions
@@ -576,7 +613,7 @@ An installation token has an hourly REST allowance (about 6,650 requests for a 1
 - **Conditional requests.** Every repeat `GET` of a resource the hive has already fetched carries `If-None-Match` with the remembered `ETag`; GitHub answers `304 Not Modified`, which is **not charged** against the quota, and the hive replays the remembered body. Unchanged issue and PR lists — the common case between two governor cycles — cost nothing. Cached bodies are keyed by the requesting identity as well as the URL, so an agent's scoped token never reads a body the App fetched. A replayed response carries `X-Hive-Cache: revalidated`. The cache is bounded — `github.etag_cache_max_mb` (default `128` MiB of gzip-compressed bodies, env `HIVE_GITHUB_ETAG_CACHE_MAX_MB`) and `github.etag_cache_max_entries` (default `8192`) — and evicts least-recently-used bodies past either bound. A body evicted before its next poll costs a charged fetch instead of a free `304`, so a hive whose hit rate slides while **Debug → GitHub API budget → ETag cache** sits at the cap should raise the cap; the change applies from Settings → Forge App without a restart.
 - **Post-reset pacing.** When GitHub answers a primary-limit `403` (`X-RateLimit-Remaining: 0`), the hive does not fire everything it had queued the instant the window resets — that is how a spoke re-exhausted its quota one second after every reset. For ten minutes after the reset, requests are spaced ~2 s apart (the same slow start already used after a secondary limit), so the new window is spent gradually.
 - **Critical reserve.** Once the hive's own core bucket is below `github.api_critical` (default `250`), only the governor's enumeration and reconcile pass may spend what is left until the reset. Every other request on that bucket fails at once and logs `github api budget below the critical reserve: only enumeration may spend until the reset` (once a minute per caller). The hive therefore keeps seeing new issue and PR state instead of going blind until the reset. Searches, GraphQL, `/rate_limit`, the reviewer App and agent traffic (held back separately by the proxy's reserve floor) are not refused here.
-- **Cold-start pacing.** After a restart every loop runs its first pass at once, against an empty conditional-request cache. When the first rate-limit reading after the restart shows less headroom above `github.api_reserve` than the window's linear share (limit × time to reset ÷ one hour), the first ten minutes are paced the same way as after a reset, and the hive logs `github cold-start pacing engaged`.
+- **Cold-start pacing.** After a restart every loop runs its first pass at once, against an empty conditional-request cache. When the first rate-limit reading after the restart shows less headroom above `github.api_reserve` than the window's linear share of what lies above that reserve ((limit − reserve) × time to reset ÷ one hour), the first ten minutes are paced the same way as after a reset, and the hive logs `github cold-start pacing engaged`.
 
 If a hive is still exhausting its quota, look for consumers outside the hive process on the same installation: agents' `gh` calls and the API proxy count against it too.
 

@@ -1,0 +1,1 @@
+- An agent that asks a maintainer for the same decision again no longer files another parked issue when the ask names no file: if it cites at least two of the same issues or pull requests as its lane's earlier parked issue, it is added there as a comment ([#28007](https://github.com/hivecommons/hive/issues/28007)).

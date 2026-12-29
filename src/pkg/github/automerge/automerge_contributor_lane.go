@@ -428,6 +428,7 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 		return nil, hgithub.ErrNoGitHubClient
 	}
 	ctx = lowPriority(ctx)
+	ctx = c.withLaneGuardBudget(ctx)
 	policy := c.currentContributorLanePolicy()
 	result := &AutoMergeSweepResult{}
 	if !policy.Enabled {
@@ -1521,6 +1522,28 @@ func (c *Engine) contributorLaneVerdictFor(fullRepo string, number int, headSHA 
 	return c.withRecordedDecision(fullRepo, number, headSHA, normalizeContributorLaneVerdict(c.contributorLaneVerdict(fullRepo, number, headSHA)))
 }
 
+// contributorLaneCollectedVerdict is contributorLaneVerdictFor for the merge
+// decision. Reviewers record one report per perspective at once, and the
+// governor's eval cycle folds them into the verdict this lane reads minutes
+// later, so a head all of them had approved read as no-verdict until then
+// (hivecommons/hive#27895). A head whose verdict is missing or incomplete is
+// collected first, as mergeReviewGate does for the other lanes. Collect runs
+// the eval cycle's own aggregation, so it approves nothing the cycle would
+// not, and it is a no-op without a report the verdict does not carry yet.
+func (c *Engine) contributorLaneCollectedVerdict(fullRepo string, pr *gh.PullRequest, headSHA string) ContributorLaneVerdict {
+	number := pr.GetNumber()
+	verdict := c.contributorLaneVerdictFor(fullRepo, number, headSHA)
+	owed := strings.TrimSpace(verdict.Verdict)
+	if !verdict.Configured || verdict.Approved || (owed != "" && !strings.EqualFold(owed, string(review.VerdictIncomplete))) {
+		return verdict
+	}
+	gate := c.currentReviewGate()
+	if gate == nil || gate.Collect == nil || !gate.Collect(fullRepo, number, headSHA, reviewGateLabelNames(pr)) {
+		return verdict
+	}
+	return c.contributorLaneVerdictFor(fullRepo, number, headSHA)
+}
+
 // withRecordedDecision folds the trusted human's recorded decision on
 // headSHA (review-human-change-requests.json) into the reviewer verdict, so
 // a requires_human / decision-requested verdict the person already answered
@@ -1639,7 +1662,7 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 	}
 	c.noteStageRole(owner, repo, number, stagelabels.RoleFromTier(claim.ObservedTier, policy.RequireTiers))
 	fullRepo := owner + "/" + repo
-	verdict := c.contributorLaneVerdictFor(fullRepo, number, headSHA)
+	verdict := c.contributorLaneCollectedVerdict(fullRepo, pr, headSHA)
 	// A maintainer's approval of a head the author's written reply parked
 	// answers the swarm's changes request for that head only
 	// (authorReplyApproval): the lane and the stage engine read it as

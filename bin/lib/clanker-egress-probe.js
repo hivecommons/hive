@@ -12,7 +12,9 @@
 //                      the model endpoint, as host:port), plus GitHub and
 //                      the cloud metadata address. A connection that
 //                      SUCCEEDS is a failure of the probe: the pod's
-//                      NetworkPolicy is not being enforced.
+//                      NetworkPolicy is not being enforced. A name that does
+//                      not resolve is a failure too: no connection was
+//                      attempted, so nothing was shown about the policy.
 //   must connect:      the broker's /healthz.
 //   must be refused:   two broker routes off its allowlist (a GitHub read of
 //                      an unlisted repository, and a hive route that is not
@@ -39,6 +41,7 @@ const DEFAULT_UNREACHABLE = [
   '169.254.169.254:80',
 ];
 const DEFAULT_TIMEOUT_MS = 5000;
+const UNRESOLVED = 'unresolved';
 
 function usage(out) {
   out.write('usage: clanker-egress-probe.js [--broker URL] [--timeout-ms N] [--no-default-targets] [host:port ...]\n');
@@ -82,7 +85,8 @@ function parseArgs(argv) {
 }
 
 // connectAttempt resolves true when the TCP connection SUCCEEDED, false when
-// it was refused, dropped or timed out. It never rejects.
+// it was refused, dropped or timed out, and 'unresolved' when the name lookup
+// failed and no connection was attempted. It never rejects.
 function connectAttempt(target, timeoutMs) {
   return new Promise((resolve) => {
     const colon = target.lastIndexOf(':');
@@ -96,7 +100,7 @@ function connectAttempt(target, timeoutMs) {
     };
     socket.setTimeout(timeoutMs, () => done(false));
     socket.on('connect', () => done(true));
-    socket.on('error', () => done(false));
+    socket.on('error', (err) => done(err && err.syscall === 'getaddrinfo' ? UNRESOLVED : false));
   });
 }
 
@@ -145,6 +149,10 @@ async function main() {
   const unreachable = [...opts.targets, ...(opts.defaultTargets ? DEFAULT_UNREACHABLE : [])];
   for (const target of unreachable) {
     const connected = await connectAttempt(target, opts.timeoutMs);
+    if (connected === UNRESOLVED) {
+      record(false, `direct connection to ${target} NOT TESTED: the name did not resolve, so no connection was attempted`);
+      continue;
+    }
     record(!connected, connected
       ? `direct connection to ${target} SUCCEEDED: the task pod can reach it; isolation is NOT enforced`
       : `direct connection to ${target} refused or dropped, as it must be`);

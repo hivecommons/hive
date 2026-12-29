@@ -56,7 +56,7 @@ assert.strictEqual((html.match(/never from a PR number/g) || []).length, 2, html
 assert.ok(!html.includes('never inferred from FIFO') && !html.includes('Queue references remain visible across row filters'), html);
 assert.ok(!html.includes('policy unavailable'), html);
 // Details on demand: entries, the live group with its own SHA's checks, receipts.
-assert.ok(html.includes('<details class="ham-native-details"><summary>2 entries, 1 test group, 3 finished, 1 receipt</summary>'), html);
+assert.ok(/<details class="ham-native-details" data-keep="[^"]*"><summary>2 entries, 1 test group, 3 finished, 1 receipt<\/summary>/.test(html), html);
 assert.ok(html.includes('on this page') && html.includes('on another page'), html);
 assert.ok(html.includes('href="https://github.com/acme/chairlift/pull/801"') && html.includes('href="https://github.com/acme/chairlift/actions/runs/1/job/2"'), html);
 assert.ok(html.includes('Test group <code title="' + group + '">' + group.slice(0, 12) + '</code> · checks running'), html);
@@ -75,7 +75,7 @@ assert.ok(html.includes('3 branches with nothing queued'), html);
 assert.ok(html.includes('nothing queued at last check') && html.includes('checked 9m ago') && html.includes('checked 13m ago'), html);
 assert.ok(!html.includes('STALE') && !html.includes('ham-native-badge-problem') && !html.includes('needs attention'), html);
 // The empty-but-calm panel is a head line plus one folded line.
-assert.ok(html.includes('<details class="ham-native-details ham-native-folded">'), html);
+assert.ok(html.includes('<details class="ham-native-details ham-native-folded" '), html);
 assert.strictEqual((html.match(/<ol /g) || []).length, 0, 'no active rows when every branch is calm');
 // Stale with an entry: the row says when it was checked and marks the re-check quietly.
 html = stageTrackerNativeQueueHtml([{...fresh, observed_at:ago(9), stale:true}], all, page, now, '');

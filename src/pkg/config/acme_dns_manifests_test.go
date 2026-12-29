@@ -28,6 +28,8 @@ const (
 	acmeDNSReservedIP  = "129.80.107.104"
 	acmeDNSPort        = 53
 	acmeDNSTSIGKeyName = "acme-dns-tsig"
+	// The LKE cluster's own key, limited to its one challenge name.
+	acmeDNSLKETSIGKeyName = "acme-dns-tsig-lke"
 	// Longest negative-caching TTL (SOA minimum) that still lets a resolver
 	// that cached NXDOMAIN before cert-manager wrote the TXT see it quickly.
 	acmeDNSMaxNegativeTTL = 300
@@ -251,13 +253,13 @@ func TestAcmeDNSServiceIsPublicNLBOnReservedIPPort53(t *testing.T) {
 		t.Errorf("loadBalancerIP = %q, want the reserved %s", ip, acmeDNSReservedIP)
 	}
 	if acmeStr(acmeDig(s, "spec", "externalTrafficPolicy")) != "Local" {
-		t.Error("externalTrafficPolicy must be Local (is-preserve-source requires it)")
+		t.Error("externalTrafficPolicy must be Local (only the node running the pod may pass the health check)")
 	}
 	ann := acmeDig(s, "metadata", "annotations")
 	wantAnn := map[string]string{
 		"oci.oraclecloud.com/load-balancer-type":                                  "nlb",
-		"oci-network-load-balancer.oraclecloud.com/security-list-management-mode": "All",
-		"oci-network-load-balancer.oraclecloud.com/is-preserve-source":            "true",
+		"oci-network-load-balancer.oraclecloud.com/security-list-management-mode": "None",
+		"oci-network-load-balancer.oraclecloud.com/is-preserve-source":            "false",
 	}
 	for k, v := range wantAnn {
 		if got := acmeStr(acmeDig(ann, k)); got != v {
@@ -332,12 +334,21 @@ func TestAcmeDNSKnotServesOnlyTheZoneWithScopedTSIGUpdates(t *testing.T) {
 	if len(zones) != 1 || acmeStr(acmeDig(zones[0], "domain")) != acmeDNSZone {
 		t.Fatalf("Knot must serve exactly %s, got %v", acmeDNSZone, zones)
 	}
-	if acmeDig(zones[0], "acl") != "acme-update" {
-		t.Errorf("zone acl = %v, want acme-update only (no transfer ACL)", acmeDig(zones[0], "acl"))
+	if got := acmeDig(zones[0], "acl"); !reflect.DeepEqual(got, []any{"acme-update", "acme-update-lke"}) {
+		t.Errorf("zone acl = %v, want the two update ACLs only (no transfer ACL)", got)
 	}
 	acls := acmeList(conf["acl"])
-	if len(acls) != 1 {
-		t.Fatalf("want exactly one ACL, got %v", acls)
+	if len(acls) != 2 {
+		t.Fatalf("want exactly two ACLs, got %v", acls)
+	}
+	// The LKE cluster's key may write TXT on its own challenge name only.
+	wantLKE := map[string]any{
+		"id": "acme-update-lke", "key": acmeDNSLKETSIGKeyName, "action": "update",
+		"update-type": []any{"TXT"}, "update-owner": "name", "update-owner-match": "equal",
+		"update-owner-name": []any{"lke-hive"},
+	}
+	if !reflect.DeepEqual(acls[1], any(wantLKE)) {
+		t.Errorf("LKE ACL = %v, want %v", acls[1], wantLKE)
 	}
 	acl := acls[0]
 	if acmeStr(acmeDig(acl, "key")) != acmeDNSTSIGKeyName {
@@ -396,11 +407,18 @@ func acmeDNSCNAMETargets(t *testing.T) []string {
 }
 
 func TestAcmeDNSClusterIssuersShareTheRFC2136Solver(t *testing.T) {
+	t.Run("hub", func(t *testing.T) { checkAcmeDNSIssuers(t, "cert-manager", acmeDNSTSIGKeyName) })
+	t.Run("lke", func(t *testing.T) { checkAcmeDNSIssuers(t, "lke", acmeDNSLKETSIGKeyName) })
+}
+
+// checkAcmeDNSIssuers checks one cluster's production and staging issuers.
+func checkAcmeDNSIssuers(t *testing.T, dir, keyName string) {
+	t.Helper()
 	cases := map[string]struct {
 		file, server string
 	}{
-		"letsencrypt-rfc2136":         {"cert-manager/clusterissuer-letsencrypt-rfc2136.yaml", "https://acme-v02.api.letsencrypt.org/directory"},
-		"letsencrypt-rfc2136-staging": {"cert-manager/clusterissuer-letsencrypt-rfc2136-staging.yaml", "https://acme-staging-v02.api.letsencrypt.org/directory"},
+		"letsencrypt-rfc2136":         {dir + "/clusterissuer-letsencrypt-rfc2136.yaml", "https://acme-v02.api.letsencrypt.org/directory"},
+		"letsencrypt-rfc2136-staging": {dir + "/clusterissuer-letsencrypt-rfc2136-staging.yaml", "https://acme-staging-v02.api.letsencrypt.org/directory"},
 	}
 	var solvers []any
 	for name, c := range cases {
@@ -423,11 +441,11 @@ func TestAcmeDNSClusterIssuersShareTheRFC2136Solver(t *testing.T) {
 		if got := acmeStr(acmeDig(r, "nameserver")); got != acmeDNSReservedIP+":"+strconv.Itoa(acmeDNSPort) {
 			t.Errorf("%s: nameserver = %q", name, got)
 		}
-		if acmeStr(acmeDig(r, "tsigKeyName")) != acmeDNSTSIGKeyName || acmeStr(acmeDig(r, "tsigAlgorithm")) != "HMACSHA256" {
-			t.Errorf("%s: TSIG key name/algorithm must be %s/HMACSHA256", name, acmeDNSTSIGKeyName)
+		if acmeStr(acmeDig(r, "tsigKeyName")) != keyName || acmeStr(acmeDig(r, "tsigAlgorithm")) != "HMACSHA256" {
+			t.Errorf("%s: TSIG key name/algorithm must be %s/HMACSHA256", name, keyName)
 		}
-		if acmeStr(acmeDig(r, "tsigSecretSecretRef", "name")) != acmeDNSTSIGKeyName || acmeStr(acmeDig(r, "tsigSecretSecretRef", "key")) != "tsig-secret" {
-			t.Errorf("%s: tsigSecretSecretRef must be %s/tsig-secret", name, acmeDNSTSIGKeyName)
+		if acmeStr(acmeDig(r, "tsigSecretSecretRef", "name")) != keyName || acmeStr(acmeDig(r, "tsigSecretSecretRef", "key")) != "tsig-secret" {
+			t.Errorf("%s: tsigSecretSecretRef must be %s/tsig-secret", name, keyName)
 		}
 		if acmeDig(sol, "selector", "dnsZones") != nil {
 			t.Errorf("%s: selector.dnsZones matches every name under a zone, including ones with no CNAME; use dnsNames", name)

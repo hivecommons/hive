@@ -309,3 +309,22 @@ func TestApplyStallFallbackItemsLiftAccounting(t *testing.T) {
 		t.Errorf("ledger StallAction = %q, want %q", rec.StallAction, stagelabels.StallActionNeedsHumanLifted)
 	}
 }
+
+// The adjudicator cleared the head and every required check was green, but a
+// check outside branch protection was red, so the row's reason was that check
+// and not the label, and needs-human stayed (Danathar/exult#681).
+func TestStallFallbackLiftCandidateWithRedOptionalCheck(t *testing.T) {
+	for _, reason := range []string{"check-failing:ci-android", "ci-failed-run:ci-android=failure"} {
+		it, rec := lift305Row()
+		it.Reason = reason
+		if !stallFallbackLiftCandidate(it, rec) {
+			t.Errorf("%s: stallFallbackLiftCandidate = false, want true: required checks are green", reason)
+		}
+		ci := *it.CIActivity
+		ci.State = "failing"
+		it.CIActivity = &ci
+		if stallFallbackLiftCandidate(it, rec) {
+			t.Errorf("%s with a required check red: stallFallbackLiftCandidate = true, want false", reason)
+		}
+	}
+}

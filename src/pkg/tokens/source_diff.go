@@ -27,10 +27,9 @@ import (
 // (CLAUDE_CONFIG_DIR, CODEX_HOME, GEMINI_DATA_DIR or HOME); see sourceDiffEnv
 // for what each backend gets and where the alignment is best effort. The
 // scanners re-glob the per-agent homes on every scan and agents get fresh
-// homes at launch, so that environment is rebuilt at every run
-// (scanSourceDiff), not frozen at boot: a home created after boot is read by
-// both sides instead of showing up as a current-only delta. Naming a tree
-// does not grant access to it, so each run checks Claude tree access too.
+// homes at launch, so the trees are listed at every run (ccusageTrees), not
+// frozen at boot: a home created after boot is read by both sides instead of
+// showing up as a current-only delta.
 
 // sourceDiffInterval spaces ccusage runs. The collector scans every 30s, but a
 // ccusage run re-reads every transcript, so the report refreshes on a slower
@@ -111,6 +110,9 @@ type SourceDiffReport struct {
 	ReportOnly      bool                `json:"report_only"`
 	GeneratedAtMs   int64               `json:"generated_at_ms"`
 	Backends        []BackendSourceDiff `json:"backends"`
+	// TreeRuns says, per backend, which session trees ccusage read, which
+	// failed and why, and whether the comparison is complete.
+	TreeRuns []SourceDiffTreeRun `json:"tree_runs"`
 }
 
 // sourceDiffState holds the parallel run's configuration and last report.
@@ -124,6 +126,11 @@ type sourceDiffState struct {
 	// generation counts SetSourceDiff calls. A run stores its report only if
 	// the settings it started under are still the ones in force.
 	generation uint64
+	// treeSessions is how many sessions Hive's scanners last found per tree
+	// (recordTreeSessions).
+	treeSessions map[string]int
+	// passBudget overrides sourceDiffPassBudget in tests.
+	passBudget time.Duration
 }
 
 // SetSourceDiff applies tokens.source to the report-only parallel run. A mode
@@ -150,7 +157,7 @@ func (c *Collector) SetSourceDiff(s SourceDiffSettings) error {
 	}
 	sources := make(map[string]Source, len(s.ParallelDiff))
 	for _, b := range s.ParallelDiff {
-		env, err := c.sourceDiffEnv(b, false)
+		env, err := c.sourceDiffEnv(b)
 		if err != nil {
 			return err
 		}
@@ -203,21 +210,15 @@ func (c *Collector) SourceDiffEnabled() bool {
 //
 // HOME always names the shared home the session trees live under, never the
 // process's own. An empty list leaves the variable unset, so ccusage keeps
-// its HOME-default discovery under that shared home. SetSourceDiff validates
-// the layout only. Each background run also checks access, so permission
-// failures appear in that backend's report and can recover on the next run.
-func (c *Collector) sourceDiffEnv(backend string, checkAccess bool) ([]string, error) {
+// its HOME-default discovery under that shared home. SetSourceDiff uses it
+// to validate the layout; each run narrows it to one tree (ccusageTrees).
+func (c *Collector) sourceDiffEnv(backend string) ([]string, error) {
 	env := []string{"HOME=" + c.sourceDiffHome(), "NO_COLOR=1"}
 	switch backend {
 	case sourceClaude:
 		dirs, err := claudeConfigDirs(ClaudeSessionTrees(c.claudeSessionsDir))
 		if err != nil {
 			return nil, err
-		}
-		if checkAccess {
-			if err := checkClaudeDiffAccess(dirs); err != nil {
-				return nil, err
-			}
 		}
 		if len(dirs) > 0 {
 			env = append(env, "CLAUDE_CONFIG_DIR="+strings.Join(dirs, ","))
@@ -232,23 +233,6 @@ func (c *Collector) sourceDiffEnv(backend string, checkAccess bool) ([]string, e
 		}
 	}
 	return env, nil
-}
-
-// checkClaudeDiffAccess uses the scanner's own test for private trees
-// (#19307). The scanner can read those as their owner, but ccusage runs as
-// the hive server and silently skips them. Even one skipped tree invalidates
-// the comparison, including when the shared tree has sessions.
-func checkClaudeDiffAccess(dirs []string) error {
-	for _, dir := range dirs {
-		_, needsOwner, err := claudeTreeOwnerSpec(dir)
-		if err != nil {
-			return fmt.Errorf("ccusage claude: cannot check access to %q: %w", dir, err)
-		}
-		if needsOwner {
-			return fmt.Errorf("ccusage claude: the hive server cannot read %q; the Hive scanner reads this tree as its owner", dir)
-		}
-	}
-	return nil
 }
 
 // sourceDiffHome is the HOME handed to the ccusage binary: the shared home
@@ -343,6 +327,10 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 	sources := c.diff.sources
 	generation := c.diff.generation
 	c.diff.mu.Unlock()
+	// Per-agent trees are private to their agent's user, so ccusage runs tree
+	// by tree, each as its owner (ccusage_owner_run.go).
+	pass, sources, cancel := c.startPass(sources, settings.Timeout, generation)
+	defer cancel()
 
 	rep := &SourceDiffReport{
 		Mode:            settings.Mode,
@@ -376,6 +364,7 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 		}
 		rep.Backends = append(rep.Backends, bd)
 	}
+	rep.TreeRuns = pass.runs
 	rep.GeneratedAtMs = time.Now().UnixMilli()
 
 	c.diff.mu.Lock()
@@ -390,25 +379,9 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 	c.diff.mu.Unlock()
 }
 
-// sourceEnvSetter is a Source whose subprocess environment can be replaced
-// between scans; the ccusage source implements it.
-type sourceEnvSetter interface {
-	setEnv(env []string)
-}
-
-// scanSourceDiff scans one parallel-run source, first re-deriving its
-// environment from the session trees present now, so per-agent homes created
-// after SetSourceDiff are covered by the ccusage side too. Only the parallel
-// run scans these sources, one run at a time (diff.running), so updating the
-// env here does not race a scan.
+// scanSourceDiff scans one parallel-run source and refuses an empty result
+// for a backend with recorded usage.
 func (c *Collector) scanSourceDiff(name string, src Source, current *AggregateSummary) (*AggregateSummary, error) {
-	if es, ok := src.(sourceEnvSetter); ok {
-		env, err := c.sourceDiffEnv(name, true)
-		if err != nil {
-			return nil, err
-		}
-		es.setEnv(env)
-	}
 	cc, err := src.Scan()
 	if err != nil {
 		return nil, err

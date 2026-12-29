@@ -263,13 +263,12 @@ source "$ROOT_DIR/config/backends.conf"
 # shellcheck source=contributor-local-relay.sh
 source "$ROOT_DIR/bin/contributor-local-relay.sh"
 
-# The agent's own commit attribution (hivecommons/hive#26730). By default it
-# stays as the host has it: CONTRIBUTING.md welcomes a Co-authored-by naming
-# an agent. With HIVE_AGENT_STRIP_AI_COAUTHORS on, Claude Code gets the keys
-# that turn its commit trailer and pull request footer off on its command
-# line, because a local worker's settings file is not the hive's to write:
-# agent_attribution_args fills AGENT_ATTRIBUTION_ARGS with them for a claude
-# binary and leaves it empty otherwise.
+# The agent's own commit attribution (hivecommons/hive#26730). Claude
+# Code gets the keys that turn its commit trailer and pull request footer off
+# on its command line, because a local worker's settings file is not the
+# hive's to write: agent_attribution_args fills AGENT_ATTRIBUTION_ARGS with
+# them for a claude binary. It leaves them out for any other binary, and when
+# HIVE_AGENT_STRIP_AI_COAUTHORS is off (hivecommons/hive#28004).
 # shellcheck source=bin/lib/git-identity.sh
 source "$ROOT_DIR/bin/lib/git-identity.sh"
 AGENT_ATTRIBUTION_ARGS=()
@@ -294,6 +293,8 @@ fi
 # refusal to start, never a fallback. Unset (the default), nothing changes.
 # The library is only loaded when the mode is on.
 clanker_broker_enabled() { return 1; }
+CLANKER_BROKER_AGENT_ARGS=()
+clanker_broker_agent_args() { :; }
 if [[ -n "${HIVE_CLANKER_BROKER_URL:-}" ]]; then
   # shellcheck source=bin/lib/clanker-broker.sh
   source "$ROOT_DIR/bin/lib/clanker-broker.sh" || exit 78
@@ -1369,7 +1370,8 @@ run_agent() {
         done
       fi
     else
-      launch_args=(${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"})
+      clanker_broker_agent_args "${HIVE_SCANNER_AGENT_BIN:-claude}"
+      launch_args=(${CLANKER_BROKER_AGENT_ARGS[@]+"${CLANKER_BROKER_AGENT_ARGS[@]}"} ${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"})
     fi
     # The sandbox grants the agent cwd as a writable root; a sandboxed turn
     # starts there (the same cd the relay's local-mode pane does), so

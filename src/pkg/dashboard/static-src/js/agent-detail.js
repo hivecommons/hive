@@ -156,6 +156,7 @@
     }
     function openAgentCollapsedTile(name) {
       if (!name) return;
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) { oneSectionOpenAgent(name, true); return; }
       _ocSelectedAgent = name;
       history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#' + name) : '#' + name);
       ocStopPanePoll();
@@ -281,6 +282,7 @@
       showToast(`${source} hides ${label}. Showing it for this session.`, 'info', opts);
     }
     function ocNavigate(section, skipScroll) {
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) { oneSectionNavigate(section); return; }
       section = dashboardAliasSectionId(section);
       if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
       if (dashboardFeatureSectionHidden(section)) return;
@@ -477,7 +479,8 @@
 
     function ocScrollToAgentDetail(behavior) {
       const detail = document.getElementById('oc-agent-detail');
-      if (!detail) return;
+      // One section at a time: the agent is the page, already at its top.
+      if (!detail || (typeof oneSectionActive === 'function' && oneSectionActive())) return;
       const mode = behavior || 'smooth';
       const targetY = () => Math.max(0, detail.getBoundingClientRect().top + window.scrollY - OC_TOPBAR_HEIGHT);
       // Hand the detail to the settle helper as its anchor. captureScrollAnchor
@@ -497,6 +500,10 @@
     }
 
     function ocSelectAgent(name) {
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) {
+        if (name) oneSectionOpenAgent(name, true); else ocNavigate('agents-section');
+        return;
+      }
       _ocSelectedAgent = name;
       history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash(name ? '#' + name : '') : (name ? '#' + name : location.pathname));
       document.querySelectorAll('.oc-nav-item').forEach(i => i.classList.remove('active'));
@@ -664,6 +671,7 @@
       const _tok = (window._tokensByAgent || {})[a.name] || {};
       const _tokTotal = (_tok.input || 0) + (_tok.output || 0) + (_tok.cacheRead || 0);
       const _tokAvg = _tok.avgPerSession || (_tok.sessions > 0 ? Math.floor(_tokTotal / _tok.sessions) : 0);
+      const _coins = Number((window._coinsByAgent || {})[a.name]) || 0;
       return `
         <div class="oc-detail-fields">
           <div class="oc-detail-field"><div class="label" title="${isInferenceBackendName(a.cli) ? 'Inference backend (self-hosted model server)' : 'The CLI backend running this agent (e.g. claude, copilot, gemini)'}">${isInferenceBackendName(a.cli) ? 'Method' : 'CLI'}</div><div class="value">${isInferenceBackendName(a.cli) ? backendLabel(a.cli) : esc(a.cli || '—')}${(a.pinnedBoth || a.pinnedCli) ? ` <span data-action="togglePin" data-agent="${esc(a.name)}" data-pin-type="cli" data-unpin="true" style="cursor:pointer" title="Unpin CLI">📌</span>` : ` <span data-action="togglePin" data-agent="${esc(a.name)}" data-pin-type="cli" data-unpin="false" style="cursor:pointer;opacity:0.3" title="Pin CLI">📌</span>`}</div></div>
@@ -673,6 +681,7 @@
           <div class="oc-detail-field"><div class="label" title="Which house style the last kick carried: repo (HIVE_STYLE.md in the managed repo), hive (project.style / style_file) or built-in.">Style</div><div class="value">${styleSourceHtml(a)}</div></div>
           <div class="oc-detail-field"><div class="label" title="When the governor will next kick this agent based on its cadence interval. If the previous pass is still running at that time, the kick waits for the CLI's input dialog.">Next Kick</div><div class="value">${isOnDemand ? 'on demand' : isPaused ? 'paused' : isOff ? esc(agentCadenceOffLabel()) : esc(agentKickDisplay(a.nextKick, a.nextKickAt))}</div></div>
           <div class="oc-detail-field"><div class="label" title="Total tokens consumed by this agent in the last 24 hours across all sessions.">Tokens (24h)</div><div class="value">${_tokTotal > 0 ? fmtTokens(_tokTotal) : (_tok.sessions > 0 ? _tok.sessions + ' sess' : '—')}</div></div>
+          ${_coins > 0 ? `<div class="oc-detail-field"><div class="label" title="Bobcoins Bob recorded for this agent's tasks over the last 30 days. Bob 2.x records no token counts.">Bobcoins</div><div class="value">${fmtBobcoins(_coins)}</div></div>` : ''}
           <div class="oc-detail-field"><div class="label" title="Number of times this agent has been restarted in the last 24 hours. High counts may indicate instability.">Restarts</div><div class="value${(a.restarts || 0) > 5 ? ' restart-high' : (a.restarts || 0) > 0 ? ' restart-warn' : ''}">${a.restarts ?? 0}<span class="restart-label">24h</span>${(a.restarts || 0) > 0 ? ` <button class="restart-reset" data-action="resetRestarts" data-agent="${esc(a.name)}" title="Reset the restart counter to zero — does not affect the agent">✕</button>` : ''}<span class="restart-spark">${restartSparkSvg(a.name)}</span></div></div>
           ${a.sessionRssMb ? `<div class="oc-detail-field"><div class="label" title="Resident memory of this agent's CLI process tree (MiB) and how long the current CLI session has been up. Idle sessions over the agents.session_recycle RSS or age budget are recycled through a normal restart.">Session RSS</div><div class="value">${a.sessionRssMb} MiB${a.sessionAge ? ` <span class="restart-label">${esc(a.sessionAge)}</span>` : ''}${a.sessionRecycles ? ` <span class="restart-label" title="Sessions recycled over the RSS/age budget since boot">↻${a.sessionRecycles}</span>` : ''}</div></div>` : ''}
           <div class="oc-detail-field"><div class="label" title="Average tokens consumed per work pass (kick session). Lower is more efficient.">Avg/Pass</div><div class="value">${_tokAvg > 0 ? fmtTokens(_tokAvg) : '—'}</div></div>

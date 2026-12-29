@@ -102,6 +102,36 @@ func TestRolloutHubToSHASingleWatcher(t *testing.T) {
 	}
 }
 
+// The watcher goroutine runs the watcher that was installed when the rollout
+// was triggered, and never reads the package variable afterwards: a goroutine
+// scheduled late would otherwise race the next test replacing it (#27974).
+func TestRolloutHubToSHAReadsWatcherBeforeSpawning(t *testing.T) {
+	writeFakeKubectl(t, "#!/bin/sh\nexit 0\n")
+	oldImg := hubImageExists
+	hubImageExists = func(string, *slog.Logger) bool { return true }
+	t.Cleanup(func() { hubImageExists = oldImg })
+	oldWatch := hubRolloutWatch
+	t.Cleanup(func() { hubRolloutWatch = oldWatch })
+
+	called := make(chan string, 1)
+	hubRolloutWatch = func(*HubServer, string, string) { called <- "at trigger" }
+	if err := bulkTestHub(t).rolloutHubToSHA("abc1234"); err != nil {
+		t.Fatal(err)
+	}
+	// Replaced before anything synchronizes with the watcher goroutine, so the
+	// race detector fails this test if the goroutine reads the variable itself.
+	hubRolloutWatch = func(*HubServer, string, string) { called <- "replaced later" }
+
+	select {
+	case got := <-called:
+		if got != "at trigger" {
+			t.Fatalf("watcher run = %q, want the one installed at trigger time", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the rollout watcher never started")
+	}
+}
+
 // stubHubRolloutWatch replaces the rollout watcher for one test so it cannot
 // outlive the test (#25121). Each started watcher blocks until the test ends;
 // cleanup then releases it and waits for hubWatcherRunning to drop, so no

@@ -99,6 +99,15 @@
 //   HIVE_BROKER_MODEL_KEY[_FILE]     model API key
 //   HIVE_BROKER_MODEL_AUTH      how the key is sent: bearer (default),
 //                               x-api-key, or both
+//   HIVE_BROKER_HTTPS_PROXY     http(s)://host:port of a CONNECT proxy for the
+//                               https upstreams (default: none, connect
+//                               directly). The ambient HTTPS_PROXY is NOT
+//                               read. TLS runs through the tunnel to the
+//                               upstream, so the proxy never sees a
+//                               credential; a plain-http upstream is never
+//                               sent through it.
+//   HIVE_BROKER_NO_PROXY        comma-separated hosts reached directly although
+//                               a proxy is set (NO_PROXY syntax)
 //   HIVE_BROKER_RELAY_URL       relay role only: base URL of the relay's task
 //                               API (http://127.0.0.1:8388 in the generated
 //                               manifests; same pod, so loopback)
@@ -285,6 +294,36 @@ function parseBase(name, value) {
   return { origin: u.origin, prefix: u.pathname.replace(/\/+$/, '') };
 }
 
+// nodeSupportsProxyEnv: https.Agent's `proxyEnv` option exists from Node
+// 22.21 and 24.5. An older Node ignores the option without an error.
+function nodeSupportsProxyEnv(version = process.versions.node) {
+  const [major, minor] = version.split('.').map(Number);
+  return major > 24 || (major === 24 && minor >= 5) || (major === 22 && minor >= 21);
+}
+
+// parseProxy returns the proxyEnv for the https upstreams, or null when no
+// proxy is configured. It throws instead of falling back to a direct
+// connection the operator did not ask for.
+function parseProxy(env, supported = nodeSupportsProxyEnv()) {
+  const value = String(env.HIVE_BROKER_HTTPS_PROXY || '').trim();
+  const noProxy = String(env.HIVE_BROKER_NO_PROXY || '').trim();
+  if (!value) {
+    if (noProxy) throw new Error('HIVE_BROKER_NO_PROXY is set without HIVE_BROKER_HTTPS_PROXY');
+    return null;
+  }
+  const base = parseBase('HIVE_BROKER_HTTPS_PROXY', value);
+  if (base.prefix) throw new Error('HIVE_BROKER_HTTPS_PROXY must not carry a path');
+  if (!supported) throw new Error('HIVE_BROKER_HTTPS_PROXY needs Node 22.21, 24.5 or newer');
+  return { HTTPS_PROXY: base.origin, NO_PROXY: noProxy };
+}
+
+// upstreamAgent returns the agent for one upstream request: always a fresh
+// connection (see forward), through the configured proxy for https only.
+function upstreamAgent(cfg, target) {
+  if (!cfg.proxyEnv || target.protocol !== 'https:') return false;
+  return new https.Agent({ keepAlive: false, proxyEnv: cfg.proxyEnv });
+}
+
 // branchSegmentsValid reports whether every "/"-separated part of `name` is
 // a plain branch-name segment.
 function branchSegmentsValid(name) {
@@ -363,6 +402,7 @@ function loadConfig(env) {
     host: env.HIVE_BROKER_LISTEN_HOST || DEFAULT_LISTEN_HOST,
     port,
     modelAuth,
+    proxyEnv: parseProxy(env),
     pushPrefix: parsePushPrefix(role, env.HIVE_BROKER_PUSH_PREFIX),
     repos: parseRepos(env.HIVE_BROKER_REPOS),
     hiveBase: env.HIVE_BROKER_HIVE_URL ? parseBase('HIVE_BROKER_HIVE_URL', env.HIVE_BROKER_HIVE_URL) : null,
@@ -660,7 +700,7 @@ function forward(cfg, req, res, plan, log) {
 
   const guard = leakGuard(plan.secrets);
   const client = target.protocol === 'https:' ? https : http;
-  const upstream = client.request(target, { method: req.method, headers, agent: false }, (up) => {
+  const upstream = client.request(target, { method: req.method, headers, agent: upstreamAgent(cfg, target) }, (up) => {
     const out = {};
     for (const [name, value] of Object.entries(up.headers)) {
       if (DROPPED_RESPONSE_HEADERS.has(name.toLowerCase())) continue;
@@ -1322,7 +1362,10 @@ function main() {
   const log = (line) => console.log(`${new Date().toISOString()} [clanker-broker] ${line}`);
   const server = createBroker(cfg, log);
   server.listen(cfg.port, cfg.host, () => {
-    log(`listening on ${cfg.host}:${server.address().port} role=${cfg.role}${cfg.pushPrefix ? ` push_prefix=${cfg.pushPrefix}` : ''} repos=${cfg.repos.length} hive=${cfg.hiveBase ? 'yes' : 'no'} model=${cfg.modelBase ? 'yes' : 'no'}`);
+    log(`listening on ${cfg.host}:${server.address().port} role=${cfg.role}${cfg.pushPrefix ? ` push_prefix=${cfg.pushPrefix}` : ''} repos=${cfg.repos.length} hive=${cfg.hiveBase ? 'yes' : 'no'} model=${cfg.modelBase ? 'yes' : 'no'} proxy=${cfg.proxyEnv ? 'yes' : 'no'}`);
+    if (!cfg.proxyEnv && (process.env.HTTPS_PROXY || process.env.https_proxy)) {
+      log('HTTPS_PROXY is set but not used; set HIVE_BROKER_HTTPS_PROXY to send the https upstreams through a proxy');
+    }
   });
   const stop = () => server.close(() => process.exit(0));
   process.on('SIGTERM', stop);
@@ -1333,5 +1376,5 @@ if (require.main === module) main();
 
 module.exports = {
   createBroker, loadConfig, splitTarget, leakGuard, HIVE_ROUTES, MODEL_ROUTES,
-  createTaskScope, parsePushCommands, isLoopbackAddress, RELAY_HANDOFF_ROUTES,
+  parseProxy, nodeSupportsProxyEnv, createTaskScope, parsePushCommands, isLoopbackAddress, RELAY_HANDOFF_ROUTES,
 };
