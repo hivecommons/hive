@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.462.3)
+
+### Fixed
+
+- A relay's parallel fix session never reported progress, so the hive took the fix back after 15 minutes, and the relay ignored the revoke: the first session kept running while another worker was given the same pull request. The session now reports progress while it runs and stops when the hive revokes it ([#27910](https://github.com/hivecommons/hive/issues/27910)).
+- A check that had passed could show as failed again when an older run of it was cancelled afterwards, and a worker was then sent to fix it. The newer run of a check now wins, whichever finished first ([#27934](https://github.com/hivecommons/hive/issues/27934)).
+
 ## 2026-12-29 (v6.462.2)
 
 ### Fixed
