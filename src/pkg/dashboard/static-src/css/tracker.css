@@ -1892,7 +1892,7 @@
     .ham-simple-decision { color: var(--status-attention); border-color: var(--status-attention); }
     .ham-simple-act::after { content: none; }
     .ham-simple-answer { font-size: var(--fs-xs); color: var(--muted); }
-    /* The security icon after "Review · passed" on a row that waits for a
+    /* The security icon after the words of a Review row that waits for a
        security sign-off (hivecommons/hive#27631). */
     .ham-simple-security { flex: 0 0 auto; display: inline-flex; align-items: center; margin-left: var(--ham-chevron-mark-gap); }
     .ham-simple-why { position: relative; min-width: 0; margin: 0; font-size: var(--fs-xs); line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
