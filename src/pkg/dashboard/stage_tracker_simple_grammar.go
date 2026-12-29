@@ -53,8 +53,9 @@ func stageTrackerDrawNestedAsks(items []StageTrackerItem) []int {
 		case len(riders) == 0:
 			undrawn = append(undrawn, i)
 		case len(riders) >= stageTrackerPRGroupMin:
-		case riders[0].Simple.Own || riders[0].Simple.NeedsDecision:
-			// Its own hold, or it asks already.
+		case riders[0].Simple.Own || riders[0].Simple.NeedsDecision || riders[0].Simple.Checking:
+			// Its own hold, it asks already, or it is not current and asks
+			// nothing until it is (hivecommons/hive#27710).
 		default:
 			ask := *pr.Simple
 			ask.PR = pr.Number

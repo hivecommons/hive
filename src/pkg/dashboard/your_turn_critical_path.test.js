@@ -23,7 +23,7 @@ test('dependents fold under their blocker as one expandable row', () => {
   assert.strictEqual(entries[1].dependents.length, 0);
   assert.strictEqual(h.cpCollapsedSummary(entries[0].item, entries[0].dependents), '8 PRs waiting on #255 (dakota-iso)');
   const rendered = h.cpDependentsHTML(entries[0], d => '<i>#' + d.row.number + '</i>');
-  assert.match(rendered, /^<details class="cp-dependents"><summary>8 PRs waiting on #255 \(dakota-iso\)<\/summary><i>#260<\/i>/);
+  assert.match(rendered, /^<details class="cp-dependents" data-keep="waiting-on:acme\/dakota-iso#255"><summary>8 PRs waiting on #255 \(dakota-iso\)<\/summary><i>#260<\/i>/);
   assert.strictEqual(h.cpDependentsHTML(entries[1], () => 'x'), '');
 });
 

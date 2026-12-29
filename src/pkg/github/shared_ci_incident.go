@@ -88,6 +88,13 @@ type sharedCIIncidentState struct {
 // kick builders keep it out of their repair lists; once the incident closes
 // the marker is stale and the PR is listed again.
 //
+// A PR with no marker is held the same way when every check failing on its
+// head is covered by an open tracker the shared-CI issue sweep owns and
+// lists it on (sharedCIOwnedTrackerForPR, hivecommons/hive#27772): the
+// tracker is the one fix task, so the PRs it lists are its to wait on, not
+// one repair each. The tracker number then goes through the same state
+// checks a marker's does.
+//
 // An incident closed as completed in the last sharedCIRerunAwaitGrace still
 // defers the PR until the rerun sweep has stamped its
 // `<!-- hive-shared-ci-rerun-<n> -->` marker: the red is the incident's
@@ -105,6 +112,9 @@ type sharedCIIncidentState struct {
 // issue GET.
 func (c *Client) openSharedCIIncident(ctx context.Context, pr *PullRequest, texts []string, states map[string]sharedCIIncidentState) int {
 	incident := newestSharedCIMarker(texts)
+	if incident == 0 {
+		incident = c.sharedCIOwnedTrackerForPR(pr)
+	}
 	if incident == 0 || sharedCIRerunStamped(texts, incident) {
 		return 0
 	}
@@ -145,4 +155,84 @@ func sharedCIRerunStamped(texts []string, incident int) bool {
 		}
 	}
 	return false
+}
+
+// sharedCIOwnedTrackerForPR returns the open [shared-ci] tracker the
+// shared-CI issue sweep owns that holds this red PR without a marker
+// (hivecommons/hive#27772): every check failing on its head must be covered
+// by a remembered tracker (rememberSharedCITrackers, rebuilt each sweep
+// pass) whose body lists the PR, and the PR must not close one of them —
+// the fix itself stays in the repair lists while it is red. When several
+// trackers cover the head's checks the lowest issue number is named. 0 when
+// no tracker covers every failing check, when the PR has no failing checks
+// to judge, or when nothing is remembered yet (a restart leaves the memory
+// empty until the next sweep pass rebuilds it).
+func (c *Client) sharedCIOwnedTrackerForPR(pr *PullRequest) int {
+	if pr == nil || len(pr.FailingChecks) == 0 {
+		return 0
+	}
+	c.sharedCITrackersMu.RLock()
+	trackers := c.sharedCITrackers
+	c.sharedCITrackersMu.RUnlock()
+	if len(trackers) == 0 {
+		return 0
+	}
+	// The tracker memory is keyed by the redMainRepoKey "owner/repo" form
+	// (rememberSharedCITrackers reads the sweep's repo keys), while pr.Repo
+	// carries the bare name enumeration stamps it with on a same-org hive
+	// (config strips the org prefix from project.repos), so the PR side is
+	// normalized through the same key or the hold never matches.
+	repoKey := strings.ToLower(c.redMainRepoKey(pr.Repo))
+	// The issues this PR closes, so the fix is never held on the tracker it
+	// fixes: GitHub's closing references first, then the body's own closing
+	// keywords (PRLinkViaFixes). A reference that only mentions the tracker
+	// (Refs #N) does not close it and does not release the PR.
+	closes := map[int]bool{}
+	for _, li := range pr.LinkedIssues {
+		if li.Number > 0 && c.sharedCIRefInRepo(li.Repo, repoKey) {
+			closes[li.Number] = true
+		}
+	}
+	for _, li := range pr.ReferencedIssues {
+		if li.Number > 0 && li.Via == PRLinkViaFixes && c.sharedCIRefInRepo(li.Repo, repoKey) {
+			closes[li.Number] = true
+		}
+	}
+	best := 0
+	for _, check := range pr.FailingChecks {
+		check = strings.TrimSpace(check)
+		if check == "" {
+			continue
+		}
+		covered := 0
+		for _, t := range trackers {
+			if t.repo == repoKey && t.prs[pr.Number] && !closes[t.issue] && strings.EqualFold(t.check, check) {
+				if covered == 0 || t.issue < covered {
+					covered = t.issue
+				}
+			}
+		}
+		if covered == 0 {
+			return 0
+		}
+		if best == 0 || covered < best {
+			best = covered
+		}
+	}
+	return best
+}
+
+// sharedCIRefInRepo reports whether a linked-issue reference's repo is the
+// one named by repoKey (lower-cased "owner/repo"); an empty repo is a
+// same-repo reference. The reference's repo is normalized through
+// redMainRepoKey first, because the two sources disagree on the form:
+// LinkedIssues carries the full GraphQL "owner/repo" name while
+// ReferencedIssues carries the bare name enumeration stamps, and against one
+// repoKey only a normalized comparison lets both release-on-close paths
+// match.
+func (c *Client) sharedCIRefInRepo(refRepo, repoKey string) bool {
+	if strings.TrimSpace(refRepo) == "" {
+		return true
+	}
+	return strings.ToLower(c.redMainRepoKey(refRepo)) == repoKey
 }

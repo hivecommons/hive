@@ -43,7 +43,7 @@ function page(saved) {
   vm.createContext(ctx);
   vm.runInContext(file('dashboard-prefs'), ctx);
   vm.runInContext(file('disclosure'), ctx);
-  vm.runInContext(file('approvals').match(/ {4}var _painted;\n {4}function setIfChanged[\s\S]*?\n {4}}\n/)[0], ctx);
+  vm.runInContext(file('approvals').match(/ {4}function setIfChanged[\s\S]*?\n {4}}\n/)[0], ctx);
   vm.runInContext(file('tracker-native-queue'), ctx);
   // The reader's click: the browser sets open and then delivers toggle.
   const click = (d, deliver = true) => { d.open = !d.open; if (deliver) listeners.toggle({ target: Object.assign(d, { matches: () => 'data-keep' in d.attrs }) }); };

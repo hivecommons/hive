@@ -532,7 +532,9 @@
     "skins": {},
     "onboarding": {},
     "issue_bands": {},
-    "stage_tracker": {},
+    "stage_tracker": {
+      "freshness": {}
+    },
     "sessions": {},
     "effective_models": {}
   },

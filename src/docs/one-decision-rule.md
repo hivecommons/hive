@@ -157,7 +157,9 @@ closed set: `rerun-ci`, `rebase`, `ask-author`, `send-to-fix-lane`, `adopt`,
 When the same check is red on several open pull requests of a repository at
 once (three by default, `limits.shared_ci_failure_min_prs`), that is one
 problem, not one stuck row each. A pull request whose every red check is such
-a check waits: "waiting for the CI fix", naming the check. It is not sent to a
+a check waits: "waiting for the CI fix", naming the check — and, once the
+failure is tracked, the `[shared-ci]` tracker and its fix pull request
+("build (#12, fix in #15)"). It is not sent to a
 fix lane, it never counts as stuck and it never asks. A pull request that also
 has a red check of its own is still its own to fix. The window is the open
 pull requests as they stand: a head that goes green or is pushed leaves the
@@ -205,11 +207,11 @@ and audited (`one_rule_park_label_dropped`).
 
 At the top of the activity monitor:
 
-`Moving 71 · Waiting for you 4 (security 1, outside contributor 1, triage 1, choice 1) · Waiting on something else 9 · Stuck 2`
+`Moving 71 · Waiting for you 4 (security 1, outside contributor 1, triage 1, choice 1) · Waiting on something else 9 · Stuck 2 · Checking 3`
 
-Each count filters the table. The counts come from the same answer each row is
-drawn from, so the line and the rows cannot disagree. Only a non-zero "Stuck"
-is coloured.
+Each count filters the table. The hive counts a row it is still verifying
+under **Checking** and leaves it out of the outcome counts. **Checking** appears
+only when its count is positive. Only a non-zero "Stuck" is coloured.
 
 ## What a row says
 
@@ -261,9 +263,13 @@ draft under a person's login (an owner's account, a maintainer's relay) is its
 author's: it waits for the author and follows the takeover clock every
 contributor's pull request does.
 
-Freshness limits per fact, a "checking" state for a row whose facts are too
-old to act on, and dropping closed items at the first state check after a
-restart are tracked in hivecommons/hive#27710.
+The hive withholds the decision and its buttons when it cannot refresh a fact
+within its [age limit](dashboard-sections/activity-monitor.md#payload-freshness-and-stage-engine-reference).
+After a restart, a restored row reads "checking" until the hive verifies it
+and all the facts it relies on are within their limits. If the merge ledger
+records a merge newer than the last reading of the pull request, the hive
+drops that row on the first check. A later webhook confirming a reopen keeps
+the row ([#27710](https://github.com/hivecommons/hive/issues/27710)).
 
 ## What a person can do to a row
 

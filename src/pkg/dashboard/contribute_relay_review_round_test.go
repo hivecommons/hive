@@ -12,6 +12,8 @@ const calls = [];
 let currentTask = null, currentTaskStartedAt = null, taskForgeBaseline = null, taskAssignedAt = 0;
 let progressInterval = null, taskTimeoutHandle = null;
 let tasksCompletedCount = 0, prsShippedSinceReview = 0, reposShippedSinceReview = [];
+const relayOpenedPRs = new Set(), FIX_PR_KIND = 'fix-pr';
+const takeReviewRecord = (task) => task.openedPRs || [], pruneReviewPRs = () => {};
 let relayDrained = false, shuttingDown = false, quotaHold = false, loginHold = false, quota = { admit: true };
 let relayIntakeAll = false, relayIntakeHives = new Set();
 let logged = '';
@@ -38,7 +40,7 @@ const sendReadyForNextTask = () => calls.push('ready');
 const finish = (count, prURL) => {
   calls.length = 0;
   tasksCompletedCount = count - 1;
-  currentTask = { task_id: 't-' + count, repo: 'acme/app', number: count };
+  currentTask = { task_id: 't-' + count, repo: 'acme/app', number: count, openedPRs: prURL ? [prURL] : [] };
   finishCurrentTask({ prURL, tmuxLines: [] });
   return calls.join(' + ');
 };

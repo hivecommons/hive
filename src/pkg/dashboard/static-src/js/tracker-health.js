@@ -11,9 +11,11 @@
       ['pr-hive-may-not-merge', 'merge is yours'],
     ];
 
-    // Whether a row belongs to one of the four health counts.
+    // Whether a row belongs to one of the health counts.
     function stageTrackerHealthMatch(item, filter) {
-      const o = item && item.simple && item.simple.outcome;
+      const simple = item && item.simple;
+      const o = simple && simple.outcome;
+      if (filter === 'checking') return !!(simple && simple.checking);
       if (!o) return false;
       switch (filter) {
         case 'moving': return o.state === 'moving';
@@ -37,12 +39,16 @@
       if (n(h.parked)) kinds.push('still parked ' + n(h.parked));
       const breakdown = kinds.length ? ' (' + kinds.join(', ') + ')' : '';
       const sep = '<span class="ham-health__sep" aria-hidden="true">·</span>';
-      return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + [
+      const parts = [
         part('moving', 'Moving', n(h.moving), '', false),
         part('waiting-for-you', 'Waiting for you', n(h.waiting_for_you), breakdown, false),
         part('waiting-outside', 'Waiting on something else', n(h.waiting_outside), '', false),
         part('stuck', 'Stuck', n(h.stuck), '', true),
-      ].join(sep) + '</span>';
+      ];
+      // Rows the hive is still checking say so when there are any
+      // (hivecommons/hive#27710): nothing shown may be out of date.
+      if (n(h.checking)) parts.push(part('checking', 'Checking', n(h.checking), '', false));
+      return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + parts.join(sep) + '</span>';
     }
 
     // Called on every payload, beside the attention line.
@@ -95,7 +101,8 @@
       const count = /^\d+\/\d+$/.test(fact) ? fact : '';
       const refreshing = state.stage === 'Merge queue' && fact.indexOf('refreshing onto ') === 0;
       let said = '';
-      if (o.state === 'stuck') said = 'stuck';
+      if (state.checking) said = 'checking';
+      else if (o.state === 'stuck') said = 'stuck';
       else if (held) said = 'hold';
       else if (blocked) said = 'blocked';
       else if (state.stage === 'CI' && fact === 'held') said = 'held';

@@ -19117,6 +19117,32 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return route && route.startsWith('section-') ? dashboardAliasSectionId(route.replace('section-', '')) : null;
     }
+    // True when the browser loaded this page by reloading it: the section in
+    // the address is then the one last visited, not one the viewer asks for
+    // now. A link that was opened or shared is a 'navigate'.
+    function ocPageWasReloaded() {
+      try {
+        const nav = performance.getEntriesByType('navigation')[0];
+        return !!nav && nav.type === 'reload';
+      } catch (e) { return false; }
+    }
+    // True while the viewer's level or skin hides the section.
+    function ocSectionHiddenByView(section) {
+      return (typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(section)) ||
+        (typeof hiveExperienceSectionHidden === 'function' && hiveExperienceSectionHidden(section));
+    }
+    // True when a reload must not go back to this section because the view
+    // hides it: ocNavigate would reveal it (hivecommons/hive#27820). An
+    // address that names a hidden section is cleared, so opening a link to
+    // that section in this tab is a new request.
+    function ocReloadLeavesHidden(section) {
+      if (!ocPageWasReloaded()) return false;
+      const named = _ocSectionFromHash();
+      if (named && ocSectionHiddenByView(named)) {
+        history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#') : '#');
+      }
+      return ocSectionHiddenByView(dashboardAliasSectionId(section));
+    }
     let _ocSelectedAgent = _ocAgentFromHash();
     let _ocPaneTimer = null;
     let _ocViewRestored = false;
@@ -33276,6 +33302,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       draft: 'Draft.', red: 'A check is red.', conflicts: 'The branch has conflicts.', 'fix owed': 'A fix is owed.',
       'waits for merge train slot': 'Waiting for a merge train slot.', 'decision deferred': 'The decision is deferred.',
       'testing in batch': 'A merge train pull request is testing it together with other pull requests.',
+      checking: 'A fact this row relies on is past its limit; the hive is reading it again. Nothing the row shows may be current.',
     };
     const STAGE_TRACKER_SIMPLE_STILL_HELD = 'decided, still held';
     const STAGE_TRACKER_SIMPLE_PASSED = 'passed';
@@ -33294,6 +33321,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       CI: ['re-running a check', 'held'], 'PR in progress': [STAGE_TRACKER_SIMPLE_CHANGES, STAGE_TRACKER_SIMPLE_STUCK],
     };
     const STAGE_TRACKER_SIMPLE_PR_SHORT = 'PR';
+    // The lit chevron keeps its stage while the hive verifies the row
+    // (hivecommons/hive#27710).
+    const STAGE_TRACKER_SIMPLE_CHECKING = 'checking';
     // What the PR in progress chevron reads when nobody is on it. The stage
     // itself (simple.stage, the filters, the counts) keeps its name. Review has
     // no such word: its chevron says what the review did (a count, "passed",
@@ -33403,6 +33433,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // are the hover's lines for what the chevron no longer says.
     function stageTrackerSimpleLabel(state, subject, place, opts) {
       opts = opts || {};
+      // In any column, the lit chevron shows only the stage and "checking"
+      // while the hive verifies the row
+      // (hivecommons/hive#27710).
+      if (state && state.checking) {
+        const why = state.why ? stageTrackerSimpleClip(state.why) : '';
+        return { words: state.stage + ' · ' + STAGE_TRACKER_SIMPLE_CHECKING, parked: '', reasons: [stageTrackerSimpleFactLine(STAGE_TRACKER_SIMPLE_CHECKING), why].filter(Boolean) };
+      }
       // A row that carries the one rule's answer is quiet: the stage, and at
       // most one word (stageTrackerQuietLabel, hivecommons/hive#27691).
       if (state && state.outcome && typeof stageTrackerQuietLabel === 'function') return stageTrackerQuietLabel(state, place, opts);
@@ -33616,7 +33653,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         age: claim ? claim.age : '', claim: claim ? stageTrackerSimpleClaimWords(item, nowMs, claim.age) : '', now: nowMs, parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
         work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
       });
-      const on = worked && !label.parked;
+      // A checking row shows no worker face either: who is on it is one of
+      // the facts being read again.
+      const on = worked && !label.parked && !state.checking;
       const workLine = on ? stageTrackerWorkLine(item, nowMs, review) : '';
       // "Draft." already opens the work line of a draft nobody is on.
       const reasons = label.reasons.filter(line => workLine.indexOf(line) !== 0);
@@ -46351,9 +46390,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ['pr-hive-may-not-merge', 'merge is yours'],
     ];
 
-    // Whether a row belongs to one of the four health counts.
+    // Whether a row belongs to one of the health counts.
     function stageTrackerHealthMatch(item, filter) {
-      const o = item && item.simple && item.simple.outcome;
+      const simple = item && item.simple;
+      const o = simple && simple.outcome;
+      if (filter === 'checking') return !!(simple && simple.checking);
       if (!o) return false;
       switch (filter) {
         case 'moving': return o.state === 'moving';
@@ -46377,12 +46418,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (n(h.parked)) kinds.push('still parked ' + n(h.parked));
       const breakdown = kinds.length ? ' (' + kinds.join(', ') + ')' : '';
       const sep = '<span class="ham-health__sep" aria-hidden="true">·</span>';
-      return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + [
+      const parts = [
         part('moving', 'Moving', n(h.moving), '', false),
         part('waiting-for-you', 'Waiting for you', n(h.waiting_for_you), breakdown, false),
         part('waiting-outside', 'Waiting on something else', n(h.waiting_outside), '', false),
         part('stuck', 'Stuck', n(h.stuck), '', true),
-      ].join(sep) + '</span>';
+      ];
+      // Rows the hive is still checking say so when there are any
+      // (hivecommons/hive#27710): nothing shown may be out of date.
+      if (n(h.checking)) parts.push(part('checking', 'Checking', n(h.checking), '', false));
+      return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + parts.join(sep) + '</span>';
     }
 
     // Called on every payload, beside the attention line.
@@ -46435,7 +46480,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const count = /^\d+\/\d+$/.test(fact) ? fact : '';
       const refreshing = state.stage === 'Merge queue' && fact.indexOf('refreshing onto ') === 0;
       let said = '';
-      if (o.state === 'stuck') said = 'stuck';
+      if (state.checking) said = 'checking';
+      else if (o.state === 'stuck') said = 'stuck';
       else if (held) said = 'hold';
       else if (blocked) said = 'blocked';
       else if (state.stage === 'CI' && fact === 'held') said = 'held';
@@ -64663,19 +64709,18 @@ function burnAreaChart() {
     // Returns whether it wrote, so callers can skip post-render DOM work.
     // An expander the reader opened is not a change, and markup the browser
     // spells differently (an entity, a quote) is compared with what it was
-    // painted from (_painted). What is painted opens the same expanders
+    // painted from. What is painted opens the same expanders
     // (disclosure.js).
-    var _painted;
     function setIfChanged(el, html) {
       if (el.innerHTML === html) return false;
       const keeps = typeof disclosureBare === 'function';
       const live = () => keeps ? disclosureBare(el.innerHTML) : el.innerHTML;
-      _painted = _painted || new WeakMap();
-      const last = _painted.get(el);
+      const painted = setIfChanged.painted || (setIfChanged.painted = new WeakMap());
+      const last = painted.get(el);
       if (keeps && live() === disclosureBare(html)) return false;
       if (last && last.html === html && last.live === live()) return false;
       if (keeps) disclosureCapture(el);
-      const paint = () => { el.innerHTML = html; if (keeps) disclosureRestore(el); _painted.set(el, { html, live: live() }); };
+      const paint = () => { el.innerHTML = html; if (keeps) disclosureRestore(el); painted.set(el, { html, live: live() }); };
       if (typeof sectionPaintKeep === 'function') sectionPaintKeep(el, paint); else paint();
       return true;
     }
@@ -81199,10 +81244,11 @@ function burnAreaChart() {
             // Fixed-size sections: page-place.js holds the place, and the
             // section it is anchored on is the one to make active.
             const placedSection = dashboardPlaceSection() || savedSection;
-            if (placedSection) _afterPaint(function() { ocNavigate(placedSection, true); });
+            if (placedSection) _afterPaint(function() { if (!ocReloadLeavesHidden(placedSection)) ocNavigate(placedSection, true); });
           } else if (savedSection) {
             // A reader who scrolled before the first frame came stays there.
             _afterPaint(function() {
+              if (ocReloadLeavesHidden(savedSection)) return;
               if (typeof sectionReaderScrolledAt === 'function' && sectionReaderScrolledAt() > 0) { ocNavigate(savedSection, true); return; }
               ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns());
             });
@@ -84290,6 +84336,9 @@ function burnAreaChart() {
       Object.keys(p.sections).forEach(function(id) {
         // The stored row, once drawn, says where the monitor is.
         if (id === DASHBOARD_PLACE_MONITOR_ID && rowDelta != null) return;
+        // Hidden by the viewer's level or skin: nothing to put back, and
+        // waiting for it would hold the page for good.
+        if (typeof ocSectionHiddenByView === 'function' && ocSectionHiddenByView(id)) return;
         const sec = document.getElementById(id);
         if (!sec || typeof sectionScrollerOf !== 'function' || sectionScrollerOf(sec) !== sec) { placed = false; return; }
         // On the stored block when it is drawn, else at the stored position;
