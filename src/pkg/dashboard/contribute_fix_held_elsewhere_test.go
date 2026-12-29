@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/fixqueue"
 )
 
 // fixThatLeft072 is alice's first relay still holding the fix for org/r#5 after
@@ -47,6 +49,35 @@ func TestFixIsNotHandedToASecondRelayWhileTheFirstStillHoldsIt(t *testing.T) {
 	hub.dispatchFixes([]*ContributorConnection{second}, true)
 	if n := len(hub.fixQueue().InFlight("")); n != 1 {
 		t.Fatalf("after the first relay reported: %d fix tasks in flight, want 1", n)
+	}
+}
+
+// A relay that has stopped answering pings does not keep the pull request.
+func TestFixHeldByADisconnectedRelayGoesOut(t *testing.T) {
+	hub, first, _, got := fixThatLeft072(t)
+	first.mu.Lock()
+	first.lastPong = time.Now().Add(-2 * hub.presenceWindow())
+	first.mu.Unlock()
+	nudgeNewHead(hub)
+	if len(*got) != 2 {
+		t.Fatalf("with the holder gone quiet: %d fix tasks handed out, want 2", len(*got))
+	}
+}
+
+// The hold keeps the pull request from other relays, not from its holder.
+func TestFixHoldDoesNotApplyToTheHolder(t *testing.T) {
+	hub, first, second, got := fixThatLeft072(t)
+	pr := first.fixTasks[(*got)[0].TaskID].FixPRs[0]
+	it := fixqueue.Item{Repo: pr.Repo, Number: pr.Number}
+	for _, tc := range []struct {
+		name   string
+		target *ContributorConnection
+		want   bool
+	}{{"holder", first, true}, {"other relay", second, false}} {
+		takeable := hub.withoutFixesHeldElsewhere(tc.target, map[string]fixTake{it.Key(): fixTakeOwn}, []fixqueue.Item{it}, time.Now())
+		if _, ok := takeable[it.Key()]; ok != tc.want {
+			t.Errorf("%s: takeable = %v, want %v", tc.name, ok, tc.want)
+		}
 	}
 }
 

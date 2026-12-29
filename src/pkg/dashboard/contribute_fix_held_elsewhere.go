@@ -21,7 +21,11 @@ func (h *ContributeWSHub) withoutFixesHeldElsewhere(target *ContributorConnectio
 		return takeable
 	}
 	window := h.presenceWindow()
-	var held []WSFixPR
+	type heldFix struct {
+		pr     WSFixPR
+		holder string
+	}
+	var held []heldFix
 	h.mu.RLock()
 	for _, c := range h.connections {
 		if c == target {
@@ -29,9 +33,15 @@ func (h *ContributeWSHub) withoutFixesHeldElsewhere(target *ContributorConnectio
 		}
 		c.mu.Lock()
 		if !c.lastPong.IsZero() && now.Sub(c.lastPong) <= window {
+			var holder string
+			if c.profile != nil {
+				holder = c.profile.GitHubUsername
+			}
 			for id, task := range c.fixTasks {
 				if task != nil && now.Sub(c.fixTasksAt[id]) < fixHeldAfterLeaveTTL {
-					held = append(held, task.FixPRs...)
+					for _, pr := range task.FixPRs {
+						held = append(held, heldFix{pr: pr, holder: holder})
+					}
 				}
 			}
 		}
@@ -39,9 +49,17 @@ func (h *ContributeWSHub) withoutFixesHeldElsewhere(target *ContributorConnectio
 	}
 	h.mu.RUnlock()
 	for _, it := range queued {
-		for _, pr := range held {
-			if pr.Number == it.Number && sameLaneRepo(pr.Repo, it.Repo) {
+		if _, ok := takeable[it.Key()]; !ok {
+			continue
+		}
+		for _, f := range held {
+			if f.pr.Number == it.Number && sameLaneRepo(f.pr.Repo, it.Repo) {
 				delete(takeable, it.Key())
+				// Debug: every dispatch pass repeats this while the task is held.
+				if h.logger != nil {
+					h.logger.Debug("[contribute-ws] fix queue: skipped a PR another relay still holds a fix task for",
+						"pr", it.Key(), "holder", f.holder)
+				}
 				break
 			}
 		}
