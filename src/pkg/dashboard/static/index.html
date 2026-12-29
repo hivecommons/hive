@@ -117253,7 +117253,8 @@ function burnAreaChart() {
               <button type="button" class="hv-btn btn-secondary btn-sm btn-small btn-primary" data-action="rotationAddProvider">Add provider</button>
             </div>
             <div class="config-field mt-5">
-              <label>Agent tiers ${settingHelpMark('settings', 'features', 'Agent tiers', `Assign each agent to capability tier T1, T2, or T3. Rotation stays within tier before dropping when nothing has headroom.`)}</label>
+              <label>Agent tiers ${settingHelpMark('settings', 'features', 'Agent tiers', `Assign each agent to capability tier T1, T2, or T3. The tier is saved, but rotation does not enforce it yet: an agent can move to any provider with headroom, whatever its tier.`)}</label>
+              <div class="config-help">Not enforced by rotation yet.</div>
               <table style="border-collapse:collapse;font-size:var(--fs-sm)">${rotationAgentRows || '<tr><td class="text-muted">No agents in the roster.</td></tr>'}</table>
             </div>
           ` : ''}
