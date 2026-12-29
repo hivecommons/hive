@@ -71,7 +71,7 @@ func TestFixAttemptsCountDroppedRedPushes(t *testing.T) {
 		t.Fatalf("RedDropped = %d, want 5", rec.RedDropped)
 	}
 	s.EditFixAttempts("o/r#1", func(l []FixAttempt) []FixAttempt {
-		l = append([]FixAttempt{{Outcome: FixAttemptFixed}}, l...)
+		l[0].Outcome = FixAttemptFixed // the one the next push cuts
 		return append(l, FixAttempt{Outcome: FixAttemptRed})
 	})
 	if rec, _ := s.Get("o/r#1"); rec.RedDropped != 0 {
