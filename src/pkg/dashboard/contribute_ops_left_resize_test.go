@@ -28,6 +28,8 @@ func TestOpsLeftResizeStaticWiring(t *testing.T) {
 		`.ops-shell.ops-rail-collapsed .ops-grid{grid-template-columns:minmax(340px,.42fr) minmax(0,1fr)}`,
 		`.ops-grid.ops-left-sized,.ops-shell.ops-rail-collapsed .ops-grid.ops-left-sized{grid-template-columns:min(var(--ops-left-w),max(50% - var(--sp-8),100% - var(--sp-8) - 360px)) minmax(0,1fr)}`,
 		`.ops-grid.ops-left-sized,.ops-shell.ops-rail-collapsed .ops-grid.ops-left-sized{grid-template-columns:minmax(0,1fr)}`,
+		// Both lines, or the strip is placed against the whole grid, not the column.
+		`.ops-left-resize{position:absolute;grid-column:1/2;`,
 		`  .ops-left-resize{display:none}`,
 		`id="ops-left-resize" role="separator" aria-orientation="vertical" aria-controls="ops-left-column"`,
 		`var OPS_LEFT_WIDTH_KEY='hive.ops.left-width';`,

@@ -379,9 +379,11 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
    Live Activity leaves, so the middle column keeps 360px, or half on tight windows. */
 .ops-grid.ops-left-sized,.ops-shell.ops-rail-collapsed .ops-grid.ops-left-sized{grid-template-columns:min(var(--ops-left-w),max(50%% - var(--sp-8),100%% - var(--sp-8) - 360px)) minmax(0,1fr)}
 /* Its drag handle lies in the gap beside the column, outside the card region. The
-   column can be many screens tall, so the grip mark repeats down the strip. */
+   column can be many screens tall, so the grip mark repeats down the strip.
+   Both column lines are named: for an absolutely positioned grid child an auto end
+   line is the grid's own edge, which would put the strip beside Live Activity. */
 .ops-grid{position:relative}
-.ops-left-resize{position:absolute;grid-column:1;grid-row:1;top:0;bottom:0;right:-16px;width:10px;z-index:2;cursor:col-resize;touch-action:none}
+.ops-left-resize{position:absolute;grid-column:1/2;grid-row:1;top:0;bottom:0;right:-16px;width:10px;z-index:2;cursor:col-resize;touch-action:none}
 .ops-left-resize::before{content:"";position:absolute;left:3px;top:0;width:3px;height:100%%;border-radius:var(--r-sm);background:repeating-linear-gradient(transparent 0 80px,var(--text-faint) 80px 124px,transparent 124px 50vh)}
 .ops-left-resize:hover::before,.ops-left-resize:focus-visible::before,.ops-left-resize.resizing::before{background:var(--cc-accent)}
 .ops-left-resize:focus{outline:none}
