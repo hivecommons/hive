@@ -1168,6 +1168,9 @@ type mergeTrainVerdict struct {
 	reason     string
 	// landable: every gate of the lane passed (trainPRLandableReason).
 	landable bool
+	// guardBusy: the latest pass found the merge guard busy and did not
+	// evaluate the head; the rest is from the pass before.
+	guardBusy bool
 }
 
 // mergeTrainBlockingReason reports whether a lane's verdict means the head
@@ -1267,7 +1270,11 @@ func mergeTrainVerdictKey(lane, owner, repo string, number int) string {
 // (basePreparationMergeGuard): it returned before any gate, and forgetting
 // the verdict there emptied the trains (hivecommons/hive#28243).
 func (c *Engine) noteMergeTrainOutcome(lane, owner, repo string, number int, sha, reason string) {
-	if c == nil || number <= 0 || reason == prstage.StageReasonMergeableUnknown || reason == basePreparationMergeGuard || strings.HasPrefix(reason, nativeQueueReasonAlreadyQueued) {
+	if c == nil || number <= 0 || reason == prstage.StageReasonMergeableUnknown || strings.HasPrefix(reason, nativeQueueReasonAlreadyQueued) {
+		return
+	}
+	if reason == basePreparationMergeGuard {
+		c.markMergeTrainGuardBusy(lane, owner, repo, number, sha)
 		return
 	}
 	key := mergeTrainVerdictKey(lane, owner, repo, number)
@@ -1286,6 +1293,18 @@ func (c *Engine) noteMergeTrainOutcome(lane, owner, repo string, number int, sha
 		m.mergeTrainVerdicts = map[string]mergeTrainVerdict{}
 	}
 	m.mergeTrainVerdicts[key] = v
+}
+
+// markMergeTrainGuardBusy notes on the kept verdict that the lane's latest
+// pass did not look at the head, so nobody reads an old reason as today's.
+func (c *Engine) markMergeTrainGuardBusy(lane, owner, repo string, number int, sha string) {
+	m, key := c.memory(), mergeTrainVerdictKey(lane, owner, repo, number)
+	m.mergeTrainVerdictsMu.Lock()
+	defer m.mergeTrainVerdictsMu.Unlock()
+	if v, ok := m.mergeTrainVerdicts[key]; ok && v.sha == sha {
+		v.guardBusy = true
+		m.mergeTrainVerdicts[key] = v
+	}
 }
 
 // mergeTrainVerdictFor is the lane's remembered verdict on this exact

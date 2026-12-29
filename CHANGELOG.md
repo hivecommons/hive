@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.474.2)
+
+### Fixed
+
+- A headless contributor relay that reconnected after a hive restart started the terminal mode's 30-minute progress limit, which later failed whatever task it was running and killed the AI tool. Headless tasks now keep only their own time limits across a reconnect ([#28114](https://github.com/hivecommons/hive/issues/28114)).
+- `/metrics` now exposes the request rate, error and latency series hive already recorded, so Prometheus can alert on them without an OTLP collector: the dashboard serves `hive_dashboard_requests_total` and `hive_dashboard_request_duration_seconds`, and the hub gains its own `GET /metrics` with `hive_hub_requests_total` and `hive_hub_request_duration_seconds`, off by default behind the same `HIVE_METRICS_ENABLED` and `HIVE_METRICS_TOKEN` gate. The hub's `hub.request.duration` histogram also moves to second-sized buckets; the old millisecond-sized ones put almost every request in the first bucket ([#28204](https://github.com/hivecommons/hive/issues/28204)).
+- The knowledge-advisor arm attribution now breaks a tie on a bare `gh-N` bead ref by the agent that worked the bead, so beads whose number was primed in more than one repo no longer count as `no_decision` ([#28234](https://github.com/hivecommons/hive/issues/28234)).
+- A delta re-review no longer charges a PR with the base's files when a person or a contributor relay merged the base branch into it ([#28244](https://github.com/hivecommons/hive/issues/28244)). The reviewer is told which files are the base's and reviews only the PR's own, including any the push dropped from the PR's diff; which verdicts are carried is unchanged.
+- In the Activity monitor's Simple view a review that has passed reads **Review · passed** in the same lit style on every row, also when a security question then goes to a person, and one still collecting answers reads its count. A review whose verdict asks for changes says **changes requested** there again. The shield follows whenever a security sign-off is what the row waits for. A waiting row shows whom it waits for: your own face when that is you, the hive's mark when the hive has the next move ([#28251](https://github.com/hivecommons/hive/issues/28251)).
+- Settings can be saved while an upgrade is only announced, draining or pulling ([#28292](https://github.com/hivecommons/hive/issues/28292)). During the swap itself the dashboard keeps the change, says "Saving when the hive is back", and saves it when the hive answers. The upgrade animation in the top bar now stays until the page is back on the new build, and replaces the notice that turned Save off. A save the hive refuses on a hosted hive now shows the hive's own reason instead of "hive unavailable", and is logged.
+- The Cadences tab and every other list of the governor's modes read Idle, Quiet, Busy, Surge ([#28292](https://github.com/hivecommons/hive/issues/28292)).
+
 ## 2026-12-29 (v6.474.1)
 
 ### Changed

@@ -130,3 +130,32 @@ func TestRoleEnforcementLetsReadUsersStar(t *testing.T) {
 		}
 	}
 }
+
+// The volume may not be readable right after a restart. Stars saved then must
+// not replace the ones on disk, and the store works again once it can read
+// (hivecommons/hive#28262).
+func TestStarStoreDoesNotSaveOverAFileItCouldNotRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stars.json")
+	if err := os.Mkdir(path, 0o755); err != nil { // reading a directory fails
+		t.Fatal(err)
+	}
+	st := newStarStore(path)
+	if got := st.List("ann"); len(got) != 0 {
+		t.Fatalf("List on an unreadable file = %v, want none", got)
+	}
+	if _, err := st.Set("bob", "a/b#2", true); err == nil {
+		t.Fatal("Set on an unread file succeeded, want an error")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"ann":["a/b#1"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Set("bob", "a/b#2", true); err != nil {
+		t.Fatalf("Set once the file reads: %v", err)
+	}
+	if got := newStarStore(path).List("ann"); !reflect.DeepEqual(got, []string{"a/b#1"}) {
+		t.Fatalf("ann's stars after bob's save = %v, want them kept", got)
+	}
+}

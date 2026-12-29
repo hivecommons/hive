@@ -91,6 +91,13 @@ const (
 	trainPRCooldownProof = 6 * time.Hour
 )
 
+// How long a landed train waits for GitHub to mark its members merged, and how
+// often it asks. The first live train took one to three seconds.
+const (
+	trainPRMemberMarkWait = 20 * time.Second
+	trainPRMemberMarkPoll = time.Second
+)
+
 // trainPRTransport is the GitHub surface the train pull request needs.
 // The Client implements it; tests wrap c.transport with a fake.
 type trainPRTransport interface {
@@ -1222,15 +1229,7 @@ func trainPRMergeRefusal(err error) string {
 func (c *Engine) trainPRFinish(ctx context.Context, plan *mergeTrainPlan, s *trainPRSession, mergeSHA string) {
 	t := c.trainPRTransport()
 	full := plan.owner + "/" + plan.repo
-	for _, m := range s.Members {
-		if pr, err := t.ReadTrainPullRequest(ctx, full, m.PR); err != nil {
-			c.warn("train pull request: could not verify a member merged", "repo", plan.displayRepo, "pr", m.PR, "error", err)
-		} else if !pr.GetMerged() {
-			c.warn("train pull request: GitHub has not marked the member merged; its head commit is on the base, check the pull request by hand", "repo", plan.displayRepo, "pr", m.PR, "merge_sha", mergeSHA)
-		} else {
-			c.transport.RecordPRMergedAudit(full, m.PR, "merge", mergeSHA, hgithub.PRAuditPathSweep)
-		}
-	}
+	c.recordTrainPRMembers(ctx, t, plan, s, mergeSHA)
 	if err := t.DeleteTrainBranch(ctx, full, s.Branch); err != nil {
 		c.debug("train pull request: could not delete the merged train branch", "repo", plan.displayRepo, "branch", s.Branch, "error", err)
 	}
@@ -1243,6 +1242,49 @@ func (c *Engine) trainPRFinish(ctx context.Context, plan *mergeTrainPlan, s *tra
 	if len(s.Rest) == 1 && s.FailedCheck != "" {
 		c.info("train pull request: the other half of the red batch is one pull request; it is the culprit", "repo", plan.displayRepo, "pr", s.Rest[0].PR, "check", s.FailedCheck, "landed", trainPRMemberNumbers(s.Members))
 		c.trainPRSendBack(ctx, plan, s.Rest[0], s.FailedCheck, s.Number, fmt.Sprintf("%s passed without it and merged", trainPRMemberNumbers(s.Members)))
+	}
+}
+
+// recordTrainPRMembers records the merge of every member once GitHub reads it
+// as merged. GitHub marks members a second or more after the train lands, so
+// the ones it has not marked yet are asked again until trainPRMemberMarkWait
+// is over; they used to go unrecorded (hivecommons/hive#28301).
+func (c *Engine) recordTrainPRMembers(ctx context.Context, t trainPRTransport, plan *mergeTrainPlan, s *trainPRSession, mergeSHA string) {
+	full := plan.owner + "/" + plan.repo
+	wait, poll := c.trainPRMarkWait, c.trainPRMarkPoll
+	if wait <= 0 {
+		wait = trainPRMemberMarkWait
+	}
+	if poll <= 0 {
+		poll = trainPRMemberMarkPoll
+	}
+	deadline := time.Now().Add(wait)
+	left := s.Members
+	for {
+		var unmarked []trainPRMemberRef
+		var lastErr error
+		for _, m := range left {
+			pr, err := t.ReadTrainPullRequest(ctx, full, m.PR)
+			if err == nil && pr.GetMerged() {
+				c.transport.RecordPRMergedAudit(full, m.PR, "merge", mergeSHA, hgithub.PRAuditPathSweep)
+				continue
+			}
+			unmarked = append(unmarked, m)
+			if err != nil {
+				lastErr = err
+			}
+		}
+		if left = unmarked; len(left) == 0 {
+			return
+		}
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			c.warn("train pull request: GitHub has not marked members merged; their head commits are on the base, and the closed pull request scan records them once it does", "repo", plan.displayRepo, "members", trainPRMemberNumbers(left), "merge_sha", mergeSHA, "waited", wait, "error", lastErr)
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(poll):
+		}
 	}
 }
 

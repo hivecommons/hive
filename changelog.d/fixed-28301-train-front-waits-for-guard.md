@@ -1,0 +1,1 @@
+- A merge train is no longer missed because another lane held the merge guard at the moment its front was looked at: the front of a ready batch, and the check that lands an open train, now wait for the guard. The `train pull request: pass` line names the busy guard instead of an older reason ([#28301](https://github.com/hivecommons/hive/issues/28301)).
