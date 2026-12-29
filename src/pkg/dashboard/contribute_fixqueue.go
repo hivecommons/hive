@@ -17,6 +17,7 @@ import (
 	"github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -1200,10 +1201,10 @@ func (h *ContributeWSHub) fixCarriedIn(repo string, number int, head string) (in
 // cache when it holds the repo (a cached copy inside its freshness bound
 // costs nothing; an older one is re-read once), else with one PR read.
 // reason says "merged" or "closed" for a gone PR. A read that fails is an
-// error, never "open". For a check failure, a review finding or a lane rework
-// row tied to a head, read the live PR even if cached: after a restart the
-// persisted nudge can predate a fix push, and a queued row can outlive its
-// commit.
+// error, never "open". For a check failure, a review finding, a fork branch
+// update or a lane rework row tied to a head, read the live PR even if
+// cached: after a restart the persisted nudge can predate a fix push, and a
+// queued row can outlive its commit.
 func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (fixPRState, string, error) {
 	// A bare configured name is qualified here so it is never read as
 	// "unchecked" (and so dispatched) for lack of an owner.
@@ -1225,7 +1226,7 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (f
 	// one is not handed out once the head moved (hivecommons/hive#27936).
 	// The summary is read too: the lane can queue a finding under another reason.
 	reviewAsk := stagelabels.IsReviewerChangesRequestedReason(it.Cause.Signature) || strings.Contains(it.Summary, laneReworkReviewLead)
-	verifyHead := it.HeadSHA != "" && (it.HeadBound || reviewAsk || it.Cause.Check != "" || stagelabels.NudgeReasonSlug(it.Cause.Signature) == stagelabels.NudgeReasonCIFailure || it.Cause.Signature == authorDirectionReason)
+	verifyHead := it.HeadSHA != "" && (it.HeadBound || reviewAsk || it.Cause.Check != "" || stagelabels.NudgeReasonSlug(it.Cause.Signature) == stagelabels.NudgeReasonCIFailure || it.Cause.Signature == authorDirectionReason || it.Cause.Signature == stageengineprstage.AutoMergeReasonForkWorkflowUpdate)
 	if view := client.ForgeStateView(); !verifyHead && view != nil {
 		if _, held := view.Snapshot(repo); held {
 			_, open, err := view.ReadThrough(ctx, repo, forgestate.KindPR, number, 0)
