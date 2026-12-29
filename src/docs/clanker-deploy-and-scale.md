@@ -94,12 +94,14 @@ or the broker, the default is already every source and the pin changes
 nothing.
 
 A reviewer never writes to GitHub, so `reviewer-token` can be a read-only token
-of `<login>`, separate from the scanner's. The reviewer's agent turns get no
-`gh` or `git` login of their own; to give them a read-only one (a private
-repository needs it), set `HIVE_REVIEW_TURN_TOKEN_FILE` in `reviewer-farm.env`
+of `<login>`, separate from the scanner's. The reviewer's agent turns are not
+given that token: they read and deliver through a read-only broker the worker
+runs for each turn. To give them a read-only login for `gh` instead, set
+`HIVE_REVIEW_TURN_TOKEN_FILE` in `reviewer-farm.env`
 ([what a reviewer turn can do on
-GitHub](clanker-hive-agent-roles.md#what-a-reviewer-turn-can-do-on-github)). The
-reviewer farm needs git 2.32 or newer and refuses to start with an older one.
+GitHub](clanker-hive-agent-roles.md#what-a-reviewer-turn-can-do-on-github), which
+also says what a Copilot reviewer needs). The reviewer farm needs `node` and git
+2.32 or newer, and refuses to start without them.
 
 **4. Check that the hive admits you, then start one worker of each.**
 
@@ -263,10 +265,11 @@ A layout that works: one Deployment per role, one worker per pod.
   (ci-maintainer, scanner) whose ConfigMap lacks it deploys workers whose
   agent turns have no git identity and cannot push or open their PR. A
   reviewer's turns do not use the staged credential (they never write to
-  GitHub). Their hive commands read the mounted `reviewer-token`, so make that
-  token read-only. To give the turn's `gh` and `git` a login as well (a private
-  repository needs it), add
-  `HIVE_REVIEW_TURN_TOKEN_FILE: /var/run/clanker-secrets/reviewer-token` to the
+  GitHub) and are not told where the mounted `reviewer-token` is: they read and
+  deliver through a read-only broker the worker runs in the pod for each turn.
+  Nothing has to be added for that. If the mounted token is read-only, you can
+  hand it to the turn's `gh` and `git` instead with
+  `HIVE_REVIEW_TURN_TOKEN_FILE: /var/run/clanker-secrets/reviewer-token` in the
   ConfigMap. The
   ConfigMap is open for your own non-secret keys (`AGENT_BACKEND`,
   `AGENT_MODEL`, `HIVE_CONTRIBUTOR_USERNAME`); a model API key is a secret,

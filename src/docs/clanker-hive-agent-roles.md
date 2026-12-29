@@ -1503,7 +1503,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_URL` | `http://127.0.0.1:8080` | hive base URL |
 | `HIVE_REVIEWER_TOKEN` | unset | GitHub token used for the gate and queue reads |
 | `HIVE_REVIEWER_TOKEN_FILE` | `~/.config/hive/reviewer-token` | file holding that token |
-| `HIVE_REVIEW_TURN_TOKEN_FILE` | unset | file holding a read-only GitHub token of the same login, for the reviewer agent ([below](#what-a-reviewer-turn-can-do-on-github)) |
+| `HIVE_REVIEW_TURN_TOKEN_FILE` | unset (a read-only broker is used) | file holding a read-only GitHub token of the same login, for the reviewer agent ([below](#what-a-reviewer-turn-can-do-on-github)) |
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
 | `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` or `ci_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator), [Point Clankers at CI work](#point-clankers-at-ci-work)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
 | `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` (or `owner/*`) allowlist |
@@ -1544,43 +1544,57 @@ command runs.
 ### What a reviewer turn can do on GitHub
 
 A reviewer reads a pull request whose author controls its text, and writes
-nothing to GitHub: the verdict goes to the hive. So the farm starts a reviewer
-agent without the machine's or pod's GitHub login
-([#27876](https://github.com/hivecommons/hive/issues/27876)). The turn gets its
-own `gh` config and token cache, no `GH_TOKEN`, `GITHUB_TOKEN`,
+nothing to GitHub: the verdict goes to the hive. So the farm gives a reviewer
+agent no credential that can write
+([#27876](https://github.com/hivecommons/hive/issues/27876)): not the machine's
+or pod's GitHub login, and not the path of the worker's token file. The turn
+gets its own `gh` config and token cache, no `GH_TOKEN`, `GITHUB_TOKEN`,
 `HIVE_GITHUB_TOKEN`, `GITHUB_PAT` or enterprise token variables, SSH agent or
-askpass program, no `git` credential helper,
-auth header, cookie file or token-carrying `insteadOf` rule from git config, and `git@` and
-`ssh://` GitHub URLs are read as `https://`. Scanner
-turns push, so they keep the login, and the
-[brokered worker](clanker-isolation.md#the-brokered-reviewer-worker) holds no
-credential to begin with.
+askpass program, and no `git` credential helper, auth header, cookie file or
+token-carrying `insteadOf` rule from git config. Scanner turns push, so they
+keep the login. A worker of the
+[brokered deployment](clanker-isolation.md#the-brokered-reviewer-worker) holds
+no credential to begin with.
 
-- **Default: no login.** `gh` calls fail, and the prompt says so. The hive
-  commands the prompt names still work: the turn is told which file holds the
-  worker's token, wherever it is mounted
-  ([#27875](https://github.com/hivecommons/hive/issues/27875)). A public
-  repository can still be cloned over `https://` and read from the public API
-  without a login.
+- **Default: a read-only broker.** Nothing to set up. For each turn the worker
+  runs `bin/clanker-broker.js` on loopback, for the repository under review
+  only. It holds the worker's token and adds it to what its allowlist lets
+  through: the hive's review routes, GitHub reads and `git` fetches. Verdicts
+  are delivered as before, and a private repository can be read. Every request
+  needs a key made for that turn, and the broker ends with the turn. `gh` has no
+  login; the prompt says what to use instead. The worker logs a warning at start
+  that no read-only token is set. This mode needs `node`.
 - **With `HIVE_REVIEW_TURN_TOKEN_FILE`.** The turn's `gh`, `git` and hive
-  commands use that token. Create a fine-grained token with read access only,
-  signed in as the same login (the hive matches a verdict to its reviewer by
-  login). A reviewer of a private repository needs this. A file that is
-  missing, unreadable or empty stops the reviewer worker (and `start`
-  refuses); the farm never falls back to the worker's own login. A lane-role
-  worker never reads the file and is not refused for it.
+  commands use that token, and no broker runs. Create a fine-grained token with
+  read access only, signed in as the same login (the hive matches a verdict to
+  its reviewer by login). If the worker's own `reviewer-token` is read-only, name
+  that file. A classic token whose scopes can write is refused. GitHub does not
+  say what a fine-grained token may do, so the worker takes your word for one,
+  and logs that it did.
+
+The reviewer worker, and `start`, refuse with exit code 78 and the reason when a
+turn could not run safely: the token file is missing, unreadable, empty or can
+write, there is neither a read-only token nor a way to run the broker, or `git`
+is older than 2.32. They never fall back to the worker's own login. A lane-role
+worker is not asked for any of this.
+
+**Copilot.** Copilot can sign in to its model through `GITHUB_TOKEN`, `GH_TOKEN`
+or `gh`'s stored login, and a reviewer turn has none of them. Do one of these on
+the worker:
+
+- set `COPILOT_GITHUB_TOKEN` to a fine-grained token whose only permission is
+  *Copilot Requests* (the turn keeps this variable, and the agent's own shell
+  commands do not see it); or
+- run `copilot login` once as the user the worker runs as.
+
+A Copilot worker without `COPILOT_GITHUB_TOKEN` logs a warning at start that
+says so.
 
 This takes the login away from what the agent's `gh` and `git` pick up from the
 environment and git config; it is not a sandbox. `git` still reads `~/.netrc`
 by itself, a proxy URL with credentials in git config is kept, and a process of
-the same user can open a token file (without the
-setting above, the turn is told where the farm's own one is) or an SSH key. So
-make the farm's own token read-only as well, or use the brokered worker. A backend that signed in to its model through
-`GITHUB_TOKEN` or `gh`'s stored login no longer can in a reviewer turn: give
-Copilot `COPILOT_GITHUB_TOKEN` or run `copilot login`.
-
-Keeping the git login out of a turn needs git 2.32 or newer. With an older git
-a reviewer farm refuses to start.
+the same user can go looking for a token file or an SSH key. So make the farm's
+own token read-only as well, or use the brokered deployment.
 
 ## One pull request, one fixer
 

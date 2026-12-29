@@ -48,6 +48,10 @@ export HIVE_URL="${HIVE_URL:-http://127.0.0.1:1}"
 # the local ledger. The DEFAULT (fail closed: no confirmed hub claim, no turn)
 # is exercised by section 12, which unsets this.
 export HIVE_REVIEWER_FARM_LOCAL_CLAIM_FALLBACK=1
+# What a read-only token may do is asked of GitHub. No case here does that over
+# the network: port 1 refuses, which reads as "GitHub did not say".
+export HIVE_REVIEW_TURN_SCOPE_API="http://127.0.0.1:1"
+unset HIVE_REVIEW_TURN_TOKEN_FILE
 # No start jitter unless a case asks for it: every worker here starts alone.
 export HIVE_REVIEWER_FARM_START_JITTER_SEC=0
 # The cases below pin WHICH row a worker takes, so they walk the lane exactly
@@ -4394,8 +4398,10 @@ wait "$cad_stub_pid" 2>/dev/null || true
 # (hivecommons/hive#27875). A generated reviewer pod mounts its token outside
 # ~/.config/hive and names it only in HIVE_REVIEWER_TOKEN_FILE. The agent here
 # reads the pull request and delivers through the REAL hive-pr-read.sh and
-# hive-review-verdict.sh, once with the token in a mounted file and once with
-# the token in the worker's environment.
+# hive-review-verdict.sh: with the token in a mounted file, with the token in
+# the worker's environment, and with a read-only token for the turn. In the
+# first two the turn goes through the read-only broker and is told nothing
+# about the worker's token (hivecommons/hive#27876).
 tok_dir="$tmp/token-file"
 mkdir -p "$tok_dir"
 cat >"$tok_dir/stub.py" <<'PY'
@@ -4414,9 +4420,10 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
     def _auth(self):
-        return self.headers.get("Authorization") == "Bearer file-token"
+        return self.headers.get("Authorization") in ("Bearer file-token", "Bearer read-token")
     def do_GET(self):
         path = urlparse(self.path).path
+        with open(log_file, "a") as f: f.write("GET " + path + " " + str(self.headers.get("Authorization")) + "\n")
         if path == "/api/contribute/role-trust":
             self._send({"allowed": True, "role": "reviewer", "github_username": "tester"})
         elif path == "/api/contribute/role-work":
@@ -4443,6 +4450,17 @@ printf 'file-token\n' >"$tok_dir/token"
 cat >"$tok_dir/deliver.sh" <<SH
 #!/bin/bash
 [[ -z "\${HIVE_REVIEWER_TOKEN:-}" ]] || printf 'token\n' >"\$TOK_MARK.leak"
+env >"\$TOK_MARK.env"
+cat "\$HIVE_REVIEWER_TOKEN_FILE" >"\$TOK_MARK.told"
+if [[ -n "\${HIVE_REVIEW_GITHUB_API:-}" ]]; then
+  # Reads of the repository under review work; a write and another repository do not.
+  curl -sS -o /dev/null -w 'read=%{http_code}\n' "\$HIVE_REVIEW_GITHUB_API/repos/acme/widget/pulls/7" >"\$TOK_MARK.api"
+  curl -sS -o /dev/null -w 'write=%{http_code}\n' -X POST -d '{}' "\$HIVE_REVIEW_GITHUB_API/repos/acme/widget/issues/7/comments" >>"\$TOK_MARK.api"
+  curl -sS -o /dev/null -w 'other=%{http_code}\n' "\$HIVE_REVIEW_GITHUB_API/repos/acme/secret" >>"\$TOK_MARK.api"
+  curl -sS -o /dev/null -w 'nokey=%{http_code}\n' "http://\${HIVE_REVIEW_GITHUB_API#*@}/repos/acme/widget" >>"\$TOK_MARK.api"
+  git ls-remote https://github.com/acme/widget.git >/dev/null 2>&1 || true
+  cat "\$(dirname "\$HIVE_REVIEWER_TOKEN_FILE")/pid" >"\$TOK_MARK.pid"
+fi
 "$TEST_DIR/hive-pr-read.sh" --repo acme/widget --number 7 >"\$TOK_MARK.read" 2>&1 || exit 1
 jq -cn '{lane:"review-swarm",kind:"review",perspective:"correctness",verdict:"approve",repo:"acme/widget",number:7,head_sha:"abc1234abc1234",summary:"fine",findings:[],prs_opened:[],beads_filed:[]}' >"\$TOK_MARK.verdict"
 HIVE_REVIEW_VERDICT_MAX_ATTEMPTS=1 HIVE_REVIEW_VERDICT_RETRY_BASE_S=0 \
@@ -4450,7 +4468,8 @@ HIVE_REVIEW_VERDICT_MAX_ATTEMPTS=1 HIVE_REVIEW_VERDICT_RETRY_BASE_S=0 \
 exit 0
 SH
 chmod +x "$tok_dir/deliver.sh"
-for tok_case in mounted-file environment; do
+printf 'read-token\n' >"$tok_dir/ro-token"
+for tok_case in mounted-file environment read-only; do
   tok_home="$tok_dir/$tok_case"
   mkdir -p "$tok_home/home"
   : >"$tok_home/requests"
@@ -4459,8 +4478,11 @@ for tok_case in mounted-file environment; do
   for _ in $(seq 1 50); do [[ -s "$tok_home/port" ]] && break; sleep 0.1; done
   tok_from=(HIVE_REVIEWER_TOKEN_FILE="$tok_dir/token")
   [[ "$tok_case" == environment ]] && tok_from=(HIVE_REVIEWER_TOKEN=file-token)
+  [[ "$tok_case" == read-only ]] && tok_from+=(HIVE_REVIEW_TURN_TOKEN_FILE="$tok_dir/ro-token")
   env -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_FARM_QUEUE_FILE -u HIVE_REVIEWER_FARM_GATE_FILE \
     "${tok_from[@]}" HOME="$tok_home/home" HIVE_URL="http://127.0.0.1:$(cat "$tok_home/port")" \
+    HIVE_BROKER_GITHUB_API_URL="http://127.0.0.1:$(cat "$tok_home/port")/gh" \
+    HIVE_BROKER_GITHUB_GIT_URL="http://127.0.0.1:$(cat "$tok_home/port")/gh" \
     HIVE_REVIEWER_FARM_STATE="$tok_home/state" \
     HIVE_REVIEWER_FARM_AGENT_CMD="$tok_dir/deliver.sh" TOK_MARK="$tok_home/agent" \
     "$FARM" worker tok1 --once >"$tok_home/out.log" 2>&1 || true
@@ -4469,6 +4491,33 @@ for tok_case in mounted-file environment; do
     ok "$tok_case token: the review turn delivers its verdict, without the token in its environment"
   else
     bad "$tok_case token: the review was not recorded: $(tail -3 "$tok_home/out.log" | tr '\n' ' ') $(tail -1 "$tok_home/agent.out" 2>/dev/null)"
+  fi
+  if [[ "$tok_case" == read-only ]]; then
+    if [[ "$(cat "$tok_home/agent.told")" == read-token ]] &&
+      grep -qx "HIVE_REVIEWER_TOKEN_FILE=$tok_dir/ro-token" "$tok_home/agent.env" &&
+      ! grep -q 'HIVE_REVIEW_GITHUB_API=' "$tok_home/agent.env"; then
+      ok "a read-only token is the one the review turn is told about"
+    else
+      bad "read-only token: $(grep -E 'TOKEN_FILE|HIVE_URL' "$tok_home/agent.env" | tr '\n' ' ')"
+    fi
+  else
+    if ! grep -qE "file-token|$tok_dir/token|turn-token-" "$tok_home/agent.env" "$tok_home/agent.told"; then
+      ok "$tok_case token: the review turn is told neither the worker's token nor its path"
+    else
+      bad "$tok_case token: the worker's token reached the turn: $(grep -hE "file-token|$tok_dir/token|turn-token-" "$tok_home/agent.env" | tr '\n' ' ')"
+    fi
+    if [[ "$(tr '\n' ' ' <"$tok_home/agent.api")" == "read=200 write=403 other=403 nokey=401 " ]] &&
+      grep -q 'GET /gh/repos/acme/widget/pulls/7 Bearer file-token' "$tok_home/requests" &&
+      grep -q "GET /gh/acme/widget.git/info/refs Basic $(printf 'x-access-token:file-token' | base64 | tr -d '\r\n')" "$tok_home/requests"; then
+      ok "$tok_case token: the review turn reads the repository under review through the broker, and cannot write"
+    else
+      bad "$tok_case token: broker answers $(tr '\n' ' ' <"$tok_home/agent.api") requests: $(grep ' /gh' "$tok_home/requests" | tr '\n' ' ')"
+    fi
+    if [[ ! -e "$tok_home/state/review-turn/tok1-broker" ]] && ! kill -0 "$(cat "$tok_home/agent.pid")" 2>/dev/null; then
+      ok "$tok_case token: the broker ends with the turn"
+    else
+      bad "$tok_case token: the broker outlived its turn"
+    fi
   fi
   kill "$tok_stub_pid" 2>/dev/null || true
   wait "$tok_stub_pid" 2>/dev/null || true
@@ -4598,7 +4647,8 @@ turn_saw() { # $1=case name, then the exact lines its agent must have recorded
 read_only_case nologin reviewer "" || true
 if turn_saw nologin 'gh_env=' 'gh_config=review-turn-has-no-github-login' \
   'token_cache=review-turn-has-no-github-login' 'git=' \
-  "hive_token_file=$ro/state-nologin/turn-token-ro-nologin" 'told_no_login'; then
+  "hive_token_file=$ro/state-nologin/review-turn/ro-nologin-broker/key" 'told_no_login' &&
+  grep -q 'WARNING: no read-only token is set' "$ro/nologin.log"; then
   ok "a reviewer turn gets none of the host's write login"
 else
   bad "reviewer turn credentials: $(tr '\n' ' ' <"$ro/nologin.env") $(tail -3 "$ro/nologin.log" | tr '\n' ' ')"
@@ -4642,19 +4692,93 @@ scanner_stub_pid=""
 # the farm's own source line (#26040; same as lib/lane-claims.sh above).
 te="$tmp/turn-env-direct"
 te_rc=0
+mkdir -p "$te-broker"
+printf 'turn-key\n' >"$te-broker/key"
 env -u HIVE_REVIEW_TURN_TOKEN_FILE bash -c '
   source "$1"
-  review_turn_prompt_note
-  review_turn_env "$2" || exit 78
+  review_turn_prompt_note acme/widget
+  (review_turn_env "$2") && echo "started with nothing to read or deliver with"
+  REVIEW_TURN_BROKER_PORT=4
+  review_turn_env "$2" "$2-broker" acme/widget || exit 78
   printf "config=%s cache=%s ssh=%s token=%s\n" "$GH_CONFIG_DIR" \
     "$HIVE_AGENT_TOKEN_CACHE" "$GIT_SSH_COMMAND" "$(cat "$HIVE_AGENT_TOKEN_CACHE")"
+  printf "hive=%s file=%s\n" "$HIVE_URL" "$HIVE_REVIEWER_TOKEN_FILE"
+  for te_url in https://github.com/acme/widget.git git@github.com:acme/widget.git https://github.com/acme/widget-docs git@github.com:acme/other.git; do
+    git ls-remote --get-url "$te_url"
+  done
 ' _ "$TEST_DIR/lib/review-turn-env.sh" "$te" >"$te.out" 2>&1 || te_rc=$?
-if [[ "$te_rc" == 0 && "$(tail -1 "$te.out")" == \
-  "config=$te/gh cache=$te/token ssh=false token=review-turn-has-no-github-login" ]] \
-  && grep -q "No GitHub login in this turn" "$te.out"; then
-  ok "review-turn-env.sh builds the turn environment with no login"
+if [[ "$te_rc" == 0 && "$(tail -6 "$te.out")" == "$(printf '%s\n' \
+  "config=$te/gh cache=$te/token ssh=false token=review-turn-has-no-github-login" \
+  "hive=http://127.0.0.1:4/hive file=$te-broker/key" \
+  'http://review:turn-key@127.0.0.1:4/git/acme/widget.git' \
+  'http://review:turn-key@127.0.0.1:4/git/acme/widget.git' \
+  'https://github.com/acme/widget-docs' 'https://github.com/acme/other.git')" ]] \
+  && grep -q "No GitHub login in this turn" "$te.out" && ! grep -q 'started with nothing' "$te.out"; then
+  ok "review-turn-env.sh sends only the repository under review through the broker, and refuses a turn with neither"
 else
   bad "review-turn-env.sh direct: rc=$te_rc $(tr '\n' ' ' <"$te.out")"
+fi
+
+# What the operator sets as the read-only token must not be able to write. A
+# stub answers for GitHub.
+ts="$tmp/turn-scopes"
+mkdir -p "$ts" "$ts/bin"
+cat >"$ts/stub.py" <<'PY'
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+SCOPES = {"writer": "read:org, repo", "reader": "read:org, user:email", "none": ""}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        self.send_response(200)
+        name = self.headers.get("Authorization", "").replace("Bearer ", "")
+        if name in SCOPES: self.send_header("X-OAuth-Scopes", SCOPES[name])
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+srv = HTTPServer(("127.0.0.1", 0), H)
+open(sys.argv[1], "w").write(str(srv.server_address[1]))
+srv.serve_forever()
+PY
+python3 -I "$ts/stub.py" "$ts/port" &
+ts_pid=$!
+for _ in $(seq 1 50); do [[ -s "$ts/port" ]] && break; sleep 0.1; done
+ts_got=""
+for ts_token in writer reader none finegrained; do
+  printf '%s\n' "$ts_token" >"$ts/$ts_token"
+  if HIVE_REVIEW_TURN_SCOPE_API="http://127.0.0.1:$(cat "$ts/port")" HIVE_REVIEW_TURN_TOKEN_FILE="$ts/$ts_token" \
+    bash -c 'source "$1"; review_turn_token_ok' _ "$TEST_DIR/lib/review-turn-env.sh" 2>"$ts/$ts_token.err"; then
+    ts_got+="$ts_token=yes "
+  else
+    ts_got+="$ts_token=no "
+  fi
+done
+kill "$ts_pid" 2>/dev/null || true
+wait "$ts_pid" 2>/dev/null || true
+if [[ "$ts_got" == "writer=no reader=yes none=yes finegrained=yes " ]] &&
+  grep -q "can write (scope 'repo')" "$ts/writer.err" && grep -q 'did not say' "$ts/finegrained.err"; then
+  ok "a token GitHub says can write is refused as the read-only token"
+else
+  bad "read-only token scopes: $ts_got $(cat "$ts"/*.err | tr '\n' ' ')"
+fi
+# No read-only token and no way to run the broker: refused with the reason, and
+# never the worker's token instead.
+ts_rc=0
+ts_out="$(env -u HIVE_REVIEW_TURN_TOKEN_FILE bash -c '
+  source "$1"; REVIEW_TURN_BROKER=/no/such/broker.js; review_turn_token_ok' _ "$TEST_DIR/lib/review-turn-env.sh" 2>&1)" || ts_rc=$?
+if [[ "$ts_rc" != 0 && "$ts_out" == *HIVE_REVIEW_TURN_TOKEN_FILE* && "$ts_out" == *node* ]]; then
+  ok "a worker with neither a read-only token nor a broker says what is missing"
+else
+  bad "no token and no broker: rc=$ts_rc $ts_out"
+fi
+# Copilot is told what it needs, and keeps its own sign-in.
+ts_out="$(COPILOT_GITHUB_TOKEN='' bash -c 'source "$1"; review_turn_backend_warning /usr/bin/copilot; review_turn_backend_warning claude' _ "$TEST_DIR/lib/review-turn-env.sh")"
+ts_kept="$(COPILOT_GITHUB_TOKEN=model-only GITHUB_TOKEN=write-secret HIVE_REVIEW_TURN_TOKEN_FILE="$ts/reader" bash -c '
+  source "$1"; review_turn_backend_warning copilot
+  review_turn_env "$2" && printf "%s|%s" "$COPILOT_GITHUB_TOKEN" "${GITHUB_TOKEN-}"' _ "$TEST_DIR/lib/review-turn-env.sh" "$ts/turn")"
+if [[ "$(grep -c WARNING <<<"$ts_out")" == 1 && "$ts_out" == *COPILOT_GITHUB_TOKEN* && "$ts_kept" == "model-only|" ]]; then
+  ok "a Copilot review turn keeps COPILOT_GITHUB_TOKEN, and a worker without it is warned"
+else
+  bad "copilot sign-in: warning=$ts_out kept=$ts_kept"
 fi
 
 # A header set for one owner outranks the host-wide reset, so the lib has to
@@ -4671,10 +4795,11 @@ th_header="$(env -u HIVE_REVIEW_TURN_TOKEN_FILE GIT_CONFIG_GLOBAL=/dev/null \
   GIT_CONFIG_NOSYSTEM=1 bash -c '
     source "$1"
     cd "$2.repo" || exit 1
-    review_turn_env "$2" || exit 78
+    REVIEW_TURN_BROKER_PORT=4
+    review_turn_env "$2" "$3" acme/widget || exit 78
     git config --get-urlmatch http.extraheader https://github.com/owner/repo.git
     git config --get-urlmatch http.cookiefile https://github.com/owner/repo.git
-  ' _ "$TEST_DIR/lib/review-turn-env.sh" "$th" 2>&1)" || th_rc=$?
+  ' _ "$TEST_DIR/lib/review-turn-env.sh" "$th" "$te-broker" 2>&1)" || th_rc=$?
 if [[ "$th_rc" == 0 && -z "$th_header" ]]; then
   ok "a header or cookie file configured for one owner does not reach a review turn's git"
 else
@@ -4715,7 +4840,8 @@ tl_out="$(env -u HIVE_REVIEW_TURN_TOKEN_FILE GIT_CONFIG_GLOBAL="$tl.gitconfig" \
   GIT_CONFIG_KEY_0='url.https://worker:env-secret@github.com/owner/.insteadOf' \
   GIT_CONFIG_VALUE_0='https://github.com/owner/' bash -c '
     source "$1"
-    review_turn_env "$2" || exit 78
+    REVIEW_TURN_BROKER_PORT=4
+    review_turn_env "$2" "$3" acme/widget || exit 78
     printf "askpass=%s\n" "${GIT_ASKPASS-}${SSH_ASKPASS-}"
     printf "url=%s\n" "$(git ls-remote --get-url https://github.com/owner/repo.git)"
     printf "password=%s\n" "$(printf "protocol=https\nhost=github.com\n\n" |
@@ -4723,7 +4849,7 @@ tl_out="$(env -u HIVE_REVIEW_TURN_TOKEN_FILE GIT_CONFIG_GLOBAL="$tl.gitconfig" \
     printf "kept=%s\n" "$(git config --get hive.kept)"
     printf "cookies=%s\n" \
       "$(git config -f "$GIT_CONFIG_GLOBAL" --name-only --get-regexp cookiefile)"
-  ' _ "$TEST_DIR/lib/review-turn-env.sh" "$tl" 2>&1)" || tl_rc=$?
+  ' _ "$TEST_DIR/lib/review-turn-env.sh" "$tl" "$te-broker" 2>&1)" || tl_rc=$?
 if [[ "$tl_rc" == 0 && "$tl_out" == "$(printf '%s\n' 'askpass=' \
   'url=https://github.com/owner/repo.git' 'password=' 'kept=yes' 'cookies=')" ]]; then
   ok "an askpass program, cookie file or token in an insteadOf rule does not log a review turn in"
