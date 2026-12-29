@@ -1,1 +1,0 @@
-- A check that had passed could show as failed again when an older run of it was cancelled afterwards, and a worker was then sent to fix it. The newer run of a check now wins, whichever finished first ([#27934](https://github.com/hivecommons/hive/issues/27934)).
