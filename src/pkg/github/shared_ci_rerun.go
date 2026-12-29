@@ -14,7 +14,8 @@ import (
 )
 
 const (
-	// DefaultSharedCIRerunMaxPRs caps how many PRs one sweep pass re-runs.
+	// DefaultSharedCIRerunMaxPRs caps how many PRs one sweep pass re-runs or,
+	// for a build-file fix, updates from their base.
 	DefaultSharedCIRerunMaxPRs = 10
 	// DefaultSharedCIRerunLookback is how long after a [shared-ci] incident
 	// closes the sweep keeps looking for PRs stamped with its marker.
@@ -48,7 +49,8 @@ func sharedCILiftedMarker(incident int) string {
 
 // SharedCIRerunOptions bounds one SweepSharedCIReruns pass.
 type SharedCIRerunOptions struct {
-	// MaxPRs caps PRs re-run per pass; non-positive means DefaultSharedCIRerunMaxPRs.
+	// MaxPRs caps PRs re-run or updated from their base per pass;
+	// non-positive means DefaultSharedCIRerunMaxPRs.
 	MaxPRs int
 	// Lookback is how far back a closed incident still triggers re-runs;
 	// non-positive means DefaultSharedCIRerunLookback.
@@ -62,7 +64,8 @@ type SharedCIRerunOptions struct {
 	Now func() time.Time
 }
 
-// SharedCIRerunEvent records one PR whose failed jobs were re-run.
+// SharedCIRerunEvent records one PR whose failed jobs were re-run, or whose
+// base was merged in because a build-file fix closed its incident.
 type SharedCIRerunEvent struct {
 	Repo      string
 	Number    int
@@ -128,10 +131,15 @@ func (c *Client) hasSharedCIRerunBlocks(owner, repo string) bool {
 // PR's base tip after the incident was filed: the hive never closes a
 // tracker itself (#17546), and an outside outage that ends on its own
 // (projectbluefin/utah#1336, codeberg.org DNS) left every PR red until a
-// person closed it. It pushes nothing to the branch, so it applies to every
-// author, bot branches included. Each PR is re-run at most once per
-// incident: the `<!-- hive-shared-ci-rerun-<n> -->` comment it leaves
-// afterwards is the dedupe record.
+// person closed it. It pushes nothing to any other author's branch, so the
+// re-run applies to every author, bot branches included; when the incident
+// was closed by a merged build-file change, a PR one of the hive's own
+// accounts authored is updated from its base instead (write-back gated as
+// a base refresh, falling back to the re-run when refused), because a
+// re-run would reuse the merge ref the failed run already computed. Each
+// PR is acted on at most once per incident: the
+// `<!-- hive-shared-ci-rerun-<n> -->` comment it leaves afterwards is the
+// dedupe record.
 func (c *Client) SweepSharedCIReruns(ctx context.Context, opts SharedCIRerunOptions) (*SharedCIRerunResult, error) {
 	if c == nil {
 		return nil, ErrNoGitHubClient
