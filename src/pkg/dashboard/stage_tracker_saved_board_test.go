@@ -172,6 +172,15 @@ func TestSavedRowsAreNotActedOn(t *testing.T) {
 	if servedPR == nil || servedPR.Unread {
 		t.Fatalf("the fixture's pull request is not shown from the saved board: %+v", servedPR)
 	}
+	var servedAsk *StageTrackerSimple
+	for i := range served.Items {
+		if served.Items[i].Kind == "issue" && served.Items[i].Number == 6 {
+			servedAsk = served.Items[i].Simple
+		}
+	}
+	if servedAsk == nil || !servedAsk.NeedsDecision {
+		t.Fatalf("the fixture's ask is not shown from the saved board: %+v", servedAsk)
+	}
 	s.stageTrackerCacheMu.Lock()
 	s.stageTrackerCache = c
 	s.stageTrackerCacheMu.Unlock()
@@ -180,6 +189,16 @@ func TestSavedRowsAreNotActedOn(t *testing.T) {
 	}
 	if it, _ := s.stageTrackerCachedItem("acme/console", 9); it == nil || it.Simple == nil || !it.Simple.Unread {
 		t.Fatalf("the cached item is the saved row: %+v", it.Simple)
+	}
+	// The operators' own lookup (the hold, decision and give-back paths) goes
+	// through the served payload, whose body carries the saved board: it reads
+	// the built rows too.
+	s.status = status
+	if it, ok := s.stageTrackerItemFor("acme/console", 9); !ok || it.Simple == nil || !it.Simple.Unread {
+		t.Fatalf("the item the operators' paths look up is the saved row: found=%v %+v", ok, it.Simple)
+	}
+	if it, ok := s.stageTrackerItemFor("acme/console", 6); !ok || it.Simple == nil || it.Simple.NeedsDecision {
+		t.Fatalf("the ask the operators' paths look up is the saved row: found=%v %+v", ok, it.Simple)
 	}
 }
 
