@@ -1,0 +1,1 @@
+- Approving a pull request from the dashboard on a repository Prow runs ends with `lgtm` and `approved` on it, for an approver with write access who is not its author and whom the OWNERS files on the base branch name for every changed path, as Prow reads them. Otherwise no label is written, the answer names the paths, and the action is recorded as failed. (#27979)

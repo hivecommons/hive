@@ -3,6 +3,9 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -805,5 +808,295 @@ func TestRenderPRDecisionUnattendedReply(t *testing.T) {
 		if !strings.Contains(reply, "> make CI green") || !strings.Contains(reply, prDecisionHeadMarker) {
 			t.Errorf("%s: reply lacks the instruction or the head marker: %q", name, reply)
 		}
+	}
+}
+
+// hivecommons/hive#27854: Prow refuses the hive's /lgtm on an outside
+// contributor's pull request, so a person's approval ends with both labels on
+// it, or says that it did not. The labels keep Prow's own rules
+// (pr_approval_owners.go): only an OWNERS approver of every changed path who
+// is not the author carries them.
+func TestAPersonsApprovalEndsWithProwsLabels(t *testing.T) {
+	oldWindow, oldInterval := prowReplyWindow, prowReplyInterval
+	prowReplyWindow, prowReplyInterval = 30*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { prowReplyWindow, prowReplyInterval = oldWindow, oldInterval })
+	for _, tc := range []struct {
+		name           string
+		labels         []string
+		permission     string
+		files          []string
+		filePrev       map[string]string
+		contents       map[string]string
+		headContents   map[string]string
+		contentsStatus int
+		symlinks       map[string]bool
+		truncated      bool
+		opts           PullRequestApprovalOptions
+		actor          string
+		added          []string
+		refusal        string
+		failure        string
+	}{
+		{
+			name:       "an OWNERS approver on a Prow repository",
+			labels:     []string{"size/XS", "dco"},
+			permission: "admin",
+			files:      []string{"src/a.go", "docs/b.md"},
+			contents:   map[string]string{"OWNERS": "approvers:\n  - ann\n  - bob\n"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			added:      []string{"lgtm", "approved"},
+		},
+		{
+			name:       "one label is there already",
+			labels:     []string{"size/XS", "lgtm"},
+			permission: "write",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [ann]"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			added:      []string{"approved"},
+		},
+		{
+			name:       "an approver the OWNERS file does not name",
+			labels:     []string{"size/XS", "dco"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [bob]"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			refusal:    "not an OWNERS approver for src/a.go",
+		},
+		{
+			name:       "a subtree's OWNERS file adds the approvers of its paths",
+			labels:     []string{"size/XS", "dco"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [bob]", "src/OWNERS": "approvers: [ann]"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			added:      []string{"lgtm", "approved"},
+		},
+		{
+			name:       "a subtree's OWNERS file does not cover other paths",
+			labels:     []string{"size/XS", "dco"},
+			permission: "admin",
+			files:      []string{"docs/a.md"},
+			contents:   map[string]string{"OWNERS": "approvers: [bob]", "src/OWNERS": "approvers: [ann]"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			refusal:    "not an OWNERS approver for docs/a.md",
+		},
+		{
+			name:       "a rename's old path is a changed path too",
+			labels:     []string{"size/XS", "dco"},
+			permission: "admin",
+			files:      []string{"src/new.go"},
+			filePrev:   map[string]string{"src/new.go": "other/old.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [bob]", "src/OWNERS": "approvers: [ann]"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			refusal:    "not an OWNERS approver for other/old.go",
+		},
+		{
+			name:       "a subtree that takes no parent owners keeps the root's approvers out",
+			labels:     []string{"size/XS", "dco"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [ann]", "src/OWNERS": "options:\n  no_parent_owners: true\napprovers: [bob]"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			refusal:    "ann is not an OWNERS approver for src/a.go",
+		},
+		{
+			name:       "the refusal names the paths, three at most",
+			labels:     []string{"size/XS", "dco"},
+			permission: "write",
+			files:      []string{"a.go", "b.go", "c.go", "d.go", "e.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [bob]"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			refusal:    "ann is not an OWNERS approver for a.go, b.go, c.go and 2 more",
+		},
+		{
+			name:         "a pull request that adds its approver to OWNERS does not make them one",
+			labels:       []string{"size/XS", "dco"},
+			permission:   "write",
+			files:        []string{"OWNERS"},
+			contents:     map[string]string{"OWNERS": "approvers: [bob]"},
+			headContents: map[string]string{"OWNERS": "approvers: [bob, ann]"},
+			opts:         PullRequestApprovalOptions{ApprovalLabels: true},
+			refusal:      "ann is not an OWNERS approver for OWNERS",
+		},
+		{
+			name:       "a symlinked OWNERS file, which Prow does not read",
+			labels:     []string{"size/XS", "dco"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [bob]", "src/OWNERS": "approvers: [ann]"},
+			symlinks:   map[string]bool{"src/OWNERS": true},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			refusal:    "ann is not an OWNERS approver for src/a.go",
+		},
+		{
+			name:       "filters beside top-level approvers, which Prow ignores",
+			labels:     []string{"size/XS", "dco"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [bob]\nfilters:\n  '.*':\n    approvers: [ann]"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			refusal:    "ann is not an OWNERS approver for src/a.go",
+		},
+		{
+			name:       "a listing of the repository cut short",
+			labels:     []string{"size/XS", "dco"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [ann]"},
+			truncated:  true,
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			failure:    "too many files to find its OWNERS files",
+		},
+		{
+			name:       "an alias names them",
+			labels:     []string{"size/XS", "dco"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [team-a]", "OWNERS_ALIASES": "aliases:\n  team-a:\n    - ann\n"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			added:      []string{"lgtm", "approved"},
+		},
+		{
+			name:       "a repository without an OWNERS file names nobody",
+			labels:     []string{"size/XS", "dco"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			refusal:    "not an OWNERS approver for src/a.go",
+		},
+		{
+			name:       "the pull request's own author",
+			labels:     []string{"size/XS", "dco"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [sam]"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			actor:      "sam",
+			refusal:    "the pull request's author cannot approve it",
+		},
+		{
+			name:           "an OWNERS rule that cannot be read fails the write",
+			labels:         []string{"size/XS", "dco"},
+			permission:     "admin",
+			files:          []string{"src/a.go"},
+			contentsStatus: http.StatusInternalServerError,
+			contents:       map[string]string{"OWNERS": "approvers: [ann]"},
+			opts:           PullRequestApprovalOptions{ApprovalLabels: true},
+			failure:        "reading OWNERS of org/repo",
+		},
+		{
+			name:       "an approver without write access",
+			labels:     []string{"size/XS"},
+			permission: "read",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [ann]"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+			failure:    "no write access",
+		},
+		{
+			name:       "a merge train lands it",
+			labels:     []string{"size/XS", TrainTideHoldLabel},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [ann]"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+		},
+		{
+			name:       "not a Prow repository",
+			labels:     []string{"dco"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [ann]"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true},
+		},
+		{
+			name:       "the hive's delegate approved",
+			labels:     []string{"size/XS"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [ann]"},
+			opts:       PullRequestApprovalOptions{ApprovalLabels: true, Delegated: true},
+		},
+		{
+			name:       "nobody asked for the labels",
+			labels:     []string{"size/XS"},
+			permission: "admin",
+			files:      []string{"src/a.go"},
+			contents:   map[string]string{"OWNERS": "approvers: [ann]"},
+			opts:       PullRequestApprovalOptions{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			actor := tc.actor
+			if actor == "" {
+				actor = "ann"
+			}
+			pr := parkedPR(liveDecisionPR, "sam", tc.labels)
+			pr.Files, pr.FilePrev = tc.files, tc.filePrev
+			c, rec := newUnparkPRClient(t, []unparkWireIssue{pr}, map[string]string{actor: tc.permission})
+			rec.contents, rec.headContents, rec.contentsStatus = tc.contents, tc.headContents, tc.contentsStatus
+			rec.symlinks, rec.treeTruncated = tc.symlinks, tc.truncated
+			tc.opts.HumanChangeRequests = review.NewHumanChangeRequests("")
+			event, err := c.RecordOperatorPullRequestApprovalWith(context.Background(), "org/repo", liveDecisionPR, actor, tc.opts)
+			if err != nil || !event.Recorded {
+				t.Fatalf("approval: %+v, %v", event, err)
+			}
+			if got := rec.added[liveDecisionPR]; !slices.Equal(got, tc.added) || event.ApprovalLabels != (len(tc.added) > 0) {
+				t.Fatalf("added %v (event %+v), want %v", got, event, tc.added)
+			}
+			if !strings.Contains(event.ApprovalLabelsRefused, tc.refusal) || (tc.refusal == "") != (event.ApprovalLabelsRefused == "") {
+				t.Fatalf("refusal = %q, want %q", event.ApprovalLabelsRefused, tc.refusal)
+			}
+			if (tc.failure == "") != (event.ReportingError == "") || !strings.Contains(event.ReportingError, tc.failure) {
+				t.Fatalf("reporting error = %q, want %q", event.ReportingError, tc.failure)
+			}
+		})
+	}
+}
+
+// A head that moves under the label write takes the labels the write just
+// added back off: they say a person approved a head nobody did.
+func TestApprovalLabelsComeOffAHeadThatMovedUnderTheWrite(t *testing.T) {
+	oldWindow, oldInterval := prowReplyWindow, prowReplyInterval
+	prowReplyWindow, prowReplyInterval = 30*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { prowReplyWindow, prowReplyInterval = oldWindow, oldInterval })
+	pr := parkedPR(liveDecisionPR, "sam", []string{"size/XS", "dco"})
+	pr.Files = []string{"src/a.go"}
+	c, rec := newUnparkPRClient(t, []unparkWireIssue{pr}, map[string]string{"ann": "admin"})
+	rec.contents = map[string]string{"OWNERS": "approvers: [ann]"}
+	rec.headAfterLabels = "n3w3w3n3w3w3n3w3w3n3w3w3n3w3w3n3w3w3n3w"
+	event, err := c.RecordOperatorPullRequestApprovalWith(context.Background(), "org/repo", liveDecisionPR, "ann", PullRequestApprovalOptions{
+		HumanChangeRequests: review.NewHumanChangeRequests(""),
+		ApprovalLabels:      true,
+	})
+	if err != nil || !event.Recorded {
+		t.Fatalf("approval: %+v, %v", event, err)
+	}
+	if event.ApprovalLabels || !strings.Contains(event.ReportingError, "has a new commit since the approval") {
+		t.Fatalf("event = %+v, want the write to fail on the moved head", event)
+	}
+	if got, want := rec.added[liveDecisionPR], []string{"lgtm", "approved"}; !slices.Equal(got, want) {
+		t.Fatalf("added %v, want %v", got, want)
+	}
+	if got, want := rec.removed[liveDecisionPR], []string{"lgtm", "approved"}; !slices.Equal(got, want) {
+		t.Fatalf("removed %v, want the labels the write added taken back off, in order", got)
+	}
+}
+
+// A pull request over many directories costs one read per OWNERS file that
+// covers it, not one per directory: the approval has seconds to finish.
+func TestApprovalReadsOnlyTheOwnersFilesThatExist(t *testing.T) {
+	pr := parkedPR(liveDecisionPR, "sam", []string{"size/XS"})
+	contents := map[string]string{"OWNERS": "approvers: [ann]", "elsewhere/OWNERS": "approvers: [bob]"}
+	for i := range 60 {
+		pr.Files = append(pr.Files, fmt.Sprintf("a/b/c%d/d/x.go", i))
+	}
+	c, rec := newUnparkPRClient(t, []unparkWireIssue{pr}, nil)
+	rec.contents = contents
+	refused, err := c.ownersApproverOfChangedPaths(context.Background(), "org", "repo", liveDecisionPR, "ann", "main")
+	if err != nil || refused != "" || rec.blobReads != 1 {
+		t.Fatalf("refused %q, %v, after %d file reads, want 1", refused, err, rec.blobReads)
 	}
 }
