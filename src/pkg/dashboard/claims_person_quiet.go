@@ -172,8 +172,9 @@ type personClaimDraft struct {
 }
 
 // personDraftIdle is the claim's draft idle clock: the draft's last move, or
-// the claimant's last comment on the issue, whichever is newer. Zero when
-// neither is known.
+// the claimant's last comment on the issue, whichever is newer. Zero when the
+// draft's last move is unknown: the age of anything else (the draft's own
+// cross-reference included) does not say the draft rested.
 type personDraftIdle struct {
 	draft personClaimDraft
 	// spoke is when the claimant last commented on the claimed issue (a
@@ -183,7 +184,7 @@ type personDraftIdle struct {
 
 // moved is the draft's idle clock. Pure.
 func (d personDraftIdle) moved() time.Time {
-	if d.spoke.After(d.draft.moved) {
+	if !d.draft.moved.IsZero() && d.spoke.After(d.draft.moved) {
 		return d.spoke
 	}
 	return d.draft.moved

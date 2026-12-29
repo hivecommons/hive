@@ -215,7 +215,7 @@ func TestPersonClaimDraftRowAndHandOut(t *testing.T) {
 // The row the tracker shows for a draft-held claim carries the same caption
 // machinery as every claimed issue.
 func TestPersonClaimDraftRowCaption(t *testing.T) {
-	hub, s, l, _ := personDraftClaim(t)
+	hub, s, _, _ := personDraftClaim(t)
 	stubPersonPR(hub, map[int]personPullRequest{9: {read: true, draft: true, moved: time.Now().Add(-10 * time.Minute)}})
 	hub.releaseEvidencelessClaims(time.Now())
 	it := StageTrackerItem{Kind: "issue", Repo: "myorg/repo1", Number: 5, Stage: stagelabels.Claimed.Number(),
