@@ -2247,7 +2247,12 @@ type ContributeWSHub struct {
 	asyncActivitySave   bool
 	persistActivity     bool
 	persistTaskLedgers  bool
-	completedMu         sync.Mutex
+	// activitySaves counts activity-feed saves still in flight
+	// (addActivityEntryVerdict spawns them when asyncActivitySave is set).
+	// Close waits on them, the same way it waits on fixPushChecks, so no
+	// save lands in a data directory that is already being torn down.
+	activitySaves sync.WaitGroup
+	completedMu   sync.Mutex
 	// standbyReconcileMu serializes reconcileOpenStandbyOutcomes (#9184): two
 	// reconciles that both snapshot a still-open PR before either appends would
 	// each record its closure, and one closed PR would count twice toward the
@@ -2775,7 +2780,14 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict st
 	}
 	h.activityMu.Unlock()
 	if h.asyncActivitySave {
-		go h.saveActivity()
+		// Counted so Close can wait the save out: an untracked goroutine
+		// here keeps writing into the hub's data directory after the hub
+		// (and, in a test, the t.TempDir backing that directory) is gone.
+		h.activitySaves.Add(1)
+		go func() {
+			defer h.activitySaves.Done()
+			h.saveActivity()
+		}()
 	} else {
 		h.saveActivity()
 	}
@@ -8142,6 +8154,10 @@ func (h *ContributeWSHub) Close() {
 	// Let rework records still waiting on their GitHub push check (#25017)
 	// land before the hub, and its data directory, go away.
 	h.fixPushChecks.Wait()
+	// And the activity-feed saves addActivityEntryVerdict spawned: an
+	// untracked one keeps writing after the hub — and, in a test, the
+	// t.TempDir backing its data directory — is gone.
+	h.activitySaves.Wait()
 	h.flushRelayRejected()
 	if h.server != nil {
 		if stopper, ok := h.server.StageExecutor().(interface{ Stop() }); ok {
