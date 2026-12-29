@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.469.4)
+
+### Changed
+
+- A waiting pull request never rests on an overdue promise: a takeover past its deadline reads that the hive takes it over on its next sweep, an offer past its limit reads that it is on offer now (the miss stays counted), a bot's or in-flight recheck restates its time in the pass that reads it, and a contributor pull request whose adoption the engine holds reads stuck with the hold's reason instead of promising a takeover time that will not come (hivecommons/hive#27710).
+
+### Fixed
+
+- `hivectl relay start --count` no longer silently cancels a drain it did not ask for: copies drained by `relay drain` or the launcher's image update keep running, take no new work and count towards the count, while the drains an earlier, lower count caused are resumed — the command's warnings and the `hivectl mcp` `relay_start` preview name the copies put back to work and the ones left drained (#28143).
+
 ## 2026-12-29 (v6.469.3)
 
 ### Fixed
