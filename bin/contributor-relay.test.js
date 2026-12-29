@@ -5826,6 +5826,24 @@ test('per-task control reaches a parallel fix session and leaves the primary alo
   } finally { console.log = log; teardown(t.relay); }
 });
 
+test('a revoked parallel fix leaves the status file at once, so a drained relay reads idle (#28180)', () => {
+  const t = pauseTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const fix = { task_id: 'fx-9', task_gen: 3, kind: 'fix-pr', repo: 'x/y', number: 9, title: 'f' };
+    const child = { pid: 5555, killed: false, kill() { this.killed = true; } };
+    t.relay.parallelFixes.set('fx-9', { task: fix, hub: t.hub, child, mode: 'spawn', startedAt: Date.now(), timer: null });
+    t.relay.writeRelayStatus();
+    assert.deepStrictEqual(t.read().tasks.map(r => r.task_id), ['fx-9']);
+    t.relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 'fx-9', task_gen: 3, reason: 'test' }), t.hub);
+    assert.strictEqual(child.killed, true);
+    assert.strictEqual(t.relay.parallelFixes.has('fx-9'), false);
+    assert.deepStrictEqual(t.read().tasks, [], 'the status file must not keep the revoked fix');
+  } finally { console.log = log; teardown(t.relay); }
+});
+
 test('time spent paused does not count against the absolute task deadline (#24535)', () => {
   const t = pauseTestRelay();
   const log = console.log; console.log = () => {};
