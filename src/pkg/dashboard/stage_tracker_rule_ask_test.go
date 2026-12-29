@@ -26,7 +26,7 @@ func wantWholeAsk(t *testing.T, name string, s StageTrackerSimple, why string) {
 	if !s.NeedsDecision || s.Approve == "" || s.NoDelegate || s.Stage != simpleStageReview || s.Fact != simpleFactPassed {
 		t.Errorf("%s: %+v, want Review, passed, with the pill, an approval and Let hive decide", name, s)
 	}
-	if !strings.Contains(s.wholeWhy(), why) || s.Why == simpleWhyDefault {
+	if !strings.Contains(s.wholeWhy(), why) || strings.HasPrefix(s.Why, simpleAskUnknown) {
 		t.Errorf("%s: why %q, want it to say %q", name, s.Why, why)
 	}
 	if s.Outcome == nil || s.Outcome.State != string(askpolicy.StateAsks) {

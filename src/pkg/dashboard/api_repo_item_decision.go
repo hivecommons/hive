@@ -535,6 +535,14 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 	gh := s.deps.GHClient
 	numStr := strconv.Itoa(number)
 
+	// Built from the same answer as the row (hivecommons/hive#27736).
+	if decision == repoItemDecisionApprove {
+		if why, refused := s.approveRefusal(repoFull, number, itemType); refused {
+			jsonError(w, why, http.StatusConflict)
+			return
+		}
+	}
+
 	// An approve or merge decision states a writer's open change request
 	// first and goes through only with an audited override reason (#20067).
 	if itemType == "pr" && repoItemDecisionGatesChangeRequests(decision) {
@@ -744,6 +752,8 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		s.handleRepoItemReleaseFiledForHelp(ctx, w, repoFull, number, itemType, user, comment, body.Issue)
 	case repoItemDecisionGiveBackToAgents:
 		s.handleRepoItemGiveBackToAgents(ctx, w, repoFull, number, itemType, user, comment)
+	case repoItemDecisionOwnerWillDo:
+		s.handleRepoItemOwnerWillDo(ctx, w, repoFull, number, itemType, user)
 	case repoItemDecisionReroute:
 		if itemType != "pr" {
 			jsonError(w, "reroute applies to pull requests", http.StatusBadRequest)
@@ -820,7 +830,7 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 		s.handlePullRequestMergeDecision(ctx, w, repoFull, number, user, s.dashboardActorFromRequest(r), decision, comment, strings.TrimSpace(body.Head))
 	default:
-		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, release-filed-for-help, give-back-to-agents, adopt, reroute, release-queue, re-author, allow-ci, merge-now or queue-merge", http.StatusBadRequest)
+		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, release-filed-for-help, give-back-to-agents, owner-will-do, adopt, reroute, release-queue, re-author, allow-ci, merge-now or queue-merge", http.StatusBadRequest)
 	}
 }
 

@@ -50,6 +50,11 @@ type fixPushFactsEntry struct {
 	// lent push (hivecommons/hive#25022).
 	headRef string
 	headSHA string
+	// mergeNeedsWorkflows: only a merge that brings in workflow files can
+	// finish the PR, which a lent key cannot push; read at mergeCheckedAt
+	// (readFixLentMerge).
+	mergeNeedsWorkflows bool
+	mergeCheckedAt      time.Time
 	// gone: merged, closed or deleted; nothing is denied on it.
 	gone bool
 	at   time.Time

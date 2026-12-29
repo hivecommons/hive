@@ -48,6 +48,7 @@
     .hive-confirm-scroll > .hive-dialog-check { margin-top: 0; }
     .hive-dialog-check input { accent-color: var(--accent); margin: 0; }
     .hive-dialog-buttons { display: flex; gap: 10px; justify-content: flex-end; }
+    .ham-plan-owner-steps { display: contents; }
     /* Export / link viewer (hiveExportViewer): the handed-over text sits in
        the dialog's own type and colour tokens, full width, read-only and
        selectable, so an OAuth URL reads as part of the dialog rather than a

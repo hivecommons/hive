@@ -111,6 +111,18 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 	}
 	switch {
 	case stageTrackerLikelyDoneIssue(it):
+		if it.verifyPending {
+			// A merged pull request to verify is not an ask: the verify-once
+			// kick has not made the issue's one verification yet (no agent
+			// claim postdates the covering merge), so the hive verifies it
+			// against the merged diff and the row asks nobody until the
+			// verified result closes or re-offers the issue
+			// (hivecommons/hive#27810).
+			return nil
+		}
+		if it.verifyUnchecked != "" {
+			return stuck(nextStepLikelyDone, stageTrackerUncheckedSince(it.verifyUnchecked))
+		}
 		return stuck(nextStepLikelyDone, "A merged pull request may have finished this")
 	case strings.HasPrefix(reason, "parked on a person") || stageTrackerHasLabel(it.Labels, stagelabels.IssueNeedsDecision.Label()):
 		return stuck(nextStepParked, "Parked until a person decides")
@@ -422,6 +434,11 @@ func stageTrackerApplyNextStep(it StageTrackerItem, out *StageTrackerSimple) {
 	out.NeedsDecision, out.Marker, out.Why, out.Approve, out.nextStep = true, "", step.Why, nextStepApprove(step.Kind), step
 	if d := it.DecisionNeeded; d != nil && strings.TrimSpace(d.Question) != "" && (step.Kind == nextStepParked || step.Kind == nextStepGate || nextStepKeepsVerifiedAsk(it, step.Kind)) {
 		out.Why = strings.TrimSpace(d.Question)
+	}
+	if it.nextStepAnswer == "" && step.Kind == nextStepBlocked && stageTrackerBlockedUndecidable(it) {
+		// The hive's only answer is known: it is blocked. The row says so and
+		// offers the owner's own moves in place of "Let hive decide".
+		out.Answer, out.Approve, out.Actions = step.Why, "", step.ownerActions()
 	}
 	if it.nextStepAnswer != "" {
 		if it.nextStepAnswer+"." == it.blockedWhy {

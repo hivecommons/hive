@@ -1,1 +1,0 @@
-- The dashboard theme guide's example now has every required colour, names the CSS generation step and describes the light-mode fallback correctly (#28051).
