@@ -129,6 +129,7 @@ var reasonMeanings = map[string]reasonMeaning{
 	"manual-merge-policy":                    {effect: effMergeKind, merge: MergeKindManualPolicy},
 	"breaking-change":                        {effect: effMergeKind, merge: MergeKindBreakingChange},
 	"human-merge-path":                       {effect: effMergeKind, merge: MergeKindHumanMergePath},
+	"adopters-file-decision":                 {effect: effMergeKind, merge: MergeKindAdoptersFile},
 	"human-merge-required":                   {effect: effMergeKind, merge: MergeKindHumanMergePath},
 	"contributor-lane:workflow-path":         {effect: effMergeKind, merge: MergeKindWorkflowFiles},
 	"workflow-permission":                    {effect: effMergeKind, merge: MergeKindWorkflowFiles},
