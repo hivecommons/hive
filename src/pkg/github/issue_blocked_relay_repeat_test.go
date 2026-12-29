@@ -160,7 +160,12 @@ func TestReconcileBlockedIssuesHiveVerdictCommentKeepsOutsideEvent(t *testing.T)
 		case r.Method == "GET" && r.URL.Path == "/repos/o/s/issues/7":
 			_, _ = io.WriteString(w, `{"number":7,"state":"open","pull_request":{}}`)
 		case r.Method == "GET" && r.URL.Path == "/repos/o/s/pulls/7":
-			_, _ = io.WriteString(w, `{"number":7,"state":"closed","merged":true}`)
+			// Open: only issue 97, whose hive comment is a new wait three
+			// hours later, reads the pull request, and that wait holds the
+			// block only while the pull request is open. A merged one would
+			// settle the new wait and lift the block — the marker's own
+			// promise — which is not what this scenario tells apart.
+			_, _ = io.WriteString(w, `{"number":7,"state":"open"}`)
 		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/comments"):
 			_ = json.NewEncoder(w).Encode(comments[r.URL.Path])
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
