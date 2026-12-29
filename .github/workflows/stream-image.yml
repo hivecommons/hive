@@ -19,8 +19,9 @@
 #                    Kustomize overlay references, so a merged fix rolls on the
 #                    next pod restart).
 # pull_request       builds only (no login, no push), same path filter. The
-#                    Dockerfile compiles the auth proxy and runs its tests, so
-#                    this is the CI gate for src/deploy/stream changes.
+#                    Dockerfile compiles the auth proxy and runs its tests, and
+#                    the Go test step below runs them natively, so this is the
+#                    CI gate for src/deploy/stream changes.
 # workflow_dispatch  builds AND pushes from whatever ref it is run on; the
 #                    moving tag is `<ref>-latest`.
 #
@@ -85,6 +86,21 @@ jobs:
           cd src/deploy/stream
           shellcheck -x entrypoint.sh stream-watchdog.sh healthcheck.sh public-safe-gate.sh test-stream-watchdog.sh
           bash test-stream-watchdog.sh
+
+      # The auth proxy's Go tests (#28103): the Dockerfile runs them inside the
+      # image build (a throwaway module), but a failure there surfaces as an
+      # opaque Docker build error. Run them natively with the v2-tests shard
+      # flags so this lane — the one path-filtered to src/deploy/stream —
+      # reports a failing assertion as a legible test failure.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache: false
+      - name: Auth proxy Go tests
+        run: |
+          set -euo pipefail
+          cd src
+          go test ./deploy/... -short -race -count=1
 
       - name: Resolve tags
         id: ref

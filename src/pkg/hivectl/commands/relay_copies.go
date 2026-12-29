@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -44,6 +45,23 @@ func (e *commandEnv) runRelayStartCount(cmd *cobra.Command, name, quotaReserve, 
 		return err
 	}
 	plan := hivectl.PlanRelayCopies(running, count)
+	// Say what happens to the copies that take no new work: neither a drain
+	// this command withdraws nor one it leaves alone is visible in the status
+	// lines alone (#28143).
+	for _, c := range running {
+		if !c.Leaving() {
+			continue
+		}
+		copyName := hivectl.RelayCopyName(display, c.Number)
+		switch {
+		case c.Status.DrainRequestedBy == hivectl.RelayDrainByStartCount && slices.Contains(plan.Resume, c.Number):
+			e.warn(cmd, "%s: put back to work; the drain an earlier --count asked for is withdrawn", copyName)
+		case slices.Contains(plan.Retire, c.Number):
+			// retireRelayCopy below reports what happens to it.
+		default:
+			e.warn(cmd, "%s: left drained, taking no new work; this count does not withdraw a drain it did not ask for ('hivectl relay resume %s' puts it back)", copyName, copyName)
+		}
+	}
 	changed := false
 	runErr := func() error {
 		for _, n := range plan.Resume {
@@ -94,7 +112,9 @@ func (e *commandEnv) runRelayStartCount(cmd *cobra.Command, name, quotaReserve, 
 	}
 	report := hivectl.RelayCopiesV1{Schema: hivectl.RelayCopiesSchemaV1, Name: display, Requested: count, Copies: []hivectl.RelayStatusV1{}}
 	for _, c := range after {
-		if !c.Leaving() {
+		// A copy a person or the launcher drained runs and counts towards the
+		// count; only a copy an earlier count drained is on its way out (#28143).
+		if !c.Leaving() || c.Status.DrainRequestedBy != hivectl.RelayDrainByStartCount {
 			report.Running++
 		}
 		report.Copies = append(report.Copies, c.Status)
@@ -125,11 +145,13 @@ func runningRelayCopies(ctx context.Context, store *hivectl.ProfileStore, set *h
 
 // retireRelayCopy tells copy n to take no more work, then stops it if it holds
 // no task. A busy copy is left to finish; the next `relay start --count` stops
-// it. It reports whether it changed anything.
+// it. The drain it asks for names the count as the asker, so a later start
+// resumes the copy, and it never takes a drain someone else asked for over
+// (#28143). It reports whether it changed anything.
 func (e *commandEnv) retireRelayCopy(ctx context.Context, cmd *cobra.Command, store *hivectl.ProfileStore, name, hive string, n int) (bool, error) {
 	copyName := hivectl.RelayCopyName(name, n)
 	instance := store.InstanceStore(copyName)
-	changed, err := relayInstanceDrain(ctx, instance)
+	changed, err := relayInstanceDrainCount(ctx, instance)
 	if errors.Is(err, hivectl.ErrRelayNotRunning) {
 		return false, nil
 	}

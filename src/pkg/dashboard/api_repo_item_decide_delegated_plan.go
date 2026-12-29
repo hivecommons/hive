@@ -689,6 +689,16 @@ func delegatedPlanWordingWith(in delegatedecision.Input, d delegatedecision.Deci
 		// (hivecommons/hive#15722).
 		return "Have hive's fixer " + delegatedPlanInstruction(in, delegatedecision.Decision{}) + " on " + ref + "; no action needed from you.",
 			[]string{"Hive records that instruction on " + ref + " for its fixer — the hive owns this branch now, not the contributor.", "The fixer pushes; the row updates when the swarm re-reviews."}
+	case d.Verdict == delegatedecision.VerdictDirection && d.Rule == delegatedecision.RuleTrustedAuthorChangeRequest:
+		// Rule 3 (hivecommons/hive#27736): the asker and the person a note
+		// would go to are never the same person. A change request on a
+		// trusted author's own pull request is posted by the hive itself,
+		// never addressed to its author — the owner reading this dialog.
+		return "Post the change request itself on " + ref + " — " + delegatedPlanPlain(d.Text) + ".",
+			[]string{
+				"Hive posts the change request on " + ref + " and records the direction for the author's own agent to carry; nobody is asked to approve a note to themselves.",
+				"If nothing carries it, the takeover clock takes the work over.",
+			}
 	case d.Verdict == delegatedecision.VerdictDirection:
 		return "Send " + ref + " back to its author with one instruction: " + delegatedPlanInstruction(in, d) + ".",
 			[]string{"Hive posts that instruction on " + ref + ".", "The author pushes a fix; the row updates when it lands."}

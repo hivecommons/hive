@@ -319,6 +319,50 @@ fi
 kill "$ci_stub_pid" 2>/dev/null || true
 wait "$ci_stub_pid" 2>/dev/null || true
 
+# ── 8b. a slow writer cannot turn a cached lane into a second read ──────────
+# Bash writes a multi-line printf one line per write(). A reader that stops at
+# the first match (grep -q) can leave before the last write, which then dies on
+# SIGPIPE, and pipefail reports the match as a miss. Slow each line down so the
+# race happens every time.
+ci_dir3="$tmp/ci-lane-3"
+mkdir -p "$ci_dir3"
+: >"$ci_dir3/paths"
+: >"$ci_dir3/port"
+python3 -I "$ci_dir/stub.py" "$ci_dir3/port" "$ci_dir3/paths" &
+ci_stub3b_pid=$!
+pids+=("$ci_stub3b_pid")
+for _ in $(seq 1 50); do [[ -s "$ci_dir3/port" ]] && break; sleep 0.1; done
+(
+  printf() {
+    if [[ "$1" == '%s\n' && $# -eq 2 && "$2" == *$'\n'* ]]; then
+      local line
+      while IFS= read -r line; do
+        builtin printf '%s\n' "$line" || return
+        sleep 0.2
+      done <<<"$2"
+    else
+      builtin printf "$@"
+    fi
+  }
+  export -f printf
+  HIVE_URL="http://127.0.0.1:$(cat "$ci_dir3/port")" HIVE_CLANKER_TOKEN=test-token \
+    HIVE_CLANKER_LANE_WORKER="$lane_stub" "$LAUNCHER" --role ci-maintainer --count 2 >/dev/null 2>&1
+) || true
+for instance in ci-maintainer-1 ci-maintainer-2; do
+  if wait_for "$(lane_record "$instance")"; then
+    pids+=("$(cat "$(lane_record "$instance")")")
+  fi
+done
+reads="$(grep -c '^GET /api/contribute/role-work?role=ci-maintainer' "$ci_dir3/paths" || true)"
+if [[ "$reads" == "1" ]]; then
+  ok "a slow writer does not repeat the lane read"
+else
+  bad "a slow writer repeated the lane read: $reads reads, want 1"
+fi
+"$LAUNCHER" --stop --role ci-maintainer --count 2 >/dev/null 2>&1
+kill "$ci_stub3b_pid" 2>/dev/null || true
+wait "$ci_stub3b_pid" 2>/dev/null || true
+
 # ── 9. a lane the hive cannot name keeps the relay fallback ────────────────
 # The lane read is best-effort: an unreachable hive (or no token) must not
 # block a start, and the role then runs the relay exactly as before.

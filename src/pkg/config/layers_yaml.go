@@ -1,7 +1,8 @@
 package config
 
 import (
-	"log"
+	"fmt"
+	"log/slog"
 
 	"gopkg.in/yaml.v3"
 )
@@ -79,8 +80,8 @@ func MergeLayersWithFallback(seedYAML, overlayYAML, lastGoodYAML []byte) (*Confi
 		return cfg, prov, nil
 	}
 
-	log.Printf("WARNING: dashboard overlay rejected (%s) — recovering from the last-good "+
-		"config instead of the sparse ConfigMap seed", prov.OverlayRejectReason)
+	slog.Default().Warn(fmt.Sprintf("WARNING: dashboard overlay rejected (%s) — recovering from the last-good "+
+		"config instead of the sparse ConfigMap seed", prov.OverlayRejectReason))
 
 	keys := seedKeys{isPublicPresent: seedHasIsPublic(seedYAML)}
 	var seed Config

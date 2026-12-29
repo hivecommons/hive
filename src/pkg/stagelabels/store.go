@@ -78,8 +78,8 @@ type Record struct {
 	// StallAction "needs-human" park asked about, as the dashboard's
 	// clankerLaneOutcome* value the park recorded with itself. The settled
 	// lift reads it to tell a finding a new green head answers (no work
-	// needed, unmoved, not writable) from one only a person can (superseded,
-	// blocked). Empty on every other fallback and on records written before
+	// needed, unmoved, not writable, blocked on red checks alone) from one
+	// only a person can (superseded, blocked). Empty on every other fallback and on records written before
 	// the field existed.
 	StallOutcome string `json:"stall_outcome,omitempty"`
 	// StallActionsByReason maps every reason class that has already spent
@@ -96,9 +96,9 @@ type Record struct {
 	// stage-label pass stages the issue; the dashboard ages the row from
 	// StageSinceAt so "since" restarts at the lift, not at issue creation.
 	UnblockedAt time.Time `json:"unblocked_at,omitempty"`
-	// BlockerClosedAt is when the newest closed blocker of this issue closed
-	// (NoteBlockerClosed, hivecommons/hive#26805). It outlives the stage
-	// like UnblockedAt.
+	// BlockerClosedAt is when a block here was last answered: a blocker closed
+	// (hivecommons/hive#26805), a recheck-after date passed or the hive took a
+	// step (NoteBlockerClosed). It outlives the stage like UnblockedAt.
 	BlockerClosedAt time.Time `json:"blocker_closed_at,omitempty"`
 	// Author is the item's author login, lower-cased, as the lane saw it
 	// (hivecommons/hive#12502). It lets the dashboard answer "which of this
