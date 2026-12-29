@@ -55,6 +55,7 @@ func (s *Server) registerClaimsRoutes() {
 	s.mux.HandleFunc("GET /api/claims/{owner}/{repo}/{number}", s.handleClaimGet)
 	s.mux.HandleFunc("POST /api/claims/{owner}/{repo}/{number}", s.handleClaimCreate)
 	s.mux.HandleFunc("DELETE /api/claims/{owner}/{repo}/{number}", s.handleClaimRelease)
+	s.registerPRAuthorRoutes() // same caller identity rules
 }
 
 // InstallClaimHooks wires the ledger's takeover hook to the relay yank so a

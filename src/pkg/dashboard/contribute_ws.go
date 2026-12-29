@@ -3054,11 +3054,10 @@ func (h *ContributeWSHub) closeAdvisoryForMergedPR(prTitle string, prMergedAt ti
 const prAttributionReconcileTimeout = 90 * time.Second
 
 // reconcilePRAttribution reconciles the attribution trailer on a verified PR
-// reported by a contributor relay (kubestellar/hive#4083). It uses the hub's own
-// record of the connection (cliBackend, model, reasoningEffort) rather than
-// self-reported metadata.
-func (h *ContributeWSHub) reconcilePRAttribution(prURL string, contributor *ContributorConnection) {
-	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil || contributor == nil {
+// reported by a contributor relay (kubestellar/hive#4083). meta is the hub's own
+// record of the connection (relayRunMeta).
+func (h *ContributeWSHub) reconcilePRAttribution(prURL string, meta ghpkg.InvocationMeta, username string) {
+	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
 		return
 	}
 	ctx := h.server.deps.Ctx
@@ -3071,26 +3070,6 @@ func (h *ContributeWSHub) reconcilePRAttribution(prURL string, contributor *Cont
 	// for as long as the hub runs.
 	ctx, cancel := context.WithTimeout(ctx, prAttributionReconcileTimeout)
 	defer cancel()
-	contributor.mu.Lock()
-	meta := ghpkg.InvocationMeta{
-		Agent:         contributor.role,
-		Backend:       contributor.cliBackend,
-		Model:         ghpkg.RequestedModel(contributor.cliBackend, contributor.model),
-		Effort:        contributor.reasoningEffort,
-		FusionTier:    contributor.fusionTier,
-		AdvisorModel:  contributor.advisorModel,
-		AdvisorEffort: contributor.advisorEffort,
-	}
-	if contributor.capabilities != nil && contributor.capabilities.AgentCLIVersion != "" {
-		meta.Tool = contributor.cliBackend
-		meta.ToolVersion = contributor.capabilities.AgentCLIVersion
-	}
-	username := ""
-	if contributor.profile != nil {
-		username = contributor.profile.GitHubUsername
-	}
-	contributor.mu.Unlock()
-
 	if err := h.server.deps.GHClient.ReconcilePRAttribution(ctx, prURL, meta); err != nil {
 		h.logger.Warn("[contribute-ws] PR attribution reconciliation failed",
 			"pr_url", prURL,
@@ -6888,10 +6867,16 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 						taskCopy := *completedTask
 						linkTask = &taskCopy
 					}
-					go func(prURL, username string, contributor *ContributorConnection) {
-						h.reconcilePRAttribution(prURL, contributor)
+					// Who wrote the PR goes to the audit log first, whatever
+					// happens to the description edit (hivecommons/hive#28260).
+					runMeta, runUser := relayRunMeta(s.contributor)
+					openedByRun := h.recordRelayPRAuthor(msg.PRURL, prDetail.CreatedAt, runStart, runMeta, runUser)
+					go func(prURL, username string) {
+						if openedByRun {
+							h.reconcilePRAttribution(prURL, runMeta, username)
+						}
 						h.linkReportedPRToIssue(linkTask, prURL, username)
-					}(msg.PRURL, s.contributor.profile.GitHubUsername, s.contributor)
+					}(msg.PRURL, runUser)
 					// Draft-first (hivecommons/hive#22937): the verified
 					// completion is the contributor's "done", so a draft PR
 					// on a draft_first repo is marked ready for review now.

@@ -567,7 +567,7 @@ func TestForgeRelayAuditsPushedBranch(t *testing.T) {
 	req.ForceWithLease = true
 	writeRelayRequest(t, h.relay.pushDir, "a.json", req)
 	h.relay.scanOnce(context.Background())
-	want := github.AgentBranchPushedAuditRecord("worker", "widgets", "fix-1", forgePushTestSHA, true)
+	want := github.AgentBranchPushedAuditRecord(github.InvocationMeta{Agent: "worker"}, "widgets", "fix-1", forgePushTestSHA, true)
 	if len(h.audits) != 1 || h.audits[0] != want {
 		t.Fatalf("audits = %+v, want [%+v]", h.audits, want)
 	}

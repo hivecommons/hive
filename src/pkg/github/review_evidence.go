@@ -444,7 +444,7 @@ func (c *Client) newReviewEvidenceBundle(repo string, number int, head string, p
 		ID:               evidence.BundleID(repo, number, head),
 		Repo:             repo,
 		Number:           number,
-		Author:           stampEvidenceIssueFix(evidenceAuthor(repo, number, pr.GetUser()), pr, repo),
+		Author:           stampEvidenceIssueFix(c.evidenceAuthorForPR(repo, number, pr), pr, repo),
 		BaseSHA:          pr.GetBase().GetSHA(),
 		HeadSHA:          head,
 		PreviousBundleID: previousReviewEvidenceID(filepath.Dir(path), head),
@@ -960,6 +960,43 @@ func evidenceAuthor(repo string, number int, user *gh.User) evidence.Author {
 	default:
 		return evidence.Author{Login: login, Kind: evidence.AuthorHuman}
 	}
+}
+
+// evidenceAuthorForPR is evidenceAuthor plus what the audit log knows about a
+// PR the hive did not open itself (hivecommons/hive#28260): a contributor
+// relay's run is an agent author with its backend and model. When a person
+// who also works for the hive opened the PR and nothing says which model, if
+// any, wrote it, the model is "unknown", so the PR is not counted as a
+// person's own work.
+func (c *Client) evidenceAuthorForPR(repo string, number int, pr *gh.PullRequest) evidence.Author {
+	a := evidenceAuthor(repo, number, pr.GetUser())
+	if a.Kind == evidence.AuthorAgent {
+		return a
+	}
+	rec := OpenPRAuthorLookup("").Author(repo, number, pr.GetCreatedAt().Time)
+	if rec.Known {
+		return PRAuthorEvidence(a.Login, rec.Meta)
+	}
+	if a.Kind == evidence.AuthorHuman && (len(rec.Refuted) > 0 || c.registeredContributorLookup()(a.Login)) {
+		a.Model = prAuthorUnknownModel
+	}
+	return a
+}
+
+// PRAuthorEvidence is the bundle author for a PR whose record names a run the
+// hive did not host. Its runtime stays empty: the role a relay reports can
+// share a name with an in-pod agent, whose sandbox is not the relay's.
+func PRAuthorEvidence(login string, m InvocationMeta) evidence.Author {
+	agent := m.Agent
+	if agent == "" {
+		agent = prAuthorDefaultWorker
+	}
+	model := m.Model
+	if model == "" {
+		model = prAuthorUnknownModel
+	}
+	return evidence.Author{Login: login, Kind: evidence.AuthorAgent, Agent: agent, Backend: m.Backend, Model: model,
+		OrchestratorPlanner: m.OrchestratorPlannerModel, OrchestratorExecutor: m.OrchestratorExecutorModel}
 }
 
 // evidenceVerdict maps a recorded perspective report onto the bundle schema.
