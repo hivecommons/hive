@@ -135,6 +135,15 @@ func TestMergeTrainRefreshedSeatEndsOnPushRedReviewOrTimeout(t *testing.T) {
 		{"review owed on the refresh", func(c *Engine, _ *mergeTrainAPI, _ []*gh.PullRequest, _ *time.Time) {
 			c.noteMergeTrainOutcome("self", "acme", "widget", 31, "sha31b", prstage.ContributorLaneReasonNoVerdict)
 		}, mergeTrainEjectVerdictOwed},
+		{"swarm verdict missing on the refresh", func(c *Engine, _ *mergeTrainAPI, _ []*gh.PullRequest, _ *time.Time) {
+			c.noteMergeTrainOutcome("self", "acme", "widget", 31, "sha31b", autoMergeReasonReviewGatePrefix+ReviewGateOutcomeNoBundle)
+		}, mergeTrainEjectVerdictOwed},
+		{"swarm verdict incomplete on the refresh", func(c *Engine, _ *mergeTrainAPI, _ []*gh.PullRequest, _ *time.Time) {
+			c.noteMergeTrainOutcome("self", "acme", "widget", 31, "sha31b", autoMergeReasonReviewGatePrefix+ReviewGateOutcomeAwaiting)
+		}, mergeTrainEjectVerdictOwed},
+		{"the reviewer asks a person on the refresh", func(c *Engine, _ *mergeTrainAPI, _ []*gh.PullRequest, _ *time.Time) {
+			c.noteMergeTrainOutcome("self", "acme", "widget", 31, "sha31b", autoMergeReasonReviewGatePrefix+ReviewGateOutcomeRequiresHuman)
+		}, mergeTrainEjectHumanMerge},
 		{"CI outlasts the window", func(c *Engine, _ *mergeTrainAPI, _ []*gh.PullRequest, now *time.Time) {
 			c.noteMergeTrainOutcome("self", "acme", "widget", 31, "sha31b", "check-pending")
 			*now = now.Add(mergeTrainRefreshSeatWindow)
