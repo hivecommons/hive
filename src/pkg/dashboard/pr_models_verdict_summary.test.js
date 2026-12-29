@@ -22,7 +22,7 @@ const src = [
   'const formatFixTime = m => m + "m";',
   'const govPRModelsData = null, govPRModelsColumnSort = {}, govPRModelsFailures = "model", govPRModelsSort = "effectiveness", govPRModelsEffortSource = "all", govPRModelsRankOrder = "raw";',
   'const governorPRModelsDataCurrent = () => false, isSectionCollapsed = () => false;',
-  'const governorPRModelsSplitEffortButton = () => "", governorPRModelsAppliedSample = () => ({}), governorPRModelsHiveCostNote = () => "", dashboardSectionHelpMark = () => "";',
+  'const governorPRModelsSplitEffortButton = () => "", governorPRModelsAppliedSample = () => ({}), governorPRModelsHiveCostNote = () => "", dashboardSectionHelpMark = () => "", settingHelpMark = (page, anchor) => `[mark ${page}#${anchor}]`, DASHBOARD_HELP_CLICK_LINE = "";',
   pick(/    \/\/ PRs by model verdict summary \(#22628\)[\s\S]*?function governorPRModelsSummaryCounts\(\) \{[\s\S]*?\n    \}\n/, 'verdict summary'),
   pick(/    function renderGovernorPRModelsTile\(\) \{[\s\S]*?\n    \}\n/, 'PRs by model card'),
 ].join('\n');
@@ -54,13 +54,14 @@ test('summary is the default view and groups rows best first', () => {
   assert.strictEqual(lifted.counts(), '1 good · 1 poor · 1 not enough data');
 });
 
-test('the PRs by model header shows the pooled baseline and the verdict rule', () => {
+test('the PRs by model header shows the pooled baseline with a short tooltip and a help mark', () => {
   const rule = 'Compare with this hive’s baseline for the row’s repos.';
   lifted.set({ ...summary, baseline_scope: 'repo', rule });
   const out = lifted.card();
   const [header, body] = out.split('<div class="section-body');
   assert.match(header, /PRS BY MODEL/);
-  assert.ok(header.includes(`title="${lifted.escapeHtml(rule)}">Baseline: first pass 68% · effectiveness 0.151 (comparisons per repo)</span>`));
+  assert.ok(header.includes('>Baseline: first pass 68% · effectiveness 0.151 (comparisons per repo)</span>[mark model-rankings#the-baseline-line]'));
+  assert.ok(!header.includes(lifted.escapeHtml(rule)), 'the full verdict rule is not a tooltip');
   assert.match(body, /gov-pr-verdict-group/);
   assert.doesNotMatch(body, /Baseline:/);
 });
