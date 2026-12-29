@@ -147,7 +147,7 @@ func TestConsumeSSE_IdleWatchdogReconnects(t *testing.T) {
 	defer ts.Close()
 
 	s := NewService(&recordingBackend{}, Config{DashboardURL: ts.URL}, discardLogger())
-	s.sseIdleTimeout = 50 * time.Millisecond
+	s.sseIdleTimeout = time.Second
 
 	done := make(chan error, 1)
 	var connected bool
