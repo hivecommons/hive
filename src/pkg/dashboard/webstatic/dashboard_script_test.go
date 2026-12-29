@@ -375,7 +375,7 @@ func TestDashboardScriptFailureBootstrap(t *testing.T) {
 	    removeEventListener(type, fn, capture) { assert.equal(capture, true); assert.equal(on[type], fn); delete on[type]; }
 	  });
 	  const root = byId['hive-dashboard-root'] = element('main');
-	  const bar = byId['oc-topbar'] = element('header');
+	  const animation = byId['oc-navbar-upgrade'] = Object.assign(element('button'), {hidden: true, title: ''});
 	  const main = byId['hive-dashboard-main-script'] = {id: 'hive-dashboard-main-script', src: 'https://hive.example/assets/dashboard-main.' + build + '.js'};
 	  const window = Object.assign(listen(onWindow), {location: {reload() { t.reloads++; }}});
 	  const document = Object.assign(listen(onDocument), {getElementById: id => byId[id] || null, createElement: element, body: element('body')});
@@ -392,13 +392,14 @@ func TestDashboardScriptFailureBootstrap(t *testing.T) {
 	      getItem(k) { if (t.noStore) throw new Error('denied'); return t.store[k] ?? null; },
 	      setItem(k, v) { if (t.noStore) throw new Error('denied'); t.store[k] = String(v); },
 	      removeItem(k) { delete t.store[k]; }}});
-	  return {root, bar, timers, window, onWindow, onDocument,
+	  return {root, animation, timers, window, onWindow, onDocument,
 	    // The browser: an element's error event reaches window, its load event
 	    // only document. An uncaught error is dispatched on window.
 	    missing() { onWindow.error({target: main}); },
 	    throws(src) { if (onWindow.error) onWindow.error({target: window, filename: src || main.src}); },
 	    loaded() { if (onDocument.load) onDocument.load({target: main}); },
-	    line: () => (byId['hive-reconnect'] || {}).textContent || '',
+	    // The upgrade animation in the top bar: its hover text while it runs.
+	    shows: () => (animation.hidden ? '' : animation.title),
 	    block: () => byId['hive-dashboard-load-error'],
 	    async turn() { const timer = timers.shift(); t.now += timer.ms; timer.fn(); await settle(); return timer.ms; }};
 	}
@@ -409,22 +410,21 @@ func TestDashboardScriptFailureBootstrap(t *testing.T) {
 	  p.loaded();
 	  p.throws();
 	  assert.equal(p.block(), undefined, 'an error in a working dashboard must not replace it');
-	  assert.equal(p.line(), '');
+	  assert.equal(p.shows(), '');
 	  assert.deepEqual(p.root.attrs, {});
 	  assert.deepEqual([Object.keys(p.onWindow), Object.keys(p.onDocument)], [[], []], 'both listeners are gone once the script has loaded');
 
 	  // Loading during a 503 window, then a rollout with two builds.
 	  t = tab(); p = load(t);
 	  p.throws('https://hive.example/other.js');
-	  assert.equal(p.line(), '', 'an unrelated script does not matter');
+	  assert.equal(p.shows(), '', 'an unrelated script does not matter');
 	  p.missing();
-	  assert.equal(p.line(), 'Hive is restarting, reconnecting… (attempt 1)');
-	  assert.equal(p.bar.children.length, 1, 'the line is in the header');
+	  assert.equal(p.shows(), 'Hive is restarting, reconnecting (attempt 1)');
 	  assert.ok('inert' in p.root.attrs && !p.root.hidden, 'the page stays, and cannot be used');
 	  const waits = [];
 	  for (let i = 0; i < 6; i++) waits.push(await p.turn());
 	  assert.deepEqual(waits, [1000, 2000, 4000, 8000, 15000, 15000]);
-	  assert.equal(p.line(), 'Hive is restarting, reconnecting… (attempt 6)');
+	  assert.equal(p.shows(), 'Hive is restarting, reconnecting (attempt 6)');
 	  t.asked.length = 0; t.pods = [older, newer];
 	  await p.turn();
 	  assert.deepEqual(t.asked, ['/', '/assets/dashboard-main.old.js']);

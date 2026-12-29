@@ -20,9 +20,9 @@ const (
 //
 // It acts only when the main script does not load, as in a restart or a rollout
 // where the pod asked for the script does not answer or has another build (the
-// script URL is the hash of its bytes). The shell stays on screen, the header
-// says the hive is restarting, and the page asks until one address serves both
-// a page and the script that page names. Then it reloads. The block with the
+// script URL is the hash of its bytes). The shell stays on screen, the
+// upgrade animation in the top bar runs, and the page asks until one address
+// serves both a page and the script that page names. Then it reloads. The block with the
 // button is for a failure that lasts longer than giveUpMs, or a script that
 // threw twice while loading. State is kept across the reloads of one failure,
 // at most maxReloads of them, and forgotten once the script has loaded.
@@ -31,27 +31,20 @@ const (
 // on window kept onError armed for the life of the page, and any later error in
 // a working dashboard replaced it with the block (hivecommons/hive#28278).
 //
-// hiveReconnectLine and hiveServedScript are also used by the main script while
-// the page runs (js/sse-bootstrap.js, js/version.js).
+// hiveServedScript is also used by the main script while the page runs
+// (js/version.js).
 const dashboardScriptBootstrap = `<script>
 (function () {
   var scriptID = 'hive-dashboard-main-script', key = 'hive-load-state';
   var giveUpMs = 300000, maxReloads = 10, maxWaitMs = 15000, askLimitMs = 10000;
-  function shown(el) { return !!el && el.getClientRects().length > 0; }
-  // The one small line in the header; 0 takes it away.
-  window.hiveReconnectLine = function (attempt) {
-    var line = document.getElementById('hive-reconnect');
-    if (!attempt) { if (line) line.remove(); return; }
-    if (!line) {
-      line = document.createElement('span');
-      line.id = 'hive-reconnect';
-      line.className = 'nav-chip hive-reconnect';
-      line.setAttribute('role', 'status');
-      var bar = document.getElementById('oc-topbar');
-      (shown(bar) ? bar : document.body).appendChild(line);
-    }
-    line.textContent = 'Hive is restarting, reconnecting… (attempt ' + attempt + ')';
-  };
+  // The upgrade animation in the top bar. Its picture for a restart is in the
+  // page (html/topbar.html), since nothing can draw it before the script runs.
+  function animate(attempt) {
+    var el = document.getElementById('oc-navbar-upgrade');
+    if (!el) return;
+    el.hidden = false;
+    el.title = 'Hive is restarting, reconnecting (attempt ' + attempt + ')';
+  }
   // Resolves to the script of the page served now, once that script is served
   // too; rejects while the two are not there together.
   window.hiveServedScript = function () {
@@ -122,7 +115,7 @@ const dashboardScriptBootstrap = `<script>
     if (threw) block();
     function retry(wait) {
       setTimeout(function () {
-        window.hiveReconnectLine(++state.asked);
+        animate(++state.asked);
         if (Date.now() - state.since > giveUpMs) block();
         window.hiveServedScript().then(function (path) {
           if (state.reloads >= maxReloads || (threw && script.src.slice(-path.length) === path)) { block(); throw path; }
@@ -132,7 +125,7 @@ const dashboardScriptBootstrap = `<script>
         }).catch(function () { retry(Math.min(wait * 2, maxWaitMs)); });
       }, wait);
     }
-    window.hiveReconnectLine(state.asked + 1);
+    animate(state.asked + 1);
     retry(Math.min(1000 * Math.pow(2, state.reloads), maxWaitMs));
   }
   window.addEventListener('error', onError, true);
