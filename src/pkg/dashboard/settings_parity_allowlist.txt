@@ -233,6 +233,7 @@ auto_merge.decision_gate.paths[] # credential-path PRs wait for a person's decis
 auto_merge.decision_gate.sentinel # sentinel-flagged PRs wait for a person's decision; yaml-only
 auto_merge.fork_prs.ok_to_test.app_own # the App's own fork PRs get ok-to-test too (#24266); yaml-only
 auto_merge.ci_rerun.before_asking # the hive takes a step it may take itself instead of asking the owner; on by default, set in hive.yaml, PUT /api/config/auto-merge (ci_rerun_before_asking) or the admin MCP; Settings toggle pending
+auto_merge.ci_rerun.request_workflow # the hive asks the repository's ci-rerun-request.yml workflow for a CI re-run its App is refused; on by default, set in hive.yaml, PUT /api/config/auto-merge (ci_rerun_request_workflow) or the admin MCP, no Settings control yet (#27894)
 auto_merge.branch_updates.max_per_repo_per_sweep # branch updates per lane, repository and sweep (#26219); yaml-only
 auto_merge.merge_train.front_green_within # how long a merge-train front may hold the refresh slot without merging (#26258); yaml-only
 auto_merge.merge_train.front_max_passes # unrelated pull requests that may merge past a green merge-train front in a row (#26258); yaml-only
@@ -842,7 +843,6 @@ forgestate.freshness_bound_s # yaml-only until readers migrate (#13373)
 forgestate.reconcile_interval_s # yaml-only until readers migrate (#13373)
 forgestate.search_budget # yaml-only until readers migrate (#13373)
 scanner.skip_issues_with_open_pr # open-PR dispatch guard (#14799); yaml-only
-scanner.act_on_dedupe_findings # dedupe-action sweep opt-in (#26376); yaml-only
 search.enabled # portfolio search indexer (#14635); yaml-only
 search.health.security_doc_max_age # repo health score (#14638); yaml-only
 search.health.stale_after # repo health score (#14638); yaml-only

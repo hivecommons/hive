@@ -242,9 +242,19 @@ func Tracer(name string) trace.Tracer {
 // acceptable at component granularity — every call site in-tree uses the
 // returned handle).
 func StartSpan(ctx context.Context, name string, attrs ...attribute.KeyValue) (context.Context, trace.Span) {
+	return startSpan(ctx, name, trace.SpanKindInternal, attrs)
+}
+
+// StartServerSpan is StartSpan for the span that covers one inbound request:
+// the span's kind is server, so trace backends list it as a service entry point.
+func StartServerSpan(ctx context.Context, name string, attrs ...attribute.KeyValue) (context.Context, trace.Span) {
+	return startSpan(ctx, name, trace.SpanKindServer, attrs)
+}
+
+func startSpan(ctx context.Context, name string, kind trace.SpanKind, attrs []attribute.KeyValue) (context.Context, trace.Span) {
 	component := SpanComponent(name)
 	attrs = append(attrs, attribute.String(AttrHiveComponent, component))
-	ctx, span := Tracer(instrumentationName).Start(ctx, name, trace.WithAttributes(attrs...))
+	ctx, span := Tracer(instrumentationName).Start(ctx, name, trace.WithSpanKind(kind), trace.WithAttributes(attrs...))
 	recordReachStart(component)
 	return ctx, &reachSpan{Span: span, component: component}
 }

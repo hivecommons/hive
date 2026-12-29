@@ -57,6 +57,7 @@ The new hover, verbatim (title line omitted):
 
 | Builder | Reaches | Before | After | Held by |
 |---|---|---:|---:|---|
+| `stageTrackerMenuCopyFirst` / `stageTrackerCopyByHand` (`tracker-row-copy.js`, [#28014](https://github.com/hivecommons/hive/issues/28014)) | first entry of every row menu; the dialog shown when the browser does not allow copying | — (filtered out of the server's list) | 2: *Copy link*, greyed with *No GitHub link* when there is none; toast *Link copied*; dialog *Link*, 14: *The browser did not allow copying. Select the text and copy it from here.* | `stage_tracker_row_copy.test.js` |
 | `stageTrackerDecisionPopHtml` (`tracker-actions.js`) | chip popover / chevron popover | question + blocker + N buttons + legend + meta + stage echo (≈ 384 on #15315) | question + 1 button + "More ⋯" + meta (≤ 40), Details collapsed | `TestStageTrackerDecisionPopoverContent` (≤ 40 visible words, no duplicate sentence, banned-jargon list, no `a.b.c` keys) |
 | `stageTrackerSayOnce` (new) | popover Details | — | — | same |
 | `stageTrackerStripItems` 090 chevron tip (`tracker-row-strip.js`) | chevron `title` / popover Details | word + reason + stage description + actor (≈ 70) | word + reason + actor (≈ 20) | `TestStageTrackerSentinelLane…` whyTip case |
