@@ -2515,6 +2515,8 @@ BASHRC
     # failure, such as a busy lock, keeps nft so the gate fails closed on it.
     # If nothing works the first installed binary is printed, so the gate
     # reports its real error. Prints nothing when none is installed.
+    # The matched text was observed on runsc release-20261228.0 with iptables
+    # 1.8.11 (#28117).
     hive_select_iptables() {
       _hive_sel_table="$1"
       shift

@@ -45,10 +45,12 @@ TR="$(command -v tr)"
 
 # run_case <label> <installed> <expected> <table> <family> [VAR=mode...]
 run_case() {
-  label="$1" installed="$2" expected="$3" table="$4" family="$5"
+  local label="$1" installed="$2" expected="$3" table="$4" family="$5"
+  local dir got b
   shift 5
   dir="$WORK/$label"
   mkdir -p "$dir"
+  # PATH holds only this directory, and the shim needs tr.
   ln -s "$TR" "$dir/tr"
   for b in $installed; do ln -s "$WORK/shim" "$dir/$b"; done
   : > "$dir/calls"
