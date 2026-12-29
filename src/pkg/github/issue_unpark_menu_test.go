@@ -52,6 +52,52 @@ func TestUnparkOptionLetterReadsBoldLetters(t *testing.T) {
 	}
 }
 
+// A list written as "(a)", "(b)", "(c)" is read (hivecommons/hive#27810):
+// forager#137's options were bold parenthesized letters on their own lines.
+func TestUnparkOptionLetterReadsParenthesisedLetters(t *testing.T) {
+	cases := map[string]string{
+		"**(a) Submit to Flathub by hand.**": "A",
+		"(b) The fallback the spike names:":  "B",
+		"- (c) A Flatpak repository.":        "C",
+		"**(A)** or the tap":                 "A",
+		"(d)cramped":                         "",
+		"(g) out of range":                   "",
+		"(a)":                                "",
+		"(1) numbered":                       "",
+		"plain prose (a) mid-line.":          "",
+		"Option (a): quoted":                 "",
+	}
+	for line, want := range cases {
+		if got := unparkOptionLetter(line); got != want {
+			t.Errorf("unparkOptionLetter(%q) = %q, want %q", line, got, want)
+		}
+	}
+	if got, want := unparkOptionSummary("**(a) Submit to Flathub by hand, later.**"), "Submit to Flathub by hand, later."; got != want {
+		t.Errorf("paren summary = %q, want %q", got, want)
+	}
+	if got, want := unparkOptionSummary("(b) The fallback the spike names: the tap."), "The fallback the spike names: the tap."; got != want {
+		t.Errorf("plain paren summary = %q, want %q", got, want)
+	}
+}
+
+// "Recommended: (c)" names the option by parenthesis
+// (hivecommons/hive#27810: a worker recommends the option it takes this
+// way); a bare lowercase word still never matches.
+func TestUnparkRecommendedOptionReadsParenthesisedLetter(t *testing.T) {
+	options := []string{"A", "B", "C"}
+	for text, want := range map[string]string{
+		"**Recommended: (c), a Flatpak repository hosted by hivecommons.**": "C",
+		"Recommended: (b), because it is smaller":                           "B",
+		"I recommend option A (and (a) too)":                                "A",
+		"Recommendation: (d) is not offered":                                "",
+		"I recommend a pause":                                               "",
+	} {
+		if got := unparkRecommendedOption(text, options); got != want {
+			t.Errorf("unparkRecommendedOption(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
 func TestUnparkMenuReadsOptionsFromHiveComment(t *testing.T) {
 	c := menuTestClient()
 	comments := []*gh.IssueComment{

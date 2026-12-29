@@ -104,12 +104,20 @@ removes it with the other parking labels. `needs-spec` (and its renamed
 labels) is never handled by these commands.
 
 The "What to reply" notice lists the lettered options (`Option A:`,
-`**A.** …`, or a list item such as `- A: …`) the issue body offers, or the
-newest Hive comment that lists them. A comment Hive posted to park the issue
-that lists options is a choice, not an owner step, so it never offers
-`/hive done`. Lane policies ask every 045 park to name one option on a
-`Recommended: <letter>, because <reason>` line (`Recommended (owner confirms):`
-where governance rules forbid Hive choosing), which `/hive approve` accepts.
+`**A.** …`, a list item such as `- A: …`, or a parenthesized `(a)`) the issue
+body offers, or the newest Hive comment that lists them. A comment Hive
+posted to park the issue that lists options is a choice, not an owner step,
+so it never offers `/hive done`. Lane policies ask every 045 park to name one
+option on a `Recommended: <letter>, because <reason>` line
+(`Recommended (owner confirms):` where governance rules forbid Hive
+choosing), which `/hive approve` accepts; a `Recommended: (c)` that names a
+parenthesized option reads too. When neither the body nor Hive's own
+comments offer options, "Let hive decide" also reads the options a
+contributor worker's own comment offers (the `-- hive:` trailer or identity
+footer marks it), including a list written as `(a)`, `(b)`, `(c)` or named
+inline as "the options are (a), (b) and (c)" — its options carry no trust,
+so the decision names them by letter alone
+([#27810](https://github.com/hivecommons/hive/issues/27810)).
 Each option bullet ends with `: <summary>`, the rest of the option's first
 line with whitespace collapsed, HTML comments and `@mentions` removed, and cut
 to 160 characters with a trailing `…`. When the options came from a comment

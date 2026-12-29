@@ -92,6 +92,16 @@ type unparkMenu struct {
 	// recommended option's summary on a numbered park too, not only on a
 	// lettered one (hivecommons/hive#26502).
 	numberedOptionText map[string]string
+	// workerOptions are the labels ("A"…"F") of the options a contributor
+	// worker's own comment offers when neither the park text nor the numbered
+	// fallback has any (hivecommons/hive#27810) — the weakest source: agent
+	// prose under a person's login, never quoted into hive-authored text and
+	// named by label alone in a decision. workerRecommended is the option the
+	// worker's own recommendation names; workerOptionText its list-line
+	// summaries (an inline "(a), (b) and (c)" enumeration carries none).
+	workerOptions     []string
+	workerRecommended string
+	workerOptionText  map[string]string
 	// closedPRNote says the recommended option names a same-repo PR that is
 	// closed (hivecommons/hive#26502); "" when it names none or none is
 	// closed. Callers that can read PR state fill it in; the render
@@ -145,21 +155,29 @@ func (v *unparkLaterVoice) differsFrom(m unparkMenu) bool {
 
 // parkOptionLabels are the option labels the park text offers: the lettered
 // options when it lists any, else the numbered ones (the
-// IssueDecisionOptions fallback for parks without lettered options).
+// IssueDecisionOptions fallback for parks without lettered options), else a
+// contributor worker's own (the second fallback, hivecommons/hive#27810).
 func (m unparkMenu) parkOptionLabels() []string {
 	if len(m.options) > 0 {
 		return m.options
 	}
-	return m.numberedOptions
+	if len(m.numberedOptions) > 0 {
+		return m.numberedOptions
+	}
+	return m.workerOptions
 }
 
 // parkRecommended is the option label the park text recommends: the lettered
-// recommendation when it lists lettered options, else the numbered one.
+// recommendation when it lists lettered options, else the numbered one, else
+// the one a contributor worker's own recommendation names.
 func (m unparkMenu) parkRecommended() string {
 	if len(m.options) > 0 {
 		return m.recommended
 	}
-	return m.numberedRecommended
+	if len(m.numberedOptions) > 0 {
+		return m.numberedRecommended
+	}
+	return m.workerRecommended
 }
 
 // sameUnparkOptionLabels reports whether a and b list the same option labels.
@@ -400,6 +418,20 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 				// was read with the park, not after it, and only a comment
 				// past it is a later voice.
 				readAt = at
+			}
+		}
+		if len(m.numberedOptions) == 0 {
+			// The worker fallback (hivecommons/hive#27810): a contributor
+			// worker's own comment asked with options neither the body nor
+			// the hive's own text offers. It is not park text — the notice
+			// keeps quoting the park's own words — but its options are what
+			// the ask is about, so the later-voice comparison must not read
+			// comments read with them as coming after the ask.
+			if labels, texts, recommended, at := c.workerDecisionAsk(comments); labels != nil {
+				m.workerOptions, m.workerOptionText, m.workerRecommended = labels, texts, recommended
+				if at > readAt {
+					readAt = at
+				}
 			}
 		}
 	}
@@ -816,9 +848,17 @@ func unparkMentionsRecommendation(text string) bool {
 	return strings.Contains(strings.ToLower(text), "recommend")
 }
 
+// unparkRecommendationParenRE names a parenthesized lettered option on a
+// recommendation line: "Recommended: (c)", "**Recommended: (b)**". The
+// parenthesis makes the letter a reference to a listed option, so a
+// lowercase "(c)" reads where a bare lowercase word never would — a worker
+// writes "Recommended: (c)" (hivecommons/hive#27810).
+var unparkRecommendationParenRE = regexp.MustCompile(`(?i)\(([a-f])\)`)
+
 // unparkRecommendedOption returns the option letter named on the first line
-// of text that mentions a recommendation, e.g. "Recommendation: option A." or
-// "My recommendation is **B**". Only letters among options count.
+// of text that mentions a recommendation, e.g. "Recommendation: option A.",
+// "My recommendation is **B**" or "Recommended: (c)". Only letters among
+// options count.
 func unparkRecommendedOption(text string, options []string) string {
 	if len(options) == 0 {
 		return ""
@@ -834,6 +874,11 @@ func unparkRecommendedOption(text string, options []string) string {
 		for _, tok := range strings.FieldsFunc(line, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 			if offered[tok] {
 				return tok
+			}
+		}
+		for _, m := range unparkRecommendationParenRE.FindAllStringSubmatch(line, -1) {
+			if letter := strings.ToUpper(m[1]); offered[letter] {
+				return letter
 			}
 		}
 	}
@@ -951,6 +996,33 @@ func unparkPlainOptionAt(line string) string {
 		}
 	}
 	return ""
+}
+
+// unparkParenOptionAt reads a parenthesized lettered option at the start of
+// a line, after any list marker and bold markers: "(a) Submit to Flathub by
+// hand", "**(b) The fallback the spike names:**", "- (c) text" or "(A)
+// text". It returns the line from the letter on, or "" when the line is not
+// one. No list marker is required — the parenthesis names the letter the way
+// "Option A:" does — so a list written as "(a)", "(b)", "(c)" is read
+// (hivecommons/hive#27810); a letter followed by anything but ")" is not
+// one, and neither is a line whose "(x)" carries no text.
+func unparkParenOptionAt(line string) string {
+	s := strings.TrimLeft(strings.TrimSpace(line), "-*# \t")
+	s = strings.TrimPrefix(s, "**")
+	if len(s) < 4 || s[0] != '(' {
+		return ""
+	}
+	if upper := strings.ToUpper(s[1:2]); upper < "A" || upper > "F" {
+		return ""
+	}
+	if s[2] != ')' {
+		return ""
+	}
+	after := s[3:]
+	if after[0] != ' ' && after[0] != '\t' && !strings.HasPrefix(after, "**") {
+		return ""
+	}
+	return s[1:]
 }
 
 // ownerStepCommentBody tags a body that parks its issue with

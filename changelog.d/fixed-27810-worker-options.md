@@ -1,0 +1,1 @@
+- "Let hive decide" names the option a contributor worker's own comment offers, including lists written as "(a)", "(b)", "(c)" and a "Recommended: (c)" line: the option reader read only the issue body and Hive's own comments, so a worker's ask fell to the standing default and named no option (hivecommons/forager#137, #27810).

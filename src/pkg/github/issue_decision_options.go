@@ -6,6 +6,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 )
 
@@ -14,8 +15,9 @@ import (
 // lettered options the "What to reply" notice offers (the issue body, or the
 // newest hive comment that lists them), else a numbered list a cue line
 // introduces as alternatives ("Pick one:", "three competing delivery
-// mechanisms:"). recommended is the label the same text recommends, "" when
-// it names none. Fewer than two options reads as none.
+// mechanisms:"), else the options a contributor worker's own comment offers
+// (hivecommons/hive#27810). recommended is the label the same text
+// recommends, "" when it names none. Fewer than two options reads as none.
 func (c *Client) IssueDecisionOptions(issueBody string, issueAuthor *gh.User, comments []*gh.IssueComment) (options []delegatedecision.Option, recommended string) {
 	m := c.unparkMenuFor(issueBody, issueAuthor, comments)
 	// Options read from the body of an issue a non-hive account filed are
@@ -30,16 +32,115 @@ func (c *Client) IssueDecisionOptions(issueBody string, issueAuthor *gh.User, co
 	// No lettered options: the newest park text with a numbered option list
 	// wins, as for letters.
 	source, fromBody, _ := c.numberedParkSource(issueBody, comments)
-	if source == "" {
-		return nil, ""
+	if source != "" {
+		options = numberedDecisionOptions(source)
+		if fromBody && bodyUntrusted {
+			for i := range options {
+				options[i].Untrusted = true
+			}
+		}
+		return options, numberedRecommendedOption(source, options)
 	}
-	options = numberedDecisionOptions(source)
-	if fromBody && bodyUntrusted {
-		for i := range options {
-			options[i].Untrusted = true
+	// A contributor worker's own ask (hivecommons/hive#27810): its options
+	// are agent prose under a person's login, so they read as untrusted
+	// whoever filed the issue, and a decision names them by label alone.
+	if len(m.workerOptions) >= 2 {
+		options = make([]delegatedecision.Option, 0, len(m.workerOptions))
+		for _, l := range m.workerOptions {
+			options = append(options, delegatedecision.Option{Label: l, Summary: m.workerOptionText[l], Untrusted: true})
+		}
+		return options, m.workerRecommended
+	}
+	return nil, ""
+}
+
+// workerDecisionComment reports whether cm is a contributor worker's own
+// comment: written by an account that is not the hive's, carrying the
+// worker's attribution trailer or identity footer — the same markers
+// authorkind reads on a pull request body, so a person's hand-written
+// comment is never taken for a worker's (hivecommons/hive#27810).
+func (c *Client) workerDecisionComment(cm *gh.IssueComment) bool {
+	if cm == nil || c.isHiveAccount(cm.GetUser()) {
+		return false
+	}
+	if _, ok := ParseAttributionTrailer(cm.GetBody()); ok {
+		return true
+	}
+	return authorkind.HasIdentityFooter(cm.GetBody())
+}
+
+// workerDecisionAsk reads the ask a contributor worker stated in its own
+// comments (hivecommons/hive#27810, the forager#137 shape): the options of
+// the newest worker comment that offers any, the recommendation of the
+// newest one that states one (they may be different comments), and at the
+// index of the newest worker comment read, -1 when the worker asked
+// nothing, so the later-voice comparison does not count comments read with
+// the ask as coming after it. A worker's comment is not park text — the
+// notice keeps quoting the park's own words — and its options carry no
+// trust: they are agent prose under a person's login.
+func (c *Client) workerDecisionAsk(comments []*gh.IssueComment) (labels []string, texts map[string]string, recommended string, at int) {
+	at = -1
+	optionsSrc, recommendationSrc := "", ""
+	for i, cm := range comments {
+		if !c.workerDecisionComment(cm) {
+			continue
+		}
+		body := cm.GetBody()
+		if l, t := workerCommentOptions(body); len(l) >= 2 {
+			optionsSrc, labels, texts, at = body, l, t, i
+		}
+		if unparkMentionsRecommendation(body) {
+			recommendationSrc, at = body, i
 		}
 	}
-	return options, numberedRecommendedOption(source, options)
+	if optionsSrc == "" {
+		return nil, nil, "", -1
+	}
+	if recommendationSrc != "" {
+		recommended = unparkRecommendedOption(recommendationSrc, labels)
+	}
+	return labels, texts, recommended, at
+}
+
+// workerCommentOptions reads the options a worker's comment offers: the
+// lettered list lines unparkOptionLabels reads ("Option A:", "- **B.**",
+// "**(c) text"), else parenthesized letters enumerated inline on a line that
+// offers them (hivecommons/hive#27810). texts carries the one-line summaries
+// of list-line options; an inline enumeration names its options by reference
+// ("The options are (a), (b) and (c) in this comment") and carries none.
+func workerCommentOptions(body string) (labels []string, texts map[string]string) {
+	if labels = unparkOptionLabels(body); len(labels) >= 2 {
+		return labels, unparkOptionTexts(body)
+	}
+	return parenEnumeratedOptions(body), nil
+}
+
+// parenEnumOptionRE is one parenthesized letter in an inline option
+// enumeration: "(a)", "(B)".
+var parenEnumOptionRE = regexp.MustCompile(`\(([a-fA-F])\)`)
+
+// parenEnumeratedOptions reads parenthesized lettered options enumerated
+// inline on one line that offers them as alternatives: "The options are (a),
+// (b) and (c)", "pick one: (A) keep it, (B) drop it, or (C) defer it"
+// (hivecommons/hive#27810: a worker names its options this way). The cue is
+// numberedOptionCueRE's, and the letters must run (a), (b), (c) … in order;
+// fewer than two reads as none.
+func parenEnumeratedOptions(text string) []string {
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if !numberedOptionCueRE.MatchString(line) {
+			continue
+		}
+		var labels []string
+		for _, m := range parenEnumOptionRE.FindAllStringSubmatch(line, -1) {
+			if letter := strings.ToUpper(m[1]); letter == string(rune('A'+len(labels))) { // #nosec G115 -- len(labels) counts letters parsed from one line; the rune is only compared with the captured letter
+				labels = append(labels, letter)
+			}
+		}
+		if len(labels) >= 2 {
+			return labels
+		}
+	}
+	return nil
 }
 
 // numberedParkSource is the newest park text that offers numbered options —
