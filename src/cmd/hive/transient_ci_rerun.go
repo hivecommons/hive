@@ -103,10 +103,11 @@ func rerunTransientTriagedPRs(
 			continue
 		}
 		if !outcome.Settled {
-			if outcome.Skipped == github.RerunSkippedQueueSaturated {
+			if outcome.Skipped == github.RerunSkippedQueueSaturated || outcome.Skipped == github.RerunSkippedRequestRetry {
 				// Deferred, not abandoned: keep the fix loop off this head
-				// too, so a saturated runner queue does not turn a transient
-				// failure into a fix kick (hivecommons/hive#22615).
+				// too, so a saturated runner queue (hivecommons/hive#22615)
+				// or one failed request to the repository's re-run workflow
+				// does not turn a transient failure into a fix kick.
 				if reran == nil {
 					reran = map[string]bool{}
 				}
@@ -171,7 +172,16 @@ func rerunTransientTriagedPRs(
 			}
 			continue
 		}
-		store.RecordTransientRerun(o.Repo, o.Number, o.HeadSHA)
+		if outcome.Requested {
+			// Asked of the repository's own workflow, which may refuse or lose
+			// the request: the re-run stays owed until the checks have run
+			// again, and is asked for again on later passes.
+			if !store.RecordTransientRerunRequested(o.Repo, o.Number, o.HeadSHA) {
+				continue
+			}
+		} else {
+			store.RecordTransientRerun(o.Repo, o.Number, o.HeadSHA)
+		}
 		if logger != nil {
 			logger.Info("transient CI rerun: re-ran failed jobs instead of a fix kick",
 				"repo", o.Repo, "pr", o.Number, "head", o.HeadSHA, "runs", outcome.RunIDs)
