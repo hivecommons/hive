@@ -710,6 +710,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		activityPR.CIActivity = github.HeadCIActivity(activityPR.Repo, pr.HeadSHA, pr.CIActivity)
 		s.stageTrackerRelistStaleCI(activityPR, now)
 		it.CIActivity = stageTrackerCIActivity(activityPR, now)
+		stageTrackerSetMergeKinds(&it, pr, activityPR.CIActivity, liveLabels, status.HiveID, rec)
 		var bundle *evidence.Bundle
 		if evidenceVerifier != nil && pr.HeadSHA != "" {
 			bundle, _ = github.LoadVerifiedReviewEvidence(github.ReviewEvidencePath("", activityPR.Repo, pr.Number, pr.HeadSHA), *evidenceVerifier)

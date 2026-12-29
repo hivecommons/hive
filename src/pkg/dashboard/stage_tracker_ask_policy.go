@@ -466,7 +466,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		// filed under, the same way the shared-CI wait does.
 		f.SharedCIFixRef = stageTrackerSharedCIFixRef(it)
 	}
-	return f
+	return stageTrackerHeldKinds(it, f)
 }
 
 // stageTrackerSharedCIFixRef is the open `[shared-ci]` tracker the row's head

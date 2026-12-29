@@ -22,8 +22,20 @@ that a person is asked.
 The kinds the hive may not merge by itself are a fixed list: `workflow-files`,
 `tests-removed`, `manual-merge-policy`, `branch-protection`, `merge-method`,
 `auto-merge-off`, `breaking-change`, `policy`, `human-merge-path`,
-`forward-merge`, `adopters-file`, `level-gate`. The last three are named and
-not yet set by any lane (hivecommons/hive#27747).
+`forward-merge`, `adopters-file`, `level-gate`.
+
+The last three are stated from what holds the pull request back. None of them
+opens or closes a merge gate:
+
+- `forward-merge`: a same-repository forward-merge branch that only a
+  maintainer's merge commit can land, or whose sign-off check is red (no fix
+  lane may rewrite the commits it carries, so the red sign-off is not sent
+  back).
+- `adopters-file`: the self-satisfy lane left an ADOPTERS-file change to a
+  person on a repository where Tide gates the merge. The record covers that
+  head only, and the ask ends once both approval labels are on.
+- `level-gate`: the level gate's hold is the only hold on a head that is
+  otherwise ready. A head that is not ready stays held.
 
 A review that ends on a question for the owner (a policy call the author
 cannot answer: the reviewer's decision question) is the choice case on a pull
@@ -184,8 +196,18 @@ failure, not a question:
   button and no "Let hive decide", since the hive has no further step;
 - it is counted apart, on the health line and beside the "Your turn" count;
 - the owner is told once per item (a dashboard alert and the configured
-  notification), so it is never silent;
+  notification), so it is never silent; the `hive/stuck` label is the record
+  that he was told, so a restart does not tell him again;
 - the row's menu still lets the owner open it and act.
+
+News from outside the hive also ends it. In `enforce` mode the hive checks
+stuck items on the issue un-park sweep, and a person's comment, or a push to
+the pull request that is not the hive's own, made after the item got stuck
+takes off `hive/stuck` and the hive's park label, so the lanes pick the item
+up again (audit line `one_rule_stuck_lifted`). Nothing is lifted when a person
+applied `hive/stuck` or the park label, when a person has since given a `/hive`
+command (the command decides), or while a security flag or an unsettled
+supersession holds the pull request. A `hold` is never removed.
 
 ## On GitHub
 
@@ -195,7 +217,7 @@ failure, not a question:
 | `stage/045-needs-decision` | The record that an issue asks. |
 | `sentinel-alert` | The security check's flag. |
 | `needs-human` | No longer written by the hive as a question. A person may add it: it is that person's hold. The hive writes it only together with `hive/stuck`, as the signal that takes a stuck item out of the lanes. |
-| `hive/stuck` | The stuck state. Lifted together with the label that parks the item (an approval, a decision, the row's menu). |
+| `hive/stuck` | The stuck state. Lifted together with the label that parks the item (an approval, a decision, the row's menu), or by a push or a person's comment made since. |
 
 A label that parks an item on a person is written only through the park gate
 (`github.Client.ParkForPerson`). A write that did not go through it is dropped
