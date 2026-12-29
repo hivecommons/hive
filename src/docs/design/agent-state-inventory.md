@@ -157,7 +157,8 @@ Durable-by-design hub state that shares the same file (`s.mu` → `saveCh` →
 `saveLoop`, `server.go:3453`): the registry itself (row: none — see §3).
 Already-persisted leaf stores: `timeline` (`/data/saas/timeline/`), `journey`
 (`/data/saas/journey-state.json`), alert acks
-(`/data/saas/hub-alert-acks.json`), `revokedSessions` (PVC, audit F10 —
+(`/data/saas/hub-alert-acks.json`), `urlHealth` reachability results
+(`/data/saas/hub-url-health.json`), `revokedSessions` (PVC, audit F10 —
 in-memory-only would *un-revoke sessions* on a roll), hub banners
 (`/data/saas/hub-banners.json`), `reachHistory` (`/data/reach-history.json`),
 key generations (`/data/saas/hub-generations.json`).

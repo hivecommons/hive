@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -214,5 +215,66 @@ func TestLandingHidesUnreachableHiveAcrossHubRestart(t *testing.T) {
 	}
 	if got := hub.contributeLandingHives(); len(got) != 0 {
 		t.Errorf("hive still listed on /contribute after a failed probe before and after a hub restart: %+v", got)
+	}
+}
+
+func TestURLHealthPersistence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "saas", "hub-url-health.json")
+	fromDisk := func() *urlHealthState {
+		u := newURLHealthState()
+		u.path = path
+		return u
+	}
+
+	first := fromDisk()
+	if err := first.load(); err != nil {
+		t.Fatalf("load with no file: %v", err)
+	}
+	first.observe("down", urlProbeResult{Status: http.StatusServiceUnavailable})
+	first.observe("up", urlProbeResult{Status: http.StatusFound, Healthy: true})
+	first.criticalEvaluation("down", true)
+	if err := first.save(); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	second := fromDisk()
+	if err := second.load(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	failures, statuses := second.snapshot()
+	if len(failures) != 1 || failures["down"] != 1 {
+		t.Errorf("failures = %v, want only down=1", failures)
+	}
+	if statuses["down"] != http.StatusServiceUnavailable || statuses["up"] != http.StatusFound {
+		t.Errorf("statuses = %v, want down=503 up=302", statuses)
+	}
+	if got := second.criticalEvaluation("down", true); got != 1 {
+		t.Errorf("critical evaluations after a restart = %d, want 1 (not persisted)", got)
+	}
+
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := fromDisk().load(); err == nil {
+		t.Error("corrupt file loaded without an error")
+	}
+	if err := fromDisk().load(); err != nil {
+		t.Errorf("load after quarantine: %v, want a fresh start", err)
+	}
+	if _, err := os.Stat(path + alertAcksQuarantineSuffix); err != nil {
+		t.Errorf("corrupt file was not quarantined: %v", err)
+	}
+}
+
+// A probe cut short by the hub's own shutdown says nothing about the hive.
+func TestCancelledAuditPassIsNotPersisted(t *testing.T) {
+	t.Setenv("HIVE_HUB_PUBLIC_URL", "https://hive.hivecommons.dev")
+	s := newHubServerForTest(t)
+	s.registry.Hives = []RegistryEntry{{ID: "fronted", DashboardURL: "https://fronted.hive.hivecommons.dev", IsPublic: true, Online: true, Owner: "alice"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s.runAuthAudit(ctx, newAuditClient())
+	if _, err := os.Stat(urlHealthStatePath); !os.IsNotExist(err) {
+		t.Errorf("cancelled pass wrote %s (stat error: %v)", urlHealthStatePath, err)
 	}
 }
