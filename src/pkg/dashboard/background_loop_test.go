@@ -2,11 +2,14 @@ package dashboard
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // TestSpawnBackgroundLoopRunsFnAndLogsName pins the observability half of
@@ -87,23 +90,24 @@ func TestContributeWSHubStartNamesLoops(t *testing.T) {
 		"contribute-ws-held-task-reconcile",
 		"contribute-ws-stage-runner",
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	missing := func() []string {
 		out := logs.String()
-		var missing []string
+		var miss []string
 		for _, w := range want {
 			if !strings.Contains(out, w) {
-				missing = append(missing, w)
+				miss = append(miss, w)
 			}
 		}
-		if len(missing) == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("hub.start must name every loop it starts; missing %v in:\n%s", missing, out)
-		}
-		time.Sleep(2 * time.Millisecond)
+		return miss
 	}
+	// Wait on the observable (every name logged) instead of a fixed sleep;
+	// describe runs only at the deadline, so the failure diagnostic names the
+	// loops still missing then rather than at t=0.
+	testutil.EventuallyEveryFunc(t, 5*time.Second, 10*time.Millisecond, func() bool {
+		return len(missing()) == 0
+	}, func() string {
+		return fmt.Sprintf("hub.start must name every loop it starts; missing %v in:\n%s", missing(), logs.String())
+	})
 }
 
 // TestStartNousGateWatchNamesLoop pins that the nous gate watch runs under
