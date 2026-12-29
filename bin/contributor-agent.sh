@@ -1098,9 +1098,8 @@ if [[ "$AGENT_BACKEND" == "litellm" || "$AGENT_BACKEND" == "claude" ]]; then
 fi
 
 # seed_copilot_attribution turns off the Co-authored-by trailer the Copilot CLI
-# adds to the commits it makes, for an operator who set
-# HIVE_AGENT_STRIP_AI_COAUTHORS (hivecommons/hive#26730); by default that
-# trailer is welcome and nothing is written. The key is includeCoAuthoredBy
+# adds to the commits it makes (hivecommons/hive#26730), unless the operator
+# turned HIVE_AGENT_STRIP_AI_COAUTHORS off. The key is includeCoAuthoredBy
 # (boolean, default true) in the CLI's user settings file, settings.json
 # under COPILOT_HOME or ~/.copilot, per GitHub's "Copilot CLI configuration
 # directory" reference. Merged in only when absent, so an explicit value the

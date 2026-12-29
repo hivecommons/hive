@@ -27,6 +27,11 @@
       return 'On hold' + (day ? ' since ' + day : '') + (h.by ? ' by ' + (h.by === 'hive' ? 'the hive' : String(h.by).replace(/^@/, '')) : '') + '.';
     }
     // ---- who holds a Claimed row, and for how long ----
+    // What holds an item, in words, by the server's work.via / simple.actor.kind
+    // (stage_tracker_chevron_actor.go), and the badge its face wears. A session
+    // under somebody's login cannot be told from the person, so it wears theirs.
+    const STAGE_TRACKER_VIA_WORDS = { agent: 'hive agent', worker: 'ClankeR worker', relay: 'contributor relay', session: 'person, or a session under their login', person: 'person', clanker: 'clanker' };
+    const STAGE_TRACKER_VIA_BADGES = { agent: 'hive', worker: 'clanker', clanker: 'clanker', relay: 'relay', session: 'human', person: 'human' };
     const STAGE_TRACKER_CLAIM_KINDS = { person: 'person', clanker: 'clanker', 'hive-agent': 'hive agent' };
     // Pure: { who, kind, age }: age counts from when the claim was taken
     // (claimant.since); a renewal does not move it. null when nobody is named.
@@ -35,7 +40,9 @@
       const who = c && String((c.kind === 'hive-agent' ? c.agent || c.login : c.login) || '').replace(/^@/, '');
       if (!who) return null;
       const since = Date.parse(c.since || '');
-      return { who, kind: STAGE_TRACKER_CLAIM_KINDS[c.kind] || String(c.kind || ''), age: since ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - since) : '' };
+      const actor = ((item.simple || {}).actor) || {};
+      const via = String(actor.login || '').toLowerCase() === who.toLowerCase() ? STAGE_TRACKER_VIA_WORDS[actor.kind] : '';
+      return { who, kind: via || STAGE_TRACKER_CLAIM_KINDS[c.kind] || String(c.kind || ''), age: since ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - since) : '' };
     }
     // Pure: "Claimed by sam (clanker) 3h ago. No pull request yet."
     function stageTrackerClaimLine(item, nowMs) {
@@ -84,7 +91,7 @@
       return short ? `<span class="ham-chevron-fit" data-short="${esc(short)}"><span class="ham-chevron-full">${html}</span></span>` : html;
     }
     // The holder's face for the chevron: a person's or a clanker's GitHub
-    // avatar (a clanker's with the robot on its corner), the hive's own mark for its
+    // avatar with the badge of its kind on the corner, the hive's own mark for its
     // agent. The chevron's hover names them, so the face has no title.
     function stageTrackerClaimFaceHtml(item) {
       const c = item && item.claimant;
@@ -92,15 +99,22 @@
       if (!f) return '';
       return stageTrackerWhoFaceHtml({ clanker: 'clanker', 'hive-agent': 'hive' }[c.kind] || 'human', f.who, f.kind);
     }
-    // The face itself, shared by the Claimed chevron and the worker's face
-    // below. kind: 'clanker', 'hive' or 'human' — one vocabulary for both
-    // call sites, recorded on data-claim-kind; word: the kind in words.
+    // The face on a Simple row's lit chevron, whatever its stage: whoever the
+    // server names there (simple.actor), at work or waited for. '' for nobody.
+    function stageTrackerChevronFaceHtml(state) {
+      const a = (state && state.actor) || {};
+      const who = String(a.login || '').trim().replace(/^@/, '');
+      return who ? stageTrackerWhoFaceHtml(STAGE_TRACKER_VIA_BADGES[a.kind] || 'human', who, (a.waiting ? 'waiting for this ' : '') + (STAGE_TRACKER_VIA_WORDS[a.kind] || 'person')) : '';
+    }
+    // The face itself, the one component behind every chevron's. kind is its
+    // badge: 'clanker' (a worker), 'relay', 'human' or 'hive', whose mark is the
+    // face; it is recorded on data-claim-kind. word: the kind in words.
     function stageTrackerWhoFaceHtml(kind, who, word) {
       const label = who + ' (' + word + ')';
       const face = kind !== 'hive' && typeof clankerFace === 'function'
         ? clankerFace(kind, who, 'ham-claim-face', label, STAGE_TRACKER_CLAIM_FACE_PX, true).replace(/ title="[^"]*"/, '').replace(' alt=""', ' alt="' + esc(label) + '"')
         : stageTrackerIcon(kind, 'ham-ico', label);
-      return `<span class="ham-claim-who" data-claim-kind="${esc(String(kind || ''))}">${face}${kind === 'clanker' ? stageTrackerIcon('clanker', 'ham-ico ham-claim-bot', '') : ''}</span>`;
+      return `<span class="ham-claim-who" data-claim-kind="${esc(String(kind || ''))}">${face}${kind !== 'hive' ? stageTrackerIcon(kind, 'ham-ico ham-claim-bot', '') : ''}</span>`;
     }
     // ---- working or waiting, said by the chevron itself (Simple row) ----
     const STAGE_TRACKER_WORK_WORKING = 'working';
@@ -177,7 +191,8 @@
       if (!w || stageTrackerParkedWord(item)) return '';
       const ago = at => { const ms = Date.parse(at || ''); return ms ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - ms) : ''; };
       const since = ago(w.since), push = ago(w.last_push_at), progress = ago(w.last_progress_at);
-      const who = String(w.login || '') + (w.kind ? ' (' + w.kind + ')' : '');
+      const kind = STAGE_TRACKER_VIA_WORDS[w.via] || w.kind;
+      const who = String(w.login || '') + (kind ? ' (' + kind + ')' : '');
       const lasting = since && since !== 'now' ? ', for ' + since : '';
       if (review) return w.active ? 'Reviewing it now: ' + who + lasting + '.' : stageTrackerReviewIdleLine(w, since);
       const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';

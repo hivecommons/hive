@@ -588,6 +588,7 @@ func TestContainerEnvArgsOptionalArguments(t *testing.T) {
 		"HIVE_CONTRIBUTOR_QUOTA_POOL_ACCOUNT":             "acct",
 		"HIVE_SESSION":                                    "",
 		"HIVE_FIX_ONLY":                                   "1",
+		"HIVE_AGENT_STRIP_AI_COAUTHORS":                   "off",
 		"HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT": "10",
 	} {
 		p.env.set(k, v)
@@ -609,7 +610,7 @@ func TestContainerEnvArgsOptionalArguments(t *testing.T) {
 		"-v=" + pool + ":/home/dev/.hive-quota-pool:z",
 		"-e=HIVE_CONTRIBUTOR_QUOTA_POOL_DIR=/home/dev/.hive-quota-pool",
 		"-e=HIVE_CONTRIBUTOR_QUOTA_POOL_ACCOUNT",
-		"-e=HIVE_SESSION=", "-e=HIVE_FIX_ONLY=1",
+		"-e=HIVE_SESSION=", "-e=HIVE_FIX_ONLY=1", "-e=HIVE_AGENT_STRIP_AI_COAUTHORS=off",
 		"-e=HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT=10",
 	} {
 		if !contains(args, want) {

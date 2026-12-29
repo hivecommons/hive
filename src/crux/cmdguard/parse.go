@@ -1,4 +1,4 @@
-package bobguard
+package cmdguard
 
 import (
 	"errors"
@@ -11,6 +11,8 @@ import (
 type parsed struct {
 	cmds [][]string
 	subs []string
+	// words is every word after quote removal, redirect targets included.
+	words []string
 }
 
 type heredoc struct {
@@ -53,6 +55,7 @@ func (p *parser) flushWord() {
 	w := p.cur.String()
 	p.cur.Reset()
 	p.has = false
+	p.out.words = append(p.out.words, w)
 	switch {
 	case p.heredocNext:
 		p.pending = append(p.pending, heredoc{delim: w, stripTabs: p.stripNext, toShell: p.firstIsShell()})

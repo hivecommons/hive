@@ -733,3 +733,24 @@ test('the menu of a blocked issue runs its approval under the name Unblock', () 
   const [unblock] = box.stageTrackerSurfaceMenu({ kind: 'issue' }, [], [{ verb: 'approve', label: 'Unblock' }]);
   assert.deepEqual([unblock.id, unblock.label, unblock.enabled], ['decide:approve', 'Unblock', true]);
 });
+
+// Owner: "Claimed · waiting" names its holder on the hover and had no face. The
+// server names whoever the row is with (simple.actor), and one component draws
+// them on every stage, with the badge of what they are.
+test('Simple: every stage draws the face and the badge of whoever the server names', () => {
+  const kinds = { worker: ['clanker', 'ClankeR worker'], relay: ['relay', 'contributor relay'], session: ['human', 'person, or a session under their login'], person: ['human', 'person'], agent: ['hive', 'hive agent'] };
+  const stages = { Claimed: { claim: 'waiting', why: 'Handed to sam; no worker has started on it yet.' }, 'PR in progress': {}, CI: { fact: '3/9' }, Review: {}, 'Merge queue': {} };
+  for (const [stage, extra] of Object.entries(stages)) {
+    for (const [kind, [badge, word]] of Object.entries(kinds)) {
+      const simple = Object.assign({ stage, needs_decision: false, actor: { login: 'sam', kind, waiting: true } }, extra);
+      const chevron = lit(views.Simple(Object.assign({}, PR, { simple, work: { active: false, idle: 'nobody', review: { active: false, idle: 'no-reviewer' } } })));
+      const face = chevron.match(/<span class="ham-claim-who"[^]*?<\/span>/g) || [];
+      assert.equal(face.length, 1, stage + ' ' + kind + ': one face: ' + chevron);
+      assert.ok(face[0].includes('data-claim-kind="' + badge + '"') && face[0].includes('data-icon="' + badge + '"'), stage + ' ' + kind + ': ' + face[0]);
+      assert.ok(face[0].includes('sam (waiting for this ' + word + ')'), stage + ' ' + kind + ': ' + face[0]);
+      assert.equal(face[0].includes('avatars.test/sam'), kind !== 'agent', stage + ' ' + kind);
+      const nobody = Object.assign({}, simple, { actor: undefined });
+      assert.ok(!lit(views.Simple(Object.assign({}, PR, { simple: nobody, work: { active: false, idle: 'nobody', review: { active: false, idle: 'no-reviewer' } } }))).includes('ham-claim-who'), stage + ': no face for nobody');
+    }
+  }
+});

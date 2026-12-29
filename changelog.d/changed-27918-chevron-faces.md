@@ -1,0 +1,1 @@
+- Activity monitor: the lit chevron of every stage shows the face of whoever is on the row, or whom it waits for, "Claimed · waiting" included. Its badge tells a ClankeR worker, a contributor's relay, a hive agent and a person apart; a session under somebody's login wears the person badge. (#27918)

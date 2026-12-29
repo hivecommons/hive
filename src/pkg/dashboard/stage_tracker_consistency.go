@@ -265,6 +265,9 @@ type StageTrackerSimple struct {
 	// claim back; the row then stands at Actionable). Empty on a claim with a
 	// sign of work (stage_tracker_claim_live.go).
 	Claim string `json:"claim,omitempty"`
+	// Actor is whose face the lit chevron shows: whoever is on the row, or whom
+	// it waits for (stage_tracker_chevron_actor.go). Absent when nobody is named.
+	Actor *StageTrackerChevronActor `json:"actor,omitempty"`
 	// Word is the one word a row at "PR in progress" carries, and Owed what
 	// the pull request still owes, for the hover (stage_tracker_pr_word.go).
 	Word        string                     `json:"word,omitempty"`
@@ -452,6 +455,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		stageTrackerSettleClaimed(&resp.Items[i], now)
 	}
 	stageTrackerSettlePRWords(resp.Items)
+	stageTrackerSetChevronActors(resp.Items)
 	for i, rules := range conflicts {
 		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
 			rules = append(rules, rule)

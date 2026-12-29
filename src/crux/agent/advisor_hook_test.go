@@ -43,7 +43,10 @@ func TestClaudeAdvisorSettingsShape(t *testing.T) {
 	advisorHookRunnerBinary = func() string { return "/usr/local/bin/hive" }
 	defer func() { advisorHookRunnerBinary = orig }()
 
-	raw := claudeAdvisorSettings()
+	raw, err := claudeLaunchSettings(true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var settings struct {
 		Hooks struct {
 			Stop []struct {

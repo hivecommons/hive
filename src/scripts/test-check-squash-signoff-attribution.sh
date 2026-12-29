@@ -862,6 +862,58 @@ else
   printf '%s\n' "$output" | sed 's/^/      | /'
 fi
 
+# GitHub's squash also takes the lines of a merge commit, and turns a commit
+# author into a co-author (the squash of #26674): both are judged.
+git checkout -q -b aimergeside "$base_sha"
+git commit -q --allow-empty -m "side change" -m "Signed-off-by: Real Human <human@example.com>"
+git checkout -q -b aimerge "$base_sha"
+git commit -q --allow-empty -m "own change" -m "Signed-off-by: Real Human <human@example.com>"
+git merge -q --no-ff aimergeside -m "merge side" \
+  -m "Co-Authored-By: Claude Code <noreply@anthropic.com>
+Signed-off-by: Real Human <human@example.com>"
+aimerge_sha=$(git rev-parse HEAD)
+set +e
+output=$(AI_TRAILER_CHECK_MODE=fail bash "$CHECKER" "$base_sha" aimerge 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -qF "FAIL ${aimerge_sha} ai-attribution Co-Authored-By: Claude Code <noreply@anthropic.com>"; then
+  pass "fail mode reads a merge commit's lines"
+else
+  bad "fail mode missed a merge commit's agent co-author (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+git checkout -q -b aiauthor "$base_sha"
+GIT_AUTHOR_NAME='Claude Code' GIT_AUTHOR_EMAIL='noreply@anthropic.com' \
+  git commit -q --allow-empty -m "written as the tool" -m "Signed-off-by: Real Human <human@example.com>"
+aiauthor_sha=$(git rev-parse HEAD)
+set +e
+output=$(AI_TRAILER_CHECK_MODE=fail bash "$CHECKER" "$base_sha" aiauthor 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -qF "FAIL ${aiauthor_sha} ai-attribution author Claude Code <noreply@anthropic.com>"; then
+  pass "fail mode rejects a commit written under a tool's own address"
+else
+  bad "fail mode missed a commit written as the tool (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+git checkout -q -b humancredit "$base_sha"
+GIT_AUTHOR_NAME='Real Human' GIT_AUTHOR_EMAIL='human@example.com' \
+  git commit -q --allow-empty -m "shared change" \
+  -m "Co-authored-by: Claude Dupont <claude.dupont@example.com>
+Signed-off-by: Real Human <human@example.com>"
+set +e
+output=$(AI_TRAILER_CHECK_MODE=fail bash "$CHECKER" "$base_sha" humancredit 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+  pass "fail mode leaves a human co-author alone"
+else
+  bad "fail mode rejected a human co-author (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
 if [ "$fail" -ne 0 ]; then
   echo "test-check-squash-signoff-attribution FAILED"
   exit 1
