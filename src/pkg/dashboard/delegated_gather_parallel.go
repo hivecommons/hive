@@ -324,6 +324,7 @@ func (s *Server) gatherDelegatedPRFacts(ctx context.Context, repoFull string, nu
 		return report, fmt.Errorf("reading checks for %s#%d: %w", repoFull, number, ciErr)
 	}
 	in.CIGreen, in.CIPending, in.RedChecks = ci.green, ci.pending, ci.red
+	in.RedOnlyCancelled = ci.onlyCancelled
 	if reviewErr != nil {
 		return report, fmt.Errorf("reading reviews for %s#%d: %w", repoFull, number, reviewErr)
 	}

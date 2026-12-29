@@ -203,6 +203,12 @@ func (s *Server) simpleActBeforeAsking(ctx context.Context, it StageTrackerItem,
 	if kind == delegatedecision.AutoActionCIGreen && standing && rec.Outcome == clankerLaneOutcomeNoWorkNeeded && s.ciRerunRefused(it, repo) {
 		return false
 	}
+	// Every red check was cancelled: there is nothing for a worker to fix, so
+	// the owner is asked. A conflicting head still goes back, because the
+	// rebase makes a new head.
+	if kind == delegatedecision.AutoActionCIGreen && in.RedOnlyCancelled && !in.Conflicting {
+		return false
+	}
 	hiveID := s.delegateHiveID()
 	text := autoActionText(string(kind), nil)
 	// The step is counted before it is taken, in the ledger on disk: a step

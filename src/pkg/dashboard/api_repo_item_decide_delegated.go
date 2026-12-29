@@ -1151,6 +1151,8 @@ func delegatedIssueComments(ctx context.Context, api *gh.Client, owner, repoName
 type delegatedHeadCIState struct {
 	green, pending bool
 	red            []string
+	// onlyCancelled: every check in red was cancelled.
+	onlyCancelled bool
 }
 
 // delegatedHeadCI decides Input.CIGreen / CIPending for the PR under
@@ -1191,7 +1193,8 @@ func delegatedHeadCI(ctx context.Context, api *gh.Client, owner, repoName string
 // the only red one, the head is as green as its other checks say.
 func delegatedHeadCIOf(labels []string, summary ghpkg.CommitChecksSummary) delegatedHeadCIState {
 	if red := ghpkg.WithoutHeldPolicyChecks(labels, summary.Red); len(red) > 0 {
-		return delegatedHeadCIState{red: append([]string(nil), red...)}
+		only := !slices.ContainsFunc(red, func(name string) bool { return !slices.Contains(summary.Cancelled, name) })
+		return delegatedHeadCIState{red: append([]string(nil), red...), onlyCancelled: only}
 	}
 	return delegatedHeadCIState{green: summary.Pending == 0 && summary.Green > 0, pending: summary.Pending > 0}
 }

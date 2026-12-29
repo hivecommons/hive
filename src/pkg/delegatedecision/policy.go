@@ -392,6 +392,9 @@ type Input struct {
 	// is no guard), and a red check the guard does not name is still owed.
 	ForkGuardChecks []string
 	RedChecks       []string
+	// RedOnlyCancelled: every check in RedChecks was cancelled, so none
+	// gave a verdict.
+	RedOnlyCancelled bool
 	// ReviewerRequiresHuman: the recorded park reason is the reviewer
 	// swarm's requires_human on the current head; ReviewerFinding is what
 	// the review found ("the reviewer marked this change high-risk"), and

@@ -23,6 +23,9 @@ type CommitChecksSummary struct {
 	// on any check (FailOnAnyFailedCheck). A cancelled, action_required,
 	// startup_failure or stale run is red but not failed. Sorted.
 	Failed []string
+	// Cancelled names the entries of Red that are red only because a check
+	// run concluded cancelled. Sorted.
+	Cancelled []string
 	// DCO is 1 when a DCO context succeeded, -1 when one failed, 0 when the
 	// head carries none.
 	DCO int
@@ -265,6 +268,8 @@ func summarizeChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun) CommitCheck
 		out.DCO = 1
 	}
 	red, failed := map[string]bool{}, map[string]bool{}
+	// redOtherwise is the names red for any reason but a cancelled check run.
+	redOtherwise := map[string]bool{}
 	dcoRed := map[string]bool{}
 	for _, s := range statuses {
 		name := strings.TrimSpace(s.GetContext())
@@ -289,6 +294,7 @@ func summarizeChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun) CommitCheck
 			out.Pending++
 		default:
 			red[name] = true
+			redOtherwise[name] = true
 		}
 	}
 	for _, cr := range latestCheckRunsByNameAndApp(runs) {
@@ -312,8 +318,12 @@ func summarizeChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun) CommitCheck
 			out.Pending++
 		case checkRunConclusionRed(cr.GetConclusion()):
 			red[name] = true
-			if c := strings.ToLower(strings.TrimSpace(cr.GetConclusion())); c == "failure" || c == "timed_out" {
+			c := strings.ToLower(strings.TrimSpace(cr.GetConclusion()))
+			if c == "failure" || c == "timed_out" {
 				failed[name] = true
+			}
+			if c != "cancelled" {
+				redOtherwise[name] = true
 			}
 		default:
 			// success, neutral, skipped: nothing left for a human to fix.
@@ -325,8 +335,12 @@ func summarizeChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun) CommitCheck
 	}
 	for name := range red {
 		out.Red = append(out.Red, name)
+		if !redOtherwise[name] {
+			out.Cancelled = append(out.Cancelled, name)
+		}
 	}
 	sort.Strings(out.Red)
+	sort.Strings(out.Cancelled)
 	for name := range failed {
 		out.Failed = append(out.Failed, name)
 	}
