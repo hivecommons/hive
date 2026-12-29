@@ -47,14 +47,15 @@ const transientRerunRequested = "rerun-requested"
 // RecordTransientRerunRequested records that the head's re-run was asked of the
 // repository's own workflow, which may refuse or lose the request
 // (hivecommons/hive#28257). It reports whether this is the first request for
-// the head, so the caller audits it once.
+// the head, so the caller audits it once. The check and the write are one
+// locked step, so two callers cannot both read the head as unrequested.
 func (s *Store) RecordTransientRerunRequested(repo string, number int, headSHA string) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	e := s.entries[Key(repo, number)]
 	first := e == nil || e.TransientRerunSHA != headSHA || e.TransientRerunSkipped != transientRerunRequested
-	s.mu.Unlock()
-	if first {
-		s.RecordTransientRerunOutcome(repo, number, headSHA, transientRerunRequested)
+	if first && headSHA != "" {
+		s.recordTransientRerunOutcomeLocked(Key(repo, number), headSHA, transientRerunRequested)
 	}
 	return first
 }
@@ -115,7 +116,12 @@ func (s *Store) RecordTransientRerunOutcome(repo string, number int, headSHA, sk
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := Key(repo, number)
+	s.recordTransientRerunOutcomeLocked(Key(repo, number), headSHA, skipped)
+}
+
+// recordTransientRerunOutcomeLocked is RecordTransientRerunOutcome with s.mu
+// already held, so a caller can pair the write with its own read of the entry.
+func (s *Store) recordTransientRerunOutcomeLocked(key string, headSHA, skipped string) {
 	e := s.entries[key]
 	if e == nil {
 		e = &Entry{Machinery: MachineryVersion}
