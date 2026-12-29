@@ -5,11 +5,12 @@ import (
 	"time"
 )
 
+// WorkFlowMaxRangeDays is the longest range the chart accepts, picked or
+// configured: the issue record it reads forgets closed issues after this long.
+const WorkFlowMaxRangeDays = 180
+
 const (
 	hoursPerDay = 24
-	// workFlowMaxWindowDays is the longest window the chart accepts: the issue
-	// record it reads forgets closed issues after this long.
-	workFlowMaxWindowDays = 180
 	// workFlowMaxWindows bounds how many windows the chart offers.
 	workFlowMaxWindows = 6
 	// defaultWorkFlowCacheTTL is the default dashboard.work_flow.cache_ttl_s.
@@ -35,7 +36,7 @@ func (c *Config) WorkFlowWindowHours() []int {
 	var out []int
 	if c != nil {
 		for _, h := range c.Dashboard.WorkFlow.WindowsH {
-			if h >= 1 && h <= workFlowMaxWindowDays*hoursPerDay && !slices.Contains(out, h) && len(out) < workFlowMaxWindows {
+			if h >= 1 && h <= WorkFlowMaxRangeDays*hoursPerDay && !slices.Contains(out, h) && len(out) < workFlowMaxWindows {
 				out = append(out, h)
 			}
 		}

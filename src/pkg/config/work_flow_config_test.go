@@ -15,7 +15,7 @@ func TestWorkFlowConfigDefaultsAndBounds(t *testing.T) {
 		t.Errorf("nil config ttl = %v", got)
 	}
 	c := &Config{}
-	c.Dashboard.WorkFlow = DashboardWorkFlowConfig{WindowsH: []int{-1, 0, 48, 48, workFlowMaxWindowDays*hoursPerDay + 1, 336}, CacheTTLS: 60}
+	c.Dashboard.WorkFlow = DashboardWorkFlowConfig{WindowsH: []int{-1, 0, 48, 48, WorkFlowMaxRangeDays*hoursPerDay + 1, 336}, CacheTTLS: 60}
 	if got := c.WorkFlowWindowHours(); !reflect.DeepEqual(got, []int{48, 336}) {
 		t.Errorf("windows = %v, want the two valid ones in order", got)
 	}

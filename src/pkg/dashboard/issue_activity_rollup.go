@@ -52,6 +52,9 @@ type IssueActivityRollup struct {
 	// cap or a gap in the fetches honestly. Missing until the first fetch
 	// that records it.
 	Covered map[string]IssueActivityCoverage `json:"covered,omitempty"`
+	// JourneySince is from when on every issue's Merged and Stage are stamped;
+	// before it they may be missing. Zero until the first stamp.
+	JourneySince time.Time `json:"journey_since,omitzero"`
 	// Issues is keyed by ghpkg.IssueActivityKey.
 	Issues map[string]ghpkg.IssueActivity `json:"issues"`
 }
@@ -116,7 +119,12 @@ func mergeIssueActivity(r IssueActivityRollup, fetched []ghpkg.IssueActivity, re
 		r.Since = coverage
 	}
 	for _, a := range fetched {
-		r.Issues[ghpkg.IssueActivityKey(a.Repo, a.Number)] = a
+		key := ghpkg.IssueActivityKey(a.Repo, a.Number)
+		// GitHub does not know the hive's own stamps: a re-read keeps them.
+		if prev, ok := r.Issues[key]; ok {
+			a.Merged, a.Stage = prev.Merged, prev.Stage
+		}
+		r.Issues[key] = a
 	}
 	cutoff := now.Add(-issueActivityRetention)
 	for k, a := range r.Issues {
@@ -189,11 +197,53 @@ func (mc *MetricsCollector) collectIssueActivity(ctx context.Context) {
 	}
 	r := mergeIssueActivity(loadIssueActivityRollup(path), fetched, covered, now)
 	r.Covered = coverIssueActivity(r.Covered, listings, repos, now)
+	mc.stampIssueJourneys(&r, now)
 	if err := saveIssueActivityRollup(path, r); err != nil {
 		mc.logger.Warn("issue activity rollup not saved", "path", path, "error", err)
 		return
 	}
 	mc.logger.Info("issue activity rollup refreshed", "repos", len(covered), "fetched", len(fetched), "known", len(r.Issues))
+}
+
+// issueJourney is what the hive's shorter-lived records say about one issue.
+type issueJourney func(a ghpkg.IssueActivity) (merged bool, stage string)
+
+// SetIssueJourneyProvider lets the collector stamp each issue with whether a
+// merged pull request worked on it and how far it came, while the records that
+// know are still there (hivecommons/hive#28087). fn is asked once per pass.
+func (mc *MetricsCollector) SetIssueJourneyProvider(fn func() issueJourney) {
+	if mc == nil {
+		return
+	}
+	mc.scopeMu.Lock()
+	defer mc.scopeMu.Unlock()
+	mc.issueJourneyFn = fn
+}
+
+// stampIssueJourneys stamps every issue the short-lived records may still
+// know. A stamp is only ever added to: a record that has since forgotten the
+// issue takes nothing away.
+func (mc *MetricsCollector) stampIssueJourneys(r *IssueActivityRollup, now time.Time) {
+	mc.scopeMu.RLock()
+	provider := mc.issueJourneyFn
+	mc.scopeMu.RUnlock()
+	if provider == nil {
+		return
+	}
+	journey := provider()
+	reach := now.Add(-ghpkg.IssuePRHistoryRetention())
+	for key, a := range r.Issues {
+		if !a.ClosedAt.IsZero() && a.ClosedAt.Before(reach) {
+			continue
+		}
+		merged, stage := journey(a)
+		a.Merged = a.Merged || merged
+		a.Stage = workFlowFurther(a.Stage, stage)
+		r.Issues[key] = a
+	}
+	if r.JourneySince.IsZero() {
+		r.JourneySince = reach.UTC()
+	}
 }
 
 func (mc *MetricsCollector) issueActivityPath() string {

@@ -85,6 +85,8 @@ test('a window the records do not cover says so, on the card and the picture', (
   dto.complete = false;
   dto.from = '2026-12-26T12:00:00Z';
   assert.match(wf.coverage(dto), /covers only the last 3 of these 7 days/);
+  dto.notes = ['One repository has no issue record yet and is not counted.'];
+  assert.ok(wf.exportSvg(dto, wf.VIEW_FLOW, () => '#000', '').includes(dto.notes[0]));
   assert.ok(wf.exportSvg(dto, wf.VIEW_FLOW, () => '#000', '').includes('covers only the last 3 of these 7 days'));
 });
 

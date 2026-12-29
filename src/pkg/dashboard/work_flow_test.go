@@ -217,7 +217,7 @@ func TestWorkFlowCohortIsOpenedInWindow(t *testing.T) {
 	if week.Total != day.Total+1 {
 		t.Fatalf("week %d, day %d, want the older issue in the week only", week.Total, day.Total)
 	}
-	in.Repo = "o/other"
+	in.Repos = []string{"o/other"}
 	if other := buildWorkFlow(in); other.Total != 0 || other.Ready {
 		t.Errorf("another repository = %+v", other)
 	}
@@ -240,13 +240,19 @@ func TestWorkFlowSaysWhatItDoesNotCover(t *testing.T) {
 	in.BoardRead = false
 	got = buildWorkFlow(in)
 	notes := strings.Join(got.Notes, " ")
-	for _, want := range []string{"One repository has no issue record", "still reading the board", "kept for 14 days"} {
+	for _, want := range []string{"One repository has no issue record", "still reading the board", "since 15 Dec 2026 only"} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("notes %q miss %q", notes, want)
 		}
 	}
 	if got.Complete {
 		t.Error("complete with a repository missing")
+	}
+
+	// A record that cannot be read costs a note, never the chart.
+	in.PRs, in.Stage = nil, nil
+	if got = buildWorkFlow(in); got.Total != 17 || !strings.Contains(strings.Join(got.Notes, " "), "cannot be read right now") {
+		t.Errorf("without the pull request history: total %d notes %v", got.Total, got.Notes)
 	}
 
 	in.Rollup.Covered = nil
@@ -277,6 +283,237 @@ func TestCoverIssueActivity(t *testing.T) {
 	}
 }
 
+// workFlowTwoRepos is the one-repository fixture filed again, in part, in a
+// second repository.
+func workFlowTwoRepos() workFlowInputs {
+	const second = "o/s"
+	in := workFlowTestInputs()
+	in.Hours = 7 * workFlowTestDay
+	for _, n := range []int{1, 4, 7, 12} {
+		a := in.Rollup.Issues[ghpkg.IssueActivityKey(workFlowTestRepo, n)]
+		a.Repo = second
+		in.Rollup.Issues[ghpkg.IssueActivityKey(second, n)] = a
+	}
+	in.Rollup.Repos = append(in.Rollup.Repos, second)
+	in.Rollup.Covered[second] = in.Rollup.Covered[workFlowTestRepo]
+	return in
+}
+
+// A chart of some repositories is the sum of the charts of each.
+func TestWorkFlowRepositoriesAddUp(t *testing.T) {
+	count := func(dto WorkFlow) map[string]int {
+		n := map[string]int{"total": dto.Total}
+		for _, b := range dto.Sources {
+			n["source "+b.Key] = b.Count
+		}
+		for _, b := range dto.Outcomes {
+			n["outcome "+b.Key] = b.Count
+		}
+		for _, s := range dto.Stages {
+			n["entered "+s.Label], n["waiting "+s.Label], n["closed "+s.Label] = s.Entered, s.Waiting, s.Closed
+		}
+		return n
+	}
+	in := workFlowTwoRepos()
+	all := buildWorkFlow(in)
+	if len(all.Watched) != 2 || all.Total != 21 {
+		t.Fatalf("watched %v total %d", all.Watched, all.Total)
+	}
+	parts := map[string]int{}
+	for _, repo := range all.Watched {
+		in.Repos = []string{strings.ToUpper(repo)}
+		for key, n := range count(buildWorkFlow(in)) {
+			parts[key] += n
+		}
+	}
+	in.Repos = all.Watched
+	both := count(buildWorkFlow(in))
+	for key, n := range count(all) {
+		if parts[key] != n || both[key] != n {
+			t.Errorf("%s: all %d, both picked %d, one by one %d", key, n, both[key], parts[key])
+		}
+	}
+}
+
+// Following one source: its row of flows and its stage view are its own count.
+func TestWorkFlowFlowsOfASource(t *testing.T) {
+	got := buildWorkFlow(workFlowTwoRepos())
+	outcomes := map[string]int{}
+	for _, src := range got.Sources {
+		n := 0
+		for outcome, c := range got.Flows[src.Key] {
+			n += c
+			outcomes[outcome] += c
+		}
+		stages := got.SourceStages[src.Key]
+		left := stages[len(stages)-1].Entered
+		for _, s := range stages {
+			left += s.Waiting + s.Closed
+		}
+		if n != src.Count || left != src.Count || stages[0].Entered != src.Count {
+			t.Errorf("%s: %d issues, flows %d, stages %d", src.Key, src.Count, n, left)
+		}
+		if items, ok := workFlowItemsOf(got, "source:"+src.Key, ""); !ok || len(items) != src.Count {
+			t.Errorf("%s lists %d items", src.Key, len(items))
+		}
+	}
+	for _, b := range got.Outcomes {
+		if outcomes[b.Key] != b.Count {
+			t.Errorf("%s = %d, flows add up to %d", b.Key, b.Count, outcomes[b.Key])
+		}
+		if items, ok := workFlowItemsOf(got, "outcome:"+b.Key, ""); !ok || len(items) != b.Count {
+			t.Errorf("%s lists %d items, want %d", b.Key, len(items), b.Count)
+		}
+	}
+	for i, s := range got.Stages {
+		n := jsonNumber(i)
+		waiting, _ := workFlowItemsOf(got, "stage:"+n+":waiting", "")
+		closed, _ := workFlowItemsOf(got, "stage:"+n+":closed", "")
+		if len(waiting) != s.Waiting || len(closed) != s.Closed {
+			t.Errorf("%s lists %d waiting and %d closed, want %+v", s.Label, len(waiting), len(closed), s)
+		}
+	}
+	if one, _ := workFlowItemsOf(got, "outcome:merged", "role:guide"); len(one) != got.Flows["role:guide"][workFlowOutcomeMerged] {
+		t.Errorf("merged from guide lists %d", len(one))
+	}
+	if _, ok := workFlowItemsOf(got, "nonsense", ""); ok {
+		t.Error("an unknown band must be refused")
+	}
+}
+
+// A picked range takes issues opened at its first instant and leaves those
+// opened at its last one to the next range, so neighbours never share one.
+func TestWorkFlowRangeEdges(t *testing.T) {
+	in := workFlowTestInputs()
+	edge := in.Now.Add(-2 * workFlowTestDay * time.Hour)
+	issue := func(n int, at time.Time) {
+		in.Rollup.Issues[ghpkg.IssueActivityKey(workFlowTestRepo, n)] = ghpkg.IssueActivity{Repo: workFlowTestRepo, Number: n, Author: "a", Human: true, CreatedAt: at}
+	}
+	clear(in.Rollup.Issues)
+	issue(1, edge.Add(-time.Second))
+	issue(2, edge)
+	issue(3, in.Now.Add(-time.Second))
+	in.Hours, in.From, in.To = 0, edge.Add(-time.Hour), edge
+	if got := buildWorkFlow(in); got.Total != 1 || got.Sources[0].Examples[0].Number != 1 || !got.Custom {
+		t.Errorf("range that ends at the edge = %+v", got)
+	}
+	in.From, in.To = edge, in.Now.Add(time.Hour)
+	got := buildWorkFlow(in)
+	if got.Total != 2 || !got.Complete || !got.To.Equal(in.Now) {
+		t.Errorf("range that starts at the edge: total %d complete %v to %v", got.Total, got.Complete, got.To)
+	}
+
+	in.From = in.Now.Add(-issueActivityLookback - time.Hour)
+	if got = buildWorkFlow(in); got.Complete || !got.From.Equal(in.Now.Add(-issueActivityLookback)) {
+		t.Errorf("range older than the record: complete %v from %v", got.Complete, got.From)
+	}
+}
+
+// The earlier period is read at the same age, so an issue that closed after
+// the comparison point was still open then.
+func TestWorkFlowComparesAtTheSameAge(t *testing.T) {
+	in := workFlowTestInputs()
+	in.Compare = true
+	day := workFlowTestDay * time.Hour
+	person := func(n int, opened, closed time.Duration) {
+		a := ghpkg.IssueActivity{Repo: workFlowTestRepo, Number: n, Author: "a", Human: true, Trusted: true, Merged: true, CreatedAt: in.Now.Add(-opened)}
+		if closed > 0 {
+			a.ClosedAt, a.StateReason = in.Now.Add(-closed), "completed"
+		}
+		in.Rollup.Issues[ghpkg.IssueActivityKey(workFlowTestRepo, n)] = a
+	}
+	person(50, day+2*time.Hour, day+time.Hour) // merged within its own day
+	person(51, day+2*time.Hour, time.Hour)     // merged only today
+	person(52, day+2*time.Hour, 0)
+	got := buildWorkFlow(in)
+	p := got.Previous
+	if p == nil || !p.Known || !p.Outcomes || p.Total != 3 || p.Open != 2 {
+		t.Fatalf("previous = %+v", p)
+	}
+	closed := 0
+	for _, b := range got.Outcomes {
+		if workFlowIsClosed(b.Key) != (b.Previous != nil) {
+			t.Errorf("%s previous = %v: only closed bands are on record", b.Key, b.Previous)
+		}
+		if b.Previous != nil {
+			closed += *b.Previous
+		}
+	}
+	if closed+p.Open != p.Total {
+		t.Errorf("earlier period does not add up: %d closed, %+v", closed, p)
+	}
+	for _, b := range got.Sources {
+		want := 0
+		if b.Key == workFlowSourceMaintainer {
+			want = 3
+		}
+		if b.Previous == nil || *b.Previous != want {
+			t.Errorf("source %s previous = %v, want %d", b.Key, b.Previous, want)
+		}
+	}
+	if got.Total != 16 || workFlowSum(got.Sources) != 16 {
+		t.Errorf("comparing changed the chart itself: %d", got.Total)
+	}
+
+	in.Rollup.Covered[workFlowTestRepo] = IssueActivityCoverage{Since: in.Now.Add(-day), At: in.Now}
+	if got = buildWorkFlow(in); got.Previous.Known || got.Sources[0].Previous != nil {
+		t.Error("a period the record does not cover must not be compared")
+	}
+	in.Rollup.Covered[workFlowTestRepo] = IssueActivityCoverage{Since: in.Now.Add(-issueActivityLookback), At: in.Now}
+	in.Hours = 14 * workFlowTestDay
+	if got = buildWorkFlow(in); !got.Previous.Known || got.Previous.Outcomes || got.Outcomes[0].Previous != nil {
+		t.Error("merges older than the links must not be compared")
+	}
+	in.Rollup.JourneySince = in.Now.Add(-issueActivityLookback)
+	if got = buildWorkFlow(in); !got.Previous.Outcomes {
+		t.Error("stamped links must make the older merges comparable")
+	}
+}
+
+func TestWorkFlowMedians(t *testing.T) {
+	got := buildWorkFlow(workFlowTestInputs())
+	near := func(v *float64, want float64) bool { return v != nil && *v > want-0.01 && *v < want+0.01 }
+	for _, b := range got.Outcomes {
+		want := 1.0 // opened an hour ago
+		if workFlowIsClosed(b.Key) {
+			want = 59.0 / 60 // closed a minute ago
+		}
+		if !near(b.MedianHours, want) {
+			t.Errorf("%s median = %v, want %v", b.Key, b.MedianHours, want)
+		}
+	}
+	if m := workFlowMedian([]float64{9, 1, 2, 4}); !near(m, 3) {
+		t.Errorf("even median = %v", m)
+	}
+	if workFlowMedian(nil) != nil {
+		t.Error("an empty band has no median")
+	}
+}
+
+// The collector's stamps outlive the records they come from, and a re-read
+// from GitHub keeps them.
+func TestStampIssueJourneys(t *testing.T) {
+	now := workFlowTestNow
+	key := ghpkg.IssueActivityKey(workFlowTestRepo, 1)
+	r := mergeIssueActivity(IssueActivityRollup{}, []ghpkg.IssueActivity{{Repo: workFlowTestRepo, Number: 1, CreatedAt: now}}, []string{workFlowTestRepo}, now)
+	mc := &MetricsCollector{}
+	mc.stampIssueJourneys(&r, now) // no provider: nothing happens
+	if !r.JourneySince.IsZero() {
+		t.Fatal("stamped without a provider")
+	}
+	merged, stage := true, simpleStageReview
+	mc.SetIssueJourneyProvider(func() issueJourney { return func(ghpkg.IssueActivity) (bool, string) { return merged, stage } })
+	mc.stampIssueJourneys(&r, now)
+	first := r.JourneySince
+	merged, stage = false, simpleStageOpen
+	later := now.Add(30 * 24 * time.Hour)
+	r = mergeIssueActivity(r, []ghpkg.IssueActivity{{Repo: workFlowTestRepo, Number: 1, CreatedAt: now, Title: "new"}}, []string{workFlowTestRepo}, later)
+	mc.stampIssueJourneys(&r, later)
+	if a := r.Issues[key]; !a.Merged || a.Stage != simpleStageReview || a.Title != "new" || !r.JourneySince.Equal(first) || !first.Equal(now.Add(-ghpkg.IssuePRHistoryRetention())) {
+		t.Errorf("stamp = %+v since %v", a, r.JourneySince)
+	}
+}
+
 func TestHandleWorkFlow(t *testing.T) {
 	previous := issueActivityPath
 	issueActivityPath = filepath.Join(t.TempDir(), "issue-activity.json")
@@ -301,7 +538,26 @@ func TestHandleWorkFlow(t *testing.T) {
 	if code != http.StatusOK || dto.Total != 1 || dto.Hours != 168 || len(dto.Windows) != 3 {
 		t.Fatalf("code %d dto %+v", code, dto)
 	}
-	for _, bad := range []string{"?hours=5", "?hours=x", "?repo=nope"} {
+	if code, dto = get("?repo=o/r&repo=o/none"); code != http.StatusOK || dto.Total != 1 || dto.Complete || len(dto.Repos) != 2 {
+		t.Errorf("one repository without a record: code %d dto %+v", code, dto)
+	}
+	day := now.Format("2006-01-02")
+	// A date-only end takes that whole day.
+	if code, dto = get("?from=" + now.Add(-48*time.Hour).Format("2006-01-02") + "&to=" + day); code != http.StatusOK || dto.Total != 1 || !dto.Custom || dto.Hours != 0 {
+		t.Errorf("picked range: code %d dto %+v", code, dto)
+	}
+	w := httptest.NewRecorder()
+	s.handleWorkFlowItems(w, httptest.NewRequest(http.MethodGet, "/api/work-flow/items?band=all", nil))
+	var list WorkFlowItems
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != http.StatusOK || list.Total != 1 || len(list.Items) != 1 || list.Items[0].Number != 1 {
+		t.Errorf("items = %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	s.handleWorkFlowItems(w, httptest.NewRequest(http.MethodGet, "/api/work-flow/items?band=x", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("unknown band = %d", w.Code)
+	}
+	for _, bad := range []string{"?hours=5", "?hours=x", "?repo=nope", "?to=2026-01-01", "?from=2026-02-01&to=2026-01-01", "?from=2020-01-01&to=2026-01-01", "?from=soon"} {
 		if code, _ := get(bad); code != http.StatusBadRequest {
 			t.Errorf("%s = %d, want 400", bad, code)
 		}

@@ -35,8 +35,15 @@ type IssueActivity struct {
 	Labels []string `json:"labels,omitempty"`
 	// Human and Trusted are isHumanAuthor and issueAuthorTrusted, the answers
 	// the Activity monitor's own issue rows carry.
-	Human   bool `json:"human,omitempty"`
-	Trusted bool `json:"trusted,omitempty"`
+	Human   bool   `json:"human,omitempty"`
+	Trusted bool   `json:"trusted,omitempty"`
+	Title   string `json:"title,omitempty"`
+	// Merged and Stage are not GitHub's: the dashboard's collector stamps them
+	// from the hive's own records, which forget sooner than this one does.
+	// Merged: a merged pull request worked on the issue. Stage: the furthest
+	// stage it is known to have reached.
+	Merged bool   `json:"merged,omitempty"`
+	Stage  string `json:"stage,omitempty"`
 }
 
 // DuplicateLabel marks an issue or pull request closed as a duplicate.
@@ -142,6 +149,7 @@ func (c *Client) ListIssueActivity(ctx context.Context, repo string, since time.
 				Author:    is.GetUser().GetLogin(),
 				Kind:      IssueActivityAuthorKind(is.GetUser().GetLogin(), is.GetUser().GetType(), is.GetBody()),
 				CreatedAt: is.GetCreatedAt().Time.UTC(),
+				Title:     is.GetTitle(),
 				Human:     c.isHumanAuthor(is.GetUser()),
 				Trusted:   c.issueAuthorTrusted(is),
 			}

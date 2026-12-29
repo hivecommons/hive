@@ -210,7 +210,7 @@
   // and category names only: no items, titles, logins, repositories or links.
   function exportSvg(dto, view, color, font) {
     var b = body(dto, view, EXPORT_WIDTH_PX, color, false), w = EXPORT_WIDTH_PX + 2 * EXPORT_PAD_PX;
-    var foot = [coverage(dto)].filter(Boolean), h = b.height + EXPORT_HEAD_PX + EXPORT_PAD_PX * 2 + foot.length * LINE_PX;
+    var foot = [coverage(dto)].concat(dto.notes || []).filter(Boolean), h = b.height + EXPORT_HEAD_PX + EXPORT_PAD_PX * 2 + foot.length * LINE_PX;
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + r2(h) + '" viewBox="0 0 ' + w + ' ' + r2(h) + '" font-family="' + esc(font || 'sans-serif') + '" font-size="12">' +
       '<title>' + esc(view === VIEW_STAGES ? 'By stage' : 'Where the work went') + '</title><desc>' + esc(summary(dto, view)) + '</desc>' +
       '<rect width="100%" height="100%" fill="' + color('surface') + '"/>' +
