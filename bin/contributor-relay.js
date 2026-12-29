@@ -10938,6 +10938,10 @@ function preemptedTaskLabel(task) {
   return `${sanitizeHubText(task.repo)}#${task.number}`;
 }
 
+function preemptingFixProgressFrame(task) {
+  return { type: 'task_progress', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, kind: task.kind, repo: task.repo, number: task.number, title: task.title, status: 'working' };
+}
+
 // preemptInteractiveSession tells the primary agent, in its own pane, to park
 // its work and fix the PR first. The primary lease is untouched; completion
 // of the fix is read back from the pane markers.
@@ -10950,6 +10954,13 @@ function preemptInteractiveSession(msg, hub) {
   preemptingFix = msg;
   Object.defineProperty(preemptingFix, '_hub', { value: hub, enumerable: false, writable: true, configurable: true });
   sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
+  // The hub takes a fix back when it hears no task_progress for one lease
+  // (15 minutes), and the primary's reports name the primary's task.
+  const progress = setInterval(() => {
+    if (preemptingFix !== msg) { clearInterval(progress); return; }
+    if (!pausedTasks.has(msg.task_id)) sendTo(hub, preemptingFixProgressFrame(msg));
+  }, PROGRESS_REPORT_INTERVAL_MS);
+  if (progress.unref) progress.unref();
   const parked = preemptedTaskLabel(currentTask);
   const parkNote = isLocalOnlyTask(currentTask)
     ? 'commit or stash any work in progress on the branch you are on (it is a local review with no issue number or hub claim; do not abandon it)'
@@ -19159,6 +19170,9 @@ function handleMessage(data, hub) {
       // #7732: a fresh session. Whatever this hub was asked before it
       // re-authenticated is not a question it is still going to answer.
       hub.readyOutstanding = false;
+      // A fix preempting the primary is not the current task, so only this
+      // report tells a new connection about it. It goes before the primary's.
+      if (preemptingFix && preemptingFix._hub === hub) sendTo(hub, preemptingFixProgressFrame(preemptingFix));
       // Scoped to the hub this task would have been re-asserted TO, so a
       // second, non-active hub authenticating mid-review stays as silent as it
       // was before — it was never going to resume anything either way.
