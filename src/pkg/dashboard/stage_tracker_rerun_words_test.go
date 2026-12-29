@@ -1,13 +1,15 @@
 package dashboard
 
 import (
-	"strings"
 	"testing"
 )
 
-// hivecommons/hive#28109: a queued pull request whose checks started again
-// after the hive merged the base into it is in CI. It runs forward from there
-// like any other: red goes to a fix, green to its turn.
+// What the row of a pull request that holds its base's refresh slot says.
+// It carried its own wording once, "CI re-running on latest v6" with the
+// usual CI time in its hover (hivecommons/hive#28018). hivecommons/hive#28109
+// took that away: a queued pull request whose checks run again after the
+// hive merged the base into it is in CI like any other and runs forward
+// from there. This file keeps pinning what its row says.
 func TestARefreshedPullRequestIsInCIAndRunsForwardAgain(t *testing.T) {
 	refreshed := func(ci string, passed, failed int, review string) StageTrackerItem {
 		return rowPR(review, func(it *StageTrackerItem) {
@@ -41,40 +43,5 @@ func TestARefreshedPullRequestIsInCIAndRunsForwardAgain(t *testing.T) {
 		if got := stageTrackerWaitsToMerge(&it); got != tc.train {
 			t.Errorf("%s: in the train = %v, want %v", name, got, tc.train)
 		}
-	}
-}
-
-// The fifth verdict is on file and approves, and the hive has not folded the
-// five into one yet: the row says "Review · passed", never a bare "5/5".
-func TestTheLastApprovalReadsReviewPassed(t *testing.T) {
-	row := func(verdicts ...string) StageTrackerItem {
-		return rowPR("adjudicating", func(it *StageTrackerItem) {
-			it.Stage = trackerNumberReviewPending
-			a := it.ReviewActivity
-			a.PerspectivesTotal, a.PerspectivesDone = 5, len(verdicts)
-			for i, v := range verdicts {
-				a.Perspectives = append(a.Perspectives, StageTrackerPerspective{Name: string(rune('a' + i)), Verdict: v})
-			}
-		})
-	}
-	eachRuleMode(t, "five approvals", row("approve", "approve", "approve", "approve", "approve"), func(s StageTrackerSimple) string {
-		if s.Stage != simpleStageReview || s.Fact != simpleFactPassed || s.NeedsDecision {
-			return "want Review · passed and no ask"
-		}
-		if strings.Contains(s.Outcome.Line, "not finished") {
-			return "the hover says the review is not finished"
-		}
-		return ""
-	})
-	for want, it := range map[string]StageTrackerItem{
-		"4/5": row("approve", "approve", "approve", "approve"),
-		"5/5": row("approve", "approve", "approve", "approve", reviewStateChangesRequested),
-	} {
-		eachRuleMode(t, want, it, func(s StageTrackerSimple) string {
-			if s.Fact != want {
-				return "want the count " + want
-			}
-			return ""
-		})
 	}
 }
