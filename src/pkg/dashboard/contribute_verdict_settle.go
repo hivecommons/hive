@@ -223,11 +223,18 @@ func (h *ContributeWSHub) settleIssueFromVerdictWithEvidence(repo string, number
 }
 
 // verdictDraftIsToFinish reports that pull request repo#number is a hive
-// task's unfinished draft. Its issue is offered again so a worker can finish it
-// (hivecommons/hive#26549), so the report that names it must not hold it back.
+// task's unfinished draft, so the report that names it must not hold its issue
+// back: a draft on the repository's own branch is offered to be finished
+// (hivecommons/hive#26549), and a fork draft has its own takeover hold
+// (hivecommons/hive#27620). A failed read keeps the report.
 func (h *ContributeWSHub) verdictDraftIsToFinish(ctx context.Context, repo string, number int) bool {
 	facts, read, err := h.readUnfinishedDraftFacts(ctx, repo, number)
-	return err == nil && read && isHiveTaskDraft(repo, facts)
+	if err != nil {
+		h.logger.Warn("[contribute-ws] verdict settle: draft read failed, keeping the report",
+			"repo", repo, "number", number, "error", err.Error())
+		return false
+	}
+	return read && isHiveTaskDraft(repo, facts)
 }
 
 func alreadyDoneVerdictRefs(repo string, number int, reason, reasonKind string, evidence *VerdictEvidence) ([]ghpkg.SettlingRef, bool) {
