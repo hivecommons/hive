@@ -329,7 +329,7 @@ func TestFleetWorkHiveScopeAndFilters(t *testing.T) {
 	body := opsPageBody(t)
 	for _, want := range []string{
 		`class="ops-scope active" data-scope="all"`,
-		`>Everyone</button>`,
+		`>Everyone <span class="ops-chip-count"></span></button>`,
 		`class="ops-scope" data-scope="hive"`,
 		`class="ops-scope" data-scope="contributor"`,
 		`class="ops-scope" data-scope="mine"`,
