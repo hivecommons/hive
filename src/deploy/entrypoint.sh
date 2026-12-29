@@ -2777,9 +2777,11 @@ for path in (os.environ.get('HIVE_UID_MAP_PERSISTED', '/data/.hive/uid-map.json'
     # reads /proc/net/tcp6), and /proc/sys is
     # read-only in most container runtimes anyway.
     #
-    # A kernel with no IPv6 stack at all (/proc/sys/net/ipv6 absent) has no
-    # IPv6 route to gate; that case passes vacuously rather than failing a
-    # container that cannot carry the traffic in the first place.
+    # A kernel with no IPv6 stack at all (neither /proc/sys/net/ipv6 nor
+    # /proc/net/if_inet6) has no IPv6 route to gate; that case passes vacuously
+    # rather than failing a container that cannot carry the traffic in the first
+    # place. Both are checked because gVisor releases from before July 2026 have
+    # an IPv6 stack but no /proc/sys/net/ipv6 (#28117).
     #
     # The SAME reasoning applies one step further in, and the stack-presence
     # check alone does not catch it (#4327 follow-up): a pod can have the IPv6
@@ -2797,7 +2799,11 @@ for path in (os.environ.get('HIVE_UID_MAP_PERSISTED', '/data/.hive/uid-map.json'
     # HAS IPv6 egress still fails closed exactly as before.
     _ip6tables_ok=false
     _ip6_routable=false
-    if [ -d /proc/sys/net/ipv6 ]; then
+    _ip6_stack=false
+    if [ -d /proc/sys/net/ipv6 ] || [ -e /proc/net/if_inet6 ]; then
+      _ip6_stack=true
+    fi
+    if [ "$_ip6_stack" = "true" ]; then
       # A global-scope address AND a default route are both required to send
       # IPv6 off-host. Prefer `ip`; fall back to /proc for minimal images.
       if command -v ip >/dev/null 2>&1; then
@@ -2805,7 +2811,7 @@ for path in (os.environ.get('HIVE_UID_MAP_PERSISTED', '/data/.hive/uid-map.json'
            && ip -6 route show default 2>/dev/null | grep -q .; then
           _ip6_routable=true
         fi
-      elif [ -r /proc/net/if_inet6 ] && [ -r /proc/net/ipv6_route ]; then
+      elif [ -r /proc/net/if_inet6 ] && grep -q . /proc/net/ipv6_route 2>/dev/null; then
         # if_inet6 scope 0x00 == global; ipv6_route holds a ::/0 default when
         # the destination prefix length field (col 2) is 00.
         if awk '$4 == "00" { found=1 } END { exit !found }' /proc/net/if_inet6 2>/dev/null \
@@ -2813,13 +2819,14 @@ for path in (os.environ.get('HIVE_UID_MAP_PERSISTED', '/data/.hive/uid-map.json'
           _ip6_routable=true
         fi
       else
-        # Neither `ip` nor the /proc files are readable, so routability cannot
-        # be determined. Assume routable and let the gate decide: an
-        # indeterminate probe must not be the thing that disables enforcement.
+        # No `ip`, and the /proc files are unreadable or ipv6_route is empty,
+        # so routability cannot be determined: gVisor serves ipv6_route empty
+        # while IPv6 egress works (#28117). Assume routable and let the gate
+        # decide: an indeterminate probe must not be what disables enforcement.
         _ip6_routable=true
       fi
     fi
-    if [ ! -d /proc/sys/net/ipv6 ]; then
+    if [ "$_ip6_stack" != "true" ]; then
       echo "[entrypoint] IPv6 stack absent from kernel — no IPv6 egress to gate"
       _ip6tables_ok=true
     elif [ "$_ip6_routable" != "true" ]; then

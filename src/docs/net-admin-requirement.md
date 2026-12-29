@@ -276,6 +276,11 @@ container's `capabilities.add` (plain `runsc` also needs `--net-raw`). Hive does
 not add `NET_RAW` by default. Without it the startup log shows
 `Table does not exist` and the hive refuses to start.
 
+gVisor serves `/proc/net/ipv6_route` empty even when IPv6 works. Without the
+`ip` command (the shipped image has none), the entrypoint therefore treats IPv6
+as routable, including on an IPv4-only pod: it installs the `ip6tables-legacy`
+reject, and refuses to start if it cannot.
+
 ### OpenShift
 
 Declaring the capability is not enough on OpenShift: an SCC must *permit*
