@@ -230,7 +230,8 @@ func TestAskPROpenPermission_NewClaimHolderSupersedesStaleGrant(t *testing.T) {
 // claim released on purpose stays refused.
 func TestAskPROpenPermission_UnreadableForgeKeepsHandedOverClaim(t *testing.T) {
 	const repo, number = "myorg/repo1", 7
-	hub, _, l := claimsHub(t)
+	hub, s, l := claimsHub(t)
+	s.deps.Config.Governor.Claims.Enabled = true
 	l.SetAdmissionCheck(func(claims.Request) (string, error) {
 		return "", errors.New("github pacing: slot would miss request deadline")
 	})
@@ -247,7 +248,8 @@ func TestAskPROpenPermission_UnreadableForgeKeepsHandedOverClaim(t *testing.T) {
 
 func TestAskPROpenPermission_UnreadableForgeKeepsReleasedClaimEnded(t *testing.T) {
 	const repo, number = "myorg/repo1", 7
-	hub, _, l := claimsHub(t)
+	hub, s, l := claimsHub(t)
+	s.deps.Config.Governor.Claims.Enabled = true
 	l.SetAdmissionCheck(func(claims.Request) (string, error) { return "", errors.New("github down") })
 	worker := prAskWorker("w1", "s1", "ct-1", repo, number)
 	hub.noteContributorClaimReleased(claims.Claim{Repo: repo, Issue: number, Kind: claims.KindContributor, HolderID: identityOf(worker)}, "stop, wrong fix")
@@ -264,7 +266,8 @@ func TestAskPROpenPermission_UnreadableForgeKeepsReleasedClaimEnded(t *testing.T
 
 func TestAskPROpenPermission_FailedRecordIsNotALapsedClaim(t *testing.T) {
 	const repo, number = "myorg/repo1", 7
-	hub, _, l := claimsHub(t)
+	hub, s, l := claimsHub(t)
+	s.deps.Config.Governor.Claims.Enabled = true
 	l.SetAdmissionCheck(func(claims.Request) (string, error) { return "", errors.New("github down") })
 	worker := prAskWorker("w1", "s1", "ct-1", repo, number)
 	worker.profile = nil // the record itself cannot be made
