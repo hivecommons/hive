@@ -1559,7 +1559,15 @@ worker_once() {
         # Another machine's worker owns this PR. Release the local claim so
         # it does not shadow the hub's answer, and take the next row.
         "$BIN_DIR/reviewer-claim.sh" release "$repo" "$number" "$wid" || true
-        log "$wid skipped $repo#$number: another holder has it in the hive"
+        local withheld=""
+        withheld="$(printf '%s' "${LANE_CLAIMS_BODY:-}" | jq -r '.withheld_reason // ""' 2>/dev/null)" || withheld=""
+        if [[ -n "$withheld" ]]; then
+          # Asked for right before the turn, so a review that was completed
+          # after the lane was read ends here and costs no tokens.
+          log "$wid skipped $repo#$number: the hive no longer offers it ($withheld)"
+        else
+          log "$wid skipped $repo#$number: another holder has it in the hive"
+        fi
         continue
         ;;
       at_cap)

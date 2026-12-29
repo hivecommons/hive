@@ -172,7 +172,7 @@ func (s *Server) reviewQueueEntryFor(repo string, number int, now time.Time) (gh
 		return ghpkg.ReviewQueueEntry{}, false, err
 	}
 	opts := s.reviewQueueOptions(now, artifact, dispatch)
-	actionable := s.lastActionableForPRModels()
+	actionable := s.reviewQueueListing()
 	want := normalizeClankerLaneRepo(repo)
 	match := func(prs []ghpkg.PullRequest) []ghpkg.PullRequest {
 		var out []ghpkg.PullRequest

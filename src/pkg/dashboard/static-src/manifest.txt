@@ -165,6 +165,7 @@ js/tracker-queue.js
 js/tracker-sound.js
 js/tracker-waiting.js
 js/tracker-health.js
+js/tracker-flow.js
 js/tracker-popout.js
 js/tracker-display.js
 js/agent-cards.js
@@ -203,6 +204,7 @@ js/inbox-note.js
 js/inbox-input-methods.js
 js/row-chevron.js
 js/meetings.js
+js/meetings-select.js
 js/meetings-replies.js
 js/calendar.js
 js/meeting-drafts.js

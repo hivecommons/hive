@@ -1,0 +1,1 @@
+- Meetings: tick several meetings (or all, or a range with Shift+click) and delete them together; ones that cannot be deleted are named and stay selected. Every delete says exactly what is removed and what is kept, and "Remove" under "Always approved on Discord" now asks first ([#28176](https://github.com/hivecommons/hive/issues/28176)).

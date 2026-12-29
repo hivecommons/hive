@@ -1308,6 +1308,7 @@ func (b *boot) wireBootClosures() {
 			BasePreparation:         b.basePreparationReader(),
 			MergeTrainStacks:        b.mergeTrainStackReader(),
 			ApplyWebhookItems:       b.applyWebhookItemsFunc(),
+			WithNewerPRs:            b.withNewerPRsFunc(),
 			WebhookDelivery:         b.webhookDeliveryFunc(),
 			EvalLoop:                b.evalLoopStatusFunc(),
 			SentinelPREvent:         b.sentinelPREventFunc(),
@@ -2330,7 +2331,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		// keep the crux_runtime_unavailable condition in step with the
 		// socket. The callback endpoint is up first so a child's first
 		// capability call lands.
-		if b.cruxSupervision = newCruxRuntimeSupervision(rtCfg, b.agentMgr, b.logger); b.cruxSupervision != nil {
+		if b.cruxSupervision = newCruxRuntimeSupervision(rtCfg, b.cfg.EffectiveOTel(), b.agentMgr, b.logger); b.cruxSupervision != nil {
 			deps.superviseRuntime(b.ctx, b.cruxSupervision)
 		}
 	}

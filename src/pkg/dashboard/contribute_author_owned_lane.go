@@ -231,6 +231,9 @@ type authorOwnedLaneVerdict struct {
 	// finishDraft: the hive's own stale draft, offered to be finished or
 	// closed (workflow_simple_own_draft.go).
 	finishDraft bool
+	// baseMerge: withheld from this worker because the head is on offer to its
+	// author's own relay for a base merge (clanker_lane_base_moved.go).
+	baseMerge string
 }
 
 func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
@@ -340,6 +343,9 @@ func stageTrackerReworkHoldDetail(it StageTrackerItem, hold string) string {
 // role, with the role-agnostic settlement test) so the caption cannot promise
 // a pickup a claim would refuse (hivecommons/hive#25844 review).
 func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
+	if _, carried := s.stackCarriedHold(it.Repo, it.Number, it.Head); carried {
+		return false
+	}
 	if s.simpleWorkflow() {
 		return s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()).admitted
 	}

@@ -297,8 +297,9 @@ A layout that works: one Deployment per role, one worker per pod.
 
 ### Autoscaling
 
-Size a role on the lane's `offerable_total` (the items a worker can take now),
-never on the size of the backlog. See
+Size a role on its busy workers plus the lane's unclaimed offers, never on the
+size of the backlog. The unclaimed offers are `offerable_total` less the listed
+items with a live claim (`claimed_by` set, `claim_expires_at` ahead). See
 [Work lanes](clanker-hive-agent-roles.md#work-lanes-what-a-role-may-take).
 
 **One scaler per Deployment.** If two scalers own the same Deployment (for
@@ -311,9 +312,10 @@ kubectl get scaledobject,hpa -n <namespace>
 
 The repository ships a Clanker autoscaler with its manifests and a reference
 page: see [Clanker autoscaler](clanker-autoscaler.md). It runs as one pod next
-to the workers and sizes each role's Deployment from its lane's
-`offerable_total` plus the role's workers holding a live claim (busy + the
-offered share, so a pool never shrinks under in-flight work), clamped to a
+to the workers and sizes each role's Deployment from the
+role's workers holding a live claim plus its lane's unclaimed offers (busy + the
+share still waiting, so a pool never shrinks under in-flight work and never
+counts a held item twice), clamped to a
 `<ROLE>_MIN` and `<ROLE>_MAX` replica count per
 role (for example `REVIEWER_MIN`, `SCANNER_MAX`). If you run it, it is the one
 scaler for every Deployment it manages.
@@ -423,6 +425,7 @@ seconds by default).
 | --- | --- | --- |
 | Ordinary relays sit idle and log `already at this hive's concurrent task limit for your level` | The tier limit is per account, and every ordinary relay session under the login shares it. A ClankeR agent holding a granted role does not log this: since [#26134](https://github.com/hivecommons/hive/pull/26134) it is bounded by `max_runners` alone. | Raise `hub.tier_limits.<tier>.max_concurrent` (and `max_per_hour`, `max_per_day`) for the login's tier, or grant the role so its relays run as ClankeR agents. Adding relays does not help. |
 | Reviewers log `skipped owner/name#N: another holder has it in the hive` over and over, and several wait on the same pull request | Workers are running an old copy of the worker scripts that does not skip rows another worker holds or spread workers across the lane. | Update the checkout and restart the workers, or replace the pods (see [Operate](#operate)). An occasional line is normal: it is a lost race, and the worker takes the next row. |
+| Reviewers log `skipped owner/name#N: the hive no longer offers it (review_settled)` | The claim a worker asks for right before its turn found the head no longer offerable — with `review_settled`, every configured perspective's verdict was already on file after the lane listing offered it, so the review was completed by somebody else in between ([#28079](https://github.com/hivecommons/hive/issues/28079)); the parenthesised reason is the lane's withheld code and can name another one. | Nothing to do: the turn is refused before it starts, so no tokens are spent, and the worker takes the next row. |
 | Pull requests are listed under `withheld` with reason `review_not_granted` | The login's verdict grant does not cover that repository. | Add the repository, `owner/*` or `@managed` to `repos` in `review.external_verdicts.grants`, or leave `repos` empty to cover every managed repository. |
 | A scale-up is undone a few minutes later, or never takes effect | Two scalers own the same Deployment. | Keep one. To keep a KEDA ScaledObject but stop it acting: `kubectl annotate scaledobject <name> -n <namespace> autoscaling.keda.sh/paused=true --overwrite`. |
 | The autoscaler logs `lane unavailable` or `implausible offerable_total=N (valid 0..M for a board of K items)` | The lane read failed, or the lane offers more than the board-relative sanity bound (`LANE_OFFERABLE_BOARD_FACTOR` × the items on the board, at least `LANE_OFFERABLE_BOARD_SLACK`, ceiling `LANE_OFFERABLE_SANE_MAX`), so the reading is thrown away. | Check the hive is answering, then raise `LANE_OFFERABLE_BOARD_FACTOR` or `LANE_OFFERABLE_BOARD_SLACK` above your largest real backlog. |

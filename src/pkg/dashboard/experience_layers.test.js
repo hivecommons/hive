@@ -562,6 +562,9 @@ test('description prompts follow the viewer role, setup state and current descri
 
   const publicStatus = { ...status, done: true, public_hive: true };
   h.ctx.hiveApplyOnboardingGate(publicStatus);
+  assert.equal(reminder.hidden, true, 'not before the hive said whether this viewer dismissed it');
+  h.ctx._descriptionReminderDismissed = false;
+  h.ctx.hiveApplyOnboardingGate(publicStatus);
   assert.equal(reminder.hidden, false);
   h.ctx.hiveApplyOnboardingGate({ ...publicStatus, description_missing: false });
   assert.equal(reminder.hidden, true, 'saving a description hides the reminder');
@@ -571,6 +574,67 @@ test('description prompts follow the viewer role, setup state and current descri
   h.window._hiveRole = 'read';
   h.ctx.hiveApplyOnboardingGate(publicStatus);
   assert.equal(reminder.hidden, true);
+});
+
+// The page as an owner opens it: GET /api/onboarding/status answers, then the
+// shared status stream repaints. `dismissed` is what the hive has stored.
+async function ownerPage(server) {
+  const h = harness();
+  const reminder = h.elements['hive-description-reminder'];
+  const calls = [];
+  h.window._hiveRole = 'owner';
+  h.ctx.fetch = async (url, opts) => {
+    calls.push([url, opts && opts.body]);
+    if (url === '/api/banner-dismissed') {
+      if (server.fails) return { ok: false, status: 500 };
+      server.dismissed = true;
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    return { ok: true, json: async () => ({ done: true, steps: [], description_missing: server.missing, public_hive: true, description_reminder_dismissed: server.dismissed }) };
+  };
+  const frame = () => h.ctx.hiveApplyOnboardingGate({ done: true, steps: [], description_missing: server.missing, public_hive: true });
+  frame();
+  assert.equal(reminder.hidden, true, 'it does not flash up before the answer');
+  await h.ctx.hiveLoadOnboardingStatus();
+  return { h, reminder, calls, frame };
+}
+
+test('dismissing the description reminder hides it, and it stays hidden after a reload', async () => {
+  const server = { missing: true, dismissed: false };
+  const p = await ownerPage(server);
+  assert.equal(p.reminder.hidden, false);
+  await p.h.ctx.dismissHiveDescriptionReminder();
+  assert.equal(p.reminder.hidden, true);
+  assert.deepEqual(p.calls.at(-1), ['/api/banner-dismissed', '{"id":"hive-description"}']);
+  p.frame();
+  assert.equal(p.reminder.hidden, true, 'a status frame does not bring it back');
+  const again = await ownerPage(server);
+  assert.equal(again.reminder.hidden, true, 'nor does a reload, though there is still no description');
+});
+
+test('a dismissal the hive could not store leaves the reminder up and says so', async () => {
+  const p = await ownerPage({ missing: true, dismissed: false, fails: true });
+  await p.h.ctx.dismissHiveDescriptionReminder();
+  assert.equal(p.reminder.hidden, false);
+  assert.equal(p.h.toasts.at(-1)[0], 'error');
+});
+
+test('the reminder goes away when a description is saved, also under an older status frame', async () => {
+  assert.equal((await ownerPage({ missing: false, dismissed: false })).reminder.hidden, true);
+  const p = await ownerPage({ missing: true, dismissed: false });
+  p.h.ctx.hiveDescriptionSaved('What this hive works on');
+  assert.equal(p.reminder.hidden, true);
+  p.frame();
+  assert.equal(p.reminder.hidden, true);
+});
+
+test('the description stays in Settings, General, whatever became of the reminder', () => {
+  const settings = source('config-governor');
+  assert.match(settings, /data-setting-key="project\.description"[^]*?id="cfg-hive-description"[^]*?data-action="saveHiveDescription"/);
+  assert.match(settings, /hiveDescriptionSaved\(input\.value\)/);
+  assert.match(source('config-state'), /tab: 'General'[^}]*key: 'project\.description'/);
+  const notice = fs.readFileSync(path.join(__dirname, 'static-src/html/root-notices.html'), 'utf8');
+  assert.match(notice, /id="hive-description-reminder"[^]*?<button type="button"[^>]*data-action="dismissHiveDescriptionReminder" aria-label="Dismiss"/);
 });
 
 test('both description prompts link directly to the Description setting', () => {

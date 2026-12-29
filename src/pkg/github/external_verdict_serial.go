@@ -163,6 +163,10 @@ func dropExternalVerdictTimes(times []time.Time, at time.Time, n int) []time.Tim
 // reports of every pull request the hive has reviewed, so each scan cost one
 // stat per historical report while the submission lock was held.
 func externalVerdictReportFiles(dir, repo string, number int) []string {
+	return externalVerdictReportNames(externalVerdictDirNames(dir), repo, number)
+}
+
+func externalVerdictDirNames(dir string) []string {
 	f, err := os.Open(review.ReportDir(dir))
 	if err != nil {
 		return nil
@@ -170,8 +174,14 @@ func externalVerdictReportFiles(dir, repo string, number int) []string {
 	defer f.Close()
 	// A partial listing is still used: names read before an error are real.
 	names, _ := f.Readdirnames(-1)
+	return names
+}
+
+// externalVerdictReportNames keeps the names that belong to one pull request,
+// sorted. names is not modified.
+func externalVerdictReportNames(names []string, repo string, number int) []string {
 	prefix := strings.ToLower(review.ReportFilePrefix(repo, number))
-	kept := names[:0]
+	var kept []string
 	for _, name := range names {
 		if strings.HasPrefix(strings.ToLower(name), prefix) && strings.HasSuffix(name, review.ReviewReportFileSuffix) {
 			kept = append(kept, name)

@@ -20,6 +20,7 @@ import (
 	cruxruntime "github.com/hivecommons/hive/crux/runtime"
 	"github.com/hivecommons/hive/crux/serve"
 	"github.com/hivecommons/hive/internal/testutil"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/fleetreport"
 )
 
@@ -90,7 +91,7 @@ func newSupervisionFor(t *testing.T, server string, supervise cruxconfig.Supervi
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := newCruxRuntimeSupervision(cfg, hr, logger)
+	s := newCruxRuntimeSupervision(cfg, config.OTelConfig{}, hr, logger)
 	if s == nil {
 		t.Fatal("no supervision for a sidecar client")
 	}
@@ -102,13 +103,13 @@ func newSupervisionFor(t *testing.T, server string, supervise cruxconfig.Supervi
 
 func TestCruxRuntimeSupervision_NilOutsideSidecar(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if s := newCruxRuntimeSupervision(cruxconfig.RuntimeConfig{Mode: cruxconfig.ModeInProcess}, cruxtest.NewRecorder(), logger); s != nil {
+	if s := newCruxRuntimeSupervision(cruxconfig.RuntimeConfig{Mode: cruxconfig.ModeInProcess}, config.OTelConfig{}, cruxtest.NewRecorder(), logger); s != nil {
 		t.Fatal("in-process must not be supervised")
 	}
 	// A sidecar runtime without the client's probe surface (test fakes) is
 	// left alone rather than panicking.
 	cfg := cruxconfig.RuntimeConfig{Mode: cruxconfig.ModeSidecar, Server: "127.0.0.1:1", Supervise: cruxconfig.SuperviseChild}
-	if s := newCruxRuntimeSupervision(cfg, newSidecarHost(newSidecarRuntimeFake(), logger), logger); s != nil {
+	if s := newCruxRuntimeSupervision(cfg, config.OTelConfig{}, newSidecarHost(newSidecarRuntimeFake(), logger), logger); s != nil {
 		t.Fatal("non-prober runtime supervised")
 	}
 	if cruxRuntimeHealthFunc(nil) != nil {
