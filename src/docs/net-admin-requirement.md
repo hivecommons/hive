@@ -263,6 +263,15 @@ namespace enforces Pod Security admission, note that the `baseline` and
 `restricted` profiles deny `NET_ADMIN` — the namespace needs `privileged`
 enforcement (or none) for the request to be honored.
 
+### gVisor (GKE Sandbox)
+
+gVisor has no nftables, so the entrypoint uses `iptables-legacy` /
+`ip6tables-legacy` when `iptables-nft` reports `Protocol not supported`. Legacy
+iptables also needs raw sockets there: add `NET_RAW` next to `NET_ADMIN` in the
+container's `capabilities.add` (plain `runsc` also needs `--net-raw`). Hive does
+not add `NET_RAW` by default. Without it the startup log shows
+`Table does not exist` and the hive refuses to start.
+
 ### OpenShift
 
 Declaring the capability is not enough on OpenShift: an SCC must *permit*

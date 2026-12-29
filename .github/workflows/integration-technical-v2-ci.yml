@@ -699,6 +699,9 @@ jobs:
     - name: Entrypoint netfilter extension preflight (#6003)
       working-directory: .
       run: bash src/deploy/test_entrypoint_xt_module_preflight.sh
+    - name: Entrypoint iptables frontend selection (#28117)
+      working-directory: .
+      run: bash src/deploy/test_entrypoint_iptables_backend.sh
     - name: Every src/deploy/ test suite is wired into a workflow (#5529)
       working-directory: .
       run: bash src/deploy/test_deploy_suites_wired.sh

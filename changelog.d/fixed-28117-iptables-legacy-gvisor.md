@@ -1,0 +1,1 @@
+- A hive now starts under gVisor (GKE Sandbox): when `iptables-nft` reports that the kernel has no nftables, the egress gate uses `iptables-legacy` / `ip6tables-legacy`, which needs the `NET_RAW` capability added there ([#28117](https://github.com/hivecommons/hive/issues/28117)). nft-mode nodes still use `iptables-nft`, and the hive still refuses to start if no frontend works.

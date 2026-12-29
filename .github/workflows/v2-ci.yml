@@ -1839,6 +1839,9 @@ jobs:
       - name: Entrypoint netfilter extension preflight (#6003)
         working-directory: .
         run: bash src/deploy/test_entrypoint_xt_module_preflight.sh
+      - name: Entrypoint iptables frontend selection (#28117)
+        working-directory: .
+        run: bash src/deploy/test_entrypoint_iptables_backend.sh
 
       # The guard that keeps the omission above from recurring: every
       # src/deploy/test_*.sh must be named by at least one workflow. This is
