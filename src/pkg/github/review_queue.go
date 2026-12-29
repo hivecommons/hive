@@ -506,7 +506,7 @@ func buildReviewQueueEntry(pr PullRequest, full, key string, opts ReviewQueueOpt
 		CIState:      reviewCIState(pr),
 		Stage:        reviewQueueStage(opts.StageStore, full, pr.Number, opts, now),
 	}
-	if wait := pr.ReviewCheckWait(opts.CheckLimits, now); wait.Cause != "" {
+	if wait := pr.LiveReviewCheckWait(full, opts.CheckLimits, now); wait.Cause != "" {
 		e.ChecksRunning, e.ChecksWait, e.HeadSeenAt = wait.Waiting, wait.Reason(now), wait.Since
 		e.Reasons = append(e.Reasons, e.ChecksWait)
 	}

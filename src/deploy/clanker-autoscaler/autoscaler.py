@@ -90,7 +90,9 @@ with it, in this order.
   transport; total = all roster rows of the role (rows the hub would refuse
   are left out).
   * no scale-up while busy/total < UTIL_SCALE_UP_MIN_BUSY_FRACTION: idle
-    workers exist, so more workers would not move more work;
+    workers exist, so more workers would not move more work. Up to
+    UTIL_SCALE_UP_IDLE_SLACK idle workers never block it: in a pool of a few,
+    one worker between two polls is already below the fraction;
   * when busy/total < UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION the target becomes
     ceil(current x busy/total / UTIL_TARGET_BUSY_FRACTION) if that is lower,
     and the normal down-streak and down-cooldown apply before it is acted on;
@@ -210,6 +212,7 @@ PERCENT = 100
 UTILISATION_ROLES = frozenset(
     r.strip() for r in os.environ.get("UTILISATION_ROLES", "scanner,reviewer").split(",") if r.strip())
 UTIL_SCALE_UP_MIN_BUSY_FRACTION = env_float("UTIL_SCALE_UP_MIN_BUSY_FRACTION", 0.85)
+UTIL_SCALE_UP_IDLE_SLACK = env_int("UTIL_SCALE_UP_IDLE_SLACK", 1)
 UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION = env_float("UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION", 0.5)
 UTIL_TARGET_BUSY_FRACTION = env_float("UTIL_TARGET_BUSY_FRACTION", 0.75)
 
@@ -523,6 +526,18 @@ def lane_depth(lane, board_total, now):
     return depth
 
 
+def withheld_note(lane):
+    """Why the lane holds rows back, as "review_checks_running=8,
+    review_settled=3", most first; "" when it withholds none. It explains an
+    offer below the board's own count and never sizes a pool."""
+    counts = {}
+    for row in lane.get("withheld") or []:
+        if isinstance(row, dict) and row.get("reason"):
+            why = " ".join(str(row["reason"]).split())
+            counts[why] = counts.get(why, 0) + 1
+    return ", ".join("%s=%d" % kv for kv in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
 def roster_from_status(status):
     """Per-role worker counts from /api/status clankerAgents:
     {role: {"total": n, "busy": n, "by_transport": {transport: {"total", "busy"}}}}.
@@ -635,6 +650,7 @@ def sense(now=None):
     offerable = {}
     refused = set()
     lane_reasons = {}
+    withheld = {}
     for role in LANE_DRIVEN_ROLES:
         if role not in ROLES:
             continue
@@ -649,6 +665,7 @@ def sense(now=None):
                 refused.add(role)
                 continue
             offerable[role] = lane_depth(lane, board_total, now)
+            withheld[role] = withheld_note(lane)
             # A lane that is real but idle says why (a dormant adjudication
             # lane names the hive's level); the decision line repeats it.
             said = lane.get("reason")
@@ -694,6 +711,7 @@ def sense(now=None):
         "offerable": offerable,
         "refused": refused,
         "lane_reasons": lane_reasons,
+        "withheld": withheld,
         "hold": hold,
         "hive_hold": hive_hold,
         "roster": roster_from_status(status),
@@ -852,6 +870,9 @@ def want_for(role, sig):
             demand = stage_demand
         basis = "lane offerable_total=%d /%d per replica; stage-tracker needs_review=%d; took %d" % (
             lane_demand, cfg["per"], stage_demand, demand)
+        held_back = (sig.get("withheld") or {}).get(role)
+        if held_back:
+            basis += "; lane withholds %s" % held_back
         want = want_with_busy(cfg, busy, demand)
         if demand > 0 and sig["velocity"] < MERGE_TARGET_PER_HR:
             want = max(want, cfg["floor"])
@@ -924,7 +945,9 @@ def apply_utilisation(role, current, want, cfg, roster):
     busy_fraction = entry["busy"] / entry["total"]
     seen = describe_utilisation(role, entry)
     notes = []
-    if want > current and busy_fraction < UTIL_SCALE_UP_MIN_BUSY_FRACTION:
+    idle = entry["total"] - entry["busy"]
+    if (want > current and busy_fraction < UTIL_SCALE_UP_MIN_BUSY_FRACTION
+            and idle > UTIL_SCALE_UP_IDLE_SLACK):
         notes.append("scale-up to %d BLOCKED by utilisation: %s, %d%% < %d%% needed to add workers" % (
             want, seen, round(busy_fraction * PERCENT), round(UTIL_SCALE_UP_MIN_BUSY_FRACTION * PERCENT)))
         want = current
@@ -1227,9 +1250,9 @@ def main():
     log("starting: hive=%s roles=%s poll=%ds namespace=%s bp_high=%d merge_target=%d producer_caps=%d/%d shared_ci=%s" % (
         HIVE_URL, ROLES, POLL, kube.namespace, BP_HIGH_THRESHOLD, MERGE_TARGET_PER_HR,
         PRODUCER_CAP_LOW, PRODUCER_CAP_HIGH, sorted(SHARED_CI_CHECKS)))
-    log("rules: step=+max(%d, %d%%) per decision; utilisation roles=%s up>=%s down<%s target=%s; lane bound=max(%d, %sx board) ceiling %d; stale status>%ds lane>%ds; owner guard strict=%s" % (
+    log("rules: step=+max(%d, %d%%) per decision; utilisation roles=%s up>=%s (or idle<=%d) down<%s target=%s; lane bound=max(%d, %sx board) ceiling %d; stale status>%ds lane>%ds; owner guard strict=%s" % (
         SCALE_UP_MAX_STEP_REPLICAS, SCALE_UP_MAX_STEP_PERCENT, sorted(UTILISATION_ROLES),
-        UTIL_SCALE_UP_MIN_BUSY_FRACTION, UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION, UTIL_TARGET_BUSY_FRACTION,
+        UTIL_SCALE_UP_MIN_BUSY_FRACTION, UTIL_SCALE_UP_IDLE_SLACK, UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION, UTIL_TARGET_BUSY_FRACTION,
         LANE_OFFERABLE_BOARD_SLACK, LANE_OFFERABLE_BOARD_FACTOR, LANE_OFFERABLE_SANE_MAX,
         STATUS_STALE_SECONDS, LANE_STALE_SECONDS, OWNER_GUARD_STRICT))
 

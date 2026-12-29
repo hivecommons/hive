@@ -254,6 +254,17 @@ func (s *ciEvidenceStore) touch(repo, head string) {
 	s.pruneLocked(now)
 }
 
+// listedEvidence is merged plus whether a listing of the head is behind it.
+// Without one the result names only the checks that were delivered.
+func (s *ciEvidenceStore) listedEvidence(repo, head string, base *PRCIActivity) (*PRCIActivity, bool) {
+	if strings.TrimSpace(head) == "" {
+		return base, false
+	}
+	listed := (base != nil && strings.EqualFold(base.Head, head)) || s.hasListed(repo, head)
+	out := s.merged(repo, head, base)
+	return out, listed && out != nil
+}
+
 // merged returns the head's evidence: the newest listing (the store's or the
 // caller's base, whichever observed later) with the delivered checks laid
 // over it. Nil when neither exists.

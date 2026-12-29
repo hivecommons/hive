@@ -657,6 +657,26 @@ class Utilisation(Harness):
         self.assertEqual(kube.patched, [("clanker-scanner", 44), ("clanker-reviewer", 25)],
                          "30/35 = 86% and 17/20 = 85% both meet the 85% bar")
 
+    def test_one_idle_worker_does_not_block_a_small_pool(self):
+        kube = FakeKube({"clanker-scanner": 35, "clanker-reviewer": 5})
+        self.round(kube, self.hive(reviewer=(4, 5), reviewer_lane=10))
+        self.assertIn(("clanker-reviewer", 9), kube.patched, "4 of 5 busy with 10 on offer grows by one step")
+
+    def test_two_idle_workers_block_and_the_slack_is_a_setting(self):
+        rows = {"reviewer": {"total": 5, "busy": 3, "by_transport": {}}}
+        for slack, expected in (("1", 5), ("2", 13)):
+            mod = load({"ROLES": "reviewer", "UTIL_SCALE_UP_IDLE_SLACK": slack})
+            want, _ = mod.apply_utilisation("reviewer", 5, 13, mod.role_cfg("reviewer"), rows)
+            self.assertEqual(want, expected, "slack %s" % slack)
+
+    def test_reviewer_line_names_why_the_lane_withholds(self):
+        hive = self.hive(reviewer=(0, 1), reviewer_lane=0)
+        hive.lanes["reviewer"]["withheld"] = [
+            {"reason": "review_settled"}, {"reason": "review_checks_running"}, {"reason": "review_checks_running"}]
+        kube = FakeKube({"clanker-scanner": 35, "clanker-reviewer": 1})
+        line = self.role_line(self.round(kube, hive), "reviewer")
+        self.assertIn("lane withholds review_checks_running=2, review_settled=1", line)
+
     def test_idle_capacity_is_scaled_down_only_after_the_down_streak(self):
         kube = FakeKube({"clanker-scanner": 35, "clanker-reviewer": 20})
         state = self.mod.new_state()

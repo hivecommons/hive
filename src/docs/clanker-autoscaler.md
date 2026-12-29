@@ -195,7 +195,10 @@ holding at least one item.
 
 - **No scale-up while workers are idle.** If `busy / total` is below
   `UTIL_SCALE_UP_MIN_BUSY_FRACTION`, a wanted scale-up is blocked. Idle workers
-  next to offered work mean more workers would not move more work.
+  next to offered work mean more workers would not move more work. Up to
+  `UTIL_SCALE_UP_IDLE_SLACK` idle workers never block a scale-up: in a pool of
+  a few, one worker between two polls is already below the fraction, and the
+  pool would stay small while work waits.
 - **Idle capacity is scaled down.** If `busy / total` is below
   `UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION`, the target becomes
   `ceil(current x busy / total / UTIL_TARGET_BUSY_FRACTION)` when that is
@@ -315,6 +318,7 @@ and at least 85 percent busy for a sustained period. The shipped
 |---|---|---|
 | `UTILISATION_ROLES` | `scanner,reviewer` | Roles the utilisation rule applies to. Empty disables it. `adjudicator` is not in the default: its pool is small and its workers poll between turns, so one idle worker would block every scale-up; add it once the roster shows adjudicator workers holding items. |
 | `UTIL_SCALE_UP_MIN_BUSY_FRACTION` | `0.85` | Scale up only when at least this fraction of the role's workers is busy. |
+| `UTIL_SCALE_UP_IDLE_SLACK` | `1` | This many idle workers never block a scale-up, whatever the fraction. `0` leaves the fraction alone to decide. |
 | `UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION` | `0.5` | Below this busy fraction, idle capacity is scaled down. |
 | `UTIL_TARGET_BUSY_FRACTION` | `0.75` | Busy fraction the pool is sized for when idle capacity is removed. |
 
