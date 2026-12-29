@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -8,14 +9,26 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
+	"github.com/hivecommons/hive/crux/telemetry"
 	"github.com/hivecommons/hive/pkg/apiproxy"
 )
 
 const (
 	defaultProxyHost = "127.0.0.1"
 	eventLogMode     = 0o600
+	// shutdownGrace bounds the HTTP drain once SIGINT/SIGTERM arrives: the
+	// proxy's SSE streams are long-lived, so an unbounded Shutdown would wait
+	// on them forever. The telemetry flush bounds itself the same way
+	// (crux/telemetry's 5s shutdownTimeout), so a dead collector cannot hold
+	// the process open either.
+	shutdownGrace = 5 * time.Second
+	// telemetryService is the OTel service.name this process reports when
+	// OTEL_SERVICE_NAME does not name one.
+	telemetryService = "apiproxy"
 )
 
 // errMissingClientAuthToken reports the fail-closed startup contract: without a
@@ -74,7 +87,7 @@ func main() {
 			slog.Error("failed to open log file", "error", err)
 			os.Exit(1)
 		}
-		defer func() { _ = f.Close() }() // process runs under ListenAndServe until killed; defer is unreachable in normal operation
+		defer func() { _ = f.Close() }() // closed when the shutdown lane returns from ListenAndServe
 		logWriter = json.NewEncoder(f)
 	} else {
 		logWriter = json.NewEncoder(os.Stdout)
@@ -134,9 +147,36 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.Handle("/", proxy)
+
+	// OTLP export when OTEL_EXPORTER_OTLP_* names an endpoint; a no-op
+	// otherwise (hivecommons/hive#28159). Until this the request instruments
+	// in pkg/apiproxy recorded to OTel's global no-op providers in every
+	// deployment. A bad configuration costs telemetry, never the proxy.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	flush, err := telemetry.InitFor(ctx, telemetryService, "")
+	if err != nil {
+		slog.Error("apiproxy: telemetry disabled", "error", err)
+	}
+	defer flush()
+
+	// SIGINT/SIGTERM cancels ctx: in-flight requests drain (bounded by
+	// shutdownGrace), then ListenAndServe returns and the deferred flush
+	// exports what the process recorded.
+	srv := &http.Server{Addr: addr, Handler: mux}
+	go func() {
+		<-ctx.Done()
+		drainCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		_ = srv.Shutdown(drainCtx)
+	}()
 	slog.Info("apiproxy listening", "addr", addr, "upstream", *upstream)
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("server error", "error", err)
+		// os.Exit skips the deferred flush; keep the export contract on this
+		// lane too. Nothing can have been recorded before the listener bound,
+		// but the call is idempotent and bounded either way.
+		flush()
 		os.Exit(1)
 	}
 }
