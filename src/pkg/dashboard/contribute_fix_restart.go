@@ -144,8 +144,9 @@ func (h *ContributeWSHub) restoreFixTask(c *ContributorConnection, taskID string
 // recordedFixPRs returns the keys of the PRs an earlier hub handed out in fix
 // tasks this hub has not booked. For leaseHandoverWindow after boot their
 // relays may still report on them (restoreFixTask), so nobody else is handed
-// one of these PRs. nil after that. ready is the relay asking for work, or nil:
-// it says it runs nothing, so its own tasks are not kept from it.
+// one of these PRs. nil after that. ready is the relay asking for work, or
+// nil. A non-nil ready says it runs nothing, so its own tasks are not kept
+// from it; a nil ready exempts nobody.
 func (h *ContributeWSHub) recordedFixPRs(ready *ContributorConnection, now time.Time) map[string]bool {
 	if !h.persistTaskLedgers {
 		return nil
