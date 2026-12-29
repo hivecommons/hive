@@ -1,0 +1,1 @@
+- A fix task could be credited with a pull request that another relay of the same login opened while it ran. Its report that there was nothing to push, or that it was blocked, was then dropped and the same commit was handed out again ([#27950](https://github.com/hivecommons/hive/issues/27950)).
