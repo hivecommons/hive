@@ -54,9 +54,24 @@ func newFakeRelays(t *testing.T, dir string) *fakeRelays {
 		}
 		return true, nil
 	}
+	// The count's drain names the count as the asker, as the real control
+	// file's requested_by does.
+	relayInstanceDrainCount = func(_ context.Context, instance *hivectl.ProfileStore) (bool, error) {
+		s := f.running[nameOf(instance)]
+		if s == nil {
+			return false, hivectl.ErrRelayNotRunning
+		}
+		s.DrainRequestedBy = hivectl.RelayDrainByStartCount
+		s.Reason = "drained"
+		if s.Task != nil {
+			s.State, s.Reason = hivectl.RelayStateDraining, "drain_requested"
+		}
+		return true, nil
+	}
 	relayInstanceResume = func(_ context.Context, instance *hivectl.ProfileStore) (bool, error) {
 		s := f.running[nameOf(instance)]
 		s.Reason = ""
+		s.DrainRequestedBy = ""
 		if s.Task != nil {
 			s.State = hivectl.RelayStateWorking
 		}
@@ -137,6 +152,16 @@ func TestRelayStartCountScalesDownWithoutKillingWork(t *testing.T) {
 		t.Fatalf("stderr = %q, want the finishing note", h.errs.String())
 	}
 
+	// Scaling up again brings that copy back rather than starting an extra
+	// one: the drain names the count as its asker.
+	if err := h.run(t, "", "relay", "start", "acme-opus", "--count", "2"); err != nil {
+		t.Fatalf("relay start --count 2 again: %v", err)
+	}
+	f.wantRunning(t, "acme-opus.2", "acme-opus.3")
+	if got := f.running["acme-opus.3"].State; got != hivectl.RelayStateWorking {
+		t.Fatalf("acme-opus.3 state = %q, want working again", got)
+	}
+
 	// Its task ended: the same command now stops it.
 	f.running["acme-opus.3"].Task = nil
 	if err := h.run(t, "", "relay", "start", "acme-opus", "--count", "1"); err != nil {
@@ -151,7 +176,10 @@ func TestRelayStartCountResumesACopyThatWasLeaving(t *testing.T) {
 	f := newFakeRelays(t, h.dir)
 	f.add(t, "acme-opus", false)
 	f.add(t, "acme-opus.2", true)
+	// A copy an earlier, lower count drained: the control file names the
+	// count as the asker.
 	f.running["acme-opus.2"].State, f.running["acme-opus.2"].Reason = hivectl.RelayStateDraining, "drain_requested"
+	f.running["acme-opus.2"].DrainRequestedBy = hivectl.RelayDrainByStartCount
 
 	if err := h.run(t, "", "relay", "start", "acme-opus", "--count", "2"); err != nil {
 		t.Fatalf("relay start --count 2: %v", err)
@@ -159,6 +187,50 @@ func TestRelayStartCountResumesACopyThatWasLeaving(t *testing.T) {
 	f.wantRunning(t, "acme-opus", "acme-opus.2")
 	if got := f.running["acme-opus.2"].State; got != hivectl.RelayStateWorking {
 		t.Fatalf("acme-opus.2 state = %q, want working", got)
+	}
+	if !strings.Contains(h.errs.String(), "acme-opus.2: put back to work") {
+		t.Fatalf("stderr = %q, want the copy named as put back to work", h.errs.String())
+	}
+}
+
+func TestRelayStartCountLeavesADrainItDidNotAskForAlone(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	f := newFakeRelays(t, h.dir)
+	// The restart loop of #28143: every copy was drained by hand so each can
+	// finish its task, one copy was stopped, and the count brings that one
+	// back without waking the others.
+	f.add(t, "acme-opus", true)
+	f.add(t, "acme-opus.2", false)
+	f.add(t, "acme-opus.3", true)
+	for _, name := range []string{"acme-opus", "acme-opus.2", "acme-opus.3"} {
+		s := f.running[name]
+		if s.Task != nil {
+			s.State, s.Reason = hivectl.RelayStateDraining, "drain_requested"
+		} else {
+			s.Reason = "drained"
+		}
+	}
+
+	if err := h.run(t, "", "relay", "start", "acme-opus", "--count", "4"); err != nil {
+		t.Fatalf("relay start --count 4: %v", err)
+	}
+	f.wantRunning(t, "acme-opus", "acme-opus.2", "acme-opus.3", "acme-opus.4")
+	for _, name := range []string{"acme-opus", "acme-opus.2", "acme-opus.3"} {
+		if got := f.running[name].Reason; got != "drained" && got != "drain_requested" {
+			t.Fatalf("%s reason = %q, want the drain left in force", name, got)
+		}
+	}
+	if got := f.running["acme-opus.4"].State; got != hivectl.RelayStateIdle {
+		t.Fatalf("acme-opus.4 state = %q, want the missing copy started", got)
+	}
+	for _, name := range []string{"acme-opus", "acme-opus.2", "acme-opus.3"} {
+		if !strings.Contains(h.errs.String(), name+": left drained") {
+			t.Fatalf("stderr = %q, want %s named as left drained", h.errs.String(), name)
+		}
+	}
+	if !strings.Contains(h.out.String(), "acme-opus: 4 of 4 copies running") {
+		t.Fatalf("stdout = %q, want the drained copies to count towards the count", h.out.String())
 	}
 }
 

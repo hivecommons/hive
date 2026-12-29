@@ -182,6 +182,9 @@ func refreshStaleRedBehindPRs(
 				logger.Warn("stale-red base refresh: could not read the base tip; retrying next pass", "repo", repo, "base", pr.BaseRef, "error", err)
 			}
 			base = baseRead{state: state, ok: err == nil && exists}
+			if base.ok {
+				github.PublishBaseTip(repo, pr.BaseRef, state)
+			}
 			bases[bk] = base
 		}
 		if !base.ok {

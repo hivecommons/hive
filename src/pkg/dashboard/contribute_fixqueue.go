@@ -1343,6 +1343,7 @@ func (h *ContributeWSHub) sendFixTaskFor(c *ContributorConnection, d *fixqueue.D
 			// the author: the stage record keeps it (stagelabels.Record.Author).
 			pr.Author = h.fixPRAuthor(it.Repo, it.Number)
 		}
+		h.takeBaseMerge(owner, it, &pr)
 		if github.QueueGatedBaseCheckInstalled() {
 			// Read the base only when an answer could change the prompt.
 			pr.BaseRef = h.fixPRBaseRef(context.Background(), it.Repo, it.Number)
