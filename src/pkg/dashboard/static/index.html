@@ -33398,7 +33398,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SIMPLE_DELEGATE_TIP = 'The hive shows what it would do and why, and does it only when you confirm.';
     const STAGE_TRACKER_SIMPLE_APPROVE_PR_TIP = 'Records your approval. The hive merges the pull request once its checks pass.';
     const STAGE_TRACKER_SIMPLE_APPROVE_ISSUE_TIP = 'Records your approval. The hive carries on with the issue.';
-    // The icon after "Review · passed" on a row that waits for a security
+    // The icon after the chevron's words on a row that waits for a security
     // sign-off (simple.security), and what it says to a pointer or a reader.
     const STAGE_TRACKER_SIMPLE_SECURITY_ICON = 'shield-check';
     const STAGE_TRACKER_SIMPLE_SECURITY_LABEL = 'Security sign-off needed';
@@ -33611,10 +33611,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     //   CI · held             GitHub holds the runs until somebody allows them
     //   CI · re-running a check  the hive re-runs a check that failed
     //   Review · 2/5          the review is running, or has got this far
-    //   Review                nothing is counted yet
-    //   Review · passed       the review approved, or left the decision to a
-    //                         person; a security icon follows the chevron's
-    //                         words when a security sign-off is owed
+    //   Review                nothing is counted yet, or the review's verdict
+    //                         is that a person decides
+    //   Review · passed       the review approved; never where its own
+    //                         verdict is what asks
+    //                         A security icon follows the chevron's words when
+    //                         a security sign-off is owed
     //                         (stageTrackerSimpleSecurityHtml)
     //   Review · changes requested  the review asked for changes
     //   Review · fix pushed   a change request stands and the author pushed

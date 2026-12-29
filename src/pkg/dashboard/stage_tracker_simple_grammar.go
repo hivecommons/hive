@@ -95,10 +95,11 @@ func stageTrackerKeepUnmergeableOutOfReview(out *StageTrackerSimple, review Stag
 // review ended (a gate ahead of the review parked it) says so, "not started"
 // or "not finished", so the chevron never reads as a review still on its way.
 //
-// It then marks the row whose review found nothing to change and that waits
-// for a security sign-off: the security check flagged the head, or the
-// review's security perspective handed it to a person. The page draws a
-// security icon after "passed", so every such row reads the same.
+// It then marks the row that waits for a security sign-off: the security
+// check flagged the head, or the review's security perspective handed it to a
+// person. The page draws a security icon after the chevron's words. Where the
+// review's verdict is the ask, the one rule later drops "passed"
+// (stageTrackerSetRowFromOutcome).
 //
 // It runs last, after stageTrackerKeepRedInPR, so a head with a red check is
 // never worded "passed" or marked.
@@ -136,7 +137,9 @@ func stageTrackerReviewVocabulary(it StageTrackerItem, review StageTrackerActivi
 // other: "Review · passed" (the review found nothing to change and something
 // is reserved to a person; "Review · filed for help" is that state under its
 // policy's name), "Review · fix pushed" (a person's change request stands and
-// the author has pushed since), and "PR in progress · stuck: needs you". The
+// the author has pushed since), "Review" with the security icon or the
+// reviewer's question (a security sign-off, or a verdict that a person
+// decides), and "PR in progress · stuck: needs you". The
 // one ask ahead of all of them, "CI · held", is set after this
 // (stageTrackerApplyHeldCI). Every other ask the signals produce (a red or conflicting head no
 // worker is offered again, a gate that parked the head before its review
