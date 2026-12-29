@@ -609,11 +609,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			role, ok := cfg.Dashboard.AuthorizedRole(pr.Author)
 			it.authorTrusted = ok && config.RoleAtLeast(role, config.RoleMerger) && s.deps.GHClient.KnownReviewRepoWriter(qualifyRepo(repoName), pr.Author)
 		}
-		if cfg != nil && !pr.FromFork && cfg.AutoMerge.TrustedBotAuthorSet()[strings.ToLower(strings.TrimSpace(pr.Author))] {
-			// A trusted bot on a branch of this repository is not an outside
-			// contributor (hivecommons/hive#27841).
-			it.authorTrusted = true
-		}
+		it.authorTrusted = it.authorTrusted || stageTrackerTrustedBotPR(cfg, pr)
 		// A stage/* label is written by the hive, but a hand-applied or
 		// stale one must not cross kinds either: only PR stages survive.
 		liveLabels, rebaseStale := stageTrackerLiveLabels(pr)

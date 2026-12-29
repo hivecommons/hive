@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
@@ -89,6 +90,13 @@ func stageTrackerHeldRunsOf(pr github.PullRequest, trustedAuthor, allowed bool) 
 	}
 	h.Facts = strings.Join(facts, " · ") + "."
 	return h
+}
+
+// stageTrackerTrustedBotPR reports a pull request a trusted bot
+// (auto_merge.trusted_bot_authors) opened from a branch of the repository
+// itself: not an outside contributor's.
+func stageTrackerTrustedBotPR(cfg *config.Config, pr github.PullRequest) bool {
+	return cfg != nil && !pr.FromFork && cfg.AutoMerge.TrustedBotAuthorSet()[strings.ToLower(strings.TrimSpace(pr.Author))]
 }
 
 // heldCINames lists the first names and how many more there are.

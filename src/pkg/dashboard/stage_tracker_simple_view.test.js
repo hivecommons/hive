@@ -269,6 +269,29 @@ test('a header above an issue row reads the train\'s own repository and base', (
   assert.deepEqual(JSON.parse(JSON.stringify(app.asked)), [['acme/api', 'v6', '2 PRs · front #7']]);
 });
 
+test('held CI reads "CI · held" and asks with its own button and the facts; without a button it says no why', () => {
+  const app = load({ stageTrackerOrdinal: n => n + 'th' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
+  const outcome = { state: 'asks', ask: 'pr-untrusted-author', run_approval: true, line: 'Allow CI to run on this pull request?' };
+  const ask = { stage: 'CI', fact: 'held', needs_decision: true, approve: 'decide:allow-ci', no_delegate: true, why: outcome.line, facts: 'Opened by octocat · 1 file changed: a.go · no workflow file changed.', outcome };
+  const html = app.stageTrackerSimpleRowHtml(Object.assign({}, noisy, { number: 602, simple: ask }), [], { nowMs: NOW, items: [] });
+  assert.deepEqual(lit(html), ['CI · held']);
+  assert.match(html, /data-ham-act="decide:allow-ci"[^>]*>Allow CI to run<\/button>/);
+  assert.ok(!html.includes('decide:delegate') && !html.includes('Approve and merge'));
+  assert.ok(html.includes('Why you: Allow CI to run on this pull request?') && html.includes('no workflow file changed'));
+  const bare = app.stageTrackerSimpleRowHtml(Object.assign({}, noisy, { number: 602, simple: { stage: 'CI', fact: 'held', needs_decision: false, outcome } }), [], { nowMs: NOW, items: [] });
+  assert.ok(!bare.includes('Why you:'), 'never a why line with nothing to press');
+});
+
+test('the front the hive just updated reads "Merge queue · refreshing"', () => {
+  const app = load({ stageTrackerOrdinal: n => n + 'th' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
+  const why = 'The hive is bringing it up to date with v6. Its checks run once more, and then it merges.';
+  const label = app.stageTrackerQuietLabel({ stage: 'Merge queue', fact: 'refreshing onto v6', why, outcome: { state: 'moving', line: 'Waiting: CI is running' } }, 1);
+  assert.equal(label.words, 'Merge queue · refreshing');
+  assert.equal(label.reasons[0], why);
+});
+
 test('a train the lane orders names its first listed member', () => {
   const app = load();
   const member = (n, position) => Object.assign({}, noisy, { number: n, simple: { stage: 'Merge queue', needs_decision: false }, merge_train: { id: 't', position, size: 2, front: 1, members: [2, 3] } });

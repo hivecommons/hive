@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/proverlap"
 )
 
@@ -117,14 +120,63 @@ func TestTrainMembersWaitToMerge(t *testing.T) {
 		row(7, func(it *StageTrackerItem) { it.MergeTrain = &StageTrackerMergeTrain{ID: "v6#7", Position: 1} }),
 		row(8, func(it *StageTrackerItem) { it.OnHold = true }),
 		row(9, nil),
+		// Waits for a person, not for the train.
+		row(11, func(it *StageTrackerItem) { it.Simple.Outcome = &StageTrackerOutcome{State: "asks"} }),
+		row(12, func(it *StageTrackerItem) { it.Simple.NeedsDecision = true }),
 	}
-	q := trainLine(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+	q := trainLine(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
 	q.Waiting[7].State = "inactive"
 	queues := []StageTrackerPreparationQueue{q}
 	modes := []StageTrackerMergeTrainMode{{Repo: "acme/api", BaseRef: "v6"}}
 	stageTrackerSettleTrains(modes, queues, items, &fakeSharedFiles{}, nil)
 	if want := []int{2, 6}; !reflect.DeepEqual(queues[0].Train, want) || modes[0].Overlap.Members != len(want) {
 		t.Fatalf("train = %v with %d compared, want %v", queues[0].Train, modes[0].Overlap.Members, want)
+	}
+}
+
+// The front the hive just updated onto the base leads the train while its
+// checks run once more, and its row says so; any other pull request in CI
+// reads CI and is no member.
+func TestTrainFrontBeingReCheckedLeads(t *testing.T) {
+	now := time.Now()
+	in := func(n int) StageTrackerItem {
+		it := trainRow(n, "v6")
+		it.Stage, it.Simple = 50, nil
+		it.CIActivity = &StageTrackerActivity{Head: it.Head, State: "running", ChecksPassed: 52, ChecksTotal: 65}
+		it.ciChecking = true
+		return it
+	}
+	ready := trainRow(27832, "v6")
+	items := []StageTrackerItem{in(27825), ready, in(27839)}
+	for _, refreshed := range []string{"h27825", ""} {
+		items := append([]StageTrackerItem(nil), items...)
+		owner := automerge.BasePreparationMember{Number: 27825, HeadSHA: "before", RefreshedHead: refreshed, Since: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour)}
+		ticket := func(n int) automerge.BasePreparationMember {
+			return automerge.BasePreparationMember{Number: n, HeadSHA: fmt.Sprintf("h%d", n), Since: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour)}
+		}
+		cfg := &config.Config{}
+		cfg.AutoMerge.RequireCurrentBase = []string{"acme/api"}
+		s := &Server{deps: &Dependencies{Config: cfg, BasePreparation: func(string, string) (automerge.BasePreparationSnapshot, error) {
+			return automerge.BasePreparationSnapshot{Enabled: true, Present: true, ObservedAt: now, Owner: &owner, Waiting: []automerge.BasePreparationMember{ticket(27832), ticket(27839)}}, nil
+		}}}
+		queues := s.stageTrackerPreparation(items, now)
+		for i := range items {
+			if items[i].Simple == nil {
+				row, _ := stageTrackerResolveRow(items[i])
+				items[i].Simple = &row
+			}
+		}
+		stageTrackerSettleTrains(nil, queues, items, nil, nil)
+		want, stage, fact := []int{27832}, simpleStageCI, "52/65"
+		if refreshed != "" {
+			want, stage, fact = []int{27825, 27832}, simpleStageMerge, simpleFactRefreshing+"v6"
+		}
+		if !reflect.DeepEqual(queues[0].Train, want) {
+			t.Errorf("refreshed %q: train = %v, want %v", refreshed, queues[0].Train, want)
+		}
+		if got := items[0].Simple; got.Stage != stage || got.Fact != fact {
+			t.Errorf("refreshed %q: #27825 reads %q %q, want %q %q", refreshed, got.Stage, got.Fact, stage, fact)
+		}
 	}
 }
 

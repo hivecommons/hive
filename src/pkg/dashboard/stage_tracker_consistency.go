@@ -709,6 +709,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		out.Stage, out.Fact = simpleStagePR, simpleFactFixOwed
 	case pr && slices.Contains(it.Modifiers, modDraft):
 		out.Stage, out.Fact = simpleStagePR, simpleFactDraft
+	case pr && stageTrackerReChecked(it) && (ci.State == "running" || ci.State == "queued" || flight == midFlightKindCI):
+		// Not a pull request still in CI: it was ready and first, the hive
+		// updated it, and these checks are the last step of its merge.
+		out.Stage = simpleStageMerge
 	case pr && (ci.State == "running" || ci.State == "queued" || flight == midFlightKindCI || flight == midFlightKindHead):
 		out.Stage, out.Fact = simpleStageCI, simpleCount(ci.ChecksPassed, ci.ChecksTotal)
 	case pr && !parked && !parkedBeforeReview && (slices.Contains(simpleReviewOwed, review.State) || flight == midFlightKindReview || (pushed && review.State != reviewStateApproved && review.State != reviewStateHumanDecision && question == "")):
@@ -789,6 +793,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			out.Fact = simpleFactTrainSlot
 		case stageTrackerHoldsRefreshSlot(it):
 			out.Fact = simpleFactRefreshing + strings.TrimSpace(it.BaseRef)
+			if out.Why == "" {
+				out.Why = "The hive is bringing it up to date with " + strings.TrimSpace(it.BaseRef) + ". Its checks run once more, and then it merges."
+			}
 		}
 	}
 
@@ -976,6 +983,12 @@ const (
 func stageTrackerHoldsRefreshSlot(it StageTrackerItem) bool {
 	p := it.Preparation
 	return p != nil && p.Role == preparationRoleOwner && p.State == preparationStateCurrent && strings.TrimSpace(it.BaseRef) != ""
+}
+
+// stageTrackerReChecked reports the front whose current head is the hive's own
+// update onto the base (StageTrackerPreparation.Refreshing).
+func stageTrackerReChecked(it StageTrackerItem) bool {
+	return stageTrackerHoldsRefreshSlot(it) && it.Preparation.Refreshing
 }
 
 // simpleTrainMin is how many pull requests make a train whose members show

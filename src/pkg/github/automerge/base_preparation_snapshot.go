@@ -8,10 +8,13 @@ import (
 // BasePreparationMember is a copied persisted ticket, not live merge readiness.
 // HeadSHA is the admitted head; a refresh may have changed the live head.
 type BasePreparationMember struct {
-	Number    int
-	HeadSHA   string
-	Since     time.Time
-	ExpiresAt time.Time
+	Number  int
+	HeadSHA string
+	// RefreshedHead is the head the hive's own base update made, on the front
+	// that holds the slot; "" until that update is seen on GitHub.
+	RefreshedHead string
+	Since         time.Time
+	ExpiresAt     time.Time
 }
 
 // BasePreparationSnapshot is authoritative persisted lifecycle evidence.
@@ -53,6 +56,7 @@ func (c *Engine) BasePreparationSnapshot(repo, base string) (BasePreparationSnap
 	}
 	if snapshot.Owner.Number != 0 {
 		current := member(snapshot.Owner)
+		current.RefreshedHead = snapshot.Attempt.Landed
 		out.Owner = &current
 	}
 	for _, waiting := range snapshot.Waiters {

@@ -3,6 +3,8 @@ package dashboard
 import (
 	"slices"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/askpolicy"
 )
 
 // The files more than one pull request of a merge train changes, for the
@@ -79,10 +81,17 @@ func stageTrackerChecksRunning(it *StageTrackerItem) bool {
 // base: its row stands at the merge queue, and no check on its head is
 // running or red. A base-refresh ticket alone does not make one: the lane
 // gives tickets to pull requests that are still in CI
-// (hivecommons/hive#27841).
+// (hivecommons/hive#27841). The one exception is the front the hive just
+// updated onto the base, whose checks run as the last step of its merge. A
+// pull request that waits for a person is not one either: the train is not
+// what it waits for.
 func stageTrackerWaitsToMerge(it *StageTrackerItem) bool {
+	if s := it.Simple; s == nil || s.NeedsDecision || s.Marker != "" ||
+		(s.Outcome != nil && slices.Contains([]string{string(askpolicy.StateAsks), string(askpolicy.StateOwnerWait), string(askpolicy.StateParked)}, s.Outcome.State)) {
+		return false
+	}
 	return it.Kind == "pr" && it.Stage < stageTrackerMergedStage && it.Hold == nil && !it.OnHold && !stageTrackerOnHold(*it) &&
-		!it.ciRed && !stageTrackerChecksRunning(it) && it.Simple != nil && it.Simple.Stage == simpleStageMerge
+		!it.ciRed && (!stageTrackerChecksRunning(it) || stageTrackerReChecked(*it)) && it.Simple.Stage == simpleStageMerge
 }
 
 // stageTrackerLineMembers is the merge train drawn for one base: the front

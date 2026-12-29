@@ -9,6 +9,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/proverlap"
 )
@@ -42,17 +43,10 @@ func TestSharedFilesReadsUnreadTrainMembers(t *testing.T) {
 		}
 	}
 	close(answer)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	testutil.Eventually(t, 5*time.Second, func() bool {
 		files, unread, _ := src.SharedFiles("acme/api", heads)
-		if len(files) == 1 && len(unread) == 1 && unread[0].PR == 3 && strings.Contains(unread[0].Why, "404") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("answer = %v %v, want x.go shared by #1 and #2 and #3 refused with 404", files, unread)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return len(files) == 1 && len(unread) == 1 && unread[0].PR == 3 && strings.Contains(unread[0].Why, "404")
+	}, "x.go was not reported shared by #1 and #2 with #3 refused")
 	if len(calls) != 2 {
 		t.Fatalf("%d reads, want one per unread head", len(calls))
 	}
