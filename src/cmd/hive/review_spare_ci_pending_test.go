@@ -31,7 +31,8 @@ func TestPlanReviewDispatch_SpareCIPendingSetting(t *testing.T) {
 		reporter   rotation.HeadroomReporter
 		wantReason string // "" means the head is kicked
 	}{
-		{"unset keeps today's behaviour", "", nil, ""},
+		{"unset waits for the checks", "", headroomAt(90), review.SpareCIPendingSettingHold},
+		{"always", "always", nil, ""},
 		{"never", "never", headroomAt(90), review.SpareCIPendingSettingHold},
 		{"headroom above the threshold", "when_headroom_above:20", headroomAt(50), ""},
 		{"headroom at the threshold", "when_headroom_above:20", headroomAt(20), review.SpareCIPendingSettingHold},

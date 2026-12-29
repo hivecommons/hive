@@ -45,7 +45,7 @@ func reviewPreparationHeads(ctx context.Context, cfg *config.Config, candidates 
 	seen := map[string]bool{}
 	for _, pr := range candidates {
 		repo := fullRepoName(pr.Repo, cfg.Project.Org)
-		if !cfg.AutoMerge.RequireCurrentBaseFor(repo) || pr.BaseRef == "" || !reviewMergeReady(pr) || reviewCIPending(pr) {
+		if !cfg.AutoMerge.RequireCurrentBaseFor(repo) || pr.BaseRef == "" || !reviewMergeReady(pr) || reviewCIPending(cfg, pr) {
 			continue
 		}
 		if !reviewPreparationOwesVerdict(artifact, repo, pr) {

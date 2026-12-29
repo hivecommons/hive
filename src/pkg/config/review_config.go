@@ -192,10 +192,17 @@ type ReviewConfig struct {
 	// dispatch. Zero uses DefaultReviewEventDebounceS.
 	EventDebounceS int `yaml:"event_debounce_s,omitempty" json:"event_debounce_s,omitempty"`
 	// SpareCIPending decides whether an otherwise idle review slot may go to
-	// a PR head whose CI is still running (hivecommons/hive#21829): always
-	// (unset), never, or when_headroom_above:<pct>; see
+	// a PR head whose CI is still running (hivecommons/hive#21829): never
+	// (unset), always, or when_headroom_above:<pct>; see
 	// review_spare_ci_pending.go.
 	SpareCIPending SpareCIPending `yaml:"spare_ci_pending,omitempty" json:"spare_ci_pending,omitempty"`
+	// ChecksMaxWait is how long a review waits for checks that are running,
+	// missing or unreadable before the head is reviewed anyway, and
+	// NoChecksWait how long a head with no check at all waits for one to
+	// appear (hivecommons/hive#27819). Go durations; see
+	// review_spare_ci_pending.go.
+	ChecksMaxWait string `yaml:"checks_max_wait,omitempty" json:"checks_max_wait,omitempty"`
+	NoChecksWait  string `yaml:"no_checks_wait,omitempty" json:"no_checks_wait,omitempty"`
 	// AnalysisFactCheck is the independent fact-check pass for analysis and
 	// report PRs (hivecommons/hive#19074); see review_factcheck.go. Off by
 	// default.
