@@ -4119,6 +4119,15 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	// consumption survives the reset that erases the live number.
 	s.ObserveBudgetWindow(status)
 
+	s.broadcastStatus(status)
+	if nudgeTracker {
+		s.nudgeStageTracker(status.StatusSeq)
+	}
+	return true
+}
+
+// broadcastStatus sends status to the SSE clients as a full frame.
+func (s *Server) broadcastStatus(status *StatusPayload) {
 	// Hold statusMu through the snapshot: hold moves mutate the published
 	// status under the write lock. The Overview card's dispatch cache may
 	// read a file, so it is refreshed first, outside the lock.
@@ -4129,14 +4138,9 @@ func (s *Server) UpdateStatusIfFresh(status *StatusPayload, buildEpoch uint64) b
 	s.statusMu.RUnlock()
 	if err != nil {
 		s.logger.Warn("failed to marshal status for SSE", "error", err)
-		return true
+		return
 	}
-
 	s.broadcastFrame(fmt.Sprintf("data: %s\n\n", data))
-	if nudgeTracker {
-		s.nudgeStageTracker(status.StatusSeq)
-	}
-	return true
 }
 
 // AddSystemAlert adds a critical alert visible on the dashboard.
@@ -6013,19 +6017,23 @@ func (s *Server) SeedTrendHistory(entries []TrendHistoryEntry) {
 
 // SetAdvisoryDigest stores the latest advisory digest and puts it into the
 // served status, which the governor publishes before it builds the digest
-// (hivecommons/hive#27873). Copy-on-write, as RefreshAgentSnapshot.
+// (hivecommons/hive#27873). Copy-on-write, as RefreshAgentSnapshot. The status
+// is sent again under its sequence number, which a client applies, so an open
+// page does not keep the previous digest until the next cycle.
 func (s *Server) SetAdvisoryDigest(digest any) {
 	s.advisoryMu.Lock()
 	s.advisoryDigest = digest
 	s.advisoryMu.Unlock()
 	s.statusMu.Lock()
-	defer s.statusMu.Unlock()
 	if s.status == nil {
+		s.statusMu.Unlock()
 		return
 	}
 	patched := *s.status
 	patched.AdvisoryDigest = digest
 	s.status = &patched
+	s.statusMu.Unlock()
+	s.broadcastStatus(&patched)
 }
 
 // GetAdvisoryDigest returns the latest advisory digest.

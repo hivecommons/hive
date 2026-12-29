@@ -249,32 +249,29 @@ func reliedOnFacts(it StageTrackerItem) map[string]bool {
 }
 
 // observedAtOfKind is when one relied-on fact kind was observed. A track
-// that says nothing was read with the listing that carries the row; a live
-// holder is this process's own reading, always current.
-func (f trackerFreshness) observedAtOfKind(it StageTrackerItem, kind string) time.Time {
+// that says nothing was read with the item itself (withItem), as the open
+// state always is, so only the next listing or webhook re-read of the item
+// renews it; a live holder is this process's own reading, always current.
+func (f trackerFreshness) observedAtOfKind(it StageTrackerItem, kind string) (at time.Time, withItem bool) {
+	var track *StageTrackerActivity
 	switch kind {
 	case freshnessKindOpen:
-		return f.observedAt(it.Repo, it.Number, it.Kind == "pr")
 	case freshnessKindCI:
-		return activityObservedAt(it.CIActivity, f.observedAt(it.Repo, it.Number, true))
+		track = it.CIActivity
 	case freshnessKindReview:
-		return activityObservedAt(it.ReviewActivity, f.observedAt(it.Repo, it.Number, true))
+		track = it.ReviewActivity
 	case freshnessKindClaim:
 		if it.LiveHolder != nil {
-			return f.now
+			return f.now, false
 		}
-		return activityObservedAt(it.CodeActivity, f.observedAt(it.Repo, it.Number, it.Kind == "pr"))
+		track = it.CodeActivity
+	default:
+		return time.Time{}, false
 	}
-	return time.Time{}
-}
-
-// activityObservedAt is a track's observed time, or the reading it falls
-// back to when the track says nothing.
-func activityObservedAt(a *StageTrackerActivity, fallback time.Time) time.Time {
-	if a == nil || a.ObservedAt == nil || a.ObservedAt.IsZero() {
-		return fallback
+	if track != nil && track.ObservedAt != nil && !track.ObservedAt.IsZero() {
+		return *track.ObservedAt, false
 	}
-	return *a.ObservedAt
+	return f.observedAt(it.Repo, it.Number, it.Kind == "pr"), true
 }
 
 // limitOfKind is the named maximum age of one fact kind.
@@ -304,9 +301,10 @@ func (f trackerFreshness) staleFact(it StageTrackerItem) (string, time.Time) {
 		if limit <= 0 {
 			continue
 		}
-		at := f.observedAtOfKind(it, kind)
-		if at.Equal(f.observedAt(it.Repo, it.Number, it.Kind == "pr")) {
-			// The next listing re-reads it, so that is what it waits for.
+		at, withItem := f.observedAtOfKind(it, kind)
+		if withItem {
+			// The next listing re-reads it, so that is what it waits for. A
+			// CI, review or claim reading of its own keeps its named limit.
 			limit = max(limit, f.listingFloor)
 		}
 		if !at.IsZero() && f.now.Sub(at) > limit {

@@ -601,7 +601,9 @@ type DashboardStageTrackerFreshnessConfig struct {
 	// claims a check running or queued (dashboard.stage_tracker.freshness.ci_state_m);
 	// a concluded check is pinned by its head and never marks the row.
 	// Default 10, the same age at which the tracker asks for a fresh
-	// check-run listing.
+	// check-run listing. This and the two limits below judge a reading of
+	// their own; a fact that was only read with the item is judged by no less
+	// than the time the next listing needs, as the open state is.
 	CIStateM int `yaml:"ci_state_m,omitempty" json:"ci_state_m,omitempty"`
 	// ReviewStateM is how old the head's review reading may be while the
 	// review is still owed (dashboard.stage_tracker.freshness.review_state_m);

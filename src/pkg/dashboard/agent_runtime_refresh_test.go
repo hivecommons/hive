@@ -1,6 +1,9 @@
 package dashboard
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A runtime refresh says what each listed agent does now. It lists no other
 // agent and changes no setting (hivecommons/hive#27873).
@@ -37,12 +40,24 @@ func TestBroadcastAgentRuntimeChangesOnlyWhatRuns(t *testing.T) {
 }
 
 // The digest is built after the status is published, so it joins the status
-// that is served.
+// that is served and the open pages are sent it.
 func TestSetAdvisoryDigestReachesTheServedStatus(t *testing.T) {
 	s := newTestServer()
 	s.UpdateStatus(minimalPayload())
 	before := s.status
+	client := make(chan []byte, 1)
+	s.sseMu.Lock()
+	s.sseClients[client] = struct{}{}
+	s.sseMu.Unlock()
 	s.SetAdvisoryDigest("digest")
+	select {
+	case frame := <-client:
+		if !strings.Contains(string(frame), `"advisoryDigest":"digest"`) {
+			t.Fatalf("frame without the digest: %s", frame)
+		}
+	default:
+		t.Fatal("an open page is not told about the new digest")
+	}
 	if s.status.AdvisoryDigest != "digest" {
 		t.Fatalf("served digest = %v", s.status.AdvisoryDigest)
 	}

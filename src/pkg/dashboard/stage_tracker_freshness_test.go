@@ -374,6 +374,24 @@ func TestRowAgeRunsFromTheLatestReading(t *testing.T) {
 	}
 }
 
+// TestOwnReadingKeepsItsNamedLimit: the listing's bound covers a CI fact that
+// was read with the item. A CI reading of its own keeps ci_state_m, also when
+// it was taken at the very time of the listing.
+func TestOwnReadingKeepsItsNamedLimit(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	listedAt := now.Add(-12 * time.Minute)
+	f := freshnessAt(now, listedAt)
+	f.listingFloor = 30 * time.Minute
+	row := freshnessRow(trackerNumberReviewPending, StageTrackerSimple{Stage: simpleStageCI, Fact: "2/3"}, nil)
+	if kind, _ := f.checkingKind(row); kind != "" {
+		t.Fatalf("a CI fact read with the item is out of date by %q before the next listing", kind)
+	}
+	row.CIActivity = freshnessActivity("running", listedAt)
+	if kind, _ := f.checkingKind(row); kind != freshnessKindCI {
+		t.Fatalf("checking kind = %q, want ci-state for a CI reading past its own limit", kind)
+	}
+}
+
 // TestNoRowTurnsCheckingBetweenListings walks the clock through several listing
 // cycles, as the governor runs them, over a row no webhook ever touches. The
 // second schedule is the one measured when the board read "checking" for two
