@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -260,4 +261,40 @@ func TestAgentCommentTrailerLeavesOtherWritesAlone(t *testing.T) {
 			t.Errorf("got %s", got)
 		}
 	})
+}
+
+// The lookup that finds the pull request's author must send the caller's own
+// credential. With HIVE_PROXY_INJECT_GH_AUTH off the proxy holds no lane token,
+// so a lookup made for a made-up request went out with no credential, GitHub
+// refused it, and `gh pr edit` removed the signature line.
+func TestPRBodyRewriteGraphQLLookupUsesCallerCredential(t *testing.T) {
+	p := newTestProxyWithPRAuthor(true, true)
+	answer := p.graphQLLookup
+	var gotURL, gotToken string
+	p.graphQLLookup = func(url, token string, body []byte) ([]byte, error) {
+		gotURL, gotToken = url, token
+		if token == "" {
+			return nil, errors.New("401 Requires authentication")
+		}
+		return answer(url, token, body)
+	}
+	payload := mustJSON(t, map[string]any{
+		"query":     "mutation($input: UpdatePullRequestInput!){ updatePullRequest(input:$input){ pullRequest{id} } }",
+		"variables": map[string]any{"input": map[string]any{"pullRequestId": "P", "body": "Closes #1"}},
+	})
+	req, err := http.NewRequest("POST", "https://api.github.com/graphql", strings.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "token caller-token")
+	if err := p.sanitizeAgentWriteProse(req, "quality", false); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(req.Body)
+	if v := decodeField(t, got, "variables", "input", "body"); v != "Closes #1\n\n"+stampTestTrailer {
+		t.Errorf("body = %q, want the signature line added", v)
+	}
+	if gotToken != "caller-token" || gotURL != "https://api.github.com/graphql" {
+		t.Errorf("lookup used url=%q token=%q, want https://api.github.com/graphql and caller-token", gotURL, gotToken)
+	}
 }
