@@ -69,6 +69,11 @@ func TestFixTaskFromAReadyIsNotRecordedByTheDispatch(t *testing.T) {
 	hub, _ := covK2Hub(t)
 	captureFixDispatch(hub)
 	fixPRStates(hub, nil)
+	// alice is a known contributor with no live connection, so the nudge queues
+	// the fix instead of pushing it.
+	if err := saveContributorProfile(&ContributorProfile{GitHubUsername: "alice", TrustTier: "contributor"}); err != nil {
+		t.Fatal(err)
+	}
 	hub.Nudge(context.Background(), bareNudge(20))
 	c := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
 	if msg := hub.selectFixTask(c); msg == nil || msg.Kind != taskKindFixPR {
