@@ -252,7 +252,7 @@ lane() {
 
 count_requests() {
   # count_requests <method> <regex matched against path and body>
-  # hivecommons/hive#26664: the body's `instance` field is dropped before
+  # hivecommons/hive#26664: the body's `instance` and `claim_instance` fields are dropped before
   # matching. Every claim, renew, release and presence POST embeds the
   # worker's instance id `<runner hostname>-worker-<id>`, and the
   # self-hosted runners are named `...-runner-<random>`: a needle like
@@ -268,7 +268,7 @@ count_requests() {
   # runner name.
   local method="$1" needle="$2"
   jq -r --arg m "$method" --arg n "$needle" \
-    'select((.method == $m) and (((.path // "") + " " + ((.body // {})|del(.instance)|tostring))|test($n))) | .method' \
+    'select((.method == $m) and (((.path // "") + " " + ((.body // {})|del(.instance, .claim_instance)|tostring))|test($n))) | .method' \
     "$requests" 2>/dev/null | wc -l | tr -d ' '
 }
 
