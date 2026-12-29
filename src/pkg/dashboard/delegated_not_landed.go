@@ -27,10 +27,16 @@ const (
 	delegatedNotLandedTimeout = 15 * time.Second
 	// delegatedNotLandedReasonMax caps the error text quoted in it, in runes.
 	delegatedNotLandedReasonMax = 300
-	// delegatedReportingStoppedNote opens the job note for an approval the hive
-	// recorded in its own store whose write-back to GitHub then stopped. The
-	// job is done, the approval stands, and the item shows part of it at most.
-	delegatedReportingStoppedNote = "native approval recorded; external reporting incomplete: stopped at "
+	// delegatedReportingIncompleteNote opens both job notes for an approval
+	// the hive recorded in its own store whose write-back to GitHub then did
+	// not finish: the outer action loop stopped at the error, or the
+	// approval's own bounded reporting failed while that loop went on. Either
+	// way the job is done, the approval stands, and the item shows part of it
+	// at most.
+	delegatedReportingIncompleteNote = "native approval recorded; external reporting incomplete: "
+	// delegatedReportingStoppedNote is that note for a write-back the outer
+	// action loop stopped at; the reason names where it stopped.
+	delegatedReportingStoppedNote = delegatedReportingIncompleteNote + "stopped at "
 	// delegatedMidFlightNothingYet opens the preview of a mid-flight PR.
 	delegatedMidFlightNothingYet = "Nothing to decide yet: "
 )
@@ -65,14 +71,21 @@ func delegatedNotLanded(out delegatedOutcome) (why string, recorded bool) {
 		if rest, ok := strings.CutPrefix(n, delegatedReportingStoppedNote); ok {
 			return rest, true
 		}
+		// The approval's own reporting failed while the outer action loop
+		// went on: the approval stands, so the item is told the same.
+		if rest, ok := strings.CutPrefix(n, delegatedReportingIncompleteNote); ok {
+			return rest, true
+		}
 	}
 	return "", false
 }
 
 // delegatedNotLandedBody is the note left on the item. The error is quoted as
-// code, so nothing in it can mention a person or act as a command.
+// code, so nothing in it can mention a person or act as a command, and its
+// comment openers are dropped, so nothing in it can forge a marker in a
+// scanner that reads the raw body.
 func delegatedNotLandedBody(why string, recorded bool, requester, hiveID string) string {
-	reason := []rune(strings.Join(strings.Fields(strings.ReplaceAll(why, "`", "'")), " "))
+	reason := []rune(strings.Join(strings.Fields(strings.NewReplacer("`", "'", "<!--", "", "-->", "").Replace(why)), " "))
 	if len(reason) > delegatedNotLandedReasonMax {
 		reason = append(reason[:delegatedNotLandedReasonMax], '…')
 	}

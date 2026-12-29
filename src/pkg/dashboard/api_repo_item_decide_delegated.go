@@ -1432,7 +1432,7 @@ func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedeci
 			}
 			notes = append(notes, "native approval durably recorded on the validated head; all other merge gates remain")
 			if event.ReportingError != "" {
-				notes = append(notes, "native approval recorded; external reporting incomplete: "+event.ReportingError)
+				notes = append(notes, delegatedReportingIncompleteNote+event.ReportingError)
 				s.audit.LogRecord(user, auditRepoItemDecisionDelegated+"_reporting_failed", auditDetail("repo", repoFull, "number", strconv.Itoa(number), "head", in.HeadSHA, "error", event.ReportingError), "", repoFull, number)
 			}
 			break

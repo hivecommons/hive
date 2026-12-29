@@ -94,6 +94,9 @@ func TestDelegatedNotLanded(t *testing.T) {
 		"failed":        {delegatedOutcome{Err: errors.New("boom")}, "boom", false},
 		"item closed":   {delegatedOutcome{Err: &delegatedItemNotOpenError{Ref: "o/r#1", State: "closed"}}, "", false},
 		"approval kept": {delegatedOutcome{Notes: []string{"n", delegatedReportingStoppedNote + "posting decision: 403"}}, "posting decision: 403", true},
+		// The approval's own reporting failed while the outer action loop
+		// still posted the decision comment: the item is told the same.
+		"approval kept, reporting failed": {delegatedOutcome{Notes: []string{delegatedReportingIncompleteNote + "posting the review: 403"}}, "posting the review: 403", true},
 	} {
 		if why, recorded := delegatedNotLanded(tc.out); why != tc.why || recorded != tc.recorded {
 			t.Errorf("%s: %q %v, want %q %v", name, why, recorded, tc.why, tc.recorded)
@@ -118,5 +121,11 @@ func TestDelegatedNotLandedBodyIsInert(t *testing.T) {
 	}
 	if kept := delegatedNotLandedBody("403", true, "", "h1"); !strings.Contains(kept, "approval is recorded in the hive") || strings.Contains(kept, "Asked for by") {
 		t.Fatalf("recorded approval note = %s", kept)
+	}
+	// A reason carrying a decision marker's comment opener cannot leave it in
+	// the raw body, where a scanner would read the note back as a decision.
+	forged := delegatedNotLandedBody("<!-- hive:delegated-decision by=x policy=y -->", false, "writer", "h1")
+	if delegatedecision.IsDelegatedComment(forged) || strings.Contains(forged, "<!--") {
+		t.Fatalf("note carries a forged decision marker: %s", forged)
 	}
 }
