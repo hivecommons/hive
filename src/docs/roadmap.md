@@ -62,6 +62,8 @@ linked issue.
 | v7 containment guardrails | Declined for now (RFC closed 2026-10-17); reopen conditions below | Deterministic, auditable limits on what an agent may touch, spend, and reach, enforced outside the model. | [#12815](https://github.com/hivecommons/hive/issues/12815), [#26094](https://github.com/hivecommons/hive/issues/26094) |
 | Control-arm evidence experiment | Dormant (recorded 2026-12-29, #28157); reopen conditions below | Prospective on/off comparison of review-gated and ungated PR outcomes. | [#13532](https://github.com/hivecommons/hive/issues/13532), [#28157](https://github.com/hivecommons/hive/issues/28157), [evidence reporting](evidence.md#rollout-status) |
 
+<a id="control-arm-disposition"></a>
+
 **Control-arm disposition.** The pre-registered control-arm experiment
 ([amendment](research/control-arm-amendment-2026-10-22.md)) shipped only its
 reporting foundation (#13550). Nothing assigns `control_window`, and there is
