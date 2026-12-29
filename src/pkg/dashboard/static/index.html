@@ -389,7 +389,6 @@
     .oc-clanker-freshness-stale { color: var(--yellow); font-weight: 600; }
     .oc-clanker-agent-list.oc-clanker-stale { opacity: 0.5; filter: grayscale(1); }
     .oc-clanker-unregistered { cursor: default; opacity: 0.8; }
-    .oc-clanker-unregistered-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px dashed currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
     .oc-clanker-unauthorized { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--red); font-size: var(--fs-2xs); line-height: 1.4; }
     .oc-clanker-instance-unauth { flex: 0 0 auto; color: var(--red); font-size: var(--fs-2xs); }
     .oc-clanker-auth-row { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-0) 8px var(--sp-1); padding-left: calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4)); font-size: var(--fs-2xs); color: var(--muted); }
@@ -611,31 +610,6 @@
     }
     .oc-qe-chip-drain {
       color: var(--yellow);
-    }
-    .oc-effect-badge {
-      flex-shrink: 0;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 14px;
-      height: 14px;
-      border-radius: var(--r-pill);
-      font-size: var(--fs-2xs);
-      font-weight: 700;
-      line-height: 1;
-      color: var(--muted);
-      border: 1px solid var(--border);
-    }
-    .oc-effect-badge.oc-effect-produces {
-      color: var(--yellow);
-      border-color: var(--yellow);
-    }
-    .oc-effect-badge.oc-effect-resolves {
-      color: var(--green);
-      border-color: var(--green);
-    }
-    .oc-effect-badge.oc-effect-gates {
-      color: var(--muted);
     }
 
     .oc-nav-expandable { display: block; }
@@ -1605,7 +1579,8 @@
       --ham-tab-ink: var(--surface-0);
     }
     :root { --cue-flight-size: var(--fs-3xl); --cue-flight-halo: drop-shadow(0 0 2px color-mix(in srgb, var(--text) 45%, transparent)) drop-shadow(0 1px 2px color-mix(in srgb, var(--surface-0) 40%, transparent)); }
-    .ham-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); margin-bottom: var(--sp-5); font-size: var(--fs-sm); color: var(--muted); }
+    .ham-toolbar, .ham-label-dialog-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); font-size: var(--fs-sm); color: var(--muted); }
+    .ham-toolbar { margin-bottom: var(--sp-5); }
     .ham-toolbar label { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .ham-repo-filter { position: static; flex: 0 1 auto; gap: 0; min-width: 0; white-space: nowrap; }
     .ham-select { appearance: auto; box-sizing: border-box; height: auto; min-height: 0; min-width: 0; max-width: 16em; margin: 0 0 0 var(--sp-2); border: var(--line-width) solid var(--line); outline: none; box-shadow: none; background: transparent; color: var(--muted); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-3); font: inherit; font-size: var(--fs-xs); line-height: inherit; cursor: pointer; }
@@ -1650,8 +1625,6 @@
     .ham-labels:empty { display: none; }
     .ham-label-chip { font-family: var(--font-mono); }
     .ham-labels-more { color: var(--text-faint); border-style: dashed; }
-    .ham-needs-human-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
-    .ham-needs-human-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-health-line { padding: var(--sp-1) var(--sp-3); font-size: var(--fs-touch); color: var(--text-muted, inherit); }
     .ham-health { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
     .ham-health__part { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
@@ -1661,9 +1634,6 @@
     .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
     .ham-yourturn-filters .ham-yourturn-filter[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
-    .ham-label-dialog-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
-    .ham-label-dialog-tools .ham-input { flex: 1 1 14rem; }
-    .ham-label-dialog .ham-labels { margin-bottom: var(--sp-2); }
     .ham-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4); font-size: var(--fs-xs); color: var(--text-faint); margin-bottom: var(--sp-3); }
     .ham-meta-foot { margin: var(--sp-3) 0 0; }
     .ham-meta:empty { display: none; }
@@ -2094,8 +2064,7 @@
     .ham-shared-toggle:hover .ham-group-caret, .ham-shared-toggle:focus-visible .ham-group-caret { color: var(--text); }
     .ham-shared-toggle:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; border-radius: var(--r-sm); }
     .ham-shared-count { color: var(--text); }
-    .ham-plan-body, .ham-plan-note { white-space: pre-wrap; }
-    .ham-plan-note { color: var(--muted); font-size: var(--fs-xs); }
+    .ham-plan-body { white-space: pre-wrap; }
     .ham-seg.active .cue-acting-cap { margin-left: var(--sp-2); }
     .cue-acting-cap { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
     .cue-acting-spin { width: 10px; height: 10px; margin-right: 0; }
@@ -2295,9 +2264,7 @@
     .ham-decision-q { font-weight: var(--fw-semibold); color: var(--text); }
     .ham-ref::after { content: " ↗"; font-size: var(--fs-xs); color: var(--text-faint); }
     .ham-decision-redundant { margin: 0; }
-    .ham-decision-blocker { font-size: var(--fs-xs); color: var(--text-muted); }
     .ham-capability-gap { color: var(--amber); }
-    .ham-decision-meta { font-size: var(--fs-xs); color: var(--text-faint); }
     .ham-decision-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-3) 0 var(--sp-2); }
     .ham-decision-act { padding: var(--sp-1) var(--sp-3); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-pill); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-xs); cursor: pointer; white-space: nowrap; }
     .ham-decision-act:hover, .ham-decision-act:focus-visible { background: var(--panel-strong); outline: none; border-color: var(--line-strong); }
@@ -2352,6 +2319,7 @@
       .ham-head-cols .ham-strip > .ham-seg { grid-column: 1 / -1; grid-row: auto; padding: 0; }
       .ham-head-cols > .ham-row-title { grid-column: 1 / -1; grid-row: auto; }
       .ham-head-cols .ham-head-lead:empty { display: none; }
+      .ham-sub .ham-head-cols .ham-head-lead:has(> .ham-prov:only-child) { display: flex; position: absolute; left: -20px; top: 0; width: 12px; height: 0; overflow: visible; clip-path: none; }
       .ham-head-cols > .ham-since { display: none; }
       .ham-head-cols .ham-badges > .ham-badge-mod.ham-mod-ask > .ham-mod-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       .ham-head-cols .ham-badges > .ham-badge-mod.ham-mod-ask > .ham-mod-ico { margin-right: 0; }
@@ -2771,6 +2739,22 @@
       .ham-native-list .ham-merged-meta { white-space: normal; }
       .ham-native-details > summary { min-height: var(--tap-target); display: flex; align-items: center; }
     }
+    .ham-prov { all: unset; position: relative; flex: none; align-self: flex-start; display: inline-flex; align-items: center; width: 12px; height: 1.3em; color: var(--muted); cursor: pointer; }
+    .ham-prov > svg { color: inherit; opacity: 1; }
+    .ham-prov::after { content: ''; position: absolute; right: 0; top: 50%; width: 20px; height: 20px; transform: translateY(-50%); }
+    .ham-prov:hover, .ham-prov:focus-visible, .ham-prov[aria-expanded="true"] { color: var(--text); }
+    .ham-prov:focus-visible { outline: var(--line-width) solid; }
+    .ham-phone-line > .ham-prov, .ham-pr-group .ham-row-head > .ham-prov { align-self: center; }
+    .ham-head-cols .ham-seg > .ham-prov + .ham-head-main { min-width: min(100% - 20px, 20em); }
+    @media (pointer: coarse) {
+      .ham-head-cols .ham-head-lead { overflow: visible; clip-path: none; }
+      .ham-prov::after { width: 44px; height: 44px; }
+      .ham-pr-group-issue .ham-prov { width: 44px; }
+    }
+    .ham-prov-pop { max-width: min(32rem, calc(100vw - 16px)); overflow-wrap: anywhere; }
+    .ham-prov-pop :is(p, ul) { margin: var(--sp-1) 0; padding: 0; }
+    .ham-prov-pop li { display: flex; gap: var(--sp-2); }
+    .ham-prov-when, .ham-prov-note { color: var(--muted); }
     .agent-blockers { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-1) var(--sp-3); font-size: var(--fs-xs); margin-top: var(--sp-2); color: var(--muted); }
     .agent-blockers .ab-key { opacity: 0.65; margin-right: 3px; }
     .agent-blockers .ab-seg { white-space: nowrap; }
@@ -3777,7 +3761,8 @@
     .overview-card { position: relative; margin: var(--sp-0) var(--sp-0) var(--sp-6); padding: var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2); }
     .overview-header { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .overview-settings-modal { width: min(44rem, calc(100vw - var(--modal-gap) - var(--modal-gap))); }
-    .overview-settings-body { display: grid; gap: var(--sp-4); }
+    .config-modal.overview-settings-modal { height: auto; }
+    .overview-settings-body { display: grid; align-content: start; gap: var(--sp-4); }
     .overview-settings-section { display: grid; gap: var(--sp-3); padding-top: var(--sp-3); margin-top: var(--sp-3); border-top: 1px solid var(--border); }
     .overview-settings-section:first-child { padding-top: var(--sp-0); margin-top: var(--sp-0); border-top: 0; }
     .overview-settings-card-title { color: var(--text); font-size: var(--fs-xs); font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; }
@@ -4312,15 +4297,11 @@
     .gov-timeline-legend { display: flex; gap: var(--sp-5); font-size: var(--fs-2xs); margin-top: 3px; }
 
     .agent-indicators { margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--border); font-size: var(--fs-sm); }
-    .ind-tags { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: 3px; }
-    .ind-tag { --component-status: var(--status-info); --pill-c: var(--status-info); text-decoration: none; }
-    .ind-tag:hover { background: color-mix(in srgb, var(--pill-c) 26%, transparent); }
     .ind-dots { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
     .ind-dot-item { display: flex; align-items: center; gap: 3px; }
     .ind-dlabel { font-size: var(--fs-2xs); color: var(--muted); }
     .ind-group { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: 3px; }
     .ind-group-label { font-size: var(--fs-2xs); color: var(--muted); font-weight: 600; min-width: 52px; text-transform: uppercase; letter-spacing: 0.5px; }
-    .ind-stat { display: inline-flex; align-items: baseline; gap: 3px; margin-right: 10px; }
     .ind-num { font-weight: 700; font-size: 0.9rem; color: var(--text); }
     .ind-err { color: var(--red); }
     .ind-err .ind-num { color: var(--red); }
@@ -4328,8 +4309,6 @@
     .ind-warn .ind-num { color: var(--yellow); }
     .ind-ok { color: var(--green); }
     .ind-ok .ind-num { color: var(--green); }
-    .ind-row { display: flex; flex-wrap: wrap; gap: var(--sp-5); }
-    .ind-summary { font-size: 0.7rem; color: var(--text); margin-bottom: var(--sp-2); line-height: 1.4; opacity: 0.85; }
 
     .token-panel {
       background: var(--surface-1);
@@ -5460,6 +5439,32 @@
     .contrib-clanker-locked .clanker-role-note a { color: var(--blue); text-decoration: underline; cursor: pointer; }
     .contrib-clanker-locked:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }
+    .config-modal.ham-label-dialog { --ham-label-h: var(--sp-8); container: ham-labels / inline-size; width: 62rem; }
+    @media (min-width: 769px) and (min-height: 501px) {
+      .config-modal.ham-label-dialog { --ham-label-drop: 6vh; align-self: flex-start; margin-top: var(--ham-label-drop); max-height: calc(100vh - 2 * (var(--modal-gap) + var(--ham-label-drop))); }
+    }
+    @media (pointer: coarse) { .config-modal.ham-label-dialog { --ham-label-h: var(--tap-target-touch); } }
+    .ham-label-dialog-tools { flex: none; padding: var(--sp-5) var(--sp-7); border-bottom: var(--line-width) solid var(--border); }
+    .ham-label-dialog-tools .ham-input { flex: 1 1 14rem; min-height: max(var(--control-min-h), var(--ham-label-h)); padding: 0 var(--sp-5); }
+    .ham-label-dialog-tools .hv-btn { min-height: var(--ham-label-h); }
+    .ham-label-dialog .config-body { gap: 0; }
+    .ham-label-dialog section + section { margin-top: var(--sp-7); }
+    .ham-label-dialog-title { margin: 0 0 var(--sp-4); color: var(--muted); font-size: var(--fs-xs); letter-spacing: .05em; text-transform: uppercase; }
+    .ham-label-dialog-chips { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+    .ham-label-dialog-group { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: var(--sp-2) var(--sp-5); margin-bottom: var(--sp-5); }
+    .ham-label-dialog-prefix { color: var(--muted); font-size: var(--fs-sm); line-height: var(--ham-label-h); }
+    .ham-label-dialog-prefix, .ham-label-dialog-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ham-label-dialog .ham-chip { display: inline-flex; align-items: center; gap: var(--sp-3); max-width: min(22rem, 100%); height: var(--ham-label-h); padding: 0 var(--sp-4); font-size: var(--fs-sm); white-space: nowrap; }
+    .ham-label-dialog .ham-chip-n { margin: 0; }
+    .ham-label-dialog .ham-label-chip { border-radius: var(--r-sm); }
+    .ham-label-dialog .ham-chip[aria-pressed="true"] { border-color: var(--text); background: color-mix(in srgb, var(--text) 16%, transparent); }
+    @container ham-labels (max-width: 40rem) {
+      .ham-label-dialog-tools { padding: var(--sp-4) var(--sp-5); }
+      .ham-label-dialog-tools .ham-input { flex-basis: 100%; }
+      .ham-label-dialog-tools .ham-count { flex: 1; }
+      .ham-label-dialog-group { grid-template-columns: minmax(0, 1fr); }
+      .ham-label-dialog-prefix { line-height: normal; }
+    }
     .gov-bulk-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-5); }
     .gov-bulk-all { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
     .gov-bulk-filter { padding: var(--sp-2) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font-size: var(--fs-sm); }
@@ -6390,10 +6395,6 @@
     .kb-setup-instructions .kb-tip { background: rgba(88,166,255,0.08); border: 1px solid rgba(88,166,255,0.2); border-radius: var(--r); padding: var(--sp-4) var(--sp-5); font-size: 0.72rem; color: var(--muted); margin-top: 10px; }
     .kb-setup-back { display: inline-flex; align-items: center; gap: var(--sp-2); background: none; border: none; color: var(--accent); cursor: pointer; font-size: 0.78rem; padding: var(--sp-0); margin-bottom: var(--sp-5); }
     .kb-setup-back:hover { text-decoration: underline; }
-    .kb-vault-status { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: var(--sp-6); margin-top: var(--sp-5); }
-    .kb-vault-status-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-4); }
-    .kb-vault-status-label { font-size: 0.72rem; color: var(--muted); }
-    .kb-vault-status-value { font-size: 0.78rem; font-weight: 600; color: var(--fg); }
     .field-invalid { border-color: var(--red) !important; }
     .field-error { color: var(--red); font-size: var(--fs-xs); margin-top: var(--sp-1); }
     #kb-gs-cancel[hidden] { display: none; }
@@ -9038,13 +9039,6 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     .run-live-last.stall { color: var(--red); }
     @keyframes run-live-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 45%, transparent); } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
     @media (prefers-reduced-motion: reduce) { .run-live-dot.active { animation: none; } }
-    .run-detail-panel { grid-column: 1 / -1; margin-top: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--card-bg); padding: var(--sp-4); display: grid; gap: var(--sp-4); }
-    .run-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--sp-3); }
-    .run-detail-box { border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-3); background: color-mix(in srgb, var(--border) 7%, transparent); }
-    .run-detail-box h4 { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); }
-    .run-detail-linklist { display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }
-    .run-stage-detail { border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-3); margin-top: var(--sp-2); }
-    .run-stage-detail summary { cursor: pointer; font-weight: 700; }
     .run-transcript { margin-top: var(--sp-2); display: grid; gap: var(--sp-2); }
     .run-transcript-entry { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-2); }
     .run-transcript-entry pre { margin: var(--sp-2) 0 0; max-height: 260px; overflow: auto; white-space: pre-wrap; font-size: var(--fs-xs); color: var(--muted); }
@@ -29268,6 +29262,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       80: '<path stroke-width="2" d="M6 14.5V3M3 6l3-3 3 3M13 14.5c0-3.8-3.4-4.6-7-6.5"/>',
       100: '<path d="M3 5h10M3 8h10M3 11h10"/>',
       110: '<path d="M3 8l3 3 7-7"/>',
+      // Where an item came from: a dot, the path away from it, the place it reached.
+      provenance: '<circle cx="3" cy="13" r="1.75" fill="currentColor" stroke="none"/><path d="M5.5 13H11a2.5 2.5 0 0 0 0-5H5a2.5 2.5 0 0 1 0-5h4"/><circle cx="12" cy="3" r="2"/>',
       history: '<path d="M2 8a6 6 0 1 0 6-6 6.5 6.5 0 0 0-4.5 1.83L2 5.33"/><path d="M2 2v3.33h3.33"/><path d="M8 4.67V8l2.67 1.33"/>',
       issue: '<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="1.5"/>',
       human: '<circle cx="8" cy="5" r="3"/><path d="M2.5 14.5a5.5 5.5 0 0 1 11 0"/>',
@@ -32456,7 +32452,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // hivecommons/hive#15511: "superseded · hive adopted → #15574").
         return `<div class="ham-sub ham-sub-superseded" data-ham-kind="pr" data-ham-stage="${pr.stage}" data-ham-sub-key="${esc(stageTrackerItemKey(pr))}" data-ham-superseded-by="${Number(lp.superseded_by || lp.adopted_by) || 0}">
           <div class="ham-row-head">
-            ${stageTrackerHeadColsHtml([ref + ` <span class="ham-superseded-note" title="${esc(stageTrackerLinkedSupersededTip(lp))}">${esc(superseded)}</span>`], '', stageTrackerActedBadgeHtml(pr, nowMs))}
+            ${stageTrackerHeadColsHtml([ref + ` <span class="ham-superseded-note" title="${esc(stageTrackerLinkedSupersededTip(lp))}">${esc(superseded)}</span>`], typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(pr) : '', stageTrackerActedBadgeHtml(pr, nowMs))}
           </div>
         </div>`;
       }
@@ -32467,7 +32463,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="ham-sub${typeof stageTrackerCueClasses === 'function' ? stageTrackerCueClasses(pr, ctx) : ''}${typeof stageTrackerPreparationRowClass === 'function' ? stageTrackerPreparationRowClass(pr, stages, ctx) : ''}" data-ham-kind="pr" data-ham-stage="${pr.stage}" data-ham-sub-key="${esc(stageTrackerItemKey(pr))}">
           ${typeof stageTrackerRowToolsHtml === 'function' ? stageTrackerRowToolsHtml(pr) : ''}
           <div class="ham-row-head">
-            ${stageTrackerHeadColsHtml([ref], '', stageTrackerActedBadgeHtml(pr, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(pr) : '') + stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (!prGate && !pr.merge_blocker && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(pr) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
+            ${stageTrackerHeadColsHtml([ref], typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(pr) : '', stageTrackerActedBadgeHtml(pr, nowMs) + (typeof stageTrackerProducerBadgeHtml === 'function' ? stageTrackerProducerBadgeHtml(pr) : '') + stageTrackerChipsHtml(pr, { gate: !!prGate }) + (prGate || (typeof stageTrackerLeadButtonHtml === 'function' ? stageTrackerLeadButtonHtml(pr, nowMs) : '')) + (!prGate && !pr.merge_blocker && typeof stageTrackerGateWaitingHtml === 'function' ? stageTrackerGateWaitingHtml(pr) : '') + (typeof stageTrackerNotesButtonHtml === 'function' ? stageTrackerNotesButtonHtml(pr, hamNotesCtx(pr)) : ''))}
           </div>
           <div class="ham-strip-row">
             ${typeof stageTrackerPreparationNodeHtml === 'function' ? stageTrackerPreparationNodeHtml(pr, stages, ctx) : ''}
@@ -32936,6 +32932,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           </div>`;
         if (typeof stageTrackerLinkedIssueToolsHtml === 'function') leadHtml += stageTrackerLinkedIssueToolsHtml(item);
       }
+      // The first thing of every row's head. Sub-rows carry their own icon, so
+      // an issue drawn over several does not list them again.
+      if (typeof stageTrackerProvenanceIconHtml === 'function') leadHtml = stageTrackerProvenanceIconHtml(item, !!subRows) + leadHtml;
       const prs = typeof stageTrackerRowPRKeys === 'function' ? stageTrackerRowPRKeys(item) : '';
       const trainKey = typeof stageTrackerTrainKey === 'function' ? stageTrackerTrainKey(item) : '';
       if (typeof stageTrackerPreparationMark === 'function') stageTrackerPreparationMark(shown);
@@ -33261,7 +33260,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="${classes}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prs ? ` data-ham-prs="${esc(prs)}"` : ''}${sharedUnder ? ` data-ham-shared-under="${sharedUnder}"` : ''}${trainKey ? ` data-ham-train="${esc(trainKey)}"` : ''}>
         ${typeof stageTrackerRowTabHtml === 'function' ? stageTrackerRowTabHtml(item, ctx) : ''}
         <div class="ham-phone-title">
-          <div class="ham-phone-line">${kindIco}${repoChip}${basePill}${ref}</div>
+          <div class="ham-phone-line">${typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(item, !!extra.subRows) : ''}${kindIco}${repoChip}${basePill}${ref}</div>
           ${titleTag}${title}
         </div>
         <div class="ham-phone-state">
@@ -33629,6 +33628,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const why = state.why ? stageTrackerSimpleClip(state.why) : '';
         return { words: state.stage + ' · ' + STAGE_TRACKER_SIMPLE_CHECKING, parked: '', reasons: [stageTrackerSimpleFactLine(STAGE_TRACKER_SIMPLE_CHECKING), why].filter(Boolean) };
       }
+      // Not read since the hive restarted: the stage it was at, and nothing
+      // else. The line above the table says why, once (hivecommons/hive#27873).
+      if (state && state.unread) return { words: state.stage, parked: '', reasons: state.why ? [String(state.why)] : [] };
       // A row that carries the one rule's answer is quiet: the stage, and at
       // most one word (stageTrackerQuietLabel, hivecommons/hive#27691).
       if (state && state.outcome && typeof stageTrackerQuietLabel === 'function') return stageTrackerQuietLabel(state, place, opts);
@@ -33820,7 +33822,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const refs = slot.soft ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : '';
       const lead = `<div class="ham-head-main">${icon}${chip}${ref}${refs}</div>`;
       const links = base ? [stageTrackerPRRef(base.number, base.url, base.author_kind || '', base.author, base.title, base.title || '', issue)].concat(issue ? stageTrackerSimpleOtherPRs(item, base) : []) : [];
-      return stageTrackerHeadColsHtml(links, lead, chips, '', stageTrackerTitleHtml(item.title || ''));
+      return stageTrackerHeadColsHtml(links, (typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(item) : '') + lead, chips, '', stageTrackerTitleHtml(item.title || ''));
     }
     // The chevrons and the age, once per row (or per pull request group).
     function stageTrackerSimpleStripRowHtml(item, subject, state, train, key, open, nowMs) {
@@ -33850,7 +33852,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
       // A checking row shows no worker face either: who is on it is one of
       // the facts being read again.
-      const on = worked && !label.parked && !state.checking;
+      const on = worked && !label.parked && !state.checking && !state.unread;
       const workLine = on ? stageTrackerWorkLine(item, nowMs, review) : '';
       // "Draft." already opens the work line of a draft nobody is on.
       const reasons = label.reasons.filter(line => workLine.indexOf(line) !== 0);
@@ -36051,13 +36053,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // Rows of the "all labels" dialog: `facets.all` narrowed by a
     // case-insensitive substring query; selected labels always stay listed
-    // so they can be cleared.
+    // so they can be cleared. `all` rides along unfiltered — the dialog's
+    // grouping reads it, so typing never moves a label to another group.
     function stageTrackerLabelDialogData(facets, query) {
       const q = String(query || '').trim().toLowerCase();
       const all = facets && Array.isArray(facets.all) ? facets.all : [];
       const rows = q ? all.filter(c => c.on || c.label.indexOf(q) >= 0) : all;
       const selected = all.filter(c => c.on).length + (facets && facets.yourTurn && facets.yourTurn.on ? 1 : 0) + (facets && facets.stages ? facets.stages.filter(c => c.on).length : 0);
-      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, stages: facets ? facets.stages : null };
+      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, stages: facets ? facets.stages : null, all };
     }
     // label facet model end
 
@@ -36593,8 +36596,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }, undefined, '.primary', null, close => close());
     }
 
-    function stageTrackerLabelChipHtml(c) {
-      return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}">${esc(c.label)}<span class="ham-chip-n">${c.count}</span></button>`;
+    // One generator for every surface that draws a label chip: this row and
+    // the All labels dialog, which passes a name class so a long label can
+    // be shortened in place (the tooltip keeps the full name). The chips
+    // carry no experience tier on either surface, so a beginner-tier viewer
+    // sees the same labels the row shows.
+    function stageTrackerLabelChipHtml(c, nameClass) {
+      const name = nameClass ? `<span class="${nameClass}">${esc(c.label)}</span>` : esc(c.label);
+      return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}">${name}<span class="ham-chip-n">${c.count}</span></button>`;
     }
     function stageTrackerYourTurnChipHtml(y) {
       if (!y) return '';
@@ -36630,47 +36639,83 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + stageTrackerYourTurnFiltersHtml(facets.filter)
         + stageTrackerStageChipsHtml(facets.stages)
         + stageTrackerStarredChipHtml(facets.starred)
-        + facets.chips.map(stageTrackerLabelChipHtml).join('')
+        + facets.chips.map(c => stageTrackerLabelChipHtml(c)).join('')
         + (facets.hidden ? `<button type="button" class="ham-chip ham-labels-more" data-action="openStageTrackerLabelDialog" aria-haspopup="dialog" title="Show all ${facets.all.length} labels with counts; pick any to filter">+${facets.hidden} more</button>` : '');
     }
 
-    // "All labels" dialog: every label with its count, same order as the
-    // row, a type-to-filter box, the same toggle the chips use and Clear.
-    // In-app modal (config-overlay recipe), never a native prompt.
-    function stageTrackerLabelDialogHtml(data) {
-      return `<div class="ham-label-dialog-tools"><input type="search" class="ham-input" id="activity-monitor-labels-q" placeholder="Type to filter labels…" autocomplete="off" spellcheck="false" aria-label="Filter the label list" value="${esc(data.query)}" data-input-action="stageTrackerLabelDialogQuery" data-arg-types="w"><span class="ham-count">${esc(stageTrackerLabelDialogCountText(data))}</span><button type="button" class="hv-btn btn-secondary btn-sm" data-action="hamFilter" data-arg0="labelsClear"${data.selected ? '' : ' disabled'} title="Clear every label filter">Clear</button></div>`
-        + (data.yourTurn || data.stages ? `<div class="ham-labels ham-label-dialog-facets">${stageTrackerYourTurnChipHtml(data.yourTurn)}${stageTrackerStageChipsHtml(data.stages)}</div>` : '')
-        + `<div class="ham-labels ham-label-dialog-list" role="group" aria-label="All labels">${stageTrackerLabelDialogListHtml(data)}</div>`;
+    // The context of the last render (clock, viewer, stages, items), so the
+    // open dialog counts with the same one as the list.
+    var _stageTrackerFilterCtx = null;
+
+    /* ---- The "All labels" dialog -------------------------------------------
+       Every label with its count, a type-to-filter box, the same toggles the
+       chips on the board use, and Clear. The filter line stays put; the stage
+       chips and the grouped labels scroll under it. In-app modal
+       (config-overlay recipe), never a native prompt. */
+    // Labels that share a prefix ("kind/bug", "kind/feature") are drawn as one
+    // group from this many members on; the rest go under "Other", last.
+    const STAGE_TRACKER_LABEL_GROUP_MIN = 2;
+    const STAGE_TRACKER_LABEL_GROUP_OTHER = 'Other';
+
+    // Pure: what a label's name carries before its first "/" or ":".
+    function stageTrackerLabelPrefix(label) {
+      const m = /^([^/:]+)[/:]/.exec(String(label || ''));
+      return m ? m[1].trim() : '';
     }
+    // Pure: `rows` as [{ name, rows }], groups by name and Other last, rows in
+    // the order they came. Group sizes are read from `all`, the unfiltered
+    // list, so typing in the filter box never moves a label to another group.
+    function stageTrackerLabelGroups(rows, all) {
+      const size = new Map();
+      all.forEach(c => { const p = stageTrackerLabelPrefix(c.label); size.set(p, (size.get(p) || 0) + 1); });
+      const named = new Map(), other = [];
+      rows.forEach(c => {
+        const p = stageTrackerLabelPrefix(c.label);
+        if (!p || size.get(p) < STAGE_TRACKER_LABEL_GROUP_MIN) { other.push(c); return; }
+        if (!named.has(p)) named.set(p, []);
+        named.get(p).push(c);
+      });
+      const groups = Array.from(named, ([name, members]) => ({ name, rows: members })).sort((a, b) => a.name.localeCompare(b.name));
+      return other.length ? groups.concat({ name: STAGE_TRACKER_LABEL_GROUP_OTHER, rows: other }) : groups;
+    }
+
+    // The chips are the board's own generator (stageTrackerLabelChipHtml in
+    // tracker-filter-state.js): same action, same tooltip, no experience
+    // tier — the ungated "+N more" button that opens this dialog must lead
+    // to the same labels the row's chips show.
     function stageTrackerLabelDialogListHtml(data) {
-      return data.rows.length ? data.rows.map(stageTrackerLabelChipHtml).join('') : `<div class="ham-empty">No label matches “${esc(data.query)}”</div>`;
+      if (!data.rows.length) return `<div class="ham-empty">No label matches “${esc(data.query)}”</div>`;
+      return stageTrackerLabelGroups(data.rows, data.all).map(g => `<div class="ham-label-dialog-group" role="group" aria-label="${esc(g.name)}"><span class="ham-label-dialog-prefix" title="${esc(g.name)}">${esc(g.name)}</span><div class="ham-label-dialog-chips">${g.rows.map(c => stageTrackerLabelChipHtml(c, 'ham-label-dialog-name')).join('')}</div></div>`).join('');
+    }
+    function stageTrackerLabelDialogStagesHtml(data) {
+      return stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerStageChipsHtml(data.stages);
     }
     function stageTrackerLabelDialogCountText(data) {
       return (data.rows.length === data.total ? data.total + ' labels' : data.rows.length + ' of ' + data.total + ' labels') + ' · ' + data.selected + ' selected';
     }
-    // Redraw the open dialog. While the filter box has focus only the list,
-    // the count, the Clear button and the Your turn / stage chips are
-    // patched so a poll-driven render never steals the caret.
+    // Draw into a part of the dialog, and keep the keyboard on the chip that
+    // was just toggled: its button is replaced by the redraw.
+    function stageTrackerLabelDialogPaint(host, html) {
+      const at = document.activeElement;
+      const had = at && host.contains(at) ? at.dataset : null;
+      if (!setIfChanged(host, html) || !had) return;
+      const again = Array.from(host.querySelectorAll('.ham-chip')).find(b => b.dataset.arg0 === had.arg0 && b.dataset.arg1 === had.arg1);
+      if (again) again.focus({ preventScroll: true });
+    }
+    // Redraw the open dialog. The filter box itself is never redrawn, so a
+    // poll-driven render cannot steal the caret.
     function stageTrackerRenderLabelDialog() {
-      const body = document.getElementById('activity-monitor-labels-body');
-      if (!body || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
+      const overlay = document.getElementById('activity-monitor-labels-overlay');
+      if (!overlay || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
       const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter, stageTrackerYourTurn(_stageTracker).count, _hamStars, _stageTrackerFilterCtx);
       const data = stageTrackerLabelDialogData(facets, _stageTrackerLabelQuery);
-      const q = document.getElementById('activity-monitor-labels-q');
-      if (!q || document.activeElement !== q) { setIfChanged(body, stageTrackerLabelDialogHtml(data)); return; }
-      const list = body.querySelector('.ham-label-dialog-list');
-      if (list) setIfChanged(list, stageTrackerLabelDialogListHtml(data));
-      const count = body.querySelector('.ham-label-dialog-tools .ham-count');
-      if (count && count.textContent !== stageTrackerLabelDialogCountText(data)) count.textContent = stageTrackerLabelDialogCountText(data);
-      const clear = body.querySelector('.ham-label-dialog-tools .hv-btn');
-      if (clear) clear.disabled = !data.selected;
-      const nh = body.querySelector('.ham-label-dialog-facets');
-      if (nh) setIfChanged(nh, stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerStageChipsHtml(data.stages));
+      const count = overlay.querySelector('.ham-label-dialog-tools .ham-count');
+      if (count.textContent !== stageTrackerLabelDialogCountText(data)) count.textContent = stageTrackerLabelDialogCountText(data);
+      overlay.querySelector('.ham-label-dialog-tools .hv-btn').disabled = !data.selected;
+      stageTrackerLabelDialogPaint(overlay.querySelector('.ham-label-dialog-stages'), stageTrackerLabelDialogStagesHtml(data));
+      stageTrackerLabelDialogPaint(overlay.querySelector('.ham-label-dialog-list'), stageTrackerLabelDialogListHtml(data));
     }
     var _stageTrackerLabelDialogReturnFocus = null;
-    // The context of the last render (clock, viewer, stages, items), so the
-    // open dialog counts with the same one as the list.
-    var _stageTrackerFilterCtx = null;
     function openStageTrackerLabelDialog() {
       if (document.getElementById('activity-monitor-labels-overlay')) return;
       _stageTrackerLabelDialogReturnFocus = document.activeElement;
@@ -36683,7 +36728,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           <h2 class="config-title" id="activity-monitor-labels-title">All labels</h2>
           <button type="button" class="config-close" data-action="closeStageTrackerLabelDialog" aria-label="Close the label list">&times;</button>
         </div>
-        <div class="config-body overview-settings-body modal-scroll" id="activity-monitor-labels-body"></div>
+        <div class="ham-label-dialog-tools">
+          <input type="search" class="ham-input" id="activity-monitor-labels-q" placeholder="Type to filter labels…" autocomplete="off" spellcheck="false" aria-label="Filter the label list" data-input-action="stageTrackerLabelDialogQuery" data-arg-types="w">
+          <span class="ham-count"></span>
+          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="hamFilter" data-arg0="labelsClear" disabled title="Clear every label filter">Clear</button>
+        </div>
+        <div class="config-body overview-settings-body modal-scroll" id="activity-monitor-labels-body">
+          <section aria-labelledby="activity-monitor-labels-stages-title">
+            <h3 class="ham-label-dialog-title" id="activity-monitor-labels-stages-title">Stages</h3>
+            <div class="ham-label-dialog-chips ham-label-dialog-stages"></div>
+          </section>
+          <section aria-labelledby="activity-monitor-labels-list-title">
+            <h3 class="ham-label-dialog-title" id="activity-monitor-labels-list-title">Labels</h3>
+            <div class="ham-label-dialog-list"></div>
+          </section>
+        </div>
       </div>`;
       overlay.addEventListener('click', e => { if (e.target === overlay) closeStageTrackerLabelDialog(); });
       document.body.appendChild(overlay);
@@ -36703,7 +36762,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerLabelQuery = String(value || '');
       stageTrackerRenderLabelDialog();
     }
-
     /* ---- Pull request groups (Simple view) --------------------------------
        Issues fixed by one pull request are drawn under one line for that pull
        request, the way a merge train draws its members: the line carries the
@@ -36837,7 +36895,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const marks = (state.own ? stageTrackerSimpleMarkerHtml(item, state) : '') + stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
       return `<li class="ham-sub ham-pr-group-issue" tabindex="-1" data-ham-sub-key="${esc(stageTrackerItemKey(item))}"${state.own ? ' data-ham-own="1"' : ''}>
           ${stageTrackerRowToolsHtml(item)}
-          <div class="ham-row-head">${stageTrackerIssueLeadIcon(item)}${chips}<a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>${refs}${stageTrackerTitleHtml(item.title || '')}${stageTrackerSimpleOtherPRs(item, subject).join('')}<span class="ham-pr-group-marks">${marks}</span></div>
+          <div class="ham-row-head">${typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(item, true) : ''}${stageTrackerIssueLeadIcon(item)}${chips}<a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>${refs}${stageTrackerTitleHtml(item.title || '')}${stageTrackerSimpleOtherPRs(item, subject).join('')}<span class="ham-pr-group-marks">${marks}</span></div>
           ${state.own ? stageTrackerSimpleWhyHtml(item, state) : ''}
           ${stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
         </li>`;
@@ -36856,7 +36914,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const starred = unit.issues.some(it => stageTrackerItemStarred(it, ctx.starred));
       return `<div class="ham-row ham-simple ham-pr-group${ctx.simpleTrain || ''}" role="group" aria-label="${esc('Pull request #' + number + ' ' + says)}" tabindex="0" data-ham-kind="pr" data-ham-repo="${esc(subject.repo || '')}" data-ham-stage="${Number(subject.stage) || 0}" data-ham-prs="${esc(stageTrackerPRKey(subject.repo, number))}">
         ${stageTrackerPRGroupToolsHtml(subject, starred, stageTrackerItemStarred(subject, ctx.starred))}
-        <div class="ham-row-head ham-train-head"><span class="ham-train-chip">Pull request ${link} · ${esc(says)}</span>${stageTrackerTitleHtml(subject.title || '')}<span class="ham-pr-group-marks">${stageTrackerSimpleMarkerHtml(subject, state)}${notes}</span></div>
+        <div class="ham-row-head ham-train-head">${typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(subject) : ''}<span class="ham-train-chip">Pull request ${link} · ${esc(says)}</span>${stageTrackerTitleHtml(subject.title || '')}<span class="ham-pr-group-marks">${stageTrackerSimpleMarkerHtml(subject, state)}${notes}</span></div>
         ${stageTrackerSimpleWhyHtml(subject, state)}
         ${stageTrackerSimpleStripRowHtml(subject, subject, state, stageTrackerSimpleTrain(lead, stages), unit.group.key, open, nowMs)}
         <ul class="ham-pr-group-list" role="list" aria-label="${esc((here < all ? here + ' of ' + all : all) + ' issues fixed by pull request #' + number)}">${unit.issues.map(it => stageTrackerPRGroupIssueHtml(it, subject, ctx)).join('')}</ul>
@@ -37545,6 +37603,274 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         stageTrackerTrainPopOpen(b, true);
       });
     }
+    /* ---- Provenance: where an item came from (hivecommons/hive#27916) ----
+       One small icon, the first thing on the left of every row's head, and
+       the card it opens: who opened the item, then who has been on it, newest
+       first. The facts are the "Let hive decide" dialog's own: the server
+       fills both from itemProvenanceFor (api_repo_item_provenance.go), and
+       both draw the opening with stageTrackerProvenanceOpenedHtml and read
+       the people with stageTrackerPlanClankers, so they cannot disagree.
+       The row carries only the icon. The card is asked for on the first
+       hover, focus or tap and kept for a short while. It is appended to the
+       body, never to the row: rows are drawn again on every refresh, and the
+       card stays open and in place through that. */
+    const STAGE_TRACKER_PROVENANCE_ID = 'ham-prov-pop';
+    const STAGE_TRACKER_PROVENANCE_FRESH_MS = 30000;
+    const STAGE_TRACKER_PROVENANCE_CACHE_MAX = 200;
+    const STAGE_TRACKER_PROVENANCE_OPEN_MS = 150;
+    const STAGE_TRACKER_PROVENANCE_LEAVE_MS = 250;
+    const STAGE_TRACKER_PROVENANCE_PRESS_FOCUS_MS = 1500;
+    const STAGE_TRACKER_PROVENANCE_MARGIN = 8;
+    const STAGE_TRACKER_PROVENANCE_LOADING = 'Loading…';
+    const STAGE_TRACKER_PROVENANCE_FAILED = 'Could not load this. Close it and open it again to retry.';
+    const STAGE_TRACKER_PROVENANCE_NONE = 'Nothing is recorded for this item yet.';
+    // What a review looked at, in words. A perspective not listed here is
+    // left out of the sentence rather than shown as its code.
+    const STAGE_TRACKER_PROVENANCE_REVIEWED = {
+      correctness: 'for correctness', security: 'for security', style: 'for style',
+      'intent-alignment': 'against what was asked', 'docs-currency': 'for docs that need updating',
+      plan_match: 'against the plan', final_review: 'in the final review',
+    };
+    // A claim-ledger record is one of these when a pipeline role made it.
+    const STAGE_TRACKER_PROVENANCE_TRAIL = {
+      decomposer: 'split it out of a larger issue', spektacular: 'filed it from a design', consolidator: 'grouped it with related issues',
+    };
+
+    // Pure: the items a row stands for, each "kind:number": the item itself,
+    // and an issue's open pull requests, which are what the dialog decides.
+    function stageTrackerProvenanceKey(item, alone) {
+      const own = (item.kind === 'pr' ? 'pr' : 'issue') + ':' + (Number(item.number) || 0);
+      const prs = alone || typeof stageTrackerNestedOpenPRs !== 'function' ? [] : stageTrackerNestedOpenPRs(item);
+      return (item.repo || '') + ' ' + [own].concat(prs.map(pr => 'pr:' + Number(pr.number))).join(',');
+    }
+    // Pure: the row's icon. alone leaves an issue's pull requests out, where
+    // they have an icon of their own.
+    function stageTrackerProvenanceIconHtml(item, alone) {
+      if (!item || !item.repo || !Number(item.number)) return '';
+      return `<button type="button" class="ham-prov" data-ux-tier="beginner" data-ham-prov="${esc(stageTrackerProvenanceKey(item, alone))}" aria-expanded="false" aria-label="${esc('Where ' + item.repo + '#' + Number(item.number) + ' came from')}">${stageTrackerIcon('provenance', 'ham-kind-ico')}</button>`;
+    }
+
+    // Pure: " 3 h ago (10:05)" as a time element; '' without a time.
+    function stageTrackerProvenanceWhenHtml(at, nowMs) {
+      const ms = Date.parse(at || '');
+      if (!Number.isFinite(ms)) return '';
+      return ` <time class="ham-prov-when" datetime="${esc(new Date(ms).toISOString())}">${esc(stageTrackerRowHistoryAgo(nowMs - ms))} (${esc(stageTrackerRowHistoryClock(ms, nowMs))})</time>`;
+    }
+    function stageTrackerProvenanceName(login) { return String(login || '').trim().replace(/^@+/, ''); }
+    // Pure: who opened the item, as one sentence; '' when it is not known.
+    function stageTrackerProvenanceOpenedHtml(opened, nowMs) {
+      if (!opened || typeof opened !== 'object') return '';
+      const by = stageTrackerProvenanceName(opened.by), agent = stageTrackerProvenanceName(opened.agent);
+      let who = by;
+      if (opened.kind === 'clanker' && by) who = by + "'s agent";
+      else if (agent) who = "the hive's " + agent + ' agent';
+      else if (opened.kind === 'hive') who = 'the hive';
+      if (!who) return '';
+      const model = String(opened.model || '').trim();
+      return `<p class="ham-prov-opened">Opened by ${esc(who)}${model ? ', using ' + esc(model) + (opened.at ? ',' : '') : ''}${stageTrackerProvenanceWhenHtml(opened.at, nowMs)}.</p>`;
+    }
+    // Pure: what one person or agent last did, in words.
+    function stageTrackerProvenanceDid(a) {
+      if (a.action === 'reviewed') {
+        const what = STAGE_TRACKER_PROVENANCE_REVIEWED[a.role];
+        return 'reviewed it' + (what ? ' ' + what : '');
+      }
+      if (a.action === 'fixed') return 'worked on a fix';
+      if (a.action === 'claimed') return STAGE_TRACKER_PROVENANCE_TRAIL[a.role] || 'claimed it';
+      return '';
+    }
+    // Pure: one line of the list. Always past tense with its time, so an old
+    // fact is never read as what is happening now.
+    function stageTrackerProvenanceActorHtml(a, nowMs) {
+      const who = stageTrackerProvenanceName(a.login || a.initials);
+      const did = stageTrackerProvenanceDid(a);
+      const more = (a.head ? ' Commit ' + a.head + '.' : '') + (a.count > 1 ? ' ' + a.count + ' actions in all.' : '');
+      return `<li>${stageTrackerPlanActorFace(a, esc)}<span><b>${esc(who)}</b>${did ? ' ' + esc(did) : ' worked on it'}${stageTrackerProvenanceWhenHtml(a.at, nowMs)}.${esc(more)}</span></li>`;
+    }
+    // Pure: one item's provenance; '' when the hive knows nothing about it.
+    function stageTrackerProvenanceBodyHtml(data, nowMs) {
+      const actors = stageTrackerPlanClankers(data);
+      return stageTrackerProvenanceOpenedHtml(data && data.opened, nowMs)
+        + (actors.length ? `<div class="ham-train-pop-length">Who has been on this</div><ul>${actors.map(a => stageTrackerProvenanceActorHtml(a, nowMs)).join('')}</ul>` : '');
+    }
+    // Pure: { repo, items: [{ kind, number }] } of an icon's key.
+    function stageTrackerProvenanceParse(key) {
+      const cut = String(key || '').lastIndexOf(' ');
+      const items = String(key || '').slice(cut + 1).split(',').map(p => { const [kind, n] = p.split(':'); return { kind, number: Number(n) || 0 }; }).filter(it => it.number > 0);
+      return { repo: String(key || '').slice(0, Math.max(0, cut)), items };
+    }
+    // Pure: the card's inside. answers[i] belongs to items[i]: undefined while
+    // it loads, { error } when it failed, else the server's answer.
+    function stageTrackerProvenanceCardHtml(key, answers, nowMs) {
+      const { repo, items } = stageTrackerProvenanceParse(key);
+      return items.map((it, i) => {
+        const a = answers[i];
+        const body = a === undefined ? '' : a.error ? '' : stageTrackerProvenanceBodyHtml(a, nowMs);
+        const note = a === undefined ? STAGE_TRACKER_PROVENANCE_LOADING : a.error ? STAGE_TRACKER_PROVENANCE_FAILED : STAGE_TRACKER_PROVENANCE_NONE;
+        return `<section><div class="ham-train-pop-head">${it.kind === 'pr' ? 'Pull request' : 'Issue'} ${esc(repo)}#${it.number}</div>${body || `<p class="ham-prov-note">${note}</p>`}</section>`;
+      }).join('');
+    }
+
+    // ---- the answers ----
+    // url → { at, promise, value }. A failure is not kept: the next open asks again.
+    const _stageTrackerProvenance = new Map();
+    function stageTrackerProvenanceLoad(repo, number, nowMs) {
+      const url = '/api/repos/' + repo.split('/').map(encodeURIComponent).join('/') + '/items/' + number + '/provenance';
+      const hit = _stageTrackerProvenance.get(url);
+      if (hit && nowMs - hit.at < STAGE_TRACKER_PROVENANCE_FRESH_MS) return hit;
+      const entry = { at: nowMs, value: undefined, promise: null };
+      entry.promise = (async () => {
+        try {
+          const r = await fetch(url);
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          entry.value = await r.json() || {};
+        } catch (e) {
+          entry.value = { error: true };
+          if (_stageTrackerProvenance.get(url) === entry) _stageTrackerProvenance.delete(url);
+        }
+        return entry.value;
+      })();
+      _stageTrackerProvenance.delete(url);
+      _stageTrackerProvenance.set(url, entry);
+      while (_stageTrackerProvenance.size > STAGE_TRACKER_PROVENANCE_CACHE_MAX) _stageTrackerProvenance.delete(_stageTrackerProvenance.keys().next().value);
+      return entry;
+    }
+
+    // ---- the card ----
+    var _stageTrackerProvPop = null;
+    var _stageTrackerProvWired = false;
+    // Every icon with this key now on the page: an expanded Simple row draws
+    // its item twice, and a refresh replaces the nodes.
+    function stageTrackerProvenanceTriggers(key) {
+      return Array.from(document.querySelectorAll('.ham-prov')).filter(b => b.dataset.hamProv === key);
+    }
+    function stageTrackerProvenanceMark(p, open) {
+      stageTrackerProvenanceTriggers(p.key).forEach(b => {
+        b.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (open) b.setAttribute('aria-describedby', STAGE_TRACKER_PROVENANCE_ID); else b.removeAttribute('aria-describedby');
+      });
+    }
+    function stageTrackerProvenanceClose(refocus) {
+      const p = _stageTrackerProvPop;
+      if (!p) return;
+      _stageTrackerProvPop = null;
+      clearTimeout(p.timer);
+      document.removeEventListener('pointerdown', p.onAway, true);
+      document.removeEventListener('keydown', p.onKey, true);
+      window.removeEventListener('resize', p.onAway);
+      window.removeEventListener('scroll', p.onAway, true);
+      p.el.remove();
+      stageTrackerProvenanceMark(p, false);
+      const trig = refocus ? (p.trigger.isConnected ? p.trigger : stageTrackerProvenanceTriggers(p.key)[0]) : null;
+      if (trig) {
+        trig._hamProvRefocus = true;
+        try { trig.focus({ preventScroll: true }); } finally { trig._hamProvRefocus = false; }
+      }
+    }
+    // Under the icon, or over it when there is no room below. The place is the
+    // icon's when the card opened, so a refresh of the list never moves it.
+    function stageTrackerProvenancePlace(p) {
+      const r = p.rect, gap = STAGE_TRACKER_PROVENANCE_MARGIN;
+      const left = Math.max(gap, Math.min(r.left, window.innerWidth - p.el.offsetWidth - gap));
+      const below = r.bottom + gap / 2, fits = below + p.el.offsetHeight + gap <= window.innerHeight;
+      p.el.style.setProperty('left', left + 'px');
+      p.el.style.setProperty('top', Math.max(gap, fits ? below : r.top - p.el.offsetHeight - gap / 2) + 'px');
+    }
+    function stageTrackerProvenanceFill(p) {
+      p.el.innerHTML = stageTrackerProvenanceCardHtml(p.key, p.entries.map(e => e.value), Date.now());
+      stageTrackerProvenancePlace(p);
+    }
+    // Hover opens the card unpinned; focus or a tap pins it.
+    function stageTrackerProvenanceOpen(trigger, pin) {
+      const key = trigger && trigger.dataset ? trigger.dataset.hamProv : '';
+      if (!key) return;
+      if (_stageTrackerProvPop && _stageTrackerProvPop.key === key) {
+        if (pin) _stageTrackerProvPop.pinned = true;
+        clearTimeout(_stageTrackerProvPop.timer);
+        return;
+      }
+      stageTrackerProvenanceClose(false);
+      const el = document.createElement('div');
+      el.id = STAGE_TRACKER_PROVENANCE_ID;
+      el.className = 'ham-train-pop ham-prov-pop'; // the train popover's box
+      el.setAttribute('role', 'tooltip');
+      el.setAttribute('aria-live', 'polite');
+      document.body.appendChild(el);
+      const { repo, items } = stageTrackerProvenanceParse(key), now = Date.now();
+      const p = { el, key, trigger, rect: trigger.getBoundingClientRect(), pinned: !!pin, timer: 0, entries: items.map(it => stageTrackerProvenanceLoad(repo, it.number, now)) };
+      p.onAway = e => {
+        const node = e.target && e.target.nodeType === 1 ? e.target : null;
+        if (node && el.contains(node)) return; // a long list scrolls inside it
+        if (e.type === 'pointerdown' && node && node.closest('.ham-prov') && node.closest('.ham-prov').dataset.hamProv === key) return;
+        // The view pin's own correction keeps the rows where they were.
+        if (e.type === 'scroll' && typeof hamViewPinSelfScrolling === 'function' && hamViewPinSelfScrolling()) return;
+        stageTrackerProvenanceClose(false);
+      };
+      p.onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stageTrackerProvenanceClose(true); } };
+      document.addEventListener('pointerdown', p.onAway, true);
+      document.addEventListener('keydown', p.onKey, true);
+      window.addEventListener('resize', p.onAway);
+      window.addEventListener('scroll', p.onAway, true);
+      _stageTrackerProvPop = p;
+      stageTrackerProvenanceMark(p, true);
+      stageTrackerProvenanceFill(p);
+      p.entries.forEach(e => { if (e.value === undefined) e.promise.then(() => { if (_stageTrackerProvPop === p) stageTrackerProvenanceFill(p); }); });
+    }
+    // The pointer left the icon and the card: close after a beat, unless the
+    // card is pinned or the pointer is back over either.
+    function stageTrackerProvenanceLeave() {
+      const p = _stageTrackerProvPop;
+      if (!p || p.pinned) return;
+      clearTimeout(p.timer);
+      p.timer = setTimeout(() => {
+        if (_stageTrackerProvPop !== p || p.pinned) return;
+        if (p.el.matches(':hover') || stageTrackerProvenanceTriggers(p.key).some(b => b.matches(':hover'))) return;
+        stageTrackerProvenanceClose(false);
+      }, STAGE_TRACKER_PROVENANCE_LEAVE_MS);
+    }
+    // One set of listeners for every icon the page draws. A press focuses the
+    // icon before its click lands; that focus leaves the opening to the click,
+    // so a tap does not open and close in one gesture.
+    function stageTrackerProvenanceWire() {
+      if (_stageTrackerProvWired || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+      _stageTrackerProvWired = true;
+      const icon = n => (n && n.closest ? n.closest('.ham-prov') : null);
+      let pressed = null, waiting = 0;
+      document.addEventListener('pointerover', e => {
+        if (e.pointerType === 'touch') return;
+        const b = icon(e.target), p = _stageTrackerProvPop;
+        clearTimeout(waiting);
+        if (b) {
+          if (p && p.key === b.dataset.hamProv) stageTrackerProvenanceOpen(b, false);
+          else if (!p || !p.pinned) waiting = setTimeout(() => { if (b.isConnected) stageTrackerProvenanceOpen(b, false); }, STAGE_TRACKER_PROVENANCE_OPEN_MS);
+        } else if (p && p.el.contains(e.target)) clearTimeout(p.timer);
+        else stageTrackerProvenanceLeave();
+      });
+      document.addEventListener('pointerout', e => { if (!e.relatedTarget) { clearTimeout(waiting); stageTrackerProvenanceLeave(); } });
+      document.addEventListener('pointerdown', e => { const b = icon(e.target); pressed = b ? { b, at: Date.now() } : null; });
+      document.addEventListener('focusin', e => {
+        const b = icon(e.target);
+        if (!b || b._hamProvRefocus) return;
+        if (pressed && pressed.b === b && Date.now() - pressed.at < STAGE_TRACKER_PROVENANCE_PRESS_FOCUS_MS) return;
+        stageTrackerProvenanceOpen(b, true);
+      });
+      // Focus moved on to something else. A refresh that replaces the row
+      // names no new target, and leaves the card open.
+      document.addEventListener('focusout', e => {
+        const p = _stageTrackerProvPop, to = icon(e.relatedTarget);
+        if (p && icon(e.target) && e.relatedTarget && !(to && to.dataset.hamProv === p.key) && !p.el.contains(e.relatedTarget)) stageTrackerProvenanceClose(false);
+      });
+      document.addEventListener('click', e => {
+        const b = icon(e.target), p = _stageTrackerProvPop;
+        pressed = null;
+        if (!b) return;
+        e.preventDefault();
+        clearTimeout(waiting);
+        if (p && p.key === b.dataset.hamProv && p.pinned) stageTrackerProvenanceClose(false);
+        else stageTrackerProvenanceOpen(b, true);
+      });
+    }
+    stageTrackerProvenanceWire();
     /* ---- "Most progressed first" ------------------------------------------
        The Sort menu's order by the stage a row resolved to (item.simple.stage,
        settled by the server), so the Simple and the Detailed view agree. */
@@ -41151,6 +41477,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // shown: a batch preview would have to name which face belongs to
         // which item, and the dialog's subject is the batch, not one PR.
         clankers: plans.length === 1 ? stageTrackerPlanClankers(plans[0]) : [],
+        opened: (plans.length === 1 && plans[0].opened) || null,
         rails: STAGE_TRACKER_PLAN_RAILS,
         mergeable,
         mergeWhy: mergeable ? '' : (stageTrackerDelegatePlanMergeReason(plans) || STAGE_TRACKER_PLAN_MERGE_WHY),
@@ -41197,7 +41524,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         .concat(['<p class="ham-plan-rails">' + esc(view.rails) + '</p>']);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(view.title) + '</div>'
         + '<div class="ham-plan-subject" title="' + esc(view.subject) + '">' + esc(view.subject) + '</div>'
-        + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + '</div>'
+        + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + (typeof stageTrackerProvenanceOpenedHtml === 'function' ? stageTrackerProvenanceOpenedHtml(view.opened, Date.now()) : '') + '</div>'
         + '<details class="ham-plan-details" data-keep="decision-plan"><summary>Details</summary>' + details.join('') + '</details>'
         + '<div class="hive-dialog-buttons">'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
@@ -46462,14 +46789,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + parts.join(sep) + '</span>';
     }
 
+    // Pure: the one notice while the board shows what the hive had before it
+    // restarted (`restart` on the tracker payload, hivecommons/hive#27873).
+    function stageTrackerRestartHtml(r) {
+      const at = r && r.at ? new Date(r.at) : null;
+      if (!at || !Number.isFinite(at.getTime())) return '';
+      const time = formatDashboardTime(r.at, { hour: '2-digit', minute: '2-digit' });
+      return '<span class="ham-health" role="status">' + esc('The hive restarted at ' + time + ' and is reading the board again.') + '</span>';
+    }
+
     // Called on every payload, beside the attention line.
     function stageTrackerRenderHealth(d) {
       const el = document.getElementById('activity-monitor-health');
       if (!el) return;
       const h = d && d.health;
-      el.hidden = !h;
+      const restart = stageTrackerRestartHtml(d && d.restart);
+      el.hidden = !h && !restart;
       const active = typeof _stageTrackerFilter === 'object' && _stageTrackerFilter ? String(_stageTrackerFilter.health || '') : '';
-      const html = stageTrackerHealthHtml(h, active);
+      const html = restart || stageTrackerHealthHtml(h, active);
       if (el.innerHTML !== html) el.innerHTML = html;
     }
 
@@ -85143,6 +85480,7 @@ function burnAreaChart() {
       if (typeof stageTrackerCloseMenu === 'function') run(() => stageTrackerCloseMenu(false));
       if (typeof stageTrackerCloseDecisionPop === 'function') run(() => stageTrackerCloseDecisionPop(false));
       if (typeof stageTrackerTrainPopClose === 'function') run(() => stageTrackerTrainPopClose(false));
+      if (typeof stageTrackerProvenanceClose === 'function') run(() => stageTrackerProvenanceClose(false));
       if (typeof closeYourTurnMenu === 'function') run(() => closeYourTurnMenu(false));
       if (typeof hideConfigTooltip === 'function') run(hideConfigTooltip);
       // A question asked from inside Settings is Settings' own.
@@ -112825,7 +113163,7 @@ function burnAreaChart() {
       const d = _twf.def;
       const params = (d && d.workflow && d.workflow.spec && d.workflow.spec.params) || [];
       const paramInputs = params.map(p => {
-        const label = esc(p.name) + (p.required ? ' *' : '');
+        const label = esc(p.display_name || p.name) + (p.required ? ' *' : '');
         if (Array.isArray(p.enum) && p.enum.length) {
           const opts = p.enum.map(v => `<option value="${esc(v)}"${v === p.default ? ' selected' : ''}>${esc(v)}</option>`).join('');
           return `<label class="config-field">${label}<select class="twf-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${p.default ? '' : '<option value="">(default)</option>'}${opts}</select></label>`;
