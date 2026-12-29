@@ -1,0 +1,105 @@
+package dashboard
+
+import (
+	"strings"
+
+	"github.com/hivecommons/hive/pkg/askpolicy"
+)
+
+// "Claimed" says somebody is working on the issue (hivecommons/hive#27807).
+//
+// A claim alone does not show that: hivecommons/hive#26111 read "Claimed" with
+// a relay's avatar seconds after the relay was handed the issue, before any
+// worker had looked at it. The chevron reads plain "Claimed" only with a sign
+// of live work on the claim; without one it says the claim waits for its
+// worker, or that the hive is taking it back.
+
+// The states of a claim nobody is seen working on (StageTrackerSimple.Claim).
+const (
+	// simpleClaimWaiting: handed out, and no worker has shown up on it yet.
+	simpleClaimWaiting = "waiting"
+	// simpleClaimReleasing: its no-evidence window is over with nothing to
+	// show, so the hive is taking it back.
+	simpleClaimReleasing = "releasing"
+)
+
+// stageTrackerClaimShown is "" when the row may read plain "Claimed", else
+// which of the two states above it is in.
+func stageTrackerClaimShown(it StageTrackerItem) string {
+	w := it.Work
+	if w == nil {
+		return simpleClaimWaiting
+	}
+	if p := w.Claim; p != nil {
+		switch {
+		case p.State == claimProgressQuiet:
+			return simpleClaimReleasing
+		case p.State == claimProgressWorking, p.reporting, p.person, w.heartbeat:
+			// A person has no session: claiming it was their own act, and
+			// they have the window to show more.
+			return ""
+		}
+		return simpleClaimWaiting
+	}
+	switch {
+	case w.heartbeat || w.listed:
+		return ""
+	case w.Active && w.Kind == workKindPerson:
+		return ""
+	case w.Active && w.LastProgressAt != nil && (w.Since == nil || w.LastProgressAt.After(*w.Since)):
+		return ""
+	}
+	return simpleClaimWaiting
+}
+
+// stageTrackerSettleClaimed keeps "Claimed" for a claim somebody is seen
+// working on. It runs last, over the resolved row, in every mode of the one
+// rule. A row on hold or blocked says that instead.
+func stageTrackerSettleClaimed(it *StageTrackerItem) {
+	row := it.Simple
+	if row == nil || it.Kind != "issue" || row.Stage != simpleStageClaimed {
+		return
+	}
+	if row.Outcome != nil && row.Outcome.State == string(askpolicy.StateStuck) {
+		// Stuck means no step is left: nobody is on it.
+		row.Stage = simpleStageActionable
+		return
+	}
+	if row.parked() {
+		return
+	}
+	row.Claim = stageTrackerClaimShown(*it)
+	switch row.Claim {
+	case simpleClaimWaiting:
+		row.sayClaim("Handed to " + stageTrackerClaimHolder(*it) + "; no worker has started on it yet.")
+	case simpleClaimReleasing:
+		row.Stage = simpleStageActionable
+		row.sayClaim("The claim of " + stageTrackerClaimHolder(*it) + " showed no work in time; the hive is taking it back.")
+	}
+}
+
+// sayClaim is the hover's line. A row that asks keeps the words of its ask.
+func (s *StageTrackerSimple) sayClaim(line string) {
+	if s.NeedsDecision {
+		return
+	}
+	s.Why, s.WhyFull = line, ""
+	if s.Outcome != nil {
+		outcome := *s.Outcome
+		outcome.Line = line
+		s.Outcome = &outcome
+	}
+}
+
+// stageTrackerClaimHolder names the holder without an at-mention.
+func stageTrackerClaimHolder(it StageTrackerItem) string {
+	if c := it.Claimant; c != nil {
+		if who := nonEmpty(c.Login, c.Agent); who != "" {
+			return strings.TrimPrefix(who, "@")
+		}
+	}
+	if w := it.Work; w != nil && w.Login != "" {
+		return strings.TrimPrefix(w.Login, "@")
+	}
+	return "a worker"
+}

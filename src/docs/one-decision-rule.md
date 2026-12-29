@@ -195,7 +195,9 @@ A row that needs nothing from the owner gives him nothing to read.
 | `CI · 53/78`, `Review · 3/5` | A progress count, where one is counted. |
 | `· hold`, `· blocked` | Held by a person; waiting on something named. |
 | `Review · passed` | Only on a row that asks. A security icon follows when the ask is a security one. |
-| `· stuck` | The stuck state. |
+| `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
+| `Claimed · waiting` | Handed out, and no worker has shown up on it yet. Plain `Claimed` means somebody is seen working on it. |
+| `Actionable · releasing` | A claim that showed no work inside its window; the hive is taking it back. |
 | `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed". |
 
 "Passed" and an approval need positive knowledge that the checks on the pull
