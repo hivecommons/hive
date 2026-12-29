@@ -3021,6 +3021,13 @@ the job fires; when the governor moves to a mode that pauses producers, the
 next tick is told so and runs nothing. A tick that is told to wait exits in
 about a second and stages no GitHub credential.
 
+**A manual kick makes the next turn due.** Kicking the agent on the dashboard
+also counts for the ClankeR that runs the same role: its next ask is allowed
+even inside the interval, or in a mode that pauses the role. One kick is one
+turn, and it expires after an hour if nothing asks. A task handed to the role's
+relay does not use it up. Drain mode and an operator's pause of the agent still
+win ([#28317](https://github.com/hivecommons/hive/issues/28317)).
+
 When it is not time:
 
 ```json

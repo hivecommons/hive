@@ -66,3 +66,5 @@ The contract is now:
 - **`202` with `status: "in-flight"`** — a delivery for this agent was already running, so this call was deduplicated. Delivery is exactly-once per agent, which is what makes an operator's retry harmless.
 
 Read the result from `GET /api/kick/{agent}/status`, which returns `status` of `unknown`, `in-flight`, `delivered`, or `failed`, plus a `pending` boolean. While `pending` is true the outcome is **indeterminate** — the prompt may still be delivered — and clients must not render it as a failure. A CLI that never reaches its input prompt within `inputPromptTimeout` settles as `failed` with a reason.
+
+A delivered kick reaches a ClankeR of the same role too: it makes that role's next turn due, so a scheduled run or a lane worker takes it on its next ask even if the cadence would hold it. One kick is one turn, it expires after an hour if nobody asks, and Drain mode still wins ([#28317](https://github.com/hivecommons/hive/issues/28317)).
