@@ -48,11 +48,13 @@ decision (the Simple view draws only this). `checking` is true while
 a fact the row relies on is past its age limit; `needs_decision` is then false and the row offers no decision buttons
 ([#27710](https://github.com/hivecommons/hive/issues/27710)). `unread` is true while the row is
 as the previous process left it and this one has not read it again after a restart: the row
-shows its stage alone and offers nothing. For as long as the hive serves the snapshot it
-restored from disk, the response carries top-level `restart` `{at, unread}` — when this process
-restored that snapshot, and how many rows it has not read again, which can be 0 — and the line
-above the table says the hive restarted and is reading the board again
-([#27873](https://github.com/hivecommons/hive/issues/27873)). `own` is true on an issue riding `pr` when the
+shows its stage alone and offers nothing. The response then carries top-level `restart`
+`{at, unread}` (when this process restored the last listing, and how many rows it has not read
+again), and the line above the table says the hive restarted and is reading the board again
+([#27873](https://github.com/hivecommons/hive/issues/27873)). Both appear only when the saved
+board has no row that is still current: otherwise the rows are served as they last were, and
+the ones past a limit or not on the saved board carry `checking`
+([#28006](https://github.com/hivecommons/hive/issues/28006)). `own` is true on an issue riding `pr` when the
 decision or the marker is the issue's own: its hold, or, when `pr` covers two or
 more issues, its question or its blocker. `send_back` says the decision can be sent back with a note
 (`decide:direction`). `waits_for` is the login of the one person the review's question names, for

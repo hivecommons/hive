@@ -33,10 +33,12 @@ absent for IPv6.
 
 ## Why it is silent
 
-There is no `ADVISORY-ONLY` equivalent for this, because from the entrypoint's
-point of view nothing failed. `src/deploy/entrypoint.sh` contains **zero**
-references to `ip6tables` (verified: `grep -c ip6tables` → `0`), so it never
-attempts an IPv6 rule and never has one to report failing.
+There was no `ADVISORY-ONLY` equivalent for this, because from the entrypoint's
+point of view nothing failed. At the time of this measurement
+`src/deploy/entrypoint.sh` contained **zero** references to `ip6tables`
+(verified: `grep -c ip6tables` → `0`), so it never attempted an IPv6 rule and
+never had one to report failing. It now gates IPv6 too; see the postscript
+under [The fix slice](#the-fix-slice).
 
 Inside the running container, with the gate up:
 
@@ -190,5 +192,5 @@ Two things the fix must decide that this measurement does not settle:
 - [Rootful Podman egress-gate baseline](podman-rootful-egress-baseline.md) —
   where this gap was first recorded under *What remains unproven*.
 - [`src/deploy/entrypoint.sh`](https://github.com/hivecommons/hive/blob/v4/src/deploy/entrypoint.sh)
-  — the `HIVE_PROXY` chain construction, IPv4 only.
+  — the `HIVE_PROXY` chain construction (IPv4 only when this was measured).
 - [`CAP_NET_ADMIN` requirement](net-admin-requirement.md)

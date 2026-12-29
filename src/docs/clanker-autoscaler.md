@@ -273,6 +273,24 @@ scanner: 26 -> 23 HELD by down-streak (1/2 rounds; lane offerable_total=3 /1 per
 scanner: 20 -> 20 HELD: no scale-up and no scale-down (lane scanner unavailable (listing timeout (timed out)); stage-tracker (actionable=247 + needs_remediation=43)=290 seen but not used)
 ```
 
+## Liveness
+
+A round that fails is logged, but a round that hangs (for example in DNS
+resolution, which no request timeout covers) would leave the pod `Running`
+while the pools stop following demand. The script therefore touches
+`/tmp/autoscaler-heartbeat` at start and after every finished hive or
+Kubernetes request, and the Deployment's `livenessProbe` runs
+`autoscaler.py --liveness`, which fails once that file is older than three
+times `POLL_INTERVAL_SECONDS`, and never less than 270 seconds. Beating per
+request rather than per round keeps a slow hive, whose rounds can take several
+minutes, from being mistaken for a hang. The kubelet then restarts the
+container (the cooldowns and down-streaks, held in memory, start over).
+
+With the opt-in
+[monitoring component](../deploy/kustomize/components/monitoring/README.md#hiveclankerautoscalerrestarting),
+`HiveClankerAutoscalerRestarting` alerts on those restarts and on a
+crash-loop.
+
 ## Knobs
 
 All knobs are environment variables. Most are shipped in the
@@ -415,7 +433,7 @@ No cluster and no network: the hive and the Kubernetes API are fakes. One test
 class per rule (single owner, lane sanity bound, hold on a bad read, bounded
 steps, utilisation, busy workers as demand, shipped defaults, decision lines,
 fresh service-account
-token), with the log lines and figures from #26122 and #26731 as fixtures. The
+token, liveness heartbeat), with the log lines and figures from #26122 and #26731 as fixtures. The
 same run
 asserts that every knob the script reads and every key in `config.yaml` is
 documented on this page.

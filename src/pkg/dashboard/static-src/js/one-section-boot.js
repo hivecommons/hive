@@ -50,7 +50,9 @@ function oneSectionBootPage(hash, last) {
 function oneSectionCSS(id) {
   var root = 'html.' + ONE_SECTION_CLASS + ' ';
   return root + ':is([data-dashboard-section], #governor, #token-panel, #cost-panel):not(#' + id + '){display:none !important;}' +
-    root + '#' + id + '{flex:1 1 0;min-height:0;}';
+    root + '#' + id + '{flex:1 1 0;min-height:0;}' +
+    // The section, or the line that stands in for it: never both.
+    root + '#' + id + '[hidden]{display:none !important;}' + root + '#hive-dashboard-root:has(>#' + id + ':not([hidden],[style*="display: none"]))>.one-section-note{display:none;}';
 }
 function oneSectionOn() {
   return document.documentElement.classList.contains(ONE_SECTION_CLASS);

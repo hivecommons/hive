@@ -374,10 +374,11 @@ lane's reason.
 
 The hive withholds the decision and its buttons when it cannot refresh a fact
 within its [age limit](dashboard-sections/activity-monitor.md#payload-freshness-and-stage-engine-reference).
-After a restart, a row the hive has not read again shows the stage it was at
-and offers no decision, and the one line above the table says the hive
-restarted and is reading the board again, until the first listing has read
-the row and all the facts it relies on are within their limits. If the merge
+After a restart, a row is shown as it last was, with its decision, while the
+saved facts it relies on are within those limits; past them it offers no
+decision until the hive has read it again. When no row can be shown that way,
+the one line above the table says the hive restarted and is reading the board
+again. If the merge
 ledger records a merge newer than the last reading of the pull request, the
 hive drops that row on the first check. A later webhook confirming a reopen
 keeps the row ([#27710](https://github.com/hivecommons/hive/issues/27710),
