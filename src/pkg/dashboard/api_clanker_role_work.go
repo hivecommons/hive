@@ -254,6 +254,11 @@ type clankerRoleWorkItem struct {
 	// priorityLabels are the item's forge labels as the lane build knew
 	// them, kept only to classify the item; they are not served.
 	priorityLabels []string
+	// offerOverdue marks a rework row the lane offers whose offer limit has
+	// passed with no worker on it: the take is due, so the lane hands the
+	// row out first (arrangeLanePriority, hivecommons/hive#27710). It is
+	// not served; the priority_reasons entry it becomes is.
+	offerOverdue bool
 	// OwnerDirection is the standing owner direction on an issue-lane item
 	// (github.Issue.UnparkDecision: the text of the newest accepted
 	// `/hive decision` / `/hive approve`), so a worker reading the lane

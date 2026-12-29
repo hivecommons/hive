@@ -256,6 +256,26 @@ func (s *Server) takeoverForOthers(repo string, number int, head, login string, 
 	return "not offered to you yet: you had this commit already and it did not move, so another worker goes first"
 }
 
+// retryOfferedAt is when the hive last put the row's current head back on offer
+// (simpleTakeOver), zero when it never did. The head has not moved for hours by
+// then, so an offer limit counted from its last move would hand every retry out
+// ahead of work nobody has tried yet (stageTrackerOfferPastLimit).
+func (s *Server) retryOfferedAt(it StageTrackerItem) time.Time {
+	rec, _ := s.stageStoreOrShared().Get(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number))
+	if it.Head == "" || rec.WorkerTakeover.Head != it.Head || rec.WorkerTakeover.Count == 0 {
+		return time.Time{}
+	}
+	return rec.WorkerTakeover.At
+}
+
+// laterOf is the later of two times.
+func laterOf(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
 // redPushRetryAt is when a pull request is offered again whose workers keep
 // pushing commits that stay red. A full round of them
 // (config.SimpleWorkflowMaxUnmovedTurns) waits like a round without a commit,

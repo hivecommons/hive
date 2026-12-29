@@ -33,6 +33,10 @@ const (
 	// PriorityReasonHighPriority: the item carries a label that counts as high
 	// priority.
 	PriorityReasonHighPriority = "high_priority"
+	// PriorityReasonOfferPastLimit: the rework row has been on offer past its
+	// offer limit with no worker taking it, so the lane hands it out first —
+	// the next worker that frees up takes it (hivecommons/hive#27710).
+	PriorityReasonOfferPastLimit = "offer_past_limit"
 )
 
 // PriorityItemPolicy is the resolved hub.priority_items setting.

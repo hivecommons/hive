@@ -46511,7 +46511,7 @@
                         },
                         "rule": {
                           "type": "string",
-                          "description": "The owner rule that fired (dedupe, owner-only, flaky-test, ci-ratchet, design-proposal, review-backlog, default-approve, prefer-contributor, contributor-offline, sentinel-trusted, small-low-risk, reporter-trust, fix-then-merge, default-release, hive-policy, sentinel-untrusted, rail-hold)"
+                          "description": "The owner rule that fired (dedupe, owner-only, flaky-test, ci-ratchet, design-proposal, review-backlog, default-approve, prefer-contributor, contributor-offline, sentinel-trusted, small-low-risk, reporter-trust, fix-then-merge, default-release, hive-policy, sentinel-untrusted, rail-hold, mid-flight)"
                         },
                         "text": {
                           "type": "string",
@@ -46579,7 +46579,7 @@
                     },
                     "marker": {
                       "type": "string",
-                      "description": "The audit marker written into every delegated comment: `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->`"
+                      "description": "The audit marker written into every comment that records a delegated decision or recommendation: `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->`"
                     }
                   }
                 }
@@ -46701,7 +46701,7 @@
                         },
                         "rule": {
                           "type": "string",
-                          "description": "The owner rule that fired (dedupe, owner-only, flaky-test, ci-ratchet, design-proposal, review-backlog, default-approve, prefer-contributor, contributor-offline, sentinel-trusted, small-low-risk, reporter-trust, fix-then-merge, default-release, hive-policy, sentinel-untrusted, rail-hold)"
+                          "description": "The owner rule that fired (dedupe, owner-only, flaky-test, ci-ratchet, design-proposal, review-backlog, default-approve, prefer-contributor, contributor-offline, sentinel-trusted, small-low-risk, reporter-trust, fix-then-merge, default-release, hive-policy, sentinel-untrusted, rail-hold, mid-flight)"
                         },
                         "text": {
                           "type": "string",
@@ -46769,7 +46769,7 @@
                     },
                     "marker": {
                       "type": "string",
-                      "description": "The audit marker written into every delegated comment: `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->`"
+                      "description": "The audit marker written into every comment that records a delegated decision or recommendation: `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->`"
                     }
                   }
                 }

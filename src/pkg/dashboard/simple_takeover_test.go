@@ -107,11 +107,22 @@ func TestAFailingPullRequestIsRetriedAndNeverAsked(t *testing.T) {
 		if w := row.PRWait; w == nil || w.State != prWaitStuck || !strings.Contains(w.For, plural(i+1, "attempt")+" failed") || !strings.Contains(w.For, login) || !strings.Contains(w.Then, "offered to workers again") {
 			t.Fatalf("between rounds pr_wait = %+v, want how often it failed, the last worker, and when it goes on", w)
 		}
+		if said := stageTrackerWaitingFor(row, 0, r.at); !strings.HasPrefix(said, "its next round: ") || strings.Contains(said, "someone to push") {
+			t.Fatalf("between rounds the hover waits for %q, want the next round", said)
+		}
 		r.at = r.at.Add(pauses[i])
 		r.sweep()
 	}
 	if !r.offered() {
 		t.Fatal("a fifth round is not on offer after the pause")
+	}
+	// It last moved long ago, but this offer is new: it does not go ahead of
+	// work nobody has tried, until this offer too has waited its limit.
+	old := r.it
+	moved := r.at.Add(-24 * time.Hour)
+	old.UpdatedAt = &moved
+	if r.s.stageTrackerOfferPastLimit(old, r.at) || !r.s.stageTrackerOfferPastLimit(old, r.at.Add(config.DefaultPRWaitOfferLimit+time.Minute)) {
+		t.Fatal("a retried offer must count its limit from when it went on offer again")
 	}
 	row := r.row()
 	if len(row.ActionHistory) < 4 {
