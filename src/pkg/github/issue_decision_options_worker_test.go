@@ -323,6 +323,56 @@ func TestIssueDecisionWorkerAskNeedsAKnownWorker(t *testing.T) {
 	}
 }
 
+// A maintainer the hive also lists as a contributor may disagree through
+// worker tooling, which stamps the worker's own trailer: before or after the
+// ask, the disagreement keeps the choice with a person.
+func TestIssueDecisionWorkerAskKeepsAToolingDisagreement(t *testing.T) {
+	c := menuTestClient()
+	c.SetParkTextContributor(func(login string) bool { return login == "Danathar" || login == "clubanderson" })
+	person := &gh.User{Login: gh.Ptr("someone")}
+	trailer := "\n\n-- hive: backend=copilot model=claude-opus-5.6 effort=medium\n"
+	ask := writeComment("Danathar", "COLLABORATOR", forager137WorkerAsk)
+	recommendsB := writeComment("clubanderson", "MEMBER", "I recommend option B instead."+trailer)
+	listsAndRecommendsB := writeComment("clubanderson", "MEMBER",
+		"(a) Flathub.\n(b) Homebrew.\n(c) Flatpak.\n\nRecommended: (b)."+trailer)
+	restates := writeComment("Danathar", "COLLABORATOR", "I still recommend (c)."+trailer)
+
+	for name, comments := range map[string][]*gh.IssueComment{
+		"before the ask":                    {recommendsB, ask},
+		"after the ask":                     {ask, recommendsB},
+		"own login":                         {writeComment("Danathar", "COLLABORATOR", "I recommend option B."+trailer), ask},
+		"listing, then the worker restates": {ask, listsAndRecommendsB, restates},
+	} {
+		opts, rec := c.IssueDecisionOptions(forager137Body, person, comments)
+		note := c.IssueDecisionConflictNote(forager137Body, person, comments)
+		if !strings.Contains(note, "while a worker's comment recommends option "+rec) {
+			t.Errorf("%s: conflict note = %q, want a disagreement with the worker's %q", name, note, rec)
+		}
+		in := delegatedecision.Input{Kind: delegatedecision.KindIssue, Number: 137, Repo: "hivecommons/forager",
+			Title: "Decide Forager's permanent install source", Body: forager137Body,
+			Labels: []string{delegatedecision.LabelIssueNeedsDecision}, Options: opts,
+			RecommendedOption: rec, ConflictingRecommendation: note}
+		if d := delegatedecision.ApplyRails(delegatedecision.Decide(in), delegatedecision.Rails{}); d.Verdict != delegatedecision.VerdictRefused || !d.KeepsPark {
+			t.Errorf("%s: decision = %+v, want a refusal that keeps the park", name, d)
+		}
+	}
+}
+
+// The ask's own numbered detail list is not a second set of options that
+// disagrees with it.
+func TestIssueDecisionWorkerAskDoesNotConflictWithItsOwnLists(t *testing.T) {
+	c := workerTestClient()
+	person := &gh.User{Login: gh.Ptr("someone")}
+	ask := "The options are (a), (b) and (c). Recommended: (c).\n\n" +
+		"What each option still needs:\n1. A manifest.\n2. A formula.\n\n" +
+		"-- hive: backend=copilot model=claude-opus-5.6 effort=medium\n"
+
+	comments := []*gh.IssueComment{writeComment("Danathar", "COLLABORATOR", ask)}
+	if note := c.IssueDecisionConflictNote(forager137Body, person, comments); note != "" {
+		t.Fatalf("the ask conflicted with itself: %q", note)
+	}
+}
+
 // A parenthesized letter that only a trailing recommendation names is a
 // reference to an option, not one (the #28152 review of #27810): "Pick one:
 // (a) do x, (b) do y. Recommended: (c)." reads as two options recommending

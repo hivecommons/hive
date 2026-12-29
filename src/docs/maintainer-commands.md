@@ -132,7 +132,11 @@ worker's own ask is untrusted and never moves that point, so a write-access
 disagreement counts wherever it was posted — itself lists options
 (lettered or numbered) or states a recommendation that differs, the notice
 says so above the commands — it names the comment, its author and what each
-text recommends. A comment that names no option (prose that merely mentions
+text recommends, calling the other side "the park text", or "a worker's
+comment" when the options came from a worker's ask. There, a write-access
+comment that carries a worker's marks counts too when it differs, because a
+person's disagreement can be sent through worker tooling; one that agrees does
+not hide an earlier disagreement. A comment that names no option (prose that merely mentions
 the word "recommend") changes nothing and does not hide an earlier
 disagreement. Text from accounts without write access never changes the
 notice, and "Let hive decide" refuses to pick between the two, leaving the

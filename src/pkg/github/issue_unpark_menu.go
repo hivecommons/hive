@@ -435,13 +435,21 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 			// moves no read point: a comment by a person with write access
 			// stays a later voice whether it was posted before or after the
 			// ask, so the ask cannot silence a disagreement with it.
-			if labels, texts, recommended := c.workerDecisionAsk(comments); labels != nil {
+			if labels, texts, recommended, optionsAt := c.workerDecisionAsk(comments); labels != nil {
 				m.workerOptions, m.workerOptionText, m.workerRecommended = labels, texts, recommended
-				// The worker's own comments are the ask, never a later
-				// voice that could mask a person's disagreement with it.
-				laterCandidates = slices.DeleteFunc(laterCandidates, func(cand unparkLaterCandidate) bool {
-					return c.workerDecisionComment(comments[cand.index])
-				})
+				// A write-access comment with a worker's marks may be the
+				// worker repeating its ask or a person disagreeing through
+				// worker tooling, so it stays a candidate and counts only
+				// when it differs.
+				for j := range laterCandidates {
+					cand := &laterCandidates[j]
+					cand.worker = c.workerDecisionComment(comments[cand.index])
+					if cand.index == optionsAt {
+						// The lists the options were read from cannot
+						// differ from them; its recommendation still can.
+						cand.letters, cand.numbers = nil, nil
+					}
+				}
 			}
 		}
 	}
@@ -458,6 +466,9 @@ type unparkLaterCandidate struct {
 	index             int
 	author, url, body string
 	letters, numbers  []string
+	// worker marks a comment with a contributor worker's marks, set only
+	// when the menu reads a worker's ask (hivecommons/hive#27810).
+	worker bool
 }
 
 // laterVoiceFrom picks the menu's later voice from the write-access
@@ -466,7 +477,8 @@ type unparkLaterCandidate struct {
 // names one of the options either text offers. Prose that merely mentions a
 // recommendation without naming an offered option is not a later voice, and
 // it must not mask an earlier comment that did disagree
-// (hivecommons/hive#26502).
+// (hivecommons/hive#26502). Neither does a worker-marked comment that agrees
+// with the worker's ask (hivecommons/hive#27810).
 func laterVoiceFrom(candidates []unparkLaterCandidate, readAt int, m unparkMenu) *unparkLaterVoice {
 	for i := len(candidates) - 1; i >= 0; i-- {
 		cand := candidates[i]
@@ -493,6 +505,9 @@ func laterVoiceFrom(candidates []unparkLaterCandidate, readAt int, m unparkMenu)
 			continue
 		}
 		v.differs = v.differsFrom(m)
+		if cand.worker && !v.differs {
+			continue
+		}
 		return v
 	}
 	return nil
@@ -514,6 +529,17 @@ func (m unparkMenu) sourceLine() string {
 	return fmt.Sprintf("The options are in [this comment](%s).\n", m.optionSource)
 }
 
+// laterVoiceWording names, for the later-voice caution, the differing
+// comment and the text the menu read. A worker's comment is not park text,
+// and it moves no read point, so the differing comment may be the older of
+// the two (hivecommons/hive#27810).
+func (m unparkMenu) laterVoiceWording() (comment, source, advice string) {
+	if len(m.workerOptions) > 0 {
+		return "another comment", "a worker's comment", "read the thread before replying."
+	}
+	return "a later comment", "the park text", "read the comment before replying: the replies below follow the older park text."
+}
+
 // laterVoiceLine is the caution the notice adds when a comment by a person
 // with write access, posted after the text the menu read, offers options or
 // a recommendation that differs (hivecommons/hive#26502): the notice shows
@@ -524,14 +550,14 @@ func (m unparkMenu) laterVoiceLine() string {
 	if v == nil || !v.differs {
 		return ""
 	}
-	link := "a later comment"
+	link, source, advice := m.laterVoiceWording()
 	if v.url != "" {
-		link = "[a later comment](" + v.url + ")"
+		link = "[" + link + "](" + v.url + ")"
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "⚠️ %s by @%s (write access) ", link, v.author)
-	m.writeLaterVoiceDifference(&b, "the park text")
-	b.WriteString(". They differ; read the comment before replying: the replies below follow the older park text.")
+	m.writeLaterVoiceDifference(&b, source)
+	b.WriteString(". They differ; " + advice)
 	return b.String() + "\n"
 }
 
@@ -545,9 +571,10 @@ func (m unparkMenu) laterVoiceConflictText() string {
 	if v == nil || !v.differs {
 		return ""
 	}
+	comment, source, _ := m.laterVoiceWording()
 	var b strings.Builder
-	fmt.Fprintf(&b, "a later comment by @%s (write access) ", v.author)
-	m.writeLaterVoiceDifference(&b, "the park text")
+	fmt.Fprintf(&b, "%s by @%s (write access) ", comment, v.author)
+	m.writeLaterVoiceDifference(&b, source)
 	if v.url != "" {
 		fmt.Fprintf(&b, " (%s)", v.url)
 	}

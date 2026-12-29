@@ -63,9 +63,10 @@ func (c *Client) IssueDecisionOptions(issueBody string, issueAuthor *gh.User, co
 // body text alone: the anchor keeps a quote-reply that preserves the footer
 // under "> " prefixes from being read as the worker's, and the author gate
 // keeps a pasted trailer from making any commenter the option source — so a
-// person's hand-written comment, and a write-access person's disagreement
-// posted through worker tooling, stay later voices
-// (hivecommons/hive#26502).
+// person's hand-written comment stays a later voice (hivecommons/hive#26502).
+// A true result does not rule out a person: worker tooling stamps the same
+// trailer on what a maintainer sends through it, so laterVoiceFrom still
+// hears a write-access comment that differs from the ask.
 func (c *Client) workerDecisionComment(cm *gh.IssueComment) bool {
 	if cm == nil || c.isHiveAccount(cm.GetUser()) {
 		return false
@@ -86,7 +87,8 @@ func (c *Client) workerDecisionComment(cm *gh.IssueComment) bool {
 // withdrawn park takes the earlier ask with it. A worker's comment is not
 // park text — the notice keeps quoting the park's own words — and its
 // options carry no trust: they are agent prose under a person's login.
-func (c *Client) workerDecisionAsk(comments []*gh.IssueComment) (labels []string, texts map[string]string, recommended string) {
+// optionsAt is the index of the comment the options were read from.
+func (c *Client) workerDecisionAsk(comments []*gh.IssueComment) (labels []string, texts map[string]string, recommended string, optionsAt int) {
 	withdrawnAt := -1
 	for i, cm := range comments {
 		if cm != nil && c.isHiveAccount(cm.GetUser()) && strings.Contains(cm.GetBody(), parkWithdrawnMarkerPrefix) {
@@ -97,7 +99,7 @@ func (c *Client) workerDecisionAsk(comments []*gh.IssueComment) (labels []string
 			continue
 		}
 		if l, t := workerCommentOptions(cm.GetBody()); len(l) >= 2 {
-			labels, texts = l, t
+			labels, texts, optionsAt = l, t, i
 		}
 	}
 	for i := len(comments) - 1; i > withdrawnAt && recommended == ""; i-- {
@@ -107,7 +109,7 @@ func (c *Client) workerDecisionAsk(comments []*gh.IssueComment) (labels []string
 			recommended = unparkRecommendedOptionOnPhrase(comments[i].GetBody(), labels)
 		}
 	}
-	return labels, texts, recommended
+	return labels, texts, recommended, optionsAt
 }
 
 // workerCommentOptions reads the options a worker's comment offers: the

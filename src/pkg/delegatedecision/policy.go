@@ -244,7 +244,8 @@ type Input struct {
 	// this is done, close it?". It is answered before the body's options.
 	VerifiedDone bool
 	// ConflictingRecommendation describes a comment by a person with write
-	// access, posted after the text the options and the recommendation were
+	// access, posted after the park text (anywhere in the thread for a
+	// contributor worker's ask) the options and the recommendation were
 	// read from, that offers different options or recommends a different
 	// option: the competing-options rule then leaves the choice to a person
 	// instead of approving the older recommendation.
