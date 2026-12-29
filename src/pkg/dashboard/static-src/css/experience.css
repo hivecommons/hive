@@ -8,14 +8,12 @@
   display: none !important;
 }
 
-/* The tier gates apply at render time, before any status frame: the tier
-   every hive this browser visited agrees on is on <html> while the page is
-   still being parsed (js/experience.js), so a control above the tier never
-   shows first and hides when the first status frame arrives — on a hive
-   that is still starting that frame can be half a minute away
-   (hivecommons/hive#27779). The layer's own pass (js/experience.js
-   hiveExperienceApplyControls) agrees with these rules; without a tier
-   class nothing is gated here, exactly as before. */
+/* A control tagged with a view level above the viewer's is not shown. The
+   script marks the same controls (.xp-control-hidden) on every status frame;
+   this rule is what hides one that was drawn in between (the left menu's
+   agent tree is redrawn every few seconds) and, with the level the boot
+   script puts on the document from the last visit (js/experience-boot.js),
+   what makes the first paint right (hivecommons/hive#27779). */
 html.xp-tier-beginner [data-ux-tier="intermediate"],
 html.xp-tier-beginner [data-ux-tier="advanced"],
 html.xp-tier-intermediate [data-ux-tier="advanced"] {

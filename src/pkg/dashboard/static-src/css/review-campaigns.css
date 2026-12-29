@@ -64,8 +64,8 @@
     .review-subsection-body.dash-card-body { padding: var(--sp-4); }
     .review-subsection-body > .review-queue-panel { padding: 0; }
     .review-queue-count { font-size: var(--fs-xs); color: var(--muted); margin-left: var(--sp-4); }
-    /* The queue and the pipeline columns scroll with the Review section's
-       box, the one scroll box in the section (hivecommons/hive#27779). */
+    /* The queue and the pipeline columns below have no height or scrolling of
+       their own: the section is the one scroll box (hivecommons/hive#27779). */
     .review-queue-panel { padding: var(--sp-4); }
     .review-queue-paging { display: none; align-items: center; gap: var(--sp-4); margin-top: var(--sp-4); }
     .review-queue-range { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }

@@ -35,7 +35,9 @@
     // The page also changes under a reader who does not scroll.
     const DASHBOARD_PLACE_SAVE_EVERY_MS = 5000;
     const DASHBOARD_PLACE_MIN_DELTA_PX = 1;
-    const DASHBOARD_PLACE_INPUTS = ['wheel', 'touchstart', 'mousedown', 'keydown'];
+    // The reader's own input: the first of these, at any time after the
+    // load, ends the hold for good. The restore never fights the reader.
+    const DASHBOARD_PLACE_INPUTS = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'mousedown', 'keydown'];
     const DASHBOARD_PLACE_MONITOR_ID = 'activity-monitor-section';
     let _dashboardPlace = null;
     let _dashboardPlaceHolding = false;
@@ -302,9 +304,10 @@
         // Everything is loaded and drawn: one last time, then the reader's
         // place is theirs again (unless something is still not in place; the
         // frames go on then). Runs without a frame, so a tab that reloaded
-        // in the background is in place when it is shown. The reader's
-        // earlier input already ended the hold: the place is theirs for
-        // good, and having the data is not a reason to take it back.
+        // in the background is in place when it is shown.
+        // Only while the hold is still on: once the reader has scrolled, the
+        // page having its data is no reason to take them back (measured live:
+        // a wheel-up at 17.1 s was undone at 18.3 s, when the data was in).
         dashboardWhenPopulated(function() { _dashboardPlacePopulated = true; if (_dashboardPlaceHolding && dashboardPlaceApply()) dashboardPlaceEnd(); });
       }
       window.addEventListener('scroll', dashboardPlaceQueueSave, { passive: true });

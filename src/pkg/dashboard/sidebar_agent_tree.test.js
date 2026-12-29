@@ -416,6 +416,31 @@ test('a real role named "task" and a task-driven session of the same person neve
   assert.equal(h.taskDomKey('a.b c'), 'oc-clanker-task-instances-a_b_c');
 });
 
+test('the whole tree is usable at the beginner view: every heading and row is tagged beginner', () => {
+  // Found live (hivecommons/hive#27779): the per-person headings were tagged
+  // intermediate, so at the beginner view "ClankeRs as agents (45)" showed
+  // nothing under it and could not be opened.
+  const p = page({ agents: many(2, i => ({ name: 'agent-' + i })) });
+  p.win._lastClankerAgents = [relay('amy', 'scanner', 1), relay('bob', 'reviewer', 1, { notAuthorized: true, authorizationReason: 'no grant' })];
+  p.win._lastClankerTaskAgents = [session('cat', 1)];
+  p.win._hiveRole = 'owner';
+  p.render();
+  const body = p.body();
+  const tierOf = cls => (body.match(new RegExp('<button type="button" class="[^"]*\\b' + cls + '\\b[^"]*"[^>]*>', 'g')) || [])
+    .map(tag => (/ data-ux-tier="([^"]*)"/.exec(tag) || [])[1]);
+  const sections = tierOf('oc-agent-section-header'), people = tierOf('oc-agent-user-header'), rows = tierOf('oc-clanker-group-header');
+  assert.equal(sections.length, 3);
+  assert.equal(people.length, 3, 'amy, bob and cat');
+  assert.equal(rows.length, 3);
+  for (const tier of [...sections, ...people, ...rows]) assert.equal(tier, 'beginner');
+  // The page hides a control tagged above the viewer's level with one style
+  // rule, so a heading drawn between two status frames is right at once.
+  assert.match(html, /html\.xp-tier-beginner \[data-ux-tier="intermediate"\],\s*html\.xp-tier-beginner \[data-ux-tier="advanced"\],\s*html\.xp-tier-intermediate \[data-ux-tier="advanced"\] \{\s*display: none !important;/);
+  // Nothing in the tree's own markup is tagged intermediate any more; the
+  // owner's Authorize and Block stay advanced.
+  assert.doesNotMatch(body, /data-ux-tier="intermediate"/);
+});
+
 test('the rendered tree has three headings with counts, a heading per person, and plain logins', () => {
   const p = page({ agents: many(3, i => ({ name: 'agent-' + i })) });
   p.win._lastClankerAgents = [].concat(many(2, i => relay('amy', 'scanner', i)), [relay('bob', 'reviewer', 1)]);

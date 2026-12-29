@@ -3215,6 +3215,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 		labels, reporterTrustReason := c.reconcileReporterTrustSignal(ctx, repo, pr, labels)
 		labels = c.clearReleasedReporterTrustNeedsHuman(ctx, repo, pr.GetNumber(), labels)
 		labels = c.clearExecutedDecisionNeedsHuman(ctx, repo, pr, labels)
+		labels = c.clearApprovedDecisionPark(ctx, repo, pr, labels)
 		attrMeta, hasAttr := ParseAttributionTrailer(pr.GetBody())
 		runKey, planRef := ParseRunTrailers(pr.GetBody())
 		headRef, _, _ := prHeadOrigin(pr)
@@ -4487,6 +4488,11 @@ type PRAutoMergeQueueResult struct {
 	HeadSHA         string
 	ReviewSubmitted bool
 	SelfAuthored    bool
+	// LandsWithTrain is true when the base is landed by merge trains: the
+	// approval is recorded and the pull request waits for the next train,
+	// and the labels that would have Prow Tide merge it alone were not
+	// written (hivecommons/hive#27720).
+	LandsWithTrain bool
 }
 
 // ownPullRequestReviewRefusal is the phrase in GitHub's 422 for an APPROVE
@@ -4637,9 +4643,35 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	// plugin's `approved` label beside `lgtm` for the head it was made on.
 	// Prow removes the label when the head moves, so this never outlives the
 	// reviewed head.
+	// A pull request that is in line for a merge train must not be handed
+	// to Tide by its approval: Tide merged train members alone within the
+	// minute and voided every train (hivecommons/hive#27720). "In line" is
+	// the merge engine's to say, and it says it with its hold label: it
+	// labels only pull requests it will land (ready, not a person's merge,
+	// and its to label). For such a pull request, on a base the engine
+	// still lands with trains, `approved` (the second label Tide needs) is
+	// not written; the queue label keeps it in the hive's own queue, and
+	// the approval itself is the review or note recorded above.
+	//
+	// Every other pull request keeps the path it had: both labels. A hold
+	// label left on a base the engine no longer lands with trains (the
+	// setting went off, the lanes stopped, the hive restarted and has not
+	// passed yet) is taken off first, so an approval always frees the pull
+	// request for the merger that will actually land it.
 	labels := []string{label}
-	if strings.EqualFold(label, prowLgtmLabel) {
-		labels = append(labels, prowApprovedLabel)
+	inLine := issueHasLabel(labelNames(pr.Labels), TrainTideHoldLabel)
+	switch {
+	case inLine && c.TrainLandsBase(full, pr.GetBase().GetRef()):
+		res.LandsWithTrain = true
+	case inLine:
+		if err := c.RemoveLabelsFresh(ctx, full, number, TrainTideHoldLabel); err != nil { // writeback:solicited the approver's own approval of this pull request; the label is the hive's own
+			return res, fmt.Errorf("removing %s label: %w", TrainTideHoldLabel, err)
+		}
+		fallthrough
+	default:
+		if strings.EqualFold(label, prowLgtmLabel) {
+			labels = append(labels, prowApprovedLabel)
+		}
 	}
 	if err := c.AddLabels(ctx, full, number, labels); err != nil {
 		return res, fmt.Errorf("adding %s label: %w", strings.Join(labels, ", "), err)

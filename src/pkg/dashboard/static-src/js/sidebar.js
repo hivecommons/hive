@@ -1139,6 +1139,9 @@
     // A person with more live instances than this starts folded.
     const AGENT_TREE_USER_FOLD_OVER = 12;
     const AGENT_TREE_PERSIST_PREFIX = 'agent-tree:';
+    // The view level every heading and row of the tree is tagged with: the
+    // lowest, so the tree can be read and opened at every level.
+    const AGENT_TREE_HEADING_TIER = 'beginner';
     // What a task-driven session shows where a role row shows its role.
     const CLANKER_TASK_ROLE = 'task';
     // A task-driven session takes queued work and finishes it, so the
@@ -1398,10 +1401,7 @@
     }
 
     // One person as patch nodes: the heading (face, login, count) and the
-    // rows under it. rowNodes is empty for a folded person. The heading and
-    // the rows under it are for every view level: a person's instances are
-    // what the menu is for, and a heading the layer hides leaves a section
-    // that counts instances nobody can see (hivecommons/hive#27779).
+    // rows under it. rowNodes is empty for a folded person.
     function agentTreeUserNode(section, user, rowNodes) {
       const login = String(user.login || '');
       const bodyId = ('oc-agent-user-' + section.id + '-' + user.key).replace(/[^A-Za-z0-9_-]/g, '_');
@@ -1419,7 +1419,10 @@
           {
             key: 'head',
             html: _agentTreeDisclosure('oc-nav-item oc-agent-user-header', user.persistKey, collapsed, bodyId,
-              agentTreeUserTip(section, user), 'beginner',
+              // Beginner, like the section headings: a heading hidden at
+              // the beginner view left "ClankeRs as agents (45)" with nothing
+              // under it and no way to open it (hivecommons/hive#27779).
+              agentTreeUserTip(section, user), AGENT_TREE_HEADING_TIER,
               face + '<span class="oc-nav-text">' + esc(login || 'unknown') + '</span>' +
               '<span class="oc-tree-count">(' + esc(agentTreeCountText(user)) + ')</span>'),
           },
@@ -1841,7 +1844,9 @@
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               ' data-clanker-group="' + esc(persistKey) + '"' +
-              ' data-ux-tier="beginner"' +
+              // The rows are the tree's content: shown at every view level,
+              // like the headings above them. Owner actions stay advanced.
+              ' data-ux-tier="' + AGENT_TREE_HEADING_TIER + '"' +
               ' data-action="ocToggleClankerInstances"' +
               ' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"' +
               ' aria-controls="' + esc(domKey) + '"' +

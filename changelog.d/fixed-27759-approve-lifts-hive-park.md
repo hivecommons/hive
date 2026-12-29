@@ -1,0 +1,1 @@
+- A trusted merger's Approve on the current head now lifts the decision park the hive put on a pull request, as the hive's comment says it does, so an approved pull request no longer waits for a second `/hive` command (#27759).

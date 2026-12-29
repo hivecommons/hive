@@ -1271,7 +1271,10 @@
         success = false;
       }
       if (success) {
-        showToast('Configuration saved', 'success');
+        // Names what was stored and takes down the problem messages of
+        // earlier attempts (hivecommons/hive#27780).
+        if (typeof settingsAnnounceSaved === 'function') settingsAnnounceSaved(dirty);
+        else showToast('Configuration saved', 'success');
         if (typeof settingsNoteRestartRequired === 'function') settingsNoteRestartRequired(dirty);
         // Optimistically reflect agent-level identity fields that render
         // outside this dialog (sidebar rows, agent cards, token panel,

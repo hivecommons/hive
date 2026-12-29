@@ -15,17 +15,14 @@
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden) {
       display: flex; flex-direction: column; box-sizing: border-box;
       height: var(--sec-h); overflow-x: auto; overflow-y: auto;
+      /* No overscroll-behavior: when the box is at its top or its end, the
+         wheel, a touchpad or a finger carries on into the page (the browser's
+         own scroll chaining). With "contain" a pointer resting over a box
+         could not scroll the page at all (hivecommons/hive#27779). */
       scrollbar-gutter: stable; scrollbar-width: thin;
       /* The section's own anchors hold the reader's place (js/section-size.js). */
       overflow-anchor: none;
     }
-    /* A scroll that reaches the end of a section carries on into the page,
-       in both directions and for every pointer: a box at its edge never
-       traps the wheel or the finger (hivecommons/hive#27779). That is the
-       overflow default, so it is said here only to keep
-       overscroll-behavior: contain off these boxes: contain is what held a
-       reader at the top of the Activity Monitor with the page above it
-       unreachable. */
     html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor) > * { flex: none; }
     /* The box's own scrollbar takes no width from what is inside. Where
        scrollbars have a width (a mouse on Windows or Linux, "always show

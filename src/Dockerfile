@@ -536,8 +536,17 @@ RUN npm install -g --ignore-scripts --no-fund --no-audit @openai/codex@${CODEX_V
 # /usr/local/bin/ccusage and version equal to this pin; the default (current)
 # never runs it. --ignore-scripts: no postinstall code runs during the build.
 # Keep CCUSAGE_VERSION in step with tokens.source.ccusage.version.
+#
+# ccusage ships its parser as a native binary in a platform sub-package, and
+# npm unpacks it without the execute bit. The launcher sets the bit itself on
+# first run, which only works for the file's owner: the hive server runs as a
+# non-root user, so every run failed with "ccusage native binary is not
+# executable: EPERM ... chmod" (#26111). Set the bit here, where the build is
+# root, and fail this step if no native binary ends up executable.
 ARG CCUSAGE_VERSION=20.0.20
-RUN npm install -g --ignore-scripts --no-fund --no-audit "ccusage@${CCUSAGE_VERSION}" && npm cache clean --force || \
+RUN { npm install -g --ignore-scripts --no-fund --no-audit "ccusage@${CCUSAGE_VERSION}" && npm cache clean --force \
+      && chmod 0755 /usr/local/lib/node_modules/ccusage/node_modules/@ccusage/*/bin/ccusage \
+      && ls -l /usr/local/lib/node_modules/ccusage/node_modules/@ccusage/*/bin/ccusage; } || \
     echo "WARN: ccusage install failed — skipping (parallel run reports a source failure)"
 
 # --- Layer 7: Claude Code (most frequent updates) ---
