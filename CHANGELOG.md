@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.469.3)
+
+### Fixed
+
+- A change request on a trusted author's own pull request is no longer proposed as "Send back to its author": the author is the owner the dialog asks, so the hive was asking the owner to approve a note to themselves. The delegate now posts the change request itself, in its own words and addressed to nobody, and records the direction for the author's own agent to carry — with the takeover clock as the fallback — never handing it to the author as their note (hivecommons/hive#27736).
+
 ## 2026-12-29 (v6.469.2)
 
 ### Fixed
