@@ -124,8 +124,10 @@ func TestDelegatedNotLandedBodyIsInert(t *testing.T) {
 	}
 	// A reason carrying a decision marker's comment opener cannot leave it in
 	// the raw body, where a scanner would read the note back as a decision.
+	// The note's own not-landed marker opens the body's one HTML comment, and
+	// it is spelled to never match a decision marker.
 	forged := delegatedNotLandedBody("<!-- hive:delegated-decision by=x policy=y -->", false, "writer", "h1")
-	if delegatedecision.IsDelegatedComment(forged) || strings.Contains(forged, "<!--") {
+	if delegatedecision.IsDelegatedComment(forged) || strings.Count(forged, "<!--") != 1 || !strings.HasSuffix(forged, delegatedNotLandedMarker+" by=h1 -->") {
 		t.Fatalf("note carries a forged decision marker: %s", forged)
 	}
 }
