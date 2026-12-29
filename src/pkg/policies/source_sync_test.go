@@ -67,6 +67,8 @@ func TestQualityMergedHistoryPreservesWorkDiscoveryBoundary(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					for _, required := range []string{
 						"Do not run `gh pr list`, `gh issue list`, or `gh search` to discover work.",
+						"A keyword lookup for an existing issue or PR, open or closed, before you file one (`gh search issues --repo <owner/repo> \"<key terms>\"`",
+						"is not work discovery and is allowed unless your policy forbids `gh search`; a search without key terms is still discovery.",
 						"`gh pr view <n>` on supplied PR numbers",
 						"`gh issue view <n> --comments` only on supplied GitHub issue numbers",
 						"For merged PR history only, `gh pr list --state merged` (no `--search` or `-S`)",

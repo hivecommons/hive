@@ -1,0 +1,1 @@
+- `hivectl relay intake --resume` now withdraws a `--stop` that the relay has not applied yet. It said that nothing changed, and the relay stopped taking work a moment later (#27610).

@@ -8,6 +8,7 @@
     var _sseEverFrameAtMs = 0;
     function noteSSEFrame() {
       _sseLastFrameAtMs = _sseEverFrameAtMs = Date.now();
+      if (typeof hiveNoteStream === 'function') hiveNoteStream(false);
       if (typeof stageTrackerDisplayNoteFrame === 'function') stageTrackerDisplayNoteFrame();
     }
     // sseWatchdogTick recycles a silent stream (see sseStreamIdle). `force`
@@ -48,8 +49,9 @@
           // hook drops it.
           if (typeof window.hiveTVTickerFrame === 'function') window.hiveTVTickerFrame(data);
           if (conn) {
-            conn.className = 'connection live';
-            conn.innerHTML = '<span class="dot-live">●</span> live';
+            // "live", or "hive is starting" while it has not caught up (refresh.js).
+            conn.removeAttribute('data-conn-state');
+            hiveWarmingPaint();
           }
           // Append to local history for instant sparkline updates
           const snap = {
@@ -135,6 +137,7 @@
           window._lastAgents = payload.agents || [];
           window._lastDoctors = payload.doctors || [];
           window._lastClankerAgents = payload.clankerAgents || [];
+          window._lastClankerTaskAgents = payload.clankerTaskAgents || [];
           window._lastUnregisteredClankerRoles = payload.unregisteredClankerRoles || [];
           window._lastClankerRoleCadences = payload.clankerRoleCadences || [];
           window._configuredAgents = payload.configuredAgents || window._configuredAgents || [];
@@ -146,7 +149,10 @@
             ocRenderAgentDetail();
           }
           const lastData = window._lastStatus || {};
-          if (lastData.agents) {
+          // Warm-up hold (#27643): an empty fast frame from a hive that is
+          // still starting must not collapse the agents section the last
+          // full status frame is holding last-good content for.
+          if (lastData.agents && !dashboardWarmupHoldSection('agents', lastData)) {
             applyPinOverrides(lastData.agents);
             dashboardRenderSection('agents', ['agents-section', 'agent-activity-section'], () => {
               if (!_dropdownOpen && !_configModalOpen) renderAgents(lastData.agents);
@@ -177,6 +183,7 @@
       });
 
       source.onerror = () => {
+        if (typeof hiveNoteStream === 'function') hiveNoteStream(true);
         if (conn) {
           const roll = typeof versionReadUpgradeProgress === 'function' ? versionReadUpgradeProgress() : null;
           const rolling = roll && roll.source === 'roll' && !roll.completedAt;

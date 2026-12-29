@@ -254,7 +254,11 @@
           return;
         }
         var data = await Promise.race([resp.json(), deadline]);
-        if (_reviewQueueRequest === request) renderReviewQueue(data);
+        if (_reviewQueueRequest !== request) return;
+        // A hive that is still starting has ranked nothing, or part: the
+        // page of the queue on screen stays (refresh.js dashboardWarmupHoldPoll).
+        if (typeof dashboardWarmupHoldPoll === 'function' && dashboardWarmupHoldPoll('review-queue:' + offset, (data && Array.isArray(data.items)) ? data.items.length : 0)) return;
+        renderReviewQueue(data);
       } catch (e) {
       } finally {
         clearTimeout(timer);

@@ -150,7 +150,7 @@ func onboardingStatusFor(status *StatusPayload, cfg *config.Config) *OnboardingS
 		out.DescriptionMissing = strings.TrimSpace(cfg.Project.Description) == ""
 		// Same env-applied view as boot: a hosted spoke is enabled by
 		// HIVE_HUB_URL, not hive.yaml.
-		out.PublicHive = cfg.Hub.WithEnv(os.Getenv(config.HubURLEnvVar)).ListedPubliclyOnHub()
+		out.PublicHive = cfg.HubView().WithEnv(os.Getenv(config.HubURLEnvVar)).ListedPubliclyOnHub()
 	}
 	if cfg != nil && !cfg.Dashboard.Onboarding.GateEnabled() {
 		// The gate is off: nothing is required, so the dashboard opens and

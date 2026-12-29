@@ -269,7 +269,8 @@ type PerspectiveReport struct {
 	// BacklogRechecks is the reviewer's call on each backlog item blocked
 	// on this PR (PullRequest.BlockedBacklog): fixed or still present at
 	// this head (hivecommons/hive#23071).
-	BacklogRechecks []BacklogRecheck `json:"backlog_rechecks,omitempty"`
+	BacklogRechecks  []BacklogRecheck `json:"backlog_rechecks,omitempty"`
+	RequestedChanges RequestedChanges `json:"requested_changes,omitempty"`
 	// Confidence is the optional binned self-report; it never feeds the gate.
 	Confidence    *float64 `json:"confidence,omitempty"`
 	ConfidenceRaw *float64 `json:"confidence_raw,omitempty"`
@@ -328,9 +329,16 @@ type PerspectiveReport struct {
 }
 
 type AggregateOptions struct {
-	HumanThreshold outputschema.Severity
-	FixAttempts    int
-	MaxFixAttempts int
+	// SendBackNonSecurityPersonVerdict applies the one rule for asking a
+	// person (hivecommons/hive#27691, decisions.one_rule): a "requires a
+	// person" verdict that no security perspective and no security finding
+	// stands behind is routed as changes requested, with the perspective's
+	// reason, instead of parking the head on a person
+	// (sendBackNonSecurityPersonVerdict).
+	SendBackNonSecurityPersonVerdict bool
+	HumanThreshold                   outputschema.Severity
+	FixAttempts                      int
+	MaxFixAttempts                   int
 	// FixAttemptsFor is the fix attempts spent on one PR, asked per
 	// aggregate with the head its reports judge (FixAttemptsFromState reads
 	// the dispatcher's own count). AggregateReports uses the larger of it
@@ -452,7 +460,8 @@ type Aggregate struct {
 	// itself only there ("still present at the new head"); the contributor
 	// nudge lists them when the verdict has no in-scope finding to list
 	// (BlockSummaryAsks). They are not Reasons: nothing routes on them.
-	BlockSummaries []string `json:"block_summaries,omitempty"`
+	BlockSummaries   []string         `json:"block_summaries,omitempty"`
+	RequestedChanges RequestedChanges `json:"requested_changes,omitempty"`
 	// Heads lists, per perspective, the review heads whose reports this
 	// aggregate holds. Empty unless reports came from review_heads; with
 	// several heads Perspectives holds the strictest of their verdicts.
@@ -657,6 +666,7 @@ func aggregateJudgedReports(reports []PerspectiveReport, opts AggregateOptions) 
 	}
 	if len(reports) > 0 {
 		agg.Owed = opts.coverageOf(agg).owed()
+		agg.collectRequestedChanges(reports)
 	}
 	return agg
 }
@@ -678,7 +688,7 @@ func (o AggregateOptions) withPRFixAttempts(reports []PerspectiveReport) Aggrega
 // aggregatePlainReports is the aggregate of reports that need no
 // reconciliation: one judgement per perspective.
 func aggregatePlainReports(reports []PerspectiveReport, opts AggregateOptions) Aggregate {
-	agg := aggregateReports(reports, opts)
+	agg := sendBackNonSecurityPersonVerdict(aggregateReports(reports, opts), reports, opts)
 	if agg.PermissionsTighteningOnly && agg.Verdict != VerdictRequiresHuman {
 		// The suppression removed a human hold; say so where the verdict is
 		// read (review-verdicts.json, stage comments) so it is auditable.
@@ -1614,6 +1624,39 @@ func humanSummaryReason(r PerspectiveReport) string {
 // clears RequiresHuman, and with it this answer).
 func (a Aggregate) SecurityRequiresPerson() bool {
 	return a.SecurityRoutedToPerson && a.RequiresHuman
+}
+
+// SecuritySoleHoldout reports whether the security perspective is the only
+// one that withheld approval on this aggregate: its own report returned
+// requires_human with no decision question, and every other perspective the
+// head was owed (Aggregate.Owed) reported and approved (a not-applicable
+// report counts as approving). A perspective or review head that never
+// answered approved nothing, so an incomplete review is not a sole holdout,
+// and neither is one with no approving sibling or no recorded Owed. This is
+// the shape the read-only workflow permission release may act on
+// (hivecommons/hive#27328): the security hand-off is the only hold the
+// review left on the head.
+func (a Aggregate) SecuritySoleHoldout() bool {
+	if !a.SecurityRoutedToPerson || a.DecisionRequested {
+		return false
+	}
+	if a.Perspectives[PerspectiveSecurity] != VerdictRequiresHuman {
+		return false
+	}
+	if len(a.Owed) == 0 || len(a.MissingHeads) > 0 || a.AwaitingDecision {
+		return false
+	}
+	for _, p := range a.Owed {
+		if _, reported := a.Perspectives[p]; !reported {
+			return false
+		}
+	}
+	for p, v := range a.Perspectives {
+		if p != PerspectiveSecurity && v != VerdictApprove {
+			return false
+		}
+	}
+	return len(a.Perspectives) > 1
 }
 
 // SecurityRequiresHumanSummary reports whether text carries the security

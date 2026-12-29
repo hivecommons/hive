@@ -93,9 +93,12 @@
       if (onDone) onDone(true);
       fetchInbox();
     }
+    // True when it marked the item, and so has drawn the Inbox already.
     function inboxMailMarkRead(src, id) {
       const it = inboxFind(src, id);
-      if (it && it.read === false) inboxMailSetState([src + '/' + id], { read: true });
+      if (!it || it.read !== false || !inboxMailCanWrite()) return false;
+      inboxMailSetState([src + '/' + id], { read: true });
+      return true;
     }
     function inboxMailFlag(src, id) {
       if (!inboxMailCanWrite()) return;
@@ -276,7 +279,7 @@
         case 's': if (it) { e.preventDefault(); inboxMailFlag(it.source, it.id); } break;
         case 'r': if (it && typeof inboxRenameStart === 'function') { e.preventDefault(); inboxRenameStart(it.source, it.id); } break;
         case 'x': if (it) { e.preventDefault(); const k = inboxItemKey(it); if (_inboxSelected.has(k)) _inboxSelected.delete(k); else _inboxSelected.add(k); renderInbox(); } break;
-        case '/': { e.preventDefault(); const box = document.getElementById('inbox-search-box'); if (box && box.focus) box.focus(); break; }
+        case '/': { e.preventDefault(); const box = document.getElementById('inbox-search-box'); if (box && box.focus) box.focus({ preventScroll: true }); break; }
         case '?': e.preventDefault(); inboxShortcutsHelp(); break;
       }
     });

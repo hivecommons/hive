@@ -24,7 +24,7 @@ func TestDecideIssueLikeTheOwner(t *testing.T) {
 		{
 			name: "hive#15021 selfreport agent_login_required → operator action, not code work",
 			in:   fixtureHive15021, rule: "selfreport-operator-action", verdict: VerdictOperatorAction,
-			text:    []string{"@clubanderson", "re-authenticate the agent provider", "hosted-ibm-alchemy-logg-ptoo"},
+			text:    []string{"clubanderson", "re-authenticate the agent provider", "hosted-ibm-alchemy-logg-ptoo"},
 			actions: []ActionKind{ActionLabelsAdd, ActionRecommendOnly},
 		},
 		{
@@ -32,7 +32,7 @@ func TestDecideIssueLikeTheOwner(t *testing.T) {
 			in: Input{Title: "[selfreport] github_app_alerts_permission_missing: scoped token mint",
 				Body: "<!-- hive:selfreport fp=x hive=spoke -->\nclass `github_app_alerts_permission_missing`\n| owner(s) | @clubanderson |\n| spoke | spoke |"},
 			rule: "selfreport-operator-action", verdict: VerdictOperatorAction,
-			text:    []string{"@clubanderson", "Dependabot alerts read-only", "re-accept", "spoke"},
+			text:    []string{"clubanderson", "Dependabot alerts read-only", "re-accept", "spoke"},
 			actions: []ActionKind{ActionLabelsAdd, ActionRecommendOnly},
 		},
 		{
@@ -40,7 +40,7 @@ func TestDecideIssueLikeTheOwner(t *testing.T) {
 			in: Input{Title: "[selfreport] agent_login_restart_gave_up: giving up on token-triggered restart: the agent is still at a login prompt",
 				Body: "<!-- hive:selfreport fp=x hive=spoke -->\nclass `agent_login_restart_gave_up`\n| owner(s) | @clubanderson |\n| spoke | spoke |"},
 			rule: "selfreport-operator-action", verdict: VerdictOperatorAction,
-			text:    []string{"@clubanderson", "sign in to the backend named in the report's diagnosis", "spoke"},
+			text:    []string{"clubanderson", "sign in to the backend named in the report's diagnosis", "spoke"},
 			actions: []ActionKind{ActionLabelsAdd, ActionRecommendOnly},
 		},
 		{
@@ -127,7 +127,7 @@ func TestOperatorActionKeepsIssueParked(t *testing.T) {
 		t.Fatalf("comment:\n%s", body)
 	}
 	eff := ExpectedEffect(d, KindIssue)
-	if eff.Waits || !strings.HasPrefix(eff.IfNot, "Waiting on the spoke owner: ") || !strings.Contains(eff.IfNot, "@clubanderson") {
+	if eff.Waits || !strings.HasPrefix(eff.IfNot, "Waiting on the spoke owner: ") || !strings.Contains(eff.IfNot, "clubanderson") {
 		t.Fatalf("effect = %+v", eff)
 	}
 }

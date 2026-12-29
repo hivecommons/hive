@@ -179,7 +179,7 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if c.Notifications.Discord != nil && !c.Notifications.Discord.RFCFormatValid() {
 		return fmt.Errorf("notifications.discord.rfc_format must be %q or %q", RFCFormatLine, RFCFormatCard)
 	}
-	if _, err := HeartbeatOmitClasses(c.Hub.HeartbeatOmit); err != nil {
+	if _, err := HeartbeatOmitClasses(c.HubView().HeartbeatOmit); err != nil {
 		return err
 	}
 	if err := c.Governor.LiteLLM.Validate(); err != nil {
@@ -247,16 +247,23 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Tokens.ValidateSource(); err != nil {
 		return err
 	}
-	if err := c.Hub.ValidateNPS(); err != nil {
+	if err := c.HubView().ValidateNPS(); err != nil {
 		return err
 	}
-	if err := c.Hub.ValidateReworkAcceptWindow(); err != nil {
+	if err := c.HubView().ValidateReworkAcceptWindow(); err != nil {
 		return err
 	}
-	if err := c.Hub.ValidatePriorityItems(); err != nil {
+	if err := c.HubView().ValidatePriorityItems(); err != nil {
 		return err
 	}
 	if err := c.Meetings.Validate(); err != nil {
+		return err
+	}
+	// The Quorum pod mode's gate over the whole config (#27251): refused
+	// here at boot and on every reload, and again by the save guard on
+	// every write, so nothing that can run a model CLI may share the hive
+	// pod with the token that creates the Quorum Job.
+	if err := c.ValidateQuorumPodGate(); err != nil {
 		return err
 	}
 	if err := c.validateMeetingsGatewayBackend(); err != nil {
@@ -433,10 +440,10 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	} else {
 		c.Dashboard.PublicURL = normalized
 	}
-	if normalized, err := validateSnapshotURL(c.Hub.SnapshotURL, true); err != nil {
+	if normalized, err := validateSnapshotURL(c.HubView().SnapshotURL, true); err != nil {
 		return err
 	} else {
-		c.Hub.SnapshotURL = normalized
+		c.UpdateHub(func(h *HubConfig) { h.SnapshotURL = normalized })
 	}
 	if err := dashboardtheme.ValidateSelection(c.Dashboard.Theme, c.Dashboard.ThemeOverrides); err != nil {
 		return err

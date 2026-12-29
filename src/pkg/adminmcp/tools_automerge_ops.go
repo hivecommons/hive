@@ -125,6 +125,7 @@ var autoMergeFields = []amField{
 	{key: "ci_rerun_enabled", kind: amBool, widen: amWidenOn, why: "the hive re-runs red optional workflow runs itself, so a pull request they held can merge with no person pressing re-run"},
 	{key: "ci_rerun_max_per_head", kind: amInt, def: config.DefaultCIRerunMaxPerHead, widen: amWidenRaise, why: "a red workflow run gets more automatic re-runs before its pull request waits for a person"},
 	{key: "ci_rerun_required_check_report_grace", kind: amDuration},
+	{key: "ci_rerun_before_asking", kind: amBool, widen: amWidenOn, why: "the hive takes a step it may take without a person (re-run cut-off CI, send a pull request back to be rebased or to get CI green, hand its own back to the fix lane) instead of asking the owner for it"},
 	{key: "require_current_base_default", kind: amBool, widen: amWidenOff, why: "repositories without an override may merge without the current base tip"},
 	{key: "merge_train.enabled", kind: amBool},
 	{key: "merge_train.max_rebase_attempts", kind: amInt},
@@ -420,6 +421,21 @@ func unknownAutoMergeField(key string) error {
 	return fmt.Errorf("unsupported merge setting %q", key)
 }
 
+// The settings a hive reports for auto_merge.ci_rerun.enabled.
+const (
+	amKeyCIRerunEnabled       = "ci_rerun_enabled"
+	amKeyCIRerunWorkerRequest = "ci_rerun_worker_request_enabled"
+)
+
+// ciRerunSwitchOffUnset reports ci_rerun_enabled: false asked of a hive whose
+// setting was never set. The hive reports false there already, but while unset
+// it still re-runs CI for a worker that reported a head as needing no change,
+// and only an explicit false stops that (hivecommons/hive#27632). So the
+// request changes something and is sent.
+func ciRerunSwitchOffUnset(key string, after any, current map[string]any) bool {
+	return key == amKeyCIRerunEnabled && after == false && current[amKeyCIRerunWorkerRequest] == true
+}
+
 func planAutoMergeUpdate(ctx context.Context, args map[string]any, provider Provider) (amPlan, error) {
 	parsed, err := parseAutoMergeArgs(args)
 	if err != nil {
@@ -448,7 +464,7 @@ func planAutoMergeUpdate(ctx context.Context, args map[string]any, provider Prov
 		if err != nil {
 			return amPlan{}, err
 		}
-		if compactJSON(before) == compactJSON(after) {
+		if compactJSON(before) == compactJSON(after) && !ciRerunSwitchOffUnset(f.key, after, current) {
 			plan.unchanged = append(plan.unchanged, f.key)
 			continue
 		}

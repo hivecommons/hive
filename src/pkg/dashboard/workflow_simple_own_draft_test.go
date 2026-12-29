@@ -33,8 +33,12 @@ func TestSimpleWorkflowOffersTheHivesOwnStaleDraft(t *testing.T) {
 	if v := verdict(draft(stale, nil)); !v.admitted || !v.finishDraft {
 		t.Fatalf("the hive's own draft, untouched for 4 days: %+v, want it offered as a draft to finish", v)
 	}
-	if v := verdict(draft(stale, func(it *StageTrackerItem) { it.Author, it.AuthorKind = laneReworkAuthor, authorKindHuman })); !v.admitted || !v.finishDraft {
-		t.Fatalf("a draft under an owner's account, untouched for 4 days: %+v, want it offered", v)
+	// A draft under a person's login is that author's, an owner's included: it
+	// waits for its author and follows the takeover clock every contributor's
+	// pull request does; no worker is offered it for resting
+	// (hivecommons/hive#27691).
+	if v := verdict(draft(stale, func(it *StageTrackerItem) { it.Author, it.AuthorKind = laneReworkAuthor, authorKindHuman })); !v.skip {
+		t.Fatalf("a draft under an owner's account, untouched for 4 days: %+v, want it left to its author", v)
 	}
 	if v := verdict(draft(10*time.Minute, nil)); !v.skip {
 		t.Fatalf("a draft that moved 10 minutes ago: %+v, want it left alone", v)

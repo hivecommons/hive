@@ -177,24 +177,34 @@ func TestNoWorkRecordLiftsWhenACancelledCheckTurnsGreen(t *testing.T) {
 // needs-human stops the automatic CI re-run, so the owner is asked only after
 // the re-run had its time.
 func TestSimpleParkWaitsForTheAutomaticCIRerun(t *testing.T) {
+	on, off := true, false
 	for _, tc := range []struct {
 		name    string
-		rerun   bool
-		running bool // one check is red again while the others still run
+		rerun   *bool // auto_merge.ci_rerun.enabled; nil is not set
+		running bool  // one check is red again while the others still run
 		after   time.Duration
 		parks   bool
 	}{
-		{"re-runs on, just reported", true, false, time.Minute, false},
-		{"re-runs on, the re-run is going", true, true, 30 * time.Minute, false},
-		{"re-runs on, an hour later", true, false, 61 * time.Minute, true},
-		{"re-runs on, still going an hour later", true, true, 61 * time.Minute, true},
-		{"re-runs off", false, false, time.Minute, true},
+		{"re-runs on, just reported", &on, false, time.Minute, false},
+		{"re-runs on, the re-run is going", &on, true, 30 * time.Minute, false},
+		{"re-runs on, an hour later", &on, false, 61 * time.Minute, true},
+		// A re-run that is going is not cut off by needs-human: each re-run
+		// the head may get has its hour.
+		{"re-runs on, still going an hour later", &on, true, 61 * time.Minute, false},
+		{"re-runs on, still going when every re-run had its hour", &on, true, 181 * time.Minute, true},
+		// Not set, the re-run a worker asked for is on: the owner is not
+		// asked, and needs-human is not put on, while it has its time
+		// (hivecommons/hive#27632).
+		{"setting not set, just reported", nil, false, time.Minute, false},
+		{"setting not set, the re-run is going", nil, true, 30 * time.Minute, false},
+		{"setting not set, an hour later", nil, false, 61 * time.Minute, true},
+		{"re-runs switched off", &off, false, time.Minute, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &stallFallbackGH{}
 			s := stallFallbackServer(t, fake)
 			simpleMode(s, true)
-			s.deps.Config.AutoMerge.CIRerun.Enabled = &tc.rerun
+			s.deps.Config.AutoMerge.CIRerun.Enabled = tc.rerun
 			s.stageStore = stagelabels.NewStore("", nil)
 			it := StageTrackerItem{Kind: "pr", Repo: "myorg/repo1", Number: 7, Head: parkedHead,
 				Stage: stagelabels.ReturnedToContributor.Number(), Reason: "check-failing:unit"}
@@ -268,5 +278,45 @@ func TestChecksCutOffSeparatesUnreadFromNone(t *testing.T) {
 	stale.CIActivity = &ghpkg.PRCIActivity{Head: movedHead}
 	if got := checksCutOff(stale); got != nil {
 		t.Fatalf("checksCutOff on a head it did not read = %v, want nil", got)
+	}
+}
+
+// hivecommons/hive#27632: where no re-run is coming the owner is asked at once,
+// and the wait grows only once CI really ran again.
+func TestSimpleParkAsksAtOnceWhenNoRerunComes(t *testing.T) {
+	for reason, over := range map[string]bool{
+		"check-failing:unit":                                                    false,
+		prstage.StageReasonCIRerunRunning:                                       false,
+		prstage.StageReasonCIRerunExhaustedPrefix + "CI":                        true,
+		prstage.StageReasonCIRerunCancelledPrefix + "CI":                        true,
+		prstage.StageReasonUnauthorizedPrefix + prstage.UnauthorizedStepRerunCI: true,
+	} {
+		if got := simpleCIRerunOver(reason); got != over {
+			t.Errorf("%s: no re-run is coming = %v, want %v", reason, got, over)
+		}
+	}
+	const perHead = 2
+	if got := simpleCIRerunWaitFor(false, perHead); got != simpleCIRerunWait {
+		t.Errorf("before CI ran again: wait %v, want %v", got, simpleCIRerunWait)
+	}
+	if got := simpleCIRerunWaitFor(true, perHead); got != (1+perHead)*simpleCIRerunWait {
+		t.Errorf("once CI ran again: wait %v, want %v", got, (1+perHead)*simpleCIRerunWait)
+	}
+	reported := time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)
+	before, after := reported.Add(-time.Minute), reported.Add(time.Minute)
+	head := ghpkg.PullRequest{HeadSHA: parkedHead}
+	if simpleCIRerunStarted(head, reported) {
+		t.Error("no checks read: CI is said to have run again")
+	}
+	head.CIActivity = &ghpkg.PRCIActivity{Head: parkedHead, Checks: []ghpkg.PRActivityCheck{{Name: "unit", Since: &before}}}
+	if simpleCIRerunStarted(head, reported) {
+		t.Error("a check from before the report counts as a re-run")
+	}
+	head.CIActivity.Checks = append(head.CIActivity.Checks, ghpkg.PRActivityCheck{Name: "unit", Since: &after})
+	if !simpleCIRerunStarted(head, reported) {
+		t.Error("a check that started after the report is not seen")
+	}
+	if !simpleCIRerunStarted(ghpkg.PullRequest{HeadSHA: parkedHead, CIChecksRunning: true}, reported) {
+		t.Error("running checks are not seen")
 	}
 }

@@ -679,6 +679,109 @@ func TestResolveNudgeReportsReviewPendingLeftAfterPendingCheck(t *testing.T) {
 	(&Engine{}).resolveNudge(context.Background(), reviewPending(stagelabels.ReturnedToContributor, "check-pending"), true, stagelabels.Reviewed, stageObservation{})
 }
 
+// A PR the reviewers approved while its other checks still ran sits at
+// Reviewed with a check-waiting reason — the state the sink keeps a
+// failed-check fix task at (fixRunsForFailedCheck). resolveNudge must report
+// it on every pass, or the keep could never end: nothing else calls Resolve
+// from 060, and the task would ride out the worker's lease and push over a
+// head the reviewers already approved (review of hivecommons/hive#27794).
+// rec is the record the pass started from, so the pass that ends the wait
+// still reads the reason that earned the keep.
+func TestResolveNudgeReportsReviewedWhileItsCheckStillRuns(t *testing.T) {
+	reviewed := func(reason string) stagelabels.Record {
+		return stagelabels.Record{Stage: stagelabels.Reviewed, Reason: reason}
+	}
+	at := func(reason, head string) stageObservation {
+		return stageObservation{Owner: "acme", Repo: "widget", Number: 7, Reason: reason, HeadSHA: head}
+	}
+	for _, tc := range []struct {
+		name string
+		rec  stagelabels.Record
+		had  bool
+		next stagelabels.Stage
+		obs  stageObservation
+		want bool
+	}{
+		{"still waiting on the check", reviewed("check-pending"), true, stagelabels.Reviewed, at("check-pending", "abc"), true},
+		{"another check still pending", reviewed("check-pending"), true, stagelabels.Reviewed, at("required-check-pending:build", "abc"), true},
+		{"unverified read of the check", reviewed("check-pending"), true, stagelabels.Reviewed, at(`ci-reporting-unverified:check="build" head-read: api-http-502 (permission/rate-limit/unavailable; not a CI verdict) owner-action-required`, "abc"), true},
+		{"the checks finished", reviewed("check-pending"), true, stagelabels.Reviewed, at("contributor-lane:soaking", "abc"), true},
+		{"the author pushed a newer head", reviewed("check-pending"), true, stagelabels.ReviewPending, at("check-pending", "def"), true},
+		{"left the ladder merged", reviewed("check-pending"), true, stagelabels.None, at("", ""), true},
+		{"back to 072", reviewed("check-pending"), true, stagelabels.ReturnedToContributor, at("", ""), false},
+		{"not waiting on a check", reviewed("contributor-lane:soaking"), true, stagelabels.Reviewed, at("contributor-lane:soaking", "abc"), false},
+		{"a confirmed stall is not a wait", reviewed(`ci-reporting-stalled:check="build" check-id=42 run=9 attempt=1 job=7 check-state=in_progress job-state=completed job-result="" workflow="build.yml" owner-action-required`), true, stagelabels.Reviewed, at("", ""), false},
+		{"no previous record", reviewed("check-pending"), false, stagelabels.Reviewed, at("check-pending", "abc"), false},
+	} {
+		sink := &fakeNudgeSink{}
+		e := &Engine{contributorNudge: sink}
+		e.resolveNudge(context.Background(), tc.rec, tc.had, tc.next, tc.obs)
+		if got := len(sink.resolved) == 1; got != tc.want {
+			t.Errorf("%s: reported = %v, want %v (resolved %v)", tc.name, got, tc.want, sink.resolved)
+		}
+	}
+	// No sink configured: nothing to report, nothing to panic on.
+	(&Engine{}).resolveNudge(context.Background(), reviewed("check-pending"), true, stagelabels.Reviewed, stageObservation{})
+}
+
+// An approval withdrawn while the check still runs drops the PR from 060 back
+// to 050, where the sink keeps the failed-check task. The later passes start
+// from a 050 record whose last hop came from 060, so they must report too, up
+// to the one that sees the wait end, or the task rides out the worker's lease
+// over a green head (review of hivecommons/hive#27830).
+func TestResolveNudgeReportsAfterTheApprovalIsWithdrawn(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)}
+	sink := &fakeNudgeSink{}
+	e := newNudgeEngine(t, apiURLOf(t, api), clock, sink, StageLabelPolicy{Enabled: true})
+	store := e.stageStoreOrShared()
+	key := stageKey("acme", "widget", 7)
+	store.ObserveHead(key, "aaa", stagelabels.ReviewPending, "check-pending")
+	store.ObserveHead(key, "aaa", stagelabels.Reviewed, "check-pending")
+	for i, tc := range []struct {
+		reason   string
+		reported int
+	}{
+		{"check-pending", 1},                        // the move 060 → 050
+		{"check-pending", 2},                        // still waiting at 050
+		{"review-gate:awaiting-review-approval", 3}, // the wait ends
+		{"review-gate:awaiting-review-approval", 3}, // nothing left to report
+	} {
+		contributorStagePass(t, e, api, nudgePR(7, "aaa"), tc.reason)
+		if rec, _ := store.Get(key); rec.Stage != stagelabels.ReviewPending {
+			t.Fatalf("pass %d: record = %s, want 050", i+1, rec.Stage)
+		}
+		if len(sink.resolved) != tc.reported {
+			t.Fatalf("pass %d (%s): reports = %d, want %d", i+1, tc.reason, len(sink.resolved), tc.reported)
+		}
+	}
+}
+
+// The same kept task at 060 ends when a red check sends a person's PR to 071
+// (review of hivecommons/hive#27830).
+func TestKeptTaskEndsWhenTheReviewedPullRequestMovedToNeedsAuthor(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)}
+	sink := &fakeNudgeSink{}
+	e := newNudgeEngine(t, apiURLOf(t, api), clock, sink, StageLabelPolicy{Enabled: true})
+	store := e.stageStoreOrShared()
+	key := stageKey("acme", "widget", 7)
+	store.ObserveHead(key, "aaa", stagelabels.ReviewPending, "check-pending")
+	store.ObserveHead(key, "aaa", stagelabels.Reviewed, "check-pending")
+	pr := stagePR(7, "author/human")
+	pr.Head.SHA = gh.Ptr("aaa")
+	pr.User = &gh.User{Login: gh.Ptr("someone")}
+	contributorStagePass(t, e, api, pr, "check-failing:unit")
+	if rec, _ := store.Get(key); rec.Stage != stagelabels.NeedsAuthor {
+		t.Fatalf("record = %s, want 071 for a person's red head", rec.Stage)
+	}
+	if len(sink.resolved) != 1 || sink.resolved[0] != 7 {
+		t.Fatalf("the move from 060 to 071 did not report the leave: resolved=%v", sink.resolved)
+	}
+}
+
 // contributorStagePass observes acme/widget#7 once through the contributor
 // lane and runs the stage pass, the way a sweep does.
 func contributorStagePass(t *testing.T, e *Engine, api *stageAPI, pr *gh.PullRequest, reason string) {
@@ -879,6 +982,51 @@ func TestResolveNudgeReportsAHeadMoveWithTheNotedHead(t *testing.T) {
 		t.Fatalf("the head move did not report the leave: resolved=%v", sink.resolved)
 	}
 	if len(sink.atResolve) != 1 || !strings.EqualFold(sink.atResolve[0], "bbb") {
+		t.Fatalf("the report read ActivityHead=%v, want the new head bbb noted before it", sink.atResolve)
+	}
+}
+
+// The reviewers approve a head while its other checks still run, so the PR
+// sits at 060-reviewed for a check-waiting reason — the state the sink kept
+// a failed-check fix task at (fixRunsForFailedCheck). Nothing re-ran Resolve
+// from there (review of hivecommons/hive#27794): the keep could never end,
+// and the task rode out the worker's lease with its push key still lent. The
+// pass now reports from Reviewed on every pass while the reason still waits
+// on a check, and the report carries the noted head the sink's keep reads,
+// so a head move ends the task on the pass that sees it.
+func TestResolveNudgeReportsFromReviewedOnEveryPass(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)}
+	sink := &activityHeadSink{fakeNudgeSink: &fakeNudgeSink{}}
+	e := newNudgeEngine(t, apiURLOf(t, api), clock, sink, StageLabelPolicy{Enabled: true})
+	store := e.stageStoreOrShared()
+	sink.store = store
+	key := stageKey("acme", "widget", 7)
+	// 072 for a red check, 050 for the re-run, then the reviewers approved
+	// the head while the check still ran: 060 for a check-waiting reason,
+	// where a failed-check keep lives.
+	store.ObserveHead(key, "aaa", stagelabels.ReturnedToContributor, "check-failing:unit")
+	store.ObserveHead(key, "aaa", stagelabels.ReviewPending, "check-pending")
+	store.ObserveHead(key, "aaa", stagelabels.Reviewed, "check-pending")
+	e.noteStageVerdict("acme", "widget", 7, ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"})
+	// The pass keeps the PR at 060 for the still-running check and reports
+	// the leave: the sink can end the keep once its wait is over.
+	contributorStagePass(t, e, api, nudgePR(7, "aaa"), "check-pending")
+	if rec, _ := store.Get(key); rec.Stage != stagelabels.Reviewed {
+		t.Fatalf("record = %s, want 060 for an approved head whose check still runs", rec.Stage)
+	}
+	if len(sink.resolved) != 1 || sink.resolved[0] != 7 {
+		t.Fatalf("the pass at 060 did not report the leave: resolved=%v", sink.resolved)
+	}
+	// The author pushes a newer head whose own checks are pending: same
+	// stage, so no hop is appended, and the leave is reported for the head
+	// move alone, carrying the new head.
+	contributorStagePass(t, e, api, nudgePR(7, "bbb"), "check-pending")
+	if len(sink.resolved) != 2 {
+		t.Fatalf("the later pass at 060 did not report the leave: resolved=%v", sink.resolved)
+	}
+	if len(sink.atResolve) != 2 || !strings.EqualFold(sink.atResolve[1], "bbb") {
 		t.Fatalf("the report read ActivityHead=%v, want the new head bbb noted before it", sink.atResolve)
 	}
 }

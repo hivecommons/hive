@@ -180,10 +180,10 @@ func stageTrackerFiledForHelpPRPark(reason string) (repo string, issue int, file
 
 func stageTrackerHasContributorClaimer(cfg *config.Config, status *StatusPayload, fullRepo string) bool {
 	if cfg != nil {
-		if cfg.Hub.ContributeSuspended {
+		if cfg.HubView().ContributeSuspended {
 			return false
 		}
-		for _, disabled := range cfg.Hub.DisabledRepos {
+		for _, disabled := range cfg.HubView().DisabledRepos {
 			d := strings.TrimSpace(disabled)
 			if strings.EqualFold(d, fullRepo) || strings.EqualFold(config.QualifyRepo(cfg.Project.Org, d), fullRepo) {
 				return false

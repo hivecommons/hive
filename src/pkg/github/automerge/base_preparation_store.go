@@ -26,6 +26,9 @@ type BasePreparationStore struct {
 	items map[string]basePreparation
 	// stacks are the merge-train stacks beside this store (trainStacks).
 	stacks *mergeTrainStacks
+	// lengths is the merge train's length over time, beside this store
+	// (trainLengths).
+	lengths *trainLengthHistory
 }
 
 type preparationCandidate struct {

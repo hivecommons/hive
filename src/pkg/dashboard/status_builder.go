@@ -340,6 +340,10 @@ type AgentStatusPayload struct {
 	// keyed by connection so the hive's own agent of the same role is never
 	// relabelled. Server-derived; the broadcast paths stamp it.
 	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
+	// ClankerTaskAgents lists the live task-driven Clanker sessions, the
+	// connections that declared no role (see
+	// ContributeWSHub.ClankerTaskAgents). Server-derived like ClankerAgents.
+	ClankerTaskAgents []FrontendClankerAgent `json:"clankerTaskAgents,omitempty"`
 	// UnregisteredClankerRoles lists granted Clanker roles no live relay and
 	// no fresh presence heartbeat covers (see Server.unregisteredClankerRoles).
 	// Server-derived like ClankerAgents; display only.

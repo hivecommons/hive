@@ -119,6 +119,25 @@ func (c *Engine) decisionGate(ctx context.Context, displayRepo, owner, repo stri
 	return reason, nil
 }
 
+// securityReasonOverLinkedIssue is the reason the trusted-author lane reports
+// for a pull request its linked issue already stops. When the head also owes a
+// person's security decision (decisionGate) that is the reason, or the ask for
+// it would stay hidden behind the issue until the issue is settled. Either way
+// the pull request does not merge and stands at stage 085. A changed-file list
+// that cannot be read leaves the linked issue's reason, which parks too.
+//
+// An entry of the hive's own in GitHub's merge queue is withdrawn for the
+// linked issue here: the caller's reconcile sees only the security reason,
+// which withdraws nothing (nativeQueueWithdrawReason).
+func (c *Engine) securityReasonOverLinkedIssue(ctx context.Context, displayRepo, owner, repo string, pr *gh.PullRequest, head, linkedReason string) string {
+	security, err := c.decisionGate(ctx, displayRepo, owner, repo, pr, head)
+	if err != nil || security == "" {
+		return linkedReason
+	}
+	c.reconcileNativeQueueGate(ctx, stageLaneTrusted, owner, repo, pr, linkedReason)
+	return security
+}
+
 // humanDecisionForHead returns the person whose decision admits head, or
 // ok=false when nobody decided on exactly this head.
 func (c *Engine) humanDecisionForHead(ctx context.Context, owner, repo string, number int, head string) (string, bool) {

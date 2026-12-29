@@ -133,6 +133,8 @@ var glossary = []GlossaryEntry{
 		Detail: "The PR was pushed by a person (author/human or one of this hive's owners), so the hive never adopts it. It told the author by name what to fix (rebase, sign-off, CI) and relayed the reviewer's question."},
 	{Slug: RuleHumanOnly, Kind: GlossaryRule, Plain: "only a person can answer this; the hive keeps it parked for the owner",
 		Detail: "The ask is a person's alone: a security review routed the change to a person, or the issue carries the human-only marker or label. A default approve would hand it to an agent that cannot act on it, so the hive labels it needs-owner and leaves it parked until a person decides or closes it."},
+	{Slug: RuleSecurityReadOnlyScopes, Kind: GlossaryRule, Plain: "the security hold was only an added read-only workflow permission; proved from the diff and released",
+		Detail: "The security review handed this PR to a person only because the workflow newly grants a permission at read level. The hive proved from the diff that read-level permission lines are the entire change — never write, never id-token, no triggers, no new actions — that every other perspective approved, and that checks are green, so it released the hold itself. The decision text and the audit row name the exact permission lines. Off unless the operator turns on decisions.delegate.requires_human_default_approve.read_only_scopes."},
 	{Slug: "owner-only", Kind: GlossaryRule, Plain: "only the hive owner can do this",
 		Detail: "This needs a secret, token or organization permission that only the hive owner holds; the hive cannot do it for you.", Aliases: []string{"owner_only"}},
 	{Slug: RuleOnePRPerIssue, Kind: GlossaryRule, Plain: "two PRs fix the same issue; the merge queue keeps one",

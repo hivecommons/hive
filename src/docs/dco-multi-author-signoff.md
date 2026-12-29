@@ -71,6 +71,9 @@ already reachable from the default branch.
   `git push --force-with-lease`).
 - An agent commit made for you: add your `Signed-off-by:`; keep the agent
   trailer.
+- A bot's commit you started your branch from (a hive candidate branch, a
+  closed hive PR): make it yours with `git commit --amend --reset-author -s` on
+  that commit, and change the bot's `Signed-off-by:` line to `Co-authored-by:`.
 - A collaborator's commit: they sign it, or add
   `Co-authored-by: Name <email>` for them so the squash represents them. Do not
   sign off for someone else and do not add a bot sign-off.

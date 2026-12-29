@@ -6603,6 +6603,17 @@
                       "type": "integer",
                       "description": "Rows whose heartbeat and claim ledger disagree."
                     },
+                    "task_count": {
+                      "type": "integer",
+                      "description": "Number of rows in task_agents."
+                    },
+                    "task_agents": {
+                      "type": "array",
+                      "description": "The live task-driven sessions: relay connections that declared no role and take whatever task is offered, signed in and with a current heartbeat. Each row has the shape of an agents row with an empty role, plus cliBackend and relayVersion when the relay reported them. Listed apart from agents, so count and groups are unchanged by them. The status payload's clankerTaskAgents carries the same rows.",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
                     "groups": {
                       "type": "array",
                       "description": "One entry per role and login, with the number of rows agents carries for it.",
@@ -17781,6 +17792,187 @@
           },
           "403": {
             "description": "Requires owner role"
+          }
+        }
+      }
+    },
+    "/api/config/tokens/source": {
+      "get": {
+        "tags": [
+          "Tokens"
+        ],
+        "summary": "Token-metering source settings (tokens.source)",
+        "description": "Returns tokens.source with defaults resolved: the mode, the backends ccusage covers, the backends compared side by side with Hive's own scanners and the bounds of one ccusage scan. Every mode reports the same totals; the ccusage side is report-only. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "tokens.source settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "current",
+                        "ccusage",
+                        "hybrid"
+                      ],
+                      "description": "tokens.source.mode with the default resolved (unset = current)."
+                    },
+                    "modes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Every accepted mode, default first."
+                    },
+                    "ccusage": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "description": "Path of the ccusage binary; empty until a mode other than current has been saved. Not writable through this endpoint."
+                        },
+                        "version": {
+                          "type": "string",
+                          "description": "The exact ccusage release the binary must report. Not writable through this endpoint."
+                        },
+                        "backends": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Backends read through ccusage."
+                        },
+                        "parallel_diff": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "Backends read by both ccusage and Hive's scanners, report-only."
+                        },
+                        "timeout_seconds": {
+                          "type": "integer",
+                          "description": "Bound of one ccusage scan as set; 0 means the default."
+                        },
+                        "timeout_seconds_effective": {
+                          "type": "integer",
+                          "description": "The scan timeout in force."
+                        },
+                        "max_output_mib": {
+                          "type": "integer",
+                          "description": "Largest report one scan may print, in MiB, as set; 0 means the default."
+                        },
+                        "max_output_mib_effective": {
+                          "type": "integer",
+                          "description": "The output bound in force."
+                        }
+                      }
+                    },
+                    "bundled_path": {
+                      "type": "string",
+                      "description": "The binary a PUT fills in when the block names none."
+                    },
+                    "bundled_version": {
+                      "type": "string",
+                      "description": "The ccusage release the image bundles."
+                    },
+                    "covered_backends": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Every backend the pinned ccusage can read."
+                    },
+                    "parallel_run_active": {
+                      "type": "boolean",
+                      "description": "Whether the running token collector has the report-only parallel run switched on now."
+                    },
+                    "report_only": {
+                      "type": "boolean",
+                      "description": "Always true: no mode changes a total or budget input."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires owner role"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Tokens"
+        ],
+        "summary": "Update token-metering source settings (tokens.source)",
+        "description": "Updates tokens.source. Absent fields are unchanged; a list, when sent, replaces the stored list. Unknown fields are refused by name. The binary path and version are not accepted: switching the mode on fills in the bundled binary when the block names none. The change is validated, applied to the running token collector without a restart, saved, and audited as config_tokens_source. It changes no total and no budget input. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "current",
+                      "ccusage",
+                      "hybrid"
+                    ]
+                  },
+                  "backends": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The FULL list; each must be a backend the pinned ccusage can read."
+                  },
+                  "parallel_diff": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The FULL list; each must also be in backends."
+                  },
+                  "timeout_seconds": {
+                    "type": "integer",
+                    "description": "0 for the default (180), at most 900."
+                  },
+                  "max_output_mib": {
+                    "type": "integer",
+                    "description": "0 for the default (64), at most 512."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated (same shape as GET)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown field, unknown mode, a backend ccusage cannot read, parallel_diff not within backends, a bound out of range, or a block the token collector refuses; nothing is changed"
+          },
+          "403": {
+            "description": "Requires owner role"
+          },
+          "409": {
+            "description": "This hive has no writable config, so the change would be lost on restart; nothing is changed"
+          },
+          "500": {
+            "description": "The change could not be saved; nothing is changed"
           }
         }
       }
@@ -40710,7 +40902,7 @@
                     },
                     "backends": {
                       "type": "array",
-                      "description": "BackendSourceDiff: backend, current and ccusage totals (sessions, input, output, cache_read, cache_create, total), delta_total, by_agent[] and by_model[] rows (key, current, ccusage, delta), or error when the ccusage run failed for that backend.",
+                      "description": "Each row includes backend and current totals. A failed comparison adds error only. A successful comparison adds ccusage totals (sessions, input, output, cache_read, cache_create, total), delta_total, by_agent[] and by_model[] rows (key, current, ccusage, delta). Copilot comparisons include a note explaining the inputs.",
                       "items": {
                         "type": "object"
                       }

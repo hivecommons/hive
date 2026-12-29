@@ -650,6 +650,28 @@ print('\n'.join(sorted(names)))
 PY
 }
 
+# hive_meetings_enabled succeeds when any config copy this boot can load has
+# meetings.enabled: true — $HIVE_CONFIG (already the merge of the seed, the
+# durable runtime copy and the dashboard overlay by the time this runs), the
+# raw copies themselves, and HIVE_MEETINGS_ENABLED (checked by the caller), so
+# a hive that turned meetings on through any of them provisions the Quorum
+# user on the restart that applies it (#27635).
+hive_meetings_enabled() {
+  for _cfg in "$HIVE_CONFIG" "$HIVE_CONFIG_RUNTIME" "$HIVE_CONFIG_RUNTIME_LEGACY" /data/hive.yaml.dashboard; do
+    [ -n "$_cfg" ] && [ -f "$_cfg" ] || continue
+    if HIVE_CFG="$_cfg" python3 -c "
+import os, sys
+import yaml
+with open(os.environ['HIVE_CFG']) as f:
+    cfg = yaml.safe_load(f) or {}
+sys.exit(0 if str(((cfg.get('meetings') or {}).get('enabled')) or '').strip().lower() == 'true' else 1)
+" 2>/dev/null; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 # hive_harden_runtime_config makes $1 readable by the user that reads it, and
 # by nobody else: chown to dev:node, then chmod 0600.
 #
@@ -2235,6 +2257,32 @@ BASHRC
     AGENT_NAMES=$(hive_collect_agent_names "$HIVE_CONFIG" 2>/dev/null) || true
   fi
 
+  # The Quorum child process (meetings) parses untrusted input — Opus and
+  # DAVE frames, Discord gateway events — so under per-agent UID isolation it
+  # runs as its own user, never the hive uid (#27635, problem 1 of #27251).
+  # Like the reviewer turn CLI's identity it is a fixed UID-map identity with
+  # no workspace and no token group; unlike an agent it also gets a private
+  # group (shared with nothing else) that its runtime directory carries, so
+  # the secret files hive writes there are readable by the Quorum user alone.
+  # Provisioned only when meetings are enabled: the user costs nothing but an
+  # idle uid otherwise, and every way meetings can be turned on (hive.yaml,
+  # the durable runtime copy, the dashboard overlay, HIVE_MEETINGS_ENABLED)
+  # goes through a restart, which re-runs this script.
+  QUORUM_IDENTITY="hive-quorum"
+  QUORUM_PROVISION=false
+  # HIVE_MEETINGS_ENABLED accepts what the runtime's env parser accepts
+  # (1/true/yes/on, case-insensitive).
+  case "$(printf '%s' "${HIVE_MEETINGS_ENABLED:-}" | tr '[:upper:]' '[:lower:]')" in
+    1|true|yes|on) QUORUM_MEETINGS_ENV=true ;;
+    *) QUORUM_MEETINGS_ENV=false ;;
+  esac
+  if [ "$QUORUM_MEETINGS_ENV" = "true" ] || hive_meetings_enabled; then
+    if [ -n "$AGENT_NAMES" ] && ! printf '%s\n' "$AGENT_NAMES" | grep -qxF "$QUORUM_IDENTITY"; then
+      AGENT_NAMES=$(printf '%s\n%s\n' "$AGENT_NAMES" "$QUORUM_IDENTITY" | sed '/^$/d')
+      QUORUM_PROVISION=true
+    fi
+  fi
+
   # Pre-cleanup: remove stale workspace artifacts from agent dirs.
   # Runs in BACKGROUND to avoid blocking startup — on slow CephFS with many
   # dirs, sequential rm -rf can exceed the startup probe timeout (10 min),
@@ -2280,6 +2328,41 @@ BASHRC
       AGENT_UID_LINES=""
     fi
     export AGENT_UID_LINES
+    # Quorum's own user (#27635): the identity was folded into AGENT_NAMES so
+    # the UID map allocates and keeps a uid for it, but it is NOT an agent —
+    # no workspace, no token cache, no agent dir — so its line is taken out
+    # of the per-agent loop below and provisioned here instead. The private
+    # group is what keeps Quorum's secret files (Discord bot token, Vexa
+    # tenant key, transcription and TTS tokens) readable by the Quorum user
+    # alone: hive (dev) writes them as the directory's owner, and the setgid
+    # bit on the runtime directory puts them in the group only the Quorum
+    # user holds — the same shape as the per-agent token caches, whose group
+    # is the one agent's alone.
+    if [ "$QUORUM_PROVISION" = "true" ]; then
+      QUORUM_UID=$(printf '%s\n' "$AGENT_UID_LINES" | awk -F '\t' -v n="$QUORUM_IDENTITY" '$1 == n { print $2 }')
+      AGENT_UID_LINES=$(printf '%s\n' "$AGENT_UID_LINES" | awk -F '\t' -v n="$QUORUM_IDENTITY" '$1 != n')
+      if [ -n "$QUORUM_UID" ]; then
+        hive_ensure_agent_user "$QUORUM_IDENTITY" "$QUORUM_UID"
+        QUORUM_GROUP="hive-${QUORUM_IDENTITY}"
+        if ! getent group "$QUORUM_GROUP" >/dev/null 2>&1; then
+          if ! groupadd_err="$(groupadd --system "$QUORUM_GROUP" 2>&1)"; then
+            echo "[entrypoint] ERROR: could not create group ${QUORUM_GROUP} (${groupadd_err}); Quorum cannot run as its own user"
+          fi
+        fi
+        # Runtime dir: dev-owned, setgid Quorum group, world closed, so the
+        # secrets dev writes carry that group; the Go supervisor refuses a
+        # directory that lost this shape. NOT under /var/run/hive: the ttyd
+        # socket keeps that 0700 dev, so Quorum could not reach it (#27808).
+        mkdir -p /var/run/hive-quorum /var/run/hive-quorum-home
+        chown "dev:${QUORUM_GROUP}" /var/run/hive-quorum 2>/dev/null || true
+        chmod 2770 /var/run/hive-quorum 2>/dev/null || true
+        # HOME for the child: the Quorum user's alone (su-exec resets HOME
+        # from passwd, so hive passes this one explicitly).
+        chown "hive-${QUORUM_IDENTITY}:${QUORUM_GROUP}" /var/run/hive-quorum-home 2>/dev/null || true
+        chmod 0700 /var/run/hive-quorum-home 2>/dev/null || true
+        echo "[entrypoint] Quorum user: hive-${QUORUM_IDENTITY} (UID ${QUORUM_UID}, group ${QUORUM_GROUP})"
+      fi
+    fi
     printf '%s\n' "$AGENT_UID_LINES" | while IFS="$(printf '\t')" read -r agent_name AGENT_UID; do
       [ -z "$agent_name" ] && continue
       [ -n "$AGENT_UID" ] || continue

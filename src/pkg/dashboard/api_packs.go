@@ -500,6 +500,14 @@ func (s *Server) applyPack(level int, forceGovernor bool) (*ApplyPackResult, err
 			Managed:      true,
 		}
 
+		// The Quorum pod mode's gate (#27251): a pack agent has no sandbox
+		// block, so creating one here would start its CLI in the hive pod.
+		if err := s.deps.Config.ValidateQuorumPodAgent(pa.Name, agentCfg); err != nil {
+			s.logger.Error("pack agent not created (continuing)", "agent", pa.Name, "error", err)
+			createErrs = append(createErrs, fmt.Sprintf("%s: %v", pa.Name, err))
+			continue
+		}
+
 		if err := config.SaveAgentFile(agentsDir, pa.Name, agentCfg); err != nil {
 			// Do not abort: keep reconciling the rest of the roster. The agent
 			// is still added to the in-memory config below so it appears in

@@ -27,6 +27,13 @@
 #       The Secrets named in job.env_from_secrets.
 #   hivecommons.dev/sandbox-job-service-account
 #       job.service_account, if set (one name). Absent: "default", or unset.
+#   hivecommons.dev/sandbox-job-quorum-image
+#       The image a hive-quorum-* Job may run (#27251): hive's own image, as
+#       an exact reference or "<repository>@*" for any sha256 digest of that
+#       repository. Required before the Quorum pod mode starts; without it
+#       every Quorum Job is denied. The sandbox-job-images list alone is not
+#       enough for a Quorum Job: its pinned command must not run another
+#       image's bundle.
 #   hivecommons.dev/sandbox-job-pod-labels
 #       job.pod_labels, as key=value entries.
 #   hivecommons.dev/sandbox-job-allow
@@ -35,6 +42,14 @@
 #       every Job in the namespace: hive itself writes the Job's agent label,
 #       so the policy cannot trust it to tell agents apart. A device requested
 #       through resource limits needs no opt-in.
+#   hivecommons.dev/sandbox-job-hive-namespace
+#       The namespace hive's own pod (and service account) runs in, when
+#       agent_sandbox.job.namespace points the Jobs at a namespace of their
+#       own (#27248). hive's requests then come from
+#       system:serviceaccount:<that namespace>:<the labelled service account>.
+#       Absent means hive runs in this namespace, as before, and so does an
+#       empty or blank value: the policy treats it as absent rather than
+#       identify hive as system:serviceaccount::<sa>, which matches nothing.
 #
 # Set them BEFORE you apply this policy to a labelled namespace; with no images
 # annotation every kick Job is denied:
@@ -66,7 +81,15 @@
 #  - exactly one container, no init containers, running hive's pinned Quorum
 #    command (node /usr/local/lib/quorum/quorum.mjs serve) with no args —
 #    NODE_OPTIONS and any other code-loading environment name is denied, only
-#    QUORUM_*, the proxy variables and TZ may be set, and only as plain values;
+#    the QUORUM_* names hive passes (quorumPodEnvNames in
+#    src/crux/kubejob/quorumpod.go, and the ones hive sets itself), the proxy
+#    variables and TZ may be set, and only as plain values;
+#  - the image the hivecommons.dev/sandbox-job-quorum-image annotation names,
+#    and nothing else — the general images list accepts every image a kick
+#    runs, and the pinned command must not run another image's bundle;
+#  - hive's hardened security context: RuntimeDefault seccomp on the pod and
+#    the container, and a container that runs non-root with a read-only root
+#    filesystem, every capability dropped and no privilege escalation;
 #  - no lifecycle hooks or probes, whose exec handlers would run a second
 #    command in the pod;
 #  - volume mounts only of the Job's Secret, read-only at /etc/quorum, and of
@@ -93,12 +116,14 @@
 # server-side dry run of a Job named hive-job-admission-probe. Unless this
 # policy, by its name hive-sandbox-jobs, denies it, hive warns, or refuses the
 # kick when job.admission_policy is require. Keep the name. Before it starts a
-# Quorum pod, hive also sends a server-side dry run of a Job named
-# hive-quorum-admission-probe, which is the Quorum Job itself with the pinned
-# command replaced, and requires this policy to deny it with the pinned-command
-# rule's own message — a copy of this policy from before the Quorum change
-# (#27251) denies it with the name rule instead, which fails the probe, so the
-# Quorum pod never starts against an outdated policy. To check by hand, dry-run as hive's service account; it must
+# Quorum pod, hive also sends server-side dry runs of Jobs named
+# hive-quorum-admission-probe: the Quorum Job itself with one Quorum rule
+# broken at a time (the pinned command, the pinned image, the hardened
+# security context, the fixed environment names), each of which this policy
+# must deny with that rule's own message — a copy of this policy from before
+# the rule denies the probe with another rule's message or admits it, which
+# fails the probe, so the Quorum pod never starts against an outdated policy.
+# To check by hand, dry-run as hive's service account; it must
 # be DENIED:
 #   kubectl create job probe -n <ns> --image=probe --dry-run=server \
 #     --as system:serviceaccount:<ns>:<sa>
@@ -115,8 +140,12 @@ spec:
         operations: ["CREATE", "UPDATE", "DELETE"]
         resources: ["jobs"]
   variables:
+    - name: annotatedHiveNamespace
+      expression: "has(namespaceObject.metadata.annotations) && 'hivecommons.dev/sandbox-job-hive-namespace' in namespaceObject.metadata.annotations ? namespaceObject.metadata.annotations['hivecommons.dev/sandbox-job-hive-namespace'].trim() : ''"
+    - name: hiveNamespace
+      expression: "variables.annotatedHiveNamespace != '' ? variables.annotatedHiveNamespace : namespaceObject.metadata.name"
     - name: hiveUser
-      expression: "'system:serviceaccount:' + namespaceObject.metadata.name + ':' + namespaceObject.metadata.labels['hivecommons.dev/service-account']"
+      expression: "'system:serviceaccount:' + variables.hiveNamespace + ':' + namespaceObject.metadata.labels['hivecommons.dev/service-account']"
     - name: fromHive
       expression: "request.userInfo.username == variables.hiveUser"
     - name: notCreate
@@ -141,6 +170,8 @@ spec:
       expression: "'hivecommons.dev/sandbox-job-pod-labels' in variables.nsAnnotations ? variables.nsAnnotations['hivecommons.dev/sandbox-job-pod-labels'].split(',').map(s, s.trim()).filter(s, s != '') : []"
     - name: okServiceAccount
       expression: "'hivecommons.dev/sandbox-job-service-account' in variables.nsAnnotations ? variables.nsAnnotations['hivecommons.dev/sandbox-job-service-account'].trim() : 'default'"
+    - name: okQuorumImage
+      expression: "'hivecommons.dev/sandbox-job-quorum-image' in variables.nsAnnotations ? variables.nsAnnotations['hivecommons.dev/sandbox-job-quorum-image'].split(',').map(s, s.trim()).filter(s, s != '') : []"
     - name: podSpec
       expression: "object.spec.template.spec"
     - name: podLabels
@@ -243,13 +274,33 @@ spec:
         variables.allContainers.all(c,
           !has(c.envFrom) &&
           (!has(c.env) || c.env.all(e, !has(e.valueFrom) &&
-            (e.name.startsWith('QUORUM_') || e.name == 'TZ' ||
-             e.name in ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy']))))
-      message: "a Quorum Job may set only QUORUM_*, proxy and TZ environment variables, as plain values"
+            (e.name in [
+            'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'QUORUM_BARGE_IN', 'QUORUM_CHAT_CONFIRM_POLL_MS', 'QUORUM_CHAT_CONFIRM_TIMEOUT_MS',
+            'QUORUM_CHAT_MAX_CHARS', 'QUORUM_COMPANION_CONNECTED_MS', 'QUORUM_COMPANION_EARLY_MS', 'QUORUM_COMPANION_MAX_CHUNK_BYTES', 'QUORUM_COMPANION_MAX_SEGMENT_S', 'QUORUM_COMPANION_MIN_SPEECH_MS',
+            'QUORUM_COMPANION_OUTBOX_MAX', 'QUORUM_COMPANION_SILENCE_MS', 'QUORUM_COMPANION_TEXT_SEGMENTS', 'QUORUM_COMPANION_TONE_TTL_MS', 'QUORUM_COMPANION_VAD_THRESHOLD', 'QUORUM_DISCORD_AUDIO_WATCHDOG_S',
+            'QUORUM_DISCORD_COMMANDS', 'QUORUM_DISCORD_COMMAND_NAME', 'QUORUM_DISCORD_GATEWAY_GRACE_S', 'QUORUM_DISCORD_JOIN_TIMEOUT_S', 'QUORUM_DISCORD_MAX_SEGMENT_S', 'QUORUM_DISCORD_MIN_SEGMENT_MS',
+            'QUORUM_DISCORD_REQUEST_TTL_S', 'QUORUM_DISCORD_SILENCE_MS', 'QUORUM_DISCORD_TOKEN_FILE', 'QUORUM_DISCORD_VAD_THRESHOLD', 'QUORUM_ECHO_WINDOW_S', 'QUORUM_JOIN_NOTICE',
+            'QUORUM_LEAVE_DRAIN_TIMEOUT_MS', 'QUORUM_LISTEN', 'QUORUM_LOBBY_TIMEOUT_S', 'QUORUM_LOG_LEVEL', 'QUORUM_MAX_BODY_BYTES', 'QUORUM_MAX_MEETINGS',
+            'QUORUM_MEETING_RETENTION_S', 'QUORUM_METRICS_WATCH_S', 'QUORUM_NOISE_FLOOR_RATIO', 'QUORUM_NOISE_HANGOVER_MS', 'QUORUM_NOISE_HIGHPASS_HZ', 'QUORUM_NOISE_STATS_INTERVAL_S',
+            'QUORUM_NOISE_SUPPRESSION', 'QUORUM_NOISE_THRESHOLD', 'QUORUM_SAY_CONFIRM_TIMEOUT_MS', 'QUORUM_SAY_MAX_CHARS', 'QUORUM_SAY_POLL_MS', 'QUORUM_SAY_PREWARM_MAX_LINES',
+            'QUORUM_SCHEDULE_MAX_PENDING', 'QUORUM_SSE_HEARTBEAT_S', 'QUORUM_TOKEN_FILE', 'QUORUM_TRANSCRIBE_BACKOFF_BASE_MS', 'QUORUM_TRANSCRIBE_BACKOFF_MAX_MS', 'QUORUM_TRANSCRIBE_HOTWORDS',
+            'QUORUM_TRANSCRIBE_LANGUAGE', 'QUORUM_TRANSCRIBE_MAX_ATTEMPTS', 'QUORUM_TRANSCRIBE_MODEL', 'QUORUM_TRANSCRIBE_TIMEOUT_MS', 'QUORUM_TRANSCRIBE_TOKEN_FILE', 'QUORUM_TRANSCRIBE_URL',
+            'QUORUM_TRANSCRIPT_BUFFER', 'QUORUM_TTS_CACHE_MAX_BYTES', 'QUORUM_TTS_MODEL', 'QUORUM_TTS_TIMEOUT_MS', 'QUORUM_TTS_TOKEN_FILE', 'QUORUM_TTS_URL',
+            'QUORUM_TTS_VOICE', 'QUORUM_VEXA_API_KEY_FILE', 'QUORUM_VEXA_RESYNC_RETRY_MS', 'QUORUM_VEXA_TIMEOUT_MS', 'QUORUM_VEXA_URL', 'QUORUM_VEXA_VOICE',
+            'QUORUM_VEXA_WS_BACKOFF_MAX_MS', 'QUORUM_VEXA_WS_BACKOFF_MIN_MS', 'QUORUM_ZOOM_HOSTED_DOMAINS', 'TZ', 'http_proxy', 'https_proxy',
+            'no_proxy'
+          ]))))
+      message: "a Quorum Job may set only the QUORUM_* names hive passes (quorumPodEnvNames and the ones hive sets itself), the proxy variables and TZ, as plain values"
     - expression: >-
         !variables.fromHive || variables.notCreate ||
         (has(variables.podSpec.serviceAccountName) && variables.podSpec.serviceAccountName != '' ? variables.podSpec.serviceAccountName : 'default') == variables.okServiceAccount
       message: "a sandbox Job must run as the service account in the namespace annotation hivecommons.dev/sandbox-job-service-account (default when it is absent)"
+    - expression: >-
+        !variables.fromHive || variables.notCreate || !variables.isQuorum ||
+        (size(variables.podSpec.containers) == 1 && has(variables.podSpec.containers[0].image) &&
+         variables.okQuorumImage.exists(i,
+           i.endsWith('@*') ? variables.podSpec.containers[0].image.startsWith(i.substring(0, size(i) - 1) + 'sha256:') : variables.podSpec.containers[0].image == i))
+      message: "a Quorum Job may run only the images in the namespace annotation hivecommons.dev/sandbox-job-quorum-image (hive's own image: an exact reference, or <repository>@* for any digest of it)"
     - expression: >-
         !variables.fromHive || variables.notCreate ||
         variables.allContainers.all(c, has(c.image) && variables.okImages.exists(i,
@@ -293,6 +344,17 @@ spec:
           ((m.name == 'quorum-secrets' && m.mountPath == '/etc/quorum' && has(m.readOnly) && m.readOnly == true) ||
            (m.name == 'quorum-tmp' && m.mountPath == '/tmp'))))
       message: "a Quorum Job may mount only quorum-secrets read-only at /etc/quorum and quorum-tmp at /tmp, without a subPath"
+    - expression: >-
+        !variables.fromHive || variables.notCreate || !variables.isQuorum ||
+        (has(variables.podSpec.securityContext) && has(variables.podSpec.securityContext.seccompProfile) &&
+         variables.podSpec.securityContext.seccompProfile.type == 'RuntimeDefault' &&
+         variables.allContainers.all(c, has(c.securityContext) &&
+           (has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation == false) &&
+           (has(c.securityContext.runAsNonRoot) && c.securityContext.runAsNonRoot == true) &&
+           (has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem == true) &&
+           (has(c.securityContext.seccompProfile) && c.securityContext.seccompProfile.type == 'RuntimeDefault') &&
+           (has(c.securityContext.capabilities) && has(c.securityContext.capabilities.drop) && 'ALL' in c.securityContext.capabilities.drop)))
+      message: "a Quorum Job must carry the hardened security context: RuntimeDefault seccomp on the pod and every container, and containers that run non-root with a read-only root filesystem, every capability dropped and no privilege escalation"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

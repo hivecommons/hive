@@ -163,6 +163,8 @@ func stageTrackerReviewedWaits(it StageTrackerItem, a StageTrackerActivity, simp
 		return "A fix is owed"
 	case simple.Fact == simpleFactTrainSlot:
 		return "Waiting for a merge train slot"
+	case simple.Fact == simpleFactTestingInBatch:
+		return simpleTestingInBatchWaits
 	case simple.Why != "":
 		return simple.Why
 	case it.MergeBlocker != nil:

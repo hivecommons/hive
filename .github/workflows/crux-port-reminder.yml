@@ -116,6 +116,8 @@ jobs:
           and the import rewrite
           \`github.com/hivecommons/hive/crux -> github.com/hivecommons/crux\`.
           Land it on crux \`main\` as one \`-s\` (DCO) commit per v6 commit,
+          each with a \`Hive-Commit: <full v6 sha>\` line (the SHA as it
+          landed on \`v6\`; one line per v6 commit if you squash),
           preserving original authorship — the #23980 / #24024 / #24032
           pattern.
           2. In a hive \`v7\` checkout, bump the

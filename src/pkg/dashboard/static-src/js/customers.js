@@ -872,12 +872,13 @@
       const y = window.scrollY;
       const anchorEl = anchorId ? customersRowEl(host, anchorId) : null;
       const anchorTop = anchorEl ? anchorEl.getBoundingClientRect().top : null;
-      host.innerHTML = customersListHtml(data);
+      const paint = () => { host.innerHTML = customersListHtml(data); };
+      if (typeof sectionPaintKeep === 'function') sectionPaintKeep(host, paint); else paint();
       if (Math.abs(window.scrollY - y) > CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollTo(window.scrollX, y);
       if (anchorTop !== null) customersKeepRow(host, anchorId, anchorTop);
       else if (revealId) customersRevealRow(host, revealId);
       const pick = host.querySelector('[data-customers-picker] [data-customers-field="picker-filter"]');
-      if (pick && _customersUi.focusPicker) { _customersUi.focusPicker = false; pick.focus(); }
+      if (pick && _customersUi.focusPicker) { _customersUi.focusPicker = false; pick.focus({ preventScroll: true }); }
       // A toggle re-draws the list; the focus goes back to the chevron it came
       // from, without scrolling the page to it.
       if (_customersUi.focusRow) {
@@ -905,13 +906,16 @@
       const row = customersRowEl(host, id);
       if (!row) return;
       const delta = row.getBoundingClientRect().top - top;
-      if (Math.abs(delta) >= CUSTOMERS_ANCHOR_MIN_DELTA_PX) window.scrollBy(0, delta);
+      // In a fixed-size section the list scrolls inside the section's box
+      // (js/section-size.js); otherwise with the page.
+      const scrollList = function(by) { if (typeof sectionScrollBy === 'function') sectionScrollBy(row, by); else window.scrollBy(0, by); };
+      if (Math.abs(delta) >= CUSTOMERS_ANCHOR_MIN_DELTA_PX) scrollList(delta);
       const profile = row.querySelector('.customers-profile');
       if (!profile) return;
       const view = window.innerHeight || document.documentElement.clientHeight || 0;
       const rowTop = row.getBoundingClientRect().top;
       const r = profile.getBoundingClientRect();
-      if (view > 0 && rowTop >= 0 && rowTop < view && r.top >= view) window.scrollBy(0, r.top - view + Math.min(CUSTOMERS_REVEAL_PX, r.height));
+      if (view > 0 && rowTop >= 0 && rowTop < view && r.top >= view) scrollList(r.top - view + Math.min(CUSTOMERS_REVEAL_PX, r.height));
     }
 
     // customersRevealRow brings a customer's row (not its whole profile) into
@@ -964,7 +968,7 @@
       if (!host) return;
       const row = id ? host.querySelector('[data-customer-suggestion="' + id + '"] [data-action="customersAccept"]') : null;
       const target = row || host.querySelector('summary.customers-summary');
-      if (target && typeof target.focus === 'function') target.focus();
+      if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
     }
 
     // customersAfterSuggestion refreshes the data and repaints with every
@@ -1305,7 +1309,7 @@
         // The focus moves on to the next question, else back to the profile.
         const host = document.getElementById('customers-panel');
         const target = host && ((nextHint && host.querySelector('[data-hint="' + nextHint + '"] button')) || host.querySelector('.row-chevron[aria-expanded="true"]'));
-        if (target) target.focus();
+        if (target) target.focus({ preventScroll: true });
       } catch (e) { customersProfileError(e.message); }
     }
 

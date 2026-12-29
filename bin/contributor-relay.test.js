@@ -288,6 +288,11 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       // herdr command matchers (and __commands recording) see one shape.
       return fakeExecSync(`herdr ${args.join(' ')}`, opts);
     }
+    if (bin === 'gh' && args[0] === 'pr' && args[1] === 'list') {
+      const result = typeof prMeta === 'function' ? prMeta('list') : [];
+      if (result instanceof Error) throw result;
+      return JSON.stringify(result);
+    }
     if (bin === 'gh' && args[0] === 'pr' && args[1] === 'view') {
       const url = `https://github.com/${args[args.indexOf('--repo') + 1]}/pull/${args[2]}`;
       const answer = typeof prMeta === 'function' ? prMeta(url) : prMeta;
@@ -439,6 +444,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   fs.mkdirSync(scratchRoot, { recursive: true });
   const tmpDir = fs.mkdtempSync(path.join(scratchRoot, 'relay-test-'));
   process.env.HIVE_TASK_FILE = path.join(tmpDir, 'contributor-task.json');
+  process.env.HIVE_RELAY_PR_DIR = tmpDir;
   process.env.HIVE_GH_TOKEN_CACHE = path.join(tmpDir, 'gh-token.cache');
   process.env.HIVE_CONTRIBUTOR_FOOTER_FILE = path.join(tmpDir, 'footer');
   // Point the headless status file at the test's tmp dir so probe writes don't
@@ -16179,6 +16185,7 @@ test('#6541 agy post-error survey modal is dismissed with 0 (Skip)', () => {
 function enterReviewCycle(relay) {
   relay.setTasksCompletedCount(relay.PR_REVIEW_EVERY_N - 1);
   dispatchTask(relay, 't-before-review');
+  recordCreatedPR(relay, 'https://github.com/foo/bar/pull/77');
   relay.__stallTick();
   const review = relay.getCurrentTask();
   assert.ok(review, 'test setup: no review cycle was entered');
@@ -16196,8 +16203,11 @@ function enterReviewCycle(relay) {
   return review;
 }
 
-// Carries a PR URL under the harness's task repo so the completing task counts
-// as having SHIPPED one — the #6664 precondition for the cycle running at all.
+// The pane supplies the hub report. The gh recorder supplies review ownership.
+function recordCreatedPR(relay, url) {
+  fs.appendFileSync(path.join(relay.__tmpDir, 'opened'), url + '\n');
+}
+
 const REVIEW_PANE = `Opened https://github.com/foo/bar/pull/77\nHIVE_VERDICT: complete — shipped it\n${IDLE_PANE}`;
 
 test('#5715 the locally-built review task is marked synthetic and carries no work item', () => {
@@ -16863,12 +16873,77 @@ function completeAtCadence(relay, pane, taskId) {
   const r = loadRelay({ backend: 'copilot', paneText: pane });
   r.setTasksCompletedCount(r.PR_REVIEW_EVERY_N - 1);
   dispatchTask(r, taskId);
+  if (pane === SHIPPED_PANE) recordCreatedPR(r, 'https://github.com/foo/bar/pull/77');
   r.__stallTick();
   return r;
 }
 
 const SHIPPED_PANE = `Opened https://github.com/foo/bar/pull/77\nHIVE_VERDICT: complete — shipped it\n${IDLE_PANE}`;
 const NO_WORK_PANE = `HIVE_VERDICT: no_work_needed — merged PRs already cover this\n${IDLE_PANE}`;
+
+test('#27812 two relays can report the same PR but only its opener reviews it', () => {
+  const url = 'https://github.com/foo/bar/pull/77';
+  const opts = {
+    paneText: SHIPPED_PANE,
+    env: { HIVE_CONTRIBUTOR_USERNAME: 'shared-login' },
+    prMeta: { url, author: { login: 'shared-login' }, createdAt: new Date().toISOString(), state: 'OPEN' },
+  };
+  const opener = loadRelay(opts);
+  const reader = loadRelay(opts);
+  try {
+    for (const relay of [opener, reader]) {
+      relay.setTasksCompletedCount(relay.PR_REVIEW_EVERY_N - 1);
+      dispatchTask(relay, 't-' + (relay === opener ? 'open' : 'read'));
+    }
+    recordCreatedPR(opener, url);
+    reader.__stallTick();
+    assert.ok(reader.__sent.some(m => m.type === 'task_complete' && m.pr_url === url));
+    assert.strictEqual(reader.getPRsShippedSinceReview(), 0);
+    assert.strictEqual(reader.getCurrentTask(), null);
+    opener.__stallTick();
+    assert.ok(opener.isLocalOnlyTask(opener.getCurrentTask()));
+    const prompt = opener.getPendingTask() || opener.__tmuxSends().join('\n');
+    assert.ok(prompt.includes('this relay opened: ' + url + '.'));
+  } finally { teardown(opener); teardown(reader); }
+});
+
+test('#27812 a late create cannot enter the next assignment review', () => {
+  const relay = loadRelay();
+  let fd;
+  try {
+    dispatchTask(relay, 't-revoked');
+    fd = fs.openSync(path.join(relay.__tmpDir, 'opened'), 'a');
+    relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 't-revoked' }));
+    dispatchTask(relay, 't-successor');
+    fs.writeSync(fd, 'https://github.com/foo/bar/pull/77\n');
+    recordCreatedPR(relay, 'https://github.com/other/repo/pull/1');
+    relay.finishCurrentTask({ prURL: 'https://github.com/foo/bar/pull/77', tmuxLines: [] });
+    assert.strictEqual(relay.getPRsShippedSinceReview(), 0);
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+    teardown(relay);
+  }
+});
+
+test('#27812 review drops confirmed closures and keeps earlier PRs on a partial read', () => {
+  const pull = n => 'https://github.com/foo/bar/pull/' + n;
+  const relay = loadRelay({ prMeta: () => [
+    { url: pull(1), state: 'MERGED' },
+    { url: pull(2), state: 'CLOSED' },
+    { url: pull(3), state: 'OPEN' },
+    { url: pull(4), state: 'OPEN' },
+  ] });
+  try {
+    dispatchTask(relay, 't-first');
+    for (const n of [1, 2, 3, 5]) recordCreatedPR(relay, pull(n));
+    relay.finishCurrentTask({ prURL: pull(1), tmuxLines: [] });
+    relay.setTasksCompletedCount(relay.PR_REVIEW_EVERY_N - 1);
+    dispatchTask(relay, 't-next');
+    relay.finishCurrentTask({ tmuxLines: [] });
+    const prompt = relay.getPendingTask() || relay.__tmuxSends().join('\n');
+    assert.ok(prompt.includes('this relay opened: ' + pull(3) + ' ' + pull(5) + '.'));
+  } finally { teardown(relay); }
+});
 
 test('#6664 five no_work_needed completions do not start a review cycle', () => {
   // The observed incident. The counter used to conflate "completed" with
@@ -16911,8 +16986,9 @@ test('#6664 a PR shipped earlier in the window still earns a review', () => {
   const relay = loadRelay({ backend: 'copilot', paneText: NO_WORK_PANE });
   const orig = console.log; console.log = () => {};
   try {
-    relay.setPRsShippedSinceReview(1);
-    relay.setReposShippedSinceReview(['foo/bar']);
+    dispatchTask(relay, 't-shipped-earlier');
+    recordCreatedPR(relay, 'https://github.com/foo/bar/pull/77');
+    relay.finishCurrentTask({ prURL: 'https://github.com/foo/bar/pull/77', tmuxLines: [] });
     relay.setTasksCompletedCount(relay.PR_REVIEW_EVERY_N - 1);
     dispatchTask(relay, 't-nowork-but-shipped-earlier');
     relay.__stallTick();
@@ -22851,6 +22927,50 @@ test('#12376 markIssueBlocked applies needs-human for a person-gate and blocked 
       assert.ok(!edits[0].includes(`'${notWant}'`), `${reason}: did not expect '${notWant}' in ${edits[0]}`);
     }
     assert.strictEqual(relay.NEEDS_HUMAN_LABEL, 'needs-human');
+  } finally { console.log = log; teardown(relay); }
+});
+
+// hivecommons/hive#27719: a blocked verdict whose content is "X needs doing
+// and I may not do it", where X is one of the hive's own automatic steps, is
+// not a person's to answer. The relay keeps it on the blocked + owner-action
+// path (the hive's blocked sweep takes the step itself and lifts the block),
+// never the needs-human one, even when the reason also says a maintainer must
+// act — that is exactly the phrasing a step ask uses.
+test('#27719 isHiveStepBlockedReason keeps a step ask off the needs-human path', () => {
+  const relay = loadRelay({});
+  const log = console.log; console.log = () => {};
+  try {
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1', trust_tier: 'contributor', permissions: ['issues:write'] }));
+    for (const r of [
+      'a maintainer must rerun ci on GitHub',
+      'the workflow failed once; someone has to re-trigger the workflow',
+      'the branch must be rebased and I may not push',
+      '/retest',
+      'the branch is pushed but I could not open the pull request',
+      're-dispatch this to a worker that can push <!-- hive:request step=redispatch -->',
+    ]) {
+      assert.ok(relay.isHiveStepBlockedReason(r), `step: ${r}`);
+      const before = relay.__commands.length;
+      relay.markIssueBlocked({ task_id: 't', kind: 'issue', repo: 'foo/bar', number: 7 }, r);
+      const edits = relay.__commands.slice(before).filter(c => /gh issue edit/.test(c));
+      assert.strictEqual(edits.length, 1, `one label call for ${r}: ${JSON.stringify(edits)}`);
+      assert.ok(edits[0].includes(`'${relay.BLOCKED_WORKFLOW_LABEL}'`), `${r}: expected the blocked label in ${edits[0]}`);
+      assert.ok(!edits[0].includes(`'${relay.NEEDS_HUMAN_LABEL}'`), `${r}: did not expect needs-human in ${edits[0]}`);
+      assert.ok(relay.__commands.slice(before).some(c => c.includes('kind=owner-action')), `${r}: the owner-action marker carries the reason for the sweep`);
+    }
+    // A person-only ask keeps the needs-human path, and so does a plain wait.
+    for (const r of [
+      PERSON_BLOCKED_REASON,
+      'a maintainer must approve the workflow run for this fork, then re-run ci',
+      'the owner must add the NPM_TOKEN secret',
+      'a maintainer must add the NPM_TOKEN secret <!-- hive:request step=rerun-ci -->',
+      'I rebased; a maintainer must decide on the OWNERS change',
+      'I rebased the branch; a maintainer must review the OWNERS change',
+      're-run the failed job, then a maintainer must review the OWNERS change',
+      BLOCKED_REASON,
+    ]) {
+      assert.ok(!relay.isHiveStepBlockedReason(r), `not a step: ${r}`);
+    }
   } finally { console.log = log; teardown(relay); }
 });
 

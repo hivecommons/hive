@@ -65,6 +65,16 @@ type Client struct {
 	blockedScans blockedScanMemory
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
+	// sharedCITrackers remembers the open [shared-ci] tracking issues the
+	// shared-CI issue sweep owns, as that sweep's last pass read them
+	// (rememberSharedCITrackers): each tracker's repo, check, issue number
+	// and the pull requests its body lists. The red-PR enrichment reads it
+	// so a pull request listed on an owned tracker is held on it without a
+	// deferral marker (hivecommons/hive#27772). Not persisted: the sweep
+	// rebuilds it every ~15 minutes, and a restart leaves it empty until
+	// then. Zero value is ready to use.
+	sharedCITrackersMu sync.RWMutex
+	sharedCITrackers   []sharedCIOwnedTracker
 	// gitTransportCheck replaces runRedOnGitTransport in tests; nil in production.
 	gitTransportCheck func(ctx context.Context, owner, repo string, run *gh.WorkflowRun) bool
 	// stacked is the stacked-PR classification (stacked_prs.go,
@@ -820,6 +830,13 @@ type Client struct {
 	// the PR-request watcher goroutine may already be reading them.
 	attribMu    sync.RWMutex
 	attribution AttributionHooks
+	// oneRule holds the park gate's hooks (park_for_person.go): the one rule
+	// that says when the hive asks a person (hivecommons/hive#27691).
+	// oneRuleSeen dedupes its audit lines and stuck notices. Guarded by
+	// oneRuleMu.
+	oneRuleMu   sync.Mutex
+	oneRule     OneRuleHooks
+	oneRuleSeen map[string]time.Time
 	// advisoryDigestPosts counts how many times the advisory digest has been
 	// (re)posted per "owner/repo#issue" since this process started. The digest
 	// is refreshed ~once a minute, so PostAdvisoryDigest audits only the 1st
@@ -1719,11 +1736,13 @@ type PullRequest struct {
 	HeadTree string `json:"head_tree,omitempty"`
 	// SharedCIIncident is the open [shared-ci] incident issue (same repo)
 	// that the newest `<!-- hive-shared-ci-<n> -->` marker on this red PR
-	// defers it to; 0 when the PR carries no marker, the incident is closed
-	// (and the PR's failed jobs were re-run, or the close is older than the
-	// re-run grace), or the lookup failed. Kick builders keep such a PR out
-	// of their repair lists until the incident closes and its checks are
-	// re-run (hivecommons/hive#10528).
+	// defers it to, or — with no marker — the open tracker the shared-CI
+	// issue sweep owns and lists the PR on (hivecommons/hive#27772); 0 when
+	// the PR carries no marker and no owned tracker lists it, the incident
+	// is closed (and the PR's failed jobs were re-run, or the close is older
+	// than the re-run grace), or the lookup failed. Kick builders keep such
+	// a PR out of their repair lists until the incident closes and its
+	// checks are re-run (hivecommons/hive#10528).
 	SharedCIIncident int `json:"shared_ci_incident,omitempty"`
 	// ExternalCIDeferred reports that every failing check run on this red
 	// PR's current head carries a
@@ -1960,8 +1979,8 @@ func (p PullRequest) OnlyNonRequiredChecksFailing() bool {
 
 // HasFailingGatingCheck reports that the head is DEFINITELY red: at least one
 // check has completed in failure/action_required and that check is one the
-// merge policy actually gates on. It is the predicate the review lane uses to
-// send a head to rework instead of spending a reviewer on it.
+// merge policy actually gates on. The dashboard's blocked band uses it; the
+// review lane sends a head to rework on ReviewBlockingChecks instead.
 //
 // It differs from HasFailingRequiredCheck in two ways, both deliberate:
 //
@@ -1985,10 +2004,10 @@ func (p PullRequest) HasFailingGatingCheck() bool {
 
 // FailingGatingChecks names the completed failing checks that make the head
 // definitely red (HasFailingGatingCheck). Empty means the head is not red for
-// review purposes, whether because nothing failed, because every failure is a
+// merge purposes, whether because nothing failed, because every failure is a
 // non-required or ignorable check, or because the checks are still running.
-// The names are what the review queue and the dispatch log show beside
-// "rework-required".
+// The review queue and the dispatch log show the ReviewBlockingChecks subset
+// beside "rework-required".
 func (p PullRequest) FailingGatingChecks() []string {
 	if !p.HasFailingCheck() {
 		return nil
@@ -2004,6 +2023,22 @@ func (p PullRequest) FailingGatingChecks() []string {
 		return nil
 	}
 	return withoutHeldPolicyChecks(p.Labels, nonIgnorableChecks(p.FailingChecks))
+}
+
+// SquashSignoffCheck is the check-run name of
+// .github/workflows/dco-squash-attribution.yml.
+const SquashSignoffCheck = "Sign-off survives the squash"
+
+// IsSquashSignoffCheck reports whether name is SquashSignoffCheck.
+func IsSquashSignoffCheck(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), SquashSignoffCheck)
+}
+
+// ReviewBlockingChecks is FailingGatingChecks without SquashSignoffCheck: that
+// check judges who signed the commits, not the change, so it still gates the
+// merge but never holds the review back (hivecommons/hive#27633).
+func (p PullRequest) ReviewBlockingChecks() []string {
+	return slices.DeleteFunc(slices.Clone(p.FailingGatingChecks()), IsSquashSignoffCheck)
 }
 
 // nonIgnorableChecks drops the checks isIgnorableCICheck treats as advisory
@@ -3192,6 +3227,7 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 		labels, reporterTrustReason := c.reconcileReporterTrustSignal(ctx, repo, pr, labels)
 		labels = c.clearReleasedReporterTrustNeedsHuman(ctx, repo, pr.GetNumber(), labels)
 		labels = c.clearExecutedDecisionNeedsHuman(ctx, repo, pr, labels)
+		labels = c.clearApprovedDecisionPark(ctx, repo, pr, labels)
 		attrMeta, hasAttr := ParseAttributionTrailer(pr.GetBody())
 		runKey, planRef := ParseRunTrailers(pr.GetBody())
 		headRef, _, _ := prHeadOrigin(pr)
@@ -3748,7 +3784,9 @@ func pullRequestAttributionRecord(repo string, pr *gh.PullRequest, meta Invocati
 // ExternalCIDeferred (hivecommons/hive#11609) and TransientCITriaged
 // (hivecommons/hive#12977): one comment listing per red PR serves all
 // three, plus one issue GET per distinct incident number named by a
-// `<!-- hive-shared-ci-<n> -->` marker in this pass — and BaseRedChecks
+// `<!-- hive-shared-ci-<n> -->` marker in this pass, or, for a PR with no
+// marker, by the open shared-CI tracker the issue sweep owns and lists it
+// on (hivecommons/hive#27772) — and BaseRedChecks
 // (base_branch_red.go): one check-run listing per distinct base branch,
 // plus one file listing per red PR whose failures overlap it.
 func (c *Client) EnrichCIStatus(ctx context.Context, prs []PullRequest) {
@@ -4464,6 +4502,11 @@ type PRAutoMergeQueueResult struct {
 	HeadSHA         string
 	ReviewSubmitted bool
 	SelfAuthored    bool
+	// LandsWithTrain is true when the base is landed by merge trains: the
+	// approval is recorded and the pull request waits for the next train,
+	// and the labels that would have Prow Tide merge it alone were not
+	// written (hivecommons/hive#27720).
+	LandsWithTrain bool
 }
 
 // ownPullRequestReviewRefusal is the phrase in GitHub's 422 for an APPROVE
@@ -4614,9 +4657,35 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	// plugin's `approved` label beside `lgtm` for the head it was made on.
 	// Prow removes the label when the head moves, so this never outlives the
 	// reviewed head.
+	// A pull request that is in line for a merge train must not be handed
+	// to Tide by its approval: Tide merged train members alone within the
+	// minute and voided every train (hivecommons/hive#27720). "In line" is
+	// the merge engine's to say, and it says it with its hold label: it
+	// labels only pull requests it will land (ready, not a person's merge,
+	// and its to label). For such a pull request, on a base the engine
+	// still lands with trains, `approved` (the second label Tide needs) is
+	// not written; the queue label keeps it in the hive's own queue, and
+	// the approval itself is the review or note recorded above.
+	//
+	// Every other pull request keeps the path it had: both labels. A hold
+	// label left on a base the engine no longer lands with trains (the
+	// setting went off, the lanes stopped, the hive restarted and has not
+	// passed yet) is taken off first, so an approval always frees the pull
+	// request for the merger that will actually land it.
 	labels := []string{label}
-	if strings.EqualFold(label, prowLgtmLabel) {
-		labels = append(labels, prowApprovedLabel)
+	inLine := issueHasLabel(labelNames(pr.Labels), TrainTideHoldLabel)
+	switch {
+	case inLine && c.TrainLandsBase(full, pr.GetBase().GetRef()):
+		res.LandsWithTrain = true
+	case inLine:
+		if err := c.RemoveLabelsFresh(ctx, full, number, TrainTideHoldLabel); err != nil { // writeback:solicited the approver's own approval of this pull request; the label is the hive's own
+			return res, fmt.Errorf("removing %s label: %w", TrainTideHoldLabel, err)
+		}
+		fallthrough
+	default:
+		if strings.EqualFold(label, prowLgtmLabel) {
+			labels = append(labels, prowApprovedLabel)
+		}
 	}
 	if err := c.AddLabels(ctx, full, number, labels); err != nil {
 		return res, fmt.Errorf("adding %s label: %w", strings.Join(labels, ", "), err)
@@ -4945,6 +5014,11 @@ func (c *Client) addLabelsObserved(ctx context.Context, repo string, number int,
 	if len(labels) == 0 {
 		return nil
 	}
+	// A label that parks the item on a person is written only when the write
+	// came through the park gate (ParkForPerson, hivecommons/hive#27691).
+	if labels = c.admitParkLabels(ctx, repo, number, labels); len(labels) == 0 {
+		return nil
+	}
 	owner, repoName := c.splitRepo(repo)
 	// `lgtm` / `approved` (or the configured auto-merge label) approves a
 	// PR for merging: a sentinel alert or an open change request refuses
@@ -4977,7 +5051,11 @@ func (c *Client) addLabelsObserved(ctx context.Context, repo string, number int,
 // RemoveLabel removes one label from an issue or PR. A label that is not
 // present (404) is not an error — the desired end state already holds.
 func (c *Client) RemoveLabel(ctx context.Context, repo string, number int, label string) error {
-	return c.removeLabelObserved(ctx, repo, number, label, "")
+	err := c.removeLabelObserved(ctx, repo, number, label, "")
+	if err == nil {
+		c.liftStuckWith(ctx, repo, number, label)
+	}
+	return err
 }
 
 // RemoveLabelRetrying is RemoveLabel with bounded retries on a transient
@@ -4985,7 +5063,11 @@ func (c *Client) RemoveLabel(ctx context.Context, repo string, number int, label
 // Dashboard actions use it where one ephemeral 5xx must not surface as a
 // failed click (hivecommons/hive#22785).
 func (c *Client) RemoveLabelRetrying(ctx context.Context, repo string, number int, label string) error {
-	return c.removeLabelObservedWithAttempts(ctx, repo, number, label, "", labelRemoveRetryAttempts)
+	err := c.removeLabelObservedWithAttempts(ctx, repo, number, label, "", labelRemoveRetryAttempts)
+	if err == nil {
+		c.liftStuckWith(ctx, repo, number, label)
+	}
+	return err
 }
 
 // removeLabelObserved is RemoveLabel keyed to observed item state; see

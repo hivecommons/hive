@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/crux/claude"
 	"github.com/hivecommons/crux/keystore"
+	"github.com/hivecommons/crux/kubejob"
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/knowledge"
@@ -36,6 +38,89 @@ type quorumSupervisor interface {
 // newQuorumSupervisor is the constructor seam; tests replace it.
 var newQuorumSupervisor = func(opts quorumproc.Options) (quorumSupervisor, error) {
 	return quorumproc.New(opts)
+}
+
+// quorumPodStarter is the part of kubejob.Launcher the Quorum pod mode uses.
+type quorumPodStarter interface {
+	StartQuorumPod(ctx context.Context, opts kubejob.QuorumPodOptions) (*kubejob.QuorumPod, error)
+}
+
+// newQuorumPodStarter is the pod runner's constructor seam; tests replace it
+// so a test run never touches real Jobs.
+var newQuorumPodStarter = func() quorumPodStarter { return &kubejob.Launcher{} }
+
+// quorumPodOnKubernetes is the pod mode's Kubernetes requirement, a var so
+// tests can pin it on hosts that really are pods (#27251).
+var quorumPodOnKubernetes = config.IsKubernetesPod
+
+// newQuorumPodSupervisor is the pod-mode supervisor's constructor seam;
+// tests replace it.
+var newQuorumPodSupervisor = func(ctx context.Context, cfg *config.Config, logger *slog.Logger) (quorumSupervisor, error) {
+	return quorumPodSupervisor(ctx, cfg, logger)
+}
+
+// quorumPodSupervisor builds the Quorum pod supervisor (#27251): the
+// supervised instances come from the kubejob launcher's StartQuorumPod
+// instead of a child process, so Quorum runs as its own long-lived Job and
+// the supervisor's health checks, backoff and restart rules carry over. The
+// credentials are resolved exactly as the child's, and land in the per-Job
+// Secret instead of runtime files. The mode is never fallen back from: any
+// error here leaves meetings unavailable with the reason in the log.
+func quorumPodSupervisor(ctx context.Context, cfg *config.Config, logger *slog.Logger) (quorumSupervisor, error) {
+	if !quorumPodOnKubernetes() {
+		return nil, errors.New("meetings.quorum.mode pod requires Kubernetes: hive must run in a pod with a service-account namespace (the mode is refused rather than falling back to the child process)")
+	}
+	return quorumproc.NewWithStart(quorumproc.Options{Logger: logger},
+		quorumPodStartFunc(newQuorumPodStarter(), quorumPodOptions(ctx, cfg, logger)))
+}
+
+// quorumPodOptions maps the meetings config onto the pod runner's options.
+// The child options carry the resolved credentials and non-secret settings;
+// the pod options mirror them (a credential left empty is left unset and
+// Quorum answers platform_unavailable for it, as the child does).
+func quorumPodOptions(ctx context.Context, cfg *config.Config, logger *slog.Logger) kubejob.QuorumPodOptions {
+	o := meetingsQuorumOptions(ctx, cfg.Meetings, logger)
+	podCfg := cfg.Meetings.Quorum.Pod
+	opts := kubejob.QuorumPodOptions{
+		ID:              cfg.HiveID,
+		VexaAPIKey:      o.VexaAPIKey,
+		DiscordToken:    o.DiscordToken,
+		TranscribeToken: o.TranscribeToken,
+		TTSToken:        o.TTSToken,
+		VexaURL:         o.VexaURL,
+		TranscribeURL:   o.TranscribeURL,
+		TTSURL:          o.TTSURL,
+		TTSVoice:        o.TTSVoice,
+		TranscribeModel: o.TranscribeModel,
+		TTSModel:        o.TTSModel,
+		Resources: kubejob.Resources{
+			Limits:   podCfg.Resources.Limits,
+			Requests: podCfg.Resources.Requests,
+		},
+		NodeSelector: podCfg.NodeSelector,
+		Environ:      os.Environ,
+	}
+	for _, t := range podCfg.Tolerations {
+		opts.Tolerations = append(opts.Tolerations, kubejob.Toleration{Key: t.Key, Operator: t.Operator, Value: t.Value, Effect: t.Effect})
+	}
+	return opts
+}
+
+// quorumPodStartFunc adapts the pod runner to the supervisor's start
+// function (#27251): one started pod is one supervised Quorum instance.
+func quorumPodStartFunc(starter quorumPodStarter, opts kubejob.QuorumPodOptions) quorumproc.StartFunc {
+	return func(ctx context.Context) (*quorumproc.Instance, error) {
+		p, err := starter.StartQuorumPod(ctx, opts)
+		if err != nil {
+			return nil, err
+		}
+		return &quorumproc.Instance{
+			BaseURL: p.BaseURL(),
+			Token:   p.Token(),
+			Exited:  p.Exited(),
+			Stop:    p.Stop,
+		}, nil
+	}
 }
 
 // meetingsQuorumOptions builds the Quorum child options from the meetings
@@ -81,13 +166,37 @@ func meetingsQuorumOptions(ctx context.Context, m config.MeetingsConfig, logger 
 	}
 }
 
-// wireMeetings starts the Quorum child supervisor when meetings are enabled
-// (hivecommons/hive#18289). With the feature off (the default) nothing is
-// constructed and no process starts. It returns the running supervisor, or
-// nil; the caller registers Stop for shutdown.
+// wireMeetings starts the Quorum supervisor when meetings are enabled
+// (hivecommons/hive#18289): the Quorum pod when meetings.quorum.mode is pod
+// (#27251), else the child process. With the feature off (the default)
+// nothing is constructed and no process starts. It returns the running
+// supervisor, or nil; the caller registers Stop for shutdown. The pod mode
+// never falls back to the child: a pod mode that cannot start leaves
+// meetings unavailable with the reason in the log.
 func wireMeetings(ctx context.Context, cfg *config.Config, logger *slog.Logger) quorumSupervisor {
 	if cfg == nil || !cfg.Meetings.IsEnabled() {
 		return nil
+	}
+	if cfg.Meetings.QuorumPodMode() {
+		sup, err := newQuorumPodSupervisor(ctx, cfg, logger)
+		if err != nil {
+			if logger != nil {
+				logger.Error("[meetings] quorum pod supervisor not created; meetings unavailable (the pod mode never falls back to the child process)",
+					"mode", cfg.Meetings.QuorumModeOrDefault(), "error", err)
+			}
+			return nil
+		}
+		if err := sup.Start(ctx); err != nil {
+			if logger != nil {
+				logger.Error("[meetings] quorum pod supervisor did not start; meetings unavailable (the pod mode never falls back to the child process)", "error", err)
+			}
+			sup.Stop()
+			return nil
+		}
+		if logger != nil {
+			logger.Info("[meetings] quorum supervisor started", "mode", cfg.Meetings.QuorumModeOrDefault())
+		}
+		return sup
 	}
 	if bin := cfg.Meetings.QuorumBinary(); filepath.IsAbs(bin) {
 		if _, err := os.Stat(bin); err != nil {
@@ -98,7 +207,24 @@ func wireMeetings(ctx context.Context, cfg *config.Config, logger *slog.Logger) 
 			return nil
 		}
 	}
-	sup, err := newQuorumSupervisor(meetingsQuorumOptions(ctx, cfg.Meetings, logger))
+	opts := meetingsQuorumOptions(ctx, cfg.Meetings, logger)
+	// Under per-agent UID isolation the Quorum child runs as its own user,
+	// never the hive uid: Quorum parses untrusted Discord and Vexa input, and
+	// the entrypoint provisions the user, its private group and the runtime
+	// directory for exactly that (#27635). A hive whose isolation is active
+	// but broken gets no meetings rather than Quorum on hive's credentials.
+	if spec, err := quorumExecUser(); err != nil {
+		if logger != nil {
+			logger.Error("[meetings] quorum cannot run under its own user; meetings unavailable", "error", err)
+		}
+		return nil
+	} else if spec != "" {
+		opts.ExecUser = spec
+		opts.ExecHome = quorumHomeDir
+		opts.RuntimeDir = quorumRuntimeDir
+		opts.BeforeStart = waitForQuorumEgress(quorumEgressProxyAddr, logger)
+	}
+	sup, err := newQuorumSupervisor(opts)
 	if err != nil {
 		if logger != nil {
 			logger.Error("[meetings] quorum supervisor not created; meetings unavailable", "error", err)

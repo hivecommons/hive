@@ -30,9 +30,20 @@ type sandboxJobSweeper interface {
 }
 
 // newSandboxJobSweeper builds the boot sweep's sweeper: the in-cluster Job
-// launcher. Tests replace it so a test run on a cluster-hosted CI runner can
-// never list or delete real Jobs.
-var newSandboxJobSweeper = func() sandboxJobSweeper { return &kubejob.Launcher{} }
+// launcher, pointed at the namespace kick Jobs run in. Tests replace it so a
+// test run on a cluster-hosted CI runner can never list or delete real Jobs.
+var newSandboxJobSweeper = func(ns string) sandboxJobSweeper {
+	return &kubejob.Launcher{Options: kubejob.Options{Namespace: ns}}
+}
+
+// sandboxJobNamespace is the namespace kick Jobs run in (#27248): the
+// operator's agent_sandbox.job.namespace, empty when Jobs run in hive's own.
+func sandboxJobNamespace(cfg *config.Config) string {
+	if cfg == nil || cfg.AgentSandbox.Job == nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.AgentSandbox.Job.Namespace)
+}
 
 // sandboxJobRuntimeConfigured reports whether any agent (or the global
 // default) selects the Job sandbox runtime, enabled or not: a Job orphaned
@@ -96,7 +107,7 @@ func startSandboxJobBootSweep(ctx context.Context, cfg *config.Config, agentMgr 
 	for name := range cfg.Agents {
 		names = append(names, name)
 	}
-	go runSandboxJobBootSweep(ctx, maxAge, names, agentMgr, newSandboxJobSweeper(), audit, logger)
+	go runSandboxJobBootSweep(ctx, maxAge, names, agentMgr, newSandboxJobSweeper(sandboxJobNamespace(cfg)), audit, logger)
 	return true
 }
 
@@ -107,9 +118,12 @@ type copyAdmissionVerifier interface {
 }
 
 // newCopyAdmissionVerifier builds the boot admission check's verifier: the
-// in-cluster Job launcher. Tests replace it so a test run on a cluster-hosted
-// CI runner never sends a probe to a real API server.
-var newCopyAdmissionVerifier = func() copyAdmissionVerifier { return &kubejob.Launcher{} }
+// in-cluster Job launcher, probing the namespace kick Jobs run in. Tests
+// replace it so a test run on a cluster-hosted CI runner never sends a probe
+// to a real API server.
+var newCopyAdmissionVerifier = func(ns string) copyAdmissionVerifier {
+	return &kubejob.Launcher{Options: kubejob.Options{Namespace: ns}}
+}
 
 // sandboxJobCopyConfigured reports whether any Job-runtime agent uses
 // workspace_transport: copy.
@@ -132,7 +146,7 @@ func startSandboxCopyAdmissionCheck(ctx context.Context, cfg *config.Config, log
 	if cfg == nil || !sandboxJobCopyConfigured(cfg) {
 		return false
 	}
-	verifier := newCopyAdmissionVerifier()
+	verifier := newCopyAdmissionVerifier(sandboxJobNamespace(cfg))
 	go func() {
 		ctx, cancel := context.WithTimeout(ctx, sandboxJobSweepTimeout)
 		defer cancel()
@@ -151,9 +165,11 @@ type jobAdmissionVerifier interface {
 	VerifyJobAdmission(ctx context.Context) error
 }
 
-// newJobAdmissionVerifier builds that check's verifier; tests replace it, as
-// they do newCopyAdmissionVerifier.
-var newJobAdmissionVerifier = func() jobAdmissionVerifier { return &kubejob.Launcher{} }
+// newJobAdmissionVerifier builds that check's verifier, probing the namespace
+// kick Jobs run in; tests replace it, as they do newCopyAdmissionVerifier.
+var newJobAdmissionVerifier = func(ns string) jobAdmissionVerifier {
+	return &kubejob.Launcher{Options: kubejob.Options{Namespace: ns}}
+}
 
 // sandboxJobAdmissionAlertID is the dashboard alert for a hive whose Job
 // admission policy is not enforced.
@@ -204,7 +220,7 @@ func startSandboxJobAdmissionCheck(ctx context.Context, cfg *config.Config, aler
 		return false
 	}
 	required := sandboxJobAdmissionRequired(cfg)
-	verifier := newJobAdmissionVerifier()
+	verifier := newJobAdmissionVerifier(sandboxJobNamespace(cfg))
 	recheck := sandboxJobAdmissionRecheck
 	verify := func() error {
 		ctx, cancel := context.WithTimeout(ctx, sandboxJobSweepTimeout)
@@ -214,7 +230,7 @@ func startSandboxJobAdmissionCheck(ctx context.Context, cfg *config.Config, aler
 	go func() {
 		err := verify()
 		if err != nil {
-			const fix = "A cluster administrator has to annotate and label hive's namespace and apply deploy/k8s/sandbox-job-admission.yaml (see \"The Job admission policy\" in sandbox-isolation.md)."
+			const fix = "A cluster administrator has to annotate and label the namespace the Jobs run in and apply deploy/k8s/sandbox-job-admission.yaml (see \"The Job admission policy\" in sandbox-isolation.md)."
 			if required {
 				logger.Error("sandbox job admission policy is not enforced; kicks of Job agents with job.admission_policy: require are refused until it is", "error", err)
 				alerts.AddSystemAlert(sandboxJobAdmissionAlertID, "error", "Sandbox Job kicks are refused for agents with job.admission_policy: require, because the admission policy "+kubejob.JobAdmissionPolicyName+" is not enforced. "+fix)
@@ -246,7 +262,7 @@ func startSandboxJobAdmissionCheck(ctx context.Context, cfg *config.Config, aler
 // app.kubernetes.io/managed-by=hive-kubejob label are never touched.
 func runSandboxJobBootSweep(ctx context.Context, maxAge time.Duration, agentNames []string, agentMgr crux.Runtime, sweeper sandboxJobSweeper, audit func(user, action, detail, agent string), logger *slog.Logger) int {
 	if sweeper == nil {
-		sweeper = newSandboxJobSweeper()
+		sweeper = newSandboxJobSweeper("")
 	}
 	ctx, cancel := context.WithTimeout(ctx, sandboxJobSweepTimeout)
 	defer cancel()

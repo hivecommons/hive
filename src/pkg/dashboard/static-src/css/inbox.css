@@ -12,6 +12,13 @@
     .inbox-toolbar .hv-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
     .inbox-toggle { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .inbox-list { max-height: none; }
+    /* The placeholder height of a row that has not been drawn yet
+       (.kb-fact-item, content-visibility: auto): measured rows are 153 to
+       197px. "auto" makes the browser remember a drawn row's own height. */
+    .inbox-item { contain-intrinsic-size: auto 170px; }
+    /* clip, not hidden: hidden makes the body a scroll box, and the reading
+       pane could not stay in view beside the rows (see .inbox-reading). */
+    #inbox-section .dash-card-body:not(.collapsed) { overflow: clip; }
     /* Every card is the positioning box for its left-edge grab bar and its
        private watermark, whether or not this viewer can file items. */
     .inbox-item { cursor: default; position: relative; }
@@ -218,6 +225,13 @@
     .inbox-mail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 3; grid-row: 2; }
     .inbox-mail.no-rail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 2; }
     .inbox-reading { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); }
+    /* Beside the list, the pane stays in view while the rows scroll: an item
+       far down the list opens next to itself, and nothing has to scroll to
+       show it. A longer item scrolls inside the pane. */
+    @media (min-width: 721px) {
+      .inbox-reading { position: sticky; top: calc(var(--navbar-sticky-height) + var(--sp-2)); max-height: calc(100svh - var(--navbar-sticky-height) - var(--sp-9)); overflow-y: auto; }
+      html.hive-sec-sized #inbox-section .inbox-reading { top: var(--sp-2); max-height: calc(var(--sec-h) - var(--sp-9)); }
+    }
     .inbox-reading-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
     .inbox-reading-title-label { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
     .inbox-reading-item { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }

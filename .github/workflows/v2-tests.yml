@@ -520,7 +520,7 @@ jobs:
           if gotestsum --format=standard-verbose --rerun-fails=2 --rerun-fails-max-failures=5 \
             --rerun-fails-report=flaky-tests-hub-"$IDX".txt \
             --junitfile junit-hub-"$IDX".xml --raw-command -- bash "$CHUNK_DIR/run.sh" \
-            2>&1 | grep --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-hub-"$IDX".log; then
+            2>&1 | grep -a --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-hub-"$IDX".log; then
             :
           else
             status=1
@@ -865,7 +865,7 @@ jobs:
           if gotestsum --format=standard-verbose --rerun-fails=2 --rerun-fails-max-failures=5 \
             --rerun-fails-report=flaky-tests-"$LANE"-"$IDX".txt \
             --junitfile junit-"$LANE"-"$IDX".xml --raw-command -- bash "$CHUNK_DIR/run.sh" \
-            2>&1 | grep --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-"$LANE"-"$IDX".log; then
+            2>&1 | grep -a --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-"$LANE"-"$IDX".log; then
             :
           else
             status=1
@@ -1402,7 +1402,7 @@ jobs:
             --rerun-fails-report=flaky-tests-rest-${{ matrix.idx }}.txt \
             --packages="$PKGS" --junitfile junit-rest-${{ matrix.idx }}.xml \
             -- -short -race -count=1 -timeout=20m -v $SHUFFLE -coverprofile=coverage-rest-${{ matrix.idx }}.out \
-            2>&1 | grep --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-rest-${{ matrix.idx }}.log
+            2>&1 | grep -a --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-rest-${{ matrix.idx }}.log
 
       - name: Surface flaky reruns
         id: flaky-reruns
@@ -1705,7 +1705,7 @@ jobs:
           if gotestsum --format=standard-verbose --rerun-fails=2 --rerun-fails-max-failures=5 \
             --rerun-fails-report=flaky-tests-dashboard-shuffle-"$IDX".txt \
             --junitfile junit-dashboard-shuffle-"$IDX".xml --raw-command -- bash "$CHUNK_DIR/run.sh" \
-            2>&1 | grep --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-dashboard-shuffle-"$IDX".log; then
+            2>&1 | grep -a --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-dashboard-shuffle-"$IDX".log; then
             exit 0
           fi
           # Each chunk prints its own -test.shuffle seed immediately before

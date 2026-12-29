@@ -101,7 +101,7 @@ func (h *ContributeWSHub) DispatchStandby(lane, key string) (*WSMessage, error) 
 	if err := h.requireStandbyRepoVisibility(cfg, item.Repo); err != nil {
 		return nil, err
 	}
-	itemTiers := standbyItemTiersFromConfig(cfg.Hub.StandbyItemTiers)
+	itemTiers := standbyItemTiersFromConfig(cfg.HubView().StandbyItemTiers)
 	standbyItem := standbypkg.Item{Repo: item.Repo, Labels: item.Labels}
 	itemMatch := itemTiers.Match(standbyItem, standbyProposeItemTier(standbyItem))
 	cand, err := h.pickStandbyCandidate(cfg, lane, item.Repo, itemMatch)
@@ -130,7 +130,7 @@ func (h *ContributeWSHub) standbyLaneCurrentlyPaused(lane string) bool {
 }
 
 func (h *ContributeWSHub) requireStandbyRepoVisibility(cfg *config.Config, repoFull string) error {
-	if cfg != nil && cfg.Hub.IsStandbyPrivateReposAllowed() {
+	if cfg != nil && cfg.HubView().IsStandbyPrivateReposAllowed() {
 		return nil
 	}
 	owner, repo, ok := strings.Cut(strings.TrimSpace(repoFull), "/")
@@ -227,7 +227,7 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 		Floor:    standbypkg.NormalizeTier(agentCfg.Standby.StandbyFloor()),
 		DailyCap: agentCfg.Standby.StandbyDailyCap(),
 	}
-	tiers := standbyTierMapFromConfig(cfg.Hub.StandbyModelTiers)
+	tiers := standbyTierMapFromConfig(cfg.HubView().StandbyModelTiers)
 	now := time.Now()
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -261,7 +261,7 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 		suspended, _ := h.standbySuspended(standbyOutcomeKey(conn.profile.GitHubUsername, candidateConfig))
 		c := standbypkg.Candidate{
 			Contributor: conn.profile.GitHubUsername,
-			Approved:    cfg.Hub.IsStandbyContributorApproved(conn.profile.GitHubUsername),
+			Approved:    cfg.HubView().IsStandbyContributorApproved(conn.profile.GitHubUsername),
 			Suspended:   suspended,
 			Dispatches:  h.standbyDispatchWindow(conn.profile.GitHubUsername, lane, now),
 			Config:      candidateConfig,

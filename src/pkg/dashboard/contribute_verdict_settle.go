@@ -282,7 +282,7 @@ func (h *ContributeWSHub) removeUnverifiedAlreadyDoneLabel(ctx context.Context, 
 	}
 	label := config.HubConfig{}.ContributeAlreadyDoneLabelOrDefault()
 	if h.server.deps.Config != nil {
-		label = h.server.deps.Config.Hub.ContributeAlreadyDoneLabelOrDefault()
+		label = h.server.deps.Config.HubView().ContributeAlreadyDoneLabelOrDefault()
 	}
 	removed, err := h.server.deps.GHClient.RemoveHiveLabelAddedSince(ctx, repo, number, label, dispatchedAt)
 	if err != nil {
@@ -306,7 +306,7 @@ func (h *ContributeWSHub) noteAlreadyDoneUnverified(ctx context.Context, repo st
 	}
 	label := config.HubConfig{}.ContributeAlreadyDoneLabelOrDefault()
 	if h.server.deps.Config != nil {
-		label = h.server.deps.Config.Hub.ContributeAlreadyDoneLabelOrDefault()
+		label = h.server.deps.Config.HubView().ContributeAlreadyDoneLabelOrDefault()
 	}
 	who := "a contributor"
 	if r := strings.TrimSpace(reporter); r != "" {
@@ -348,7 +348,7 @@ func (h *ContributeWSHub) markAlreadyDoneIssue(ctx context.Context, repo string,
 	}
 	label := config.HubConfig{}.ContributeAlreadyDoneLabelOrDefault()
 	if h.server.deps.Config != nil {
-		label = h.server.deps.Config.Hub.ContributeAlreadyDoneLabelOrDefault()
+		label = h.server.deps.Config.HubView().ContributeAlreadyDoneLabelOrDefault()
 	}
 	evidence := alreadyDoneEvidenceText(claim)
 	action := fmt.Sprintf("added the `%s` label so this is withheld from contributor offers", label)

@@ -75,6 +75,7 @@ type statusWithWriteback struct {
 // clankerStatusRows are the live Clanker rows a served status carries.
 type clankerStatusRows struct {
 	agents       []FrontendClankerAgent
+	taskAgents   []FrontendClankerAgent
 	unregistered []FrontendUnregisteredClankerRole
 	doctors      []FrontendDoctor
 	// rotation is the contributor round-robin block. It is read here, before
@@ -89,9 +90,11 @@ type clankerStatusRows struct {
 // writer is queued (and at once under the write lock). That froze every status
 // read and the liveness probe with it.
 func (s *Server) clankerStatusRows(now time.Time) clankerStatusRows {
-	agents := s.clankerRosterAgents(now)
+	// Both lists from one read of the hub, so a connection is in exactly one.
+	agents, taskAgents := s.clankerRosterBoth(now)
 	return clankerStatusRows{
 		agents:       agents,
+		taskAgents:   taskAgents,
 		unregistered: s.unregisteredClankerRoles(now),
 		doctors:      s.contributeHub.ClankerDoctors(now),
 		rotation:     s.contributorRotationStatus(now, agents),
@@ -113,6 +116,7 @@ func (s *Server) statusForDashboard(status *StatusPayload, now time.Time, rows c
 	// hive (BroadcastAgentStatus's 5s full-broadcast skip), which is exactly
 	// how live Clanker rows disappeared from the sidebar.
 	served.ClankerAgents = rows.agents
+	served.ClankerTaskAgents = rows.taskAgents
 	served.ContributorRotation = rows.rotation
 	served.UnregisteredClankerRoles = rows.unregistered
 	served.ClankerRoleCadences = rows.cadences

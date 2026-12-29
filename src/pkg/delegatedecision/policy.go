@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/blocker"
 )
 
@@ -441,6 +442,26 @@ type Input struct {
 	// (review.Aggregate.SecurityRequiresPerson), a structured field rather
 	// than the reviewer's wording.
 	SecurityRequiresPerson bool
+	// SecuritySoleHoldout: the security perspective is the only one that
+	// withheld approval (every other perspective approved) and the review
+	// left no in-scope finding, open question or provenance / licence call
+	// on the head — condition 1 of the read-only workflow permission
+	// release (hivecommons/hive#27328). Set by the caller from the head's
+	// own aggregate; never guessed here.
+	SecuritySoleHoldout bool
+	// SecurityHoldSoaked: that verdict has stood for the sensitive-path soak
+	// (decisions.delegate.requires_human_default_approve.sensitive_soak).
+	// Set by the caller, so a decision an operator starts waits for the
+	// soak like the sweep's own.
+	SecurityHoldSoaked bool
+	// SecurityReadOnlyScopes lists the exact workflow permission lines
+	// (e.g. "actions: read") the diff adds at read level, proved by
+	// review.WorkflowPermissionsReadOnlyAdditions. The caller sets it only
+	// when the operator opted in
+	// (decisions.delegate.requires_human_default_approve.read_only_scopes)
+	// and the whole change proved to be read-level workflow permissions;
+	// RuleSecurityReadOnlyScopes releases the head on it.
+	SecurityReadOnlyScopes []string
 	// Irreversible: the ask cannot be undone (a delete, a force-push, a
 	// revocation). The delegate never auto-approves such an item; the caller
 	// may set it from the item's own framing, and the free-text guard in
@@ -460,6 +481,19 @@ const (
 	HumanOnlySecurityReview = "security review routed to a person"
 )
 
+// RuleSecurityReadOnlyScopes releases a head the security review routed to
+// a person when the only thing that hold was about is an added read-only
+// workflow permission: the caller proved the entire diff to be workflow
+// `permissions:` lines with read-level additions (never `write`, never
+// `id-token`, no triggers, no new actions), the security perspective was
+// the sole holdout, and the head passes the standing gates (trusted
+// author who is not the owner, green checks, DCO, no sentinel alert, the
+// sensitive soak). Opt-in behind
+// decisions.delegate.requires_human_default_approve.read_only_scopes,
+// which the caller checked before setting SecurityReadOnlyScopes
+// (hivecommons/hive#27328).
+const RuleSecurityReadOnlyScopes = "security-read-only-scopes"
+
 // CIRed reports a head that is not green because a check failed (or none
 // ever reported), as opposed to one still waiting on running checks.
 func (in Input) CIRed() bool { return !in.CIGreen && !in.CIPending }
@@ -475,7 +509,7 @@ const (
 // the current head. "" when nothing asks for changes.
 func (in Input) ChangeRequest() string {
 	if len(in.ChangesRequestedBy) > 0 {
-		return "the changes @" + strings.Join(in.ChangesRequestedBy, ", @") + " requested on GitHub"
+		return "the changes " + strings.Join(in.ChangesRequestedBy, ", ") + " requested on GitHub"
 	}
 	if strings.EqualFold(strings.TrimSpace(in.HeadReviewVerdict), headVerdictChangesRequested) {
 		return "the changes the hive's review requested on this head"
@@ -805,6 +839,29 @@ func humanOnlyDecision(ref, why string) Decision {
 	}
 }
 
+// readOnlyScopesRelease is the one release of a security-routed head
+// (hivecommons/hive#27328): the caller proved the diff only adds read-level
+// workflow permission scopes (Input.SecurityReadOnlyScopes, set only under
+// the read_only_scopes opt-in) and that the security perspective was the
+// sole holdout (Input.SecuritySoleHoldout). It re-checks what the input
+// carries — the soak, a trusted (or hive) author who is not the owner, green
+// checks, DCO, no sentinel alert — and keeps the head a person's whenever
+// anything is missing: this function only ever removes a human hold, so it
+// fails closed. Every path to a delegated decision comes through here, so
+// one an operator starts meets the same gates as the sweep's.
+func readOnlyScopesRelease(in Input, ref string) (Decision, bool) {
+	if !in.SecurityRequiresPerson || !in.SecuritySoleHoldout || len(in.SecurityReadOnlyScopes) == 0 {
+		return Decision{}, false
+	}
+	if in.SentinelAlert || !in.CIGreen || in.DCOMissing || !in.TrustedAuthor || in.OwnerAuthor || !in.SecurityHoldSoaked {
+		return Decision{}, false
+	}
+	scopes := strings.Join(in.SecurityReadOnlyScopes, ", ")
+	text := "approve " + ref + ": the security review's only hold was the added read-only workflow permission (" + scopes + "); proved from the diff, every other perspective approved, checks green"
+	return releasePR(RuleSecurityReadOnlyScopes, text,
+		"decisions.delegate.requires_human_default_approve.read_only_scopes (off by default) releases a security hand-off whose entire diff is workflow `permissions:` lines with read-level additions — never write, never id-token, no triggers, no new actions (hivecommons/hive#27328)"), true
+}
+
 func decideIssue(in Input) Decision {
 	ref := "#" + strconv.Itoa(in.Number)
 	if in.Advisory != nil {
@@ -1017,12 +1074,17 @@ func decidePR(in Input) Decision {
 		return d
 	}
 	// A head the security review routed to a person is a person's to read,
-	// whatever else holds: no release, no fixer direction. The adopted-in-
-	// place branch below says the same in its own words
-	// (RuleAdoptedSecurityFinding), so it keeps that case.
+	// whatever else holds: no release, no fixer direction — with one
+	// narrow, owner-accepted exception (hivecommons/hive#27328): a hold
+	// whose entire diff is proved to be read-level workflow permission
+	// additions. The adopted-in-place branch below says the same in its own
+	// words (RuleAdoptedSecurityFinding), so it keeps that case.
 	if !in.AdoptedByHive {
 		why := strings.TrimSpace(in.HumanOnly)
 		if why == "" && in.SecurityRequiresPerson {
+			if d, ok := readOnlyScopesRelease(in, ref); ok {
+				return d
+			}
 			why = HumanOnlySecurityReview
 		}
 		if why != "" {
@@ -1148,6 +1210,9 @@ const (
 	// branch and the author is offline, so a person pushes or closes it.
 	RuleAdoptedPushRefused = "adopted-push-refused"
 )
+
+// ruleFixThenMerge is fixThenMerge's rule name.
+const ruleFixThenMerge = "fix-then-merge"
 
 // decideAdoptedByHive is the adopted-in-place branch of decidePR. The hive
 // owns the branch, so "send it back to its author" is wrong — the hive is
@@ -1382,11 +1447,24 @@ const RuleReturnToAuthor = "return-to-author"
 // is not mergeable, or a reviewer question still open, goes back to the
 // author by name. A green, mergeable head with no open question falls
 // through to the ordinary approve rules.
+// RuleOwnerQuestion: the review ended on a question for the owner. The hive
+// decides nothing and relays nothing: the owner answers it.
+const RuleOwnerQuestion = "owner-question"
+
+// ownerQuestionDecision keeps the park and states the reviewer's question as
+// the thing the owner answers, with every login written without its at sign.
+func ownerQuestionDecision(ref, question string) Decision {
+	return recommendOnly(RuleOwnerQuestion,
+		"the hive's review asked the owner a question on "+ref+" that its author cannot answer, so the hive does not send it back",
+		"answer the reviewer's question on "+ref+": "+askpolicy.PlainLogins(question))
+}
+
 // ReturnToAuthor is decideReturnToAuthor for callers outside the policy
 // (the 090 human-merge decider): the person's PR goes back to them with
 // the fix list and the reviewer's question; ok=false when nothing is owed.
 func ReturnToAuthor(in Input) (Decision, bool) {
-	return decideReturnToAuthor(in, "#"+strconv.Itoa(in.Number))
+	d, ok := decideReturnToAuthor(in, "#"+strconv.Itoa(in.Number))
+	return PlainDecision(d), ok
 }
 
 func decideReturnToAuthor(in Input, ref string) (Decision, bool) {
@@ -1395,9 +1473,19 @@ func decideReturnToAuthor(in Input, ref string) (Decision, bool) {
 	if len(fix) == 0 && question == "" {
 		return Decision{}, false
 	}
+	if in.ReviewerRequiresHuman && question != "" && !in.SecurityFinding {
+		// The reviewer put this question to a maintainer: a policy call the
+		// author cannot answer. It is the owner's choice and is never relayed
+		// to the author (hivecommons/hive#27691). What the head itself needs
+		// still goes back to its author, without the question.
+		if len(fix) == 0 {
+			return ownerQuestionDecision(ref, question), true
+		}
+		question = ""
+	}
 	who := "the author"
 	if a := strings.TrimSpace(in.Author); a != "" {
-		who = "@" + strings.TrimPrefix(a, "@")
+		who = strings.TrimPrefix(a, "@")
 	}
 	var parts []string
 	if len(fix) > 0 {
@@ -1429,7 +1517,7 @@ func decideReturnToAuthor(in Input, ref string) (Decision, bool) {
 func fixThenMerge(in Input, fix []string) Decision {
 	text := strings.Join(fix, ", ") + "; keep the smallest reversible change, " + in.thenMerges()
 	return Decision{
-		Verdict: VerdictDirection, Rule: "fix-then-merge", Text: text,
+		Verdict: VerdictDirection, Rule: ruleFixThenMerge, Text: text,
 		Rationale: "the head is not mergeable yet; the direction names the fix and nothing else",
 		Actions:   []Action{decisionComment(text)},
 	}
@@ -1513,7 +1601,24 @@ func ApplyRails(d Decision, r Rails) Decision {
 
 // Run is Decide followed by ApplyRails with the hold rail read from the labels.
 func Run(in Input) Decision {
-	return ApplyRails(Decide(in), Rails{Held: HeldByLabels(in.Labels), PersonAuthored: in.PersonAuthored()})
+	return PlainDecision(ApplyRails(Decide(in), Rails{Held: HeldByLabels(in.Labels), PersonAuthored: in.PersonAuthored()}))
+}
+
+// PlainDecision writes every login in a decision's text without its at sign:
+// what the hive shows in the "Let hive decide" dialog, and what it posts as
+// its own decision, must not notify anybody by a mention
+// (hivecommons/hive#27736). A person is named; nobody is pinged.
+func PlainDecision(d Decision) Decision {
+	d.Text, d.Rationale = askpolicy.PlainLogins(d.Text), askpolicy.PlainLogins(d.Rationale)
+	if len(d.Actions) > 0 {
+		actions := make([]Action, len(d.Actions))
+		for i, a := range d.Actions {
+			a.Text = askpolicy.PlainLogins(a.Text)
+			actions[i] = a
+		}
+		d.Actions = actions
+	}
+	return d
 }
 
 // HeldByLabels is the hold rail: a person's `hold`, or the decision-needed

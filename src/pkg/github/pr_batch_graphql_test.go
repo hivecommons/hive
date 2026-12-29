@@ -211,16 +211,18 @@ func TestGraphQLPRBatchReviewSignalsParity(t *testing.T) {
 			changes := []string{"alice"}
 			approvedAt := "2026-10-01T10:00:00Z"
 			latestState, latestBy, latestAt := ReviewDecisionChangesRequested, "alice", "2026-10-02T10:00:00Z"
+			latestCommit := "sha-review"
 			if tt.decision == "REVIEW_REQUIRED" {
 				botReview = `,{"state":"CHANGES_REQUESTED","submittedAt":"2026-10-05T10:00:00Z","authorAssociation":"MEMBER","author":{"__typename":"Bot","login":"robot[bot]"}}`
 				changes = append(changes, "robot[bot]")
 				approvedAt = "2026-10-04T10:00:00Z"
 				latestState, latestBy, latestAt = ReviewDecisionApproved, "bob", approvedAt
+				latestCommit = ""
 			}
 			node := fmt.Sprintf(`{"number":42,"reviewDecision":%q,
 				"latestOpinionatedReviews":{"nodes":[
 					{"state":"APPROVED","submittedAt":%q,"authorAssociation":"MEMBER","author":{"__typename":"User","login":"bob"}},
-					{"state":"CHANGES_REQUESTED","submittedAt":"2026-10-02T10:00:00Z","authorAssociation":"OWNER","author":{"__typename":"User","login":"alice"}}%s
+					{"state":"CHANGES_REQUESTED","submittedAt":"2026-10-02T10:00:00Z","authorAssociation":"OWNER","author":{"__typename":"User","login":"alice"},"commit":{"oid":"sha-review"}}%s
 				]},"comments":{"totalCount":7},"reviewThreads":{"totalCount":3},
 				"closingIssuesReferences":{"nodes":[{"number":9,"title":"issue","state":"OPEN","url":"https://example.com/9","repository":{"nameWithOwner":"org/repo"}}]}}`, tt.decision, approvedAt, botReview)
 			// The bot's opinion is counted exactly as in the standalone path,
@@ -249,8 +251,10 @@ func TestGraphQLPRBatchReviewSignalsParity(t *testing.T) {
 			want := prReviewState{
 				decision: ReviewDecision(tt.decision), approvals: 1,
 				changesRequestedBy: changes, changesRequestedByWriters: changes,
-				latestHumanState: latestState, latestHumanBy: latestBy,
-				latestHumanAt: mustTime(latestAt), comments: 7, reviewThreads: 3,
+				humanChangeRequestHeads: []string{"sha-review"},
+				latestHumanState:        latestState, latestHumanBy: latestBy,
+				latestHumanCommit: latestCommit,
+				latestHumanAt:     mustTime(latestAt), comments: 7, reviewThreads: 3,
 				linkedIssues: []PRLinkedIssue{{Number: 9, Title: "issue", Repo: "org/repo", State: "open", URL: "https://example.com/9"}},
 			}
 			if !reflect.DeepEqual(got, want) {

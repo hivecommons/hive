@@ -9,6 +9,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	itemblocker "github.com/hivecommons/hive/pkg/blocker"
 	"github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/gfi"
@@ -236,8 +237,16 @@ func (c *Client) applyReporterConfirmationLabels(ctx context.Context, owner, rep
 	if !labelPresent(labels, issueNeedsReporterConfirmationLabel) {
 		toAdd = append(toAdd, issueNeedsReporterConfirmationLabel)
 	}
+	// A reporter who is a maintainer is asked to confirm the fix: a question
+	// for a person, admitted by the one rule as a plain wait
+	// (hivecommons/hive#27691), never a decision.
 	if reporterHasWriteAccess(ctx, c, owner, repo, safeGetLogin(issue.GetUser())) && !labelPresent(labels, issueNeedsHumanLabel) {
-		toAdd = append(toAdd, issueNeedsHumanLabel)
+		if _, _, admitted := c.ParkForPerson(ctx, owner+"/"+repo, number, ParkIntent{
+			Producer: "reporter-confirmation",
+			Facts:    askpolicy.Facts{Kind: askpolicy.KindIssue, OwnerQuestion: reporterConfirmationQuestion},
+		}); admitted {
+			toAdd = append(toAdd, issueNeedsHumanLabel)
+		}
 	}
 	if len(toAdd) == 0 {
 		return nil

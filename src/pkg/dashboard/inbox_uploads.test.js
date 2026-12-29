@@ -241,7 +241,7 @@ test('＋ Add panel: keyboard-operable picker, limits and privacy note', () => {
   api.inboxPickFiles(picked);
   assert.strictEqual(picked.value, '', 'the picker is reset so the same file can be picked again');
   assert.strictEqual(api.state().uploads.length, 1);
-  assert.match(fnSrc('inboxToggleAdd'), /aria-expanded|focus\(\)/);
+  assert.match(fnSrc('inboxToggleAdd'), /aria-expanded|focus\(/);
 });
 
 test('links: the Add field and a pasted URL are fetched by the hive, errors stay per row', async () => {

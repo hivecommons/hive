@@ -784,9 +784,24 @@ hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
   its head moves, as `pr_no_work_needed`.
 
 On an issue, `no_work_needed` and `blocked` (each with a one-line `reason`) are
-booked exactly as a relay's completion verdict is. In the
-[simple workflow](simple-workflow.md) any of these reports also asks the owner,
-and no clock puts the item back on offer. A pull request report asks at once,
+booked exactly as a relay's completion verdict is.
+
+A `no_work_needed` on an issue whose `reason` is the worker's own failure (its
+claim is not live, its push was rejected, its pull request could not be opened)
+is not a finding about the issue, whether it comes from a lane worker or a relay
+([#27695](https://github.com/hivecommons/hive/issues/27695)). It is booked as an
+idle turn that left no pull request, and the release answers
+`{"outcome":"idle"}` under `no_work`, without `withheld`. That report does not
+ask the owner and does not offer to close the issue: the issue goes back on
+offer after the usual hold for a turn without a pull request, and the turn
+counts toward the simple workflow's limit of turns without one. When the worker
+had pushed a branch named for the issue, the hive tries to open the pull request
+from it ([contributor-relay.md](contributor-relay.md)). A `reason` that also
+names what settled the issue ("already fixed by…", "merged PR #…") is still
+booked as `no_work_needed`.
+
+In the [simple workflow](simple-workflow.md) every other report above also asks
+the owner, and no clock puts the item back on offer. A pull request report asks at once,
 unless `auto_merge.ci_rerun` is on: a `no_work_needed` report on a red head then
 waits up to an hour for the hive's own re-run
 ([simple-workflow.md](simple-workflow.md)). An
@@ -814,7 +829,7 @@ it too. While the pull request still conflicts, is red or has changes requested,
 the record ends after `governor.labels.stage.contributor_grace_online` (default
 2h) in any case; each further report on the same head doubles that, up to 24
 hours. While it stands and CI is red, a hive with `auto_merge.ci_rerun`
-on re-runs the red runs itself, except cancelled ones (see
+on re-runs the red runs itself, except ones somebody cancelled (see
 [hive-merge](hive-merge.md)); otherwise a person does. The
 release answer reports what happened under `no_work`: `outcome`, `withheld`,
 `withheld_reason`, `head_sha`, and for a superseded report `superseded_by`,
@@ -831,7 +846,7 @@ the grant check above still applies.
 
 | Role | Lane | Where the work comes from |
 | --- | --- | --- |
-| `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged (each PR is offered at the freshest head the hive knows: a push the stage engine booked after the enumeration snapshot re-heads the row, so a verdict for the older head no longer settles it and the old head's CI facts no longer withhold it, [#25983](https://github.com/hivecommons/hive/issues/25983)): a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. The merge gate finds a head's aggregate with the same lookup, so a head withheld as `review_settled` is never one the gate reads as `no-review-bundle` ([#26132](https://github.com/hivecommons/hive/issues/26132)). A head the swarm is already reviewing (a dispatch still pending for its current head, `pending_since` on the queue) is withheld too, with reason `in_flight`, so `offerable_total` counts only heads a worker will take. Three more kinds of head are withheld, because a reviewer could review them in full and never have a verdict recorded ([#25950](https://github.com/hivecommons/hive/issues/25950)): a PR the stage engine has in a stage that does not wait on a reviewer (070 fixing, 071 needs-author, 072 returned-to-contributor, 085 needs-decision) is withheld with reason `review_stage`; a head with a failed gating check is withheld with `review_red_ci` (`native-queue-policy` does not count while `needs-human` is on, because that label alone keeps it red, [#26629](https://github.com/hivecommons/hive/issues/26629)); and, for the calling reviewer only, a PR it authored (unless it is a hive owner) is withheld with `review_own_pr` and a PR in a repository its `review.external_verdicts` grant does not cover with `review_not_granted`. A grant with no `repos` covers every repository the hive manages, so `review_not_granted` there means the grant enumerates repositories and has fallen behind the managed set; `GET /api/config/review` lists the gap under `external_verdicts.grant_coverage[].uncovered_managed_repos` ([#26099](https://github.com/hivecommons/hive/issues/26099)). The last three are the verdict route's own `red_ci`, `author_self_review` and `unauthorized` refusals, decided by the same code, so the lane never offers a head the route would refuse for a reason that holds as long as the head does. A head whose CI is still running is offered, as the route admits it, and so is a PR the stage engine has not staged yet. A `rate_limited` refusal is about the clock, not the head, and withholds nothing. The claim endpoint applies the same rules for the same caller, so a withheld head is refused `not_in_lane` (with `withheld_reason`) rather than handed out behind the listing's back. |
+| `reviewer` | review queue | the ranked review queue (`GET /api/review/queue`), minus the heads the swarm has already judged (each PR is offered at the freshest head the hive knows: a push the stage engine booked after the enumeration snapshot re-heads the row, so a verdict for the older head no longer settles it and the old head's CI facts no longer withhold it, [#25983](https://github.com/hivecommons/hive/issues/25983)): a head whose current head carries a settled aggregate verdict is withheld with reason `review_settled` instead of being offered, while an unreviewed head or one whose aggregate is still being collected (`review_incomplete`) is offered. The merge gate finds a head's aggregate with the same lookup, so a head withheld as `review_settled` is never one the gate reads as `no-review-bundle` ([#26132](https://github.com/hivecommons/hive/issues/26132)). A head the swarm is already reviewing (a dispatch still pending for its current head, `pending_since` on the queue) is withheld too, with reason `in_flight`, so `offerable_total` counts only heads a worker will take. Three more kinds of head are withheld, because a reviewer could review them in full and never have a verdict recorded ([#25950](https://github.com/hivecommons/hive/issues/25950)): a PR the stage engine has in a stage that does not wait on a reviewer (070 fixing, 071 needs-author, 072 returned-to-contributor, 085 needs-decision) is withheld with reason `review_stage`, unless the stage's only reason is `hive-signoff-attribution` (alone or as `adoption-stalled:hive-signoff-attribution`), which holds the merge and not the review ([#27633](https://github.com/hivecommons/hive/issues/27633)); a head with a failed gating check is withheld with `review_red_ci` (`native-queue-policy` does not count while `needs-human` is on, because that label alone keeps it red, [#26629](https://github.com/hivecommons/hive/issues/26629), and `Sign-off survives the squash` never counts); and, for the calling reviewer only, a PR it authored (unless it is a hive owner) is withheld with `review_own_pr` and a PR in a repository its `review.external_verdicts` grant does not cover with `review_not_granted`. A grant with no `repos` covers every repository the hive manages, so `review_not_granted` there means the grant enumerates repositories and has fallen behind the managed set; `GET /api/config/review` lists the gap under `external_verdicts.grant_coverage[].uncovered_managed_repos` ([#26099](https://github.com/hivecommons/hive/issues/26099)). The last three are the verdict route's own `red_ci`, `author_self_review` and `unauthorized` refusals, decided by the same code, so the lane never offers a head the route would refuse for a reason that holds as long as the head does. A head whose CI is still running is offered, as the route admits it, and so is a PR the stage engine has not staged yet. A `rate_limited` refusal is about the clock, not the head, and withholds nothing. The claim endpoint applies the same rules for the same caller, so a withheld head is refused `not_in_lane` (with `withheld_reason`) rather than handed out behind the listing's back. |
 | `scanner` | issue lane | the issues the Activity Monitor shows in its actionable band — `stage/010-actionable` (or `stage/015-triage-needed`, from which the scanner claims exactly as from 010), unclaimed and uncovered — the same computation the board uses, not the role's `lane_keywords` / `detect_keywords`; PLUS the board's stage-070 fixing PRs (review changes-requested, conflicts/needs-rebase, red checks) and, scanner only, claimed-stage issues whose claim lapsed (`source: stale_claim`), both read from the board's own rows and classified by the one admission ladder |
 | `quality` | issue lane | actionable issues in the quality lane, plus the board's stage-070 fixing PRs every issue role reads (review changes-requested, conflicts/needs-rebase, red checks — see the issue-lane sources above) |
 | `ci-maintainer` | CI queue | open pull requests, held ones included, whose checks are failing or unstable and whose red the hive has not triaged as unrepairable or already taken for its own fix, newest first, from the same actionable snapshot the review queue reads |
@@ -1728,8 +1743,17 @@ across the hive's agents, relays and lane workers:
 - **Restart.** Every side is read from a store that outlives the process: lane
   claims from the claim ledger, the fixer's kicks from
   `review-dispatch-state.json`, and a relay's hand-out from the PR's stage
-  record. A relay's dispatch itself is in memory, so after a restart the fixer
-  also leaves alone a PR whose hand-out was booked less than
+  record. A relay's dispatch itself is in memory, so since
+  [#27757](https://github.com/hivecommons/hive/issues/27757) each running fix
+  task is also written to its own file in `fix-tasks/` beside
+  `task-leases.json`, and for five minutes after the restart — while the old
+  hub of a rolling update may still be handing out tasks — the new hub reads
+  those files: a relay that reports on a task the hub never booked gets it
+  back, a PR in a recorded task is neither handed to another relay nor
+  requeued, and the relay the record names (its login and session label) is
+  offered its own PR when it asks for work. Past that window an unclaimed
+  record holds nothing, and its file is swept within the hour. The fixer also
+  leaves alone a PR whose hand-out was booked less than
   `contribute.rework_requeue_interval` (15m) ago, until the relay reconnects
   and takes its task back.
 - **The kick decides, not the plan.** A fix is planned early in the eval cycle

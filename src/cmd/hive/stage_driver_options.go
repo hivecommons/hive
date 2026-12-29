@@ -111,6 +111,10 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 		}
 		return automerge.RebaseEpisode{Attempt: a.Count(), MaxAttempts: rebasemerge.MaxRebaseAttempts, Exhausted: a.Exhausted(), RequestedBy: a.RequestedBy}, true
 	}
+	// Decision gate (auto_merge.decision_gate, default on): every lane and
+	// the merge relay hold a credential-path or sentinel-flagged PR for a
+	// person's decision on the head. A nil cfg gets the safe default.
+	opts.DecisionGate = func(repo string) automerge.DecisionGatePolicy { return decisionGateFor(cfg, repo) }
 	if cfg == nil {
 		return
 	}
@@ -280,7 +284,8 @@ func selfSatisfyAuditFunc(server func() *dashboard.Server) func(automerge.SelfSa
 }
 
 // ciRerunPolicyFunc reads auto_merge.ci_rerun.* through cfg on every call. The
-// "nothing to change" heads come from the dashboard's lane ledger.
+// "nothing to change" heads come from the dashboard's lane ledger, the heads
+// whose red checks were all cut off from its pull request listing.
 func ciRerunPolicyFunc(cfg *config.Config) func() automerge.CIRerunPolicy {
 	return func() automerge.CIRerunPolicy {
 		if cfg == nil {
@@ -289,9 +294,12 @@ func ciRerunPolicyFunc(cfg *config.Config) func() automerge.CIRerunPolicy {
 		c := cfg.AutoMerge.CIRerun
 		return automerge.CIRerunPolicy{
 			Enabled:                  c.IsEnabled(),
+			NoChange:                 c.NoChangeIsEnabled(),
 			MaxPerHead:               c.EffectiveMaxPerHead(),
 			RequiredCheckReportGrace: c.EffectiveRequiredCheckReportGrace(),
 			NoChangeReported:         github.NoChangeReportedAt,
+			CutOff:                   c.CutOffIsEnabled(),
+			CutOffReported:           github.CutOffReportedAt,
 		}
 	}
 }

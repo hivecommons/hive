@@ -7,7 +7,7 @@ Every agent CLI hive drives is baked into the images at a fixed version:
 | Claude Code | `CLAUDE_CODE_VERSION` | npm `@anthropic-ai/claude-code` | npm (no download hash) |
 | Codex | `CODEX_VERSION` | npm `@openai/codex` | npm |
 | Copilot | `COPILOT_VERSION` | npm `@github/copilot` | npm |
-| pi | `PI_VERSION` (hub), `PI_CODING_AGENT_VERSION` (contributor) | npm `@earendil-works/pi-coding-agent` | npm |
+| pi | `PI_VERSION` (hub), `PI_CODING_AGENT_VERSION` (contributor), and the same version in `src/deploy/pi/package.json` with its `package-lock.json` | npm `@earendil-works/pi-coding-agent` | npm, from the committed lockfile: both images run `npm ci` on `src/deploy/pi`, so pi's dependencies are the recorded ones and a new publish upstream cannot change or break a build ([#27712](https://github.com/hivecommons/hive/issues/27712)). `cli-pin-bump.sh bump pi` moves all four together; after a hand edit, run `npm install --package-lock-only --ignore-scripts` in `src/deploy/pi` |
 | Goose | `GOOSE_VERSION`, `GOOSE_SHA256_{AMD64,ARM64}` | GitHub releases `aaif-goose/goose` | SHA-256 per arch |
 | Antigravity (agy) | `AGY_VERSION` + `AGY_BUILD`, `AGY_SHA512_*` (hub); `AGY_VERSION=<ver>-<build>`, `AGY_SHA256_*` (contributor) | Google's updater artifact, as tracked by the Homebrew `antigravity-cli` cask | SHA-512 (hub) / SHA-256 (contributor) per arch |
 | spektacular | `SPEKTACULAR_VERSION` = `0.35.0`, `SPEKTACULAR_SHA256_{AMD64,ARM64}`; must equal `spektacular.PinnedVersion` | GitHub releases `hivecommons/spektacular` | SHA-256 per arch, from the release `checksums.txt` (manual bump for now; not yet in `cli-pin-bump.sh`). See [the spektacular pin](#the-spektacular-pin) |

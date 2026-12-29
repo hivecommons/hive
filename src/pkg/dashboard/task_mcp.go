@@ -165,7 +165,7 @@ func (p dashboardTaskMCPProvider) RelatedWork(_ context.Context, scope taskmcp.S
 	scope, current, candidates := p.relatedWorkSnapshot(scope)
 	window := time.Duration(config.DefaultTaskMCPRelatedWorkRecencyDays) * 24 * time.Hour
 	if cfg := p.config(); cfg != nil {
-		window = time.Duration(cfg.Hub.TaskMCPRelatedWorkRecencyDaysOrDefault()) * 24 * time.Hour
+		window = time.Duration(cfg.HubView().TaskMCPRelatedWorkRecencyDaysOrDefault()) * 24 * time.Hour
 	}
 	data, info := taskmcp.FilterRelatedWork(scope, current, candidates, window, time.Now(), page)
 	return data, info, nil
@@ -315,10 +315,10 @@ func (p dashboardTaskMCPProvider) policyData(snap taskMCPSnapshot) taskmcp.Polic
 	if key == "" && snap.assign.Repo != "" && snap.assign.Number > 0 {
 		key = fmt.Sprintf("%s#%d", snap.assign.Repo, snap.assign.Number)
 	}
-	for _, held := range cfg.Hub.ContributeQueueHold {
+	for _, held := range cfg.HubView().ContributeQueueHold {
 		if held == key {
 			policy.Hold.Held = true
-			policy.Hold.Reason = cfg.Hub.ContributeQueueHoldReasons[key]
+			policy.Hold.Reason = cfg.HubView().ContributeQueueHoldReasons[key]
 			break
 		}
 	}

@@ -98,7 +98,7 @@ func (s *Server) detectDeployment() deploymentInfo {
 			return info
 		}
 	}
-	if cfg != nil && strings.TrimSpace(cfg.Hub.URL) != "" && strings.TrimSpace(cfg.HiveID) != "" && fileExists(kubernetesServiceAccountNamespacePath) {
+	if cfg != nil && strings.TrimSpace(cfg.HubView().URL) != "" && strings.TrimSpace(cfg.HiveID) != "" && fileExists(kubernetesServiceAccountNamespacePath) {
 		info.Runtime = deploymentRuntimeKubernetes
 		info.UpgradeSupported = true
 		info.UpgradeAction = "hub"

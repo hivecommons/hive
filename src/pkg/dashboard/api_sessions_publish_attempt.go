@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/crux"
 )
 
 // Publish attempt receipts (hivecommons/hive#23691). A publish-request keeps
@@ -16,7 +18,7 @@ import (
 // lost response, asks GET /api/sessions/{id}/publish-attempts/{attempt} for
 // that attempt's outcome instead of reporting a failure or posting again.
 //
-// The hive records an attempt once the publish has passed every refusal and
+// The hive records an attempt once the publish has passed its initial checks and
 // holds the session's publish lock, so "unknown" means the hive never started
 // it. Records live in memory: a publish runs inside the hive process, so a
 // restart ends the publish and its record together.
@@ -49,8 +51,10 @@ type sessionPublishAttempt struct {
 	// finished.
 	Publish *sessionPublishResult `json:"publish,omitempty"`
 	// Error is why a partial or failed attempt stopped.
-	Error    string `json:"error,omitempty"`
-	finished time.Time
+	Error string `json:"error,omitempty"`
+	// WorkflowConfirmation lets a caller recover a refused push's file list.
+	WorkflowConfirmation *crux.UserSessionWorkflowConfirmation `json:"workflow_confirmation,omitempty"`
+	finished             time.Time
 }
 
 func validSessionPublishAttemptID(id string) bool {
@@ -89,7 +93,7 @@ func (s *Server) finishSessionPublishAttempt(sessionID, attempt string, res sess
 	a.State = sessionPublishOutcome(res, err)
 	a.Publish = &res
 	if err != nil {
-		_, a.Error = sessionPublishErrorStatus(err)
+		_, a.Error, a.WorkflowConfirmation = sessionPublishErrorStatus(err)
 	}
 	a.finished = time.Now()
 }

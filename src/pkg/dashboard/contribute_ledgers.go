@@ -306,7 +306,7 @@ func (r noWorkVerdictRecord) suppressWindow() time.Duration {
 func (h *ContributeWSHub) configuredAlreadyDoneUnverifiedHold() time.Duration {
 	days := 30
 	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
-		days = h.server.deps.Config.Hub.ContributeAlreadyDoneHoldDaysOrDefault()
+		days = h.server.deps.Config.HubView().ContributeAlreadyDoneHoldDaysOrDefault()
 	}
 	return time.Duration(days) * 24 * time.Hour
 }
@@ -332,6 +332,11 @@ func (h *ContributeWSHub) loadNoWorkVerdicts() {
 		// Drop entries already past their own suppression window so a stale
 		// verdict is never resurrected across a restart.
 		if h.verdictLapsed(rec, time.Now()) {
+			continue
+		}
+		// Booked before the hub told a worker's own failure from a finding
+		// about the issue (hivecommons/hive#27695): it would offer to close.
+		if rec.saysDone() && !rec.WrongBase && !rec.Unmoved && isWorkerFailureReport(rec.Reason) {
 			continue
 		}
 		if h.noWorkVerdicts != nil {
@@ -995,7 +1000,7 @@ func (h *ContributeWSHub) markTaskCompletedVerdictKeySignal(key string, prURL, v
 	if key == "" {
 		return
 	}
-	// The WITH-PR period is operator-tunable (Config.Hub.ContributeCooldownHours,
+	// The WITH-PR period is operator-tunable (Config.HubView().ContributeCooldownHours,
 	// default completedTaskCooldownHours). We still RECORD this even when cooldown
 	// is disabled — isTaskInCooldown short-circuits the gating, so the history is
 	// kept for stats/audit but never excludes the issue. It also caps the no-PR

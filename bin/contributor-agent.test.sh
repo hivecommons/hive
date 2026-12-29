@@ -1710,6 +1710,30 @@ fi
   [[ "$HIVE_REGISTRATION_TOKEN" == registration-test-token && "$HIVE_LITELLM_API_KEY" == model-info-test-key ]]
 )
 
+# #27812: a failed create can print a URL for a PR already on that branch.
+# Only a successful create is evidence, and its output still reaches the CLI.
+(
+  source "$(dirname "$agent_src")/lib/contributor-agent-env.sh"
+  export PATH="$WORK_DIR/stub-bin:$CORE_PATH" TMPDIR="$WORK_DIR" CONTRIBUTOR_MODE=interactive
+  cat >"$WORK_DIR/stub-bin/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' 'https://github.com/acme/app/pull/7'
+exit "${GH_STATUS:-0}"
+STUB
+  chmod +x "$WORK_DIR/stub-bin/gh"
+  contributor_agent_record_prs
+  : >"$HIVE_RELAY_PR_DIR/opened"
+  gh pr view 7 >/dev/null
+  gh pr create --dry-run >/dev/null
+  rc=0
+  GH_STATUS=1 gh pr create --repo acme/app >/dev/null || rc=$?
+  [[ "$rc" == 1 && ! -s "$HIVE_RELAY_PR_DIR/opened" ]]
+  result=$(gh pr create --repo acme/app)
+  [[ "$result" == https://github.com/acme/app/pull/7 && "$(cat "$HIVE_RELAY_PR_DIR/opened")" == "$result" ]]
+  contributor_agent_clear_prs
+  [[ ! -e "$HIVE_RELAY_PR_DIR" ]]
+)
+
 # hivecommons/hive#25110: an operator who set only the relay's LiteLLM key is
 # warned that Claude no longer receives it for inference.
 (

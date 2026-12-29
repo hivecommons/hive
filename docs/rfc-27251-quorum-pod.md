@@ -1,9 +1,9 @@
 # RFC #27251: Run Quorum in its own pod
 
 Status: proposed. Slices 1 (split the supervisor), 2 (no proxy for Quorum
-calls), 3 (admission) and 4 (the pod runner) are implemented; the four
-decisions below are answered on the issue, and slices 5 and 6 remain. The
-decisions belong on
+calls), 3 (admission), 4 (the pod runner) and 5 (config, gate and
+documentation) are implemented; the four decisions below are answered on the
+issue, and slice 6 (a run on a real cluster) remains. The decisions belong on
 [#27251](https://github.com/hivecommons/hive/issues/27251); per the
 [RFC process](../src/docs/rfc-process.md), the issue is where they are made
 and this page is the design record behind them. It checks the proposal against
@@ -61,18 +61,21 @@ open:
 The goal is that nothing an attacker can steer shares a pod with a token that
 can create Jobs. `AgentConfig.SandboxEnabled` and `SandboxRuntime` answer that
 for agents. These also run in the hive pod (found by reading the callers of
-`exec.Command`; slice 5 should repeat that search):
+`exec.Command`; slice 5 repeated the search over the model-CLI paths — the
+dashboard's model-catalog probes carry no untrusted content, and everything
+else is a row below):
 
 | Process | Setting | Recommendation |
 | --- | --- | --- |
 | Agents not on `runtime: job` | `agents.<name>.sandbox` | Refuse pod mode. |
 | User sessions: interactive CLIs with tools | `dashboard.sessions.enabled` (on by default) | Refuse pod mode unless off. |
 | Spektacular hub executor: a CLI working in a checkout | `runs.spektacular.hub_executor.enabled` | Refuse pod mode unless off. |
+| Meeting research agents (`research-1..N`): added to the runtime when meetings are on, never in `agents` | `meetings.research_pool_size` | Do not start them in pod mode. The pool needs a running agent and reads findings from its pane, so they cannot be Jobs yet. |
 | Reviewer and advisor turns through the Claude CLI | `governor.reviewer_backend`, `advisor.backend` | Allow. Launched with no tools. |
 | Meetings model through an agent backend | `meetings.llm` | Allow. Launched with no tools. |
 | Classifier through a CLI | the ioscan classifier | Allow. Launched with no tools. |
 
-The last three read untrusted text, but have no tool to open a file with.
+The last three rows read untrusted text, but have no tool to open a file with.
 Allowing them accepts a bug in those CLIs as a remaining risk, and the
 documentation should say so.
 
@@ -229,6 +232,17 @@ outdated policy returns exactly that for a rule-breaking `hive-quorum-*` Job;
 built the same way, the Quorum probe would pass against it and the failure
 would appear only at the real create.
 
+The review of the admission slice recorded three tightenings, landed before the
+mode is enabled anywhere, each with its own probe: the Jobs policy pins a
+Quorum Job's image to the one the namespace annotation
+`hivecommons.dev/sandbox-job-quorum-image` names (hive's own image, as an exact
+reference or `<repository>@*`, so the pinned command cannot run another
+image's bundle), requires the hardened security context hive's manifest sends
+(`RuntimeDefault` seccomp on pod and container, non-root, read-only root
+filesystem, every capability dropped, no privilege escalation), and admits
+only the fixed list of `QUORUM_*` names hive passes (`quorumPodEnvNames` plus
+the ones hive sets itself), not any `QUORUM_*` name.
+
 ## Open questions, with recommendations
 
 ### 1. Is a long-lived Job the right object?
@@ -376,7 +390,23 @@ on the decisions below.
    have taken effect (`TestClientDropsRequestsWhenQuorumStops`).
 5. **Config, gate and documentation.** `meetings.quorum.mode`, the gate at boot
    and on every write, and the operator guide. The mode becomes reachable only
-   here.
+   here. Done: `meetings.quorum.mode` (child, the default, or pod, with
+   `meetings.quorum.pod` scheduling) turns the pod runner on at boot through
+   `quorumproc.NewWithStart`; the mode is refused, naming the setting at
+   fault, when `listen` or a non-default `binary` is set, when hive is not
+   running on Kubernetes, and — the gate — while any enabled agent (paused
+   agents count; an agent is checked again when it is enabled),
+   `dashboard.sessions.enabled` or `runs.spektacular.hub_executor.enabled`
+   would run a model CLI in the hive pod. The gate runs wherever the whole
+   config is judged (load, reload, the save guard on every `Config.Save`) and
+   per agent on the dashboard's agent-write paths and in the per-agent
+   overlay loader, so a change that would break it is refused with a message
+   naming the setting. The boot cleanup of leftover `hive-quorum-*` Jobs
+   stands down in pod mode (the pod start's takeover owns them), and the mode
+   never falls back to the child process. The operator guide, including the
+   three documented remaining risks (plain HTTP, the per-Job Secret, the
+   tool-less CLI turns), is in `src/docs/meetings.md`, "Quorum in its own
+   pod".
 6. **A cluster run.** Discord join, listen and speak; a hive restart during a
    meeting; a node drain; and a kick Job confirmed unable to take the
    `role: quorum` label.

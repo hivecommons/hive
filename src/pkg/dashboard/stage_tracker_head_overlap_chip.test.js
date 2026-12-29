@@ -25,6 +25,8 @@ const src = [
   "function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\"/g, '&quot;'); }",
   "const NATIVE_QUEUE_SECOND_MS = 1000, NATIVE_QUEUE_MINUTE_S = 60;",
   pick(/const STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD = '[^']*';/, 'STAGE_TRACKER_HEAD_OVERLAP_CHIP_LEAD'),
+  pick(/const STAGE_TRACKER_OVERLAP_TITLE = '[^']*';/, 'STAGE_TRACKER_OVERLAP_TITLE'),
+  pick(/const STAGE_TRACKER_OVERLAP_MERGED = '[^']*';/, 'STAGE_TRACKER_OVERLAP_MERGED'),
   fn('stageTrackerTrain'),
   fn('stageTrackerOverlap'),
   fn('stageTrackerOrdinal'),
@@ -107,10 +109,10 @@ test('the rail draws the trains, their members and the merged comparison', () =>
       { repo: 'acme/other', compared: 3, pending: 0, trains: [] },
     ] } };
   const out = api.rail(data, nowMs, '');
-  assert.match(out, /Early merge trains/);
+  assert.match(out, /PR overlap report/);
   assert.match(out, /1 train · 3 PRs overlap/);
   assert.match(out, /1 consolidation candidate/);
-  assert.match(out, /5 merged from a train/);
+  assert.match(out, /5 merged with overlapping PRs/);
   // Members in merge order, the first linked to its row's PR. The rail's
   // member link opens externally like every other PR link on the board
   // (target="_blank" rel="noopener", tracker-native-queue.js).
@@ -124,7 +126,7 @@ test('the rail draws the trains, their members and the merged comparison', () =>
   // The consolidation signal, and the merged comparison behind the buzzsaw
   // numbers the trains exist to cut.
   assert.match(out, /consolidation candidate: same issue #45 · same author kind hive · 62% of files shared \(5 of 8\) · 2 of 3 pairs change the same lines/);
-  assert.match(out, /merged from a train: 5 PRs · 2\.4 heads\/PR · 7 sibling rebases · 41m first head→merge — solo: 9 PRs · 1\.2 heads\/PR · 18m first head→merge/);
+  assert.match(out, /merged with overlapping PRs: 5 PRs · 2\.4 heads\/PR · 7 sibling rebases · 41m first head→merge — solo: 9 PRs · 1\.2 heads\/PR · 18m first head→merge/);
   assert.match(out, /acme\/widget · 2 heads not compared yet/);
 });
 
@@ -142,7 +144,7 @@ test('the rail hides without trains and follows the repo filter', () => {
 test('the outcomes line drops empty halves and keeps one decimal', () => {
   assert.strictEqual(api.trainsNum(2.44), '2.4');
   assert.strictEqual(api.trainsNum(undefined), '0');
-  assert.strictEqual(api.outcomes({ merged_in_train: { merged: 1, heads_per_pr: 1, minutes_first_head_to_merge: 5 } }), 'merged from a train: 1 PR · 1 heads/PR · 5m first head→merge');
+  assert.strictEqual(api.outcomes({ merged_in_train: { merged: 1, heads_per_pr: 1, minutes_first_head_to_merge: 5 } }), 'merged with overlapping PRs: 1 PR · 1 heads/PR · 5m first head→merge');
   assert.strictEqual(api.outcomes({ merged_solo: { merged: 2, heads_per_pr: 1.5, minutes_first_head_to_merge: 9 } }), 'solo: 2 PRs · 1.5 heads/PR · 9m first head→merge');
   assert.strictEqual(api.outcomes({}), '');
 });

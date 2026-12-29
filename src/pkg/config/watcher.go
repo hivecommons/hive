@@ -227,9 +227,39 @@ func (w *Watcher) ownWritesOnly() bool {
 }
 
 func (w *Watcher) reload() {
+	cfg, ok := w.loadForReload()
+	if !ok {
+		return
+	}
+	w.logger.Info("config reloaded from file", "path", w.path)
+	w.onChange(cfg)
+}
+
+// loadForReload decides whether the files hold someone else's edit and, if
+// so, loads them. It runs under the save lock.
+//
+// A save writes three files one after the other (the overlay, the config
+// file, the runtime copy) and on a slow volume that takes seconds, longer
+// than the debounce. Reading in the middle found the config file still
+// holding the previous save while the record of "what this process last
+// wrote" already named the new one, so this process's own half-finished save
+// was taken for someone else's edit and the previous values were loaded as a
+// reload. Parked until the governor's next safe point, that stale reload was
+// later applied over every setting saved in between and written back to
+// disk: a saved setting silently went back to an older value minutes later
+// (hivecommons/hive#27780).
+//
+// The save lock is held for the whole of a save, so taking it here waits for
+// a save in progress to finish; the files then hold this process's own
+// complete save and the reload is skipped. It stays held across the load, so
+// the files are read as one save left them. It is released before onChange,
+// which may itself save.
+func (w *Watcher) loadForReload() (*Config, bool) {
+	saveMu.Lock()
+	defer saveMu.Unlock()
 	if w.ownWritesOnly() {
 		w.logger.Debug("config reload skipped: the files hold this process's own last save", "path", w.path)
-		return
+		return nil, false
 	}
 
 	// Load the seed AND re-apply the dashboard overlay, mirroring the
@@ -241,9 +271,7 @@ func (w *Watcher) reload() {
 	cfg, err := LoadWithDashboardOverlay(w.path)
 	if err != nil {
 		w.logger.Warn("config reload failed", "path", w.path, "error", err)
-		return
+		return nil, false
 	}
-
-	w.logger.Info("config reloaded from file", "path", w.path)
-	w.onChange(cfg)
+	return cfg, true
 }

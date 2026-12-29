@@ -147,6 +147,15 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 	}
 	mergerRole := config.RoleAtLeast(r.Header.Get("X-Hive-Role"), config.RoleMerger) &&
 		(!isOwnerRole(r.Header.Get("X-Hive-Role")) || r.Header.Get(ownerRoleVerifiedHeader) == "true")
+	// The row and this dialog are built from one answer (hivecommons/hive#27736):
+	// where the one rule says nobody is asked about the item, there is
+	// nothing for the hive to decide, and the dialog says what the hive is
+	// doing instead of proposing a decision of its own.
+	if plan := s.delegatedPlanFromOutcome(repoFull, number, itemType); plan != nil {
+		out := plan.plain()
+		jsonResponse(w, &out)
+		return
+	}
 	// The gather must outlive a request whose budget runs out, so it never
 	// hangs off the request's own context.
 	ctx := context.WithoutCancel(r.Context())
@@ -166,16 +175,33 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 	plan, ok := s.delegatedJobs.plans.getFor(key, board, start)
 	if !ok {
 		cache = delegatedPlanCacheMiss
+		// The item's last gather failed after the request that started it
+		// had already been answered "still reading": its reason reaches
+		// this ask here, instead of a fresh gather silently repeating the
+		// same failed reads (hivecommons/hive#27823).
+		if rec, standing := s.delegatedJobs.plans.failure(repoFull, number, time.Now()); standing {
+			failure := delegatedPlanFailureFor(rec.err, repoFull, number, rec.attempts, time.Since(rec.at), s.publicHiveName())
+			if delegatedPlanBoardStandsIn(rec.err) && s.serveDelegatedPlanFromBoard(ctx, w, r, repoFull, number, itemType, mergerRole, body, delegatedPlanBoardCause(rec.err, failure), start) {
+				return
+			}
+			w.Header().Add("Server-Timing", delegatedPlanServerTiming(delegatedPlanCacheRemembered, time.Since(start)))
+			writeDelegatedPlanFailure(w, failure)
+			return
+		}
 		epoch := s.delegatedJobs.plans.epoch(repoFull, number)
 		flight, joined := s.delegatedJobs.plans.flight(key, func() (*delegatedDecisionPlan, int, error) {
 			gctx, cancel := context.WithTimeout(ctx, delegatedPlanGatherTimeout)
 			defer cancel()
+			gatherStart := time.Now()
 			plan, attempts, err := s.planDelegatedDecisionWithRetry(gctx, repoFull, number, itemType, mergerRole, body)
 			// A plan that left a signal unread is good for this answer only:
 			// the next request reads it again. So is one a decision
 			// overtook while it was being read.
 			if err == nil && len(plan.unread) == 0 {
 				s.delegatedJobs.plans.keep(repoFull, number, epoch, key, board, plan, time.Now())
+			}
+			if err != nil {
+				s.recordDelegatedPlanGatherFailure(repoFull, number, itemType, err, attempts, time.Since(gatherStart))
 			}
 			return plan, attempts, err
 		})
@@ -207,14 +233,9 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 			return
 		}
 		if err := flight.err; err != nil {
+			// The gather already recorded and logged this failure
+			// (recordDelegatedPlanGatherFailure) before flight.done closed.
 			failure := delegatedPlanFailureFor(err, repoFull, number, flight.attempts, time.Since(start), s.publicHiveName())
-			if s.logger != nil && failure.Reason == delegatedPlanReasonNotOpen {
-				// A row older than its merge is an expected answer, not a
-				// fault: Info keeps it out of the runtime self-report.
-				s.logger.Info("decide-delegated plan: item is not open", "repo", repoFull, "number", number, "type", itemType, "status", failure.status, "duration_ms", time.Since(start).Milliseconds())
-			} else if s.logger != nil {
-				s.logger.Warn("decide-delegated plan failed", "repo", repoFull, "number", number, "type", itemType, "reason", failure.Reason, "attempts", flight.attempts, "retryable", failure.Retryable, "status", failure.status, "duration_ms", time.Since(start).Milliseconds(), "error", err)
-			}
 			if delegatedPlanBoardStandsIn(err) && s.serveDelegatedPlanFromBoard(ctx, w, r, repoFull, number, itemType, mergerRole, body, delegatedPlanBoardCause(err, failure), start) {
 				return
 			}
@@ -234,7 +255,7 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 	// pointer. The projection has its own, much shorter cache
 	// (delegatedActorsCacheTTL) because it must reflect a review that landed
 	// seconds ago, yet the prefetch and the click that follows share it.
-	out := *plan
+	out := plan.plain()
 	out.Clankers = s.delegatedActorsCached(repoFull, number, time.Now())
 	jsonResponse(w, &out)
 }
@@ -246,11 +267,13 @@ const (
 	// delegatedPlanCacheMax caps the entries kept; the oldest goes first.
 	delegatedPlanCacheMax = 256
 	// The Server-Timing descriptions: the cache answered, this request ran
-	// the gather, it joined one already running, or its budget ran out.
-	delegatedPlanCacheHit  = "hit"
-	delegatedPlanCacheMiss = "miss"
-	delegatedPlanCacheJoin = "join"
-	delegatedPlanCacheSlow = "slow"
+	// the gather, it joined one already running, its budget ran out, or the
+	// item's last gather failed and the failure answered.
+	delegatedPlanCacheHit        = "hit"
+	delegatedPlanCacheMiss       = "miss"
+	delegatedPlanCacheJoin       = "join"
+	delegatedPlanCacheSlow       = "slow"
+	delegatedPlanCacheRemembered = "remembered"
 	// delegatedPlanCacheBoard: the live read was refused or too slow and the
 	// board answered (serveDelegatedPlanFromBoard).
 	delegatedPlanCacheBoard = "board"
@@ -310,6 +333,40 @@ func (s *Server) planDelegatedDecisionWithRetry(ctx context.Context, repoFull st
 		}
 		backoff *= 2
 	}
+}
+
+// recordDelegatedPlanGatherFailure keeps and logs the terminal failure of a
+// preview gather. The gather runs detached from the request that started it,
+// so when it fails after that request's preview budget ran out nobody sees
+// the failure: the request was already answered "still reading", nothing
+// logs the outcome, and the next ask silently repeats the same failed reads
+// — the item then reads as eternally slow while its reads in fact fail
+// (hivecommons/hive#27823). The record answers later asks with the reason
+// while it stands: for the quota refusal's own named wait when GitHub
+// refused for quota, else delegatedPlanFailureMemory.
+func (s *Server) recordDelegatedPlanGatherFailure(repoFull string, number int, itemType string, err error, attempts int, gathered time.Duration) {
+	failure := delegatedPlanFailureFor(err, repoFull, number, attempts, 0, s.publicHiveName())
+	stands := delegatedPlanFailureMemory
+	if failure.retryAfter > stands {
+		// A quota refusal lifts in minutes, not in the record's window: the
+		// asks that arrive before it lifts are answered with the wait
+		// instead of a gather that cannot read anything either.
+		stands = failure.retryAfter
+	}
+	s.delegatedJobs.plans.recordFailure(repoFull, number, err, attempts, stands, time.Now())
+	if s.logger == nil {
+		return
+	}
+	attrs := []any{"repo", repoFull, "number", number, "type", itemType, "reason", failure.Reason,
+		"attempts", attempts, "retryable", failure.Retryable, "status", failure.status,
+		"gather_ms", gathered.Milliseconds(), "error", err}
+	if failure.Reason == delegatedPlanReasonNotOpen {
+		// A row older than its merge is an expected answer, not a fault:
+		// Info keeps it out of the runtime self-report.
+		s.logger.Info("decide-delegated plan: item is not open", attrs...)
+		return
+	}
+	s.logger.Warn("decide-delegated plan failed", attrs...)
 }
 
 // delegatedItemNotOpenError is gatherDelegatedInput's answer for an item

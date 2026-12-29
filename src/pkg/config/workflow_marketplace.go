@@ -46,5 +46,5 @@ func (c *Config) MarketplaceURL() string {
 	if u := strings.TrimSpace(c.Workflow.Marketplace.URL); u != "" {
 		return strings.TrimRight(u, "/")
 	}
-	return strings.TrimRight(strings.TrimSpace(c.Hub.URL), "/")
+	return strings.TrimRight(strings.TrimSpace(c.HubView().URL), "/")
 }

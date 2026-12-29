@@ -187,6 +187,9 @@
     function initHamReloadPlace() {
       // A kiosk is a broadcast surface that nobody scrolls.
       if (window.HIVE_KIOSK) return;
+      // Fixed-size sections: the page has its height from the first paint and
+      // the monitor scrolls in its own box; page-place.js owns the place.
+      if (typeof sectionSizeOn === 'function' && sectionSizeOn()) return;
       let text = '';
       try { text = sessionStorage.getItem(HAM_RELOAD_PLACE_KEY) || ''; } catch (e) { /* storage denied */ }
       _hamReloadPlace = hamReloadPlaceParse(text, window.location.href);

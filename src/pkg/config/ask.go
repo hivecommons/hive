@@ -223,7 +223,7 @@ func (c *Config) AskHostedDefault() bool {
 	if c == nil {
 		return false
 	}
-	return IsHostedHiveType(c.Hub.HiveType) && strings.TrimSpace(c.Hub.URL) != "" && strings.TrimSpace(c.HiveID) != ""
+	return IsHostedHiveType(c.HubView().HiveType) && strings.TrimSpace(c.HubView().URL) != "" && strings.TrimSpace(c.HiveID) != ""
 }
 
 // IsHostedHiveType reports whether hub.hive_type names a hosted hive.

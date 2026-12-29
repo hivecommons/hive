@@ -3,9 +3,11 @@ package config
 import (
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"sync"
+	"testing"
 )
 
 // Config file content tracking (hivecommons/hive#19561).
@@ -147,4 +149,61 @@ func (c *Config) refuseSaveIfChangedLocked() error {
 	}
 	notifyExternalChange(path)
 	return ErrConfigChangedOnDisk
+}
+
+// ErrSaveNotDurable is returned by VerifyPersisted when the file the next
+// boot reads does not hold what this process last saved.
+var ErrSaveNotDurable = errors.New("the saved config is not in the file the hive starts from")
+
+// VerifyPersisted re-reads the file the next boot starts from
+// (PersistedConfigPath) and reports an error unless it holds exactly what
+// this process last wrote there. Save reports success when the config path
+// was written even if the write of the boot source failed, and on a shared
+// volume another instance can replace the file right after a save; a caller
+// that tells a person "saved" calls this first (hivecommons/hive#27678).
+//
+// It takes the save lock, so it never observes a save half way through.
+func (c *Config) VerifyPersisted() error {
+	if c == nil || c.SourcePath == "" {
+		return nil
+	}
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	path := PersistedConfigPath(c.SourcePath)
+	if testing.Testing() && (path == defaultRuntimeConfigFile || path == RuntimeConfigFileLegacy) {
+		// A test binary never writes the live PVC files
+		// (guardLivePVCPathUnderTest), so on a host that has them the
+		// config path is the only file a test save reaches.
+		path = ResolvedConfigPath(c.SourcePath)
+	}
+	sum, ok := sumFile(path)
+	if !ok {
+		return fmt.Errorf("%w: %s cannot be read back", ErrSaveNotDurable, path)
+	}
+	if !writtenByThisProcess(ResolvedConfigPath(path), sum) {
+		return fmt.Errorf("%w: %s holds other content", ErrSaveNotDurable, path)
+	}
+	return nil
+}
+
+// SupersededByOwnSave reports whether a layer file this Config was loaded
+// from now holds content this process saved later. Such a Config is a
+// snapshot from before that save: applying it as a reload would put back
+// what the save replaced (hivecommons/hive#27780).
+func (c *Config) SupersededByOwnSave() bool {
+	if c == nil {
+		return false
+	}
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	if c.disk == nil {
+		return false
+	}
+	for p, recorded := range c.disk.sums {
+		cur, ok := sumFile(p)
+		if ok && cur != recorded && writtenByThisProcess(p, cur) {
+			return true
+		}
+	}
+	return false
 }

@@ -144,6 +144,11 @@ func (s *Server) CreateJamSession(opts JamSessionOptions) (*JamSession, error) {
 	rec := sessionRecord{ID: id, Name: opts.Name, Group: jamSessionGroup, Vendor: vendor.ID, Creator: opts.Creator,
 		CreatedAt: now, LastActivity: now, Status: sessionStatusPreparing, UIDSlot: st.freeSlot(), Shared: true,
 		WorkspaceRepo: repo, Workspace: rt.SessionWorkspaceDir(id, repo), Message: s.sessionPreparingMessage(rt, repo, vendor.Label)}
+	// A jam session is shared, so it is never an owner's alone.
+	if err := st.clones.add(repo, id, false, sessionCloneAbsent(rt, repo)); err != nil {
+		s.sessionsMu.Unlock()
+		return nil, fmt.Errorf("could not save the session: %w", err)
+	}
 	s.setSessionStartInFlightLocked(id, true)
 	if err := st.put(rec); err != nil {
 		s.sessionsMu.Unlock()

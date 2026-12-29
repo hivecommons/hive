@@ -136,7 +136,7 @@ func TestStageDriversShareStageOptions(t *testing.T) {
 		t.Error("governorAutoMergeOptions does not call applyStageDriverOptions(&opts, ...): the governor's stage pass would drift from the engine loop's")
 	}
 	// The fields the bug was about.
-	for _, want := range []string{"FixDispatchStatus", "RebaseEpisode", "RebaseResolver"} {
+	for _, want := range []string{"FixDispatchStatus", "RebaseEpisode", "RebaseResolver", "DecisionGate"} {
 		if !helper[want] {
 			t.Errorf("applyStageDriverOptions does not set %s", want)
 		}

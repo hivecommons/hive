@@ -747,3 +747,63 @@ func TestPullRequestDirectionReachesHiveFixer(t *testing.T) {
 		t.Fatal("missing PR: no fixer")
 	}
 }
+
+// A direction the hive records with nobody asking names the hive as the one
+// that decided and mentions nobody: its actor is the hive's ID, not a login.
+// The reply still carries the head marker every recorded direction carries.
+func TestRecordOperatorPullRequestDecisionUnattended(t *testing.T) {
+	c, rec := newUnparkPRClient(t, []unparkWireIssue{hiveParkedPR()}, nil)
+	store := review.NewHumanChangeRequests("")
+	const hiveID = "h1"
+	event, err := c.RecordOperatorPullRequestDecisionWith(context.Background(), "org/repo", liveDecisionPR, hiveID, liveDecisionText, store,
+		PullRequestDecisionOptions{Delegated: true, Unattended: true})
+	if err != nil {
+		t.Fatalf("decision: %v", err)
+	}
+	if got, ok := store.For("org/repo", liveDecisionPR, liveDecisionHead); !ok || got.Actor != hiveID || !got.Delegated || got.IsApproval() {
+		t.Fatalf("stored request = %+v ok=%v, want the hive's delegated change request", got, ok)
+	}
+	posted := strings.Join(rec.posted[liveDecisionPR], "\n")
+	if !strings.Contains(posted, "Direction recorded by the hive for") || !strings.Contains(posted, "Nobody was asked") {
+		t.Fatalf("reply = %q, want the hive named as the one that decided", posted)
+	}
+	if strings.Contains(posted, "@"+hiveID) || strings.Contains(posted, "recorded by @") || strings.Contains(posted, "from the hive dashboard") {
+		t.Fatalf("reply mentions somebody or names the dashboard: %q", posted)
+	}
+	if mode, ok := parsePRDecisionHeadMarker(posted, liveDecisionHead); !ok || mode != prDecisionChangesRequested || event.Mode != string(prDecisionChangesRequested) {
+		t.Fatalf("head marker = %q, %v; event mode = %q, want changes_requested on the live head", mode, ok, event.Mode)
+	}
+}
+
+// An approval is always a person's: a text that reads as one is never
+// recorded on the path nobody asked for, and nothing is posted.
+func TestRecordOperatorPullRequestDecisionUnattendedNeverApproves(t *testing.T) {
+	c, rec := newUnparkPRClient(t, []unparkWireIssue{hiveParkedPR()}, nil)
+	store := review.NewHumanChangeRequests("")
+	for _, text := range []string{"approve", "lgtm, merge it", "yes"} {
+		if _, err := c.RecordOperatorPullRequestDecisionWith(context.Background(), "org/repo", liveDecisionPR, "h1", text, store,
+			PullRequestDecisionOptions{Delegated: true, Unattended: true}); !errors.Is(err, ErrUnattendedApproval) {
+			t.Fatalf("%q: err = %v, want ErrUnattendedApproval", text, err)
+		}
+	}
+	if review.HumanApprovalFor(store, "org/repo", liveDecisionPR, liveDecisionHead) != nil || len(rec.posted[liveDecisionPR]) != 0 {
+		t.Fatalf("an approval was recorded or a reply posted: %v", rec.posted[liveDecisionPR])
+	}
+}
+
+// The reply for a contributor's pull request names the contributor without a
+// mention: the nudge tells them, not this reply.
+func TestRenderPRDecisionUnattendedReply(t *testing.T) {
+	for name, reply := range map[string]string{
+		"the hive's own":   renderPRDecisionUnattendedReply(liveDecisionHead, "", "make CI green", true, false),
+		"a contributor's":  renderPRDecisionUnattendedReply(liveDecisionHead, "@sam", "make CI green", false, false),
+		"adopted in place": renderPRDecisionUnattendedReply(liveDecisionHead, "sam", "make CI green", false, true),
+	} {
+		if strings.Contains(reply, "@") {
+			t.Errorf("%s: reply mentions somebody: %q", name, reply)
+		}
+		if !strings.Contains(reply, "> make CI green") || !strings.Contains(reply, prDecisionHeadMarker) {
+			t.Errorf("%s: reply lacks the instruction or the head marker: %q", name, reply)
+		}
+	}
+}

@@ -1,0 +1,1 @@
+- When a session publish would push workflow changes with GitHub's Workflows permission, Hive shows the owner the affected files and asks for confirmation before a run can start on the session branch ([#27675](https://github.com/hivecommons/hive/issues/27675)).

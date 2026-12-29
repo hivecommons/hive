@@ -29,6 +29,10 @@ import (
 func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Store, now time.Time) StageTrackerResponse {
 	overrides := s.stageDwellOverrides()
 	resp := StageTrackerResponse{GeneratedAt: now, Stages: stageTrackerStages(overrides), Items: []StageTrackerItem{}}
+	// When each fact was observed, and how old each kind may be
+	// (stage_tracker_freshness.go): the rows are marked from it once
+	// resolved.
+	resp.freshness = s.stageTrackerFreshnessOf(status, now)
 	if s.deps != nil && s.deps.StageEngineStatus != nil {
 		st := s.deps.StageEngineStatus()
 		resp.Engine = &st
@@ -165,6 +169,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			if total, unsigned, ok := rec.DCOFor(it.Head); ok {
 				it.DCOTotal, it.DCOUnsigned = total, unsigned
 			}
+			it.hiveSignedCommits, _, _ = rec.DCOHiveCommitsFor(it.Head)
 			it.FirstCommitAt = timePtr(rec.FirstCommitAt)
 			it.lastPushAt, it.lastProgressAt = rec.LastHeadChange(), rec.LastActivityAt
 		}
@@ -576,6 +581,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
 		it.ciUnsettled = it.Head != "" && pr.CIChecksRunning
 		it.ciGreen = it.Head != "" && !it.ciRed && !pr.CIChecksRunning && strings.EqualFold(pr.CIStatus, "success")
+		it.CIFailingSignatures = stageTrackerFailingSignatures(pr)
 		it.baseConflict = prConflictsWithBase(pr)
 		it.ConflictsWithBase = it.baseConflict
 		it.hiveAuthored = pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author))
@@ -597,6 +603,17 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ChangesAddressedBy = stageTrackerChangesAddressedBy(pr)
 		it.ChangesRequestedBy = stageTrackerChangesRequestedBy(pr)
 		it.changesRequestedOnOlderCommit = prChangeRequestOnOlderCommit(pr)
+		if pr.Protection != nil && len(pr.Protection.HumanChangeRequestHeads) != 0 {
+			// One current or unknown review still belongs to the author,
+			// even if a different reviewer asked for changes before the push.
+			it.changesRequestedOnOlderCommit = pr.HeadSHA != "" && !slices.ContainsFunc(pr.Protection.HumanChangeRequestHeads, func(head string) bool {
+				return head == "" || strings.EqualFold(head, pr.HeadSHA)
+			})
+		}
+		if pr.HasOlderChangeRequest() && cfg != nil && s.deps.GHClient != nil && !it.hiveAuthored {
+			role, ok := cfg.Dashboard.AuthorizedRole(pr.Author)
+			it.authorTrusted = ok && config.RoleAtLeast(role, config.RoleMerger) && s.deps.GHClient.KnownReviewRepoWriter(qualifyRepo(repoName), pr.Author)
+		}
 		// A stage/* label is written by the hive, but a hand-applied or
 		// stale one must not cross kinds either: only PR stages survive.
 		liveLabels, rebaseStale := stageTrackerLiveLabels(pr)
@@ -694,6 +711,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		activityPR.CIActivity = github.HeadCIActivity(activityPR.Repo, pr.HeadSHA, pr.CIActivity)
 		s.stageTrackerRelistStaleCI(activityPR, now)
 		it.CIActivity = stageTrackerCIActivity(activityPR, now)
+		stageTrackerSetMergeKinds(&it, pr, activityPR.CIActivity, liveLabels, status.HiveID, rec)
 		var bundle *evidence.Bundle
 		if evidenceVerifier != nil && pr.HeadSHA != "" {
 			bundle, _ = github.LoadVerifiedReviewEvidence(github.ReviewEvidencePath("", activityPR.Repo, pr.Number, pr.HeadSHA), *evidenceVerifier)
@@ -711,7 +729,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// approval-kind, decision-source filter the ownership pass does, so
 		// a changes_requested directive never clears the ask.
 		_, it.reviewAnswered = recordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
-		it.reviewRefusedChecks, it.personReview, it.reviewByPerson = pr.FailingGatingChecks(), stageTrackerPersonReview(pr), !reviewerLane
+		it.reviewRefusedChecks, it.personReview, it.reviewByPerson = pr.ReviewBlockingChecks(), stageTrackerPersonReview(pr), !reviewerLane
+		if currentAggregate != nil && currentAggregate.HeadSHA == pr.HeadSHA && currentAggregate.BodyDigest == pr.BodyDigest {
+			it.RequestedChanges = currentAggregate.RequestedChanges
+		}
 		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
 		stageTrackerReviewPresenceState(it.ReviewActivity, status, activityPR.Repo, pr.Number, now)
@@ -775,9 +796,15 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerMergeTrainStallWarnings(&s.mergeTrains, resp.Items, now)
 	stageTrackerLineageFillAuthors(resp.Items)
 	s.applyOperatorActions(resp.Items, now)
+	s.applyAutoActions(resp.Items)
+	s.applyActionHistory(resp.Items)
 	// A row the operator just closed from the dashboard leaves at once,
 	// before GitHub's list catches up (hivecommons/hive#15436).
 	resp.Items = stageTrackerDropOperatorClosed(resp.Items, now, operatorActionClosedGrace())
+	// So does one the merged ledger knows is merged (hivecommons/hive#27710).
+	// Here, before anything is counted or linked, so no header count, waiting
+	// list or issue row keeps a trace of it.
+	s.stageTrackerDropClosedRows(&resp)
 	resp.OpenIssues, resp.OpenPRs = stageTrackerOpenCounts(resp.Items)
 	s.applyDecidedProjection(resp.Items, now)
 	applyRebaseAttempts(resp.Items, now)
@@ -865,8 +892,15 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		return ""
 	})
+	resp.MergeTrainModes = s.stageTrackerMergeTrainModes(resp.Items)
+	stageTrackerAttachTrainHistory(resp.MergeTrainModes, resp.BasePreparation, resp.Merged24h, now)
+	stageTrackerAttachTrainOverlap(resp.MergeTrainModes, resp.BasePreparation, resp.Items, s.trainSharedFilesSource(), qualifyRepo)
 	unclaimedPRs := s.stageTrackerLinkUnclaimedPRs(resp.Items, qualifyRepo)
 	stageTrackerResolveLinkedPRs(resp.Items, func(repo string, number int) bool {
+		if resp.droppedClosed[stageTrackerItemKey(repo, number)] {
+			// The snapshot still lists it as open; the ledger knows better.
+			return false
+		}
 		return prOpen(repo, number) || unclaimedPRs[repo+"#"+strconv.Itoa(number)]
 	})
 	// The 2026-12-20 role-work incident: an issue the ONE admission ladder

@@ -272,10 +272,10 @@ func (c *Config) ExternalVerdictGrantedRunners(login string) int {
 	if c == nil {
 		return 0
 	}
-	if allowed, _ := c.Hub.ClankerAgentAllowed(login, ExternalVerdictRoleReviewer); !allowed {
+	if allowed, _ := c.HubView().ClankerAgentAllowed(login, ExternalVerdictRoleReviewer); !allowed {
 		return 0
 	}
-	return c.Hub.ClankerAgentGrantMaxRunners(login, ExternalVerdictRoleReviewer)
+	return c.HubView().ClankerAgentGrantMaxRunners(login, ExternalVerdictRoleReviewer)
 }
 
 // ExternalVerdictReviewerLimitPerHour is the reviewer limit login is held to:

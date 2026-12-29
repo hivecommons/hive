@@ -54,26 +54,32 @@ else
   printf '%s\n' "$output" | sed 's/^/      | /'
 fi
 
-if printf '%s\n' "$output" | grep -qF "alpha                    app/token  4500/5000"; then
+# The checks below grep this FILE, never a `printf | grep -q` pipe: grep -q
+# closes the pipe on first match and the writing printf takes SIGPIPE, which
+# under `set -o pipefail` made a matching check spuriously fail (as in #3774).
+report="${tmp}/report.txt"
+printf '%s\n' "$output" > "$report"
+
+if grep -qF "alpha                    app/token  4500/5000" "$report"; then
   note_ok "app/token identity and core budget are rendered"
 else
   note_fail "expected alpha app/token core row"
   printf '%s\n' "$output" | sed 's/^/      | /'
 fi
 
-if printf '%s\n' "$output" | grep -qF "beta                     anonymous  42/60"; then
+if grep -qF "beta                     anonymous  42/60" "$report"; then
   note_ok "anonymous identity is rendered for a 60/hr core limit"
 else
   note_fail "expected beta anonymous core row"
 fi
 
-if printf '%s\n' "$output" | grep -qF "total charged/hr: 16"; then
+if grep -qF "total charged/hr: 16" "$report"; then
   note_ok "fleet total charged/hr is summed from top consumers"
 else
   note_fail "expected total charged/hr: 16"
 fi
 
-if printf '%s\n' "$output" | grep -qF "      12       15            0 hive GET /repos/{owner}/{repo}/pulls/{number}"; then
+if grep -qF "      12       15            0 hive GET /repos/{owner}/{repo}/pulls/{number}" "$report"; then
   note_ok "fleet top consumers aggregate caller+method+endpoint across hives"
 else
   note_fail "expected aggregate /pulls/{number} top-consumer row"

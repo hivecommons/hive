@@ -1794,9 +1794,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 -----------------------------------------------------------------------------
 
 Package:  github.com/google/jsonschema-go/jsonschema
-Version:  v0.4.3
+Version:  v0.4.4
 License:  MIT
-Source:   https://github.com/google/jsonschema-go/blob/v0.4.3/LICENSE
+Source:   https://github.com/google/jsonschema-go/blob/v0.4.4/LICENSE
 
 MIT License
 
@@ -2164,9 +2164,9 @@ Source:   https://github.com/hivecommons/colony/blob/v0.4.0/LICENSE
 -----------------------------------------------------------------------------
 
 Package:  github.com/hivecommons/crux
-Version:  v0.6.1-0.20261228214754-35a9af2883ba
+Version:  v0.6.1-0.20261229025917-9fa1c4bf3011
 License:  Apache-2.0
-Source:   https://github.com/hivecommons/crux/blob/35a9af2883ba/LICENSE
+Source:   https://github.com/hivecommons/crux/blob/9fa1c4bf3011/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004

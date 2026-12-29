@@ -63,8 +63,16 @@ type ClaimsConfig struct {
 	// the claim's ClaimedAt, which a renewal does not move, so pinging
 	// cannot reset it; a comment or commit by the holder on the issue
 	// restarts it and a pull request lifts the rule for good.
+	// A hive agent's claim and a person's claim have the same window; for a
+	// person's see pkg/dashboard/claims_person_quiet.go.
 	// 0 → DefaultClaimNoEvidenceRelease (30m); negative turns the rule off.
 	NoEvidenceReleaseS int `yaml:"no_evidence_release_s,omitempty" json:"no_evidence_release_s,omitempty"`
+	// QuietAfterFraction is the part of the no_evidence_release_s window a
+	// worker's claim may show nothing before its row reads "Claimed · quiet"
+	// instead of "Claimed · starting" (hivecommons/hive#27807). Display only:
+	// it releases nothing. Unset, or outside 0 to 1, uses
+	// DefaultClaimQuietAfterFraction (one third).
+	QuietAfterFraction float64 `yaml:"quiet_after_fraction,omitempty" json:"quiet_after_fraction,omitempty"`
 	// Comment posts claim / takeover / release comments on the GitHub issue.
 	// Nil defaults to on when claims are enabled.
 	Comment *bool `yaml:"comment,omitempty" json:"comment,omitempty"`
@@ -167,6 +175,24 @@ func (c ClaimsConfig) EffectiveNoEvidenceRelease() time.Duration {
 		return DefaultClaimNoEvidenceRelease
 	}
 	return time.Duration(c.NoEvidenceReleaseS) * time.Second
+}
+
+// DefaultClaimQuietAfterFraction is the quiet_after_fraction default.
+const DefaultClaimQuietAfterFraction = 1.0 / 3
+
+// EffectiveQuietAfter is how long a worker's claim may show nothing before its
+// row says "quiet". With the no-evidence rule off it is measured against that
+// rule's default window: a silent claim is still a silent claim.
+func (c ClaimsConfig) EffectiveQuietAfter() time.Duration {
+	window := c.EffectiveNoEvidenceRelease()
+	if window <= 0 {
+		window = DefaultClaimNoEvidenceRelease
+	}
+	fraction := c.QuietAfterFraction
+	if !(fraction > 0 && fraction <= 1) {
+		fraction = DefaultClaimQuietAfterFraction
+	}
+	return time.Duration(float64(window) * fraction)
 }
 
 // EffectiveContributorGrace returns contributor_grace_s with the default

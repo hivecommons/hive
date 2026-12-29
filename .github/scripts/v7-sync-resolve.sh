@@ -63,7 +63,8 @@
 # silently. A .go file v7 edited beyond the import rewrite is that same
 # silent-loss class (reset-to-v6 drops it without a diff to see), so an
 # up-front guard proves v7's Go divergence from the merge base is the import
-# rewrite plus the V7_KEEP adaptations and nothing else.
+# rewrite, the V7_KEEP adaptations and the exact reviewed stopgaps in
+# V7_SUPERSEDED (which v6 replaces), and nothing else.
 #
 # Deliberately NOT resolved here: a conflict whose incoming file needs a new
 # dependency only v6 has (go.mod/go.sum are edited but not tidied), and the
@@ -102,9 +103,28 @@ V7_KEEP=(
   src/pkg/github/cross_repo_verified_close_test.go
   src/pkg/hivectl/relay_intake.go
   src/pkg/hivectl/relay_permit.go
+  src/pkg/hub/sandbox_policy_crux_copy_test.go
   src/pkg/policies/policy_tools_exist_test.go
   src/pkg/prosefilter/outbound_sites_test.go
   src/scripts/check-prometheusrule.sh
+)
+
+# Stopgap Go edits on v7 that v6 already supersedes, as PATH@BLOB. The merge
+# takes v6's side of these files; V7_KEEP would keep the stopgap and drop
+# v6's version. BLOB is the reviewed v7 content (git rev-parse v7:PATH), so
+# any later v7 edit to the file beyond the Crux import rewrite is refused by
+# the unknown-Go-edit guard again.
+#
+# PR 27746 bumped v7's Crux pin and adapted the session publish files to the
+# new PushSessionBranch signature with nil arguments. v6 has the same
+# signature with the real workflow-file confirmation (PRs 26983 and 27690).
+# Remove these five entries once the next v6 -> v7 sync has merged.
+V7_SUPERSEDED=(
+  src/pkg/dashboard/api_sessions_publish.go@19c3f23734635c81eaf24e6589e95c178ae556fa
+  src/pkg/dashboard/api_sessions_publish_attempt_test.go@d8eaf6471a98689c6115d182ea0778a5226baed3
+  src/pkg/dashboard/api_sessions_publish_push_test.go@0714b1c5aeb3fe39e9bffba0189db3c1c79cff86
+  src/pkg/dashboard/api_sessions_publish_request.go@df97ece3d9a304ceae55d0a4123e84ea899a386d
+  src/pkg/dashboard/api_sessions_publish_request_test.go@326ba2730a9c28fe7195886f218f9b93ccf9686e
 )
 
 die() { echo "v7-sync-resolve: $*" >&2; exit 1; }
@@ -153,6 +173,27 @@ v7_owned() {
   return 1
 }
 
+# drop_superseded: filter stdin's paths, removing each one whose content on v7
+# is exactly the stopgap V7_SUPERSEDED records for it.
+drop_superseded() {
+  local path blob
+  while IFS= read -r path; do
+    blob="$(git rev-parse -q --verify "HEAD:${path}" || true)"
+    printf '%s\n' "${V7_SUPERSEDED[@]}" | grep -qxF -- "${path}@${blob}" \
+      || printf '%s\n' "${path}"
+  done
+}
+
+# superseded_paths: the PATH half of every V7_SUPERSEDED entry, one per line
+# and none at all once the entries are removed after a sync merges. The guard
+# matches changed paths against these, without the recorded blob.
+superseded_paths() {
+  local entry
+  for entry in "${V7_SUPERSEDED[@]}"; do
+    printf '%s\n' "${entry%%@*}"
+  done
+}
+
 git rev-parse --git-dir >/dev/null 2>&1 || die "not a git checkout"
 gitdir="$(git rev-parse --git-dir)"
 [ -f "${gitdir}/MERGE_HEAD" ] || die "run this with a git merge in progress"
@@ -166,9 +207,10 @@ theirs="$(git rev-parse MERGE_HEAD)"
 # external-module test adaptation) would be reset with no diff left to see
 # - the #25247 sync wiped that class four times before someone re-applied
 # it by hand. Fail instead: v7's Go divergence from the merge base is the
-# import rewrite plus the V7_KEEP adaptations, nothing else. A hit means the
-# path belongs in V7_KEEP or the edit belongs back on v6; a maintainer
-# decides which.
+# import rewrite plus the V7_KEEP adaptations, nothing else (a reviewed
+# stopgap in V7_SUPERSEDED is safe to reset and passes). A hit means the
+# path belongs in V7_KEEP, a V7_SUPERSEDED entry's blob needs re-recording
+# after review, or the edit belongs back on v6; a maintainer decides which.
 #
 # Then the pattern itself. Delete-side conflicts (the retired module and
 # workflow) keep v7's deletion. v2-tests.yml and the other v7-owned files
@@ -186,11 +228,31 @@ unknown_go="$(git diff -U0 "${base}" HEAD -- '*.go' | awk \
   /^[+-][^+-]/ {
     if (!removed && index($0, old) == 0 && index($0, new) == 0) print f
   }
-' | sort -u | grep -vxF -f <(printf '%s\n' "${V7_KEEP[@]}") || true)"
+' | sort -u | grep -vxF -f <(printf '%s\n' "${V7_KEEP[@]}") \
+  | drop_superseded || true)"
 if [ -n "${unknown_go}" ]; then
-  echo "v7-sync-resolve: v7 carries Go edits beyond the Crux rewrite that are not in V7_KEEP;" >&2
-  echo "v7-sync-resolve: taking v6's side would drop them silently. Add them to V7_KEEP or revert them on v7:" >&2
-  printf '%s\n' "${unknown_go}" >&2
+  # A refusal must name a remedy that actually applies. A path V7_SUPERSEDED
+  # lists is not an unknown edit: it is a recorded stopgap whose v7 content
+  # has drifted from the reviewed blob, and neither V7_KEEP (which would keep
+  # the stopgap and drop v6's version of the file) nor a bare revert is the
+  # reviewed answer. Say so, and keep the unknown-edit refusal for the rest.
+  drifted_go="$(printf '%s\n' "${unknown_go}" \
+    | grep -xF -f <(superseded_paths) || true)"
+  if [ -n "${drifted_go}" ]; then
+    echo "v7-sync-resolve: a V7_SUPERSEDED file on v7 no longer matches its recorded blob," >&2
+    echo "v7-sync-resolve: so only the recorded stopgap is safe to reset to v6. Review the new" >&2
+    echo "v7-sync-resolve: content, then update the entry's blob (git rev-parse v7:PATH) or" >&2
+    echo "v7-sync-resolve: revert the edit on v7. If a sync already replaced the stopgap, the" >&2
+    echo "v7-sync-resolve: entry is stale: remove it from V7_SUPERSEDED and re-run:" >&2
+    printf '%s\n' "${drifted_go}" >&2
+  fi
+  unknown_rest="$(printf '%s\n' "${unknown_go}" \
+    | grep -vxF -f <(superseded_paths) || true)"
+  if [ -n "${unknown_rest}" ]; then
+    echo "v7-sync-resolve: v7 carries Go edits beyond the Crux rewrite that are not in V7_KEEP;" >&2
+    echo "v7-sync-resolve: taking v6's side would drop them silently. Add them to V7_KEEP or revert them on v7:" >&2
+    printf '%s\n' "${unknown_rest}" >&2
+  fi
   exit 1
 fi
 

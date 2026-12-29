@@ -2013,6 +2013,8 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			obs.Detail.DCOSquashUnsafeHive = stats.squashUnsafeHive
 			obs.Detail.DCOSquashUnsafeOther = stats.squashUnsafeOther
 			obs.Detail.DCOMismatchedSignoff = stats.mismatchedSignoff
+			obs.Detail.DCOHiveCommits = stats.hiveCommits
+			obs.Detail.DCOHiveCommitsFirst = stats.hiveCommitsFirst
 			want.DCO = obs.Detail.DCO
 			if dcoRead && stats.squashUnsafeHive == 0 && stats.squashUnsafeOther == 0 {
 				// Nothing a squash would misattribute: a head that no
@@ -2040,16 +2042,17 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				// is misattributed, and the PR stays in its lane.
 				// Otherwise a hive-caused head (signoffHiveCaused) is a
 				// maintainer's call (085): the contributor did not make
-				// those commits (projectbluefin/testsuite#991). Only a
-				// head of the author's own App-signed commits goes back
-				// to its author by kind (071/072), not to 070 where
-				// nothing can act (hivecommons/hive OWNERS PRs of
+				// those commits (projectbluefin/testsuite#991). A head of
+				// the author's own App-signed commits, or one the author
+				// built on top of a hive commit (hivecommons/hive#27633),
+				// goes back to its author by kind (071/072), not to 070
+				// where nothing can act (hivecommons/hive OWNERS PRs of
 				// 2026-10-20, hivecommons/pluk#315).
 				hiveCaused := signoffHiveCaused(stats, prevRec, hadPrev, obs.HeadSHA)
 				approved := obs.Detail.HumanApprover != "" && obs.Detail.HumanApprovalHead == obs.HeadSHA
 				election := mergeCommitElection(stats, role, approved, policy, stageRepoFullName(obs))
 				_, mergersConfigured := c.isTrustedMerger("")
-				if election.Refused == mergeCommitRefusedRole && hiveCaused && mergersConfigured && obs.HeadSHA != "" && !(obs.Detail.ReviewsKnown && obs.Detail.Reviews == 0) {
+				if election.Refused == mergeCommitRefusedRole && (hiveCaused || stats.total > stats.squashUnsafeHive) && mergersConfigured && obs.HeadSHA != "" && !(obs.Detail.ReviewsKnown && obs.Detail.Reviews == 0) {
 					// No lane asked for the approval on this head yet:
 					// read it once here rather than park a PR a
 					// maintainer already approved.
@@ -2488,6 +2491,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				store.NoteDCO(key, obs.HeadSHA, obs.Detail.DCOTotal, obs.Detail.DCOUnsigned, obs.Detail.DCOUnsignedHive, obs.Detail.DCOSquashUnsafeHive, policy.HiveAuthor != nil)
 				store.NoteFirstCommit(key, obs.Detail.FirstCommitAt)
 				store.NoteDCOSignoff(key, obs.HeadSHA, obs.Detail.DCOSquashUnsafeOther, obs.Detail.DCOMismatchedSignoff)
+				store.NoteDCOHiveCommits(key, obs.HeadSHA, obs.Detail.DCOHiveCommits, obs.Detail.DCOHiveCommitsFirst)
 			}
 			// The pass's activity note goes in before the leave report
 			// below: the sink's keep (fixRunsWhileChecksPending in the
@@ -2533,11 +2537,11 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
 				}
 				c.withdrawNudge(ctx, store, key, obs)
-			} else if verdict.Stage == stagelabels.NeedsAuthor && hadPrev && prevRec.Stage == stagelabels.ReviewPending {
-				// A kept task whose PR moved on to 071 ends too: the check
-				// finished and the author owes work. A move straight from
-				// 072 to 071 still reports nothing — the author owes the
-				// work and the nudge stays.
+			} else if verdict.Stage == stagelabels.NeedsAuthor && hadPrev && (prevRec.Stage == stagelabels.ReviewPending || prevRec.Stage == stagelabels.Reviewed) {
+				// A kept task whose PR moved on to 071 ends too, from 050 or
+				// from 060: the check finished and the author owes work. A
+				// move straight from 072 to 071 still reports nothing — the
+				// author owes the work and the nudge stays.
 				c.resolveNudge(ctx, prevRec, hadPrev, verdict.Stage, obs)
 			}
 			// A flag on the record only; the stage written below is unchanged.

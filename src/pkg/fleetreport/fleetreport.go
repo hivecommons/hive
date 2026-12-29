@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -163,8 +164,9 @@ type State struct {
 }
 
 // WriteRetry is the backoff state for one fingerprint whose upstream write
-// failed (#21807). A report is never given up: the backoff is capped and the
-// attempt repeats until it succeeds, which deletes the entry.
+// or recovery lookup failed (#21807, #27475). A report is never given up: the
+// backoff is capped and the attempt repeats until it succeeds, which deletes
+// the entry.
 type WriteRetry struct {
 	Attempts      int       `json:"attempts,omitempty"`
 	NextAttemptAt time.Time `json:"next_attempt_at,omitempty"`
@@ -932,6 +934,13 @@ var benignSubstrings = []string{
 	// while continuing to use the repository's actual protection checks.
 	// This is operator configuration drift, not a runtime defect (#14351).
 	"automerge required_checks override does not match repo protection",
+	// The mutation boundary (src/pkg/convergence/mutation/boundary.go) logs
+	// this once it has settled an operation left unresolved past its TTL, which
+	// authorizes the caller's retry. An outage leaves one per item, so a repo
+	// with several open PRs crossed the repeat threshold with every operation
+	// recovered (hivecommons/hive#27674). "expiring unresolved external
+	// mutation failed" stays reportable.
+	"external mutation unresolved past ttl; expired to not-applied so a retry may proceed",
 	// The mutation boundary (src/pkg/convergence/mutation/boundary.go) warns
 	// in shadow mode (fencing disabled) when the ledger Acquire would have
 	// denied an external mutation. Shadow mode observes rather than denies:
@@ -1060,6 +1069,20 @@ func IsGitHubUpstreamUnavailable(s string) bool {
 		}
 	}
 	return false
+}
+
+// forgeUpstreamUnavailableRE matches the pkg/forge adapters' error text for a
+// Gitea, Forgejo or GitLab gateway-class answer: "<label> API <endpoint>
+// returned status 503: <body>". 500 is deliberately absent, as it is for
+// GitHub.
+var forgeUpstreamUnavailableRE = regexp.MustCompile(`\bAPI /\S* returned status 50[234]:`)
+
+// IsForgeUpstreamUnavailable reports whether s (an error string) is a
+// 502/503/504 answer from a non-GitHub forge: the counterpart of
+// IsGitHubUpstreamUnavailable for the pkg/forge adapters
+// (hivecommons/hive#27657).
+func IsForgeUpstreamUnavailable(s string) bool {
+	return forgeUpstreamUnavailableRE.MatchString(s)
 }
 
 // IsBenignMessage reports whether a raw log message is noise the generic

@@ -11,7 +11,8 @@ import (
 
 // A park the hive lifts itself (the blocked sweep's unblock once the PR the
 // issue waited on merges) leaves the "What to reply" notice on the issue,
-// and the notice invites `/hive decision <your instructions>`. The issue is
+// and the notice invites `/hive note <your instructions>` (parsed as
+// `/hive decision <your instructions>`). The issue is
 // no longer parked, so tryUnparkIssue never read the reply: no answer, no
 // audit row, and the decision was lost (hivecommons/hive#23115,
 // projectbluefin/media-writer#474). The sweep now answers a `/hive decision`
@@ -22,11 +23,15 @@ import (
 // issue keeps its stage.
 
 // tryNotParkedIssueCommand answers the commands an issue that is not parked
-// still takes: `/hive wait-for-run` on a self-closing workflow issue
-// (hivecommons/hive#22381), then, off label-driven repos, `/hive decision`
-// where the hive lifted the park and left its notice. Any other command there
-// is left alone, as before.
+// still takes: `/hive hold` first, wherever the hive advertises it as the
+// owner's override (hivecommons/hive#27697), `/hive wait-for-run` on a
+// self-closing workflow issue (hivecommons/hive#22381), then, off
+// label-driven repos, `/hive decision` where the hive lifted the park and
+// left its notice. Any other command there is left alone, as before.
 func (c *Client) tryNotParkedIssueCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, labelDriven bool, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
+	if acted, err := c.tryHoldCommand(ctx, displayRepo, owner, repo, issue, cutoff, result); acted || err != nil {
+		return acted, err
+	}
 	if acted, err := c.tryWaitForRunCommand(ctx, displayRepo, owner, repo, issue, cutoff, result); acted || err != nil {
 		return acted, err
 	}

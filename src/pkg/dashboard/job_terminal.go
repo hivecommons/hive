@@ -127,7 +127,13 @@ func (s *Server) jobPodLogReader() jobPodLogReader {
 	if s.jobTerminal.reader != nil {
 		return s.jobTerminal.reader
 	}
-	return &kubejob.Launcher{}
+	// Kick Jobs may run in a namespace of their own (#27248); the viewer
+	// reads their pods where the launcher creates them.
+	opts := kubejob.Options{}
+	if s.deps != nil && s.deps.Config != nil && s.deps.Config.AgentSandbox.Job != nil {
+		opts.Namespace = s.deps.Config.AgentSandbox.Job.Namespace
+	}
+	return &kubejob.Launcher{Options: opts}
 }
 
 // openshellLogReader is the OpenShell counterpart of jobPodLogReader: a

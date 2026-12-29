@@ -484,6 +484,55 @@ test('browser probes require a dedicated preview and cannot count offscreen head
   }
 });
 
+// Runs the shipped header probe on one narrow row and returns that row's failures.
+// Boxes are viewport coordinates: top < 0 is a row scrolled above the viewport.
+async function narrowHeaderFailures({ top, nested, leadHidden, leadContent, toolbarTop }) {
+  const source = fs.readFileSync(path.join(__dirname, 'webstatic/testdata/tracker-header-geometry.js'), 'utf8');
+  const width = 900, line = 20, narrowWidth = 1024;
+  const node = ({ classes = [], y = 0, height = line, left = 0, boxWidth = width, hidden = false, children = [], childNodes = children, found = {}, is = [] } = {}) => {
+    const box = hidden ? { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }
+      : { left, right: left + boxWidth, top: top + y, bottom: top + y + height, width: boxWidth, height };
+    const el = { className: classes.join(' '), classList: { contains: name => classes.includes(name) }, dataset: {}, children, childNodes, textContent: '',
+      computed: { display: hidden ? 'none' : 'block', position: 'static', rowGap: '0px', marginTop: '0px', marginBottom: '0px', lineHeight: line + 'px',
+        paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px', getPropertyValue: () => '' },
+      style: { getPropertyValue: () => '2' }, getBoundingClientRect: () => box, getClientRects: () => hidden ? [] : [box],
+      matches: selector => is.includes(selector), closest: () => null, querySelector: selector => found[selector] || null, querySelectorAll: () => [] };
+    for (const child of children) child.parentElement = el;
+    return el;
+  };
+  const headerHeight = 3 * line;
+  const lead = node({ hidden: leadHidden, childNodes: leadContent ? [{}] : [] });
+  const badges = node({ classes: ['ham-badges'], y: toolbarTop, children: [node({ y: toolbarTop })] });
+  const toolbar = node({ classes: ['ham-head-pr'], y: toolbarTop, children: [badges] });
+  const headerCols = node({ height: headerHeight, found: { '.ham-head-lead': lead, '.ham-head-pr': toolbar, '.ham-badges': badges } });
+  const cellWidth = width / 2;
+  const cells = [0, 1].map(index => node({ classes: index ? [] : ['active'], y: headerHeight, left: index * cellWidth, boxWidth: cellWidth }));
+  const progress = node({ y: headerHeight, children: cells });
+  const row = node({ is: [nested ? '.ham-sub' : '.ham-row'], height: headerHeight + line,
+    children: [headerCols, node({ y: headerHeight, children: [progress] })],
+    found: { ':scope > .ham-row-head > .ham-head-cols': headerCols, ':scope > .ham-strip-row > ol[aria-label="Pipeline progress"]': progress } });
+  const probe = new Function('document', 'getComputedStyle', 'matchMedia', 'innerWidth', 'return (\n' + source + '\n);')(
+    { querySelectorAll: () => [row] }, el => el.computed, () => ({ matches: false }), narrowWidth);
+  let report;
+  // One row never meets the preview's fixture coverage, so the probe always
+  // rejects with its JSON report; only the row's own failures matter here.
+  await assert.rejects(probe({ dedicatedPreview: true }), error => { report = JSON.parse(error.message); return true; });
+  assert.equal(report.coverage.controls, 1, 'the toolbar assertions ran');
+  return report.failures.filter(failure => failure.startsWith('row 0 '));
+}
+
+test('narrow header probe gives the same verdict wherever the row is scrolled (#27751)', async () => {
+  for (const top of [143, -400]) {
+    const nested = { top, nested: true, leadHidden: true, toolbarTop: 0 };
+    const issue = { top, nested: false, leadContent: true, toolbarTop: 20 };
+    assert.deepEqual(await narrowHeaderFailures(nested), [], 'a nested PR row without issue metadata passes at top ' + top);
+    assert.deepEqual(await narrowHeaderFailures(issue), [], 'a toolbar under the issue metadata passes at top ' + top);
+    assert.ok((await narrowHeaderFailures({ ...issue, toolbarTop: 5 })).includes('row 0 narrow toolbar below issue metadata'), 'a toolbar over the issue metadata still fails at top ' + top);
+    assert.deepEqual(await narrowHeaderFailures({ ...nested, leadContent: true }), ['row 0 narrow issue metadata is hidden only when it is empty'], 'hiding real issue metadata fails at top ' + top);
+    assert.deepEqual(await narrowHeaderFailures({ ...nested, toolbarTop: -5 }), ['row 0 narrow toolbar stays inside a header without issue metadata'], 'a toolbar above its header fails at top ' + top);
+  }
+});
+
 test('Hotshot #344 shape: queued CI and approved review retain current phase without pretending work runs', () => {
   const item = livePR({ stage: 60, ci_activity: activity('queued', "CI queued · 'build' waiting for a runner"), review_activity: activity('approved', 'Review approved') });
   const before = JSON.stringify(item);

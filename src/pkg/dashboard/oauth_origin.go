@@ -30,7 +30,7 @@ func oauthPublicOrigin(cfg *config.Config, r *http.Request) string {
 		if v := strings.TrimSpace(cfg.Dashboard.PublicURL); v != "" {
 			return strings.TrimRight(v, "/")
 		}
-		if v := strings.TrimSpace(cfg.Hub.DashboardURL); v != "" {
+		if v := strings.TrimSpace(cfg.HubView().DashboardURL); v != "" {
 			return strings.TrimRight(v, "/")
 		}
 	}
