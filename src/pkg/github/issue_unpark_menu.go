@@ -98,8 +98,10 @@ type unparkMenu struct {
 	// fallback offers a choice (hivecommons/hive#27810) — the weakest source: agent
 	// prose under a person's login, never quoted into hive-authored text and
 	// named by label alone in a decision. workerRecommended is the option the
-	// worker's own recommendation names; workerOptionText its list-line
-	// summaries (an inline "(a), (b) and (c)" enumeration carries none).
+	// worker's own recommendation names; workerOptionText its summaries, the
+	// list-line ones and the text between the letters of an inline "(a), (b)
+	// and (c)" enumeration, so the delegate's safety rails read the option
+	// prose either form carries.
 	workerOptions     []string
 	workerRecommended string
 	workerOptionText  map[string]string
@@ -279,11 +281,13 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 			byID[cm.GetID()] = cm
 		}
 	}
-	// readAt is the index of the newest comment the menu's options or
+	// readAt is the index of the newest hive comment the menu's options or
 	// recommendation came from, or was voided by (a withdrawn park); -1
-	// while the body is the newest such text. laterCandidates keeps the
-	// write-access comments that may name an option; the newest one that
-	// sits after readAt and does name one becomes the menu's laterVoice.
+	// while the body is the newest such text. Only the hive's own text moves
+	// it: a contributor worker's ask is untrusted and never does, so a
+	// write-access disagreement counts wherever it was posted. laterCandidates
+	// keeps the write-access comments that may name an option; the newest one
+	// that sits after readAt and does name one becomes the menu's laterVoice.
 	readAt := -1
 	var laterCandidates []unparkLaterCandidate
 	for i, cm := range comments {
@@ -427,14 +431,12 @@ func (c *Client) unparkMenuFor(issueBody string, issueAuthor *gh.User, comments 
 			// The worker fallback (hivecommons/hive#27810): a contributor
 			// worker's own comment asked with options neither the body nor
 			// the hive's own text offers. It is not park text — the notice
-			// keeps quoting the park's own words — but its options are what
-			// the ask is about, so the later-voice comparison must not read
-			// comments read with them as coming after the ask.
-			if labels, texts, recommended, at := c.workerDecisionAsk(comments); labels != nil {
+			// keeps quoting the park's own words — and, being untrusted, it
+			// moves no read point: a comment by a person with write access
+			// stays a later voice whether it was posted before or after the
+			// ask, so the ask cannot silence a disagreement with it.
+			if labels, texts, recommended := c.workerDecisionAsk(comments); labels != nil {
 				m.workerOptions, m.workerOptionText, m.workerRecommended = labels, texts, recommended
-				if at > readAt {
-					readAt = at
-				}
 				// The worker's own comments are the ask, never a later
 				// voice that could mask a person's disagreement with it.
 				laterCandidates = slices.DeleteFunc(laterCandidates, func(cand unparkLaterCandidate) bool {

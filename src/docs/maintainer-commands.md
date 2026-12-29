@@ -125,7 +125,9 @@ rather than the body, the notice opens with
 `The options are in this comment.`, where "this comment" is a Markdown link
 to that comment's URL, so a reader can find them. When a comment by a person
 with write access (`OWNER`, `MEMBER` or `COLLABORATOR`), posted after the
-text the options and the recommendation were read from, itself lists options
+park text the options and the recommendation were read from — a contributor
+worker's own ask is untrusted and never moves that point, so a write-access
+disagreement counts wherever it was posted — itself lists options
 (lettered or numbered) or states a recommendation that differs, the notice
 says so above the commands — it names the comment, its author and what each
 text recommends. A comment that names no option (prose that merely mentions

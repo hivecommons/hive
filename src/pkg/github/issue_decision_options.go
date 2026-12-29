@@ -71,28 +71,26 @@ func (c *Client) workerDecisionComment(cm *gh.IssueComment) bool {
 
 // workerDecisionAsk reads the ask a contributor worker stated in its own
 // comments (hivecommons/hive#27810, the forager#137 shape): the options of
-// the newest worker comment that offers any, the recommendation of the
-// newest one that names one of them (they may be different comments), and at
-// the index of the comment the options came from, -1 when the worker asked
-// nothing, so the later-voice comparison does not count comments read with
-// the ask as coming after it. Only options move at, so a later status
-// comment cannot hide a disagreement posted after the ask. A withdrawn park
-// takes the earlier ask with it. A worker's comment is not park text — the
-// notice keeps quoting the park's own words — and its options carry no
-// trust: they are agent prose under a person's login.
-func (c *Client) workerDecisionAsk(comments []*gh.IssueComment) (labels []string, texts map[string]string, recommended string, at int) {
-	at = -1
+// the newest worker comment that offers any, and the recommendation of the
+// newest one that names one of them (they may be different comments). The
+// ask is untrusted, so it moves no later-voice read point: a comment by a
+// person with write access stays a later voice whether it was posted before
+// or after the ask, and the ask cannot silence a disagreement with it. A
+// withdrawn park takes the earlier ask with it. A worker's comment is not
+// park text — the notice keeps quoting the park's own words — and its
+// options carry no trust: they are agent prose under a person's login.
+func (c *Client) workerDecisionAsk(comments []*gh.IssueComment) (labels []string, texts map[string]string, recommended string) {
 	withdrawnAt := -1
 	for i, cm := range comments {
 		if cm != nil && c.isHiveAccount(cm.GetUser()) && strings.Contains(cm.GetBody(), parkWithdrawnMarkerPrefix) {
-			labels, texts, at, withdrawnAt = nil, nil, -1, i
+			labels, texts, withdrawnAt = nil, nil, i
 			continue
 		}
 		if !c.workerDecisionComment(cm) {
 			continue
 		}
 		if l, t := workerCommentOptions(cm.GetBody()); len(l) >= 2 {
-			labels, texts, at = l, t, i
+			labels, texts = l, t
 		}
 	}
 	for i := len(comments) - 1; i > withdrawnAt && recommended == ""; i-- {
@@ -102,20 +100,21 @@ func (c *Client) workerDecisionAsk(comments []*gh.IssueComment) (labels []string
 			recommended = unparkRecommendedOptionOnPhrase(comments[i].GetBody(), labels)
 		}
 	}
-	return labels, texts, recommended, at
+	return labels, texts, recommended
 }
 
 // workerCommentOptions reads the options a worker's comment offers: the
 // lettered list lines unparkOptionLabels reads ("Option A:", "- **B.**",
 // "**(c) text"), else parenthesized letters enumerated inline on a line that
-// offers them (hivecommons/hive#27810). texts carries the one-line summaries
-// of list-line options; an inline enumeration names its options by reference
-// ("The options are (a), (b) and (c) in this comment") and carries none.
+// offers them (hivecommons/hive#27810). texts carries each option's one-line
+// summary, the list line's own or the inline stretch after its "(x)", so the
+// delegate's safety rails (irreversible, cross-repo, credential) read the
+// option prose either form carries.
 func workerCommentOptions(body string) (labels []string, texts map[string]string) {
 	if labels = unparkOptionLabels(body); len(labels) >= 2 {
 		return labels, unparkOptionTexts(body)
 	}
-	return parenEnumeratedOptions(body), nil
+	return parenEnumeratedOptions(body)
 }
 
 // parenEnumeratedOptions reads parenthesized lettered options enumerated
@@ -123,23 +122,60 @@ func workerCommentOptions(body string) (labels []string, texts map[string]string
 // (b) and (c)", "pick one: (A) keep it, (B) drop it, or (C) defer it"
 // (hivecommons/hive#27810: a worker names its options this way). The cue is
 // numberedOptionCueRE's, and the letters must run (a), (b), (c) … in order;
-// fewer than two reads as none.
-func parenEnumeratedOptions(text string) []string {
+// fewer than two reads as none. texts maps each letter to the text between
+// it and the next option on the line, cleaned like a list-line summary, so
+// "pick one: (a) delete the data, (b) keep it" carries its prose to the
+// rails a list line would reach it with; an option whose stretch is empty
+// ("(a), (b) and (c)") is left out of texts.
+func parenEnumeratedOptions(text string) (labels []string, texts map[string]string) {
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		if !numberedOptionCueRE.MatchString(line) {
 			continue
 		}
-		var labels []string
-		for _, m := range unparkParenLetterRE.FindAllStringSubmatch(line, -1) {
-			if letter := strings.ToUpper(m[1]); letter == string(rune('A'+len(labels))) { // #nosec G115 -- len(labels) counts letters parsed from one line; the rune is only compared with the captured letter
-				labels = append(labels, letter)
+		var lineTexts map[string]string
+		matches := unparkParenLetterRE.FindAllStringSubmatchIndex(line, -1)
+		for j, m := range matches {
+			letter := strings.ToUpper(line[m[2]:m[3]])
+			if letter != string(rune('A'+len(labels))) { // #nosec G115 -- len(labels) counts letters parsed from one line; the rune is only compared with the captured letter
+				continue
+			}
+			end := len(line)
+			if j+1 < len(matches) {
+				// The next "(x)" on the line, in sequence or not, ends this
+				// option's stretch: a trailing "Recommended: (a)" is not
+				// option B's prose.
+				end = matches[j+1][0]
+			}
+			labels = append(labels, letter)
+			if summary := parenEnumeratedSummary(line[m[1]:end]); summary != "" {
+				if lineTexts == nil {
+					lineTexts = map[string]string{}
+				}
+				lineTexts[letter] = summary
 			}
 		}
 		if len(labels) >= 2 {
-			return labels
+			return labels, lineTexts
+		}
+		labels = nil
+	}
+	return nil, nil
+}
+
+// parenEnumeratedSummary cleans the stretch of a line between one inline
+// option's "(x)" and the next: the list separators and connectors around an
+// enumeration ("(a), (b) and (c)") trimmed before the ordinary option-summary
+// cleaning, so "pick one: (a) delete the data, (b) keep it" reads "delete
+// the data" as A's summary.
+func parenEnumeratedSummary(seg string) string {
+	seg = strings.TrimLeftFunc(seg, func(r rune) bool { return strings.ContainsRune(" \t,;:&", r) })
+	for _, connector := range []string{"and ", "or "} {
+		if len(seg) >= len(connector) && strings.EqualFold(seg[:len(connector)], connector) {
+			seg = strings.TrimSpace(seg[len(connector):])
+			break
 		}
 	}
-	return nil
+	return unparkCleanOptionSummary(strings.TrimRight(seg, " \t,;"))
 }
 
 // numberedParkSource is the newest park text that offers numbered options —

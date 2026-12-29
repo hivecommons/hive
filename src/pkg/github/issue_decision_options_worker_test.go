@@ -117,6 +117,64 @@ func TestIssueDecisionWorkerAskKeepsALaterDisagreement(t *testing.T) {
 	}
 }
 
+// The worker's ask is untrusted, so it moves no read point: a write-access
+// disagreement posted before the ask stays as visible as one posted after
+// it, and the delegate leaves the choice to a person instead of approving
+// the worker's recommendation against it (hivecommons/hive#26502, on the
+// worker fallback of #27810).
+func TestIssueDecisionWorkerAskKeepsAnEarlierDisagreement(t *testing.T) {
+	c := menuTestClient()
+	person := &gh.User{Login: gh.Ptr("someone")}
+	for _, disagreement := range []string{"I recommend option B.", "I recommend (b) instead."} {
+		comments := []*gh.IssueComment{
+			writeComment("clubanderson", "MEMBER", disagreement),
+			writeComment("Danathar", "COLLABORATOR", forager137WorkerAsk),
+		}
+		opts, rec := c.IssueDecisionOptions(forager137Body, person, comments)
+		if optionLabels(opts) != "A,B,C" || rec != "C" {
+			t.Errorf("%q: options = %+v rec=%q, want A,B,C recommending C", disagreement, opts, rec)
+		}
+		note := c.IssueDecisionConflictNote(forager137Body, person, comments)
+		if !strings.Contains(note, "recommends option B") {
+			t.Errorf("%q: conflict note = %q, want the B disagreement", disagreement, note)
+		}
+		in := delegatedecision.Input{Kind: delegatedecision.KindIssue, Number: 137, Repo: "hivecommons/forager",
+			Title: "Decide Forager's permanent install source", Body: forager137Body,
+			Labels: []string{delegatedecision.LabelIssueNeedsDecision}, Options: opts,
+			RecommendedOption: rec, ConflictingRecommendation: note}
+		if d := delegatedecision.ApplyRails(delegatedecision.Decide(in), delegatedecision.Rails{}); d.Verdict != delegatedecision.VerdictRefused || !d.KeepsPark {
+			t.Errorf("%q: decision = %+v, want a refusal that keeps the park", disagreement, d)
+		}
+	}
+}
+
+// An inline enumeration carries its option text as the options' summaries,
+// so the safety rails that refuse an irreversible or cross-repo choice read
+// the same prose a list line would carry (the #27810 review): "pick one:
+// (a) delete the prod data, (b) keep it" is not approved on the inline form.
+func TestIssueDecisionWorkerAskInlineTextReachesTheRails(t *testing.T) {
+	c := menuTestClient()
+	person := &gh.User{Login: gh.Ptr("someone")}
+	ask := "Which install source should Forager get?\n\n" +
+		"Pick one: (a) delete the prod data, (b) keep it. Recommended: (a).\n\n" +
+		"-- hive: backend=copilot model=claude-opus-5.6 effort=medium\n"
+
+	opts, rec := c.IssueDecisionOptions(forager137Body, person,
+		[]*gh.IssueComment{writeComment("Danathar", "COLLABORATOR", ask)})
+	if optionLabels(opts) != "A,B" || rec != "A" {
+		t.Fatalf("inline ask = %+v rec=%q, want A,B recommending A", opts, rec)
+	}
+	if opts[0].Summary != "delete the prod data" || !opts[0].Untrusted {
+		t.Fatalf("option A = %+v, want the inline text as its untrusted summary", opts[0])
+	}
+	in := delegatedecision.Input{Kind: delegatedecision.KindIssue, Number: 137, Repo: "hivecommons/forager",
+		Title: "Decide Forager's permanent install source", Body: forager137Body,
+		Labels: []string{delegatedecision.LabelIssueNeedsDecision}, Options: opts, RecommendedOption: rec}
+	if d := delegatedecision.ApplyRails(delegatedecision.Decide(in), delegatedecision.Rails{}); d.Verdict != delegatedecision.VerdictRefused || d.Rule != delegatedecision.RuleCompetingOptions {
+		t.Fatalf("irreversible inline option = %+v, want a refusal under %s", d, delegatedecision.RuleCompetingOptions)
+	}
+}
+
 // A park naming a single lettered option offers no choice, so the worker's
 // ask is still read; a withdrawn park takes the earlier ask with it.
 func TestIssueDecisionWorkerAskAfterHiveText(t *testing.T) {
