@@ -232,7 +232,7 @@ func splitIdentity(identity string) (name, email string) {
 // other people's commits or on squash messages, where that line can be the
 // only sign-off.
 func isLaneAttributionLine(line string) bool {
-	if signoffTrailerRE.MatchString(line) {
+	if signoffTrailerRE.MatchString(strings.TrimSpace(line)) {
 		return IsAISignoffLine(line)
 	}
 	return IsAIAttributionLine(line)

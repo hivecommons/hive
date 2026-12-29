@@ -338,3 +338,18 @@ done`
 		}
 	}
 }
+
+// The squash message's sign-off scan hands over a match that ends in the
+// blank lines after it.
+func TestAILinesMatchWithTrailingNewlines(t *testing.T) {
+	const tail = "\n\n"
+	if !IsAISignoffLine("Signed-off-by: Claude Opus 5.5 <noreply@anthropic.com>" + tail) {
+		t.Error("a tool's sign-off with trailing newlines did not match")
+	}
+	if !IsAIAttributionLine("Assisted-by: Claude" + tail) {
+		t.Error("a credit line with trailing newlines did not match")
+	}
+	if IsAISignoffLine("Signed-off-by: Claude Dupont <claude.dupont@example.com>" + tail) {
+		t.Error("a person's sign-off matched")
+	}
+}
