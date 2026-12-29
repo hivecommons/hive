@@ -220,6 +220,18 @@ Left for a follow-up under the same issue: the ⋯ decision consequences and
 `delegated_decision_human_merge.go`) and `STAGE_TRACKER_MERGE_PATH_WORDS.sweep`
 (*automerge sweep* as a merge **path** name on merged rows).
 
+## All labels dialog ([#27917](https://github.com/hivecommons/hive/issues/27917))
+
+`js/tracker-label-dialog.js`. The title, the filter box placeholder, the count
+(*52 labels · 0 selected*), **Clear** and the chip tooltips are unchanged.
+
+| Words | Where | Held by |
+|---|---|---|
+| *Stages* | heading over **Your turn** and the stage chips | `src/scripts/fixtures/dashboard-labels-dialog.mjs` (layout) |
+| *Labels* | heading over the label chips | same |
+| the shared prefix (*kind*, *size*) | name of a group of two or more labels | `labels_dialog.test.js` |
+| *Other* | name of the last group: labels with no shared prefix | `labels_dialog.test.js` |
+
 ## Hive notes, show then tuck
 
 | Builder | Reaches | Words | Held by |
