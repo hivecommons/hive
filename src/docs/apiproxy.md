@@ -64,10 +64,20 @@ Environment:
   shares stdout when `--log` is not given, so the two never interleave.
 - **Request metrics** (a counter by method and status class, a duration
   histogram, and auth-gate rejection reasons) are recorded through
-  OpenTelemetry's global meter, which is a no-op until a host registers an SDK
-  provider — the same discipline as `crux serve` and the `crux` inference
-  translator. Attributes are bounded to fixed enums: never a path, agent name,
-  model, token or body.
+  OpenTelemetry and exported over OTLP/HTTP when the standard
+  `OTEL_EXPORTER_OTLP_*` environment names an endpoint — the same env-gated
+  registration `crux` uses (`crux/telemetry`, shared via `InitFor`). With no
+  endpoint set the instruments stay OTel's zero-cost global no-ops. The
+  process identifies as `service.name=apiproxy` unless `OTEL_SERVICE_NAME`
+  overrides it; the final flush rides the shutdown lane below. Attributes are
+  bounded to fixed enums: never a path, agent name, model, token or body.
+
+## Shutdown
+
+`SIGINT`/`SIGTERM` stops the listener and drains in-flight requests, bounded
+to 5s (the proxy's SSE streams are long-lived and would otherwise hold the
+drain open forever), then flushes any OTLP export (itself bounded to 5s) and
+exits 0.
 
 ## Deployment notes
 
