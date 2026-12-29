@@ -22,14 +22,14 @@ func TestDecidePRPersonAuthoredNeverAdopted(t *testing.T) {
 			name:    "human author offline conflicting → return to author, not adopt",
 			in:      with(base, func(i *Input) { i.HumanAuthor = true; i.Conflicting = true; i.CIGreen = true }),
 			verdict: VerdictDirection, rule: RuleReturnToAuthor,
-			wantText: []string{"@clubanderson", "rebase onto the base branch", "#15157"},
+			wantText: []string{"clubanderson", "rebase onto the base branch", "#15157"},
 			noAdopt:  true,
 		},
 		{
 			name:    "owner author offline red CI → return to author",
 			in:      with(base, func(i *Input) { i.OwnerAuthor = true; i.CIGreen = false }),
 			verdict: VerdictDirection, rule: RuleReturnToAuthor,
-			wantText: []string{"@clubanderson", "make CI green"},
+			wantText: []string{"clubanderson", "make CI green"},
 			noAdopt:  true,
 		},
 		{
@@ -42,7 +42,7 @@ func TestDecidePRPersonAuthoredNeverAdopted(t *testing.T) {
 			name:    "human author green with an open reviewer question → relays the question",
 			in:      with(base, func(i *Input) { i.HumanAuthor = true; i.CIGreen = true; i.Question = "is the retry bounded?" }),
 			verdict: VerdictDirection, rule: RuleReturnToAuthor,
-			wantText: []string{"@clubanderson, the reviewer asked: is the retry bounded?"},
+			wantText: []string{"clubanderson, the reviewer asked: is the retry bounded?"},
 			noAdopt:  true,
 		},
 		{

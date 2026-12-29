@@ -687,7 +687,25 @@ var (
 	// was filed against "#8203").
 	htmlNumericEntityPattern = regexp.MustCompile(`&#[0-9]+;`)
 	passiveClosePattern      = regexp.MustCompile(`(?i)\b(?:closed|fixed|resolved)\s+by\s+((?:[\w.-]+/[\w.-]+)?#\d+)`)
+	// nounFixPattern is "fix" used as a noun and followed by another word:
+	// "the fix are", "one fix task", "our fix is".
+	nounFixPattern = regexp.MustCompile(`(?i)\b(the|a|an|one|its|their|our|each|every|any|no)([ \t]+)fix([ \t]+)([a-z]\w*)`)
 )
+
+// stripNounFix replaces a "fix" that is a noun, so it cannot be read as a
+// closing keyword for an issue named later in the sentence. hive#27700's "the
+// re-run after the fix are #27711" claimed the open #27711. "a fix for #12"
+// says what the pull request does and keeps its claim, and so does "the fix
+// #12", which GitHub closes on.
+func stripNounFix(text string) string {
+	return nounFixPattern.ReplaceAllStringFunc(text, func(m string) string {
+		p := nounFixPattern.FindStringSubmatch(m)
+		if strings.EqualFold(p[4], "for") {
+			return m
+		}
+		return p[1] + p[2] + "change" + p[3] + p[4]
+	})
+}
 
 // stripMarkdownCode blanks fenced code blocks and inline code spans, where a
 // closing keyword is an example rather than an instruction. Fences go first so
@@ -704,7 +722,7 @@ func stripClosingFalsePositiveText(text string) string {
 	// "closed by #359" names the PR that already did the work, not a claim
 	// by this one (hotshot#364).
 	text = passiveClosePattern.ReplaceAllString(text, " $1")
-	return text
+	return stripNounFix(text)
 }
 
 // parseRefs is the shared body behind ParseClaimedIssues and
