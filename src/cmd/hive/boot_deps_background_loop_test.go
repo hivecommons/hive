@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -49,8 +50,8 @@ func assertLoopStarted(t *testing.T, out, loop string) {
 // startCollector uses the name it is handed (it used to discard it, #28086):
 // the collector runs on a goroutine whose crash is attributed to that name.
 func TestDefaultBootCollectorsDepsStartCollectorNamesLoop(t *testing.T) {
-	var sb strings.Builder
-	deps := defaultBootCollectorsDeps(slog.New(slog.NewTextHandler(&sb, nil)))
+	sb := &bootLogSink{}
+	deps := defaultBootCollectorsDeps(slog.New(slog.NewTextHandler(sb, nil)))
 
 	ran := make(chan struct{})
 	deps.startCollector(context.Background(), "probe-collector", &namingCtxCollector{started: ran})
@@ -65,23 +66,28 @@ func TestDefaultBootCollectorsDepsStartCollectorNamesLoop(t *testing.T) {
 // TestDefaultBootCollectorsDepsTokenCollectorNamesLoop pins that the token
 // collector boot helper spawns through the guard under its own name.
 func TestDefaultBootCollectorsDepsTokenCollectorNamesLoop(t *testing.T) {
-	var sb strings.Builder
-	logger := slog.New(slog.NewTextHandler(&sb, nil))
+	sb := &bootLogSink{}
+	logger := slog.New(slog.NewTextHandler(sb, nil))
 	c := tokens.NewCollector(t.TempDir(), logger)
-	c.SetPersistPath(filepath.Join(t.TempDir(), "token-summary.json"))
+	persist := filepath.Join(t.TempDir(), "token-summary.json")
+	c.SetPersistPath(persist)
 	stop := make(chan struct{})
 	defer close(stop)
 
 	defaultBootCollectorsDeps(logger).startTokenCollector(c, stop)
 	assertLoopStarted(t, sb.String(), "token-collector")
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		_, err := os.Stat(persist)
+		return err == nil
+	}, "the first scan must save its snapshot before the temp dirs are removed")
 }
 
 // TestDefaultBootCollectorsDepsDataJanitorNamesLoop pins that the /data
 // janitor boot helper spawns through the guard under its own name. The
 // janitor is disabled here, so the loop body returns at once.
 func TestDefaultBootCollectorsDepsDataJanitorNamesLoop(t *testing.T) {
-	var sb strings.Builder
-	logger := slog.New(slog.NewTextHandler(&sb, nil))
+	sb := &bootLogSink{}
+	logger := slog.New(slog.NewTextHandler(sb, nil))
 	j := datajanitor.New(datajanitor.Settings{}, logger)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -94,8 +100,8 @@ func TestDefaultBootCollectorsDepsDataJanitorNamesLoop(t *testing.T) {
 // syncer boot helper spawns through the guard. The syncer has no vaults, so
 // the loop body returns at once.
 func TestDefaultBootKnowledgeDepsGitSyncerNamesLoop(t *testing.T) {
-	var sb strings.Builder
-	logger := slog.New(slog.NewTextHandler(&sb, nil))
+	sb := &bootLogSink{}
+	logger := slog.New(slog.NewTextHandler(sb, nil))
 
 	defaultBootKnowledgeDeps(logger).startGitSyncer(context.Background(), knowledge.NewGitSyncer(logger))
 	assertLoopStarted(t, sb.String(), "knowledge-git-syncer")
@@ -105,8 +111,8 @@ func TestDefaultBootKnowledgeDepsGitSyncerNamesLoop(t *testing.T) {
 // knowledge connector syncer boot helper spawns through the guard. The
 // syncer has no connectors, so Run only waits for ctx.
 func TestDefaultBootKnowledgeDepsConnectorSyncerNamesLoop(t *testing.T) {
-	var sb strings.Builder
-	logger := slog.New(slog.NewTextHandler(&sb, nil))
+	sb := &bootLogSink{}
+	logger := slog.New(slog.NewTextHandler(sb, nil))
 	s, err := connector.NewSyncer(nil, connector.SyncerOptions{
 		VaultDir: func(string) (string, error) { return t.TempDir(), nil },
 	})
@@ -124,8 +130,8 @@ func TestDefaultBootKnowledgeDepsConnectorSyncerNamesLoop(t *testing.T) {
 // publish mirror boot helper spawns through the guard. The mirror publishes
 // nothing (empty vault) and then waits for ctx.
 func TestDefaultBootKnowledgeDepsPublishMirrorNamesLoop(t *testing.T) {
-	var sb strings.Builder
-	logger := slog.New(slog.NewTextHandler(&sb, nil))
+	sb := &bootLogSink{}
+	logger := slog.New(slog.NewTextHandler(sb, nil))
 	m, err := connector.NewMirror(connector.MirrorOptions{
 		Config:    connector.PublishConfig{Connector: "docs", Layers: []string{"org"}, Root: "Hive/Knowledge"},
 		Publisher: namingPublisher{},
@@ -147,8 +153,8 @@ func TestDefaultBootKnowledgeDepsPublishMirrorNamesLoop(t *testing.T) {
 // config watcher boot helper spawns through the guard instead of a bare
 // `go w.Start(ctx)`.
 func TestDefaultBootWatchersDepsStartConfigWatcherNamesLoop(t *testing.T) {
-	var sb strings.Builder
-	logger := slog.New(slog.NewTextHandler(&sb, nil))
+	sb := &bootLogSink{}
+	logger := slog.New(slog.NewTextHandler(sb, nil))
 	w := config.NewWatcher(filepath.Join(t.TempDir(), "hive.yaml"), func(*config.Config) {}, logger)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
