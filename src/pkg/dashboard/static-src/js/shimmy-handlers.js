@@ -37,7 +37,10 @@
       _overviewProjectFilterKey = overviewProjectFilterKeyFromURL();
       _overviewProjectFilterCount = null;
       var section = _ocSectionFromHash();
-      if (section) ocNavigate(section);
+      // A deep link that names its own target inside the section
+      // (#section-…?item=…) keeps the section's scroll: the target's own
+      // focus code scrolls to it after this (hivecommons/hive#27798).
+      if (section) ocNavigate(section, false, String(window.location.hash).indexOf('?') >= 0);
       if (section === 'repos-section') repaintReposForWidth();
     });
 

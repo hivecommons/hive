@@ -45,11 +45,28 @@ function makePage(rows, opts) {
   };
   const sticky = { getBoundingClientRect: () => rect(0, STICKY_BOTTOM) };
   page.rootClasses = [];
+  // Stand-ins for the observers initHamViewPin wires (a row resize with no
+  // DOM write, #27798): instances are kept so a test can fire one.
+  page.resizeObservers = [];
+  page.mutationObservers = [];
+  class ResizeObserver {
+    constructor(cb) { this.cb = cb; page.resizeObservers.push(this); this.targets = []; }
+    observe(t) { this.targets.push(t); }
+    disconnect() {}
+  }
+  class MutationObserver {
+    constructor(cb) { this.cb = cb; page.mutationObservers.push(this); }
+    observe() {}
+    disconnect() {}
+    takeRecords() { return []; }
+  }
   const env = {
     window: {
       get innerHeight() { return page.viewH; },
       get scrollY() { return page.scrollY; },
       scrollBy: o => { const want = page.scrollY + o.top; const got = Math.max(0, Math.min(page.maxScroll, opts.whole ? Math.round(want) : want)); if (got !== page.scrollY) page.scrolls.push(got - page.scrollY); page.scrollY = got; },
+      addEventListener() {},
+      removeEventListener() {},
       CSS: { escape: s => String(s).replace(/["\\#/]/g, '\\$&') },
     },
     document: {
@@ -57,6 +74,8 @@ function makePage(rows, opts) {
       getElementById: id => id === 'activity-monitor-panel' ? panel : null,
       documentElement: { classList: { toggle: (name, on) => { page.rootClasses.push((on ? '+' : '-') + name); } } },
       querySelectorAll: () => [sticky],
+      addEventListener() {},
+      removeEventListener() {},
     },
     getComputedStyle: () => ({ position: 'sticky' }),
     performance: { now: () => page.now },
@@ -64,13 +83,16 @@ function makePage(rows, opts) {
     stageTrackerItemKey: it => it.key,
     ocScrollSettleActive: () => page.settling,
     requestAnimationFrame: () => 0,
+    MutationObserver,
+    ResizeObserver,
   };
   const names = Object.keys(env);
   const api = new Function(...names, 'page', `var _hashScrollPending = false; var _stageTrackerMenu = null;
     ${PIN_SRC}
     return { pick: hamViewPinPick, delta: hamViewPinDelta, capture: hamViewPinCapture, apply: hamViewPinApply, active: hamViewPinActive, drop: hamViewPinDrop, selfScrolling: hamViewPinSelfScrolling,
       mutated: hamViewPinMutated, following: () => _hamViewPinFollowing, followUntil: () => _hamViewPinFollowUntil,
-      since: hamViewPinSince, current: hamViewPinCurrent, setMenu: m => { _stageTrackerMenu = m; }, touch: (key, at) => { _hamViewPinTouched = { key, at }; }, pin: () => _hamViewPin };`)(...names.map(n => env[n]), page);
+      since: hamViewPinSince, current: hamViewPinCurrent, setMenu: m => { _stageTrackerMenu = m; }, touch: (key, at) => { _hamViewPinTouched = { key, at }; }, pin: () => _hamViewPin,
+      scrollEvent: hamViewPinScrollEvent, init: initHamViewPin, watchRows: hamViewPinWatchRows, doc: document };`)(...names.map(n => env[n]), page);
   page.api = api;
   page.topOf = key => { const i = page.rows.findIndex(r => r.key === key); return i < 0 ? null : rowTop(i); };
   return page;
@@ -675,4 +697,58 @@ test('while a tracker row is pinned the browser\'s own scroll anchoring is off f
   assert.strictEqual(p.api.capture(), null);
   assert.deepStrictEqual(p.rootClasses, ['+ham-view-pinned', '-ham-view-pinned']);
   assert.ok(/html\.ham-view-pinned \{ overflow-anchor: none; \}/.test(html), 'the class no longer turns scroll anchoring off');
+});
+
+// ── A change on screen is not scrolled away (hivecommons/hive#27798) ──
+test('a row on screen above the anchor gains a line: the list does not scroll', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  const pin = p.api.capture();
+  assert.strictEqual(pin.cands[0].key, 'o/r/issue#15', 'the anchor is the middle row');
+  const before = p.topOf('o/r/issue#15');
+  // a visible row above the anchor gained its result line: the reader
+  // watched it happen, and what moved below it is that change
+  p.rows.find(r => r.key === 'o/r/issue#13').h = 120;
+  assert.strictEqual(p.topOf('o/r/issue#15'), before + 40, 'the rows below the change moved down');
+  p.api.apply();
+  assert.deepStrictEqual(p.scrolls, [], 'the list did not scroll: scrolling would move every row above the change');
+  assert.strictEqual(p.topOf('o/r/issue#15'), before + 40, 'the change stands as it happened');
+  // the anchor is now the first row that did not move, so a later change
+  // above the view is still corrected from there
+  assert.strictEqual(p.api.pin().cands[0].key, 'o/r/issue#11', 'the topmost row that stayed leads');
+  p.rows.unshift({ key: 'o/r/issue#900', h: 64 });
+  p.api.apply();
+  assert.strictEqual(p.topOf('o/r/issue#11'), 100, 'a change above the top of the view still scrolls to hold it');
+});
+
+test('a reader scrollbar drag right after a correction is not taken for the pin\'s own scroll', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  p.api.capture();
+  p.rows.unshift({ key: 'o/r/issue#900', h: 64 });
+  p.api.apply();
+  assert.ok(p.scrolls.length, 'the pin corrected');
+  const corrected = p.scrollY;
+  // the reader drags the scrollbar: no wheel, no touch, no key — the scroll
+  // event is the only signal, and it arrives right after the correction
+  p.scrollY = corrected - 260;
+  p.api.scrollEvent({ target: p.api.doc });
+  assert.strictEqual(p.api.pin().scrollY, corrected - 260, 'the pin measured afresh at the reader\'s position');
+  // the pin's own correction, by contrast, is recognized by the position it
+  // lands on and does not re-measure
+  p.scrollY = corrected;
+  p.api.scrollEvent({ target: p.api.doc });
+  assert.strictEqual(p.api.pin().scrollY, corrected - 260, 'the pin\'s own scroll did not re-measure the pin');
+});
+
+test('a row that changes size with no DOM write still kicks the pin', () => {
+  const p = makePage(keys(30), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
+  p.api.init();
+  assert.ok(p.resizeObservers.length, 'the rows are watched for a size change');
+  const ro = p.resizeObservers[p.resizeObservers.length - 1];
+  assert.ok(ro.targets.length >= 20, 'every drawn row is observed');
+  const before = p.topOf('o/r/issue#15');
+  // a reflow from a width change, content-visibility drawing a skipped row:
+  // the row's height changed and no mutation observer saw anything
+  p.rows[5].h = 200;
+  ro.cb();
+  assert.strictEqual(p.topOf('o/r/issue#15'), before, 'the rows below are put back');
 });

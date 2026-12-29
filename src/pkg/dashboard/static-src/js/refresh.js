@@ -646,6 +646,16 @@
           if (typeof sectionAnchorApply === 'function') sectionAnchorApply(anchor.el);
           const delta = anchor.el.getBoundingClientRect().top - anchor.top;
           if (Math.abs(delta) >= 1) window.scrollBy(0, delta);
+          // The section's box did not move, but the window did: a full
+          // re-render can reset the position by itself (WebKit does; Chromium
+          // keeps it), and with the anchor's own box in place there was no
+          // drift to correct — a render-time restore that only corrects
+          // drift leaves the reader at the top (hivecommons/hive#27798).
+          // A scroll the render asked for on the reader's behalf (a deep
+          // link's focus, js/section-size.js sectionScrollIntended) is not
+          // the browser dropping the position: it stands.
+          else if (Math.abs(window.scrollY - anchor.scrollY) >= 1 &&
+            !(typeof sectionScrollIntendedActive === 'function' && sectionScrollIntendedActive())) window.scrollTo(0, anchor.scrollY);
         } else if (Math.abs(window.scrollY - anchor.scrollY) >= 1) {
           window.scrollTo(0, anchor.scrollY);
         }

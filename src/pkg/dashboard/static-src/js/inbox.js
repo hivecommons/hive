@@ -123,6 +123,14 @@
     (window._hiveRoleListeners = window._hiveRoleListeners || []).push(inboxApplyRoleVisibility);
     window.addEventListener('hashchange', inboxApplyRoleVisibility);
     function inboxItemKey(it) { return it.source + '/' + it.id; }
+    // The key of one child of the Inbox's list, for listKeepRowsPaint
+    // (js/list-rows-keep.js): an item by its data-inbox-key, a thread
+    // wrapper by its id, anything else (a date-group heading) null — not a
+    // row, always painted fresh.
+    function inboxListChildKey(node) {
+      if (!node || !node.getAttribute) return null;
+      return node.getAttribute('data-inbox-key') || node.getAttribute('data-thread-id') || null;
+    }
     // Playback is a read of private audio: owners, mergers and read-write
     // sessions - the same admission the server's inbox routes use
     // (requireInboxAccess), so a merger is never shown a control the server
@@ -1015,7 +1023,15 @@
         const inner = mailMain !== null ? mailMain : inboxListHtml(shown);
         html += typeof inboxMailShellHtml === 'function' ? inboxMailShellHtml(inner) : inner;
       }
-      const paint = () => { panel.innerHTML = html; };
+      // The rows are painted through listKeepRowsPaint (js/list-rows-keep.js):
+      // a selection or a timed refresh replaces the panel's html, and every
+      // row that did not change keeps its node, so the list never collapses
+      // to off-screen placeholders and pulls the section's scroll position
+      // (hivecommons/hive#27798).
+      const paint = () => {
+        if (typeof listKeepRowsPaint !== 'function') { panel.innerHTML = html; return; }
+        listKeepRowsPaint(panel, '.kb-fact-list.inbox-list', inboxListChildKey, () => { panel.innerHTML = html; });
+      };
       inboxPreserveAudio(panel, typeof inboxNoteKeepFocus === 'function' ? () => inboxNoteKeepFocus(paint) : paint);
       if (restoreBulkFocus) {
         const control = panel.querySelector('[data-action="inboxBulkMenu"]') || panel.querySelector('[data-action="inboxToggleProcessed"]');

@@ -21,18 +21,36 @@
     // stale and lands the reader in the wrong place. Ignore corrections until
     // the viewport has been quiet for this long, then re-baseline.
     const SCROLL_STABILIZER_RESIZE_QUIET_MS = 120;
+    // A redraw can drop the window's position by itself (WebKit resets it to
+    // 0 while a full status frame re-renders the page; the boxes of
+    // fixed-size sections do not move, so no drift is ever measured and
+    // nothing else puts it back — the reader is left at the top,
+    // hivecommons/hive#27798). A jump onto 0 this much below the last known
+    // position, with the reader neither scrolling (no scroll event just now)
+    // nor driving (no wheel, touch or key just now), is that reset: a
+    // scrollbar drag arrives through every position on its way, so its last
+    // step onto 0 is small, and every other way of reaching the top fires
+    // one of those inputs.
+    const SCROLL_STABILIZER_FORCED_TOP_MIN_PX = 120;
+    const SCROLL_STABILIZER_FORCED_QUIET_MS = 150;
     let _ssAnchor = null;
     let _ssCaptureQueued = false;
     let _ssSelfScroll = false;
     let _ssObserver = null;
     let _ssDomObserver = null;
     let _ssResizeQuietUntil = 0;
+    let _ssLastScrollY = 0;
+    let _ssLastScrollAt = -Infinity;
+    let _ssLastInputAt = -Infinity;
 
     function _ssSuppressed() {
       // A hash/sidebar navigation is settling: ocSettleScroll owns the
       // scroll until it is done, and we must not fight it.
       if (typeof _hashScrollPending !== 'undefined' && _hashScrollPending) return true;
       if (typeof _ocScrollSettleCancel !== 'undefined' && _ocScrollSettleCancel) return true;
+      // A scroll the page itself asked for (a deep link's focus) is still
+      // settling: the window moving is that scroll, not a shift to correct.
+      if (typeof sectionScrollIntendedActive === 'function' && sectionScrollIntendedActive()) return true;
       // A reload place is being put back (tracker-reload-place.js): it holds
       // the window where the reader was until the page is populated or they
       // scroll.
@@ -57,6 +75,38 @@
       if (_ssCaptureQueued) return;
       _ssCaptureQueued = true;
       requestAnimationFrame(_ssCapture);
+    }
+
+    // One scroll event of the window. A correction of ours clears its flag;
+    // the reader's scrolling re-baselines the anchor; and a jump onto the
+    // top that no input explains and no scrolling led up to is the browser
+    // dropping the position during a redraw (hivecommons/hive#27798): the
+    // reader's anchor still says where they were, so it is put back at once
+    // — the reset's own scroll event would have destroyed the anchor a
+    // moment later and left the reader at the top for good.
+    function scrollStabilizerOnScroll() {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (_ssSelfScroll) { _ssSelfScroll = false; _ssLastScrollY = window.scrollY; _ssLastScrollAt = now; return; }
+      if (window.scrollY <= 0 && _ssLastScrollY >= SCROLL_STABILIZER_FORCED_TOP_MIN_PX &&
+          now - _ssLastScrollAt >= SCROLL_STABILIZER_FORCED_QUIET_MS && now - _ssLastInputAt >= SCROLL_STABILIZER_FORCED_QUIET_MS &&
+          !_ssSuppressed() && _ssAnchor && _ssAnchor.el && _ssAnchor.el.isConnected && _ssAnchor.el.getClientRects().length) {
+        const back = Number.isFinite(_ssAnchor.scrollY) && _ssAnchor.scrollY > 0 ? _ssAnchor.scrollY : _ssLastScrollY;
+        _ssSelfScroll = true;
+        window.scrollTo({ top: back, left: 0, behavior: 'instant' });
+        // Still at the top: the page is shorter than the place for now (a
+        // section emptied by the same redraw); the anchor's drift is
+        // corrected as the content comes back, and no scroll event follows
+        // a write that moved nothing.
+        if (window.scrollY <= 0) _ssSelfScroll = false;
+        _ssLastScrollY = window.scrollY;
+        _ssLastScrollAt = now;
+        _ssQueueCapture();
+        return;
+      }
+      _ssLastScrollY = window.scrollY;
+      _ssLastScrollAt = now;
+      _ssOwedPx = 0;
+      _ssQueueCapture();
     }
 
     // Returns the vertical delta the anchor has drifted by, or 0.
@@ -166,11 +216,15 @@
         _ssDomObserver.observe(document.body || document.documentElement, { childList: true, subtree: true });
       }
       // The reader's own scrolling moves the anchor; our corrections do not.
-      window.addEventListener('scroll', function() {
-        if (_ssSelfScroll) { _ssSelfScroll = false; return; }
-        _ssOwedPx = 0;
-        _ssQueueCapture();
-      }, { passive: true });
+      window.addEventListener('scroll', scrollStabilizerOnScroll, { passive: true });
+      // What the reader drives with: a wheel, a touch or a key. A click is
+      // none of them (a click does not scroll), which is the point — a
+      // redraw that lands just after a click is still a reset.
+      ['wheel', 'touchstart', 'touchmove', 'keydown'].forEach(function(t) {
+        window.addEventListener(t, function() {
+          _ssLastInputAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        }, { capture: true, passive: true });
+      });
       // A viewport resize changes every rect; re-measure instead of correcting.
       // The quiet window also absorbs the address bar's slide, which fires a
       // rapid series of resizes on a real phone.

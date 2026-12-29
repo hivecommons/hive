@@ -1278,7 +1278,9 @@
       _sessionsSelected = session.id;
       sessionsStoreSet(SESSIONS_SELECTED_KEY, session.id);
       if (session.vendor) sessionsStoreSet(SESSIONS_LAST_VENDOR_KEY, session.vendor);
-      if (typeof ocNavigate === 'function') ocNavigate('sessions-section');
+      // The session just created is the target: its row keeps the section's
+      // own scroll (hivecommons/hive#27798).
+      if (typeof ocNavigate === 'function') ocNavigate('sessions-section', false, true);
       renderSessions();
       loadSessions();
     }

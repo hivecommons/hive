@@ -190,7 +190,7 @@
         // The pin's own choice of row: a stored row that was re-sorted
         // while the page was away is set aside for one that stayed in order.
         const offOf = function(key) { return hamViewPinRowTop(panel, key); };
-        const hit = panel && typeof hamViewPinDelta === 'function' ? hamViewPinDelta(p.rows.map(r => ({ key: r.key, top: r.off })), offOf, 0) : null;
+        const hit = panel && typeof hamViewPinDelta === 'function' ? hamViewPinDelta(p.rows.map(r => ({ key: r.key, top: r.off })), offOf, 0, null, function() { return true; }) : null;
         if (hit) rowDelta = hit.delta;
         else if (panel && typeof hamViewPinDelta !== 'function') rowDelta = dashboardPlaceRowDelta(p.rows, offOf);
       }

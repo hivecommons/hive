@@ -747,7 +747,9 @@
       el.innerHTML = '<span class="inbox-rec-dot' + (m.state === 'recording' ? ' is-live' : '') + '" aria-hidden="true">●</span> ' + (m.state === 'paused' ? 'Paused' : 'Recording') + ' <span id="inbox-rec-indicator-time">' + escapeHtml(inboxRecFmtClock(m.elapsedMs())) + '</span>';
     }
     function inboxRecFocus() {
-      if (typeof ocNavigate === 'function') ocNavigate('inbox-section');
+      // The recorder panel is scrolled to by its own line below, so the
+      // section's scroll is kept (hivecommons/hive#27798).
+      if (typeof ocNavigate === 'function') ocNavigate('inbox-section', false, true);
       const panel = document.getElementById('inbox-rec-panel');
       if (panel && panel.scrollIntoView) panel.scrollIntoView({ block: 'center' });
     }

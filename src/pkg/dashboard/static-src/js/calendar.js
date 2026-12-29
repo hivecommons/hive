@@ -108,7 +108,9 @@
     // notes) in the Meetings section.
     function calendarOpenMeeting(id) {
       if (!id) return;
-      ocNavigate('meetings-section');
+      // The meeting named by id is scrolled to by its own panel code, so the
+      // section's scroll is kept (hivecommons/hive#27798).
+      ocNavigate('meetings-section', false, true);
       if (typeof meetingsOpenPanel === 'function' && !(typeof _meetingsOpen !== 'undefined' && _meetingsOpen && _meetingsOpen.id === id)) meetingsOpenPanel(id);
     }
 

@@ -19193,9 +19193,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       maxTimer = setTimeout(finish, NAV_JUMP_SETTLE_MS);
     }
-    function ocScrollSectionIntoView(section) {
+    function ocScrollSectionIntoView(section, keepScroll) {
       const el = document.getElementById(section);
       if (!el) return;
+      // One click in the left menu shows the section from its top
+      // (hivecommons/hive#27798): the page is scrolled to the section, and a
+      // section that scrolls inside its own box starts that box at its top
+      // too — otherwise the click shows whatever the last visit left there,
+      // and clicking again changes nothing. A navigation that names its own
+      // target inside the section (a deep link, a sidebar child row) keeps
+      // the scroll: the target's own code scrolls to it afterwards.
+      if (!keepScroll) ocSectionScrollToTop(el);
       // scrollIntoView honours the section's scroll-margin-top (sticky
       // navbar offset); the settle loop only needs the raw Y to detect drift.
       const targetY = () => el.getBoundingClientRect().top + window.scrollY;
@@ -19203,6 +19211,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       el.classList.remove('anchor-highlight');
       void el.offsetWidth;
       el.classList.add('anchor-highlight');
+    }
+    // Scroll a fixed-size section's own box to its top, as a move the page
+    // made for the reader (js/section-size.js): the section's anchor is
+    // dropped rather than put back over the reset, and the view pin measures
+    // afresh at the top, so the section STAYS at its top.
+    function ocSectionScrollToTop(el) {
+      if (!el || typeof sectionScrollerOf !== 'function' || sectionScrollerOf(el) !== el || !(el.scrollTop > 0)) return;
+      if (typeof sectionScrollIntended === 'function') sectionScrollIntended();
+      el.scrollTop = 0;
     }
     function scrollToAgentCard(name, behavior) {
       const safeName = (window.CSS && CSS.escape) ? CSS.escape(name || '') : String(name || '').replace(/["\\]/g, '\\$&');
@@ -19342,7 +19359,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         : undefined;
       showToast(`${source} hides ${label}. Showing it for this session.`, 'info', opts);
     }
-    function ocNavigate(section, skipScroll) {
+    function ocNavigate(section, skipScroll, keepSectionScroll) {
       section = dashboardAliasSectionId(section);
       if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
       if (dashboardFeatureSectionHidden(section)) return;
@@ -19371,7 +19388,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (restored && previousPeekSection) affectedSections.push(previousPeekSection);
         if (expanded) affectedSections.push(section);
         revealed.forEach(id => { if (affectedSections.indexOf(id) < 0) affectedSections.push(id); });
-        ocAfterNavLayoutSettles(affectedSections, function() { ocScrollSectionIntoView(section); });
+        ocAfterNavLayoutSettles(affectedSections, function() { ocScrollSectionIntoView(section, keepSectionScroll); });
       }
       document.querySelectorAll('.oc-nav-item').forEach(i => i.classList.remove('active'));
       const active = document.querySelector(`.oc-nav-item[data-section="${section}"]`);
@@ -22982,24 +22999,26 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // Child selection keeps the flat row's routing: the same section, then
-    // the child's context applied by the section's own selector.
+    // the child's context applied by the section's own selector. The child
+    // IS the target inside the section, so the section's own scroll is kept
+    // for the child's code to scroll to it (hivecommons/hive#27798).
     function ocNavOpenInboxFolder(id) {
-      if (typeof ocNavigate === 'function') ocNavigate('inbox-section');
+      if (typeof ocNavigate === 'function') ocNavigate('inbox-section', false, true);
       if (typeof inboxFolderSelect === 'function') inboxFolderSelect(id || '');
     }
 
     function ocNavOpenInboxMail(view) {
-      if (typeof ocNavigate === 'function') ocNavigate('inbox-section');
+      if (typeof ocNavigate === 'function') ocNavigate('inbox-section', false, true);
       if (typeof inboxMailSelectView === 'function') inboxMailSelectView(view);
     }
 
     function ocNavOpenSession(id) {
-      if (typeof ocNavigate === 'function') ocNavigate('sessions-section');
+      if (typeof ocNavigate === 'function') ocNavigate('sessions-section', false, true);
       if (id && typeof sessionsSelect === 'function') sessionsSelect(id);
     }
 
     function ocNavOpenCustomer(id) {
-      if (typeof ocNavigate === 'function') ocNavigate('customers-section');
+      if (typeof ocNavigate === 'function') ocNavigate('customers-section', false, true);
       if (id && typeof customersOpen === 'function') {
         var p = customersOpen(id);
         if (p && typeof p.catch === 'function') p.catch(function() {});
@@ -65972,6 +65991,94 @@ function burnAreaChart() {
 
     // fetchNousStatus() — deferred to _deferredInit
 
+    // ── Keep the rows a re-render did not change ────────────────────────
+    // A list whose rows skip drawing while off screen (css/knowledge.css,
+    // .kb-fact-item { content-visibility: auto; contain-intrinsic-size: auto
+    // 80px }) stands every row at an 80px placeholder until it is drawn, but
+    // a drawn row is 150px or more. A re-render that replaces the whole list
+    // (a selection, a timed refresh) replaces every node, so the list
+    // collapses to placeholders for a moment — measured in Chrome: the
+    // content went from 2177px to 1555px for about 50ms, the browser pulled
+    // the section's scroll position from 1418 to 995, and nothing put it
+    // back (hivecommons/hive#27798). Keeping the node of every row whose
+    // html did not change keeps its height with it: the list never gets
+    // shorter, so the position is never pulled.
+    // Used by the Inbox (js/inbox.js) and the Knowledge facts
+    // (js/knowledge.js), which render their rows as one html string and
+    // paint it with innerHTML.
+    // How far below the sheet's 80px placeholder a remembered height has to
+    // be before it is worth an inline style: smaller differences are left to
+    // the sheet.
+    const LIST_ROW_REMEMBER_MIN_PX = 1;
+    // The row's own style attribute is not part of what a re-render decides:
+    // the height remembered below lives there, and a row kept for its html
+    // must not be dropped for it. Only the element's own opening tag is
+    // normalized, never the html inside it.
+    function listRowHtmlNormalized(node) {
+      return String(node && node.outerHTML || '').replace(/^(<[^>]*?)\sstyle="[^"]*"/, '$1');
+    }
+    // True when two list children are the same row: the html a re-render
+    // would paint for it is the html that is already there.
+    function listRowSameHtml(oldNode, freshNode) {
+      return !!oldNode && !!freshNode && listRowHtmlNormalized(oldNode) === listRowHtmlNormalized(freshNode);
+    }
+    // Remember each row's drawn height on the node itself. A node that is
+    // detached and put back stands at its contain-intrinsic-size placeholder
+    // while it is off screen, and the browser's own memory of the drawn size
+    // does not survive every such move: the remembered height makes the
+    // placeholder the height the row had, so a kept row never changes the
+    // list's height at all.
+    function listRowRememberSizes(node) {
+      if (!node) return;
+      const rows = node.classList && node.classList.contains('kb-fact-item')
+        ? [node]
+        : (node.querySelectorAll ? Array.prototype.slice.call(node.querySelectorAll('.kb-fact-item')) : []);
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i].getBoundingClientRect();
+        if (r && r.height >= LIST_ROW_REMEMBER_MIN_PX) {
+          try { rows[i].style.setProperty('contain-intrinsic-size', 'auto ' + Math.round(r.height) + 'px'); } catch (e) { /* a stand-in without CSSOM */ }
+        }
+      }
+    }
+    // Paint a list-bearing container while keeping the node of every child
+    // row whose html did not change. The list is the container itself when
+    // it carries the selector (the Knowledge facts list), else its first
+    // descendant that does (the Inbox's list inside the panel). keyOf(child)
+    // is the child's stable key (its data-inbox-key, its thread id, its fact
+    // slug and layer), or null for a child that is not a row (a heading, a
+    // pagination bar) and is always painted fresh. paint() does the actual
+    // innerHTML write; the nodes to keep are taken out of its way first, by
+    // reference, and put back into the painted list afterwards.
+    function listKeepRowsList(container, listSelector) {
+      if (!container || !container.querySelectorAll) return null;
+      if (container.matches && container.matches(listSelector)) return container;
+      return container.querySelector ? container.querySelector(listSelector) : null;
+    }
+    function listKeepRowsPaint(container, listSelector, keyOf, paint) {
+      if (typeof paint !== 'function') return;
+      const oldList = listKeepRowsList(container, listSelector);
+      const stash = {};
+      if (oldList && oldList.children) {
+        Array.prototype.forEach.call(oldList.children, function(c) {
+          const k = keyOf(c);
+          if (k != null && !(k in stash)) {
+            listRowRememberSizes(c);
+            stash[k] = c;
+          }
+        });
+      }
+      paint();
+      const freshList = listKeepRowsList(container, listSelector);
+      if (!freshList || !freshList.children || !freshList.replaceChild || !Object.keys(stash).length) return;
+      // The list may paint itself around the children as they are replaced.
+      Array.prototype.forEach.call(Array.prototype.slice.call(freshList.children), function(c) {
+        const k = keyOf(c);
+        const old = k != null ? stash[k] : null;
+        if (old && old !== c && listRowSameHtml(old, c)) {
+          try { freshList.replaceChild(old, c); } catch (e) { /* the fresh child went away */ }
+        }
+      });
+    }
     // ── Knowledge Base ──
     let _publicKnowledgeState = { loaded: false, enabled: false, tags: [], source: 'env', endpoint: '/mcp/knowledge', url: '' };
     let _publicKnowledgeConfirmEnable = false;
@@ -67482,7 +67589,18 @@ function burnAreaChart() {
         html += '<span> Page ' + (Math.floor(_kbPageOffset / _kbPageSize) + 1) + ' </span>';
         html += '<button class="hv-btn btn-secondary btn-sm" data-action="kbNextPage"' + (!hasNext ? ' disabled' : '') + '>Next</button></div>';
       }
-      el.innerHTML = html;
+      // The facts use the same rows as the Inbox (hivecommons/hive#27798):
+      // a refresh that replaces them all collapses the list to off-screen
+      // placeholders and pulls the section's scroll position, so every fact
+      // whose html did not change keeps its node (js/list-rows-keep.js).
+      if (typeof listKeepRowsPaint !== 'function') el.innerHTML = html;
+      else listKeepRowsPaint(el, '#kb-fact-list', kbFactChildKey, function() { el.innerHTML = html; });
+    }
+    // The key of one child of the facts list, for listKeepRowsPaint: a fact
+    // by its slug and layer, anything else (the pagination bar) null.
+    function kbFactChildKey(node) {
+      if (!node || !node.classList || !node.classList.contains('kb-fact-item')) return null;
+      return (node.getAttribute('data-arg0') || '') + '|' + (node.getAttribute('data-arg1') || '');
     }
 
     function kbIsAutoMemory(f) {
@@ -69438,6 +69556,14 @@ function burnAreaChart() {
     (window._hiveRoleListeners = window._hiveRoleListeners || []).push(inboxApplyRoleVisibility);
     window.addEventListener('hashchange', inboxApplyRoleVisibility);
     function inboxItemKey(it) { return it.source + '/' + it.id; }
+    // The key of one child of the Inbox's list, for listKeepRowsPaint
+    // (js/list-rows-keep.js): an item by its data-inbox-key, a thread
+    // wrapper by its id, anything else (a date-group heading) null — not a
+    // row, always painted fresh.
+    function inboxListChildKey(node) {
+      if (!node || !node.getAttribute) return null;
+      return node.getAttribute('data-inbox-key') || node.getAttribute('data-thread-id') || null;
+    }
     // Playback is a read of private audio: owners, mergers and read-write
     // sessions - the same admission the server's inbox routes use
     // (requireInboxAccess), so a merger is never shown a control the server
@@ -70330,7 +70456,15 @@ function burnAreaChart() {
         const inner = mailMain !== null ? mailMain : inboxListHtml(shown);
         html += typeof inboxMailShellHtml === 'function' ? inboxMailShellHtml(inner) : inner;
       }
-      const paint = () => { panel.innerHTML = html; };
+      // The rows are painted through listKeepRowsPaint (js/list-rows-keep.js):
+      // a selection or a timed refresh replaces the panel's html, and every
+      // row that did not change keeps its node, so the list never collapses
+      // to off-screen placeholders and pulls the section's scroll position
+      // (hivecommons/hive#27798).
+      const paint = () => {
+        if (typeof listKeepRowsPaint !== 'function') { panel.innerHTML = html; return; }
+        listKeepRowsPaint(panel, '.kb-fact-list.inbox-list', inboxListChildKey, () => { panel.innerHTML = html; });
+      };
       inboxPreserveAudio(panel, typeof inboxNoteKeepFocus === 'function' ? () => inboxNoteKeepFocus(paint) : paint);
       if (restoreBulkFocus) {
         const control = panel.querySelector('[data-action="inboxBulkMenu"]') || panel.querySelector('[data-action="inboxToggleProcessed"]');
@@ -73402,7 +73536,9 @@ function burnAreaChart() {
       el.innerHTML = '<span class="inbox-rec-dot' + (m.state === 'recording' ? ' is-live' : '') + '" aria-hidden="true">●</span> ' + (m.state === 'paused' ? 'Paused' : 'Recording') + ' <span id="inbox-rec-indicator-time">' + escapeHtml(inboxRecFmtClock(m.elapsedMs())) + '</span>';
     }
     function inboxRecFocus() {
-      if (typeof ocNavigate === 'function') ocNavigate('inbox-section');
+      // The recorder panel is scrolled to by its own line below, so the
+      // section's scroll is kept (hivecommons/hive#27798).
+      if (typeof ocNavigate === 'function') ocNavigate('inbox-section', false, true);
       const panel = document.getElementById('inbox-rec-panel');
       if (panel && panel.scrollIntoView) panel.scrollIntoView({ block: 'center' });
     }
@@ -74906,7 +75042,9 @@ function burnAreaChart() {
     // notes) in the Meetings section.
     function calendarOpenMeeting(id) {
       if (!id) return;
-      ocNavigate('meetings-section');
+      // The meeting named by id is scrolled to by its own panel code, so the
+      // section's scroll is kept (hivecommons/hive#27798).
+      ocNavigate('meetings-section', false, true);
       if (typeof meetingsOpenPanel === 'function' && !(typeof _meetingsOpen !== 'undefined' && _meetingsOpen && _meetingsOpen.id === id)) meetingsOpenPanel(id);
     }
 
@@ -80502,6 +80640,16 @@ function burnAreaChart() {
           if (typeof sectionAnchorApply === 'function') sectionAnchorApply(anchor.el);
           const delta = anchor.el.getBoundingClientRect().top - anchor.top;
           if (Math.abs(delta) >= 1) window.scrollBy(0, delta);
+          // The section's box did not move, but the window did: a full
+          // re-render can reset the position by itself (WebKit does; Chromium
+          // keeps it), and with the anchor's own box in place there was no
+          // drift to correct — a render-time restore that only corrects
+          // drift leaves the reader at the top (hivecommons/hive#27798).
+          // A scroll the render asked for on the reader's behalf (a deep
+          // link's focus, js/section-size.js sectionScrollIntended) is not
+          // the browser dropping the position: it stands.
+          else if (Math.abs(window.scrollY - anchor.scrollY) >= 1 &&
+            !(typeof sectionScrollIntendedActive === 'function' && sectionScrollIntendedActive())) window.scrollTo(0, anchor.scrollY);
         } else if (Math.abs(window.scrollY - anchor.scrollY) >= 1) {
           window.scrollTo(0, anchor.scrollY);
         }
@@ -82277,6 +82425,28 @@ function burnAreaChart() {
     let _hamViewPinObserver = null;
     // The pin whose rows all left the list at once (boxed list only).
     let _hamViewPinLost = null;
+    // What the pin's own corrections wrote, as { t, top, at }: a scroll event
+    // that lands on one of them is the pin's, everything else is the
+    // reader's or the browser's. A time window used to decide this, and a
+    // reader's scrollbar drag that began right after a correction landed
+    // inside it: the drag was taken for the pin's own scroll, the pin was
+    // not measured afresh, and the next correction frame put the reader back
+    // where they had been (hivecommons/hive#27798).
+    let _hamViewPinSelfScrolls = [];
+    const HAM_VIEW_PIN_SELF_SCROLL_KEEP_MS = 500;
+    function hamViewPinNoteSelfScroll(t, top) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      _hamViewPinSelfScrolls.push({ t: t, top: top, at: now });
+      if (_hamViewPinSelfScrolls.length > 16) _hamViewPinSelfScrolls.splice(0, _hamViewPinSelfScrolls.length - 16);
+    }
+    function hamViewPinOwnScroll(t, top) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      _hamViewPinSelfScrolls = _hamViewPinSelfScrolls.filter(function(s) { return now - s.at < HAM_VIEW_PIN_SELF_SCROLL_KEEP_MS; });
+      for (let i = 0; i < _hamViewPinSelfScrolls.length; i++) {
+        if (_hamViewPinSelfScrolls[i].t === t && Math.abs(_hamViewPinSelfScrolls[i].top - top) < HAM_VIEW_PIN_MIN_DELTA_PX) return true;
+      }
+      return false;
+    }
 
     // Pure: the anchor candidates, best first. rows is the panel's keyed
     // rows in document order as { key, top, bottom, leaving }; a row is
@@ -82337,8 +82507,11 @@ function burnAreaChart() {
     // still followed.
     // Rows whose positions changed by the same amount, to within this many
     // pixels, moved together (layout rounds each row to a fraction of one).
+    // arrivedAbove(hitTop), when given, is true when a row that was not
+    // drawn at the capture is on screen above the anchor now: new content
+    // arrived, and the anchor is held for it as before.
     const HAM_VIEW_PIN_TOGETHER_PX = 2;
-    function hamViewPinDelta(cands, topOf, scrolled, view) {
+    function hamViewPinDelta(cands, topOf, scrolled, view, arrivedAbove) {
       const live = [];
       for (const c of (cands || [])) {
         const top = topOf(c.key);
@@ -82374,6 +82547,9 @@ function burnAreaChart() {
       // How far a row is from where it was, the viewer's own scrolling netted out.
       const shift = a => a.top - (a.c.top - off);
       let hit = stayed[0];
+      const lo = view && Number.isFinite(view.top) ? view.top : -Infinity;
+      const hi = view && Number.isFinite(view.bottom) ? view.bottom : Infinity;
+      const shown = stayed.filter(a => a.c.top - off >= lo && a.c.top - off < hi);
       // A re-sort alone is not a reason to scroll. When rows sort from the
       // screen to above its first rows, those first rows stayed in order and
       // are pushed down by what landed above them: holding them scrolls the
@@ -82388,12 +82564,32 @@ function burnAreaChart() {
       // (hivecommons/hive#27337). view is the part of the viewport the list
       // shows in ({ top, bottom }); without it every candidate counts.
       if (stayed.length < live.length && Math.abs(shift(hit)) > HAM_VIEW_PIN_TOGETHER_PX) {
-        const lo = view && Number.isFinite(view.top) ? view.top : -Infinity;
-        const hi = view && Number.isFinite(view.bottom) ? view.bottom : Infinity;
-        const shown = stayed.filter(a => a.c.top - off >= lo && a.c.top - off < hi);
         const still = shown.filter(a => Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX);
         const held = shown.filter(a => Math.abs(shift(a) - shift(hit)) <= HAM_VIEW_PIN_TOGETHER_PX);
         if (still.length > held.length) hit = still[0];
+      }
+      // A row the viewer is on — the one an open menu hangs on, or the one
+      // they pressed, focused or left the pointer on — keeps its place
+      // through every update, whatever moved above it: the anchor is held
+      // for it as before (the pressed row, #27307's tests; the menu row).
+      // Beyond those, a change BETWEEN the top of the view and the anchor
+      // row is on the screen: the reader watched the row above gain or lose
+      // a line, and what moved below it is that change, honestly. Scrolling
+      // the box to undo it moves every row above the change — a second move
+      // nothing on the page asked for, the measured "updates move the
+      // Activity Monitor" (hivecommons/hive#27798). So when a row on screen
+      // above the anchor stayed exactly where it was, the change is below
+      // that row and on screen: the list is left alone and that row becomes
+      // the anchor. New rows arriving on screen above it still hold the
+      // anchor (arrivedAbove, #27640: rows arriving under the head row once
+      // pushed the middle of the screen down by their height), and so does a
+      // change above the top of the view — every visible row moved
+      // together, nothing on screen changed.
+      if (!live[0].c.held && !live[0].c.prefer && Math.abs(shift(hit)) > HAM_VIEW_PIN_TOGETHER_PX &&
+          !(arrivedAbove && arrivedAbove(hit.top))) {
+        const steady = shown.filter(a => a !== hit && a.c.top < hit.c.top && Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX)
+          .sort((a, b) => a.c.top - b.c.top)[0];
+        if (steady) return { key: steady.c.key, delta: 0 };
       }
       return { key: hit.c.key, delta: shift(hit) };
     }
@@ -82420,16 +82616,20 @@ function burnAreaChart() {
       const s = hamViewPinScroller();
       return s ? s.scrollTop : window.scrollY;
     }
-    // Scroll the list by delta pixels. Returns the pixels moved.
+    // Scroll the list by delta pixels. Returns the pixels moved. What it
+    // wrote is noted (hamViewPinNoteSelfScroll) so its own scroll event is
+    // not taken for the reader's.
     function hamViewPinScrollBy(delta) {
       const s = hamViewPinScroller();
       if (s) {
         const before = s.scrollTop;
         s.scrollTop = before + delta;
+        hamViewPinNoteSelfScroll(s, s.scrollTop);
         return s.scrollTop - before;
       }
       const before = window.scrollY;
       window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
+      hamViewPinNoteSelfScroll(document, window.scrollY);
       return window.scrollY - before;
     }
     // The top edge of whatever is fixed over the bottom of the list (the
@@ -82562,14 +82762,22 @@ function burnAreaChart() {
       }
       const view = hamViewPinView();
       const viewTop = view.top, viewBottom = view.bottom;
+      const keys = {};
+      for (let i = 0; i < rows.length; i++) if (rows[i].key) keys[rows[i].key] = true;
       const kept = typeof keepKey === 'string' && keepKey ? rows.find(r => r.key === keepKey && !r.leaving && r.bottom > viewTop && r.top < viewBottom) : null;
-      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS, hamViewPinMenuKey());
+      // The row the viewer is on (menu, focus, press, pointer, opened) leads
+      // when there is one: it is marked on the candidate so a correction
+      // holds it through anything, on screen included (#27798's rule is for
+      // the rows a plain reading falls back to).
+      const prefer = hamViewPinPreferKey(panel);
+      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : prefer, HAM_VIEW_PIN_NEIGHBOURS, hamViewPinMenuKey());
+      if (cands.length && prefer && cands[0].key === prefer) cands[0].prefer = true;
       // In its own box, a list with no rows at all (the skeleton of a
       // re-read, a hive that is starting) keeps the pin it had: when the rows
       // are drawn again they go back where they were, instead of the list
       // being left at the top of its box.
       if (!cands.length && !nodes.length && _hamViewPin && hamViewPinScroller()) return _hamViewPin;
-      _hamViewPin = cands.length ? { cands, scrollY: hamViewPinScrollPos(), boxed: !!hamViewPinScroller() } : null;
+      _hamViewPin = cands.length ? { cands, scrollY: hamViewPinScrollPos(), boxed: !!hamViewPinScroller(), keys: keys } : null;
       return _hamViewPin;
     }
     // True while a tracker row is the viewer's anchor: the section anchors
@@ -82626,12 +82834,35 @@ function burnAreaChart() {
       return typeof ocScrollSettleActive === 'function' && ocScrollSettleActive();
     }
 
+    // True when a row that was not drawn at the capture is on screen above
+    // the given viewport top now: new content arrived between the head of
+    // the view and the anchor, and the anchor is held for it (#27640) — the
+    // on-screen rule in hamViewPinDelta is for rows that changed size, not
+    // rows that arrived (#27798).
+    function hamViewPinArrivedAbove(pin, panel) {
+      if (!pin.keys || !panel || !panel.querySelectorAll) return null;
+      return function(hitTop) {
+        const nodes = panel.querySelectorAll('.ham-row[data-ham-key]');
+        const origin = hamViewPinOrigin();
+        const view = hamViewPinView();
+        for (let i = 0; i < nodes.length; i++) {
+          const k = nodes[i].getAttribute('data-ham-key');
+          if (!k || pin.keys[k]) continue;
+          const r = nodes[i].getBoundingClientRect();
+          if (!r || r.height <= 0) continue;
+          const top = r.top - origin;
+          if (top < hitTop && r.bottom - origin > view.top && top < view.bottom) return true;
+        }
+        return false;
+      };
+    }
+
     // Put the anchor row back where it was. Returns the pixels scrolled.
     // light (the per-frame follow) skips the re-measure when nothing moved.
     function hamViewPinApply(light) {
       if (_hamViewPinLost && hamViewPinScroller() && !hamViewPinHeld()) {
         const lostPanel = hamViewPinPanel();
-        const back = lostPanel ? hamViewPinDelta(_hamViewPinLost.cands, key => hamViewPinRowTop(lostPanel, key), 0, null) : null;
+        const back = lostPanel ? hamViewPinDelta(_hamViewPinLost.cands, key => hamViewPinRowTop(lostPanel, key), 0, null, function() { return true; }) : null;
         if (back) {
           _hamViewPinLost = null;
           const went = Math.abs(back.delta) >= HAM_VIEW_PIN_MIN_DELTA_PX ? hamViewPinScrollBy(back.delta) : 0;
@@ -82651,7 +82882,7 @@ function burnAreaChart() {
       // was hidden and shown): nothing of it is netted out, it is undone.
       const boxed = !!hamViewPinScroller();
       const readerScrolled = boxed && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling() ? 0 : hamViewPinScrollPos() - pin.scrollY;
-      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), readerScrolled, hamViewPinView());
+      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), readerScrolled, hamViewPinView(), hamViewPinArrivedAbove(pin, panel));
       // In its own box, rows that all left at once (a list that came back
       // short for one poll) are remembered: if they are drawn again before the
       // reader scrolls, the list goes back to them.
@@ -82710,8 +82941,44 @@ function burnAreaChart() {
         const el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
         return !!(el && el.closest && el.closest('[data-run-activity-elapsed], [data-run-activity-last]'));
       };
+      // Rows come and go with every render: watch the ones now drawn.
+      hamViewPinWatchRows();
       if (records.every(tick)) { hamViewPinApply(); return; }
       hamViewPinKick();
+    }
+
+    // One scroll event, from the window or the monitor's own box. The pin's
+    // own corrections are told apart from the reader's scrolling by the
+    // position they land on (hamViewPinOwnScroll), not by when they come: a
+    // scrollbar drag sends no wheel, touch or key event to the page at all,
+    // so a drag that began right after a correction could not be told apart
+    // in time and was undone by the next correction frame
+    // (hivecommons/hive#27798).
+    function hamViewPinScrollEvent(e) {
+      const t = e && e.target;
+      if (t !== document && t !== hamViewPinScroller()) return;
+      const top = t === document ? window.scrollY : (t && typeof t.scrollTop === 'number' ? t.scrollTop : 0);
+      if (_hamViewPin && hamViewPinOwnScroll(t, top)) return;
+      // The box scrolled with no input from the reader: the browser pulled
+      // it back because the list got shorter for a moment. Not theirs, so
+      // it is undone like any other shift.
+      if (t !== document && _hamViewPin && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling()) { hamViewPinForced(); return; }
+      if (t !== document) _hamViewPinLost = null;
+      hamViewPinCapture();
+    }
+
+    // A row can gain or lose a line with no DOM write the mutation observer
+    // sees (a reflow from a width change, content-visibility drawing a row
+    // it had skipped): the rows below it moved and nothing kicked the pin,
+    // so they stayed moved (hivecommons/hive#27798). Every row is watched
+    // for a size change; observe() is idempotent, so re-walking after the
+    // mutations that replace rows is safe.
+    let _hamViewPinRowObserver = null;
+    function hamViewPinWatchRows() {
+      if (!_hamViewPinRowObserver) return;
+      const panel = hamViewPinPanel();
+      if (!panel || !panel.querySelectorAll) return;
+      Array.prototype.forEach.call(panel.querySelectorAll('.ham-row[data-ham-key]'), function(r) { _hamViewPinRowObserver.observe(r); });
     }
 
     function initHamViewPin() {
@@ -82721,21 +82988,15 @@ function burnAreaChart() {
       // the same frame as the change.
       _hamViewPinObserver = new MutationObserver(hamViewPinMutated);
       _hamViewPinObserver.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
+      if (typeof ResizeObserver !== 'undefined') {
+        _hamViewPinRowObserver = new ResizeObserver(function() { hamViewPinKick(); });
+        hamViewPinWatchRows();
+      }
       // The viewer's own scrolling picks new rows to hold; a correction's
       // scroll event re-measures too, which is harmless.
       // Caught on the way down: the window's scroll and the scroll of the
       // monitor's own box (an element's scroll event does not bubble).
-      document.addEventListener('scroll', function(e) {
-        const t = e.target;
-        if (t !== document && t !== hamViewPinScroller()) return;
-        if (hamViewPinSelfScrolling() && _hamViewPin) return;
-        // The box scrolled with no input from the reader: the browser pulled
-        // it back because the list got shorter for a moment. Not theirs, so
-        // it is undone like any other shift.
-        if (t !== document && _hamViewPin && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling()) { hamViewPinForced(); return; }
-        if (t !== document) _hamViewPinLost = null;
-        hamViewPinCapture();
-      }, { capture: true, passive: true });
+      document.addEventListener('scroll', hamViewPinScrollEvent, { capture: true, passive: true });
       // A viewport resize (rotation, a window drag, a phone's address bar
       // sliding) re-flows what is above the list: sections sized in viewport
       // units grow and shrink with it. The anchor row's target is its offset
@@ -82948,7 +83209,7 @@ function burnAreaChart() {
       const navigating = typeof _hashScrollPending !== 'undefined' && _hashScrollPending;
       if (c.held >= HAM_RELOAD_PLACE_SETTLE_MS && !navigating) {
         hamReloadPlaceEnd();
-        if (!found) { _hamReloadPlace = null; ocScrollSectionIntoView('activity-monitor-section'); }
+        if (!found) { _hamReloadPlace = null; ocScrollSectionIntoView('activity-monitor-section', true); }
         return;
       }
       if (c.waited >= HAM_RELOAD_PLACE_WAIT_MS) { hamReloadPlaceEnd(); return; }
@@ -83238,11 +83499,20 @@ function burnAreaChart() {
     // smooth scroll runs. Every scrollIntoView goes through here (see
     // initSectionSize); code that sets scrollTop on a section itself calls
     // this first.
+    let _sectionScrollIntendedAt = -Infinity;
+    const SECTION_INTENDED_ACTIVE_MS = 800;
     function sectionScrollIntended() {
+      _sectionScrollIntendedAt = performance.now();
       _sectionInput = { at: performance.now(), touch: false, down: _sectionInput.down };
       // It is also where the reader is going: a reload place still being
       // held (js/page-place.js) lets go, as it does for their own input.
       if (typeof dashboardPlaceEnd === 'function') dashboardPlaceEnd();
+    }
+    // True while a scroll the page asked for is still settling: the window
+    // moving now is that scroll, not the browser dropping the position
+    // (js/refresh.js, js/scroll-stabilizer.js, hivecommons/hive#27798).
+    function sectionScrollIntendedActive() {
+      return performance.now() - _sectionScrollIntendedAt < SECTION_INTENDED_ACTIVE_MS;
     }
     // True while a section's scrolling is the reader's own (see above).
     function sectionReaderScrolling() { return sectionScrollIsReaders(_sectionInput, performance.now()); }
@@ -83694,7 +83964,7 @@ function burnAreaChart() {
         // The pin's own choice of row: a stored row that was re-sorted
         // while the page was away is set aside for one that stayed in order.
         const offOf = function(key) { return hamViewPinRowTop(panel, key); };
-        const hit = panel && typeof hamViewPinDelta === 'function' ? hamViewPinDelta(p.rows.map(r => ({ key: r.key, top: r.off })), offOf, 0) : null;
+        const hit = panel && typeof hamViewPinDelta === 'function' ? hamViewPinDelta(p.rows.map(r => ({ key: r.key, top: r.off })), offOf, 0, null, function() { return true; }) : null;
         if (hit) rowDelta = hit.delta;
         else if (panel && typeof hamViewPinDelta !== 'function') rowDelta = dashboardPlaceRowDelta(p.rows, offOf);
       }
@@ -83857,18 +84127,36 @@ function burnAreaChart() {
     // stale and lands the reader in the wrong place. Ignore corrections until
     // the viewport has been quiet for this long, then re-baseline.
     const SCROLL_STABILIZER_RESIZE_QUIET_MS = 120;
+    // A redraw can drop the window's position by itself (WebKit resets it to
+    // 0 while a full status frame re-renders the page; the boxes of
+    // fixed-size sections do not move, so no drift is ever measured and
+    // nothing else puts it back — the reader is left at the top,
+    // hivecommons/hive#27798). A jump onto 0 this much below the last known
+    // position, with the reader neither scrolling (no scroll event just now)
+    // nor driving (no wheel, touch or key just now), is that reset: a
+    // scrollbar drag arrives through every position on its way, so its last
+    // step onto 0 is small, and every other way of reaching the top fires
+    // one of those inputs.
+    const SCROLL_STABILIZER_FORCED_TOP_MIN_PX = 120;
+    const SCROLL_STABILIZER_FORCED_QUIET_MS = 150;
     let _ssAnchor = null;
     let _ssCaptureQueued = false;
     let _ssSelfScroll = false;
     let _ssObserver = null;
     let _ssDomObserver = null;
     let _ssResizeQuietUntil = 0;
+    let _ssLastScrollY = 0;
+    let _ssLastScrollAt = -Infinity;
+    let _ssLastInputAt = -Infinity;
 
     function _ssSuppressed() {
       // A hash/sidebar navigation is settling: ocSettleScroll owns the
       // scroll until it is done, and we must not fight it.
       if (typeof _hashScrollPending !== 'undefined' && _hashScrollPending) return true;
       if (typeof _ocScrollSettleCancel !== 'undefined' && _ocScrollSettleCancel) return true;
+      // A scroll the page itself asked for (a deep link's focus) is still
+      // settling: the window moving is that scroll, not a shift to correct.
+      if (typeof sectionScrollIntendedActive === 'function' && sectionScrollIntendedActive()) return true;
       // A reload place is being put back (tracker-reload-place.js): it holds
       // the window where the reader was until the page is populated or they
       // scroll.
@@ -83893,6 +84181,38 @@ function burnAreaChart() {
       if (_ssCaptureQueued) return;
       _ssCaptureQueued = true;
       requestAnimationFrame(_ssCapture);
+    }
+
+    // One scroll event of the window. A correction of ours clears its flag;
+    // the reader's scrolling re-baselines the anchor; and a jump onto the
+    // top that no input explains and no scrolling led up to is the browser
+    // dropping the position during a redraw (hivecommons/hive#27798): the
+    // reader's anchor still says where they were, so it is put back at once
+    // — the reset's own scroll event would have destroyed the anchor a
+    // moment later and left the reader at the top for good.
+    function scrollStabilizerOnScroll() {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (_ssSelfScroll) { _ssSelfScroll = false; _ssLastScrollY = window.scrollY; _ssLastScrollAt = now; return; }
+      if (window.scrollY <= 0 && _ssLastScrollY >= SCROLL_STABILIZER_FORCED_TOP_MIN_PX &&
+          now - _ssLastScrollAt >= SCROLL_STABILIZER_FORCED_QUIET_MS && now - _ssLastInputAt >= SCROLL_STABILIZER_FORCED_QUIET_MS &&
+          !_ssSuppressed() && _ssAnchor && _ssAnchor.el && _ssAnchor.el.isConnected && _ssAnchor.el.getClientRects().length) {
+        const back = Number.isFinite(_ssAnchor.scrollY) && _ssAnchor.scrollY > 0 ? _ssAnchor.scrollY : _ssLastScrollY;
+        _ssSelfScroll = true;
+        window.scrollTo({ top: back, left: 0, behavior: 'instant' });
+        // Still at the top: the page is shorter than the place for now (a
+        // section emptied by the same redraw); the anchor's drift is
+        // corrected as the content comes back, and no scroll event follows
+        // a write that moved nothing.
+        if (window.scrollY <= 0) _ssSelfScroll = false;
+        _ssLastScrollY = window.scrollY;
+        _ssLastScrollAt = now;
+        _ssQueueCapture();
+        return;
+      }
+      _ssLastScrollY = window.scrollY;
+      _ssLastScrollAt = now;
+      _ssOwedPx = 0;
+      _ssQueueCapture();
     }
 
     // Returns the vertical delta the anchor has drifted by, or 0.
@@ -84002,11 +84322,15 @@ function burnAreaChart() {
         _ssDomObserver.observe(document.body || document.documentElement, { childList: true, subtree: true });
       }
       // The reader's own scrolling moves the anchor; our corrections do not.
-      window.addEventListener('scroll', function() {
-        if (_ssSelfScroll) { _ssSelfScroll = false; return; }
-        _ssOwedPx = 0;
-        _ssQueueCapture();
-      }, { passive: true });
+      window.addEventListener('scroll', scrollStabilizerOnScroll, { passive: true });
+      // What the reader drives with: a wheel, a touch or a key. A click is
+      // none of them (a click does not scroll), which is the point — a
+      // redraw that lands just after a click is still a reset.
+      ['wheel', 'touchstart', 'touchmove', 'keydown'].forEach(function(t) {
+        window.addEventListener(t, function() {
+          _ssLastInputAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        }, { capture: true, passive: true });
+      });
       // A viewport resize changes every rect; re-measure instead of correcting.
       // The quiet window also absorbs the address bar's slide, which fires a
       // rapid series of resizes on a real phone.
@@ -86387,7 +86711,9 @@ function burnAreaChart() {
       _sessionsSelected = session.id;
       sessionsStoreSet(SESSIONS_SELECTED_KEY, session.id);
       if (session.vendor) sessionsStoreSet(SESSIONS_LAST_VENDOR_KEY, session.vendor);
-      if (typeof ocNavigate === 'function') ocNavigate('sessions-section');
+      // The session just created is the target: its row keeps the section's
+      // own scroll (hivecommons/hive#27798).
+      if (typeof ocNavigate === 'function') ocNavigate('sessions-section', false, true);
       renderSessions();
       loadSessions();
     }
@@ -125149,7 +125475,10 @@ function burnAreaChart() {
       _overviewProjectFilterKey = overviewProjectFilterKeyFromURL();
       _overviewProjectFilterCount = null;
       var section = _ocSectionFromHash();
-      if (section) ocNavigate(section);
+      // A deep link that names its own target inside the section
+      // (#section-…?item=…) keeps the section's scroll: the target's own
+      // focus code scrolls to it after this (hivecommons/hive#27798).
+      if (section) ocNavigate(section, false, String(window.location.hash).indexOf('?') >= 0);
       if (section === 'repos-section') repaintReposForWidth();
     });
 

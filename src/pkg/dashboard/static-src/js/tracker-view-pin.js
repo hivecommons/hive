@@ -61,6 +61,28 @@
     let _hamViewPinObserver = null;
     // The pin whose rows all left the list at once (boxed list only).
     let _hamViewPinLost = null;
+    // What the pin's own corrections wrote, as { t, top, at }: a scroll event
+    // that lands on one of them is the pin's, everything else is the
+    // reader's or the browser's. A time window used to decide this, and a
+    // reader's scrollbar drag that began right after a correction landed
+    // inside it: the drag was taken for the pin's own scroll, the pin was
+    // not measured afresh, and the next correction frame put the reader back
+    // where they had been (hivecommons/hive#27798).
+    let _hamViewPinSelfScrolls = [];
+    const HAM_VIEW_PIN_SELF_SCROLL_KEEP_MS = 500;
+    function hamViewPinNoteSelfScroll(t, top) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      _hamViewPinSelfScrolls.push({ t: t, top: top, at: now });
+      if (_hamViewPinSelfScrolls.length > 16) _hamViewPinSelfScrolls.splice(0, _hamViewPinSelfScrolls.length - 16);
+    }
+    function hamViewPinOwnScroll(t, top) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      _hamViewPinSelfScrolls = _hamViewPinSelfScrolls.filter(function(s) { return now - s.at < HAM_VIEW_PIN_SELF_SCROLL_KEEP_MS; });
+      for (let i = 0; i < _hamViewPinSelfScrolls.length; i++) {
+        if (_hamViewPinSelfScrolls[i].t === t && Math.abs(_hamViewPinSelfScrolls[i].top - top) < HAM_VIEW_PIN_MIN_DELTA_PX) return true;
+      }
+      return false;
+    }
 
     // Pure: the anchor candidates, best first. rows is the panel's keyed
     // rows in document order as { key, top, bottom, leaving }; a row is
@@ -121,8 +143,11 @@
     // still followed.
     // Rows whose positions changed by the same amount, to within this many
     // pixels, moved together (layout rounds each row to a fraction of one).
+    // arrivedAbove(hitTop), when given, is true when a row that was not
+    // drawn at the capture is on screen above the anchor now: new content
+    // arrived, and the anchor is held for it as before.
     const HAM_VIEW_PIN_TOGETHER_PX = 2;
-    function hamViewPinDelta(cands, topOf, scrolled, view) {
+    function hamViewPinDelta(cands, topOf, scrolled, view, arrivedAbove) {
       const live = [];
       for (const c of (cands || [])) {
         const top = topOf(c.key);
@@ -158,6 +183,9 @@
       // How far a row is from where it was, the viewer's own scrolling netted out.
       const shift = a => a.top - (a.c.top - off);
       let hit = stayed[0];
+      const lo = view && Number.isFinite(view.top) ? view.top : -Infinity;
+      const hi = view && Number.isFinite(view.bottom) ? view.bottom : Infinity;
+      const shown = stayed.filter(a => a.c.top - off >= lo && a.c.top - off < hi);
       // A re-sort alone is not a reason to scroll. When rows sort from the
       // screen to above its first rows, those first rows stayed in order and
       // are pushed down by what landed above them: holding them scrolls the
@@ -172,12 +200,32 @@
       // (hivecommons/hive#27337). view is the part of the viewport the list
       // shows in ({ top, bottom }); without it every candidate counts.
       if (stayed.length < live.length && Math.abs(shift(hit)) > HAM_VIEW_PIN_TOGETHER_PX) {
-        const lo = view && Number.isFinite(view.top) ? view.top : -Infinity;
-        const hi = view && Number.isFinite(view.bottom) ? view.bottom : Infinity;
-        const shown = stayed.filter(a => a.c.top - off >= lo && a.c.top - off < hi);
         const still = shown.filter(a => Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX);
         const held = shown.filter(a => Math.abs(shift(a) - shift(hit)) <= HAM_VIEW_PIN_TOGETHER_PX);
         if (still.length > held.length) hit = still[0];
+      }
+      // A row the viewer is on — the one an open menu hangs on, or the one
+      // they pressed, focused or left the pointer on — keeps its place
+      // through every update, whatever moved above it: the anchor is held
+      // for it as before (the pressed row, #27307's tests; the menu row).
+      // Beyond those, a change BETWEEN the top of the view and the anchor
+      // row is on the screen: the reader watched the row above gain or lose
+      // a line, and what moved below it is that change, honestly. Scrolling
+      // the box to undo it moves every row above the change — a second move
+      // nothing on the page asked for, the measured "updates move the
+      // Activity Monitor" (hivecommons/hive#27798). So when a row on screen
+      // above the anchor stayed exactly where it was, the change is below
+      // that row and on screen: the list is left alone and that row becomes
+      // the anchor. New rows arriving on screen above it still hold the
+      // anchor (arrivedAbove, #27640: rows arriving under the head row once
+      // pushed the middle of the screen down by their height), and so does a
+      // change above the top of the view — every visible row moved
+      // together, nothing on screen changed.
+      if (!live[0].c.held && !live[0].c.prefer && Math.abs(shift(hit)) > HAM_VIEW_PIN_TOGETHER_PX &&
+          !(arrivedAbove && arrivedAbove(hit.top))) {
+        const steady = shown.filter(a => a !== hit && a.c.top < hit.c.top && Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX)
+          .sort((a, b) => a.c.top - b.c.top)[0];
+        if (steady) return { key: steady.c.key, delta: 0 };
       }
       return { key: hit.c.key, delta: shift(hit) };
     }
@@ -204,16 +252,20 @@
       const s = hamViewPinScroller();
       return s ? s.scrollTop : window.scrollY;
     }
-    // Scroll the list by delta pixels. Returns the pixels moved.
+    // Scroll the list by delta pixels. Returns the pixels moved. What it
+    // wrote is noted (hamViewPinNoteSelfScroll) so its own scroll event is
+    // not taken for the reader's.
     function hamViewPinScrollBy(delta) {
       const s = hamViewPinScroller();
       if (s) {
         const before = s.scrollTop;
         s.scrollTop = before + delta;
+        hamViewPinNoteSelfScroll(s, s.scrollTop);
         return s.scrollTop - before;
       }
       const before = window.scrollY;
       window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
+      hamViewPinNoteSelfScroll(document, window.scrollY);
       return window.scrollY - before;
     }
     // The top edge of whatever is fixed over the bottom of the list (the
@@ -346,14 +398,22 @@
       }
       const view = hamViewPinView();
       const viewTop = view.top, viewBottom = view.bottom;
+      const keys = {};
+      for (let i = 0; i < rows.length; i++) if (rows[i].key) keys[rows[i].key] = true;
       const kept = typeof keepKey === 'string' && keepKey ? rows.find(r => r.key === keepKey && !r.leaving && r.bottom > viewTop && r.top < viewBottom) : null;
-      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS, hamViewPinMenuKey());
+      // The row the viewer is on (menu, focus, press, pointer, opened) leads
+      // when there is one: it is marked on the candidate so a correction
+      // holds it through anything, on screen included (#27798's rule is for
+      // the rows a plain reading falls back to).
+      const prefer = hamViewPinPreferKey(panel);
+      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : prefer, HAM_VIEW_PIN_NEIGHBOURS, hamViewPinMenuKey());
+      if (cands.length && prefer && cands[0].key === prefer) cands[0].prefer = true;
       // In its own box, a list with no rows at all (the skeleton of a
       // re-read, a hive that is starting) keeps the pin it had: when the rows
       // are drawn again they go back where they were, instead of the list
       // being left at the top of its box.
       if (!cands.length && !nodes.length && _hamViewPin && hamViewPinScroller()) return _hamViewPin;
-      _hamViewPin = cands.length ? { cands, scrollY: hamViewPinScrollPos(), boxed: !!hamViewPinScroller() } : null;
+      _hamViewPin = cands.length ? { cands, scrollY: hamViewPinScrollPos(), boxed: !!hamViewPinScroller(), keys: keys } : null;
       return _hamViewPin;
     }
     // True while a tracker row is the viewer's anchor: the section anchors
@@ -410,12 +470,35 @@
       return typeof ocScrollSettleActive === 'function' && ocScrollSettleActive();
     }
 
+    // True when a row that was not drawn at the capture is on screen above
+    // the given viewport top now: new content arrived between the head of
+    // the view and the anchor, and the anchor is held for it (#27640) — the
+    // on-screen rule in hamViewPinDelta is for rows that changed size, not
+    // rows that arrived (#27798).
+    function hamViewPinArrivedAbove(pin, panel) {
+      if (!pin.keys || !panel || !panel.querySelectorAll) return null;
+      return function(hitTop) {
+        const nodes = panel.querySelectorAll('.ham-row[data-ham-key]');
+        const origin = hamViewPinOrigin();
+        const view = hamViewPinView();
+        for (let i = 0; i < nodes.length; i++) {
+          const k = nodes[i].getAttribute('data-ham-key');
+          if (!k || pin.keys[k]) continue;
+          const r = nodes[i].getBoundingClientRect();
+          if (!r || r.height <= 0) continue;
+          const top = r.top - origin;
+          if (top < hitTop && r.bottom - origin > view.top && top < view.bottom) return true;
+        }
+        return false;
+      };
+    }
+
     // Put the anchor row back where it was. Returns the pixels scrolled.
     // light (the per-frame follow) skips the re-measure when nothing moved.
     function hamViewPinApply(light) {
       if (_hamViewPinLost && hamViewPinScroller() && !hamViewPinHeld()) {
         const lostPanel = hamViewPinPanel();
-        const back = lostPanel ? hamViewPinDelta(_hamViewPinLost.cands, key => hamViewPinRowTop(lostPanel, key), 0, null) : null;
+        const back = lostPanel ? hamViewPinDelta(_hamViewPinLost.cands, key => hamViewPinRowTop(lostPanel, key), 0, null, function() { return true; }) : null;
         if (back) {
           _hamViewPinLost = null;
           const went = Math.abs(back.delta) >= HAM_VIEW_PIN_MIN_DELTA_PX ? hamViewPinScrollBy(back.delta) : 0;
@@ -435,7 +518,7 @@
       // was hidden and shown): nothing of it is netted out, it is undone.
       const boxed = !!hamViewPinScroller();
       const readerScrolled = boxed && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling() ? 0 : hamViewPinScrollPos() - pin.scrollY;
-      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), readerScrolled, hamViewPinView());
+      const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), readerScrolled, hamViewPinView(), hamViewPinArrivedAbove(pin, panel));
       // In its own box, rows that all left at once (a list that came back
       // short for one poll) are remembered: if they are drawn again before the
       // reader scrolls, the list goes back to them.
@@ -494,8 +577,44 @@
         const el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
         return !!(el && el.closest && el.closest('[data-run-activity-elapsed], [data-run-activity-last]'));
       };
+      // Rows come and go with every render: watch the ones now drawn.
+      hamViewPinWatchRows();
       if (records.every(tick)) { hamViewPinApply(); return; }
       hamViewPinKick();
+    }
+
+    // One scroll event, from the window or the monitor's own box. The pin's
+    // own corrections are told apart from the reader's scrolling by the
+    // position they land on (hamViewPinOwnScroll), not by when they come: a
+    // scrollbar drag sends no wheel, touch or key event to the page at all,
+    // so a drag that began right after a correction could not be told apart
+    // in time and was undone by the next correction frame
+    // (hivecommons/hive#27798).
+    function hamViewPinScrollEvent(e) {
+      const t = e && e.target;
+      if (t !== document && t !== hamViewPinScroller()) return;
+      const top = t === document ? window.scrollY : (t && typeof t.scrollTop === 'number' ? t.scrollTop : 0);
+      if (_hamViewPin && hamViewPinOwnScroll(t, top)) return;
+      // The box scrolled with no input from the reader: the browser pulled
+      // it back because the list got shorter for a moment. Not theirs, so
+      // it is undone like any other shift.
+      if (t !== document && _hamViewPin && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling()) { hamViewPinForced(); return; }
+      if (t !== document) _hamViewPinLost = null;
+      hamViewPinCapture();
+    }
+
+    // A row can gain or lose a line with no DOM write the mutation observer
+    // sees (a reflow from a width change, content-visibility drawing a row
+    // it had skipped): the rows below it moved and nothing kicked the pin,
+    // so they stayed moved (hivecommons/hive#27798). Every row is watched
+    // for a size change; observe() is idempotent, so re-walking after the
+    // mutations that replace rows is safe.
+    let _hamViewPinRowObserver = null;
+    function hamViewPinWatchRows() {
+      if (!_hamViewPinRowObserver) return;
+      const panel = hamViewPinPanel();
+      if (!panel || !panel.querySelectorAll) return;
+      Array.prototype.forEach.call(panel.querySelectorAll('.ham-row[data-ham-key]'), function(r) { _hamViewPinRowObserver.observe(r); });
     }
 
     function initHamViewPin() {
@@ -505,21 +624,15 @@
       // the same frame as the change.
       _hamViewPinObserver = new MutationObserver(hamViewPinMutated);
       _hamViewPinObserver.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
+      if (typeof ResizeObserver !== 'undefined') {
+        _hamViewPinRowObserver = new ResizeObserver(function() { hamViewPinKick(); });
+        hamViewPinWatchRows();
+      }
       // The viewer's own scrolling picks new rows to hold; a correction's
       // scroll event re-measures too, which is harmless.
       // Caught on the way down: the window's scroll and the scroll of the
       // monitor's own box (an element's scroll event does not bubble).
-      document.addEventListener('scroll', function(e) {
-        const t = e.target;
-        if (t !== document && t !== hamViewPinScroller()) return;
-        if (hamViewPinSelfScrolling() && _hamViewPin) return;
-        // The box scrolled with no input from the reader: the browser pulled
-        // it back because the list got shorter for a moment. Not theirs, so
-        // it is undone like any other shift.
-        if (t !== document && _hamViewPin && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling()) { hamViewPinForced(); return; }
-        if (t !== document) _hamViewPinLost = null;
-        hamViewPinCapture();
-      }, { capture: true, passive: true });
+      document.addEventListener('scroll', hamViewPinScrollEvent, { capture: true, passive: true });
       // A viewport resize (rotation, a window drag, a phone's address bar
       // sliding) re-flows what is above the list: sections sized in viewport
       // units grow and shrink with it. The anchor row's target is its offset

@@ -2624,24 +2624,26 @@
     }
 
     // Child selection keeps the flat row's routing: the same section, then
-    // the child's context applied by the section's own selector.
+    // the child's context applied by the section's own selector. The child
+    // IS the target inside the section, so the section's own scroll is kept
+    // for the child's code to scroll to it (hivecommons/hive#27798).
     function ocNavOpenInboxFolder(id) {
-      if (typeof ocNavigate === 'function') ocNavigate('inbox-section');
+      if (typeof ocNavigate === 'function') ocNavigate('inbox-section', false, true);
       if (typeof inboxFolderSelect === 'function') inboxFolderSelect(id || '');
     }
 
     function ocNavOpenInboxMail(view) {
-      if (typeof ocNavigate === 'function') ocNavigate('inbox-section');
+      if (typeof ocNavigate === 'function') ocNavigate('inbox-section', false, true);
       if (typeof inboxMailSelectView === 'function') inboxMailSelectView(view);
     }
 
     function ocNavOpenSession(id) {
-      if (typeof ocNavigate === 'function') ocNavigate('sessions-section');
+      if (typeof ocNavigate === 'function') ocNavigate('sessions-section', false, true);
       if (id && typeof sessionsSelect === 'function') sessionsSelect(id);
     }
 
     function ocNavOpenCustomer(id) {
-      if (typeof ocNavigate === 'function') ocNavigate('customers-section');
+      if (typeof ocNavigate === 'function') ocNavigate('customers-section', false, true);
       if (id && typeof customersOpen === 'function') {
         var p = customersOpen(id);
         if (p && typeof p.catch === 'function') p.catch(function() {});

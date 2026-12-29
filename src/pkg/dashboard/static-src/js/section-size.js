@@ -244,11 +244,20 @@
     // smooth scroll runs. Every scrollIntoView goes through here (see
     // initSectionSize); code that sets scrollTop on a section itself calls
     // this first.
+    let _sectionScrollIntendedAt = -Infinity;
+    const SECTION_INTENDED_ACTIVE_MS = 800;
     function sectionScrollIntended() {
+      _sectionScrollIntendedAt = performance.now();
       _sectionInput = { at: performance.now(), touch: false, down: _sectionInput.down };
       // It is also where the reader is going: a reload place still being
       // held (js/page-place.js) lets go, as it does for their own input.
       if (typeof dashboardPlaceEnd === 'function') dashboardPlaceEnd();
+    }
+    // True while a scroll the page asked for is still settling: the window
+    // moving now is that scroll, not the browser dropping the position
+    // (js/refresh.js, js/scroll-stabilizer.js, hivecommons/hive#27798).
+    function sectionScrollIntendedActive() {
+      return performance.now() - _sectionScrollIntendedAt < SECTION_INTENDED_ACTIVE_MS;
     }
     // True while a section's scrolling is the reader's own (see above).
     function sectionReaderScrolling() { return sectionScrollIsReaders(_sectionInput, performance.now()); }

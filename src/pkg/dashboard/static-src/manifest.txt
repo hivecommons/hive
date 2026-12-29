@@ -181,6 +181,7 @@ js/buzzsaw.js
 js/evidence.js
 js/approvals.js
 js/nous.js
+js/list-rows-keep.js
 js/knowledge.js
 js/email-in.js
 js/inbox.js

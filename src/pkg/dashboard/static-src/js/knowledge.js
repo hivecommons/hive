@@ -1508,7 +1508,18 @@
         html += '<span> Page ' + (Math.floor(_kbPageOffset / _kbPageSize) + 1) + ' </span>';
         html += '<button class="hv-btn btn-secondary btn-sm" data-action="kbNextPage"' + (!hasNext ? ' disabled' : '') + '>Next</button></div>';
       }
-      el.innerHTML = html;
+      // The facts use the same rows as the Inbox (hivecommons/hive#27798):
+      // a refresh that replaces them all collapses the list to off-screen
+      // placeholders and pulls the section's scroll position, so every fact
+      // whose html did not change keeps its node (js/list-rows-keep.js).
+      if (typeof listKeepRowsPaint !== 'function') el.innerHTML = html;
+      else listKeepRowsPaint(el, '#kb-fact-list', kbFactChildKey, function() { el.innerHTML = html; });
+    }
+    // The key of one child of the facts list, for listKeepRowsPaint: a fact
+    // by its slug and layer, anything else (the pagination bar) null.
+    function kbFactChildKey(node) {
+      if (!node || !node.classList || !node.classList.contains('kb-fact-item')) return null;
+      return (node.getAttribute('data-arg0') || '') + '|' + (node.getAttribute('data-arg1') || '');
     }
 
     function kbIsAutoMemory(f) {

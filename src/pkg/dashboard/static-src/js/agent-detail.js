@@ -103,9 +103,17 @@
       }
       maxTimer = setTimeout(finish, NAV_JUMP_SETTLE_MS);
     }
-    function ocScrollSectionIntoView(section) {
+    function ocScrollSectionIntoView(section, keepScroll) {
       const el = document.getElementById(section);
       if (!el) return;
+      // One click in the left menu shows the section from its top
+      // (hivecommons/hive#27798): the page is scrolled to the section, and a
+      // section that scrolls inside its own box starts that box at its top
+      // too — otherwise the click shows whatever the last visit left there,
+      // and clicking again changes nothing. A navigation that names its own
+      // target inside the section (a deep link, a sidebar child row) keeps
+      // the scroll: the target's own code scrolls to it afterwards.
+      if (!keepScroll) ocSectionScrollToTop(el);
       // scrollIntoView honours the section's scroll-margin-top (sticky
       // navbar offset); the settle loop only needs the raw Y to detect drift.
       const targetY = () => el.getBoundingClientRect().top + window.scrollY;
@@ -113,6 +121,15 @@
       el.classList.remove('anchor-highlight');
       void el.offsetWidth;
       el.classList.add('anchor-highlight');
+    }
+    // Scroll a fixed-size section's own box to its top, as a move the page
+    // made for the reader (js/section-size.js): the section's anchor is
+    // dropped rather than put back over the reset, and the view pin measures
+    // afresh at the top, so the section STAYS at its top.
+    function ocSectionScrollToTop(el) {
+      if (!el || typeof sectionScrollerOf !== 'function' || sectionScrollerOf(el) !== el || !(el.scrollTop > 0)) return;
+      if (typeof sectionScrollIntended === 'function') sectionScrollIntended();
+      el.scrollTop = 0;
     }
     function scrollToAgentCard(name, behavior) {
       const safeName = (window.CSS && CSS.escape) ? CSS.escape(name || '') : String(name || '').replace(/["\\]/g, '\\$&');
@@ -252,7 +269,7 @@
         : undefined;
       showToast(`${source} hides ${label}. Showing it for this session.`, 'info', opts);
     }
-    function ocNavigate(section, skipScroll) {
+    function ocNavigate(section, skipScroll, keepSectionScroll) {
       section = dashboardAliasSectionId(section);
       if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
       if (dashboardFeatureSectionHidden(section)) return;
@@ -281,7 +298,7 @@
         if (restored && previousPeekSection) affectedSections.push(previousPeekSection);
         if (expanded) affectedSections.push(section);
         revealed.forEach(id => { if (affectedSections.indexOf(id) < 0) affectedSections.push(id); });
-        ocAfterNavLayoutSettles(affectedSections, function() { ocScrollSectionIntoView(section); });
+        ocAfterNavLayoutSettles(affectedSections, function() { ocScrollSectionIntoView(section, keepSectionScroll); });
       }
       document.querySelectorAll('.oc-nav-item').forEach(i => i.classList.remove('active'));
       const active = document.querySelector(`.oc-nav-item[data-section="${section}"]`);

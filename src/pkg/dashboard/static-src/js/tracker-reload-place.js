@@ -177,7 +177,7 @@
       const navigating = typeof _hashScrollPending !== 'undefined' && _hashScrollPending;
       if (c.held >= HAM_RELOAD_PLACE_SETTLE_MS && !navigating) {
         hamReloadPlaceEnd();
-        if (!found) { _hamReloadPlace = null; ocScrollSectionIntoView('activity-monitor-section'); }
+        if (!found) { _hamReloadPlace = null; ocScrollSectionIntoView('activity-monitor-section', true); }
         return;
       }
       if (c.waited >= HAM_RELOAD_PLACE_WAIT_MS) { hamReloadPlaceEnd(); return; }
