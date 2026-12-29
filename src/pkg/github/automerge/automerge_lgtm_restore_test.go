@@ -146,7 +146,7 @@ func TestLGTMConsumedOnHead(t *testing.T) {
 		{
 			name: "a label applied before the push never applied to this head",
 			events: []map[string]any{
-				// headPushedAt is the spec's UpdatedAt, one hour ago; a
+				// headObservedAt is the spec's UpdatedAt, one hour ago; a
 				// label two hours ago predates the head.
 				lgtmRestoreLabelEvent("labeled", "lgtm", "clubanderson", lgtmRestoreNow.Add(-2*time.Hour)),
 				lgtmRestoreLabelEvent("unlabeled", "lgtm", "kubestellar-prow[bot]", lgtmRestoreNow.Add(-30*time.Minute)),
@@ -376,6 +376,43 @@ func TestLGTMRestorePassDeclines(t *testing.T) {
 				t.Fatalf("label writes = %+v applied = %d, want %d", transport.calls, result.Applied, tc.wantCalls)
 			}
 		})
+	}
+}
+
+// A backdated head commit must not inherit a label from the head it
+// replaced (#27786 review): the pass has no author gate, so an untrusted
+// author is in scope, and the label-event floor is the head's first
+// server-side observation (the pinned updated_at), not headPushedAt — which
+// lets the pusher-written committer date win while the head is younger than
+// min_head_age. Here the head was pushed 25 minutes ago (the updated_at
+// pin), the commit claims a committer date two hours old, and the label was
+// applied 90 minutes ago — before the push, on the previous head. Prow's
+// removal after the push is the lgtm plugin's normal stale drop, not a pool
+// consumption, so nothing is restored even though the removal is past the
+// soak and every other gate would pass.
+func TestLGTMRestorePassDeclinesBackdatedHead(t *testing.T) {
+	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+		Number: 97, Author: "Danathar", Labels: []string{"approved"}, Mergeable: "unstable",
+		CreatedAt:       lgtmRestoreNow.Add(-3 * time.Hour),
+		UpdatedAt:       lgtmRestoreNow.Add(-25 * time.Minute),
+		HeadCommitterAt: lgtmRestoreNow.Add(-2 * time.Hour),
+		Events: []map[string]any{
+			lgtmRestoreLabelEvent("labeled", "lgtm", "clubanderson", lgtmRestoreNow.Add(-90*time.Minute)),
+			lgtmRestoreLabelEvent("unlabeled", "lgtm", "kubestellar-prow[bot]", lgtmRestoreNow.Add(-20*time.Minute)),
+		},
+	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+	// min_head_age above the head's age opens the window where headPushedAt
+	// would take the commit's backdated committer date; the observation pin
+	// must not follow it down.
+	engine.minHeadAge = time.Hour
+	result, err := engine.SweepLGTMRestore(context.Background(), AutoMergeSweepOptions{})
+	if err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	transport.mu.Lock()
+	defer transport.mu.Unlock()
+	if len(transport.calls) != 0 || result.Applied != 0 {
+		t.Fatalf("label writes = %+v applied = %d, want none: the label predates the head's server-side observation", transport.calls, result.Applied)
 	}
 }
 

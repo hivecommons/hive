@@ -183,6 +183,11 @@ type selfSatisfyPRSpec struct {
 	// Reviews are the PR's reviews (pull request review listing), served
 	// for the change-request gate the lgtm-restore pass runs.
 	Reviews []map[string]any
+	// HeadCommitterAt is the head commit's committer date, served for the
+	// git commit read headPushedAt makes while the head is younger than
+	// min_head_age. Zero serves none; the route is only hit when a test
+	// sets engine.minHeadAge above zero with a young head.
+	HeadCommitterAt time.Time
 }
 
 func (s selfSatisfyPRSpec) head() string {
@@ -337,6 +342,27 @@ func (a *selfSatisfyAPI) server(t *testing.T) *httptest.Server {
 				statuses = append(statuses, map[string]any{"context": "tide", "state": "pending", "creator": map[string]string{"login": "prow-bot"}})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"state": "pending", "total_count": len(statuses), "statuses": statuses})
+			return
+		case r.Method == http.MethodGet && strings.Contains(path, "/git/commits/"):
+			// The head commit read HeadCommitPushedAt makes: serves the
+			// pusher-written committer date a test wants the min_head_age
+			// window to see.
+			sha := strings.TrimSpace(strings.TrimPrefix(path, "/repos/acme/widget/git/commits/"))
+			var at time.Time
+			for _, spec := range a.specs {
+				if spec.head() == sha && !spec.HeadCommitterAt.IsZero() {
+					at = spec.HeadCommitterAt
+				}
+			}
+			if at.IsZero() {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sha":       sha,
+				"author":    map[string]any{"date": at},
+				"committer": map[string]any{"date": at},
+			})
 			return
 		case r.Method == http.MethodGet && strings.Contains(path, "/commits/") && strings.HasSuffix(path, "/check-runs"):
 			number := numberFromCheckRunsPath(path, a.specs)

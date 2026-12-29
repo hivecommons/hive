@@ -3062,17 +3062,30 @@ events. It re-applies `lgtm` — nothing else — when all of these hold:
   every required check on the current head is green;
 - it still carries `approved` and no longer carries `lgtm`;
 - on the current head, `lgtm` was applied (by anyone) and then removed by
-  a bot account other than the App — a person's take-back is final for
-  the head, and a label applied before a push never applied to the head
-  that followed it;
+  a bot account other than the App — every non-App `[bot]` removal counts
+  as machinery consuming the label. A person's take-back is final for the
+  head, and so is their `/lgtm cancel`: Prow's lgtm plugin removes the
+  label on the commenter's behalf, so the label events alone cannot tell a
+  withdrawal from a pool consumption, and the pass also reads the PR's
+  comments and review bodies — a human cancel at or after the application
+  it would restore leaves the label off. "On the current head" is measured
+  against the head's first server-side observation time (the pinned
+  `updated_at`), never the pusher-written commit date, so a backdated
+  force-push cannot inherit a label a reviewer gave the head it replaced;
 - the bot's removal is older than the self-satisfaction soak, so the pass
   does not race an in-flight pool reset;
 - a bot has consumed `lgtm` at most twice on this head: a third
   consumption reports the head as exhausted (`restore-exhausted`, one
   INFO line) instead of feeding the loop — a pool that keeps eating the
   label is an incident a person must look at;
-- it wears no hold/do-not-merge/needs-human/WIP label and no stage that
-  records a non-review refusal (060, 070–074, 085, 090);
+- it wears no `do-not-merge/*`, `hold`, `needs-human`, `needs-owner-merge`,
+  `stage/045-needs-decision`, `stage/085-needs-decision` or WIP label, and
+  no stage that records a non-review refusal (060, 070–074, 085, 090) —
+  as with the self-satisfaction pass, only a PR with no stage at all,
+  050, 080, 095 or 100 is admitted;
+- the repository's auto-merge is on, and the repository is not a protected
+  `llm-d` one — where a person merges every PR, the label stays that
+  person's to give back;
 - no writer has an open change request (the same review gate every
   approving path runs), no train pull request is open on the base, and
   Tide reports a `tide` status on the head.

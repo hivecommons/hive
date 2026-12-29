@@ -24,12 +24,23 @@ package automerge
 //     the one label Tide waits for is missing;
 //   - on the current head, `lgtm` was applied (by anyone — a person, Prow's
 //     own lgtm plugin, or the App) and then removed by a bot account other
-//     than the App. A person's take-back (or the App's) is final for the
-//     head; a new push re-arms nothing, because a label applied before the
-//     push was never applied to this head. A person's `/lgtm cancel` is a
-//     take-back too, even though the label event's actor is Prow: the pass
-//     reads the PR's comments and review bodies and never restores past a
-//     human cancel at or after the application it would restore;
+//     than the App. Every non-App `[bot]` removal counts as machinery
+//     consuming the label; the deliberate bot removals the repo knows of
+//     are each excluded by construction — a push-triggered stale drop has
+//     no application on the head that follows it, a reviewer's change
+//     request is caught by the review gate below, and a person's
+//     `/lgtm cancel` by the comments read below — and anything else a bot
+//     keeps taking is bounded by the per-head cap. A person's take-back
+//     (or the App's) is final for the head; a new push re-arms nothing,
+//     because a label applied before the push was never applied to this
+//     head — "on this head" is measured against the head's first
+//     server-side observation (headObservedAt, the pinned PR updated_at),
+//     never the pusher-written commit date headPushedAt can return, so a
+//     backdated force-push cannot inherit a label a reviewer gave the head
+//     it replaced. A person's `/lgtm cancel` is a take-back too, even
+//     though the label event's actor is Prow: the pass reads the PR's
+//     comments and review bodies and never restores past a human cancel at
+//     or after the application it would restore;
 //   - the bot's removal is older than the self-satisfaction soak, so the
 //     pass does not race an in-flight pool reset;
 //   - a bot has consumed `lgtm` at most lgtmRestoreMaxConsumptions times on
@@ -71,6 +82,15 @@ const lgtmRestoreMaxConsumptions = 2
 // and GitHub Actions act as "<slug>[bot]" app identities. A plain user
 // account is never assumed to be machinery — fail closed, the label stays
 // off and a person decides.
+//
+// Every non-App bot removal on the head is classified as a consumption: no
+// bot login is allow-listed as "deliberate", because each deliberate
+// removal this repo knows of is excluded by construction rather than by
+// login — Prow's push-triggered stale drop removes a label that was never
+// applied to the head that follows the push, the change-request drop is
+// caught by the reviewgate, a relayed `/lgtm cancel` by the comments read
+// — and a deliberate removal nobody has named yet is bounded by
+// lgtmRestoreMaxConsumptions instead of silently never restoring.
 func lgtmRestoreBotLogin(login string) bool {
 	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(login)), "[bot]")
 }
@@ -95,10 +115,17 @@ type lgtmRestoreConsumption struct {
 }
 
 // lgtmConsumedOnHead reads the PR's label events and reports what happened
-// to `lgtm` on the current head. It follows selfSatisfyLabelsRemovedSince:
-// "on this head" means at or after headPushedAt, and the App's own login is
+// to `lgtm` on the current head. "On this head" means at or after
+// headObservedAt — the PR's updated_at pinned at the sweep's first
+// observation of the head, which is server-side and never earlier than the
+// push that produced the head. It deliberately does not follow
+// selfSatisfyLabelsRemovedSince in taking headPushedAt: that value lets
+// the head commit's pusher-written committer date win while the head is
+// younger than min_head_age (automerge_head_age.go), and this pass has no
+// author gate, so an untrusted author must not be able to re-attribute a
+// reviewer's label to a backdated force-push. The App's own login is
 // machinery the hive controls, so its removals are treated as deliberate.
-func (c *Engine) lgtmConsumedOnHead(ctx context.Context, owner, repo string, number int, headPushedAt time.Time) (lgtmRestoreConsumption, error) {
+func (c *Engine) lgtmConsumedOnHead(ctx context.Context, owner, repo string, number int, headObservedAt time.Time) (lgtmRestoreConsumption, error) {
 	var out lgtmRestoreConsumption
 	app := strings.TrimSpace(c.transport.AppBotLogin())
 	opts := &gh.ListOptions{PerPage: 100}
@@ -119,7 +146,7 @@ func (c *Engine) lgtmConsumedOnHead(ctx context.Context, owner, repo string, num
 				// clears an earlier take-back and any consumption before
 				// it, the same way a new push re-arms the
 				// self-satisfaction pass.
-				if !at.Before(headPushedAt) && at.After(out.AppliedAt) {
+				if !at.Before(headObservedAt) && at.After(out.AppliedAt) {
 					out.AppliedAt = at
 					out.ConsumedAt = time.Time{}
 					out.ConsumedBy = ""
@@ -431,7 +458,14 @@ func (c *Engine) SweepLGTMRestore(ctx context.Context, opts AutoMergeSweepOption
 				continue
 			}
 			headPushedAt := c.headPushedAt(ctx, owner, repo, number, head, pr)
-			consumption, err := c.lgtmConsumedOnHead(ctx, owner, repo, number, headPushedAt)
+			// The label-event floor is the head's first server-side
+			// observation, not headPushedAt: this pass has no author gate,
+			// so an untrusted author is in scope, and headPushedAt lets the
+			// pusher-written commit date win while the head is younger than
+			// min_head_age — a backdated force-push must not inherit a
+			// reviewer's label from the head it replaced
+			// (automerge_head_age.go).
+			consumption, err := c.lgtmConsumedOnHead(ctx, owner, repo, number, c.headObservedAt(owner, repo, number, head, pr))
 			if err != nil {
 				c.warn("lgtm restore could not read label events", "repo", displayRepo, "pr", number, "head", head, "error", err)
 				result.Skipped++
