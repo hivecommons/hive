@@ -285,7 +285,8 @@ cannot be removed. Fix it while the branch is still writable:
   * Then: git push --force-with-lease
 
 To stop it coming back, set "attribution": {"commit": "", "pr": ""} in the
-Claude Code settings, or HIVE_AGENT_STRIP_AI_COAUTHORS=true for a hive worker.
+Claude Code settings. A hive worker removes these lines by itself unless
+HIVE_AGENT_STRIP_AI_COAUTHORS is off.
 Co-authored-by lines for people are welcome and are not affected.
 EXPLAIN_AI
     ai_trailer_failed=1
