@@ -17,6 +17,7 @@ const (
 	activityPersistPath   = "/data/activity.json"
 	repoCostPersistPath   = "/data/repo-cost.json"
 	launchCostPersistPath = "/data/launch-cost.json"
+	savedBoardPath        = "/data/activity-monitor-board.json"
 )
 
 // ctxCollector is the shape shared by every ctx-bound dashboard collector
@@ -39,6 +40,9 @@ type bootCollectorsDeps struct {
 	startContributeMetrics func(ctx context.Context, srv *dashboard.Server)
 	startCompliancePosture func(ctx context.Context, srv *dashboard.Server)
 	readLastActionable     func() ([]byte, error)
+	// savedBoardPath is where the activity monitor is saved for the next
+	// process. Empty (as in tests) saves and shows nothing.
+	savedBoardPath string
 	// startDataJanitor runs the /data janitor loop. Nil (as in tests) wires
 	// the janitor for /api/status but never starts a loop over the real /data.
 	startDataJanitor func(ctx context.Context, j *datajanitor.Janitor)
@@ -59,6 +63,7 @@ func defaultBootCollectorsDeps() bootCollectorsDeps {
 		startContributeMetrics: func(ctx context.Context, srv *dashboard.Server) { srv.StartContributeMetrics(ctx) },
 		startCompliancePosture: func(ctx context.Context, srv *dashboard.Server) { srv.StartCompliancePosture(ctx) },
 		readLastActionable:     func() ([]byte, error) { return os.ReadFile(lastActionablePath) },
+		savedBoardPath:         savedBoardPath,
 		startDataJanitor:       func(ctx context.Context, j *datajanitor.Janitor) { go j.Start(ctx) },
 	}
 }

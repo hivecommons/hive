@@ -8,6 +8,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -71,6 +72,13 @@ func TestSimpleParkIsLiftedWhenItsFindingIsGone(t *testing.T) {
 			p.it.Head, p.it.CIActivity.Head, p.pr = parkedHead, parkedHead, listedHead(parkedHead, "failure", nil, green)
 			p.report = &clankerLaneNoWork{HeadSHA: parkedHead, Outcome: clankerLaneOutcomeNoWorkNeeded, Asked: true,
 				Seen: &clankerLaneHeadSignals{Checks: []string{"success"}}}
+		}, 1},
+		{"same head, the report still stands and a person's instruction does too", func(p *settledPark) {
+			p.it.Head, p.it.CIActivity.Head, p.pr = parkedHead, parkedHead, listedHead(parkedHead, "failure", nil, green)
+			p.report = &clankerLaneNoWork{HeadSHA: parkedHead, Outcome: clankerLaneOutcomeNoWorkNeeded, Asked: true,
+				Seen: &clankerLaneHeadSignals{Checks: []string{"success"}}}
+			_ = repoItemDecisionChangeRequests().Record(review.HumanChangeRequest{Repo: "myorg/repo1", Number: 7, HeadSHA: parkedHead,
+				Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: "maintainer", Body: "rename it", RecordedAt: lift305StallAt.Add(-time.Hour)})
 		}, 0},
 		{"a person labeled needs-human again", func(p *settledPark) {
 			p.forge.timeline = []map[string]any{labeled("maintainer", "User", time.Hour)}
@@ -135,6 +143,7 @@ func TestSimpleParkIsLiftedWhenItsFindingIsGone(t *testing.T) {
 					CIActivity: &StageTrackerActivity{Head: movedHead, State: "unknown"}},
 				rec: stagelabels.Record{StallReason: simpleUnmovedReason, StallAction: stagelabels.StallActionNeedsHuman,
 					StallOutcome: clankerLaneOutcomeNoWorkNeeded}}
+			directionStore(t)
 			tc.edit(&p)
 			s, _, _ := liftServer(t, p.forge)
 			simpleMode(s, true)

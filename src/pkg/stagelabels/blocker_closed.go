@@ -2,11 +2,11 @@ package stagelabels
 
 import "time"
 
-// NoteBlockerClosed records when a blocker of key's issue closed
-// (hivecommons/hive#26805). The latest time wins, so an old blocker named
-// again never moves it back. Unlike UnblockedAt it is not the time of
-// the lift: a worker's blocked report older than it is answered, a newer one
-// is about something else.
+// NoteBlockerClosed records when a block on key's issue was answered: a blocker
+// closed (hivecommons/hive#26805), a date passed or the hive took a step. The
+// latest time wins, so an old blocker named again never moves it back. A
+// worker's blocked report older than it is answered, a newer one is about
+// something else. For a closed blocker it is the closing time, not the lift's.
 func (s *Store) NoteBlockerClosed(key string, at time.Time) {
 	if at.IsZero() {
 		return

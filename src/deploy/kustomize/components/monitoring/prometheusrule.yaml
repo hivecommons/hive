@@ -185,3 +185,23 @@ spec:
               the CronJob is suspended, its Jobs are failing, or the
               keyring Secret has drifted.
             runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivecephusagereportstale
+
+    # The clanker autoscaler (src/deploy/clanker-autoscaler) is the only
+    # scaler of the clanker-<role> Deployments and exports no metrics (#28189).
+    # Its livenessProbe restarts a hung loop; this kube-state-metrics edge
+    # makes those restarts, and a crash-loop, visible.
+    - name: hive-clanker-autoscaler
+      rules:
+        - alert: HiveClankerAutoscalerRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="hive-clankers", pod=~"clanker-autoscaler-[a-z0-9]+-[a-z0-9]+", container="autoscaler"}[15m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: The clanker autoscaler is restarting
+            description: >-
+              Pod {{ $labels.pod }} restarted in the last 15 minutes: its
+              scaling loop hung and failed the liveness probe, or the process
+              died. While no rounds complete, clanker worker pools do not
+              follow demand. Check the pod's events and the previous
+              container's logs.
+            runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hiveclankerautoscalerrestarting

@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -15,6 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
 	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/hub/spoke"
 	"github.com/hivecommons/hive/pkg/hubtunnel"
@@ -28,6 +33,8 @@ const (
 	tdOrigin   = "https://" + tdHost
 	tdOwner    = "alice"
 	tdStranger = "bob"
+	// tdAbortPath makes the fake spoke drop the request without answering.
+	tdAbortPath = "/abort"
 )
 
 // spokeSeen is what the fake spoke dashboard received.
@@ -83,6 +90,9 @@ func newTunnelDashboardHub(t *testing.T, domain string, connect bool) (*HubServe
 				seen.mu.Lock()
 				seen.path, seen.cookies = r.URL.Path, r.Header.Get("Cookie")
 				seen.mu.Unlock()
+				if r.URL.Path == tdAbortPath {
+					panic(http.ErrAbortHandler) // the hive drops the stream unanswered
+				}
 				http.SetCookie(w, &http.Cookie{Name: "hive_session", Value: "own", Path: "/"})
 				http.SetCookie(w, &http.Cookie{Name: "toss", Value: "x", Path: "/", Domain: tdDomain})
 				_, _ = io.WriteString(w, "dashboard root")
@@ -141,6 +151,105 @@ func tdSignIn(t *testing.T, s *HubServer, login string) *http.Cookie {
 	}
 	t.Fatal("enter set no gate cookie")
 	return nil
+}
+
+// tdMetricCounts sums the hub counters, keyed "name|method|route|class" for
+// requests and "name|reason" for tunnel failures.
+func tdMetricCounts(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	counts := map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			data, ok := m.Data.(metricdata.Sum[int64])
+			if !ok {
+				continue
+			}
+			for _, dp := range data.DataPoints {
+				key := m.Name
+				for _, attr := range []attribute.Key{attrHubMethod, attrHubRoute, attrHubStatusClass, attrHubReason} {
+					if v, ok := dp.Attributes.Value(attr); ok {
+						key += "|" + v.AsString()
+					}
+				}
+				counts[key] += dp.Value
+			}
+		}
+	}
+	return counts
+}
+
+// Tunnel-host requests bypass the mux, so they are measured, traced and their
+// refusals logged and counted by the guard (#28070).
+func TestTunnelDashboardRequestsAreObservable(t *testing.T) {
+	reader := useTestHubMetrics(t)
+	exp := useTestHubTracer(t)
+	s, _ := newTunnelDashboardHub(t, tdDomain, false)
+	gate := tdSignIn(t, s, tdOwner)
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+	if w := tdServe(s, tdHostRequest(http.MethodGet, "/", gate)); w.Code != http.StatusBadGateway {
+		t.Fatalf("owner with tunnel down = %d, want 502", w.Code)
+	}
+	if w := tdServe(s, tdHostRequest(http.MethodGet, "/")); w.Code != http.StatusUnauthorized {
+		t.Fatalf("signed out = %d, want 401", w.Code)
+	}
+
+	counts := tdMetricCounts(t, reader)
+	for key, want := range map[string]int64{
+		MetricHubRequests + "|GET|tunnel_dashboard|3xx":     1, // the enter step
+		MetricHubRequests + "|GET|tunnel_dashboard|4xx":     1,
+		MetricHubRequests + "|GET|tunnel_dashboard|5xx":     1,
+		MetricHubTunnelFailures + "|tunnel_offline":         1,
+		MetricHubTunnelFailures + "|gate_rejected":          1,
+		MetricHubRequests + "|GET|GET /h/{hiveID}/open|3xx": 1,
+	} {
+		if counts[key] != want {
+			t.Errorf("count for %q = %d, want %d (all: %v)", key, counts[key], want, counts)
+		}
+	}
+	for key := range counts {
+		if strings.Contains(key, tdHive) {
+			t.Errorf("metric labels leak the hive id: %q", key)
+		}
+	}
+	var dashboardSpans int
+	for _, sp := range exp.GetSpans() {
+		if sp.Name == hubRouteTunnelDashboard {
+			dashboardSpans++
+		}
+	}
+	if dashboardSpans != 3 {
+		t.Errorf("tunnel_dashboard spans = %d, want 3", dashboardSpans)
+	}
+	for _, reason := range []string{"tunnel_offline", "gate_rejected"} {
+		if !strings.Contains(logs.String(), "reason="+reason) {
+			t.Errorf("no Warn line for %s: %s", reason, logs.String())
+		}
+	}
+}
+
+func TestTunnelDashboardUnreachableIsCounted(t *testing.T) {
+	reader := useTestHubMetrics(t)
+	s, _ := newTunnelDashboardHub(t, tdDomain, true)
+	gate := tdSignIn(t, s, tdOwner)
+
+	if w := tdServe(s, tdHostRequest(http.MethodGet, tdAbortPath, gate)); w.Code != http.StatusBadGateway {
+		t.Fatalf("dropped request = %d, want 502", w.Code)
+	}
+	// A client that gave up first is not a tunnel failure.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	tdServe(s, tdHostRequest(http.MethodGet, "/", gate).WithContext(ctx))
+
+	key := MetricHubTunnelFailures + "|tunnel_unreachable"
+	if got := tdMetricCounts(t, reader)[key]; got != 1 {
+		t.Fatalf("count for %q = %d, want 1", key, got)
+	}
 }
 
 func TestTunnelDashboardOwnerReachesRootOfOwnHost(t *testing.T) {

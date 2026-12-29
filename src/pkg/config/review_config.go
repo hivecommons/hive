@@ -368,6 +368,13 @@ type ReviewConfig struct {
 	// PRs. Zero value is deliberately off: only an owner who opts in may let
 	// Hive ask GitHub to sync a fork PR branch with the base branch.
 	ContributorPRs ContributorPRsConfig `yaml:"contributor_prs,omitempty" json:"contributor_prs,omitempty"`
+	// OperatorApprovalLabels is review.operator_approval_labels, the
+	// owner-only gate for writing Prow's approval labels on a person's
+	// dashboard approval (hivecommons/hive#27979). Zero value is deliberately
+	// off: the ruled option B checks the approver and refuses plainly, and
+	// only an owner who has confirmed the mechanism lets the hive write the
+	// labels itself.
+	OperatorApprovalLabels OperatorApprovalLabelsConfig `yaml:"operator_approval_labels,omitempty" json:"operator_approval_labels,omitempty"`
 	// OwnThreads governs how the hive treats its own inline review threads
 	// (hivecommons/hive#21663). Zero value is off.
 	OwnThreads OwnThreadsConfig `yaml:"own_threads,omitempty" json:"own_threads,omitempty"`
@@ -579,6 +586,22 @@ type ContributorPRsConfig struct {
 	// BaseSync enables automatic update-branch attempts for fork PRs that are
 	// behind and have "allow edits by maintainers" on. Default off.
 	BaseSync bool `yaml:"base_sync,omitempty" json:"base_sync,omitempty"`
+}
+
+// OperatorApprovalLabelsConfig is review.operator_approval_labels, the
+// owner-only gate for what a person's dashboard approval does on a repository
+// Prow manages (hivecommons/hive#27979).
+type OperatorApprovalLabelsConfig struct {
+	// LabelWrite lets the hive put Prow's own `lgtm` and `approved` labels on
+	// a pull request itself, for a dashboard approval by an approver Prow's
+	// rules would take (write access, an OWNERS approver of every changed
+	// path, not the pull request's author). The ruling on #27979 (option B)
+	// keeps the hive posting the relayed commands and checking the approver
+	// only: Prow takes a label its own bot did not add as approval without
+	// asking an OWNERS file again, so writing it is merge authority under the
+	// hive's account, which the ruling does not grant. Default off; an owner
+	// who has confirmed the mechanism turns it on.
+	LabelWrite bool `yaml:"label_write,omitempty" json:"label_write,omitempty"`
 }
 
 // OwnThreadsConfig is review.own_threads, the owner-only switches for the

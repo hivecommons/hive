@@ -140,6 +140,7 @@ jobs:
           # Tide squashes with GitHub's own message, which copies every commit's
           # trailers, so an AI tool's Co-authored-by has to go before merge.
           AI_TRAILER_CHECK_MODE: fail
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
           bash src/scripts/check-squash-signoff-attribution.sh \

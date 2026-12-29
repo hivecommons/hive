@@ -98,6 +98,35 @@ func mergeLaneTakesAuthorFunc(cfg *config.Config, ghClient *github.Client) func(
 	return engine.MergeLaneTakesAuthor
 }
 
+// mergeLaneTrustsAuthorFunc answers, for the Activity monitor, whether a merge
+// lane trusts an author in a repository, through the lanes' own gates and
+// policies. The client is read on every call, since the App key can replace it;
+// the write permission comes from what the hive already read.
+func mergeLaneTrustsAuthorFunc(cfg *config.Config, client func() *github.Client) func(repo, author string) bool {
+	var mu sync.Mutex
+	var engine *automerge.Engine
+	var builtFor *github.Client
+	return func(repo, author string) bool {
+		gh := client()
+		if cfg == nil || gh == nil {
+			return false
+		}
+		mu.Lock()
+		if builtFor != gh {
+			engine, builtFor = automerge.New(gh, automerge.Options{
+				TrustedAuthorizer:       trustedAuthorFunc(cfg),
+				TrustedAuthorPolicy:     trustedAuthorPolicyFunc(cfg),
+				ContributorLanePolicy:   contributorLanePolicyFunc(cfg),
+				ContributorRegistryTier: contributorRegistryTierFunc(),
+				TrustedBotAuthors:       func() map[string]bool { return cfg.AutoMerge.TrustedBotAuthorSet() },
+			}), gh
+		}
+		e := engine
+		mu.Unlock()
+		return e.MergeLaneTrustsAuthor(repo, author, gh.KnownReviewRepoWriter)
+	}
+}
+
 // trustedBotReviewAdvisoryFunc answers, for the dashboard's your-turn
 // decision, whether the merge sweeps treat the review verdict as advisory for
 // a PR's author (trusted-bot lane with trusted_bot_skip_review on). Nil

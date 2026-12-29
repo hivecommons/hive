@@ -1254,7 +1254,13 @@ func (s *Server) handleRepoItemDetail(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, resp)
 }
 
-// stageTrackerItemFor finds repo#number in the current tracker payload.
+// stageTrackerItemFor finds repo#number in the current tracker build. The
+// payload call stands: it builds the tracker when the cache is cold, as this
+// lookup always did. But the row is read as this process built it
+// (stageTrackerCache.items), not from the body the page is served: that one
+// also carries the previous process's saved rows
+// (stage_tracker_saved_board.go), which nothing that acts on a row may read.
+// The rows are shared: the caller gets a copy.
 func (s *Server) stageTrackerItemFor(repoFull string, number int) (StageTrackerItem, bool) {
 	s.statusMu.RLock()
 	status := s.status
@@ -1262,15 +1268,13 @@ func (s *Server) stageTrackerItemFor(repoFull string, number int) (StageTrackerI
 	if status == nil {
 		return StageTrackerItem{}, false
 	}
-	body, _, _, _ := s.stageTrackerPayload(status, time.Now().UTC())
-	if body == nil {
+	if body, _, _, _ := s.stageTrackerPayload(status, time.Now().UTC()); body == nil {
 		return StageTrackerItem{}, false
 	}
-	var resp StageTrackerResponse
-	if json.Unmarshal(body, &resp) != nil {
-		return StageTrackerItem{}, false
-	}
-	for _, it := range resp.Items {
+	s.stageTrackerCacheMu.Lock()
+	items := s.stageTrackerCache.items
+	s.stageTrackerCacheMu.Unlock()
+	for _, it := range items {
 		if it.Number == number && strings.EqualFold(it.Repo, repoFull) {
 			return it, true
 		}

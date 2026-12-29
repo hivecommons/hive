@@ -31,7 +31,9 @@ import (
 // After a restart no row of the snapshot restored from disk is current until
 // this process has read it, and none offers anything. That is one fact about
 // the board, so it is said once (StageTrackerResponse.Restart) and not as a
-// "checking" word on every row (hivecommons/hive#27873).
+// "checking" word on every row (hivecommons/hive#27873). The page shows such a
+// row as the previous process last showed it while the facts of that row are
+// within these limits (stage_tracker_saved_board.go).
 //
 // The same layer drops a listed pull request a fresher record already
 // terminalled: the merged ledger is durable, so a pull request merged after
@@ -62,6 +64,9 @@ const (
 	freshnessKindReview = "review-state"
 	freshnessKindClaim  = "claim-state"
 )
+
+// freshnessKinds is every fact kind, in the order they are judged.
+var freshnessKinds = []string{freshnessKindOpen, freshnessKindCI, freshnessKindReview, freshnessKindClaim}
 
 // simpleWhyChecking is the one sentence a not-current row carries.
 const simpleWhyChecking = "The hive is reading this row's facts again"
@@ -293,7 +298,7 @@ func (f trackerFreshness) limitOfKind(kind string) time.Duration {
 // relied-on fact is within its limit or carries no observation time to
 // judge. The fact kinds are read in a fixed order so the reason is stable.
 func (f trackerFreshness) staleFact(it StageTrackerItem) (string, time.Time) {
-	for _, kind := range []string{freshnessKindOpen, freshnessKindCI, freshnessKindReview, freshnessKindClaim} {
+	for _, kind := range freshnessKinds {
 		if !reliedOnFacts(it)[kind] {
 			continue
 		}
