@@ -232,7 +232,6 @@ test('a click is not scrolling: a position the browser resets for the click\'s o
   const h = inbox(), { api, sec, now } = h;
   const click = (touch) => {
     if (touch) { api.sectionInputNote({ type: 'touchstart' }); api.sectionInputNote({ type: 'touchend' }); } else { api.sectionInputNote({ type: 'pointerdown' }); api.sectionInputNote({ type: 'pointerup' }); }
-    if (touch) api.sectionInputNote({ type: 'focusin' }); // the tap's own focus change
     api.sectionInputNote({ type: 'click' });
   };
   const scrollTo = y => { sec.scrollTop = y; api.sectionScrolled(sec); };
@@ -333,7 +332,7 @@ function monitor({ n = 40, scroll = 1000 } = {}) {
   const node = i => { const r = page.rows[i]; return { getAttribute: () => r.key, classList: { contains: c => c === 'ham-leaving' && !!r.leaving }, getBoundingClientRect: () => rect(rowTop(i), r.h) }; };
   const cls = () => ({ contains: () => false, add() {}, remove() {}, toggle() {} });
   const sec = {
-    id: 'activity-monitor-section', isConnected: true, parentElement: { id: 'hive-dashboard-root' }, classList: cls(), offsetWidth: 0,
+    id: 'activity-monitor-section', isConnected: true, parentElement: { id: 'hive-dashboard-root' }, classList: cls(), offsetWidth: 0, clientHeight: BOX_H,
     get scrollTop() { return page.box; }, set scrollTop(v) { page.box = Math.max(0, Math.min(contentH() - BOX_H, v)); },
     getClientRects: () => [1], getBoundingClientRect: () => rect(secTop(), BOX_H), querySelector: () => null, querySelectorAll: () => [], contains: () => false,
     closest: () => sec,
@@ -482,4 +481,172 @@ test('the observers that lead to the one correction are in place', () => {
   for (const ev of ['animationstart', 'transitionrun', 'load', 'resize']) assert.match(init, new RegExp("addEventListener\\('" + ev + "', hamViewPinKick"), ev);
   assert.match(fnSrc('initSectionSize'), /new ResizeObserver\([\s\S]*?seen\.forEach\(sectionAnchorApply\)/);
   assert.match(fnSrc('restoreScrollAnchor'), /hamViewPinApply\(\)/);
+});
+
+// ---- toasts, and everything else the page does by itself -------------------
+// The window as the reader left it, 3,000px down, with the scroll stabilizer
+// as shipped. `redraw` is a part of the page being drawn again; the browser
+// may drop the window to 0 for it (WebKit) or pull it to the end of a page
+// that is short for a moment.
+const STAB_SRC = between('const SCROLL_STABILIZER_MIN_DELTA_PX', 'function initScrollStabilizer()');
+function windowPage() {
+  const p = { y: 3000, h: 9000, view: 900, now: 100000, rafs: [], docTop: 2900, reader: false, far: false };
+  const clamp = v => Math.max(0, Math.min(p.h - p.view, v));
+  const sec = { isConnected: true, getClientRects: () => [1], getBoundingClientRect: () => ({ top: p.docTop - p.y }) };
+  const env = {
+    window: { get scrollY() { return p.y; }, scrollX: 0, innerHeight: p.view, scrollBy: (x, d) => { p.y = clamp(p.y + d); }, scrollTo: o => { p.y = clamp(o.top); } },
+    document: { documentElement: { get scrollHeight() { return p.h; } }, querySelectorAll: () => [] },
+    performance: { now: () => p.now }, requestAnimationFrame: fn => { p.rafs.push(fn); }, sectionSizeOn: () => true,
+    captureScrollAnchor: () => ({ el: sec, top: p.docTop - p.y }),
+    sectionReaderReached: px => p.reader && (p.far || px <= p.view),
+  };
+  const names = Object.keys(env);
+  const listener = /window\.addEventListener\('scroll', function\(\) \{([\s\S]*?)\n      \}, \{ passive: true \}\);/.exec(fnSrc('initScrollStabilizer'));
+  const api = new Function(...names, `var _hashScrollPending = false;\n${STAB_SRC}\nreturn { capture: _ssCapture, correct: _ssCorrect, scrolled: () => {${listener[1]}}, redrawn: () => { _ssRedrawnAt = performance.now(); } };`)(...names.map(n => env[n]));
+  p.frame = () => { p.now += 16; const q = p.rafs; p.rafs = []; q.forEach(f => f()); };
+  p.scrolled = () => { api.scrolled(); p.frame(); };
+  p.redraw = change => { api.redrawn(); change(); api.correct(); };
+  p.clamp = () => { p.y = clamp(p.y); };
+  p.api = api;
+  api.capture();
+  p.now += 60000;
+  return p;
+}
+// The toast functions as shipped, on the small DOM.
+function toasts(onFocus) {
+  const make = tag => {
+    const el = new Node(1, tag.toUpperCase());
+    el.style = { setProperty() {} };
+    Object.defineProperties(el, {
+      className: { get() { return this.attrs.class || ''; }, set(v) { this.attrs.class = v; } },
+      textContent: { get() { return this.childNodes.map(n => n.textContent).join(''); }, set(v) { this.childNodes = []; if (v) this.appendChild(new Node(3, undefined, v)); } },
+      classList: { get() { return { add: c => { this.className += ' ' + c; }, contains: c => this.className.split(' ').includes(c) }; } },
+      parentNode: { get() { return this.parentElement; } },
+      matches: { value: () => false }, addEventListener: { value() {} }, focus: { value(o) { onFocus(o); } },
+      prepend: { value(n) { this.insertBefore(n, this.childNodes[0]); } }, scrollIntoView: { value() { onFocus('scrollIntoView'); } },
+    });
+    return el;
+  };
+  const container = make('div');
+  const document = { createElement: make, getElementById: id => (id === 'toast-container' ? container : null), activeElement: null };
+  const FNS = ['showToast', 'dismissToast', 'makeToastSticky', 'toastCountdownBar', 'toastCountdownCancel', 'stageTrackerResultToast', 'stageTrackerResultToastTimed'];
+  const env = { document, window: {}, setTimeout: () => 1, clearTimeout() {}, _stageTracker: { items: [] }, _stageTrackerResultToasts: [],
+    stageTrackerResultText: r => ({ type: r.type, head: r.head, outcome: r.outcome, options: r.options || [], url: 'https://example.com/pr/1', linkText: 'PR #1' }),
+    stageTrackerToastMs: () => 1000, stageTrackerTargetKey: () => 'o/r/pr#1', stageTrackerItemKey: () => 'o/r/pr#1', stageTrackerItemByKey: () => null, stageTrackerItemState: () => '' };
+  const names = Object.keys(env);
+  const api = new Function(...names, `const TOAST_DURATION_MS = 3000, TOAST_PROGRESS_MAX_MS = 60000;\n${FNS.map(fnSrc).join('\n')}\nreturn { ${FNS.join(', ')} };`)(...names.map(n => env[n]));
+  return { api, container, document };
+}
+
+for (const [kind, fire] of [
+  ['info', t => t.showToast('Saved', 'info')],
+  ['success with an action', t => t.showToast('Done', 'success', { actionLabel: 'Undo', onAction() {}, dismissible: true })],
+  ['error', t => t.showToast('Failed', 'error')],
+  ['in progress, then its result', t => t.dismissToast(t.showToast('Working', 'info', true), 'Done', 'success')],
+  ['a row action\'s result: the review swarm', t => t.stageTrackerResultToast({ type: 'info', head: 'PR #1', outcome: 'Review swarm requested; waiting for a verdict on the current head' }, {}, {})],
+  ['a row action\'s result with next steps', t => t.stageTrackerResultToast({ type: 'info', head: 'PR #1', options: [{ action: 'decide:merge' }] }, {}, {})],
+]) {
+  test('a toast and the update that comes with it leave the page where it is: ' + kind, () => {
+    const moved = [], t = toasts(o => moved.push(o)), p = windowPage(), m = monitor();
+    fire(t.api);
+    assert.strictEqual(t.container.children.length, 1, 'the toast is shown');
+    assert.deepStrictEqual(moved, [], 'it neither takes the focus nor scrolls');
+    assert.strictEqual(t.document.activeElement, null);
+    // the tracker update behind it: rows change, and the browser drops the window to its top
+    const row = m.off(LEAD);
+    m.update(() => { m.rows.splice(3, 1); m.rows.unshift({ key: 'o/r/pr#950', h: 80 }, { key: 'o/r/pr#951', h: 96 }); });
+    p.redraw(() => { p.y = 0; });
+    assert.strictEqual(p.y, 3000, 'put back before the frame is painted');
+    p.scrolled();
+    assert.strictEqual(p.y, 3000);
+    assert.strictEqual(m.off(LEAD), row);
+    assert.strictEqual(m.winMoves, 0);
+  });
+}
+
+test('the toast stack is out of the flow of the page', () => {
+  assert.match(html, /#toast-container \{ position: fixed;/);
+});
+
+test('a page that is short for a moment gives the reader their place back when it has its height again', () => {
+  const p = windowPage();
+  p.redraw(() => { p.h = 1500; p.clamp(); });
+  assert.strictEqual(p.y, 600, 'as far as the short page goes');
+  p.scrolled(); p.frame();
+  p.now += 5000;
+  p.redraw(() => { p.h = 9000; });
+  assert.strictEqual(p.y, 3000);
+});
+
+test('the reset is undone while the reader is scrolling too, and right after', () => {
+  const p = windowPage();
+  p.reader = true;
+  p.y = 3080; p.scrolled();
+  p.now += 30;
+  p.redraw(() => { p.y = 0; });
+  assert.strictEqual(p.y, 3080, 'a wheel does not move 3,000px in one step');
+});
+
+test('the reader is never fought: their own way to the top stays', () => {
+  let p = windowPage();
+  p.reader = true; p.far = true; // the Home key, a scrollbar
+  p.redraw(() => {}); p.y = 0; p.scrolled();
+  assert.strictEqual(p.y, 0);
+  p = windowPage();
+  p.y = 1200; p.scrolled(); // the browser's find in page: no input reaches the page
+  assert.strictEqual(p.y, 1200);
+  p.now += 60000;
+  p.y = 0; p.scrolled(); // and nothing was being redrawn
+  assert.strictEqual(p.y, 0);
+  p = windowPage();
+  for (const y of [2400, 1500, 700, 0]) { p.now += 16; p.redraw(() => {}); p.y = y; p.scrolled(); } // a scrollbar dragged up while the page updates
+  assert.strictEqual(p.y, 0);
+});
+
+test('a section that loses its position in the middle of the reader\'s scrolling gets it back', () => {
+  const p = monitor({ scroll: 0 });
+  p.sec.id = 'repos-section';
+  p.api.sectionInputNote({ type: 'wheel' });
+  p.box = 1500; p.api.sectionScrolled(p.sec);
+  p.api.sectionInputNote({ type: 'wheel' });
+  p.box = 0; p.api.sectionScrolled(p.sec);
+  assert.strictEqual(p.box, 1500);
+});
+
+// ---- guards on the source --------------------------------------------------
+test('no script moves the focus or the scroll in a way that can carry the reader off', () => {
+  const dir = path.join(__dirname, 'static-src/js');
+  const bad = [];
+  // Where scrolling to the top is the point: the left menu, and the pin that keeps the list there.
+  const TOP_OK = { 'section-size.js': ['sectionToTop'], 'tracker-view-pin.js': ['hamViewPinToTop', 'hamViewPinApply'] };
+  const strip = s => s.replace(/^\s*\/\/.*$/gm, '');
+  const markup = fs.readdirSync(path.join(__dirname, 'static-src/html')).map(f => ['html/' + f, fs.readFileSync(path.join(__dirname, 'static-src/html', f), 'utf8')]);
+  for (const f of fs.readdirSync(dir).filter(x => x.endsWith('.js'))) {
+    let src = strip(fs.readFileSync(path.join(dir, f), 'utf8'));
+    markup.push([f, src]);
+    for (const name of TOP_OK[f] || []) src = src.replace(strip(fnSrc(name)), '');
+    // another window's focus() scrolls nothing
+    const focus = src.replace(/\b(win|window\.opener)\.focus\(\)/g, '');
+    for (const m of focus.matchAll(/\.focus\(([^)]*)\)/g)) if (!m[1].includes('preventScroll: true')) bad.push(f + ': ' + m[0]);
+    for (const m of src.matchAll(/scrollTo\(\s*0\s*,\s*0|scrollTo\(\{[^}]*top:\s*0\b|\.scrollTop\s*=\s*0\s*[;,)}]/g)) bad.push(f + ': ' + m[0]);
+    if (/\bautofocus\b/.test(src)) bad.push(f + ': autofocus');
+  }
+  for (const [f, src] of markup) {
+    // data-prevent makes the click handler call preventDefault; a link that opens another tab has its address set before it is shown
+    for (const m of src.matchAll(/<a\b[^<]*?href="#"[^<]*?>/g)) if (!/data-prevent="1"|target="_blank"|\+ attrs|' \+/.test(m[0])) bad.push(f + ': ' + m[0].slice(0, 120));
+  }
+  assert.deepStrictEqual(bad, []);
+});
+
+test('the focus is brought into view only for what the reader just did, and only when it is hidden', () => {
+  const src = fnSrc('focusReveal');
+  const run = (since, hidden, keep) => {
+    let n = 0;
+    new Function('performance', '_focusActedAt', 'FOCUS_REVEAL_ACTED_MS', 'focusHidden', src + '\nreturn focusReveal;')({ now: () => 5000 }, 5000 - since, 1000, () => hidden)({ target: { _focusKeep: keep, scrollIntoView() { n++; } } });
+    return n;
+  };
+  assert.strictEqual(run(100, true, false), 1);
+  assert.strictEqual(run(100, false, false), 0);
+  assert.strictEqual(run(5000, true, false), 0, 'a poll or a toast');
+  assert.strictEqual(run(100, true, true), 0, 'a dialog that closes');
 });

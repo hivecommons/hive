@@ -2085,7 +2085,7 @@
     function onLitellmDefaultModelSelect(sel) {
       const custom = sel.parentElement.querySelector('[data-litellm-custom-model]');
       if (sel.value === LITELLM_CUSTOM_MODEL_SENTINEL) {
-        if (custom) { custom.style.display = 'block'; custom.focus(); }
+        if (custom) { custom.style.display = 'block'; custom.focus({ preventScroll: true }); }
         return;
       }
       if (custom) custom.style.display = 'none';
@@ -2565,7 +2565,7 @@
       set('value', '');
       onVarAddTypeChange('agent-var');
       const focus = document.getElementById(type === 'env' ? 'agent-var-add-env' : 'agent-var-add-value');
-      if (focus) focus.focus();
+      if (focus) focus.focus({ preventScroll: true });
       showToast('Editing ${' + name + '} — the current value is not shown; enter the new one', 'info');
     }
 
@@ -3813,7 +3813,7 @@
         btn.style.color = active ? 'var(--bg)' : 'var(--fg)';
       });
       const keyEl = document.getElementById('gw-apikey');
-      if (keyEl) keyEl.focus();
+      if (keyEl) keyEl.focus({ preventScroll: true });
       onGatewayEndpointOrKeyChange();
     }
 
@@ -3854,7 +3854,7 @@
     function onGatewayDefaultModelSelect(sel) {
       const custom = document.querySelector('[data-gw-custom-model]');
       if (sel.value === GATEWAY_CUSTOM_MODEL_SENTINEL) {
-        if (custom) { custom.style.display = 'block'; custom.focus(); }
+        if (custom) { custom.style.display = 'block'; custom.focus({ preventScroll: true }); }
         return;
       }
       if (custom) { custom.style.display = 'none'; custom.value = sel.value; }

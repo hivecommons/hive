@@ -367,7 +367,7 @@
       if (typeof event.preventDefault === 'function') event.preventDefault();
       var tier = buttons[next].getAttribute('data-xp-tier-option');
       if (tier) hiveExperienceSetTierFromControl(tier);
-      if (typeof buttons[next].focus === 'function') buttons[next].focus();
+      if (typeof buttons[next].focus === 'function') buttons[next].focus({ preventScroll: true });
     }
     document.addEventListener('keydown', hiveExperienceTierKeydown);
     document.addEventListener('DOMContentLoaded', function () {

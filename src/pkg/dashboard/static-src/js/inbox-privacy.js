@@ -113,7 +113,7 @@
         inboxPrivacyDialogHtml('folder', current, 'Default: owner and read-write see this folder; Archive and Trash are owner-only until changed. A private folder is visible only to the people checked.'),
         { width: '460px' });
       const el = document.getElementById('inbox-privacy-private');
-      if (el && el.focus) el.focus();
+      if (el && el.focus) el.focus({ preventScroll: true });
     }
 
     function inboxItemPrivacyOpen(src, id) {
@@ -124,7 +124,7 @@
         inboxPrivacyDialogHtml('item', { private: it.private, access: it.access }, 'Default: owner and read-write see this item. A private item is visible only to the people checked.'),
         { width: '460px' });
       const el = document.getElementById('inbox-privacy-private');
-      if (el && el.focus) el.focus();
+      if (el && el.focus) el.focus({ preventScroll: true });
     }
 
     async function inboxPrivacySave(kind) {

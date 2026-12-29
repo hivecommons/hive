@@ -612,7 +612,7 @@
       var btn = button || (fallbackDirection ? el.querySelector('[data-nav-group-move="' + fallbackDirection + '"]') : null);
       var target = (btn && !btn.disabled && !btn.hidden) ? btn : el.querySelector('.oc-nav-group-drag-handle');
       if (target && !target.disabled && !target.hidden && typeof target.focus === 'function') {
-        target.focus();
+        target.focus({ preventScroll: true });
       }
     }
 

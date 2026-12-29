@@ -284,7 +284,7 @@
         return;
       }
       e.preventDefault();
-      items[step.index].focus();
+      items[step.index].focus({ preventScroll: true });
     }
 
     function yourTurnMenuClick(e) {
@@ -351,7 +351,7 @@
       window.addEventListener('resize', yourTurnDismiss);
       document.addEventListener('scroll', yourTurnDismiss, true);
       const first = yourTurnMenuItems(menu)[0];
-      if (first) first.focus();
+      if (first) first.focus({ preventScroll: true });
     }
 
     // Hover and keyboard focus both show the verb and the reason (a native
@@ -1053,7 +1053,7 @@
       if (f.terms.indexOf(term.raw) < 0) f.terms.push(term.raw);
       hfSetActive(f);
       const input = document.getElementById('hf-term-input');
-      if (input) { input.value = ''; input.focus(); }
+      if (input) { input.value = ''; input.focus({ preventScroll: true }); }
     }
     function hfRemoveTerm(raw) {
       const f = hfCurrent().filter;
@@ -1092,7 +1092,7 @@
       const cur = hfCurrent();
       const input = document.getElementById('hf-name-input');
       const name = String((input && input.value) || '').trim();
-      if (!name) { showToast('Give the filter a name first', 'error'); if (input) input.focus(); return; }
+      if (!name) { showToast('Give the filter a name first', 'error'); if (input) input.focus({ preventScroll: true }); return; }
       if (hfFilterIsEmpty(cur.filter)) { showToast('Pick at least one label, facet or text term before saving', 'error'); return; }
       const id = hfNewId();
       cur.store.saved.push({ id, name: name.slice(0, 60), filter: hfNormalizeFilter(cur.filter), pinned: false });
@@ -1116,7 +1116,7 @@
       if (cur.resolved.source !== 'saved') return;
       const input = document.getElementById('hf-name-input');
       const name = String((input && input.value) || '').trim();
-      if (!name) { showToast('Enter the new name first', 'error'); if (input) input.focus(); return; }
+      if (!name) { showToast('Enter the new name first', 'error'); if (input) input.focus({ preventScroll: true }); return; }
       cur.resolved.saved.name = name.slice(0, 60);
       hfSaveStore();
       hfRerender();

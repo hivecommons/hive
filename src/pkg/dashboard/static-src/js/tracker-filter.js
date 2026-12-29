@@ -602,7 +602,7 @@
       renderStageTracker();
       const p = document.getElementById(hamNotesPanelId(key));
       const ta = p && p.querySelector('.ham-notes-input');
-      if (ta) ta.focus(); else if (p && p.focus) { p.setAttribute('tabindex', '-1'); p.focus(); }
+      if (ta) ta.focus({ preventScroll: true }); else if (p && p.focus) { p.setAttribute('tabindex', '-1'); p.focus({ preventScroll: true }); }
       if (!_hamNotesLoaded) hamNotesLoad();
     }
     function hamNotesToggle(e, btn) {
@@ -613,7 +613,7 @@
       if (_hamNotesOpen.has(key)) {
         const p = document.getElementById(hamNotesPanelId(key));
         const ta = p && p.querySelector('.ham-notes-input');
-        if (ta) ta.focus();
+        if (ta) ta.focus({ preventScroll: true });
         if (!_hamNotesLoaded) hamNotesLoad();
       }
     }
@@ -625,7 +625,7 @@
       const p = document.getElementById(hamNotesPanelId(key));
       const ta = p && p.querySelector('.ham-notes-input');
       const text = String(ta ? ta.value : (_hamNotesDraft[key] || '')).trim();
-      if (!text) { if (ta) ta.focus(); return; }
+      if (!text) { if (ta) ta.focus({ preventScroll: true }); return; }
       if (text.length > MAINTAINER_NOTES_MAX) { showToast('A note is at most ' + MAINTAINER_NOTES_MAX + ' characters', 'error'); return; }
       const q = hamNotesSplitKey(key);
       _hamNotesBusy.add(key);
@@ -638,7 +638,7 @@
         renderStageTracker();
         const p2 = document.getElementById(hamNotesPanelId(key));
         const ta2 = p2 && p2.querySelector('.ham-notes-input');
-        if (ta2) ta2.focus();
+        if (ta2) ta2.focus({ preventScroll: true });
       } catch (err) {
         showToast('Could not add the note: ' + (err && err.message ? err.message : 'network error'), 'error');
       } finally { _hamNotesBusy.delete(key); }

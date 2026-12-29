@@ -21,7 +21,7 @@
     // long after a touch (momentum runs on after the finger lifts).
     const SECTION_INPUT_SCROLL_MS = 1500;
     const SECTION_TOUCH_MOMENTUM_MS = 4000;
-    const SECTION_INPUT_EVENTS = ['wheel', 'keydown', 'pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'click', 'focusin'];
+    const SECTION_INPUT_EVENTS = ['wheel', 'keydown', 'pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'click'];
     const SECTION_SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Tab'];
     // Opened detail counts as on screen while this much of it shows.
     const SECTION_REVEAL_MIN_PX = 120;
@@ -240,22 +240,22 @@
       const touch = t.indexOf('touch') === 0;
       const now = performance.now();
       if (t === 'pointerdown' || t === 'touchstart') _sectionInput = { at: -Infinity, touch: touch, down: true, moved: false };
-      // Also after a tap, whose own focus change arrives between the finger
-      // lifting and the click.
       else if (t === 'click') _sectionInput = { at: -Infinity, touch: false, down: false };
       else if (t === 'touchmove') _sectionInput = { at: now, touch: true, down: true, moved: true };
       else if (t === 'touchend' || t === 'touchcancel') _sectionInput = { at: was.moved ? now : was.at, touch: true, down: false, moved: false };
       else if (t === 'pointerup' || t === 'pointercancel') _sectionInput = { at: was.at, touch: was.touch, down: false, moved: was.moved };
       else if (t === 'keydown') {
         const kind = sectionKeyKind(ev.key, ev.target);
-        if (kind === 'scroll') _sectionInput = { at: now, touch: false, down: was.down };
+        if (kind === 'scroll') _sectionInput = { at: now, touch: false, down: was.down, jump: true };
         else if (kind === 'press') _sectionInput = { at: -Infinity, touch: false, down: was.down };
       }
-      // Script moves the focus into a field it has just opened, and the
-      // browser scrolls that field into view: where the reader is going.
-      else if (t === 'focusin') { if (!was.down) _sectionInput = { at: now, touch: false, down: false }; }
       else _sectionInput = { at: now, touch: false, down: was.down };
+      if (_sectionInput.at === now && (t === 'wheel' || t === 'touchmove' || t === 'keydown')) sectionReaderScrolledAt.at = now;
     }
+    // When the reader last scrolled themselves (-Infinity: not yet). A scroll
+    // to something that was asked for earlier and only turned up now (a
+    // linked item, the section in the address) stands down once they have.
+    function sectionReaderScrolledAt() { return sectionReaderScrolledAt.at || -Infinity; }
     // Pure: what a key does to the scroll position: 'scroll' for the keys that
     // scroll (and any key typed into a field, whose caret is kept in view),
     // 'press' for Enter or Space on a control, '' for the rest.
@@ -282,18 +282,26 @@
     // initSectionSize); code that sets scrollTop on a section itself calls
     // this first.
     function sectionScrollIntended() {
-      _sectionInput = { at: performance.now(), touch: false, down: _sectionInput.down };
+      _sectionInput = { at: performance.now(), touch: false, down: _sectionInput.down, jump: true };
       // It is also where the reader is going: a reload place still being
       // held (js/page-place.js) lets go, as it does for their own input.
       if (typeof dashboardPlaceEnd === 'function') dashboardPlaceEnd();
     }
     // True while a section's scrolling is the reader's own (see above).
     function sectionReaderScrolling() { return sectionScrollIsReaders(_sectionInput, performance.now()); }
+    // True when the reader's scrolling can have gone `px` in one step. A wheel
+    // or a finger moves by less than a screen between two scroll events; only
+    // a key, the scrollbar or a jump they asked for goes further. A box or a
+    // window that lost its position while they were scrolling did not.
+    function sectionReaderReached(px, view) {
+      return sectionReaderScrolling() && (!!_sectionInput.jump || _sectionInput.down || !(px > view));
+    }
     // A section scrolled: follow the reader, undo anything else.
     function sectionScrolled(sec) {
-      if (sectionReaderScrolling()) {
+      const held = _sectionAnchors.get(sec.id);
+      if (sectionReaderScrolling() && (!held || sec.scrollTop > 0 || sectionReaderReached(held.top, sec.clientHeight))) {
         // The scrollbar: a smooth scroll runs on after the button is let go.
-        if (_sectionInput.down) _sectionInput.at = performance.now();
+        if (_sectionInput.down) sectionReaderScrolledAt.at = _sectionInput.at = performance.now();
         sectionAnchorCapture(sec);
       } else sectionAnchorApply(sec);
     }
@@ -350,14 +358,47 @@
       return sec.scrollTop - before;
     }
 
+    // ---- focus moved by script --------------------------------------------
+    // Every focus() on the dashboard passes preventScroll: a toast, a dialog
+    // that closes or a poll that redraws the focused control must not scroll
+    // the page to it (hivecommons/hive#27798). What the reader opens or steps
+    // to with the keyboard still has to be seen, so within a moment of a click
+    // or a key press the focused element is brought into view, by the least
+    // that shows it, when it is not.
+    const FOCUS_REVEAL_ACTED_MS = 1000;
+    let _focusActedAt = -Infinity;
+    function focusActNote(ev) { _focusActedAt = ev.type === 'click' || ev.type === 'keydown' ? performance.now() : -Infinity; }
+    // True when el is outside what its scroll boxes and the window show.
+    function focusHidden(el) {
+      const r = el.getBoundingClientRect();
+      if (!(r.height > 0)) return false;
+      let top = 0, bottom = window.innerHeight;
+      for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+        const st = getComputedStyle(p);
+        if ((st.overflowY === 'auto' || st.overflowY === 'scroll') && p.scrollHeight > p.clientHeight) {
+          const b = p.getBoundingClientRect();
+          top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom);
+        }
+        if (st.position === 'fixed') break;
+      }
+      return r.top < top - 1 && r.bottom < bottom || r.bottom > bottom + 1 && r.top > top;
+    }
+    function focusReveal(ev) {
+      const el = ev.target;
+      if (!el || !el.scrollIntoView || el._focusKeep || performance.now() - _focusActedAt > FOCUS_REVEAL_ACTED_MS) return;
+      if (focusHidden(el)) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+
     // ---- scroll boxes inside a section, and opened detail ----------------
     // A few lists scroll inside their section (the knowledge facts, a repo's
     // issues, a model's PRs). A re-render that replaces such a box starts the
     // new one at its top. The boxes the reader has scrolled are noted as they
     // scroll, so a re-render can put them back without measuring anything else.
-    const _sectionInner = new Set();
+    // Kept on the function: a render may come before this part of the script
+    // has run.
+    function sectionInnerSet() { return sectionInnerSet.boxes || (sectionInnerSet.boxes = new Set()); }
     function sectionInnerNote(el) {
-      if (el.scrollTop > 0 || el.scrollLeft > 0) _sectionInner.add(el); else _sectionInner.delete(el);
+      if (el.scrollTop > 0 || el.scrollLeft > 0) sectionInnerSet().add(el); else sectionInnerSet().delete(el);
     }
     // Where a box is inside host: its selector and index, counted from the
     // nearest element above it with an id or a repo, so a repo card that moves
@@ -377,8 +418,8 @@
     // scrolled inside it back where it was.
     function sectionPaintKeep(host, paint) {
       const kept = [];
-      _sectionInner.forEach(function(el) {
-        if (!el.isConnected) { _sectionInner.delete(el); return; }
+      sectionInnerSet().forEach(function(el) {
+        if (!el.isConnected) { sectionInnerSet().delete(el); return; }
         if (el === host || !host.contains(el)) return;
         const top = el.scrollTop, left = el.scrollLeft;
         if (top > 0 || left > 0) kept.push({ el, top, left, path: sectionInnerPath(host, el) });
@@ -565,6 +606,8 @@
     }
 
     function initSectionSize() {
+      ['click', 'keydown', 'wheel', 'touchmove'].forEach(function(type) { window.addEventListener(type, focusActNote, { capture: true, passive: true }); });
+      document.addEventListener('focusin', focusReveal);
       if (!sectionSizeOn()) return;
       _sectionSizes = sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY));
       _sectionBoxes = sectionBoxParse(sectionSizeStored(SECTION_BOX_KEY));

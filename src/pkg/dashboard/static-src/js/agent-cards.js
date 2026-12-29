@@ -570,7 +570,7 @@
       input.addEventListener('click', e => e.stopPropagation());
       if (toast) toast.appendChild(input);
       else document.body.appendChild(input);
-      input.focus();
+      input.focus({ preventScroll: true });
       input.select();
 
       /* Try the clipboard too, but only report the OUTCOME — never let a
@@ -579,7 +579,7 @@
       // Re-select: the off-screen textarea execCommand uses steals the
       // selection, which would leave the operator's Cmd/Ctrl+C copying
       // nothing if the write was refused.
-      input.focus();
+      input.focus({ preventScroll: true });
       input.select();
       if (!toast || !toast.isConnected) return;
       const note = document.createElement('div');
@@ -1300,7 +1300,7 @@
         }
         if (focusedId && document.activeElement?.id !== focusedId) {
           const prev = document.getElementById(focusedId);
-          if (prev) { try { prev.focus({ preventScroll: true }); } catch (e) { prev.focus(); } }
+          if (prev) { try { prev.focus({ preventScroll: true }); } catch (e) { prev.focus({ preventScroll: true }); } }
         }
         // Controls without an id (the method/model/effort selects) are matched
         // by agent + action so a replaced <select> keeps focus (#18906).
@@ -1348,7 +1348,7 @@
         el = document.querySelector(`#agents [data-agent="${agentCssEscape(snap.agent)}"][${attr}="${agentCssEscape(snap.action)}"]`);
       }
       if (!el || el.disabled || document.activeElement === el) return;
-      try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+      try { el.focus({ preventScroll: true }); } catch (e) { el.focus({ preventScroll: true }); }
     }
     function agentViewportCapture(agentName, fallbackFocus) {
       // fallbackFocus: the control focused when the switch began, used only when
@@ -1602,7 +1602,7 @@
             if (next) grid.insertBefore(card, next.nextElementSibling);
           }
           agentOrderSaveFromDom(grid);
-          orderHandle.focus();
+          orderHandle.focus({ preventScroll: true });
           return;
         }
         const spanHandle = spanHandleOf(e);

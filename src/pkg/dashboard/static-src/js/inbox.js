@@ -851,14 +851,14 @@
       document.removeEventListener('keydown', m.onKey, true);
       m.el.remove();
       m.btn.setAttribute('aria-expanded', 'false');
-      if (restore && m.btn.focus) m.btn.focus();
+      if (restore && m.btn.focus) m.btn.focus({ preventScroll: true });
     }
     function inboxShareMenuFocus(el, dir, from) {
       const items = Array.from(el.querySelectorAll('[role="menuitem"]')).filter(b => b.getAttribute('aria-disabled') !== 'true');
-      if (!items.length) { el.focus(); return; }
+      if (!items.length) { el.focus({ preventScroll: true }); return; }
       let i = items.indexOf(from);
       if (dir === 'first') i = 0; else if (dir === 'last') i = items.length - 1; else i = (i + dir + items.length) % items.length;
-      items[i].focus();
+      items[i].focus({ preventScroll: true });
     }
     function inboxPopMenu(btn, html, onPick) {
       if (_inboxShareMenu) { const same = _inboxShareMenu.btn === btn; inboxShareMenuClose(false); if (same) return; }
@@ -913,15 +913,19 @@
     let _inboxFocusKey = inboxFocusKeyFromHash(location.hash);
     window.addEventListener('hashchange', (e) => {
       const key = inboxFocusKeyFromHash(e.newURL || location.hash);
-      if (key) { _inboxFocusKey = key; renderInbox(); }
+      if (key) { _inboxFocusKey = key; _inboxFocusAt = performance.now(); renderInbox(); }
     });
+    let _inboxFocusAt = 0;
     // inboxApplyFocus scrolls a deep-linked item into view once it renders.
+    // An item that turns up after the reader has scrolled away does not pull
+    // them back.
     function inboxApplyFocus(panel) {
       if (!_inboxFocusKey || !panel) return;
       const el = panel.querySelector('[data-inbox-key="' + CSS.escape(_inboxFocusKey) + '"]');
       if (!el) return;
       _inboxFocusKey = '';
       el.classList.add('inbox-item-focus');
+      if (typeof sectionReaderScrolledAt === 'function' && sectionReaderScrolledAt() > _inboxFocusAt) return;
       el.scrollIntoView({ block: 'center' });
     }
 
@@ -1823,11 +1827,11 @@
           '<p class="muted-xs m-0">The hive fetches the link itself (public http/https addresses only, at most 3 redirects) and reads it like a dropped file.</p>' : '') +
         (typeof inboxNoteHtml === 'function' ? inboxNoteHtml() : '') + '</div>';
     }
-    function inboxToggleAdd() { _inboxAddOpen = !_inboxAddOpen; renderInbox(); if (_inboxAddOpen) { const b = document.querySelector('#inbox-add [data-action="inboxChooseFiles"]'); if (b && b.focus) b.focus(); } }
+    function inboxToggleAdd() { _inboxAddOpen = !_inboxAddOpen; renderInbox(); if (_inboxAddOpen) { const b = document.querySelector('#inbox-add [data-action="inboxChooseFiles"]'); if (b && b.focus) b.focus({ preventScroll: true }); } }
     function inboxChooseFiles() { const el = document.getElementById('inbox-file-input'); if (el) el.click(); }
     function inboxPickFiles(el) { const files = Array.from((el && el.files) || []); if (el) el.value = ''; inboxAddFiles(files); }
     function inboxClearUploads() { _inboxUploads = _inboxUploads.filter(r => r.status !== 'done' && r.status !== 'error'); renderInbox(); }
-    function inboxFocusItem(key) { _inboxFocusKey = key; renderInbox(); }
+    function inboxFocusItem(key) { _inboxFocusKey = key; _inboxFocusAt = performance.now(); renderInbox(); }
     function inboxAnnounce(msg) { const el = document.getElementById('inbox-upload-status'); if (el) el.textContent = msg; }
     // inboxUploadRowUpdate redraws one row in place (progress events must
     // not rebuild the whole Inbox); without the row it re-renders.

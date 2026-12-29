@@ -194,7 +194,7 @@
     });
     document.body.appendChild(menu);
     _menu = menu;
-    if (menu.firstChild && menu.firstChild.focus) menu.firstChild.focus();
+    if (menu.firstChild && menu.firstChild.focus) menu.firstChild.focus({ preventScroll: true });
     return menu;
   }
   function cancelPress(){

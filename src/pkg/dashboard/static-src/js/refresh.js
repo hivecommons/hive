@@ -986,7 +986,11 @@
             const placedSection = dashboardPlaceSection() || savedSection;
             if (placedSection) _afterPaint(function() { ocNavigate(placedSection, true); });
           } else if (savedSection) {
-            _afterPaint(function() { ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns()); });
+            // A reader who scrolled before the first frame came stays there.
+            _afterPaint(function() {
+              if (typeof sectionReaderScrolledAt === 'function' && sectionReaderScrolledAt() > 0) { ocNavigate(savedSection, true); return; }
+              ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns());
+            });
           }
         }
       } else if (_ocSelectedAgent) {

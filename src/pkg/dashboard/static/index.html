@@ -11211,7 +11211,7 @@ function sectionSizeMigrateLegacy() {
     });
     document.body.appendChild(menu);
     _menu = menu;
-    if (menu.firstChild && menu.firstChild.focus) menu.firstChild.focus();
+    if (menu.firstChild && menu.firstChild.focus) menu.firstChild.focus({ preventScroll: true });
     return menu;
   }
   function cancelPress(){
@@ -14662,7 +14662,7 @@ function sectionSizeMigrateLegacy() {
         const usernameField = document.getElementById('feedback-github-username');
         const rawUsername = usernameField ? usernameField.value.trim() : '';
         if (rawUsername && !feedbackGitHubLogin(rawUsername)) {
-          if (usernameField) { usernameField.focus(); usernameField.setCustomValidity('Enter a valid GitHub username, or leave this blank.'); usernameField.reportValidity(); usernameField.setCustomValidity(''); }
+          if (usernameField) { usernameField.focus({ preventScroll: true }); usernameField.setCustomValidity('Enter a valid GitHub username, or leave this blank.'); usernameField.reportValidity(); usernameField.setCustomValidity(''); }
           showToast('Enter a valid GitHub username, or leave it blank', 'error');
           return;
         }
@@ -16850,7 +16850,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function dashboardRestoreSnapshot(){if(!dashboardKeyboardSnapshot)return;dashboardApplyLayout(dashboardKeyboardSnapshot);dashboardLayoutWrite();dashboardKeyboardSnapshot=dashboardLayoutCurrent();dashboardLayoutAnnounce('Keyboard reorder cancelled.');}
     function dashboardMoveCardByKeyboard(card,key){var current=card.parentElement;if(key==='ArrowUp'){var prev=card.previousElementSibling;while(prev&&!prev.matches(DASHBOARD_LAYOUT_CARD_SELECTOR))prev=prev.previousElementSibling;if(prev)dashboardInsertSection(current,card,prev);}else if(key==='ArrowDown'){var next=card.nextElementSibling;while(next&&!next.matches(DASHBOARD_LAYOUT_CARD_SELECTOR))next=next.nextElementSibling;if(next)dashboardInsertSection(current,next,card);}dashboardLayoutWrite();dashboardLayoutAnnounce(dashboardLayoutCardName(card)+' moved.');}
     function initDashboardSectionLayout(){dashboardEnsureSections();initializeDashboardSectionCards();dashboardApplyLayout(dashboardLayoutNormalize(dashboardLayoutRead()));var root=dashboardRegionEl('main');if(!root)return;root.addEventListener('click',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip){ev.preventDefault();ev.stopPropagation();}},true);root.addEventListener('pointerdown',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip)dashboardStartDrag(ev,grip);});root.addEventListener('pointermove',function(ev){if(dashboardDragState){ev.preventDefault();dashboardDragMove(ev);}});root.addEventListener('pointerup',function(ev){if(dashboardDragState){ev.preventDefault();dashboardEndDrag(true);}});root.addEventListener('pointercancel',function(){dashboardEndDrag(false);});root.addEventListener('keydown',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(!grip)return;var key=ev.key,card=grip.closest(DASHBOARD_LAYOUT_CARD_SELECTOR);if(!card)return;if(key===' '||key==='Enter'){ev.preventDefault();var active=grip.getAttribute('aria-pressed')==='true';if(active){dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','false');dashboardLayoutAnnounce('Dropped '+dashboardLayoutCardName(card)+'.');}else{dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','true');dashboardLayoutAnnounce('Picked up '+dashboardLayoutCardName(card)+'. Use arrow keys to move, Escape to cancel.');}return;}if(key==='Escape'){ev.preventDefault();dashboardRestoreSnapshot();grip.setAttribute('aria-pressed','false');return;}if(key==='ArrowUp'||key==='ArrowDown'){ev.preventDefault();if(!dashboardKeyboardSnapshot)dashboardKeyboardSnapshot=dashboardLayoutCurrent();grip.setAttribute('aria-pressed','true');dashboardMoveCardByKeyboard(card,key);}});root.addEventListener('focusin',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip)dashboardKeyboardSnapshot=dashboardLayoutCurrent();});root.addEventListener('focusout',function(ev){var grip=ev.target.closest&&ev.target.closest(DASHBOARD_LAYOUT_GRIP_SELECTOR);if(grip){dashboardKeyboardSnapshot=null;grip.setAttribute('aria-pressed','false');}});dashboardUpdateResetButton();initDashboardSidebarLayoutControls();}
-    function initDashboardSidebarLayoutControls(){var group=document.getElementById(DASHBOARD_SIDEBAR_HOME_ID);if(!group||group.dataset.dashboardNavLayoutControls==='1')return;group.dataset.dashboardNavLayoutControls='1';var dragged=null;function clear(){group.querySelectorAll(':scope > .oc-drop-indicator').forEach(function(el){el.remove();});group.querySelectorAll('.oc-nav-item.dragging').forEach(function(el){el.classList.remove('dragging');});group.querySelectorAll('.oc-nav-drag-handle[aria-pressed="true"]').forEach(function(el){el.setAttribute('aria-pressed','false');});dragged=null;}function targetFor(y){var items=dashboardSidebarNavItems().filter(function(item){return item!==dragged;});var best=null,dist=Infinity;items.forEach(function(item){var rect=item.getBoundingClientRect(),mid=rect.top+rect.height/2,d=Math.abs(y-mid);if(d<dist){dist=d;best={item:item,after:y>mid};}});return best;}group.addEventListener('click',function(ev){var grip=ev.target.closest&&ev.target.closest('[data-nav-order-grip="dashboard"]');if(grip){ev.preventDefault();ev.stopPropagation();}},true);group.addEventListener('dragstart',function(ev){var grip=ev.target.closest&&ev.target.closest('[data-nav-order-grip="dashboard"]');if(!grip)return;dragged=grip.closest('.oc-nav-item[data-section]');if(!dragged)return;dragged.classList.add('dragging');grip.setAttribute('aria-pressed','true');ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',dragged.getAttribute('data-section')||'');});group.addEventListener('dragover',function(ev){if(!dragged)return;ev.preventDefault();ev.dataTransfer.dropEffect='move';group.querySelectorAll(':scope > .oc-drop-indicator').forEach(function(el){el.remove();});var t=targetFor(ev.clientY),indicator=document.createElement('div');indicator.className='oc-drop-indicator';if(t){if(t.after)t.item.after(indicator);else t.item.before(indicator);}else group.appendChild(indicator);});group.addEventListener('drop',function(ev){if(!dragged)return;ev.preventDefault();var t=targetFor(ev.clientY);if(t){if(t.after)t.item.after(dragged);else t.item.before(dragged);}else group.appendChild(dragged);dashboardApplyOrderFromSidebar();clear();});group.addEventListener('dragend',clear);group.addEventListener('keydown',function(ev){var grip=ev.target.closest&&ev.target.closest('[data-nav-order-grip="dashboard"]');if(!grip||!ev.altKey||(ev.key!=='ArrowUp'&&ev.key!=='ArrowDown'))return;var item=grip.closest('.oc-nav-item[data-section]');if(!item)return;ev.preventDefault();if(ev.key==='ArrowUp'){var prev=item.previousElementSibling;while(prev&&!(prev.matches&&prev.matches('.oc-nav-item[data-section]')))prev=prev.previousElementSibling;if(prev)group.insertBefore(item,prev);}else{var next=item.nextElementSibling;while(next&&!(next.matches&&next.matches('.oc-nav-item[data-section]')))next=next.nextElementSibling;if(next)group.insertBefore(next,item);}dashboardApplyOrderFromSidebar();var nextGrip=item.querySelector('[data-nav-order-grip="dashboard"]');if(nextGrip)nextGrip.focus();});}
+    function initDashboardSidebarLayoutControls(){var group=document.getElementById(DASHBOARD_SIDEBAR_HOME_ID);if(!group||group.dataset.dashboardNavLayoutControls==='1')return;group.dataset.dashboardNavLayoutControls='1';var dragged=null;function clear(){group.querySelectorAll(':scope > .oc-drop-indicator').forEach(function(el){el.remove();});group.querySelectorAll('.oc-nav-item.dragging').forEach(function(el){el.classList.remove('dragging');});group.querySelectorAll('.oc-nav-drag-handle[aria-pressed="true"]').forEach(function(el){el.setAttribute('aria-pressed','false');});dragged=null;}function targetFor(y){var items=dashboardSidebarNavItems().filter(function(item){return item!==dragged;});var best=null,dist=Infinity;items.forEach(function(item){var rect=item.getBoundingClientRect(),mid=rect.top+rect.height/2,d=Math.abs(y-mid);if(d<dist){dist=d;best={item:item,after:y>mid};}});return best;}group.addEventListener('click',function(ev){var grip=ev.target.closest&&ev.target.closest('[data-nav-order-grip="dashboard"]');if(grip){ev.preventDefault();ev.stopPropagation();}},true);group.addEventListener('dragstart',function(ev){var grip=ev.target.closest&&ev.target.closest('[data-nav-order-grip="dashboard"]');if(!grip)return;dragged=grip.closest('.oc-nav-item[data-section]');if(!dragged)return;dragged.classList.add('dragging');grip.setAttribute('aria-pressed','true');ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',dragged.getAttribute('data-section')||'');});group.addEventListener('dragover',function(ev){if(!dragged)return;ev.preventDefault();ev.dataTransfer.dropEffect='move';group.querySelectorAll(':scope > .oc-drop-indicator').forEach(function(el){el.remove();});var t=targetFor(ev.clientY),indicator=document.createElement('div');indicator.className='oc-drop-indicator';if(t){if(t.after)t.item.after(indicator);else t.item.before(indicator);}else group.appendChild(indicator);});group.addEventListener('drop',function(ev){if(!dragged)return;ev.preventDefault();var t=targetFor(ev.clientY);if(t){if(t.after)t.item.after(dragged);else t.item.before(dragged);}else group.appendChild(dragged);dashboardApplyOrderFromSidebar();clear();});group.addEventListener('dragend',clear);group.addEventListener('keydown',function(ev){var grip=ev.target.closest&&ev.target.closest('[data-nav-order-grip="dashboard"]');if(!grip||!ev.altKey||(ev.key!=='ArrowUp'&&ev.key!=='ArrowDown'))return;var item=grip.closest('.oc-nav-item[data-section]');if(!item)return;ev.preventDefault();if(ev.key==='ArrowUp'){var prev=item.previousElementSibling;while(prev&&!(prev.matches&&prev.matches('.oc-nav-item[data-section]')))prev=prev.previousElementSibling;if(prev)group.insertBefore(item,prev);}else{var next=item.nextElementSibling;while(next&&!(next.matches&&next.matches('.oc-nav-item[data-section]')))next=next.nextElementSibling;if(next)group.insertBefore(next,item);}dashboardApplyOrderFromSidebar();var nextGrip=item.querySelector('[data-nav-order-grip="dashboard"]');if(nextGrip)nextGrip.focus({ preventScroll: true });});}
     document.addEventListener('DOMContentLoaded', initDashboardSectionLayout);
 
     /** Check whether an agent card should be compact */
@@ -17102,7 +17102,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       hiveSyncThemeMenuTrigger();
       hiveSyncThemeModeSwitch(getLayout());
       const items = hiveThemeMenuItems();
-      if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus();
+      if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus({ preventScroll: true });
     }
     function closeThemeMenu(returnFocus) {
       const menu = document.getElementById('oc-theme-menu');
@@ -17114,7 +17114,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       hiveSyncThemeMenuTrigger();
       if (returnFocus) {
         const btn = document.getElementById('oc-theme-menu-btn');
-        if (btn) btn.focus();
+        if (btn) btn.focus({ preventScroll: true });
       }
     }
     function toggleThemeMenu() {
@@ -17211,7 +17211,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         else if (e.key === 'End') next = items.length - 1;
         if (next < 0) return;
         e.preventDefault();
-        items[next].focus();
+        items[next].focus({ preventScroll: true });
       });
     })();
     // Body scroll-lock while ANY modal overlay is open — otherwise wheel
@@ -20814,7 +20814,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             if (next) next.after(el);
           }
           agentSidebarSaveOrderFromDom();
-          handle.focus();
+          handle.focus({ preventScroll: true });
         });
       });
 
@@ -21889,7 +21889,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       for (const el of candidates) {
         if (el.getAttribute(focusKey.attr) !== focusKey.value) continue;
         // preventScroll: giving the focus back must never move the page.
-        try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+        try { el.focus({ preventScroll: true }); } catch (_) { el.focus({ preventScroll: true }); }
         return;
       }
     }
@@ -21960,7 +21960,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else return;
       e.preventDefault();
       e.stopPropagation();
-      if (to && to !== target) to.focus();
+      if (to && to !== target) to.focus({ preventScroll: true });
     }
 
     // Bound once per tree element: the listeners sit on the tree, not on
@@ -23627,7 +23627,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       var btn = button || (fallbackDirection ? el.querySelector('[data-nav-group-move="' + fallbackDirection + '"]') : null);
       var target = (btn && !btn.disabled && !btn.hidden) ? btn : el.querySelector('.oc-nav-group-drag-handle');
       if (target && !target.disabled && !target.hidden && typeof target.focus === 'function') {
-        target.focus();
+        target.focus({ preventScroll: true });
       }
     }
 
@@ -30474,7 +30474,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       document.body.appendChild(overlay);
       if (typeof hiveRememberModalOpen === 'function') hiveRememberModalOpen(overlay);
-      const done = () => { if (overlay.parentNode) overlay.remove(); if (pill && typeof pill.focus === 'function') pill.focus(); };
+      const done = () => { if (overlay.parentNode) overlay.remove(); if (pill && typeof pill.focus === 'function') pill.focus({ preventScroll: true }); };
       if (typeof hiveWireDialog === 'function') hiveWireDialog(overlay, done, undefined, '.primary', null, close => close());
       else overlay.querySelector('.primary').addEventListener('click', done);
     }
@@ -35557,7 +35557,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       renderStageTracker();
       const p = document.getElementById(hamNotesPanelId(key));
       const ta = p && p.querySelector('.ham-notes-input');
-      if (ta) ta.focus(); else if (p && p.focus) { p.setAttribute('tabindex', '-1'); p.focus(); }
+      if (ta) ta.focus({ preventScroll: true }); else if (p && p.focus) { p.setAttribute('tabindex', '-1'); p.focus({ preventScroll: true }); }
       if (!_hamNotesLoaded) hamNotesLoad();
     }
     function hamNotesToggle(e, btn) {
@@ -35568,7 +35568,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (_hamNotesOpen.has(key)) {
         const p = document.getElementById(hamNotesPanelId(key));
         const ta = p && p.querySelector('.ham-notes-input');
-        if (ta) ta.focus();
+        if (ta) ta.focus({ preventScroll: true });
         if (!_hamNotesLoaded) hamNotesLoad();
       }
     }
@@ -35580,7 +35580,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const p = document.getElementById(hamNotesPanelId(key));
       const ta = p && p.querySelector('.ham-notes-input');
       const text = String(ta ? ta.value : (_hamNotesDraft[key] || '')).trim();
-      if (!text) { if (ta) ta.focus(); return; }
+      if (!text) { if (ta) ta.focus({ preventScroll: true }); return; }
       if (text.length > MAINTAINER_NOTES_MAX) { showToast('A note is at most ' + MAINTAINER_NOTES_MAX + ' characters', 'error'); return; }
       const q = hamNotesSplitKey(key);
       _hamNotesBusy.add(key);
@@ -35593,7 +35593,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         renderStageTracker();
         const p2 = document.getElementById(hamNotesPanelId(key));
         const ta2 = p2 && p2.querySelector('.ham-notes-input');
-        if (ta2) ta2.focus();
+        if (ta2) ta2.focus({ preventScroll: true });
       } catch (err) {
         showToast('Could not add the note: ' + (err && err.message ? err.message : 'network error'), 'error');
       } finally { _hamNotesBusy.delete(key); }
@@ -36420,7 +36420,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       document.body.appendChild(overlay);
       stageTrackerRenderLabelDialog();
       const q = document.getElementById('activity-monitor-labels-q');
-      if (q) setTimeout(() => q.focus(), 0);
+      if (q) setTimeout(() => q.focus({ preventScroll: true }), 0);
     }
     function closeStageTrackerLabelDialog() {
       const overlay = document.getElementById('activity-monitor-labels-overlay');
@@ -39563,11 +39563,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     function stageTrackerMenuFocus(menu, dir, from) {
       const items = stageTrackerMenuItems(menu).filter(b => b.getAttribute('aria-disabled') !== 'true');
-      if (!items.length) { menu.focus(); return; }
+      if (!items.length) { menu.focus({ preventScroll: true }); return; }
       let i = items.indexOf(from);
       if (dir === 'first') i = 0; else if (dir === 'last') i = items.length - 1;
       else i = (i + dir + items.length) % items.length;
-      items[i].focus();
+      items[i].focus({ preventScroll: true });
     }
     // While the context menu is open every row shows its gutter at full
     // emphasis (the CSS keys on .ham-menu-open on the panel), so the row
@@ -39587,7 +39587,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       window.removeEventListener('scroll', m.onAway, true);
       const host = m.host || m.el;
       if (host.hiveDialogClose) host.hiveDialogClose(); else if (host.parentNode) host.parentNode.removeChild(host);
-      if (refocus && m.restore && typeof m.restore.focus === 'function' && document.contains(m.restore)) m.restore.focus();
+      if (refocus && m.restore && typeof m.restore.focus === 'function' && document.contains(m.restore)) m.restore.focus({ preventScroll: true });
     }
     // The phone tier of the dashboard's .modal-sheet (responsive.css): on a
     // phone the row menu and the Merged / queue popovers open as full-screen
@@ -39719,7 +39719,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           case 'Home': e.preventDefault(); stageTrackerMenuFocus(el, 'first'); break;
           case 'End': e.preventDefault(); stageTrackerMenuFocus(el, 'last'); break;
           case 'ArrowRight': if (b && b.getAttribute('aria-haspopup') === 'menu' && b.getAttribute('aria-disabled') !== 'true') { e.preventDefault(); b.setAttribute('aria-expanded', 'true'); stageTrackerMenuFocus(el, 1, b); } break;
-          case 'ArrowLeft': { const sub = b && b.closest('.ham-submenu'); if (sub && sub.previousElementSibling) { e.preventDefault(); sub.previousElementSibling.setAttribute('aria-expanded', 'false'); sub.previousElementSibling.focus(); } break; }
+          case 'ArrowLeft': { const sub = b && b.closest('.ham-submenu'); if (sub && sub.previousElementSibling) { e.preventDefault(); sub.previousElementSibling.setAttribute('aria-expanded', 'false'); sub.previousElementSibling.focus({ preventScroll: true }); } break; }
           case 'Tab': if (!sheet) stageTrackerCloseMenu(true); break;
         }
       };
@@ -40056,7 +40056,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // preview, showing through the phone's full-screen sheet.
       if (refocus && trig && typeof trig.focus === 'function') {
         trig._hamDecisionRefocus = true;
-        try { trig.focus(); } finally { trig._hamDecisionRefocus = false; }
+        try { trig.focus({ preventScroll: true }); } finally { trig._hamDecisionRefocus = false; }
       }
     }
     function stageTrackerDecisionTrigger(key) {
@@ -41266,7 +41266,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             // Retry takes focus when it is offered; else Cancel, the one
             // button left that does anything.
             const retry = content.querySelector('.ham-plan-retry') || overlay.querySelector('.cancel');
-            if (retry) retry.focus();
+            if (retry) retry.focus({ preventScroll: true });
             return;
           }
           view = result.view;
@@ -41281,7 +41281,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           primary.classList.toggle('btn-primary', !view.danger);
           primary.disabled = false;
           primary.removeAttribute('aria-disabled');
-          primary.focus();
+          primary.focus({ preventScroll: true });
         }
         run();
       });
@@ -42963,13 +42963,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       b.setAttribute('aria-expanded', 'true');
       host = stageTrackerOpenSheet(STAGE_TRACKER_GATE_SHEET_TITLE + (ref ? ' ' + ref : ''), list, 'ham-menu-dialog ham-gate-sheet', () => {
         b.setAttribute('aria-expanded', 'false');
-        if (document.contains(b) && typeof b.focus === 'function') b.focus();
+        if (document.contains(b) && typeof b.focus === 'function') b.focus({ preventScroll: true });
       }, () => {
         const f = document.activeElement && document.activeElement.closest ? document.activeElement.closest('[data-ham-act]') : null;
         if (f && list.contains(f)) f.click();
       });
       const first = list.querySelector('[role="menuitem"]:not([aria-disabled="true"])') || list.querySelector('[role="menuitem"]');
-      if (first) setTimeout(() => first.focus(), 0);
+      if (first) setTimeout(() => first.focus({ preventScroll: true }), 0);
       return true;
     }
     // Anchor the popover under its button, clamped into the viewport. The
@@ -44364,7 +44364,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (_stageTrackerPopSheets[kind] === overlay) delete _stageTrackerPopSheets[kind];
         if (!chip) return;
         chip.setAttribute('aria-expanded', 'false');
-        if (chip.focus) chip.focus();
+        if (chip.focus) chip.focus({ preventScroll: true });
       }, undefined, null, null, close => close());
       return overlay;
     }
@@ -44406,7 +44406,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     document.addEventListener('keydown', function(e) {
       if (e.key !== 'Escape') return;
       const pop = document.getElementById('activity-monitor-merged-pop');
-      if (pop && !pop.hidden) { e.preventDefault(); hamMergedToggle(false); const chip = stageTrackerMergedChip(); if (chip && chip.focus) chip.focus(); }
+      if (pop && !pop.hidden) { e.preventDefault(); hamMergedToggle(false); const chip = stageTrackerMergedChip(); if (chip && chip.focus) chip.focus({ preventScroll: true }); }
     });
     // The glyph has landed (or left the screen, or faded): count the PR,
     // pop the chip, zap — once the last glyph is down; a landing while
@@ -45196,7 +45196,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     document.addEventListener('keydown', function(e) {
       if (e.key !== 'Escape') return;
       const pop = document.getElementById('activity-monitor-queue-pop');
-      if (pop && !pop.hidden) { e.preventDefault(); hamQueueToggle(false); const chip = stageTrackerQueueChip(); if (chip && chip.focus) chip.focus(); }
+      if (pop && !pop.hidden) { e.preventDefault(); hamQueueToggle(false); const chip = stageTrackerQueueChip(); if (chip && chip.focus) chip.focus({ preventScroll: true }); }
     });
     // Pure: the master toggle and a visible tab gate every automatic play.
     function stageTrackerSoundGate() { return !!_stageTrackerSoundOn && !document.hidden; }
@@ -45777,7 +45777,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (btn) btn.setAttribute('aria-expanded', 'true');
       const focusables = stageTrackerSettingsFocusables();
       const initial = focusables.find(el => el.classList && el.classList.contains('config-close')) || focusables[0];
-      if (initial) setTimeout(() => initial.focus(), 0);
+      if (initial) setTimeout(() => initial.focus({ preventScroll: true }), 0);
     }
     function closeStageTrackerSettings() {
       const overlay = document.getElementById('activity-monitor-settings-overlay');
@@ -45806,8 +45806,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const nodes = stageTrackerSettingsFocusables();
       if (!nodes.length) return;
       const first = nodes[0], last = nodes[nodes.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus({ preventScroll: true }); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus({ preventScroll: true }); }
     }, true);
 
     /* ---- Settings actions ---- */
@@ -46704,7 +46704,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       field.value = url;
       field.hidden = false;
       stageTrackerDisplayControlsPing();
-      try { field.focus(); field.select(); } catch {}
+      try { field.focus({ preventScroll: true }); field.select(); } catch {}
     }
     // 🔗 Copy display link: the clipboard when it works, otherwise the link
     // in a selectable field with a toast.
@@ -47626,7 +47626,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       input.addEventListener('click', e => e.stopPropagation());
       if (toast) toast.appendChild(input);
       else document.body.appendChild(input);
-      input.focus();
+      input.focus({ preventScroll: true });
       input.select();
 
       /* Try the clipboard too, but only report the OUTCOME — never let a
@@ -47635,7 +47635,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Re-select: the off-screen textarea execCommand uses steals the
       // selection, which would leave the operator's Cmd/Ctrl+C copying
       // nothing if the write was refused.
-      input.focus();
+      input.focus({ preventScroll: true });
       input.select();
       if (!toast || !toast.isConnected) return;
       const note = document.createElement('div');
@@ -48356,7 +48356,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
         if (focusedId && document.activeElement?.id !== focusedId) {
           const prev = document.getElementById(focusedId);
-          if (prev) { try { prev.focus({ preventScroll: true }); } catch (e) { prev.focus(); } }
+          if (prev) { try { prev.focus({ preventScroll: true }); } catch (e) { prev.focus({ preventScroll: true }); } }
         }
         // Controls without an id (the method/model/effort selects) are matched
         // by agent + action so a replaced <select> keeps focus (#18906).
@@ -48404,7 +48404,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         el = document.querySelector(`#agents [data-agent="${agentCssEscape(snap.agent)}"][${attr}="${agentCssEscape(snap.action)}"]`);
       }
       if (!el || el.disabled || document.activeElement === el) return;
-      try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+      try { el.focus({ preventScroll: true }); } catch (e) { el.focus({ preventScroll: true }); }
     }
     function agentViewportCapture(agentName, fallbackFocus) {
       // fallbackFocus: the control focused when the switch began, used only when
@@ -48658,7 +48658,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             if (next) grid.insertBefore(card, next.nextElementSibling);
           }
           agentOrderSaveFromDom(grid);
-          orderHandle.focus();
+          orderHandle.focus({ preventScroll: true });
           return;
         }
         const spanHandle = spanHandleOf(e);
@@ -49836,7 +49836,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (value === 'custom') {
         govPRModelsSampleCustomOpen = true;
         renderGovernorFromLastStatus();
-        document.querySelector('.gov-pr-models-sample-custom')?.focus();
+        document.querySelector('.gov-pr-models-sample-custom')?.focus({ preventScroll: true });
         return Promise.resolve();
       }
       const n = parseInt(value, 10);
@@ -55698,7 +55698,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (btn) btn.setAttribute('aria-expanded', 'true');
       const focusables = overviewSettingsFocusables();
       const initial = focusables.find(el => el.classList && el.classList.contains('config-close')) || focusables[0];
-      if (initial) setTimeout(() => initial.focus(), 0);
+      if (initial) setTimeout(() => initial.focus({ preventScroll: true }), 0);
     }
     function closeOverviewChartSettings() {
       const overlay = document.getElementById('overview-chart-settings-overlay');
@@ -55726,8 +55726,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const nodes = overviewSettingsFocusables();
       if (!nodes.length) return;
       const first = nodes[0], last = nodes[nodes.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus({ preventScroll: true }); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus({ preventScroll: true }); }
     }, true);
 
     function overviewCarouselVisibilityChanged() {
@@ -56092,7 +56092,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return;
       }
       e.preventDefault();
-      items[step.index].focus();
+      items[step.index].focus({ preventScroll: true });
     }
 
     function yourTurnMenuClick(e) {
@@ -56159,7 +56159,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       window.addEventListener('resize', yourTurnDismiss);
       document.addEventListener('scroll', yourTurnDismiss, true);
       const first = yourTurnMenuItems(menu)[0];
-      if (first) first.focus();
+      if (first) first.focus({ preventScroll: true });
     }
 
     // Hover and keyboard focus both show the verb and the reason (a native
@@ -56861,7 +56861,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (f.terms.indexOf(term.raw) < 0) f.terms.push(term.raw);
       hfSetActive(f);
       const input = document.getElementById('hf-term-input');
-      if (input) { input.value = ''; input.focus(); }
+      if (input) { input.value = ''; input.focus({ preventScroll: true }); }
     }
     function hfRemoveTerm(raw) {
       const f = hfCurrent().filter;
@@ -56900,7 +56900,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const cur = hfCurrent();
       const input = document.getElementById('hf-name-input');
       const name = String((input && input.value) || '').trim();
-      if (!name) { showToast('Give the filter a name first', 'error'); if (input) input.focus(); return; }
+      if (!name) { showToast('Give the filter a name first', 'error'); if (input) input.focus({ preventScroll: true }); return; }
       if (hfFilterIsEmpty(cur.filter)) { showToast('Pick at least one label, facet or text term before saving', 'error'); return; }
       const id = hfNewId();
       cur.store.saved.push({ id, name: name.slice(0, 60), filter: hfNormalizeFilter(cur.filter), pinned: false });
@@ -56924,7 +56924,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (cur.resolved.source !== 'saved') return;
       const input = document.getElementById('hf-name-input');
       const name = String((input && input.value) || '').trim();
-      if (!name) { showToast('Enter the new name first', 'error'); if (input) input.focus(); return; }
+      if (!name) { showToast('Enter the new name first', 'error'); if (input) input.focus({ preventScroll: true }); return; }
       cur.resolved.saved.name = name.slice(0, 60);
       hfSaveStore();
       hfRerender();
@@ -57793,7 +57793,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           if (next) grid.insertBefore(card, next.nextElementSibling);
         }
         repoOrderSaveFromDom(grid);
-        handle.focus();
+        handle.focus({ preventScroll: true });
       });
     })();
 
@@ -58537,7 +58537,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const v = String(value || '').trim();
       if (!v) {
         els.input.value = '';
-        els.input.focus();
+        els.input.focus({ preventScroll: true });
         _modelComboRender(comboId, '');
         return;
       }
@@ -58545,7 +58545,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _modelComboSetOpen(els, false);
       _modelComboUpdateDetail(comboId);
       els.input.dispatchEvent(new Event('change', { bubbles: true }));
-      els.input.focus();
+      els.input.focus({ preventScroll: true });
     }
 
     // modelComboValue reads a combobox's committed text ('' when absent).
@@ -62663,7 +62663,7 @@ function burnAreaChart() {
       evCustomError = '';
       evRender();
       const input = document.querySelector('#evidence-card .ev-custom-range input[name="from"]');
-      if (evCustomOpen && input) input.focus();
+      if (evCustomOpen && input) input.focus({ preventScroll: true });
     }
     function applyEvidenceCustomRange(btn) {
       const form = btn && btn.closest ? btn.closest('.ev-custom-range') : null;
@@ -63082,7 +63082,7 @@ function burnAreaChart() {
       const keys = Array.from(evExplainOpen);
       keys.forEach(toggleEvidenceExplainer);
       const btn = card.querySelector(`.ev-info[data-arg0="${CSS.escape(keys[keys.length - 1])}"]`);
-      if (btn) btn.focus();
+      if (btn) btn.focus({ preventScroll: true });
     });
 
     function evPanel(key, title, n, bodyHtml, note) {
@@ -64891,13 +64891,13 @@ function burnAreaChart() {
       if (!nodes.length) return;
       const first = nodes[0];
       const last = nodes[nodes.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus({ preventScroll: true }); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus({ preventScroll: true }); }
     }
 
     function nousFocusExperimentQuestion() {
       const q = document.getElementById('nous-ne-question');
-      if (q) q.focus();
+      if (q) q.focus({ preventScroll: true });
     }
 
     // Only one add/edit dialog at a time: a second trigger while one is open
@@ -64941,7 +64941,7 @@ function burnAreaChart() {
       if (overlay) overlay.remove();
       let target = returnFocus && returnFocus.isConnected ? returnFocus : null;
       if (!target) target = editId ? document.querySelector(`.nous-exp-icon-edit[data-arg0="${editId}"]`) : document.querySelector('[data-action="nousOpenNewExperiment"]');
-      if (target && typeof target.focus === 'function') target.focus();
+      if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
     }
 
     function nousSetExperimentDialogPending(pending) {
@@ -67897,7 +67897,7 @@ function burnAreaChart() {
     // than the reserved automation vault (issue #3581).
     function kbNewChannel() {
       const row = document.getElementById('kb-newchannel-row');
-      if (row) { row.style.display = 'flex'; document.getElementById('kb-newchannel-name')?.focus(); }
+      if (row) { row.style.display = 'flex'; document.getElementById('kb-newchannel-name')?.focus({ preventScroll: true }); }
     }
 
     // kbCreateChannel POSTs the new channel, then adds + selects it in the import
@@ -68253,7 +68253,7 @@ function burnAreaChart() {
       el.insertAdjacentElement('afterend', err);
       el.addEventListener('input', () => kbClearFieldError(el), { once: true });
       el.addEventListener('change', () => kbClearFieldError(el), { once: true });
-      el.focus();
+      el.focus({ preventScroll: true });
     }
 
     function kbGitSourceSubmitLabel() {
@@ -68282,7 +68282,7 @@ function burnAreaChart() {
       const form = document.getElementById('kb-gs-form');
       if (form) form.open = true;
       kbSyncGitSourceFormMode();
-      document.getElementById('kb-gs-url')?.focus();
+      document.getElementById('kb-gs-url')?.focus({ preventScroll: true });
     }
 
     function kbRetryGitSource() {
@@ -70189,14 +70189,14 @@ function burnAreaChart() {
       document.removeEventListener('keydown', m.onKey, true);
       m.el.remove();
       m.btn.setAttribute('aria-expanded', 'false');
-      if (restore && m.btn.focus) m.btn.focus();
+      if (restore && m.btn.focus) m.btn.focus({ preventScroll: true });
     }
     function inboxShareMenuFocus(el, dir, from) {
       const items = Array.from(el.querySelectorAll('[role="menuitem"]')).filter(b => b.getAttribute('aria-disabled') !== 'true');
-      if (!items.length) { el.focus(); return; }
+      if (!items.length) { el.focus({ preventScroll: true }); return; }
       let i = items.indexOf(from);
       if (dir === 'first') i = 0; else if (dir === 'last') i = items.length - 1; else i = (i + dir + items.length) % items.length;
-      items[i].focus();
+      items[i].focus({ preventScroll: true });
     }
     function inboxPopMenu(btn, html, onPick) {
       if (_inboxShareMenu) { const same = _inboxShareMenu.btn === btn; inboxShareMenuClose(false); if (same) return; }
@@ -70251,15 +70251,19 @@ function burnAreaChart() {
     let _inboxFocusKey = inboxFocusKeyFromHash(location.hash);
     window.addEventListener('hashchange', (e) => {
       const key = inboxFocusKeyFromHash(e.newURL || location.hash);
-      if (key) { _inboxFocusKey = key; renderInbox(); }
+      if (key) { _inboxFocusKey = key; _inboxFocusAt = performance.now(); renderInbox(); }
     });
+    let _inboxFocusAt = 0;
     // inboxApplyFocus scrolls a deep-linked item into view once it renders.
+    // An item that turns up after the reader has scrolled away does not pull
+    // them back.
     function inboxApplyFocus(panel) {
       if (!_inboxFocusKey || !panel) return;
       const el = panel.querySelector('[data-inbox-key="' + CSS.escape(_inboxFocusKey) + '"]');
       if (!el) return;
       _inboxFocusKey = '';
       el.classList.add('inbox-item-focus');
+      if (typeof sectionReaderScrolledAt === 'function' && sectionReaderScrolledAt() > _inboxFocusAt) return;
       el.scrollIntoView({ block: 'center' });
     }
 
@@ -71161,11 +71165,11 @@ function burnAreaChart() {
           '<p class="muted-xs m-0">The hive fetches the link itself (public http/https addresses only, at most 3 redirects) and reads it like a dropped file.</p>' : '') +
         (typeof inboxNoteHtml === 'function' ? inboxNoteHtml() : '') + '</div>';
     }
-    function inboxToggleAdd() { _inboxAddOpen = !_inboxAddOpen; renderInbox(); if (_inboxAddOpen) { const b = document.querySelector('#inbox-add [data-action="inboxChooseFiles"]'); if (b && b.focus) b.focus(); } }
+    function inboxToggleAdd() { _inboxAddOpen = !_inboxAddOpen; renderInbox(); if (_inboxAddOpen) { const b = document.querySelector('#inbox-add [data-action="inboxChooseFiles"]'); if (b && b.focus) b.focus({ preventScroll: true }); } }
     function inboxChooseFiles() { const el = document.getElementById('inbox-file-input'); if (el) el.click(); }
     function inboxPickFiles(el) { const files = Array.from((el && el.files) || []); if (el) el.value = ''; inboxAddFiles(files); }
     function inboxClearUploads() { _inboxUploads = _inboxUploads.filter(r => r.status !== 'done' && r.status !== 'error'); renderInbox(); }
-    function inboxFocusItem(key) { _inboxFocusKey = key; renderInbox(); }
+    function inboxFocusItem(key) { _inboxFocusKey = key; _inboxFocusAt = performance.now(); renderInbox(); }
     function inboxAnnounce(msg) { const el = document.getElementById('inbox-upload-status'); if (el) el.textContent = msg; }
     // inboxUploadRowUpdate redraws one row in place (progress events must
     // not rebuild the whole Inbox); without the row it re-renders.
@@ -71674,7 +71678,7 @@ function burnAreaChart() {
         '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-secondary hive-dialog-btn" data-action="kbCloseModal" data-ux-tier="beginner">Cancel</button>' +
         '<button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="inboxFolderCreate" data-ux-tier="beginner">Create</button></div>', { width: '440px' });
       const el = document.getElementById('inbox-folder-name');
-      if (el && el.focus) el.focus();
+      if (el && el.focus) el.focus({ preventScroll: true });
     }
     async function inboxFolderCreate() {
       const el = document.getElementById('inbox-folder-name');
@@ -71703,7 +71707,7 @@ function burnAreaChart() {
         '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-secondary hive-dialog-btn" data-action="kbCloseModal" data-ux-tier="beginner">Cancel</button>' +
         '<button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="inboxFolderRename" data-ux-tier="beginner" data-arg0="' + escapeHtml(id) + '">Rename</button></div>', { width: '440px' });
       const el = document.getElementById('inbox-folder-name');
-      if (el && el.focus) { el.focus(); el.select(); }
+      if (el && el.focus) { el.focus({ preventScroll: true }); el.select(); }
     }
     async function inboxFolderRename(id) {
       const el = document.getElementById('inbox-folder-name');
@@ -72040,7 +72044,7 @@ function burnAreaChart() {
         inboxPrivacyDialogHtml('folder', current, 'Default: owner and read-write see this folder; Archive and Trash are owner-only until changed. A private folder is visible only to the people checked.'),
         { width: '460px' });
       const el = document.getElementById('inbox-privacy-private');
-      if (el && el.focus) el.focus();
+      if (el && el.focus) el.focus({ preventScroll: true });
     }
 
     function inboxItemPrivacyOpen(src, id) {
@@ -72051,7 +72055,7 @@ function burnAreaChart() {
         inboxPrivacyDialogHtml('item', { private: it.private, access: it.access }, 'Default: owner and read-write see this item. A private item is visible only to the people checked.'),
         { width: '460px' });
       const el = document.getElementById('inbox-privacy-private');
-      if (el && el.focus) el.focus();
+      if (el && el.focus) el.focus({ preventScroll: true });
     }
 
     async function inboxPrivacySave(kind) {
@@ -72414,7 +72418,7 @@ function burnAreaChart() {
         case 's': if (it) { e.preventDefault(); inboxMailFlag(it.source, it.id); } break;
         case 'r': if (it && typeof inboxRenameStart === 'function') { e.preventDefault(); inboxRenameStart(it.source, it.id); } break;
         case 'x': if (it) { e.preventDefault(); const k = inboxItemKey(it); if (_inboxSelected.has(k)) _inboxSelected.delete(k); else _inboxSelected.add(k); renderInbox(); } break;
-        case '/': { e.preventDefault(); const box = document.getElementById('inbox-search-box'); if (box && box.focus) box.focus(); break; }
+        case '/': { e.preventDefault(); const box = document.getElementById('inbox-search-box'); if (box && box.focus) box.focus({ preventScroll: true }); break; }
         case '?': e.preventDefault(); inboxShortcutsHelp(); break;
       }
     });
@@ -72653,7 +72657,7 @@ function burnAreaChart() {
       } catch (e) {
         return; // an id the selector grammar cannot carry: focus stays where it is
       }
-      if (btn && btn.focus) btn.focus();
+      if (btn && btn.focus) btn.focus({ preventScroll: true });
     }
     function inboxRenameStart(src, id) {
       const it = typeof inboxFind === 'function' ? inboxFind(src, id) : null;
@@ -72663,7 +72667,7 @@ function burnAreaChart() {
       renderInbox();
       const input = document.querySelector('.inbox-rename-input');
       if (input && input.focus) {
-        input.focus();
+        input.focus({ preventScroll: true });
         if (input.select) input.select();
       }
     }
@@ -73812,7 +73816,7 @@ function burnAreaChart() {
       _inboxAddOpen = true;
       renderInbox();
       const el = document.getElementById(INBOX_NOTE_FIELD_ID);
-      if (el && el.focus) el.focus();
+      if (el && el.focus) el.focus({ preventScroll: true });
       inboxAnnounce('The pasted text is in the Quick note box. Review it, then choose Add note.');
       return true;
     }
@@ -74480,6 +74484,10 @@ function burnAreaChart() {
       const sect = (label, body) => '<section class="meetings-section"><h4 class="section-label meetings-section-label">' + label + '</h4>' + body + '</section>';
       const health = (live.health && live.health.note) ? '<p class="meetings-notice-line">' + escapeHtml(live.health.note) + '</p>' : '';
       const head = spek + health + meetingsBudgetHtml(_meetingsBudget[o.id]) + (ledger ? '<p class="meetings-hivewide">Hive-wide: ' + escapeHtml(ledger) + '</p>' : '') + meetingsReachHtml(live);
+      // The transcript follows new lines only for a reader who is at its end.
+      const MEETINGS_TAIL_SLACK_PX = 40;
+      const old = host.querySelector ? host.querySelector('.meetings-transcript') : null;
+      const back = old && old.scrollTop + old.clientHeight < old.scrollHeight - MEETINGS_TAIL_SLACK_PX ? old.scrollTop : -1;
       host.innerHTML = (head ? '<div class="meetings-details-head">' + head + '</div>' : '') + '<div class="meetings-live">' +
         sect('Transcript' + (o.ws ? '' : ' (disconnected)'), '<div class="meetings-transcript">' + (lines || '<p class="meetings-empty">Waiting for the first words…</p>') + '</div>') +
         '<div class="meetings-side">' + sect('Notes', notesHtml) +
@@ -74487,7 +74495,7 @@ function burnAreaChart() {
         sect('Research', '<div class="meetings-research">' + research + '</div>') +
         sect('Spek intents', '<div class="meetings-intents">' + (intents || '<p class="meetings-empty">None yet.</p>') + '</div>') + '</div></div>';
       const tr = host.querySelector('.meetings-transcript');
-      if (tr) tr.scrollTop = tr.scrollHeight;
+      if (tr) tr.scrollTop = back >= 0 ? back : tr.scrollHeight;
     }
 
     // Settings → Meetings: enable, Vexa gateway, write-only secrets.
@@ -74785,7 +74793,7 @@ function burnAreaChart() {
       renderMeetingsImprove();
       const more = document.getElementById(MEETINGS_IMPROVE_MORE_ID);
       const target = more || document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
-      if (target && typeof target.focus === 'function') target.focus();
+      if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
     }
 
     // renderMeetingsImprove draws the card and reports whether it wrote. A
@@ -75995,7 +76003,7 @@ function burnAreaChart() {
       document.querySelectorAll('[data-ma-preset]').forEach(card => {
         if (card.getAttribute('data-ma-preset') !== id) return;
         const pick = card.querySelector('.ma-preset-pick');
-        if (pick && pick.focus) pick.focus();
+        if (pick && pick.focus) pick.focus({ preventScroll: true });
       });
       if (wasOn) maStopIntro(); else maPlayIntro(id);
     }
@@ -77295,7 +77303,7 @@ function burnAreaChart() {
       if (anchorTop !== null) customersKeepRow(host, anchorId, anchorTop);
       else if (revealId) customersRevealRow(host, revealId);
       const pick = host.querySelector('[data-customers-picker] [data-customers-field="picker-filter"]');
-      if (pick && _customersUi.focusPicker) { _customersUi.focusPicker = false; pick.focus(); }
+      if (pick && _customersUi.focusPicker) { _customersUi.focusPicker = false; pick.focus({ preventScroll: true }); }
       // A toggle re-draws the list; the focus goes back to the chevron it came
       // from, without scrolling the page to it.
       if (_customersUi.focusRow) {
@@ -77385,7 +77393,7 @@ function burnAreaChart() {
       if (!host) return;
       const row = id ? host.querySelector('[data-customer-suggestion="' + id + '"] [data-action="customersAccept"]') : null;
       const target = row || host.querySelector('summary.customers-summary');
-      if (target && typeof target.focus === 'function') target.focus();
+      if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
     }
 
     // customersAfterSuggestion refreshes the data and repaints with every
@@ -77726,7 +77734,7 @@ function burnAreaChart() {
         // The focus moves on to the next question, else back to the profile.
         const host = document.getElementById('customers-panel');
         const target = host && ((nextHint && host.querySelector('[data-hint="' + nextHint + '"] button')) || host.querySelector('.row-chevron[aria-expanded="true"]'));
-        if (target) target.focus();
+        if (target) target.focus({ preventScroll: true });
       } catch (e) { customersProfileError(e.message); }
     }
 
@@ -78174,6 +78182,7 @@ function burnAreaChart() {
       scrollPendingAuditSensitiveEntry();
     }
 
+    var _auditPendingSensitiveAt = 0;
     function scrollPendingAuditSensitiveEntry() {
       if (!_auditPendingSensitiveScroll) return;
       requestAnimationFrame(function() {
@@ -78181,6 +78190,7 @@ function burnAreaChart() {
         var row = panel && panel.querySelector('.audit-entry-sensitive');
         if (!row) return;
         _auditPendingSensitiveScroll = false;
+        if (typeof sectionReaderScrolledAt === 'function' && sectionReaderScrolledAt() > _auditPendingSensitiveAt) return;
         row.scrollIntoView({ block: 'center', behavior: 'smooth' });
       });
     }
@@ -78198,14 +78208,14 @@ function burnAreaChart() {
 
     function toggleAuditSensitiveFilter() {
       _auditSensitiveOnly = !_auditSensitiveOnly;
-      _auditPendingSensitiveScroll = _auditSensitiveOnly;
+      _auditPendingSensitiveScroll = _auditSensitiveOnly; _auditPendingSensitiveAt = performance.now();
       fetchAuditLog();
     }
 
     function showAuditSensitiveEntries() {
       if (isSectionCollapsed('audit-section')) toggleSection('audit-section', { collapsed: false });
       _auditSensitiveOnly = true;
-      _auditPendingSensitiveScroll = true;
+      _auditPendingSensitiveScroll = true; _auditPendingSensitiveAt = performance.now();
       fetchAuditLog();
     }
 
@@ -79575,7 +79585,7 @@ function burnAreaChart() {
     // grid, and losing focus would send a keyboard user back to the top).
     function restoreContributorClankerFocus(login, role) {
       const el = document.getElementById(contributorClankerInputID(login, role));
-      if (el && typeof el.focus === 'function') el.focus();
+      if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
     }
 
     function renderContributors(contributors) {
@@ -80927,7 +80937,11 @@ function burnAreaChart() {
             const placedSection = dashboardPlaceSection() || savedSection;
             if (placedSection) _afterPaint(function() { ocNavigate(placedSection, true); });
           } else if (savedSection) {
-            _afterPaint(function() { ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns()); });
+            // A reader who scrolled before the first frame came stays there.
+            _afterPaint(function() {
+              if (typeof sectionReaderScrolledAt === 'function' && sectionReaderScrolledAt() > 0) { ocNavigate(savedSection, true); return; }
+              ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns());
+            });
           }
         }
       } else if (_ocSelectedAgent) {
@@ -81306,7 +81320,7 @@ function burnAreaChart() {
       if (typeof event.preventDefault === 'function') event.preventDefault();
       var tier = buttons[next].getAttribute('data-xp-tier-option');
       if (tier) hiveExperienceSetTierFromControl(tier);
-      if (typeof buttons[next].focus === 'function') buttons[next].focus();
+      if (typeof buttons[next].focus === 'function') buttons[next].focus({ preventScroll: true });
     }
     document.addEventListener('keydown', hiveExperienceTierKeydown);
     document.addEventListener('DOMContentLoaded', function () {
@@ -82210,7 +82224,7 @@ function burnAreaChart() {
       overlay.hidden = false;
       hiveSkinCoachRender();
       var close = document.getElementById('skin-coach-close');
-      if (close) close.focus();
+      if (close) close.focus({ preventScroll: true });
     }
     function hiveSkinCoachClose() {
       var overlay = document.getElementById('skin-coach-overlay');
@@ -83137,7 +83151,7 @@ function burnAreaChart() {
     // long after a touch (momentum runs on after the finger lifts).
     const SECTION_INPUT_SCROLL_MS = 1500;
     const SECTION_TOUCH_MOMENTUM_MS = 4000;
-    const SECTION_INPUT_EVENTS = ['wheel', 'keydown', 'pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'click', 'focusin'];
+    const SECTION_INPUT_EVENTS = ['wheel', 'keydown', 'pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'click'];
     const SECTION_SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Tab'];
     // Opened detail counts as on screen while this much of it shows.
     const SECTION_REVEAL_MIN_PX = 120;
@@ -83356,22 +83370,22 @@ function burnAreaChart() {
       const touch = t.indexOf('touch') === 0;
       const now = performance.now();
       if (t === 'pointerdown' || t === 'touchstart') _sectionInput = { at: -Infinity, touch: touch, down: true, moved: false };
-      // Also after a tap, whose own focus change arrives between the finger
-      // lifting and the click.
       else if (t === 'click') _sectionInput = { at: -Infinity, touch: false, down: false };
       else if (t === 'touchmove') _sectionInput = { at: now, touch: true, down: true, moved: true };
       else if (t === 'touchend' || t === 'touchcancel') _sectionInput = { at: was.moved ? now : was.at, touch: true, down: false, moved: false };
       else if (t === 'pointerup' || t === 'pointercancel') _sectionInput = { at: was.at, touch: was.touch, down: false, moved: was.moved };
       else if (t === 'keydown') {
         const kind = sectionKeyKind(ev.key, ev.target);
-        if (kind === 'scroll') _sectionInput = { at: now, touch: false, down: was.down };
+        if (kind === 'scroll') _sectionInput = { at: now, touch: false, down: was.down, jump: true };
         else if (kind === 'press') _sectionInput = { at: -Infinity, touch: false, down: was.down };
       }
-      // Script moves the focus into a field it has just opened, and the
-      // browser scrolls that field into view: where the reader is going.
-      else if (t === 'focusin') { if (!was.down) _sectionInput = { at: now, touch: false, down: false }; }
       else _sectionInput = { at: now, touch: false, down: was.down };
+      if (_sectionInput.at === now && (t === 'wheel' || t === 'touchmove' || t === 'keydown')) sectionReaderScrolledAt.at = now;
     }
+    // When the reader last scrolled themselves (-Infinity: not yet). A scroll
+    // to something that was asked for earlier and only turned up now (a
+    // linked item, the section in the address) stands down once they have.
+    function sectionReaderScrolledAt() { return sectionReaderScrolledAt.at || -Infinity; }
     // Pure: what a key does to the scroll position: 'scroll' for the keys that
     // scroll (and any key typed into a field, whose caret is kept in view),
     // 'press' for Enter or Space on a control, '' for the rest.
@@ -83398,18 +83412,26 @@ function burnAreaChart() {
     // initSectionSize); code that sets scrollTop on a section itself calls
     // this first.
     function sectionScrollIntended() {
-      _sectionInput = { at: performance.now(), touch: false, down: _sectionInput.down };
+      _sectionInput = { at: performance.now(), touch: false, down: _sectionInput.down, jump: true };
       // It is also where the reader is going: a reload place still being
       // held (js/page-place.js) lets go, as it does for their own input.
       if (typeof dashboardPlaceEnd === 'function') dashboardPlaceEnd();
     }
     // True while a section's scrolling is the reader's own (see above).
     function sectionReaderScrolling() { return sectionScrollIsReaders(_sectionInput, performance.now()); }
+    // True when the reader's scrolling can have gone `px` in one step. A wheel
+    // or a finger moves by less than a screen between two scroll events; only
+    // a key, the scrollbar or a jump they asked for goes further. A box or a
+    // window that lost its position while they were scrolling did not.
+    function sectionReaderReached(px, view) {
+      return sectionReaderScrolling() && (!!_sectionInput.jump || _sectionInput.down || !(px > view));
+    }
     // A section scrolled: follow the reader, undo anything else.
     function sectionScrolled(sec) {
-      if (sectionReaderScrolling()) {
+      const held = _sectionAnchors.get(sec.id);
+      if (sectionReaderScrolling() && (!held || sec.scrollTop > 0 || sectionReaderReached(held.top, sec.clientHeight))) {
         // The scrollbar: a smooth scroll runs on after the button is let go.
-        if (_sectionInput.down) _sectionInput.at = performance.now();
+        if (_sectionInput.down) sectionReaderScrolledAt.at = _sectionInput.at = performance.now();
         sectionAnchorCapture(sec);
       } else sectionAnchorApply(sec);
     }
@@ -83466,14 +83488,47 @@ function burnAreaChart() {
       return sec.scrollTop - before;
     }
 
+    // ---- focus moved by script --------------------------------------------
+    // Every focus() on the dashboard passes preventScroll: a toast, a dialog
+    // that closes or a poll that redraws the focused control must not scroll
+    // the page to it (hivecommons/hive#27798). What the reader opens or steps
+    // to with the keyboard still has to be seen, so within a moment of a click
+    // or a key press the focused element is brought into view, by the least
+    // that shows it, when it is not.
+    const FOCUS_REVEAL_ACTED_MS = 1000;
+    let _focusActedAt = -Infinity;
+    function focusActNote(ev) { _focusActedAt = ev.type === 'click' || ev.type === 'keydown' ? performance.now() : -Infinity; }
+    // True when el is outside what its scroll boxes and the window show.
+    function focusHidden(el) {
+      const r = el.getBoundingClientRect();
+      if (!(r.height > 0)) return false;
+      let top = 0, bottom = window.innerHeight;
+      for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+        const st = getComputedStyle(p);
+        if ((st.overflowY === 'auto' || st.overflowY === 'scroll') && p.scrollHeight > p.clientHeight) {
+          const b = p.getBoundingClientRect();
+          top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom);
+        }
+        if (st.position === 'fixed') break;
+      }
+      return r.top < top - 1 && r.bottom < bottom || r.bottom > bottom + 1 && r.top > top;
+    }
+    function focusReveal(ev) {
+      const el = ev.target;
+      if (!el || !el.scrollIntoView || el._focusKeep || performance.now() - _focusActedAt > FOCUS_REVEAL_ACTED_MS) return;
+      if (focusHidden(el)) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+
     // ---- scroll boxes inside a section, and opened detail ----------------
     // A few lists scroll inside their section (the knowledge facts, a repo's
     // issues, a model's PRs). A re-render that replaces such a box starts the
     // new one at its top. The boxes the reader has scrolled are noted as they
     // scroll, so a re-render can put them back without measuring anything else.
-    const _sectionInner = new Set();
+    // Kept on the function: a render may come before this part of the script
+    // has run.
+    function sectionInnerSet() { return sectionInnerSet.boxes || (sectionInnerSet.boxes = new Set()); }
     function sectionInnerNote(el) {
-      if (el.scrollTop > 0 || el.scrollLeft > 0) _sectionInner.add(el); else _sectionInner.delete(el);
+      if (el.scrollTop > 0 || el.scrollLeft > 0) sectionInnerSet().add(el); else sectionInnerSet().delete(el);
     }
     // Where a box is inside host: its selector and index, counted from the
     // nearest element above it with an id or a repo, so a repo card that moves
@@ -83493,8 +83548,8 @@ function burnAreaChart() {
     // scrolled inside it back where it was.
     function sectionPaintKeep(host, paint) {
       const kept = [];
-      _sectionInner.forEach(function(el) {
-        if (!el.isConnected) { _sectionInner.delete(el); return; }
+      sectionInnerSet().forEach(function(el) {
+        if (!el.isConnected) { sectionInnerSet().delete(el); return; }
         if (el === host || !host.contains(el)) return;
         const top = el.scrollTop, left = el.scrollLeft;
         if (top > 0 || left > 0) kept.push({ el, top, left, path: sectionInnerPath(host, el) });
@@ -83681,6 +83736,8 @@ function burnAreaChart() {
     }
 
     function initSectionSize() {
+      ['click', 'keydown', 'wheel', 'touchmove'].forEach(function(type) { window.addEventListener(type, focusActNote, { capture: true, passive: true }); });
+      document.addEventListener('focusin', focusReveal);
       if (!sectionSizeOn()) return;
       _sectionSizes = sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY));
       _sectionBoxes = sectionBoxParse(sectionSizeStored(SECTION_BOX_KEY));
@@ -84106,8 +84163,58 @@ function burnAreaChart() {
     // again was corrected by +44 and -45, one pixel of creep per banner,
     // always the same way (hivecommons/hive#27640).
     let _ssOwedPx = 0;
+    // Where the reader left the window. The page itself can lose it: a
+    // re-render that makes the page short for a moment pulls the window back
+    // to its end, and WebKit resets it to 0 while a large part of the page is
+    // redrawn. render() and the queued section renders put that right
+    // themselves (restoreScrollAnchor), but a tracker update (an event, the
+    // result of a row action, with its toast) draws outside both. With the
+    // monitor in its own box its row pin no longer looks after the window
+    // either, and here a window at 0 was taken for a reader at the top: the
+    // page stayed there (hivecommons/hive#27798). So it is undone here,
+    // whenever it happens. Everything else that scrolls the window is left
+    // alone: the browser's own find, a scrollbar or an assistive tool sends
+    // no input to the page, and may be the reader.
+    const SCROLL_STABILIZER_REST_MS = 250;
+    const SCROLL_STABILIZER_REDRAW_MS = 1000;
+    let _ssRest = { y: 0, page: 0, at: -Infinity };
+    let _ssRedrawnAt = -Infinity;
+    // Pure: true when the window going from `rest` to y is the page's doing.
+    // rest is { y, page, at }: the position it stood at, the page's height
+    // then, and when it last scrolled; now is { y, maxY, view, page, time, redrawn }.
+    // It was at rest and jumped to 0 while the page was being redrawn, or it
+    // sits at the end of a page that got shorter.
+    // One jump of more than a screen counts without the rest: scrolling comes
+    // in smaller steps, and the reader's own long jumps are ruled out before.
+    function _ssIsReset(rest, now) {
+      if (!(rest.y > 0) || now.y >= rest.y - 1) return false;
+      if (now.time - rest.at < SCROLL_STABILIZER_REST_MS && rest.y - now.y <= now.view) return false;
+      if (now.y <= 0 && now.time - now.redrawn <= SCROLL_STABILIZER_REDRAW_MS) return true;
+      return now.page < rest.page && now.y >= now.maxY - 1;
+    }
+    function _ssPage() { const d = typeof document !== 'undefined' ? document.documentElement : null; return d ? d.scrollHeight : 0; }
+    // Put the window back after such a reset, on the section the reader was
+    // in when it is still drawn. True when it was one: a page that is still
+    // too short is owed the rest, which the next size change pays.
+    function _ssUndoReset() {
+      if (typeof sectionSizeOn !== 'function' || !sectionSizeOn() || _ssSuppressed()) return false;
+      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) return false;
+      const y = window.scrollY, page = _ssPage();
+      if (typeof sectionReaderReached === 'function' && sectionReaderReached(_ssRest.y - y, window.innerHeight)) return false;
+      if (!_ssIsReset(_ssRest, { y, page, maxY: page - window.innerHeight, view: window.innerHeight, time: performance.now(), redrawn: _ssRedrawnAt })) return false;
+      const el = _ssAnchor && _ssAnchor.el;
+      const want = el && el.isConnected && el.getClientRects().length ? y + el.getBoundingClientRect().top - _ssAnchor.top : _ssRest.y;
+      window.scrollTo({ top: want, left: window.scrollX, behavior: 'instant' });
+      if (window.scrollY !== y) _ssSelfScroll = true;
+      return true;
+    }
+    function _ssNoteRest(scrolled) {
+      _ssRest = { y: window.scrollY, page: _ssPage(), at: scrolled ? performance.now() : _ssRest.at };
+    }
     function _ssCapture() {
       _ssCaptureQueued = false;
+      if (_ssUndoReset()) return;
+      _ssNoteRest(false);
       if (typeof captureScrollAnchor !== 'function') return;
       _ssAnchor = window.scrollY > 0 ? captureScrollAnchor() : null;
       if (_ssAnchor && _ssOwedPx && _ssAnchor.el) _ssAnchor.top -= _ssOwedPx;
@@ -84174,6 +84281,7 @@ function burnAreaChart() {
         return;
       }
       if (typeof performance !== 'undefined' && performance.now() < _ssResizeQuietUntil) { _ssQueueCapture(); return; }
+      if (typeof _ssUndoReset === 'function' && _ssUndoReset()) return;
       if (_ssSuppressed() || !_ssAnchor || window.scrollY <= 0) { _ssQueueCapture(); return; }
       const delta = _ssDrift(_ssAnchor);
       if (Math.abs(delta) >= SCROLL_STABILIZER_MIN_DELTA_PX) {
@@ -84219,6 +84327,7 @@ function burnAreaChart() {
       if (typeof MutationObserver !== 'undefined') {
         let walkQueued = false;
         _ssDomObserver = new MutationObserver(function() {
+          _ssRedrawnAt = performance.now();
           if (walkQueued) return;
           walkQueued = true;
           requestAnimationFrame(function() { walkQueued = false; _ssObserveSections(); });
@@ -84228,6 +84337,8 @@ function burnAreaChart() {
       // The reader's own scrolling moves the anchor; our corrections do not.
       window.addEventListener('scroll', function() {
         if (_ssSelfScroll) { _ssSelfScroll = false; return; }
+        if (_ssUndoReset()) return;
+        _ssNoteRest(true);
         _ssOwedPx = 0;
         _ssQueueCapture();
       }, { passive: true });
@@ -86536,7 +86647,7 @@ function burnAreaChart() {
       ev.preventDefault();
       sessionsSelect(next);
       const tab = document.getElementById('sessions-tab-' + next);
-      if (tab) tab.focus();
+      if (tab) tab.focus({ preventScroll: true });
     }
     function sessionsToggleGroup(group) {
       _sessionsCollapsed[group] = !_sessionsCollapsed[group];
@@ -86553,13 +86664,13 @@ function burnAreaChart() {
       _sessionsNewOpen = true;
       renderSessions();
       const name = document.getElementById('sessions-new-name');
-      if (name) name.focus();
+      if (name) name.focus({ preventScroll: true });
     }
     function sessionsToggleNew() {
       _sessionsNewOpen = !_sessionsNewOpen;
       renderSessions();
       const name = document.getElementById('sessions-new-name');
-      if (name) name.focus();
+      if (name) name.focus({ preventScroll: true });
     }
     async function sessionsCreate() {
       const val = function(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
@@ -87111,7 +87222,7 @@ function burnAreaChart() {
         onEnd: function() {
           if (_sessionsVoice && _sessionsVoice.rec === rec) _sessionsVoice = null;
           sessionsVoiceSyncButton(id, false);
-          if (box.isConnected !== false && box.focus) box.focus();
+          if (box.isConnected !== false && box.focus) box.focus({ preventScroll: true });
         }
       });
       _sessionsVoice = { id: id, rec: rec };
@@ -88448,7 +88559,9 @@ function burnAreaChart() {
         overlay.remove();
         if (trigger && trigger !== document.body && typeof trigger.focus === 'function' &&
             (typeof document.contains !== 'function' || document.contains(trigger))) {
-          try { trigger.focus(); } catch (e) { /* focus is a courtesy, never a failure */ }
+          trigger._focusKeep = true; // the reader is where they are: do not go back to it
+          try { trigger.focus({ preventScroll: true }); } catch (e) { /* focus is a courtesy, never a failure */ }
+          trigger._focusKeep = false;
         }
         resolve(val);
       };
@@ -88479,8 +88592,8 @@ function burnAreaChart() {
         if (!nodes.length) return;
         const first = nodes[0];
         const last = nodes[nodes.length - 1];
-        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus({ preventScroll: true }); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus({ preventScroll: true }); }
       };
       overlay.addEventListener('click', (e) => { if (e.target === overlay) close(cancelValue); });
       if (okButton) okButton.addEventListener('click', () => submit(close));
@@ -88490,7 +88603,7 @@ function burnAreaChart() {
       // A destructive dialog starts on Cancel, not on the red button, so a
       // stray Enter immediately after it opens cancels instead of deleting.
       const initial = overlay.querySelector('[data-initial-focus]') || (danger ? cancelButton : okButton) || okButton || cancelButton;
-      if (initial) setTimeout(() => { initial.focus(); if (initial.select) initial.select(); }, 0);
+      if (initial) setTimeout(() => { initial.focus({ preventScroll: true }); if (initial.select) initial.select(); }, 0);
       return close;
     }
     // cfg.check = { label } adds a checkbox under the body (a "don't show this
@@ -88569,7 +88682,7 @@ function burnAreaChart() {
             const verdict = cfg.validate(value);
             if (verdict === false || typeof verdict === 'string') {
               if (err) err.textContent = typeof verdict === 'string' ? verdict : 'Please enter a valid value.';
-              if (input) input.focus();
+              if (input) input.focus({ preventScroll: true });
               return;
             }
           }
@@ -88635,7 +88748,7 @@ function burnAreaChart() {
         setTimeout(function() { if (current()) statusEl.textContent = msg; }, 0);
       };
       const manualCopy = function(msg) {
-        textEl.focus();
+        textEl.focus({ preventScroll: true });
         hiveSelectAllText(textEl);
         show(msg);
         return false;
@@ -89832,7 +89945,7 @@ function burnAreaChart() {
             showResult('Network error: ' + e.message, false);
           }
         };
-        overlay.querySelector('#litellm-setup-endpoint').focus();
+        overlay.querySelector('#litellm-setup-endpoint').focus({ preventScroll: true });
       });
     }
 
@@ -92541,7 +92654,7 @@ function burnAreaChart() {
       if (!nextHidden) {
         positionVersionMenu();
         const first = menu.querySelector('button, a, [tabindex]:not([tabindex="-1"])');
-        if (first) first.focus();
+        if (first) first.focus({ preventScroll: true });
         if (typeof versionRestartRefresh === 'function') versionRestartRefresh();
       }
     }
@@ -92913,7 +93026,7 @@ function burnAreaChart() {
           document.removeEventListener('keydown', onKey, true);
           overlay.remove();
           var back = document.getElementById('spoke-upgrade-btn') || opener;
-          if (back && back.focus) back.focus();
+          if (back && back.focus) back.focus({ preventScroll: true });
           resolve(val);
         };
         var onKey = function(e) {
@@ -92923,8 +93036,8 @@ function burnAreaChart() {
           if (!nodes.length) return;
           var first = nodes[0];
           var last = nodes[nodes.length - 1];
-          if (e.shiftKey && (document.activeElement === first || !dlg.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
-          else if (!e.shiftKey && (document.activeElement === last || !dlg.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+          if (e.shiftKey && (document.activeElement === first || !dlg.contains(document.activeElement))) { e.preventDefault(); last.focus({ preventScroll: true }); }
+          else if (!e.shiftKey && (document.activeElement === last || !dlg.contains(document.activeElement))) { e.preventDefault(); first.focus({ preventScroll: true }); }
         };
         overlay.addEventListener('click', function(e) { if (e.target === overlay) close(false); });
         cancel.addEventListener('click', function() { close(false); });
@@ -92932,7 +93045,7 @@ function burnAreaChart() {
         document.addEventListener('keydown', onKey, true);
         hiveModalSheetDecorate(overlay, function() { close(false); });
         document.body.appendChild(overlay);
-        (ok || cancel).focus();
+        (ok || cancel).focus({ preventScroll: true });
         releaseNotesFetch(opts.from, opts.to).then(function(data) {
           if (done) return;
           if (opts.onLoaded) opts.onLoaded(data);
@@ -93616,7 +93729,7 @@ function burnAreaChart() {
     var picked = window.hiveSpatialNavPick(current || { left: 0, top: 0, width: 1, height: 1 }, rects, dir);
     if (picked >= 0) {
       e.preventDefault();
-      focusables[picked].focus();
+      focusables[picked].focus({ preventScroll: true });
     }
   }
 
@@ -94093,7 +94206,7 @@ function burnAreaChart() {
       const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable);
       if ((e.key === '/' && !typing) || ((e.ctrlKey || e.metaKey) && e.key && e.key.toLowerCase() === 'k')) {
         e.preventDefault();
-        c.input.focus();
+        c.input.focus({ preventScroll: true });
         c.input.select();
       } else if (e.key === 'Escape' && _settingsSearch.active) {
         clearSettingsSearch();
@@ -94477,7 +94590,7 @@ function burnAreaChart() {
       row._cfgFlashTimer = setTimeout(() => { row.classList.remove('cfg-row-flash'); row._cfgFlashTimer = null; }, SETTINGS_ROW_FLASH_MS);
       let ctrl = row.querySelector('input:not([type="hidden"]), select, textarea') || row.querySelector('button, [role="switch"][tabindex], .config-toggle-switch[tabindex]');
       if (!ctrl) { row.setAttribute('tabindex', '-1'); ctrl = row; }
-      if (typeof ctrl.focus === 'function') { try { ctrl.focus({ preventScroll: true }); } catch (e) { ctrl.focus(); } }
+      if (typeof ctrl.focus === 'function') { try { ctrl.focus({ preventScroll: true }); } catch (e) { ctrl.focus({ preventScroll: true }); } }
       return true;
     }
 
@@ -94635,13 +94748,13 @@ function burnAreaChart() {
       }
       const installHintBtn = document.getElementById('gh-app-install-id-hint-btn');
       if (installHintBtn && installHintBtn.getAttribute('aria-expanded') === 'true') {
-        candidates.push({ el: installHintBtn, close: function() { installHintBtn.setAttribute('aria-expanded', 'false'); installHintBtn.focus(); }, rank: 30000, order: candidates.length });
+        candidates.push({ el: installHintBtn, close: function() { installHintBtn.setAttribute('aria-expanded', 'false'); installHintBtn.focus({ preventScroll: true }); }, rank: 30000, order: candidates.length });
       }
       if (repoPillFilterActive() && document.activeElement && document.activeElement.closest && document.activeElement.closest('#repos-section')) {
         candidates.push({ el: document.activeElement, close: clearRepoPillFilter, rank: 30000, order: candidates.length });
       }
       const versionMenu = document.getElementById('oc-version-menu');
-      add(versionMenu, function() { closeVersionMenu(); const chip = document.getElementById('oc-version-chip'); if (chip) chip.focus(); }, 30000);
+      add(versionMenu, function() { closeVersionMenu(); const chip = document.getElementById('oc-version-chip'); if (chip) chip.focus({ preventScroll: true }); }, 30000);
       const avatarMenu = document.getElementById('oc-gh-user-menu');
       add(avatarMenu, hiveCloseGHUserMenu, 30000);
       add(document.getElementById('oc-help-menu'), function() { if (typeof closeHelpMenu === 'function') closeHelpMenu(true); }, 30000);
@@ -97283,7 +97396,7 @@ function burnAreaChart() {
     function onLitellmDefaultModelSelect(sel) {
       const custom = sel.parentElement.querySelector('[data-litellm-custom-model]');
       if (sel.value === LITELLM_CUSTOM_MODEL_SENTINEL) {
-        if (custom) { custom.style.display = 'block'; custom.focus(); }
+        if (custom) { custom.style.display = 'block'; custom.focus({ preventScroll: true }); }
         return;
       }
       if (custom) custom.style.display = 'none';
@@ -97763,7 +97876,7 @@ function burnAreaChart() {
       set('value', '');
       onVarAddTypeChange('agent-var');
       const focus = document.getElementById(type === 'env' ? 'agent-var-add-env' : 'agent-var-add-value');
-      if (focus) focus.focus();
+      if (focus) focus.focus({ preventScroll: true });
       showToast('Editing ${' + name + '} — the current value is not shown; enter the new one', 'info');
     }
 
@@ -99011,7 +99124,7 @@ function burnAreaChart() {
         btn.style.color = active ? 'var(--bg)' : 'var(--fg)';
       });
       const keyEl = document.getElementById('gw-apikey');
-      if (keyEl) keyEl.focus();
+      if (keyEl) keyEl.focus({ preventScroll: true });
       onGatewayEndpointOrKeyChange();
     }
 
@@ -99052,7 +99165,7 @@ function burnAreaChart() {
     function onGatewayDefaultModelSelect(sel) {
       const custom = document.querySelector('[data-gw-custom-model]');
       if (sel.value === GATEWAY_CUSTOM_MODEL_SENTINEL) {
-        if (custom) { custom.style.display = 'block'; custom.focus(); }
+        if (custom) { custom.style.display = 'block'; custom.focus({ preventScroll: true }); }
         return;
       }
       if (custom) { custom.style.display = 'none'; custom.value = sel.value; }
@@ -101965,7 +102078,7 @@ function burnAreaChart() {
       var cursorPos = start + varName.length;
       editor.selectionStart = cursorPos;
       editor.selectionEnd = cursorPos;
-      editor.focus();
+      editor.focus({ preventScroll: true });
     }
 
     // importPromptFromRepo reads the Prompt Template tab's repo fields and PUTs
@@ -110020,7 +110133,7 @@ function burnAreaChart() {
           if (next.spec.transitions.length > before) {
             _wfEd.selection = { type: 'transition', ids: [String(before)] };
             wfEdCommit(next);
-            const on = document.getElementById('wf-ed-focus-on'); if (on) on.focus();
+            const on = document.getElementById('wf-ed-focus-on'); if (on) on.focus({ preventScroll: true });
             return;
           }
           showToast('That transition already exists.', 'info');
@@ -113209,7 +113322,7 @@ function burnAreaChart() {
       const setStatus = (msg, color) => {
         if (statusEl) { statusEl.textContent = msg; statusEl.style.color = color || 'var(--muted)'; }
       };
-      if (input) input.focus();
+      if (input) input.focus({ preventScroll: true });
 
       const close = () => { overlay.remove(); };
       const cancelBtn = document.getElementById('backup-key-cancel');
@@ -113819,7 +113932,7 @@ function burnAreaChart() {
       }
       if (opts && opts.focus) {
         const el = document.querySelector(opts.focus);
-        if (el) el.focus();
+        if (el) el.focus({ preventScroll: true });
       }
     }
 
@@ -118477,7 +118590,7 @@ function burnAreaChart() {
       if (field) field.hidden = !isOn;
       const input = document.getElementById('rv-require-labels');
       markDirty('review', 'require_labels', isOn ? parseReviewRequireLabels(input && input.value) : []);
-      if (isOn && input) input.focus();
+      if (isOn && input) input.focus({ preventScroll: true });
     }
     function markDirtyReviewRequireLabels(text) {
       markDirty('review', 'require_labels', parseReviewRequireLabels(text));
@@ -119009,8 +119122,8 @@ function burnAreaChart() {
       const checksEl = document.getElementById('am-rc-checks');
       const repo = repoEl ? repoEl.value.trim() : '';
       const checks = amRepoChecksParse(checksEl ? checksEl.value : '');
-      if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo)) { if (repoEl) repoEl.focus(); return; }
-      if (!checks.length) { if (checksEl) checksEl.focus(); return; }
+      if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/.test(repo)) { if (repoEl) repoEl.focus({ preventScroll: true }); return; }
+      if (!checks.length) { if (checksEl) checksEl.focus({ preventScroll: true }); return; }
       amRepoChecksStage(repo, checks);
     }
 
@@ -121177,7 +121290,7 @@ function burnAreaChart() {
           const installBtn = (d.installUrl)
             ? '<a href="' + esc(d.installUrl) + '" target="_blank" rel="noopener" data-action="markGitHubAppInstallClicked" style="color:var(--accent);font-weight:600">Manage App access for ' + esc(d.org || '') + ' ↗</a>'
             : '<span class="text-brand">An installation link cannot be built — ask your operator to manage the Hive App access for ' + esc(d.org || '') + '.</span>';
-          setStatus('⚠ ' + esc(d.error || ('The App needs access to ' + val)) + '<br>' + installBtn + ' &nbsp;·&nbsp; <a href="#" data-action="recheckRepoAccessThenAdd" data-arg-types="e" style="color:var(--accent);font-weight:600">Re-check &amp; add</a>', 'var(--amber)');
+          setStatus('⚠ ' + esc(d.error || ('The App needs access to ' + val)) + '<br>' + installBtn + ' &nbsp;·&nbsp; <a href="#" data-action="recheckRepoAccessThenAdd" data-prevent="1" data-arg-types="e" style="color:var(--accent);font-weight:600">Re-check &amp; add</a>', 'var(--amber)');
           return;
         }
         if (!res.ok) {
@@ -122271,7 +122384,7 @@ function burnAreaChart() {
     function chatSetDraft(text) {
       chatInput.value = String(text || '').slice(0, 4000);
       chatPersistDraft();
-      chatInput.focus();
+      chatInput.focus({ preventScroll: true });
       chatInput.setSelectionRange(chatInput.value.length, chatInput.value.length);
       updateChatAutocomplete();
     }
@@ -122390,7 +122503,7 @@ function burnAreaChart() {
 
     function insertChatExample(text) {
       chatInput.value = text;
-      chatInput.focus();
+      chatInput.focus({ preventScroll: true });
       chatInput.setSelectionRange(chatInput.value.length, chatInput.value.length);
       updateChatAutocomplete();
     }
@@ -122541,7 +122654,7 @@ function burnAreaChart() {
       } finally {
         chatBusy = false;
         chatSend.disabled = false;
-        chatInput.focus();
+        chatInput.focus({ preventScroll: true });
       }
     }
 
@@ -122567,7 +122680,7 @@ function burnAreaChart() {
       chatAutocomplete.querySelectorAll('[data-command]').forEach(el => el.addEventListener('mousedown', e => { e.preventDefault(); completeChatCommand(el.getAttribute('data-command')); }));
     }
     function closeChatAutocomplete() { chatAutocomplete.classList.remove('open'); chatAutocomplete.innerHTML = ''; chatCompletions = []; chatCompletionIndex = 0; }
-    function completeChatCommand(name) { chatInput.value = '/' + name + ' '; chatInput.focus(); closeChatAutocomplete(); }
+    function completeChatCommand(name) { chatInput.value = '/' + name + ' '; chatInput.focus({ preventScroll: true }); closeChatAutocomplete(); }
 
     function cycleChatHistory(dir) {
       if (!chatCommandHistory.length) return;
@@ -122614,7 +122727,7 @@ function burnAreaChart() {
       chatFab.classList.toggle('open', isOpen);
       if (isOpen) {
         chatFab.classList.remove('has-unread');
-        chatInput.focus();
+        chatInput.focus({ preventScroll: true });
         chatPollMessages();
         chatMessages.scrollTop = chatMessages.scrollHeight;
         refreshChatPresence();
@@ -122652,7 +122765,7 @@ function burnAreaChart() {
     document.addEventListener('keydown', (e) => {
       const inEditable = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable);
       if (e.key === '?' && !inEditable) { e.preventDefault(); if (chatShortcuts) { chatShortcuts.classList.add('open'); hiveRememberModalOpen(chatShortcuts); } return; }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); chatPanel.classList.add('open'); hiveRememberModalOpen(chatPanel); chatFab.classList.add('open'); chatInput.focus(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); chatPanel.classList.add('open'); hiveRememberModalOpen(chatPanel); chatFab.classList.add('open'); chatInput.focus({ preventScroll: true }); }
     });
 
     // Sidebar resize handle — drag right edge to resize sidebar width
@@ -123075,7 +123188,7 @@ function burnAreaChart() {
       menu.hidden = false;
       hiveSyncHelpMenuTrigger();
       const items = hiveHelpMenuItems();
-      if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus();
+      if (focusWhich && items.length) (focusWhich === 'last' ? items[items.length - 1] : items[0]).focus({ preventScroll: true });
     }
     function closeHelpMenu(returnFocus) {
       const menu = document.getElementById('oc-help-menu');
@@ -123084,7 +123197,7 @@ function burnAreaChart() {
       hiveSyncHelpMenuTrigger();
       if (returnFocus) {
         const btn = document.getElementById('welcome-topbar-btn');
-        if (btn) btn.focus();
+        if (btn) btn.focus({ preventScroll: true });
       }
     }
     function toggleHelpMenu() {
@@ -123121,7 +123234,7 @@ function burnAreaChart() {
       else if (e.key === 'End') next = items.length - 1;
       if (next < 0) return;
       e.preventDefault();
-      items[next].focus();
+      items[next].focus({ preventScroll: true });
     });
 
     document.addEventListener('click', function(e) {
@@ -123150,7 +123263,7 @@ function burnAreaChart() {
       e.preventDefault();
       const idx = items.indexOf(document.activeElement);
       const next = e.key === 'ArrowDown' ? (idx + 1) % items.length : (idx <= 0 ? items.length - 1 : idx - 1);
-      items[next].focus();
+      items[next].focus({ preventScroll: true });
     });
 
     /* Owner-only self-service backup.
@@ -123725,7 +123838,7 @@ function burnAreaChart() {
 
       var input = document.getElementById('bob-key-input');
       var statusEl = document.getElementById('bob-key-status');
-      if (input) input.focus();
+      if (input) input.focus({ preventScroll: true });
 
       function closeDialog() {
         // Drop the secret from the DOM before removing the node.
@@ -125594,7 +125707,7 @@ function burnAreaChart() {
         row.innerHTML = `<label style="display:flex;align-items:center;gap:var(--sp-4);cursor:pointer;font-weight:600;font-size:0.8rem"><input type="checkbox" class="rv-perspective-on" checked data-change-action="gh91"><code>${esc(name)}</code> <span style="font-size:var(--fs-xs);color:var(--muted);font-weight:400">custom</span><button type="button" class="hv-btn btn-secondary btn-sm btn-small btn-primary" data-action="gh93" data-arg0="${esc(name)}" data-arg-types="s">remove</button></label><textarea class="rv-perspective-focus" rows="2" style="width:100%;margin-top:var(--sp-3);font-size:0.76rem" placeholder="what should this perspective look for?" data-change-action="gh92"></textarea>`;
         anchorEl.parentElement.insertBefore(row, anchorEl);
         input.value = '';
-        row.querySelector('textarea').focus();
+        row.querySelector('textarea').focus({ preventScroll: true });
         markDirtyPerspectives();
       },
       // The recommendations block is sent to /api/config/review as ONE object,
@@ -125683,7 +125796,7 @@ function burnAreaChart() {
       budgetPaceNever: function (event, A) { markDirty('budget','paceNeverOffload',this.value.split(',').map(s=>s.trim()).filter(Boolean)); },
       gh85: function (event, A) { markDirty('budget','usd',Number(this.value)); },
       gh86: function (event, A) { markDirty('budget','coinBudget',Number(this.value)); },
-      gh87: function (event, A) { const id=this.value==='coins'?'gov-budget-coin':'gov-budget-usd'; const el=document.getElementById(id); if(el) el.focus(); },
+      gh87: function (event, A) { const id=this.value==='coins'?'gov-budget-coin':'gov-budget-usd'; const el=document.getElementById(id); if(el) el.focus({ preventScroll: true }); },
       gh48: function (event, A) { markDirty('sensing','ttlSeconds',Number(this.value)); },
       gh49: function (event, A) { markDirty('sensing','pullbackSeconds',Number(this.value)); },
       gh50: function (event, A) { markDirty('logging','maxSizeMB',Number(this.value)); },

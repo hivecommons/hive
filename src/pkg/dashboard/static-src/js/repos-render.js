@@ -635,7 +635,7 @@
           if (next) grid.insertBefore(card, next.nextElementSibling);
         }
         repoOrderSaveFromDom(grid);
-        handle.focus();
+        handle.focus({ preventScroll: true });
       });
     })();
 

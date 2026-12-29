@@ -1908,7 +1908,7 @@
     // than the reserved automation vault (issue #3581).
     function kbNewChannel() {
       const row = document.getElementById('kb-newchannel-row');
-      if (row) { row.style.display = 'flex'; document.getElementById('kb-newchannel-name')?.focus(); }
+      if (row) { row.style.display = 'flex'; document.getElementById('kb-newchannel-name')?.focus({ preventScroll: true }); }
     }
 
     // kbCreateChannel POSTs the new channel, then adds + selects it in the import
@@ -2264,7 +2264,7 @@
       el.insertAdjacentElement('afterend', err);
       el.addEventListener('input', () => kbClearFieldError(el), { once: true });
       el.addEventListener('change', () => kbClearFieldError(el), { once: true });
-      el.focus();
+      el.focus({ preventScroll: true });
     }
 
     function kbGitSourceSubmitLabel() {
@@ -2293,7 +2293,7 @@
       const form = document.getElementById('kb-gs-form');
       if (form) form.open = true;
       kbSyncGitSourceFormMode();
-      document.getElementById('kb-gs-url')?.focus();
+      document.getElementById('kb-gs-url')?.focus({ preventScroll: true });
     }
 
     function kbRetryGitSource() {

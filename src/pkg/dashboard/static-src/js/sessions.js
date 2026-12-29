@@ -1203,7 +1203,7 @@
       ev.preventDefault();
       sessionsSelect(next);
       const tab = document.getElementById('sessions-tab-' + next);
-      if (tab) tab.focus();
+      if (tab) tab.focus({ preventScroll: true });
     }
     function sessionsToggleGroup(group) {
       _sessionsCollapsed[group] = !_sessionsCollapsed[group];
@@ -1220,13 +1220,13 @@
       _sessionsNewOpen = true;
       renderSessions();
       const name = document.getElementById('sessions-new-name');
-      if (name) name.focus();
+      if (name) name.focus({ preventScroll: true });
     }
     function sessionsToggleNew() {
       _sessionsNewOpen = !_sessionsNewOpen;
       renderSessions();
       const name = document.getElementById('sessions-new-name');
-      if (name) name.focus();
+      if (name) name.focus({ preventScroll: true });
     }
     async function sessionsCreate() {
       const val = function(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
@@ -1778,7 +1778,7 @@
         onEnd: function() {
           if (_sessionsVoice && _sessionsVoice.rec === rec) _sessionsVoice = null;
           sessionsVoiceSyncButton(id, false);
-          if (box.isConnected !== false && box.focus) box.focus();
+          if (box.isConnected !== false && box.focus) box.focus({ preventScroll: true });
         }
       });
       _sessionsVoice = { id: id, rec: rec };

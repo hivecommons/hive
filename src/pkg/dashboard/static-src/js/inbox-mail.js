@@ -276,7 +276,7 @@
         case 's': if (it) { e.preventDefault(); inboxMailFlag(it.source, it.id); } break;
         case 'r': if (it && typeof inboxRenameStart === 'function') { e.preventDefault(); inboxRenameStart(it.source, it.id); } break;
         case 'x': if (it) { e.preventDefault(); const k = inboxItemKey(it); if (_inboxSelected.has(k)) _inboxSelected.delete(k); else _inboxSelected.add(k); renderInbox(); } break;
-        case '/': { e.preventDefault(); const box = document.getElementById('inbox-search-box'); if (box && box.focus) box.focus(); break; }
+        case '/': { e.preventDefault(); const box = document.getElementById('inbox-search-box'); if (box && box.focus) box.focus({ preventScroll: true }); break; }
         case '?': e.preventDefault(); inboxShortcutsHelp(); break;
       }
     });
