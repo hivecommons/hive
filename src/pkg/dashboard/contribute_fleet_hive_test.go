@@ -329,7 +329,7 @@ func TestFleetWorkHiveScopeAndFilters(t *testing.T) {
 	body := opsPageBody(t)
 	for _, want := range []string{
 		`class="ops-scope active" data-scope="all"`,
-		`>Everyone</button>`,
+		`>Everyone <span class="ops-chip-count"></span></button>`,
 		`class="ops-scope" data-scope="hive"`,
 		`class="ops-scope" data-scope="contributor"`,
 		`class="ops-scope" data-scope="mine"`,
@@ -363,8 +363,10 @@ function esc(s) { return String(s == null ? '' : s); }
 function rel() { return '5m ago'; }
 function ccIssueLinkHTML(item, label) { return '<a href="' + item.url + '">' + label + '</a>'; }
 ` + jsFunc(t, body, "workMatchesFilter") + "\n" +
+		jsFunc(t, body, "workInFilter") + "\n" +
 		jsFunc(t, body, "workIsRework") + "\n" +
 		jsFunc(t, body, "workMatchesScope") + "\n" +
+		jsFunc(t, body, "workInScope") + "\n" +
 		jsFunc(t, body, "statusPill") + "\n" +
 		jsFunc(t, body, "workHiveRowHTML") + `
 const rows = [

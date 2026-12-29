@@ -10,6 +10,7 @@
     .meetings-item { display: flex; flex-direction: column; min-width: 0; }
     .meetings-row.is-open { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
     .meetings-row > .row-chevron { margin-top: var(--sp-1); }
+    @media (pointer: coarse) { .meetings-panel .ham-sel { width: var(--tap-target-touch); height: var(--tap-target-touch); } }
     .meetings-row-head[data-action] { cursor: pointer; }
     /* The details open under their row, joined to it, with room between the notice, the meter, the hive-wide line and the blocks. */
     .meetings-details { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; padding: var(--sp-5) var(--sp-5) var(--sp-6); border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border)); border-top: 0; border-radius: 0 0 var(--r) var(--r); background: var(--bg); font-size: var(--fs-xs); }

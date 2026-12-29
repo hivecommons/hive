@@ -46,6 +46,13 @@ type RelayStatusV1 struct {
 	Hive   string `json:"hive,omitempty" yaml:"hive,omitempty"`
 	State  string `json:"state" yaml:"state"`
 	Reason string `json:"reason,omitempty" yaml:"reason,omitempty"`
+	// DrainRequestedBy names who asked a draining or drained relay to take no
+	// more work (#28143): "hivectl-start-count" when an earlier
+	// `relay start --count` did, "launcher-auto-update" when the launcher's
+	// image update did, and empty when a person's `relay drain` did or the
+	// asker is unknown. Present only while Reason is "drained" or
+	// "drain_requested".
+	DrainRequestedBy string `json:"drain_requested_by,omitempty" yaml:"drain_requested_by,omitempty"`
 	// Login names the expired sign-in ("ai_tool" or "github") while Reason is
 	// "login_expired" (#24538).
 	Login     string            `json:"login,omitempty" yaml:"login,omitempty"`
@@ -320,6 +327,9 @@ func instanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 	if snap.Control != nil {
 		control = *snap.Control
 	}
+	if snap.Drain {
+		status.DrainRequestedBy = relayDrainRequestedBy(instance)
+	}
 	if hb := snap.HandBack; hb != nil && control == relayDirectiveHandBack {
 		status.HandBack = &RelayHandBackV1{State: hb.State}
 		if hb.TaskID != nil {
@@ -370,6 +380,11 @@ func instanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		return status
 	case control == relayDirectiveHandBack:
 		status.State, status.Reason = RelayStateIdle, "handed_back"
+		return status
+	case snap.Drain && len(status.Tasks) > 0:
+		// A review round or parallel fix is still held, running or paused: the
+		// relay is not finished, whatever the primary task says (#28144).
+		status.State, status.Reason = RelayStateDraining, "drain_requested"
 		return status
 	case snap.Drain:
 		status.State, status.Reason = RelayStateIdle, "drained"

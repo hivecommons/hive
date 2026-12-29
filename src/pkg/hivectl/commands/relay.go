@@ -25,18 +25,19 @@ import (
 
 // Seams for tests; production reads the real instance directory.
 var (
-	relayInstanceStatus   = hivectl.InstanceRelayStatus
-	relayInstanceStop     = hivectl.StopRelayInstance
-	relayInstanceDrain    = hivectl.DrainRelayInstance
-	relayInstanceResume   = hivectl.ResumeRelayInstance
-	relayInstancePause    = hivectl.PauseRelayInstance
-	relayInstanceHandBack = hivectl.HandBackRelayInstance
-	relayInstanceStart    = hivectl.StartRelayInstance
-	relayInstancePermit   = hivectl.PermitRelayInstance
-	relayInstanceIntake   = hivectl.IntakeRelayInstance
-	relayInstanceTask     = hivectl.ControlRelayTask
-	relayInstanceLaunch   = hivectl.LaunchRelayContainer
-	relayWatchInterval    = time.Second
+	relayInstanceStatus     = hivectl.InstanceRelayStatus
+	relayInstanceStop       = hivectl.StopRelayInstance
+	relayInstanceDrain      = hivectl.DrainRelayInstance
+	relayInstanceDrainCount = hivectl.DrainRelayInstanceForCount
+	relayInstanceResume     = hivectl.ResumeRelayInstance
+	relayInstancePause      = hivectl.PauseRelayInstance
+	relayInstanceHandBack   = hivectl.HandBackRelayInstance
+	relayInstanceStart      = hivectl.StartRelayInstance
+	relayInstancePermit     = hivectl.PermitRelayInstance
+	relayInstanceIntake     = hivectl.IntakeRelayInstance
+	relayInstanceTask       = hivectl.ControlRelayTask
+	relayInstanceLaunch     = hivectl.LaunchRelayContainer
+	relayWatchInterval      = time.Second
 	// relayExecutable is the hivectl the supervisor runs as.
 	relayExecutable = os.Executable
 	relayLookPath   = exec.LookPath
@@ -169,9 +170,10 @@ func newRelayStatusCommand(env *commandEnv) *cobra.Command {
 	var watch bool
 	cmd := &cobra.Command{
 		Use:   "status <name>",
-		Short: "Show a relay's state, task and isolation",
-		Long: "Print one snapshot of the relay's status. With --watch, print a new one each time it changes, " +
-			"one JSON object per line with -o json, until interrupted.",
+		Short: "Show a relay's state, tasks and isolation",
+		Long: "Print one snapshot of the relay's status. The one-line form names the primary task and any other " +
+			"work the relay holds, a review round or parallel fix included. With --watch, print a new one " +
+			"each time it changes, one JSON object per line with -o json, until interrupted.",
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return env.runRelayStatus(cmd, args[0], watch)
@@ -203,7 +205,10 @@ func newRelayStartCommand(env *commandEnv) *cobra.Command {
 			"no checkout, no just and no node. krun and native (local) relays still need a checkout's launcher.\n\n" +
 			"--count N keeps exactly N copies of the relay running: <name>, <name>.2, <name>.3 and so on, each in its " +
 			"own container. Run it again with another number to scale. Scaling down stops idle copies first and lets a " +
-			"busy copy finish its task; run the command again later to stop that one. It starts only as many copies as " +
+			"busy copy finish its task; run the command again later to stop that one. Scaling up resumes the copies an " +
+			"earlier, lower count drained; a drain asked for with 'relay drain', or by the launcher's image update, is " +
+			"left alone — that copy keeps running and counts towards N — and the command names in its warnings the " +
+			"copies it puts back to work and the ones it leaves drained. It starts only as many copies as " +
 			"fit in the free memory (HIVE_CONTAINER_MEMORY each, 4g by default) unless --ignore-memory is given. The memory " +
 			"check works on Linux only, and HIVE_CONTAINER_MEMORY=none turns it off.",
 		Args: argsExact(1),
@@ -645,6 +650,26 @@ func relayStatusLine(s hivectl.RelayStatusV1) string {
 			task += " [" + s.Task.ID + "]"
 		}
 		parts = append(parts, task)
+	}
+	for _, t := range s.Tasks {
+		if s.Task != nil && s.Task.ID != "" && t.ID == s.Task.ID {
+			continue
+		}
+		held := t.Role
+		if held == "" {
+			held = "task"
+		}
+		held = strings.ReplaceAll(held, "_", " ")
+		if t.Repo != "" {
+			held += " " + t.Repo
+		}
+		if t.Number != nil {
+			held += fmt.Sprintf("#%d", *t.Number)
+		}
+		if t.State != "" {
+			held += " " + t.State
+		}
+		parts = append(parts, held)
 	}
 	if s.Isolation != nil {
 		iso := s.Isolation.Runtime

@@ -190,7 +190,7 @@ func (m *Manager) archiveKickLogBytesLocked(agent *AgentProcess, reason string) 
 		// The session can already be gone by the time a restart archives it
 		// (the agent exited or was killed); capture-pane then exits 1. That
 		// is an expected race with nothing to capture, not a failure.
-		if !m.tmuxSessionExistsForAgent(agent) {
+		if exists, probeErr := m.tmuxSessionExistsForAgent(agent); probeErr == nil && !exists {
 			m.logger.Debug("kick log archive: tmux session already gone", "name", agent.Name, "reason", reason, "error", err)
 			return 0
 		}
@@ -314,7 +314,10 @@ func (m *Manager) FullLogHeader(name string) string {
 		return ""
 	}
 	// A sandboxed agent's full log is an archive that carries its own header.
-	if m.agentSandboxEnabledLocked(agent) || !m.tmuxSessionExistsForAgent(agent) {
+	if m.agentSandboxEnabledLocked(agent) {
+		return ""
+	}
+	if exists, err := m.tmuxSessionExistsForAgent(agent); err != nil || !exists {
 		return ""
 	}
 	return m.kickLogHeaderLocked(agent, "captured", time.Now(), "live", m.kickLogSourceLocked(agent))
