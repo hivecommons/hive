@@ -3,6 +3,7 @@ package dashboard
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -30,14 +31,14 @@ const (
 // The order rows are read in, and kept in when a saved board is full.
 const (
 	readFirstAsks = iota
-	readFirstFinishing
-	readFirstWorking
+	readFirstReview
+	readFirstChecks
 	readFirstOther
 )
 
 // stageTrackerReadFirst ranks a row, lowest first: one that waits for a person
-// or stands in Review or the merge queue, then other pull requests, then the
-// rest.
+// or stands in the merge queue, then Review, then CI and other pull requests,
+// then the rest.
 func stageTrackerReadFirst(it StageTrackerItem) int {
 	stage := ""
 	if it.Simple != nil {
@@ -47,10 +48,12 @@ func stageTrackerReadFirst(it StageTrackerItem) int {
 		stage = it.Simple.Stage
 	}
 	switch {
-	case stage == simpleStageReview || stage == simpleStageMerge:
-		return readFirstFinishing
+	case stage == simpleStageMerge:
+		return readFirstAsks
+	case stage == simpleStageReview:
+		return readFirstReview
 	case it.Kind == "pr" || stage == simpleStageCI || stage == simpleStagePR:
-		return readFirstWorking
+		return readFirstChecks
 	}
 	return readFirstOther
 }
@@ -129,11 +132,15 @@ func (s *Server) restartRefreshPass(ctx context.Context, parallel int, tried map
 	queue := make(chan trackerRefreshKey)
 	snaps := make(chan github.WebhookItemSnapshot)
 	var workers sync.WaitGroup
+	var refused sync.Map
 	for range min(parallel, len(keys)) {
 		workers.Go(func() {
 			for k := range queue {
 				snap, err := fetch(github.WithWebhookDelivery(ctx, restartRefreshDeliveryID), k.repo, k.number, k.pr)
 				if err != nil {
+					if readNotSent(err) {
+						refused.Store(k, true)
+					}
 					continue
 				}
 				snap.DeliveryID = restartRefreshDeliveryID
@@ -155,14 +162,18 @@ func (s *Server) restartRefreshPass(ctx context.Context, parallel int, tried map
 			}
 		}
 	}()
-	for _, k := range keys {
-		tried[k]++
-	}
 	// Each row is shown as soon as it is read.
 	read := 0
 	for snap := range snaps {
 		read++
 		s.applyWebhookItemSnapshots([]github.WebhookItemSnapshot{snap})
+	}
+	for _, k := range keys {
+		// A read the budget guards held back was no try: the row is asked for
+		// again when they let it through (hivecommons/hive#28250).
+		if _, held := refused.Load(k); !held {
+			tried[k]++
+		}
 	}
 	if onFetch != nil {
 		onFetch(len(keys))
@@ -171,4 +182,10 @@ func (s *Server) restartRefreshPass(ctx context.Context, parallel int, tried map
 		s.deps.Logger.Info("activity monitor rows read again after the restart", "asked", len(keys), "read", read)
 	}
 	return true
+}
+
+// readNotSent reports whether the hive itself held the read back, so GitHub
+// was not asked.
+func readNotSent(err error) bool {
+	return errors.Is(err, github.ErrRateLimitCaution) || errors.Is(err, github.ErrAPIBudgetCritical) || errors.Is(err, github.ErrPacingShed)
 }
