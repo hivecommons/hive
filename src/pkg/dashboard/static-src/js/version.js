@@ -1070,10 +1070,24 @@
       chip.setAttribute('aria-label', upgrading ? 'Upgrade in progress' + (progress.targetShort ? ' to ' + progress.targetShort : '') + ' — Version & upgrade details' : 'Version & upgrade details');
     }
 
+    // The page is reconnecting to the hive (js/sse-bootstrap.js): the upgrade
+    // animation in the top bar says so, whether or not a roll was announced.
+    // attempt 0 is connected again. Not a roll record: nothing is stored, and
+    // when an announced roll starts and ends stays with the records above
+    // (hivecommons/hive#28294).
+    var _versionReconnect = null;
+    function versionNoteReconnecting(attempt) {
+      if (!attempt && !_versionReconnect) return;
+      _versionReconnect = attempt ? { source: 'roll', phase: 'restarting', attempt: attempt } : null;
+      renderNavbarUpgradeIndicator(window._lastVersionData || {}, window._lastVersionContext || {});
+    }
+
     function renderNavbarUpgradeIndicator(v, ctx) {
       const el = document.getElementById('oc-navbar-upgrade');
       if (!el) return;
-      const progress = ctx && ctx.upgradeProgress || null;
+      const reconnect = typeof _versionReconnect !== 'undefined' ? _versionReconnect : null;
+      const known = ctx && ctx.upgradeProgress || null;
+      const progress = reconnect && (!known || known.completedAt) ? reconnect : known;
       if (!progress) {
         el.hidden = true;
         el.innerHTML = '';
@@ -1083,7 +1097,7 @@
       el.hidden = false;
       versionSetHTMLPreservingUpgradeBee(el, versionNavbarUpgradeHTML(progress, v || {}), versionUpgradeKey(progress));
       const detail = versionUpgradeProgressStatus(v || {}, progress);
-      el.title = (complete ? 'Upgrade complete' : 'Upgrade in progress') + (detail ? ' — ' + detail : '') + ' — jump to Version details';
+      el.title = (complete ? 'Upgrade complete' : 'Upgrade in progress') + (detail ? ' — ' + detail : '') + (reconnect ? ' — attempt ' + reconnect.attempt : '') + ' — jump to Version details';
       el.setAttribute('aria-label', complete ? 'Upgrade complete — Version details' : 'Upgrade in progress' + (progress.targetShort ? ' to ' + progress.targetShort : '') + ' — Version details');
     }
 
