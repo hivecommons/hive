@@ -281,12 +281,14 @@ type StageTrackerSimple struct {
 	// read: "red", "conflicts", "changes requested", "not started".
 	stuckOn string
 	// Checking is true when a fact the row's outcome relies on was past its
-	// named maximum age and could not be re-read, or the row is one the
-	// restored post-restart snapshot lists and this process has not verified
-	// since (hivecommons/hive#27710, stage_tracker_freshness.go): the
-	// lit chevron reads "<Stage> · checking" and the row offers nothing
+	// named maximum age and could not be re-read (hivecommons/hive#27710,
+	// stage_tracker_freshness.go): the lit chevron reads "<Stage> · checking" and the row offers nothing
 	// to press. Nothing shown may be out of date.
 	Checking bool `json:"checking,omitempty"`
+	// Unread is true while the row is as the previous process left it and
+	// this one has not read it yet. It offers nothing; the board says why
+	// once (StageTrackerResponse.Restart, hivecommons/hive#27873).
+	Unread bool `json:"unread,omitempty"`
 	// Outcome is the one rule's answer for the row (hivecommons/hive#27691,
 	// pkg/askpolicy): whether a person owes a decision, a plain "Waiting for
 	// you", the automatic step the hive is on, or the stuck state. Everything
@@ -459,8 +461,13 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	}
 	stageTrackerAlignWaiting(resp)
 	stageTrackerCountBeyondDecisions(resp)
+	stageTrackerSayRestart(resp)
 	if s != nil && s.deps != nil && s.deps.Logger != nil {
-		s.deps.Logger.Info("activity monitor rows resolved", "rows", len(resp.Items), "conflicting_rows", resp.Consistency.Rows, "conflicts", resp.Consistency.Resolved, "by_rule", resp.Consistency.ByRule)
+		unread := 0
+		if resp.Restart != nil {
+			unread = resp.Restart.Unread
+		}
+		s.deps.Logger.Info("activity monitor rows resolved", "rows", len(resp.Items), "conflicting_rows", resp.Consistency.Rows, "conflicts", resp.Consistency.Resolved, "by_rule", resp.Consistency.ByRule, "unread_since_restart", unread)
 	}
 }
 

@@ -33630,6 +33630,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const why = state.why ? stageTrackerSimpleClip(state.why) : '';
         return { words: state.stage + ' · ' + STAGE_TRACKER_SIMPLE_CHECKING, parked: '', reasons: [stageTrackerSimpleFactLine(STAGE_TRACKER_SIMPLE_CHECKING), why].filter(Boolean) };
       }
+      // Not read since the hive restarted: the stage it was at, and nothing
+      // else. The line above the table says why, once (hivecommons/hive#27873).
+      if (state && state.unread) return { words: state.stage, parked: '', reasons: state.why ? [String(state.why)] : [] };
       // A row that carries the one rule's answer is quiet: the stage, and at
       // most one word (stageTrackerQuietLabel, hivecommons/hive#27691).
       if (state && state.outcome && typeof stageTrackerQuietLabel === 'function') return stageTrackerQuietLabel(state, place, opts);
@@ -33849,7 +33852,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
       // A checking row shows no worker face either: who is on it is one of
       // the facts being read again.
-      const on = worked && !label.parked && !state.checking;
+      const on = worked && !label.parked && !state.checking && !state.unread;
       const workLine = on ? stageTrackerWorkLine(item, nowMs, review) : '';
       // "Draft." already opens the work line of a draft nobody is on.
       const reasons = label.reasons.filter(line => workLine.indexOf(line) !== 0);
@@ -46482,14 +46485,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + parts.join(sep) + '</span>';
     }
 
+    // Pure: the one notice while the board shows what the hive had before it
+    // restarted (`restart` on the tracker payload, hivecommons/hive#27873).
+    function stageTrackerRestartHtml(r) {
+      const at = r && r.at ? new Date(r.at) : null;
+      if (!at || !Number.isFinite(at.getTime())) return '';
+      const time = formatDashboardTime(r.at, { hour: '2-digit', minute: '2-digit' });
+      return '<span class="ham-health" role="status">' + esc('The hive restarted at ' + time + ' and is reading the board again.') + '</span>';
+    }
+
     // Called on every payload, beside the attention line.
     function stageTrackerRenderHealth(d) {
       const el = document.getElementById('activity-monitor-health');
       if (!el) return;
       const h = d && d.health;
-      el.hidden = !h;
+      const restart = stageTrackerRestartHtml(d && d.restart);
+      el.hidden = !h && !restart;
       const active = typeof _stageTrackerFilter === 'object' && _stageTrackerFilter ? String(_stageTrackerFilter.health || '') : '';
-      const html = stageTrackerHealthHtml(h, active);
+      const html = restart || stageTrackerHealthHtml(h, active);
       if (el.innerHTML !== html) el.innerHTML = html;
     }
 
