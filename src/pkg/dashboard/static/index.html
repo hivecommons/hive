@@ -389,7 +389,6 @@
     .oc-clanker-freshness-stale { color: var(--yellow); font-weight: 600; }
     .oc-clanker-agent-list.oc-clanker-stale { opacity: 0.5; filter: grayscale(1); }
     .oc-clanker-unregistered { cursor: default; opacity: 0.8; }
-    .oc-clanker-unregistered-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px dashed currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
     .oc-clanker-unauthorized { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--red); font-size: var(--fs-2xs); line-height: 1.4; }
     .oc-clanker-instance-unauth { flex: 0 0 auto; color: var(--red); font-size: var(--fs-2xs); }
     .oc-clanker-auth-row { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-0) 8px var(--sp-1); padding-left: calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4)); font-size: var(--fs-2xs); color: var(--muted); }
@@ -611,31 +610,6 @@
     }
     .oc-qe-chip-drain {
       color: var(--yellow);
-    }
-    .oc-effect-badge {
-      flex-shrink: 0;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 14px;
-      height: 14px;
-      border-radius: var(--r-pill);
-      font-size: var(--fs-2xs);
-      font-weight: 700;
-      line-height: 1;
-      color: var(--muted);
-      border: 1px solid var(--border);
-    }
-    .oc-effect-badge.oc-effect-produces {
-      color: var(--yellow);
-      border-color: var(--yellow);
-    }
-    .oc-effect-badge.oc-effect-resolves {
-      color: var(--green);
-      border-color: var(--green);
-    }
-    .oc-effect-badge.oc-effect-gates {
-      color: var(--muted);
     }
 
     .oc-nav-expandable { display: block; }
@@ -1605,7 +1579,8 @@
       --ham-tab-ink: var(--surface-0);
     }
     :root { --cue-flight-size: var(--fs-3xl); --cue-flight-halo: drop-shadow(0 0 2px color-mix(in srgb, var(--text) 45%, transparent)) drop-shadow(0 1px 2px color-mix(in srgb, var(--surface-0) 40%, transparent)); }
-    .ham-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); margin-bottom: var(--sp-5); font-size: var(--fs-sm); color: var(--muted); }
+    .ham-toolbar, .ham-label-dialog-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); font-size: var(--fs-sm); color: var(--muted); }
+    .ham-toolbar { margin-bottom: var(--sp-5); }
     .ham-toolbar label { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .ham-repo-filter { position: static; flex: 0 1 auto; gap: 0; min-width: 0; white-space: nowrap; }
     .ham-select { appearance: auto; box-sizing: border-box; height: auto; min-height: 0; min-width: 0; max-width: 16em; margin: 0 0 0 var(--sp-2); border: var(--line-width) solid var(--line); outline: none; box-shadow: none; background: transparent; color: var(--muted); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-3); font: inherit; font-size: var(--fs-xs); line-height: inherit; cursor: pointer; }
@@ -1659,9 +1634,6 @@
     .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
     .ham-yourturn-filters .ham-yourturn-filter[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
-    .ham-label-dialog-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
-    .ham-label-dialog-tools .ham-input { flex: 1 1 14rem; }
-    .ham-label-dialog .ham-labels { margin-bottom: var(--sp-2); }
     .ham-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4); font-size: var(--fs-xs); color: var(--text-faint); margin-bottom: var(--sp-3); }
     .ham-meta-foot { margin: var(--sp-3) 0 0; }
     .ham-meta:empty { display: none; }
@@ -3789,7 +3761,8 @@
     .overview-card { position: relative; margin: var(--sp-0) var(--sp-0) var(--sp-6); padding: var(--sp-5); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2); }
     .overview-header { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .overview-settings-modal { width: min(44rem, calc(100vw - var(--modal-gap) - var(--modal-gap))); }
-    .overview-settings-body { display: grid; gap: var(--sp-4); }
+    .config-modal.overview-settings-modal { height: auto; }
+    .overview-settings-body { display: grid; align-content: start; gap: var(--sp-4); }
     .overview-settings-section { display: grid; gap: var(--sp-3); padding-top: var(--sp-3); margin-top: var(--sp-3); border-top: 1px solid var(--border); }
     .overview-settings-section:first-child { padding-top: var(--sp-0); margin-top: var(--sp-0); border-top: 0; }
     .overview-settings-card-title { color: var(--text); font-size: var(--fs-xs); font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; }
@@ -4324,15 +4297,11 @@
     .gov-timeline-legend { display: flex; gap: var(--sp-5); font-size: var(--fs-2xs); margin-top: 3px; }
 
     .agent-indicators { margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--border); font-size: var(--fs-sm); }
-    .ind-tags { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: 3px; }
-    .ind-tag { --component-status: var(--status-info); --pill-c: var(--status-info); text-decoration: none; }
-    .ind-tag:hover { background: color-mix(in srgb, var(--pill-c) 26%, transparent); }
     .ind-dots { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
     .ind-dot-item { display: flex; align-items: center; gap: 3px; }
     .ind-dlabel { font-size: var(--fs-2xs); color: var(--muted); }
     .ind-group { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: 3px; }
     .ind-group-label { font-size: var(--fs-2xs); color: var(--muted); font-weight: 600; min-width: 52px; text-transform: uppercase; letter-spacing: 0.5px; }
-    .ind-stat { display: inline-flex; align-items: baseline; gap: 3px; margin-right: 10px; }
     .ind-num { font-weight: 700; font-size: 0.9rem; color: var(--text); }
     .ind-err { color: var(--red); }
     .ind-err .ind-num { color: var(--red); }
@@ -4340,8 +4309,6 @@
     .ind-warn .ind-num { color: var(--yellow); }
     .ind-ok { color: var(--green); }
     .ind-ok .ind-num { color: var(--green); }
-    .ind-row { display: flex; flex-wrap: wrap; gap: var(--sp-5); }
-    .ind-summary { font-size: 0.7rem; color: var(--text); margin-bottom: var(--sp-2); line-height: 1.4; opacity: 0.85; }
 
     .token-panel {
       background: var(--surface-1);
@@ -5472,6 +5439,32 @@
     .contrib-clanker-locked .clanker-role-note a { color: var(--blue); text-decoration: underline; cursor: pointer; }
     .contrib-clanker-locked:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }
+    .config-modal.ham-label-dialog { --ham-label-h: var(--sp-8); container: ham-labels / inline-size; width: 62rem; }
+    @media (min-width: 769px) and (min-height: 501px) {
+      .config-modal.ham-label-dialog { --ham-label-drop: 6vh; align-self: flex-start; margin-top: var(--ham-label-drop); max-height: calc(100vh - 2 * (var(--modal-gap) + var(--ham-label-drop))); }
+    }
+    @media (pointer: coarse) { .config-modal.ham-label-dialog { --ham-label-h: var(--tap-target-touch); } }
+    .ham-label-dialog-tools { flex: none; padding: var(--sp-5) var(--sp-7); border-bottom: var(--line-width) solid var(--border); }
+    .ham-label-dialog-tools .ham-input { flex: 1 1 14rem; min-height: max(var(--control-min-h), var(--ham-label-h)); padding: 0 var(--sp-5); }
+    .ham-label-dialog-tools .hv-btn { min-height: var(--ham-label-h); }
+    .ham-label-dialog .config-body { gap: 0; }
+    .ham-label-dialog section + section { margin-top: var(--sp-7); }
+    .ham-label-dialog-title { margin: 0 0 var(--sp-4); color: var(--muted); font-size: var(--fs-xs); letter-spacing: .05em; text-transform: uppercase; }
+    .ham-label-dialog-chips { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+    .ham-label-dialog-group { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: var(--sp-2) var(--sp-5); margin-bottom: var(--sp-5); }
+    .ham-label-dialog-prefix { color: var(--muted); font-size: var(--fs-sm); line-height: var(--ham-label-h); }
+    .ham-label-dialog-prefix, .ham-label-dialog-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ham-label-dialog .ham-chip { display: inline-flex; align-items: center; gap: var(--sp-3); max-width: min(22rem, 100%); height: var(--ham-label-h); padding: 0 var(--sp-4); font-size: var(--fs-sm); white-space: nowrap; }
+    .ham-label-dialog .ham-chip-n { margin: 0; }
+    .ham-label-dialog .ham-label-chip { border-radius: var(--r-sm); }
+    .ham-label-dialog .ham-chip[aria-pressed="true"] { border-color: var(--text); background: color-mix(in srgb, var(--text) 16%, transparent); }
+    @container ham-labels (max-width: 40rem) {
+      .ham-label-dialog-tools { padding: var(--sp-4) var(--sp-5); }
+      .ham-label-dialog-tools .ham-input { flex-basis: 100%; }
+      .ham-label-dialog-tools .ham-count { flex: 1; }
+      .ham-label-dialog-group { grid-template-columns: minmax(0, 1fr); }
+      .ham-label-dialog-prefix { line-height: normal; }
+    }
     .gov-bulk-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-5); }
     .gov-bulk-all { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
     .gov-bulk-filter { padding: var(--sp-2) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font-size: var(--fs-sm); }
@@ -9046,13 +9039,6 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
     .run-live-last.stall { color: var(--red); }
     @keyframes run-live-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 45%, transparent); } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
     @media (prefers-reduced-motion: reduce) { .run-live-dot.active { animation: none; } }
-    .run-detail-panel { grid-column: 1 / -1; margin-top: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--card-bg); padding: var(--sp-4); display: grid; gap: var(--sp-4); }
-    .run-detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--sp-3); }
-    .run-detail-box { border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-3); background: color-mix(in srgb, var(--border) 7%, transparent); }
-    .run-detail-box h4 { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); }
-    .run-detail-linklist { display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }
-    .run-stage-detail { border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-3); margin-top: var(--sp-2); }
-    .run-stage-detail summary { cursor: pointer; font-weight: 700; }
     .run-transcript { margin-top: var(--sp-2); display: grid; gap: var(--sp-2); }
     .run-transcript-entry { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-2); }
     .run-transcript-entry pre { margin: var(--sp-2) 0 0; max-height: 260px; overflow: auto; white-space: pre-wrap; font-size: var(--fs-xs); color: var(--muted); }
@@ -36067,13 +36053,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // Rows of the "all labels" dialog: `facets.all` narrowed by a
     // case-insensitive substring query; selected labels always stay listed
-    // so they can be cleared.
+    // so they can be cleared. `all` rides along unfiltered — the dialog's
+    // grouping reads it, so typing never moves a label to another group.
     function stageTrackerLabelDialogData(facets, query) {
       const q = String(query || '').trim().toLowerCase();
       const all = facets && Array.isArray(facets.all) ? facets.all : [];
       const rows = q ? all.filter(c => c.on || c.label.indexOf(q) >= 0) : all;
       const selected = all.filter(c => c.on).length + (facets && facets.yourTurn && facets.yourTurn.on ? 1 : 0) + (facets && facets.stages ? facets.stages.filter(c => c.on).length : 0);
-      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, stages: facets ? facets.stages : null };
+      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, stages: facets ? facets.stages : null, all };
     }
     // label facet model end
 
@@ -36609,8 +36596,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }, undefined, '.primary', null, close => close());
     }
 
-    function stageTrackerLabelChipHtml(c) {
-      return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}">${esc(c.label)}<span class="ham-chip-n">${c.count}</span></button>`;
+    // One generator for every surface that draws a label chip: this row and
+    // the All labels dialog, which passes a name class so a long label can
+    // be shortened in place (the tooltip keeps the full name). The chips
+    // carry no experience tier on either surface, so a beginner-tier viewer
+    // sees the same labels the row shows.
+    function stageTrackerLabelChipHtml(c, nameClass) {
+      const name = nameClass ? `<span class="${nameClass}">${esc(c.label)}</span>` : esc(c.label);
+      return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}">${name}<span class="ham-chip-n">${c.count}</span></button>`;
     }
     function stageTrackerYourTurnChipHtml(y) {
       if (!y) return '';
@@ -36646,47 +36639,83 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + stageTrackerYourTurnFiltersHtml(facets.filter)
         + stageTrackerStageChipsHtml(facets.stages)
         + stageTrackerStarredChipHtml(facets.starred)
-        + facets.chips.map(stageTrackerLabelChipHtml).join('')
+        + facets.chips.map(c => stageTrackerLabelChipHtml(c)).join('')
         + (facets.hidden ? `<button type="button" class="ham-chip ham-labels-more" data-action="openStageTrackerLabelDialog" aria-haspopup="dialog" title="Show all ${facets.all.length} labels with counts; pick any to filter">+${facets.hidden} more</button>` : '');
     }
 
-    // "All labels" dialog: every label with its count, same order as the
-    // row, a type-to-filter box, the same toggle the chips use and Clear.
-    // In-app modal (config-overlay recipe), never a native prompt.
-    function stageTrackerLabelDialogHtml(data) {
-      return `<div class="ham-label-dialog-tools"><input type="search" class="ham-input" id="activity-monitor-labels-q" placeholder="Type to filter labels…" autocomplete="off" spellcheck="false" aria-label="Filter the label list" value="${esc(data.query)}" data-input-action="stageTrackerLabelDialogQuery" data-arg-types="w"><span class="ham-count">${esc(stageTrackerLabelDialogCountText(data))}</span><button type="button" class="hv-btn btn-secondary btn-sm" data-action="hamFilter" data-arg0="labelsClear"${data.selected ? '' : ' disabled'} title="Clear every label filter">Clear</button></div>`
-        + (data.yourTurn || data.stages ? `<div class="ham-labels ham-label-dialog-facets">${stageTrackerYourTurnChipHtml(data.yourTurn)}${stageTrackerStageChipsHtml(data.stages)}</div>` : '')
-        + `<div class="ham-labels ham-label-dialog-list" role="group" aria-label="All labels">${stageTrackerLabelDialogListHtml(data)}</div>`;
+    // The context of the last render (clock, viewer, stages, items), so the
+    // open dialog counts with the same one as the list.
+    var _stageTrackerFilterCtx = null;
+
+    /* ---- The "All labels" dialog -------------------------------------------
+       Every label with its count, a type-to-filter box, the same toggles the
+       chips on the board use, and Clear. The filter line stays put; the stage
+       chips and the grouped labels scroll under it. In-app modal
+       (config-overlay recipe), never a native prompt. */
+    // Labels that share a prefix ("kind/bug", "kind/feature") are drawn as one
+    // group from this many members on; the rest go under "Other", last.
+    const STAGE_TRACKER_LABEL_GROUP_MIN = 2;
+    const STAGE_TRACKER_LABEL_GROUP_OTHER = 'Other';
+
+    // Pure: what a label's name carries before its first "/" or ":".
+    function stageTrackerLabelPrefix(label) {
+      const m = /^([^/:]+)[/:]/.exec(String(label || ''));
+      return m ? m[1].trim() : '';
     }
+    // Pure: `rows` as [{ name, rows }], groups by name and Other last, rows in
+    // the order they came. Group sizes are read from `all`, the unfiltered
+    // list, so typing in the filter box never moves a label to another group.
+    function stageTrackerLabelGroups(rows, all) {
+      const size = new Map();
+      all.forEach(c => { const p = stageTrackerLabelPrefix(c.label); size.set(p, (size.get(p) || 0) + 1); });
+      const named = new Map(), other = [];
+      rows.forEach(c => {
+        const p = stageTrackerLabelPrefix(c.label);
+        if (!p || size.get(p) < STAGE_TRACKER_LABEL_GROUP_MIN) { other.push(c); return; }
+        if (!named.has(p)) named.set(p, []);
+        named.get(p).push(c);
+      });
+      const groups = Array.from(named, ([name, members]) => ({ name, rows: members })).sort((a, b) => a.name.localeCompare(b.name));
+      return other.length ? groups.concat({ name: STAGE_TRACKER_LABEL_GROUP_OTHER, rows: other }) : groups;
+    }
+
+    // The chips are the board's own generator (stageTrackerLabelChipHtml in
+    // tracker-filter-state.js): same action, same tooltip, no experience
+    // tier — the ungated "+N more" button that opens this dialog must lead
+    // to the same labels the row's chips show.
     function stageTrackerLabelDialogListHtml(data) {
-      return data.rows.length ? data.rows.map(stageTrackerLabelChipHtml).join('') : `<div class="ham-empty">No label matches “${esc(data.query)}”</div>`;
+      if (!data.rows.length) return `<div class="ham-empty">No label matches “${esc(data.query)}”</div>`;
+      return stageTrackerLabelGroups(data.rows, data.all).map(g => `<div class="ham-label-dialog-group" role="group" aria-label="${esc(g.name)}"><span class="ham-label-dialog-prefix" title="${esc(g.name)}">${esc(g.name)}</span><div class="ham-label-dialog-chips">${g.rows.map(c => stageTrackerLabelChipHtml(c, 'ham-label-dialog-name')).join('')}</div></div>`).join('');
+    }
+    function stageTrackerLabelDialogStagesHtml(data) {
+      return stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerStageChipsHtml(data.stages);
     }
     function stageTrackerLabelDialogCountText(data) {
       return (data.rows.length === data.total ? data.total + ' labels' : data.rows.length + ' of ' + data.total + ' labels') + ' · ' + data.selected + ' selected';
     }
-    // Redraw the open dialog. While the filter box has focus only the list,
-    // the count, the Clear button and the Your turn / stage chips are
-    // patched so a poll-driven render never steals the caret.
+    // Draw into a part of the dialog, and keep the keyboard on the chip that
+    // was just toggled: its button is replaced by the redraw.
+    function stageTrackerLabelDialogPaint(host, html) {
+      const at = document.activeElement;
+      const had = at && host.contains(at) ? at.dataset : null;
+      if (!setIfChanged(host, html) || !had) return;
+      const again = Array.from(host.querySelectorAll('.ham-chip')).find(b => b.dataset.arg0 === had.arg0 && b.dataset.arg1 === had.arg1);
+      if (again) again.focus({ preventScroll: true });
+    }
+    // Redraw the open dialog. The filter box itself is never redrawn, so a
+    // poll-driven render cannot steal the caret.
     function stageTrackerRenderLabelDialog() {
-      const body = document.getElementById('activity-monitor-labels-body');
-      if (!body || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
+      const overlay = document.getElementById('activity-monitor-labels-overlay');
+      if (!overlay || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
       const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter, stageTrackerYourTurn(_stageTracker).count, _hamStars, _stageTrackerFilterCtx);
       const data = stageTrackerLabelDialogData(facets, _stageTrackerLabelQuery);
-      const q = document.getElementById('activity-monitor-labels-q');
-      if (!q || document.activeElement !== q) { setIfChanged(body, stageTrackerLabelDialogHtml(data)); return; }
-      const list = body.querySelector('.ham-label-dialog-list');
-      if (list) setIfChanged(list, stageTrackerLabelDialogListHtml(data));
-      const count = body.querySelector('.ham-label-dialog-tools .ham-count');
-      if (count && count.textContent !== stageTrackerLabelDialogCountText(data)) count.textContent = stageTrackerLabelDialogCountText(data);
-      const clear = body.querySelector('.ham-label-dialog-tools .hv-btn');
-      if (clear) clear.disabled = !data.selected;
-      const nh = body.querySelector('.ham-label-dialog-facets');
-      if (nh) setIfChanged(nh, stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerStageChipsHtml(data.stages));
+      const count = overlay.querySelector('.ham-label-dialog-tools .ham-count');
+      if (count.textContent !== stageTrackerLabelDialogCountText(data)) count.textContent = stageTrackerLabelDialogCountText(data);
+      overlay.querySelector('.ham-label-dialog-tools .hv-btn').disabled = !data.selected;
+      stageTrackerLabelDialogPaint(overlay.querySelector('.ham-label-dialog-stages'), stageTrackerLabelDialogStagesHtml(data));
+      stageTrackerLabelDialogPaint(overlay.querySelector('.ham-label-dialog-list'), stageTrackerLabelDialogListHtml(data));
     }
     var _stageTrackerLabelDialogReturnFocus = null;
-    // The context of the last render (clock, viewer, stages, items), so the
-    // open dialog counts with the same one as the list.
-    var _stageTrackerFilterCtx = null;
     function openStageTrackerLabelDialog() {
       if (document.getElementById('activity-monitor-labels-overlay')) return;
       _stageTrackerLabelDialogReturnFocus = document.activeElement;
@@ -36699,7 +36728,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           <h2 class="config-title" id="activity-monitor-labels-title">All labels</h2>
           <button type="button" class="config-close" data-action="closeStageTrackerLabelDialog" aria-label="Close the label list">&times;</button>
         </div>
-        <div class="config-body overview-settings-body modal-scroll" id="activity-monitor-labels-body"></div>
+        <div class="ham-label-dialog-tools">
+          <input type="search" class="ham-input" id="activity-monitor-labels-q" placeholder="Type to filter labels…" autocomplete="off" spellcheck="false" aria-label="Filter the label list" data-input-action="stageTrackerLabelDialogQuery" data-arg-types="w">
+          <span class="ham-count"></span>
+          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="hamFilter" data-arg0="labelsClear" disabled title="Clear every label filter">Clear</button>
+        </div>
+        <div class="config-body overview-settings-body modal-scroll" id="activity-monitor-labels-body">
+          <section aria-labelledby="activity-monitor-labels-stages-title">
+            <h3 class="ham-label-dialog-title" id="activity-monitor-labels-stages-title">Stages</h3>
+            <div class="ham-label-dialog-chips ham-label-dialog-stages"></div>
+          </section>
+          <section aria-labelledby="activity-monitor-labels-list-title">
+            <h3 class="ham-label-dialog-title" id="activity-monitor-labels-list-title">Labels</h3>
+            <div class="ham-label-dialog-list"></div>
+          </section>
+        </div>
       </div>`;
       overlay.addEventListener('click', e => { if (e.target === overlay) closeStageTrackerLabelDialog(); });
       document.body.appendChild(overlay);
@@ -36719,7 +36762,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerLabelQuery = String(value || '');
       stageTrackerRenderLabelDialog();
     }
-
     /* ---- Pull request groups (Simple view) --------------------------------
        Issues fixed by one pull request are drawn under one line for that pull
        request, the way a merge train draws its members: the line carries the
@@ -50734,7 +50776,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const baseline = d.baseline_unavailable || !(d.baseline_interval?.[0] > 0)
         ? 'unavailable'
         : `first pass ${governorPRModelSummaryPercent(d.baseline_first_pass)}% · effectiveness ${Number(d.baseline).toFixed(3)}${perRepo}`;
-      return `<span class="gov-pr-models-subtitle" title="${escapeHtml(d.rule || '')}">Baseline: ${baseline}</span>`;
+      // The full verdict rule (d.rule) is several hundred words, which a
+      // browser tooltip cuts off: keep this short, the "?" opens the rest.
+      const help = escapeHtml('How this hive’s models do on average. First pass: the share of merged PRs that needed no fixes. Effectiveness: first pass, lowered by runs that failed or shipped nothing. It goes from 0 to 1, and higher is better.');
+      const mark = settingHelpMark('model-rankings', 'the-baseline-line', 'Baseline', `${help} <span class="section-help-tip-action">${DASHBOARD_HELP_CLICK_LINE}</span>`);
+      return `<span class="gov-pr-models-subtitle"><span title="${help}">Baseline: ${baseline}</span>${mark}</span>`;
     }
 
     function governorPRModelsSummaryHtml() {
@@ -113121,7 +113167,7 @@ function burnAreaChart() {
       const d = _twf.def;
       const params = (d && d.workflow && d.workflow.spec && d.workflow.spec.params) || [];
       const paramInputs = params.map(p => {
-        const label = esc(p.name) + (p.required ? ' *' : '');
+        const label = esc(p.display_name || p.name) + (p.required ? ' *' : '');
         if (Array.isArray(p.enum) && p.enum.length) {
           const opts = p.enum.map(v => `<option value="${esc(v)}"${v === p.default ? ' selected' : ''}>${esc(v)}</option>`).join('');
           return `<label class="config-field">${label}<select class="twf-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${p.default ? '' : '<option value="">(default)</option>'}${opts}</select></label>`;

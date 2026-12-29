@@ -791,6 +791,14 @@ type WSMessage struct {
 	// an older hub ignores it. Stored verbatim on the run record;
 	// informational only.
 	ModelVersion string `json:"model_version,omitempty"`
+	// DifficultyLevel / DifficultyModel are the difficulty a relay rated a
+	// task and the model it mapped that level to (hivecommons/hive#27901):
+	// optional and additive on task_complete / task_failed; an older relay
+	// omits them and an older hub ignores them. Stored verbatim on the run
+	// record so a reviewer sees why a run used its model; informational
+	// only — never routing authority.
+	DifficultyLevel string `json:"difficulty_level,omitempty"`
+	DifficultyModel string `json:"difficulty_model,omitempty"`
 	// TokenUsage is the per-role token usage a relay reports on
 	// task_complete / task_failed (hivecommons/hive#22331, storage side):
 	// total tokens for the executor, prewalk planner and advisor. Optional
@@ -6842,14 +6850,20 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					// read; wsHeartbeatTimeout is 90s, so a slow GitHub could
 					// push a perfectly healthy contributor to `Stale` in the
 					// fleet view for the sake of a PR-body edit.
-					go h.reconcilePRAttribution(msg.PRURL, s.contributor)
-					// Same detachment, same reasoning: make the PR↔issue link
-					// durable so the claim ledger and the issue list see the
-					// dispatched issue as covered (hivecommons/hive#14763).
+					// Both calls rewrite the PR's description, so they run one
+					// after the other in one goroutine: side by side, the later
+					// write dropped the earlier one (hivecommons/hive#27925).
+					// The second makes the PR↔issue link durable so the claim
+					// ledger sees the issue as covered (hivecommons/hive#14763).
+					var linkTask *WSTaskAssign
 					if completedTask != nil {
 						taskCopy := *completedTask
-						go h.linkReportedPRToIssue(&taskCopy, msg.PRURL, s.contributor.profile.GitHubUsername)
+						linkTask = &taskCopy
 					}
+					go func(prURL, username string, contributor *ContributorConnection) {
+						h.reconcilePRAttribution(prURL, contributor)
+						h.linkReportedPRToIssue(linkTask, prURL, username)
+					}(msg.PRURL, s.contributor.profile.GitHubUsername, s.contributor)
 					// Draft-first (hivecommons/hive#22937): the verified
 					// completion is the contributor's "done", so a draft PR
 					// on a draft_first repo is marked ready for review now.
@@ -7192,15 +7206,17 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 					}
 					return ""
 				}(),
-				ReportedPRURL:  strings.TrimSpace(msg.PRURL),
-				PRURL:          verifiedPR,
-				PRVerified:     verifiedPR != "",
-				PRVerifyReason: strings.TrimSpace(prDetail.Reason),
-				ModelVersion:   strings.TrimSpace(msg.ModelVersion),
-				HarnessName:    s.contributor.cliBackend,
-				HarnessVersion: contributorHarnessVersion(s.contributor),
-				HiveVersion:    taskRunHiveVersion(),
-				TokenUsage:     runTokenUsageOf(msg.TokenUsage, completedUsage),
+				ReportedPRURL:   strings.TrimSpace(msg.PRURL),
+				PRURL:           verifiedPR,
+				PRVerified:      verifiedPR != "",
+				PRVerifyReason:  strings.TrimSpace(prDetail.Reason),
+				ModelVersion:    strings.TrimSpace(msg.ModelVersion),
+				DifficultyLevel: strings.TrimSpace(msg.DifficultyLevel),
+				DifficultyModel: strings.TrimSpace(msg.DifficultyModel),
+				HarnessName:     s.contributor.cliBackend,
+				HarnessVersion:  contributorHarnessVersion(s.contributor),
+				HiveVersion:     taskRunHiveVersion(),
+				TokenUsage:      runTokenUsageOf(msg.TokenUsage, completedUsage),
 			}
 			if verdict == completionVerdictNoWorkNeeded {
 				if _, alreadyDone := alreadyDoneVerdictRefs("", 0, verdictReason, msg.VerdictReasonKind, msg.Evidence); alreadyDone {
@@ -7591,12 +7607,14 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 				// captures it BEFORE stopping the agent precisely so this
 				// report carries the evidence (see failCurrentTask); until now
 				// the hub read it and kept nothing.
-				PaneTail:       boundPaneTail(msg.TmuxOutput),
-				ModelVersion:   strings.TrimSpace(msg.ModelVersion),
-				HarnessName:    s.contributor.cliBackend,
-				HarnessVersion: contributorHarnessVersion(s.contributor),
-				HiveVersion:    taskRunHiveVersion(),
-				TokenUsage:     runTokenUsageOf(msg.TokenUsage, failedUsage),
+				PaneTail:        boundPaneTail(msg.TmuxOutput),
+				ModelVersion:    strings.TrimSpace(msg.ModelVersion),
+				DifficultyLevel: strings.TrimSpace(msg.DifficultyLevel),
+				DifficultyModel: strings.TrimSpace(msg.DifficultyModel),
+				HarnessName:     s.contributor.cliBackend,
+				HarnessVersion:  contributorHarnessVersion(s.contributor),
+				HiveVersion:     taskRunHiveVersion(),
+				TokenUsage:      runTokenUsageOf(msg.TokenUsage, failedUsage),
 			}
 			if failedTask != nil {
 				runRec.Repo = failedTask.Repo

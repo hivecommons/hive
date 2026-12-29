@@ -64,10 +64,6 @@ type Item struct {
 	HumanChangesRequested bool
 	// Summary is the diagnosis text shipped to the contributor.
 	Summary string
-	// LaneRework marks a row the role-work lane queued for an idle relay. Its
-	// head comes from a snapshot, so the queue compares it with the live head
-	// before a relay gets the row, whatever the row's reason says.
-	LaneRework bool
 	// EnqueuedAt is when the item entered the queue (set by Enqueue; read by
 	// Overflow).
 	EnqueuedAt time.Time
@@ -94,6 +90,11 @@ type Item struct {
 	// when the enqueueing path did not know it; the dispatch then fills it
 	// from the stage record, whose Author field the lane maintains.
 	Author string
+	// HeadBound is set on a row the lane rework queued. Such a row describes
+	// one commit, so it is dropped when the head moves; the lane's next pass
+	// queues the new head if that still needs work
+	// (hivecommons/hive#27972).
+	HeadBound bool
 	// ReleasedToQueue is set when the item entered the queue through an
 	// operator's release rather than a nudge or a targeted reroute: no lane
 	// is addressed, and any fix-capable relay may take it. The dispatch

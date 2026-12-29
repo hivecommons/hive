@@ -82,16 +82,11 @@
 
     /* Agent indicators */
     .agent-indicators { margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--border); font-size: var(--fs-sm); }
-    .ind-tags { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: 3px; }
-    /* .ind-tag family — pill recipe; variants pick --pill-c, hover deepens tint */
-    .ind-tag { --component-status: var(--status-info); --pill-c: var(--status-info); text-decoration: none; }
-    .ind-tag:hover { background: color-mix(in srgb, var(--pill-c) 26%, transparent); }
     .ind-dots { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
     .ind-dot-item { display: flex; align-items: center; gap: 3px; }
     .ind-dlabel { font-size: var(--fs-2xs); color: var(--muted); }
     .ind-group { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: 3px; }
     .ind-group-label { font-size: var(--fs-2xs); color: var(--muted); font-weight: 600; min-width: 52px; text-transform: uppercase; letter-spacing: 0.5px; }
-    .ind-stat { display: inline-flex; align-items: baseline; gap: 3px; margin-right: 10px; }
     .ind-num { font-weight: 700; font-size: 0.9rem; color: var(--text); }
     .ind-err { color: var(--red); }
     .ind-err .ind-num { color: var(--red); }
@@ -99,6 +94,4 @@
     .ind-warn .ind-num { color: var(--yellow); }
     .ind-ok { color: var(--green); }
     .ind-ok .ind-num { color: var(--green); }
-    .ind-row { display: flex; flex-wrap: wrap; gap: var(--sp-5); }
-    .ind-summary { font-size: 0.7rem; color: var(--text); margin-bottom: var(--sp-2); line-height: 1.4; opacity: 0.85; }
 

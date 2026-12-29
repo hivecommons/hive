@@ -900,6 +900,9 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// pending fix on is not this relay's to take either, so the preview
 		// skips to the next candidate while the pending fix stands.
 		takeable = h.withoutResidentHeldFixes(takeable, queued)
+		// One PR, one fixer: a relay still holding a fix task for it keeps
+		// it from the others (contribute_fix_held_elsewhere.go).
+		takeable = h.withoutFixesHeldElsewhere(target, takeable, queued, time.Now())
 		// Fixes outside merge trains first; a waiting train member is not
 		// taken for rework that is only its base (hivecommons/hive#26263).
 		takeable = h.withoutTrainWaitingFixes(takeable, queued, time.Now())
@@ -956,6 +959,10 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// itself; pushing it here as well delivered the same task twice,
 		// and the relay ran it both as its primary task and in a parallel
 		// fix session.
+		// A lent hand-out reads the head in markFixTaskLent.
+		if !lent {
+			h.refreshFixHeads(d)
+		}
 		msg := h.sendFixTaskFor(target, d, !boundary, lent)
 		if !boundary {
 			// A relay handed a fix outside a `ready` is busy now: it no
@@ -1185,9 +1192,10 @@ func (h *ContributeWSHub) fixCarriedIn(repo string, number int, head string) (in
 // cache when it holds the repo (a cached copy inside its freshness bound
 // costs nothing; an older one is re-read once), else with one PR read.
 // reason says "merged" or "closed" for a gone PR. A read that fails is an
-// error, never "open". For a check failure, a review finding or a lane
-// rework row tied to a head, read the live PR even if cached: after a restart
-// the persisted nudge can predate a fix push.
+// error, never "open". For a check failure, a review finding or a lane rework
+// row tied to a head, read the live PR even if cached: after a restart the
+// persisted nudge can predate a fix push, and a queued row can outlive its
+// commit.
 func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (fixPRState, string, error) {
 	// A bare configured name is qualified here so it is never read as
 	// "unchecked" (and so dispatched) for lack of an owner.
@@ -1209,7 +1217,7 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (f
 	// one is not handed out once the head moved (hivecommons/hive#27936).
 	// The summary is read too: the lane can queue a finding under another reason.
 	reviewAsk := stagelabels.IsReviewerChangesRequestedReason(it.Cause.Signature) || strings.Contains(it.Summary, laneReworkReviewLead)
-	verifyHead := it.HeadSHA != "" && (it.LaneRework || reviewAsk || it.Cause.Check != "" || stagelabels.NudgeReasonSlug(it.Cause.Signature) == stagelabels.NudgeReasonCIFailure || it.Cause.Signature == authorDirectionReason)
+	verifyHead := it.HeadSHA != "" && (it.HeadBound || reviewAsk || it.Cause.Check != "" || stagelabels.NudgeReasonSlug(it.Cause.Signature) == stagelabels.NudgeReasonCIFailure || it.Cause.Signature == authorDirectionReason)
 	if view := client.ForgeStateView(); !verifyHead && view != nil {
 		if _, held := view.Snapshot(repo); held {
 			_, open, err := view.ReadThrough(ctx, repo, forgestate.KindPR, number, 0)
@@ -1255,6 +1263,25 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (f
 		}
 	}
 	return fixPRStateOpen, "", nil
+}
+
+// refreshFixHeads puts on d the head each of its PRs has now, before the task
+// is built. A queued item can hold an older head (one that went back to the
+// queue keeps the head of its first hand-out), and the relay counts any head
+// other than the one it was handed as its own push. A read that fails or is
+// deferred keeps the queued head.
+func (h *ContributeWSHub) refreshFixHeads(d *fixqueue.Dispatch) {
+	items := slices.Clone(d.Items)
+	for i := range items {
+		pr, err := h.fixPRRead(context.Background(), items[i].Repo, items[i].Number)
+		if err != nil && !fixPRReadDeferred(err) {
+			h.logger.Warn("[contribute-ws] fix queue: could not read the PR's head; the task goes out with the queued one", "pr", items[i].Key(), "error", err)
+		}
+		if head := strings.TrimSpace(pr.GetHead().GetSHA()); head != "" {
+			items[i].HeadSHA = head
+		}
+	}
+	d.Items = items
 }
 
 // sendFixTask builds the fix-pr task_assign for d and, when push is true,
@@ -1748,6 +1775,8 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		ReleaseReason:    msg.ReleaseReason,
 		Reason:           strings.TrimSpace(reason),
 		ModelVersion:     msg.ModelVersion,
+		DifficultyLevel:  msg.DifficultyLevel,
+		DifficultyModel:  msg.DifficultyModel,
 		LentPush:         lentKey != nil,
 	}
 	if blocked {
@@ -2338,12 +2367,14 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	}
 	blocked := lentKey == nil && h.recordFixPRPushDenials(c, msg.TaskID, failedPRs, reason)
 	res := fixRunResult{
-		Outcome:       outcomeFailed,
-		FailureKind:   failureKind,
-		FailureReason: msg.FailureReason,
-		Reason:        reason,
-		ModelVersion:  msg.ModelVersion,
-		LentPush:      lentKey != nil,
+		Outcome:         outcomeFailed,
+		FailureKind:     failureKind,
+		FailureReason:   msg.FailureReason,
+		Reason:          reason,
+		ModelVersion:    msg.ModelVersion,
+		DifficultyLevel: msg.DifficultyLevel,
+		DifficultyModel: msg.DifficultyModel,
+		LentPush:        lentKey != nil,
 	}
 	if blocked {
 		res.Outcome, res.Push = outcomeBlocked, fixPushRefused
