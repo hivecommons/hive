@@ -11,6 +11,27 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.467.0)
+
+### Added
+
+- New "Deep Sea" dark dashboard theme, selectable in Settings → Appearance (#28052).
+
+### Changed
+
+- The Activity monitor row of a pull request the hive has just brought up to date says what is happening and how far it is, "Merge queue · CI re-running on latest v6 (41 of 77 checks done)", instead of "Merge queue · refreshing". Its hover says when that started and how long CI usually takes, and the row says "longer than usual" when it is slow (hivecommons/hive#28018).
+
+### Fixed
+
+- The Activity monitor no longer asks the owner about a pull request whose author the merge lane has already accepted. The row takes the lane's own answer, and one that waits for a refresh slot reads "Merge queue · waiting its turn" with no buttons (hivecommons/hive#27991).
+- A review that wants a person's sign-off is no longer read as a commit without its sign-off, which hid the question (hivecommons/hive#27991).
+- An issue's row that shows a parked pull request carries that pull request's reason and buttons instead of a bare "Review · passed" (hivecommons/hive#27991).
+- "Let hive decide" says a reviewer question was answered only when a reviewer asked one (hivecommons/hive#27991).
+- A relay that fixed a pull request in a parallel session told the hive only that the session had ended. Its "nothing to change" or "blocked" answer was dropped, so the hive handed the same commit to another worker. The relay now sends the answer with the completion, and the session's output tail is scrubbed of tokens before it leaves the host, as the one-shot path's already is ([#28008](https://github.com/hivecommons/hive/issues/28008)).
+- Activity monitor: **Copy link** is back in the row menu, as its first entry. A right-click on an issue number or the row's ⋯ button copies the row's own item, and a right-click on a pull request number copies that pull request. Where the browser does not allow copying, the link is shown to copy by hand ([#28014](https://github.com/hivecommons/hive/issues/28014)).
+- The dashboard theme guide's example now has every required colour, names the CSS generation step and describes the light-mode fallback correctly (#28051).
+- The Fleet page now shows each hive's effective charter and whether it came from the spoke or a hub override. Owners and hub admins can also see who set the override ([#28063](https://github.com/hivecommons/hive/issues/28063)).
+
 ## 2026-12-29 (v6.466.0)
 
 ### Added
