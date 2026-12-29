@@ -12,18 +12,15 @@
       <div class="oc-nav-label">Dashboard</div>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero role="button" tabindex="0" data-ux-tier="beginner" data-action="showYourTurnSection" data-keydown-action="showYourTurnSection" data-keys="Enter, " data-prevent="1" data-stop="1" title="Nothing is in your turn" aria-label="0 in your turn">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
-      <a class="oc-nav-item active" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
+      <a class="oc-nav-item" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
       <a class="oc-nav-item" data-section="runs-section" data-action="ocNavigate" data-arg0="runs-section"><span class="oc-nav-emoji">🏃</span><span class="oc-nav-text">Runs</span><span id="runs-sidebar-badge" class="oc-nav-count" style="display:none"></span></a>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span></a>
     </div>
     <div class="oc-nav-group" id="collaborate-nav-group">
       <div class="oc-nav-label">Collaborate</div>
-      <!-- Expandable rows (#nav-expand): each row keeps its flat navigation
-           link and badge, and a disclosure button beside it reveals that
-           section's children. Children load lazily on first expand and
-           collapse on every fresh render; the expanded state is never
-           persisted. The body is filled by ocNavRenderChildren() in
-           sidebar.js. -->
+      <!-- Expandable rows (#nav-expand): a disclosure button beside the link
+           shows the section's children, loaded on first expand by
+           ocNavRenderChildren() in sidebar.js. Never persisted. -->
       <div class="oc-nav-expandable" data-nav-expandable="inbox-section">
         <div class="oc-nav-row">
           <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="inbox-section" data-nav-label="Inbox folders" aria-expanded="false" aria-controls="oc-nav-children-inbox-section" aria-label="Show Inbox folders" title="Show Inbox folders"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▼</span></button>
@@ -84,13 +81,8 @@
       <div class="oc-tree-children" id="oc-agent-tree-body">
         <div id="oc-agent-qe-chips" class="oc-qe-chips" role="group" aria-label="Filter agents by queue effect"></div>
         <div id="oc-agent-tree">
-          <!-- Agent items rendered dynamically by ocUpdateSidebarAgents().
-               That renderer also draws the Clanker rows: one expandable
-               person+role row (×N) whose disclosure lists each live instance
-               (live relay or external presence) and, under it, the items that
-               instance is working on right now, plus quiet "unregistered"
-               rows for grants with no live instance. No Clanker markup is
-               static here because every row is live connection state. -->
+          <!-- Agent and Clanker rows are drawn by ocUpdateSidebarAgents(): they
+               are live connection state, so none are in the markup. -->
         </div>
         <div class="oc-agent-actions" aria-label="Agent actions">
           <button type="button" class="hv-btn btn-primary btn-sm oc-agent-add-btn" data-action="openAddAgentDialog" title="Add a new agent from a template or from scratch">＋ Add agent</button>

@@ -1,22 +1,11 @@
 // ── Skin engine boot link (RFC #22969 S-06, ADR-0102) ──
-// Decides which skin this viewer sees and wires <link id="hive-skin-css">.
-//
-// Resolve order (first match wins):
-//   1. ?skin=off            safe mode: the plain default built-in, and the
-//                           stored pick is ignored for this tab.
-//   2. ?skin=<id[@version]> try-on for this tab only; nothing is stored.
-//   3. the per-viewer pick  localStorage hive.skin.selected.<hive id>, one
-//                           pick per person per device (the same shape the
-//                           layout snapshot uses).
-//   4. the hive default     what the server-rendered /api/theme.css link
-//                           already carries (dashboard.skin, else the theme
-//                           selection), which itself defaults to the
-//                           built-in hive/hive. Nothing to do at boot.
-//
-// The script runs in the early render-blocking block, so a non-default pick
-// is applied before first paint — no flash of the default look. A pick that
-// fails to load falls back to the default and clears itself, so a removed or
-// renamed skin can never leave the page unstyled.
+// Wires <link id="hive-skin-css"> to this viewer's skin. First match wins:
+//   1. ?skin=off            safe mode: the plain default, for this tab.
+//   2. ?skin=<id[@version]> try-on for this tab; nothing is stored.
+//   3. localStorage hive.skin.selected.<hive id>, one per person per device.
+//   4. the hive default, which the /api/theme.css link already carries.
+// Render-blocking, so there is no flash of the default look. A pick that
+// fails to load falls back to the default and clears itself.
 (function(){
   var SKIN_LINK_ID = 'hive-skin-css';
   var THEME_LINK_ID = 'hive-theme-css';
