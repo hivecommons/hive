@@ -35540,7 +35540,7 @@
           "System"
         ],
         "summary": "Dismiss a hub banner",
-        "description": "Records that the authenticated (session or hub-proxy-injected) user dismissed a banner by id. Read-only viewers are rejected.",
+        "description": "Records that the authenticated (session or hub-proxy-injected) user dismissed a banner by id. Read-only viewers are rejected. The id hive-description (the owner's description reminder) is remembered for that user and reported as description_reminder_dismissed by GET /api/onboarding/status; other ids are only logged.",
         "requestBody": {
           "required": true,
           "content": {

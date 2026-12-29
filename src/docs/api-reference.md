@@ -628,7 +628,7 @@ always resolved server-side from the validated token.
 | `POST` | `/api/self-upgrade` | Owner only | Self Upgrade | `pkg/dashboard/api.go:96` |
 | `GET` | `/api/backup/status` | Owner only | Backup Status — `available:false` with a reason when no encryption key is configured | `pkg/dashboard/api.go:103` |
 | `POST` | `/api/backup` | Owner only | Backup Download — `412` when no encryption key is configured (never an unencrypted archive) | `pkg/dashboard/api.go:104` |
-| `POST` | `/api/banner-dismissed` | Dashboard auth/session | Banner Dismissed | `pkg/dashboard/api.go:105` |
+| `POST` | `/api/banner-dismissed` | Dashboard auth/session | `{id}`: a hub banner's dismissal is logged only. `hive-description`, the owner's "Describe this hive for contributors" banner, is kept under the caller's login in `/data/dashboard-dismissed-notices.json` and comes back as `description_reminder_dismissed` on `GET /api/onboarding/status`. 403 signed out or read-only, 500 when it cannot be stored | `pkg/dashboard/api.go:105` |
 | `GET` | `/api/history` | Dashboard auth/session | History | `pkg/dashboard/api.go:132` |
 | `GET` | `/api/timeline` | Dashboard auth/session | Timeline | `pkg/dashboard/api.go:134` |
 | `GET` | `/api/lifecycle-timeline` | Dashboard auth/session | Issue→PR lifecycle journeys plus derived stage timeline. Each journey keeps the dense `stages` map and adds a backwards-compatible `details` object for expandable rows: chronological stages with durations, current-stage age, agent, classification attrs, issue/PR links, blocked reason, and kick/run identifiers when recorded. | `pkg/dashboard/api.go:135` |

@@ -1,0 +1,1 @@
+- Dashboard: the "Describe this hive for contributors" banner has a dismiss button. The hive remembers it for that owner, so it stays away after a reload, a restart and in another browser, and it goes as soon as a description is saved. The field stays in Settings, General ([#28175](https://github.com/hivecommons/hive/issues/28175)).

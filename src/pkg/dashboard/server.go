@@ -409,10 +409,10 @@ type Server struct {
 	stallFallbackLastAt  time.Time
 	// operatorActionStore is the owner row-action ledger behind the
 	// activity monitor's ✓ badge (operator_actions.go), opened on first use.
-	operatorActionStore *operatorActionStore
-	operatorActionsOnce sync.Once
-	starStoreInst       *starStore
-	starsOnce           sync.Once
+	operatorActionStore            *operatorActionStore
+	operatorActionsOnce            sync.Once
+	starStoreInst, noticeStoreInst *starStore
+	starsOnce, noticesOnce         sync.Once
 	// acmmLinearBaseURL overrides the Linear GraphQL endpoint the ACMM
 	// "Open Issue" path posts issueCreate to. Empty = production; tests
 	// point it at an httptest server.
@@ -4290,6 +4290,11 @@ func (s *Server) handleBannerDismissed(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID == "" {
 		jsonError(w, "missing banner id", http.StatusBadRequest)
+		return
+	}
+	// The dashboard's own notices are remembered per viewer; a hub banner is not.
+	if body.ID == noticeHiveDescription {
+		s.dismissNotice(w, r, body.ID)
 		return
 	}
 
