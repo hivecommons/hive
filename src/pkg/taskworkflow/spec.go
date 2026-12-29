@@ -91,7 +91,10 @@ type Spec struct {
 
 // Param is one run input.
 type Param struct {
-	Name        string `json:"name"`
+	Name string `json:"name"`
+	// DisplayName is the Run now form's label; empty shows Name. Templates,
+	// the API and trigger tokens always use Name.
+	DisplayName string `json:"display_name,omitempty"`
 	Description string `json:"description,omitempty"`
 	Required    bool   `json:"required,omitempty"`
 	Default     string `json:"default,omitempty"`

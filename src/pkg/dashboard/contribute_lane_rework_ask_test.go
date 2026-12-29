@@ -81,3 +81,46 @@ func TestLaneReworkHandsOutTheDefectNotTheWait(t *testing.T) {
 	}
 	t.Fatalf("#%d was not handed out in 10 asks", hiveReworkConflict)
 }
+
+// The merge lane's own waits end without a push, so none of them is a worker's
+// job. Observed 2026-12-29 on hivecommons/hive#27943 (hive v6): a relay was
+// handed that pull request with "base-refresh:refresh-slots-in-use" as its only
+// review ask.
+func TestLaneReworkReasonIsWaitForTheMergeLane(t *testing.T) {
+	for reason, want := range map[string]bool{
+		"base-refresh:refresh-slots-in-use":           true,
+		"release-in-progress":                         true,
+		"contributor-lane:soaking":                    true,
+		"merge-train:queued-behind#27900:2/3":         true,
+		"base-refresh:github-requires-current-branch": false,
+	} {
+		if got := laneReworkReasonIsWait(reason); got != want {
+			t.Errorf("laneReworkReasonIsWait(%q) = %v, want %v", reason, got, want)
+		}
+	}
+}
+
+// The hand-out itself: a pull request whose stage record says it waits for a
+// base-refresh slot is handed out for its conflict, not for the wait.
+func TestLaneReworkHandsOutTheDefectNotTheMergeLaneWait(t *testing.T) {
+	s, hub := hiveReworkTestServer(t, nil)
+	simpleMode(s, true)
+	s.stageStore.Observe(stagelabels.Key(oneFixerRepo, hiveReworkConflict), stagelabels.Fixing, "base-refresh:refresh-slots-in-use")
+	hiveReworkRefreshBoard(s)
+	// Conflict-only rework is offered last, so relays ask until it goes out.
+	for range 10 {
+		msg, filtered := hub.selectLaneReworkTask(laneReworkScanner(hub, laneReworkOther), laneReworkLate)
+		if msg == nil {
+			t.Fatalf("no relay was handed #%d (filtered %v)", hiveReworkConflict, filtered)
+		}
+		if msg.Number != hiveReworkConflict {
+			continue
+		}
+		asks := strings.Join(msg.FixPRs[0].ReviewAsks, "; ")
+		if !strings.Contains(asks, "the branch conflicts with its base") || strings.Contains(asks, "refresh-slots-in-use") {
+			t.Fatalf("handed out with the ask %q, want the conflict named and no merge-lane wait", asks)
+		}
+		return
+	}
+	t.Fatalf("#%d was not handed out in 10 asks", hiveReworkConflict)
+}

@@ -294,13 +294,16 @@ func (s *HubServer) rolloutHubToSHA(sha string) error {
 	s.hubWatcherRunning = true
 	s.hubUpgradeMu.Unlock()
 	if startWatcher {
+		// Read the variable here, not in the goroutine: the goroutine can be
+		// scheduled after a later test has started replacing it (#27974).
+		watch := hubRolloutWatch
 		go func() {
 			defer func() {
 				s.hubUpgradeMu.Lock()
 				s.hubWatcherRunning = false
 				s.hubUpgradeMu.Unlock()
 			}()
-			hubRolloutWatch(s, sha, image)
+			watch(s, sha, image)
 		}()
 	}
 	return nil

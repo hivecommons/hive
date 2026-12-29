@@ -1,6 +1,6 @@
 name: Shell Gate
 
-# The lint-or-test gate over production shell scripts outside the Go module
+# The lint-or-test gate over production scripts outside the Go module
 # (#26040). CI gates Go code thoroughly (a per-package coverage floor with a
 # ratchet), gates the dashboard's inline JavaScript (dashboard-lint.yml) and
 # deploy artifacts per surface (quadlet-gate.yml, podman-contract.yml,
@@ -17,22 +17,25 @@ name: Shell Gate
 #     against the pinned debt in .shellcheck-ratchet.txt: new findings fail,
 #     improvements print the line to ratchet down. This also subsumes the
 #     shellcheck half of #26016.
-#   - bin/test_shell_scripts_wired.sh fails when a production script in those
-#     trees is named by no workflow, Justfile target, hook, or test suite and
-#     carries no written-down exception — the extension of #4363's idea from
+#   - bin/test_shell_scripts_wired.sh covers shell and Python (#27919). It
+#     fails when a production script in those trees is named by no workflow,
+#     Justfile target, hook, or test suite and carries no written-down
+#     exception — the extension of #4363's idea from
 #     "suites that exist must run" to "scripts that ship must be covered or
 #     declared uncovered".
 #
-# Path-filtered to the trees it gates plus its own definition and the two
-# guard files (covered by bin/**), so it runs when they change and not
-# otherwise. The path filter spells no script name on purpose: a name listed
-# here would count as a reference in the inventory guard's corpus.
+# Trigger on either language in the guarded trees, root shell scripts,
+# the ratchet baseline and this workflow. Trigger paths are excluded from
+# the inventory guard's reference corpus.
 on:
   push:
     paths:
       - 'bin/**/*.sh'
       - 'dashboard/**/*.sh'
       - 'scripts/**/*.sh'
+      - 'bin/**/*.py'
+      - 'dashboard/**/*.py'
+      - 'scripts/**/*.py'
       - '*.sh'
       - '.shellcheck-ratchet.txt'
       - '.github/workflows/shell-gate.yml'
@@ -41,6 +44,9 @@ on:
       - 'bin/**/*.sh'
       - 'dashboard/**/*.sh'
       - 'scripts/**/*.sh'
+      - 'bin/**/*.py'
+      - 'dashboard/**/*.py'
+      - 'scripts/**/*.py'
       - '*.sh'
       - '.shellcheck-ratchet.txt'
       - '.github/workflows/shell-gate.yml'
@@ -73,10 +79,10 @@ jobs:
         working-directory: .
         run: bash bin/test_shellcheck_ratchet.sh
 
-      - name: Every production shell script is wired or declared (#26040)
+      - name: Every production shell and Python script is wired or declared (#26040, #27919)
         working-directory: .
         run: bash bin/test_shell_scripts_wired.sh
 
-      - name: The inventory guard ignores trigger path filters (#26040)
+      - name: Inventory guard fixtures for script discovery and wiring (#26040, #27919)
         working-directory: .
         run: bash bin/test_shell_scripts_wired_fixture.sh
