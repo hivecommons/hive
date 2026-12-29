@@ -31,6 +31,11 @@ type PRWorkflowApproval struct {
 	// kept per head in the sweep's ledger, so it holds on the cycles that
 	// skip the sweep.
 	Denied bool `json:"denied,omitempty"`
+	// Why is the reason a person must allow the runs (WorkflowApprovalWhy*),
+	// "" while the hive has not decided. Diff is what the head changes, for
+	// that person; nil until it is read.
+	Why  string                `json:"why,omitempty"`
+	Diff *WorkflowApprovalDiff `json:"diff,omitempty"`
 	// runs are the gated runs themselves, read-only, for the auto-approval
 	// decision (triggering actor, event, head repository).
 	runs []*gh.WorkflowRun

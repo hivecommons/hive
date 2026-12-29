@@ -251,13 +251,13 @@ func TestAcmeDNSServiceIsPublicNLBOnReservedIPPort53(t *testing.T) {
 		t.Errorf("loadBalancerIP = %q, want the reserved %s", ip, acmeDNSReservedIP)
 	}
 	if acmeStr(acmeDig(s, "spec", "externalTrafficPolicy")) != "Local" {
-		t.Error("externalTrafficPolicy must be Local (is-preserve-source requires it)")
+		t.Error("externalTrafficPolicy must be Local (only the node running the pod may pass the health check)")
 	}
 	ann := acmeDig(s, "metadata", "annotations")
 	wantAnn := map[string]string{
 		"oci.oraclecloud.com/load-balancer-type":                                  "nlb",
-		"oci-network-load-balancer.oraclecloud.com/security-list-management-mode": "All",
-		"oci-network-load-balancer.oraclecloud.com/is-preserve-source":            "true",
+		"oci-network-load-balancer.oraclecloud.com/security-list-management-mode": "None",
+		"oci-network-load-balancer.oraclecloud.com/is-preserve-source":            "false",
 	}
 	for k, v := range wantAnn {
 		if got := acmeStr(acmeDig(ann, k)); got != v {

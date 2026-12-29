@@ -43,13 +43,16 @@ data:
         update-owner-name: [ hive, lke-hive, dibs ]
     # Response rate limiting. This server is internet-facing and authoritative,
     # so it must not be usable as a reflector/amplifier for spoofed-source UDP
-    # floods. Per-source limit of 20 UDP responses/s; slip 2 answers about half
-    # of the excess with a truncated (TC) reply so a real client retries over
-    # TCP, and drops the rest. mod-rrl is built into knotd 3.x (no shared
-    # module path needed). Limits UDP only, so TSIG updates over TCP are unaffected.
+    # floods. The NLB replaces the client address (service.yaml), so the
+    # limiter sees every client as one source: 100 UDP responses/s is the
+    # server's total, enough for a validation burst from several vantage points
+    # and too little to be worth abusing. slip 2 answers about half of the
+    # excess with a truncated (TC) reply so a real client retries over TCP, and
+    # drops the rest. mod-rrl is built into knotd 3.x (no shared module path
+    # needed). It limits UDP only.
     mod-rrl:
       - id: default
-        rate-limit: 20
+        rate-limit: 100
         slip: 2
     template:
       - id: default

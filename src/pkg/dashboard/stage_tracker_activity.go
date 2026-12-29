@@ -33,6 +33,9 @@ type StageTrackerActivity struct {
 	Blocker    string     `json:"blocker,omitempty"`
 	URL        string     `json:"url,omitempty"`
 	Active     bool       `json:"active,omitempty"`
+	// HeldRuns is set on the CI track while GitHub holds the head's workflow
+	// runs for approval (stage_tracker_held_ci.go).
+	HeldRuns *StageTrackerHeldRuns `json:"held_runs,omitempty"`
 	// askedQuestion is reviewDeciderQuestion of the head's verdict: the only
 	// text that may name who is asked. Blocker can be a reviewer's summary.
 	askedQuestion string

@@ -52,6 +52,9 @@
 #   HIVE_BROKERED_CONTRIBUTOR_ID    CONTRIBUTOR_ID for the relay (optional)
 #   HIVE_BROKERED_CONTRIBUTOR_USERNAME  CONTRIBUTOR_USERNAME (optional)
 #   HIVE_K8S_RUNTIME_CLASS    RuntimeClass for the TASK pod (e.g. gvisor, kata-qemu)
+#   HIVE_K8S_SERVICE_ACCOUNT  existing ServiceAccount for both pods (default: the
+#                             namespace's default). Needed where the uid is
+#                             admitted per account, e.g. OpenShift
 #   HIVE_K8S_EGRESS_CIDRS     CIDR blocks the BROKER POD may reach (default:
 #                             public addresses only)
 #   HIVE_K8S_DNS_NAMESPACE    namespace of cluster DNS (default kube-system)
@@ -133,6 +136,9 @@ MODEL_NAME="${HIVE_BROKERED_MODEL:-}"
 [[ -z "$CONTRIBUTOR_USERNAME" || "$CONTRIBUTOR_USERNAME" =~ ^[A-Za-z0-9-]+$ ]] || die "HIVE_BROKERED_CONTRIBUTOR_USERNAME must be a GitHub login"
 if [[ -n "${HIVE_K8S_RUNTIME_CLASS:-}" ]]; then
   k8s_iso_valid_name "$HIVE_K8S_RUNTIME_CLASS" || die "HIVE_K8S_RUNTIME_CLASS '$HIVE_K8S_RUNTIME_CLASS' is not a valid RuntimeClass name"
+fi
+if [[ -n "${HIVE_K8S_SERVICE_ACCOUNT:-}" ]]; then
+  k8s_iso_valid_name "$HIVE_K8S_SERVICE_ACCOUNT" || die "HIVE_K8S_SERVICE_ACCOUNT '$HIVE_K8S_SERVICE_ACCOUNT' is not a valid ServiceAccount name"
 fi
 k8s_iso_valid_cidrs "${HIVE_K8S_EGRESS_CIDRS:-}" || die "HIVE_K8S_EGRESS_CIDRS must be a comma-separated list of CIDR blocks"
 
@@ -255,7 +261,7 @@ $(labels "      " relay-broker)
       labels:
 $(labels "        " relay-broker)
     spec:
-$(k8s_iso_pod_security "      ")
+$(k8s_iso_pod_security "      " "${HIVE_K8S_SERVICE_ACCOUNT:-}")
       volumes:
         - name: credentials
           secret:
@@ -379,7 +385,7 @@ YAML
 if [[ -n "${HIVE_K8S_RUNTIME_CLASS:-}" ]]; then
   printf '      runtimeClassName: %s\n' "$HIVE_K8S_RUNTIME_CLASS"
 fi
-k8s_iso_pod_security "      "
+k8s_iso_pod_security "      " "${HIVE_K8S_SERVICE_ACCOUNT:-}"
 if [[ "$READONLY_ROOT" == "1" ]]; then
   printf '      volumes:\n'
   k8s_iso_volume_items "        "

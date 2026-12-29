@@ -1446,7 +1446,7 @@
     // under reduced motion; count at once over the flight cap). Landing
     // calls stageTrackerCelebrateTick, which rolls the odometer (#15763).
     function stageTrackerFlyGlyph(from, key, preview) {
-      if (!from || _stageTrackerFlights >= STAGE_TRACKER_CELEBRATE_MAX_FLIGHTS) {
+      if (!from || _stageTrackerFlights >= STAGE_TRACKER_CELEBRATE_MAX_FLIGHTS || (typeof oneSectionAway === 'function' && oneSectionAway('activity-monitor-section'))) {
         stageTrackerCelebrateTick(key, preview);
         return { flew: false, lands: false };
       }

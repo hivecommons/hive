@@ -1,1 +1,0 @@
-- A restart shortly after GitHub's hourly reset no longer slows every GitHub call for ten minutes while the budget is nearly full; relays were refused all work in that time, because the checks before a hand-out timed out ([#27824](https://github.com/hivecommons/hive/issues/27824)).

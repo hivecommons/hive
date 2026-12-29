@@ -1809,6 +1809,12 @@
       });
     }
 
+    // The Overview count in the left menu and this browser's own history of
+    // the counts, without drawing anything (js/one-section.js).
+    function overviewSidebarBadgeSync(repos) {
+      _overviewLastRepos = Array.isArray(repos) ? repos : [];
+      renderOverviewKPIs(overviewFilterRepos(_overviewLastRepos), null, null, { showKPIs: false });
+    }
     function renderOverviewKPIs(repos, issueSlices, prSlices, state) {
       _overviewKPILocalScope = overviewKPIRepoScope(repos);
       const forgeTotals = overviewKPIForgeTotals(repos);
@@ -2195,6 +2201,7 @@
       if (!el) return;
       _overviewLastRepos = Array.isArray(repos) ? repos : [];
       _overviewCarouselTimers.splice(0).forEach(id => clearInterval(id));
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('overview-section', 'overview-charts', () => renderOverviewCharts(_overviewLastRepos || []))) return;
       const state = overviewChartsState();
       installOverviewTransitionDurationVars();
       const selectedRepos = overviewFilterRepos(_overviewLastRepos);

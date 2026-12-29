@@ -1021,6 +1021,7 @@
     function renderSessions() {
       const panel = document.getElementById('sessions-panel');
       if (!panel) return;
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('sessions-section', 'sessions', renderSessions)) return;
       refreshSectionCardShell('sessions-section');
       _sessionsCollapsed = Object.keys(_sessionsCollapsed).length ? _sessionsCollapsed : sessionsReadCollapsed();
       const sessions = _sessionsData.sessions || [];
