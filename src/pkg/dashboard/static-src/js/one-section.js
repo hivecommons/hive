@@ -294,6 +294,7 @@
     // from the section as it is now: it never stands beside one that shows
     // (js/one-section-boot.js oneSectionCSS holds that between two draws too).
     function oneSectionNote() {
+      if (!oneSectionActive()) return;
       const note = document.getElementById(ONE_SECTION_NOTE_ID);
       if (!note) return;
       const sec = document.getElementById(oneSectionCurrentHost());
