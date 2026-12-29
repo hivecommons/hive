@@ -209,41 +209,43 @@ func releasedFromDraft(t *testing.T, s *Server, issue, draft int) {
 func TestAReleasedDraftGoesOutWithTheTask(t *testing.T) {
 	const promise = "'gh pr create' is not refused for that draft"
 	for _, released := range []bool{true, false} {
-		facts := unfinishedDraftTestFacts(time.Now().Add(-2 * time.Hour))
-		facts.Body = "alice's own draft"
-		hub, _ := unfinishedDraftTestHub(t, facts)
-		if released {
-			releasedFromDraft(t, hub.server, 101, 202)
-		}
-		msg := hub.selectTask(unfinishedDraftTestRelay("myorg", "c-released"))
-		if got := unfinishedDraftTestType(msg); got != "task_assign" {
-			t.Fatalf("released=%v: got %s, want task_assign", released, got)
-		}
-		data, err := json.Marshal(msg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(msg.Prompt, promise) != released || strings.Contains(string(data), `"released_drafts":[202]`) != released {
-			t.Errorf("relay task, released=%v: promise in the prompt %v, released_drafts %v", released, strings.Contains(msg.Prompt, promise), msg.ReleasedDrafts)
-		}
+		t.Run(fmt.Sprintf("released=%v", released), func(t *testing.T) { // each has a claim store of its own
+			facts := unfinishedDraftTestFacts(time.Now().Add(-2 * time.Hour))
+			facts.Body = "alice's own draft"
+			hub, _ := unfinishedDraftTestHub(t, facts)
+			if released {
+				releasedFromDraft(t, hub.server, 101, 202)
+			}
+			msg := hub.selectTask(unfinishedDraftTestRelay("myorg", "c-released"))
+			if got := unfinishedDraftTestType(msg); got != "task_assign" {
+				t.Fatalf("released=%v: got %s, want task_assign", released, got)
+			}
+			data, err := json.Marshal(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(msg.Prompt, promise) != released || strings.Contains(string(data), `"released_drafts":[202]`) != released {
+				t.Errorf("relay task, released=%v: promise in the prompt %v, released_drafts %v", released, strings.Contains(msg.Prompt, promise), msg.ReleasedDrafts)
+			}
 
-		s := roleWorkTestServer(t, map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1",
-			"labels": []any{"stage/010-actionable"}})
-		if released {
-			releasedFromDraft(t, s, 1, 9)
-		}
-		rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice", map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 1, "instance": "farm-1"})
-		var claim struct {
-			Status string `json:"status"`
-			Drafts []int  `json:"released_drafts"`
-			Note   string `json:"released_drafts_note"`
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &claim); err != nil || claim.Status != "claimed" {
-			t.Fatalf("lane claim: %d %s (%v)", rec.Code, rec.Body.String(), err)
-		}
-		if slices.Equal(claim.Drafts, []int{9}) != released || strings.Contains(claim.Note, promise) != released {
-			t.Errorf("lane claim, released=%v: drafts %v, note %q", released, claim.Drafts, claim.Note)
-		}
+			s := roleWorkTestServer(t, map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1",
+				"labels": []any{"stage/010-actionable"}})
+			if released {
+				releasedFromDraft(t, s, 1, 9)
+			}
+			rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice", map[string]any{"role": "scanner", "repo": "myorg/repo1", "number": 1, "instance": "farm-1"})
+			var claim struct {
+				Status string `json:"status"`
+				Drafts []int  `json:"released_drafts"`
+				Note   string `json:"released_drafts_note"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &claim); err != nil || claim.Status != "claimed" {
+				t.Fatalf("lane claim: %d %s (%v)", rec.Code, rec.Body.String(), err)
+			}
+			if slices.Equal(claim.Drafts, []int{9}) != released || strings.Contains(claim.Note, promise) != released {
+				t.Errorf("lane claim, released=%v: drafts %v, note %q", released, claim.Drafts, claim.Note)
+			}
+		})
 	}
 }
 
