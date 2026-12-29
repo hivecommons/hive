@@ -264,7 +264,7 @@ contains this feature (it ships the broker and the farm scripts).
 | `HIVE_BROKERED_IMAGE` | `ghcr.io/hivecommons/hive-contributor:v6-latest` | Image for both pods |
 | `HIVE_BROKERED_WORKERS` | `1` | Task replicas |
 | `HIVE_BROKERED_MODEL` | unset | Model name handed to the coding CLI |
-| `HIVE_BROKERED_AGENT_CMD` | unset | `HIVE_REVIEWER_FARM_AGENT_CMD` for the task. Unset, the task runs `claude -p` with its permission prompts off: nobody can answer one there, and the pod is the boundary |
+| `HIVE_BROKERED_AGENT_CMD` | unset | `HIVE_REVIEWER_FARM_AGENT_CMD` for the task. Unset, the task runs `claude -p` with its permission prompts off once the pod has been checked; see [When the agent runs without permission prompts](#when-the-agent-runs-without-permission-prompts) |
 | `HIVE_K8S_RUNTIME_CLASS` | unset | Sandbox runtime for the task pod |
 | `HIVE_K8S_EGRESS_CIDRS` | unset | Blocks the broker may reach. Unset means public addresses only |
 | `HIVE_K8S_EGRESS_FQDN_POLICY` | unset | `cilium` names the broker's destinations exactly instead; see [Exact egress by host name](#exact-egress-by-host-name) |
@@ -353,6 +353,36 @@ the proxy would see its credential. `HIVE_BROKER_NO_PROXY` (a broker setting,
 not one of the generator's) lists hosts to reach directly. The setting needs
 Node 22.21, 24.5 or newer; on an older Node the broker refuses to start. A
 proxy with a private address also needs `HIVE_K8S_EGRESS_CIDRS`.
+
+`HIVE_BROKER_HTTPS_PROXY` and `HIVE_K8S_EGRESS_FQDN_POLICY` cannot be
+combined, and the generator refuses the pair: behind a proxy the broker
+connects to the proxy, not to the hosts the policy would name. The generator
+also refuses a proxy URL with a path, which the broker would not start on.
+
+### When the agent runs without permission prompts
+
+A one-shot `claude -p` turn has nobody to ask for a tool permission, so the
+generated task pod sets `HIVE_CLANKER_AGENT_FULL_ACCESS=1` and the reviewer
+or scanner worker starts the default agent with its prompts off. That is safe
+only while the pod is a real boundary, so the worker honors the variable only
+when all of these hold:
+
+- the broker address is an in-cluster service name;
+- the process runs in a Kubernetes pod;
+- the [egress probe](#checking-the-boundary-by-attempt) passed in this pod.
+  The worker runs it before the first turn of the default agent, and again
+  before each later turn until it has passed once.
+
+Otherwise the worker logs the reason and starts the agent with its prompts on.
+Such a turn is denied its tools and usually delivers nothing, so use this
+generator only on a cluster where the probe passes: one whose network plugin
+enforces NetworkPolicy, and whose DNS resolves the GitHub names the probe
+tries. The worker's own probe run does not try the hive and the model
+endpoint, because the task pod is not told their addresses; name them when
+you run the probe by hand.
+
+The checks guard against a mistake, not against an operator: someone who
+controls the worker's environment can fake them.
 
 ### Limits specific to this mode
 
@@ -580,7 +610,11 @@ GitHub tokens reach the relay container as env values from the same Secret.
 | `HIVE_BROKERED_CONTRIBUTOR_ID` | unset | `CONTRIBUTOR_ID` for the relay |
 | `HIVE_BROKERED_CONTRIBUTOR_USERNAME` | unset | `CONTRIBUTOR_USERNAME` for the relay |
 | `HIVE_K8S_RUNTIME_CLASS` | unset | Sandbox runtime for the task pod |
+| `HIVE_K8S_SERVICE_ACCOUNT` | unset | Existing ServiceAccount for both pods; see [On OpenShift](#on-openshift) |
 | `HIVE_K8S_EGRESS_CIDRS` | unset | Blocks the broker pod may reach. Unset means public addresses only |
+
+This generator has no proxy setting: it does not read
+`HIVE_BROKER_HTTPS_PROXY`, and its broker connects to its upstreams directly.
 
 The relay-side settings, for an operator wiring the split by hand:
 `HIVE_CONTRIBUTOR_REMOTE_TASKS=1` turns the mode on (headless only; the relay
