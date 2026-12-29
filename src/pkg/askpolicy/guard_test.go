@@ -272,7 +272,6 @@ var chevronStateClasses = []string{"ham-simple-go", "ham-work-"}
 // view chevron beyond the standard active and inactive ones, each paired with
 // a background of its own that needs it to stay readable.
 var chevronTextColourRules = map[string]string{
-	".ham-simple .ham-seg.active.ham-work-waiting": "var(--text)",
 }
 
 // chevronWordClassRE matches a class named after a chevron word or fact.
