@@ -19113,6 +19113,32 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return route && route.startsWith('section-') ? dashboardAliasSectionId(route.replace('section-', '')) : null;
     }
+    // True when the browser loaded this page by reloading it: the section in
+    // the address is then the one last visited, not one the viewer asks for
+    // now. A link that was opened or shared is a 'navigate'.
+    function ocPageWasReloaded() {
+      try {
+        const nav = performance.getEntriesByType('navigation')[0];
+        return !!nav && nav.type === 'reload';
+      } catch (e) { return false; }
+    }
+    // True while the viewer's level or skin hides the section.
+    function ocSectionHiddenByView(section) {
+      return (typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(section)) ||
+        (typeof hiveExperienceSectionHidden === 'function' && hiveExperienceSectionHidden(section));
+    }
+    // True when a reload must not go back to this section because the view
+    // hides it: ocNavigate would reveal it (hivecommons/hive#27820). An
+    // address that names a hidden section is cleared, so opening a link to
+    // that section in this tab is a new request.
+    function ocReloadLeavesHidden(section) {
+      if (!ocPageWasReloaded()) return false;
+      const named = _ocSectionFromHash();
+      if (named && ocSectionHiddenByView(named)) {
+        history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#') : '#');
+      }
+      return ocSectionHiddenByView(dashboardAliasSectionId(section));
+    }
     let _ocSelectedAgent = _ocAgentFromHash();
     let _ocPaneTimer = null;
     let _ocViewRestored = false;
@@ -80989,10 +81015,11 @@ function burnAreaChart() {
             // Fixed-size sections: page-place.js holds the place, and the
             // section it is anchored on is the one to make active.
             const placedSection = dashboardPlaceSection() || savedSection;
-            if (placedSection) _afterPaint(function() { ocNavigate(placedSection, true); });
+            if (placedSection) _afterPaint(function() { if (!ocReloadLeavesHidden(placedSection)) ocNavigate(placedSection, true); });
           } else if (savedSection) {
             // A reader who scrolled before the first frame came stays there.
             _afterPaint(function() {
+              if (ocReloadLeavesHidden(savedSection)) return;
               if (typeof sectionReaderScrolledAt === 'function' && sectionReaderScrolledAt() > 0) { ocNavigate(savedSection, true); return; }
               ocNavigate(savedSection, typeof hamReloadPlaceOwns === 'function' && hamReloadPlaceOwns());
             });
@@ -84080,6 +84107,9 @@ function burnAreaChart() {
       Object.keys(p.sections).forEach(function(id) {
         // The stored row, once drawn, says where the monitor is.
         if (id === DASHBOARD_PLACE_MONITOR_ID && rowDelta != null) return;
+        // Hidden by the viewer's level or skin: nothing to put back, and
+        // waiting for it would hold the page for good.
+        if (typeof ocSectionHiddenByView === 'function' && ocSectionHiddenByView(id)) return;
         const sec = document.getElementById(id);
         if (!sec || typeof sectionScrollerOf !== 'function' || sectionScrollerOf(sec) !== sec) { placed = false; return; }
         // On the stored block when it is drawn, else at the stored position;
@@ -115509,7 +115539,7 @@ function burnAreaChart() {
         </div>
 
         <div class="settings-subsection">
-          <div class="settings-subsection-title">Shared-CI recovery ${settingHelpMark('settings', 'features', 'Shared-CI recovery', `When one check fails across many PRs at once, the hive files a [shared-ci] tracking issue. Once that incident is over (the issue is closed, or its check has passed on the PR's base branch again) the rerun sweep re-runs the failed jobs of each PR the incident held red, once per PR per incident, and leaves a short note on the PR.`)}</div>
+          <div class="settings-subsection-title">Shared-CI recovery ${settingHelpMark('settings', 'features', 'Shared-CI recovery', `When one check fails across many PRs at once, the hive files a [shared-ci] tracking issue. Once that incident is over (the issue is closed, or its check has passed on the PR's base branch again) the rerun sweep re-runs the failed jobs of each PR the incident held red. If a merged workflow, Dockerfile or Go module change closed the incident, a re-run cannot see the fix, so the sweep merges the base branch into the hive's own PRs instead, and re-runs their failed jobs only when that update is refused. It acts once per PR per incident and leaves a short note on the PR.`)}</div>
           <div class="config-toggle" data-setting-key="shared_ci_rerun.enabled">
             <div class="config-toggle-switch ${f.sharedCiRerunEnabled !== false ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="sharedCiRerunEnabled"></div>
             <span class="config-toggle-label">Re-run PRs after a shared-CI incident ${yamlHint('shared_ci_rerun.enabled')} ${settingHelpMark('settings', 'features', 'Re-run PRs after a shared-CI incident', `On by default. Re-running failed jobs needs Actions: Read and write on the App, which is optional. Without it GitHub refuses each re-run (403) and the PR gets a note asking a maintainer to re-run it; turn this off to stop those attempts and notes. Applies from the next sweep.`)}</span>

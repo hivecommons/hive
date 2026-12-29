@@ -197,6 +197,9 @@
       Object.keys(p.sections).forEach(function(id) {
         // The stored row, once drawn, says where the monitor is.
         if (id === DASHBOARD_PLACE_MONITOR_ID && rowDelta != null) return;
+        // Hidden by the viewer's level or skin: nothing to put back, and
+        // waiting for it would hold the page for good.
+        if (typeof ocSectionHiddenByView === 'function' && ocSectionHiddenByView(id)) return;
         const sec = document.getElementById(id);
         if (!sec || typeof sectionScrollerOf !== 'function' || sectionScrollerOf(sec) !== sec) { placed = false; return; }
         // On the stored block when it is drawn, else at the stored position;

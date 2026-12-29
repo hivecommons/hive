@@ -69,7 +69,12 @@ const (
 	sharedCIIssueRefileAfterCompleted  = 24 * time.Hour
 	sharedCIIssueRefileAfterNotPlanned = 7 * 24 * time.Hour
 
-	sharedCIIssueMaxListedPRs    = 30
+	// sharedCIIssueMaxListedPRs caps how many pull requests the tracker
+	// body lists. The rerun sweep re-runs every PR the body names over
+	// successive passes, so this bound is the whole difference between a
+	// waiting PR recovering and never being looked at again; 200 refs keep
+	// the line well inside an issue body (hivecommons/hive#27773).
+	sharedCIIssueMaxListedPRs    = 200
 	sharedCIIssueMaxExcerptLines = 10
 	// sharedCIIssueMaxIssuePages bounds each issue listing (newest first,
 	// 100 per page); the red-main sweep's tracking lookup shares it.

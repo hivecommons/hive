@@ -492,3 +492,24 @@ func TestSweepSharedCIIssuesRemembersOwnedTrackers(t *testing.T) {
 		t.Fatalf("a foreign incident must not be remembered: %+v", mem)
 	}
 }
+
+// hivecommons/hive#27773: the rerun sweep re-runs every PR the tracker body
+// lists, so a cluster wider than the old 30-PR cap left the rest waiting
+// forever. The body now lists every waiting PR up to a bound that still fits
+// an issue body.
+func TestRenderSharedCIIssueBodyListsEveryWaitingPR(t *testing.T) {
+	prs := make([]int, 235)
+	for i := range prs {
+		prs[i] = 100 + i
+	}
+	body := RenderSharedCIIssueBody(SharedCICluster{Repo: "acme/widget", Check: "zizmor", PRs: prs})
+	if !strings.Contains(body, "(235): #100, #101") || !strings.Contains(body, "#299") {
+		t.Fatalf("body does not list the first 200 waiting PRs:\n%s", body)
+	}
+	if !strings.Contains(body, "and 35 more") || strings.Contains(body, "#300") {
+		t.Fatalf("body must cap at 200 listed PRs and name the rest:\n%s", body)
+	}
+	if span, bad := bodyPlaceholder(body); bad {
+		t.Fatalf("body trips the issue template guard on %q", span)
+	}
+}
