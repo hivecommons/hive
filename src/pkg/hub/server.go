@@ -2077,6 +2077,7 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	// Skin preview renderer and spotlight surfaces (RFC #22969 S-36/S-50).
 	s.registerSkinPreviewRoutes()
 	s.registerSkinSpotlightRoutes()
+	s.registerMetricsRoute()
 	go s.saveLoop()
 	go s.refreshActiveMyHivesSnapshotsLoop()
 	// Derives the LFX Insights project list from the joined hives' repos
