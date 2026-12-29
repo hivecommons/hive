@@ -16,6 +16,32 @@
       }
       return route && route.startsWith('section-') ? dashboardAliasSectionId(route.replace('section-', '')) : null;
     }
+    // True when the browser loaded this page by reloading it: the section in
+    // the address is then the one last visited, not one the viewer asks for
+    // now. A link that was opened or shared is a 'navigate'.
+    function ocPageWasReloaded() {
+      try {
+        const nav = performance.getEntriesByType('navigation')[0];
+        return !!nav && nav.type === 'reload';
+      } catch (e) { return false; }
+    }
+    // True while the viewer's level or skin hides the section.
+    function ocSectionHiddenByView(section) {
+      return (typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(section)) ||
+        (typeof hiveExperienceSectionHidden === 'function' && hiveExperienceSectionHidden(section));
+    }
+    // True when a reload must not go back to this section because the view
+    // hides it: ocNavigate would reveal it (hivecommons/hive#27820). An
+    // address that names a hidden section is cleared, so opening a link to
+    // that section in this tab is a new request.
+    function ocReloadLeavesHidden(section) {
+      if (!ocPageWasReloaded()) return false;
+      const named = _ocSectionFromHash();
+      if (named && ocSectionHiddenByView(named)) {
+        history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#') : '#');
+      }
+      return ocSectionHiddenByView(dashboardAliasSectionId(section));
+    }
     let _ocSelectedAgent = _ocAgentFromHash();
     let _ocPaneTimer = null;
     let _ocViewRestored = false;

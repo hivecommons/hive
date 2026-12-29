@@ -440,19 +440,39 @@ someone re-runs it. The shared-CI rerun sweep
   is recorded, the shape of the `mutation` incident #17463 — is red too and
   is re-run whole (`POST .../actions/runs/{id}/rerun`), since it has no
   "failed" job for the other endpoint (hivecommons/hive#17500). It pushes
-  nothing to the branch, so it applies to every author, Renovate, Dependabot
-  and contributor branches at `stage/072-returned-to-contributor` included;
-  PRs with a hold or `do-not-merge` label are skipped. A PR whose newest
+  nothing to any other author's branch, so it applies to every author,
+  Renovate, Dependabot and contributor branches at
+  `stage/072-returned-to-contributor` included; PRs with a hold or
+  `do-not-merge` label are skipped. A PR whose newest
   marker names an incident that is not over is still deferred there and is
   left alone.
+- When the closed incident was closed by a merged pull request whose changed
+  files own CI — a workflow, a Dockerfile, or the Go module manifest, the
+  same rule the base-red gate uses — a re-run cannot pick the fix up: a
+  re-run reuses the merge ref the failed run already computed. A pull
+  request one of the hive's own accounts authored is therefore updated from
+  its base instead (`update-branch`, pinned to the evaluated head, through
+  the same write-back-gated base refresh as the stale-red sweep), and the
+  comment says the base was merged in. Other authors' branches are only
+  re-run. A refusal (write-back gate, conflict, branch already current)
+  falls back to the re-run. If reading the base tip, comparing commits or
+  updating the branch returns an error, the sweep leaves the incident
+  pending and checks the PR again on the next pass. A PR whose base update
+  must wait, because it is a layer of a GitHub native stack or a member of an
+  open merge train, is skipped and stays pending; the pass goes on to the
+  other PRs. An open tracker that
+  recovered with no closing pull request is re-run only.
 - It then posts one comment, *Shared-CI incident #N closed — re-running
   `<check>`* (for an open incident: *#N (still open; `<check>` has passed on
-  the base branch since it was filed) is over*), carrying `<!-- hive-shared-ci-rerun-<n> -->` and
+  the base branch since it was filed) is over*; for a base update: *…
+  closed through a build-file change: merging the base … instead of
+  re-running*), carrying `<!-- hive-shared-ci-rerun-<n> -->` and
   `<!-- hive-shared-ci-lifted-<n> -->`; either marker keeps the PR to one
-  re-run per incident. A PR with nothing red on its
-  head gets no comment. At most 10 PRs are re-run per pass; each re-run is
-  logged as `shared-ci rerun repo=… pr=… incident=#…` and audited as
-  `shared-ci-rerun`.
+  recovery action per incident. A PR with nothing red on its
+  head gets no comment. At most 10 PRs are re-run or updated per pass; each
+  re-run is logged as `shared-ci rerun repo=… pr=… incident=#…` (a base
+  update as `shared-ci rerun: base merged in for a build-file fix`) and
+  audited as `shared-ci-rerun`.
 - Until that comment lands, the PR still counts as deferred to the incident
   for up to 30 minutes after the close: the head is red only because the
   failed jobs have not run again yet, so the stage pass does not hand it
@@ -466,7 +486,7 @@ someone re-runs it. The shared-CI rerun sweep
 
 | Key | Default | Meaning |
 |---|---|---|
-| `shared_ci_rerun.enabled` | `true` (unset) | Set `false` to stop re-running PRs when a `[shared-ci]` incident closes or its check passes on the base again. Settings → Features → Quality loops & release health → **Shared-CI recovery**, or the admin MCP `governor.feature_settings` field `sharedCiRerunEnabled`. |
+| `shared_ci_rerun.enabled` | `true` (unset) | Set `false` to stop re-running or base-updating PRs when a `[shared-ci]` incident closes or its check passes on the base again. Settings → Features → Quality loops & release health → **Shared-CI recovery**, or the admin MCP `governor.feature_settings` field `sharedCiRerunEnabled`. |
 
 ## Shared-CI tracking issues (`shared_ci_issues`)
 
@@ -508,10 +528,12 @@ governor's own snapshot every ~15 minutes:
   red-main check is never folded.
 - When no open `[shared-ci]` issue names the check or covers its PRs, it files
   one under that exact title, labelled `agent/ci-maintainer` and `kind/bug` with origin
-  `governor`. The body names the check, the failing PRs, whether the check
-  is red on the base branch, and up to ten distinct lines from the failing
-  runs' annotations. A new red-main issue is recorded as the breaker's
-  tracking issue straight away.
+  `governor`. The body names the check, the first 200 failing PRs, whether
+  the check is red on the base branch, and up to ten distinct lines from
+  the failing runs' annotations. For a larger cluster the body gives the
+  count of additional PRs. The rerun sweep can also find those PRs through
+  their own deferral markers. A new red-main issue is recorded as the
+  breaker's tracking issue straight away.
 - An open incident it filed (body marker `<!-- hive-shared-ci-tracker -->`)
   is edited in place when the PR list or the evidence changes; edits do not
   notify, and an unchanged failure costs no write. An incident an agent or a
@@ -979,7 +1001,7 @@ that level, the power the write-back exists to govern?
 | Issue filing (`pkg/upstreamwatch/github_filer.go`, `advisory.go`, scanner/deps/regression agents, `dedupe_advisory_close.go`) | agents, advisory digest, upstream watch | **new** issues hive authors, pinned advisory issue + comments | `project.repos` | `issue_file` → L3, no label (this is what listing a repo opts in to; `per_repo.mode: issues-only` keeps only this) |
 | Code scanning sweep (`pkg/github/code_scanning.go`, `pkg/codescanning`) | hourly sweep (`code_scanning`, opt-in per repo) | **new** grouped issues from code scanning alerts, alert-table body edits, one closing comment + close when every alert is fixed or dismissed | the hive's own `hive/code-scanning` issues in repos with `code_scanning` on | `issue_file` → L3, no label (own items); see [code-scanning.md](../code-scanning.md) |
 | Shared-CI tracking issues (`shared_ci_issues.go`) | 15-min sweep (`shared_ci_issues`) | **new** `[shared-ci] <check> failing across <owner/repo>` issue, body edits of its own issue | repos where one check fails on `shared_ci_issues.min_prs`+ open PRs, trips the red-main breaker or is red on the PRs' base branch | `issue_file` → L3, no label (own items) |
-| Shared-CI rerun (`shared_ci_rerun.go`) | CI failure watcher | `rerun-failed-jobs`, `hive-shared-ci-rerun-<n>` comment | PRs deferred to or listed by a `[shared-ci]` incident that closed or whose check passed on their base again | `ci_rerun` → L6 + label |
+| Shared-CI rerun (`shared_ci_rerun.go`) | CI failure watcher | `rerun-failed-jobs`, `hive-shared-ci-rerun-<n>` comment; **branch push** (`update-branch` merge of the base) instead of the re-run on a hive-authored PR behind its base when the incident closed through a merged build-file fix, falling back to the re-run when refused | PRs deferred to or listed by a `[shared-ci]` incident that closed or whose check passed on their base again | `ci_rerun` → L6 + label; the branch push takes `base_refresh` → hive-authored PRs only |
 | Transient-CI rerun (`transient_ci_rerun.go`) | eval cycle, before the stuck-PR reaper | `rerun-failed-jobs`, once per head, no comment | hive-authored and `auto_merge.trusted_bot_authors` red PRs whose every failing run carries `hive-ci-transient` (a contributor PR with the same triage is re-run from its stage-072 nudge instead, once per head; see [stage labels](../labels-and-control-signals/stage-labels.md)) | `ci_rerun` (own items: allowed unless the repo is paused, off or issues-only; trusted-bot PRs: L6 + label, or `writeback.kinds.ci_rerun.unlabeled_min_level`; a refused re-run hands the bot PR to a person with the reason; when GitHub forbids the App to re-run jobs, a hive-authored PR also goes to a person with `needs-human`, and no fix kick is sent) |
 | Stale-red base refresh (`cmd/hive/stale_red_base_refresh.go`, `pkg/github/stale_red_base_refresh.go`) | eval cycle, before the stuck-PR reaper, at most every 5 min | **branch push** (`update-branch` merge of the base), once per head and base tip, no comment | red PRs behind their base whose every failing check is green on the base tip, or fork PRs red only on fork guards that the merge queue last removed over failed checks and whose head has no passed or active `workflow_dispatch` run (never 072 or with a sentinel alert), not skipped when every required check passed and only non-required checks are red (bot branches excepted), 072 included; not drafts, held, non-editable forks or 074. A dependency bot's branch is never updated: the bot is asked to rebase instead (next row's `bot_rebase_request`), once per head and base tip, or once per head for a PR-only check that failed over 4h before a base move; not again when the bot's next head fails the same checks, nor over someone else's commit; never Dependabot | `base_refresh` → hive-authored PRs, else L6 + label |
 | Missing-check base refresh (`cmd/hive/missing_check_base_refresh.go`, `pkg/github/missing_check_base_refresh.go`) | eval cycle, after the stale-red base refresh, at most every 5 min | **branch push** (`update-branch` merge of the base), once per head and base tip and once per set of missing checks, no comment | PRs behind their base, otherwise green, whose head has no run at all for a required check that runs on the base tip or another open PR; not drafts, held, parked, waiting on workflow approval, non-editable forks, dependency-bot branches, 072 or 074 | `base_refresh` → hive-authored PRs, else L6 + label |

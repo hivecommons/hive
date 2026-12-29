@@ -1919,6 +1919,9 @@ func runSharedCIRerunSweepIfDue(ctx context.Context, ghClient *github.Client, cf
 			}
 			detail := fmt.Sprintf("repo=%s, pr=%d, incident=%s, head=%s, runs=%d",
 				event.Repo, event.Number, strings.Join(incidents, ","), event.HeadSHA, len(event.RunIDs))
+			if event.BaseUpdated {
+				detail += ", base_updated=true"
+			}
 			dashSrv.AuditLogRecord("system", "shared-ci-rerun", detail, "", event.Repo, event.Number)
 		},
 	})

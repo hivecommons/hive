@@ -44,10 +44,12 @@ const (
 // contributor's open PR whose head needs its status and check runs read. It
 // counts every request, tracks how many were in flight at once, sleeps
 // latency per request, and holds any request whose path ends in a gated
-// suffix until release (or until the caller gives up).
+// suffix until release (or until the caller gives up). With failAll set,
+// every request is answered with a 500 instead: a forge whose reads fail.
 type planLatencyForge struct {
 	t       *testing.T
 	latency time.Duration
+	failAll bool
 	calls   atomic.Int64
 	flying  atomic.Int64
 	peak    atomic.Int64
@@ -106,6 +108,12 @@ func (f *planLatencyForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+	if f.failAll {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"message":"server error"}`))
+		return
 	}
 	if f.latency > 0 {
 		// The simulated round trip gives up with the caller's request, the
@@ -191,7 +199,8 @@ var (
 
 const planLatencyBody = `{"type":"pr","reason":"needs-decision","caption":"needs a decision","head":"` + planLatencyHead + `"}`
 
-// agePlanCache moves every cached preview back in time by d.
+// agePlanCache moves every cached preview and remembered gather failure
+// back in time by d.
 func agePlanCache(srv *Server, d time.Duration) {
 	c := &srv.delegatedJobs.plans
 	c.mu.Lock()
@@ -199,6 +208,10 @@ func agePlanCache(srv *Server, d time.Duration) {
 	for k, e := range c.entries {
 		e.at = e.at.Add(-d)
 		c.entries[k] = e
+	}
+	for k, rec := range c.failures {
+		rec.at = rec.at.Add(-d)
+		c.failures[k] = rec
 	}
 }
 

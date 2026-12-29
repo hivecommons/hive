@@ -164,6 +164,7 @@ const labels = [
   ['PR · hold', at('PR in progress', 30, { marker: 'hold', fact: 'hold' }, { work: busy }), ['On hold: a person parked this; the hive leaves it alone.']],
   ['PR · blocked', at('PR in progress', 30, { marker: 'blocked', blocked: true, fact: 'blocked', why: 'Waiting for #4.' }, { work: idle }), ['Waiting for #4.']],
   ['CI · 13/30', at('CI', 80, { fact: '13/30' }), []],
+  ['CI · checking', at('CI', 80, { checking: true, fact: 'checking', why: 'The hive is reading it again.' }), ['A fact this row relies on is past its limit; the hive is reading it again. Nothing the row shows may be current.', 'The hive is reading it again.']],
   ['CI', at('CI', 80, {}), []],
   ['CI · re-running a check', at('CI', 80, { fact: 're-running a check' }), []],
   ['Review · 2/5', at('Review', 80, { fact: '2/5' }, reviewWork({ active: true, kind: 'clanker', login: 'sam' })), ['Reviewing it now: sam (clanker).']],

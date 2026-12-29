@@ -40,7 +40,9 @@ const (
 )
 
 // simpleFactChecking is the fact of a pull request whose checks on the
-// current head are not known: not passed, not red, not running.
+// current head are not known: not passed, not red, not running. It is also
+// the one word a not-current row's chevron carries after its stage name
+// (stage_tracker_freshness.go, hivecommons/hive#27710): "CI · checking".
 const simpleFactChecking = "checking"
 
 // simpleFactStuckHive is the fact of a row in the stuck state: the hive's
@@ -155,6 +157,19 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		if it.Simple == nil || outcomes[i] == nil {
 			continue
 		}
+		if it.Simple.Checking {
+			// A row whose facts are past their limit offers nothing to press
+			// and carries no outcome: it is counted as still being checked,
+			// never by the answer its stale facts would give
+			// (hivecommons/hive#27710).
+			kind := askpolicy.KindIssue
+			if it.Kind == "pr" || it.Simple.PR != 0 {
+				kind = askpolicy.KindPR
+			}
+			surface := askpolicy.RowActions(kind, false)
+			it.Simple.Surface = &surface
+			continue
+		}
 		o := *outcomes[i]
 		// An issue whose row shows its pull request's state reads that pull
 		// request's answer, unless the state is the issue's own.
@@ -220,12 +235,20 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		it.Simple.Surface = &surface
 	}
 	var rows []askpolicy.Outcome
+	checking := 0
 	for _, i := range stageTrackerRowIndices(resp.Items) {
+		if resp.Items[i].Simple != nil && resp.Items[i].Simple.Checking {
+			// Rows the hive is still checking are counted as such, not by
+			// the outcome their stale facts would give.
+			checking++
+			continue
+		}
 		if outcomes[i] != nil && outcomes[i].State != askpolicy.StateDone {
 			rows = append(rows, *outcomes[i])
 		}
 	}
 	health := askpolicy.Summarise(rows)
+	health.NoteChecking(checking)
 	resp.Health = &health
 	return broke
 }
@@ -298,6 +321,9 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	if owner := strings.TrimSpace(it.BlockedOwnerReason); owner != "" {
 		f.OwnerOnlyStep = owner
+	}
+	if it.noProgress != "" {
+		f.OwnerOnlyStep = it.noProgress
 	}
 	if it.Kind != "pr" {
 		f.Kind = askpolicy.KindIssue

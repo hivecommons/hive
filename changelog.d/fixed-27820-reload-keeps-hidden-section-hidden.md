@@ -1,0 +1,1 @@
+- Reloading the dashboard no longer shows a section your experience level or skin hides just because the page address, or the place you were reading, still points at it. Clicking the section's entry or opening a link to it still shows it ([#27820](https://github.com/hivecommons/hive/issues/27820)).

@@ -11,6 +11,29 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.460.1)
+
+### Fixed
+
+- A worker repairing a returned pull request keeps its task when the hive restarts, instead of being stopped while another worker gets the same commit; for 5 minutes after the restart that pull request is kept for it ([#27757](https://github.com/hivecommons/hive/issues/27757)).
+- "Let hive decide" no longer takes the same decision on an issue that came back without progress: it says that nothing changed, why workers stopped and what only a person can do, and the row then waits for you with that reason instead of asking again. The action history says "sent back to workers" for an issue instead of "approved for merge", and a worker's report is cut between words ([#27810](https://github.com/hivecommons/hive/issues/27810)).
+
+## 2026-12-29 (v6.460.0)
+
+### Added
+
+- After an author pushes, Hive reviewers check each requested change and the activity monitor shows how many are done. Operators can opt in to clearing stale reviews on trusted authors’ pull requests once every point has evidence ([#27694](https://github.com/hivecommons/hive/issues/27694)).
+- A check that is red on a repository's base branch now counts as a shared CI failure even when only one open pull request fails it: the shared-CI issue sweep files one `[shared-ci]` tracker for it (after the same 30-minute settle, deduplicated with the PR-count and red-main paths) listing those pull requests, and a pull request waiting on its base names that tracker in its wait instead of naming nothing, so the row reads that the base branch is red and what tracks the fix (#27774).
+
+### Fixed
+
+- Token diagnostics and `GET /api/cost/source-diff` now report a comparison error when ccusage cannot list a private Claude session tree or returns no Claude or Copilot sessions despite recorded usage. Copilot comparisons identify the telemetry exports ccusage reads ([#26111](https://github.com/hivecommons/hive/issues/26111)).
+- Follow-up to the dashboard layout fix of #27783: the pill columns in the Projects section's cards no longer scroll in a fixed-height box of their own (they carried the same `overscroll-behavior: contain` wheel trap one level down, so a wheel over a card stopped at the column's edge), and the reload restore now also ends at the reader's first scroll of a *section box* — a scrollbar drag inside one section sent the page no wheel, touch or key event, so the hold put the section back over the reader ([#27779](https://github.com/hivecommons/hive/issues/27779)).
+- The dashboard no longer scrolls by itself. Selecting, opening or expanding an item keeps the Inbox list, the Knowledge facts, the repository columns and the Governor's PR lists where they were. The Activity Monitor holds the first row shown whole (or the row under the pointer) through every update, and one click in the left menu shows a section from its top. A toast, a poll or a redraw no longer moves the page: focus moved by script does not scroll to it, and a window position the browser drops during a redraw is put back in the same frame ([#27798](https://github.com/hivecommons/hive/issues/27798)).
+- A pull request lent to a worker with a push key now carries its commit at hand-out, not the older one it was queued at. A worker was refused for workflow files that came from a merge of the base branch, and the same pull request was lent again at once ([#27804](https://github.com/hivecommons/hive/issues/27804)).
+- A row reads "Claimed" only when somebody is seen working on the issue: a claim just handed out, with no worker on it yet, reads "Claimed · waiting" without a face, one that showed no work inside its window reads "Actionable · releasing", and a stuck issue never reads "Claimed" ([#27807](https://github.com/hivecommons/hive/issues/27807)).
+- Meetings start again on hives with per-agent UID isolation: Quorum, which now runs as its own user, had its token file inside `/var/run/hive`, a directory only the hive user may enter, so it exited with status 1 and was restarted without end. Its runtime directory and home are now `/var/run/hive-quorum` and `/var/run/hive-quorum-home` ([#27808](https://github.com/hivecommons/hive/issues/27808)).
+
 ## 2026-12-29 (v6.459.4)
 
 ### Changed

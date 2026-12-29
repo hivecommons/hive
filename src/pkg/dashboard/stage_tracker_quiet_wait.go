@@ -153,7 +153,7 @@ func stageTrackerPointAtAskingBlocker(items []StageTrackerItem) {
 	for i := range items {
 		it := &items[i]
 		s := it.Simple
-		if it.Kind != "issue" || s == nil || s.NeedsDecision || s.Marker != simpleMarkerBlocked || s.PR != 0 {
+		if it.Kind != "issue" || s == nil || s.Checking || s.NeedsDecision || s.Marker != simpleMarkerBlocked || s.PR != 0 {
 			continue
 		}
 		// Along the chain, nearest first; a circle or a long chain ends it.
