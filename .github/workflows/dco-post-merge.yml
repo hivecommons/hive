@@ -16,6 +16,14 @@ on:
       - 'src/scripts/check-dco-trailers.sh'
       - 'src/scripts/lib-dco-identity.sh'
       - 'src/scripts/test-check-dco-trailers.sh'
+      # The pull request check runs the release branch's copies of these, so a
+      # pull request that changes them is tested here (#28286).
+      - 'src/scripts/check-squash-signoff-attribution.sh'
+      - 'src/scripts/test-check-squash-signoff-attribution.sh'
+      - 'bin/lib/ai-trailers.sh'
+      - 'testdata/ai-credit-lines.txt'
+      - '.github/scripts/ai-credit-push-report.sh'
+      - '.github/scripts/test-ai-credit-push-report.sh'
       - '.github/scripts/test-dco-waiver-integrity.py'
       - '.github/workflows/dco-post-merge.yml'
   schedule:
@@ -517,6 +525,10 @@ jobs:
         run: bash src/scripts/test-check-dco-trailers.sh
       - name: Run DCO waiver integrity self-test
         run: python3 .github/scripts/test-dco-waiver-integrity.py
+      - name: Self-test the attribution checker
+        run: bash src/scripts/test-check-squash-signoff-attribution.sh
+      - name: Self-test the push report of AI credit lines
+        run: bash .github/scripts/test-ai-credit-push-report.sh
 
   dco-post-merge:
     name: Check ${{ matrix.branch }} recent commits
