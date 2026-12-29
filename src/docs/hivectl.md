@@ -604,7 +604,9 @@ hivectl evidence backfill --repo ublue-os/bluefin --since 2025-01-01 --refresh-f
 `[--since, --until)` and writes them under `--root` (default: the hive's `/data/evidence`) at
 `<owner>/<repo>/<pr>/<head_sha>.json`. It talks to the GitHub API directly (token from `$GITHUB_TOKEN`,
 `$GH_TOKEN` or `gh auth token`; `--github-api` for GHES), not to a hive. Only what history records is written —
-author with a documented kind heuristic (`--agent-login` names logins to count as agents), merged / closed / open
+author from the hive's own audit log when `--audit-log <audit.jsonl>` is given (a hive worker's PR the log cannot
+name a model for gets model `unknown`), else with a documented kind heuristic (`--agent-login` names logins to
+count as agents), merged / closed / open
 with timestamps, merger, and revert / follow-up links under the live recorder's rules — and every bundle is marked
 `backfilled: true`; verdicts, CI, sentinel and shadow fields are left absent, never fabricated. Pre-registration
 exclusions are stamped as `backfill.flags` (`--flag placeholder_hive|hive_on_hive|under_min_merged`; `hive_on_hive`

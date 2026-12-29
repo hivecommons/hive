@@ -264,8 +264,10 @@ which feeds the author/reviewer model-pair metrics.
 
 The same pool drives the **review swarm** ([#13243](https://github.com/hivecommons/hive/issues/13243)).
 Each `[review-perspective:…]` kick (and the combined kick on non-fan-out hives)
-is planned against the PR's author model — taken from `pr.HiveModel`, i.e. the
-`-- hive:` trailer / `agent_pr_created` audit record — and the perspective prompt
+is planned against the PR's author model, taken from `pr.HiveModel`: the
+`-- hive:` footer in the PR description. (The model statistics and the evidence
+bundles read the audit log's author record first and use the footer only when
+there is none; review planning does not read that record.) The perspective prompt
 carries the same `## Independent review — run this review with <backend>/<model>`
 section the queue kick's PR lines do. Pool selection, `exclude_author_model`,
 `exclude_author_family` and `fallback` behave exactly as above; in the swarm
