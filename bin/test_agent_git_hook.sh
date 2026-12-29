@@ -12,7 +12,7 @@
 # Two settings are covered. By default only a Signed-off-by naming a tool or a
 # model is removed or refused, and an agent Co-authored-by or Assisted-by
 # passes untouched (CONTRIBUTING.md welcomes it). With
-# HIVE_AGENT_STRIP_AI_COAUTHORS=true those are treated like the sign-off.
+# HIVE_AGENT_STRIP_AI_COAUTHORS=false those are left alone.
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -95,18 +95,19 @@ if ai_trailer_line_matches "Generated with care by the release script" attributi
 echo "the two kinds of line"
 if ai_trailer_line_matches "$TOOL_SIGNOFF"; then ok "a model's Signed-off-by matches by default"; else bad "a model's Signed-off-by did not match"; fi
 for line in "$TOOL_COAUTHOR" "$TOOL_ASSISTED" "$TOOL_FOOTER"; do
-  if ai_trailer_line_matches "$line"; then bad "matched by default: $line"; else ok "welcome by default: $line"; fi
-  if HIVE_AGENT_STRIP_AI_COAUTHORS=true ai_trailer_line_matches "$line"; then ok "matched with HIVE_AGENT_STRIP_AI_COAUTHORS=true: $line"; else bad "not matched with the setting on: $line"; fi
+  if ai_trailer_line_matches "$line"; then ok "matched by default: $line"; else bad "not matched by default: $line"; fi
+  if HIVE_AGENT_STRIP_AI_COAUTHORS=false ai_trailer_line_matches "$line"; then bad "matched with the setting off: $line"; else ok "left alone with HIVE_AGENT_STRIP_AI_COAUTHORS=false: $line"; fi
   if ai_trailer_line_matches "$line" attribution; then ok "reported as attribution: $line"; else bad "not reported as attribution: $line"; fi
 done
-for value in false 0 off no "" maybe; do
-  if HIVE_AGENT_STRIP_AI_COAUTHORS="$value" ai_trailer_line_matches "$TOOL_COAUTHOR"; then bad "HIVE_AGENT_STRIP_AI_COAUTHORS='${value}' turned the co-author rule on"; else ok "HIVE_AGENT_STRIP_AI_COAUTHORS='${value}' leaves co-authors alone"; fi
+if ai_trailer_line_matches "$HUMAN"; then bad "a human co-author matched"; else ok "a human co-author never matches"; fi
+# Both copies of the switch: on unless explicitly off.
+for value in false 0 off no OFF; do
+  if HIVE_AGENT_STRIP_AI_COAUTHORS="$value" ai_trailer_line_matches "$TOOL_COAUTHOR"; then bad "HIVE_AGENT_STRIP_AI_COAUTHORS='${value}' did not turn the co-author rule off"; else ok "HIVE_AGENT_STRIP_AI_COAUTHORS='${value}' turns the co-author rule off"; fi
+  if (HIVE_AGENT_STRIP_AI_COAUTHORS="$value"; strip_ai_coauthors_enabled); then bad "strip_ai_coauthors_enabled ignores '${value}'"; else ok "strip_ai_coauthors_enabled is off for '${value}'"; fi
 done
-if (HIVE_AGENT_STRIP_AI_COAUTHORS=YES; strip_ai_coauthors_enabled) && ! strip_ai_coauthors_enabled; then
-  ok "strip_ai_coauthors_enabled follows the same setting, off by default"
-else
-  bad "strip_ai_coauthors_enabled disagrees with the setting"
-fi
+for value in true 1 on "" maybe; do
+  if HIVE_AGENT_STRIP_AI_COAUTHORS="$value" ai_trailer_line_matches "$TOOL_COAUTHOR" && (HIVE_AGENT_STRIP_AI_COAUTHORS="$value"; strip_ai_coauthors_enabled); then ok "HIVE_AGENT_STRIP_AI_COAUTHORS='${value}' leaves the rule on"; else bad "HIVE_AGENT_STRIP_AI_COAUTHORS='${value}' turned the rule off"; fi
+done
 
 # new_repo <name>: a scratch repository with one base commit, made without hooks.
 new_repo() {
@@ -173,6 +174,26 @@ want="fix: a
 
 Why.
 
+${HUMAN}
+${OWN}"
+if [[ "$(message "$repo")" == "$want" ]]; then
+  ok "by default every tool line is removed; the human co-author and the committer's sign-off stay"
+else
+  bad "message after the hook (default):"
+  message "$repo" | sed 's/^/      | /'
+fi
+if grep -qF "removed from this commit message: ${TOOL_SIGNOFF}" <<<"$out" && grep -qF "removed from this commit message: ${TOOL_COAUTHOR}" <<<"$out"; then
+  ok "the hook says which lines it removed"
+else
+  bad "removal notice wrong: $out"
+fi
+
+repo="$(new_repo lenient)"
+HIVE_AGENT_STRIP_AI_COAUTHORS=false worker "$repo" commit -q --allow-empty -s -m "$credited" 2>/dev/null
+want="fix: a
+
+Why.
+
 ${TOOL_FOOTER}
 
 ${TOOL_COAUTHOR}
@@ -180,29 +201,9 @@ ${TOOL_ASSISTED}
 ${HUMAN}
 ${OWN}"
 if [[ "$(message "$repo")" == "$want" ]]; then
-  ok "by default the model's sign-offs are removed and its co-author, Assisted-by and footer stay"
+  ok "with HIVE_AGENT_STRIP_AI_COAUTHORS=false only the model's sign-offs are removed"
 else
-  bad "message after the hook (default):"
-  message "$repo" | sed 's/^/      | /'
-fi
-if grep -qF "removed from this commit message: ${TOOL_SIGNOFF}" <<<"$out" && ! grep -qF "removed from this commit message: ${TOOL_COAUTHOR}" <<<"$out"; then
-  ok "the hook says which line it removed"
-else
-  bad "removal notice wrong: $out"
-fi
-
-repo="$(new_repo strict)"
-HIVE_AGENT_STRIP_AI_COAUTHORS=true worker "$repo" commit -q --allow-empty -s -m "$credited" 2>/dev/null
-want="fix: a
-
-Why.
-
-${HUMAN}
-${OWN}"
-if [[ "$(message "$repo")" == "$want" ]]; then
-  ok "with HIVE_AGENT_STRIP_AI_COAUTHORS=true every tool line is removed; the human co-author and the committer's sign-off stay"
-else
-  bad "message after the hook (setting on):"
+  bad "message after the hook (setting off):"
   message "$repo" | sed 's/^/      | /'
 fi
 
@@ -347,17 +348,17 @@ ${TOOL_COAUTHOR}
 ${TOOL_ASSISTED}
 ${OWN}"
 sha="$(git -C "$repo" rev-parse HEAD)"
-out="$(HIVE_AGENT_STRIP_AI_COAUTHORS=true worker "$repo" push origin work 2>&1)"
+out="$(worker "$repo" push origin work 2>&1)"
 rc=$?
 if [[ "$rc" -ne 0 ]] && grep -qF "push refused: commit ${sha:0:12} (fix: credited) carries: ${TOOL_COAUTHOR}" <<<"$out"; then
-  ok "with HIVE_AGENT_STRIP_AI_COAUTHORS=true a push with a tool co-author is refused"
+  ok "by default a push with a tool co-author is refused"
 else
-  bad "the setting did not refuse the co-author push (rc=${rc}): $out"
+  bad "the co-author push was not refused (rc=${rc}): $out"
 fi
-if worker "$repo" push -q origin work 2>/dev/null && [[ "$(git -C "${WORK}/push-coauthor.git" rev-parse work)" == "$sha" ]]; then
-  ok "by default a push with a tool co-author and Assisted-by goes through unchanged"
+if HIVE_AGENT_STRIP_AI_COAUTHORS=false worker "$repo" push -q origin work 2>/dev/null && [[ "$(git -C "${WORK}/push-coauthor.git" rev-parse work)" == "$sha" ]]; then
+  ok "with HIVE_AGENT_STRIP_AI_COAUTHORS=false a push with a tool co-author and Assisted-by goes through unchanged"
 else
-  bad "a welcome co-author was refused by default"
+  bad "the setting off did not let the co-author push through"
 fi
 
 repo="$(push_repo push-others)"
@@ -411,6 +412,72 @@ if [[ "$rc" -ne 0 ]] && grep -qF "sandbox: git push refused" <<<"$out" && grep -
   ok "the repository's own pre-push hook still runs, with the push lines on stdin, and can refuse"
 else
   bad "the repository's own pre-push hook was bypassed (rc=${rc}): $out"
+fi
+
+# Every way the hive starts a worker, each with the switch unset and off
+# (hivecommons/hive#28004). The scanner lane, the reviewer farm, the producer
+# and the ClankeR roles built on them all start the CLI through agent-launch.sh.
+echo "launch paths"
+BIN="$(cd "${LIB}/.." && pwd)"
+STUB="${WORK}/stub-cli"
+cat > "$STUB" <<'EOF'
+#!/bin/bash
+git -C "$STUB_REPO" commit -q --allow-empty -s -m "$STUB_MESSAGE" 2>/dev/null
+EOF
+chmod +x "$STUB"
+launched() { # launched <repo> [VAR=value...]: one commit by a CLI agent-launch.sh started
+  local dir="$1"
+  shift
+  env "$@" STUB_REPO="$dir" STUB_MESSAGE="$credited" bash "${BIN}/agent-launch.sh" --exec "$STUB" </dev/null >/dev/null 2>&1
+}
+repo="$(new_repo launch-default)"
+launched "$repo"
+if message "$repo" | grep -qF "$HUMAN" && ! message "$repo" | grep -qi 'claude'; then
+  ok "agent-launch.sh: a commit credits no tool by default"
+else
+  bad "agent-launch.sh default: $(message "$repo" | tr '\n' '|')"
+fi
+repo="$(new_repo launch-off)"
+launched "$repo" HIVE_AGENT_STRIP_AI_COAUTHORS=false
+if message "$repo" | grep -qF "$TOOL_COAUTHOR"; then
+  ok "agent-launch.sh: an explicit off keeps the co-author"
+else
+  bad "agent-launch.sh off: $(message "$repo" | tr '\n' '|')"
+fi
+
+for script in scanner-worker.sh reviewer-farm.sh; do
+  args() { # the claude arguments <script> adds, one per line
+    HIVE_AGENT_STRIP_AI_COAUTHORS="$1" bash -c 'source "$1/lib/git-identity.sh"
+      eval "$(sed -n "/^agent_attribution_args() {/,/^}/p" "$1/$2")"
+      agent_attribution_args claude; printf "%s\n" "${AGENT_ATTRIBUTION_ARGS[@]+"${AGENT_ATTRIBUTION_ARGS[@]}"}"' bash "$BIN" "$script"
+  }
+  if args "" | grep -qF '"attribution":{"commit":"","pr":""}' && ! args off | grep -q 'attribution'; then
+    ok "${script}: Claude Code's own attribution is off by default, untouched with the setting off"
+  else
+    bad "${script}: default '$(args "" | tr '\n' ' ')', off '$(args off | tr '\n' ' ')'"
+  fi
+done
+
+copilot_seed() { # copilot_seed <home> <switch value>: the container's Copilot step
+  HOME="$1" HIVE_AGENT_STRIP_AI_COAUTHORS="$2" AGENT_BACKEND=copilot bash -c 'source "$1/lib/git-identity.sh"
+    eval "$(sed -n "/^seed_copilot_attribution() {/,/^fi/p" "$1/contributor-agent.sh")"' bash "$BIN"
+}
+mkdir -p "${WORK}/copilot-default" "${WORK}/copilot-off"
+copilot_seed "${WORK}/copilot-default" ""
+copilot_seed "${WORK}/copilot-off" "off"
+if grep -q '"includeCoAuthoredBy": false' "${WORK}/copilot-default/.copilot/settings.json" 2>/dev/null && [[ ! -e "${WORK}/copilot-off/.copilot/settings.json" ]]; then
+  ok "contributor container: the Copilot CLI's co-author is off by default, untouched with the setting off"
+else
+  bad "contributor container: the Copilot CLI seed does not follow the setting"
+fi
+
+# The container installs both hooks and local mode installs the worker hooks;
+# the switch reaches them from the environment the container is started with.
+if grep -q 'agent_git_hooks_env' "${BIN}/contributor-agent.sh" && grep -q 'configure_container_commit_hook' "${BIN}/contributor-agent.sh" \
+  && grep -q 'agent_git_hooks_env' "${BIN}/../Justfile" && grep -q -- '-e HIVE_AGENT_STRIP_AI_COAUTHORS=' "${BIN}/../Justfile"; then
+  ok "contributor container and local mode install the hooks, and the container is passed the switch"
+else
+  bad "a contributor launch path lost the hooks or the switch"
 fi
 
 echo

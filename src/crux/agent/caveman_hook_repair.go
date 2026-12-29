@@ -301,21 +301,6 @@ func inspectCavemanHooks(home, workdir, userSpec string) (cavemanHookProbeResult
 	return result, nil
 }
 
-// cavemanHookSettings disables only the broken plugin for this launch, without
-// changing shared user settings or racing a registry writer. Any advisor hook
-// is retained in the same flag settings object.
-func cavemanHookSettings(advisor bool) (string, error) {
-	settings := map[string]any{}
-	if advisor {
-		if err := json.Unmarshal([]byte(claudeAdvisorSettings()), &settings); err != nil {
-			return "", err
-		}
-	}
-	settings["enabledPlugins"] = map[string]bool{"caveman@caveman": false}
-	data, err := json.Marshal(settings)
-	return string(data), err
-}
-
 // cavemanAgentPaths returns the home, workdir and su-exec user spec the
 // caveman probe and repair run with for an agent.
 func (m *Manager) cavemanAgentPaths(agent *AgentProcess) (home, workdir, userSpec string) {

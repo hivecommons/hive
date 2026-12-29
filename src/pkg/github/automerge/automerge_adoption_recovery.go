@@ -336,6 +336,13 @@ func adoptionRecoveryUpdateBranchSkip(class updateBranchFailure) string {
 	return "update-branch-failed"
 }
 
+// ciRerunRequestTransport is the optional transport hook that asks the
+// repository's own workflow for a re-run the App may not make (hgithub.Client,
+// ci_rerun_request.go, hivecommons/hive#27894).
+type ciRerunRequestTransport interface {
+	RerunOrRequest(ctx context.Context, owner, repo string, number int, run *gh.WorkflowRun, direct func() error) error
+}
+
 // recoverByRerun re-runs the failed jobs of the latest failed run of every
 // workflow on the adopted head.
 func (c *Engine) recoverByRerun(ctx context.Context, obs stageObservation, logArgs []any) adoptionRecovery {
@@ -352,7 +359,17 @@ func (c *Engine) recoverByRerun(ctx context.Context, obs stageObservation, logAr
 	}
 	var rerun []int64
 	for _, run := range runs {
-		if _, err := c.gh.Actions.RerunFailedJobsByID(ctx, obs.Owner, obs.Repo, run.GetID()); err != nil {
+		direct := func() error {
+			_, err := c.gh.Actions.RerunFailedJobsByID(ctx, obs.Owner, obs.Repo, run.GetID())
+			return err
+		}
+		var err error
+		if t, ok := c.transport.(ciRerunRequestTransport); ok {
+			err = t.RerunOrRequest(ctx, obs.Owner, obs.Repo, obs.Number, run, direct)
+		} else {
+			err = direct()
+		}
+		if err != nil {
 			c.warn("adopted PR recovery: re-run refused", append(logArgs, "run", run.GetID(), "error", err)...)
 			continue
 		}

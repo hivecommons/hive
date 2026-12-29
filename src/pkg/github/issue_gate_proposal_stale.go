@@ -204,7 +204,7 @@ func (c *Client) sweepStaleGateProposal(ctx context.Context, owner, repo string,
 // once per issue and reason (the same hold memory the park re-check uses).
 func (c *Client) noteGateProposalStaleHeld(owner, repo string, number int, hiveApplied bool, d writeback.Decision) {
 	if c.WritebackGate() != nil && c.WritebackGate().NoteHeld(owner+"/"+repo, number, writeback.KindNeedsDecisionComment, d.Reason) && c.logger != nil {
-		c.logger.Warn("gate-proposal stale note held by writeback gate",
+		c.logger.Log(context.Background(), writebackHoldLevel(d.Reason), "gate-proposal stale note held by writeback gate",
 			"repo", repo, "issue", number, "reason", d.Reason, "detail", d.Detail, "hive_applied_park", hiveApplied)
 	}
 }

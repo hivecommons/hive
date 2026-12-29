@@ -75,9 +75,22 @@ func TestContributorCommitHasOneSignoffAndNoToolCoauthor(t *testing.T) {
 	human := "Co-authored-by: dana <4+dana@users.noreply.github.com>"
 	r := newHookRepo(t)
 	r.mustRun(t, "commit", "-q", "--allow-empty", "-s", "-m", "fix: a\n\nWhy.\n\n"+human+
-		"\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nSigned-off-by: "+hookToolIdent+
+		"\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: Codex\nSigned-off-by: "+hookToolIdent+
 		"\nSigned-off-by: dana <4+dana@users.noreply.github.com>")
 	want := "fix: a\n\nWhy.\n\n" + human + "\n" + hookOwnSignoff
+	if got := strings.TrimSpace(r.mustRun(t, "log", "-1", "--format=%B")); got != want {
+		t.Fatalf("message = %q, want %q", got, want)
+	}
+}
+
+// An operator who turned the rule off keeps the tool's credit, never its
+// sign-off (hivecommons/hive#28004).
+func TestContributorCommitKeepsToolCoauthorWhenOff(t *testing.T) {
+	r := newHookRepo(t)
+	r.env = append(r.env, "HIVE_AGENT_STRIP_AI_COAUTHORS=off")
+	tool := "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+	r.mustRun(t, "commit", "-q", "--allow-empty", "-s", "-m", "fix: a\n\n"+tool)
+	want := "fix: a\n\n" + tool + "\n" + hookOwnSignoff
 	if got := strings.TrimSpace(r.mustRun(t, "log", "-1", "--format=%B")); got != want {
 		t.Fatalf("message = %q, want %q", got, want)
 	}

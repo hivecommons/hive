@@ -7,11 +7,12 @@ import (
 )
 
 // scannerSection is the dashboard view of the top-level scanner config
-// (Config.Scanner). Today that is only scanner.autoscale; the section wrapper
+// (Config.Scanner). It holds scanner.autoscale and the dedupe-action switch; the section wrapper
 // mirrors reviewSectionResponse so a later scanner knob can land beside it
 // without changing the wire shape of the autoscale sub-object.
 type scannerSection struct {
-	Autoscale config.ScannerAutoscaleConfig `json:"autoscale"`
+	Autoscale           config.ScannerAutoscaleConfig `json:"autoscale"`
+	ActOnDedupeFindings bool                          `json:"act_on_dedupe_findings"`
 }
 
 // scannerSectionResponse renders Config.Scanner for the dashboard. It is the
@@ -19,11 +20,10 @@ type scannerSection struct {
 // GET both return it, and the PUT returns the same shape after applying the
 // edit, so the control can show what changed.
 func scannerSectionResponse(cfg *config.Config) scannerSection {
-	var sc config.ScannerAutoscaleConfig
-	if cfg != nil {
-		sc = cfg.Scanner.Autoscale
+	if cfg == nil {
+		return scannerSection{}
 	}
-	return scannerSection{Autoscale: sc}
+	return scannerSection{Autoscale: cfg.Scanner.Autoscale, ActOnDedupeFindings: cfg.Scanner.IsActOnDedupeFindings()}
 }
 
 // handleScannerConfigGet returns the scanner config so the governor Features
@@ -77,6 +77,7 @@ func (s *Server) handleScannerConfigPut(w http.ResponseWriter, r *http.Request) 
 			CPUPerScanner           *float64 `json:"cpu_per_scanner"`
 			MemPerScannerMB         *int     `json:"mem_per_scanner_mb"`
 		} `json:"autoscale"`
+		ActOnDedupeFindings *bool `json:"act_on_dedupe_findings"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		jsonError(w, "invalid body", http.StatusBadRequest)
@@ -85,6 +86,7 @@ func (s *Server) handleScannerConfigPut(w http.ResponseWriter, r *http.Request) 
 
 	cfg := s.deps.Config
 	prev := cfg.Scanner.Autoscale
+	prevDedupe := cfg.Scanner.ActOnDedupeFindings
 	if a := body.Autoscale; a != nil {
 		next := cfg.Scanner.Autoscale
 		if a.Enabled != nil {
@@ -140,8 +142,12 @@ func (s *Server) handleScannerConfigPut(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
+	if body.ActOnDedupeFindings != nil {
+		cfg.Scanner.ActOnDedupeFindings = body.ActOnDedupeFindings
+	}
 	if status, err := s.saveConfigStrict(); err != nil {
 		cfg.Scanner.Autoscale = prev
+		cfg.Scanner.ActOnDedupeFindings = prevDedupe
 		s.logger.Error("failed to persist config after scanner update", "error", err)
 		jsonError(w, err.Error(), status)
 		return

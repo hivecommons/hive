@@ -225,7 +225,12 @@ that timed out, heads whose every red run was cut off, and red runs on a head a
 worker found nothing to change on; only with `enabled: true`: red runs on
 another bot's pull request and an optional run that ended `failure` only because
 GitHub never gave its jobs a runner; never a run that somebody cancelled, see
-[hive-merge](hive-merge.md)) needs the same permission.
+[hive-merge](hive-merge.md)) needs the same permission, or the workflow
+`ci-rerun-request.yml` from `hivecommons/hive` on the repository's default
+branch: where GitHub refuses the App a re-run, the hive asks that workflow for
+it with a `repository_dispatch`, which needs only Contents write
+(`auto_merge.ci_rerun.request_workflow`, on by default). What follows is for a
+repository without either.
 Without it a person re-runs the jobs, and the pull request is parked as
 `unauthorized:rerun-ci` with one note where `enabled` is `true` or a worker
 asked for the re-run; a head re-run only because every red run was cut off stays
@@ -238,8 +243,9 @@ be re-run, so a refusal there does park it as `unauthorized:rerun-ci`.
 
 The shared-CI rerun sweep (`shared_ci_rerun.enabled`, default on) can inspect
 failed runs with Actions read, but `rerun-failed-jobs` requires **Actions: Read
-and write** on the repository's recovery identity. This is optional, not a new
-baseline permission for every Hive App. A refusal is an operator handoff, not
+and write** on the repository's recovery identity, or the
+`ci-rerun-request.yml` workflow described above. This is optional, not a new
+baseline permission for every Hive App. With neither, a refusal is an operator handoff, not
 a source-code defect: Hive records `unauthorized:rerun-shared-ci`, posts one
 head-scoped actionable note using the existing unauthorized mechanism, and
 retries no more than once per repository per permission cooldown (one hour).
@@ -271,6 +277,43 @@ accept the update in **Settings → GitHub Apps → Configure**. Do not broaden
 unrelated Apps or repositories or silently substitute a PAT. Leaving the grant
 at read is supported; an operator may disable the optional sweep instead.
 Neither action grants merge approval or bypasses required checks.
+
+### CI re-runs without Actions write
+
+A flaky job needs "Re-run failed jobs", and GitHub allows that only with
+**Actions: Read and write**. For a GitHub App that one permission also covers
+starting any `workflow_dispatch` workflow, cancelling runs, deleting runs, logs,
+artifacts and caches, turning workflows on and off, changing the repository's
+OIDC subject template, and approving fork pull request runs that wait for a
+maintainer ([endpoint list](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps#repository-permissions-for-actions)).
+It does not cover editing files under `.github/workflows/` (the **Workflows**
+permission) or writing secrets (the **Secrets** permission).
+
+The App can stay on Read. The workflow
+[`ci-rerun-request.yml`](../../.github/workflows/ci-rerun-request.yml) holds the
+permission instead, in its own `GITHUB_TOKEN`, which GitHub issues per job and
+which ends with the job. It is started by a `repository_dispatch` event of type
+`hive.ci-rerun.v1`, which needs only **Contents: Read and write**, and GitHub
+always runs it from the default branch. To use it in another repository, copy
+the file to that repository's default branch and set the variable
+`HIVE_CI_RERUN_APP_LOGINS` to your App's bot login.
+
+A person with write access can send the same request:
+
+```bash
+gh api repos/OWNER/REPO/dispatches -f event_type=hive.ci-rerun.v1 \
+  -F 'client_payload[pr]=123' -f 'client_payload[head_sha]=<full head SHA>' \
+  -F 'client_payload[run_id]=<run id>'
+```
+
+It re-runs only a finished, red `pull_request` run on the current head of an
+open pull request. A run is re-run at most `HIVE_CI_RERUN_MAX` times (default 2),
+counted by GitHub's own attempt number, and re-runs a person or another workflow
+started count too. `HIVE_CI_RERUN_REQUEST=off` stops the workflow.
+
+It does not start a fork's run that waits for approval (`action_required`): a
+person with write access still presses **Approve and run**, or the App needs
+Actions write.
 
 ### The optional Visual Hive App (#4030)
 

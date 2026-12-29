@@ -489,11 +489,15 @@ const baseEnvVarCount = 16 // HIVE_AGENT, HIVE_AGENT_DISPLAY_NAME, HIVE_BACKEND,
 // on pristine v4 (15/16 pairs observed vs 13/14 expected). t.Setenv restores
 // the original values on cleanup and marks the test non-parallel, which is
 // required anyway since agentEnvPairs reads the process environment.
+// HIVE_CLAUDE_DANGEROUSLY_ALLOW_HOST_STATE is cleared for the same reason:
+// claudeGuardDenyRules reads it, and a live host that opted out would change
+// the claude count below.
 func clearAmbientHiveEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("HIVE_ID", "")
 	t.Setenv("HIVE_SHA", "")
 	t.Setenv("HIVE_ADVISORY_ISSUE", "")
+	t.Setenv("HIVE_CLAUDE_DANGEROUSLY_ALLOW_HOST_STATE", "")
 }
 
 func TestAgentEnvPairs_BaseEntryCount(t *testing.T) {
@@ -586,10 +590,12 @@ func TestAgentEnvPairs_BDDirFromBeadsDir(t *testing.T) {
 	}
 
 	// Count should be baseEnvVarCount + 1 for BD_DIR + 1 for the Claude CLI's
-	// CLAUDE_CODE_DISABLE_AUTO_MEMORY pin (hivecommons/hive#17032).
-	const expectedWithBDDir = baseEnvVarCount + 2
+	// CLAUDE_CODE_DISABLE_AUTO_MEMORY pin (hivecommons/hive#17032) + 1 for the
+	// command-guard deny rules (HIVE_CMD_GUARD_DENY, hivecommons/hive#27900:
+	// every claude agent carries at least the host-state floor).
+	const expectedWithBDDir = baseEnvVarCount + 3
 	if len(pairs) != expectedWithBDDir {
-		t.Errorf("testEnvPairs() returned %d vars, want %d (base + BD_DIR + auto-memory pin)", len(pairs), expectedWithBDDir)
+		t.Errorf("testEnvPairs() returned %d vars, want %d (base + BD_DIR + auto-memory pin + command guard rules)", len(pairs), expectedWithBDDir)
 	}
 }
 

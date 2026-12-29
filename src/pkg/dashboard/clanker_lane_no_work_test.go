@@ -281,6 +281,31 @@ func TestSupersededOutcomeFalseReportIsParkedAndWithheld(t *testing.T) {
 	}
 }
 
+// TestSupersededReportKeepsTheClaimUntilItIsRecorded: the hive's check of a
+// superseded report reads the forge and can take seconds. The claim is what
+// keeps the pull request from the fix queue in that time. Observed 2026-12-29 on
+// hivecommons/hive#28009 (hive v6): a relay was given the head six seconds
+// before the report was recorded (hivecommons/hive#28029).
+func TestSupersededReportKeepsTheClaimUntilItIsRecorded(t *testing.T) {
+	s := noWorkLaneTestServer(t)
+	held := false
+	t.Cleanup(func() { fixerSupersededResolveOverride = nil })
+	fixerSupersededResolveOverride = func(_ context.Context, repo string, number int, _ string, by int) (ghpkg.FixerSupersededClaim, error) {
+		_, held = s.clankerLaneClaims().claimRecord("scanner", repo, number)
+		return ghpkg.FixerSupersededClaim{Action: ghpkg.FixerSupersededActionParked, Reason: "has-diff", HeadSHA: "aaa", SupersededBy: by}, nil
+	}
+	noWork := noWorkRelease(t, s, 25724, map[string]any{"outcome": "superseded", "superseded_by": "#25857"})
+	if !held {
+		t.Fatal("the claim was released before the superseded report was recorded")
+	}
+	if noWork["withheld"] != true {
+		t.Fatalf("no_work = %v, want withheld", noWork)
+	}
+	if _, still := s.clankerLaneClaims().claimRecord("scanner", "hivecommons/hive", 25724); still {
+		t.Fatal("the claim was not released after the report was recorded")
+	}
+}
+
 // TestSupersededOutcomeUsesForgeHead: the head the check ran on is the one the
 // record is tied to, so a report checked on a head the lane has not caught up
 // with does not withhold the lane's (different) head.

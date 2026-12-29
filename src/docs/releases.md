@@ -232,10 +232,15 @@ Auto-upgrade control on the hub). Setting
 old behaviour where every candidate hive bypasses its cadence.
 
 The hub itself does **not** follow the hosted-hive daily/weekly cadence: when
-hub auto-upgrade is enabled and not paused, the hub rolls itself **instantly**
-once a newer `hive-hub` image is published for its branch (the SHA poller logs
+hub auto-upgrade is enabled and not paused, the hub rolls itself to the newest
+`hive-hub` image published for its branch (the SHA poller logs
 `audit: hub auto-upgrade triggered`), independently of any in-flight fleet
-wave. To keep those rolls from disturbing fleet alerting, the hub persists its
+wave, but only once the hub process has been running for
+`HIVE_HUB_UPGRADE_COOLDOWN_SECONDS` (default 30 minutes, negative disables).
+Each roll makes gated hosted dashboards answer 500 until the new pod is up
+([#27896](https://github.com/hivecommons/hive/issues/27896)). The hub Upgrade
+button is not held by the cooldown. To keep those rolls from disturbing fleet
+alerting, the hub persists its
 alert bookkeeping (observed spoke start times, upgrade marks and each
 condition's first-seen time) to `/data/saas/hub-alert-state.json`, and for the
 first 10 minutes after it (re)starts it does not raise a *new* crash-loop or
