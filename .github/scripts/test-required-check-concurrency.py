@@ -458,14 +458,34 @@ class RequiredCheckConcurrency(unittest.TestCase):
         # older branch, and a pull request could edit the script that judges it.
         data, _ = load(WORKFLOWS / "dco-squash-attribution.yml")
         steps = data["jobs"]["squash-attribution"]["steps"]
-        paths = [s["with"]["path"] for s in steps if "actions/checkout" in s.get("uses", "")]
+        paths = [s.get("with", {}).get("path") for s in steps if "actions/checkout" in s.get("uses", "")]
         self.assertEqual(paths, ["rules", "pr"])
         rules = next(s["with"] for s in steps if s.get("with", {}).get("path") == "rules")
         self.assertNotIn("head", rules["ref"])
-        ran = [w for s in steps for w in s.get("run", "").replace('"', " ").split() if w.endswith((".sh", ".py", ".cjs"))]
+        ran = [
+            word
+            for step in steps
+            for word in step.get("run", "").replace('"', " ").split()
+            if word.endswith((".sh", ".py", ".cjs"))
+        ]
         self.assertGreaterEqual(len(ran), 3)
         for script in ran:
             self.assertRegex(script, r"^(\$GITHUB_WORKSPACE/)?rules/")
+
+    def test_squash_attribution_release_lines_are_a_guarded_env_list(self):
+        # The base-branch allow-list is a release-line list that is not a
+        # trigger, so the branch-filter half of check-release-lines.sh cannot
+        # read it from a `branches:` filter. Hoisted into a job env var and
+        # declared under `env_lists` in .github/release-lines.yml, the guard
+        # asserts it like any other hand-written copy: a newly cut release
+        # line fails CI instead of silently falling back to the default
+        # branch's scripts.
+        data, _ = load(WORKFLOWS / "dco-squash-attribution.yml")
+        job = data["jobs"]["squash-attribution"]
+        self.assertIn("RELEASE_LINES", job.get("env", {}))
+        rules = next(s["with"] for s in job["steps"] if s.get("with", {}).get("path") == "rules")
+        self.assertIn("fromJSON(env.RELEASE_LINES)", rules["ref"])
+        self.assertNotRegex(rules["ref"], r"fromJSON\('\[")
 
     def test_evaluator_rejects_what_it_cannot_model(self):
         with self.assertRaises(ExprError):

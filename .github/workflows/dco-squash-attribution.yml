@@ -51,6 +51,14 @@ jobs:
     # outage does not make otherwise-mergeable PRs impossible to merge.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
+    # Which base branches count as release branches: their own scripts judge
+    # the pull request (see the `rules` checkout below). The list is not a
+    # trigger filter, so the branch-filter half of the release-line guard
+    # cannot see it; it is declared under `env_lists` in
+    # .github/release-lines.yml instead, which goes red until a newly cut
+    # release line is added here too (#28286).
+    env:
+      RELEASE_LINES: '["v5", "v6", "v7"]'
     # Two checkouts side by side. `rules` holds the scripts that judge, from the
     # release branch; `pr` holds the commits that are judged. GitHub runs this
     # file as merged into the base branch, so a script it names may not exist on
@@ -65,7 +73,8 @@ jobs:
         with:
           # A stacked pull request's base is an ordinary branch, which may be
           # old and is not an authority: use the default branch there.
-          ref: ${{ contains(fromJSON('["v5","v6","v7"]'), github.event.pull_request.base.ref) && github.event.pull_request.base.ref || github.event.repository.default_branch }}
+          # RELEASE_LINES above is guarded by .github/release-lines.yml.
+          ref: ${{ contains(fromJSON(env.RELEASE_LINES), github.event.pull_request.base.ref) && github.event.pull_request.base.ref || github.event.repository.default_branch }}
           path: rules
           persist-credentials: false
           sparse-checkout: |
