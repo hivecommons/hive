@@ -370,7 +370,7 @@ type Options struct {
 	BranchUpdates func() BranchUpdatePolicy
 	// PriorityItems returns the hive's one priority-items classifier
 	// (hub.priority_items, hivecommons/hive#26224), built for the call. The
-	// merge train's order reads it (mergeTrainPriorityClass). nil, or a nil
+	// merge order reads it (mergeOrderOf). nil, or a nil
 	// or inactive classifier, means no pull request is a priority item.
 	PriorityItems func() *hgithub.PriorityItemClassifier
 	// MergeTrainEnabled is the on/off-only form of MergeTrain kept for

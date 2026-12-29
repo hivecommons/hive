@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The reasons an item is a priority item, as they appear on the wire
@@ -62,6 +63,9 @@ type PriorityItemClassifier struct {
 	// inherited holds, per pull request (PriorityItemKey), the reasons the
 	// pull request takes from the open issues it closes. Set by WithInherited.
 	inherited map[string][]string
+	// opened holds, per pull request (PriorityItemKey), when the oldest open
+	// issue it closes was opened. Set by WithIssueOpened.
+	opened map[string]time.Time
 }
 
 // PriorityItemKey is the identity a star is stored under: the lower-cased
@@ -118,6 +122,33 @@ func (c *PriorityItemClassifier) WithInherited(inherited map[string][]string) *P
 	out := *c
 	out.inherited = inherited
 	return &out
+}
+
+// WithIssueOpened returns a copy of c that knows when the oldest open issue
+// each pull request closes was opened, keyed by PriorityItemKey. The index is
+// read, never changed.
+func (c *PriorityItemClassifier) WithIssueOpened(opened map[string]time.Time) *PriorityItemClassifier {
+	if !c.Active() {
+		return c
+	}
+	out := *c
+	out.opened = opened
+	return &out
+}
+
+// IssueOpened is when the oldest open issue the pull request closes was
+// opened, zero when none is known. repo may be given in more than one
+// spelling.
+func (c *PriorityItemClassifier) IssueOpened(number int, repo ...string) time.Time {
+	if !c.Active() {
+		return time.Time{}
+	}
+	for _, name := range repo {
+		if at, ok := c.opened[PriorityItemKey(name, number)]; ok {
+			return at
+		}
+	}
+	return time.Time{}
 }
 
 // MergePriorityReasons returns every reason found in a or b, once each, in the

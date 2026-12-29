@@ -89,7 +89,7 @@ func mergeTrainHistoryOf(samples []automerge.TrainLengthSample, merged int, repo
 		h.Trend = mergeTrainTrendFalling
 	}
 	hours := int(mergeTrainHistoryWindow / time.Hour)
-	h.Alt = fmt.Sprintf("Train length over %dh: now %d, min %d, max %d, %s", hours, h.Now, h.Min, h.Max, h.Trend)
+	h.Alt = fmt.Sprintf("Merge queue length over %dh: now %d, min %d, max %d, %s", hours, h.Now, h.Min, h.Max, h.Trend)
 	h.Title = fmt.Sprintf("%s · %d merged in %s in that time", h.Alt, merged, repo)
 	return h
 }

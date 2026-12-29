@@ -375,8 +375,8 @@ func TestStrictBaseRuleOffUpdatesEveryBehindPullRequest(t *testing.T) {
 	c := strictBaseEngine(t, srv.URL, store, NewStageTracker(), BranchUpdatePolicy{MergeReadyOnlyOnStrictBase: false}, 11, 12)
 
 	result := sweepSelfStrict(t, c)
-	if got := api.updated(); !slices.Equal(got, []int{22, 21, 12, 11}) {
-		t.Fatalf("updated %v, want every behind PR in listing order [22 21 12 11]", got)
+	if got := api.updated(); !slices.Equal(got, []int{11, 12, 21, 22}) {
+		t.Fatalf("updated %v, want every behind PR, oldest first [11 12 21 22]", got)
 	}
 	if result.UpdatedBranches != 4 {
 		t.Fatalf("UpdatedBranches = %d, want 4", result.UpdatedBranches)
@@ -398,11 +398,11 @@ func TestBranchUpdateBudgetIsConfigurablePerRepository(t *testing.T) {
 	c := strictBaseEngine(t, srv.URL, store, tracker, BranchUpdatePolicy{MaxPerRepoPerSweep: 2})
 
 	result := sweepSelfStrict(t, c)
-	if got := api.updated(); !slices.Equal(got, []int{34, 33}) {
-		t.Fatalf("updated %v, want the first two listed [34 33]", got)
+	if got := api.updated(); !slices.Equal(got, []int{31, 32}) {
+		t.Fatalf("updated %v, want the oldest two [31 32]", got)
 	}
 	reasons := laneReasons(tracker, stageLaneSelf)
-	for _, n := range []int{32, 31} {
+	for _, n := range []int{33, 34} {
 		if reasons[n] != autoMergeReasonBehindBudgetExhausted {
 			t.Fatalf("PR %d past the budget recorded %q, want %q", n, reasons[n], autoMergeReasonBehindBudgetExhausted)
 		}
@@ -438,8 +438,8 @@ func TestStrictBaseTrustedAuthorLane(t *testing.T) {
 		{
 			name:        "rule off updates within the budget and names it past the budget",
 			policy:      BranchUpdatePolicy{MaxPerRepoPerSweep: 2},
-			wantUpdated: []int{52, 51},
-			wantReasons: map[int]string{52: "check-pending", 51: "check-pending", 41: autoMergeReasonBehindBudgetExhausted},
+			wantUpdated: []int{41, 51},
+			wantReasons: map[int]string{41: "check-pending", 51: "check-pending", 52: autoMergeReasonBehindBudgetExhausted},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -656,34 +656,7 @@ func TestPreparationMayPassRefusesOnStrictBase(t *testing.T) {
 	}
 }
 
-func TestOrderBranchUpdateLine(t *testing.T) {
-	pr := func(n int) *gh.PullRequest { return &gh.PullRequest{Number: gh.Ptr(n)} }
-	numbers := func(prs []*gh.PullRequest) []int {
-		var out []int
-		for _, p := range prs {
-			out = append(out, p.GetNumber())
-		}
-		return out
-	}
-	store := stagelabels.NewStore(filepath.Join(t.TempDir(), "stages.json"), nil)
-	store.ObserveHead(stageKey("acme", "widget", 5), "h5", stagelabels.MergeQueue, autoMergeReasonBehindBudgetExhausted)
-	store.ObserveHead(stageKey("acme", "widget", 3), "h3", stagelabels.ReviewPending, preparationQueued(5))
-	store.ObserveHead(stageKey("acme", "widget", 7), "h7", stagelabels.MergeQueue, "behind")
-	store.ObserveHead(stageKey("acme", "widget", 8), "h8", stagelabels.ReviewPending, "check-pending")
-	listed := []*gh.PullRequest{pr(9), pr(8), pr(7), pr(5), pr(3)}
-
-	on := New(nil, Options{StageStore: store, BranchUpdates: func() BranchUpdatePolicy { return BranchUpdatePolicy{MergeReadyOnlyOnStrictBase: true} }})
-	if got := numbers(on.orderBranchUpdateLine("acme", "widget", slices.Clone(listed))); !slices.Equal(got, []int{3, 5, 7, 9, 8}) {
-		t.Fatalf("ordered = %v, want the waiting PRs longest-open first, then the rest as listed [3 5 7 9 8]", got)
-	}
-	// Another repository's records do not move anything.
-	if got := numbers(on.orderBranchUpdateLine("acme", "other", slices.Clone(listed))); !slices.Equal(got, []int{9, 8, 7, 5, 3}) {
-		t.Fatalf("ordered for a repository with no waiting PR = %v, want the listing order", got)
-	}
-	off := New(nil, Options{StageStore: store})
-	if got := numbers(off.orderBranchUpdateLine("acme", "widget", slices.Clone(listed))); !slices.Equal(got, []int{9, 8, 7, 5, 3}) {
-		t.Fatalf("ordered with the rule off = %v, want the listing order", got)
-	}
+func TestBranchUpdateLineReason(t *testing.T) {
 	if !branchUpdateLineReason(autoMergeReasonBehindBudgetExhausted) || !branchUpdateLineReason(basePreparationReady) || branchUpdateLineReason("check-pending") || branchUpdateLineReason("") {
 		t.Fatal("branchUpdateLineReason must hold exactly for the budget reason and the base-refresh reasons")
 	}

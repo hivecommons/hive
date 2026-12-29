@@ -2,13 +2,11 @@ package automerge
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
-	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Branch updates (hivecommons/hive#26219).
@@ -193,39 +191,4 @@ func (c *Engine) githubRequiresCurrentBase(owner, repo string, pr *gh.PullReques
 // request waits for the hive to update its branch.
 func branchUpdateLineReason(reason string) bool {
 	return reason == autoMergeReasonBehindBudgetExhausted || strings.HasPrefix(reason, basePreparationPrefix)
-}
-
-// orderBranchUpdateLine returns prs with the pull requests that already
-// wait for a branch update first, the longest-open (lowest number) of them
-// leading, and every other pull request after them in listing order. GitHub
-// lists newest first, so without it the newest pull requests took each
-// sweep's updates and the first place in a base's preparation line, and the
-// ones that had waited longest stayed at the back
-// (hivecommons/hive#26219). A pull request waits for an update when the
-// stage store's last record for it sits at the merge queue or carries a
-// branch-update reason. With the strict-base rule off, or nothing waiting,
-// prs is returned as listed.
-func (c *Engine) orderBranchUpdateLine(owner, repo string, prs []*gh.PullRequest) []*gh.PullRequest {
-	if c == nil || len(prs) < 2 || !c.branchUpdatePolicyNow().MergeReadyOnlyOnStrictBase {
-		return prs
-	}
-	store := c.stageStoreOrShared()
-	if store == nil {
-		return prs
-	}
-	var line, rest []*gh.PullRequest
-	for _, pr := range prs {
-		if pr != nil {
-			if rec, ok := store.Get(stageKey(owner, repo, pr.GetNumber())); ok && (rec.Stage == stagelabels.MergeQueue || branchUpdateLineReason(rec.Reason)) {
-				line = append(line, pr)
-				continue
-			}
-		}
-		rest = append(rest, pr)
-	}
-	if len(line) == 0 {
-		return prs
-	}
-	slices.SortStableFunc(line, func(a, b *gh.PullRequest) int { return a.GetNumber() - b.GetNumber() })
-	return append(line, rest...)
 }

@@ -17,12 +17,12 @@ import (
 type fakeSharedFiles struct {
 	files   map[int][]string
 	why     string
-	asked   map[int]string
+	asked   []map[int]string
 	askedOf string
 }
 
 func (f *fakeSharedFiles) SharedFiles(repo string, heads map[int]string) ([]TrainSharedFile, []TrainUnreadFiles, bool) {
-	f.asked, f.askedOf = heads, repo
+	f.asked, f.askedOf = append(f.asked, heads), repo
 	var known []proverlap.Head
 	var unread []TrainUnreadFiles
 	for n := range heads {
@@ -83,7 +83,7 @@ func TestTrainOverlapOfDrawnMembers(t *testing.T) {
 				if !reflect.DeepEqual(*modes[0].Overlap, tc.want) {
 					t.Fatalf("overlap = %+v, want %+v", *modes[0].Overlap, tc.want)
 				}
-				if !reflect.DeepEqual(queues[0].Train, modes[0].Overlap.PRs) || src.askedOf != "qualified/acme/api" || len(src.asked) != 3 {
+				if !reflect.DeepEqual(queues[0].Train, modes[0].Overlap.PRs) || src.askedOf != "qualified/acme/api" || len(src.asked[0]) != 3 {
 					t.Fatalf("drawn %v, compared %v (asked %v of %q): they must be the same pull requests", queues[0].Train, modes[0].Overlap.PRs, src.asked, src.askedOf)
 				}
 				if modes[1].Overlap != nil {
