@@ -62,9 +62,9 @@ func stageTrackerIsDraft(it StageTrackerItem) bool {
 	return slices.Contains(it.Modifiers, modDraft) || it.Simple != nil && it.Simple.Fact == simpleFactDraft
 }
 
-// stageTrackerNotChecking takes "checking" off a draft's row. The hive does not
-// read CI for a draft, so its checks stay unknown for as long as it is one: that
-// is no check in progress, and the row waits for its author whatever they say.
+// stageTrackerNotChecking takes "checking" off a draft's row. The merge policy's
+// CI state of a draft stays unknown for as long as it is one: that is no check in
+// progress, and the row waits for its author whatever its checks say.
 func stageTrackerNotChecking(row *StageTrackerSimple) {
 	if row.Outcome != nil {
 		row.Outcome.Checking = false
@@ -127,8 +127,8 @@ func stageTrackerPRWord(it StageTrackerItem) (word, owed string) {
 	if len(owes) == 0 && fact == simpleFactFixOwed {
 		owes = append(owes, "A fix is owed.")
 	}
-	if it.baseMergeOffer != "" && len(owes) > 0 {
-		owes = append(owes, it.baseMergeOffer)
+	if it.baseMergeNote != "" && len(owes) > 0 {
+		owes = append(owes, it.baseMergeNote)
 	}
 	owed = strings.Join(owes, " ")
 	switch {

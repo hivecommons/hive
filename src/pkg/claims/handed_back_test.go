@@ -95,7 +95,7 @@ func TestAnExpiredPersonsClaimIsNotReadAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.now = func() time.Time { return now }
+	l.SetNow(func() time.Time { return now })
 	if _, err := l.Claim(Request{Repo: "acme/repo", Issue: 3, Holder: "alice", Kind: KindHuman, ClaimedAt: start.Add(-time.Minute)}); err != nil {
 		t.Fatal(err)
 	}

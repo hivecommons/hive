@@ -127,8 +127,7 @@ func TestAPullRequestNobodyIsOfferedSaysStuck(t *testing.T) {
 	}
 }
 
-// The hive reads no CI for a draft, so an unknown result is not a check in
-// progress. hivecommons/hive#27894's row had the fact "not started".
+// A draft's CI state is always unknown, which is not a check in progress. hivecommons/hive#27894's row had the fact "not started".
 func TestADraftNeverReadsChecking(t *testing.T) {
 	for _, fact := range []string{simpleFactDraft, simpleFactNotStarted} {
 		checking := func() *StageTrackerOutcome { return &StageTrackerOutcome{Checking: true} }

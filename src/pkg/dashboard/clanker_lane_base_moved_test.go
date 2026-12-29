@@ -149,3 +149,17 @@ func TestNoBaseMergeOffer(t *testing.T) {
 		})
 	}
 }
+
+// The tip known when the worker reports is what "moved" is measured from, so a
+// base that moves before the row is read again still opens the offer.
+func TestABaseMoveRightAfterTheReportIsNotMissed(t *testing.T) {
+	p := newBaseMovePR(t)
+	alice := fixConn(p.hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	p.tip("base1")
+	p.hub.recordFixNoWork(alice, []WSFixPR{{Repo: "org/r", Number: 1, HeadSHA: baseMoveHead}},
+		WSMessage{Verdict: completionVerdictNoWorkNeeded, VerdictReason: "it needs a re-run"})
+	p.tip("base2")
+	if !p.offered() {
+		t.Fatal("a base move before the first read after the report opened no offer")
+	}
+}

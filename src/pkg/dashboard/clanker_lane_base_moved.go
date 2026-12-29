@@ -58,6 +58,12 @@ func (o baseMergeOffer) detail() string {
 	return "Offered to " + o.Author + "'s own relay: merge " + o.Base + " in, so CI runs again."
 }
 
+// baseTipSHA is the last read tip of repo's baseRef, "" when none was read.
+func baseTipSHA(repo, baseRef string) string {
+	tip, _ := ghpkg.BaseTipOf(repo, baseRef)
+	return tip.SHA
+}
+
 // baseMergeOffered returns the open offer on repo#number at head, and opens one
 // when the base moved since the worker's report.
 func (s *Server) baseMergeOffered(claims *clankerLaneClaimStore, repo string, number int, head string) (baseMergeOffer, bool) {
@@ -83,7 +89,8 @@ func (s *Server) baseMergeOffered(claims *clankerLaneClaimStore, repo string, nu
 		return baseMergeOffer{}, false
 	}
 	if rec.BaseTip == "" {
-		// The first tip read after the report is what "moved" is measured from.
+		// No tip was known when the report was made: the first one read after
+		// it is what "moved" is measured from.
 		claims.changeNoWork(repo, number, rec, func(key string, cur clankerLaneNoWork) {
 			cur.BaseTip = tip.SHA
 			claims.noWork[key] = cur

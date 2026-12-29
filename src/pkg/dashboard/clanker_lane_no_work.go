@@ -101,8 +101,8 @@ type clankerLaneNoWork struct {
 	Verified bool      `json:"verified,omitempty"`
 	ParkedAt time.Time `json:"parked_at,omitzero"`
 	Asked    bool      `json:"asked,omitempty"`
-	// BaseTip is the base branch's tip when the record was first read beside
-	// one. BaseOfferedAt is when the head was offered to its author for a base
+	// BaseTip is the base branch's tip when the report was made, or the first
+	// one read after it when none was known. BaseOfferedAt is when the head was offered to its author for a base
 	// merge, BaseOfferTurns how often that was handed out, and BaseOfferSpent
 	// is set on a report made after such an offer on the same head
 	// (clanker_lane_base_moved.go).
@@ -381,7 +381,7 @@ func (s *Server) recordLaneNoWorkOutcome(ctx context.Context, role, repo string,
 	}
 	if pr, ok := s.listedPR(repo, req.Number); ok && strings.EqualFold(pr.HeadSHA, rec.HeadSHA) {
 		seen := clankerLaneHeadSignalsOf(pr)
-		rec.Seen = &seen
+		rec.Seen, rec.BaseTip = &seen, baseTipSHA(repo, pr.BaseRef)
 	}
 	out := map[string]any{"outcome": outcome}
 	if outcome == clankerLaneOutcomeSuperseded {
