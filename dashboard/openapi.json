@@ -40902,7 +40902,7 @@
                     },
                     "backends": {
                       "type": "array",
-                      "description": "Each row includes backend and current totals. A failed comparison adds error only. A successful comparison adds ccusage totals (sessions, input, output, cache_read, cache_create, total), delta_total, by_agent[] and by_model[] rows (key, current, ccusage, delta). Copilot comparisons include a note explaining the inputs."
+                      "description": "Each row includes backend and current totals. A failed comparison adds error only. A successful comparison adds ccusage totals (sessions, input, output, cache_read, cache_create, total), delta_total, by_agent[] and by_model[] rows (key, current, ccusage, delta). Copilot comparisons include a note explaining the inputs.",
                       "items": {
                         "type": "object"
                       }
