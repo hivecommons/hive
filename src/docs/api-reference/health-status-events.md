@@ -55,6 +55,15 @@ nothing), `reserved` (items kept for it right now), `turn` (boolean) and
 `lastGivenAt` (RFC3339). Stamped at serve time; with the setting off, `lanes`
 is empty.
 
+## Fixer authority counters
+
+`GET /api/status` includes `fixerAuthority`
+([#28120](https://github.com/hivecommons/hive/issues/28120)): `mode`
+(`contribute.fixer_authority`), `total`, and `disagreements[]`, one entry for
+each `caller`, `answer` (`authority_held` or `caller_held`) and `source` with
+its `count` since the hive started. The values are explained in
+[One answer for every caller](../clanker-hive-agent-roles.md#one-answer-for-every-caller).
+
 ## Contributor pool counters
 
 `GET /api/status` includes `contributorPool.abandoned`, the sum of persisted

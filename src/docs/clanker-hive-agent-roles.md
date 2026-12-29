@@ -1596,6 +1596,34 @@ is shared by every process that mounts the contributors data directory, so a
 second process's lane claim is still seen by the fix queue on its next
 dispatch pass, but the fix queue itself lives in one process's memory.
 
+### One answer for every caller
+
+Each hand-out, claim and kick above began with its own check, and each check
+reads some of the places a fixer leaves a trace, not all of them. A relay that
+still works a pull request after it left stage 072 is known to the relay
+hand-out and to nobody else, for example. One shared answer now reads them all
+([#28120](https://github.com/hivecommons/hive/issues/28120)):
+
+| Source | Who holds the pull request | Until |
+|---|---|---|
+| `fix_queue` | a relay with a task from the fix queue | its lease, or the acceptance window, ends, or the relay goes quiet |
+| `relay_task` | a connected relay whose task the queue already dropped | it reports, goes quiet, or one hour after the hand-out |
+| `draft_issue` | a relay working the issue a draft covers | that task ends |
+| `resident_fixer` | the hive's own fixer | its turn ends, or `review.pending_fix_ttl` |
+| `lane_claim` | a fixing claim on the role-work lane | the claim lapses |
+| `earlier_hub_task` | a relay handed the task before the hive restarted | five minutes after the restart |
+| `booked_handout` | a hand-out booked moments ago; only the hive's own fixer waits for it | `contribute.rework_requeue_interval` |
+
+`contribute.fixer_authority` says which answer counts. In `shadow`, the
+default, every caller keeps its own check. In `enforce` the shared answer
+decides, and a refusal looks the same as before: `held`, the holder and the
+expiry. In both modes a difference is logged as `one fixer: whoIsFixing and the
+caller disagree` and counted, at most once in ten minutes for one pull request
+and caller, in `fixerAuthority` on `/api/status` and in
+`hive_fixer_authority_disagreements_total{caller,answer,source}` on `/metrics`.
+`answer` is `authority_held` when the shared answer names a holder the caller
+did not see, and `caller_held` the other way round.
+
 ## One issue, one worker
 
 An issue reaches a worker in two ways that also kept separate books: a farm
