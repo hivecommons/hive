@@ -1,1 +1,0 @@
-- Throughput shows where the work went: a flow diagram that follows the issues opened in a day, week, month or picked range, in all or some repositories, from who opened them to merged, waiting or closed, with a view by stage, a comparison with the period before, the issues behind every band, a shareable link and an SVG download (#28087).
