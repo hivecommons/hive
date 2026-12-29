@@ -114,11 +114,11 @@ type Client struct {
 	forgeMu                sync.RWMutex
 	forge                  *forgestate.Store
 	prDetailTTL            func() time.Duration
+	listedItems            func([]WebhookItemSnapshot)
 	graphQLPRBatchEnabled  func() bool
 	graphQLPRBatchPageSize func() int
 	prBatchMu              sync.Mutex
-	// ciRefetch coalesces the check-run re-reads CI webhook deliveries ask
-	// for on heads no listing has covered (webhook_ci_evidence.go).
+	// ciRefetch coalesces check-run re-reads of unlisted heads (webhook_ci_evidence.go).
 	ciRefetchOnce          sync.Once
 	ciRefetch              *ciRefetcher
 	prBatchCheckRuns       map[prBatchCheckRunKey][]*gh.CheckRun
@@ -2779,7 +2779,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 	// #9839: the list call keeps GitHub's issue_dependencies_summary so only
 	// issues that report an open "blocked by" count pay for a per-issue
 	// dependency fetch below.
-	allIssues, blockedCounts, subIssueSummaries, err := c.listOpenIssuesForEnumeration(ctx, owner, repoName)
+	allIssues, blockedCounts, subIssueSummaries, err := c.listOpenIssuesForEnumeration(ctx, owner, repoName, repo)
 	if err != nil {
 		return nil, nil, 0, RepoIssueBreakdown{}, nil, fmt.Errorf("listing issues for %s/%s: %w", owner, repoName, err)
 	}
@@ -3192,7 +3192,7 @@ func (c *Client) fetchPRs(ctx context.Context, repo string, clankerBudget *repor
 func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBudget *reporterTrustWaitBudget) (actionable []PullRequest, held []HoldItem, heldPRs []PullRequest, staleDrafts []PullRequest, attributed []PullRequest, totalPRs int, breakdown RepoPRBreakdown, sidelined []RepoWorkPR, err error) {
 	now := time.Now()
 	owner, repoName := c.splitRepo(repo)
-	allPRs, err := c.listOpenPRsForEnumeration(ctx, owner, repoName)
+	allPRs, err := c.listOpenPRsForEnumeration(ctx, owner, repoName, repo)
 	if err != nil {
 		return nil, nil, nil, nil, nil, 0, RepoPRBreakdown{}, nil, err
 	}
@@ -4681,10 +4681,15 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	// setting went off, the lanes stopped, the hive restarted and has not
 	// passed yet) is taken off first, so an approval always frees the pull
 	// request for the merger that will actually land it.
+	//
+	// A member of the train that is open now is in line without the label:
+	// the hive may not label every pull request it may merge
+	// (hivecommons/hive#28243).
 	labels := []string{label}
 	inLine := issueHasLabel(labelNames(pr.Labels), TrainTideHoldLabel)
+	_, riding := c.TrainHold(full, number)
 	switch {
-	case inLine && c.TrainLandsBase(full, pr.GetBase().GetRef()):
+	case (inLine || riding) && c.TrainLandsBase(full, pr.GetBase().GetRef()):
 		res.LandsWithTrain = true
 	case inLine:
 		if err := c.RemoveLabelsFresh(ctx, full, number, TrainTideHoldLabel); err != nil { // writeback:solicited the approver's own approval of this pull request; the label is the hive's own

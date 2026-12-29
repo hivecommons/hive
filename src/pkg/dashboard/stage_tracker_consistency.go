@@ -296,6 +296,9 @@ type StageTrackerSimple struct {
 	// this one has not read it yet. It offers nothing; the board says why
 	// once (StageTrackerResponse.Restart, hivecommons/hive#27873).
 	Unread bool `json:"unread,omitempty"`
+	// RestoredFrom is, on a row shown as the previous process left it, when
+	// the oldest fact it relies on was read (stage_tracker_saved_board.go).
+	RestoredFrom *time.Time `json:"restored_from,omitempty"`
 	// Outcome is the one rule's answer for the row (hivecommons/hive#27691,
 	// pkg/askpolicy): whether a person owes a decision, a plain "Waiting for
 	// you", the automatic step the hive is on, or the stuck state. Everything

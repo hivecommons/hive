@@ -2226,6 +2226,14 @@ func (c *Engine) settleSuperseder(ctx context.Context, store *stagelabels.Store,
 	case strings.EqualFold(sup.GetState(), "closed"):
 		return c.recoverOrphanedAdoption(ctx, store, key, obs, rec, policy, now)
 	}
+	// The copy is still open and its close-first close was held by the
+	// gate's content layer only: ask again, through the gate. An original
+	// that moved past what the copy carries, or that a person has held
+	// since, stays on the keep-open path, where the merge-time close
+	// applies the divergence check.
+	if rec.CloseFirstHeld && policy.AdoptSupersedeCloseFirst && supersederCarriesHead(rec, obs, sup) && adoptionBlocked(obs.Labels) == "" && !c.isHeld(obs.Labels) {
+		return c.closeSupersededOriginalFirst(ctx, store, key, obs, policy, rec.AdoptedBy, rec.AdoptReason, rec.AdoptForcedBy, rec.AdoptDiffFence, now)
+	}
 	c.settleAdoptionCopyConflict(store, key, obs, rec, sup)
 	return 0, nil
 }

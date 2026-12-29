@@ -678,9 +678,10 @@ func (s *Server) sampleMetricsInputs() rollupSample {
 // StartContributeMetrics wires the hourly rollup goroutine to ctx, so it shuts
 // down cleanly when the process context is cancelled (no goroutine leak). Call
 // once at startup, like the other background collectors (fleet-stats, metrics).
+// The loop runs under the named panic guard (#28086).
 func (s *Server) StartContributeMetrics(ctx context.Context) {
 	store := s.contributeMetricsStore()
-	go store.Start(ctx, s)
+	spawnBackgroundLoop(s.logger, "contribute-metrics", func() { store.Start(ctx, s) })
 }
 
 // handleContributeMetrics serves the persisted hourly series for the sparklines.

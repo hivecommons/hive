@@ -14,7 +14,7 @@ that a person is asked.
 | kind | when |
 |---|---|
 | `pr-security` | A security flag stands on a pull request: the Sentinel flag (its blocking label; an informational notice on a trusted author's pull request is not one) or the sensitive-path decision gate, as soon as it stands, whatever else the head still needs; or the hive's own security review perspective returning "requires a person" on a head that is otherwise ready, also when another perspective wants changes. The row shows the reviewer's own question, whole, with "High risk" when the reviewer marked it so. Also a pull request whose changed files or reviews the hive could not read at all, so it cannot tell whether the change is security-relevant. |
-| `pr-untrusted-author` | The author is an outside contributor and the pull request is otherwise ready: its review finished with no change request, CI is green, it merges cleanly, it is signed off. An author without write access is this case. A trust hold on the person behind the work (the reporter-trust hold, a self-authorization hold) is this case too and asks as soon as it stands. Once a person approved the head, it is not asked again. |
+| `pr-untrusted-author` | The author is an outside contributor and the pull request is otherwise ready: its review finished with no change request, CI is green, it merges cleanly, it is signed off. An author without write access is this case, unless a merge lane trusts them (a registry tier the contributor lane accepts): the board asks the lanes' own rule, so a trusted author's pull request that only waits its turn asks nothing. A trust hold on the person behind the work (the reporter-trust hold, a self-authorization hold) is this case too and asks as soon as it stands. Once a person approved the head, it is not asked again. |
 | `issue-triage` | The issue's triage has not been accepted. |
 | `issue-choice` | The hive proposed options or a recommendation and a choice is owed. A decision that policy reserves to a maintainer (a sign-off waiver, branch protection, repository governance) arrives as a proposal with a recommendation, never as a bare "a person must decide". |
 | `pr-hive-may-not-merge` | The pull request is ready and is of a kind the hive may not merge by itself. The row reads "Ready: the hive may not merge this kind" and offers the merge. |
@@ -374,10 +374,11 @@ lane's reason.
 
 The hive withholds the decision and its buttons when it cannot refresh a fact
 within its [age limit](dashboard-sections/activity-monitor.md#payload-freshness-and-stage-engine-reference).
-After a restart, a row the hive has not read again shows the stage it was at
-and offers no decision, and the one line above the table says the hive
-restarted and is reading the board again, until the first listing has read
-the row and all the facts it relies on are within their limits. If the merge
+After a restart, a row is shown as it last was, with its decision, while the
+saved facts it relies on are within those limits; past them it offers no
+decision until the hive has read it again. When no row can be shown that way,
+the one line above the table says the hive restarted and is reading the board
+again. If the merge
 ledger records a merge newer than the last reading of the pull request, the
 hive drops that row on the first check. A later webhook confirming a reopen
 keeps the row ([#27710](https://github.com/hivecommons/hive/issues/27710),

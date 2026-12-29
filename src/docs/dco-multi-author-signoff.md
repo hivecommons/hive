@@ -49,6 +49,12 @@ would copy each of them onto the protected branch. The workflow sets
 `AI_TRAILER_CHECK_MODE=fail` for this; `warn` only annotates, and unset, the
 script's default, says nothing about them.
 
+One message it cannot see is that of the merge commit itself, which whoever
+merges writes after the pull request checks have run. `dco-push-delta.yml` reads
+the pushed commits and puts a warning on its run for each line crediting an AI
+tool there (`.github/scripts/ai-credit-push-report.sh`). It does not fail: the
+commit is already on the branch and cannot be repaired.
+
 ## What still fails
 
 | Shape | Verdict |
@@ -72,6 +78,13 @@ already reachable from the default branch.
   tool does not sign off. Keep your own sign-off
   (`git commit --amend`, delete the line, then
   `git push --force-with-lease`).
+- A line that credits an AI tool (`ai-attribution`): on your own branch, run
+  `git fetch https://github.com/hivecommons/hive v6`, then
+  `git show FETCH_HEAD:bin/lib/ai-trailers.sh | bash -s -- rewrite FETCH_HEAD`,
+  then `git push --force-with-lease`. It changes commit messages only. For a PR
+  the hive opened, or when your relay is connected, the hive's fix task does
+  this. A commit written under a tool's own address needs
+  `git commit --amend --reset-author -s` instead.
 - An agent commit made for you: add your `Signed-off-by:` and remove any line
   that credits the tool.
 - A bot's commit you started your branch from (a hive candidate branch, a

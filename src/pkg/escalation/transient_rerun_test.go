@@ -92,3 +92,31 @@ func TestTransientRerunOutcomePersists(t *testing.T) {
 		t.Fatalf("outcome = (%v, %q), want re-run with no skip reason", spent, skipped)
 	}
 }
+
+// A re-run that was only asked of the repository's workflow stays owed, across
+// a restart too, until the failed checks have run again (hivecommons/hive#28257).
+func TestRequestedTransientRerunStaysOwedUntilTheChecksRanAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "l.json")
+	s := Load(path)
+	s.ObserveRed([]Observation{transientObs("a", true)})
+	if !s.RecordTransientRerunRequested("o/r", 1, "a") || s.RecordTransientRerunRequested("o/r", 1, "a") {
+		t.Fatal("want only the first request for a head reported as first")
+	}
+	s = Load(path)
+	s.ObserveRed([]Observation{transientObs("a", true)})
+	if !s.TransientRerunOwed("o/r", 1, "a") {
+		t.Fatal("not owed although the failed checks have not run again")
+	}
+	if spent, skipped := s.TransientRerunOutcome("o/r", 1, "a"); !spent || skipped != "" {
+		t.Fatalf("outcome = %v %q, want spent with no skip reason", spent, skipped)
+	}
+	if s.TransientRerunRefused("o/r", 1, "a") {
+		t.Fatal("a request that waits for its answer reads as refused")
+	}
+	// Red again with new run ids, then triaged again: the one re-run is spent.
+	s.ObserveRed([]Observation{transientObs("a", false)})
+	s.ObserveRed([]Observation{transientObs("a", true)})
+	if s.TransientRerunOwed("o/r", 1, "a") {
+		t.Fatal("a second re-run is owed on the same head")
+	}
+}

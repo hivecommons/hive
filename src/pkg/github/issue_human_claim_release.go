@@ -55,19 +55,35 @@ func PersonClaimReleasedComment(login string, claimedAt time.Time) string {
 }
 
 // PersonClaimReleasedForDraftsComment is PersonClaimReleasedComment for a claim
-// that ended because its drafts were idle.
-func PersonClaimReleasedForDraftsComment(login string, claimedAt time.Time, drafts []int, idle time.Duration) string {
-	refs := make([]string, len(drafts))
+// that ended because its drafts were idle: drafts for the issue itself, and
+// elsewhere ("owner/name#9") in another repository or for a blocking issue. Only
+// the former are offered as a start.
+func PersonClaimReleasedForDraftsComment(login string, claimedAt time.Time, drafts []int, elsewhere []string, idle time.Duration) string {
+	refs := make([]string, len(drafts), len(drafts)+len(elsewhere))
 	for i, n := range drafts {
 		refs[i] = "#" + strconv.Itoa(n)
 	}
-	what, them := "draft "+refs[0]+" had", "it"
+	start := ""
+	switch {
+	case len(drafts) == 0:
+	case len(elsewhere) > 0:
+		start = strings.Join(refs, " and ")
+	case len(drafts) == 1:
+		start = "it"
+	default:
+		start = "them"
+	}
+	if start != "" {
+		start = " and start from " + start + ", on a branch and pull request of their own"
+	}
+	refs = append(refs, elsewhere...)
+	what := "draft "
 	if len(refs) > 1 {
-		what, them = "drafts "+strings.Join(refs, " and ")+" had", "them"
+		what = "drafts "
 	}
 	login = strings.TrimPrefix(strings.TrimSpace(login), "@")
-	return personClaimReleasedMarker + "\n" + fmt.Sprintf("Released: %s held this issue since %s, and %s no push or comment from %s for %s. Another worker may take the issue and start from %s, on a branch and pull request of their own. Comment /claim to take it again.",
-		login, claimedAt.UTC().Format(personClaimReleasedTimeLayout), what, login, idleWords(idle), them)
+	return personClaimReleasedMarker + "\n" + fmt.Sprintf("Released: %s held this issue since %s, and %s had no push or comment from %s for %s. Another worker may take the issue%s. Comment /claim to take it again.",
+		login, claimedAt.UTC().Format(personClaimReleasedTimeLayout), what+strings.Join(refs, " and "), login, idleWords(idle), start)
 }
 
 // idleWords is a duration in whole minutes or hours.

@@ -93,6 +93,61 @@ func TestAnIdleDraftStopsHoldingItsIssue(t *testing.T) {
 	}
 }
 
+// A draft in another repository, and one that only links an issue this one is
+// blocked on, are judged by the same limit. They used to keep the claim for as
+// long as they were open (hivecommons/hive#28256).
+func TestAnIdleDraftElsewhereStopsHoldingTheIssue(t *testing.T) {
+	ago := func(d time.Duration) time.Time { return time.Now().Add(-d) }
+	link := func(repo string, number int) ghpkg.IssueEvent {
+		return ghpkg.IssueEvent{Actor: "alice", Event: "cross-referenced", SourcePR: number, SourceRepo: repo, SourceOpen: true, SourceAuthor: "alice", At: ago(5 * time.Hour)}
+	}
+	blockedOn := ghpkg.IssueEvent{Actor: "hive-test[bot]", Event: "commented", At: ago(5 * time.Hour), Body: "<!-- hive:blocked-on issue=myorg/repo1#23 -->"}
+	idle, fresh := draftActivity{Draft: true, MovedAt: ago(61 * time.Minute)}, draftActivity{Draft: true, MovedAt: ago(59 * time.Minute)}
+	for name, tc := range map[string]struct {
+		issue, blocker []ghpkg.IssueEvent
+		state          map[string]draftActivity
+		limitS         int
+		held           bool
+		drafts         []int
+	}{
+		"another repository, idle":         {issue: []ghpkg.IssueEvent{link("myorg/docs", 9)}, state: map[string]draftActivity{"myorg/docs#9": idle}},
+		"another repository, moving":       {issue: []ghpkg.IssueEvent{link("myorg/docs", 9)}, state: map[string]draftActivity{"myorg/docs#9": fresh}, held: true},
+		"another repository, ready":        {issue: []ghpkg.IssueEvent{link("myorg/docs", 9)}, state: map[string]draftActivity{"myorg/docs#9": {}}, held: true},
+		"another repository, unreadable":   {issue: []ghpkg.IssueEvent{link("myorg/docs", 9)}, held: true},
+		"another repository, switched off": {issue: []ghpkg.IssueEvent{link("myorg/docs", 9)}, state: map[string]draftActivity{"myorg/docs#9": idle}, limitS: -1, held: true},
+		"the same number in both":          {issue: []ghpkg.IssueEvent{link("myorg/docs", 9), link("myorg/repo1", 9)}, state: map[string]draftActivity{"myorg/docs#9": fresh, "myorg/repo1#9": idle}, held: true},
+		"the blocking issue, idle":         {issue: []ghpkg.IssueEvent{blockedOn}, blocker: []ghpkg.IssueEvent{link("myorg/repo1", 9)}, state: map[string]draftActivity{"myorg/repo1#9": idle}},
+		"the blocking issue, moving":       {issue: []ghpkg.IssueEvent{blockedOn}, blocker: []ghpkg.IssueEvent{link("myorg/repo1", 9)}, state: map[string]draftActivity{"myorg/repo1#9": fresh}, held: true},
+		"the blocking issue, switched off": {issue: []ghpkg.IssueEvent{blockedOn}, blocker: []ghpkg.IssueEvent{link("myorg/repo1", 9)}, state: map[string]draftActivity{"myorg/repo1#9": idle}, limitS: -1, held: true},
+		"one of each, both idle":           {issue: []ghpkg.IssueEvent{blockedOn, link("myorg/repo1", 10)}, blocker: []ghpkg.IssueEvent{link("myorg/repo1", 9)}, state: map[string]draftActivity{"myorg/repo1#9": idle, "myorg/repo1#10": idle}, drafts: []int{10}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hub, s, l, _ := personClaimHub(t)
+			personClaimForge(hub, map[int][]ghpkg.IssueEvent{5: tc.issue, 23: tc.blocker})
+			hub.idleDraftHook = func(_ context.Context, repo string, number int, _ string, _ time.Time) (draftActivity, error) {
+				a, ok := tc.state[fmt.Sprintf("%s#%d", repo, number)]
+				if !ok {
+					return a, errors.New("GitHub is away")
+				}
+				return a, nil
+			}
+			if s.deps.Config == nil {
+				s.deps.Config = &config.Config{}
+			}
+			s.deps.Config.Governor.Claims.IdleDraftReleaseS = tc.limitS
+			personClaim(t, l, 5, 3*time.Hour)
+			hub.releaseEvidencelessClaims(time.Now())
+			if _, held := l.Lookup("myorg/repo1", 5); held != tc.held {
+				t.Fatalf("held = %v, want %v", held, tc.held)
+			}
+			// Only a draft for the issue itself is handed to the next worker.
+			if rel, _ := l.IdleDraftRelease("myorg/repo1", 5); !slices.Equal(rel.Drafts, tc.drafts) {
+				t.Fatalf("drafts to start from = %v, want %v", rel.Drafts, tc.drafts)
+			}
+		})
+	}
+}
+
 func TestADraftThatCannotBeReadKeepsTheClaim(t *testing.T) {
 	hub, _, l, _ := idleDraftHub(t, 9)
 	personClaim(t, l, 5, 3*time.Hour)
