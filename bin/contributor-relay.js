@@ -14699,6 +14699,13 @@ const PR_ATTRIBUTION_CONFIRMED = 'confirmed';
 const PR_ATTRIBUTION_REFUTED = 'refuted';
 const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 
+// fixTaskMayOpenPR says whether a fix-pr task was allowed to open a pull
+// request: only one that carries another author's work (a reroute or a release)
+// may. Every other fix-pr prompt says "Do not open a new PR".
+function fixTaskMayOpenPR(task) {
+  return Array.isArray(task.fix_prs) && task.fix_prs.some(p => p && p.rerouted_from);
+}
+
 // prAttributionEvidence decides whether PR metadata is consistent with "this
 // task opened it". PURE — it takes the already-fetched metadata, so the rules
 // are testable without a network or a gh binary.
@@ -14718,7 +14725,9 @@ const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 //      known — contributor-agent.sh defaults HIVE_CONTRIBUTOR_USERNAME to the
 //      literal "unknown", which is not a login and must not be compared as one.
 //
-// Anything else is `confirmed`. UNKNOWN is reserved for "we could not look",
+// Anything else is `confirmed`, except that a fix-pr task told not to open a new
+// pull request (see fixTaskMayOpenPR) is refuted for every PR but its target
+// (#27950). UNKNOWN is reserved for "we could not look",
 // and the caller treats it as weaker than the agent's explicit sentinel rather
 // than as a refutation — a lookup failure must not start discarding real PRs.
 //
@@ -14809,6 +14818,15 @@ function prAttributionEvidence(meta, opts) {
     return {
       status: PR_ATTRIBUTION_REFUTED,
       reason: `authored by ${author}, not ${knownLogin}`,
+    };
+  }
+
+  // Another session of this login can open a pull request while this task
+  // runs. A fix-pr task told not to open one did not open it.
+  if (o.task && o.task.kind === FIX_PR_KIND && !fixTaskMayOpenPR(o.task)) {
+    return {
+      status: PR_ATTRIBUTION_REFUTED,
+      reason: 'this fix-pr task pushes to its own pull request and was told not to open a new one',
     };
   }
 
