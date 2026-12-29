@@ -1,1 +1,0 @@
-- A pull request red on several checks that share one `[shared-ci]` tracking issue now waits on that issue and names it, instead of being sent to a fix lane because the issue is titled after only one of the checks ([#27711](https://github.com/hivecommons/hive/issues/27711)).
