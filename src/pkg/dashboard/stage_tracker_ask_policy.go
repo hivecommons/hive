@@ -226,7 +226,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 				// The row said a person was owed; say what the hive is doing.
 				it.Simple.Why, it.Simple.WhyFull = o.Line(), ""
 			}
-		} else if (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait || asked && o.State == askpolicy.StateHeld && !stageTrackerPersonHeld(*it)) && stageTrackerStillParked(*it) {
+		} else if (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait || asked && o.State == askpolicy.StateHeld && !stageTrackerPersonHeld(*it)) && stageTrackerStillParked(*it) && !stageTrackerParkIsHandOff(*it) {
 			// The rule says nobody is asked, and the item is still parked on
 			// GitHub: no lane touches it until a person lifts the park. The
 			// row may stop asking only when the park is lifted, so it keeps
@@ -314,17 +314,17 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	row := it.Simple
 	f := askpolicy.Facts{}
 	f.Finished = it.Stage >= stageTrackerHumanGateTerminal || slices.Contains(it.Modifiers, "merged")
-	stuckLabel, parkLabel := false, false
+	gateRecord, parkLabel := false, false
 	for _, label := range it.Labels {
-		if strings.EqualFold(strings.TrimSpace(label), askpolicy.LabelStuck) {
-			stuckLabel = true
+		if name := strings.TrimSpace(label); strings.EqualFold(name, askpolicy.LabelStuck) || strings.EqualFold(name, askpolicy.LabelAdjudicating) {
+			gateRecord = true
 		}
 		if askpolicy.IsParkLabel(label) {
 			parkLabel = true
 		}
 	}
-	// A person's hold. A park label the hive wrote as its stuck record is not
-	// one: the stuck label beside it says whose it is.
+	// A person's hold. A park label the hive wrote beside its stuck or
+	// hand-off record is not one: the record says whose it is.
 	f.Held = stageTrackerOnHold(it) || it.Hold != nil || (row != nil && row.Marker == simpleMarkerHold)
 	if it.workerFinding != "" || it.hiveFixStalled != "" {
 		f.WorkerFailed = true
@@ -372,7 +372,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 			f.BlockedOn = "something its block does not name"
 		}
 		f.HasOpenPR = row != nil && row.PR != 0
-		if parkLabel && !stuckLabel && !f.TriagePending && !(f.ChoiceOwed && (f.Options > 0 || f.Recommendation)) && f.OwnerOnlyStep == "" && f.OwnerQuestion == "" {
+		if parkLabel && !gateRecord && !f.TriagePending && !(f.ChoiceOwed && (f.Options > 0 || f.Recommendation)) && f.OwnerOnlyStep == "" && f.OwnerQuestion == "" {
 			// A park label left on an issue the rule does not ask about is
 			// somebody's own mark: it reads as their hold until it is lifted.
 			f.Held = true
@@ -469,7 +469,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 			f = askpolicy.ApplyReason(f, reason)
 		}
 	}
-	if stuckLabel && parkLabel {
+	if gateRecord && parkLabel {
 		f.Held = stageTrackerOnHold(it) || it.Hold != nil
 	}
 	if f.BaseRed {
@@ -505,11 +505,18 @@ func stageTrackerBaseRedFixRef(it StageTrackerItem) string {
 
 // stageTrackerAskTried is what the hive already did about the row, as far as
 // the row carries it: a spent stall budget, a fix lane that gave up, or the
-// stuck record on GitHub mean every step is spent.
+// stuck record on GitHub mean every step is spent. The hand-off record means
+// every step but the adjudicator's, which has not ruled yet.
 func stageTrackerAskTried(it StageTrackerItem) askpolicy.Tried {
-	stuckLabel := slices.ContainsFunc(it.Labels, func(label string) bool {
-		return strings.EqualFold(strings.TrimSpace(label), askpolicy.LabelStuck)
-	})
+	wears := func(want string) bool {
+		return slices.ContainsFunc(it.Labels, func(label string) bool {
+			return strings.EqualFold(strings.TrimSpace(label), want)
+		})
+	}
+	stuckLabel := wears(askpolicy.LabelStuck)
+	if !stuckLabel && wears(askpolicy.LabelAdjudicating) {
+		return askpolicy.StepsSpent()
+	}
 	spent := stuckLabel || it.hiveFixStalled != "" || (it.StallBudget > 0 && it.StallCycles >= it.StallBudget)
 	if !spent {
 		return nil
@@ -697,6 +704,17 @@ func stageTrackerStillParked(it StageTrackerItem) bool {
 		return true
 	}
 	return slices.ContainsFunc(it.Labels, askpolicy.IsParkLabel)
+}
+
+// stageTrackerParkIsHandOff reports a park that is only the gate's hand-off to
+// the adjudicator: the ruling lifts it, so nobody is asked to.
+func stageTrackerParkIsHandOff(it StageTrackerItem) bool {
+	handedOff := slices.ContainsFunc(it.Labels, func(label string) bool {
+		return strings.EqualFold(strings.TrimSpace(label), askpolicy.LabelAdjudicating)
+	})
+	return handedOff && !slices.ContainsFunc(it.Labels, func(label string) bool {
+		return askpolicy.IsParkLabel(label) && !strings.EqualFold(strings.TrimSpace(label), askpolicy.LabelNeedsHuman)
+	})
 }
 
 // stageTrackerPersonHeld reports a hold somebody put on the item, as opposed to

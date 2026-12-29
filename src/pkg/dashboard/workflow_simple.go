@@ -30,10 +30,17 @@ const (
 	simpleHeldReview = "In Review: CI on this head has finished green, or its new head is waiting for the review"
 	simpleHeldFork   = "The branch is an outside contributor's fork, or a fork nobody here may push to: the hive's adoption carries it, not a worker's push"
 
+	simpleHeldReviewRunning = "In Review: a reviewer asked for changes and others are still reading this head. It is offered when they have answered, or 10 minutes after the last answer"
+
 	// simpleUnmovedReason is the reason the loop guard sends an item to Needs
 	// decision with.
 	simpleUnmovedReason = "workers could not move this"
 )
+
+// simpleReviewSettleWait is how long a head whose reviewers have not all
+// answered waits after the newest answer. A reviewer that never answers delays
+// the fix by this much and no more.
+const simpleReviewSettleWait = 10 * time.Minute
 
 // simpleReworkStages are the stages the simple workflow reads as "PR in
 // progress": the pull request waits for somebody's push.
@@ -129,6 +136,9 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 			return held(simpleHeldReview)
 		}
 	}
+	if parkedFix == "" && simpleReviewStillRunning(it, simpleLaneNow(claims)) {
+		return held(simpleHeldReviewRunning)
+	}
 	// Red only because its base is: no worker can fix it, and nobody is asked
 	// (workflow_simple_base_red.go).
 	if wait := s.simpleBaseRedWaitFor(it, claims, time.Now()); wait != "" {
@@ -167,6 +177,21 @@ func simpleNeedsFix(it StageTrackerItem) bool {
 		d = stageTrackerReworkDefects(it)
 	}
 	return d.any()
+}
+
+// simpleReviewStillRunning reports a pull request in review whose only defect is
+// a change request, while other reviewers have not answered on the same head. A
+// fix now would miss their findings, and its push would start the review again.
+// A conflict or a red check does not wait for the review.
+func simpleReviewStillRunning(it StageTrackerItem, now time.Time) bool {
+	a := it.ReviewActivity
+	if it.Stage != trackerNumberReviewPending || a == nil || !strings.EqualFold(a.State, "changes_requested") ||
+		it.Head == "" || !strings.EqualFold(a.Head, it.Head) || a.PerspectivesDone >= a.PerspectivesTotal ||
+		a.Since == nil || now.Sub(*a.Since) >= simpleReviewSettleWait {
+		return false
+	}
+	it.ReviewActivity = nil // it is a copy
+	return !simpleNeedsFix(it)
 }
 
 // simpleRedOnHead reports a defect observed on the row's current head itself: a

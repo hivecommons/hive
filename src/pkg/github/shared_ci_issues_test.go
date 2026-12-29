@@ -622,6 +622,58 @@ func TestSweepSharedCIIssuesRemembersOwnedTrackers(t *testing.T) {
 	}
 }
 
+// Checks failing on the same pull requests share one tracker, titled after one
+// of them. That tracker covers the checks folded into it as well, or a pull
+// request red on both is held on nothing and sent to a fix lane
+// (hivecommons/hive#27711).
+func TestSweepSharedCIIssuesHoldsFoldedChecksOnTheOneTracker(t *testing.T) {
+	red := func(number int, validateError string) PullRequest {
+		pr := zizmorPR(number, false)
+		pr.FailingChecks = []string{"zizmor", "validate"}
+		pr.CIFailureAnnotations += "\nvalidate: " + validateError
+		return pr
+	}
+	both := func(number int) PullRequest { return red(number, "manifest is invalid") }
+	otherError := red(643, "schema download was refused")
+	unlisted := both(700)
+	unlisted.FailingChecks = []string{"validate"}
+	snap := &ActionableResult{}
+	snap.PRs.Items = []PullRequest{both(594), both(637), both(642), otherError}
+	body := RenderSharedCIIssueBody(SharedCICluster{Repo: "acme/widget", Check: "zizmor", PRs: []int{594, 637, 642, 643}})
+	// Fails validate like the others, but the tracker does not list it yet.
+	snap.PRs.Items = append(snap.PRs.Items, unlisted)
+
+	s := &sharedCIIssueServer{open: []map[string]any{{
+		"number": 77, "title": "[shared-ci] zizmor failing across acme/widget",
+		"body": body, "user": map[string]any{"login": "hive-bot"},
+	}}}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	if _, err := c.SweepSharedCIIssues(context.Background(), snap, SharedCIIssueOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.created) != 0 {
+		t.Fatalf("validate must be folded into #77, filed %+v", s.created)
+	}
+
+	ownCheck := both(594)
+	ownCheck.FailingChecks = append(ownCheck.FailingChecks, "lint")
+	for name, tc := range map[string]struct {
+		pr   PullRequest
+		want int
+	}{
+		"listed, red on both checks":  {both(594), 77},
+		"has a red check of its own":  {ownCheck, 0},
+		"different error in validate": {otherError, 0},
+		"not listed on the tracker":   {unlisted, 0},
+	} {
+		if got := c.sharedCIOwnedTrackerForPR(&tc.pr); got != tc.want {
+			t.Errorf("%s: held on #%d, want #%d", name, got, tc.want)
+		}
+	}
+}
+
 // hivecommons/hive#27773: the rerun sweep re-runs every PR the tracker body
 // lists, so a cluster wider than the old 30-PR cap left the rest waiting
 // forever. The body now lists every waiting PR up to a bound that still fits

@@ -137,6 +137,9 @@ func TestUpdateTopic_DebounceLatestWins(t *testing.T) {
 
 func TestConsumeSSE_IdleWatchdogReconnects(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A busy CI runner answers late. Deliberate delay, longer than the
+		// 50ms idle timeout this test once used.
+		<-time.After(100 * time.Millisecond)
 		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
@@ -144,7 +147,7 @@ func TestConsumeSSE_IdleWatchdogReconnects(t *testing.T) {
 	defer ts.Close()
 
 	s := NewService(&recordingBackend{}, Config{DashboardURL: ts.URL}, discardLogger())
-	s.sseIdleTimeout = 50 * time.Millisecond
+	s.sseIdleTimeout = time.Second
 
 	done := make(chan error, 1)
 	var connected bool
