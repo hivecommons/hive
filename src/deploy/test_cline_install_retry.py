@@ -27,6 +27,7 @@ import unittest
 SRC = Path(__file__).resolve().parents[1]
 LOCKFILE = SRC / "deploy" / "cline" / "package-lock.json"
 DOCKERFILES = ("Dockerfile", "Dockerfile.contributor")
+CACHE_CLEAN = "npm cache clean --force"
 MOCKS = r'''
 count=0
 npm() {
@@ -84,8 +85,14 @@ class ClineInstallRetryTest(unittest.TestCase):
                     result, calls = self.run_install(dockerfile, failures)
                     self.assertEqual(result.returncode, 42 if failures == 4 else 0,
                                      result.stderr)
-                    installs = [call for call in calls if call.startswith("npm ")]
+                    installs = [call for call in calls
+                                if call.startswith("npm ") and call != CACHE_CLEAN]
                     self.assertEqual(len(installs), min(failures + 1, 4))
+                    # hivecommons/hive#26172: the contributor image drops the
+                    # download cache in the layer that filled it.
+                    if dockerfile == "Dockerfile.contributor":
+                        self.assertEqual(calls.count(CACHE_CLEAN),
+                                         0 if failures == 4 else 1)
                     for install in installs:
                         self.assertEqual(install.split(), [
                             "npm", "ci", "--ignore-scripts", "--no-fund",

@@ -14,6 +14,44 @@ const handedBackRetention = 90 * 24 * time.Hour
 type HandedBack struct {
 	Holder string    `json:"holder"`
 	At     time.Time `json:"at"`
+	// Drafts are the person's idle draft pull requests on the issue when the
+	// claim ended, and Idle how long they had to be idle
+	// (governor.claims.idle_draft_release_s).
+	Drafts []int         `json:"drafts,omitempty"`
+	Idle   time.Duration `json:"idle,omitempty"`
+}
+
+// NoteIdleDrafts adds to the remembered end of a person's claim the idle drafts
+// it was ended for.
+func (l *Ledger) NoteIdleDrafts(c Claim, drafts []int, idle time.Duration) {
+	if l == nil || len(drafts) == 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	h, ok := l.handedBack[c.Key()]
+	if !ok || !strings.EqualFold(h.Holder, c.Holder) {
+		return
+	}
+	h.Drafts, h.Idle = append([]int(nil), drafts...), idle
+	l.handedBack[c.Key()] = h
+	_ = l.saveLocked()
+}
+
+// IdleDraftRelease is the last person's claim on repo#issue that ended for an
+// idle draft. ok is false when none did, or when a person holds the issue now.
+func (l *Ledger) IdleDraftRelease(repo string, issue int) (h HandedBack, ok bool) {
+	if l == nil {
+		return HandedBack{}, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	key := Key(strings.TrimSpace(repo), issue)
+	if c, held := l.claims[key]; held && c.Kind == KindHuman && !c.Expired(l.now()) {
+		return HandedBack{}, false
+	}
+	h, ok = l.handedBack[key]
+	return h, ok && len(h.Drafts) > 0
 }
 
 // NoteHandedBack records that the person's claim c was ended by hand. The issue
