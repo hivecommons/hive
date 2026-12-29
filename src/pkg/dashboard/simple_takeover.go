@@ -9,6 +9,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -21,9 +22,8 @@ import (
 //
 //   - A branch workers may push to goes back on offer with its turn count at
 //     zero, other logins first, each told what the earlier ones reported.
-//   - A fork no worker may push to goes to the adoption engine, which opens the
-//     hive's own pull request on the author's commits and marks this one
-//     superseded, under its own guards.
+//   - A fork no worker may push to is superseded, by the hive or by another
+//     worker (fork_carrier.go).
 //
 // hub.pr_takeover_limit rounds follow at once. After that each round waits
 // longer than the last (prRetryPause), and it never ends in an ask: every turn
@@ -42,7 +42,9 @@ const (
 	takeoverWorkers
 	// takeoverFork: the hive opens its own pull request on the fork's commits.
 	takeoverFork
-	// takeoverRunning: that was asked for and the engine has not finished.
+	// takeoverReroute: another worker carries the fork on under its own login.
+	takeoverReroute
+	// takeoverRunning: that was asked for and has not finished.
 	takeoverRunning
 	// takeoverPaused: the head is offered again when its pause is over.
 	takeoverPaused
@@ -54,6 +56,8 @@ const (
 	simpleHeldTakeover = "The hive hands it to another worker, or takes it over itself, on its next sweep"
 	// simpleHeldRetry is why it is not offered between two rounds.
 	simpleHeldRetry = "Workers could not move this; it is offered to them again after a pause"
+	// simpleHeldFreshRun: the author's next push runs CI again.
+	simpleHeldFreshRun = "Its author is online: their next push runs CI again"
 	// autoActionKindTakeover is the audit kind of a takeover.
 	autoActionKindTakeover = "takeover"
 )
@@ -119,9 +123,12 @@ func (s *Server) simpleTakeoverComing(it StageTrackerItem, claims *clankerLaneCl
 			(adopted || by == stagelabels.AdoptForcedByAbandoned) && simpleLaneNow(claims).Before(rec.WorkerTakeover.At.Add(s.simpleTakeoverWait())) {
 			return takeoverRunning, time.Time{}
 		}
+		if rec.Rerouted(it.Head) != "" && (simpleLaneNow(claims).Before(rec.WorkerTakeover.At.Add(s.reroutePickupTimeout())) || !s.simpleReworkUnheld(it, simpleLaneNow(claims))) {
+			return takeoverRunning, time.Time{}
+		}
 	}
 	report, standing := s.standingNoWork(claims, repo, it.Number, it.Head)
-	how := s.simpleTakeoverFor(it, repo, report, standing)
+	how := s.simpleTakeoverFor(it, report, standing)
 	if how == takeoverNone || used < limit {
 		return how, time.Time{}
 	}
@@ -141,8 +148,12 @@ func (s *Server) simpleTakeoverComing(it StageTrackerItem, claims *clankerLaneCl
 
 // simpleTakeoverFor is who can go on with a head under report, or under spent
 // turns when no report stands.
-func (s *Server) simpleTakeoverFor(it StageTrackerItem, repo string, report clankerLaneNoWork, standing bool) simpleTakeover {
+func (s *Server) simpleTakeoverFor(it StageTrackerItem, report clankerLaneNoWork, standing bool) simpleTakeover {
 	switch {
+	case it.FromFork && s.rerunRefusedOnHead(it):
+		// Superseding it is the fresh run it needs.
+		how, _ := s.forkStepFor(it, time.Now())
+		return how
 	case !standing:
 		if s.simpleHeadTurnsSpent(it) {
 			return takeoverWorkers
@@ -150,10 +161,9 @@ func (s *Server) simpleTakeoverFor(it StageTrackerItem, repo string, report clan
 	case report.Outcome == clankerLaneOutcomeUnmoved:
 		return takeoverWorkers
 	case report.Outcome == clankerLaneOutcomeNoWorkNeeded:
-		// "Nothing I can change" answers a person's instruction, a re-run
-		// GitHub refuses the hive is that person's to start, and a note that
-		// asks something is a question.
-		if req, stands := s.standingDirection(it); stands && !req.Delegated || s.ciRerunRefused(it, repo) || workerNoteAsks(report.Reason) {
+		// "Nothing I can change" answers a person's instruction, and a note
+		// that asks something is a question.
+		if req, stands := s.standingDirection(it); stands && !req.Delegated || workerNoteAsks(report.Reason) {
 			return takeoverNone
 		}
 		return takeoverWorkers
@@ -161,10 +171,8 @@ func (s *Server) simpleTakeoverFor(it StageTrackerItem, repo string, report clan
 		if !it.FromFork {
 			return takeoverWorkers // another login may push to this branch
 		}
-		if s.stageAdoptionEnabled() && s.stageTrackerMaintainerPolicy() == config.AdoptionMaintainerPolicyAdopt && forkRehomeSupersedeInReach(it, false) &&
-			s.autoActionWriteAllowed(repo, delegatedecision.Input{Number: it.Number, Author: it.Author, HiveAuthored: it.hiveAuthored, Labels: it.Labels}) {
-			return takeoverFork
-		}
+		how, _ := s.forkStepFor(it, time.Now())
+		return how
 	}
 	// "Already done elsewhere" asks whether to close it, and "blocked" waits
 	// for something another worker cannot bring about either.
@@ -176,17 +184,40 @@ func (s *Server) simpleTakeoverFor(it StageTrackerItem, repo string, report clan
 func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec clankerLaneNoWork, how simpleTakeover, store *stagelabels.Store, now time.Time) bool {
 	repo := s.canonicalLaneRepo(it.Repo)
 	key := stagelabels.Key(repo, it.Number)
-	switch how {
-	case takeoverWorkers:
-	case takeoverFork:
+	what := "offer it to another worker"
+	if how == takeoverFork || how == takeoverReroute {
 		if _, paused := s.repoWritesPaused(repo); paused || s.deps.GHClient == nil {
 			return false
 		}
-		if err := s.requestForkTakeover(ctx, repo, it.Number); err != nil {
-			s.logger.Warn("simple workflow: takeover of a fork no worker may push to not requested; the next sweep tries again", "repo", repo, "number", it.Number, "error", err)
+		if how == takeoverFork {
+			workflow, err := s.pullChangesWorkflows(ctx, repo, it.Number)
+			if err != nil {
+				s.logger.Warn("simple workflow: the files of a fork were not read; the next sweep tries again", "repo", repo, "number", it.Number, "error", err)
+				return false
+			}
+			if workflow {
+				// GitHub refuses the hive this push. Kept on the record, so the
+				// row knows it too.
+				store.NoteAdoptDiffFence(key, prstage.ContributorLaneReasonWorkflowPath)
+			}
+		}
+		to := ""
+		if how, to = s.forkStepFor(it, now); how == takeoverNone {
 			return false
 		}
-	default:
+		var err error
+		if how == takeoverFork {
+			what = "open its own pull request on the author's commits"
+			err = s.requestForkTakeover(ctx, repo, it, store, now)
+		} else {
+			what = "hand it to " + to + ", who pushes the fix or opens a pull request that supersedes this one"
+			err = s.handForkOn(ctx, repo, it, to, now)
+		}
+		if err != nil {
+			s.logger.Warn("simple workflow: a fork no worker may push to was not carried on; the next sweep tries again", "repo", repo, "number", it.Number, "what", what, "error", err)
+			return false
+		}
+	} else if how != takeoverWorkers {
 		return false
 	}
 	count, ok := store.NoteWorkerTakeover(key, it.Head, s.personDecidedAt(repo, it.Number), now)
@@ -194,15 +225,7 @@ func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec cl
 		return false
 	}
 	store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
-	what := "offer it to another worker"
-	if how == takeoverFork {
-		what = "open its own pull request on the author's commits"
-		// The report stays: it is the question if the takeover opens nothing.
-		store.NoteAdoptionForced(key, stagelabels.AdoptForcedByAbandoned, now)
-		if s.deps.SweepNudge != nil {
-			s.deps.SweepNudge(repo, it.Number)
-		}
-	} else {
+	if how == takeoverWorkers {
 		s.clankerLaneClaims().takeOverNoWork(repo, it.Number, rec)
 	}
 	if err := s.operatorActions().Record(repo, it.Number, OperatorAction{
@@ -233,17 +256,6 @@ func (st *clankerLaneClaimStore) takeOverNoWork(repo string, number int, rec cla
 		st.noWork[key] = clankerLaneNoWork{HeadSHA: cur.HeadSHA, At: cur.At, Outcome: clankerLaneOutcomeNotWritable,
 			Holder: logins[len(logins)-1], EarlierCannotPush: logins[:len(logins)-1], TakenOver: true}
 	})
-}
-
-// requestForkTakeover puts the adoption request on repo#number that Adopt now
-// puts on, so the stage pass takes the head up whatever stage it is at.
-func (s *Server) requestForkTakeover(ctx context.Context, repo string, number int) error {
-	gh := s.deps.GHClient
-	// The gate was asked in simpleTakeoverComing (autoActionWriteAllowed).
-	if err := gh.EnsureIssueLabel(ctx, repo, delegatedecision.LabelAdoptSupersede, adoptRequestLabelColor, adoptRequestLabelDesc); err != nil {
-		return err
-	}
-	return gh.AddLabels(ctx, repo, number, []string{delegatedecision.LabelAdoptSupersede}) // writeback:gated by autoActionWriteAllowed, before a takeover is chosen
 }
 
 // simpleParkTakeover is how the hive goes on with a pull request it parked on

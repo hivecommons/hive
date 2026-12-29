@@ -21,6 +21,9 @@ const (
 	fixAttemptAction = "Worked on a fix"
 	// fixAttemptNotesMax is how many earlier reports the next worker is given.
 	fixAttemptNotesMax = 3
+	// fixAttemptNotTaken ends the turn of a worker that was handed a fork and
+	// did not pick it up.
+	fixAttemptNotTaken = "not_taken"
 	// fixAttemptSettle is how long an ended claim may still be followed by its
 	// report before the turn counts as one that left nothing.
 	fixAttemptSettle = 2 * time.Minute
@@ -71,7 +74,10 @@ func (s *Server) settleFixAttempts(items []StageTrackerItem, store *stagelabels.
 		if stageTrackerHumanGateOnHead(it.CIActivity, it.Head) {
 			ci = *it.CIActivity
 		}
-		unheld := s.simpleReworkUnheld(it, now)
+		unheld, settle := s.simpleReworkUnheld(it, now), fixAttemptSettle
+		if rec.Rerouted(it.Head) != "" {
+			settle = max(settle, s.reroutePickupTimeout()) // it may wait in that worker's queue
+		}
 		store.EditFixAttempts(key, func(l []stagelabels.FixAttempt) []stagelabels.FixAttempt {
 			for i := range l {
 				a := &l[i]
@@ -79,13 +85,15 @@ func (s *Server) settleFixAttempts(items []StageTrackerItem, store *stagelabels.
 					a.Outcome, a.Pushed, a.EndedAt = stagelabels.FixAttemptPushed, it.Head, now
 				}
 				switch {
-				case a.Outcome == "" && unheld && now.Sub(a.At) >= fixAttemptSettle:
+				case a.Outcome == "" && unheld && now.Sub(a.At) >= settle:
 					a.Outcome, a.EndedAt = stagelabels.FixAttemptNoCommit, now
 				case a.Outcome != stagelabels.FixAttemptPushed:
 				case a.Pushed != it.Head:
 					a.Outcome = stagelabels.FixAttemptReplaced
 				case stageTrackerActivityRed(ci):
-					a.Outcome, a.Note = stagelabels.FixAttemptRed, strings.Join(stageTrackerRedChecks(ci), ", ")
+					// The note reaches the next worker's title, and a check is named by
+					// whoever wrote its workflow.
+					a.Outcome, a.EndedAt, a.Note = stagelabels.FixAttemptRed, now, workerFindingText(strings.Join(stageTrackerRedChecks(ci), ", "))
 				case stageTrackerCIKnownGreen(&ci):
 					a.Outcome = stagelabels.FixAttemptFixed
 				}
@@ -117,6 +125,8 @@ func fixAttemptWords(a stagelabels.FixAttempt) string {
 		return "pushed, still red"
 	case stagelabels.FixAttemptFixed:
 		return "pushed, and its checks passed"
+	case fixAttemptNotTaken:
+		return "was handed it and did not pick it up"
 	case clankerLaneOutcomeNoWorkNeeded:
 		return with("nothing to change")
 	case clankerLaneOutcomeNotWritable:
@@ -225,6 +235,9 @@ func (s *Server) itemAttemptsFor(repo string, number int) []itemAttempt {
 // takeoverTitle puts what the last workers reported before the title every
 // worker is shown, so the next one does not repeat the same dead end.
 func (s *Server) takeoverTitle(it StageTrackerItem, title string) string {
+	if _, on := s.prTakeoverLimit(); on && s.freshRunOwed(it) {
+		title = "CI only needs to run again and the hive may not start it: merge the base branch in and push, or push an empty commit. " + title
+	}
 	var notes []string
 	for _, a := range slices.Backward(s.failingAttempts(it.Repo, it.Number)) {
 		if a.Note != "" && len(notes) < fixAttemptNotesMax && !slices.Contains(notes, fixAttemptWords(a)) {

@@ -540,10 +540,11 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		if stageTrackerOnHold(*it) || it.Mirrored {
 			continue
 		}
-		it.rerunRefused = s.rerunRefusedOnHead(*it)
 		var v authorOwnedLaneVerdict
 		if it.Kind == "pr" {
 			v = s.simpleReworkLaneVerdict(*it, claims)
+			_, retries := s.prTakeoverLimit()
+			it.rerunRefused = s.rerunRefusedOnHead(*it) && (!retries || v.skip || v.withheldReason == withheldReasonRerunRefused)
 			// On offer for its mechanical job, or a worker has it: the row is
 			// work in progress and its question waits behind the job.
 			// A person-only park is offered its conflict as before and keeps

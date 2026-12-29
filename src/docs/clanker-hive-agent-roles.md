@@ -985,11 +985,11 @@ A change takes effect on the next lane build (an issue lane is rebuilt at most
 every 5 seconds) and the next stage-tracker rebuild; no restart is needed.
 
 The hive's own agents are kicked with the same order: priority items lead its
-issue list. The merge train reads the mark too: among the ready pull requests
-waiting on a base, a priority item leads an ordinary one
-(`mergeTrainPriorityClass`, see `hive-merge.md`); the train has no
-`ordinary_after` guard. Not covered yet: the hive fixer's kick order and the
-branch-update order do not read the mark (hivecommons/hive#26234).
+issue list. Merging reads the mark too: among the ready pull requests waiting
+on a base, a starred or high-priority one leads, and an end user's comes before
+an ordinary one of the same standing (see "Merge order" in `hive-merge.md`);
+there is no `ordinary_after` guard there. Not covered yet: the hive fixer's
+kick order does not read the mark (hivecommons/hive#26234).
 
 ## The claim contract
 
@@ -2025,7 +2025,10 @@ A relay that is still handed nothing is told why: the `filtered` counts of its
 `rework_author_first`, `rework_other_author`, `rework_cooldown`,
 `rework_resident_fixer`, `rework_handouts_spent`, `rework_operator_hold`, `rework_repo_out_of_scope`,
 `rework_disabled_repo`, `rework_no_stage_record`, `rework_no_longer_offered`,
-`rework_not_checked_yet` and `rework_queued_cannot_push` beside the issue
+`rework_not_checked_yet`, `rework_only_trust_gate` (the recorded reason waits
+for a person to trust who is behind the pull request — its author, or for
+`untrusted-merger` whoever queued its merge — and the head shows nothing to
+fix) and `rework_queued_cannot_push` beside the issue
 filters, and a queue with no issue but with filtered rework answers
 `no_matching_work`, not `queue_empty`. The REST poll's default already
 leaves the relay's sources to the relay wherever the worker's turn runs

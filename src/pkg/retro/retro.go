@@ -567,16 +567,16 @@ const AdvisorOutcomeRateLimited = "rate-limited"
 // except rate-limited ones, which are counted and excluded; kicks in more than
 // one arm make the bead mixed.
 func ApplyAdvisorDecisions(r *RetroRecord, reader AdvisorDecisionReader) {
-	applyAdvisorDecisionRefs(r, reader, r.IssueRef, r.PRRef)
+	applyAdvisorDecisionRefs(r, reader, "", r.IssueRef, r.PRRef)
 }
 
 // applyAdvisorDecisionRefs is ApplyAdvisorDecisions over an explicit set of
 // the bead's refs: its issue and its PR, since a kick may prime either.
-func applyAdvisorDecisionRefs(r *RetroRecord, reader AdvisorDecisionReader, refs ...string) {
+func applyAdvisorDecisionRefs(r *RetroRecord, reader AdvisorDecisionReader, agent string, refs ...string) {
 	r.AdvisorArm = AdvisorArmNone
 	r.AdvisorDecisions, r.AdvisorDelivered, r.AdvisorHeldOut, r.AdvisorRateLimited = 0, 0, 0, 0
 	arms := map[string]bool{}
-	for _, d := range advisorDecisionsFor(reader, refs) {
+	for _, d := range advisorDecisionsFor(reader, agent, refs) {
 		r.AdvisorDecisions++
 		switch d.Outcome {
 		case AdvisorOutcomeRateLimited:

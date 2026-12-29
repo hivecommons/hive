@@ -99,6 +99,9 @@ const (
 	// filterReworkQueuedCannotPush: fixes waiting in the fix queue that this
 	// relay may not take.
 	filterReworkQueuedCannotPush = "rework_queued_cannot_push"
+	// filterReworkOnlyTrustGate: the recorded reason waits for a person to
+	// trust the author and the head shows no defect.
+	filterReworkOnlyTrustGate = "rework_only_trust_gate"
 )
 
 const (
@@ -375,6 +378,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		}
 		// A parked row's recorded reason is the person's question, never the
 		// worker's job.
+		gated := fixReasonIsTrustGate(rec.Reason)
 		switch {
 		case row.FinishDraft:
 			item.Cause, item.Summary = fixqueue.Cause{Signature: finishDraftReason}, finishDraftAsk
@@ -382,10 +386,13 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			item.Cause.Check, item.Summary = "", rebaseOnlyAsk
 		case row.CIOnly:
 			item.Cause.Check, item.Summary = "", ciOnlyAsk
-		case row.reworkAsk != "" && laneReworkReasonIsWait(rec.Reason):
+		case row.reworkAsk != "" && (gated || laneReworkReasonIsWait(rec.Reason)):
 			// The record still says what the PR waited for; the row knows
 			// the defect it is offered for.
 			item.Cause.Check, item.Summary = "", row.reworkAsk
+		case gated:
+			filtered[filterReworkOnlyTrustGate]++
+			continue
 		}
 		if _, cached := h.fixCachedPushAccess(login, repo, row.Number); !cached && h.fixPushAccessHook == nil {
 			if accessReads >= laneReworkMaxAccessReads {

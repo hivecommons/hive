@@ -76,10 +76,6 @@ type StageTrackerOutcome struct {
 	// (they are missing, stale or another head's): the chevron reads
 	// "checking" and the row offers no approval.
 	Checking bool `json:"checking,omitempty"`
-	// Unproven is true on a row that asks ahead of readiness (a security
-	// flag, a trust hold) while the checks on the current head are not known
-	// to be green: the row asks, and its chevron never reads "passed".
-	Unproven bool `json:"unproven,omitempty"`
 	// RunApproval is true when approving allows a workflow run only.
 	RunApproval bool `json:"run_approval,omitempty"`
 	// Temporary marks the request for a re-review while a person’s review stands.
@@ -240,7 +236,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			// be green. An ask the rule itself makes ahead of readiness (a
 			// security flag, a trust hold) stays, without the word "passed".
 			stageTrackerWithholdPassed(it.Simple, ci, stageTrackerHeadCI(resp.Items, prs, key, *it), o.Asks())
-			it.Simple.Outcome.Checking, it.Simple.Outcome.Unproven = ci == askpolicy.CIUnknown, o.Asks()
+			it.Simple.Outcome.Checking = ci == askpolicy.CIUnknown
 			if !o.Asks() {
 				// The row said a person was owed; say what the hive is doing.
 				it.Simple.Why, it.Simple.WhyFull = o.Line(), ""
@@ -261,9 +257,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			// never a reason to press a button it does not have.
 			unready := stageTrackerUnansweredAsk(*it)
 			outcomes[i] = &unready
-			it.Simple.Outcome = &StageTrackerOutcome{State: string(unready.State), Line: unready.Line(), Unproven: true}
-		} else if o.Asks() && it.Simple.Fact != simpleFactPassed {
-			it.Simple.Outcome.Unproven = true
+			it.Simple.Outcome = &StageTrackerOutcome{State: string(unready.State), Line: unready.Line()}
 		}
 		kind := askpolicy.KindIssue
 		if it.Kind == "pr" || it.Simple.PR != 0 {
@@ -325,16 +319,12 @@ func stageTrackerSetRowFromOutcome(row *StageTrackerSimple, o askpolicy.Outcome)
 			row.Why, row.WhyFull = o.Ask.Reason, o.Ask.Reason
 		}
 		if o.Ask.Review && row.NeedsDecision && row.Stage == simpleStageReview {
-			// The review's verdict asks: the row says its question, whole,
-			// and never that the review passed.
+			// The review's verdict asks: the row says its question, whole.
 			row.Why, row.WhyFull = o.Ask.Reason, ""
-			if row.Fact == simpleFactPassed {
-				row.Fact = ""
-			}
 			if o.Ask.Kind == askpolicy.AskPRSecurity {
 				// A security sign-off is the owner's, whoever the question
 				// names.
-				row.Security, row.WaitsFor = true, ""
+				row.WaitsFor = ""
 			}
 		}
 		return

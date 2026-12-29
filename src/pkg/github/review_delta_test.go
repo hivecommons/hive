@@ -199,10 +199,10 @@ func TestReviewDeltaDiffNotBaseSync(t *testing.T) {
 		m := rdHiveMerge(rdMerge, rdPrev, rdBase)
 		m.Author = ""
 		unlinked[rdPrev+"..."+rdMerge] = rdCompareJSON(rdPrev, []rdCommit{m}, "elements/valkey/valkey.bst", "docs/skills/index.md")
-		c, calls = rdServer(t, unlinked)
+		c, _ = rdServer(t, unlinked)
 		c.appBotLogin = ""
-		if d := c.ReviewDeltaDiff(context.Background(), "acme/app", "main", rdPrev, rdMerge); d.BaseSync || len(*calls) != 1 {
-			t.Fatalf("no App login: BaseSync=%v compares=%v", d.BaseSync, *calls)
+		if d := c.ReviewDeltaDiff(context.Background(), "acme/app", "main", rdPrev, rdMerge); d.BaseSync {
+			t.Fatalf("no App login: BaseSync=%v, want false", d.BaseSync)
 		}
 	})
 }

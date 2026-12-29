@@ -284,7 +284,7 @@ func (s *Server) liftSettledSimplePark(ctx context.Context, it StageTrackerItem,
 		why = "a person asked for changes on this head"
 	default:
 		// The hive goes on with this head itself (simple_takeover.go).
-		if takeover = s.simpleParkTakeover(it, rec, now); takeover != takeoverWorkers && takeover != takeoverFork && takeover != takeoverPaused {
+		if takeover = s.simpleParkTakeover(it, rec, now); takeover != takeoverWorkers && takeover != takeoverFork && takeover != takeoverReroute && takeover != takeoverPaused {
 			return false
 		}
 		why = "the hive takes it over"

@@ -40,6 +40,7 @@ func TestBasePreparationSnapshotCopiesTicketsWithoutMutatingLifecycle(t *testing
 	key := preparationKey("acme", "widget", "main")
 	if err := store.change(key, func(st *basePreparation) error {
 		st.Owner = preparationCandidate{Number: 7, Head: "admitted", Since: now.Add(-24 * time.Hour)}
+		st.Parallel = []preparationCandidate{{Number: 9, Head: "beside", Since: now}}
 		st.Waiting = []preparationCandidate{{Number: 8, Head: "waiting", Since: now}}
 		return nil
 	}); err != nil {
@@ -48,9 +49,13 @@ func TestBasePreparationSnapshotCopiesTicketsWithoutMutatingLifecycle(t *testing
 
 	c := New(nil, Options{BasePreparation: store, Now: func() time.Time { return now },
 		RequireCurrentBase: func(string) bool { return true }})
+	c.mergeTrainPolicy = func() MergeTrainPolicy { return MergeTrainPolicy{MaxConcurrentRefreshes: 4} }
 	got, err := c.BasePreparationSnapshot("acme/widget", "main")
 	if err != nil || !got.Enabled || got.Owner == nil || got.Owner.Number != 7 || len(got.Waiting) != 1 {
 		t.Fatalf("snapshot=%+v error=%v", got, err)
+	}
+	if len(got.Refreshing) != 2 || got.Refreshing[0] != 7 || got.Refreshing[1] != 9 || got.Slots != 4 {
+		t.Fatalf("refreshing = %v of %d, want both slot holders of 4", got.Refreshing, got.Slots)
 	}
 	if !got.Owner.ExpiresAt.Before(now) {
 		t.Fatal("snapshot must expose expired ticket without silently expiring it")

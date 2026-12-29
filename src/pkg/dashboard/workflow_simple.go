@@ -86,8 +86,21 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		finishDraft = true
 	}
 	if s.rerunRefusedOnHead(it) {
-		// No turn of a worker's makes this head green: only a re-run does.
-		return authorOwnedLaneVerdict{withheldReason: withheldReasonRerunRefused, detail: rerunRefusedStep}
+		_, on := s.prTakeoverLimit()
+		switch {
+		case !on:
+			// No turn of a worker's makes this head green: only a re-run does.
+			return authorOwnedLaneVerdict{withheldReason: withheldReasonRerunRefused, detail: rerunRefusedStep}
+		case it.FromFork && stageTrackerAuthorOnline(it):
+			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldFreshRun}
+		case it.FromFork:
+			if how, at := s.simpleTakeoverComing(it, claims); how != takeoverNone {
+				return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: rerunRefusedStep, takeover: how, retryAt: at}
+			}
+			return authorOwnedLaneVerdict{withheldReason: withheldReasonRerunRefused, detail: rerunRefusedStep}
+		}
+		// A branch of the repository: a worker's new commit runs CI again, and
+		// its title says that is all there is to do (takeoverTitle).
 	}
 	parkedFix := s.simpleParkedFix(it)
 	if simpleParked(it) && parkedFix == "" {
@@ -175,7 +188,7 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 	if finishDraft && s.simpleOwnDraftSpent(it) {
 		v := authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: simpleUnmovedFinding("push or a close")}
 		if _, on := s.prTakeoverLimit(); on {
-			v.takeover = takeoverPaused // simpleOwnDraftSpent ends with the pause
+			v.takeover, v.retryAt = takeoverPaused, s.simpleOwnDraftRetryAt(it) // simpleOwnDraftSpent ends with the pause
 		}
 		return v
 	}

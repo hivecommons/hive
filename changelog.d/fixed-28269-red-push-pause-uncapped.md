@@ -1,1 +1,0 @@
-- A pull request whose workers keep pushing red commits now keeps its growing pause after the attempt list reaches its cap of 20, because red pushes cut from the list are still counted ([#28269](https://github.com/hivecommons/hive/issues/28269)).

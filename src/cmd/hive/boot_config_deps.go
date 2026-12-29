@@ -78,8 +78,8 @@ type bootConfigDeps struct {
 	hiveID func(logger *slog.Logger) string
 	// stat backs the persisted-runtime-config provenance check.
 	stat func(path string) (os.FileInfo, error)
-	// initTracing is tracing.Init; loadReachState is tracing.LoadReachState
-	// against the fixed reach-state path.
+	// initTracing is tracing.Init plus the /metrics switch; loadReachState is
+	// tracing.LoadReachState against the fixed reach-state path.
 	initTracing    func(ctx context.Context, cfg tracing.Config) (shutdown func(context.Context) error, err error)
 	loadReachState func(commit string, logger *slog.Logger) error
 	// notifySignals subscribes ch to the termination signals.
@@ -127,6 +127,9 @@ func defaultBootConfigDeps() bootConfigDeps {
 		hiveID: loadOrGenerateHiveID,
 		stat:   os.Stat,
 		initTracing: func(ctx context.Context, cfg tracing.Config) (func(context.Context) error, error) {
+			// Hub and spoke alike: arm the /metrics reader only when a scrape
+			// could be served, i.e. metrics are on and a token is set (#28204).
+			cfg.Prometheus = tracing.MetricsEnabled(os.Getenv) && tracing.MetricsToken(os.Getenv) != ""
 			return tracing.Init(ctx, cfg)
 		},
 		loadReachState: func(commit string, logger *slog.Logger) error {

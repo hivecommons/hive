@@ -130,6 +130,11 @@ func (s *Server) loneAskComing(it StageTrackerItem, row StageTrackerSimple) bool
 		s.deps.GHClient == nil || s.deps.GHClient.GoGitHub() == nil {
 		return false
 	}
+	if s.forkPushOwed(it) {
+		if how, _ := s.forkStepFor(it, time.Now()); how == takeoverNone {
+			return false // nobody connected can carry this fork on
+		}
+	}
 	repo := s.canonicalLaneRepo(it.Repo)
 	if !strings.Contains(repo, "/") || !s.delegateDecisionEnabled(repo) {
 		return false
@@ -214,6 +219,13 @@ func (s *Server) takeLoneAsks(ctx context.Context, items []StageTrackerItem, sto
 func (s *Server) takeLoneAsk(ctx context.Context, it StageTrackerItem, store *stagelabels.Store, now time.Time) bool {
 	repo, head := s.canonicalLaneRepo(it.Repo), loneAskHead(it)
 	key, since := stagelabels.Key(repo, it.Number), s.personDecidedAt(repo, it.Number)
+	if s.forkPushOwed(it) {
+		// A direction reaches nobody on a branch no worker may push to.
+		if how, _ := s.forkStepFor(it, now); how != takeoverNone {
+			report, _ := s.standingNoWork(s.clankerLaneClaims(), repo, it.Number, it.Head)
+			return s.simpleTakeOver(ctx, it, report, how, store, now)
+		}
+	}
 	// A read that fails is tried again on the next sweeps, not for ever.
 	failed := func(what string, err error) bool {
 		s.logger.Warn("simple workflow: "+what, "repo", repo, "number", it.Number, "error", err)
