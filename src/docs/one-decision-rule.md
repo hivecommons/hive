@@ -332,9 +332,23 @@ never "passed", and never a question. The hive asks a person to look at
 something it could not read only when the read has failed for 30 minutes.
 
 When a pull request needs nothing but a re-run of its checks and GitHub does not
-let the hive start one (the App has no Actions write), no worker is offered it,
-and the row says "Waiting for you: CI needs a re-run the hive is not allowed to
-start".
+let the hive start one, no worker is offered it. The row stands in the CI stage
+as "CI · needs a re-run", with **Re-run on GitHub**, which opens the failed run,
+and **Let hive decide**, which asks for the re-run once more. The dashboard does
+not press Re-run for you: its sign-in only proves who you are and holds no GitHub
+write access. When the same check fails again after a re-run, the failure is
+real: the pull request goes back to a worker as red on that check, and nobody is
+asked for another re-run.
+
+A row that stands still because the hive lacks a permission says which one, on
+which repository and what ends it, on its second line and in its chevron's
+hover: "Blocked: the hive is not allowed to re-run CI on acme/api (its GitHub App
+has read-only access to Actions there, and the repository has no re-run
+workflow). To unblock it, press Re-run on GitHub, add
+.github/workflows/ci-rerun-request.yml to its default branch, or grant the App
+Actions write." Held CI runs, a merge that changes workflow files, the hive's own
+required check and a fork the hive may not push to are worded the same way
+(`permission_block.go`).
 
 The hover of a claim says who holds it, how long ago the holder last showed
 anything (or "none yet") and when the hive takes it back. The hover of a pull
