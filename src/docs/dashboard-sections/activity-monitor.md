@@ -1056,7 +1056,7 @@ A sentinel-flagged PR whose author lacks write access is likewise a recommendati
 
 #### Audit marker
 
-Every comment the delegate writes ends with `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->` (and a visible "Decided by … as the owner's delegate under the owner-delegate policy (rule `…`)" line, or "Let hive decide, asked by … (rule `…`)" on an early-stage issue), so a delegated decision can always be told from a human one on GitHub, in the Decisions log, and in any later count.
+Every comment in which the delegate records a decision or recommendation ends with `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->` (and a visible "Decided by … as the owner's delegate under the owner-delegate policy (rule `…`)" line, or "Let hive decide, asked by … (rule `…`)" on an early-stage issue), so a delegated decision can always be told from a human one on GitHub, in the Decisions log, and in any later count. Two other notes are not decisions, are never read back as one, and carry their own marker instead: the stalled follow-up (`<!-- hive:decision-stalled by=<hive-id> rule=<rule> -->`) and the note left when an accepted request did not finish (`<!-- hive:delegate-not-landed by=<hive-id> -->`).
 
 #### Plain words, everywhere
 

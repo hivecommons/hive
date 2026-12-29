@@ -45977,7 +45977,7 @@
                     },
                     "marker": {
                       "type": "string",
-                      "description": "The audit marker written into every delegated comment: `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->`"
+                      "description": "The audit marker written into every comment that records a delegated decision or recommendation: `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->`"
                     }
                   }
                 }
@@ -46167,7 +46167,7 @@
                     },
                     "marker": {
                       "type": "string",
-                      "description": "The audit marker written into every delegated comment: `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->`"
+                      "description": "The audit marker written into every comment that records a delegated decision or recommendation: `<!-- hive:delegated-decision by=<hive-id> policy=owner-delegate -->`"
                     }
                   }
                 }
