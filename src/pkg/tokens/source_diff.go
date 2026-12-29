@@ -29,9 +29,6 @@ import (
 // homes at launch, so that environment is rebuilt at every run
 // (scanSourceDiff), not frozen at boot: a home created after boot is read by
 // both sides instead of showing up as a current-only delta.
-//
-// Per-agent trees are private to their agent's user, so the run itself goes
-// tree by tree, each as its owner; see ccusage_owner_run.go.
 
 // sourceDiffInterval spaces ccusage runs. The collector scans every 30s, but a
 // ccusage run re-reads every transcript, so the report refreshes on a slower
@@ -313,6 +310,8 @@ func (c *Collector) runSourceDiff(current map[string]*AggregateSummary) {
 	sources := c.diff.sources
 	generation := c.diff.generation
 	c.diff.mu.Unlock()
+	// Per-agent trees are private to their agent's user, so ccusage runs tree
+	// by tree, each as its owner (ccusage_owner_run.go).
 	pass, sources, cancel := c.startPass(sources, settings.Timeout, generation)
 	defer cancel()
 
