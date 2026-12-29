@@ -69,7 +69,7 @@ type ClaimsConfig struct {
 	NoEvidenceReleaseS int `yaml:"no_evidence_release_s,omitempty" json:"no_evidence_release_s,omitempty"`
 	// DraftIdleReleaseS is how long, in seconds, a claimant's open DRAFT
 	// pull request keeps their claim after it last moved — its newest
-	// commit, or the claimant's last comment on the issue, whichever is
+	// commit, or the claimant's last sign of work on the issue, whichever is
 	// newer (hivecommons/hive#28005). A pull request that is not a draft
 	// keeps the claim for as long as it is open; a draft is work in
 	// progress and stops holding the issue once it rests, because a draft

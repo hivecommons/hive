@@ -72,8 +72,9 @@ import (
 // nobody moved held its issue for as long as it stayed open
 // (hivecommons/hive#28005). The window runs from the draft's last move — its
 // newest commit, or its opening where that is later — or the claimant's last
-// comment on the issue, whichever is newer; a push or a comment starts it
-// again. When it runs out the claim is released with the draft named as the
+// sign of work (personWorkSign) on the issue or one it is blocked on,
+// whichever is newer; a push to the draft or a new sign starts it again. When
+// it runs out the claim is released with the draft named as the
 // starting point, and nobody pushes to the draft: the next worker opens a
 // pull request of their own (personDraftHandOver, remembered for the hand-out
 // prompt; PersonClaimReleasedDraftComment, posted on the issue).
@@ -172,13 +173,13 @@ type personClaimDraft struct {
 }
 
 // personDraftIdle is the claim's draft idle clock: the draft's last move, or
-// the claimant's last comment on the issue, whichever is newer. Zero when the
+// the claimant's last sign of work, whichever is newer. Zero when the
 // draft's last move is unknown: the age of anything else (the draft's own
 // cross-reference included) does not say the draft rested.
 type personDraftIdle struct {
 	draft personClaimDraft
-	// spoke is when the claimant last commented on the claimed issue (a
-	// comment keeps a draft-held claim like a push does).
+	// spoke is the claimant's newest sign of work on the claimed issue or a
+	// blocker of it (it keeps a draft-held claim like a push does).
 	spoke time.Time
 }
 
@@ -201,7 +202,8 @@ type personClaimPRs struct {
 	// (governor.claims.draft_idle_release_s) bounds how long it keeps the
 	// claim.
 	draft *personClaimDraft
-	// spoke is when the claimant last commented on the claimed issue.
+	// spoke is the claimant's newest sign of work on the claimed issue or a
+	// blocker of it.
 	spoke time.Time
 }
 
