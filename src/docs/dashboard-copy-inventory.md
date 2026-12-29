@@ -346,7 +346,6 @@ The stage and at most one qualifier:
 - *Merge queue*
 - *Merge queue · 2nd*
 - *Merge queue · testing in batch*
-- *Merge queue · CI re-running on latest v6 (41 of 77 checks done)*
 - *Merge queue · waiting its turn*
 
 The fact it no longer shows is a hover line:

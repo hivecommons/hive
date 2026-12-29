@@ -398,6 +398,9 @@ type boot struct {
 	// read and sweepTrigger their webhook trigger over it (#13377).
 	forgeView    *github.ForgeStateView
 	sweepTrigger *automerge.SweepTrigger
+	// verdictTrigger names pull requests whose review just finished; the
+	// merge lanes evaluate them at once (hivecommons/hive#28109).
+	verdictTrigger *automerge.SweepTrigger
 	// cruxSupervision is the sidecar runtime's child supervisor and probe
 	// loop (hivecommons/hive#14138 stage 4); nil in-process.
 	cruxSupervision *cruxRuntimeSupervision
