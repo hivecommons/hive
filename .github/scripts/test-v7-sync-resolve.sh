@@ -628,6 +628,48 @@ EOF
     || { echo "the refusal does not name V7_KEEP"; cat "$WORK/unknown.err"; return 1; }
 }
 
+# A v7 stopgap v6 already supersedes (PR 27746): V7_SUPERSEDED takes v6's side
+# of the exact reviewed content, and any other v7 content is still refused.
+case_superseded_stopgap_takes_v6() {
+  new_repo "$WORK/superseded" && cd "$WORK/superseded"
+  local path=src/pkg/app/app.go resolver="$WORK/superseded-resolver.sh" blob
+  git checkout -q v7
+  cat >> "$path" <<'EOF'
+
+// Stopgap is v7's temporary version of what v6 has.
+func Stopgap() string { return "stopgap" }
+EOF
+  git add -A && git commit -qm "v7 stopgap"
+  blob="$(git rev-parse "HEAD:$path")"
+  sed "s#^V7_SUPERSEDED=(#&\"$path@$blob\"#" "$RESOLVER" > "$resolver"
+  git checkout -q v6
+  cat > "$path" <<'EOF'
+package app
+
+import "github.com/hivecommons/hive/crux/agent"
+
+func Run() string { return "v6:" + agent.Name() }
+
+// Stopgap is v6's full version.
+func Stopgap() string { return "real" }
+EOF
+  git add -A && git commit -qm "v6 has the real version"
+  git checkout -q v7
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$resolver" || return 1
+  diff <(git show "v6:$path" | sed 's#hivecommons/hive/crux#hivecommons/crux#') "$path" \
+    || { echo "the result is not v6's version"; return 1; }
+
+  git reset -q --hard v7
+  echo '// a later v7 edit' >> "$path"
+  git add -A && git commit -qm "v7 edits the file again"
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  ! CRUX_MODULE_VERSION=v0.4.1-test bash "$resolver" 2>"$WORK/superseded.err" \
+    || { echo "resolver accepted a v7 edit the entry does not record"; return 1; }
+  grep -qxF "$path" "$WORK/superseded.err" \
+    || { echo "the refusal does not name $path"; cat "$WORK/superseded.err"; return 1; }
+}
+
 # The stale-pin diagnostic (#24038): v6 added Crux API the external pin
 # lacks, so the post-resolve build fails on undefined Crux symbols. The
 # diagnostic must name the symbols, the v6 src/crux commits since the pinned
@@ -1348,6 +1390,7 @@ expect v7-only-add-refused ok case_v7_only_add_refused
 expect changelog-fragments-kept ok case_changelog_fragments_kept
 expect v7-owned-conflict-kept ok case_v7_owned_conflict_kept
 expect unknown-go-adaptation-refused ok case_unknown_go_adaptation_refused
+expect superseded-stopgap-takes-v6 ok case_superseded_stopgap_takes_v6
 expect stale-pin-diagnosed ok case_stale_pin_diagnosed
 expect stale-pin-other-failure-refused ok case_stale_pin_other_failure_refused
 expect stale-pin-unmapped-fallback ok case_stale_pin_unmapped_fallback
