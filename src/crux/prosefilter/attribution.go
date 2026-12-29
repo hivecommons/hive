@@ -227,7 +227,7 @@ func splitIdentity(identity string) (name, email string) {
 // other people's commits or on squash messages, where that line can be the
 // only sign-off.
 func isLaneAttributionLine(line string) bool {
-	if signoffTrailerRE.MatchString(line) {
+	if signoffTrailerRE.MatchString(strings.TrimSpace(line)) {
 		return IsAISignoffLine(line)
 	}
 	return IsAIAttributionLine(line)
@@ -281,7 +281,8 @@ func LaneAttributionLines(s string) []string {
 // AI tool. A tool cannot certify the DCO; a person's sign-off, including one
 // whose name holds a tool's word, is never matched.
 func IsAISignoffLine(line string) bool {
-	m := signoffTrailerRE.FindStringSubmatch(line)
+	// Callers pass a match that can still end in newlines.
+	m := signoffTrailerRE.FindStringSubmatch(strings.TrimSpace(line))
 	if m == nil {
 		return false
 	}
