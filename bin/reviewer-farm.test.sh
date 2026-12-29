@@ -4465,11 +4465,44 @@ if [[ "$ro_rc" == "78" && ! -s "$ro/missing.env" ]] && grep -q 'HIVE_REVIEW_TURN
 else
   bad "unreadable read token: rc=$ro_rc $(tail -3 "$ro/missing.log" | tr '\n' ' ')"
 fi
+# The scanner case needs a hub that grants its claim; the earlier stubs are
+# stopped by now.
+rm -f "$scanner_port_file"
+python3 -I "$tmp/scanner-hub.py" "$scanner_port_file" "$scanner_claims_log" &
+scanner_stub_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s "$scanner_port_file" ]] && break
+  sleep 0.1
+done
+scanner_hive="http://127.0.0.1:$(cat "$scanner_port_file" 2>/dev/null || echo 1)"
 read_only_case scanner scanner "$ro/read-token" || true
 if grep -qx 'gh_env=write-secret' "$ro/scanner.env" && grep -qx 'git=write-secret' "$ro/scanner.env"; then
   ok "a scanner turn keeps the login it pushes with"
 else
   bad "scanner turn lost its login: $(tr '\n' ' ' <"$ro/scanner.env") $(tail -3 "$ro/scanner.log" | tr '\n' ' ')"
+fi
+kill "$scanner_stub_pid" 2>/dev/null || true
+wait "$scanner_stub_pid" 2>/dev/null || true
+scanner_stub_pid=""
+
+# The lib is a sourced production script: name it and exercise it directly,
+# because the wired inventory (bin/test_shell_scripts_wired.sh) does not count
+# the farm's own source line (#26040; same as lib/lane-claims.sh above).
+te="$tmp/turn-env-direct"
+te_rc=0
+env -u HIVE_REVIEW_TURN_TOKEN_FILE bash -c '
+  source "$1"
+  review_turn_prompt_note
+  review_turn_env "$2" || exit 78
+  printf "config=%s cache=%s ssh=%s token=%s\n" "$GH_CONFIG_DIR" \
+    "$HIVE_AGENT_TOKEN_CACHE" "$GIT_SSH_COMMAND" "$(cat "$HIVE_AGENT_TOKEN_CACHE")"
+' _ "$TEST_DIR/lib/review-turn-env.sh" "$te" >"$te.out" 2>&1 || te_rc=$?
+if [[ "$te_rc" == 0 && "$(tail -1 "$te.out")" == \
+  "config=$te/gh cache=$te/token ssh=false token=review-turn-has-no-github-login" ]] \
+  && grep -q "No GitHub login in this turn" "$te.out"; then
+  ok "review-turn-env.sh builds the turn environment with no login"
+else
+  bad "review-turn-env.sh direct: rc=$te_rc $(tr '\n' ' ' <"$te.out")"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
