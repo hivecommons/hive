@@ -1881,7 +1881,8 @@
     .ham-claim-who > .ham-face { width: 14px; height: 14px; }
     .ham-claim-who > .ham-claim-bot { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; margin: 0; border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); }
     /* The Simple row's fill (stageTrackerWorkState): solid while somebody is on
-       it, dimmed with the stage colour on its edges while it waits. The face
+       it, dimmed with the stage colour on its edges while it waits. A row that
+       is moving (work.moving) is not dimmed either. The face
        (.ham-claim-who) is whoever that is about. background-color, longhand:
        the shorthand would reset the in-flight stripes' background-image.
        .ham-work-say is what a screen reader hears. */

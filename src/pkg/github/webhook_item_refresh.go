@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/forgestate"
 )
 
@@ -54,6 +55,7 @@ type WebhookItemSnapshot struct {
 	URL            string    `json:"url,omitempty"`
 	AppAuthored    bool      `json:"app_authored,omitempty"`
 	HiveAttributed bool      `json:"hive_attributed,omitempty"`
+	WorkflowOpened bool      `json:"workflow_opened,omitempty"`
 	// AuthorTrusted is issueAuthorTrusted's verdict for an issue (always
 	// false for a PR), so a row rebuilt from the snapshot alone does not
 	// ask for triage on a trusted author's issue (hivecommons/hive#13298).
@@ -132,6 +134,7 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 		snap.HeadSHA = prHeadSHA(pr)
 		snap.AppAuthored = c.appBotLogin != "" && strings.EqualFold(author, c.appBotLogin)
 		snap.HiveAttributed = hasAttr
+		snap.WorkflowOpened = authorkind.WorkflowRun(pr.GetBody(), pr.GetHTMLURL())
 		// A paused repository's item is read but never classified as work
 		// (#6203), as the enumeration skips the repository.
 		if snap.Open() && !snap.Merged && !c.RepoIsPaused(repo) {

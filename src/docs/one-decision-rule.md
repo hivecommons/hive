@@ -253,6 +253,14 @@ applied `hive/stuck` or the park label, when a person has since given a `/hive`
 command (the command decides), or while a security flag or an unsettled
 supersession holds the pull request. A `hold` is never removed.
 
+A stale draft of the hive's own that the lane will offer to no worker again on
+this head (its turns are spent, or a worker found it cannot move it) also reads
+stuck, with that reason, without going through the adjudicator. This is only how
+the row reads
+([hivecommons/hive#27710](https://github.com/hivecommons/hive/issues/27710)):
+no `hive/stuck` label and no notification. It is counted as **Stuck** and ends
+when someone pushes to the draft or closes it.
+
 ## On GitHub
 
 | label | meaning |
@@ -285,7 +293,7 @@ A row that needs nothing from the owner gives him nothing to read.
 | chevron | when |
 |---|---|
 | `Open`, `Actionable`, `Claimed`, `PR in progress`, `CI`, `Review`, `Merge queue` | The stage alone, for anything moving normally. A pull request not yet in CI or review is "PR in progress"; there is no "PR waiting" or "Review waiting". |
-| `CI · 53/78`, `Review · 3/5` | A progress count, where one is counted. |
+| `CI · 53/78`, `Review · 3/5`, `PR in progress · 90/95` | A progress count, where one is counted. A draft stays at "PR in progress" and shows its head's checks there. |
 | `· hold` | A person put this item on hold: its own `hold` label. A pull request never reads "hold" because the issue it closes is held or blocked; it waits for that issue, and the hover names it. |
 | `· blocked` | It waits on something named. On a pull request, for a step only the owner can take, which the second line says. |
 | `Review · passed` | Only on a row that asks, and never when what asks is the review's own verdict: that row reads `Review`. A security icon follows when the ask is a security one. |
@@ -297,7 +305,7 @@ A row that needs nothing from the owner gives him nothing to read.
 | `Claimed · quiet` | The same, for longer than `governor.claims.quiet_after_fraction` (default one third) of the no-output window `governor.claims.no_evidence_release_s`. |
 | `Actionable · releasing` | A claim that showed no work inside its window; the hive is taking it back. |
 | `PR in progress · fixing` | A worker is on it. |
-| `PR in progress · conflicts`, `· draft`, `· fix owed`, `· waiting` | Nobody is on it: it conflicts with its base; its author has not marked it ready; a red check or requested changes need a fix; nothing is known to be owed. The first that applies is shown. |
+| `PR in progress · conflicts`, `· draft`, `· fix owed`, `· waiting` | Nobody is on it: it conflicts with its base; its author has not marked it ready; a red check or requested changes need a fix; nothing is known to be owed. The first that applies is shown. A draft whose checks are counted shows the count in place of `draft`. |
 | `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed". |
 | `CI · held` | GitHub holds the workflow runs until the hive or a maintainer allows them. No check is on its way. |
 | `Merge queue · CI re-running on latest v6 (41 of 77 checks done)` | The front of the merge train. It was ready and first, the hive merged the latest base into it, and its checks run once more before it merges. The hover says how long ago that started and how long CI usually takes. Past that time the row says "longer than usual" and the hover names checks that still run. |
@@ -337,10 +345,10 @@ colour of its state (lit or not). Meaning comes from the word, never from a
 colour: no chevron is styled by its fact or suffix.
 
 No clock time, no name and no reason is printed on the chevron. What the row
-waits for, or who has it, is one sentence on the chevron's hover, from the same
-answer the row is drawn from. The second line under the title ("Why you: ...",
-"Waiting for you: ...") appears only on a row that asks one of the five
-decisions or shows a plain wait.
+waits for, who has it and what happens next are sentences on the chevron's
+hover, from the same answer the row is drawn from. The second line under the
+title ("Why you: ...", "Waiting for you: ...") appears only on a row that asks
+one of the five decisions or shows a plain wait.
 
 A time the hive names is a promise it keeps or restates in the pass in which
 the time passes. A row that would show a time already past is counted
@@ -350,8 +358,12 @@ still does not offer now says what holds it and when the hive looks again.
 
 Only a draft the hive's own App opened is offered to a worker once it rests. A
 draft under a person's login (an owner's account, a maintainer's relay) is its
-author's: it waits for the author and follows the takeover clock every
-contributor's pull request does.
+author's: it waits for the author. Another contributor's relay draft follows the
+takeover clock; no takeover runs by itself on a person's own draft, or on one
+under an owner's or authorized user's login, so its row names no time (except
+where the repository opted into the person takeover timer). A hive draft that
+the lane will offer to no worker again on this head reads "stuck", with the
+lane's reason.
 
 The hive withholds the decision and its buttons when it cannot refresh a fact
 within its [age limit](dashboard-sections/activity-monitor.md#payload-freshness-and-stage-engine-reference).

@@ -871,6 +871,9 @@ type StageTrackerItem struct {
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;
 	// the row's kind, lane and actor stay as derived.
 	hiveAuthored bool
+	// workflowOpened is true when a workflow of the repository opened the PR
+	// (authorkind.WorkflowRun), whatever login it carries.
+	workflowOpened bool
 	// linkedIssueNotPlanned is true when a closing issue of the PR is closed
 	// as not planned, so the PR may be moot. Unexported: the adopt offering
 	// gate reads it and points at closing the PR instead.
