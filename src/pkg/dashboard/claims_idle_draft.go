@@ -38,10 +38,31 @@ type draftActivity struct {
 
 // idleDrafts are the claimant's drafts for an issue that no longer hold it.
 type idleDrafts struct {
+	// Drafts are the ones for the issue in its own repository, which the next
+	// worker starts from.
 	Drafts []int
+	// Elsewhere names the others: in another repository, or for an issue this
+	// one is blocked on (hivecommons/hive#28256).
+	Elsewhere []string
 	// Next is when the first draft that still holds it becomes idle, zero when
 	// none will.
 	Next time.Time
+}
+
+// draftKey is one pull request of the claimant's.
+type draftKey struct {
+	repo   string // "owner/name", or as the claim spells it
+	number int
+	// blocker is true when it is linked only from a blocker of the issue.
+	blocker bool
+}
+
+// ref is how the release notice names it on an issue of repo.
+func (k draftKey) ref(repo string) string {
+	if sameRepoSpelling(k.repo, repo) {
+		return "#" + strconv.Itoa(k.number)
+	}
+	return k.repo + "#" + strconv.Itoa(k.number)
 }
 
 // claimIdleDraftWindow is governor.claims.idle_draft_release_s with its
@@ -70,10 +91,11 @@ func (h *ContributeWSHub) coveringDraft(c claims.Claim) (int, bool) {
 		strings.EqualFold(strings.TrimSpace(pr.PRAuthor), c.Holder) && sameRepoSpelling(coveringPRRepo(pr), c.Repo)
 }
 
-// idleDraftsOf judges the claimant's open pull requests for the issue. events is
-// the issue's whole timeline: the claimant's own activity there counts for every
-// draft. A pull request that is ready for review is never idle.
-func (h *ContributeWSHub) idleDraftsOf(ctx context.Context, c claims.Claim, open map[int]bool, events []ghpkg.IssueEvent, now time.Time) (idleDrafts, error) {
+// idleDraftsOf judges the claimant's open pull requests behind the claim, and
+// reports as behind whether one of them still holds it. events is the issue's
+// whole timeline: the claimant's own activity there counts for every draft. A
+// pull request that is ready for review is never idle.
+func (h *ContributeWSHub) idleDraftsOf(ctx context.Context, c claims.Claim, open map[draftKey]bool, events []ghpkg.IssueEvent, now time.Time) (behind bool, out idleDrafts, err error) {
 	window, seen := h.claimIdleDraftWindow(), c.ClaimedAt
 	for _, e := range events {
 		if personWorkSign(c, e) && e.At.After(seen) {
@@ -84,26 +106,40 @@ func (h *ContributeWSHub) idleDraftsOf(ctx context.Context, c claims.Claim, open
 	if read == nil {
 		read = h.readDraftActivity
 	}
-	var out idleDrafts
-	for number := range open {
-		a, err := read(ctx, c.Repo, number, c.Holder, now.Add(-window))
+	for key := range open {
+		a, err := read(ctx, key.repo, key.number, c.Holder, now.Add(-window))
+		if err != nil && !sameRepoSpelling(key.repo, c.Repo) {
+			// The hive may have no access there. The issue's timeline says it
+			// is open, so it holds the claim.
+			behind = true
+			continue
+		}
 		if err != nil {
-			return idleDrafts{}, fmt.Errorf("draft pull request #%d could not be read: %w", number, err)
+			return false, idleDrafts{}, fmt.Errorf("draft pull request %s could not be read: %w", key.ref(c.Repo), err)
 		}
 		if !a.Draft {
+			behind = true
 			continue
 		}
 		if a.MovedAt.Before(seen) {
 			a.MovedAt = seen
 		}
 		if at := a.MovedAt.Add(window); !now.Before(at) {
-			out.Drafts = append(out.Drafts, number)
-		} else if out.Next.IsZero() || at.Before(out.Next) {
-			out.Next = at
+			if key.blocker || !sameRepoSpelling(key.repo, c.Repo) {
+				out.Elsewhere = append(out.Elsewhere, key.ref(c.Repo))
+			} else {
+				out.Drafts = append(out.Drafts, key.number)
+			}
+		} else {
+			behind = true
+			if out.Next.IsZero() || at.Before(out.Next) {
+				out.Next = at
+			}
 		}
 	}
 	slices.Sort(out.Drafts)
-	return out, nil
+	slices.Sort(out.Elsewhere)
+	return behind, out, nil
 }
 
 // readDraftActivity reads pull request repo#number: its state, its head commit

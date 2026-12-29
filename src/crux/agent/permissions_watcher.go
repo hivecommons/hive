@@ -375,9 +375,10 @@ func warnDeduped(logger *slog.Logger, op, msg, path string, err error) {
 // scans WatchedHomeDirs and fixes files/directories that were created
 // with wrong ownership (e.g., root-owned by Copilot CLI).
 //
-// It never blocks or panics. Call it once at startup:
+// It never blocks or panics. Call it once at startup, on the host's named
+// panic guard (cmd/hive's spawnBackgroundLoop, #28086):
 //
-//	go agent.StartPermissionsWatcher(logger)
+//	spawnBackgroundLoop(logger, "permissions-watcher", func() { agent.StartPermissionsWatcher(logger) })
 //
 // The watcher deliberately runs for the life of the process: this wrapper
 // hands runPermissionsWatcher a background context that is never cancelled

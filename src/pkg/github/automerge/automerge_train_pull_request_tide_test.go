@@ -628,6 +628,7 @@ func TestTrainPRMemberLeftWords(t *testing.T) {
 		"closed":                                "#7 was closed",
 		"draft":                                 "#7 was turned back into a draft",
 		"held":                                  "#7 was put on hold",
+		trainPRMemberFork:                       "#7 comes from a fork",
 		"head-moved":                            "#7 got a new commit",
 		"conflicting":                           "#7 no longer merges cleanly",
 		"changes-requested":                     "asked for changes on #7",
@@ -683,34 +684,23 @@ func TestReconcileTrainHoldLabelsWithAGate(t *testing.T) {
 	}
 }
 
-// A pull request the hive may not label is not seated in a train: nothing
-// could keep another merger off it while the train tests it.
-func TestTrainPRDoesNotSeatAPullRequestTheHiveMayNotLabel(t *testing.T) {
+// A pull request the hive may not label rides like any other: on a
+// repository whose contributors' pull requests the hive leaves unlabelled,
+// refusing them left almost nobody to ride (hivecommons/hive#28243).
+func TestTrainPRSeatsAPullRequestTheHiveMayNotLabel(t *testing.T) {
 	c, tide := trainTideFixture(t, trainPRAllGreen)
 	tide.gate = trainTideGate()
 	plan, front := trainPRPlanFixture(10, 11)
 	tide.prs[10] = trainPRMemberPR(10, trainPRSHA(10), trainTideAuthorHive)
 	tide.prs[11] = trainPRMemberPR(11, trainPRSHA(11)) // somebody else's, not opted in
-	ok, reason, err := c.trainPRMemberEligible(context.Background(), plan, trainPRMemberRef{PR: 11, Head: trainPRSHA(11)})
-	if err != nil || ok || reason != trainPRMemberNotLabelable {
-		t.Fatalf("eligible=%v reason=%q err=%v, want the pull request kept out of trains for the label", ok, reason, err)
-	}
-	if ok, reason, err := c.trainPRMemberEligible(context.Background(), plan, trainPRMemberRef{PR: 10, Head: trainPRSHA(10)}); err != nil || !ok {
-		t.Fatalf("the hive's own pull request: eligible=%v reason=%q err=%v, want it eligible", ok, reason, err)
-	}
-	if _, err := c.tryTrainPullRequest(trainPRContext(plan, 10), front); err != nil {
-		t.Fatalf("build: %v", err)
-	}
-	if len(tide.opened) != 0 {
-		t.Fatalf("opened = %v, want no train of one hive pull request and one the hive may not label", tide.opened)
-	}
-	// Opted in, it rides.
-	tide.prs[11] = trainPRMemberPR(11, trainPRSHA(11), trainTideOptIn)
 	if _, err := c.tryTrainPullRequest(trainPRContext(plan, 10), front); err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	if len(tide.opened) != 1 {
-		t.Fatalf("opened = %v, want a train once both may be labelled", tide.opened)
+		t.Fatalf("opened = %v, want one train of both", tide.opened)
+	}
+	if len(tide.labels) != 0 {
+		t.Fatalf("label writes = %v, want none", tide.labels)
 	}
 }
 

@@ -13,7 +13,7 @@ name: Shell Gate
 # script does not have to be discovered by an outage:
 #
 #   - bin/test_shellcheck_ratchet.sh shellchecks every .sh under bin/,
-#     dashboard/, scripts/ and src/scripts/ plus the root installers at
+#     dashboard/, scripts/, src/scripts/ and hack/ plus the root installers at
 #     warning severity, against the pinned debt in .shellcheck-ratchet.txt:
 #     new findings fail, improvements print the line to ratchet down. This
 #     also subsumes the shellcheck half of #26016, and pulled src/scripts/
@@ -26,6 +26,8 @@ name: Shell Gate
 #     declared uncovered". src/scripts/ joined in #28039; its test-* suites
 #     count as wiring (they are themselves verified wired by
 #     src/scripts/test-scripts-suites-wired.sh, #26015).
+#   - hack/ joined both in #28216. The CI load harness there opens real PRs,
+#     so it also gets a syntax check before an operator runs it.
 #
 # Trigger on either language in the guarded trees, root shell scripts,
 # the ratchet baseline and this workflow. Trigger paths are excluded from
@@ -37,10 +39,12 @@ on:
       - 'dashboard/**/*.sh'
       - 'scripts/**/*.sh'
       - 'src/scripts/**/*.sh'
+      - 'hack/**/*.sh'
       - 'bin/**/*.py'
       - 'dashboard/**/*.py'
       - 'scripts/**/*.py'
       - 'src/scripts/**/*.py'
+      - 'hack/**/*.py'
       - '*.sh'
       - '.shellcheck-ratchet.txt'
       - '.github/workflows/shell-gate.yml'
@@ -50,10 +54,12 @@ on:
       - 'dashboard/**/*.sh'
       - 'scripts/**/*.sh'
       - 'src/scripts/**/*.sh'
+      - 'hack/**/*.sh'
       - 'bin/**/*.py'
       - 'dashboard/**/*.py'
       - 'scripts/**/*.py'
       - 'src/scripts/**/*.py'
+      - 'hack/**/*.py'
       - '*.sh'
       - '.shellcheck-ratchet.txt'
       - '.github/workflows/shell-gate.yml'
@@ -85,6 +91,10 @@ jobs:
       - name: Shellcheck ratchet over the production shell trees (#26040)
         working-directory: .
         run: bash bin/test_shellcheck_ratchet.sh
+
+      - name: Syntax check the CI load harness (#28216)
+        working-directory: .
+        run: python3 -m py_compile hack/ci-load/ci-load.py
 
       - name: Every production shell and Python script is wired or declared (#26040, #27919)
         working-directory: .

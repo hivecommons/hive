@@ -613,6 +613,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		}
 		finish(&it, liveLabels, stageTrackerPRStage(labelStage(pr.Labels)), rec, ok, pr.Draft)
 		it.WorkflowPath = stageTrackerWorkflowPathHeld(it.Reason, rec, ok)
+		s.stageTrackerSetNeedsHumanMark(&it)
 		stageTrackerSetFinisher(&it, decisions, pr.Draft)
 		stageTrackerSetCIReportingStalled(&it, decisions)
 		stageTrackerSetHiveFixStalled(&it, decisions)
@@ -707,6 +708,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.CIActivity.HeldRuns = stageTrackerHeldRunsOf(activityPR, it.authorTrusted, allowed)
 		}
 		stageTrackerSetMergeKinds(&it, pr, activityPR.CIActivity, liveLabels, status.HiveID, rec)
+		it.laneTakesAuthor = it.laneTakesAuthor || s.mergeLaneTrustsAuthor(activityPR.Repo, pr.Author)
 		var bundle *evidence.Bundle
 		if evidenceVerifier != nil && pr.HeadSHA != "" {
 			bundle, _ = github.LoadVerifiedReviewEvidence(github.ReviewEvidencePath("", activityPR.Repo, pr.Number, pr.HeadSHA), *evidenceVerifier)

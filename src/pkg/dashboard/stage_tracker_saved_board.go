@@ -382,7 +382,13 @@ func (f trackerFreshness) savedRowCurrent(row stageTrackerSavedRow, savedAt time
 	// fact. It says nothing about a hive that was down.
 	defaults := trackerFreshness{limits: stageTrackerFreshnessLimitsFor(nil)}
 	var openAt time.Time
+	// This process read the item again, and it is what the row says it is.
+	readAt := f.observedAt(live.Repo, live.Number, live.Kind == "pr")
+	unchanged := !f.restoredAt.IsZero() && readAt.After(f.restoredAt) && savedRowUnchanged(row.Item, live)
 	for _, fact := range row.Facts {
+		if fact.Kind == freshnessKindOpen && unchanged && readAt.After(fact.At) {
+			fact.At = readAt
+		}
 		limit := cmp.Or(f.limitOfKind(fact.Kind), defaults.limitOfKind(fact.Kind))
 		if fact.WithItem {
 			limit = max(limit, f.listingFloor)
@@ -411,6 +417,53 @@ func (f trackerFreshness) savedRowCurrent(row stageTrackerSavedRow, savedAt time
 		return false
 	}
 	return true
+}
+
+// savedRowUnchanged reports whether live is the item the saved row was made of:
+// the same head, title and labels, and as much a draft.
+func savedRowUnchanged(saved, live StageTrackerItem) bool {
+	draft := func(it StageTrackerItem) bool { return slices.Contains(it.Modifiers, "draft") }
+	labels := func(it StageTrackerItem) []string { return slices.Sorted(slices.Values(it.Labels)) }
+	return strings.EqualFold(saved.Head, live.Head) && saved.Title == live.Title && draft(saved) == draft(live) &&
+		slices.Equal(labels(saved), labels(live))
+}
+
+// savedRowKnowsMore reports whether the saved row of a pull request stays
+// although this process has read the item: nothing on it changed, and its
+// checks, which a listing does not carry, are not read yet. The row would
+// otherwise lose its status until they are (hivecommons/hive#28250).
+func savedRowKnowsMore(saved, live StageTrackerItem) bool {
+	known := func(a *StageTrackerActivity) bool { return a != nil && a.State != "" && a.State != "unknown" }
+	return live.Kind == "pr" && live.LiveHolder == nil && !known(live.CIActivity) && known(saved.CIActivity) && savedRowUnchanged(saved, live)
+}
+
+// savedRowReadPrefix starts the sentence that says how old a restored row is.
+const savedRowReadPrefix = "Last read before the hive restarted, at "
+
+// restored is the item of a saved row, marked with its age: that of the oldest
+// fact it relies on. A row that asks keeps its question as it is.
+func (row stageTrackerSavedRow) restored() StageTrackerItem {
+	it := row.Item
+	it.fromSavedBoard = true
+	if it.Simple == nil || len(row.Facts) == 0 {
+		return it
+	}
+	at := row.Facts[0].At
+	for _, fact := range row.Facts {
+		if fact.At.Before(at) {
+			at = fact.At
+		}
+	}
+	simple := *it.Simple
+	simple.RestoredFrom = &at
+	// After two restarts in a row the sentence is there already.
+	simple.Why, _, _ = strings.Cut(simple.Why, savedRowReadPrefix)
+	simple.Why = strings.TrimSpace(simple.Why)
+	if !simple.NeedsDecision && !simple.Blocked && simple.Marker == "" {
+		simple.Why = strings.TrimSpace(simple.Why + " " + savedRowReadPrefix + at.UTC().Format("15:04 UTC") + ".")
+	}
+	it.Simple = &simple
+	return it
 }
 
 // stageTrackerShowSavedBoard fills the rows this process has not read yet from
@@ -442,28 +495,36 @@ func (s *Server) stageTrackerShowSavedBoard(resp *StageTrackerResponse) {
 		if it.Kind != "pr" || it.Simple == nil {
 			continue
 		}
-		if it.Simple.Unread {
-			row, ok := saved[stageTrackerSavedKey(*it)]
-			if !ok || !f.savedRowCurrent(row, savedAt, *it) {
-				continue
-			}
-			*it, it.fromSavedBoard = row.Item, true
+		row, ok := saved[stageTrackerSavedKey(*it)]
+		ok = ok && (it.Simple.Unread || savedRowKnowsMore(row.Item, *it)) && f.savedRowCurrent(row, savedAt, *it)
+		if it.Simple.Unread && !ok {
+			continue
+		}
+		if ok {
+			*it = row.restored()
 			shown++
 		}
 		prs[stageTrackerItemKey(it.Repo, it.Number)] = it
 	}
 	for i := range items {
 		it := &items[i]
-		if it.Kind != "issue" || it.Simple == nil || !it.Simple.Unread {
+		if it.Kind != "issue" || it.Simple == nil {
 			continue
 		}
 		next := *it
+		if !it.Simple.Unread {
+			// Read, and drawn from a pull request whose saved row stays.
+			if pr := prs[stageTrackerItemKey(it.Repo, it.Simple.PR)]; pr != nil && pr.fromSavedBoard && !it.Simple.Checking && stageTrackerFollowPR(&next, prs) {
+				*it = next
+			}
+			continue
+		}
 		if kind, _ := f.checkingKind(next); kind != "" {
 			row, ok := saved[stageTrackerSavedKey(next)]
 			if !ok || !f.savedRowCurrent(row, savedAt, next) {
 				continue
 			}
-			next, next.fromSavedBoard = row.Item, true
+			next = row.restored()
 		}
 		if !stageTrackerFollowPR(&next, prs) {
 			continue

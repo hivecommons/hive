@@ -42,7 +42,7 @@ the board renders it as one merge train — the front as *merge train · 1st of 
 refreshing on the new base*, a waiting pull request as *merge train · k of n* —
 never as a second queue with its own name.
 
-Every row carries `simple`: `{stage, needs_decision, checking?, unread?, fact?, marker?, blocked?, why?,
+Every row carries `simple`: `{stage, needs_decision, checking?, unread?, restored_from?, fact?, marker?, blocked?, why?,
 approve?, send_back?, waits_for?, answer?, actions?, pr?, own?}`, its signals settled into one column name and one yes/no
 decision (the Simple view draws only this). `checking` is true while
 a fact the row relies on is past its age limit; `needs_decision` is then false and the row offers no decision buttons
@@ -54,7 +54,7 @@ again), and the line above the table says the hive restarted and is reading the 
 ([#27873](https://github.com/hivecommons/hive/issues/27873)). Both appear only when the saved
 board has no row that is still current: otherwise the rows are served as they last were, and
 the ones past a limit or not on the saved board carry `checking`
-([#28006](https://github.com/hivecommons/hive/issues/28006)). `own` is true on an issue riding `pr` when the
+([#28006](https://github.com/hivecommons/hive/issues/28006)). `restored_from` is, on a row served as it last was, when the oldest fact it relies on was read; it goes when the row's own data arrives ([#28250](https://github.com/hivecommons/hive/issues/28250)). `own` is true on an issue riding `pr` when the
 decision or the marker is the issue's own: its hold, or, when `pr` covers two or
 more issues, its question or its blocker. `send_back` says the decision can be sent back with a note
 (`decide:direction`). `waits_for` is the login of the one person the review's question names, for
@@ -222,7 +222,7 @@ review are settled.
 | `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat | `pkg/dashboard/api_contribute.go:499` |
 | `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:500` |
 | `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:501` |
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2466` |
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2473` |
 
 ### Activity observation provenance
 

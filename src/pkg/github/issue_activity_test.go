@@ -471,7 +471,7 @@ func TestListIssueActivity_SaysHowFarItReaches(t *testing.T) {
 			w.Header().Set("Link", fmt.Sprintf("<%s%s?per_page=%d&page=%d>; rel=\"next\"", srv.URL, r.URL.Path, issueActivityPerPage, n+1))
 		}
 		_ = json.NewEncoder(w).Encode([]map[string]any{{
-			"number": n, "state": "closed", "state_reason": "not_planned", "author_association": "MEMBER",
+			"number": n, "title": "t", "state": "closed", "state_reason": "not_planned", "author_association": "MEMBER",
 			"created_at": now.Add(-48 * time.Hour).Format(time.RFC3339), "closed_at": now.Format(time.RFC3339),
 			"updated_at": now.Add(-time.Duration(n) * time.Minute).Format(time.RFC3339),
 			"user":       map[string]any{"login": "alice", "type": "User"},
@@ -489,13 +489,20 @@ func TestListIssueActivity_SaysHowFarItReaches(t *testing.T) {
 	if want := now.Add(-issueActivityMaxPages * time.Minute); len(got.Issues) != issueActivityMaxPages || !got.CompleteSince.Equal(want) {
 		t.Fatalf("cut short: %d issues complete since %v, want %v", len(got.Issues), got.CompleteSince, want)
 	}
+	if got.NextPage != issueActivityMaxPages+1 {
+		t.Errorf("next page = %d, want %d", got.NextPage, issueActivityMaxPages+1)
+	}
+	more, err := c.MoreIssueActivity(context.Background(), "org/repo", since, got.NextPage)
+	if err != nil || len(more.Issues) != issueActivityMorePages || more.Issues[0].Number != got.NextPage || more.NextPage != got.NextPage+issueActivityMorePages {
+		t.Errorf("more from page %d: %d issues, next %d, %v", got.NextPage, len(more.Issues), more.NextPage, err)
+	}
 	a := got.Issues[0]
-	if a.StateReason != "not_planned" || !a.Human || !a.Trusted || strings.Join(a.Labels, " ") != "agent/guide origin/selfreport duplicate" {
+	if !a.Detailed() || a.StateReason != "not_planned" || !a.Human || !a.Trusted || strings.Join(a.Labels, " ") != "agent/guide origin/selfreport duplicate" {
 		t.Errorf("record = %+v", a)
 	}
 
 	endless = false
-	if got, err = c.ListIssueActivity(context.Background(), "org/repo", since); err != nil || !got.CompleteSince.Equal(since) {
+	if got, err = c.ListIssueActivity(context.Background(), "org/repo", since); err != nil || got.NextPage != 0 || !got.CompleteSince.Equal(since) {
 		t.Fatalf("whole listing: complete since %v (%v), want %v", got.CompleteSince, err, since)
 	}
 }

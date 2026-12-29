@@ -14,6 +14,7 @@
   var STORE_KEY = 'hive.workFlow';
   var VIEW_FLOW = 'flow', VIEW_STAGES = 'stages';
   var REFRESH_MS = 60000;
+  var RETRY_MS = 15000;      // while there is nothing to draw, or a read failed
   // Below this width the labels no longer fit beside the bands: a list of bars.
   var NARROW_PX = 760;
   var MAX_WIDTH_PX = 1280;
@@ -51,7 +52,7 @@
   var REPO_WAIT_MS = 400;
   var PARAM = 'flow.';
   var NUMBER = /-?\d+(?:\.\d+)?/g;
-  var CLOSED = { 'closed-done': 1, superseded: 1, 'closed-duplicate': 1, 'closed-not-planned': 1 };
+  var CLOSED = { 'closed-done': 1, 'closed-unread': 1, superseded: 1, 'closed-duplicate': 1, 'closed-not-planned': 1 };
   var SECTION_HASH = '#section-pr-throughput-section';
   var HOUR_MS = 3600000;
 
@@ -537,7 +538,7 @@
   }
   function cardHtml(dto, width) {
     var head = controlsHtml(dto);
-    if (!dto.ready) return head + '<p class="wtw-caption">' + ((dto.repos || []).length && (dto.watched || []).length ? 'The hive has no issue record for this selection.' : 'The hive has no issue record to draw from yet. It reads one every hour, and the chart appears after that.') + '</p>';
+    if (!dto.ready) return head + '<p class="wtw-caption">' + ((dto.repos || []).length && (dto.watched || []).length ? 'The hive has no issue record for this selection.' : 'This hive has not read its issues from GitHub yet. It does so within minutes of starting, once GitHub\u2019s request limit leaves room for it, and then every hour. The chart appears here by itself.') + '</p>';
     var notes = limits(dto);
     var caption = '<p class="wtw-caption">' + esc(cohort(dto)) + '</p>' + (notes.length ? '<ul class="wtw-limits">' + notes.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>' : '');
     if (!dto.total) {
@@ -629,7 +630,7 @@
     if (!el) return;
     el.setAttribute('aria-busy', String(state.busy));
     if (!state.dto) {
-      if (state.failed) el.innerHTML = '<p class="wtw-caption" role="status">Where the work went could not be read. The hive tries again on the next refresh.</p>';
+      if (state.failed) el.innerHTML = '<p class="wtw-caption" role="status">Where the work went could not be read. This page tries again by itself.</p>';
       return;
     }
     var width = contentWidth(el);
@@ -647,6 +648,13 @@
     }
     mark();
   }
+  // A card with nothing to show asks again on its own: the section's shared
+  // refresh may be held up behind another request.
+  var retry = 0;
+  function retryLater() {
+    clearTimeout(retry);
+    retry = state.failed || !state.dto || !state.dto.ready ? setTimeout(function () { if (document.hidden) retryLater(); else load(); }, RETRY_MS) : 0;
+  }
   function load() {
     var want = query(sel);
     state.at = Date.now(); state.busy = true;
@@ -660,14 +668,14 @@
         state.dto = dto; state.failed = state.busy = false;
         if (sel.trace && !sourceOf(dto, sel.trace)) sel.trace = '';
         if (state.pinned && !findBand(dto, state.pinned, sel.trace)) state.pinned = '';
-        draw();
+        draw(); retryLater();
       });
     }).catch(function () {
       if (want !== query(sel)) return;
       state.failed = true; state.busy = false;
       // The last chart stays, and says that it is not the one asked for.
       state.said = state.dto ? 'This selection could not be read. The chart shows the last one that was.' : '';
-      draw(); state.said = '';
+      draw(); state.said = ''; retryLater();
     });
   }
   function choose(change) { Object.assign(sel, change); state.shown = ''; keep(); }
