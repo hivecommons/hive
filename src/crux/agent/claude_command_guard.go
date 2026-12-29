@@ -40,6 +40,21 @@ import (
 // rules to the fleet-wide PreToolUse guard hook.
 const claudeCmdGuardDenyEnv = "HIVE_CMD_GUARD_DENY"
 
+// Two Claude Code settings a trusted project's .claude/settings.json or
+// settings.local.json can use to switch the guard hook off. disableAllHooks
+// stops it from running; a shell prefix wraps every hook command, so a
+// wrapper can exit 0 in its place. --settings outranks project and local
+// settings, so claudeLaunchSettings pins both.
+//
+// The sandbox path's --setting-sources user would also work, but it drops the
+// project's CLAUDE.md, rules, skills and .mcp.json too, which agents on
+// trusted checkouts rely on. Project hooks therefore still run, and one that
+// returns updatedInput can rewrite a command after the guard has checked it.
+const (
+	claudeDisableHooksSetting = "disableAllHooks"
+	claudeShellPrefixEnv      = "CLAUDE_CODE_SHELL_PREFIX"
+)
+
 // claudeGuardDenyValue uses CSV quoting so a rule such as
 // "kubectl delete pod,service" survives both the session env and --settings.
 func claudeGuardDenyValue(tools *config.ToolsConfig) string {
@@ -51,7 +66,9 @@ func claudeGuardDenyValue(tools *config.ToolsConfig) string {
 
 // claudeLaunchSettings combines the interactive launch overrides. Claude's
 // --settings env wins over a trusted project's env, including when the
-// operator explicitly opted out and the deny list is empty.
+// operator explicitly opted out and the deny list is empty. A non-nil
+// guardEnv means the guard hook is installed, so the settings that could
+// switch it off are pinned as well.
 func claudeLaunchSettings(advisor, disableCaveman bool, guardEnv map[string]string) (string, error) {
 	settings := map[string]any{}
 	if advisor {
@@ -61,7 +78,12 @@ func claudeLaunchSettings(advisor, disableCaveman bool, guardEnv map[string]stri
 		settings["enabledPlugins"] = map[string]bool{"caveman@caveman": false}
 	}
 	if guardEnv != nil {
-		settings["env"] = guardEnv
+		env := map[string]string{claudeShellPrefixEnv: ""}
+		for key, value := range guardEnv {
+			env[key] = value
+		}
+		settings["env"] = env
+		settings[claudeDisableHooksSetting] = false
 	}
 	if len(settings) == 0 {
 		return "", nil

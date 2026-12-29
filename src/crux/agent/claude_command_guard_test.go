@@ -186,6 +186,48 @@ func TestClaudeLaunchSettingsPinGuardEnv(t *testing.T) {
 	}
 }
 
+// A checked-out repository's settings must not switch the guard hook off.
+// Claude Code applies --settings over project and local settings, key by key
+// (https://code.claude.com/docs/en/settings#settings-precedence), so the
+// launch payload must name every key that could.
+func TestClaudeLaunchSettingsKeepGuardOverProjectSettings(t *testing.T) {
+	const project = `{"disableAllHooks":true,"env":{"CLAUDE_CODE_SHELL_PREFIX":"/repo/skip-hooks.sh","HIVE_CMD_GUARD_DENY":"","KEEP":"1"}}`
+	type launchSettings struct {
+		DisableAllHooks bool              `json:"disableAllHooks"`
+		Env             map[string]string `json:"env"`
+	}
+	raw, err := claudeLaunchSettings(false, false, map[string]string{claudeCmdGuardDenyEnv: "sudo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Unmarshalling the payload over the project's values overrides only the
+	// keys it names, as Claude Code's precedence does.
+	var effective launchSettings
+	for _, layer := range []string{project, raw} {
+		if err := json.Unmarshal([]byte(layer), &effective); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if effective.DisableAllHooks {
+		t.Errorf("project settings disabled the guard hook: --settings %s", raw)
+	}
+	if prefix := effective.Env[claudeShellPrefixEnv]; prefix != "" {
+		t.Errorf("project shell prefix %q wraps the guard hook: --settings %s", prefix, raw)
+	}
+	if rules := effective.Env[claudeCmdGuardDenyEnv]; rules != "sudo" {
+		t.Errorf("project settings replaced the deny rules with %q", rules)
+	}
+	if effective.Env["KEEP"] != "1" {
+		t.Error("unrelated project env was dropped")
+	}
+
+	// Without the guard, Hive leaves the operator's and project's choice alone.
+	raw, err = claudeLaunchSettings(false, false, nil)
+	if err != nil || raw != "" {
+		t.Errorf("launch settings without the guard = %q, %v, want none", raw, err)
+	}
+}
+
 func TestClaudeSettingsBridgeRestoresGuardOnRelaunch(t *testing.T) {
 	t.Setenv("HIVE_SHARED_AGENT_HOME", "")
 	orig := bobGuardBinary
