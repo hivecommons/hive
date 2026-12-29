@@ -1536,7 +1536,8 @@ nothing to GitHub: the verdict goes to the hive. So the farm starts a reviewer
 agent without the machine's or pod's GitHub login
 ([#27876](https://github.com/hivecommons/hive/issues/27876)). The turn gets its
 own `gh` config and token cache, no `GH_TOKEN`, `GITHUB_TOKEN`,
-`HIVE_GITHUB_TOKEN`, SSH agent or askpass program, no `git` credential helper,
+`HIVE_GITHUB_TOKEN`, `GITHUB_PAT` or enterprise token variables, SSH agent or
+askpass program, no `git` credential helper,
 auth header, cookie file or token-carrying `insteadOf` rule from git config, and `git@` and
 `ssh://` GitHub URLs are read as `https://`. Scanner
 turns push, so they keep the login, and the

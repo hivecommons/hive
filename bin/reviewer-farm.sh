@@ -1898,7 +1898,8 @@ cleanup_worker() {
   fi
   stop_agent
   # stop_agent ends the turn before run_review removes the turn's token copy.
-  rm -rf "$STATE/review-turn/${WORKER_ID:-worker}"
+  # A failed removal must not stop the claim release below (set -e).
+  rm -rf "$STATE/review-turn/${WORKER_ID:-worker}" || log "could not remove the review turn's token directory"
   if [[ -n "${CURRENT_REPO:-}" && -n "${CURRENT_NUMBER:-}" ]]; then
     "$BIN_DIR/reviewer-claim.sh" release "$CURRENT_REPO" "$CURRENT_NUMBER" "$instance" || true
     log "$instance stopping with $CURRENT_REPO#$CURRENT_NUMBER in hand; releasing the claim as $outcome"

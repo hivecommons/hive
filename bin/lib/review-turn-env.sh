@@ -14,8 +14,9 @@
 #
 # This removes the login from what the turn's gh and git take from the
 # environment and from the system and user git config. It is not a sandbox:
-# git still reads ~/.netrc by itself (it has no setting to ignore it), and a
-# repository's own .git/config can hold a URL with a token in it. A process of
+# git still reads ~/.netrc by itself (it has no setting to ignore it), a
+# repository's own .git/config can hold a URL with a token in it, and a proxy
+# URL with credentials is kept, since the turn may need the proxy. A process of
 # the same user can also open a credential file, including the worker's token
 # file, which the turn is told about for its hive commands unless a read-only
 # one is set. So the worker's own token should be read-only too.
@@ -124,7 +125,8 @@ review_turn_env() {
   _review_turn_git_config http.cookiefile ""
   # git takes these from the narrowest matching http.<url> key, so the resets
   # for every URL and for a host do not reach one set for an owner or
-  # repository: clear each configured key by name.
+  # repository: clear each key configured where the worker stands by name. A key
+  # set only in the config of another checkout is not seen here.
   local key
   while IFS= read -r key; do
     _review_turn_git_config "$key" ""
