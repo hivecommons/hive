@@ -118,8 +118,9 @@ function readResult(dir, taskID) {
 // A lent push is the hive pushing for the worker, so it is also the last place
 // to stop a commit a tool or a model signed off (hivecommons/hive#26730): a
 // Signed-off-by certifies origin under the DCO and only the committer gives
-// it. A Co-authored-by or Assisted-by naming a tool is welcome and passes,
-// unless the operator set HIVE_AGENT_STRIP_AI_COAUTHORS. The match list and
+// it. A Co-authored-by or Assisted-by naming a tool is stopped too
+// (hivecommons/hive#28004), unless the operator turned
+// HIVE_AGENT_STRIP_AI_COAUTHORS off. The match list and
 // that switch are ai-trailers.sh, the one shell copy.
 const AI_TRAILERS = path.join(__dirname, 'ai-trailers.sh');
 const AI_TRAILER_FILTER_OFF = new Set(['false', '0', 'off', 'no']);
@@ -232,7 +233,7 @@ function run(dir, taskID, pr) {
       for (const { sha, lines } of credited) {
         for (const line of lines) console.error(`Lent push refused: commit ${sha.slice(0, SHORT_SHA_LEN)} carries: ${line}`);
       }
-      return fail(10, 'A tool or a model does not sign off a commit; only the committer does (hivecommons/hive#26730). Remove the line (git commit --amend for the last commit, git rebase for an earlier one) and run the same command again.');
+      return fail(10, 'A commit neither credits an AI tool nor carries its sign-off; only the committer signs off (hivecommons/hive#26730, hivecommons/hive#28004). Remove the line (git commit --amend for the last commit, git rebase for an earlier one) and run the same command again.');
     }
     const ref = `refs/heads/${record.head_ref}`;
     if (runGit(['check-ref-format', ref]).status !== 0 ||
