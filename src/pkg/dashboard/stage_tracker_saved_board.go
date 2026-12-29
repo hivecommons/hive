@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -227,7 +228,7 @@ func encodeStageTrackerBoard(w stageTrackerBoardWrite, maxBytes int) ([]byte, in
 	return data, dropped, err
 }
 
-// put notes the board just shown and writes it, at most once per interval.
+// saveStageTrackerBoard notes the board just shown and writes it, at most once per interval.
 func (s *Server) saveStageTrackerBoard(resp *StageTrackerResponse, now time.Time) {
 	b := &s.savedBoard
 	every := s.stageTrackerBoardSaveInterval()
@@ -560,17 +561,7 @@ func stageTrackerRecount(resp *StageTrackerResponse) {
 	}
 	stageTrackerAlignWaiting(resp)
 	stageTrackerCountBeyondDecisions(resp)
-	slices.SortStableFunc(resp.Items, func(a, b StageTrackerItem) int {
-		pair := []StageTrackerItem{a, b}
-		less := stageTrackerLess(pair)
-		switch {
-		case less(0, 1):
-			return -1
-		case less(1, 0):
-			return 1
-		}
-		return 0
-	})
+	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 }
 

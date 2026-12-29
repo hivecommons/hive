@@ -166,7 +166,7 @@ The server settles each row once, in `simple` (`stage`, `needs_decision`, `check
 
 Three counts in the same block cover facts that went out of date ([#27710](https://github.com/hivecommons/hive/issues/27710)). Each should be 0:
 
-- `row-built-from-stale-fact`: rows that read *· checking*, because a fact they rely on is past its age limit. A row the restored post-restart snapshot lists and this process has not read again breaks no rule: the restart, not a stale fact, is why it offers nothing, and the line above the table says so once ([#27873](https://github.com/hivecommons/hive/issues/27873)).
+- `row-built-from-stale-fact`: rows that read *· checking*, because a fact they rely on is past its age limit. A row the saved board lists and this process has not read again breaks no rule: while part of the saved board is current it reads *· checking* like any stale one, and it is not counted here either — the consistency block is settled on the live build before the saved rows are drawn ([#28006](https://github.com/hivecommons/hive/issues/28006)). Only without a usable saved board, or when none of its rows is current any more, does such a row carry `unread` instead: the restart, not a stale fact, is why it offers nothing, and the line above the table says so once ([#27873](https://github.com/hivecommons/hive/issues/27873)).
 - `ask-on-stale-row`: the rows among those that were about to ask for a decision. The hive withdraws the ask until the row is current.
 - `closed-item-still-listed`: pull requests the snapshot still listed as open after the merge ledger recorded their merge. The hive drops them before it counts anything.
 
