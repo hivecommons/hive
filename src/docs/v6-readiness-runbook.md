@@ -6,11 +6,13 @@ exercise needs one live hive on the `v6` branch, a real operator account, and
 links or screenshots that are posted as an evidence comment on
 [#28064](https://github.com/hivecommons/hive/issues/28064) and linked from that
 surface's row in the [live-exercise table](v6-readiness.md#3-live-exercise-per-surface).
-#28064 is the single live-evidence tracker. It replaces the v6 epic
-[#7563](https://github.com/hivecommons/hive/issues/7563), which closed on
-2026-11-14 and must not be reopened; evidence posted there before the close
-stays valid. The per-surface issues #8041–#8048 are closed too, so there is no
-surface issue to paste into or close. Do not tick a row from unit tests alone.
+#28064 is the single live-evidence tracker for the round-trips waived at the
+2026-11-14 epic close. The v6 epic
+[#7563](https://github.com/hivecommons/hive/issues/7563) is closed and must
+not be reopened — it remains the archive for the rows that already passed,
+and the per-surface issues #8041–#8048 folded into it on 2026-09-22 are
+closed too, so there is no surface issue to paste into or close. Do not tick
+a row from unit tests alone.
 
 Common setup for chat surfaces:
 
@@ -38,11 +40,14 @@ Common setup for chat surfaces:
 ## Evidence template
 
 Post one filled block as a comment on
-[#28064](https://github.com/hivecommons/hive/issues/28064), then tick the
-surface's row in the [live-exercise table](v6-readiness.md#3-live-exercise-per-surface)
-in a PR and link the comment from the row. The sections below add a
-surface-specific evidence checklist; include every item from it in the same
-comment.
+[#28064](https://github.com/hivecommons/hive/issues/28064) (for the surfaces
+already exercised, the historical evidence comments live on the closed epic
+[#7563](https://github.com/hivecommons/hive/issues/7563)), then tick the
+surface's row in the [live-exercise
+table](v6-readiness.md#3-live-exercise-per-surface) in a PR — and the matching
+checklist row on the tracker — so the doc and the tracker stay in sync, and
+link the comment from the row. The sections below add a surface-specific
+evidence checklist; include every item from it in the same comment.
 
 ```markdown
 ### v6 live exercise evidence — <surface>
@@ -55,7 +60,7 @@ comment.
 - [ ] Notification/escalation evidence: `<message link, screenshot, email Message-ID, provider event URL>`
 - [ ] Hive evidence: `<redacted log line, audit event, API endpoint evidence, timestamp>`
 - [ ] Guard evidence: `<allowlist/role used; ioscan/capability path unchanged; any relevant audit>`
-- [ ] `v6-readiness.md` live-exercise row ticked and linked to this comment: `<link to the PR>`
+- [ ] `v6-readiness.md` live-exercise row and the matching #28064 tracker checklist row ticked and linked to this comment: `<link to the PR and the tracker edit>`
 
 Notes / redactions: `<what was redacted and why>`
 ```
@@ -120,7 +125,8 @@ Evidence checklist:
 
 Covers both Actions rows in the [live-exercise table](v6-readiness.md#3-live-exercise-per-surface):
 comment relay (passed 2026-10-19) and hub OIDC dispatch (scheduled in #28064).
-Both go through the same mention handler, so the guard path, 👀 ack, dedupe, and audit are the ones the
+Both go through the same
+mention handler, so the guard path, 👀 ack, dedupe, and audit are the ones the
 @-mention section above already exercises; this section proves the
 Actions-originated entry points reach it.
 
@@ -203,10 +209,11 @@ Evidence checklist:
       `result=accepted` / `result=receipt` audit lines.
 - [ ] Dispatching actor and the Hive identity it resolved to (direct or via
       `identity_map`).
-- [ ] Paste the template as a comment on #28064, then update the
-      row for each transport exercised (comment relay, OIDC dispatch) in the
-      [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a PR,
-      linking the evidence comment from the row.
+- [ ] Paste the template as a comment on #28064, tick the GitHub Actions
+      trigger rows in the [live-exercise
+      table](v6-readiness.md#3-live-exercise-per-surface) in a PR, and link
+      the evidence comment from the row. Update both Actions rows with the
+      same link.
 
 <a id="slack"></a>
 
@@ -250,9 +257,9 @@ Evidence checklist:
 - [ ] `!status` command link/screenshot and bot reply.
 - [ ] One notification delivery link/screenshot.
 - [ ] Hive log line for `slack bot starting` or Socket Mode activity.
-- [ ] Paste the template as a comment on #28064, then tick the Slack row in
-      the [live-exercise table](v6-readiness.md#3-live-exercise-per-surface)
-      in a PR, linking the evidence comment from the row.
+- [ ] Paste the template as a comment on #28064, tick the Slack row in the
+      [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a
+      PR, and link the evidence comment from the row.
 
 ## Discord
 
@@ -297,9 +304,9 @@ Evidence checklist:
 - [ ] Notification parity screenshot/link after recovery.
 - [ ] `chat: dashboard SSE disconnected` or `discord poll failed` log line plus
       timestamp of subsequent recovery.
-- [ ] Paste the template as a comment on #28064, then tick the Discord row in
-      the [live-exercise table](v6-readiness.md#3-live-exercise-per-surface)
-      in a PR, linking the evidence comment from the row.
+- [ ] Paste the template as a comment on #28064, tick the Discord row in the
+      [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a
+      PR, and link the evidence comment from the row.
 
 <a id="teams"></a>
 
@@ -354,10 +361,10 @@ Evidence checklist:
 - [ ] Teams `!status` screenshot/link and reply.
 - [ ] Teams notification screenshot/link.
 - [ ] Hive log line with `msteams bot starting` or relevant poll evidence.
-- [ ] Paste the template as a comment on #28064, then link it from
-      the shared Teams / Matrix / Telegram row in the
-      [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a PR.
-      Tick that row only when all three blocks are posted.
+- [ ] Paste the template as a comment on #28064, tick the Teams portion of the
+      shared row in the [live-exercise
+      table](v6-readiness.md#3-live-exercise-per-surface) in a PR, and link
+      the evidence comment from the row.
 
 ## Matrix
 
@@ -387,10 +394,10 @@ Evidence checklist:
 - [ ] Matrix `!status` event link/screenshot and reply.
 - [ ] Matrix notification event link/screenshot.
 - [ ] Hive log line with `matrix bot starting` or sync evidence.
-- [ ] Paste the template as a comment on #28064, then link it from
-      the shared Teams / Matrix / Telegram row in the
-      [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a PR.
-      Tick that row only when all three blocks are posted.
+- [ ] Paste the template as a comment on #28064, tick the Matrix portion of the
+      shared row in the [live-exercise
+      table](v6-readiness.md#3-live-exercise-per-surface) in a PR, and link
+      the evidence comment from the row.
 
 ## Telegram
 
@@ -420,10 +427,10 @@ Evidence checklist:
 - [ ] Telegram `!status` screenshot/link and reply.
 - [ ] Telegram notification screenshot/link.
 - [ ] Hive log line with `telegram bot starting` or poll evidence.
-- [ ] Paste the template as a comment on #28064, then link it from
-      the shared Teams / Matrix / Telegram row in the
-      [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a PR.
-      Tick that row only when all three blocks are posted.
+- [ ] Paste the template as a comment on #28064, tick the Telegram portion of
+      the shared row in the [live-exercise
+      table](v6-readiness.md#3-live-exercise-per-surface) in a PR, and link
+      the evidence comment from the row.
 
 ## Dashboard chat
 
@@ -540,9 +547,9 @@ Evidence checklist:
 - [ ] Hive log/audit around the escalation producer and email sink.
 - [ ] Explicit inbound reply-to-act deferral (current v6) or allowlisted reply
       action evidence (future v6).
-- [ ] Paste the template as a comment on #28064, then tick the Email row in
-      the [live-exercise table](v6-readiness.md#3-live-exercise-per-surface)
-      in a PR, linking the evidence comment from the row.
+- [ ] Paste the template as a comment on #28064, tick the Email row in the
+      [live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a
+      PR, and link the evidence comment from the row.
 
 <a id="push-on-call"></a>
 
@@ -583,10 +590,11 @@ Evidence checklist:
 - [ ] `escalation_delivered` audit/log line showing severity `decision`/`page`
       and provider name.
 - [ ] If no page arrived, include any `escalation_delivery_failed` line and do
-      not tick the live-exercise row until a retry succeeds.
-- [ ] Paste the template as a comment on #28064, then tick the Push / on-call
-      row in the [live-exercise table](v6-readiness.md#3-live-exercise-per-surface)
-      in a PR, linking the evidence comment from the row.
+      not tick the Push / on-call row until a retry succeeds.
+- [ ] Paste the template as a comment on #28064, tick the Push / on-call row
+      in the [live-exercise
+      table](v6-readiness.md#3-live-exercise-per-surface) in a PR, and link
+      the evidence comment from the row.
 
 <a id="standby"></a>
 
@@ -772,10 +780,12 @@ For each surface, post the filled evidence block and that section's checklist
 as a comment on [#28064](https://github.com/hivecommons/hive/issues/28064)
 (the catch-up tracker for the round-trips left un-exercised at the
 [#7563](https://github.com/hivecommons/hive/issues/7563) epic close — that
-epic is closed and must not be reopened), then tick the corresponding
-live-exercise row in the
-[live-exercise table](v6-readiness.md#3-live-exercise-per-surface) in a PR so
-the doc and the tracker stay in sync. There is no per-surface issue to close.
+epic is closed and must not be reopened, and the historical evidence for the
+surfaces already exercised lives on it), then tick the corresponding
+live-exercise row in the [live-exercise
+table](v6-readiness.md#3-live-exercise-per-surface) in a PR, linking the
+evidence comment from the row, so the doc and the tracker stay in sync. There
+is no per-surface issue to close.
 Leave the shared Teams / Matrix / Telegram row unticked until all three blocks
 are posted. A run that hits a blocker leaves its row unticked: post the partial
 evidence and link the blocking issue instead.

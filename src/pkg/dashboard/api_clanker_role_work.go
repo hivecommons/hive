@@ -2674,8 +2674,15 @@ func (s *Server) reviewerLaneVerdictRefusal(login string) reviewerLaneVerdictRef
 	}
 	s.installExternalReviewerGrant()
 	client := s.deps.GHClient
+	onFile := client.ExternalVerdictsOnFile()
 	return func(entry ghpkg.ReviewQueueEntry) (ghpkg.ExternalVerdictStatus, bool) {
-		return client.ExternalVerdictHeadRefusal(login, entry)
+		if status, refused := client.ExternalVerdictHeadRefusal(login, entry); refused {
+			return status, true
+		}
+		if onFile(entry.Repo, entry.Number, entry.HeadSHA) {
+			return ghpkg.ExternalVerdictRefusedDuplicate, true
+		}
+		return "", false
 	}
 }
 
@@ -2686,6 +2693,7 @@ var reviewerLaneVerdictRefusalReasons = map[ghpkg.ExternalVerdictStatus]string{
 	ghpkg.ExternalVerdictRefusedRedCI:        withheldReasonReviewRedCI,
 	ghpkg.ExternalVerdictRefusedAuthor:       withheldReasonReviewOwnPR,
 	ghpkg.ExternalVerdictRefusedUnauthorized: withheldReasonReviewNotGranted,
+	ghpkg.ExternalVerdictRefusedDuplicate:    withheldReasonReviewSettled,
 }
 
 // reviewerLaneAdmission is the ONE predicate the reviewer lane lists, counts
@@ -2693,7 +2701,8 @@ var reviewerLaneVerdictRefusalReasons = map[ghpkg.ExternalVerdictStatus]string{
 // the withheld reason for a head the lane must not offer the caller:
 //
 //   - review_settled: a settled aggregate verdict already answers this head
-//     (reviewerLaneHeadClaimable).
+//     (reviewerLaneHeadClaimable), or every perspective's report is on file
+//     and the aggregate has not been collected yet (ExternalVerdictsOnFile).
 //   - review_stage: the stage engine has the PR in a stage that does not wait
 //     on a reviewer (070 fixing, 071 needs-author, 072
 //     returned-to-contributor, 085 needs-decision). A PR with no stage yet is
@@ -3421,6 +3430,16 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		}
 		adjudicated = delivered
 	}
+	// A superseded report is checked on the forge, which takes seconds. The
+	// claim keeps the pull request from the fix queue until the answer is
+	// recorded, so it is released after that (hivecommons/hive#28029).
+	var noWork map[string]any
+	reported := false
+	if strings.EqualFold(strings.TrimSpace(req.Outcome), clankerLaneOutcomeSuperseded) {
+		if own, ok := claims.claimRecord(role, repo, req.Number); ok && strings.EqualFold(own.Holder, holder) {
+			noWork, reported = s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder), true
+		}
+	}
 	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, holder, req.Outcome, req.Reason, req.HeadSHA)
 	if status == "released" && releaseLane.Kind == clankerLaneCadence {
 		// The release ends the turn the claim started
@@ -3438,10 +3457,13 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		"settled":  settled,
 		"head_sha": strings.TrimSpace(req.HeadSHA),
 	}
+	if status == "released" && !reported {
+		noWork = s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder)
+	}
+	if noWork != nil {
+		extra["no_work"] = noWork
+	}
 	if status == "released" {
-		if noWork := s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder); noWork != nil {
-			extra["no_work"] = noWork
-		}
 		if !settled && clankerLaneReleaseEndedTurn(req.Outcome, req.Reason) {
 			s.addNoProgressToReleaseAnswer(r.Context(), extra, claims, role, repo, req.Number)
 		}

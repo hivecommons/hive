@@ -52,6 +52,7 @@ auto_merge.require_current_base_default
 auto_merge.ci_rerun.enabled
 auto_merge.ci_rerun.max_per_head
 auto_merge.ci_rerun.before_asking
+auto_merge.ci_rerun.request_workflow
 auto_merge.ci_rerun.required_check_report_grace
 auto_merge.native_merge_queue.enabled
 auto_merge.native_merge_queue.repos[*]

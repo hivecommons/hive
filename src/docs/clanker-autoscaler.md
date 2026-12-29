@@ -84,7 +84,7 @@ want = busy + ceil(lane offerable_total / <ROLE>_ITEMS_PER_REPLICA)
 clamped to `[max(<ROLE>_MIN, MIN_REPLICAS), <ROLE>_MAX]` (for reviewer the
 divisor is `REVIEWER_PRS_PER_REPLICA`).
 
-**`busy` is the role's workers holding at least one item** on the
+**`busy` is the role's workers holding at least one active item** on the
 `/api/status` `clankerAgents` roster — the same figure the utilisation rule
 below counts. An item in flight is withheld from the lane, so a lane-only want
 shrinks the pool under the work it is doing: the scanner lane once held 28
@@ -99,10 +99,9 @@ busy, sizing on its lane alone. The roster is role-wide, so the busy term
 counts workers of the role wherever they run, bounded by the role's max.
 
 For reviewer and scanner the lane is the demand figure for the offered share:
-it counts what a worker can claim right now, with in-flight claims already
-withheld. The same is true
+it counts what waits for a worker right now. The same is true
 of every other role's lane: the depth sized on is the lane's `offerable_total`
-— what the dispatcher would hand out — never the raw `total`, which also
+less the listed items a worker already holds, never the raw `total`, which also
 counts withheld rows no worker can claim. For
 reviewer and scanner, with `LANE_STAGE_TAKE_MAX=1` (the script default), a board that shows more waiting
 work than the lane offers widens the figure to the larger of the two; the
@@ -174,6 +173,17 @@ refused lane is also never widened by `LANE_STAGE_TAKE_MAX`: the stage-tracker
 count is printed on the refused line, marked `seen but not used`, because
 workers of a role the hive will not serve a lane for can never claim it.
 
+**Items a worker already holds are not counted twice.** The reviewer lane keeps
+a claimed head in its listing, and in `offerable_total`, so the holder can renew
+it. The autoscaler subtracts items with a live claim, because their holders are
+already counted as busy workers. It reads up to 200 lane items, the largest page
+the hive serves; claims beyond that are not subtracted. The reviewer's log line
+names the difference, for example `4 more offered but already claimed`, and why
+the lane holds the other heads back, for example
+`lane withholds review_checks_running=8, review_settled=3`. The board's review-pending count is printed and
+not used: it includes heads whose checks still run and heads that are already
+reviewed, and no worker can claim those.
+
 **The lane sanity bound is relative to the board.** An `offerable_total` is
 valid from 0 up to
 
@@ -190,21 +200,30 @@ bound there is 1365), while 50000 is rejected. The bound used to be a fixed
 
 For the roles in `UTILISATION_ROLES`, the autoscaler counts the role's rows in
 the `/api/status` `clankerAgents` roster, across every transport (`relay` and
-`external`): `total` is the rows the hub would accept, `busy` is the rows
-holding at least one item.
+`external`). Each worker counts in its reported role. A scanner fixing a pull
+request counts as a scanner. `total` counts the rows the hub would accept.
+`busy` counts workers with items and a state that indicates active work.
+The hive can retain finished items for display on `idle`, `claiming` or
+`connecting` rows. Those rows count only toward `total`. On older hives
+without a worker state, the autoscaler uses the presence of items.
 
 - **No scale-up while workers are idle.** If `busy / total` is below
   `UTIL_SCALE_UP_MIN_BUSY_FRACTION`, a wanted scale-up is blocked. Idle workers
-  next to offered work mean more workers would not move more work.
+  next to offered work mean more workers would not move more work. Up to
+  `UTIL_SCALE_UP_IDLE_SLACK` idle workers never block a scale-up: in a pool of
+  a few, one worker between two polls is already below the fraction, and the
+  pool would stay small while work waits.
 - **Idle capacity is scaled down.** If `busy / total` is below
   `UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION`, the target becomes
   `ceil(current x busy / total / UTIL_TARGET_BUSY_FRACTION)` when that is
   lower. The down-streak and down-cooldown below still apply, so it takes
   `DOWN_STREAK_ROUNDS` consecutive rounds before anything is removed.
-- **Busy workers are not idle capacity.** A demand-driven scale-down never
-  goes below `ceil(current x busy / total)`. Demand itself already counts the
-  busy workers (above), so this rule matters when the roster is wider than
-  the Deployment's own pods.
+- **Scale-down protects busy workers.** The lower bound is the larger of
+  `busy` and `ceil(current x busy / total)`, capped at the current size and
+  the configured maximum. With four busy scanners in a five-pod Deployment
+  and six extra idle relays, the 75 percent target gives three pods. The
+  autoscaler keeps four because all four busy scanners could be in that
+  Deployment.
 - A role with no roster rows has unknown utilisation. The line says so and the
   role is not gated. The gate never holds a role below its floor.
 
@@ -315,6 +334,7 @@ and at least 85 percent busy for a sustained period. The shipped
 |---|---|---|
 | `UTILISATION_ROLES` | `scanner,reviewer` | Roles the utilisation rule applies to. Empty disables it. `adjudicator` is not in the default: its pool is small and its workers poll between turns, so one idle worker would block every scale-up; add it once the roster shows adjudicator workers holding items. |
 | `UTIL_SCALE_UP_MIN_BUSY_FRACTION` | `0.85` | Scale up only when at least this fraction of the role's workers is busy. |
+| `UTIL_SCALE_UP_IDLE_SLACK` | `1` | This many idle workers never block a scale-up, whatever the fraction. `0` leaves the fraction alone to decide. |
 | `UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION` | `0.5` | Below this busy fraction, idle capacity is scaled down. |
 | `UTIL_TARGET_BUSY_FRACTION` | `0.75` | Busy fraction the pool is sized for when idle capacity is removed. |
 

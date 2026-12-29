@@ -542,6 +542,9 @@ type StageTrackerItem struct {
 	// it drops the needs-triage chip and the triage question on a trusted
 	// author's issue (hivecommons/hive#13298).
 	authorTrusted bool
+	// laneTakesAuthor: a merge lane accepted the author of this head, so
+	// nobody is asked about who wrote it (stagelabels.Record.LaneAcceptsAuthor).
+	laneTakesAuthor bool
 	// What a pull request row knows about the merge kinds nothing else
 	// states (stage_tracker_merge_kinds.go). Server-side only.
 	forwardMerge, signOffRed, levelGateOnly bool
@@ -680,6 +683,22 @@ type StageTrackerItem struct {
 	// (decisionForLikelyDoneIssue) so the row the caption calls the
 	// maintainer's move carries the maintainer's lead action.
 	likelyDone bool
+	// verifyPending is set by the build on a likely-done issue whose one
+	// verification is still to come: no agent claim on it postdates the
+	// covering merge, so the verify-once kick (cmd/hive/verifyonce.go) has
+	// not made its verification yet. While it is set the row asks nobody —
+	// the hive verifies the issue against the merged diff, and the verified
+	// result closes or re-offers it (hivecommons/hive#27810). False when no
+	// claims ledger runs or the merged-PR context is missing: no
+	// verification is coming then, so the row keeps its ask.
+	verifyPending bool
+	// verifyUnchecked is how long ago the covering merge was when no agent
+	// checked the issue inside stageTrackerVerifyLimit: the row then says so
+	// and asks. "" otherwise.
+	verifyUnchecked string
+	// ownerWillDo is set when a person pressed "I will do it" and nothing
+	// newer happened (stage_tracker_owner_will_do.go).
+	ownerWillDo bool
 	// decisionRecorded is set by stageTrackerApplyRecordedDecision: a
 	// person's decision stands on this issue, so the row does not ask.
 	decisionRecorded bool
