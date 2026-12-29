@@ -407,6 +407,7 @@ func (h *ContributeWSHub) markFixTaskLent(c *ContributorConnection, taskID strin
 	}
 	h.fixPushFactsMu.Unlock()
 	pr.HeadSHA = nonEmptyString(head, pr.HeadSHA)
+	pr.headUnread = head == ""
 	pr.LentPush = true
 	pr.HeadRepo, pr.HeadRef = facts.headRepo, facts.headRef
 	pr.HeadSHA = nonEmptyString(pr.HeadSHA, facts.headSHA)
