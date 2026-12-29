@@ -421,6 +421,13 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.finishedParentWhy, _ = github.FinishedParentWaits(qualifyRepo(repoName), issue.Number)
 		}
 		it.ClaimReference = issue.ClaimContext != nil && !issue.ClaimContext.MergedPR && issue.ClaimContext.Reference && issue.ClaimContext.Decision != github.ClaimDecisionReleasedRedStalePR
+		// The verify-once kick's single verification (cmd/hive/verifyonce.go):
+		// while no agent claim postdates the covering merge the hive can still
+		// verify a likely-done issue, so its row waits instead of asking
+		// (hivecommons/hive#27810).
+		if cc := issue.ClaimContext; cc != nil && cc.MergedPR && !cc.MergedAt.IsZero() && ownershipLikelyDone(labelSet(issue.Labels)) {
+			it.verifyPending, it.verifyUnchecked = s.stageTrackerVerifyPending(qualifyRepo(issue.Repo), issue.Number, cc.MergedAt, now)
+		}
 		if issue.AuthorIsHuman {
 			it.AuthorKind, it.AuthorKindSource = authorKindHuman, authorKindSrcInfer
 		} else if strings.HasSuffix(strings.ToLower(issue.Author), botLoginSuffix) {
@@ -585,6 +592,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.baseConflict = prConflictsWithBase(pr)
 		it.ConflictsWithBase = it.baseConflict
 		it.hiveAuthored = pr.AppAuthored || (s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsHiveAuthorLogin(pr.Author))
+		it.workflowOpened = pr.WorkflowOpened
 		it.linkedIssueNotPlanned = stageTrackerPRLinkedIssueNotPlanned(pr)
 		it.AuthorKind, it.AuthorKindSource = stageTrackerAuthorKind(pr.Labels, pr.Author, pr.AppAuthored, pr.HiveAttributed)
 		it.attrAgent, it.attrBackend, it.attrModel = pr.HiveAgent, pr.HiveBackend, pr.HiveModel
@@ -792,7 +800,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			default:
 				w := it.WorkPR
 				addPR(repoName, repo.Ownership, github.PullRequest{Repo: w.Repo, Number: w.Number, Title: w.Title, Author: w.Author, Labels: w.Labels, Draft: w.Draft,
-					AppAuthored: w.AppAuthored, HiveAttributed: w.HiveAttributed, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, URL: w.URL, BaseRef: w.BaseRef, HeadSHA: w.HeadSHA, LinkedIssues: w.LinkedIssues, ReferencedIssues: w.ReferencedIssues, Credits: w.Credits}, nil, w.Bucket, w.Reason)
+					AppAuthored: w.AppAuthored, HiveAttributed: w.HiveAttributed, WorkflowOpened: w.WorkflowOpened, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt, URL: w.URL, BaseRef: w.BaseRef, HeadSHA: w.HeadSHA, LinkedIssues: w.LinkedIssues, ReferencedIssues: w.ReferencedIssues, Credits: w.Credits}, nil, w.Bucket, w.Reason)
 			}
 		}
 	}
@@ -947,6 +955,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	s.stageTrackerApplyTrainHandout(&resp, qualifyRepo, now)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))
+	resp.Flow = s.stageTrackerFlow(&resp, status, now)
 	return resp
 }
 
