@@ -68,6 +68,7 @@ func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				s.deps.Governor.RecordKick(name)
+				s.noteKickCredit(name)
 				s.deps.Logger.Info("audit: deferred agent kick delivered", "agent", name, "trigger", "dashboard-api")
 				s.refreshAfterMutation()
 			})
@@ -125,6 +126,7 @@ func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.deps.Governor.RecordKick(name)
+	s.noteKickCredit(name)
 	s.deps.Logger.Info("audit: agent kicked", "agent", name, "trigger", "dashboard-api")
 	s.auditFromRequest(r, "kick", "", name)
 	s.refreshAfterMutation()

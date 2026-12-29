@@ -3080,6 +3080,16 @@ starting a turn (a dashboard, an autoscaler), add `peek=true`.
 Drain mode is decided first: a drained producer is answered `producer_drain`,
 whatever its cadence, and the answer still carries the `cadence` block.
 
+A dashboard kick reaches the ClankeR runs of the role too
+([#28317](https://github.com/hivecommons/hive/issues/28317)):
+`POST /api/kick/<agent>` writes a kick credit on the role's turn record, and
+the next ask — here or on the cadence lane — is `allowed: true` with
+`cadence.kick_due: true` before the interval has elapsed. Drain mode and an
+operator's pause of the agent still refuse. One kick is worth one turn (the
+turn that starts spends it; a fix task handed to the role's relay does not),
+and a kick nobody picks up lapses after 30 minutes. The credit is durable,
+so a hive restart does not lose it.
+
 A turn report is accounting, not permission:
 
 ```bash

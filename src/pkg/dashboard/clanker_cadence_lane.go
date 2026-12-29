@@ -183,6 +183,13 @@ func (s *Server) cadenceLaneDecision(role string, now time.Time) (bool, roleCade
 	if !now.Before(dueAt) {
 		return true, cadence
 	}
+	// A dashboard kick makes the next turn due at once here too
+	// (hivecommons/hive#28317): the lane's minimum is a pacing default for
+	// a role no governor cadence paces, and the operator asked for a turn
+	// now. The turn a lane claim starts spends the credit.
+	if last.kickCreditLive(now) {
+		return true, cadence.kickWaived(last.KickCreditAt)
+	}
 	held := cadence
 	held.Due = false
 	held.Refusal = refusalCadenceLaneMinInterval

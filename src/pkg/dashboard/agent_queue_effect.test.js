@@ -346,6 +346,8 @@ const ROLE_CADENCES = [
   { role: 'scanner', mode: 'busy', queue_effect: 'resolves', enforced: false, cadence: '15m', source: 'idle_cadence', paused: false, due: true },
   { role: 'outreach', mode: 'busy', queue_effect: 'produces', enforced: true, cadence: '', source: 'unset', paused: false, due: true },
   { role: 'redteam', mode: 'busy', enforced: true, cadence: 'sometimes', source: 'mode_cadence', due: false, refusal: 'governor_cadence_invalid' },
+  { role: 'guide', mode: 'busy', queue_effect: 'produces', enforced: true, cadence: '2h', source: 'mode_cadence', paused: false, due: true, kick_due: true,
+    reason: 'a dashboard kick at 2026-12-22T15:00:00Z made this turn due at once' },
 ];
 
 function loadCadence() {
@@ -373,6 +375,7 @@ test('cadence: each decision reads as its own state and sentence', () => {
     ['scanner', 'info', '15m in busy · not enforced'],
     ['outreach', '', ''],
     ['redteam', 'invalid', 'governor cadence invalid in busy'],
+    ['guide', 'due', '2h in busy · due now (kicked)'],
   ];
   for (const [role, state, label] of cases) {
     assert.equal(ctx.roleCadenceState(by(role)), state, role + ' state');
@@ -428,6 +431,8 @@ test('cadence: the marker carries the state, the wait reason and a hover with th
   const unenforced = ctx.roleCadenceTip(ctx.roleCadenceFor(ROLE_CADENCES, 'scanner'));
   assert.ok(unenforced.includes('Cadence: 15m (idle_cadence) - not enforced for this class'), unenforced);
   assert.ok(unenforced.includes('Last turn: none recorded'), unenforced);
+  const kicked = ctx.roleCadenceTip(ctx.roleCadenceFor(ROLE_CADENCES, 'guide'));
+  assert.ok(kicked.includes('A dashboard kick made this turn due at once'), kicked, 'a kick-made-due turn says so in the hover');
   assert.ok(ctx.roleCadenceTip(ctx.roleCadenceFor(ROLE_CADENCES, 'outreach')).includes('Cadence: none set (unset)'));
   assert.equal(ctx.roleCadenceTip(null), '');
   assert.equal(ctx.roleCadenceTimeText(''), '');

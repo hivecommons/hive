@@ -35,6 +35,14 @@ import (
 //   - roleCadenceGate withholds a task from a relay whose role is not due;
 //   - the status payload carries the same decision per role.
 //
+// A dashboard kick of the role's hive agent also reaches the ClankeR runs of
+// the role (hivecommons/hive#28317): the kick writes a credit on the role's
+// turn record, the credit makes the next turn due at once on every surface
+// above (waiving the cadence interval and the mode's pause of it — Drain
+// mode and an operator's pause of the agent still refuse), one turn that
+// starts spends it (a relay task hand-out does not), and it lapses after
+// kickCreditTTL so a kick nobody picks up cannot start a turn hours later.
+//
 // Everything is keyed by ROLE and nothing is specific to producers. Which
 // classes the cadence is enforced on is governor.clanker_cadence_classes
 // (produces by default): a role of any other class is resolved, recorded and
@@ -94,6 +102,12 @@ const (
 	// wait) stays listed in the status payload. It covers several scheduler
 	// ticks, so a waiting scheduled role does not flicker out of the roster.
 	roleCadenceAskFresh = time.Hour
+	// kickCreditTTL is how long a dashboard kick keeps the role's next turn
+	// due (hivecommons/hive#28317): several ticks of every entry point that
+	// can take the turn (the producer entrypoint polls every 5–10 minutes, a
+	// cadence-lane worker every POLL_SEC), and short enough that a kick
+	// nobody picks up cannot start a turn hours later.
+	kickCreditTTL = 30 * time.Minute
 )
 
 // roleTurnsPath overrides the turn ledger file in tests; "" means the
@@ -120,6 +134,20 @@ type roleTurnRecord struct {
 	LastAskedAt time.Time `json:"last_asked_at,omitzero"`
 	LastAskedBy string    `json:"last_asked_by,omitempty"`
 	LastRefusal string    `json:"last_refusal,omitempty"`
+	// KickCreditAt is when a dashboard kick of the role's hive agent made
+	// the role's next ClankeR turn due at once (hivecommons/hive#28317).
+	// The kick reaches the in-pod session directly; this credit is what
+	// reaches a ClankeR running the same role outside the pod. A turn that
+	// starts while it is live spends it (an ordinary fix task handed to the
+	// role's relay does not), and a kick nobody picks up lapses after
+	// kickCreditTTL. It is durable, so a restart does not lose it.
+	KickCreditAt time.Time `json:"kick_credit_at,omitzero"`
+}
+
+// kickCreditLive reports whether a dashboard kick still makes the role's
+// next turn due at now.
+func (rec roleTurnRecord) kickCreditLive(now time.Time) bool {
+	return !rec.KickCreditAt.IsZero() && now.Sub(rec.KickCreditAt) <= kickCreditTTL
 }
 
 // roleTurnStore is the durable per-role turn record. It is small (one record
@@ -218,6 +246,23 @@ func (st *roleTurnStore) noteAsk(role, by, refusal string, now time.Time) {
 	st.records[role] = rec
 }
 
+// noteKick credits role with a dashboard kick at now, making its next turn
+// due at once (hivecommons/hive#28317). A kick while one is already live
+// refreshes it: one kick is worth one turn, and the kick endpoint already
+// deduplicates the delivery itself, so a retry cannot buy a second turn.
+func (st *roleTurnStore) noteKick(role string, now time.Time) {
+	if st == nil || role == "" {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	rec := st.records[role]
+	rec.Role = role
+	rec.KickCreditAt = now
+	st.records[role] = rec
+	st.persistLocked()
+}
+
 // newRoleTurnID is "<role>-<unix>-<random>": readable in a log, unique enough
 // to tell a turn from the one after it.
 func newRoleTurnID(role string, now time.Time) string {
@@ -231,6 +276,11 @@ func newRoleTurnID(role string, now time.Time) string {
 // start records a new turn of role beginning at now and returns it. It is
 // what an allowed answer and a relay hand-out call: the cadence clock of the
 // role restarts here, as the governor's does at a kick.
+//
+// A turn that starts spends the role's kick credit — one kick is worth one
+// turn (hivecommons/hive#28317) — with the one exception the issue names: an
+// ordinary fix task handed to the role's relay is not the turn a kick buys,
+// so a relay start keeps the credit for the cadence entry points.
 func (st *roleTurnStore) start(role, transport, by string, now time.Time) roleTurnRecord {
 	if st == nil || role == "" {
 		return roleTurnRecord{}
@@ -243,6 +293,9 @@ func (st *roleTurnStore) start(role, transport, by string, now time.Time) roleTu
 		StartedAt: now, Status: roleTurnStatusRunning,
 		LastAskedAt: prev.LastAskedAt, LastAskedBy: prev.LastAskedBy, LastRefusal: prev.LastRefusal,
 	}
+	if transport == roleTurnTransportRelay {
+		rec.KickCreditAt = prev.KickCreditAt
+	}
 	st.records[role] = rec
 	st.persistLocked()
 	return rec
@@ -250,9 +303,12 @@ func (st *roleTurnStore) start(role, transport, by string, now time.Time) roleTu
 
 // reportStarted confirms a turn the worker says it began. A turn id the hive
 // already holds is confirmed in place (its start stays the moment it was
-// allowed). Any other id is a turn the hive did not record (it restarted
-// without its ledger, or the worker never asked): it is recorded as starting
-// now, so the cadence still counts it.
+// allowed, and a relay turn's kick credit with it). Any other id is a turn
+// the hive did not record (it restarted without its ledger, or the worker
+// never asked): it is recorded as starting now, so the cadence still counts
+// it — and it spends the role's kick credit, because it is a real turn of
+// the role the kick may have been what set running
+// (hivecommons/hive#28317).
 func (st *roleTurnStore) reportStarted(role, turnID, transport, by string, now time.Time) roleTurnRecord {
 	if st == nil || role == "" {
 		return roleTurnRecord{}
@@ -405,6 +461,12 @@ type roleCadenceInfo struct {
 	// NextAllowedAt is when the next turn is due (RFC3339). Empty when a
 	// turn is due now, and when the role is paused (no time is known).
 	NextAllowedAt string `json:"next_allowed_at,omitempty"`
+	// KickDue reports that a dashboard kick made this turn due at once
+	// (hivecommons/hive#28317): the kick waived the cadence interval (or
+	// the mode's pause of it, or the cadence lane's own minimum) for this
+	// one turn. Drain mode and an operator's pause of the agent still
+	// refuse, and are not marked here.
+	KickDue bool `json:"kick_due,omitempty"`
 	// LastTurn is the role's most recent turn for this hive, if any.
 	LastTurn *roleTurnView `json:"last_turn,omitempty"`
 	// LastAskedAt is when the role last asked whether it may run.
@@ -429,6 +491,12 @@ type roleCadenceInfo struct {
 //  8. otherwise due exactly when the governor's own timer would kick an
 //     in-pod agent whose last kick was the role's last turn start
 //     (config.Cadence.DueOccurrence).
+//
+// A live dashboard-kick credit (hivecommons/hive#28317) waives 5 and 8 for
+// one turn: the operator's kick reaches the in-pod agent directly whatever
+// its cadence, and the credit gives the ClankeR runs of the same role the
+// same authority. It never waives 2 (an operator's pause of the agent), and
+// Drain mode is decided before the cadence everywhere and wins too.
 func roleCadenceDecision(cfg *config.Config, role, mode string, last roleTurnRecord, now time.Time) roleCadenceInfo {
 	return roleCadenceDecisionEnforced(cfg, role, mode, last, now, cfg != nil && cfg.ClankerCadenceApplies(normalizeAgentRole(role)))
 }
@@ -481,6 +549,13 @@ func roleCadenceDecisionEnforced(cfg *config.Config, role, mode string, last rol
 		return info
 	}
 	if rc.Paused() {
+		// A dashboard kick waives the MODE's pause for one turn, exactly as
+		// it reaches the in-pod agent whatever its cadence says: the
+		// operator asked for the role to run now. An operator's pause of
+		// the agent itself was already refused above and is never waived.
+		if last.kickCreditLive(now) {
+			return info.kickWaived(last.KickCreditAt)
+		}
 		return info.refuse(refusalGovernorPaused, "the governor pauses role "+role+" in "+mode+" mode ("+roleCadenceSourceText(rc.Source, mode)+"). It resumes when the mode or the cadence changes.")
 	}
 	if rc.Cadence.IsContinuous() {
@@ -498,6 +573,14 @@ func roleCadenceDecisionEnforced(cfg *config.Config, role, mode string, last rol
 	}
 	if _, due := rc.Cadence.DueOccurrence(last.StartedAt, now, 0); due {
 		return info
+	}
+	// A dashboard kick makes this turn due before the interval has elapsed
+	// (hivecommons/hive#28317): the operator asked for the role to run now,
+	// and the ClankeR entry points (the scheduled one-shot run, a cadence
+	// lane worker) take the turn on their next poll. The turn that starts
+	// spends the credit, so one kick is worth one turn.
+	if last.kickCreditLive(now) {
+		return info.kickWaived(last.KickCreditAt)
 	}
 	next, hasNext := time.Time{}, false
 	if rc.Cadence.Mode() == config.CadenceModeInterval {
@@ -519,6 +602,17 @@ func roleCadenceDecisionEnforced(cfg *config.Config, role, mode string, last rol
 // refuse marks the decision not due.
 func (info roleCadenceInfo) refuse(refusal, reason string) roleCadenceInfo {
 	info.Due, info.Refusal, info.Reason = false, refusal, reason
+	return info
+}
+
+// kickWaived is the decision a live dashboard-kick credit turns a refusal
+// into: due at once, flagged as the kick's doing, so every answer says why
+// it did not wait for the cadence (hivecommons/hive#28317). Pause and Drain
+// mode are decided elsewhere and never reach here.
+func (info roleCadenceInfo) kickWaived(at time.Time) roleCadenceInfo {
+	info.Due, info.KickDue = true, true
+	info.Refusal, info.NextAllowedAt = "", ""
+	info.Reason = "a dashboard kick at " + at.UTC().Format(time.RFC3339) + " made this turn due at once"
 	return info
 }
 
@@ -550,6 +644,18 @@ func (s *Server) roleCadenceFor(role string, now time.Time) roleCadenceInfo {
 	role = normalizeAgentRole(role)
 	last, _ := s.roleTurns().get(role)
 	return roleCadenceDecision(s.laneConfig(), role, s.roleCadenceMode(), last, now)
+}
+
+// noteKickCredit records a dashboard kick of agent name in the role's turn
+// ledger (hivecommons/hive#28317). The kick prompt reaches the hive's own
+// in-pod session directly; a ClankeR running the same role outside the pod
+// hears about it only through the cadence, and the credit is what tells it:
+// the role's next turn becomes due at once for whoever asks first — the
+// scheduled one-shot run or a cadence-lane worker. Callers are the two
+// points where a dashboard kick is proven delivered (next to
+// Governor.RecordKick), so a refused or deduplicated kick buys nothing.
+func (s *Server) noteKickCredit(name string) {
+	s.roleTurns().noteKick(normalizeAgentRole(name), time.Now().UTC())
 }
 
 // roleCadenceServer is the hub's server, or nil.

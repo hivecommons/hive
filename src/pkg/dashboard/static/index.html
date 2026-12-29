@@ -20351,7 +20351,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (state === 'invalid') return 'governor cadence invalid in ' + c.mode;
       const base = c.refusal === 'cadence_lane_min_interval' ? 'lane minimum' : c.cadence + ' in ' + c.mode;
       if (state === 'waiting') return base + ' · next ' + (roleCadenceTimeText(c.next_allowed_at) || 'turn pending');
-      if (state === 'due') return base + ' · due now';
+      if (state === 'due') return base + (c.kick_due ? ' · due now (kicked)' : ' · due now');
       return base + ' · not enforced';
     }
 
@@ -20375,6 +20375,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         lines.push('Last turn: none recorded');
       }
       if (c.next_allowed_at) lines.push('Next allowed: ' + roleCadenceTimeText(c.next_allowed_at));
+      if (c.kick_due) lines.push('A dashboard kick made this turn due at once');
       if (c.reason) lines.push((c.refusal ? 'Waiting: ' : '') + c.reason);
       return lines.join('\n');
     }
