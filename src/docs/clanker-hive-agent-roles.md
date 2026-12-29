@@ -1559,7 +1559,8 @@ credential to begin with.
 
 This takes the login away from what the agent's `gh` and `git` pick up from the
 environment and git config; it is not a sandbox. `git` still reads `~/.netrc`
-by itself, and a process of the same user can open a token file (without the
+by itself, a proxy URL with credentials in git config is kept, and a process of
+the same user can open a token file (without the
 setting above, the turn is told where the farm's own one is) or an SSH key. So
 make the farm's own token read-only as well, or use the brokered worker. A backend that signed in to its model through
 `GITHUB_TOKEN` or `gh`'s stored login no longer can in a reviewer turn: give

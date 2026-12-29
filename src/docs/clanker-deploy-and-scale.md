@@ -98,7 +98,8 @@ of `<login>`, separate from the scanner's. The reviewer's agent turns get no
 `gh` or `git` login of their own; to give them a read-only one (a private
 repository needs it), set `HIVE_REVIEW_TURN_TOKEN_FILE` in `reviewer-farm.env`
 ([what a reviewer turn can do on
-GitHub](clanker-hive-agent-roles.md#what-a-reviewer-turn-can-do-on-github)).
+GitHub](clanker-hive-agent-roles.md#what-a-reviewer-turn-can-do-on-github)). The
+reviewer farm needs git 2.32 or newer and refuses to start with an older one.
 
 **4. Check that the hive admits you, then start one worker of each.**
 
