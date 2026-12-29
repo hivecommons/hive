@@ -54,7 +54,8 @@ func stageTrackerClaimShown(it StageTrackerItem) string {
 
 // stageTrackerSettleClaimed keeps "Claimed" for a claim somebody is seen
 // working on. It runs last, over the resolved row, in every mode of the one
-// rule. A row on hold or blocked says that instead.
+// rule. A row on hold, blocked or
+// being checked says that instead.
 func stageTrackerSettleClaimed(it *StageTrackerItem) {
 	row := it.Simple
 	if row == nil || it.Kind != "issue" || row.Stage != simpleStageClaimed {
@@ -65,7 +66,9 @@ func stageTrackerSettleClaimed(it *StageTrackerItem) {
 		row.Stage = simpleStageActionable
 		return
 	}
-	if row.parked() {
+	if row.parked() || row.Checking {
+		// A row the hive is still checking says only that: how live the
+		// claim is, is one of the facts being read (hivecommons/hive#27710).
 		return
 	}
 	row.Claim = stageTrackerClaimShown(*it)

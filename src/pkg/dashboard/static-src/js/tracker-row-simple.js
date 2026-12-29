@@ -183,6 +183,7 @@
       draft: 'Draft.', red: 'A check is red.', conflicts: 'The branch has conflicts.', 'fix owed': 'A fix is owed.',
       'waits for merge train slot': 'Waiting for a merge train slot.', 'decision deferred': 'The decision is deferred.',
       'testing in batch': 'A merge train pull request is testing it together with other pull requests.',
+      checking: 'A fact this row relies on is past its limit; the hive is reading it again. Nothing the row shows may be current.',
     };
     const STAGE_TRACKER_SIMPLE_STILL_HELD = 'decided, still held';
     const STAGE_TRACKER_SIMPLE_PASSED = 'passed';
@@ -201,6 +202,9 @@
       CI: ['re-running a check'], 'PR in progress': [STAGE_TRACKER_SIMPLE_CHANGES, STAGE_TRACKER_SIMPLE_STUCK],
     };
     const STAGE_TRACKER_SIMPLE_PR_SHORT = 'PR';
+    // The lit chevron keeps its stage while the hive verifies the row
+    // (hivecommons/hive#27710).
+    const STAGE_TRACKER_SIMPLE_CHECKING = 'checking';
     // What the PR in progress chevron reads when nobody is on it. The stage
     // itself (simple.stage, the filters, the counts) keeps its name. Review has
     // no such word: its chevron says what the review did (a count, "passed",
@@ -309,6 +313,13 @@
     // are the hover's lines for what the chevron no longer says.
     function stageTrackerSimpleLabel(state, subject, place, opts) {
       opts = opts || {};
+      // In any column, the lit chevron shows only the stage and "checking"
+      // while the hive verifies the row
+      // (hivecommons/hive#27710).
+      if (state && state.checking) {
+        const why = state.why ? stageTrackerSimpleClip(state.why) : '';
+        return { words: state.stage + ' · ' + STAGE_TRACKER_SIMPLE_CHECKING, parked: '', reasons: [stageTrackerSimpleFactLine(STAGE_TRACKER_SIMPLE_CHECKING), why].filter(Boolean) };
+      }
       // A row that carries the one rule's answer is quiet: the stage, and at
       // most one word (stageTrackerQuietLabel, hivecommons/hive#27691).
       if (state && state.outcome && typeof stageTrackerQuietLabel === 'function') return stageTrackerQuietLabel(state, place, opts);
@@ -515,7 +526,9 @@
         age: claim ? claim.age : '', claim: claim ? stageTrackerSimpleClaimWords(item, nowMs, claim.age) : '', now: nowMs, parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
         work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
       });
-      const on = worked && !label.parked;
+      // A checking row shows no worker face either: who is on it is one of
+      // the facts being read again.
+      const on = worked && !label.parked && !state.checking;
       const workLine = on ? stageTrackerWorkLine(item, nowMs, review) : '';
       // "Draft." already opens the work line of a draft nobody is on.
       const reasons = label.reasons.filter(line => workLine.indexOf(line) !== 0);
