@@ -58,6 +58,10 @@ not necessarily CI at merge. These are descriptive, not causal, comparisons.
 
 ### Rollout status
 
+**Dormant (#28157, 2026-12-29).** The control-arm experiment is recorded as
+dormant; reopen conditions are in the
+[roadmap](roadmap.md#control-arm-disposition).
+
 This is the **reporting foundation**, not activation of an experiment. Current
 runtime producers do not yet assign `control_window`; ordinary deployments
 therefore show unassigned counts and no control comparison. There is no new
