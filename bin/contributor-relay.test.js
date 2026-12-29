@@ -17026,7 +17026,12 @@ test('#10457 contributor review repairs fork base drift before review feedback',
     const prompt = relay.buildReviewPrompt(['foo/bar'], ['foo/bar'], 'ct-bot');
     assert.match(prompt, /--json number,url,headRefName,baseRefName,mergeStateStatus/);
     assert.match(prompt, /Before review work, repair your own PRs/);
-    assert.match(prompt, /DIRTY or BEHIND, including fork PRs/);
+    assert.match(prompt, /mergeStateStatus is DIRTY, including fork PRs/);
+    assert.match(prompt, /merge or rebase your PR branch onto its current tip; resolve conflicts/);
+    // hivecommons/hive#28198: behind without a conflict is the hive's to update.
+    assert.doesNotMatch(prompt, /DIRTY or BEHIND/);
+    assert.match(prompt, /only BEHIND needs nothing from you/);
+    assert.match(prompt, /only when a failing check on it is already fixed on the base/);
     assert.match(prompt, /Do not push new work onto a known-DIRTY head before repairing it/);
     assert.match(prompt, /hive-base-moved note naming the base commit/);
     assert.ok(prompt.indexOf('Before review work') < prompt.indexOf('For each PR with review comments'));

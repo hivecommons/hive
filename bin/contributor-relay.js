@@ -17274,7 +17274,7 @@ function buildReviewPrompt(shippedRepos, authorized, login, openedPRs = null) {
     : '';
 
   return 'Check the open PRs you have filed, in the repositories this hive has assigned you work in, ' +
-    'for base drift first, then review comments. Start by listing them with:\n' +
+    'for base conflicts first, then review comments. Start by listing them with:\n' +
     commands + '\n' + ownScope +
     'After a push, do not wait for CI: the hive hands out a failed check as a new task. ' +
     'Those repositories are the whole scope of this task. Within them you may run whatever gh and git ' +
@@ -17285,7 +17285,9 @@ function buildReviewPrompt(shippedRepos, authorized, login, openedPRs = null) {
     'Do not search across your account, ' +
     'and do not read, comment on, or push to a PR in any other repository — a PR outside that list ' +
     'was not opened on this hive\'s behalf, even if you have access to it. ' +
-    'Before review work, repair your own PRs whose mergeStateStatus is DIRTY or BEHIND, including fork PRs. ' +
+    'Before review work, repair your own PRs whose mergeStateStatus is DIRTY, including fork PRs. ' +
+    'A PR that is only BEHIND needs nothing from you: the hive updates it when a merge needs that, and every base merge you push is a full CI run. ' +
+    'Merge the base into a PR without a conflict only when a failing check on it is already fixed on the base. ' +
     'Fetch the named base branch and merge or rebase your PR branch onto its current tip; resolve conflicts preserving the PR intent. ' +
     'Do not push new work onto a known-DIRTY head before repairing it, and never rewrite someone else\'s branch. ' +
     'Reply on each repaired PR with a short hive-base-moved note naming the base commit. ' +
