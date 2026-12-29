@@ -1,0 +1,1 @@
+- The egress gate now falls back to `iptables-legacy` / `ip6tables-legacy` when the nft frontend cannot start, so a hive runs in a gVisor sandbox (GKE Sandbox, `runtimeClassName: gvisor`, with `NET_RAW` added) instead of crash-looping; nft-mode nodes still use `iptables-nft`.

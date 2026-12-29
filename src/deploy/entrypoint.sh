@@ -2504,16 +2504,46 @@ BASHRC
       fi
     }
 
-    # Select the iptables binary. Both OKE and OpenShift/RHEL9 hosts run the
-    # kernel in nft mode, where the legacy `iptables` (xtables-legacy) backend
-    # cannot write the nat table the node actually consults. Prefer the explicit
-    # nft binary; fall back to plain `iptables` (which on these images is a
-    # symlink to xtables-nft-multi anyway, so it resolves to nft).
-    IPT=""
-    if command -v iptables-nft >/dev/null 2>&1; then
-      IPT="iptables-nft"
-    elif command -v iptables >/dev/null 2>&1; then
-      IPT="iptables"
+    # HIVE-IPTABLES-SELECT-BEGIN (extracted by test_entrypoint_iptables_backend.sh)
+    # hive_select_iptables <table> <binary>... prints the first binary that can
+    # list <table> (empty = the default filter table). If none can, it prints
+    # the first installed one, so the gate below reports that binary's real
+    # error. Prints nothing when none is installed.
+    #
+    # Why probe rather than just take the first installed binary: OKE and
+    # OpenShift/RHEL9 run the kernel in nft mode, where the legacy backend
+    # cannot write the nat table the node consults, so nft must come first.
+    # gVisor (GKE Sandbox, runtimeClassName: gvisor) is the opposite: its
+    # netstack implements only the legacy xtables API, and every iptables-nft
+    # call fails with "Failed to initialize nft: Protocol not supported".
+    hive_select_iptables() {
+      _hive_sel_table="$1"
+      shift
+      _hive_sel_first=""
+      for _hive_sel_bin in "$@"; do
+        command -v "$_hive_sel_bin" >/dev/null 2>&1 || continue
+        [ -n "$_hive_sel_first" ] || _hive_sel_first="$_hive_sel_bin"
+        if [ -n "$_hive_sel_table" ]; then
+          _hive_sel_ok=false
+          "$_hive_sel_bin" -w 10 -t "$_hive_sel_table" -nL >/dev/null 2>&1 && _hive_sel_ok=true
+        else
+          _hive_sel_ok=false
+          "$_hive_sel_bin" -w 10 -nL >/dev/null 2>&1 && _hive_sel_ok=true
+        fi
+        if [ "$_hive_sel_ok" = "true" ]; then
+          _hive_sel_first="$_hive_sel_bin"
+          break
+        fi
+      done
+      printf '%s' "$_hive_sel_first"
+      unset _hive_sel_table _hive_sel_first _hive_sel_bin _hive_sel_ok
+    }
+    # HIVE-IPTABLES-SELECT-END
+    # Plain `iptables` sits between the two: on these images it is a symlink
+    # to xtables-nft-multi, so it resolves to nft.
+    IPT="$(hive_select_iptables nat iptables-nft iptables iptables-legacy)"
+    if [ -n "$IPT" ]; then
+      echo "[entrypoint] iptables frontend: $IPT"
     fi
 
     if [ -n "$IPT" ]; then
@@ -2790,14 +2820,9 @@ for path in (os.environ.get('HIVE_UID_MAP_PERSISTED', '/data/.hive/uid-map.json'
       echo "[entrypoint] IPv6 present but not routable (no global address and/or no default route) — no IPv6 egress to gate"
       _ip6tables_ok=true
     else
-      # Same binary-selection rationale as IPT above: prefer the explicit nft
-      # frontend on nft-mode kernels (OKE, OpenShift/RHEL9).
-      IP6T=""
-      if command -v ip6tables-nft >/dev/null 2>&1; then
-        IP6T="ip6tables-nft"
-      elif command -v ip6tables >/dev/null 2>&1; then
-        IP6T="ip6tables"
-      fi
+      # Same binary selection as IPT above (nft first, legacy under gVisor).
+      # The IPv6 gate uses the filter table.
+      IP6T="$(hive_select_iptables "" ip6tables-nft ip6tables ip6tables-legacy)"
       if [ -n "$IP6T" ]; then
         _ip6t_err_log="${HIVE_IP6TABLES_ERR_LOG:-/var/run/hive/hive-ip6t-err.log}"
         hive_flush_ip6tables_proxy_chain() {
