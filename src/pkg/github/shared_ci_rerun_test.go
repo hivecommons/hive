@@ -941,18 +941,32 @@ func TestSweepSharedCIReruns_BuildFileFixRetriesRefreshErrors(t *testing.T) {
 	}
 }
 
+// A native-stack layer's base refresh is deferred on every pass until the
+// stack clears, so it must not end the pass for the PRs behind it.
 func TestSweepSharedCIReruns_BuildFileFixAwaitingAdmission(t *testing.T) {
 	c, fake, opts := newSharedCIBuildFileFixture(t)
+	fake.prs[2] = &sharedCIRerunPR{Number: 2, SHA: "bbbbbbbbbb", Comments: []string{"<!-- hive-shared-ci-500 -->"}, Runs: []sharedCIRerunRun{failedRun(21, 1)}}
 	c.stacked.repos = map[string]*stackRepoState{
 		"org/repo": {native: map[int]NativeStackEntry{1: {Stack: 7, Position: 2}}},
 	}
-	if _, err := c.SweepSharedCIReruns(t.Context(), opts); !IsBaseRefreshAwaitingAdmission(err) {
-		t.Fatalf("sweep error = %v, want a base refresh deferral", err)
+	res, err := c.SweepSharedCIReruns(t.Context(), opts)
+	if err != nil {
+		t.Fatalf("sweep error = %v, want the deferred PR skipped", err)
+	}
+	if res.Skipped != 1 || len(res.Rerun) != 1 || res.Rerun[0].Number != 2 {
+		t.Fatalf("result = %+v, want PR 1 skipped and PR 2 re-run", res)
 	}
 	reruns, posted, _ := fake.snap()
 	updates, _ := fake.updateCalls()
-	if len(reruns) != 0 || len(posted) != 0 || len(updates) != 0 {
-		t.Fatalf("deferred refresh wrote to GitHub: reruns=%v posted=%v updates=%v", reruns, posted, updates)
+	if !reflect.DeepEqual(reruns, []int64{21}) || len(posted[1]) != 0 || len(updates) != 0 {
+		t.Fatalf("reruns=%v posted=%v updates=%v, want only PR 2 acted on", reruns, posted, updates)
+	}
+
+	// Once the stack clears, the deferred PR still gets its base update.
+	c.stacked.repos = nil
+	res, err = c.SweepSharedCIReruns(t.Context(), opts)
+	if err != nil || len(res.Rerun) != 1 || res.Rerun[0].Number != 1 || !res.Rerun[0].BaseUpdated {
+		t.Fatalf("sweep after the stack cleared = %+v, %v, want PR 1's base updated", res, err)
 	}
 }
 

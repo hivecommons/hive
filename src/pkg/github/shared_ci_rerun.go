@@ -195,6 +195,16 @@ func (c *Client) SweepSharedCIReruns(ctx context.Context, opts SharedCIRerunOpti
 			}
 			result.Seen++
 			event, ok, err := c.trySharedCIRerun(ctx, repo, owner, repoName, pr, incs)
+			if IsBaseRefreshAwaitingAdmission(err) {
+				// A native-stack layer or a merge-train member: a deliberate
+				// deferral that recurs every pass until the stack or train
+				// clears, so it must not end the pass for later PRs and
+				// repos (as in the supersession sweep, hivecommons/hive#24640).
+				// Nothing was stamped or memoized: the next pass retries.
+				result.Skipped++
+				c.logger.Debug("shared-ci rerun: skipped PR whose base refresh is deferred", "repo", repo, "pr", pr.GetNumber(), "reason", err)
+				continue
+			}
 			if err != nil {
 				return result, err
 			}
