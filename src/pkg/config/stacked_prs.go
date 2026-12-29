@@ -163,7 +163,7 @@ func NormalizeStackMode(v string) string {
 // StackMerged* constants; "" for an unset or unknown value (which inherits).
 func NormalizeStackMergedAction(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case StackMergedOff, "none", "false":
+	case StackMergedOff:
 		return StackMergedOff
 	case StackMergedLabel:
 		return StackMergedLabel
