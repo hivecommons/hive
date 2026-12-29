@@ -56,7 +56,8 @@ var workerFindingLinkRE = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
 var workerFindingURLRE = regexp.MustCompile(`(?i)<?\b(?:https?://|www\.)[^\s>]+>?`)
 
 // workerFindingText makes a worker's sentence safe to show: one line, bounded,
-// no mention that would notify anybody, no closing punctuation.
+// no mention that would notify anybody, no closing punctuation. A sentence over
+// the bound is cut between words and ends in "...".
 func workerFindingText(raw string) string {
 	text := strings.Join(strings.Fields(raw), " ")
 	text = workerFindingURLRE.ReplaceAllString(workerFindingLinkRE.ReplaceAllString(text, "$1"), "(link removed)")

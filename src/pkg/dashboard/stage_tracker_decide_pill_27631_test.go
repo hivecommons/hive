@@ -247,7 +247,7 @@ func TestStageTrackerAskingRowsShareOneGrammar(t *testing.T) {
 		{"the needs-human label", parked(simpleReasonNeedsHumanLabel), simpleFactPassed, simpleWhyNeedsHuman},
 		{"the sign-off check, before any review", notReviewed, simpleFactStuck, simpleWhySignOff},
 		{"no review verdict", parked("review-gate:no-review-bundle"), simpleFactPassed, simpleWhyNoVerdict},
-		{"an unknown reason", parked("something-new"), simpleFactPassed, simpleWhyDefault},
+		{"an unknown reason", parked("something-new"), simpleFactPassed, "Nothing says what this needs. It was parked as something-new."},
 		{"a parked issue", issue, "", simpleWhyIssueParked},
 	} {
 		resp := consistencyApply(tc.item)
@@ -284,7 +284,7 @@ var simpleGrammarFaults = []string{conflictRuleAskOutsideStage, conflictRuleAppr
 // you", and nowhere else.
 func TestStageTrackerAskOffGrammarNamesTheDeviation(t *testing.T) {
 	ask := func(edit func(*StageTrackerSimple)) StageTrackerItem {
-		s := StageTrackerSimple{Stage: simpleStageReview, NeedsDecision: true, Fact: simpleFactPassed, Why: simpleWhyDefault, Approve: decisionActionApprove}
+		s := StageTrackerSimple{Stage: simpleStageReview, NeedsDecision: true, Fact: simpleFactPassed, Why: simpleWhyReviewer, Approve: decisionActionApprove}
 		edit(&s)
 		return StageTrackerItem{Kind: "pr", Simple: &s}
 	}
@@ -529,7 +529,7 @@ func TestStageTrackerMidFlightHeadAsksNothing(t *testing.T) {
 	}
 	// The rule names a row that still offers what the endpoint refuses.
 	off := rerun
-	off.Simple = &StageTrackerSimple{Stage: simpleStageReview, NeedsDecision: true, Fact: simpleFactPassed, Why: simpleWhyDefault, Approve: decisionActionApprove}
+	off.Simple = &StageTrackerSimple{Stage: simpleStageReview, NeedsDecision: true, Fact: simpleFactPassed, Why: simpleWhyReviewer, Approve: decisionActionApprove}
 	if got := stageTrackerAskOffGrammar(off); !slices.Contains(got, conflictRuleEndpointRefuses) {
 		t.Fatalf("rules = %v, want %s", got, conflictRuleEndpointRefuses)
 	}

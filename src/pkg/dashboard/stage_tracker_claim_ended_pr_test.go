@@ -44,6 +44,7 @@ func TestNextStepDecideClaimKeptForAPullRequest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newDelegatedServer(t, &repoItemDecisionMock{fixedIssueClosedBy: 41})
+			upstreamOfTheOneRule(srv) // with the rule on, the hive releases this claim itself and refuses the click
 			l, err := claims.New("", claims.Policy{}, claims.Hooks{})
 			if err != nil {
 				t.Fatal(err)

@@ -277,6 +277,9 @@ type StageTrackerSimple struct {
 	// reviewAsks is true when the review's own verdict left the decision to a
 	// person, whatever Fact reads (stageTrackerReviewVocabulary).
 	reviewAsks bool
+	// blockerWork says who works on the one item a blocked row waits for
+	// (stage_tracker_blocker_work.go).
+	blockerWork string
 	// stuckOn is, on a row that reads simpleFactStuck, the fact it would have
 	// read: "red", "conflicts", "changes requested", "not started".
 	stuckOn string
@@ -350,6 +353,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
 		stageTrackerApplyNoProgress(it, &simple)
+		stageTrackerApplyOwnerWillDo(it, &simple)
 		if ruleOn {
 			stageTrackerDrawRuleAsk(*it, &simple, ruleSettings)
 		}
@@ -372,6 +376,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 				simple.WaitsFor = stageTrackerAskedLogin(*it, simple, swarm.ignoredDeciderMention, now)
 			}
 		}
+		stageTrackerBlockedNoDelegate(it, &simple)
 		if stageTrackerNextStepUncontrolled(*it, simple) {
 			rules = append(rules, conflictRuleNextStepNoControl)
 		}
@@ -431,6 +436,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		conflicts[i] = append(conflicts[i], conflictRuleDecisionUndrawn)
 	}
 	stageTrackerPointAtAskingBlocker(resp.Items)
+	stageTrackerSetBlockerWork(resp.Items, now)
 	stageTrackerShortWhys(resp.Items)
 	for i := range resp.Items {
 		conflicts[i] = append(conflicts[i], stageTrackerAskOffGrammar(resp.Items[i])...)
@@ -1155,7 +1161,7 @@ func stageTrackerRowWhy(it StageTrackerItem, question string) string {
 	if it.WaitKind == waitKindReturnedOffline {
 		return simpleOfflineQuestion
 	}
-	return "The hive asks for your decision"
+	return simpleAskUnknown
 }
 
 // simpleApproveAction is the existing row action the lead button runs for the

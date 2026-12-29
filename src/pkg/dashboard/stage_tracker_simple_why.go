@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
@@ -49,7 +50,10 @@ const (
 	simpleWhyLane          = "The hive may not merge this one by itself."
 	simpleWhySuperseded    = "A merged pull request replaced this one."
 	simpleWhyFinishedChild = "Every part of it is done: close it?"
-	simpleWhyDefault       = "The hive needs your decision."
+	simpleWhyLikelyDone    = "A merged pull request may have finished this: close it, or say what is left."
+	simpleWhyVerifiedDone  = "The hive verified this is done but could not close it: close it?"
+	simpleWhyParkedBare    = "It is parked and no reason was recorded: approve it, or send it back."
+	simpleWhyParkedAs      = "Nothing says what this needs. It was parked as "
 )
 
 // The stage reasons the templates are keyed by, beside the ones other packages
@@ -59,6 +63,13 @@ const (
 	simpleReasonSignOff         = "hive-signoff-attribution"
 	simpleReasonReviewGate      = "review-gate:"
 	simpleReasonContributorLane = "contributor-lane:"
+	// The reasons of the asks that confirm a done issue
+	// (decisionForVerifyClose, decisionForLikelyDoneIssue): whose label the
+	// row carries names the ask (hivecommons/hive#27810).
+	simpleReasonVerifyClose = "label:" + ghpkg.VerifyCloseLabel
+	simpleReasonLikelyDone  = "label:" + ownershipLabelLikelyDone
+	simpleReasonAlreadyDone = "label:" + ownershipLabelAlreadyDone
+	simpleReasonCoveredByPR = "label:" + ownershipLabelCoveredByPR
 )
 
 // stageTrackerShortWhys gives every row that asks its template sentence and
@@ -85,6 +96,12 @@ func stageTrackerShortWhys(items []StageTrackerItem) {
 			}
 		}
 		short := simpleWhySentence(*subject, *s)
+		if short == "" {
+			// Every ask says what it asks (hivecommons/hive#27810). This one
+			// cannot, which is the hive's failure and not a question.
+			stageTrackerSetRowFromOutcome(s, askpolicy.Outcome{State: askpolicy.StateStuck, Stuck: &askpolicy.Stuck{Obstacle: simpleWhyUnsaid}})
+			continue
+		}
 		if full := strings.TrimSpace(s.Why); full != short {
 			s.WhyFull = full
 		}
@@ -172,6 +189,15 @@ func simpleWhySentence(it StageTrackerItem, s StageTrackerSimple) string {
 		return simpleWhyIssueRef(simpleWhyLinkedPark, reason, stageengineprstage.LinkedIssueReasonNeedsDecisionPrefix)
 	case strings.HasPrefix(reason, stageengineprstage.FiledForHelpReasonPrefix):
 		return simpleWhyFiledForHelp
+	case reason == simpleReasonLikelyDone:
+		// The likely-done row's own ask: its question is too long for the
+		// line, so the template says it and WhyFull keeps the question.
+		if it.verifyUnchecked != "" {
+			return stageTrackerUncheckedSince(it.verifyUnchecked) + ": is it done?"
+		}
+		return simpleWhyLikelyDone
+	case reason == simpleReasonVerifyClose, reason == simpleReasonAlreadyDone, reason == simpleReasonCoveredByPR:
+		return simpleWhyVerifiedDone
 	case reason == simpleReasonSignOff:
 		return simpleWhySignOff
 	case strings.HasPrefix(reason, simpleReasonReviewGate):
@@ -193,8 +219,52 @@ func simpleWhySentence(it StageTrackerItem, s StageTrackerSimple) string {
 			return own + "."
 		}
 	}
-	return simpleWhyDefault
+	return simpleWhyOwn(it, s, reason)
 }
+
+// simpleWhyUnsaid is the obstacle of a row the hive wanted to ask about without
+// knowing what to ask.
+const simpleWhyUnsaid = "the hive parked this and recorded no reason"
+
+// simpleAskUnknown is what the resolver says when it found no question. It
+// tells the reader nothing, so it is never shown.
+const simpleAskUnknown = "The hive asks for your decision"
+
+// simpleWhyOwn is the line of an ask no template fits: the row's own question,
+// else the name of what parked it, else "": the hive cannot say what it asks,
+// so the row does not ask (stageTrackerShortWhys).
+func simpleWhyOwn(it StageTrackerItem, s StageTrackerSimple, reason string) string {
+	candidates := []string{s.Why}
+	if d := it.DecisionNeeded; d != nil {
+		candidates = append(candidates, d.Question)
+	}
+	for _, text := range candidates {
+		text = askpolicy.PlainLogins(strings.Join(strings.Fields(text), " "))
+		if text == "" || strings.HasPrefix(text, simpleAskUnknown) || strings.HasPrefix(text, simpleAskGeneric) {
+			continue
+		}
+		// The first sentence, when the whole is longer than the line.
+		if at := strings.IndexAny(text, ".?!"); utf8.RuneCountInString(text) > simpleWhyMax && at > 0 && at+1 < len(text) && text[at+1] == ' ' {
+			text = text[:at+1]
+		}
+		if !strings.ContainsAny(text[len(text)-1:], ".?!") && utf8.RuneCountInString(text) < simpleWhyMax {
+			text += "."
+		}
+		return simpleWhyCut(text)
+	}
+	switch {
+	case reason != "":
+		return simpleWhyNaming(simpleWhyParkedAs, reason, 0)
+	case it.NeedsHuman || stageTrackerStillParked(it):
+		// GitHub parks it and no lane moves it until a person does.
+		return simpleWhyParkedBare
+	}
+	return ""
+}
+
+// simpleAskGeneric opens the question of a pull request parked for a reason
+// the hive has no words for.
+const simpleAskGeneric = "A person must decide"
 
 // simpleWhyNaming is a template that names one thing, and how many more there
 // are: "Security sign-off: the change touches deploy/job.yaml and 2 more."
