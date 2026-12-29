@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.464.0)
+
+### Added
+
+- **The contributor relay can now route each task's model by its difficulty instead of only by rotation ([#27901](https://github.com/hivecommons/hive/issues/27901)).** Set `AGENT_MODEL_DIFFICULTY` to a level-to-model map such as `simple=haiku,medium=sonnet,complex=opus` and every headless dispatch is rated from the hub's complexity tier, the issue's labels and its title, then runs on the mapped model once the hive confirms it accepts it; a titled task with no stronger signal rates `medium`, and a task with nothing to rate from, an unmapped level and a model the hive refuses or cannot confirm all fall back to the current model (the `AGENT_MODEL_ROTATION` entry, or the backend default), and an explicit `AGENT_MODEL` or an interactive session is never rerouted. The chosen level and model are reported on the run's frames (`difficulty_level`, `difficulty_model`) so a reviewer sees why.
+
+### Fixed
+
+- The stall fallback no longer asks a person about a pull request that waits on a shared-CI incident or a red base branch, and the adjudicator's all-clear now removes its `needs-human` when only a check outside branch protection is red. Only the hive's own comments can now mark a pull request as waiting on a shared-CI incident (hivecommons/hive#27868).
+- A reviewer farm worker whose review was ended by a new commit could freeze on a busy machine, keeping the pull request and taking no more work while still showing as online; it now releases the claim and reads the lane again ([#27942](https://github.com/hivecommons/hive/issues/27942)).
+- The bead synthesizer no longer warns when a bead is archived or removed while a synthesis cycle is still working on it; there is nothing left to mark, so hives stop self-reporting it as an unclassified error. Other failed marker writes still warn. ([#27956](https://github.com/hivecommons/hive/issues/27956))
+- The kick log for an IBM Bob agent now uses Bob's own record of the conversation. The record was looked up by a field Bob leaves empty, so every Bob kick log was the terminal scrollback instead ([#27984](https://github.com/hivecommons/hive/issues/27984)).
+- PRs by model: hovering the **Baseline** line (first pass and effectiveness) now shows a short explanation instead of the full verdict rule, which was too long to read and got cut off. A **?** next to it opens a help page with a worked example. (#27985)
+- One worker's report that it could not push to a pull request's branch took the pull request away from every relay and asked the owner, even when the author's own relay was connected and could push it. Another login's report no longer withholds the fix from a relay that can push, and the owner is not asked while the author's relay is connected ([#27988](https://github.com/hivecommons/hive/issues/27988)).
+- `bin/hivectl-bootstrap.sh`, which the `just contribute-*` commands use, now deletes the Hive images it pulled earlier and no longer needs, and no longer leaves a copy of `hivectl` in `bin/.hivectl-bootstrap.*` each time, so a contributor's disk does not fill up ([#27990](https://github.com/hivecommons/hive/issues/27990)).
+
 ## 2026-12-29 (v6.463.1)
 
 ### Changed
