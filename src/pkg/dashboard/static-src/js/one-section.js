@@ -106,6 +106,8 @@
     }
     function oneSectionFacts(el, hidden) { return el ? { classes: Array.from(el.classList), hidden: !!hidden } : null; }
     function oneSectionAvailable(page) {
+      // Overview is always there: every other answer falls back to it.
+      if (page === ONE_SECTION_HOME) return true;
       const host = oneSectionHost(page), sec = document.getElementById(host);
       if (!sec || !sec.hasAttribute('data-dashboard-section')) return false;
       const part = host === page ? null : document.getElementById(page);
@@ -439,10 +441,10 @@
     function oneSectionCounts(data) {
       if (!oneSectionActive() || !data) return;
       const host = oneSectionCurrentHost();
-      if (host !== ONE_SECTION_HOME && host !== 'repos-section') overviewSidebarBadgeSync(data.repos || []);
+      if (host !== ONE_SECTION_HOME) overviewSidebarBadgeSync(data.repos || []);
       if (host !== 'governor') governorSidebarBadgeSync(data);
       if (host !== 'runs-section') runsSidebarBadgeSync(dashboardRunsFromStatus(data));
-      oneSectionOverviewQueue();
+      oneSectionQueueSync();
     }
     // The tracker payload while the monitor is away: its counts in the menu,
     // the header's "Your turn" and its toast, none of its rows.
@@ -613,7 +615,8 @@
         return n ? n + ' open' : '';
       }
       const count = oneSectionMenuCount(page);
-      return count && ONE_SECTION_COUNT_WORDS[page] ? count + ' ' + ONE_SECTION_COUNT_WORDS[page] : '';
+      const word = ONE_SECTION_COUNT_WORDS[page];
+      return count && word ? count + ' ' + (count === '1' ? word.replace(/^(project|fact)s$/, '$1') : word) : '';
     }
     // Pure: the tiles. Each opens its section; the number is its own element
     // so a new count changes the text and nothing else.
@@ -695,7 +698,7 @@
       const agent = _onePage === ONE_SECTION_AGENT_PAGE;
       const next = oneSectionNext({
         open: agent || oneSectionAvailable(_onePage), known: oneSectionKnown(_onePage),
-        pending: _onePending, pendingOpen: !!_onePending && oneSectionAvailable(_onePending), chosen: _oneChosen,
+        pending: _onePending, pendingOpen: !!_onePending && oneSectionKnown(_onePending) && oneSectionAvailable(_onePending), chosen: _oneChosen,
       });
       if (next.show) { oneSectionShow(next.show, { address: 'replace' }); return; }
       if (next.home) {
@@ -782,6 +785,8 @@
       document.querySelectorAll('.oc-nav-item[data-section]').forEach(item => _oneObserver.observe(item, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] }));
       _oneObserver.observe(root, { childList: true });
       window.addEventListener('popstate', oneSectionFromHistory);
+      document.addEventListener('hive:experience-layer', oneSectionQueueSync);
+      setTimeout(oneSectionQueueSync, ONE_SECTION_SETTLE_MS);
       document.addEventListener('keydown', oneSectionMenuKey);
       document.addEventListener('scroll', function(ev) { if (ev.target && ev.target.id === oneSectionCurrentHost()) oneSectionPlaceQueueSave(); }, { capture: true, passive: true });
       window.addEventListener('pagehide', oneSectionPlaceSave);

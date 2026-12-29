@@ -2201,6 +2201,7 @@
       if (!el) return;
       _overviewLastRepos = Array.isArray(repos) ? repos : [];
       _overviewCarouselTimers.splice(0).forEach(id => clearInterval(id));
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('overview-section', 'overview-charts', () => renderOverviewCharts(_overviewLastRepos || []))) return;
       const state = overviewChartsState();
       installOverviewTransitionDurationVars();
       const selectedRepos = overviewFilterRepos(_overviewLastRepos);

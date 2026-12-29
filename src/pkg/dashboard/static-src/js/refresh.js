@@ -957,13 +957,12 @@
       const compactBtn = document.getElementById('agents-compact-all-btn');
       if (compactBtn) compactBtn.textContent = localStorage.getItem(ALL_AGENTS_COMPACT_KEY) === '1' ? '⊞ Expand All' : '⊟ Compact All';
       updateACMMBadge(data.acmmLevel || 0, data.acmmPackAgents || null);
+      // One section at a time: js/one-section.js has opened the page the
+      // address names and keeps its place.
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) _ocViewRestored = true;
       if (!_ocViewRestored) {
         _ocViewRestored = true;
-        if (typeof oneSectionActive === 'function' && oneSectionActive()) {
-          // js/one-section.js opened the page the address names, and keeps its
-          // place; an agent's page is drawn now that the agents are known.
-          if (_ocSelectedAgent) { ocRenderAgentDetail(); ocUpdateFocusedState(); ocStartPanePoll(); }
-        } else if (_ocSelectedAgent) {
+        if (_ocSelectedAgent) {
           const restoreName = _ocSelectedAgent;
           ocRenderAgentDetail(); ocUpdateFocusedState(); ocStartPanePoll();
           _afterPaint(function() {

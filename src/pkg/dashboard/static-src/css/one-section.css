@@ -78,8 +78,8 @@
     .one-tile-fact { grid-column: 2; font-size: var(--fs-sm); overflow-wrap: anywhere; }
     .one-tile-fact:empty { display: none; }
 
-    /* The switch. Narrow windows have it in the Theme and view menu. */
+    /* The switch. A phone and a tablet have it in the Theme and view menu. */
     .one-section-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-    @media (max-width: 1280px) { .one-section-toggle { display: none; } }
+    html:is([data-ff="phone"], [data-ff="tablet"]) .one-section-toggle { display: none; }
     #oc-one-section-item[aria-checked="true"] .theme-mode-switch { background: color-mix(in srgb, var(--green) 30%, transparent); border-color: var(--green); }
     #oc-one-section-item[aria-checked="true"] .theme-mode-switch__knob { background: var(--green); transform: translateX(calc(var(--theme-switch-w) - var(--theme-switch-h))); }

@@ -1465,6 +1465,7 @@
     }
 
     function renderGovernor(gov, cadenceMatrix, data) {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('governor', 'governor', renderGovernorFromLastStatus)) { governorSidebarBadgeSync(data); return; }
       const el = document.getElementById('governor');
       const isStarting = !gov.active && !gov.mode;
       const cls = gov.active ? 'active' : (isStarting ? 'starting' : 'dead');
@@ -1481,7 +1482,7 @@
       const govIssueQueue = Number(gov.issues ?? issueCount) || 0;
       const govPrQueue = Number(gov.prs ?? prCount) || 0;
       const govPressure = govIssueQueue + govPrQueue;
-      governorSidebarBadgeSync(data);
+      if (data && data.actionableNow) setSidebarPairBadge(document.getElementById('governor-sidebar-badge'), issueCount, prCount, 'actionable: ' + issueCount + ' issues / ' + prCount + ' PRs');
       const fallbackGovEquations = overviewKPIGovernorFallbackEquations(data, issueCount, prCount);
       const issueEquation = sharedActionable.issueEquation || fallbackGovEquations.issueEq;
       const prEquation = sharedActionable.prEquation || fallbackGovEquations.prEq;

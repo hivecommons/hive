@@ -10288,7 +10288,7 @@ html[data-ff="phone"] .hive-row-menu {
     .one-tile-fact:empty { display: none; }
 
     .one-section-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-    @media (max-width: 1280px) { .one-section-toggle { display: none; } }
+    html:is([data-ff="phone"], [data-ff="tablet"]) .one-section-toggle { display: none; }
     #oc-one-section-item[aria-checked="true"] .theme-mode-switch { background: color-mix(in srgb, var(--green) 30%, transparent); border-color: var(--green); }
     #oc-one-section-item[aria-checked="true"] .theme-mode-switch__knob { background: var(--green); transform: translateX(calc(var(--theme-switch-w) - var(--theme-switch-h))); }
   </style>
@@ -12288,8 +12288,8 @@ function sectionSizeMigrateLegacy() {
         </div>
       </div>
       <!-- One section at a time or one long page (js/one-section.js). The
-           same switch is in the Theme and view menu, which is where narrow
-           windows have it. -->
+           same switch is in the Theme and view menu, which is where a phone
+           and a tablet have it. -->
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action one-section-toggle" id="oc-one-section-btn" data-one-section-toggle data-ux-tier="beginner" data-action="oneSectionToggle" aria-pressed="false" title="Show one section at a time instead of one long page" aria-label="Show one section at a time instead of one long page"><span class="nav-chip__icon" aria-hidden="true">▣</span></button>
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
       <span id="dashboard-custom-style-note" class="nav-chip nav-chip--status nav-chip--neutral dashboard-custom-style-note" style="display:none" role="status"></span>
@@ -16613,10 +16613,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return min != null && dashboardAcmmLevel() >= min;
     }
     /** Check whether a dashboard section is collapsed: explicit localStorage choice first, then the default. */
-    function isSectionCollapsed(sectionId) {
-      if (sectionStaysOpen(sectionId)) return false;
-      return sectionCollapsedStored(sectionId);
-    }
     // One section at a time (js/one-section.js): a section on screen is always
     // open. What the viewer folded on the long page stays stored for it.
     function sectionStaysOpen(sectionId) {
@@ -16624,7 +16620,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const section = document.getElementById(dashboardAliasSectionId(sectionId));
       return !!section && (section.hasAttribute('data-dashboard-section') || Object.prototype.hasOwnProperty.call(ONE_SECTION_PARTS, section.id));
     }
-    function sectionCollapsedStored(sectionId) {
+    // stored: what the viewer has stored, whatever layout is on screen.
+    function isSectionCollapsed(sectionId, stored) {
+      if (!stored && typeof sectionStaysOpen === 'function' && sectionStaysOpen(sectionId)) return false;
       sectionId = dashboardAliasSectionId(sectionId);
       if (sectionId === 'cost-panel' && localStorage.getItem('hive-cost-collapsed') === '1') return true;
       if (sectionId === 'advisory-digest-section' && localStorage.getItem('hive-collapse-advisory-digest-main') === 'true') return true;
@@ -16738,7 +16736,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       } else if (maybeSectionId && typeof maybeSectionId === 'object') {
         options = maybeSectionId;
       }
-      if (sectionStaysOpen(sectionId)) { applySectionCollapse(sectionId); return; }
+      if (typeof sectionStaysOpen === 'function' && sectionStaysOpen(sectionId)) { applySectionCollapse(sectionId); return; }
       const section = document.getElementById(sectionId);
       const wasNavPeek = section && section.getAttribute('data-nav-peek') === '1';
       let collapsed;
@@ -16904,7 +16902,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function dashboardLayoutNormalize(saved){var valid=dashboardLayoutAllIds(),seen={},out={v:DASHBOARD_LAYOUT_VERSION,main:[]};var arr=saved&&Array.isArray(saved.main)?saved.main:[];arr.forEach(function(id){id=dashboardAliasSectionId(id);if(valid.indexOf(id)<0||seen[id])return;seen[id]=true;out.main.push(id);});var tpl=valid;tpl.forEach(function(id,i){if(seen[id])return;seen[id]=true;var at=-1;for(var j=i-1;j>=0&&at<0;j--){at=out.main.indexOf(tpl[j]);}if(at>=0){out.main.splice(at+1,0,id);return;}var before=out.main.length;for(var k=i+1;k<tpl.length;k++){var idx=out.main.indexOf(tpl[k]);if(idx>=0){before=idx;break;}}out.main.splice(before,0,id);});return out;}
     function dashboardLayoutEquals(a,b){a=dashboardLayoutNormalize(a);b=dashboardLayoutNormalize(b);if(a.main.length!==b.main.length)return false;for(var i=0;i<a.main.length;i++){if(a.main[i]!==b.main[i])return false;}return true;}
     function dashboardLayoutExtraKeys(){var keys=[];try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i)||'';if(k.indexOf('hive-repos-pill-filter:')===0||k.indexOf('hive-repo-card-widths:')===0||k.indexOf(AGENT_COMPACT_LS_PREFIX)===0||k===ALL_AGENTS_COMPACT_KEY||k.indexOf('hive-agent-card-layout:')===0||k.indexOf('hive.repo.tile.order')===0||k.indexOf('hive.repo-tile.order')===0||k.indexOf('hive.repoTile.order')===0||k.indexOf('hive.dashboard.repoTileOrder')===0)keys.push(k);}}catch(e){}keys.sort();return keys;}
-    function dashboardLayoutSnapshot(){var collapsed={},hidden={},extras={};dashboardLayoutAllIds().forEach(function(id){if(sectionCollapsedStored(id))collapsed[id]=true;});dashboardHiddenSectionsRead().forEach(function(id){hidden[id]=true;});dashboardLayoutExtraKeys().forEach(function(k){try{var v=localStorage.getItem(k);if(v!==null)extras[k]=v;}catch(e){}});return {v:DASHBOARD_LAYOUT_SNAPSHOT_VERSION,layout:dashboardLayoutNormalize(dashboardLayoutCurrent()),collapsed:collapsed,hidden:hidden,extras:extras,spans:dashboardLayoutSpansRead(),regions:dashboardLayoutRegionsRead(),widgets:(typeof hiveSkinWidgetPrefs==='function'?hiveSkinWidgetPrefs():{}),navGroupOrder:(typeof navGroupsSnapshotOrder==='function'?navGroupsSnapshotOrder():[]),navGroupCollapsed:(typeof navGroupsSnapshotCollapsed==='function'?navGroupsSnapshotCollapsed():{})};}
+    function dashboardLayoutSnapshot(){var collapsed={},hidden={},extras={};dashboardLayoutAllIds().forEach(function(id){if(isSectionCollapsed(id,true))collapsed[id]=true;});dashboardHiddenSectionsRead().forEach(function(id){hidden[id]=true;});dashboardLayoutExtraKeys().forEach(function(k){try{var v=localStorage.getItem(k);if(v!==null)extras[k]=v;}catch(e){}});return {v:DASHBOARD_LAYOUT_SNAPSHOT_VERSION,layout:dashboardLayoutNormalize(dashboardLayoutCurrent()),collapsed:collapsed,hidden:hidden,extras:extras,spans:dashboardLayoutSpansRead(),regions:dashboardLayoutRegionsRead(),widgets:(typeof hiveSkinWidgetPrefs==='function'?hiveSkinWidgetPrefs():{}),navGroupOrder:(typeof navGroupsSnapshotOrder==='function'?navGroupsSnapshotOrder():[]),navGroupCollapsed:(typeof navGroupsSnapshotCollapsed==='function'?navGroupsSnapshotCollapsed():{})};}
     // Sidebar group order and collapsed groups (#23545) ride in the snapshot
     // as navGroupOrder and navGroupCollapsed; js/nav-groups.js owns them. A
     // snapshot without them (older presets, exports and skins) means the
@@ -23425,6 +23423,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (item.style && item.style.display === 'none') return false;
       if (item.classList && (
         item.classList.contains('xp-nav-hidden') ||
+        item.classList.contains('one-nav-off') ||
         item.classList.contains('hive-skin-hidden') ||
         item.classList.contains('dashboard-section-hidden')
       )) {
@@ -51963,6 +51962,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     function renderGovernor(gov, cadenceMatrix, data) {
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('governor', 'governor', renderGovernorFromLastStatus)) { governorSidebarBadgeSync(data); return; }
       const el = document.getElementById('governor');
       const isStarting = !gov.active && !gov.mode;
       const cls = gov.active ? 'active' : (isStarting ? 'starting' : 'dead');
@@ -51979,7 +51979,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const govIssueQueue = Number(gov.issues ?? issueCount) || 0;
       const govPrQueue = Number(gov.prs ?? prCount) || 0;
       const govPressure = govIssueQueue + govPrQueue;
-      governorSidebarBadgeSync(data);
+      if (data && data.actionableNow) setSidebarPairBadge(document.getElementById('governor-sidebar-badge'), issueCount, prCount, 'actionable: ' + issueCount + ' issues / ' + prCount + ' PRs');
       const fallbackGovEquations = overviewKPIGovernorFallbackEquations(data, issueCount, prCount);
       const issueEquation = sharedActionable.issueEquation || fallbackGovEquations.issueEq;
       const prEquation = sharedActionable.prEquation || fallbackGovEquations.prEq;
@@ -56059,6 +56059,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!el) return;
       _overviewLastRepos = Array.isArray(repos) ? repos : [];
       _overviewCarouselTimers.splice(0).forEach(id => clearInterval(id));
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('overview-section', 'overview-charts', () => renderOverviewCharts(_overviewLastRepos || []))) return;
       const state = overviewChartsState();
       installOverviewTransitionDurationVars();
       const selectedRepos = overviewFilterRepos(_overviewLastRepos);
@@ -57494,6 +57495,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const inboxHidden = inboxItems.length ? 0 : Math.max(yourTurnInboxItems(repos, null, null).length, (Number(serverYourTurn.prs) || 0) + (Number(serverYourTurn.issues) || 0));
       renderRepoLegend();
       renderOverviewCharts(repos);
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('repos-section', 'repos', () => renderRepos((window._lastStatus || {}).repos || []))) return;
       const activeSwarmRepo = ((status.swarm || {}).active || {}).repo || '';
       // Definitive single-host badge in the section header: every repo in this
       // hive is on ONE GitHub host (github.com or a GHE instance). Green =
@@ -81234,13 +81236,12 @@ function burnAreaChart() {
       const compactBtn = document.getElementById('agents-compact-all-btn');
       if (compactBtn) compactBtn.textContent = localStorage.getItem(ALL_AGENTS_COMPACT_KEY) === '1' ? '⊞ Expand All' : '⊟ Compact All';
       updateACMMBadge(data.acmmLevel || 0, data.acmmPackAgents || null);
+      // One section at a time: js/one-section.js has opened the page the
+      // address names and keeps its place.
+      if (typeof oneSectionActive === 'function' && oneSectionActive()) _ocViewRestored = true;
       if (!_ocViewRestored) {
         _ocViewRestored = true;
-        if (typeof oneSectionActive === 'function' && oneSectionActive()) {
-          // js/one-section.js opened the page the address names, and keeps its
-          // place; an agent's page is drawn now that the agents are known.
-          if (_ocSelectedAgent) { ocRenderAgentDetail(); ocUpdateFocusedState(); ocStartPanePoll(); }
-        } else if (_ocSelectedAgent) {
+        if (_ocSelectedAgent) {
           const restoreName = _ocSelectedAgent;
           ocRenderAgentDetail(); ocUpdateFocusedState(); ocStartPanePoll();
           _afterPaint(function() {
@@ -84610,6 +84611,8 @@ function burnAreaChart() {
     }
     function oneSectionFacts(el, hidden) { return el ? { classes: Array.from(el.classList), hidden: !!hidden } : null; }
     function oneSectionAvailable(page) {
+      // Overview is always there: every other answer falls back to it.
+      if (page === ONE_SECTION_HOME) return true;
       const host = oneSectionHost(page), sec = document.getElementById(host);
       if (!sec || !sec.hasAttribute('data-dashboard-section')) return false;
       const part = host === page ? null : document.getElementById(page);
@@ -84943,10 +84946,10 @@ function burnAreaChart() {
     function oneSectionCounts(data) {
       if (!oneSectionActive() || !data) return;
       const host = oneSectionCurrentHost();
-      if (host !== ONE_SECTION_HOME && host !== 'repos-section') overviewSidebarBadgeSync(data.repos || []);
+      if (host !== ONE_SECTION_HOME) overviewSidebarBadgeSync(data.repos || []);
       if (host !== 'governor') governorSidebarBadgeSync(data);
       if (host !== 'runs-section') runsSidebarBadgeSync(dashboardRunsFromStatus(data));
-      oneSectionOverviewQueue();
+      oneSectionQueueSync();
     }
     // The tracker payload while the monitor is away: its counts in the menu,
     // the header's "Your turn" and its toast, none of its rows.
@@ -85117,7 +85120,8 @@ function burnAreaChart() {
         return n ? n + ' open' : '';
       }
       const count = oneSectionMenuCount(page);
-      return count && ONE_SECTION_COUNT_WORDS[page] ? count + ' ' + ONE_SECTION_COUNT_WORDS[page] : '';
+      const word = ONE_SECTION_COUNT_WORDS[page];
+      return count && word ? count + ' ' + (count === '1' ? word.replace(/^(project|fact)s$/, '$1') : word) : '';
     }
     // Pure: the tiles. Each opens its section; the number is its own element
     // so a new count changes the text and nothing else.
@@ -85199,7 +85203,7 @@ function burnAreaChart() {
       const agent = _onePage === ONE_SECTION_AGENT_PAGE;
       const next = oneSectionNext({
         open: agent || oneSectionAvailable(_onePage), known: oneSectionKnown(_onePage),
-        pending: _onePending, pendingOpen: !!_onePending && oneSectionAvailable(_onePending), chosen: _oneChosen,
+        pending: _onePending, pendingOpen: !!_onePending && oneSectionKnown(_onePending) && oneSectionAvailable(_onePending), chosen: _oneChosen,
       });
       if (next.show) { oneSectionShow(next.show, { address: 'replace' }); return; }
       if (next.home) {
@@ -85286,6 +85290,8 @@ function burnAreaChart() {
       document.querySelectorAll('.oc-nav-item[data-section]').forEach(item => _oneObserver.observe(item, { attributes: true, attributeFilter: ['class', 'hidden', 'style'] }));
       _oneObserver.observe(root, { childList: true });
       window.addEventListener('popstate', oneSectionFromHistory);
+      document.addEventListener('hive:experience-layer', oneSectionQueueSync);
+      setTimeout(oneSectionQueueSync, ONE_SECTION_SETTLE_MS);
       document.addEventListener('keydown', oneSectionMenuKey);
       document.addEventListener('scroll', function(ev) { if (ev.target && ev.target.id === oneSectionCurrentHost()) oneSectionPlaceQueueSave(); }, { capture: true, passive: true });
       window.addEventListener('pagehide', oneSectionPlaceSave);
