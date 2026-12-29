@@ -257,10 +257,15 @@ func (rec noWorkVerdictRecord) issueFinding() string {
 	note := workerFindingText(rec.Reason)
 	switch {
 	case rec.Blocked:
-		if note == "" {
-			return "A worker says this issue is blocked. Say what to do next, or close it?"
+		// A worker's own failure is no reason to close the issue.
+		ask := ". Say what to do next, or close it?"
+		if isWorkerFailureReport(rec.Reason) {
+			ask = ". Say what to do next."
 		}
-		return "A worker says this issue is blocked: " + note + ". Say what to do next, or close it?"
+		if note == "" {
+			return "A worker says this issue is blocked" + ask
+		}
+		return "A worker says this issue is blocked: " + note + ask
 	case rec.NeedsDecision:
 		if note == "" {
 			return "A worker says a person has to decide the next step."
@@ -295,8 +300,9 @@ func ownerAnswered(asked bool, parkedAt time.Time, labelled bool, now time.Time)
 
 // recordLaneIssueOutcome books a lane worker's "nothing left" or "blocked" on
 // an ISSUE exactly as a relay's completion verdict is booked, so both reach the
-// same ledger, the same already-done check and the same close. nil when the
-// release is not one of the two or the item is no actionable issue.
+// same ledger, the same already-done check and the same close. A "nothing left"
+// that reports the worker's own failure is booked as an idle turn instead. nil
+// when the release is not one of the two or the item is no actionable issue.
 func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest, holder string) map[string]any {
 	outcome := strings.ToLower(strings.TrimSpace(req.Outcome))
 	if (outcome != completionVerdictNoWorkNeeded && outcome != completionVerdictBlocked) || s.contributeHub == nil || !s.laneItemIsActionableIssue(repo, req.Number) {
@@ -304,6 +310,15 @@ func (s *Server) recordLaneIssueOutcome(repo string, req clankerRoleClaimRequest
 	}
 	login, _, _ := strings.Cut(holder, "#")
 	reason := strings.TrimSpace(req.Reason)
+	if outcome == completionVerdictNoWorkNeeded && isWorkerFailureReport(reason) {
+		// The worker's own failure, not a finding about the issue: a turn that
+		// left no pull request, and the hive opens one for a branch it pushed
+		// (hivecommons/hive#27695).
+		s.contributeHub.markIdleNoPRCompletionFor(login, login, worksource.Ref{Repo: repo, Number: req.Number}.Key(), login, reason, "")
+		go s.contributeHub.openPushedBranchPR(repo, req.Number, login, time.Time{})
+		s.laneSnapshots().invalidate()
+		return map[string]any{"outcome": completionVerdictIdle}
+	}
 	s.contributeHub.markTaskCompletedVerdict(repo, req.Number, "", outcome, login, reason)
 	if outcome == completionVerdictNoWorkNeeded {
 		// reporterProven=true: the release endpoint resolved this login with
@@ -395,7 +410,7 @@ func (h *ContributeWSHub) simpleIssueUnmovedFinding(itemKey string) string {
 	if last != "" {
 		text += " The last one said: " + last + "."
 	}
-	return text + " Say what to do next, or close it?"
+	return text + " Say what to do next."
 }
 
 // simpleKeepUnmoved keeps that sentence for the row while the owner is asked.

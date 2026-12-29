@@ -1221,6 +1221,12 @@ if grep -qF 'HIVE_VERDICT: no_work_needed - the hive claim is not live for test/
 else
   _body_fail "the claim refusal names the verdict to report" "stderr: $(cat "${CAPTURE_DIR}/stderr")"
 fi
+if grep -qF 'leave it in place: the hive opens the pull request from it' "${CAPTURE_DIR}/stderr"; then
+  echo "PASS: the claim refusal says to leave the pushed branch in place"
+  PASSED=$((PASSED + 1))
+else
+  _body_fail "the claim refusal says to leave the pushed branch in place" "stderr: $(cat "${CAPTURE_DIR}/stderr")"
+fi
 
 # A granted ask lets the create through.
 _start_fake_relay "$CLAIM_ASK_DIR" '{"allowed":true,"reason":""}'
