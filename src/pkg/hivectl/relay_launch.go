@@ -77,6 +77,14 @@ const (
 // can shorten it.
 var relayStartupGrace = 3 * time.Second
 
+// relayContainerNameWait bounds how long a launch waits for this relay's
+// previous container to give up its name (the Justfile's NAME_WAIT_SECONDS).
+// Vars so tests can shorten them.
+var (
+	relayContainerNameWait = 30 * time.Second
+	relayContainerNamePoll = time.Second
+)
+
 // relayLocalOnlyBackends run only in local mode: the contributor image does
 // not install them, so a container launch would fail later with "CLI not
 // found". Same list the Justfile refuses.
@@ -1725,6 +1733,10 @@ func (p *relayLaunchPlan) attempt(ctx context.Context, signalled <-chan struct{}
 		ghMountSrc: ghMountSrc, ghSigninMounts: ghSigninMounts,
 		envArgs: envArgs,
 	})
+	if err := p.waitForContainerName(ctx, containerName); err != nil {
+		cleanup("")
+		return err
+	}
 	if _, err := relayRuntimeOutput(ctx, p.env.environ(), argv...); err != nil {
 		cleanup("")
 		return fmt.Errorf("start the contributor container: %w", err)
@@ -1854,6 +1866,55 @@ func (p *relayLaunchPlan) attempt(ctx context.Context, signalled <-chan struct{}
 	}
 	cleanup(finalExit)
 	return nil
+}
+
+// containerStatus is the state of the container holding name, or "" when none
+// does (or the runtime cannot say, which `run` then reports).
+func (p *relayLaunchPlan) containerStatus(ctx context.Context, name string) string {
+	out, err := relayRuntimeOutput(ctx, p.env.environ(), p.runtime, "container", "inspect", "-f", "{{.State.Status}}", name)
+	if err != nil {
+		return ""
+	}
+	switch status := strings.TrimSpace(out); status {
+	case "created", "configured", "initialized", "running", "paused", "restarting", "stopping", "stopped", "exited", "removing", "dead":
+		return status
+	}
+	return ""
+}
+
+// waitForContainerName waits for this relay's previous container to be gone,
+// since its name is not free while the runtime is still removing it (#28179).
+// One that is not running and outlived the wait was left behind (a killed
+// launcher, a reboot): `rm` without -f clears it, and the runtime refuses that
+// for a running container. Keep in step with the Justfile's
+// wait_for_container_name.
+func (p *relayLaunchPlan) waitForContainerName(ctx context.Context, name string) error {
+	status := p.containerStatus(ctx, name)
+	if status == "" {
+		return nil
+	}
+	fmt.Fprintf(p.stderr, "Waiting up to %s for the previous container %s (%s) to be removed...\n", relayContainerNameWait, name, status)
+	deadline := time.Now().Add(relayContainerNameWait)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(relayContainerNamePoll):
+		}
+		if status = p.containerStatus(ctx, name); status == "" {
+			return nil
+		}
+	}
+	switch status {
+	case "created", "configured", "initialized", "stopped", "exited", "dead":
+		if !relayTruthy(os.Getenv("HIVE_KEEP_CONTAINER")) {
+			if _, err := relayRuntimeOutput(ctx, p.env.environ(), p.runtime, "rm", name); err == nil {
+				fmt.Fprintf(p.stderr, "Removed the stopped container %s left by an earlier run.\n", name)
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("the container name %s is still taken by a container in state %q after %s, so a new one cannot start; if it is this relay, stop it first, and if it is a leftover remove it with: %s rm %s", name, status, relayContainerNameWait, p.runtime, name)
 }
 
 // stopContainer stops the contributor container cleanly. A fresh context and

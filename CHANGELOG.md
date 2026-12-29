@@ -11,6 +11,35 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.471.0)
+
+### Added
+
+- Throughput shows where the work went: a flow diagram that follows the issues opened in a day, week, month or picked range, in all or some repositories, from who opened them to merged, waiting or closed, with a view by stage, a comparison with the period before, the issues behind every band, a shareable link and an SVG download (#28087).
+- Operations tab: every filter button on the **Fleet work** card (All, Active, New work, Reworking PRs, Review requests, Done, and the "whose work" buttons) shows how many items it holds given the other group's selection, so an operator sees how the work is split without clicking through each one ([#28148](https://github.com/hivecommons/hive/issues/28148)).
+- Dashboard: the "Describe this hive for contributors" banner has a dismiss button. The hive remembers it for that owner, so it stays away after a reload, a restart and in another browser, and it goes as soon as a description is saved. The field stays in Settings, General ([#28175](https://github.com/hivecommons/hive/issues/28175)).
+- Meetings: tick several meetings (or all, or a range with Shift+click) and delete them together; ones that cannot be deleted are named and stay selected. Every delete says exactly what is removed and what is kept, and "Remove" under "Always approved on Discord" now asks first ([#28176](https://github.com/hivecommons/hive/issues/28176)).
+
+### Fixed
+
+- Approving a pull request from the dashboard on a repository Prow runs checks the approver as Prow would (write access, an OWNERS approver of every changed path as Prow reads them on the base branch, not the author) and says plainly when the approval is recorded but changes nothing on GitHub; with `review.operator_approval_labels.label_write` on — the owner's confirmation of that mechanism — the approval ends with `lgtm` and `approved` on the pull request ([#27979](https://github.com/hivecommons/hive/issues/27979)).
+- The hub now measures and traces requests for a tunnelled hive's dashboard (route `tunnel_dashboard`), and logs and counts the ones it refuses or cannot deliver (`hub.tunnel.failures`), so an operator can tell a broken tunnel path from an unused one; a client leaving mid-response is no longer counted as a hub 5xx ([#28070](https://github.com/hivecommons/hive/issues/28070)).
+- The tool-approval inbox could lose an operator's decision during a hosted-spoke rolling update: with `tool_approval.enabled` set, two hive processes share `/data` for the length of a roll, and whichever wrote the inbox last replaced the whole file with its own snapshot — putting an already-decided item back to pending and dropping from the journal who decided, why, and whether a granted action had run. Every inbox read and write now merges the other process's state in — the write's read-merge-replace cycle under a best-effort cross-process lock, reads lock-free — so a decision wins over a pending copy, `executed` never goes back to false, and items dropped on purpose stay dropped; an approval or denial survives the roll and the second pod asked about the same item returns the first pod's record ([#28116](https://github.com/hivecommons/hive/issues/28116)).
+- `hivectl relay list` and `relay status` now show the review round or parallel fix a relay still holds, and a drained relay that holds such work reports `draining (drain_requested)` instead of `idle (drained)`, so it is no longer mistaken for one that is safe to stop (#28144).
+- A pull request fix that has to change a workflow file is no longer handed to worker after worker with a lent push key that cannot push it: after the first says so, only a worker that can push workflow files with its own login is offered it, and if none is connected the simple workflow asks you with that reason (hivecommons/hive#28151).
+- A pull request by a trusted author who has no write access on the repository is no longer stuck: the contributor lane carries it when it trusts the author, approving the head releases it, and otherwise its row says what is missing and what to press ([#28162](https://github.com/hivecommons/hive/issues/28162)).
+- Lines crediting an AI tool are now caught however they are spelled: a bare `Assisted-by: Claude`, a name with a suffix (`Copilot CLI`, `Claude Code (claude-opus-5-5)`, `GPT-5 via Codex`), `Generated-by:`, and footers such as "Made with Cursor". The commit hooks and the pull request check missed them, and the hub's filter also skipped any message whose only credit was an `Assisted-by:` line. A person whose name holds a tool's word still passes ([#28166](https://github.com/hivecommons/hive/issues/28166)).
+- The hive's base refresh now also helps a pull request that wears `needs-human`: `native-queue-policy`, which that label alone keeps red, is left out when its own message says so, and the base is merged in when every other red check is green on the base. Red for any other reason it still counts, and which branches the hive may update is unchanged. The base merge offer such a pull request's author's relay receives is judged the same way, so a `native-queue-policy` the label alone keeps red no longer holds it back either ([#28170](https://github.com/hivecommons/hive/issues/28170)).
+- A contributor relay now rewrites its status file as soon as a parallel fix session starts or ends (finished, failed, timed out, revoked or handed back), so a drained relay no longer looks busy and the image auto-update can restart it (#28180).
+- Settings and the example config no longer say provider rotation stays within an agent's capability tier: tiers are saved but not enforced yet, so an agent can move to any provider with headroom ([#28191](https://github.com/hivecommons/hive/issues/28191)).
+- Workers no longer push a merge of the base branch into a pull request that is only behind it. The fix task and the relay's own review ask for the base only on a conflict, or when a failing check is already fixed there, so a pull request does not pay a full CI run for an update the merge lanes make when needed ([#28198](https://github.com/hivecommons/hive/issues/28198)).
+
+## 2026-12-29 (v6.470.2)
+
+### Fixed
+
+- A pull request in a fork that is sent back to be brought up to date because the base changed workflow files is no longer given to a worker with a lent push key. A lent key may not push those files, so the worker's run was always lost. The pull request waits for a worker that can push with its own login ([#28230](https://github.com/hivecommons/hive/issues/28230)).
+
 ## 2026-12-29 (v6.470.1)
 
 ### Changed

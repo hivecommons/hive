@@ -2157,6 +2157,51 @@ contribute-hive backend="" mode="docker": check-version
           exit 1
         fi
       fi
+      # #28179: a relay's previous container may still be on its way out
+      # (`relay stop` or Ctrl-C, then a start at once), and its name is not
+      # free until the runtime has removed it. Wait for that, bounded, here:
+      # before anything is staged and before the EXIT trap below exists, which
+      # force-removes the name and so must not run while another container
+      # holds it. One that is not running and outlived the wait was left behind
+      # (a killed launcher, a reboot): `rm` without -f clears it, and the
+      # runtime refuses that for a running container. Keep in step with
+      # waitForContainerName in src/pkg/hivectl/relay_launch.go.
+      NAME_WAIT_SECONDS=30
+      container_name_status() {
+        local status
+        status="$("$RUNTIME" container inspect -f '{{ "{{" }}.State.Status{{ "}}" }}' "$1" 2>/dev/null)" || return 0
+        case "$status" in
+          created|configured|initialized|running|paused|restarting|stopping|stopped|exited|removing|dead) echo "$status" ;;
+        esac
+      }
+      wait_for_container_name() {
+        local name="$1" status waited=0
+        status="$(container_name_status "$name")"
+        [[ -n "$status" ]] || return 0
+        echo "Waiting up to ${NAME_WAIT_SECONDS}s for the previous container ${name} (${status}) to be removed..."
+        while (( waited < NAME_WAIT_SECONDS )); do
+          sleep 1
+          waited=$((waited + 1))
+          status="$(container_name_status "$name")"
+          [[ -n "$status" ]] || return 0
+        done
+        case "$status" in
+          created|configured|initialized|stopped|exited|dead)
+            if [[ "${HIVE_KEEP_CONTAINER:-}" != "true" ]] && "$RUNTIME" rm "$name" >/dev/null 2>&1; then
+              echo "Removed the stopped container ${name} left by an earlier run."
+              return 0
+            fi
+            ;;
+        esac
+        echo "ERROR: the container name ${name} is still taken by a container in state '${status}' after ${NAME_WAIT_SECONDS}s," >&2
+        echo "  so a new one cannot start. If it is this relay, stop it first; if it is a leftover," >&2
+        echo "  remove it with: ${RUNTIME} rm ${name}" >&2
+        exit 1
+      }
+      # Only a named instance reuses its container name.
+      if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
+        wait_for_container_name "hive-contributor-${HIVE_CONTRIBUTOR_INSTANCE}"
+      fi
       RUNTIME_FLAGS=""
       # Keep the default local-container envelope aligned with contribute-k8s.
       # --memory-swap is the combined RAM+swap ceiling in Docker and Podman;

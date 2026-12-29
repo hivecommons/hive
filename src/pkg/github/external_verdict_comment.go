@@ -62,7 +62,13 @@ func externalVerdictReporterList(reports []review.PerspectiveReport) string {
 // the hive's set changed are kept and sorted after the configured ones, so the
 // body is stable and no report is silently dropped.
 func externalVerdictHeadReports(repo string, number int, head string, order []review.Perspective) []review.PerspectiveReport {
-	dir := review.ReportDir("")
+	return verdictReportsOnFile("", repo, number, head, order)
+}
+
+// verdictReportsOnFile is externalVerdictHeadReports for the report
+// directory dir ("" is the hive's own).
+func verdictReportsOnFile(dir, repo string, number int, head string, order []review.Perspective) []review.PerspectiveReport {
+	dir = review.ReportDir(dir)
 	latest := map[review.Perspective]review.PerspectiveReport{}
 	arrived := map[review.Perspective]time.Time{}
 	for _, name := range externalVerdictReportFiles(dir, repo, number) {
