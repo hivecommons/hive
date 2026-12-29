@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -83,7 +84,18 @@ func (h *ContributeWSHub) releaseQuietAgentClaim(ledger *claims.Ledger, c claims
 	if now.Sub(c.LastRenewed()) < window || h.claimWorkEvidence(c) {
 		return false
 	}
-	if _, covered := h.agentCoveringPR(c); covered || h.recentWorkSign(c, now, window) || !ledger.ForceReleaseClaim(c, "", claimReleaseReasonNoEvidence) {
+	if _, covered := h.agentCoveringPR(c); covered || h.recentWorkSign(c, now, window) {
+		return false
+	}
+	// A push to the issue's draft is work even when it has aged past the
+	// window: the claim is still released, and the escalation gate does not
+	// count it as a claim that moved nothing.
+	ctx, cancel := context.WithTimeout(context.Background(), claimEvidenceReadTimeout)
+	defer cancel()
+	if pushed, err := h.draftCommitAt(ctx, c); err == nil && pushed.After(c.ClaimedAt) {
+		ledger.NoteDraftPush(c)
+	}
+	if !ledger.ForceReleaseClaim(c, "", claimReleaseReasonNoEvidence) {
 		return false
 	}
 	h.logger.Info("[claims] agent claim released: no sign of work on the issue", "issue", c.Key(), "holder", c.Holder, "claimed_for", now.Sub(c.ClaimedAt).String(), "window", window.String())

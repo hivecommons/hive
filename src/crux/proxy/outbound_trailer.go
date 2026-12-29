@@ -162,7 +162,7 @@ func (p *GitHubProxy) isHiveAuthoredPR(req *http.Request, agentName string, body
 
 	if IsGraphQLPath(req.URL.Path) {
 		// For GraphQL, extract the PR ID from the body and use GraphQL lookup
-		prAuthorLogin, err = p.getPRAuthorGraphQL(body, agentName)
+		prAuthorLogin, err = p.getPRAuthorGraphQL(req, body, agentName)
 	} else {
 		// For REST, extract repo and PR number from path
 		prAuthorLogin, err = p.getPRAuthorREST(req, agentName)
@@ -214,7 +214,7 @@ func (p *GitHubProxy) getPRAuthorREST(req *http.Request, agentName string) (stri
 
 // getPRAuthorGraphQL fetches the PR author login via GraphQL nodes query.
 // The body parameter is the request body containing the PR ID in variables.
-func (p *GitHubProxy) getPRAuthorGraphQL(body []byte, agentName string) (string, error) {
+func (p *GitHubProxy) getPRAuthorGraphQL(req *http.Request, body []byte, agentName string) (string, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(body, &obj); err != nil {
 		return "", nil
@@ -236,10 +236,10 @@ func (p *GitHubProxy) getPRAuthorGraphQL(body []byte, agentName string) (string,
 		return "", nil
 	}
 
-	// Use GraphQL nodes lookup - we need a dummy request for the lookup
-	// Create a minimal request for the GraphQL endpoint
-	dummyReq, _ := http.NewRequest(http.MethodPost, "/graphql", nil)
-	nodes, err := p.resolveGraphQLNodes(dummyReq, agentName, []string{prID})
+	// The lookup runs on the caller's request: its host picks the GraphQL
+	// endpoint, and with no lane token its Authorization header is the only
+	// credential there is.
+	nodes, err := p.resolveGraphQLNodes(req, agentName, []string{prID})
 	if err != nil {
 		return "", err
 	}
