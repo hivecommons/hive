@@ -44,6 +44,40 @@ func TestRelayStartAutoUpdateIsSaved(t *testing.T) {
 	}
 }
 
+// A saved relay whose own name is spelled like a copy (acme-opus.2) is that
+// relay, not a copy of acme-opus: the choice is saved on the named entry
+// itself, the precedence FindInstance keeps, and never on the base its
+// spelling suggests.
+func TestRelayStartAutoUpdateOnASavedNameSpelledLikeACopy(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, &hivectl.ProfileSet{
+		Version: hivectl.ProfilesVersion, Active: "acme",
+		Profiles: []hivectl.Profile{{
+			Name: "acme", Hub: "wss://acme.example/contribute", RegistrationToken: "tok",
+			Relays: []hivectl.Relay{
+				{Name: "acme-opus", Backend: "claude", Model: "claude-opus-4-6"},
+				{Name: "acme-opus.2", Backend: "claude", Model: "claude-opus-4-6"},
+			},
+		}},
+	})
+	newFakeRelays(t, h.dir)
+
+	if err := h.run(t, "", "relay", "start", "acme-opus.2", "--auto-update"); err != nil {
+		t.Fatalf("relay start acme-opus.2 --auto-update: %v", err)
+	}
+	if !strings.Contains(h.errs.String(), "Auto-update: saved on for relay acme-opus.2") {
+		t.Errorf("the start did not say the choice was saved on acme-opus.2:\n%s", h.errs.String())
+	}
+	set := h.profiles(t)
+	_, relay := set.FindRelay("acme-opus.2")
+	if relay == nil || relay.AutoUpdate == nil || !*relay.AutoUpdate {
+		t.Fatalf("saved choice on acme-opus.2 = %+v, want auto_update true", relay)
+	}
+	if _, base := set.FindRelay("acme-opus"); base != nil && base.AutoUpdate != nil {
+		t.Errorf("the choice was also written on acme-opus, the base the name suggests: %+v", base.AutoUpdate)
+	}
+}
+
 // `relay status` shows the saved choice: as auto_update in the JSON object,
 // and as `auto-update on` on the one-line form.
 func TestRelayStatusShowsAutoUpdate(t *testing.T) {

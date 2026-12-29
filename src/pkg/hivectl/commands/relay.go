@@ -443,7 +443,11 @@ func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve, memor
 // saved choice, not a per-run one: it survives restarts and applies however
 // the relay is started.
 func (e *commandEnv) saveRelayAutoUpdate(cmd *cobra.Command, name string, set *hivectl.ProfileSet, on bool) error {
-	if base, _, isCopy := hivectl.SplitRelayCopyName(name); isCopy {
+	// A copy resolves to its base, the saved entry every copy derives from —
+	// but a saved name that merely looks like a copy (acme-opus.2) is that
+	// entry itself, the precedence FindInstance keeps: a saved name wins.
+	if set.IsRelayCopy(name) {
+		base, _, _ := hivectl.SplitRelayCopyName(name)
 		name = base
 	}
 	profile, relay := set.FindInstance(name)
