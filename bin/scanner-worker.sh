@@ -1487,8 +1487,8 @@ read_turn_outcome() {
 # is only visible at the moment of the create. For every other item, with the
 # check switched off, or on a machine with no gh, the agent's environment is
 # left as it is.
-prepare_cover_check() { # <repo> <number> <source>
-  local repo="$1" number="$2" source="$3" real_gh
+prepare_cover_check() { # <repo> <number> <source> [released drafts, comma separated]
+  local repo="$1" number="$2" source="$3" released="${4:-}" real_gh
   AGENT_ENV=()
   rm -f "$COVER_FILE" 2>/dev/null || true
   [[ "$PR_COVER_CHECK" != "0" && "$source" == "$LANE_SOURCE_ISSUE" ]] || return 0
@@ -1512,6 +1512,7 @@ prepare_cover_check() { # <repo> <number> <source>
     "HIVE_PR_COVER_REAL_GH=$real_gh"
     "HIVE_PR_COVER_REPO=$repo"
     "HIVE_PR_COVER_NUMBER=$number"
+    "HIVE_PR_COVER_RELEASED=$released"
     "HIVE_PR_COVER_FILE=$COVER_FILE"
   )
 }
@@ -1891,12 +1892,22 @@ one_cycle() {
 
   start_renewer "$chosen_repo" "$chosen_number" "$hub_claimed" "$renew_sec"
 
+  # The idle drafts the hive took this issue back from: the turn starts from
+  # them, so they do not stop its pull request.
+  local released_drafts=""
+  if [[ "$hub_claimed" == "1" ]]; then
+    released_drafts="$(printf '%s' "$LANE_CLAIM_JSON" | jq -r '[.released_drafts[]? | numbers] | join(",")' 2>/dev/null || true)"
+  fi
+
   local turn_rc=0
   # An outcome an earlier turn left must never speak for this one.
   rm -f "$OUTCOME_FILE" 2>/dev/null || true
-  prepare_cover_check "$chosen_repo" "$chosen_number" "$chosen_source"
+  prepare_cover_check "$chosen_repo" "$chosen_number" "$chosen_source" "$released_drafts"
   local turn_prompt
   turn_prompt="$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane" "$chosen_source" "$chosen_stage" "$lane")"
+  if [[ -n "$released_drafts" ]]; then
+    turn_prompt+="$(printf '%s' "$LANE_CLAIM_JSON" | jq -r '.released_drafts_note // ""' 2>/dev/null || true)"
+  fi
   if clanker_broker_enabled; then
     turn_prompt+=$'\n\n'"$(clanker_broker_scanner_prompt_note)"
   fi

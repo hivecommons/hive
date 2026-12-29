@@ -146,7 +146,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             status = "renewed" if current else "claimed"
             claims[key] = holder
-            self.send(200, {"ok": True, "status": status,
+            item = next((i for i in read_json(lane_file, {}).get("items", []) if i.get("number") == number), {})
+            released = {k: item[k] for k in ("released_drafts", "released_drafts_note") if k in item}
+            self.send(200, {"ok": True, "status": status, **released,
                             "claim": {"repo": repo, "number": number, "source": "issues",
                                       "holder": holder},
                             "claim_ttl_s": 1800})
@@ -1152,6 +1154,7 @@ cat >"$cover_agent" <<'AGENT'
 # The agent's last step: open the pull request, with whatever gh is on PATH.
 rc=0
 # shellcheck disable=SC2086
+[[ -z "${AGENT_PROMPT_DUMP:-}" ]] || printf '%s\n' "$1" >"$AGENT_PROMPT_DUMP"
 gh pr create --repo "${AGENT_PR_REPO:-acme/widget}" ${AGENT_PR_ARGS:-} --title "Fix" --body "Fixes #80" 2>>"$AGENT_GH_STDERR" || rc=$?
 printf '%s\n' "$rc" >"$AGENT_GH_RC"
 exit "${AGENT_EXIT:-0}"
@@ -1243,6 +1246,37 @@ if [[ "$(pr_creates)" == "0" && "$(count_requests POST 'acme/widget.*80.*covered
 else
   bad "a covering pull request in another repository was let through because its branch name matched"
 fi
+
+# 18d3. The hive took the issue back from an idle draft and names it with the
+# claim (hivecommons/hive#28005): that draft does not stop the turn's own pull
+# request, and the prompt says where to start. Any other draft still stops it.
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issue_lane","released_drafts":[81],"released_drafts_note":"\n\nSTART FROM AN IDLE DRAFT. alice left draft #81."}
+]}
+JSON
+cover_turn case18d3 AGENT_PROMPT_DUMP="$tmp/case18d3/prompt.txt" FAKE_GH_COVER_ROWS='acme/widget\t81\thttps://x/acme/widget/pull/81\tfix/idle\ttrue\n'
+if [[ "$(pr_creates)" == "1" && "$(count_requests POST 'acme/widget.*80.*covered')" == "0" ]]; then
+  ok "a draft the hive released the issue from does not stop the pull request"
+else
+  bad "the released draft stopped the turn's own pull request"
+fi
+if grep -q 'START FROM AN IDLE DRAFT. alice left draft #81' "$tmp/case18d3/prompt.txt"; then
+  ok "the turn's prompt says which draft to start from"
+else
+  bad "the turn's prompt does not name the released draft"
+fi
+cover_turn case18d4 FAKE_GH_COVER_ROWS='acme/widget\t82\thttps://x/acme/widget/pull/82\tfix/active\ttrue\n'
+if [[ "$(pr_creates)" == "0" && "$(count_requests POST 'acme/widget.*80.*covered')" == "1" ]]; then
+  ok "a draft the hive did not release still stops it"
+else
+  bad "a draft nobody released was let through"
+fi
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"items":[
+  {"repo":"acme/widget","number":80,"claim_key":"k80","source":"issue_lane"}
+]}
+JSON
 
 # 18e. The forge cannot be read: the create goes ahead (fail open).
 cover_turn case18e FAKE_GH_COVER_FAIL=1

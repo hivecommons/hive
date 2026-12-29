@@ -1751,6 +1751,11 @@ refuses any other role.
   for the default (30m), or `off`. A saved change applies at once, also to
   claims already held. The one limit bounds every claimant: a relay
   contributor, a hive agent and a person.
+- `governor.feature_settings` also takes `claimsIdleDraftRelease`
+  (`governor.claims.idle_draft_release_s`): how long a person's own draft pull
+  request keeps their claim on its issue with no push to it and no comment by
+  them. A duration from `5m` to `24h`, blank for the default (60m), or `off`. A
+  saved change applies at once, also to claims already held.
 - `governor.feature_settings` also takes Ask Hive's `askEnabled` (`ask.enabled`)
   and `askMode` (`ask.mode`: `off`, `hub` or `direct`), the controls on
   Settings → Features → Ask Hive. Its preview names turning Ask on (`askEnabled: true`, or `askMode` `hub` or

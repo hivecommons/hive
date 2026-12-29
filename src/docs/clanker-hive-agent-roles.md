@@ -1717,7 +1717,13 @@ The check applies to a pull request into the issue's own repository. A pull
 request into another repository is not judged (it cannot be told from one
 change that spans two repositories), an open pull request from the turn's own
 head branch is left to `gh`, and a forge that cannot be read does not block
-the create.
+the create. A draft the hive named when it granted the claim is not a cover
+either: when the issue was taken back from its idle holder, the turn starts
+from that draft, so the scanner worker's wrapper skips it
+(`HIVE_PR_COVER_RELEASED`, the draft numbers, comma separated) and the relay's
+wrapper skips the drafts in the task's `released_drafts`. Only an open draft in
+the issue's own repository that the hive named counts; any other pull request
+still refuses the create.
 
 Should two pull requests for one issue be opened anyway, the duplicate-fix
 sweep still resolves them: it keeps the most ready pull request — merge

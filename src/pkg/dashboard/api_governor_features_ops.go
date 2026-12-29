@@ -80,6 +80,8 @@ type featuresOpsBody struct {
 	// restores the default (30m); "off" turns the rule off. Read on every
 	// cleanup tick, so a saved change applies at once.
 	ClaimsNoEvidenceRelease *string `json:"claimsNoEvidenceRelease"`
+	// governor.claims.idle_draft_release_s, spelled and bounded the same way.
+	ClaimsIdleDraftRelease *string `json:"claimsIdleDraftRelease"`
 	// governor.rotation.headroom_source: builtin (default) or ccleft. The
 	// rotation manager builds its probers at boot, so this needs a restart.
 	RotationHeadroomSource *string `json:"rotationHeadroomSource"`
@@ -384,6 +386,13 @@ func (b featuresOpsBody) prepare(cur *config.Config) (func(*config.Config), erro
 		}
 		steps = append(steps, func(c *config.Config) { c.Governor.Claims.NoEvidenceReleaseS = v })
 	}
+	if b.ClaimsIdleDraftRelease != nil {
+		v, err := parseClaimReleaseInput("idle_draft_release_s", *b.ClaimsIdleDraftRelease)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, func(c *config.Config) { c.Governor.Claims.IdleDraftReleaseS = v })
+	}
 	if b.RotationHeadroomSource != nil {
 		v := strings.ToLower(strings.TrimSpace(*b.RotationHeadroomSource))
 		switch v {
@@ -454,6 +463,8 @@ func featuresOpsResponse(cfg *config.Config) map[string]interface{} {
 		"claimsNeverClaimLabels":       strings.Join(cfg.Governor.Claims.NeverClaimLabels, ", "),
 		"claimsNeverClaimDefault":      strings.Join(claims.DefaultNeverClaimLabels, ", "),
 		"claimsNoEvidenceRelease":      noEvidenceReleaseResponse(cfg.Governor.Claims),
+		"claimsIdleDraftRelease":       claimReleaseResponse(cfg.Governor.Claims.IdleDraftReleaseS),
+		"claimsIdleDraftDefault":       config.DefaultClaimIdleDraftRelease.String(),
 		"claimsNoEvidenceDefault":      config.DefaultClaimNoEvidenceRelease.String(),
 		"rotationHeadroomSource":       cfg.Governor.Rotation.EffectiveHeadroomSource(),
 		"rotationHeadroomSourceValues": []string{config.RotationHeadroomSourceBuiltin, config.RotationHeadroomSourceCCLeft},
@@ -579,16 +590,21 @@ const (
 // governor.claims.no_evidence_release_s: blank is 0 (the default), "off" is
 // -1 (the rule is off), anything else a duration within the bounds.
 func parseNoEvidenceReleaseInput(raw string) (int, error) {
+	return parseClaimReleaseInput("no_evidence_release_s", raw)
+}
+
+// parseClaimReleaseInput is that for either of the claim release windows.
+func parseClaimReleaseInput(key, raw string) (int, error) {
 	raw = strings.TrimSpace(raw)
 	if strings.EqualFold(raw, noEvidenceReleaseOff) {
 		return -1, nil
 	}
-	d, err := parseSettingsDuration("claims no_evidence_release_s", raw)
+	d, err := parseSettingsDuration("claims "+key, raw)
 	if err != nil {
 		return 0, err
 	}
 	if d != 0 && (d < minNoEvidenceRelease || d > maxNoEvidenceRelease) {
-		return 0, fmt.Errorf("claims no_evidence_release_s must be empty (default), %q, or between %s and %s", noEvidenceReleaseOff, minNoEvidenceRelease, maxNoEvidenceRelease)
+		return 0, fmt.Errorf("claims %s must be empty (default), %q, or between %s and %s", key, noEvidenceReleaseOff, minNoEvidenceRelease, maxNoEvidenceRelease)
 	}
 	return int(d / time.Second), nil
 }
@@ -596,10 +612,14 @@ func parseNoEvidenceReleaseInput(raw string) (int, error) {
 // noEvidenceReleaseResponse is the reverse: blank when unset, "off" when the
 // rule is off, otherwise the duration.
 func noEvidenceReleaseResponse(c config.ClaimsConfig) string {
-	if c.NoEvidenceReleaseS < 0 {
+	return claimReleaseResponse(c.NoEvidenceReleaseS)
+}
+
+func claimReleaseResponse(seconds int) string {
+	if seconds < 0 {
 		return noEvidenceReleaseOff
 	}
-	return settingsDurationString(time.Duration(c.NoEvidenceReleaseS) * time.Second)
+	return settingsDurationString(time.Duration(seconds) * time.Second)
 }
 
 // ciAutoApproveActorsResponse is governor.ci.auto_approve_workflow_actors in
