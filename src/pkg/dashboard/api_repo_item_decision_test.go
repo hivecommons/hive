@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -533,6 +534,49 @@ func TestRepoItemApproveResultSurfacesProwRejection(t *testing.T) {
 	}
 }
 
+// An approver Prow's rules do not count (not an OWNERS approver for the
+// changed paths, or the pull request's own author) gets no approval labels:
+// the approval stands in hive, the refusal is named, and the row still asks
+// for a reviewer Prow counts (the review of hivecommons/hive#27882).
+func TestRepoItemApproveResultNamesARefusedApprovalLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		facts       repoItemApproveFacts
+		wantPosted  string
+		wantNext    string
+		wantNextOut string
+	}{
+		{
+			name:        "not an OWNERS approver",
+			facts:       repoItemApproveFacts{User: "alice", Prow: true, ApprovalLabelsRefused: "alice is not an OWNERS approver for src/a.go"},
+			wantPosted:  "no `lgtm`/`approved` labels: alice is not an OWNERS approver for src/a.go",
+			wantNext:    "a reviewer its rules count: alice is not an OWNERS approver for src/a.go",
+			wantNextOut: "OWNERS reviewer: the relayed",
+		},
+		{
+			name:        "the pull request's own author",
+			facts:       repoItemApproveFacts{User: "alice", Prow: true, ApprovalLabelsRefused: "the pull request's author cannot approve it"},
+			wantPosted:  "no `lgtm`/`approved` labels: the pull request's author cannot approve it",
+			wantNext:    "a reviewer its rules count: the pull request's author cannot approve it",
+			wantNextOut: "OWNERS reviewer: the relayed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := &RowActionResult{}
+			repoItemApproveResult(out, 17359, tc.facts)
+			if strings.HasPrefix(out.Outcome, "Approved #") || !strings.Contains(out.Outcome, "recorded in hive") {
+				t.Fatalf("outcome = %q, want the hive-only approval wording", out.Outcome)
+			}
+			if got := strings.Join(out.Posted, "\n"); !strings.Contains(got, tc.wantPosted) || strings.Contains(got, "`lgtm` and `approved` labels on the pull request") {
+				t.Fatalf("posted = %q, want %q and no label claim", got, tc.wantPosted)
+			}
+			if !strings.Contains(out.Next, tc.wantNext) || strings.Contains(out.Next, tc.wantNextOut) {
+				t.Fatalf("next = %q, want %q without the relayed-command note", out.Next, tc.wantNext)
+			}
+		})
+	}
+}
+
 // projectbluefin/utah-packages#1309: a direction the relay routed to the
 // hive's own fixer (a contributor's PR the hive adopted in place and owns)
 // says the hive's fixer pushes the change, not "the author agent". Without
@@ -554,5 +598,22 @@ func TestRepoItemDecisionDirectionNextNamesWhoPushes(t *testing.T) {
 				t.Fatalf("Next = %q, want %q", got.Next, tc.want)
 			}
 		})
+	}
+}
+
+// Write access alone does not carry Prow's labels: the approval stays in the
+// hive, the answer says why, and it is a failed action, so the row asks again
+// (the review of hivecommons/hive#27882).
+func TestApproveByAWriterOutsideOwnersIsNotApplied(t *testing.T) {
+	m := &repoItemDecisionMock{prLabels: []string{"size/XS"}, prForeign: true, prAuthor: "sam", prFiles: []string{"src/a.go"}}
+	s := newRepoItemDecisionServer(t, m)
+	rec := postRepoItemDecision(t, s, 8, "writer", `{"type":"pr","decision":"approve"}`)
+	body := rec.Body.Bytes()
+	outcome, detail, _, recorded := operatorActionOutcome(rec.Code, body)
+	if !recorded || outcome != operatorActionOutcomeFailed || !strings.Contains(detail, "recorded in the hive, not applied: writer is not an OWNERS approver for src/a.go") {
+		t.Fatalf("outcome = %q %q, body %s", outcome, detail, body)
+	}
+	if slices.Contains(m.added, "lgtm") || slices.Contains(m.added, "approved") {
+		t.Fatalf("labels added: %v", m.added)
 	}
 }

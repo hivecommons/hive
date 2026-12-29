@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -37,6 +38,9 @@ type unparkWireIssue struct {
 	MaintainerCanModify bool   `json:"-"`
 	// Files feeds pulls/{n}/files (an adopted fork's workflow-path check).
 	Files []string `json:"-"`
+	// FilePrev maps a changed file to the path it was renamed from; it feeds
+	// the previous_filename of pulls/{n}/files.
+	FilePrev map[string]string `json:"-"`
 	// MergeableState, when set, feeds the pulls/{n} mergeable_state.
 	MergeableState string `json:"-"`
 	// MergedAt, when set, feeds the pulls/{n} merged_at: a merged PR is a
@@ -113,6 +117,17 @@ type unparkServer struct {
 	// it as open — a closed issue the closed-issue sweep finds via
 	// ?state=closed.
 	register func(unparkWireIssue)
+	// contents maps a repository path to the file contents GET
+	// /repos/{o}/{r}/contents/{path} answers (base64-encoded, as GitHub
+	// does); a path with no entry answers 404. contentsStatus, when
+	// non-zero, fails every contents read with that status.
+	// They are the base branch's; headContents are the pull request's own.
+	contents       map[string]string
+	headContents   map[string]string
+	contentsStatus int
+	// headAfterLabels, when set, is the head the pull request moves to the
+	// moment a label is POSTed on it: a push that lands under a label write.
+	headAfterLabels string
 	// orgLookups counts membership lookups, permLookups permission lookups.
 	orgLookups, permLookups, timelineReads int
 	// commentReads counts comment-list GETs per issue number.
@@ -220,7 +235,11 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 			fmt.Sscanf(path, "pulls/%d/files", &n)
 			files := []map[string]any{}
 			for _, f := range byNum[n].Files {
-				files = append(files, map[string]any{"filename": f})
+				entry := map[string]any{"filename": f}
+				if prev := byNum[n].FilePrev[f]; prev != "" {
+					entry["previous_filename"] = prev
+				}
+				files = append(files, entry)
 			}
 			_ = json.NewEncoder(w).Encode(files)
 
@@ -239,7 +258,7 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 			pull := map[string]any{
 				"number": n, "state": state, "title": issue.Title, "body": issue.Body,
 				"user": issue.User, "labels": issue.Labels,
-				"head": map[string]any{"sha": issue.HeadSHA},
+				"head": map[string]any{"sha": issue.HeadSHA}, "base": map[string]any{"ref": "main"},
 			}
 			if issue.HeadRepo != "" {
 				pull["head"] = map[string]any{"sha": issue.HeadSHA, "repo": map[string]any{"full_name": issue.HeadRepo}}
@@ -316,6 +335,9 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 				for _, l := range labels {
 					issue.Labels = append(issue.Labels, wireLabel{Name: l})
 				}
+				if rec.headAfterLabels != "" {
+					issue.HeadSHA = rec.headAfterLabels
+				}
 				byNum[n] = issue
 			}
 			_ = json.NewEncoder(w).Encode([]wireLabel{})
@@ -359,6 +381,26 @@ func newUnparkServer(t *testing.T, owner, repo string, issues []unparkWireIssue,
 				events = []unparkWireTimelineEvent{}
 			}
 			_ = json.NewEncoder(w).Encode(events)
+
+		case strings.HasPrefix(path, "contents/") && r.Method == http.MethodGet:
+			if rec.contentsStatus != 0 {
+				w.WriteHeader(rec.contentsStatus)
+				return
+			}
+			file := strings.TrimPrefix(path, "contents/")
+			from := rec.headContents
+			if r.URL.Query().Get("ref") == "main" {
+				from = rec.contents
+			}
+			data, ok := from[file]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"name": file, "path": file, "encoding": "base64",
+				"content": base64.StdEncoding.EncodeToString([]byte(data)),
+			})
 
 		case strings.HasPrefix(path, "collaborators/") && strings.HasSuffix(path, "/permission"):
 			rec.permLookups++

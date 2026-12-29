@@ -85,6 +85,10 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		}
 		finishDraft = true
 	}
+	if s.rerunRefusedOnHead(it) {
+		// No turn of a worker's makes this head green: only a re-run does.
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonRerunRefused, detail: rerunRefusedStep}
+	}
 	parkedFix := s.simpleParkedFix(it)
 	if simpleParked(it) && parkedFix == "" {
 		return skip

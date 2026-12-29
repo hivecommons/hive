@@ -13,7 +13,7 @@ that a person is asked.
 
 | kind | when |
 |---|---|
-| `pr-security` | A security flag stands on a pull request: the Sentinel flag or the sensitive-path decision gate, as soon as it stands, whatever else the head still needs; or the hive's own security review perspective returning "requires a person" on a head that is otherwise ready. Also a pull request whose changed files or reviews the hive could not read at all, so it cannot tell whether the change is security-relevant. |
+| `pr-security` | A security flag stands on a pull request: the Sentinel flag (its blocking label; an informational notice on a trusted author's pull request is not one) or the sensitive-path decision gate, as soon as it stands, whatever else the head still needs; or the hive's own security review perspective returning "requires a person" on a head that is otherwise ready, also when another perspective wants changes. The row shows the reviewer's own question, whole, with "High risk" when the reviewer marked it so. Also a pull request whose changed files or reviews the hive could not read at all, so it cannot tell whether the change is security-relevant. |
 | `pr-untrusted-author` | The author is an outside contributor and the pull request is otherwise ready: its review finished with no change request, CI is green, it merges cleanly, it is signed off. An author without write access is this case. A trust hold on the person behind the work (the reporter-trust hold, a self-authorization hold) is this case too and asks as soon as it stands. Once a person approved the head, it is not asked again. |
 | `issue-triage` | The issue's triage has not been accepted. |
 | `issue-choice` | The hive proposed options or a recommendation and a choice is owed. A decision that policy reserves to a maintainer (a sign-off waiver, branch protection, repository governance) arrives as a proposal with a recommendation, never as a bare "a person must decide". |
@@ -101,8 +101,9 @@ person, park it as before. Under `report` and `off` nothing changes.
 
 The other lane reasons that derived `stage/085-needs-decision` before still do,
 in every mode. What the rule does settle is what the row says: a pull request
-whose issue waits on a person waits on that issue, one whose issue is on hold is
-held with it, and a head that owes a review verdict is an unfinished review, the
+whose issue waits on a person waits on that issue, one whose issue is on hold
+waits for that issue (it is not on hold itself; the hover names the issue),
+and a head that owes a review verdict is an unfinished review, the
 hive's own work.
 
 When a trusted author's pull request is stopped by its linked issue and also
@@ -280,8 +281,10 @@ A row that needs nothing from the owner gives him nothing to read.
 |---|---|
 | `Open`, `Actionable`, `Claimed`, `PR in progress`, `CI`, `Review`, `Merge queue` | The stage alone, for anything moving normally. A pull request not yet in CI or review is "PR in progress"; there is no "PR waiting" or "Review waiting". |
 | `CI · 53/78`, `Review · 3/5` | A progress count, where one is counted. |
-| `· hold`, `· blocked` | Held by a person; waiting on something named. |
-| `Review · passed` | Only on a row that asks. A security icon follows when the ask is a security one. |
+| `· hold` | A person put this item on hold: its own `hold` label. A pull request never reads "hold" because the issue it closes is held or blocked; it waits for that issue, and the hover names it. |
+| `· blocked` | It waits on something named. On a pull request, for a step only the owner can take, which the second line says. |
+| `Review · passed` | Only on a row that asks, and never when what asks is the review's own verdict: that row reads `Review`. A security icon follows when the ask is a security one. |
+| `Review` with a security icon | A security flag asks for the sign-off before the head is ready, a draft included. No merge is offered. |
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
 | `Claimed` | The holder commented, committed or opened a pull request inside the no-output window, or a person claimed it. |
 | `Claimed · waiting` | Handed out, and no worker has shown up on it yet. |
@@ -307,6 +310,17 @@ this is counted (`passed-without-green-ci`, expected to be zero) and corrected
 in the same pass, in `report` mode too (`passed_needs_green_ci`). An ask the
 rule makes ahead of readiness (a security flag, a trust hold) stays, without
 the word "passed".
+
+A reason to act and its buttons appear together or not at all. While the head is
+still being tested or reviewed, or an answer is being carried out, the row says
+what it waits for and asks nothing. A fact the hive has not read is "checking":
+never "passed", and never a question. The hive asks a person to look at
+something it could not read only when the read has failed for 30 minutes.
+
+When a pull request needs nothing but a re-run of its checks and GitHub does not
+let the hive start one (the App has no Actions write), no worker is offered it,
+and the row says "Waiting for you: CI needs a re-run the hive is not allowed to
+start".
 
 The hover of a claim says who holds it, how long ago the holder last showed
 anything (or "none yet") and when the hive takes it back. The hover of a pull
@@ -344,10 +358,11 @@ the row ([#27710](https://github.com/hivecommons/hive/issues/27710)).
 
 ## What a person can do to a row
 
-| row | buttons (only on a row that asks) | menu (every row) |
+| row | buttons (only on a row that asks) | menu (every row; a blocked issue's opens with Unblock) |
 |---|---|---|
 | Pull request | Approve and merge, Let hive decide | Send back with a note, Close, Hold |
 | Issue | Approve, Let hive decide | Send back with a note, Close, Hold |
+| Issue wearing `blocked` | Approve, Let hive decide | Unblock (the approval, which takes the label off), Send back with a note, Close, Hold |
 
 ### Deprecated row actions
 

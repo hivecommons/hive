@@ -448,6 +448,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		if stageTrackerOnHold(*it) || it.Mirrored {
 			continue
 		}
+		it.rerunRefused = s.rerunRefusedOnHead(*it)
 		var v authorOwnedLaneVerdict
 		if it.Kind == "pr" {
 			v = s.simpleReworkLaneVerdict(*it, claims)

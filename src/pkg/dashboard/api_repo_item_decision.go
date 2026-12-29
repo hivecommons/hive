@@ -313,6 +313,14 @@ type repoItemApproveFacts struct {
 	// ProwRejected: the commands were posted and Prow's reply rejected them
 	// (hivecommons/hive#17475); later approvals on the PR skip them.
 	ProwRejected bool
+	// ApprovalLabels: `lgtm` and `approved` are on the pull request, put there
+	// by the hive for the approver because Prow does not take its commands.
+	ApprovalLabels bool
+	// ApprovalLabelsRefused is why they were not put there: the approver is
+	// not an OWNERS approver of the changed paths, or is the pull request's
+	// own author. The approval stands in hive; Prow still counts only its
+	// own rules.
+	ApprovalLabelsRefused string
 
 	// ToContributor is the contributor whose hive a direction was carried
 	// to (a clanker-authored PR, hivecommons/hive#15159); "" when the
@@ -1194,15 +1202,18 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 	var parkOpen []string
 	sentinelOpen, prow, prowRejected := false, false, false
 	toContributor := ""
-	hiveFixer := false
+	hiveFixer, approvalLabels := false, false
+	approvalLabelsRefused := ""
 	if decision == repoItemDecisionApprove {
 		var event ghpkg.PullRequestApprovalEvent
 		event, err = gh.RecordOperatorPullRequestApprovalWith(ctx, repoFull, number, user, ghpkg.PullRequestApprovalOptions{
 			HumanChangeRequests: repoItemDecisionChangeRequests(),
 			LiftNeedsHuman:      true,
 			SentinelLabel:       s.sentinelLabel(),
+			ApprovalLabels:      true,
 		})
 		head = event.HeadSHA
+		approvalLabels, approvalLabelsRefused = event.ApprovalLabels, event.ApprovalLabelsRefused
 		released, stage, sentinelOpen, prow = repoItemApprovalReleased(event), event.Stage, event.SentinelLabelOpen, event.ProwManaged
 		commandsSkipped, prowRejected = event.CommandsSkipped, event.ProwRejected
 		reportingError, parkOpen = event.ReportingError, event.ParkLabelsOpen
@@ -1248,7 +1259,7 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 		s.noteApprovalReleased(ctx, repoFull, number, noteActor, released)
 	}
 	result := repoItemDecisionResultWith(repoFull, number, "pr", decision, comment, "", "", repoItemApproveFacts{
-		User: user, Released: released, Stage: stage, SentinelOpen: sentinelOpen, SentinelLabel: s.sentinelLabel(), SoakMinutes: s.approveSoakMinutes(admitted != ""), Prow: prow, CommandsSkipped: commandsSkipped != "", ProwRejected: prowRejected, ToContributor: toContributor, HiveFixer: hiveFixer,
+		User: user, Released: released, Stage: stage, SentinelOpen: sentinelOpen, SentinelLabel: s.sentinelLabel(), SoakMinutes: s.approveSoakMinutes(admitted != ""), Prow: prow, CommandsSkipped: commandsSkipped != "", ProwRejected: prowRejected, ToContributor: toContributor, HiveFixer: hiveFixer, ApprovalLabels: approvalLabels, ApprovalLabelsRefused: approvalLabelsRefused,
 	})
 	if reportingError != "" {
 		s.audit.LogRecord(user, auditRepoItemDecisionApprove+"_reporting_failed", auditDetail("repo", repoFull, "number", numStr, "head", head, "error", reportingError), "", repoFull, number)
@@ -1264,6 +1275,12 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 			result.Outcome += "."
 			result.Next = "Not queued for merge: " + reportingError + ". Approve again to retry the label removal and the `/lgtm` + `/approve` comments."
 		}
+	}
+	if approvalLabelsRefused != "" && reportingError == "" {
+		// Recorded here and nothing on GitHub: a failed action, so the row
+		// keeps asking for an approver Prow counts.
+		status = approvalIncompleteStatus
+		result.Outcome = "Approval of #" + numStr + " recorded in the hive, not applied: " + approvalLabelsRefused + "."
 	}
 	var rebase *StageTrackerRebase
 	if decision == repoItemDecisionApprove {
@@ -1386,7 +1403,7 @@ func repoItemApproveResult(out *RowActionResult, number int, facts repoItemAppro
 		released[r] = true
 	}
 	headline := "Approved #" + strconv.Itoa(number)
-	if facts.Prow || facts.ProwRejected {
+	if (facts.Prow || facts.ProwRejected) && !facts.ApprovalLabels {
 		headline = "Approval of #" + strconv.Itoa(number) + " recorded in hive"
 	}
 	if u := strings.TrimSpace(facts.User); u != "" {
@@ -1408,6 +1425,9 @@ func repoItemApproveResult(out *RowActionResult, number int, facts repoItemAppro
 	} else {
 		out.Posted = append(out.Posted, "`/lgtm` posted", "`/approve` posted")
 	}
+	if facts.ApprovalLabels {
+		out.Posted = append(out.Posted, "`lgtm` and `approved` labels on the pull request")
+	}
 	if released["needs-human"] {
 		out.Posted = append(out.Posted, "`needs-human` label removed")
 	}
@@ -1425,7 +1445,13 @@ func repoItemApproveResult(out *RowActionResult, number int, facts repoItemAppro
 	default:
 		out.Next = "Hive merges it on its next merge pass once CI is green and the head has soaked" + repoItemSoakNote(facts.SoakMinutes) + "."
 	}
-	if facts.Prow || facts.CommandsSkipped || facts.ProwRejected {
+	if facts.ApprovalLabelsRefused != "" {
+		// The approver may not carry Prow's labels (not an OWNERS approver of
+		// the changed paths, or the pull request's own author): the approval
+		// stands in hive, and Prow's own rule still holds.
+		out.Posted = append(out.Posted, "no `lgtm`/`approved` labels: "+facts.ApprovalLabelsRefused)
+		out.Next = "Prow approval still needs a reviewer its rules count: " + facts.ApprovalLabelsRefused + ". " + out.Next
+	} else if (facts.Prow || facts.CommandsSkipped || facts.ProwRejected) && !facts.ApprovalLabels {
 		// Prow reads `/approve` only from OWNERS; the hive's account is not
 		// one, so the relayed command is "NOT APPROVED" there.
 		out.Next = "Prow approval still needs an OWNERS reviewer: the relayed `/approve` came from hive's account, which Prow does not count. " + out.Next

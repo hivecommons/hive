@@ -104,6 +104,14 @@ type PullRequestApprovalEvent struct {
 	// (hivecommons/hive#17863). No hive lane reads the relayed `/lgtm`;
 	// the `/approve` comment carries the attribution they use.
 	LGTMSkipped bool
+	// ApprovalLabels is true when the pull request was read back wearing both
+	// of Prow's approval labels (PullRequestApprovalOptions.ApprovalLabels).
+	ApprovalLabels bool
+	// ApprovalLabelsRefused is why Prow's approval labels were not written
+	// for this approval: the actor is not an OWNERS approver of the changed
+	// paths, or is the pull request's own author. The approval stands in
+	// hive; Prow still needs a reviewer its rules count.
+	ApprovalLabelsRefused string
 	// ParkLabelsOpen lists the park labels (`needs-human`, the 085
 	// needs-decision stage label) the approval could not remove after
 	// retrying: the PR is still parked on GitHub and not merge-eligible.
@@ -253,6 +261,16 @@ type PullRequestApprovalOptions struct {
 	// The acknowledgment is also recorded in the head's evidence bundle so
 	// a bundle-only alert (no label) clears too.
 	SentinelLabel string
+	// ApprovalLabels makes a person's approval on a Prow-managed repository
+	// end with `lgtm` and `approved` on the pull request. Prow takes the
+	// relayed commands from collaborators and OWNERS only, so it answers the
+	// hive's with a refusal and the approval changes nothing there
+	// (hivecommons/hive#27866). The labels are written only for an actor
+	// with write access who is an OWNERS approver of every changed path and
+	// not the pull request's author — the same rules Prow's own plugins
+	// hold — and never for a delegated decision: the labels are that
+	// person's word.
+	ApprovalLabels bool
 	// Now stamps the acknowledgment; time.Now when nil.
 	Now func() time.Time
 }
@@ -679,10 +697,120 @@ func (c *Client) reportOperatorPullRequestApproval(ctx context.Context, owner, n
 		}
 		event.ProwRejected = c.awaitProwRejection(ctx, owner, name, number, event.ProwManaged)
 	}
+	if opts.ApprovalLabels && !opts.Delegated && !event.SentinelLabelOpen && len(event.ParkLabelsOpen) == 0 &&
+		!labelPresent(labels, TrainTideHoldLabel) && (event.ProwManaged || event.ProwRejected || event.CommandsSkipped != "") {
+		refused, err := c.ensureApprovalLabels(ctx, owner, name, number, actor, head)
+		if err != nil {
+			return err
+		}
+		event.ApprovalLabels, event.ApprovalLabelsRefused = refused == "", refused
+	}
 	if len(event.ParkLabelsOpen) > 0 {
 		return errors.Join(ctx.Err(), fmt.Errorf("could not remove %s from %s/%s#%d", strings.Join(event.ParkLabelsOpen, ", "), owner, name, number))
 	}
 	return ctx.Err()
+}
+
+// prowApprovalLabels are the labels Prow's merge pool asks for.
+var prowApprovalLabels = []string{"lgtm", "approved"}
+
+// errApprovalHeadMoved is wrapped by the reads in ensureApprovalLabels when
+// the pull request's head moved after the approval: labels pinned to the
+// approved head must not stay on a head nobody approved.
+var errApprovalHeadMoved = errors.New("the pull request has a new commit since the approval")
+
+// errApprovalSelfAuthor is returned by ensureApprovalLabels when the actor is
+// the pull request's own author: Prow's lgtm plugin refuses the author's own
+// `/lgtm`, so no label may say it for them.
+var errApprovalSelfAuthor = errors.New("the pull request's author cannot approve it")
+
+// ensureApprovalLabels puts Prow's two approval labels on the head actor
+// approved, unless they are there already, and reads them back. The caller's
+// gates make the write honest — the sentinel label closed, no park label
+// open, no change request standing (GateChangesRequested ran before the
+// reporting began); AddLabelsFresh itself refuses nothing. Actor must have
+// write access, re-checked here at the write, and be an OWNERS approver of
+// every changed path and not the pull request's author, the two rules Prow's
+// own plugins hold (pr_approval_owners.go). It returns why it refused, with
+// no label written, when actor may not carry the approval; a head pushed
+// since the approval gets no label, and one that moves under the write takes
+// the labels the write just added back off.
+func (c *Client) ensureApprovalLabels(ctx context.Context, owner, name string, number int, actor, head string) (string, error) {
+	full := fmt.Sprintf("%s/%s", owner, name)
+	if strings.TrimSpace(head) == "" {
+		return "", fmt.Errorf("the head approved on %s#%d is unknown, so it was not labelled approved", full, number)
+	}
+	base := ""
+	missing := func() ([]string, error) {
+		pr, _, err := c.client.PullRequests.Get(ctx, owner, name, number)
+		if err != nil {
+			return nil, fmt.Errorf("reading the approval labels of %s#%d: %w", full, number, err)
+		}
+		base = pr.GetBase().GetRef()
+		if !strings.EqualFold(pr.GetHead().GetSHA(), head) {
+			return nil, fmt.Errorf("%s#%d has a new commit since the approval; approve that one: %w", full, number, errApprovalHeadMoved)
+		}
+		if author := strings.TrimSpace(safeGetLogin(pr.GetUser())); author != "" && strings.EqualFold(author, actor) {
+			return nil, errApprovalSelfAuthor
+		}
+		var out []string
+		for _, want := range prowApprovalLabels {
+			if !slices.ContainsFunc(pr.Labels, func(l *gh.Label) bool { return strings.EqualFold(l.GetName(), want) }) {
+				out = append(out, want)
+			}
+		}
+		return out, nil
+	}
+	add, err := missing()
+	if errors.Is(err, errApprovalSelfAuthor) {
+		return err.Error(), nil
+	}
+	if err != nil || len(add) == 0 {
+		return "", err
+	}
+	permission, _, err := c.client.Repositories.GetPermissionLevel(ctx, owner, name, actor)
+	if err != nil {
+		return "", fmt.Errorf("checking that %s may approve %s#%d: %w", actor, full, number, err)
+	}
+	switch strings.ToLower(permission.GetPermission()) {
+	case "admin", "maintain", "write":
+	default:
+		return "", fmt.Errorf("%s has no write access to %s, so %s#%d was not labelled approved", actor, full, full, number)
+	}
+	if base == "" {
+		return "", fmt.Errorf("the base branch of %s#%d is unknown, so its OWNERS approvers cannot be read", full, number)
+	}
+	refused, err := c.ownersApproverOfChangedPaths(ctx, owner, name, number, actor, base)
+	if err != nil || refused != "" {
+		return refused, err
+	}
+	write := func() error {
+		return c.AddLabelsFresh(ctx, full, number, add...) // writeback:solicited a person's approval of this pull request on the dashboard
+	}
+	if err := retryApprovalWrite(ctx, write); err != nil {
+		return "", fmt.Errorf("adding %s to %s#%d: %w", strings.Join(add, " and "), full, number, err)
+	}
+	if left, err := missing(); err != nil {
+		if errors.Is(err, errApprovalHeadMoved) {
+			// The head moved between the check and the write: what this
+			// approval covered is gone, and the labels the write just put on
+			// come back off (Prow's lgtm plugin strips them on a push too).
+			var undo error
+			for _, label := range add {
+				rerr := c.RemoveLabel(ctx, full, number, label) // writeback:solicited takes back what this same approval just added
+				if rerr != nil {
+					undo = errors.Join(undo, fmt.Errorf("taking %s back off %s#%d: %w", label, full, number, rerr))
+				}
+			}
+			if undo != nil {
+				return "", errors.Join(err, undo)
+			}
+		}
+		return "", err
+	} else if len(left) > 0 {
+		return "", fmt.Errorf("%s did not stay on %s#%d", strings.Join(left, " and "), full, number)
+	}
+	return "", nil
 }
 
 // prApprovalCommandsWithoutLGTM returns commands minus `/lgtm`, for a

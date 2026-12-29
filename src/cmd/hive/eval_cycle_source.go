@@ -248,7 +248,11 @@ func (b *boot) applyWebhookItemsFunc() func([]github.WebhookItemSnapshot) {
 		}
 		// A `pull_request` delivery's issue claims land in the ledger and
 		// drop out of this snapshot on the event (hivecommons/hive#14814).
-		github.SetPRClaimsHook(prClaimsHookFor(func() *github.ClaimLedger { return getClaimLedger(b.logger) }, b.snapshotPatch, b.logger, b.closeOnMergeForDelivery, b.preemptCoveredIssueTasks))
+		claimsHook := prClaimsHookFor(func() *github.ClaimLedger { return getClaimLedger(b.logger) }, b.snapshotPatch, b.logger, b.closeOnMergeForDelivery, b.preemptCoveredIssueTasks)
+		github.SetPRClaimsHook(func(d github.PRClaimDelivery) {
+			claimsHook(d)
+			b.liftBlockedForDelivery(d)
+		})
 		// A post-merge issue reopen (webhook or polling) voids the merged PR
 		// claim and must also clear the contributor hub's completion cooldown
 		// (hivecommons/hive#24084).

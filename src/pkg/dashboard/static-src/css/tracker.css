@@ -252,6 +252,7 @@
     .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
     .ham-since, .ham-simple-age { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
     .ham-since.ham-stalled { color: var(--red); }
+    .ham-last-active { display: block; line-height: 1; white-space: nowrap; }
     /* The history icon beside a row's age (tracker-row-history.js). It sits
        before the time, which stays right-aligned, so the times line up whether
        or not a row has one. Its list opens in the shared tooltip portal, over

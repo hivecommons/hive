@@ -74,6 +74,8 @@
         if (entry.verb === 'send-back') a = find(['decide:direction']);
         else if (entry.verb === 'close') a = find(item.kind === 'issue' ? ['decide:close-issue', 'decide:close-wontfix', 'decide:close-superseded'] : ['decide:close-superseded', 'decide:close-wontfix']);
         else if (entry.verb === 'hold') a = find(['release', 'hold']);
+        // "Unblock" on a blocked issue is its approval, which takes `blocked` off.
+        else if (entry.verb === 'approve') a = find(['decide:approve']) || { id: 'decide:approve', enabled: true };
         if (!a) {
           out.push({ id: 'surface:' + entry.verb, label: entry.label, enabled: false, why: 'Not available on this row right now' });
           return;
