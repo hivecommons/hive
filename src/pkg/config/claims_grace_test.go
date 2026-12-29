@@ -67,3 +67,22 @@ func TestEffectiveNoEvidenceRelease(t *testing.T) {
 		t.Fatalf("default no-evidence window = %v, want 30m", DefaultClaimNoEvidenceRelease)
 	}
 }
+
+func TestClaimQuietAfter(t *testing.T) {
+	const windowS = 2700
+	for name, tc := range map[string]struct {
+		cfg  ClaimsConfig
+		want time.Duration
+	}{
+		"a third of the default window":        {ClaimsConfig{}, 10 * time.Minute},
+		"a third of a configured window":       {ClaimsConfig{NoEvidenceReleaseS: windowS}, 15 * time.Minute},
+		"a configured fraction":                {ClaimsConfig{QuietAfterFraction: 0.5}, 15 * time.Minute},
+		"out of range uses the default":        {ClaimsConfig{QuietAfterFraction: 2}, 10 * time.Minute},
+		"negative uses the default":            {ClaimsConfig{QuietAfterFraction: -1}, 10 * time.Minute},
+		"the rule off keeps a measure of time": {ClaimsConfig{NoEvidenceReleaseS: -1}, 10 * time.Minute},
+	} {
+		if got := tc.cfg.EffectiveQuietAfter(); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}

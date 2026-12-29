@@ -119,6 +119,8 @@ func simpleWhySentence(it StageTrackerItem, s StageTrackerSimple) string {
 		review = *it.ReviewActivity
 	}
 	switch {
+	case s.ruleAsk != "":
+		return simpleWhyCut(s.ruleAsk)
 	case s.Fact == simpleFactFixPushed:
 		return simpleWhyOldRequest
 	case s.Blocked:

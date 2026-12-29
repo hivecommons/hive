@@ -254,6 +254,8 @@
     const STAGE_TRACKER_SIMPLE_CLAIM_STARTING = 'starting';
     const STAGE_TRACKER_SIMPLE_CLAIM_WORKING = 'working';
     const STAGE_TRACKER_SIMPLE_CLAIM_QUIET = 'quiet';
+    // The states of simple.claim in which the worker's session is connected.
+    const STAGE_TRACKER_SIMPLE_CLAIM_ON = [STAGE_TRACKER_SIMPLE_CLAIM_STARTING, STAGE_TRACKER_SIMPLE_CLAIM_QUIET];
     function stageTrackerSimpleClaimWords(item, nowMs, age) {
       const claim = item && item.work && item.work.claim;
       const state = String((claim && claim.state) || '');
@@ -336,7 +338,9 @@
       }
       const seat = place ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };
-      if (state.claim) return { words: stage + ' · ' + state.claim, parked: '', reasons: dropped(state.claim).concat(why && !fact ? [why] : [], seat) };
+      if (state.claim) return { words: stage + ' · ' + state.claim, parked: '', reasons: dropped(state.claim).concat(!fact && state.why ? [String(state.why)] : [], seat) };
+      // Why the pull request is in progress, whether or not anybody is on it.
+      if (stage === STAGE_TRACKER_SIMPLE_PR && state.word && fact !== STAGE_TRACKER_SIMPLE_STUCK) return { words: stage + ' · ' + state.word, parked: '', reasons: (why ? [why] : []).concat(seat) };
       const waiting = opts.work === 'waiting';
       let name = stage, said = '';
       if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.claim || opts.age || '';
@@ -346,7 +350,9 @@
         if (waiting) said = stageTrackerSimpleWaitWords(state, opts.now);
       }
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
-      return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(seat) };
+      // Who holds a claim, what it last showed and when it ends, whole.
+      const held = stage === STAGE_TRACKER_SIMPLE_CLAIMED && !fact && !state.needs_decision && state.why ? [String(state.why)] : [];
+      return { words: name + (said ? ' · ' + said : ''), parked: '', reasons: dropped(said).concat(held, seat) };
     }
     // Pure: one plain line, cut at a word, without the login it opens with.
     function stageTrackerSimpleClip(text, max) {
@@ -508,7 +514,9 @@
       const seated = train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || state.stage === STAGE_TRACKER_SIMPLE_MERGE;
       // A Claimed row shows who holds it and for how long, once somebody is
       // seen working on it: before that it has nobody's face (simple.claim).
-      const claim = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED && !state.claim && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
+      // Its session is connected in "starting" and "quiet", so those keep it.
+      const held = !state.claim || STAGE_TRACKER_SIMPLE_CLAIM_ON.indexOf(state.claim) >= 0;
+      const claim = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED && held && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
       // Is somebody on it? Asked of Claimed, PR in progress and Review, and
       // answered with no icon: PR in progress and Review are solid with the
       // worker's face, or dimmed and reading "waiting"; Claimed is solid with
@@ -533,7 +541,12 @@
       // "Draft." already opens the work line of a draft nobody is on.
       const reasons = label.reasons.filter(line => workLine.indexOf(line) !== 0);
       const words = label.words;
-      const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', workLine].concat(reasons, stageTrackerSimpleSecurityHtml(state) ? [STAGE_TRACKER_SIMPLE_SECURITY_LABEL + '.'] : [], state.needs_decision ? [stageTrackerSimpleWaitsWhy(stageTrackerSimpleWaitsFor(state))] : []), parked: label.parked,
+      // One line for a pull request in progress: what it owes, then who has it
+      // or who it is offered to, with the time the hive takes it over.
+      const offer = state.word && !(answer && answer.active) ? stageTrackerSimpleWaitWords(state, nowMs) : '';
+      const having = offer ? offer.charAt(0).toUpperCase() + offer.slice(1) + '.' : workLine;
+      const owing = state.word && !label.parked ? [state.owed, having].filter(Boolean).join(' ') : workLine;
+      const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', owing].concat(reasons, stageTrackerSimpleSecurityHtml(state) ? [STAGE_TRACKER_SIMPLE_SECURITY_LABEL + '.'] : [], state.needs_decision ? [stageTrackerSimpleWaitsWhy(stageTrackerSimpleWaitsFor(state))] : []), parked: label.parked,
         face: (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
         state: on && !claimed ? stageTrackerWorkState(item, review) : state.claim === 'waiting' && !label.parked ? state.claim : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
       return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${typeof stageTrackerRowHistoryHtml === 'function' ? stageTrackerRowHistoryHtml(item, nowMs) : ''}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}</span></div>`;
