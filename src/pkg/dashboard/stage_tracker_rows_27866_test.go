@@ -262,6 +262,7 @@ func TestAReviewVerdictForAPersonAsksItsQuestion(t *testing.T) {
 			a := it.ReviewActivity
 			a.Since, a.Blocker, a.askedQuestion, a.askedRiskHigh = &since, question, question, question != ""
 			a.Perspectives = []StageTrackerPerspective{{Name: "correctness", Verdict: "approve"}, {Name: reviewPerspectiveSecurity, Verdict: security}, {Name: "docs-currency", Verdict: docs}}
+			a.PerspectivesDone, a.PerspectivesTotal = len(a.Perspectives), len(a.Perspectives)
 			it.NeedsHuman, it.SentinelAlert, it.SentinelNotice = true, notice, notice
 			it.HumanGate = &StageTrackerHumanGate{Reasons: []string{gateReasonReview}}
 		})
@@ -278,6 +279,10 @@ func TestAReviewVerdictForAPersonAsksItsQuestion(t *testing.T) {
 		"a question, not security":  {verdict("approve", reviewVerdictRequiresHuman, "Should this page a person?", true), askpolicy.AskIssueChoice, "High risk: Should this page a person?"},
 		"a question beside changes": {verdict("approve", reviewStateChangesRequested, "Should this page a person?", false), askpolicy.AskIssueChoice, "High risk: Should this page a person?"},
 	} {
+		word := simpleFactPassed
+		if strings.Contains(name, "changes") {
+			word = simpleFactChangesRequested
+		}
 		eachRuleMode(t, name, tc.it, func(s StageTrackerSimple) string {
 			switch {
 			case !s.NeedsDecision || s.Outcome.Ask != string(tc.kind) || s.Marker != "" || s.WaitsFor != "":
@@ -286,8 +291,8 @@ func TestAReviewVerdictForAPersonAsksItsQuestion(t *testing.T) {
 				return "want both buttons"
 			case s.Why != tc.why:
 				return "want the reviewer's question, whole"
-			case s.Stage != simpleStageReview || (s.Fact == simpleFactPassed) == strings.Contains(name, "changes") || s.Actor == nil || s.Actor.Kind != actorYou:
-				return "want Review, passed unless a reviewer wants changes, with the reader's face"
+			case s.Stage != simpleStageReview || s.Fact != word || s.Actor == nil || s.Actor.Kind != actorYou:
+				return "want Review · " + word + ", with the reader's face"
 			case s.Security != (tc.kind == askpolicy.AskPRSecurity):
 				return "want the security icon on a security ask only"
 			}

@@ -12,12 +12,18 @@ import (
 //
 // The same finished review read "Review · passed", "Review" with a shield,
 // "Review" alone or a dimmed "Review", by whether the row asked, was parked or
-// was on its way, because four places each had a part of the answer. This is
-// the one place now, for every row that stands at Review:
+// was on its way, because four places each had a part of the answer. This has
+// the last word now, for every row at Review that says what its review did:
 //
 //   - a review that passed reads "passed";
+//   - one the row already calls "changes requested" keeps that word;
 //   - any other says how many reviewers have answered;
 //   - the shield is there when a security sign-off is what it waits for.
+//
+// A row that says something else in that place (on hold, blocked, checking,
+// fix pushed, filed for help) is left as it came: its shield is still the one
+// stageTrackerReviewVocabulary set. A change to when the shield shows belongs
+// in both.
 //
 // stageTrackerChevronActorOf says whose face is on it, and the page draws it
 // dimmed only while reviewers are still owed and nobody is reviewing.
@@ -59,7 +65,7 @@ func stageTrackerSettleReview(row *StageTrackerSimple, pr StageTrackerItem) {
 		// "passed" is said only of a head whose checks are not known to be
 		// red, running or unread (stageTrackerWithholdPassed).
 		row.Fact = simpleFactPassed
-	case count != "":
+	case count != "" && row.Fact != simpleFactChangesRequested:
 		row.Fact = count
 	}
 	row.Security = stageTrackerWaitsForSignOff(row, pr, review)

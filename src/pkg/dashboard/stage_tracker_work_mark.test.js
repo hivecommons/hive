@@ -681,6 +681,7 @@ test('the quiet chevron says the same words from the same fields, one word at mo
   assert.equal(says({ stage: 'PR in progress', word: 'fix owed', checking: true }), 'PR in progress · checking');
   for (const state of ['asks', 'parked', 'moving']) {
     assert.equal(says({ stage: 'Review', fact: 'passed', outcome: { state } }), 'Review · passed', 'whatever the row waits for: ' + state);
+    assert.equal(says({ stage: 'Review', fact: 'changes requested', outcome: { state } }), 'Review · changes requested', state);
     assert.equal(says({ stage: 'Review', fact: '5/5', outcome: { state } }), 'Review · 5/5');
   }
 });
