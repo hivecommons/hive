@@ -906,6 +906,7 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 			return AutoMergeSweepEvent{}, "author-permission-check", err
 		}
 		if !permission.Allowed {
+			c.noteLaneAuthor(owner, repo, number, pr.GetHead().GetSHA(), stageLaneTrusted, false)
 			return AutoMergeSweepEvent{}, "author-permission-missing", nil
 		}
 	}
@@ -916,9 +917,11 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 			return AutoMergeSweepEvent{}, "author-permission-check", err
 		}
 		if !permission.Allowed {
+			c.noteLaneAuthor(owner, repo, number, pr.GetHead().GetSHA(), stageLaneTrusted, false)
 			return AutoMergeSweepEvent{}, "fork-non-member", nil
 		}
 	}
+	c.noteLaneAuthor(owner, repo, number, pr.GetHead().GetSHA(), stageLaneTrusted, true)
 	if standing, err := c.hasOutstandingChangesRequested(ctx, owner, repo, number, pr.GetHead().GetSHA()); err != nil {
 		return AutoMergeSweepEvent{}, "review-state-check", err
 	} else if reason := standing.reason("changes-requested"); reason != "" {

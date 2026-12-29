@@ -33355,11 +33355,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_SIMPLE_IN_BATCH = 'testing in batch';
     // The fact of a pull request that waits for one of its base's refresh
     // slots (simpleFactTrainSlot), what the chevron says for it when the row
-    // has no place in a train, and how the fact of the one that holds a slot
-    // opens (simpleFactRefreshing: "refreshing onto v6").
+    // has no place in a train, and what the fact of the one that holds a slot
+    // contains (stageTrackerRerunWords: "CI re-running on latest v6").
     const STAGE_TRACKER_SIMPLE_SLOT = 'waits for merge train slot';
-    const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting for a refresh slot';
-    const STAGE_TRACKER_SIMPLE_REFRESHING = 'refreshing onto ';
+    const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting its turn';
+    const STAGE_TRACKER_SIMPLE_REFRESHING = ' latest ';
     // Pure: where a row that waits for a refresh slot stands among the pull
     // requests waiting for one on its base, and for how long it has waited:
     // "4th for the refresh slot on v6 · waiting 23h." From the row's ticket
@@ -33496,7 +33496,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // the soak left, that it holds the base's refresh slot, its place in its
       // train, or that it waits for a refresh slot (hivecommons/hive#27656).
       const said = String(state.fact || '');
-      const queued = word ? '' : said.indexOf(STAGE_TRACKER_SIMPLE_REFRESHING) === 0 ? said
+      const queued = word ? '' : said.indexOf(STAGE_TRACKER_SIMPLE_REFRESHING) > 0 ? said
         : place ? stageTrackerOrdinal(place) : said === STAGE_TRACKER_SIMPLE_SLOT ? STAGE_TRACKER_SIMPLE_SLOT_WORDS : '';
       const fact = soak || queued;
       return (word || state.stage) + (fact ? ' · ' + fact : '');
@@ -33632,7 +33632,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     //   Merge queue · testing in batch  a merge train pull request is testing
     //                         it together with other pull requests
-    //   Merge queue · refreshing onto v6  it holds the base's refresh slot
+    //   Merge queue · CI re-running on latest v6  it holds the base's refresh slot
     //   Merge queue · waiting for a refresh slot  every slot of the base is in
     //                         use and the row has no place in a train
     // opts: age (a claim's), claim (what its holder has shown, in place of the
@@ -46925,7 +46925,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held', 'refreshing'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'starting', 'quiet', 'releasing', 'fixing', 'conflicts', 'draft', 'fix owed', 'held'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -46933,7 +46933,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const held = opts.parked === 'hold' || fact === 'hold' || state.marker === 'hold' || o.state === 'held';
       const blocked = opts.parked === 'blocked' || fact === 'blocked' || state.marker === 'blocked';
       const count = /^\d+\/\d+$/.test(fact) ? fact : '';
-      const refreshing = state.stage === 'Merge queue' && fact.indexOf('refreshing onto ') === 0;
+      const rerun = state.stage === 'Merge queue' && fact.indexOf(' latest ') > 0;
       let said = '';
       if (state.checking) said = 'checking';
       else if (o.state === 'stuck') said = 'stuck';
@@ -46942,7 +46942,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (state.stage === 'CI' && fact === 'held') said = 'held';
       // The front of the train on the hive's own merge of its base: the checks
       // run once more before it merges (hivecommons/hive#27841).
-      else if (refreshing) said = 'refreshing';
+      else if (rerun) said = fact;
       else if (o.checking) said = 'checking';
       else if (o.temporary && state.stage === 'Review') said = 'fix pushed';
       // A claim with nothing to show yet (simple.claim, hivecommons/hive#27807).
@@ -46954,7 +46954,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (state.stage === 'PR in progress' && STAGE_TRACKER_QUIET_WORDS.indexOf(state.word) >= 0) said = state.word;
       else if (o.state === 'asks' && state.stage === 'Review' && !o.unproven) said = 'passed';
       else if ((state.stage === 'CI' || state.stage === 'Review') && count) said = count;
-      const hover = (refreshing && state.why) || o.line || state.why || '';
+      const hover = (rerun && state.why) || o.line || state.why || '';
       const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
       return { words: state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }
