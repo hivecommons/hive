@@ -74,7 +74,7 @@ func (c *Engine) trainPRSeatMembers(lane, owner, repo string, members []mergeTra
 			continue
 		}
 		m.Readiness = mergeTrainReadinessReady
-		if !m.Blocked && !mergeTrainDirty(m.MergeableState) {
+		if !m.Blocked && !m.Fork && !mergeTrainDirty(m.MergeableState) {
 			landable[m.Base] = append(landable[m.Base], i)
 		}
 	}

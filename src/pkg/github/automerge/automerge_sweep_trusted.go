@@ -25,7 +25,7 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 			return AutoMergeSweepEvent{}, "gone", nil
 		}
 		if errors.Is(err, hgithub.ErrDestinationMergeBusy) {
-			return AutoMergeSweepEvent{}, basePreparationPrefix + "merge-guard", err
+			return AutoMergeSweepEvent{}, basePreparationMergeGuard, err
 		}
 		return AutoMergeSweepEvent{}, "fetch-pr", err
 	}
@@ -895,7 +895,7 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 			return AutoMergeSweepEvent{}, "gone", nil
 		}
 		if errors.Is(err, hgithub.ErrDestinationMergeBusy) {
-			return AutoMergeSweepEvent{}, basePreparationPrefix + "merge-guard", err
+			return AutoMergeSweepEvent{}, basePreparationMergeGuard, err
 		}
 		return AutoMergeSweepEvent{}, "fetch-pr", err
 	}
