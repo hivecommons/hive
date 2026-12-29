@@ -235,7 +235,7 @@ type IssueResponse struct {
 	// one PR rather than two PRs that conflict. Number/URL name that issue.
 	Consolidated bool `json:"consolidated,omitempty"`
 	// ConsolidatedReason says what matched when Consolidated is set:
-	// "subject", "file_set", or "component:<path>" (#14360), so the agent can
+	// "subject", "file_set", "shared_refs", or "component:<path>" (#14360), so the agent can
 	// tell a true twin from a weak shared-path fold.
 	ConsolidatedReason string `json:"consolidated_reason,omitempty"`
 	// ConsolidationSkippedReason names why the watcher filed a new issue
@@ -2287,7 +2287,7 @@ type CreateIssueResult struct {
 	// finding was appended to it as a comment. AlreadyExisted is also true.
 	Consolidated bool
 	// FoldReason says what matched when Consolidated is set: "subject",
-	// "file_set", or "component:<path>" (#14360).
+	// "file_set", "shared_refs", or "component:<path>" (#14360).
 	FoldReason string
 	// FoldRecorded is true when Consolidated and this call wrote the finding
 	// onto the twin. A human-filed twin that already carries the
@@ -2640,6 +2640,29 @@ func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, 
 			slog.String("repo", repoName), slog.Int("number", fileSetTwin.GetNumber()),
 			slog.String("existing_title", fileSetTwin.GetTitle()))
 		return CreateIssueResult{Number: fileSetTwin.GetNumber(), URL: fileSetTwin.GetHTMLURL(), AlreadyExisted: true, Consolidated: true, FoldReason: "file_set", FoldRecorded: recorded}, nil
+	}
+
+	// Repeated owner ask without files (#28007): scanOpenIssues only sets
+	// refTwin to a parked issue the hive's own bot filed for this lane.
+	if twin := scan.refTwin; twin != nil && !req.SkipSharedPathFold && !findingBreaksBuild(title, body) &&
+		(req.FoldMatch == nil || req.FoldMatch(twin.GetTitle(), twin.GetBody())) {
+		if err := requireExpectedOpenIssue(req.ExpectedOpenIssue, twin.GetNumber()); err != nil {
+			return CreateIssueResult{}, err
+		}
+		if preview {
+			return CreateIssueResult{Number: twin.GetNumber(), URL: twin.GetHTMLURL(), AlreadyExisted: true}, nil
+		}
+		comment := repeatedAskComment(title, body, scan.refTwinShared)
+		item := c.WritebackItemForIssue(Issue{Number: twin.GetNumber(), Author: safeGetLogin(twin.GetUser()), Labels: issueLabelNames(twin.Labels), CreatedAt: twin.GetCreatedAt().Time})
+		if d := c.WritebackAllowed(owner+"/"+repoName, item, writeback.KindGateComment, comment); !d.Allowed {
+			return CreateIssueResult{}, fmt.Errorf("%w: %s", writeback.ErrSuppressed, d.Detail)
+		}
+		if err := c.CreateIssueComment(ctx, owner+"/"+repoName, twin.GetNumber(), comment); err != nil { // writeback:gated
+			return CreateIssueResult{}, fmt.Errorf("CreateIssue: adding a repeated ask to open issue #%d in %s/%s: %w", twin.GetNumber(), owner, repoName, err)
+		}
+		c.logger.Info("CreateIssue: added a repeated owner ask to the parked issue that already asks it",
+			slog.String("repo", repoName), slog.Int("number", twin.GetNumber()))
+		return CreateIssueResult{Number: twin.GetNumber(), URL: twin.GetHTMLURL(), AlreadyExisted: true, Consolidated: true, FoldReason: "shared_refs", FoldRecorded: true}, nil
 	}
 
 	// Same-component fold (#11239): exact file-set equality misses a stream
@@ -2998,6 +3021,11 @@ type openIssueMatches struct {
 	// fileSet is the oldest open issue (any author) whose file-reference set
 	// equals the requested one. Only looked for when wantFiles is non-empty.
 	fileSet *gh.Issue
+	// refTwin is the oldest parked issue that asks the same owner decision as
+	// a request that is itself a decision park, when neither cites a file:
+	// they share refTwinShared item references (#28007).
+	refTwin       *gh.Issue
+	refTwinShared []string
 
 	// component is the oldest App-bot-filed open issue citing componentPath,
 	// a path the request also cites and that at least
@@ -3105,6 +3133,13 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 	}
 	var pairOldest *gh.Issue
 	var found openIssueMatches
+	// A parked ask that cites no file is matched on the issues and pull
+	// requests it names instead. wantFiles is nil when consolidation is off.
+	fullRepo := owner + "/" + repo
+	var wantRefs map[string]bool
+	if parkedAsk && wantFiles != nil && len(wantFiles) == 0 {
+		wantRefs = citedItemRefs(fullRepo, title+"\n"+body)
+	}
 	componentCounts := make(map[string]int)
 	componentOldest := make(map[string]*gh.Issue)
 	opts := &gh.IssueListByRepoOptions{
@@ -3152,6 +3187,11 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 		// issue its own lane filed. Such an issue never counts toward the
 		// pair or the component stream.
 		parkedTwin := !eligible && parkedAsk && c.parkedAskTwin(is, originLabel, botLogins)
+		if text := candidate + "\n" + is.GetBody(); parkedTwin && len(wantRefs) > 0 && len(issueFileRefSet(text)) == 0 {
+			if shared := sharedItemRefs(wantRefs, citedItemRefs(fullRepo, text)); len(shared) >= parkedAskSharedRefsMin {
+				found.refTwin, found.refTwinShared = is, shared
+			}
+		}
 		if len(wantFiles) > 0 && (eligible || parkedTwin) {
 			have := issueFileRefSet(candidate + "\n" + is.GetBody())
 			// Human-filed issues are fold targets for an exact file-set

@@ -7,7 +7,7 @@ Hive tracks token usage for local budgeting, dashboard cost estimates, and hub-l
 The collector starts from `data.metrics_dir` and rescans every 30 seconds. It merges:
 
 - Hive JSONL session files in `data.metrics_dir` (`*.jsonl`) using the flat `SessionEntry` schema.
-- Claude Code session JSONL under `data.claude_sessions_dir` when configured, plus every per-agent `/data/home/agents/<name>/.claude/projects` beside it (each per-UID agent's `~/.claude` is a real directory since [#17031](https://github.com/hivecommons/hive/issues/17031)); sessions in a per-agent tree are attributed to that agent when the project directory name carries no work-dir hint. It reads assistant `message.usage` blocks from recent files (30-day mtime window). Claude Code creates a per-UID agent's tree `0700` with `0600` transcripts, owned by that agent's UID, so the hive process cannot list it. When a tree is permission-denied, the collector reads it as its owner through `su-exec` (the setuid helper gated to the `hive-launch` group) and only re-reads transcripts whose size or mtime changed. It refuses symlinked or root-owned trees, and a tree it cannot read is reported as `last_claude_scan_error` and logged once instead of counting as zero usage ([#19307](https://github.com/hivecommons/hive/issues/19307)).
+- Claude Code session JSONL under `data.claude_sessions_dir` when configured, plus every per-agent `/data/home/agents/<name>/.claude/projects` beside it (each per-UID agent's `~/.claude` is a real directory since [#17031](https://github.com/hivecommons/hive/issues/17031)); sessions in a per-agent tree are attributed to that agent when the project directory name carries no work-dir hint. It reads assistant `message.usage` blocks from recent files (30-day mtime window). Claude Code creates a per-UID agent's tree `0700` with `0600` transcripts, owned by that agent's UID, so the hive process cannot list it. When a tree is permission-denied, the collector reads it as its owner through `su-exec` (the setuid helper gated to the `hive-launch` group) and only re-reads transcripts whose size or mtime changed. It refuses symlinked or root-owned trees, and a tree it cannot read is reported as `last_claude_scan_error` and logged once instead of counting as zero usage ([#19307](https://github.com/hivecommons/hive/issues/19307)). Listing a tree takes one process, however many transcripts it holds. When the host cannot start the helper at all (out of processes or memory), the collector warns once for the whole stretch (`claude session scan: host cannot start a process`), not once per tree ([#27850](https://github.com/hivecommons/hive/issues/27850)).
 - Copilot CLI `events.jsonl` under `data.copilot_sessions_dir` when configured. It reads `session.shutdown.modelMetrics` and avoids double-counting sessions already captured live by the proxy.
 - Bob CLI chat recordings under `data.bob_sessions_dir` (default `/data/home/.bob`) and every per-agent `/data/home/agents/<name>/.bob` beside it, when configured. It reads `tmp/*/chats/*.json`, maps Bob project hashes back to trusted agent folders (falling back to the owning agent of a per-agent tree), and records explicit `tokens` fields (falling back to content-size estimates only when a recording has no token data).
 - Gemini CLI chat recordings under the shared Gemini home beside `data.claude_sessions_dir` (`/data/home/.gemini` by default) and every per-agent `/data/home/agents/<name>/.gemini` beside it (`pkg/tokens/gemini_scanner.go`). It reads `tmp/<project-id>/chats/session-*.jsonl`, subagent recordings one level deeper (`chats/<parent-session-id>/*.jsonl`) and pre-JSONL `session-*.json` files, from the same 30-day mtime window. Each `"type":"gemini"` message carries the concrete serving model and `tokens` copied from that API response; a message is re-appended whole whenever it changes, so the scanner counts each message id once with its latest tokens, and every scan rebuilds the totals so a re-scan never double counts. Files that carry the same recorded `sessionId` are one session: the CLI copies `tmp/<sha256>/` to `tmp/<slug>/` when it migrates a project dir and keeps the original, so their messages are merged by id instead of counted twice. A parsed file is cached on its path, size and mtime, so each 30-second scan reparses only recordings that changed; files no longer listed drop out of the cache. The trees are agent-owned, so only regular files are read: a symlink, FIFO or device is skipped, a recording is never read past the size it had when opened, and `.project_root` is read only when it is a regular file of at most 4 KiB. `$rewindTo` and `$patch` removals do not subtract: the rewound call was still billed. Token mapping: `input` (Gemini's `promptTokenCount`) includes `cached`, so input is `input - cached + tool`, cache read is `cached`, and output is `output + thoughts` (thinking is billed as output); there is no cache-write count. A session that used several models becomes one session row per model (`<sessionId>#<model>`) so each message is priced at its own model; `session_count` therefore counts (session, model) pairs and reads high for Gemini, because it is `len(sessions)` for every backend and the per-agent and per-model `sessions` buckets are rebuilt from those rows. A message with tokens but no model (some synthetic turns) takes the model of the nearest assistant message in the same session. Attribution: the project root in `tmp/<project-id>/.project_root` when it is under `/data/agents/<name>/`; for an older hash-named project dir with no marker, the agent whose `/data/agents/<name>` hashes to the dir name (candidates are the per-agent HOMEs and the tree owner); otherwise the owning agent of a per-agent tree; otherwise `gemini`. A model with no exact price row (or a session where no message has a model, recorded as `gemini-unknown`) is priced at the tier fallback, listed in `unpriced_models`, and logged once per process. The repo-cost join does not read the Gemini timeline yet, so Gemini spend lands in `backend_unsupported` there. Sandbox kicks on the `gemini` backend are not metered: the sandbox keeps no Gemini home on the host and the default launch prints plain text with no usage.
@@ -100,10 +100,8 @@ and tracked stage by stage in
    `CLAUDE_CONFIG_DIR` for Claude, `CODEX_HOME` for Codex and
    `GEMINI_DATA_DIR` for Gemini. A `claude_sessions_dir` outside the layout
    ccusage understands (`<home>/.claude/projects`) prevents configuration.
-   At each run Hive checks whether the server user can list each Claude
-   projects directory. Hive's scanner can read private trees as their owner
-   (#19307). When a tree requires that access, the Claude comparison reports
-   an error because ccusage runs as the server user and silently skips it.
+   ccusage runs once per tree, as the identity Hive's scanner reads that tree
+   with (see "Who runs ccusage" below).
    Successful Copilot rows carry a `note` explaining the inputs. ccusage reads
    Copilot's OTEL exports under the shared home. Hive reads the session-state
    tree and captured usage. Backends without a Hive scanner (goose, kilo,
@@ -129,6 +127,26 @@ and tracked stage by stage in
    none, so an API caller never names a program for the hive to run. A hive
    on a custom image sets `tokens.source.ccusage.path` and `version` in
    `hive.yaml`, and the endpoint keeps them.
+   **Who runs ccusage.** Agent transcript trees are private to each agent's
+   user, so ccusage runs once per session tree, pointed at that tree alone. A
+   tree the hive server can list is read by the hive server. Any other tree is
+   read as its owner through `su-exec`, with the same owner check Hive's own
+   Claude scanner uses: a symlinked or root-owned tree is refused. The process
+   gets `HOME`, `NO_COLOR`, a fixed `PATH` and the one variable naming its
+   tree, and nothing from the hive server's environment. Runs as a tree's
+   owner have no network where the container allows unprivileged user
+   namespaces; elsewhere only `--offline` applies. `timeout_seconds` and
+   `max_output_mib` bound each run. The whole pass over all backends and trees
+   ends after five minutes, or after `timeout_seconds` when that is longer.
+   **Is the comparison complete?** `tree_runs[]` in the report has one row per
+   backend: `trees`, `trees_scanned`, `trees_failed`, `trees_not_finished`,
+   `runs_as_owner`, `runs_network_isolated` and `complete`. When `complete` is
+   false, `incomplete_reason` is `trees_failed`, `budget_spent`,
+   `version_check`, `layout` or `settings_changed`, and the backend's row
+   carries `error` instead of deltas. `failures[]` names each failed tree by
+   agent (or `shared`) with a `reason`: `unreadable`, `start_failed`, `exit`,
+   `timeout`, `output_limit`, `unparseable`, or `mismatch` when ccusage found
+   no sessions in a tree where Hive's scanner found some.
 4. **Per-backend cutover.** Move one backend at a time to ccusage when the diff
    is understood; keep Bob on Hive's scanner until upstream coverage exists.
 

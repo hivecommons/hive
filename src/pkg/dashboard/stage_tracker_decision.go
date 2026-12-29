@@ -93,9 +93,12 @@ const (
 	decisionActionCloseWontfix    = "decide:close-wontfix"
 	decisionActionMergeNow        = "decide:merge-now"
 	decisionActionQueueMerge      = "decide:queue-merge"
-	decisionActionAcceptTriage    = "accept-triage"
-	decisionActionHold            = "hold"
-	decisionActionRelease         = "release"
+	// decisionActionAllowCI approves the workflow runs GitHub holds on the
+	// head the row showed (stage_tracker_held_ci.go). It approves no merge.
+	decisionActionAllowCI      = "decide:allow-ci"
+	decisionActionAcceptTriage = "accept-triage"
+	decisionActionHold         = "hold"
+	decisionActionRelease      = "release"
 	// decisionActionReleaseQueue is the operator's alternative to a forced
 	// takeover (hivecommons/hive#25040): the item joins the unclaimed fix
 	// queue any relay, hive lane or person may pick up.

@@ -42,8 +42,10 @@ func newestSharedCIMarker(texts []string) int {
 // marker is read from those alone: it re-runs the failed jobs and holds the
 // fix loop until they finish, so a comment from anyone else must not be able
 // to spend Actions minutes or pause repairs (hivecommons/hive#17002 review).
-// A hive that cannot name its own accounts falls back to every body, as the
-// other hive-authorship checks do.
+// The shared-CI markers are read the same way, because the deferral they name
+// is a wait reason that silences the stall fallback's needs-human escalation
+// (hivecommons/hive#27868). A hive that cannot name its own accounts falls
+// back to every body, as the other hive-authorship checks do.
 func (c *Client) redPRCommentTexts(ctx context.Context, pr *PullRequest) (texts, hiveTexts []string, ok bool) {
 	owner, repo := c.splitRepo(pr.Repo)
 	ctx = WithRESTCaller(ctx, "hive:shared_ci_incident")
@@ -86,7 +88,8 @@ type sharedCIIncidentState struct {
 // (hivecommons/hive#10528). texts are the PR's comment bodies, oldest first.
 // A PR deferred to an open incident has no repair an agent can make, so the
 // kick builders keep it out of their repair lists; once the incident closes
-// the marker is stale and the PR is listed again.
+// the marker is stale and the PR is listed again. EnrichCIStatus passes only
+// the hive's own comments (see redPRCommentTexts).
 //
 // A PR with no marker is held the same way when every check failing on its
 // head is covered by an open tracker the shared-CI issue sweep owns and

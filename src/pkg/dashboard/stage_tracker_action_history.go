@@ -71,6 +71,7 @@ var actionHistoryLabels = map[string]actionHistoryWords{
 	operatorActionMarkNeedsHuman:      {"Marked as needing a person", "Mark as needing a person"},
 	operatorActionConfirmSentinel:     {"Confirmed safe", "Confirm safe"},
 	operatorActionMergeNow:            {"Merged", "Merge now"},
+	operatorActionAllowCI:             {"CI allowed to run", "Allow CI to run"},
 	operatorActionQueueMerge:          {"Approved and queued for merge", "Approve and queue for merge"},
 	operatorActionReauthor:            {"Asked for a re-author", "Ask for a re-author"},
 	operatorActionAdopt:               {"Adopted", "Adopt"},

@@ -243,8 +243,8 @@
         }
         _cachedContributors = data.contributors;
         _contributorsLoaded = true;
-        renderContributorFilters(_cachedContributors);
-        renderContributors(_cachedContributors);
+        const draw = () => { renderContributorFilters(_cachedContributors); renderContributors(_cachedContributors); };
+        if (!(typeof oneSectionDefer === 'function' && oneSectionDefer('contributors-section', 'contributors', draw))) draw();
         updateContributorBadge(data.contributorPool);
       } catch (e) {
         if (requestID !== _contributorFetchID) return;
@@ -835,7 +835,7 @@
 
         // Expand by default when the Revoked filter pill is active
         const openAttr = showingRevokedFilter ? ' open' : '';
-        html += `<details class="mt-6"${openAttr}>
+        html += `<details class="mt-6"${openAttr} data-keep="contributors:revoked">
           <summary style="cursor:pointer;color:var(--muted);font-size:0.8rem;font-weight:600;padding:var(--sp-4) var(--sp-0);user-select:none">Revoked (${revoked.length})</summary>
           <div style="background:var(--card-bg);border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-top:var(--sp-4)">
             <table style="width:100%;border-collapse:collapse;font-size:0.78rem">

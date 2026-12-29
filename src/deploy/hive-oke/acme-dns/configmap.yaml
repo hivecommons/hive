@@ -1,8 +1,9 @@
 # Authoritative-only Knot DNS for the delegated zone acme.hive.hivecommons.dev.
 # Knot never recurses (it has no resolver), refuses names outside the zone and
-# refuses zone transfers (no transfer ACL). Dynamic updates: TSIG key
-# `acme-dns-tsig` only, TXT only, and only on the three challenge names that the
-# `_acme-challenge` CNAMEs in README.md point at.
+# refuses zone transfers (no transfer ACL). Dynamic updates: TSIG only, TXT
+# only, with two keys. `acme-dns-tsig` (hub) may write the three challenge names
+# that the `_acme-challenge` CNAMEs in README.md point at;
+# `acme-dns-tsig-lke` (LKE cluster) may write `lke-hive` only.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -26,8 +27,9 @@ data:
     database:
         # Timer database. On the writable emptyDir, not the read-only root.
         storage: /storage
-    # Defines key `acme-dns-tsig` from the Secret; the secret never sits in git.
-    include: /secret/tsig-key.conf
+    # Defines the keys `acme-dns-tsig` (hub) and `acme-dns-tsig-lke` (LKE
+    # cluster), one file each, from the Secrets; they never sit in git.
+    include: /secret/*.conf
     log:
       - target: stdout
         any: info
@@ -41,15 +43,28 @@ data:
         # Relative names: Knot appends the zone name, so these are exactly
         # hive., lke-hive. and dibs.acme.hive.hivecommons.dev.
         update-owner-name: [ hive, lke-hive, dibs ]
+      # The LKE cluster has its own key, good for its one challenge name only.
+      # That name validates *.lke.hive.hivecommons.dev, which the hub's
+      # certificate also covers (README.md, "Design notes").
+      - id: acme-update-lke
+        key: acme-dns-tsig-lke
+        action: update
+        update-type: [ TXT ]
+        update-owner: name
+        update-owner-match: equal
+        update-owner-name: [ lke-hive ]
     # Response rate limiting. This server is internet-facing and authoritative,
     # so it must not be usable as a reflector/amplifier for spoofed-source UDP
-    # floods. Per-source limit of 20 UDP responses/s; slip 2 answers about half
-    # of the excess with a truncated (TC) reply so a real client retries over
-    # TCP, and drops the rest. mod-rrl is built into knotd 3.x (no shared
-    # module path needed). Limits UDP only, so TSIG updates over TCP are unaffected.
+    # floods. The NLB replaces the client address (service.yaml), so the
+    # limiter sees every client as one source: 100 UDP responses/s is the
+    # server's total, enough for a validation burst from several vantage points
+    # and too little to be worth abusing. slip 2 answers about half of the
+    # excess with a truncated (TC) reply so a real client retries over TCP, and
+    # drops the rest. mod-rrl is built into knotd 3.x (no shared module path
+    # needed). It limits UDP only.
     mod-rrl:
       - id: default
-        rate-limit: 20
+        rate-limit: 100
         slip: 2
     template:
       - id: default
@@ -66,7 +81,7 @@ data:
     zone:
       - domain: acme.hive.hivecommons.dev
         file: acme.hive.hivecommons.dev.zone
-        acl: acme-update
+        acl: [ acme-update, acme-update-lke ]
   # SOA fields: serial refresh retry expire minimum. The last field is the
   # negative-caching TTL (RFC 2308): 30s, so a resolver that asked before
   # cert-manager wrote the TXT record sees it again within half a minute.

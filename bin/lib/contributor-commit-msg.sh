@@ -9,7 +9,9 @@
 #   - a commit made AS a coding tool ("Claude Code <noreply@anthropic.com>") is
 #     refused: a squash merge turns its author into a co-author, which no
 #     message edit can prevent;
-#   - a Co-authored-by naming a coding tool is removed, a human's is kept;
+#   - a Co-authored-by or Assisted-by naming a coding tool and a "Generated
+#     with" footer are removed, unless HIVE_AGENT_STRIP_AI_COAUTHORS is off; a
+#     human's Co-authored-by is kept;
 #   - every Signed-off-by except one for the committer is removed. If none is
 #     left the commit is refused: only the committer may add a sign-off.
 # A commit someone else authored (cherry-pick, rebase) keeps its message.
@@ -59,8 +61,6 @@ signed=0
 dropped_signoff=0
 while IFS= read -r line || [[ -n "$line" ]]; do
   case "${line,,}" in
-    co-authored-by:*)
-      if is_coding_tool "$(trim "${line#*:}")"; then continue; fi ;;
     signed-off-by:*)
       signer="$(trim "${line#*:}")"
       if [[ "${signer,,}" != "${committer,,}" ]]; then
@@ -69,6 +69,8 @@ while IFS= read -r line || [[ -n "$line" ]]; do
       fi
       if [[ "$signed" == 1 ]]; then continue; fi
       signed=1 ;;
+    *)
+      if ai_trailer_coauthors_enabled && ai_trailer_line_matches "$line" "$AI_TRAILER_KIND_ATTRIBUTION"; then continue; fi ;;
   esac
   printf '%s\n' "$line"
 done < "$msg_file" > "$tmp"

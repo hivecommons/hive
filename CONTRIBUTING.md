@@ -326,7 +326,9 @@ for the full rules. In short:
   put a bot's sign-off under your name.
 - A commit authored by an agent needs the Signed-off-by of the human who owns
   or dispatched it (the PR author or a listed co-author). An `Assisted-by:` or
-  `Co-authored-by:` agent trailer is welcome and is never read as a sign-off.
+  `Co-authored-by:` trailer naming an AI tool, or a "Generated with" line, fails
+  the "Sign-off survives the squash" check: the squash would copy it onto the
+  protected branch. Remove the line and keep your sign-off.
 - Never add a `Signed-off-by:` naming a bot, model or AI tool, and never sign
   off for someone else: a tool's sign-off is never added at all, not in place
   of a human's and not beside one. A sign-off for an account that is not the

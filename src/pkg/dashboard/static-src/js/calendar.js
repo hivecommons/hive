@@ -155,7 +155,7 @@
     dashboardSetInterval('calendar', fetchCalendar, CALENDAR_POLL_MS);
 
     function calendarFormHtml() {
-      return '<details class="calendar-add"><summary class="calendar-add-summary">Add meeting</summary><form><div class="calendar-add-grid mt-2">' +
+      return '<details class="calendar-add" data-keep="calendar:add"><summary class="calendar-add-summary">Add meeting</summary><form><div class="calendar-add-grid mt-2">' +
         '<label>Meeting link (Google Meet, Teams, Zoom)<input class="kb-search-box" type="url" data-calendar-field="url" placeholder="https://meet.google.com/abc-defg-hij" autocomplete="off"></label>' +
         '<label>Title (optional)<input class="kb-search-box" type="text" data-calendar-field="title" maxlength="200" placeholder="Weekly sync" autocomplete="off"></label>' +
         '<label>Starts<input class="kb-search-box" type="datetime-local" data-calendar-field="start"></label>' +
@@ -330,6 +330,7 @@
       }
       renderCalendarIndicator();
       if (!email || !add || !results) return;
+      if (typeof oneSectionDefer === 'function' && oneSectionDefer('calendar-section', 'calendar', renderCalendar)) return;
       if (!canView) {
         email.innerHTML = add.innerHTML = '';
         email.hidden = add.hidden = true;

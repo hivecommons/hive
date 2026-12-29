@@ -229,7 +229,16 @@ type ReviewQueueEntry struct {
 	// when nothing is pending for this head. RedispatchCount is how many
 	// times that head's pending reviews expired (review.pending_ttl) and
 	// were asked again; at review.max_redispatch the PR is held for a human.
-	PendingSince    time.Time `json:"pending_since,omitzero"`
+	PendingSince time.Time `json:"pending_since,omitzero"`
+	// ChecksRunning is true while the head's checks have not finished
+	// (PullRequest.ReviewCheckWait) and the wait has not run out. Unless
+	// review.spare_ci_pending allows it, such a head is offered to no
+	// reviewer (hivecommons/hive#27819). ChecksWait says what is unfinished,
+	// also when the review starts anyway because the wait ran out, and
+	// HeadSeenAt is when that wait began.
+	ChecksRunning   bool      `json:"checks_running,omitempty"`
+	ChecksWait      string    `json:"checks_wait,omitempty"`
+	HeadSeenAt      time.Time `json:"head_seen_at,omitzero"`
 	RedispatchCount int       `json:"redispatch_count,omitempty"`
 	// ReviewRequestedAt is when review of the current head was first asked
 	// for (its earliest perspective dispatch), so a client need not estimate
@@ -354,6 +363,8 @@ type ReviewQueueSuperseded struct {
 
 // ReviewQueueOptions carries the inputs BuildReviewQueue needs besides the PRs.
 type ReviewQueueOptions struct {
+	// CheckLimits bound how long a review waits for the head's checks.
+	CheckLimits ReviewCheckLimits
 	// Org qualifies bare repo names ("hive" -> "hivecommons/hive"). Verdicts
 	// are recorded under GitHub's full name while governor.repos may be bare.
 	Org string
@@ -494,6 +505,10 @@ func buildReviewQueueEntry(pr PullRequest, full, key string, opts ReviewQueueOpt
 		Held:         opts.Held[key],
 		CIState:      reviewCIState(pr),
 		Stage:        reviewQueueStage(opts.StageStore, full, pr.Number, opts, now),
+	}
+	if wait := pr.ReviewCheckWait(opts.CheckLimits, now); wait.Cause != "" {
+		e.ChecksRunning, e.ChecksWait, e.HeadSeenAt = wait.Waiting, wait.Reason(now), wait.Since
+		e.Reasons = append(e.Reasons, e.ChecksWait)
 	}
 	// A definitely red head is not waiting on a reviewer: it is waiting on
 	// the rework lane. Say which checks put it there.
@@ -822,6 +837,8 @@ func refreshReviewQueueHeads(prs []PullRequest, store *stagelabels.Store, org st
 		// CIStatus and FailingChecks only).
 		prs[i].CIStatus = ""
 		prs[i].FailingChecks = nil
+		prs[i].CIChecksRunning = true
+		prs[i].HeadSeenAt = rec.LastPushAt
 		if refreshed == nil {
 			refreshed = map[string]time.Time{}
 		}

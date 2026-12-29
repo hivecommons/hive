@@ -79,4 +79,6 @@ var diagramEdges = map[Edge]bool{
 	{stagelabels.ReadyForHumanMerge, stagelabels.ReturnedToContributor}: true, // head red / DCO missing / conflicts
 	{stagelabels.NeedsDecision, stagelabels.ReturnedToContributor}:      true, // head red / DCO missing / conflicts
 	{stagelabels.NeedsDecision, stagelabels.Fixing}:                     true, // hive PR, trusted human changes_requested review or /hive decision (author agent kicked)
+	{stagelabels.NeedsDecision, stagelabels.ReviewPending}:              true, // decisions.one_rule enforce: linked-issue park lifted
+	{stagelabels.NeedsDecision, stagelabels.Reviewed}:                   true, // decisions.one_rule enforce: the same, approved head
 }

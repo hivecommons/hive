@@ -168,7 +168,7 @@ func (c *Client) releaseFiledForHelpOnClosedIssue(ctx context.Context, owner, re
 // and the stale gate-proposal sweep use).
 func (c *Client) noteFiledForHelpCloseHeld(owner, repo string, number int, d writeback.Decision) {
 	if c.WritebackGate() != nil && c.WritebackGate().NoteHeld(owner+"/"+repo, number, writeback.KindGateComment, d.Reason) && c.logger != nil {
-		c.logger.Warn("filed-for-help close release held by writeback gate",
+		c.logger.Log(context.Background(), writebackHoldLevel(d.Reason), "filed-for-help close release held by writeback gate",
 			"repo", repo, "issue", number, "reason", d.Reason, "detail", d.Detail)
 	}
 }

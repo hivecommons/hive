@@ -280,7 +280,7 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 			filtered[filterReworkClaimed]++
 			continue
 		}
-		if config.RepoMatchesAny(repo, row.Repo, cfg.HubView().DisabledRepos) {
+		if repoSwitchedOff(cfg, repo, row.Repo, cfg.HubView().DisabledRepos) {
 			filtered[filterReworkDisabledRepo]++
 			continue
 		}
@@ -338,10 +338,11 @@ func (h *ContributeWSHub) selectLaneReworkTask(c *ContributorConnection, now tim
 		checks, asks := automerge.ReasonDiagnosis(rec.Reason)
 		item := fixqueue.Item{
 			Repo: repo, Number: row.Number, HeadSHA: head, Title: row.Title, URL: row.URL,
-			OpenedAt: since,
-			Cause:    fixqueue.Cause{Check: firstOf(checks), Signature: rec.Reason},
-			Summary:  strings.Join(append(checks, asks...), "; "),
-			Author:   author,
+			OpenedAt:  since,
+			Cause:     fixqueue.Cause{Check: firstOf(checks), Signature: rec.Reason},
+			Summary:   strings.Join(append(checks, asks...), "; "),
+			Author:    author,
+			HeadBound: true,
 		}
 		// A parked row's recorded reason is the person's question, never the
 		// worker's job.

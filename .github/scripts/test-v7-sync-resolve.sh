@@ -363,7 +363,6 @@ case_changelog_fragments_kept() {
   new_repo "$WORK/frag" && cd "$WORK/frag"
   git checkout -q base
   # Two fragments on the shared base, so both lines inherit them.
-  git checkout -q base
   mkdir -p changelog.d
   echo "- fixed: both lines still owe this note (#1)" > changelog.d/fixed-1-both.md
   echo "- fixed: v7's release consumes this one (#2)" > changelog.d/fixed-2-v7consumes.md
@@ -443,6 +442,36 @@ case_changelog_fragments_released_between_syncs() {
   [ ! -e changelog.d/fixed-7-v7released.md ] \
     || { echo "the fragment v7's release consumed was resurrected"; return 1; }
 }
+
+# A sync can leave a v6 note out on purpose, because v7 does not carry the
+# fix yet (#27408 held back two). It is on the next merge base, so v6 releasing
+# it later must not bring it back: v7's release notes would claim the fix.
+case_changelog_fragment_held_back_stays_out() {
+  new_repo "$WORK/frag-held" && cd "$WORK/frag-held"
+  git checkout -q v6
+  mkdir -p changelog.d
+  echo "- fixed: held back on v7 (#8)" > changelog.d/fixed-8-held.md
+  git add -A && git commit -qm "v6 adds fixed-8"
+  git checkout -q v7
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
+  git rm -q -f changelog.d/fixed-8-held.md
+  git commit -qm "sync v6, holding fixed-8 back"
+  git checkout -q v6
+  git rm -q changelog.d/fixed-8-held.md
+  echo "- v6 release" >> CHANGELOG.md
+  echo "// v6 edit" >> src/crux/agent/m.go
+  git add -A && git commit -qm "release v6"
+  git checkout -q v7
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER"
+
+  [ ! -e changelog.d/fixed-8-held.md ] \
+    || { echo "a fragment the last sync held back was restored"; return 1; }
+}
+
+expect changelog-fragments-released-between-syncs ok case_changelog_fragments_released_between_syncs
+expect changelog-fragment-held-back-stays-out ok case_changelog_fragment_held_back_stays_out
 
 # v7 owns files beyond the import rewrite (the external-module adaptations).
 # When v6 edits the same regions the resolver must keep v7's side of those
@@ -646,6 +675,24 @@ EOF
     || { echo "the refusal does not name the stale V7_SUPERSEDED blob"; cat "$WORK/superseded.err"; return 1; }
   ! grep -q 'Add them to V7_KEEP' "$WORK/superseded.err" \
     || { echo "the drifted refusal recommends the V7_KEEP remedy"; cat "$WORK/superseded.err"; return 1; }
+}
+
+# The sync scripts name Crux but belong to v6: v7 must get v6's copy, content
+# and mode, not a mix that keeps v7's side of the conflict hunks.
+case_sync_scripts_take_v6() {
+  new_repo "$WORK/sync-scripts" && cd "$WORK/sync-scripts"
+  local path files=(.github/scripts/v7-sync-resolve.sh .github/scripts/test-v7-sync-resolve.sh)
+  git checkout -q v7
+  for path in "${files[@]}"; do echo '# crux: stale v7 copy' > "$path"; done
+  git add -A && git commit -qm "v7 has stale sync scripts"
+  git checkout -q v6
+  for path in "${files[@]}"; do echo '# crux: v6 copy' > "$path"; chmod +x "$path"; done
+  git add -A && git commit -qm "v6 updates the sync scripts"
+  git checkout -q v7
+  git merge --no-ff --no-commit v6 -m merge >/dev/null 2>&1 && { echo "expected conflicts"; return 1; }
+  CRUX_MODULE_VERSION=v0.4.1-test bash "$RESOLVER" || return 1
+  git diff --cached --exit-code v6 -- "${files[@]}" \
+    || { echo "v7 did not get v6's sync scripts"; return 1; }
 }
 
 # The stale-pin diagnostic (#24038): v6 added Crux API the external pin
@@ -1361,22 +1408,30 @@ case_pin_crux_by_commit() {
   fi
 }
 
-expect resolves case_resolves
-expect no-merge-refused case_no_merge_refused
-expect unrelated-delete-refused case_unrelated_delete_refused
-expect v7-only-add-refused case_v7_only_add_refused
+expect resolves ok case_resolves
+expect no-merge-refused ok case_no_merge_refused
+expect unrelated-delete-refused ok case_unrelated_delete_refused
+expect v7-only-add-refused ok case_v7_only_add_refused
 expect changelog-fragments-kept ok case_changelog_fragments_kept
-expect changelog-fragments-released-between-syncs ok case_changelog_fragments_released_between_syncs
-expect v7-owned-conflict-kept case_v7_owned_conflict_kept
-expect unknown-go-adaptation-refused case_unknown_go_adaptation_refused
-expect stale-pin-diagnosed case_stale_pin_diagnosed
-expect stale-pin-other-failure-refused case_stale_pin_other_failure_refused
-expect stale-pin-unmapped-fallback case_stale_pin_unmapped_fallback
-expect stale-pin-applied case_stale_pin_applied
-expect stale-pin-push-auth case_stale_pin_push_auth
-expect stale-pin-apply-failure case_stale_pin_apply_failure
-expect stale-pin-already-ported case_stale_pin_already_ported
-expect pin-crux-by-commit case_pin_crux_by_commit
+expect v7-owned-conflict-kept ok case_v7_owned_conflict_kept
+expect unknown-go-adaptation-refused ok case_unknown_go_adaptation_refused
+expect superseded-stopgap-takes-v6 ok case_superseded_stopgap_takes_v6
+expect sync-scripts-take-v6 ok case_sync_scripts_take_v6
+expect stale-pin-diagnosed ok case_stale_pin_diagnosed
+expect stale-pin-other-failure-refused ok case_stale_pin_other_failure_refused
+expect stale-pin-unmapped-fallback ok case_stale_pin_unmapped_fallback
+expect stale-pin-applied ok case_stale_pin_applied
+expect stale-pin-push-auth ok case_stale_pin_push_auth
+expect stale-pin-apply-failure ok case_stale_pin_apply_failure
+expect stale-pin-already-ported ok case_stale_pin_already_ported
+expect stale-pin-partly-ported ok case_stale_pin_partly_ported
+expect stale-pin-names-failed-commits ok case_stale_pin_names_failed_commits
+expect stale-pin-partial-rerun ok case_stale_pin_partial_rerun
+expect stale-pin-port-branch-not-overwritten ok case_stale_pin_port_branch_not_overwritten
+expect stale-pin-dependent-commits-present ok case_stale_pin_dependent_commits_present
+expect stale-pin-empty-three-way ok case_stale_pin_empty_three_way
+expect stale-pin-later-deletion-ported ok case_stale_pin_later_deletion_ported
+expect pin-crux-by-commit ok case_pin_crux_by_commit
 
 [ "$fail" -eq 0 ] || exit 1
 echo "v7-sync-resolve: all cases passed"

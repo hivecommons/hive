@@ -1969,7 +1969,9 @@ JSON
   else
     bad "the log does not name the failed probe: $(grep 'sandbox' "$tmp/case26b/state/logs/worker.log" | head -2)"
   fi
-  if ! grep -qxF -- "--permission-mode" "$CLAUDE_ARGS_FILE" && ! grep -qxF -- "--settings" "$CLAUDE_ARGS_FILE"; then
+  # The one --settings an unconfined turn carries is the attribution one.
+  if ! grep -qxF -- "--permission-mode" "$CLAUDE_ARGS_FILE" \
+    && [[ "$(claude_settings_json "$CLAUDE_ARGS_FILE")" == '{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false}' ]]; then
     ok "an unconfined turn launches with no sandbox flags"
   else
     bad "an unconfined turn carries sandbox flags: $(tr '\n' ' ' <"$CLAUDE_ARGS_FILE" | head -c 200)"
@@ -2037,12 +2039,12 @@ lane <<'JSON'
 ]}
 JSON
 env -u HIVE_SCANNER_AGENT_CMD -u HIVE_SCANNER_REST_SOURCES \
-  HOME="$tmp/case26/home" PATH="$sandboxbin:$PATH" HIVE_AGENT_STRIP_AI_COAUTHORS=1 \
+  HOME="$tmp/case26/home" PATH="$sandboxbin:$PATH" \
   HIVE_WORKSPACE_DIR="$tmp/case26/ws" HIVE_AGENT_CACHE_DIR="$tmp/case26/cache" \
   HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case26d/ledger" \
   "$WORKER" run --once >"$tmp/case26d/out.log" 2>&1
 if [[ "$(claude_arg_count "--settings")" == "1" ]]; then
-  ok "a stripping worker passes exactly one --settings flag"
+  ok "a sandboxed worker passes exactly one --settings flag"
 else
   bad "the turn passed $(claude_arg_count "--settings") --settings flags, want 1"
 fi

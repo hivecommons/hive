@@ -40,7 +40,7 @@ spec:
         # zonefile-sync: -1); seed it from the ConfigMap on every start.
         # Keep this image reference identical to the knot container's below.
         - name: seed-zone
-          image: cznic/knot:v3.5.10@sha256:e0a345a681c71aef0b680db4139ad56882ef21303ce7df0f1cac12d157301cfe
+          image: docker.io/cznic/knot:v3.5.10@sha256:e0a345a681c71aef0b680db4139ad56882ef21303ce7df0f1cac12d157301cfe
           command: ["sh", "-c", "cp /seed/acme.hive.hivecommons.dev.zone /storage/ && chmod 0640 /storage/acme.hive.hivecommons.dev.zone"]
           securityContext:
             allowPrivilegeEscalation: false
@@ -54,7 +54,7 @@ spec:
             - {name: storage, mountPath: /storage}
       containers:
         - name: knot
-          image: cznic/knot:v3.5.10@sha256:e0a345a681c71aef0b680db4139ad56882ef21303ce7df0f1cac12d157301cfe
+          image: docker.io/cznic/knot:v3.5.10@sha256:e0a345a681c71aef0b680db4139ad56882ef21303ce7df0f1cac12d157301cfe
           args: ["knotd", "-c", "/config/knot.conf"]
           ports:
             - {name: dns-udp, containerPort: 53, protocol: UDP}
@@ -78,6 +78,9 @@ spec:
             - {name: secret, mountPath: /secret, readOnly: true}
             - {name: storage, mountPath: /storage}
             - {name: rundir, mountPath: /rundir}
+            # knotd builds its configuration database in a temporary directory
+            # and exits at start without a writable /tmp.
+            - {name: tmp, mountPath: /tmp}
       volumes:
         - name: seed
           configMap:
@@ -87,14 +90,22 @@ spec:
           configMap:
             name: acme-dns-knot
             items: [{key: knot.conf, path: knot.conf}]
-        # Created by the operator (README.md); never committed.
+        # Both created by the bootstrap Jobs (README.md); never committed. Knot
+        # loads every *.conf file here, one key per cluster.
         - name: secret
-          secret:
-            secretName: acme-dns-tsig
+          projected:
             defaultMode: 0440
-            items: [{key: tsig-key.conf, path: tsig-key.conf}]
+            sources:
+              - secret:
+                  name: acme-dns-tsig
+                  items: [{key: tsig-key.conf, path: tsig-key.conf}]
+              - secret:
+                  name: acme-dns-tsig-lke
+                  items: [{key: tsig-key.conf, path: tsig-key-lke.conf}]
         # Zone file and timer database. Not persistent on purpose: see README.md.
         - name: storage
           emptyDir: {sizeLimit: 16Mi}
         - name: rundir
           emptyDir: {sizeLimit: 1Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 16Mi}

@@ -81,6 +81,9 @@ const (
 	DefaultBlockerWait       = 14 * 24 * time.Hour
 	DefaultOutsideEventWait  = 60 * 24 * time.Hour
 	DefaultRecheckDependency = 2
+	// DefaultAdjudicatorWait is how long a hand-off to the adjudicator waits
+	// for a ruling.
+	DefaultAdjudicatorWait = 4 * time.Hour
 	// DefaultSharedCIFailureMinPRs is how many open pull requests must fail
 	// the same check on their current heads before the failure is one shared
 	// problem (decisions.one_rule.limits.shared_ci_failure_min_prs). The
@@ -206,6 +209,7 @@ type Step struct {
 const (
 	whySuperseded     = "a merged pull request replaced it"
 	whyUnreadable     = "the hive could not read "
+	whyRunHeld        = "GitHub holds the CI runs until the hive or a maintainer allows them"
 	whyRunApproval    = "CI waits for a maintainer to allow the run"
 	whyConflict       = "it conflicts with its base branch"
 	whyBehind         = "its base branch moved"
@@ -221,7 +225,7 @@ const (
 	whyChangesPushed  = "the author pushed after a change request"
 	whyReviewPerson   = "a reviewer wants this changed"
 	whyReviewRunning  = "the review is not finished"
-	whyDraft          = "it is a draft"
+	whyDraft          = "it is a draft its author has not marked ready"
 	whyReady          = "it is ready"
 	whyBlocked        = "it waits on "
 	whyBlockedOverdue = "its wait ran past the limit: "
@@ -294,6 +298,8 @@ func (s Settings) obstacleOfPR(f Facts) obstacle {
 		return obstacle{why: whyCIRed, steps: fix}
 	case f.BehindBase:
 		return obstacle{why: whyBehind, steps: with(StepRebase)}
+	case f.WorkflowRunHeld && !f.WorkflowRunNeedsApproval:
+		return obstacle{why: whyRunHeld, steps: []StepKind{StepWait}}
 	case f.CI == CIPending:
 		// Checks are running on the head: it is moving, whatever else is
 		// owed on it, and it is never stuck while they run.
@@ -310,7 +316,7 @@ func (s Settings) obstacleOfPR(f Facts) obstacle {
 	case f.ReviewRequiresPerson && strings.TrimSpace(f.ReviewOwnerQuestion) == "":
 		return obstacle{why: whyReviewPerson, steps: fix}
 	case f.Draft:
-		return obstacle{why: whyDraft, steps: fix}
+		return obstacle{why: whyDraft, steps: []StepKind{StepWait}}
 	case f.WorkflowRunNeedsApproval:
 		return obstacle{why: whyRunApproval, steps: []StepKind{StepWait}}
 	case f.CI == CIUnknown:

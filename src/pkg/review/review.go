@@ -419,6 +419,9 @@ type Aggregate struct {
 	ReviewDelayedByPause bool   `json:"review_delayed_by_pause,omitempty"`
 	HiveAuthored         bool   `json:"hive_authored,omitempty"`
 	HiveAuthoredKnown    bool   `json:"hive_authored_known,omitempty"`
+	// BlockAt is the review.severity.block_at line this aggregate was judged
+	// under, so a reader of a newer verdict can apply the same rule.
+	BlockAt string `json:"block_at,omitempty"`
 	// HiveSuperseding is true when any report marked the PR as the hive's
 	// superseding copy of another PR (PerspectiveReport.HiveSuperseding).
 	HiveSuperseding   bool    `json:"hive_superseding,omitempty"`
@@ -437,6 +440,9 @@ type Aggregate struct {
 	// contributorDecisionBacking); the text is what the tracker and the
 	// 085 comment print as "the review found".
 	DecisionFinding string `json:"decision_finding,omitempty"`
+	// DecisionRiskHigh: a report behind DecisionQuestion carried the
+	// reviewer's explicit high-risk marker.
+	DecisionRiskHigh bool `json:"decision_risk_high,omitempty"`
 	// RedundantOf is the PR a reviewer named as already carrying this
 	// change, carried from the first report that set one.
 	RedundantOf    int      `json:"redundant_of,omitempty"`
@@ -721,6 +727,7 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		agg.Reasons = []string{"no review reports were collected"}
 		return agg
 	}
+	agg.BlockAt = opts.BlockAt
 	agg.HiveAuthoredKnown = true
 	agg.HiveAuthored = reportsHiveAuthored(reports)
 	agg.HiveSuperseding = reportsHiveSuperseding(reports)
@@ -802,6 +809,7 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 			decisionRequested = true
 			if decisionQuestion == "" {
 				decisionQuestion = strings.TrimSpace(r.DecisionQuestion)
+				agg.DecisionRiskHigh = r.DecisionRiskHigh
 			}
 			decisionQuestions = append(decisionQuestions, strings.TrimSpace(r.DecisionQuestion))
 			agg.Reasons = append(agg.Reasons, decisionReason(r.DecisionQuestion))

@@ -114,17 +114,8 @@ V7_KEEP=(
 # v6's version. BLOB is the reviewed v7 content (git rev-parse v7:PATH), so
 # any later v7 edit to the file beyond the Crux import rewrite is refused by
 # the unknown-Go-edit guard again.
-#
-# PR 27746 bumped v7's Crux pin and adapted the session publish files to the
-# new PushSessionBranch signature with nil arguments. v6 has the same
-# signature with the real workflow-file confirmation (PRs 26983 and 27690).
-# Remove these five entries once the next v6 -> v7 sync has merged.
+# Remove an entry once the sync that replaces the stopgap has merged.
 V7_SUPERSEDED=(
-  src/pkg/dashboard/api_sessions_publish.go@19c3f23734635c81eaf24e6589e95c178ae556fa
-  src/pkg/dashboard/api_sessions_publish_attempt_test.go@d8eaf6471a98689c6115d182ea0778a5226baed3
-  src/pkg/dashboard/api_sessions_publish_push_test.go@0714b1c5aeb3fe39e9bffba0189db3c1c79cff86
-  src/pkg/dashboard/api_sessions_publish_request.go@df97ece3d9a304ceae55d0a4123e84ea899a386d
-  src/pkg/dashboard/api_sessions_publish_request_test.go@326ba2730a9c28fe7195886f218f9b93ccf9686e
 )
 
 die() { echo "v7-sync-resolve: $*" >&2; exit 1; }
@@ -162,6 +153,9 @@ v7_owned() {
   done
   case "${path}" in
     *.go) return 1 ;;
+    # The sync's own scripts name Crux but are maintained on v6. Keeping v7's
+    # hunks left v7 a stale resolver and a test that skipped its cases.
+    .github/scripts/v7-sync-*.sh|.github/scripts/test-v7-sync-resolve.sh) return 1 ;;
   esac
   # `|| true` on both: a path can exist on only one side, and pipefail would
   # otherwise surface that as the pipeline's status instead of grep's.
@@ -357,6 +351,9 @@ while IFS= read -r path; do
   [ ! -e "${path}" ] || continue
   ! git cat-file -e "${theirs}:${path}" 2>/dev/null || continue
   [ -z "$(git log -1 --format=%H "${base}..HEAD" -- "${path}")" ] || continue
+  # On the merge base, so an earlier sync already merged this note and v7 left
+  # it out. The log above cannot show that: it simplifies the merge away.
+  ! git cat-file -e "${base}:${path}" 2>/dev/null || continue
   released="$(git log -1 --first-parent -m --diff-filter=D --format=%H \
     "${base}..${theirs}" -- "${path}")"
   [ -n "${released}" ] || continue

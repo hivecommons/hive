@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -102,6 +103,46 @@ func TestSharedCIClustersFindsCheckFailingAcrossPRs(t *testing.T) {
 	}
 	if got := SharedCIClusters(prs, nil, repoKey, 5); len(got) != 0 {
 		t.Fatalf("min 5 PRs: clusters = %+v", got)
+	}
+}
+
+// A check that says its red is the pull request's own state or provider verdict
+// is no shared failure, however many pull requests print it, while their other
+// red checks still are (hivecommons/hive#27963).
+func TestSharedCIClustersSkipsAPullRequestsOwnVerdict(t *testing.T) {
+	const held = "native-queue-policy: Unhandled error: Error: #7 is held by label needs-human; not eligible for admission (PR state, not a CI failure: re-evaluated on the next synchronize, ready_for_review or hold-label change)"
+	const provider = "native-queue-policy: DCO: failure on abc123 (per-PR provider verdict, not a shared CI incident: fix it on this PR; the next push re-evaluates)"
+	const broken = "native-queue-policy: Unhandled error: TypeError: policy.evaluate is not a function"
+	red := func(number int, line string) PullRequest {
+		return PullRequest{Repo: "acme/widget", Number: number, CIStatus: "failure",
+			FailingChecks: []string{"native-queue-policy"}, CIFailureExcerpt: line, CIFailureAnnotations: line}
+	}
+	var prs []PullRequest
+	for n, line := range []string{held, held, held, provider, provider, provider} {
+		prs = append(prs, red(n+1, line))
+	}
+	// A snapshot read back from disk keeps the excerpt only.
+	restored := red(7, held)
+	restored.CIFailureAnnotations = ""
+	prs = append(prs, restored)
+	if got := SharedCIClusters(prs, nil, nil, 3); len(got) != 0 {
+		t.Fatalf("clusters = %+v, want none for per-PR verdicts", got)
+	}
+
+	for i := range prs[:3] {
+		prs[i].FailingChecks = []string{"native-queue-policy", "zizmor"}
+		prs[i].CIFailureExcerpt += "\n" + sharedCIIssueZizmorLine
+		prs[i].CIFailureAnnotations += "\n" + sharedCIIssueZizmorLine
+	}
+	got := SharedCIClusters(prs, nil, nil, 3)
+	if len(got) != 1 || got[0].Check != "zizmor" || len(got[0].PRs) != 3 {
+		t.Fatalf("clusters = %+v, want only zizmor on the three held PRs", got)
+	}
+
+	prs = append(prs, red(8, broken), red(9, broken), red(10, broken))
+	got = SharedCIClusters(prs, nil, nil, 3)
+	if len(got) != 2 || got[0].Check != "native-queue-policy" || !slices.Equal(got[0].PRs, []int{8, 9, 10}) {
+		t.Fatalf("clusters = %+v, want native-queue-policy on 8, 9 and 10 only, then zizmor", got)
 	}
 }
 
@@ -619,6 +660,58 @@ func TestSweepSharedCIIssuesRemembersOwnedTrackers(t *testing.T) {
 	pass(t0.Add(90 * time.Minute))
 	if mem := remembered(); len(mem) != 0 {
 		t.Fatalf("a foreign incident must not be remembered: %+v", mem)
+	}
+}
+
+// Checks failing on the same pull requests share one tracker, titled after one
+// of them. That tracker covers the checks folded into it as well, or a pull
+// request red on both is held on nothing and sent to a fix lane
+// (hivecommons/hive#27711).
+func TestSweepSharedCIIssuesHoldsFoldedChecksOnTheOneTracker(t *testing.T) {
+	red := func(number int, validateError string) PullRequest {
+		pr := zizmorPR(number, false)
+		pr.FailingChecks = []string{"zizmor", "validate"}
+		pr.CIFailureAnnotations += "\nvalidate: " + validateError
+		return pr
+	}
+	both := func(number int) PullRequest { return red(number, "manifest is invalid") }
+	otherError := red(643, "schema download was refused")
+	unlisted := both(700)
+	unlisted.FailingChecks = []string{"validate"}
+	snap := &ActionableResult{}
+	snap.PRs.Items = []PullRequest{both(594), both(637), both(642), otherError}
+	body := RenderSharedCIIssueBody(SharedCICluster{Repo: "acme/widget", Check: "zizmor", PRs: []int{594, 637, 642, 643}})
+	// Fails validate like the others, but the tracker does not list it yet.
+	snap.PRs.Items = append(snap.PRs.Items, unlisted)
+
+	s := &sharedCIIssueServer{open: []map[string]any{{
+		"number": 77, "title": "[shared-ci] zizmor failing across acme/widget",
+		"body": body, "user": map[string]any{"login": "hive-bot"},
+	}}}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	if _, err := c.SweepSharedCIIssues(context.Background(), snap, SharedCIIssueOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.created) != 0 {
+		t.Fatalf("validate must be folded into #77, filed %+v", s.created)
+	}
+
+	ownCheck := both(594)
+	ownCheck.FailingChecks = append(ownCheck.FailingChecks, "lint")
+	for name, tc := range map[string]struct {
+		pr   PullRequest
+		want int
+	}{
+		"listed, red on both checks":  {both(594), 77},
+		"has a red check of its own":  {ownCheck, 0},
+		"different error in validate": {otherError, 0},
+		"not listed on the tracker":   {unlisted, 0},
+	} {
+		if got := c.sharedCIOwnedTrackerForPR(&tc.pr); got != tc.want {
+			t.Errorf("%s: held on #%d, want #%d", name, got, tc.want)
+		}
 	}
 }
 

@@ -1232,14 +1232,14 @@ type HubServer struct {
 	// decide whether a key is acceptable — VerifyUntil alone does that.
 	lastKeyRotation time.Time
 	// lastHubUpgradeTrigger debounces the hub self-upgrade rollout restart so the
-	// every-cycle behind-latest check doesn't re-restart while a rollout is still
-	// in flight. See the auto-upgrade block in the SHA-poll loop. It also marks
-	// the START of an in-flight roll: for hubUpgradeDebounce after a trigger the
-	// hub reports upgrade state "upgrading", so the dashboard shows "Upgrading"
-	// (not a misleading "queued") while the new pod rolls — for BOTH the auto and
-	// the admin-triggered path. hubUpgradeTarget is the SHA being rolled to.
+	// every-cycle check doesn't re-restart while a rollout is still in flight
+	// (see the auto-upgrade block in the SHA-poll loop). For hubUpgradeDebounce
+	// after a trigger, auto or admin, the hub reports "upgrading" rather than
+	// "queued". hubUpgradeTarget is the SHA being rolled to.
 	lastHubUpgradeTrigger time.Time
-	hubUpgradeTarget      string
+	// shaPollerStartedAt starts the automatic-rollout cooldown (hubUpgradeCooldown).
+	shaPollerStartedAt time.Time
+	hubUpgradeTarget   string
 	// hubUpgradeFault holds a human-readable reason the last self-upgrade did
 	// not land: a refused (malformed) image tag, or a rollout that never became
 	// Ready. Empty means healthy. It exists so a stuck upgrade is visible in the

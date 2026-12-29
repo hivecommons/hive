@@ -25,6 +25,10 @@ func (c *Engine) acquireDestinationMerge(ctx context.Context, owner, repo string
 		// is not thrown away because another lane is evaluating a PR on the
 		// same destination this instant (hivecommons/hive#26044).
 		guarded, unlock, err = c.waitDestinationMergeForOwner(ctx, owner, repo, pr.GetBase().GetRef(), number)
+	} else if errors.Is(err, hgithub.ErrDestinationMergeBusy) {
+		// Only the destination's name crosses this wait. Every caller reads
+		// the pull request again under the guard before it admits anything.
+		guarded, unlock, err = c.waitDestinationMergeForLane(ctx, owner, repo, pr.GetBase().GetRef())
 	}
 	if err != nil {
 		return guarded, nil, &destinationGuardError{err}

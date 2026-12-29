@@ -248,6 +248,7 @@ class FakeGitHub:
         self.issues = {}  # number -> issue dict
         self.comments = []  # (number, body)
         self.reruns = []  # run ids
+        self.pulls = []  # open pull requests: {"label": "owner:branch", "head": {"sha": ...}}
         self.next_issue = 100
 
     # GhApi surface -------------------------------------------------------
@@ -275,6 +276,9 @@ class FakeGitHub:
             if int(params.get("page", 1)) > 1:
                 return []
             return [i for i in self.issues.values() if i["state"] == "open"]
+        if re.fullmatch(r"repos/[^/]+/[^/]+/pulls", path):
+            assert params.get("state") == "open", params
+            return [p for p in self.pulls if p["label"] == params["head"]]
         raise AssertionError("unexpected GET " + path)
 
     def get_bytes(self, path):
@@ -395,6 +399,41 @@ class RerunOnceTest(unittest.TestCase):
             self.assertFalse(rec["rerun"])
             self.assertIn("code", rec["reason"])
         self.assertEqual(gh.reruns, [])
+
+    def test_a_pull_requests_test_failure_is_rerun_once_in_case_it_is_a_flake(self):
+        def fixture(event="pull_request", pr_sha="abc", names=("code-test-shuffle-failure",)):
+            gh = FakeGitHub()
+            gh.add_failed_run(20, list(names))
+            gh.runs[20].update(event=event, head_sha="abc", head_branch="fix/x")
+            gh.pulls = [{"label": "%s:fix/x" % REPO.split("/")[0], "head": {"sha": pr_sha}}]
+            return gh
+
+        def rerun(gh, workflow="v2 Tests", attempt=1, same_repo=True, enabled=True, flake=True):
+            return actions.run_rerun(gh, REPO, 20, attempt, workflow, same_repo, enabled, SIGS, flake)
+
+        gh = fixture()
+        self.assertTrue(rerun(gh)["rerun"])
+        self.assertFalse(rerun(gh)["rerun"], "attempt 1 judged again after the rerun")
+        gh.attempt_jobs[(20, 2)] = gh.attempt_jobs[(20, 1)]
+        self.assertFalse(rerun(gh, attempt=2)["rerun"])
+        self.assertEqual(gh.reruns, [20])
+        # An infra failure beside the code failure does not change the answer.
+        self.assertTrue(rerun(fixture(names=("infra-disk-full-setup-job", "code-test-shuffle-failure")))["rerun"])
+
+        for name, gh, kw in (
+            ("switch off", fixture(), {"flake": False}),
+            ("all reruns off", fixture(), {"enabled": False}),
+            ("fork", fixture(), {"same_repo": False}),
+            ("lint workflow", fixture(), {"workflow": "v2 CI"}),
+            ("not a pull request run", fixture(event="push"), {}),
+            ("superseded or closed", fixture(pr_sha="def"), {}),
+        ):
+            with self.subTest(name):
+                self.assertFalse(rerun(gh, **kw)["rerun"])
+                self.assertEqual(gh.reruns, [])
+
+    def test_flake_workflows_are_watched(self):
+        self.assertLessEqual(set(actions.FLAKE_RERUN_WORKFLOWS), set(actions.DEFAULT_WATCHED_WORKFLOWS))
 
     def test_fork_and_switch_off_are_never_rerun(self):
         gh = FakeGitHub()

@@ -575,10 +575,10 @@ func (s *Server) VisitActiveStageLeases(visit func(runKey, key, stage, identity,
 }
 
 // AdvanceStageLease persists the receipt for the lease's current generation,
-// advances the lease to stage `to` through the same path the API uses (so
-// the stage_completed hook, CEL trigger, and lease_stage_advanced audit fire
-// exactly as a manual advance would), and records a stage_receipt timeline
-// event on the lease's journey.
+// records a stage_receipt timeline event on the lease's journey, and then
+// advances the lease to stage `to` through the same path the API uses (so the
+// stage_completed hook, CEL trigger, and lease_stage_advanced audit fire
+// exactly as a manual advance would).
 func (s *Server) AdvanceStageLease(identity, taskID, to string, now time.Time, receipt []byte, attrs map[string]string) error {
 	if s == nil || s.contributeHub == nil {
 		return errors.New("run lease registry unavailable")
@@ -636,15 +636,15 @@ func (s *Server) AdvanceStageLease(identity, taskID, to string, now time.Time, r
 	eventAttrs[stageAttrStage] = stage
 	eventAttrs[stageAttrGen] = strconv.FormatUint(gen, 10)
 	eventAttrs[stageAttrPath] = path
-	recordReceipt := func(agent string) {
-		s.LifecycleTimeline().Record(timeline.Event{
-			IssueRef: key,
-			Kind:     timeline.KindStageReceipt,
-			Agent:    agent,
-			At:       now.UnixMilli(),
-			Attrs:    eventAttrs,
-		})
-	}
+	// Recorded before the stage can move: a reader that sees the next stage
+	// must also find this receipt.
+	s.LifecycleTimeline().Record(timeline.Event{
+		IssueRef: key,
+		Kind:     timeline.KindStageReceipt,
+		Agent:    l.identity,
+		At:       now.UnixMilli(),
+		Attrs:    eventAttrs,
+	})
 	// Checkpoints park the just-finished stage before the next boundary. Holding
 	// is not an error - the stage did its work and the receipt stands - so the
 	// lease is extended and the runner is told nothing went wrong.
@@ -652,7 +652,6 @@ func (s *Server) AdvanceStageLease(identity, taskID, to string, now time.Time, r
 		if err := s.extendHeldCheckpointLease(identity, taskID, stage, now); err != nil {
 			return err
 		}
-		recordReceipt(l.identity)
 		s.logger.Info("[runs] holding stage until checkpoint approval", "run", runKey, "stage", stage, "task", taskID)
 		return nil
 	}
@@ -660,7 +659,6 @@ func (s *Server) AdvanceStageLease(identity, taskID, to string, now time.Time, r
 	if err != nil {
 		return err
 	}
-	recordReceipt(advanced.identity)
 	if stage == StageSpec {
 		if decision := s.runCheckpointPolicy(StageSpec); !decision.blocks {
 			s.recordRunCheckpointAutoApproval(runKey, "", StageSpec, advanced.gen, now, decision)

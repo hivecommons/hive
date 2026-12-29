@@ -10,18 +10,22 @@ import (
 const (
 	reasonSentinel        = "A security flag stands on this pull request and the review found nothing to change."
 	reasonSecurityReview  = "The hive's security review wants a person to look before this merges."
+	reasonRiskHigh        = "High risk: "
 	reasonUnreadableLead  = "The hive could not read "
 	reasonUnreadableTail  = "; a person must look."
 	reasonSentinelEarly   = "A security flag stands on this pull request: it needs your security sign-off."
 	reasonAuthorHold      = "The person behind this work is not trusted here yet: admit them, or close it?"
 	reasonUntrusted       = "An outside contributor wrote this; it passed review and CI and is ready to merge."
-	reasonRunApproval     = "Outside contributor: allow CI to run on this pull request?"
 	reasonTriage          = "This issue waits for triage to be accepted before any work starts."
 	reasonChoice          = "The hive proposed a way forward and needs your choice."
 	reasonMayNotMergeLead = "Ready: the hive may not merge this kind ("
 	reasonMayNotMergeTail = ")."
 	reasonFixPushed       = "A change request stands and the author pushed a fix: look again."
 )
+
+// ReasonRunApproval is the question of a pull request whose CI GitHub holds
+// until a maintainer allows it.
+const ReasonRunApproval = "Allow CI to run on this pull request?"
 
 // Decide is the one place that says whether a person is asked for a decision
 // about an item. It returns nil when nobody is asked, with the default
@@ -69,11 +73,16 @@ func (s Settings) normalise(f Facts) Facts {
 
 func (s Settings) decidePR(f Facts) *Ask {
 	f = s.normalise(f)
-	// The one ask ahead of readiness: CI cannot start for an outside
-	// contributor until a maintainer allows the run. The hive never allows it
-	// itself: the run executes the contributor's code.
-	if f.WorkflowRunNeedsApproval && f.Untrusted() && !f.Draft && !f.Superseded {
-		return &Ask{Kind: AskPRUntrustedAuthor, Reason: reasonRunApproval, RunApproval: true}
+	// The one ask ahead of readiness: CI cannot start until a maintainer
+	// allows the run. The hive never allows an outside contributor's itself,
+	// since the run executes their code; a trusted author's asks only when the
+	// hive looked and may not allow it (WorkflowRunIsPersons).
+	if f.WorkflowRunNeedsApproval && (f.Untrusted() || f.WorkflowRunIsPersons) && !f.Draft && !f.Superseded {
+		kind := AskPRUntrustedAuthor
+		if !f.Untrusted() {
+			kind = AskPRSecurity
+		}
+		return &Ask{Kind: kind, Reason: ReasonRunApproval, RunApproval: true}
 	}
 	if f.AuthorHold && !f.Draft && !f.Superseded {
 		return &Ask{Kind: AskPRUntrustedAuthor, Reason: reasonAuthorHold}
@@ -87,14 +96,18 @@ func (s Settings) decidePR(f Facts) *Ask {
 	}
 	g := f
 	if s.SecurityReviewAsks && f.SecurityReviewRequiresPerson {
-		// The security perspective's question is the ask, not a change request.
-		g.ReviewFinished = true
+		// The security perspective's question is the ask, not a change
+		// request, and it stands beside the changes another perspective wants.
+		g.ReviewFinished, g.ChangesRequested = true, false
 	}
 	question := PlainLogins(strings.TrimSpace(f.ReviewOwnerQuestion))
 	if question != "" {
 		// The review ended on a question for the owner: that is its verdict,
 		// and it is not a change the author owes.
-		g.ReviewFinished, g.ReviewRequiresPerson = true, false
+		g.ReviewFinished, g.ReviewRequiresPerson, g.ChangesRequested = true, false, false
+		if f.ReviewRiskHigh {
+			question = reasonRiskHigh + question
+		}
 	}
 	// A person's change request the author has answered with a push no longer
 	// holds the head back from being looked at.
@@ -111,14 +124,16 @@ func (s Settings) decidePR(f Facts) *Ask {
 		return nil
 	}
 	switch {
+	case security && question != "":
+		return &Ask{Kind: AskPRSecurity, Reason: question, Review: true}
 	case security && f.SentinelFlag:
 		return &Ask{Kind: AskPRSecurity, Reason: reasonSentinel}
 	case security:
-		return &Ask{Kind: AskPRSecurity, Reason: reasonSecurityReview}
+		return &Ask{Kind: AskPRSecurity, Reason: reasonSecurityReview, Review: true}
 	case question != "":
 		// Ahead of the outside-contributor ask: the owner answers the
 		// question first, whoever wrote the pull request.
-		return &Ask{Kind: AskIssueChoice, Reason: question}
+		return &Ask{Kind: AskIssueChoice, Reason: question, Review: true}
 	case f.OwnerApproved:
 		return nil
 	case f.Untrusted():

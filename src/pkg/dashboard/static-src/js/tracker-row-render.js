@@ -247,6 +247,9 @@
           </div>`;
         if (typeof stageTrackerLinkedIssueToolsHtml === 'function') leadHtml += stageTrackerLinkedIssueToolsHtml(item);
       }
+      // The first thing of every row's head. Sub-rows carry their own icon, so
+      // an issue drawn over several does not list them again.
+      if (typeof stageTrackerProvenanceIconHtml === 'function') leadHtml = stageTrackerProvenanceIconHtml(item, !!subRows) + leadHtml;
       const prs = typeof stageTrackerRowPRKeys === 'function' ? stageTrackerRowPRKeys(item) : '';
       const trainKey = typeof stageTrackerTrainKey === 'function' ? stageTrackerTrainKey(item) : '';
       if (typeof stageTrackerPreparationMark === 'function') stageTrackerPreparationMark(shown);

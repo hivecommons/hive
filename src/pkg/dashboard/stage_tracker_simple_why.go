@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
@@ -29,6 +30,7 @@ const simpleWhyMax = 90
 const (
 	simpleWhySecurityPath  = "Security sign-off: the change touches "
 	simpleWhySecurity      = "Security sign-off: the review found nothing to change."
+	simpleWhySecurityEarly = "Security sign-off: a security flag stands, and the review is not finished."
 	simpleWhyReviewerOn    = "The reviewer wants your sign-off on "
 	simpleWhyReviewer      = "The reviewer wants your sign-off."
 	simpleWhyRedChecks     = "Workers could not get CI green: "
@@ -119,6 +121,8 @@ func simpleWhySentence(it StageTrackerItem, s StageTrackerSimple) string {
 		review = *it.ReviewActivity
 	}
 	switch {
+	case s.Approve == decisionActionAllowCI:
+		return askpolicy.ReasonRunApproval
 	case s.ruleAsk != "":
 		return simpleWhyCut(s.ruleAsk)
 	case s.Fact == simpleFactFixPushed:
@@ -143,11 +147,14 @@ func simpleWhySentence(it StageTrackerItem, s StageTrackerSimple) string {
 		return simpleWhyRed
 	case s.Fact == simpleFactConflicts || s.stuckOn == simpleFactConflicts:
 		return simpleWhyConflict
-	case s.Security:
+	case s.Security && !(s.reviewAsks && s.Fact == simpleFactChangesRequested):
 		for _, d := range it.SentinelDetails {
 			if len(d.Paths) > 0 {
 				return simpleWhyNaming(simpleWhySecurityPath, path.Clean(d.Paths[0]), len(d.Paths)-1)
 			}
+		}
+		if s.Fact != simpleFactPassed {
+			return simpleWhySecurityEarly
 		}
 		return simpleWhySecurity
 	case it.workerFinding != "":
@@ -235,7 +242,7 @@ func simpleWhyIssueRef(lead, reason, prefix string) string {
 }
 
 // The row actions a pull request's lead button may run.
-var simpleAskingApprovals = []string{"", decisionActionApprove, decisionActionQueueMerge, decisionActionMergeNow}
+var simpleAskingApprovals = []string{"", decisionActionApprove, decisionActionQueueMerge, decisionActionMergeNow, decisionActionAllowCI}
 
 // The facts on which a head cannot merge.
 var simpleUnmergeableFacts = []string{simpleFactRed, simpleFactConflicts, simpleFactChangesRequested}
@@ -260,19 +267,21 @@ func stageTrackerAskOffGrammar(it StageTrackerItem) []string {
 	if !simpleAsksInGrammar(*s) {
 		return rules
 	}
-	if it.Kind == "pr" && it.MidFlight != nil {
+	heldCI := s.Stage == simpleStageCI && s.Fact == simpleFactHeld && s.Approve == decisionActionAllowCI
+	if it.Kind == "pr" && it.MidFlight != nil && !heldCI {
 		rules = append(rules, conflictRuleEndpointRefuses)
 	}
 	if pr {
 		passed := s.Stage == simpleStageReview && (s.Fact == simpleFactPassed || s.Fact == simpleFactFixPushed || s.Fact == simpleFactFiledForHelp)
 		stuck := s.Stage == simpleStagePR && s.Fact == simpleFactStuck
-		if !passed && !stuck {
+		signOff := s.Stage == simpleStageReview && (s.Security || s.reviewAsks)
+		if !passed && !stuck && !signOff && !heldCI {
 			rules = append(rules, conflictRuleAskOutsideStage)
 		}
 		if stuck {
 			rules = append(rules, conflictRuleStuckNeedsYou)
 		}
-		if s.Approve != "" && (slices.Contains(simpleUnmergeableFacts, s.Fact) || slices.Contains(simpleUnmergeableFacts, s.stuckOn)) {
+		if s.Approve != "" && !(s.reviewAsks && s.Fact == simpleFactChangesRequested) && (slices.Contains(simpleUnmergeableFacts, s.Fact) || slices.Contains(simpleUnmergeableFacts, s.stuckOn)) {
 			rules = append(rules, conflictRuleApproveUnmergeable)
 		}
 	}

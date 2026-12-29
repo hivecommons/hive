@@ -72,7 +72,9 @@ func stageTrackerDrawNestedAsks(items []StageTrackerItem) []int {
 // "PR in progress · red" (stageTrackerKeepRedInPR): the chevron and the ask
 // then say the same thing. And the lead button is withheld while the head
 // cannot merge: it conflicts, a check on it is red, or its review asked for
-// changes. "Let hive decide" and the row menu stay.
+// changes. "Let hive decide" and the row menu stay. A review whose verdict is that
+// a person decides keeps the button, whatever another perspective asked for:
+// the answer is what the row is for.
 func stageTrackerKeepUnmergeableOutOfReview(out *StageTrackerSimple, review StageTrackerActivity, pr, red, conflict, terminal bool) {
 	if !pr || terminal || !out.NeedsDecision || out.Marker != "" {
 		return
@@ -80,7 +82,7 @@ func stageTrackerKeepUnmergeableOutOfReview(out *StageTrackerSimple, review Stag
 	if conflict && (out.Stage == simpleStageReview || out.Stage == simpleStageMerge) {
 		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
 	}
-	if conflict || red || reviewAskedForChanges(review) {
+	if conflict || red || reviewAskedForChanges(review) && review.State != reviewStateHumanDecision {
 		out.Approve = ""
 	}
 }
@@ -93,10 +95,11 @@ func stageTrackerKeepUnmergeableOutOfReview(out *StageTrackerSimple, review Stag
 // review ended (a gate ahead of the review parked it) says so, "not started"
 // or "not finished", so the chevron never reads as a review still on its way.
 //
-// It then marks the row whose review found nothing to change and that waits
-// for a security sign-off: the security check flagged the head, or the
-// review's security perspective handed it to a person. The page draws a
-// security icon after "passed", so every such row reads the same.
+// It then marks the row that waits for a security sign-off: the security
+// check flagged the head, or the review's security perspective handed it to a
+// person. The page draws a security icon after the chevron's words. Where the
+// review's verdict is the ask, the one rule later drops "passed"
+// (stageTrackerSetRowFromOutcome).
 //
 // It runs last, after stageTrackerKeepRedInPR, so a head with a red check is
 // never worded "passed" or marked.
@@ -126,7 +129,7 @@ func stageTrackerReviewVocabulary(it StageTrackerItem, review StageTrackerActivi
 			out.Fact = simpleFactNotStarted
 		}
 	}
-	out.Security = out.Fact == simpleFactPassed && (security || stageTrackerSentinelHeld(it))
+	out.Security = (out.Fact == simpleFactPassed || out.reviewAsks) && (security || stageTrackerSentinelHeld(it))
 }
 
 // stageTrackerAskOnlyWhereAllowed makes the chevron the one statement of
@@ -134,7 +137,11 @@ func stageTrackerReviewVocabulary(it StageTrackerItem, review StageTrackerActivi
 // other: "Review · passed" (the review found nothing to change and something
 // is reserved to a person; "Review · filed for help" is that state under its
 // policy's name), "Review · fix pushed" (a person's change request stands and
-// the author has pushed since), and "PR in progress · stuck: needs you". Every other ask the signals produce (a red or conflicting head no
+// the author has pushed since), "Review" with the security icon or the
+// reviewer's question (a security sign-off, or a verdict that a person
+// decides), and "PR in progress · stuck: needs you". The
+// one ask ahead of all of them, "CI · held", is set after this
+// (stageTrackerApplyHeldCI). Every other ask the signals produce (a red or conflicting head no
 // worker is offered again, a gate that parked the head before its review
 // ended, a contributor who went offline) is moved to the stuck state, so a
 // chevron that says work is in progress, waiting or running never carries a
@@ -154,6 +161,9 @@ func stageTrackerAskOnlyWhereAllowed(it StageTrackerItem, out *StageTrackerSimpl
 		*out = stageTrackerMidFlightRow(it, mf)
 		return
 	}
+	if out.Stage == simpleStageReview && out.reviewAsks && out.Fact == simpleFactChangesRequested {
+		return // the verdict asks, and another perspective wants changes too
+	}
 	if out.Stage == simpleStageReview && out.Fact == simpleFactFiledForHelp {
 		// The review is done and the park is a named policy
 		// (hivecommons/hive#26992): the chevron already says why it asks.
@@ -163,6 +173,15 @@ func stageTrackerAskOnlyWhereAllowed(it StageTrackerItem, out *StageTrackerSimpl
 		if it.MergeBlocker != nil && it.MergeBlocker.Kind == mergeBlockerChanges && len(it.ChangesRequestedBy) > 0 {
 			out.Fact = simpleFactFixPushed
 		}
+		return
+	}
+	if it.Kind == "pr" && stageTrackerSentinelHeld(it) && it.workerFinding == "" && !slices.Contains(simpleUnmergeableFacts, out.Fact) {
+		// A security flag is the owner's to sign off before the head is ready.
+		// "PR in progress" would say that work is under way and nobody waits
+		// for him (hivecommons/hive#27866): it asks in Review, with the
+		// security icon, and offers no merge. A red or conflicting head stays
+		// where its fix is.
+		out.Stage, out.Fact, out.Security, out.Approve = simpleStageReview, "", true, ""
 		return
 	}
 	out.stuckOn, out.Stage, out.Fact = out.Fact, simpleStagePR, simpleFactStuck

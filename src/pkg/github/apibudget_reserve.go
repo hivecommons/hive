@@ -31,7 +31,8 @@ import (
 // Cold start: after a restart every loop runs its first pass at once against
 // a cold in-memory ETag cache. When the first core reading of the process
 // shows less headroom above github.api_reserve than the window's linear share
-// (limit × time to reset / one hour), the shared pacer engages the slow-start
+// of what lies above the reserve ((limit - reserve) × time to reset / one
+// hour), the shared pacer engages the slow-start
 // caution window for slowStartWindow, the same spacing used after a reset, so
 // the first pass is spread out instead of spending the rest of the hour.
 
@@ -98,14 +99,15 @@ func apiBudgetReserveRefusal(req *http.Request, now time.Time) error {
 
 // coldStartPaceUntil is the cold-start rule for the first core reading of the
 // process: when the headroom above reserve is below the window's linear share
-// of limit, it returns the end of the paced span.
+// of limit, it returns the end of the paced span. The reserve is left out of
+// the share as well, so a hive that has spent nothing is never paced.
 func coldStartPaceUntil(ev RateLimitEntry, reserve int, now time.Time, span time.Duration) (time.Time, bool) {
 	toReset := ev.Reset.Sub(now)
 	if ev.Limit <= 0 || toReset <= 0 {
 		return time.Time{}, false
 	}
 	toReset = min(toReset, restAccountingWindow)
-	share := float64(ev.Limit) * toReset.Seconds() / restAccountingWindow.Seconds()
+	share := float64(max(ev.Limit-reserve, 0)) * toReset.Seconds() / restAccountingWindow.Seconds()
 	if float64(ev.Remaining-reserve) >= share {
 		return time.Time{}, false
 	}
