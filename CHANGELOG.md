@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.472.0)
+
+### Added
+
+- The mail receiver `hive-mx` now serves Prometheus metrics at `/metrics` on its health port: messages and refusals by reason, SPF/DKIM/DMARC results, hub deliveries and the age of the host list, so a stale list or a failing mail path can be alerted on instead of found in the logs ([#28235](https://github.com/hivecommons/hive/issues/28235)).
+
+### Changed
+
+- The `hive-contributor` image no longer carries a second copy of the Kilo and Copilot binaries or leftover install caches, and its CLIs are layered by how often they are released, so an update after a CLI version bump re-downloads much less of the image (hivecommons/hive#26172).
+- A person's own draft pull request no longer holds its issue for as long as it is open: after 60 minutes with no push to it and no comment by its author, the claim ends and the issue is offered to other workers, with the draft named as the starting point. Nobody pushes to the draft. `governor.claims.idle_draft_release_s` sets the time, and `-1` restores the old rule ([#28005](https://github.com/hivecommons/hive/issues/28005)).
+
+### Fixed
+
+- The activity monitor shows its rows right after a hive restart instead of "is reading the board again" for minutes ([#28006](https://github.com/hivecommons/hive/issues/28006)). The board is saved to the data volume with the time each fact was read, and the usual age limits decide what may still be shown; rows that named a connected worker are not saved and are read again; rows past a limit are read again first, those that wait for you, in Review or in the merge queue ahead of the others. New settings: `dashboard.stage_tracker.board_save_interval_s` (default 10) and `dashboard.stage_tracker.restart_refresh_parallel` (default 4); `-1` turns either off.
+- A pull request whose last reviewer just finished goes to the merge lanes within seconds instead of waiting for their next pass over every open pull request, which could take ten minutes. On the Activity monitor it reads "Review · passed" at once, and a queued pull request whose checks run again after a base update is shown in CI, not in the merge queue. Every queued member of a merge train shows its place again, such as "Merge queue · 2nd", and a queued row again says "Soaking · 4m left", "testing in batch" or "waiting its turn" (hivecommons/hive#28109).
+- Starting a container relay right after stopping it no longer fails on the old container's name: `hivectl relay stop` now returns only after the launcher's cleanup has finished, and a named relay's start waits for, or explains, a previous container that still holds the name ([#28179](https://github.com/hivecommons/hive/issues/28179)).
+- A branch update a relay had already pushed to a fork pull request is no longer handed out a second time: a `fork-workflow-update` ask recorded on the commit before the push is neither requeued nor dispatched ([#28237](https://github.com/hivecommons/hive/issues/28237)).
+
 ## 2026-12-29 (v6.471.0)
 
 ### Added
