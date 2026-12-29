@@ -180,7 +180,7 @@ const labels = [
   ['Review · hold', at('Review', 80, { marker: 'hold', fact: 'hold' }), ['On hold: a person parked this; the hive leaves it alone.']],
   ['Merge queue', at('Merge queue', 80, {}), []],
   ['Merge queue · waiting its turn', at('Merge queue', 80, { fact: 'waits for merge train slot' }), ['Waiting for a merge train slot.']],
-  ['Merge queue · refreshing onto v6', at('Merge queue', 80, { fact: 'refreshing onto v6' }), ['Refreshing onto v6.']],
+  ['Merge queue · CI re-running on latest v6', at('Merge queue', 80, { fact: 'CI re-running on latest v6' }), ['CI re-running on latest v6.']],
 ];
 for (const [words, item, rest] of labels) {
   test('Simple: "' + words + '" for ' + JSON.stringify(item.simple) + (item.work ? ', work ' + JSON.stringify(item.work.review || item.work) : ''), () => {
@@ -430,7 +430,7 @@ test('the Detailed strip draws the short form beside the full text; the Simple r
 const SIMPLE_LABELS = {
   Open: ['Open', 'Open · hold', 'Open · blocked'], Actionable: ['Actionable', 'Actionable · hold'], Claimed: ['Claimed · 7m', 'Claimed · starting', 'Claimed · working · updated 4m ago', 'Claimed · quiet for 25m'],
   'PR in progress': ['PR in progress', 'PR waiting', 'PR waiting · worker takes it at 16:27', 'PR · hold'], CI: ['CI · 3/12'], Review: ['Review · 2/5', 'Review', 'Review · passed', 'Review · changes requested', 'Review · not started', 'Review · blocked'],
-  'Merge queue': ['Merge queue', 'Merge queue · 2nd', 'Merge queue · testing in batch', 'Merge queue · waiting its turn', 'Merge queue · refreshing onto v6', 'Hive deciding…'],
+  'Merge queue': ['Merge queue', 'Merge queue · 2nd', 'Merge queue · testing in batch', 'Merge queue · waiting its turn', 'Merge queue · CI re-running on latest v6', 'Hive deciding…'],
 };
 test('Simple: the lit chevron draws its full label and no icon, with and without a face', () => {
   const face = '<span class="ham-claim-who" data-claim-kind="clanker"><img class="ham-face" alt="sam (clanker)"></span>';
@@ -585,7 +585,7 @@ test('Simple: a row waiting for a refresh slot says so, and its hover says its p
     ctx.stageTrackerRowTrain = () => ({ mt: { size: 3, position: 2, members: [5, 7, 9] } });
     assert.equal(simpleWords(waiting), 'Merge queue · 2nd');
     // The row that holds the slot says so, whatever its place.
-    assert.equal(simpleWords(at('Merge queue', 80, { fact: 'refreshing onto v6' })), 'Merge queue · refreshing onto v6');
+    assert.equal(simpleWords(at('Merge queue', 80, { fact: 'CI re-running on latest v6' })), 'Merge queue · CI re-running on latest v6');
   } finally { ctx.stageTrackerRowTrain = () => null; }
 });
 test('Simple: the train header counts the rows outside the train that wait for a refresh slot on its base', () => {

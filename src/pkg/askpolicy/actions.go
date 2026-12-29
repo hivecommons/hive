@@ -140,7 +140,7 @@ var CommentCommands = []string{"/hive approve", "/hive decision <option>", "/hiv
 // no reason. What a row waits for is one sentence on the hover, Outcome.Line.
 // "checking" follows the stage while the hive verifies the row
 // (hivecommons/hive#27710).
-var ChevronWords = []string{"hold", "blocked", "passed", "stuck", "checking", "fix pushed", "waiting", "starting", "quiet", "releasing", "fixing", "conflicts", "draft", "fix owed", "held", "refreshing"}
+var ChevronWords = []string{"hold", "blocked", "passed", "stuck", "checking", "fix pushed", "waiting", "starting", "quiet", "releasing", "fixing", "conflicts", "draft", "fix owed", "held"}
 
 // ChevronStages is every stage name a chevron may read. "PR waiting" and
 // "Review waiting" are not stages: a pull request not yet in CI or review is

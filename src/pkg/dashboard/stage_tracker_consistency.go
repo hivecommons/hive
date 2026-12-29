@@ -77,10 +77,6 @@ const (
 	// member of the batch an open merge train pull request is testing now
 	// (StageTrackerItem.TrainBatch, stage_tracker_merge_train_mode.go).
 	simpleFactTestingInBatch = "testing in batch"
-	// simpleFactRefreshing opens the fact of a pull request at the merge queue
-	// that holds its base's refresh slot: "refreshing onto v6"
-	// (StageTrackerItem.Preparation, role owner).
-	simpleFactRefreshing = "refreshing onto "
 	// simpleTestingInBatchWaits is what such a row waits on, for its work line.
 	simpleTestingInBatchWaits = "A merge train pull request is testing it in a batch"
 	// simpleFactDeferred follows "red" or "conflicts" on a pull request that
@@ -843,9 +839,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		case stageTrackerWaitsForTrainSlot(it):
 			out.Fact = simpleFactTrainSlot
 		case stageTrackerHoldsRefreshSlot(it):
-			out.Fact = simpleFactRefreshing + strings.TrimSpace(it.BaseRef)
+			fact, why := stageTrackerRerunWords(it, ci)
+			out.Fact = fact
 			if out.Why == "" {
-				out.Why = "The hive is bringing it up to date with " + strings.TrimSpace(it.BaseRef) + ". Its checks run once more, and then it merges."
+				out.Why = why
 			}
 		}
 	}
