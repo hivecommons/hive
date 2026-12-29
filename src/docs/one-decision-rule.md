@@ -142,6 +142,11 @@ has a red check of its own is still its own to fix. The window is the open
 pull requests as they stand: a head that goes green or is pushed leaves the
 count at once. The signature of a failure is the check's name.
 
+A check red on the base branch counts the same way with a single pull
+request: the base itself proves the failure is shared, so the hive files one
+`[shared-ci]` tracker for it (after the same 30-minute settle) and the pull
+request's wait reads that its base branch is red, naming that tracker.
+
 Opening exactly one fix task for the shared failure, and re-running the check
 on every waiting pull request when the fix merges, is tracked in
 hivecommons/hive#27711.
@@ -195,7 +200,9 @@ A row that needs nothing from the owner gives him nothing to read.
 | `CI · 53/78`, `Review · 3/5` | A progress count, where one is counted. |
 | `· hold`, `· blocked` | Held by a person; waiting on something named. |
 | `Review · passed` | Only on a row that asks. A security icon follows when the ask is a security one. |
-| `· stuck` | The stuck state. |
+| `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
+| `Claimed · waiting` | Handed out, and no worker has shown up on it yet. Plain `Claimed` means somebody is seen working on it. |
+| `Actionable · releasing` | A claim that showed no work inside its window; the hive is taking it back. |
 | `· checking` | A pull request whose checks on the current head are not known: missing, stale or another head's. Never "passed". |
 
 "Passed" and an approval need positive knowledge that the checks on the pull

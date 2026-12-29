@@ -1,1 +1,0 @@
-- A stale draft is kept for an idle relay on a preferred model that can take it through its issue, instead of going at once to a role-work worker outside the model preference ([#27749](https://github.com/hivecommons/hive/issues/27749)).

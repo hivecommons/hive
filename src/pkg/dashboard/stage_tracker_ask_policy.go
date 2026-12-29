@@ -7,6 +7,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -448,7 +449,32 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	if stuckLabel && parkLabel {
 		f.Held = stageTrackerOnHold(it) || it.Hold != nil
 	}
+	if f.BaseRed {
+		// The base-red wait names the tracker the head's shared failure is
+		// filed under, the same way the shared-CI wait does.
+		f.SharedCIFixRef = stageTrackerSharedCIFixRef(it)
+	}
 	return f
+}
+
+// stageTrackerSharedCIFixRef is the open `[shared-ci]` tracker the row's head
+// is deferred to ("#N"): the incident number the stage engine recorded in the
+// row's reason, or the standing deferral's. "" when neither names one.
+func stageTrackerSharedCIFixRef(it StageTrackerItem) string {
+	n := 0
+	if !it.reasonOnOtherHead {
+		reason, _ := stagelabels.HumanApprovedReason(it.Reason)
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(reason), stageengineprstage.StageReasonSharedCIIncident); ok {
+			n, _ = strconv.Atoi(strings.TrimSpace(rest))
+		}
+	}
+	if n <= 0 && it.Deferral != nil {
+		n = it.Deferral.Incident
+	}
+	if n <= 0 {
+		return ""
+	}
+	return "#" + strconv.Itoa(n)
 }
 
 // stageTrackerAskTried is what the hive already did about the row, as far as

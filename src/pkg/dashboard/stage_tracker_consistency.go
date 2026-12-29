@@ -247,7 +247,12 @@ type StageTrackerSimple struct {
 	// row that carries pr_wait, from it (StageTrackerPRWait.words). WaitUntil
 	// is when that wait ends on its own, where the row names a time, and
 	// WaitOverdue says the time passed with the row still waiting.
-	Wait        string                     `json:"wait,omitempty"`
+	Wait string `json:"wait,omitempty"`
+	// Claim is set on a claimed issue nobody is seen working on: "waiting"
+	// (handed out, no worker yet) or "releasing" (the hive is taking the claim
+	// back; the row then stands at Actionable). Empty on a claim with a sign
+	// of live work (stage_tracker_claim_live.go).
+	Claim       string                     `json:"claim,omitempty"`
 	WaitUntil   *time.Time                 `json:"wait_until,omitempty"`
 	WaitOverdue bool                       `json:"wait_overdue,omitempty"`
 	Answer      string                     `json:"answer,omitempty"`
@@ -417,6 +422,9 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	// Last: the one rule has the final word on whether a row asks.
 	for i, rules := range s.stageTrackerApplyAskPolicy(resp) {
 		conflicts[i] = append(conflicts[i], rules...)
+	}
+	for i := range resp.Items {
+		stageTrackerSettleClaimed(&resp.Items[i])
 	}
 	for i, rules := range conflicts {
 		if rule := stageTrackerWorkUnanswered(resp.Items[i]); rule != "" {
