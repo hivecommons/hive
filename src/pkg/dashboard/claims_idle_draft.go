@@ -55,13 +55,19 @@ func (h *ContributeWSHub) claimIdleDraftWindow() time.Duration {
 
 // coveringDraft is the claimant's own pull request the ledger records for the
 // issue, when it is one that cannot merge as it stands (a draft) and nothing
-// else is behind the claim.
+// else is behind the claim. It reads the ledger itself, as draftCommitAt does:
+// issueClaimedByOpenPR drops every open never-merge claim.
 func (h *ContributeWSHub) coveringDraft(c claims.Claim) (int, bool) {
-	if h.claimIdleDraftWindow() <= 0 || c.PRStarted || c.PRNumber > 0 {
+	if h.claimIdleDraftWindow() <= 0 || c.PRStarted || c.PRNumber > 0 || c.Holder == "" ||
+		h.server == nil || h.server.deps == nil || h.server.deps.IssueClaimed == nil {
 		return 0, false
 	}
-	pr, ok := h.coveringPRByHolder(c)
-	return pr.PRNumber, ok && pr.NeverMerges && sameRepoSpelling(coveringPRRepo(pr), c.Repo)
+	pr, ok := h.server.deps.IssueClaimed(c.Repo, c.Issue)
+	if !ok {
+		pr, ok = h.server.deps.IssueClaimed(repoNameOnly(c.Repo), c.Issue)
+	}
+	return pr.PRNumber, ok && pr.NeverMerges && pr.CoversOpenIssue() &&
+		strings.EqualFold(strings.TrimSpace(pr.PRAuthor), c.Holder) && sameRepoSpelling(coveringPRRepo(pr), c.Repo)
 }
 
 // idleDraftsOf judges the claimant's open pull requests for the issue. events is

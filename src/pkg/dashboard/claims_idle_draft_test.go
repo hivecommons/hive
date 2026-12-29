@@ -102,6 +102,32 @@ func TestADraftThatCannotBeReadKeepsTheClaim(t *testing.T) {
 	}
 }
 
+// A draft the ledger records for the issue is judged only when the issue's
+// timeline shows it. One it does not show keeps the claim: released unnamed, the
+// next worker's `gh pr create` would be refused for it.
+func TestARecordedDraftIsJudgedOrKeepsTheClaim(t *testing.T) {
+	for name, tc := range map[string]struct {
+		onTimeline []int
+		held       bool
+	}{
+		"shown and idle": {onTimeline: []int{9}},
+		"not shown":      {held: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hub, s, l, state := idleDraftHub(t, tc.onTimeline...)
+			state[9] = draftActivity{Draft: true, MovedAt: time.Now().Add(-2 * time.Hour)}
+			s.deps.IssueClaimed = func(string, int) (ghpkg.IssueClaim, bool) {
+				return ghpkg.IssueClaim{Repo: "myorg/repo1", PRNumber: 9, PRAuthor: "alice", ExternalAuthor: true, NeverMerges: true}, true
+			}
+			personClaim(t, l, 5, 3*time.Hour)
+			hub.releaseEvidencelessClaims(time.Now())
+			if _, held := l.Lookup("myorg/repo1", 5); held != tc.held {
+				t.Fatalf("held = %v, want %v", held, tc.held)
+			}
+		})
+	}
+}
+
 // Only the claimant's own words and pushes are work on a draft: the hive's
 // comments and labels on it are not.
 func TestDraftWorkSign(t *testing.T) {
