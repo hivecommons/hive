@@ -175,3 +175,18 @@ func TestCCUsageValidateSelectionInEveryMode(t *testing.T) {
 		}
 	}
 }
+
+// TestDockerfileMarksCCUsageNativeBinaryExecutable guards the image step that
+// sets the execute bit on ccusage's native binary. npm unpacks it without the
+// bit, and the launcher can only set it as the file's owner, so without this
+// step the non-root hive server cannot run ccusage at all (#26111).
+func TestDockerfileMarksCCUsageNativeBinaryExecutable(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "Dockerfile"))
+	if err != nil {
+		t.Fatalf("read src/Dockerfile: %v", err)
+	}
+	const want = "chmod 0755 /usr/local/lib/node_modules/ccusage/node_modules/@ccusage/*/bin/ccusage"
+	if !strings.Contains(string(data), want) {
+		t.Fatalf("src/Dockerfile does not run %q after installing ccusage", want)
+	}
+}
