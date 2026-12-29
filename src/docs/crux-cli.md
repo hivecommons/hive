@@ -182,7 +182,20 @@ and metrics are flushed on exit, bounded to five seconds: with an endpoint set
 and the collector unreachable, each `crux` invocation can take up to that long
 to exit after its work is done — that is the flush timing out, not a hang.
 Unset the endpoint (or set `OTEL_SDK_DISABLED=true`) to avoid it. Inside Hive the
-same instruments flow through Hive's own `tracing:` configuration instead.
+same instruments flow through Hive's own `tracing:` (or `otel:`) configuration
+in two different ways depending on the runtime mode. In-process (the default)
+the runtime shares hive's process, so hive's `pkg/tracing` providers export
+everything. In sidecar mode with `CRUX_SUPERVISE=child`, hive translates the
+enabled `otel:`/`tracing:` block into the standard environment above
+(the per-signal `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` /
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` with the configured URL as written,
+`OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_INSECURE`, and the
+`OTEL_TRACES_SAMPLER` pair for `sample_ratio`) for the `crux serve` child it
+spawns, so the child arms the
+same opt-in pipeline; `service_name` is not forwarded, and the child keeps
+its own service name so its telemetry stays distinguishable from the hive
+process's. Under `CRUX_SUPERVISE=external` nothing is translated — set the
+environment variables on the sidecar's unit or pod yourself.
 
 ## What this is not
 

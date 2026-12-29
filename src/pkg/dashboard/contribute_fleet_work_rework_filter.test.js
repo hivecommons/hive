@@ -29,7 +29,7 @@ const context = {
 };
 const functions = [
   'ccIssueURL', 'ccIssueLinkHTML', 'workIsRework', 'workMatchesFilter',
-  'workMatchesScope', 'statusPill', 'renderWork', 'clankerWorkRef',
+  'workMatchesScope', 'workInFilter', 'workInScope', 'statusPill', 'renderWork', 'clankerWorkRef',
   'workRepairLabel', 'clankerInFlightLines', 'clankerReworkDetailLine',
 ];
 const esc = source.slice(source.indexOf('function esc(s)'), source.indexOf('function socialShareAbsolute('));
@@ -40,7 +40,7 @@ const spawned = { task_id: 'fix-1', kind: 'fix-pr', repo: 'projectbluefin/utah',
 const primary = { task_id: 't-1', kind: 'issue', repo: 'org/r', number: 100, status: 'in-progress', work_kind: 'new' };
 
 test('Reworking PRs filter chip is rendered beside the status filters', () => {
-  assert.match(source, /class="hv-btn btn-secondary btn-sm ops-filter" data-filter="rework"[^>]*>Reworking PRs<\/button>/);
+  assert.match(source, /class="hv-btn btn-secondary btn-sm ops-filter" data-filter="rework"[^>]*>Reworking PRs <span/);
 });
 
 test('spawned repair is visible under All, Active and Reworking PRs', () => {

@@ -455,3 +455,47 @@ func TestIssueActivitySince_ErrorMidPaginationDropsPartial(t *testing.T) {
 		t.Fatalf("requests = %d, want 2", hits.Load())
 	}
 }
+
+// TestListIssueActivity_SaysHowFarItReaches pins the work flow chart's facts:
+// the page cap moves CompleteSince to the last row read, and each issue keeps
+// its close reason, its author's trust and only the labels that say where it
+// came from or why it closed.
+func TestListIssueActivity_SaysHowFarItReaches(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	endless := true
+	var page atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := int(page.Add(1))
+		if endless {
+			w.Header().Set("Link", fmt.Sprintf("<%s%s?per_page=%d&page=%d>; rel=\"next\"", srv.URL, r.URL.Path, issueActivityPerPage, n+1))
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"number": n, "state": "closed", "state_reason": "not_planned", "author_association": "MEMBER",
+			"created_at": now.Add(-48 * time.Hour).Format(time.RFC3339), "closed_at": now.Format(time.RFC3339),
+			"updated_at": now.Add(-time.Duration(n) * time.Minute).Format(time.RFC3339),
+			"user":       map[string]any{"login": "alice", "type": "User"},
+			"labels":     []map[string]any{{"name": "agent/guide"}, {"name": "kind/bug"}, {"name": "origin/selfreport"}, {"name": "duplicate"}},
+		}})
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv, "org", []string{"repo"})
+	since := now.Add(-24 * time.Hour)
+
+	got, err := c.ListIssueActivity(context.Background(), "org/repo", since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := now.Add(-issueActivityMaxPages * time.Minute); len(got.Issues) != issueActivityMaxPages || !got.CompleteSince.Equal(want) {
+		t.Fatalf("cut short: %d issues complete since %v, want %v", len(got.Issues), got.CompleteSince, want)
+	}
+	a := got.Issues[0]
+	if a.StateReason != "not_planned" || !a.Human || !a.Trusted || strings.Join(a.Labels, " ") != "agent/guide origin/selfreport duplicate" {
+		t.Errorf("record = %+v", a)
+	}
+
+	endless = false
+	if got, err = c.ListIssueActivity(context.Background(), "org/repo", since); err != nil || !got.CompleteSince.Equal(since) {
+		t.Fatalf("whole listing: complete since %v (%v), want %v", got.CompleteSince, err, since)
+	}
+}

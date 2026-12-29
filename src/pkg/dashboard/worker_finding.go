@@ -216,8 +216,8 @@ func (h *ContributeWSHub) simpleIssueFinding(itemKey string, now time.Time) (noW
 }
 
 // simpleBlockerClosed reports a "blocked" report that is answered: what the
-// issue waited on closed after the worker wrote it. Without it
-// hivecommons/forager#391 was unblocked by the hive and then parked for its
+// issue waited on closed, or the hive dealt with it, after the report. Without
+// it hivecommons/forager#391 was unblocked by the hive and then parked for its
 // owner with the report about the very blocker that had closed.
 func (h *ContributeWSHub) simpleBlockerClosed(itemKey string, rec noWorkVerdictRecord) bool {
 	ref, ok := worksource.ParseKey(itemKey)

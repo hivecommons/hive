@@ -90,6 +90,7 @@ var hubTestPathVars = []hubTestPathVar{
 	{ptr: &reachHistoryPath, prod: reachHistoryPath, rel: "reach-history.json"},
 	{ptr: &timelineDir, prod: timelineDir, rel: filepath.Join("saas", "timeline")},
 	{ptr: &journeyStatePath, prod: journeyStatePath, rel: filepath.Join("saas", "journey-state.json")},
+	{ptr: &urlHealthStatePath, prod: urlHealthStatePath, rel: filepath.Join("saas", "hub-url-health.json")},
 	{ptr: &alertAcksPath, prod: alertAcksPath, rel: filepath.Join("saas", "hub-alert-acks.json")},
 	{ptr: &revokedSessionsPath, prod: revokedSessionsPath, rel: filepath.Join("saas", "hub-revoked-sessions.json")},
 	{ptr: &hubMarketplaceDir, prod: hubMarketplaceDir, rel: "marketplace"},
