@@ -1,0 +1,1 @@
+- After a restart the Activity monitor keeps showing each row's status while its facts are within their freshness limits, instead of blanking every restored row until the first repository scan; the rows past their limits are re-read ahead of that scan, in Review, in the merge queue and waiting for a person first. ([#28006](https://github.com/hivecommons/hive/issues/28006))

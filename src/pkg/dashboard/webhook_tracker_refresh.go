@@ -433,6 +433,29 @@ func (s *Server) applyWebhookItemSnapshots(snaps []github.WebhookItemSnapshot) i
 	s.rememberWebhookPatchesLocked(snaps, time.Now())
 	next := *cur
 	next.Repos = append([]FrontendRepo(nil), cur.Repos...)
+	// The reads' own times ride the snapshot (StatusPayload.ItemFetchedAt),
+	// so a fact keeps its true age even after the remembered patches pass
+	// their replay window (hivecommons/hive#28006). The published map is
+	// never mutated: a read that adds or updates an entry copies it first.
+	fetched, cloned := cur.ItemFetchedAt, false
+	for _, snap := range snaps {
+		if snap.Number <= 0 || snap.Repo == "" || snap.FetchedAt.IsZero() {
+			continue
+		}
+		key := github.ItemPatchKey(snap.Repo, snap.Number, snap.IsPR)
+		if at, ok := fetched[key]; ok && !snap.FetchedAt.Before(at) {
+			continue
+		}
+		if !cloned {
+			fetched = make(map[string]time.Time, len(cur.ItemFetchedAt)+len(snaps))
+			for k, v := range cur.ItemFetchedAt {
+				fetched[k] = v
+			}
+			cloned = true
+		}
+		fetched[key] = snap.FetchedAt
+	}
+	next.ItemFetchedAt = fetched
 	changed := 0
 	for i := range next.Repos {
 		repo := &next.Repos[i]

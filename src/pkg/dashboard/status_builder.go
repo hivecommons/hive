@@ -547,7 +547,26 @@ func BuildFrontendStatus(
 		Providers:             buildProviderStatus(agents, cfg),
 	}
 	payload.ListedAt = statusListedAt(actionable)
+	payload.ItemFetchedAt = statusItemFetchedAt(actionable)
 	return payload
+}
+
+// statusItemFetchedAt is StatusPayload.ItemFetchedAt for a snapshot built
+// from actionable: when each listed item's own copy was last read from
+// GitHub (a webhook re-read newer than the enumeration), keyed by
+// github.ItemPatchKey. Nil without one. The restored board keeps each
+// fact's true age from it (hivecommons/hive#28006).
+func statusItemFetchedAt(actionable *github.ActionableResult) map[string]time.Time {
+	if actionable == nil || len(actionable.ItemPatches) == 0 {
+		return nil
+	}
+	out := make(map[string]time.Time, len(actionable.ItemPatches))
+	for key, meta := range actionable.ItemPatches {
+		if !meta.FetchedAt.IsZero() {
+			out[key] = meta.FetchedAt
+		}
+	}
+	return out
 }
 
 // buildProviderStatus is the ADR-0024 per-provider auth/availability roll-up

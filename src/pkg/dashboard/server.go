@@ -300,6 +300,10 @@ type Server struct {
 	// governor built from an older enumeration (webhook_tracker_refresh.go).
 	// Guarded by statusMu.
 	webhookPatches map[string]webhookPatchEntry
+	// restoreRereads schedules the post-restart re-reads of the rows the
+	// restored board shows past their freshness limit
+	// (stage_tracker_restore_reread.go); zero value is ready to use.
+	restoreRereads stageTrackerRestoreRereads
 	// closedSweep is the tracker's closed-item backstop
 	// (stage_tracker_closed_sweep.go).
 	closedSweep closedSweepState
@@ -971,6 +975,12 @@ type StatusPayload struct {
 	// (ActionableResult.GeneratedAt); zero when unknown. Not served: the
 	// fleet card asks it whether a listing is older than a PR's evidence.
 	ListedAt time.Time `json:"-"`
+	// ItemFetchedAt is when each listed item's own copy was last read from
+	// GitHub (ActionableResult.ItemPatches: a webhook re-read newer than
+	// the enumeration), keyed by github.ItemPatchKey. Not served: the
+	// freshness layer reads it so a fact keeps its true age across a
+	// restart (hivecommons/hive#28006). Read-only once published.
+	ItemFetchedAt map[string]time.Time `json:"-"`
 	// StatusSeq is a monotonic publish sequence (#4348): the frontend drops
 	// any status payload whose seq is older than the last one it rendered,
 	// so a stale in-flight poll/SSE response can never repaint over a newer

@@ -412,9 +412,10 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 		conflicts[i], held[i] = rules, simple.Marker == simpleMarkerHold
 	}
-	// A row built from a fact past its named maximum age, or restored from
-	// disk and not yet verified, is marked not current before anything
-	// downstream reads its ask (hivecommons/hive#27710).
+	// A row built from a fact past its named maximum age is marked not
+	// current before anything downstream reads its ask
+	// (hivecommons/hive#27710); a restored row is judged by the same limits
+	// on its facts' true ages (hivecommons/hive#28006).
 	for i, rules := range stageTrackerApplyFreshness(resp) {
 		conflicts[i] = append(conflicts[i], rules...)
 	}
@@ -462,6 +463,10 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	stageTrackerAlignWaiting(resp)
 	stageTrackerCountBeyondDecisions(resp)
 	stageTrackerSayRestart(resp)
+	// The rows the restored board shows past their freshness limit are
+	// handed to the re-read scheduler here, where their unread marks are
+	// fresh (stage_tracker_restore_reread.go).
+	s.stageTrackerScheduleRestoreRereads(resp)
 	if s != nil && s.deps != nil && s.deps.Logger != nil {
 		unread := 0
 		if resp.Restart != nil {

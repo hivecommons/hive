@@ -28,10 +28,16 @@ import (
 // reads "<Stage> · checking" and the row offers no buttons or decision because
 // the question could rely on information that is no longer true.
 //
-// After a restart no row of the snapshot restored from disk is current until
-// this process has read it, and none offers anything. That is one fact about
-// the board, so it is said once (StageTrackerResponse.Restart) and not as a
-// "checking" word on every row (hivecommons/hive#27873).
+// After a restart a fact keeps its true age (hivecommons/hive#28006): the
+// board this process restores from disk carries when each fact was read —
+// the listing's own time, a webhook re-read's time in the snapshot's
+// ItemPatches, the head readings' own observation times — and the same named
+// limits decide whether a restored row is current, not the restart itself.
+// A restored row within its limits shows its status; one past its limit
+// reads as not read since the restart (StageTrackerResponse.Restart says so
+// once, hivecommons/hive#27873) and is re-read ahead of the first full
+// enumeration (stage_tracker_restore_reread.go), the rows in Review, in the
+// merge queue and waiting for a person first.
 //
 // The same layer drops a listed pull request a fresher record already
 // terminalled: the merged ledger is durable, so a pull request merged after
@@ -104,7 +110,8 @@ func stageTrackerListingFloor(loop EvalLoopStatus, now time.Time) time.Duration 
 type StageTrackerRestart struct {
 	// At is when this process restored the snapshot.
 	At time.Time `json:"at"`
-	// Unread is how many rows it has not read again yet.
+	// Unread is how many rows the restored board shows past their freshness
+	// limit; each is being read again ahead of the first enumeration.
 	Unread int `json:"unread"`
 }
 
@@ -122,6 +129,10 @@ type trackerFreshness struct {
 	restoredAt time.Time
 	// patchedAt is when a webhook re-read last patched one item, keyed by
 	// github.ItemPatchKey; a row with a patch was read from GitHub then.
+	// It merges this process's own re-reads with the snapshot's recorded
+	// per-item read times (StatusPayload.ItemFetchedAt), so a row the
+	// previous process re-read just before a restart keeps that read's age
+	// in the board this process restores from disk.
 	patchedAt map[string]time.Time
 	// limits are the named maximum ages per fact kind
 	// (dashboard.stage_tracker.freshness); a zero limit never marks that
@@ -138,7 +149,8 @@ type trackerFreshnessLimits struct {
 }
 
 // stageTrackerFreshnessOf reads the freshness context of one build: the
-// snapshot's own timestamps plus the webhook re-reads this process applied.
+// snapshot's own timestamps plus the webhook re-reads this process applied
+// and the per-item read times the snapshot itself records.
 func (s *Server) stageTrackerFreshnessOf(status *StatusPayload, now time.Time) trackerFreshness {
 	var cfg *config.Config
 	if s != nil && s.deps != nil {
@@ -152,6 +164,14 @@ func (s *Server) stageTrackerFreshnessOf(status *StatusPayload, now time.Time) t
 				f.restoredAt = at
 			}
 		}
+		// The snapshot's own per-item read times: a webhook re-read the
+		// previous process applied is recorded next to the listing it
+		// patched (ActionableResult.ItemPatches), so the restored board
+		// keeps the age of that read instead of the enumeration's
+		// (hivecommons/hive#28006).
+		for key, at := range status.ItemFetchedAt {
+			f.patchedAt[key] = at
+		}
 	}
 	if s != nil {
 		if s.deps != nil && s.deps.EvalLoop != nil {
@@ -159,7 +179,9 @@ func (s *Server) stageTrackerFreshnessOf(status *StatusPayload, now time.Time) t
 		}
 		s.statusMu.RLock()
 		for key, entry := range s.webhookPatches {
-			f.patchedAt[key] = entry.appliedAt
+			if cur, ok := f.patchedAt[key]; !ok || entry.appliedAt.After(cur) {
+				f.patchedAt[key] = entry.appliedAt
+			}
 		}
 		s.statusMu.RUnlock()
 	}
@@ -194,24 +216,6 @@ func (f trackerFreshness) observedAt(repo string, number int, isPR bool) time.Ti
 		return f.patchedAt[key]
 	}
 	return f.listedAt
-}
-
-// verifiedAfter reports whether one of the row's own facts was observed
-// after at: a webhook re-read of the item, a CI / review / code reading on
-// the head, or a live holder this process has seen.
-func (f trackerFreshness) verifiedAfter(it StageTrackerItem, at time.Time) bool {
-	if at.IsZero() {
-		return false
-	}
-	if observed := f.observedAt(it.Repo, it.Number, it.Kind == "pr"); observed.After(at) {
-		return true
-	}
-	for _, a := range []*StageTrackerActivity{it.CIActivity, it.ReviewActivity, it.CodeActivity} {
-		if a != nil && a.ObservedAt != nil && a.ObservedAt.After(at) {
-			return true
-		}
-	}
-	return it.LiveHolder != nil
 }
 
 // reliedOnFacts is the kinds of fact the row's outcome relies on that can
@@ -315,18 +319,12 @@ func (f trackerFreshness) staleFact(it StageTrackerItem) (string, time.Time) {
 }
 
 // checkingKind is the fact that leaves a row not current: the first
-// relied-on fact past its limit, or the restored snapshot's open state when
-// the row is one this process restored from disk and has not verified since.
+// relied-on fact past its limit. A row of the snapshot restored after a
+// restart is judged the same way — its facts keep the age of the read the
+// restored board carries, and the restart itself marks nothing
+// (hivecommons/hive#28006).
 func (f trackerFreshness) checkingKind(it StageTrackerItem) (string, time.Time) {
-	if kind, at := f.staleFact(it); kind != "" {
-		return kind, at
-	}
-	if !f.restoredAt.IsZero() && !f.verifiedAfter(it, f.restoredAt) {
-		// The post-restart window: the snapshot is a previous process's
-		// read, served until the first enumeration replaces it.
-		return freshnessKindOpen, f.observedAt(it.Repo, it.Number, it.Kind == "pr")
-	}
-	return "", time.Time{}
+	return f.staleFact(it)
 }
 
 // stageTrackerMarkChecking sets the chevron to "<Stage> · checking" and
@@ -347,12 +345,11 @@ func stageTrackerMarkChecking(it *StageTrackerItem) bool {
 }
 
 // stageTrackerApplyFreshness marks the rows whose relied-on facts are past
-// their named maximum age, or that the restored post-restart snapshot lists
-// without this process having verified them, and returns, per item index,
-// the rules they broke. It runs after the rows are resolved and before the
-// one rule has its final word, so nothing downstream offers a decision on a
-// not-current row. In the restored window a row not read yet broke no rule:
-// the restart is why, and resp.Restart says so.
+// their named maximum age and returns, per item index, the rules they broke.
+// It runs after the rows are resolved and before the one rule has its final
+// word, so nothing downstream offers a decision on a not-current row. In the
+// restored window a row past its limit broke no rule: the restart is why,
+// and resp.Restart says so.
 func stageTrackerApplyFreshness(resp *StageTrackerResponse) map[int][]string {
 	f := resp.freshness
 	if f.now.IsZero() {
@@ -379,10 +376,12 @@ func stageTrackerApplyFreshness(resp *StageTrackerResponse) map[int][]string {
 	return broke
 }
 
-// stageTrackerSayRestart turns the "checking" word of the rows still unread
-// after a restart into the one notice (resp.Restart). It runs last: until then
-// Checking keeps every pass from offering a decision on them, and they still
-// offer none.
+// stageTrackerSayRestart turns the "checking" word of the rows the restored
+// board shows past their freshness limit into the one notice (resp.Restart):
+// the row reads as it was before the restart while this process re-reads it
+// (stage_tracker_restore_reread.go) instead of waiting for the first
+// enumeration. It runs last: until then Checking keeps every pass from
+// offering a decision on them, and they still offer none.
 func stageTrackerSayRestart(resp *StageTrackerResponse) {
 	if resp.freshness.restoredAt.IsZero() {
 		return

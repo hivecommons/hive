@@ -138,33 +138,34 @@ func TestFreshnessRulesAreCounted(t *testing.T) {
 	}
 }
 
-// TestRestoredRowsReadCheckingUntilVerified: after a restart the snapshot
-// restored from disk is served until the first enumeration; its rows read
-// "checking" until one of their own facts was observed after the restore,
-// and a listing the restore window itself outdates reads checking whatever
-// verified it — save a webhook re-read of the item, which re-read the open
-// state itself.
-func TestRestoredRowsReadCheckingUntilVerified(t *testing.T) {
+// TestRestoredRowsKeepTheirTrueAge: after a restart the snapshot restored
+// from disk is served until the first enumeration, and a restored row is
+// current exactly when its facts are within their named limits — the
+// restart itself marks nothing (hivecommons/hive#28006). A row of a listing
+// past its limit reads checking, and the re-read the snapshot records for
+// an item keeps that read's age.
+func TestRestoredRowsKeepTheirTrueAge(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	restored := now.Add(-3 * time.Minute)
 	// The previous process enumerated five minutes before it went down, so
-	// the listing itself is within its limit: only the restore makes the
-	// rows unverified.
+	// the listing itself is within its limit: the restored rows stay
+	// current, whatever this process has seen.
 	snapshotAt := now.Add(-5 * time.Minute)
 	rows := []StageTrackerItem{
-		// Nothing this process has seen: checking.
-		freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, func(it *StageTrackerItem) { it.Number = 1 }),
-		// A CI reading observed after the restore: verified.
+		// Nothing this process has seen: still current, and it keeps its
+		// ask.
+		freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed, NeedsDecision: true}, func(it *StageTrackerItem) { it.Number = 1 }),
+		// A CI reading past its own limit: checking, restored or not.
 		freshnessRow(trackerNumberReviewPending, StageTrackerSimple{Stage: simpleStageCI, Fact: "2/3"}, func(it *StageTrackerItem) {
 			it.Number = 2
-			it.CIActivity = freshnessActivity("running", now.Add(-time.Minute))
+			it.CIActivity = freshnessActivity("running", now.Add(-11*time.Minute))
 		}),
-		// A live holder this process has seen: verified.
+		// A live holder this process has seen: current, as any row is.
 		freshnessRow(trackerNumberFixing, StageTrackerSimple{Stage: simpleStagePR}, func(it *StageTrackerItem) {
 			it.Number = 3
 			it.LiveHolder = &StageTrackerLiveHolder{Login: "sam"}
 		}),
-		// A webhook re-read after the restore: verified.
+		// A row the snapshot records a newer re-read for: current.
 		freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, func(it *StageTrackerItem) { it.Number = 4 }),
 	}
 	f := freshnessAt(now, snapshotAt)
@@ -172,17 +173,20 @@ func TestRestoredRowsReadCheckingUntilVerified(t *testing.T) {
 	f.patchedAt[github.ItemPatchKey("acme/api", 4, true)] = now.Add(-time.Minute)
 	resp := &StageTrackerResponse{Items: rows, freshness: f}
 	stageTrackerApplyFreshness(resp)
-	want := []bool{true, false, false, false}
+	want := []bool{false, true, false, false}
 	for i, w := range want {
 		if resp.Items[i].Simple.Checking != w {
 			t.Fatalf("row %d checking = %v, want %v: %+v", i, resp.Items[i].Simple.Checking, w, *resp.Items[i].Simple)
 		}
 	}
-	// A listing past its own limit reads checking even on a verified row
-	// whose open state nothing re-read: the CI reading verifies the head,
-	// not the item's own state, so the listing is the stale fact. A webhook
-	// re-read of the item re-reads that state, so the row it patched stays
-	// current on the same listing.
+	if !resp.Items[0].Simple.NeedsDecision {
+		t.Fatalf("a restored row within its limits lost its ask: %+v", *resp.Items[0].Simple)
+	}
+	// A listing past its own limit reads checking even on a row whose head
+	// was read after it: the CI reading verifies the head, not the item's
+	// own state, so the listing is the stale fact. A re-read of the item
+	// recorded beside the listing re-read that state, so the row it patched
+	// stays current on the same listing.
 	old := freshnessAt(now, now.Add(-40*time.Minute))
 	old.restoredAt = restored
 	old.patchedAt[github.ItemPatchKey("acme/api", 4, true)] = now.Add(-time.Minute)
@@ -192,24 +196,36 @@ func TestRestoredRowsReadCheckingUntilVerified(t *testing.T) {
 		t.Fatalf("a row verified by a head reading on a listing past its limit does not read checking: %+v", *resp.Items[0].Simple)
 	}
 	if resp.Items[1].Simple.Checking {
-		t.Fatalf("a row a webhook re-read patched after the listing reads checking: %+v", *resp.Items[1].Simple)
+		t.Fatalf("a row a re-read patched after the listing reads checking: %+v", *resp.Items[1].Simple)
 	}
 }
 
 // TestRestoredWindowIsReadFromTheSnapshot: the freshness context reads the
-// restore marker and the listing time off the status payload.
+// restore marker, the listing time and the per-item read times the snapshot
+// records off the status payload.
 func TestRestoredWindowIsReadFromTheSnapshot(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	s := newTestServer()
 	status := minimalPayload()
 	status.ListedAt = now.Add(-time.Hour)
 	status.RestartRefresh = &FrontendRestartRefresh{RestoredAt: now.Add(-2 * time.Minute).Format(time.RFC3339)}
+	status.ItemFetchedAt = map[string]time.Time{
+		github.ItemPatchKey("acme/api", 7, true): now.Add(-time.Minute),
+	}
 	f := s.stageTrackerFreshnessOf(status, now)
 	if !f.restoredAt.Equal(now.Add(-2 * time.Minute)) {
 		t.Fatalf("restoredAt = %v, want the parsed RestartRefresh time", f.restoredAt)
 	}
 	if !f.listedAt.Equal(now.Add(-time.Hour)) {
 		t.Fatalf("listedAt = %v, want the snapshot's ListedAt", f.listedAt)
+	}
+	if at := f.patchedAt[github.ItemPatchKey("acme/api", 7, true)]; !at.Equal(now.Add(-time.Minute)) {
+		t.Fatalf("patchedAt = %v, want the snapshot's recorded read time", at)
+	}
+	// The recorded read is the row's age, not the hour-old listing.
+	row := freshnessRow(trackerNumberClaimed, StageTrackerSimple{Stage: simpleStageClaimed}, nil)
+	if kind, _ := f.checkingKind(row); kind != "" {
+		t.Fatalf("a row re-read a minute before the restore is out of date by %q", kind)
 	}
 }
 
@@ -331,6 +347,9 @@ func TestFreshnessSurvivesTheBuild(t *testing.T) {
 		ActionableIssues: []any{github.Issue{Repo: "acme/console", Number: 5, Title: "Stale row", Author: "mina",
 			Labels: []string{"stage/020-claimed"}, CreatedAt: now.Add(-2 * time.Hour), UpdatedAt: now.Add(-time.Hour)}}}}
 	status.RestartRefresh = &FrontendRestartRefresh{RestoredAt: now.Add(-time.Minute).Format(time.RFC3339)}
+	// The restored listing is an hour old, past the open state's limit, so
+	// the row waits for a re-read whatever the restart itself says.
+	status.ListedAt = now.Add(-time.Hour)
 	s.UpdateStatus(status)
 	restored := s.buildStageTracker(s.status, store, now)
 	it := trackerItem(t, restored, "issue", 5)
