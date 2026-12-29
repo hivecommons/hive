@@ -54,6 +54,10 @@ const (
 	// AutoMergeReasonSentinelDecision: the PR wears the sentinel alert label
 	// and no person has decided on this head (auto_merge.decision_gate.sentinel).
 	AutoMergeReasonSentinelDecision = "sentinel-decision"
+	// AutoMergeReasonAdoptersDecision: the PR changes an ADOPTERS file and no
+	// person has decided on this head (auto_merge.decision_gate). Who is
+	// listed as an adopter is a person's to say, whoever the author is.
+	AutoMergeReasonAdoptersDecision = "adopters-file-decision"
 	// AutoMergeReasonHumanMergeRequired: the PR's title says breaking
 	// change (⚠️, or an auto_merge.human_merge_title_prefixes prefix) or it
 	// wears an auto_merge.human_merge_labels label; no lane and no merge
@@ -463,7 +467,7 @@ func HumanMergeReason(reason string) string {
 		return HumanMergeReasonTestsRemoved
 	case base == AutoMergeReasonHumanMergePath, base == AutoMergeReasonHumanMergePathEvidence,
 		base == AutoMergeReasonSensitivePathDecision, base == AutoMergeReasonSensitivePathEvidence,
-		base == AutoMergeReasonSentinelDecision:
+		base == AutoMergeReasonSentinelDecision, base == AutoMergeReasonAdoptersDecision:
 		return HumanMergeReasonManualMergePolicy
 	case base == AutoMergeReasonHumanMergeRequired:
 		return HumanMergeReasonBreakingChange
