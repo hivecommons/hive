@@ -259,9 +259,9 @@ func TestRelaySavedAutoUpdate(t *testing.T) {
 			Name: "acme", Hub: "wss://acme.example/contribute", RegistrationToken: "tok",
 			AutoUpdate: &on,
 			Relays: []Relay{
-				{Name: "on-relay", Backend: "claude", AutoUpdate: &on},
-				{Name: "off-relay", Backend: "claude", AutoUpdate: &off},
-				{Name: "unset-relay", Backend: "claude"},
+				{Name: "on-relay", Backend: "claude", Model: "claude-opus-4-6", AutoUpdate: &on},
+				{Name: "off-relay", Backend: "claude", Model: "claude-opus-4-6", AutoUpdate: &off},
+				{Name: "unset-relay", Backend: "claude", Model: "claude-opus-4-6"},
 			},
 		}},
 	}); err != nil {
@@ -299,8 +299,8 @@ func TestProjectProfileAutoUpdate(t *testing.T) {
 			Name: "acme", Hub: "wss://acme.example/contribute", RegistrationToken: "tok",
 			AutoUpdate: &off,
 			Relays: []Relay{
-				{Name: "on-relay", Backend: "claude", AutoUpdate: &on},
-				{Name: "unset-relay", Backend: "claude"},
+				{Name: "on-relay", Backend: "claude", Model: "claude-opus-4-6", AutoUpdate: &on},
+				{Name: "unset-relay", Backend: "claude", Model: "claude-opus-4-6"},
 			},
 		}},
 	}); err != nil {
@@ -374,6 +374,10 @@ func TestLaunchRelayContainerAutoUpdateRestartsOnNewImage(t *testing.T) {
 	relayImageLayers = func(context.Context, string) map[string]int64 { return nil }
 	t.Cleanup(func() { relayImageLayers = prevLayers })
 	instance := h.store.InstanceStore("acme-relay")
+	// The status is there before the launch projects the instance directory.
+	if err := os.MkdirAll(instance.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	writeInstanceStatus := func(pid int) {
 		status := fmt.Sprintf(`{"pid":%d,"started_at":%q,"drain":true,"current_task":null,"tasks":[]}`, pid, imageUpdateTestRun)
 		if err := os.WriteFile(filepath.Join(instance.dir, "relay-status.json"), []byte(status), 0o600); err != nil {
@@ -420,7 +424,11 @@ func TestLaunchRelayContainerAutoUpdateRestartsOnNewImage(t *testing.T) {
 			first := logsFollowed == 1
 			mu.Unlock()
 			if first {
-				<-containersStopped
+				select {
+				case <-containersStopped:
+				case <-time.After(30 * time.Second):
+					t.Error("the watcher never stopped the container")
+				}
 			}
 			return nil
 		}
@@ -432,7 +440,7 @@ func TestLaunchRelayContainerAutoUpdateRestartsOnNewImage(t *testing.T) {
 	}
 	log := h.stderr.String()
 	for _, want := range []string{
-		"Auto-update: hive-contributor",
+		"Auto-update: " + ContributorImageRef() + " is checked every",
 		"a newer contributor image is ready",
 		"stopping the container",
 		"Auto-update: restarting this relay on the new contributor image",

@@ -1781,9 +1781,10 @@ func (p *relayLaunchPlan) attempt(ctx context.Context, signalled <-chan struct{}
 	// the relay on a newer one once it holds nothing, as the Justfile's
 	// contribute-hive recipe does through bin/relay-image-update.sh.
 	if update := p.newRelayImageUpdater(containerName); update != nil {
-		timers = append(timers, p.startRelayImageUpdateWatch(update))
+		// Logged before the watcher starts: it writes to the same stderr.
 		fmt.Fprintf(p.stderr, "Auto-update: %s is checked every %ds; on a newer image the relay finishes its task, then restarts on it (#26601)\n",
 			p.image, relayAutoUpdateInterval(p.env.value(relayAutoUpdateIntervalEnv)))
+		timers = append(timers, p.startRelayImageUpdateWatch(update))
 	}
 	if stage.ompSync && relayFileExists(filepath.Join(st.cliStage, ".omp", "agent", "agent.db")) {
 		if seconds := relayPositiveEnvSeconds(p.env.value("HIVE_OMP_CREDENTIAL_SYNC_SECONDS"), 300); seconds > 0 {
