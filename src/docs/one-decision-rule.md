@@ -41,8 +41,9 @@ A review that ends on a question for the owner (a policy call the author
 cannot answer: the reviewer's decision question) is the choice case on a pull
 request. The row's reason is the question itself, with logins written without
 an at sign. It is never turned into a change request, and "Let hive decide"
-never relays it to the author. The dialog does not yet draw the question as a
-choice with its options (hivecommons/hive#27736).
+never relays it to the author. The dialog shows the question with its options
+and offers "Answer the question"; an answer is marked as recommended only
+when the question itself names one (hivecommons/hive#27736).
 
 A pull request asks only when nothing mechanical is left on it, with these
 exceptions, all deliberate:
@@ -149,6 +150,10 @@ decide":
 - a security finding is held for private reporting that the hive cannot file;
 - something only a person can physically do: a secret, a certificate, a real
   call, a submission to an outside service that forbids automation.
+
+"I will do it" in the dialog of such a step puts the item in this state too:
+the row reads "Waiting for you: you said you will do this" until another
+decision, a new head or a new stage.
 
 "Let hive decide" does not send an issue round. Where the policy would only
 take the decision it took before, and the issue came back without a pull
