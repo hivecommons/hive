@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -23,8 +24,8 @@ func directionStore(t *testing.T) *review.HumanChangeRequests {
 // resolved, and the worker's "nothing to change" put needs-human on a clean,
 // approved pull request. Only something concrete makes that report a question.
 func TestNothingToChangeAsksOnlyWhereSomethingStillBlocks(t *testing.T) {
-	direction := func(delegated bool) review.HumanChangeRequest {
-		return review.HumanChangeRequest{Repo: "myorg/repo1", Number: 7, HeadSHA: parkedHead, Source: review.HumanChangeRequestSourceDecision, SourceID: 1,
+	direction := func(delegated bool) *review.HumanChangeRequest {
+		return &review.HumanChangeRequest{Repo: "myorg/repo1", Number: 7, HeadSHA: parkedHead, Source: review.HumanChangeRequestSourceDecision, SourceID: 1,
 			Actor: "maintainer", Body: "make CI green without widening scope", RecordedAt: time.Now().Add(-time.Hour), Delegated: delegated}
 	}
 	for _, tc := range []struct {
@@ -36,11 +37,11 @@ func TestNothingToChangeAsksOnlyWhereSomethingStillBlocks(t *testing.T) {
 		{name: "clean and approved, queued for an older conflict"},
 		{name: "clean, the review has not read this head", edit: func(it *StageTrackerItem, _ *ghpkg.PullRequest) { it.ReviewActivity = nil }},
 		{name: "clean, its checks still run", edit: func(_ *StageTrackerItem, pr *ghpkg.PullRequest) { pr.CIStatus, pr.CIChecksRunning = "pending", true }},
-		{name: "clean, under the hive's own direction", direction: new(direction(true)),
+		{name: "clean, under the hive's own direction", direction: direction(true),
 			edit: func(it *StageTrackerItem, _ *ghpkg.PullRequest) {
 				it.Reason, it.ReasonHead = stagelabels.LaneReasonHumanChangesRequested, it.Head
 			}},
-		{name: "a person's direction stands on the head", direction: new(direction(false)), asks: true},
+		{name: "a person's direction stands on the head", direction: direction(false), asks: true},
 		{name: "it conflicts", edit: func(_ *StageTrackerItem, pr *ghpkg.PullRequest) { pr.MergeableState = "dirty" }, asks: true},
 		{name: "a check is red", edit: func(_ *StageTrackerItem, pr *ghpkg.PullRequest) {
 			pr.CIStatus, pr.FailingChecks = "failure", []string{"unit"}
@@ -127,5 +128,56 @@ func TestATrustedAuthorWithNoLaneNoteYetIsNoOutsider(t *testing.T) {
 	s.deps.MergeLaneTrustsAuthor = nil
 	if it := row(560, "sam"); it.laneTakesAuthor {
 		t.Fatal("with no rule wired only a lane's note on the head counts")
+	}
+}
+
+// hivecommons/hive#28026 on 2026-12-29: parked for "5 worker turns ended here
+// without a new commit" on a head that merged cleanly. The turns were hand-outs
+// for a conflict an older head had, dropped again because it was gone.
+func TestSpentTurnsAskOnlyWhereSomethingStillBlocks(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		pr    ghpkg.PullRequest
+		edit  func(*StageTrackerItem)
+		parks bool
+	}{
+		{name: "the conflict is resolved", pr: ghpkg.PullRequest{CIStatus: "success", MergeableState: "clean"}},
+		{name: "the conflict is resolved and CI runs", pr: ghpkg.PullRequest{CIStatus: "pending", CIChecksRunning: true, MergeableState: "blocked"}},
+		{name: "it still conflicts", pr: ghpkg.PullRequest{CIStatus: "success", MergeableState: "dirty"}, parks: true},
+		{name: "a check is red", pr: ghpkg.PullRequest{CIStatus: "failure", FailingChecks: []string{"unit"}, MergeableState: "clean"}, parks: true},
+		{name: "the review asks for changes", pr: ghpkg.PullRequest{CIStatus: "success", MergeableState: "clean"}, parks: true,
+			edit: func(it *StageTrackerItem) {
+				it.ReviewActivity = &StageTrackerActivity{Head: it.Head, State: reviewStateChangesRequested}
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			directionStore(t)
+			fake := &stallFallbackGH{}
+			s := stallFallbackServer(t, fake)
+			simpleMode(s, true)
+			s.stageStore = stagelabels.NewStore("", nil)
+			it := StageTrackerItem{Kind: "pr", Repo: "myorg/repo1", Number: 7, Head: parkedHead, BaseRef: "main",
+				Stage: stagelabels.ReturnedToContributor.Number(), Reason: stagelabels.LaneReasonConflicting}
+			if tc.edit != nil {
+				tc.edit(&it)
+			}
+			tc.pr.Repo, tc.pr.Number, tc.pr.HeadSHA = it.Repo, it.Number, it.Head
+			setListedPR(s, tc.pr)
+			key := stagelabels.Key(it.Repo, it.Number)
+			s.stageStore.ObserveHead(key, it.Head, stagelabels.ReturnedToContributor, it.Reason)
+			s.stageStore.SetReworkRequeue(key, stagelabels.ReworkRequeue{Head: it.Head, Count: config.SimpleWorkflowMaxUnmovedTurns, At: time.Now(), PushChecked: true})
+
+			if v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()); v.admitted || (v.withheldReason == completionVerdictNeedsDecision) != tc.parks {
+				t.Fatalf("verdict = %+v, want a question = %v", v, tc.parks)
+			}
+			s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, time.Now())
+			if got := fake.record(); (len(got) > 0) != tc.parks {
+				t.Fatalf("forge writes = %v, want a park = %v", got, tc.parks)
+			}
+			// A later defect on the same head gets its own turns.
+			if rec, _ := s.stageStore.Get(key); !tc.parks && rec.ReworkRequeue.Count != 0 {
+				t.Fatalf("spent turns = %d, want them cleared", rec.ReworkRequeue.Count)
+			}
+		})
 	}
 }

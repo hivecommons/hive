@@ -1,1 +1,1 @@
-- The Activity monitor no longer asks about a trusted author's pull request that only waits for its merge slot, and a worker's "nothing to change" on a clean pull request sends it on to review or the merge queue instead of parking it with `needs-human` (hivecommons/hive#28236).
+- The Activity monitor no longer asks about a trusted author's pull request that only waits for its merge slot, and a worker's "nothing to change", or spent worker turns, on a clean pull request sends it on to review or the merge queue instead of parking it with `needs-human` (hivecommons/hive#28236).

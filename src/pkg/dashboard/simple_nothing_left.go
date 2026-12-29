@@ -2,17 +2,20 @@ package dashboard
 
 import (
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// A worker's "nothing to change" is a question only while something concrete
-// still blocks the pull request. On a head that merges cleanly, with no red
+// A worker's "nothing to change", or worker turns that ended without a commit,
+// is a question only while something concrete still blocks the pull request. On a head that merges cleanly, with no red
 // check and no change request, it is the answer: the fix is done, and the pull
 // request goes on to review or the merge queue (hivecommons/hive#28236).
 
 // simpleNothingLeftToFix reports that a worker found nothing to change on the
-// row's current head and that the hive's own listing agrees. The stage reason
+// row's current head, or that the turns on it are spent without a commit, and
+// that the hive's own listing shows nothing to push for. The stage reason
 // the row was queued for can predate the head, so a recorded conflict does not
 // count here, nor a recorded red check once the listing has a newer CI result.
 // A head the hive has not listed says nothing.
@@ -21,7 +24,7 @@ func (s *Server) simpleNothingLeftToFix(it StageTrackerItem, claims *clankerLane
 		return false
 	}
 	rec, ok := s.standingNoWork(claims, it.Repo, it.Number, it.Head)
-	if !ok || rec.Outcome != clankerLaneOutcomeNoWorkNeeded {
+	if ok && rec.Outcome != clankerLaneOutcomeNoWorkNeeded || !ok && !s.simpleHeadTurnsSpent(it) {
 		return false
 	}
 	repo := s.canonicalLaneRepo(it.Repo)
@@ -61,18 +64,29 @@ func (s *Server) standingDirection(it StageTrackerItem) (review.HumanChangeReque
 	return req, ok && !req.IsApproval()
 }
 
-// simpleCloseAnsweredDirection takes back the direction the hive gave itself
-// ("make CI green") once a worker found nothing left to do on that head. While
-// it stands the lanes read it as a change request, so the pull request would
-// wait for a push nobody owes. A person's own instruction is never taken back.
-func (s *Server) simpleCloseAnsweredDirection(it StageTrackerItem, claims *clankerLaneClaimStore) {
+// simpleSettleNothingLeft puts away, on a head with nothing left to fix, what
+// would keep the pull request waiting for a push nobody owes:
+//
+//   - The direction the hive gave itself ("make CI green"). While it stands the
+//     lanes read it as a change request. A person's own instruction is never
+//     taken back, and nothing is while a security flag stands.
+//   - The count of spent turns. They were spent on something the head no longer
+//     has, so a later conflict or red check starts at zero.
+func (s *Server) simpleSettleNothingLeft(it StageTrackerItem, claims *clankerLaneClaimStore, store *stagelabels.Store, now time.Time) {
+	if stageTrackerSentinelHeld(it) || !s.simpleNothingLeftToFix(it, claims) || !s.simpleReworkUnheld(it, now) {
+		return
+	}
+	if s.simpleHeadTurnsSpent(it) {
+		store.SetReworkRequeue(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number), stagelabels.ReworkRequeue{})
+		s.logger.Info("simple workflow: spent turns cleared, the head has nothing left to fix", "repo", it.Repo, "number", it.Number, "head", it.Head)
+	}
 	req, stands := s.standingDirection(it)
-	if !stands || !req.Delegated || !s.simpleNothingLeftToFix(it, claims) {
+	if !stands || !req.Delegated {
 		return
 	}
 	if err := repoItemDecisionChangeRequests().Forget(req.Repo, req.Number, req.Source, req.SourceID); err != nil {
 		s.logger.Warn("simple workflow: the hive's own answered direction was not closed", "repo", it.Repo, "number", it.Number, "error", err)
 		return
 	}
-	s.logger.Info("simple workflow: the hive's own direction closed, a worker found nothing left to change", "repo", it.Repo, "number", it.Number, "head", it.Head)
+	s.logger.Info("simple workflow: the hive's own direction closed, nothing is left to change", "repo", it.Repo, "number", it.Number, "head", it.Head)
 }

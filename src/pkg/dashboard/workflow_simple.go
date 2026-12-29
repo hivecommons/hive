@@ -389,7 +389,7 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 	case "pr":
 		claims, repo := s.clankerLaneClaims(), s.canonicalLaneRepo(it.Repo)
 		rec, standing := s.simpleSettlePRFinding(it, labelled, now)
-		s.simpleCloseAnsweredDirection(it, claims)
+		s.simpleSettleNothingLeft(it, claims, store, now)
 		v := s.simpleReworkLaneVerdict(it, claims)
 		if v.parkedFix != "" {
 			// The row asks its own question already: its turns still count, and
