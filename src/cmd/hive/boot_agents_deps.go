@@ -30,7 +30,8 @@ type bootAgentsDeps struct {
 	// watchdog, the Copilot session refresh and the repeat-failure monitor
 	// (which only clears row state while the check is off). All are unconditional
 	// (see the comments at the call site for why each must not gate on App
-	// state at boot).
+	// state at boot), and each runs on a named, panic-attributed goroutine
+	// (#28086).
 	startAgentLoops func(ctx context.Context, mgr crux.Runtime)
 	// prepareRequestDirs creates the agent-facing request queues;
 	// startTokenAccessAudit folds the per-UID wrapper events into the audit
@@ -107,14 +108,19 @@ type requestRelays struct {
 	logger *slog.Logger
 }
 
-func defaultBootAgentsDeps() bootAgentsDeps {
+// defaultBootAgentsDeps takes the daemon's logger so the five crux loops
+// startAgentLoops starts are named and panic-attributed (#26055, extended
+// to every spawn path in #28086): a panic in any of them is logged with
+// the loop's name, panic value and stack before the process dies as it
+// always did.
+func defaultBootAgentsDeps(logger *slog.Logger) bootAgentsDeps {
 	return bootAgentsDeps{
 		startAgentLoops: func(ctx context.Context, mgr crux.Runtime) {
-			go mgr.StartAgentTokenRefresh(ctx)
-			go mgr.StartCredentialWatchdog(ctx)
-			go mgr.StartCopilotSessionRefresh(ctx)
-			go mgr.StartTranscriptActivityRefresh(ctx)
-			go mgr.StartRepeatFailureMonitor(ctx)
+			spawnBackgroundLoop(logger, "scoped-agent-token-refresh", func() { mgr.StartAgentTokenRefresh(ctx) })
+			spawnBackgroundLoop(logger, "credential-watchdog", func() { mgr.StartCredentialWatchdog(ctx) })
+			spawnBackgroundLoop(logger, "copilot-session-refresh", func() { mgr.StartCopilotSessionRefresh(ctx) })
+			spawnBackgroundLoop(logger, "transcript-activity-refresh", func() { mgr.StartTranscriptActivityRefresh(ctx) })
+			spawnBackgroundLoop(logger, "repeat-failure-monitor", func() { mgr.StartRepeatFailureMonitor(ctx) })
 		},
 		prepareRequestDirs: github.PrepareRequestDirs,
 		startTokenAccessAudit: func(ctx context.Context, logger *slog.Logger) {

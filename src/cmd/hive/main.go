@@ -2261,7 +2261,7 @@ func (b *boot) appBotUserIDResolver() func() int64 {
 // bootAgents constructs the agent manager and everything that hangs off it
 // before any agent launches: shutdown archive hook, resolvers, token and
 // credential loops, the agent-facing GitHub request relays, and mint.
-func (b *boot) bootAgents() { b.bootAgentsWith(defaultBootAgentsDeps()) }
+func (b *boot) bootAgents() { b.bootAgentsWith(defaultBootAgentsDeps(b.logger)) }
 
 // bootAgentsWith is bootAgents with its long-lived effects injected; see
 // bootAgentsDeps. The request relays are armed AFTER every setter on the
@@ -4227,7 +4227,7 @@ func (b *boot) bootDashboardAPI() {
 		default:
 		}
 	})
-	b.bootDashboardAPIWith(defaultBootDashboardAPIDeps())
+	b.bootDashboardAPIWith(defaultBootDashboardAPIDeps(b.logger))
 }
 
 // bootDashboardAPIWith is bootDashboardAPI with its long-lived effects

@@ -2,14 +2,21 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux/cruxtest"
+	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/hive/internal/testutil"
+	"github.com/hivecommons/hive/pkg/advisor"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/datajanitor"
+	"github.com/hivecommons/hive/pkg/jev"
 	"github.com/hivecommons/hive/pkg/knowledge"
 	"github.com/hivecommons/hive/pkg/knowledge/connector"
 	"github.com/hivecommons/hive/pkg/tokens"
@@ -148,4 +155,151 @@ func TestDefaultBootWatchersDepsStartConfigWatcherNamesLoop(t *testing.T) {
 
 	defaultBootWatchersDeps(logger).startConfigWatcher(ctx, w)
 	assertLoopStarted(t, sb.String(), "config-watcher")
+}
+
+// TestDefaultBootAgentsDepsStartAgentLoopsNamesLoops pins that the five
+// crux background loops startAgentLoops starts (the per-agent scoped-token
+// refresh, the credential watchdog, the Copilot session refresh, the
+// transcript activity refresh and the repeat-failure monitor) spawn through
+// the guard instead of bare `go` calls (#28086). The Recorder's Start*
+// methods block on ctx, so the loops stay parked until the test's cancel.
+func TestDefaultBootAgentsDepsStartAgentLoopsNamesLoops(t *testing.T) {
+	log := &bootLogSink{}
+	logger := slog.New(slog.NewTextHandler(log, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	defaultBootAgentsDeps(logger).startAgentLoops(ctx, cruxtest.NewRecorder())
+	for _, loop := range []string{
+		"scoped-agent-token-refresh",
+		"credential-watchdog",
+		"copilot-session-refresh",
+		"transcript-activity-refresh",
+		"repeat-failure-monitor",
+	} {
+		assertLoopStarted(t, log.String(), loop)
+	}
+}
+
+// TestDefaultBootHeartbeatDepsNamesLoops pins that both hub push loops spawn
+// through the guard (#28086). An empty hub URL makes each spoke loop return
+// at once, so nothing beats or pushes anywhere; the guard's start lines are
+// written synchronously by the spawner.
+func TestDefaultBootHeartbeatDepsNamesLoops(t *testing.T) {
+	log := &bootLogSink{}
+	logger := slog.New(slog.NewTextHandler(log, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	deps := defaultBootHeartbeatDeps()
+	// nil collectors are never called: spoke.StartHeartbeat and
+	// spoke.StartTaskStatusPush both return before their first collect when
+	// no hub URL is configured.
+	deps.startHeartbeat(ctx, "", nil, time.Minute, logger)
+	deps.startTaskStatusPush(ctx, "", nil, logger)
+	assertLoopStarted(t, log.String(), "hub-heartbeat")
+	assertLoopStarted(t, log.String(), "hub-task-status-push")
+}
+
+// TestDefaultBootDashboardAPIDepsNamesLoops pins that the install-discovery
+// and self-heal tick loops spawn through the guard (#28086). The tick bodies
+// are no-ops and ctx is cancelled at cleanup, so the loops park on the
+// ticker after their first (discovery only) immediate pass.
+func TestDefaultBootDashboardAPIDepsNamesLoops(t *testing.T) {
+	log := &bootLogSink{}
+	logger := slog.New(slog.NewTextHandler(log, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	deps := defaultBootDashboardAPIDeps(logger)
+	deps.startInstallDiscovery(ctx, func() {})
+	deps.startSelfHeal(ctx, func() {})
+	assertLoopStarted(t, log.String(), "github-app-install-discovery")
+	assertLoopStarted(t, log.String(), "github-app-self-heal")
+}
+
+// TestDefaultBootProxyDepsStartLocalLiteLLMNamesLoop pins that the local
+// LiteLLM supervisor spawns through the guard (#28086). The context is
+// already cancelled, so the supervisor returns before starting any process.
+func TestDefaultBootProxyDepsStartLocalLiteLLMNamesLoop(t *testing.T) {
+	log := &bootLogSink{}
+	logger := slog.New(slog.NewTextHandler(log, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	defaultBootProxyDeps().startLocalLiteLLM(ctx, logger)
+	assertLoopStarted(t, log.String(), "litellm-supervisor")
+}
+
+// occupyLoopbackPort holds 127.0.0.1:port open for the test's lifetime so a
+// server whose ListenAndServe would bind it fails fast instead of serving
+// for the rest of the test binary's life. A port someone else already holds
+// needs no occupier: the server's bind fails all the same.
+func occupyLoopbackPort(t *testing.T, port int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+}
+
+// TestDefaultBootProxyDepsStartProxyNamesLoops pins that the GitHub MITM
+// listener and the inference translator spawn through the guard (#28086).
+// Both fixed loopback ports are occupied, so each loop's bind fails at once
+// and it exits through its error log instead of serving.
+func TestDefaultBootProxyDepsStartProxyNamesLoops(t *testing.T) {
+	log := &bootLogSink{}
+	logger := slog.New(slog.NewTextHandler(log, nil))
+	p, err := proxy.NewGitHubProxyEphemeral(logger, "acme", []string{"widgets"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	occupyLoopbackPort(t, proxy.InferenceTranslatePort)
+	if addr := p.ListenAddr(); addr != "" {
+		if ln, err := net.Listen("tcp", addr); err == nil {
+			t.Cleanup(func() { _ = ln.Close() })
+		}
+	}
+
+	defaultBootProxyDeps().startProxy(p, logger)
+	assertLoopStarted(t, log.String(), "github-proxy")
+	assertLoopStarted(t, log.String(), "inference-translator")
+	// Both loops must run their bind to failure before the occupiers close,
+	// so the test never leaves a serving listener behind.
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		out := log.String()
+		return strings.Contains(out, "github proxy failed") &&
+			strings.Contains(out, "inference translation server failed")
+	}, "proxy loops must fail fast on the occupied ports")
+}
+
+// TestDefaultBootProxyDepsStartJevNamesLoop pins that the jev decision
+// endpoint spawns through the guard (#28086); the occupied port makes its
+// bind fail at once.
+func TestDefaultBootProxyDepsStartJevNamesLoop(t *testing.T) {
+	log := &bootLogSink{}
+	logger := slog.New(slog.NewTextHandler(log, nil))
+	occupyLoopbackPort(t, jev.DecidePort)
+
+	defaultBootProxyDeps().startJev(&jev.Server{Logger: logger}, logger)
+	assertLoopStarted(t, log.String(), "jev-decision-endpoint")
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		return strings.Contains(log.String(), "jev decision endpoint failed")
+	}, "jev loop must fail fast on the occupied port")
+}
+
+// TestDefaultBootProxyDepsStartAdvisorNamesLoop pins that the advisor advise
+// endpoint spawns through the guard (#28086); the occupied port makes its
+// bind fail at once.
+func TestDefaultBootProxyDepsStartAdvisorNamesLoop(t *testing.T) {
+	log := &bootLogSink{}
+	logger := slog.New(slog.NewTextHandler(log, nil))
+	occupyLoopbackPort(t, advisor.AdvisePort)
+
+	defaultBootProxyDeps().startAdvisor(&advisor.Server{Logger: logger}, logger)
+	assertLoopStarted(t, log.String(), "advisor-advise-endpoint")
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		return strings.Contains(log.String(), "advisor advise endpoint failed")
+	}, "advisor loop must fail fast on the occupied port")
 }
