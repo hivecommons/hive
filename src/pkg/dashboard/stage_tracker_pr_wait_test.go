@@ -68,9 +68,9 @@ func TestPRWaitHasAnOwnerAndADeadline(t *testing.T) {
 		{name: "a bot's red pull request (dibs#783): waits for the bot's next run, with a re-check time",
 			item: row(20*time.Minute, func(it *StageTrackerItem) { it.Author, it.AuthorKind = "github-actions[bot]", "" }), simple: waiting,
 			facts: facts(nil), state: prWaitOutside, owner: "github-actions[bot]", deadline: now.Add(40 * time.Minute)},
-		{name: "the bot's pull request is counted once the re-check time passed and nothing was done",
+		{name: "the bot's pull request restates its re-check time in the pass that reads it, so it never rests overdue",
 			item: row(3*time.Hour, func(it *StageTrackerItem) { it.Author, it.AuthorKind = "github-actions[bot]", "" }), simple: waiting,
-			facts: facts(nil), state: prWaitOutside, owner: "github-actions[bot]", deadline: now.Add(-2 * time.Hour), unowned: true},
+			facts: facts(nil), state: prWaitOutside, owner: "github-actions[bot]", deadline: now.Add(config.DefaultPRWaitRecheck)},
 		{name: "a contributor's fresh draft, relay online (#27271, #27301): waits for the relay, with the takeover clock",
 			item: row(30*time.Minute, func(it *StageTrackerItem) {
 				draft(it)
@@ -139,6 +139,16 @@ func TestPRWaitHasAnOwnerAndADeadline(t *testing.T) {
 		{name: "a step in flight (CI on a pushed head) is an outside wait with a re-check time",
 			item: row(10*time.Minute, nil), simple: waiting, facts: facts(func(f *prWaitFacts) { f.inFlight = stageTrackerAdoptHeldCI }),
 			state: prWaitOutside, owner: prWaitOwnerHive, deadline: now.Add(50 * time.Minute)},
+		{name: "a step in flight past its re-check time restates it, the way a withheld draft does",
+			item: row(4*time.Hour, nil), simple: waiting, facts: facts(func(f *prWaitFacts) { f.inFlight = stageTrackerAdoptHeldCI }),
+			state: prWaitOutside, owner: prWaitOwnerHive, deadline: now.Add(config.DefaultPRWaitRecheck)},
+		{name: "a contributor's pull request whose adoption the engine holds is stuck with the hold's reason, not a takeover time",
+			item: row(3*time.Hour, func(it *StageTrackerItem) {
+				it.Stage = stagelabels.ReturnedToContributor.Number()
+				it.Adoption = &StageTrackerAdoption{Author: "sam", Due: true, BlockedBy: stagelabels.AdoptBlockedAuthorMaintainer,
+					Policy: config.AdoptionMaintainerPolicyNever}
+			}), simple: waiting, facts: facts(nil),
+			state: prWaitStuck, owner: "sam"},
 		{name: "a pull request on offer that no worker took within the limit is counted",
 			item: row(2*time.Hour, nil), simple: waiting, facts: facts(func(f *prWaitFacts) { f.offered = true }),
 			state: prWaitOffered, owner: prWaitOwnerWorker, deadline: now.Add(-90 * time.Minute), unowned: true},
@@ -194,8 +204,13 @@ func TestPRWaitHasAnOwnerAndADeadline(t *testing.T) {
 			if until != nil && (got.Deadline == nil || !until.Equal(*got.Deadline)) {
 				t.Fatalf("the chevron's time %s is not the row's deadline %v", until, got.Deadline)
 			}
-			if got.Overdue && got.State != prWaitHold && until == nil {
-				t.Fatalf("an overdue row shows no time (%+v)", *got)
+			// A time already past is never shown as a promise
+			// (hivecommons/hive#27710): an overdue row says the step that
+			// is due instead, and a recheck wait restates its time in the
+			// pass that reads it. The one exception is the hive's own close
+			// of a replaced pull request, whose lateness the sweep owns.
+			if until != nil && !until.After(tc.facts.now) && !stageTrackerSupersededGracePending(tc.item) {
+				t.Fatalf("the chevron would show a time already past: %s (%+v)", until, *got)
 			}
 			// Every state but a hold, and the row in none, says what the hive
 			// does when the deadline passes; none of them names a person.
@@ -290,11 +305,12 @@ func TestPRWaitWordsForTheChevron(t *testing.T) {
 	}{
 		{"the hive's own draft resting", StageTrackerPRWait{State: prWaitOffered, Owner: prWaitOwnerWorker, For: prWaitWordsOwnDraftFor, Deadline: &at}, "worker takes it", true},
 		{"on offer", StageTrackerPRWait{State: prWaitOffered, Owner: prWaitOwnerWorker, For: "a worker to take it; it is on offer now", Deadline: &at}, "offered to a worker", false},
-		{"on offer and nobody took it", StageTrackerPRWait{State: prWaitOffered, Owner: prWaitOwnerWorker, Deadline: &at, Overdue: true}, "offered to a worker", true},
+		{"on offer and nobody took it: the offer runs, the miss is counted, no past time is shown", StageTrackerPRWait{State: prWaitOffered, Owner: prWaitOwnerWorker, Deadline: &at, Overdue: true}, "offered to a worker", false},
 		{"a contributor's relay, takeover clock running", StageTrackerPRWait{State: prWaitContributorOnline, Owner: "sam", Deadline: &at}, "hive takes it over from sam", true},
+		{"a contributor's takeover past its time: due, not overdue", StageTrackerPRWait{State: prWaitContributorOnline, Owner: "sam", Deadline: &at, Overdue: true}, "hive takes it over from sam", false},
 		{"a contributor with adoption off", StageTrackerPRWait{State: prWaitContributorOffline, Owner: "sam"}, "sam to push", false},
 		{"a bot's next run", StageTrackerPRWait{State: prWaitOutside, Owner: "dependabot[bot]", Deadline: &at}, "dependabot's next run", false},
-		{"a bot's next run that did not come", StageTrackerPRWait{State: prWaitOutside, Owner: "dependabot[bot]", Deadline: &at, Overdue: true}, "dependabot's next run", true},
+		{"a bot's next run whose recheck passed: the wait is restated, never a past time", StageTrackerPRWait{State: prWaitOutside, Owner: "dependabot[bot]", Deadline: &at, Overdue: true}, "dependabot's next run", false},
 		{"the hive re-runs CI after a worker's report", StageTrackerPRWait{State: prWaitOutside, Owner: prWaitOwnerHive, For: noChangeWaitRerun, Deadline: &at}, "hive re-runs its CI", false},
 		{"the re-run is going", StageTrackerPRWait{State: prWaitOutside, Owner: prWaitOwnerHive, For: noChangeWaitRunning, Deadline: &at}, "CI is running again", false},
 		{"replaced by a merged pull request", StageTrackerPRWait{State: prWaitOutside, Owner: prWaitOwnerHive, Deadline: &at, Then: "the hive closes it, unless someone replied on it"}, "hive closes it", true},
@@ -326,6 +342,8 @@ func TestWaitingRowSaysWhatHappensNextAndWhetherItMoves27710(t *testing.T) {
 		return it
 	}
 	clocked := StageTrackerPRWait{State: prWaitContributorOffline, Owner: "sam", Deadline: &soon}
+	overdueClock := StageTrackerPRWait{State: prWaitContributorOffline, Owner: "sam", Deadline: &pushed, Overdue: true}
+	overdueOffer := StageTrackerPRWait{State: prWaitOffered, Owner: prWaitOwnerWorker, For: "a worker to take it; it is on offer now", Deadline: &pushed, Overdue: true}
 	running := func(it *StageTrackerItem) { it.CIActivity = consistencyActivity("running") }
 	cases := []struct {
 		name         string
@@ -335,6 +353,8 @@ func TestWaitingRowSaysWhatHappensNextAndWhetherItMoves27710(t *testing.T) {
 		{"takeover clock", row(clocked, nil), "the hive takes it over in 10m if nothing is pushed", ""},
 		{"just pushed", row(clocked, func(it *StageTrackerItem) { it.Work.LastPushAt = &pushed }),
 			"the hive takes it over in 10m if nothing is pushed", "pushed 5m ago"},
+		{"takeover past its time: due, never resting overdue", row(overdueClock, nil), "the hive takes it over on its next sweep", ""},
+		{"on offer past the limit: the offer runs, the miss is counted", row(overdueOffer, nil), "it is on offer to workers now", ""},
 		{"a person's own, checks running",
 			row(StageTrackerPRWait{State: prWaitContributorOffline, Owner: "sam", Then: prWaitThenOwnAuthor}, running),
 			"the hive does not take it over", "checks are running on this head"},
@@ -429,6 +449,33 @@ func TestDraftRowShowsItsChecksAndSaysStuck27710(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#27710: a waiting contributor pull request whose adoption
+// the engine holds promises no takeover time — the row reads stuck with the
+// hold's reason, on the chevron and in the hover, and is not counted.
+func TestHeldAdoptionWaitReadsStuck27710(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	moved := now.Add(-3 * time.Hour)
+	it := StageTrackerItem{Kind: "pr", Repo: "acme/api", Number: 7, Head: "aaa", Stage: stagelabels.ReturnedToContributor.Number(),
+		Author: "sam", AuthorKind: authorKindClanker, UpdatedAt: &moved,
+		Adoption: &StageTrackerAdoption{Author: "sam", Due: true, BlockedBy: stagelabels.AdoptBlockedAuthorMaintainer,
+			Policy: config.AdoptionMaintainerPolicyNever},
+		Work: &StageTrackerWork{Idle: workIdleNobody, LastProgressAt: &moved}}
+	f := prWaitFacts{now: now, offerLimit: config.DefaultPRWaitOfferLimit, recheck: config.DefaultPRWaitRecheck,
+		clock: stageTrackerAdoptionClock{Enabled: true}}
+	w := stageTrackerPRWaitOf(it, StageTrackerSimple{Stage: simpleStagePR}, f)
+	const reason = "author maintains this repository (maintainer_policy=never)"
+	if w == nil || w.State != prWaitStuck || w.For != reason || w.Deadline != nil || w.unowned() {
+		t.Fatalf("pr_wait = %+v, want stuck with the hold's reason %q, no deadline, not counted", w, reason)
+	}
+	if words, until := w.words(); words != prWaitWordsStuck || until != nil {
+		t.Fatalf("words = %q %v, want stuck with no time", words, until)
+	}
+	it.PRWait = w
+	if got := stageTrackerWaitingFor(it, 0, now); !strings.Contains(got, reason) {
+		t.Fatalf("hover = %q, want it to name the hold's reason", got)
+	}
+}
+
 // The words are on the Simple row of every pull request that carries pr_wait,
 // and a bot's pull request that is on offer does not also say the hive never
 // fixes a bot's pull request.
@@ -448,8 +495,8 @@ func TestPRWaitIsSaidOnTheSimpleRow(t *testing.T) {
 		FinisherReason: "Bot-authored PR: " + stageTrackerBotWaitWords,
 		PRWait:         &StageTrackerPRWait{State: prWaitOffered, Owner: prWaitOwnerWorker, For: "a worker to take it; it is on offer now", Deadline: &deadline, Overdue: true}}
 	stageTrackerSayPRWait(&bot)
-	if bot.Simple.Wait != prWaitWordsOffered || bot.Simple.WaitUntil == nil || !bot.Simple.WaitOverdue {
-		t.Fatalf("simple = %+v, want the overdue offer with its time", bot.Simple)
+	if bot.Simple.Wait != prWaitWordsOffered || bot.Simple.WaitUntil != nil || !bot.Simple.WaitOverdue {
+		t.Fatalf("simple = %+v, want the overdue offer with no past time", bot.Simple)
 	}
 	for name, text := range map[string]string{"caption": bot.Caption, "finisher reason": bot.FinisherReason, "hover": stageTrackerWaitingFor(bot, 0, old)} {
 		if strings.Contains(text, "does not fix bot PRs") || strings.Contains(text, "does not push to a bot") || !strings.Contains(text, "offer") {
