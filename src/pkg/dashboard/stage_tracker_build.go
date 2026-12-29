@@ -602,6 +602,17 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ChangesAddressedBy = stageTrackerChangesAddressedBy(pr)
 		it.ChangesRequestedBy = stageTrackerChangesRequestedBy(pr)
 		it.changesRequestedOnOlderCommit = prChangeRequestOnOlderCommit(pr)
+		if pr.Protection != nil && len(pr.Protection.HumanChangeRequestHeads) != 0 {
+			// One current or unknown review still belongs to the author,
+			// even if a different reviewer asked for changes before the push.
+			it.changesRequestedOnOlderCommit = pr.HeadSHA != "" && !slices.ContainsFunc(pr.Protection.HumanChangeRequestHeads, func(head string) bool {
+				return head == "" || strings.EqualFold(head, pr.HeadSHA)
+			})
+		}
+		if pr.HasOlderChangeRequest() && cfg != nil && s.deps.GHClient != nil && !it.hiveAuthored {
+			role, ok := cfg.Dashboard.AuthorizedRole(pr.Author)
+			it.authorTrusted = ok && config.RoleAtLeast(role, config.RoleMerger) && s.deps.GHClient.KnownReviewRepoWriter(qualifyRepo(repoName), pr.Author)
+		}
 		// A stage/* label is written by the hive, but a hand-applied or
 		// stale one must not cross kinds either: only PR stages survive.
 		liveLabels, rebaseStale := stageTrackerLiveLabels(pr)
@@ -717,6 +728,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// a changes_requested directive never clears the ask.
 		_, it.reviewAnswered = recordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
 		it.reviewRefusedChecks, it.personReview, it.reviewByPerson = pr.ReviewBlockingChecks(), stageTrackerPersonReview(pr), !reviewerLane
+		if currentAggregate != nil && currentAggregate.HeadSHA == pr.HeadSHA && currentAggregate.BodyDigest == pr.BodyDigest {
+			it.RequestedChanges = currentAggregate.RequestedChanges
+		}
 		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
 		stageTrackerReviewPresenceState(it.ReviewActivity, status, activityPR.Repo, pr.Number, now)

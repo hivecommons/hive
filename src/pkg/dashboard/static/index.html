@@ -33521,6 +33521,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // (simple.why_full) is its tooltip. None where the hive's answer already
     // stands beside the pill.
     function stageTrackerSimpleWhyHtml(subject, state) {
+      const why = stageTrackerSimpleDecisionWhyHtml(subject, state);
+      if (!state.requested_changes) return why;
+      const evidence = (subject.requested_changes || []).map(p =>
+        (p.done ? 'Done' : 'Outstanding') + ' · ' + p.point + ' — ' + p.evidence).join('\n');
+      return why + `<p class="ham-simple-why" title="${esc(evidence)}">${esc(state.requested_changes)}</p>`;
+    }
+    function stageTrackerSimpleDecisionWhyHtml(subject, state) {
       // The second line is for a row that wants something from a person: one
       // of the five decisions (below), or a plain "Waiting for you". A row
       // the hive is handling has none (hivecommons/hive#27691).
@@ -46232,7 +46239,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // "who", no reason. What the row waits for is one sentence on the hover,
     // from the same answer (`outcome.line`). pkg/askpolicy lists the same
     // words (ChevronWords) and a test holds the two together.
-    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'waiting', 'releasing'];
+    const STAGE_TRACKER_QUIET_WORDS = ['hold', 'blocked', 'passed', 'stuck', 'checking', 'fix pushed', 'waiting', 'releasing'];
     function stageTrackerQuietLabel(state, place, opts) {
       opts = opts || {};
       const o = state.outcome || {};
@@ -46246,6 +46253,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       else if (held) said = 'hold';
       else if (blocked) said = 'blocked';
       else if (o.checking) said = 'checking';
+      else if (o.temporary && state.stage === 'Review') said = 'fix pushed';
       // A claim nobody is seen working on (simple.claim, hivecommons/hive#27807).
       else if (state.claim === 'waiting') said = 'waiting';
       else if (state.claim === 'releasing') said = 'releasing';

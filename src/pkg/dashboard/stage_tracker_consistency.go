@@ -202,7 +202,8 @@ type StageTrackerSimple struct {
 	NeedsDecision bool `json:"needs_decision"`
 	// Fact is one short qualifier of the column: "conflicts", "red",
 	// "passed", "12/14".
-	Fact string `json:"fact,omitempty"`
+	Fact             string `json:"fact,omitempty"`
+	RequestedChanges string `json:"requested_changes,omitempty"`
 	// Marker is "hold" or "blocked" on a row that waits on neither the hive
 	// nor an answer.
 	Marker string `json:"marker,omitempty"`

@@ -56,11 +56,14 @@ const (
 
 // Review is one submitted review, forge-neutral.
 type Review struct {
-	ID          int64
-	Reviewer    string
-	State       string
-	CommitID    string
-	SubmittedAt time.Time
+	Body              string
+	ReviewerType      string
+	AuthorAssociation string
+	ID                int64
+	Reviewer          string
+	State             string
+	CommitID          string
+	SubmittedAt       time.Time
 	// Dismissed is Forgejo / Gitea's dismissed flag; GitHub reports a
 	// dismissal in State instead. Either releases the review.
 	Dismissed bool
