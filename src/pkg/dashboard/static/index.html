@@ -8668,6 +8668,7 @@ body.onboarding-gate-open .onboarding-gate-optional {
   background: var(--panel, var(--surface-1));
   font-size: var(--fs-sm);
 }
+.hive-description-prompt button { float: right; }
 .hive-description-prompt a {
   color: var(--accent);
   font-weight: 600;
@@ -11665,6 +11666,7 @@ function sectionSizeMigrateLegacy() {
     <div id="release-status" class="release-status" hidden></div>
     <div id="planning-intro" hidden></div>
     <p id="hive-description-reminder" class="hive-description-prompt" hidden>
+      <button type="button" data-ux-tier="beginner" class="hv-btn btn-icon btn-sm" data-action="dismissHiveDescriptionReminder" aria-label="Dismiss" title="Dismiss. The description stays in Settings, General.">✕</button>
       <a href="#settings/project.description">Describe this hive for contributors</a>
       <span>Add one line to help people decide whether to contribute to your hive.</span>
     </p>
@@ -82746,11 +82748,38 @@ function burnAreaChart() {
     }
     function hiveRenderDescriptionPrompts(status, state) {
       var role = window._hiveRole || _onboardingGateRole;
-      var show = role === 'owner' && status && status.description_missing === true;
+      var missing = _descriptionSavedHere === null ? !!status && status.description_missing === true : !_descriptionSavedHere;
+      var show = role === 'owner' && status && missing;
       var setup = document.getElementById('onboarding-description-prompt');
       var reminder = document.getElementById('hive-description-reminder');
       if (setup) setup.hidden = !(show && state === 'gated');
-      if (reminder) reminder.hidden = !(show && state === 'open' && status.public_hive === true);
+      // Shown only once this viewer is known not to have dismissed it, so a
+      // dismissed reminder never flashes up on a reload.
+      if (reminder) reminder.hidden = !(show && state === 'open' && status.public_hive === true && _descriptionReminderDismissed === false);
+    }
+    // Whether this viewer dismissed the reminder (hivecommons/hive#28175):
+    // null until GET /api/onboarding/status answers. The status stream is the
+    // same for every viewer, so its frames say nothing about it.
+    var _descriptionReminderDismissed = null;
+    // What this tab last saved as the description, null when it saved none:
+    // it stands over a status frame built before the save.
+    var _descriptionSavedHere = null;
+    // The hive keeps the dismissal under the viewer's login, so it holds in
+    // every browser and through a restart. A failure leaves the reminder up.
+    async function dismissHiveDescriptionReminder() {
+      try {
+        var r = await fetch('/api/banner-dismissed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'hive-description' }) });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        _descriptionReminderDismissed = true;
+        hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
+        if (typeof showToast === 'function') showToast('Dismissed. You can add a description any time in Settings, General.', 'info');
+      } catch (e) {
+        if (typeof showToast === 'function') showToast('Could not dismiss this: ' + e.message, 'error');
+      }
+    }
+    function hiveDescriptionSaved(value) {
+      _descriptionSavedHere = !!value;
+      hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
     }
 
     function hiveApplyOnboardingGate(status) {
@@ -82789,6 +82818,7 @@ function burnAreaChart() {
         } else if (window._hiveRole) {
           _onboardingGateRole = window._hiveRole;
         }
+        _descriptionReminderDismissed = status.description_reminder_dismissed === true;
         hiveApplyOnboardingGate(status);
         if (_onboardingGateState === 'gated') hiveOnboardingGateRender(status);
         return status;
@@ -104863,6 +104893,7 @@ function burnAreaChart() {
         const data = await res.json();
         _configState.data.general_advanced = data;
         input.value = data.description || '';
+        if (typeof hiveDescriptionSaved === 'function') hiveDescriptionSaved(input.value);
         showToast(value ? 'Description saved' : 'Description removed');
       } catch (err) {
         if (errEl) { errEl.textContent = err.message; errEl.hidden = false; }
