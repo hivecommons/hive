@@ -684,7 +684,7 @@ Hive as a live meeting participant ([#18284](https://github.com/hivecommons/hive
 | `HIVE_MX_HUB_URL` | Yes | none | Hub base URL hive-mx fetches the host list from (`GET /api/mail/hosts`) and posts deliveries to (`POST /api/mail/inbound`). |
 | `HIVE_MX_HUB_TOKEN_FILE` | No | `/var/run/secrets/hive-mx/token` | File holding the hub bearer token (a mounted Secret). Read on every call, so a rotated token needs no restart. |
 | `HIVE_MX_LISTEN` | No | `:2525` | SMTP listen address. The Service maps port 25 to it, so the container runs as non-root. |
-| `HIVE_MX_HEALTH_LISTEN` | No | `:8080` | `/healthz` and `/readyz` (ready once the first host list loaded). |
+| `HIVE_MX_HEALTH_LISTEN` | No | `:8080` | `/healthz`, `/readyz` (ready once the first host list loaded) and `/metrics` (unauthenticated counts, see [hive-mx metrics](meetings.md#hive-mx-metrics)). |
 | `HIVE_MX_DOMAIN` | No | `mx.hive.hivecommons.dev` | Name hive-mx greets with. |
 | `HIVE_MX_HOSTS_REFRESH_S` | No | `60` | Seconds between host list refreshes. A failed refresh keeps the last list. |
 | `HIVE_MX_MAX_MESSAGE_BYTES` | No | `36700160` | SMTP SIZE limit (35 MiB: a 25 MB attachment after base64). |
