@@ -126744,7 +126744,9 @@ function burnAreaChart() {
       _overviewProjectFilterKey = overviewProjectFilterKeyFromURL();
       _overviewProjectFilterCount = null;
       var section = _ocSectionFromHash();
-      if (section) ocNavigate(section);
+      // One section at a time answers the address itself (js/one-section.js):
+      // back and forward return to a place, and this would go to the top.
+      if (section && !(typeof oneSectionActive === 'function' && oneSectionActive())) ocNavigate(section);
       if (section === 'repos-section') repaintReposForWidth();
     });
 

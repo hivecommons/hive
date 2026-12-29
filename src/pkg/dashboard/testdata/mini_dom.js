@@ -178,7 +178,13 @@ function createDocument(html, url) {
   const where = { get href() { return location.href; }, get hash() { return location.hash; }, get search() { return location.search; }, get pathname() { return location.pathname; }, get origin() { return location.origin; }, reloads: 0, reload() { this.reloads++; } };
   const entries = [{ state: null, href: location.href }]; let at = 0;
   const windowListeners = {};
-  const go = i => { at = i; location.href = entries[at].href; (windowListeners.popstate || []).slice().forEach(f => f({ type: 'popstate', state: entries[at].state })); };
+  // Moving to another entry: popstate, then hashchange when the hash differs.
+  const go = i => {
+    const from = location.hash;
+    at = i; location.href = entries[at].href;
+    (windowListeners.popstate || []).slice().forEach(f => f({ type: 'popstate', state: entries[at].state }));
+    if (location.hash !== from) (windowListeners.hashchange || []).slice().forEach(f => f({ type: 'hashchange', newURL: location.href }));
+  };
   const history = {
     get state() { return entries[at].state; }, get length() { return entries.length; },
     pushState(state, _, href) { entries.splice(at + 1); entries.push({ state, href: new URL(href, location.href).href }); at++; location.href = entries[at].href; },

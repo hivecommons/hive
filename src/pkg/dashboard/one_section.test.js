@@ -33,6 +33,12 @@ const markup = (() => {
 })();
 
 const ALL = ['overview-section', 'governor', 'runs-section', 'pr-throughput-section', 'repos-section', 'activity-monitor-section', 'knowledge-section', 'inbox-section', 'calendar-section', 'meetings-section', 'review-queue-section', 'contributors-section', 'advisory-section', 'lifecycle-section', 'token-panel', 'cost-panel', 'acmm-eval-section', 'debug-section', 'audit-section', 'agents-section', 'agent-activity-section', 'faq-section'];
+// The page's older listener for a changed address, which also calls ocNavigate.
+const HASH_LISTENER = (() => {
+  const src = js('shimmy-handlers.js'), from = src.indexOf("window.addEventListener('hashchange', function() {");
+  assert.ok(from > 0, 'hashchange listener not found');
+  return src.slice(from, src.indexOf('\n    });', from) + '\n    });'.length);
+})();
 const TEMPLATE = /var DASHBOARD_LAYOUT_TEMPLATE=\{main:\[([^\]]*)\]\}/.exec(html)[1].split(',').map(s => s.replace(/'/g, '').trim());
 const KEY = 'hive.dashboard.oneSection';
 const ON = JSON.stringify({ v: 1, on: true });
@@ -122,6 +128,8 @@ function page(opts = {}) {
     if (window._lastStatus) hiveApplyExperienceLayer(window._lastStatus);
     function hiveSkinSectionHidden(id) { return window.hiveSkinSectionHidden(id); }
     ${js('one-section.js')}
+    var _overviewProjectFilterKey, _overviewProjectFilterCount; function repaintReposForWidth() {}
+    ${HASH_LISTENER}
     return {
       window, document, log, store: null,
       navigate: ocNavigate, agent: ocSelectAgent, schedule: dashboardScheduleWork, draw: dashboardRenderSection, interval: dashboardSetInterval, runInterval: dashboardRunInterval,
