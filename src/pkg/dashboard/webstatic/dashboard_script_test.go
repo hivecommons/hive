@@ -348,14 +348,17 @@ func TestDashboardScriptFailureBootstrap(t *testing.T) {
 	const assert = require('node:assert/strict');
 	const vm = require('node:vm');
 	const source = require('node:fs').readFileSync(0, 'utf8');
-	function realm(nativeDialog = true, tries = 0) {
-	  const timers = [], asked = [], store = {'hive-load-retries': tries};
-	  const net = {ok: false};
-	  const handlers = {};
-	  const appended = [];
+	const settle = () => new Promise(resolve => setImmediate(resolve));
+	const pageOf = build => '<script id="hive-dashboard-main-script" defer src="/assets/dashboard-main.' + build + '.js" integrity="x"></script>';
+	function realm(tries = 0, nativeDialog = true) {
+	  const handlers = {}, appended = [], timers = [], store = {'hive-load-retries': tries};
+	  // Each request is answered by the next pod: {page, script}, the build whose
+	  // page it serves and the build whose script it has. null: nobody answers.
+	  const net = {pods: [null], asked: []};
 	  let reloads = 0;
 	  function element(tag) {
-	    const el = {tag, attrs: {}, events: {}, children: [],
+	    const el = {tag, attrs: {}, events: {}, children: [], css: {},
+	      style: {setProperty(name, value, priority) { el.css[name] = value + ' !' + priority; }},
 	      setAttribute(name, value) { this.attrs[name] = value; },
 	      appendChild(child) { this.children.push(child); },
 	      addEventListener(type, fn) { this.events[type] = fn; },
@@ -382,76 +385,96 @@ func TestDashboardScriptFailureBootstrap(t *testing.T) {
 	  };
 	  vm.runInNewContext(source, {window, document,
 	    setTimeout(fn, ms) { timers.push({fn, ms}); },
-	    fetch: async url => { asked.push(url); return {ok: net.ok}; },
+	    fetch: async url => {
+	      const pod = net.pods[net.asked.length % net.pods.length];
+	      net.asked.push(url);
+	      if (!pod) return {ok: false};
+	      if (url === '/') return {ok: true, text: async () => pageOf(pod.page)};
+	      return {ok: url === '/assets/dashboard-main.' + pod.script + '.js'};
+	    },
 	    sessionStorage: {getItem: k => store[k] ?? null, setItem(k, v) { store[k] = v; }, removeItem(k) { delete store[k]; }}});
-	  return {handlers, appended, root, main, timers, asked, store, net, reloads: () => reloads};
+	  return {handlers, appended, root, main, store, net, timers, reloads: () => reloads,
+	    async turn() { const t = timers.shift(); t.fn(); for (let i = 0; i < 5; i++) await settle(); return t.ms; }};
 	}
-	for (const mode of ['resource', 'runtime', 'no-native-dialog']) {
-	  const r = realm(mode !== 'no-native-dialog');
-	  r.handlers.error({target: {id: 'unrelated-image'}});
-	  r.handlers.error({target: {}, filename: 'https://hive.example/unrelated.js'});
-	  assert.equal(r.appended.length, 0, 'unrelated failures must not hide a working dashboard');
-	  r.handlers.error(mode === 'runtime' ? {target: {}, filename: r.main.src} : {target: r.main});
-	  assert.equal(r.root.hidden, true, 'inert shell must no longer appear usable');
-	  assert.ok('inert' in r.root.attrs);
-	  assert.equal(r.appended.length, 1);
-	  assert.deepEqual(Object.keys(r.handlers), [], 'failure listeners must be removed after handling');
-	  const dialog = r.appended[0];
-	  assert.equal(dialog.tag, 'dialog');
-	  assert.equal(dialog.attrs.role, 'alertdialog');
-	  assert.equal(dialog.id, 'hive-dashboard-load-error');
-	  assert.equal(dialog.attrs['aria-labelledby'], dialog.children[0].id);
-	  assert.equal(dialog.attrs['aria-describedby'], dialog.children[1].id);
+	(async () => {
+	  for (const mode of ['resource', 'runtime', 'no-native-dialog']) {
+	    const r = realm(0, mode !== 'no-native-dialog');
+	    r.handlers.error({target: {id: 'unrelated-image'}});
+	    r.handlers.error({target: {}, filename: 'https://hive.example/unrelated.js'});
+	    assert.equal(r.appended.length, 0, 'unrelated failures must not hide a working dashboard');
+	    r.handlers.error(mode === 'runtime' ? {target: {}, filename: r.main.src} : {target: r.main});
+	    assert.equal(r.root.hidden, true, 'inert shell must no longer appear usable');
+	    assert.equal(r.root.css.display, 'none !important', 'the old board must not stay on screen as if live');
+	    assert.ok('inert' in r.root.attrs);
+	    assert.equal(r.appended.length, 1);
+	    assert.deepEqual(Object.keys(r.handlers), [], 'failure listeners must be removed after handling');
+	    const dialog = r.appended[0];
+	    assert.equal(dialog.tag, 'dialog');
+	    assert.equal(dialog.attrs.role, 'alertdialog');
+	    assert.equal(dialog.id, 'hive-dashboard-load-error');
+	    assert.equal(dialog.attrs['aria-labelledby'], dialog.children[0].id);
+	    assert.equal(dialog.attrs['aria-describedby'], dialog.children[1].id);
+	    assert.equal(dialog.children[0].textContent, 'The hive is updating, reconnecting…');
+	    assert.equal(dialog.children.length, 2, 'no button to press while the page does it');
+	    if (mode === 'no-native-dialog') assert.ok('open' in dialog.attrs);
+	    else assert.equal(dialog.modal, true);
+	    let prevented = false;
+	    dialog.events.cancel({preventDefault() { prevented = true; }});
+	    assert.equal(prevented, true, 'Escape must not reveal a broken dashboard');
+	    assert.equal(r.reloads(), 0, 'no reload before the hive answers');
+	  }
+
+	  // A rollout: nobody answers, then two pods with different builds take
+	  // turns, then one build is left. Only a page whose own script is there is
+	  // worth a reload.
+	  const roll = realm();
+	  roll.handlers.error({target: roll.main});
+	  assert.equal(await roll.turn(), 2000);
+	  const older = {page: 'old', script: 'old'}, newer = {page: 'new', script: 'new'};
+	  roll.net.pods = [older, newer];
+	  roll.net.asked.length = 0;
+	  assert.equal(await roll.turn(), 4000);
+	  assert.deepEqual(roll.net.asked, ['/', '/assets/dashboard-main.old.js']);
+	  assert.equal(roll.reloads(), 0, 'the pod with the page and the pod with the script are not the same build');
+	  roll.net.pods = [newer];
+	  assert.equal(await roll.turn(), 8000);
+	  assert.equal(roll.reloads(), 1);
+	  assert.equal(roll.store['hive-load-retries'], 1);
+	  assert.equal(roll.appended[0].children.length, 2, 'the calm line all the way');
+
+	  // Away for long: the button joins, and the page keeps asking.
+	  const away = realm();
+	  away.handlers.error({target: away.main});
+	  const waits = [];
+	  for (let i = 0; i < 6; i++) waits.push(await away.turn());
+	  assert.deepEqual(waits, [2000, 4000, 8000, 10000, 10000, 10000]);
+	  const dialog = away.appended[0];
 	  assert.match(dialog.children[0].textContent, /could not finish loading/);
 	  assert.match(dialog.children[1].textContent, /update or connection problem/);
 	  assert.match(dialog.children[1].textContent, /contact your hive operator/);
+	  assert.equal(dialog.children.length, 3, 'one button, however often it fails');
 	  const button = dialog.children[2];
 	  assert.equal(button.textContent, 'Reload dashboard');
 	  assert.equal(button.focused, true);
-	  if (mode === 'no-native-dialog') assert.ok('open' in dialog.attrs);
-	  else assert.equal(dialog.modal, true);
-	  let prevented = false;
-	  dialog.events.cancel({preventDefault() { prevented = true; }});
-	  assert.equal(prevented, true, 'Escape must not reveal a broken dashboard');
-	  assert.equal(r.reloads(), 0, 'no reload before the hive answers');
-	  button.events.click();
-	  assert.equal(r.reloads(), 1);
-	}
-	const good = realm(true, 2);
-	good.handlers.load({target: {id: 'unrelated-image'}});
-	assert.equal(typeof good.handlers.error, 'function');
-	good.handlers.load({target: good.main});
-	assert.deepEqual(Object.keys(good.handlers), []);
-	assert.equal(good.root.hidden, undefined);
-	assert.equal(good.appended.length, 0, 'successful load must not display an error');
-	assert.deepEqual(good.store, {}, 'a page that loaded starts the count again');
-	(async () => {
-	  // The hive restarted while the page loaded: it is asked, less and less
-	  // often, and the page reloads itself once it answers (#28040).
-	  const settle = () => new Promise(resolve => setImmediate(resolve));
-	  const away = realm();
-	  away.handlers.error({target: away.main});
-	  assert.match(away.appended[0].children[1].textContent, /reloads by itself when the hive answers/);
-	  const waits = [];
-	  for (let i = 0; i < 6; i++) {
-	    const timer = away.timers.shift();
-	    waits.push(timer.ms);
-	    timer.fn();
-	    await settle();
-	  }
-	  assert.deepEqual(waits, [2000, 4000, 8000, 16000, 30000, 30000]);
 	  assert.equal(away.reloads(), 0);
-	  away.net.ok = true;
-	  away.timers.shift().fn();
-	  await settle();
+	  button.events.click();
 	  assert.equal(away.reloads(), 1);
-	  assert.equal(away.store['hive-load-retries'], 1);
-	  assert.ok(away.asked.every(url => url === '/api/version'));
-	  // A script that fails every time ends at the button, not in a loop.
-	  const always = realm(true, 3);
-	  always.handlers.error({target: always.main});
+
+	  // A script that loads but throws every time ends at the button, not in a loop.
+	  const always = realm(3);
+	  always.handlers.error({target: {}, filename: always.main.src});
 	  assert.equal(always.timers.length, 0);
 	  assert.match(always.appended[0].children[1].textContent, /Reload to try again/);
+	  assert.equal(always.appended[0].children.length, 3);
+
+	  const good = realm(2);
+	  good.handlers.load({target: {id: 'unrelated-image'}});
+	  assert.equal(typeof good.handlers.error, 'function');
+	  good.handlers.load({target: good.main});
+	  assert.deepEqual(Object.keys(good.handlers), []);
+	  assert.equal(good.root.hidden, undefined);
+	  assert.equal(good.appended.length, 0, 'successful load must not display an error');
+	  assert.deepEqual(good.store, {}, 'a page that loaded starts the count again');
 	})().catch(err => { console.error(err); process.exit(1); });
 	`
 	cmd := exec.Command(node, "-e", harness)

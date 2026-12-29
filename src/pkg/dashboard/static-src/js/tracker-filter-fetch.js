@@ -4,14 +4,21 @@
     // starts cold. The server payload and API are untouched.
     const STAGE_TRACKER_CACHE_KEY = 'hive.tracker.payload';
     function stageTrackerCacheSave(text) {
-      try { if (text) sessionStorage.setItem(STAGE_TRACKER_CACHE_KEY, text); } catch (e) { /* private mode / quota */ }
+      try { if (text) sessionStorage.setItem(STAGE_TRACKER_CACHE_KEY, text); } catch (e) {
+        // Too large to keep: the older payload goes too, or a reload would
+        // draw rows the hive dropped since.
+        try { sessionStorage.removeItem(STAGE_TRACKER_CACHE_KEY); } catch (err) { /* private mode */ }
+      }
     }
+    // Older than this, what the tab kept is not drawn after a reload.
+    const STAGE_TRACKER_CACHE_MAX_AGE_MS = 300000;
     function stageTrackerCacheLoad() {
       try {
         const text = sessionStorage.getItem(STAGE_TRACKER_CACHE_KEY);
         if (!text) return null;
         const d = JSON.parse(text);
-        return d && Array.isArray(d.items) ? d : null;
+        if (!d || !Array.isArray(d.items)) return null;
+        return Date.now() - Date.parse(d.generated_at) > STAGE_TRACKER_CACHE_MAX_AGE_MS ? null : d;
       } catch (e) { return null; }
     }
     // True once this tab has loaded its saved filter. A forced re-read (a row
@@ -42,6 +49,20 @@
     // newest one answered so far counts: a late older one is dropped.
     var _stageTrackerReadSeq = 0;
     var _stageTrackerReadDone = 0;
+    // A short list from a starting hive is held back this long, then drawn: a
+    // row the hive stopped listing must not stay for a whole warm-up.
+    const STAGE_TRACKER_WARMING_HOLD_MS = 60000;
+    var _stageTrackerHeldSince = 0;
+    // During a rollout two pods answer behind one address. An answer built
+    // before the one on screen is not drawn, unless it keeps coming (a server
+    // clock that was set back).
+    const STAGE_TRACKER_OLDER_MAX = 3;
+    var _stageTrackerOlder = 0;
+    function stageTrackerOlderAnswer(next) {
+      const older = !!_stageTracker && Date.parse(next.generated_at) < Date.parse(_stageTracker.generated_at);
+      _stageTrackerOlder = older ? _stageTrackerOlder + 1 : 0;
+      return older && _stageTrackerOlder <= STAGE_TRACKER_OLDER_MAX;
+    }
     async function fetchStageTracker() {
       const read = ++_stageTrackerReadSeq;
       const late = () => { if (read < _stageTrackerReadDone) return true; _stageTrackerReadDone = read; return false; };
@@ -82,13 +103,18 @@
         // the etag, so the full list is read as soon as it is there.
         // Right after a reload nothing is drawn yet: what the tab cached counts.
         const shown = _stageTracker && Array.isArray(_stageTracker.items) ? _stageTracker : (typeof stageTrackerCacheLoad === 'function' ? stageTrackerCacheLoad() : null);
-        if (typeof stageTrackerKeepLastGood === 'function' && stageTrackerKeepLastGood(shown, next, typeof hiveWarmingUp === 'function' && hiveWarmingUp())) {
+        const listed = Array.isArray(next.items);
+        const held = typeof stageTrackerKeepLastGood === 'function' && stageTrackerKeepLastGood(shown, next, typeof hiveWarmingUp === 'function' && hiveWarmingUp());
+        if (!held || !listed) _stageTrackerHeldSince = 0;
+        else if (!_stageTrackerHeldSince) _stageTrackerHeldSince = Date.now();
+        if (held && (!listed || Date.now() - _stageTrackerHeldSince < STAGE_TRACKER_WARMING_HOLD_MS)) {
           _stageTrackerEtag = '';
           if (shown !== _stageTracker) stageTrackerDraw(shown);
           stageTrackerPollFailed('starting');
           return;
         }
         if (next.status === 'initializing') { renderStageTracker(next); stageTrackerPollFailed('starting'); return; }
+        if (stageTrackerOlderAnswer(next)) { _stageTrackerEtag = ''; stageTrackerRetrySoon(); return; }
         _stageTrackerEtag = etag;
         _stageTrackerSig = text;
         stageTrackerCacheSave(text);

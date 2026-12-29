@@ -16,13 +16,19 @@ const (
 )
 
 // This trusted inline listener is hashed with the served shell by the CSP
-// layer. It must precede the external script and work without application code,
-// including when a request reaches a replica with a different asset hash. A
-// hive that was restarting is asked until it answers, then the page reloads; at
-// most three times in a row, so a script that always fails ends at the button.
+// layer. It must precede the external script and work without application code.
+//
+// It runs when the main script does not load. In a rollout two pods answer
+// behind one address and the script URL is the hash of its bytes, so the pod
+// asked for it may not have it (404), or none may answer yet. The page says the
+// hive is updating, asks until one address serves both a page and the script
+// that page names, and reloads. After three rounds it also offers the button. A
+// script that loads but throws is reloaded three times at most. The old board is
+// taken off the screen: skin-layout.css gives the root a display, so the hidden
+// attribute alone does not hide it (hivecommons/hive#28040).
 const dashboardScriptBootstrap = `<script>
 (function () {
-  var scriptID = 'hive-dashboard-main-script', key = 'hive-load-retries';
+  var scriptID = 'hive-dashboard-main-script', key = 'hive-load-retries', max = 3;
   function isMain(event) { return event.target && event.target.id === scriptID; }
   function stopListening() {
     window.removeEventListener('error', onError, true);
@@ -33,47 +39,58 @@ const dashboardScriptBootstrap = `<script>
     stopListening();
     try { sessionStorage.removeItem(key); } catch (e) {}
   }
-  function retry(tries, wait) {
-    setTimeout(function () {
-      fetch('/api/version', { cache: 'no-store' }).then(function (r) {
-        if (!r.ok) throw r;
-        sessionStorage.setItem(key, tries + 1);
-        window.location.reload();
-      }).catch(function () { retry(tries, Math.min(wait * 2, 30000)); });
-    }, wait);
-  }
   function onError(event) {
-    var script = document.getElementById(scriptID);
-    if (!isMain(event) && !(script && event.filename === script.src)) return;
+    var script = document.getElementById(scriptID), missing = isMain(event);
+    if (!missing && !(script && event.filename === script.src)) return;
     stopListening();
-    var tries = 3;
-    try { tries = Number(sessionStorage.getItem(key)) || 0; } catch (e) {}
     var root = document.getElementById('hive-dashboard-root');
-    if (root) { root.hidden = true; root.setAttribute('inert', ''); }
-    var dialog = document.createElement('dialog');
-    dialog.id = 'hive-dashboard-load-error';
+    if (root) { root.hidden = true; root.setAttribute('inert', ''); root.style.setProperty('display', 'none', 'important'); }
+    var dialog = document.createElement('dialog'), id = dialog.id = 'hive-dashboard-load-error';
     dialog.setAttribute('role', 'alertdialog');
-    dialog.setAttribute('aria-labelledby', 'hive-dashboard-load-error-title');
-    dialog.setAttribute('aria-describedby', 'hive-dashboard-load-error-detail');
+    dialog.setAttribute('aria-labelledby', id + '-title');
+    dialog.setAttribute('aria-describedby', id + '-detail');
     var title = document.createElement('h2');
-    title.id = 'hive-dashboard-load-error-title';
-    title.textContent = 'Dashboard could not finish loading';
+    title.id = id + '-title';
+    title.textContent = 'The hive is updating, reconnecting…';
     var detail = document.createElement('p');
-    detail.id = 'hive-dashboard-load-error-detail';
-    detail.textContent = 'The application script could not be loaded. A dashboard update or connection problem may have interrupted loading. ' + (tries < 3 ? 'This page reloads by itself when the hive answers.' : 'Reload to try again.') + ' If this keeps happening, contact your hive operator.';
-    var reload = document.createElement('button');
-    reload.type = 'button';
-    reload.textContent = 'Reload dashboard';
-    reload.addEventListener('click', function () { window.location.reload(); });
+    detail.id = id + '-detail';
+    detail.textContent = 'This page reloads by itself.';
     dialog.addEventListener('cancel', function (event) { event.preventDefault(); });
     dialog.appendChild(title);
     dialog.appendChild(detail);
-    dialog.appendChild(reload);
     document.body.appendChild(dialog);
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.setAttribute('open', '');
-    reload.focus();
-    if (tries < 3) retry(tries, 2000);
+    var tries = max, asked = 0, offered = false;
+    try { tries = Number(sessionStorage.getItem(key)) || 0; } catch (e) {}
+    function offer() {
+      if (offered) return;
+      offered = true;
+      title.textContent = 'Dashboard could not finish loading';
+      detail.textContent = 'A dashboard update or connection problem interrupted loading. ' + (missing ? 'This page keeps trying.' : 'Reload to try again.') + ' If this keeps happening, contact your hive operator.';
+      var reload = document.createElement('button');
+      reload.type = 'button';
+      reload.textContent = 'Reload dashboard';
+      reload.addEventListener('click', function () { window.location.reload(); });
+      dialog.appendChild(reload);
+      reload.focus();
+    }
+    function ok(r) { if (!r.ok) throw r; return r; }
+    function retry(wait) {
+      setTimeout(function () {
+        fetch('/', { cache: 'no-store' }).then(ok).then(function (r) { return r.text(); }).then(function (page) {
+          return fetch(/src="(\/assets\/dashboard-main\.[^"]+)"/.exec(page)[1], { method: 'HEAD', cache: 'no-store' });
+        }).then(ok).then(function () {
+          sessionStorage.setItem(key, tries + 1);
+          window.location.reload();
+        }).catch(function () {
+          if (++asked >= max) offer();
+          retry(Math.min(wait * 2, 10000));
+        });
+      }, wait);
+    }
+    if (tries >= max) offer();
+    if (missing || tries < max) retry(Math.min(2000 * Math.pow(2, tries), 10000));
   }
   window.addEventListener('error', onError, true);
   window.addEventListener('load', onLoad, true);

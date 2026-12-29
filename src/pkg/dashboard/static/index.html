@@ -4726,9 +4726,6 @@
     .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); }
     .hive-dialog-wide { width: 720px; }
-    .tabbed-modal-shell { display:flex; flex-direction:column; overflow:hidden; }
-    .tabbed-modal-strip { flex:0 0 auto; }
-    .tabbed-modal-body { flex:1 1 auto; min-height:0; overflow:auto; }
     .hive-dialog-title { font-size: var(--fs-lg); font-weight: 700; color: var(--text); margin-bottom: var(--sp-5); }
     .hive-dialog-body { font-size: 0.9rem; color: var(--muted); line-height: 1.5; white-space: pre-wrap; margin-bottom: var(--sp-7); }
     .hive-dialog-body.long { max-height: min(55vh, 520px); }
@@ -5944,9 +5941,6 @@
     .chat-msg pre code { background: transparent; padding:0; border-radius:0; }
     .chat-mention, .chat-ref { color:var(--cyan); border-bottom:1px dotted currentColor; text-decoration:none; }
     .chat-msg h4 { margin: var(--sp-0) var(--sp-0) var(--sp-2); color: var(--amber); }
-    .chat-command-table { width:100%; border-collapse: collapse; font-size: var(--fs-xs); }
-    .chat-command-table td { border-top: 1px solid var(--border); padding: 5px 4px; vertical-align: top; }
-    .chat-command-table code { white-space: nowrap; }
     .chat-msg.user { align-self: flex-end; background: var(--purple); color: var(--bg); border-bottom-right-radius: 2px; }
     .chat-msg.system { align-self: flex-start; background: var(--surface); color: var(--text); border-bottom-left-radius: 2px; border: 1px solid var(--border); }
     .chat-msg.peer { align-self: flex-start; background: var(--panel-strong); color: var(--text); border-bottom-left-radius: 2px; border: 1px solid var(--border); }
@@ -38888,14 +38882,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // starts cold. The server payload and API are untouched.
     const STAGE_TRACKER_CACHE_KEY = 'hive.tracker.payload';
     function stageTrackerCacheSave(text) {
-      try { if (text) sessionStorage.setItem(STAGE_TRACKER_CACHE_KEY, text); } catch (e) { /* private mode / quota */ }
+      try { if (text) sessionStorage.setItem(STAGE_TRACKER_CACHE_KEY, text); } catch (e) {
+        // Too large to keep: the older payload goes too, or a reload would
+        // draw rows the hive dropped since.
+        try { sessionStorage.removeItem(STAGE_TRACKER_CACHE_KEY); } catch (err) { /* private mode */ }
+      }
     }
+    // Older than this, what the tab kept is not drawn after a reload.
+    const STAGE_TRACKER_CACHE_MAX_AGE_MS = 300000;
     function stageTrackerCacheLoad() {
       try {
         const text = sessionStorage.getItem(STAGE_TRACKER_CACHE_KEY);
         if (!text) return null;
         const d = JSON.parse(text);
-        return d && Array.isArray(d.items) ? d : null;
+        if (!d || !Array.isArray(d.items)) return null;
+        return Date.now() - Date.parse(d.generated_at) > STAGE_TRACKER_CACHE_MAX_AGE_MS ? null : d;
       } catch (e) { return null; }
     }
     // True once this tab has loaded its saved filter. A forced re-read (a row
@@ -38926,6 +38927,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // newest one answered so far counts: a late older one is dropped.
     var _stageTrackerReadSeq = 0;
     var _stageTrackerReadDone = 0;
+    // A short list from a starting hive is held back this long, then drawn: a
+    // row the hive stopped listing must not stay for a whole warm-up.
+    const STAGE_TRACKER_WARMING_HOLD_MS = 60000;
+    var _stageTrackerHeldSince = 0;
+    // During a rollout two pods answer behind one address. An answer built
+    // before the one on screen is not drawn, unless it keeps coming (a server
+    // clock that was set back).
+    const STAGE_TRACKER_OLDER_MAX = 3;
+    var _stageTrackerOlder = 0;
+    function stageTrackerOlderAnswer(next) {
+      const older = !!_stageTracker && Date.parse(next.generated_at) < Date.parse(_stageTracker.generated_at);
+      _stageTrackerOlder = older ? _stageTrackerOlder + 1 : 0;
+      return older && _stageTrackerOlder <= STAGE_TRACKER_OLDER_MAX;
+    }
     async function fetchStageTracker() {
       const read = ++_stageTrackerReadSeq;
       const late = () => { if (read < _stageTrackerReadDone) return true; _stageTrackerReadDone = read; return false; };
@@ -38966,13 +38981,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // the etag, so the full list is read as soon as it is there.
         // Right after a reload nothing is drawn yet: what the tab cached counts.
         const shown = _stageTracker && Array.isArray(_stageTracker.items) ? _stageTracker : (typeof stageTrackerCacheLoad === 'function' ? stageTrackerCacheLoad() : null);
-        if (typeof stageTrackerKeepLastGood === 'function' && stageTrackerKeepLastGood(shown, next, typeof hiveWarmingUp === 'function' && hiveWarmingUp())) {
+        const listed = Array.isArray(next.items);
+        const held = typeof stageTrackerKeepLastGood === 'function' && stageTrackerKeepLastGood(shown, next, typeof hiveWarmingUp === 'function' && hiveWarmingUp());
+        if (!held || !listed) _stageTrackerHeldSince = 0;
+        else if (!_stageTrackerHeldSince) _stageTrackerHeldSince = Date.now();
+        if (held && (!listed || Date.now() - _stageTrackerHeldSince < STAGE_TRACKER_WARMING_HOLD_MS)) {
           _stageTrackerEtag = '';
           if (shown !== _stageTracker) stageTrackerDraw(shown);
           stageTrackerPollFailed('starting');
           return;
         }
         if (next.status === 'initializing') { renderStageTracker(next); stageTrackerPollFailed('starting'); return; }
+        if (stageTrackerOlderAnswer(next)) { _stageTrackerEtag = ''; stageTrackerRetrySoon(); return; }
         _stageTrackerEtag = etag;
         _stageTrackerSig = text;
         stageTrackerCacheSave(text);
@@ -45278,6 +45298,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         stage_actor: { kind: 'none', why: 'merged' }, sentinel_alert: false,
       });
     }
+    // From here an issue's stage is its pull request's (030 PR in progress).
+    const STAGE_TRACKER_PR_STAGE_MIN = 30;
     function stageTrackerTerminalView(d, nowMs) {
       if (!d || !Array.isArray(d.items)) return d;
       // Merge state is null until its first fetch lands; a row menu can be
@@ -45304,6 +45326,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const fact = _stageTrackerTerminalFacts[key];
           return (fact && fact.until > nowMs) || Number(lp.stage) >= STAGE_TRACKER_TERMINAL ? stageTrackerTerminalItem(lp, key) : null;
         }).filter(Boolean);
+        // An older board (another pod, a restored one) still shows the issue at
+        // the stage of a pull request this tab knows is merged: not a live row.
+        if (source.length && !linked.length && Number(item.stage) >= STAGE_TRACKER_PR_STAGE_MIN) return null;
         return Object.assign({}, item, { linked_prs: linked });
       }).filter(Boolean);
       return Object.assign({}, d, { items });

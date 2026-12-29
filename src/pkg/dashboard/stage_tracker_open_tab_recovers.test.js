@@ -47,7 +47,7 @@ function element() {
   return el;
 }
 
-function openTab() {
+function openTab(kept) {
   let now = START, reloads = 0;
   const timers = new Map(), els = new Map(), logged = [], reads = [], streams = [];
   let timerId = 0;
@@ -93,7 +93,7 @@ function openTab() {
   window.__hiveSkinBoot = { layouts: { desktop: { order: [], hide: [], collapse: [], spans: {}, regions: {}, widgets: {} } }, active: 'default' };
   const noop = class { observe() {} unobserve() {} disconnect() {} postMessage() {} close() {} send() {} addEventListener() {} };
   const ctx = vm.createContext({
-    window, document, localStorage: storage(), sessionStorage: storage(), history: { replaceState() {}, pushState() {}, state: null }, performance: { now: () => now },
+    window, document, localStorage: storage(), sessionStorage: kept || storage(), history: { replaceState() {}, pushState() {}, state: null }, performance: { now: () => now },
     console: { log() {}, info() {}, debug() {}, warn() {}, error(...a) { logged.push(a.map(x => (x && x.message) || String(x)).join(' ')); } },
     queueMicrotask, EventTarget, Event, CustomEvent, URL, URLSearchParams, AbortController, AbortSignal, TextEncoder, TextDecoder, Blob, FormData, structuredClone, Response, Headers,
     crypto: globalThis.crypto, atob, btoa, Date: Clock, CSS: { escape: String },
@@ -114,7 +114,7 @@ function openTab() {
   };
   ctx.stageTrackerAnimateMoves = ctx.stageTrackerRenderLabelDialog = () => {};
   return {
-    server, logged, reads, streams, run, els,
+    ctx, server, logged, reads, streams, run, els,
     rows: () => rows.map(k => Number(k.split('#')[1])).sort((a, b) => a - b),
     drawable: on => { drawable = on; },
     reloads: () => reloads,
@@ -287,4 +287,89 @@ test('the header makes one statement: never an age beside "stale"', async () => 
   await tab.read();
   assert.equal(tab.says(), 'not updating: retrying · data from 2s ago');
   assert.equal(phone(), tab.says(), 'the phone line says the same');
+});
+
+// ---- a reload, a filter, two pods (hivecommons/hive#28040) ----
+const KEPT = 'hive.tracker.payload';
+const shelf = (items, ageMs, full) => {
+  const m = new Map([[KEPT, JSON.stringify({ generated_at: new Date(START - ageMs).toISOString(), cache_ttl_s: 120, stages: STAGES, items })]]);
+  return { m, getItem: k => (m.has(k) ? m.get(k) : null), setItem(k, v) { if (full && k === KEPT) throw new Error('quota'); m.set(k, String(v)); }, removeItem: k => { m.delete(k); } };
+};
+const issue = (number, prNumber) => pr(number, { kind: 'issue', linked_prs: [{ number: prNumber, stage: 100, state: 'open', title: 'Fix', url: 'https://github.com/acme/api/pull/' + prNumber }] });
+
+test('after a reload the rows the tab kept give way to the first answer', async () => {
+  const tab = openTab(shelf([pr(1), pr(2)], 20000));
+  tab.run('renderStageTracker()');
+  assert.deepEqual(tab.rows(), [1, 2]);
+  tab.server.items = [pr(1)];
+  await tab.read();
+  assert.deepEqual(tab.rows(), [1]);
+});
+
+test('a board kept longer than five minutes is not drawn after a reload', () => {
+  const tab = openTab(shelf([pr(1), pr(2)], 9 * 60000));
+  tab.run('renderStageTracker()');
+  assert.deepEqual(tab.rows(), []);
+});
+
+test('an answer too large to keep does not leave an older one behind for the next reload', async () => {
+  const kept = shelf([pr(1), pr(2)], 20000, true);
+  const tab = openTab(kept);
+  tab.server.items = [pr(1)];
+  await tab.read();
+  assert.equal(kept.m.has(KEPT), false);
+});
+
+test('a short list from a starting hive is held back for a minute, not for the whole warm-up', async () => {
+  const tab = openTab();
+  tab.server.items = [1, 2, 3, 4, 5].map(n => pr(n));
+  await tab.read();
+  tab.ctx.hiveWarmingUp = () => true;
+  tab.server.items = [pr(1)];
+  await tab.read();
+  assert.equal(tab.rows().length, 5);
+  assert.match(tab.says(), /^not updating: retrying/);
+  await tab.pass(80000);
+  assert.deepEqual(tab.rows(), [1]);
+});
+
+test('a filter, a star or a checked row does not keep a row the server dropped', async () => {
+  const moving = { simple: { stage: 'Merge queue', outcome: { state: 'moving' } } };
+  for (const filter of ["{ health: 'moving' }", '{ starred: true }', '{}']) {
+    const tab = openTab();
+    tab.server.items = [pr(1, moving), pr(2, moving)];
+    await tab.read();
+    tab.run("_hamStars = new Set(['acme/api#1', 'acme/api#2']); _stageTrackerSel.add('acme/api/pr#2')");
+    tab.run('_stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), ' + filter + '); renderStageTracker()');
+    assert.deepEqual(tab.rows(), [1, 2], filter);
+    tab.server.items = [pr(1, moving)];
+    await tab.read();
+    assert.deepEqual(tab.rows(), [1], filter);
+  }
+});
+
+test('an older board from another pod does not bring a merged row back', async () => {
+  const tab = openTab();
+  tab.server.items = [issue(1, 11), issue(2, 12)];
+  await tab.read();
+  tab.run("_stageTrackerMergeState['acme/api/pr#12'] = true");
+  await tab.pass(1000);
+  tab.server.items = [issue(1, 11), Object.assign(issue(2, 12), { caption: 'as another pod has it' })];
+  await tab.read();
+  assert.deepEqual(tab.rows(), [1], 'its only pull request is merged, so it is in no live stage');
+});
+
+test('an answer built before the one on screen is not drawn, unless it keeps coming', async () => {
+  const tab = openTab();
+  tab.server.items = [pr(1)];
+  await tab.read();
+  tab.run('_stageTracker.generated_at = new Date(Date.now() + 5000).toISOString()');
+  tab.server.items = [pr(1), pr(2)];
+  await tab.read();
+  assert.deepEqual(tab.rows(), [1]);
+  await tab.pass(1000);
+  await tab.read();
+  await tab.read();
+  await tab.read();
+  assert.deepEqual(tab.rows(), [1, 2]);
 });
