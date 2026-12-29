@@ -46,8 +46,7 @@ import (
 //     front that keeps the slot while its checks run is the one the hive just
 //     brought up to date with the base: it was ready first, and those checks
 //     are the last step of its merge.
-//   - Order among ready members is preparationTicketLess: priority class,
-//     then the one ready longest, then the oldest pull request, then arrival.
+//   - Order among ready members is the one order (mergeOrder).
 //   - Where GitHub itself does not require up-to-date branches, fronts of
 //     trains whose files are disjoint may refresh side by side, at most
 //     auto_merge.merge_train.max_concurrent_refreshes per base.
@@ -190,46 +189,10 @@ const (
 	mergeTrainClassOrdinary = 0
 )
 
-// mergeTrainPriorityClass is a pull request's class in the one train order:
-// lower leads. A priority item under hub.priority_items (starred by a user
-// whose role counts, or carrying a high-priority label) is
-// mergeTrainClassPriority and every other pull request
-// mergeTrainClassOrdinary, from the hive's one classifier
-// (github.PriorityItemClassifier, Options.PriorityItems); a pull request that
-// closes an open priority issue takes that issue's reasons too
-// (hivecommons/hive#26447). With no
-// classifier, or hub.priority_items off, every pull request is ordinary and
-// the order is the one before the classes existed. The end-user reason is an
-// issue's and does not apply to a pull request directly, only through a
-// closed issue that has it.
-//
-// The tracker stores an inherited reason under its row's spelling of the
-// repository, qualified or bare, so the lookup asks with both.
-//
-// preparationTicketLess, stackTicketLess and the stranded-queue turn read
-// the class. mergeTrainSeatLess, the order of the ready-train seats, does
-// not.
-func (c *Engine) mergeTrainPriorityClass(owner, repo string, pr *gh.PullRequest) int {
-	if c == nil || c.priorityItems == nil || pr == nil {
-		return mergeTrainClassOrdinary
-	}
-	classifier := c.priorityItems()
-	if !classifier.Active() {
-		return mergeTrainClassOrdinary
-	}
-	if len(classifier.Reasons(pr.GetNumber(), labelNames(pr.Labels), false, owner+"/"+repo, repo)) > 0 {
-		return mergeTrainClassPriority
-	}
-	return mergeTrainClassOrdinary
-}
-
-// preparationTicketLess is the one order among members that are ready:
-// a member whose refresh already ran and that stepped aside for an
-// independent one (Yielded) keeps its place, then a member that did not
-// recently give the slot up leads one that did, then the priority class,
-// then the one ready longest (Ready), then the oldest pull request, then the
-// earliest arrival, then the lowest number. Tickets written before the order existed carry no opening time and
-// keep their arrival order.
+// preparationTicketLess is the line for a refresh slot: a member whose refresh
+// already ran and that stepped aside for an independent one (Yielded) keeps
+// its place, a member that did not recently give the slot up leads one that
+// did, and the rest is the one order (mergeOrder).
 func preparationTicketLess(a, b preparationCandidate, cooling func(preparationCandidate) bool) bool {
 	if a.Yielded != b.Yielded {
 		return a.Yielded
@@ -237,22 +200,17 @@ func preparationTicketLess(a, b preparationCandidate, cooling func(preparationCa
 	if ca, cb := cooling(a), cooling(b); ca != cb {
 		return !ca
 	}
-	if a.Priority != b.Priority {
-		return a.Priority < b.Priority
+	return a.order().compare(b.order()) < 0
+}
+
+// order is the ticket's place in the one order. A ticket saved before the
+// ready clock existed counts from its arrival.
+func (p preparationCandidate) order() mergeOrder {
+	ready := p.Ready
+	if ready.IsZero() {
+		ready = p.Since
 	}
-	if !a.Ready.IsZero() && !b.Ready.IsZero() && !a.Ready.Equal(b.Ready) {
-		return a.Ready.Before(b.Ready)
-	}
-	if a.Created.IsZero() != b.Created.IsZero() {
-		return a.Created.IsZero() // written before the order existed: it was here first
-	}
-	if !a.Created.Equal(b.Created) {
-		return a.Created.Before(b.Created)
-	}
-	if !a.Since.Equal(b.Since) {
-		return a.Since.Before(b.Since)
-	}
-	return a.Number < b.Number
+	return mergeOrder{Class: p.Priority, Outside: p.Outside, EndUser: p.EndUser, Opened: p.Created, Ready: ready, Number: p.Number}
 }
 
 // preparationCooling reports whether cand gave the refresh slot up at its
@@ -287,9 +245,54 @@ func preparationTurn(st *basePreparation, cand preparationCandidate) preparation
 		if y.At.After(cand.Ready) {
 			cand.Ready = y.At
 		}
-		cand.Priority = mergeTrainClassOrdinary
+		cand.Priority, cand.Outside, cand.EndUser = mergeTrainClassOrdinary, false, false
 	}
 	return cand
+}
+
+// outsideMergeIsHarmless reports whether a merge that shares no file with
+// another head leaves that head as tested on this repository:
+// auto_merge.merge_train.skip_disjoint_refresh is on and nothing requires
+// up-to-date branches.
+func (c *Engine) outsideMergeIsHarmless(owner, repo string) bool {
+	full := owner + "/" + repo
+	return c.mergeTrainPolicyNow().SkipDisjointRefresh && !c.strictBaseObserved(full) && !c.requireCurrentBaseStrictFor(full)
+}
+
+// preparationDisturbs reports whether merging cand makes any of others stale,
+// by the two things behindOnlyByDisjointBaseDelta refuses: a shared file, or a
+// build or dependency file. What cannot be read disturbs.
+func (c *Engine) preparationDisturbs(ctx context.Context, owner, repo string, cand preparationCandidate, others []preparationCandidate) bool {
+	mine, err := c.mergeTrainHeadFiles(ctx, owner, repo, cand.Number, cand.Head)
+	if err != nil || mine.truncated || mergeDisturbsAll(mine.files) {
+		return true
+	}
+	for _, other := range others {
+		if other.Number == cand.Number {
+			continue
+		}
+		theirs, err := c.mergeTrainHeadFiles(ctx, owner, repo, other.Number, other.Head)
+		if err != nil || theirs.truncated || mergeDisturbs(mine.files, theirs.files) {
+			return true
+		}
+	}
+	return false
+}
+
+// preparationMarkOutside works out which waiting tickets are outside every
+// train. The file lists are the train planner's, read once per head. A train
+// member that has been ready for auto_merge.merge_train.front_green_within is
+// marked too: from then on it competes with the ones outside on equal terms,
+// so newcomers outside the trains cannot keep it waiting for ever.
+func (c *Engine) preparationMarkOutside(ctx context.Context, owner, repo string, st *basePreparation, now time.Time) {
+	// A line of one needs no order, and no file list read for it.
+	first := c.outsideTrainsFirst() && len(st.Waiting) > 1
+	line := append(st.fronts(), st.Waiting...)
+	for i := range st.Waiting {
+		w := &st.Waiting[i]
+		w.Outside = first && ((!w.Ready.IsZero() && now.Sub(w.Ready) >= c.mergeTrainFrontGreenWithin()) ||
+			(!w.Repair && !c.preparationDisturbs(ctx, owner, repo, *w, line)))
+	}
 }
 
 // preparationOrderWaiting puts the waiting tickets in the one train order.

@@ -1,0 +1,1 @@
+- A pull request on offer past its limit no longer rests as a bare offer: the lane hands it out first (the `offer_past_limit` priority reason, ahead of ordinary work whatever `hub.priority_items` says), the row says the next worker that frees up takes it, and where no relay can be handed lane rework it reads stuck with that reason instead (hivecommons/hive#27710).

@@ -1493,7 +1493,7 @@
       const issueEquationTitle = issueEquation?.title || issueEquationText || 'ACTIONABLE ISSUES — issue work that can move without waiting.';
       const prEquationTitle = prEquation?.title || prEquationText || 'ACTIONABLE PRS — pull requests that can move without waiting.';
       const currentMode = gov.mode || 'idle';
-      const modes = ['idle', 'quiet', 'busy', 'surge'];
+      const modes = GOVERNOR_MODES;
 
       // Gauge bar — thresholds from governor.env (dynamic via status API)
       const _gt = gov.thresholds || {};
@@ -1718,10 +1718,10 @@
       const templateBar = `<div class="gov-matrix-templates-bar">
         <span class="gov-matrix-templates-label">Cadence templates:</span>
         <div class="gov-matrix-templates-buttons">
-          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="testing" title="New Level testing: sets conservative cadence (surge: pause, busy: 2h, quiet: 4h, idle: 8h) for all agents to reduce risk of token over-consumption">New Level testing</button>
-          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="weekly" title="Weekly sprint: sets moderate cadence (surge: 1h, busy: 2h, quiet: 4h, idle: 8h) for all agents">Weekly sprint</button>
-          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="biweekly" title="Biweekly sprint: sets relaxed cadence (surge: 2h, busy: 4h, quiet: 8h, idle: 16h) for all agents">Biweekly sprint</button>
-          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="daily" title="Daily cadence: sets active daily cadence (surge: 30m, busy: 1h, quiet: 2h, idle: 4h) for all agents">Daily cadence</button>
+          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="testing" title="New Level testing: sets conservative cadence (idle: 8h, quiet: 4h, busy: 2h, surge: pause) for all agents to reduce risk of token over-consumption">New Level testing</button>
+          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="weekly" title="Weekly sprint: sets moderate cadence (idle: 8h, quiet: 4h, busy: 2h, surge: 1h) for all agents">Weekly sprint</button>
+          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="biweekly" title="Biweekly sprint: sets relaxed cadence (idle: 16h, quiet: 8h, busy: 4h, surge: 2h) for all agents">Biweekly sprint</button>
+          <button type="button" class="hv-btn btn-secondary btn-sm" data-action="applyCadenceTemplate" data-arg0="daily" title="Daily cadence: sets active daily cadence (idle: 4h, quiet: 2h, busy: 1h, surge: 30m) for all agents">Daily cadence</button>
         </div>
       </div>`;
       return `${templateBar}<div class="gov-matrix-wrap" tabindex="0" role="region" aria-label="Agent cadence table"><p class="mobile-table-hint">Scroll horizontally for more columns.</p><table class="gov-matrix">

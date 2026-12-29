@@ -248,10 +248,10 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 		// (hivecommons/hive#26219): shared across the sweep, one busy
 		// repository spent it for every other.
 		repoCtx := c.contextWithBranchUpdateBudget(ctx)
-		prs = c.orderBranchUpdateLine(owner, repoName, prs)
 		train := c.planMergeTrains(ctx, stageLaneSelf, repo, owner, repoName, prs, func(pr *gh.PullRequest) string {
 			return c.prefilterSelfAuthoredPRIn(owner, repoName, pr)
 		})
+		prs = c.orderLanePass(owner, repoName, prs, train)
 		for _, pr := range prs {
 			if len(result.Merged) >= maxMerges {
 				break
@@ -539,7 +539,6 @@ func (c *Engine) SweepTrustedAuthorAutoMerges(ctx context.Context, opts AutoMerg
 			c.settlePreparationTickets(ctx, owner, repoName, prs)
 		}
 		repoCtx := c.contextWithBranchUpdateBudget(ctx)
-		prs = c.orderBranchUpdateLine(owner, repoName, prs)
 		train := c.planMergeTrains(ctx, stageLaneTrusted, displayRepo, owner, repoName, prs, func(pr *gh.PullRequest) string {
 			login := hgithub.SafeGetLogin(pr.GetUser())
 			if opts.SelfAuthoredLaneActive && c.isTrustedBotLaneAuthor(login) {
@@ -556,6 +555,7 @@ func (c *Engine) SweepTrustedAuthorAutoMerges(ctx context.Context, opts AutoMerg
 			}
 			return c.prefilterTrustedAuthorPR(owner, repoName, pr, policy)
 		})
+		prs = c.orderLanePass(owner, repoName, prs, train)
 		for _, pr := range prs {
 			if len(result.Merged) >= maxMerges {
 				break

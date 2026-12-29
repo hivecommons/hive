@@ -283,6 +283,10 @@
       };
     })();
 
+    // The governor's modes from the least load to the most: the order every
+    // list of them is shown in.
+    const GOVERNOR_MODES = ['idle', 'quiet', 'busy', 'surge'];
+
     (function initBootPerfSummary() {
       var params;
       try { params = new URLSearchParams(window.location.search); } catch (e) { return; }

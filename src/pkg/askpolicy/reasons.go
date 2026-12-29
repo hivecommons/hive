@@ -313,6 +313,13 @@ func ApplyReason(f Facts, reason string) Facts {
 	return f
 }
 
+// ReasonUntrustedAuthor reports a lane reason that says the hive may not
+// merge for this author without a person. No push clears it.
+func ReasonUntrustedAuthor(reason string) bool {
+	m, ok := meaningOf(reason)
+	return ok && m.effect == effUntrusted
+}
+
 // ReasonParksPR reports whether a lane reason may stand as a person's stage
 // on a pull request at all: it states a fact one of the asks or plain waits
 // is made of. The stage engine reads it so a reason that is only ever the

@@ -206,6 +206,12 @@ func stageTrackerWaitingFor(it StageTrackerItem, others int, now time.Time) stri
 	draft := slices.Contains(it.Modifiers, modDraft)
 	switch {
 	case it.PRWait != nil && it.PRWait.State == prWaitStuck:
+		if it.PRWait.For == prWaitForNoTaker {
+			// An offer past its limit that no relay can be handed: the take
+			// waits for a relay to connect, not for a push or a close
+			// (hivecommons/hive#27710).
+			return "a relay that can be handed lane rework to connect: none is connected now, and a lane worker that polls the lane can still take the row"
+		}
 		if reason := strings.TrimSpace(it.PRWait.For); reason != "" {
 			// The lane's or the adoption hold's reason, so the hover says
 			// why no worker is coming (hivecommons/hive#27710).

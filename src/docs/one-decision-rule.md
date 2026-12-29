@@ -297,8 +297,9 @@ A row that needs nothing from the owner gives him nothing to read.
 | `CI · 53/78`, `Review · 3/5`, `PR in progress · 90/95` | A progress count, where one is counted. A draft stays at "PR in progress" and shows its head's checks there. |
 | `· hold` | A person put this item on hold: its own `hold` label. A pull request never reads "hold" because the issue it closes is held or blocked; it waits for that issue, and the hover names it. |
 | `· blocked` | It waits on something named. On a pull request, for a step only the owner can take, which the second line says. |
-| `Review · passed` | Every reviewer approved, whether or not the row asks. Never when what asks is the review's own verdict: that row reads `Review`. A security icon follows when the ask is a security one. |
-| `Review` with a security icon | A security flag asks for the sign-off before the head is ready, a draft included. No merge is offered. |
+| `Review · passed` | Every reviewer has answered and none asked for changes, whether or not the row asks, and also when a reviewer says a person decides. A security icon follows when a security sign-off is what it waits for. |
+| `Review · changes requested` | The review's verdict on this head asks for changes. While the hive has not taken the verdicts together yet, a row whose verdict asks a person keeps `changes requested`; any other reads their count, `Review · 5/5`. |
+| `Review · n/5`, or bare `Review`, with a security icon | A security flag asks for the sign-off before the review has passed, a draft included; while nothing is counted yet the row reads bare `Review`. No merge is offered. |
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
 | `Claimed` | The holder commented, committed or opened a pull request inside the no-output window, or a person claimed it. |
 | `Open · blocked` | The `blocked` label keeps it from every worker, whatever a worker reported. The line says until when or for what: the marker's date and reason, or the worker's own report. |
@@ -324,8 +325,8 @@ missing, stale or another head's read `checking` and the row offers no
 approval. A row an earlier derivation resolved to "Review, passed" against
 this is counted (`passed-without-green-ci`, expected to be zero) and corrected
 in the same pass, in `report` mode too (`passed_needs_green_ci`). An ask the
-rule makes ahead of readiness (a security flag, a trust hold) stays, without
-the word "passed".
+rule makes ahead of readiness (a security flag, a trust hold) stays, and
+the chevron says how far the review has got until the review has passed.
 
 A reason to act and its buttons appear together or not at all. While the head is
 still being tested or reviewed, or an answer is being carried out, the row says
@@ -357,7 +358,10 @@ A time the hive names is a promise it keeps or restates in the pass in which
 the time passes, and overdue is never a resting state: a step whose time has
 passed either runs — a takeover past its deadline reads that the hive takes it
 over on its next sweep, a bot's or in-flight recheck restates its time in the
-pass that reads it — or the row is stuck with the reason no worker can take it.
+pass that reads it, an offer past its limit is handed out first so the next
+worker that frees up takes it — or the row is stuck with the reason no worker
+can take it, which an offer past its limit that no relay can be handed reads
+as (a lane worker that polls the lane can still take it).
 No row shows a time already past as a promise; a row that would is counted
 (`wait-deadline-in-the-past`, expected to be zero), and the one wait that may
 show a past time is the hive's own close of a replaced pull request, whose
@@ -372,7 +376,8 @@ takeover clock; no takeover runs by itself on a person's own draft, or on one
 under an owner's or authorized user's login, so its row names no time (except
 where the repository opted into the person takeover timer). A hive draft that
 the lane will offer to no worker again on this head reads "stuck", with the
-lane's reason.
+lane's reason; so does a row on offer past its limit that no relay can be
+handed, with that reason.
 
 The hive withholds the decision and its buttons when it cannot refresh a fact
 within its [age limit](dashboard-sections/activity-monitor.md#payload-freshness-and-stage-engine-reference).

@@ -384,7 +384,7 @@
       const legacyContinuous = ((_configState.data && _configState.data.general) || {}).continuous === true;
       if (legacyContinuous && mode !== 'quiet' && (kind === 'interval' || kind === 'off')) {
         if (!_configState.data.general) _configState.data.general = {};
-        for (const otherMode of ['surge', 'busy', 'idle']) {
+        for (const otherMode of GOVERNOR_MODES.filter(m => m !== 'quiet')) {
           if (otherMode === mode) continue;
           const otherCurrent = Object.prototype.hasOwnProperty.call(_configState.data.cadences, otherMode)
             ? _configState.data.cadences[otherMode]
@@ -415,10 +415,10 @@
     }
     async function applyCadenceTemplate(templateKey) {
       const templateDescriptions = {
-        'testing': 'New Level testing (surge: pause, busy: 2h, quiet: 4h, idle: 8h)',
-        'weekly': 'Weekly sprint (surge: 1h, busy: 2h, quiet: 4h, idle: 8h)',
-        'biweekly': 'Biweekly sprint (surge: 2h, busy: 4h, quiet: 8h, idle: 16h)',
-        'daily': 'Daily cadence (surge: 30m, busy: 1h, quiet: 2h, idle: 4h)'
+        'testing': 'New Level testing (idle: 8h, quiet: 4h, busy: 2h, surge: pause)',
+        'weekly': 'Weekly sprint (idle: 8h, quiet: 4h, busy: 2h, surge: 1h)',
+        'biweekly': 'Biweekly sprint (idle: 16h, quiet: 8h, busy: 4h, surge: 2h)',
+        'daily': 'Daily cadence (idle: 4h, quiet: 2h, busy: 1h, surge: 30m)'
       };
       const desc = templateDescriptions[templateKey] || templateKey;
       if (!(await hiveConfirm(`Apply global cadence template "${desc}" to all configured agents across all governor modes? This replaces existing interval, schedule and on-demand cadences; continuous cadences are kept.`))) return;
@@ -444,7 +444,7 @@
       if (!_configState.data.general) _configState.data.general = {};
       if (!_configState.data.cadences) _configState.data.cadences = {};
       _configState.data.general.continuous = false;
-      for (const mode of ['surge', 'busy', 'idle']) {
+      for (const mode of GOVERNOR_MODES.filter(m => m !== 'quiet')) {
         if (!Object.prototype.hasOwnProperty.call(_configState.data.cadences, mode)) {
           _configState.data.cadences[mode] = 'continuous';
           markDirty('cadences', mode, 'continuous');
@@ -570,7 +570,7 @@
           </span>
         </div>
         ${_continuous ? `<div class="cadence-legacy-notice">
-          <b>Legacy continuous is on.</b> SURGE, BUSY, and IDLE are using the old "continuous in all active modes" shortcut until you save per-mode cadences.
+          <b>Legacy continuous is on.</b> IDLE, BUSY, and SURGE are using the old "continuous in all active modes" shortcut until you save per-mode cadences.
           The row buttons below are editable; choosing Off or Interval automatically switches this agent to per-mode cadences.
           <button class="hv-btn btn-secondary btn-sm cadence-legacy-action" type="button" data-action="switchToPerModeCadences">Switch to per-mode cadences</button>
         </div>` : ''}
@@ -582,10 +582,7 @@
           <b>How to configure.</b> Pick Off, Interval, or Continuous for each mode. Continuous mode cells in the Governor cadence table are read-only; edit them here.
         </div>
         <div class="cadence-mode-list">
-          ${renderCadenceBuilder('surge', c.surge, _continuous)}
-          ${renderCadenceBuilder('busy', c.busy, _continuous)}
-          ${renderCadenceBuilder('quiet', c.quiet, _continuous)}
-          ${renderCadenceBuilder('idle', c.idle, _continuous)}
+          ${GOVERNOR_MODES.map(mode => renderCadenceBuilder(mode, c[mode], _continuous)).join('')}
         </div>
         <div class="cadence-continuous-fields">
           <span class="config-inline-field">cool-down (seconds)

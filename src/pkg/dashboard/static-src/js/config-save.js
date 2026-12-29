@@ -7,21 +7,16 @@
     // does the server hold now?
     //
     //   settingsSaveFetch    every section's request goes through it; it
-    //                        records what the server said it did not apply
-    //                        and notices a hive that is restarting.
+    //                        records what the server said it did not apply.
+    //   settingsSend         keeps a change while the hive is changing over
+    //                        and saves it when the hive is back.
     //   settingsVerifySaved  reads the settings back and compares them with
     //                        what was sent; anything that did not move is
     //                        named in a "Not saved: <label>" message and the
     //                        form goes back to the stored values.
-    //   settingsSyncWriteStatus  shows "The hive is restarting. Changes
-    //                        cannot be saved right now." at the top of the
-    //                        dialog, keeps Save disabled, and reads the
-    //                        settings again once the hive can save.
     var SETTINGS_UNAPPLIED_HEADER = 'X-Hive-Settings-Unapplied';
     var SETTINGS_CODE_RESTARTING = 'hive_restarting';
-    var SETTINGS_RESTARTING_MESSAGE = 'The hive is restarting. Changes cannot be saved right now.';
-    var SETTINGS_STATUS_POLL_MS = 5000;
-    var SETTINGS_WRITE_BANNER_ID = 'config-write-banner';
+    var SETTINGS_CODE_NOT_ANSWERED = 'hive_not_answering';
     var SETTINGS_NOTE_CLASS = 'settings-save-note';
     var SETTINGS_BLOCKED_CLASS = 'settings-writes-blocked';
     var SETTINGS_ANY_SECTION = '*';
@@ -44,7 +39,8 @@
       restartPending: {},  // 'section\u0000key' -> true, saved this session, needs a restart
       status: null,        // settings_write block of the last settings read
       labels: {},          // 'section\u0000key' -> the words shown beside the control, kept as tabs are drawn
-      pollTimer: 0,
+      waiting: 0,          // saves waiting for the hive to come back
+      footerWait: 0,       // goes up when the dialog closes, which ends its footer Save's wait
     };
 
     function settingsControlId(section, key) { return section + '\u0000' + key; }
@@ -61,121 +57,95 @@
       _settingsSave.loaded = settingsClone(data);
       _settingsSave.notSaved = {};
       settingsClearProblemToasts(SETTINGS_LOAD_PROBLEM_WORDS);
-      // Only the governor read carries the hive's write status. An agent
-      // read says nothing about it, so a block that is up stays up (the poll
-      // lifts it).
-      if (type === 'governor') settingsApplyWriteStatus((data || {}).settings_write);
-      else settingsRenderWriteBanner();
+      // Only the governor read carries the settings_write block.
+      if (type === 'governor') _settingsSave.status = (data || {}).settings_write || null;
     }
 
-    // settingsWriteBlockedMessage is why a save cannot be accepted right now,
-    // or '' when it can.
-    function settingsWriteBlockedMessage() {
-      var st = _settingsSave.status;
-      if (!st || st.writable !== false) return '';
-      return st.message || SETTINGS_RESTARTING_MESSAGE;
-    }
+    // ── A save made while the hive is changing over (hivecommons/hive#28292) ──
+    // The hive accepts saves while an upgrade is only announced. For the swap
+    // itself it refuses them, or does not answer. The change is then kept in
+    // this page and sent again until the hive takes it. The upgrade animation
+    // in the top bar is what says an upgrade is under way; here there is one
+    // toast when the wait starts and one when it ends.
+    // The wait covers the 90 seconds a stopped instance can still count as
+    // running (auditLeaseTTL) and the start of the new one.
+    var SETTINGS_WAIT_MAX_MS = 5 * 60 * 1000;
+    var SETTINGS_WAIT_RETRY_MS = 3000;
+    var SETTINGS_WAIT_MESSAGE = 'Saving when the hive is back. Keep this page open.';
+    var SETTINGS_WAIT_DONE_MESSAGE = 'The hive is back and the change was saved.';
+    var SETTINGS_WAIT_FAILED_MESSAGE = 'The hive did not come back in time. Save the change again.';
+    var SETTINGS_WAIT_CLOSED_MESSAGE = 'Not saved: Settings was closed before the hive was back.';
+    var SETTINGS_GATEWAY_STATUSES = [502, 503, 504];
+    var SETTINGS_GATEWAY_ERROR = 'hive unavailable'; // error-pages.yaml, error.json
+    var SETTINGS_ORIGINAL_STATUS_HEADER = 'X-Hive-Status'; // hosted_gateway_status.go
 
-    function settingsApplyWriteStatus(status) {
-      _settingsSave.status = settingsIsObject(status) ? status : null;
-      settingsRenderWriteBanner();
-      if (settingsWriteBlockedMessage()) settingsStartStatusPoll();
-      else settingsStopStatusPoll();
-    }
+    // settingsSaveWaiting is true while a save waits for the hive. The page
+    // must not reload itself then (versionReloadCheck): the change is only here.
+    function settingsSaveWaiting() { return _settingsSave.waiting > 0; }
 
-    function settingsRenderWriteBanner() {
-      if (typeof document === 'undefined') return;
-      var msg = settingsWriteBlockedMessage();
-      var banner = document.getElementById(SETTINGS_WRITE_BANNER_ID);
-      var body = document.getElementById('config-body');
-      // Sections with their own Save button have no footer button to turn
-      // off: while saves are blocked every control in the dialog is.
-      if (body) body.classList.toggle(SETTINGS_BLOCKED_CLASS, !!msg);
-      if (!msg) {
-        if (banner) banner.remove();
-        return;
-      }
-      if (!body || !body.parentNode) return;
-      if (!banner) {
-        banner = document.createElement('div');
-        banner.id = SETTINGS_WRITE_BANNER_ID;
-        banner.className = 'cmp-banner';
-        banner.setAttribute('role', 'alert');
-        body.parentNode.insertBefore(banner, body);
-      }
-      banner.textContent = '';
-      var strong = document.createElement('strong');
-      strong.textContent = msg;
-      banner.appendChild(strong);
-      var detail = document.createElement('div');
-      detail.className = 'cmp-banner-detail';
-      detail.textContent = 'Save is turned off until the hive can store changes again. The settings are read again as soon as it can.';
-      banner.appendChild(detail);
-    }
+    // settingsStopFooterWait ends the wait of a footer Save: its dialog closed.
+    function settingsStopFooterWait() { _settingsSave.footerWait++; }
 
-    function settingsStopStatusPoll() {
-      if (_settingsSave.pollTimer) { clearTimeout(_settingsSave.pollTimer); _settingsSave.pollTimer = 0; }
-    }
-
-    // While saves are blocked the settings are read again every few seconds.
-    // The first read that says the hive can save replaces what the dialog
-    // shows, so no edit is ever made on top of values from before a restart.
-    function settingsStartStatusPoll() {
-      if (_settingsSave.pollTimer) return;
-      _settingsSave.pollTimer = setTimeout(settingsStatusPollTick, SETTINGS_STATUS_POLL_MS);
-    }
-
-    // One read per tick, and the next tick is set only while saves are still
-    // blocked, so the poll ends by itself.
-    function settingsStatusPollTick() {
-      _settingsSave.pollTimer = 0;
-      // Whatever dialog is open (or none): the governor read carries the
-      // hive's write status, and a block raised by one refused save must be
-      // lifted for an agent dialog as well.
-      _settingsBaseFetch.call(globalThis, '/api/config/governor').then(function(res) {
-        if (!res.ok) return null;
-        return res.json();
-      }).then(function(data) {
-        var st = data && data.settings_write;
-        if (!data || (st && st.writable === false)) {
-          if (st) settingsApplyWriteStatus(st);
-          else settingsStartStatusPoll();
-          settingsSyncSaveGuard();
-          return;
-        }
-        settingsApplyWriteStatus(st || null);
-        settingsSyncSaveGuard();
-        if (typeof _configModalOpen === 'undefined' || !_configModalOpen || !_configState.type || _configState.isCreate) return;
-        var hadEdits = Object.keys(_configState.dirty || {}).length > 0;
-        var announce = function() {
-          showToast(hadEdits
-            ? 'The hive can save again. The settings were read again; changes that were not saved have to be made again.'
-            : 'The hive can save again. The settings were read again.', hadEdits ? 'warning' : 'info');
-        };
-        if (_configState.type === 'governor') {
-          _configState.data = data;
-          _configState.dirty = {};
-          settingsNoteLoaded('governor', data);
-          if (_configState.tab) renderConfigTab(_configState.tab);
-          announce();
-          return;
-        }
-        // An agent dialog: its own read is taken again before any edit.
-        var tab = _configState.tab;
-        loadConfigData(_configState.type, _configState.agent).then(function(current) {
-          if (!current || !_configModalOpen || _configState.loadError) return;
-          _configState.dirty = {};
-          if (tab) renderConfigTab(tab);
-          announce();
-        }).catch(function() { /* the dialog keeps what it shows */ });
-      }).catch(function() {
-        // Still restarting: ask again on the next tick.
-        settingsStartStatusPoll();
-      });
-    }
-
-    function settingsSyncSaveGuard() {
+    function settingsWaitChanged(by) {
+      _settingsSave.waiting += by;
+      var body = typeof document !== 'undefined' && document.getElementById('config-body');
+      if (body) body.classList.toggle(SETTINGS_BLOCKED_CLASS, settingsSaveWaiting());
       if (typeof syncRepoSaveGuard === 'function') syncRepoSaveGuard();
+    }
+
+    // settingsHiveAway: the hive did not take this write because it is changing
+    // over. Its own refusal changed nothing, so any write may be sent again. A
+    // gateway error or a dropped connection does not say whether the write
+    // arrived, so only one that may arrive twice (PUT) is.
+    async function settingsHiveAway(res, err, method) {
+      if (err) return method === 'PUT' && err.name !== 'AbortError';
+      if (res.ok) return false;
+      var body = null;
+      try { body = await res.clone().json(); } catch (e) { /* not JSON: a gateway's page */ }
+      if (body && body.code === SETTINGS_CODE_RESTARTING) return true;
+      return method === 'PUT' && SETTINGS_GATEWAY_STATUSES.indexOf(res.status) !== -1 && (!body || body.error === SETTINGS_GATEWAY_ERROR);
+    }
+
+    // settingsSend sends one write, and keeps sending it while the hive is away.
+    async function settingsSend(base, url, opts, method) {
+      var footer = !!(opts && opts.__settingsFooter);
+      var report = footer ? _settingsSave.report : null;
+      var until = 0, footerWait = 0, toast = null;
+      try {
+        for (;;) {
+          var res = null, err = null;
+          try { res = await base(url, opts); } catch (e) { err = e; }
+          if (!(await settingsHiveAway(res, err, method))) {
+            if (err) throw err;
+            // The footer Save names what it saved once it has read it back.
+            if (until && res.ok && !footer) showToast(SETTINGS_WAIT_DONE_MESSAGE, 'success');
+            return res;
+          }
+          if (footer && until && footerWait !== _settingsSave.footerWait) {
+            showToast(SETTINGS_WAIT_CLOSED_MESSAGE, 'error', true);
+            return settingsFailedResponse(SETTINGS_HTTP_CONFLICT, SETTINGS_CODE_NOT_ANSWERED, SETTINGS_WAIT_CLOSED_MESSAGE, []);
+          }
+          // One Save waits once: after a wait that ran out, its other sections
+          // are not each waited for again.
+          if ((report && report.gaveUp) || (until && Date.now() >= until)) {
+            // The edit stays in the form, so Save can be pressed again.
+            if (report) { report.gaveUp = true; report.keepEdits = true; }
+            return settingsFailedResponse(SETTINGS_HTTP_CONFLICT, SETTINGS_CODE_NOT_ANSWERED, SETTINGS_WAIT_FAILED_MESSAGE, []);
+          }
+          if (!until) {
+            until = Date.now() + SETTINGS_WAIT_MAX_MS;
+            footerWait = _settingsSave.footerWait;
+            settingsWaitChanged(1);
+            toast = showToast(SETTINGS_WAIT_MESSAGE, 'info', false, SETTINGS_WAIT_MAX_MS);
+          }
+          await new Promise(function(next) { setTimeout(next, SETTINGS_WAIT_RETRY_MS); });
+        }
+      } finally {
+        if (until) {
+          settingsWaitChanged(-1);
+          if (toast && typeof dismissToast === 'function') dismissToast(toast, null, null, true);
+        }
+      }
     }
 
     // settingsSaveBegin starts the record of one footer Save.
@@ -552,8 +522,7 @@
       _configState.data = fresh;
       _configState.dirty = {};
       _settingsSave.loaded = settingsClone(fresh);
-      var freshStatus = (fresh || {}).settings_write;
-      settingsApplyWriteStatus(_configState.type === 'governor' && freshStatus !== undefined ? freshStatus : _settingsSave.status);
+      if (_configState.type === 'governor' && fresh.settings_write) _settingsSave.status = fresh.settings_write;
       _settingsSave.notSaved = notSaved;
       if (_configState.tab) renderConfigTab(_configState.tab);
     }
@@ -726,7 +695,8 @@
     //     caller as a failed response that says "Not saved: <setting>", so
     //     the caller's own error path runs and no success message is shown;
     //   - the open Settings dialog is drawn again from what the hive holds;
-    //   - a refusal because the hive is restarting raises the banner.
+    //   - a write the hive cannot take while it is changing over is kept
+    //     and sent when the hive is back.
     //
     // A section added later is covered without doing anything.
     var SETTINGS_WRITE_PREFIX = '/api/config/';
@@ -755,7 +725,7 @@
     ];
     var SETTINGS_ACTION_SUFFIXES = ['/test', '/validate', '/discover', '/check-access', '/reset'];
     var SETTINGS_CODE_NOT_CHANGED = 'settings_not_changed';
-    var SETTINGS_SERVER_CODES = ['hive_restarting', 'settings_not_saved', 'settings_changed_on_disk'];
+    var SETTINGS_SERVER_CODES = [SETTINGS_CODE_NOT_ANSWERED, 'settings_not_saved', 'settings_changed_on_disk'];
     var SETTINGS_AGENT_SECTION_RE = /^\/api\/config\/agent\/([^/]+)\/([^/]+)$/;
     var SETTINGS_GOVERNOR_SECTION_RE = /^\/api\/config\/governor\/([^/]+)$/;
 
@@ -879,7 +849,7 @@
       var compare = !footerSection && !isAction && (target.method === 'PUT' || target.method === 'PATCH') && settingsIsObject(body);
       var reader = compare ? await settingsReaderFor(base, target.path) : null;
 
-      var res = await base(url, opts);
+      var res = await settingsSend(base, url, opts, target.method);
 
       var unapplied = (res.headers && res.headers.get && res.headers.get(SETTINGS_UNAPPLIED_HEADER)) || '';
       var unappliedList = unapplied.split(',').map(function(f) { return f.trim(); }).filter(Boolean);
@@ -892,18 +862,15 @@
         try { errBody = await res.clone().json(); } catch (e) { /* non-JSON body */ }
         var code = errBody && errBody.code;
         if (footerSection && _settingsSave.report) {
-          var refusedValue = res.status >= SETTINGS_HTTP_BAD_REQUEST && res.status < SETTINGS_HTTP_SERVER_ERROR && res.status !== SETTINGS_HTTP_CONFLICT;
+          var status = Number(res.headers && res.headers.get && res.headers.get(SETTINGS_ORIGINAL_STATUS_HEADER)) || res.status;
+          var refusedValue = status >= SETTINGS_HTTP_BAD_REQUEST && status < SETTINGS_HTTP_SERVER_ERROR && status !== SETTINGS_HTTP_CONFLICT;
           if (refusedValue) _settingsSave.report.keepEdits = true;
-        }
-        if (code === SETTINGS_CODE_RESTARTING) {
-          settingsApplyWriteStatus({ writable: false, code: code, message: errBody.error || SETTINGS_RESTARTING_MESSAGE });
-          settingsSyncSaveGuard();
         }
         // A save the hive refused for one of its own reasons is never
         // silent, whatever the caller does with the response.
         if (!footerSection && code && SETTINGS_SERVER_CODES.indexOf(code) !== -1) {
-          settingsToastOnce(errBody.error || 'Not saved.', 'error');
-          if (code !== SETTINGS_CODE_RESTARTING) settingsShowStoredAfterWrite([], '');
+          settingsToastOnce(code === SETTINGS_CODE_NOT_ANSWERED ? 'Not saved: ' + errBody.error : (errBody.error || 'Not saved.'), 'error');
+          if (code !== SETTINGS_CODE_NOT_ANSWERED) settingsShowStoredAfterWrite([], '');
         }
         return settingsNamedByLabel(res, errBody);
       }
