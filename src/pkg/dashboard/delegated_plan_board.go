@@ -82,7 +82,7 @@ func (s *Server) serveDelegatedPlanFromBoard(ctx context.Context, w http.Respons
 	if !ok {
 		return false
 	}
-	plan.Clankers = s.delegatedActorsCached(repoFull, number, time.Now())
+	plan.itemProvenance = s.itemProvenanceFor(repoFull, number, time.Now())
 	dur := time.Since(start)
 	w.Header().Add("Server-Timing", delegatedPlanServerTiming(delegatedPlanCacheBoard, dur))
 	if s.logger != nil {

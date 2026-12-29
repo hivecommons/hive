@@ -101,13 +101,10 @@ type delegatedDecisionPlan struct {
 	// was built from the hive's own board instead; empty for a plan read
 	// live. Unchecked then says why and what was not read.
 	Source string `json:"source,omitempty"`
-	// Clankers is every contributor the hive can prove touched this item,
-	// newest first and one entry per contributor, so the dialog can show whose
-	// relays have already been on it (2026-12). It is computed per request and
-	// deliberately NOT part of the cached plan: the faces must not go stale for
-	// the cache TTL, and a contributor who just reviewed should appear on the
-	// next open. See delegated_actors.go for the four records it reads.
-	Clankers []delegatedActor `json:"clankers,omitempty"`
+	// itemProvenance is who opened the item and who has been on it, attached
+	// per request and never part of the cached plan. The activity monitor's
+	// provenance icon is filled by the same function (itemProvenanceFor).
+	itemProvenance
 	// unread names the optional signals the gather gave up on inside its
 	// per-read bound (delegatedPlanOptionalReadTimeout). Unchecked says so
 	// to the reader; a plan with any is never cached.
@@ -153,6 +150,7 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 	// doing instead of proposing a decision of its own.
 	if plan := s.delegatedPlanFromOutcome(repoFull, number, itemType); plan != nil {
 		out := plan.plain()
+		out.itemProvenance = s.itemProvenanceFor(repoFull, number, time.Now())
 		jsonResponse(w, &out)
 		return
 	}
@@ -256,7 +254,7 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 	// (delegatedActorsCacheTTL) because it must reflect a review that landed
 	// seconds ago, yet the prefetch and the click that follows share it.
 	out := plan.plain()
-	out.Clankers = s.delegatedActorsCached(repoFull, number, time.Now())
+	out.itemProvenance = s.itemProvenanceFor(repoFull, number, time.Now())
 	jsonResponse(w, &out)
 }
 

@@ -44788,6 +44788,129 @@
         }
       }
     },
+    "/api/repos/{owner}/{repo}/items/{number}/provenance": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Where an item came from: who opened it and who has been on it",
+        "description": "Fills the activity monitor's provenance icon. The *Let hive decide* plan carries the same two fields from the same function. Reads the hive's own records (review receipts, rework runs, the claim ledger and the board) and makes no GitHub request.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The item's provenance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "opened": {
+                      "type": "object",
+                      "description": "Who opened the item, from the board's row; absent when the board does not list it. Fields that are not known are absent.",
+                      "properties": {
+                        "by": {
+                          "type": "string",
+                          "description": "The login that opened it"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "description": "Who that is",
+                          "enum": [
+                            "human",
+                            "clanker",
+                            "hive"
+                          ]
+                        },
+                        "agent": {
+                          "type": "string",
+                          "description": "The hive agent that opened it"
+                        },
+                        "model": {
+                          "type": "string",
+                          "description": "The model that agent recorded"
+                        },
+                        "at": {
+                          "type": "string",
+                          "description": "When it was opened",
+                          "format": "date-time"
+                        }
+                      }
+                    },
+                    "clankers": {
+                      "type": "array",
+                      "description": "Everyone the hive recorded working on the item, one entry each with their last action, newest first",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "login": {
+                            "type": "string"
+                          },
+                          "contributorId": {
+                            "type": "string"
+                          },
+                          "initials": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "description": "The review perspective or pipeline role"
+                          },
+                          "action": {
+                            "type": "string",
+                            "enum": [
+                              "reviewed",
+                              "fixed",
+                              "claimed"
+                            ]
+                          },
+                          "head": {
+                            "type": "string",
+                            "description": "The commit the action was on, short form"
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "count": {
+                            "type": "integer",
+                            "description": "How many actions they have on the item"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/repos/{owner}/{repo}/items/{number}/hold": {
       "post": {
         "tags": [
