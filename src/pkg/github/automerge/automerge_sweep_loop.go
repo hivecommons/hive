@@ -43,6 +43,7 @@ func (c *Engine) SweepQueuedAutoMerges(ctx context.Context, opts AutoMergeSweepO
 	if !c.ready() {
 		return nil, hgithub.ErrNoGitHubClient
 	}
+	ctx = c.withLaneGuardBudget(ctx)
 	c.reconcileInactiveNativeQueues(ctx)
 	maxMerges := opts.MaxMerges
 	if maxMerges <= 0 {
@@ -182,6 +183,7 @@ func (c *Engine) SweepSelfAuthoredAutoMerges(ctx context.Context, opts AutoMerge
 		return nil, hgithub.ErrNoGitHubClient
 	}
 	ctx = lowPriority(ctx)
+	ctx = c.withLaneGuardBudget(ctx)
 	maxMerges := opts.MaxMerges
 	if maxMerges <= 0 {
 		maxMerges = DefaultAutoMergeSweepMaxMerges
@@ -475,6 +477,7 @@ func (c *Engine) SweepTrustedAuthorAutoMerges(ctx context.Context, opts AutoMerg
 		return nil, hgithub.ErrNoGitHubClient
 	}
 	ctx = lowPriority(ctx)
+	ctx = c.withLaneGuardBudget(ctx)
 	policy := c.currentTrustedAuthorPolicy()
 	result := &AutoMergeSweepResult{}
 	if !policy.Enabled {

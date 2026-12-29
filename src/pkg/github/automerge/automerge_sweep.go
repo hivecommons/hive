@@ -436,9 +436,14 @@ type Engine struct {
 	// defaults (automerge_preparation_owner_turn.go).
 	preparationOwnerLeaseWait time.Duration
 	preparationOwnerLeasePoll time.Duration
-	transport                 Transport
-	gh                        *gh.Client
-	logger                    *slog.Logger
+	// laneGuardWait and laneGuardPassWait bound how long a lane pass waits
+	// for a busy destination guard, for one pull request and in all; zero
+	// uses the defaults (automerge_lane_guard_wait.go).
+	laneGuardWait     time.Duration
+	laneGuardPassWait time.Duration
+	transport         Transport
+	gh                *gh.Client
+	logger            *slog.Logger
 
 	inactiveQueueMu   sync.Mutex
 	inactiveQueueLast map[string]time.Time

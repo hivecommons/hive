@@ -238,6 +238,7 @@ auto_merge.merge_train.front_green_within # how long a merge-train front may hol
 auto_merge.merge_train.front_max_passes # unrelated pull requests that may merge past a green merge-train front in a row (#26258); yaml-only
 auto_merge.merge_train.max_concurrent_refreshes # disjoint merge-train fronts refreshing side by side per base (#26258); yaml-only
 auto_merge.merge_train.refreshed_seat_window # how long a train seat follows a head the hive refreshed (#26252, #26258); yaml-only
+auto_merge.merge_train.skip_disjoint_max_base_commits # how far ahead the base may be for skip_disjoint_refresh (#28017); yaml-only
 auto_merge.merge_train.skip_disjoint_refresh # merge as tested when the base moved only in files the PR does not touch (#26258); yaml-only
 auto_merge.merge_train.requeue_turns_per_pass # hive-authored PRs behind a gone front re-evaluated per lane pass (#26371); yaml-only
 auto_merge.branch_updates.merge_ready_only_on_strict_base # strict bases update only merge-ready PRs, one at a time (#26219); yaml-only
