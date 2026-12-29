@@ -2025,7 +2025,10 @@ A relay that is still handed nothing is told why: the `filtered` counts of its
 `rework_author_first`, `rework_other_author`, `rework_cooldown`,
 `rework_resident_fixer`, `rework_handouts_spent`, `rework_operator_hold`, `rework_repo_out_of_scope`,
 `rework_disabled_repo`, `rework_no_stage_record`, `rework_no_longer_offered`,
-`rework_not_checked_yet` and `rework_queued_cannot_push` beside the issue
+`rework_not_checked_yet`, `rework_only_trust_gate` (the recorded reason waits
+for a person to trust who is behind the pull request — its author, or for
+`untrusted-merger` whoever queued its merge — and the head shows nothing to
+fix) and `rework_queued_cannot_push` beside the issue
 filters, and a queue with no issue but with filtered rework answers
 `no_matching_work`, not `queue_empty`. The REST poll's default already
 leaves the relay's sources to the relay wherever the worker's turn runs

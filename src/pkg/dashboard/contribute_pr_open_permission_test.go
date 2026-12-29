@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -220,5 +221,63 @@ func TestAskPROpenPermission_NewClaimHolderSupersedesStaleGrant(t *testing.T) {
 	allowed, reason = hub.askPROpenPermission(twin, "myorg/repo1", 7, time.Now())
 	if allowed || !strings.Contains(reason, "another session") {
 		t.Fatalf("a second session of the same login superseded the grant: allowed=%v reason=%q", allowed, reason)
+	}
+}
+
+// hivecommons/hive#28202: a task handed over by the old process after a restart
+// has no claim in the new process's ledger. When the admission check cannot
+// read the forge, the claim is still recorded and the pull request allowed; a
+// claim released on purpose stays refused.
+func TestAskPROpenPermission_UnreadableForgeKeepsHandedOverClaim(t *testing.T) {
+	const repo, number = "myorg/repo1", 7
+	hub, s, l := claimsHub(t)
+	s.deps.Config.Governor.Claims.Enabled = true
+	l.SetAdmissionCheck(func(claims.Request) (string, error) {
+		return "", errors.New("github pacing: slot would miss request deadline")
+	})
+	worker := prAskWorker("w1", "s1", "ct-1", repo, number)
+
+	allowed, reason := hub.askPROpenPermission(worker, repo, number, time.Now())
+	if !allowed || reason != "" {
+		t.Fatalf("handed-over worker refused: allowed=%v reason=%q", allowed, reason)
+	}
+	if c, ok := l.Lookup(repo, number); !ok || c.HolderID != identityOf(worker) {
+		t.Fatalf("claim not recorded for the worker: %+v ok=%v", c, ok)
+	}
+}
+
+func TestAskPROpenPermission_UnreadableForgeKeepsReleasedClaimEnded(t *testing.T) {
+	const repo, number = "myorg/repo1", 7
+	hub, s, l := claimsHub(t)
+	s.deps.Config.Governor.Claims.Enabled = true
+	l.SetAdmissionCheck(func(claims.Request) (string, error) { return "", errors.New("github down") })
+	worker := prAskWorker("w1", "s1", "ct-1", repo, number)
+	hub.noteContributorClaimReleased(claims.Claim{Repo: repo, Issue: number, Kind: claims.KindContributor, HolderID: identityOf(worker)}, "stop, wrong fix")
+
+	allowed, reason := hub.askPROpenPermission(worker, repo, number, time.Now())
+	if allowed {
+		t.Fatal("a claim released on purpose was granted again")
+	}
+	if _, ok := l.Lookup(repo, number); ok {
+		t.Fatal("a released claim was recorded again")
+	}
+	// A claim released on purpose is ended, not unreadable: the refusal says
+	// so and does not promise a retry, which the wrapper's
+	// pr_open_claim_refused deny forbids (hivecommons/hive#28202).
+	if !strings.Contains(reason, "no live hive claim") || strings.Contains(reason, "ask again") {
+		t.Fatalf("the released-claim refusal should say the claim ended without promising a retry: %q", reason)
+	}
+}
+
+func TestAskPROpenPermission_FailedRecordIsNotALapsedClaim(t *testing.T) {
+	const repo, number = "myorg/repo1", 7
+	hub, s, l := claimsHub(t)
+	s.deps.Config.Governor.Claims.Enabled = true
+	l.SetAdmissionCheck(func(claims.Request) (string, error) { return "", errors.New("github down") })
+	worker := prAskWorker("w1", "s1", "ct-1", repo, number)
+	worker.profile = nil // the record itself cannot be made
+	allowed, reason := hub.askPROpenPermission(worker, repo, number, time.Now())
+	if allowed || strings.Contains(reason, "lapsed") {
+		t.Fatalf("a failed check was reported as a lapse: allowed=%v reason=%q", allowed, reason)
 	}
 }
