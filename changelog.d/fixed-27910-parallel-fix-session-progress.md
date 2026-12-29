@@ -1,0 +1,1 @@
+- A relay's parallel fix session never reported progress, so the hive took the fix back after 15 minutes, and the relay ignored the revoke: the first session kept running while another worker was given the same pull request. The session now reports progress while it runs and stops when the hive revokes it ([#27910](https://github.com/hivecommons/hive/issues/27910)).
