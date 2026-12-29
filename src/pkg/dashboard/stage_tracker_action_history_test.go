@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/delegatedecision"
 )
 
 const actionHistoryTestRepo = "acme/api"
@@ -92,7 +93,7 @@ func TestActionHistoryIsCappedAndCountsTheEarlierOnes(t *testing.T) {
 	for i := 0; i < stageTrackerActionHistoryMax+extra; i++ {
 		records[7] = append(records[7], OperatorAction{Action: operatorActionGiveDirection, Actor: "ada", ActorKind: actorKindHuman, At: actionHistoryTestTime(i), Outcome: operatorActionOutcomeApplied, Note: "step " + strconv.Itoa(i)})
 	}
-	got, earlier := stageTrackerActionHistory(7, records, "hive")
+	got, earlier := stageTrackerActionHistory(7, delegatedecision.KindIssue, records, "hive")
 	if len(got) != stageTrackerActionHistoryMax || earlier != extra {
 		t.Fatalf("got %d lines and %d earlier, want %d and %d", len(got), earlier, stageTrackerActionHistoryMax, extra)
 	}
@@ -127,7 +128,7 @@ func TestActionHistoryLeavesOutFollowsAndTheHivesOwnDecisions(t *testing.T) {
 		// Written before actor_kind existed: still a person's.
 		{Action: operatorActionApprove, Actor: "grace", At: actionHistoryTestTime(3), Outcome: operatorActionOutcomeApplied},
 	}}
-	got, earlier := stageTrackerActionHistory(7, records, "hive")
+	got, earlier := stageTrackerActionHistory(7, delegatedecision.KindIssue, records, "hive")
 	if len(got) != 1 || earlier != 0 || got[0].Action != "Approved" || got[0].By != "grace" {
 		t.Fatalf("history = %+v earlier = %d, want only grace's approval", got, earlier)
 	}
