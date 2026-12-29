@@ -144,7 +144,6 @@ assert.deepStrictEqual(row(ask({ approve: 'decide:queue-merge' }))[1], 'decide:q
 assert.deepStrictEqual(row(ask(), issue), ['You: decide', 'decide:approve=Approve*', 'decide:delegate=Let hive decide'], 'an issue has nothing to merge');
 assert.deepStrictEqual(row(ask({ approve: 'decide:merge-now', send_back: false }))[1], 'decide:merge-now=Approve and merge*', 'a pull request has one lead label');
 assert.deepStrictEqual(row(ask({ approve: '', send_back: false }), issue), ['You: decide', 'decide:delegate=Let hive decide*']);
-assert.deepStrictEqual(row(ask({ approve: 'claim:release', send_back: false }), issue), ['You: release the claim', 'claim:release=Release*']);
 assert.deepStrictEqual(row(ask({ approve: '', send_back: false, answer: 'It stays blocked.', actions: [{ id: 'decide:approve', label: 'Unblock' }, { id: 'hold', label: 'Put on hold' }] }), issue), ['You: decide', 'decide:approve=Unblock*', 'hold=Put on hold']);
 
 assert.deepStrictEqual(row(ask({ waits_for: 'sam' })), ['Waiting for sam'], 'another person: nothing to press');

@@ -88,7 +88,8 @@ func (s *Server) serveDelegatedPlanFromBoard(ctx context.Context, w http.Respons
 	if s.logger != nil {
 		s.logger.Info("decide-delegated plan: answered from the board", "repo", repoFull, "number", number, "type", itemType, "cause", cause, "duration_ms", dur.Milliseconds())
 	}
-	jsonResponse(w, plan)
+	out := plan.plain()
+	jsonResponse(w, &out)
 	return true
 }
 

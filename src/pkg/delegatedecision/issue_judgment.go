@@ -133,7 +133,7 @@ func selfreportOpsClass(class string) (remedy string, ok bool) {
 func (sr SelfReport) OperatorInstruction(remedy string) string {
 	who := "the spoke owner"
 	if len(sr.Owners) > 0 {
-		who = "@" + strings.Join(sr.Owners, " @")
+		who = strings.Join(sr.Owners, ", ")
 	}
 	spoke := sr.Spoke
 	if spoke == "" {
