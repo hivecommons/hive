@@ -1,1 +1,0 @@
-- An agent whose tmux session check could not run (for example because the host briefly could not start a process) is no longer reported as "agent tmux session missing" and restarted; it is checked again on the next pass, and recovery is tried only after the check has failed for 10 minutes ([#28115](https://github.com/hivecommons/hive/issues/28115)).

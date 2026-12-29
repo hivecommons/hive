@@ -1,0 +1,1 @@
+- A pull request by a trusted author who has no write access on the repository is no longer stuck: the contributor lane carries it when it trusts the author, approving the head releases it, and otherwise its row says what is missing and what to press ([#28162](https://github.com/hivecommons/hive/issues/28162)).

@@ -11,7 +11,35 @@ import (
 	gh "github.com/google/go-github/v72/github"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
+
+// A PR sent back with fork-workflow-update owes a merge of the base that
+// brings in workflow files. It does not conflict, so only its stage record
+// says so. Observed 2026-12-29 on hivecommons/hive#28084 and
+// hivecommons/hive#28118 (hive v6, hivecommons/hive#28230): both were handed
+// out with a lent key and neither branch moved.
+func TestFixLentPushSkipsAPRSentBackForAForkWorkflowUpdate(t *testing.T) {
+	const update = "fork-workflow-update"
+	for _, tc := range []struct {
+		name, reason, login string
+		stage               stagelabels.Stage
+		want                fixTake
+	}{
+		{"sent back for the update, needs a key", update, "reader", stagelabels.ReturnedToContributor, fixTakeNo},
+		{"sent back for the update, own login", update, "alice", stagelabels.ReturnedToContributor, fixTakeOwn},
+		{"sent back for a failing check", "check-failing:build", "reader", stagelabels.ReturnedToContributor, fixTakeLent},
+		{"parked, offered for its checks", update, "reader", stagelabels.NeedsDecision, fixTakeLent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lp := newLentPushHub(t, "always")
+			lp.store.Observe(stagelabels.Key("org/r", 7), tc.stage, tc.reason)
+			if got := lp.hub.fixTakeFor(context.Background(), lp.reader, tc.login, "org/r", 7, "alice"); got != tc.want {
+				t.Fatalf("take = %d, want %d (0 = not offered, 1 = own login, 2 = lent a key)", got, tc.want)
+			}
+		})
+	}
+}
 
 // A lent push may not change workflow files, not even ones that a merge of the
 // base brings in. So a conflicting PR whose base has changed workflow files
