@@ -1,0 +1,1 @@
+- A pull request that a relay was still fixing could go to a scanner worker as well, once it had moved out of the fixing stage. The scanner's claim is now refused while the relay works, and names the relay ([#28028](https://github.com/hivecommons/hive/issues/28028)).
