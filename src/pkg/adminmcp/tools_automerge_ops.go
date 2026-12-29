@@ -126,6 +126,7 @@ var autoMergeFields = []amField{
 	{key: "ci_rerun_max_per_head", kind: amInt, def: config.DefaultCIRerunMaxPerHead, widen: amWidenRaise, why: "a red workflow run gets more automatic re-runs before its pull request waits for a person"},
 	{key: "ci_rerun_required_check_report_grace", kind: amDuration},
 	{key: "ci_rerun_before_asking", kind: amBool, widen: amWidenOn, why: "the hive takes a step it may take without a person (re-run cut-off CI, send a pull request back to be rebased or to get CI green, hand its own back to the fix lane) instead of asking the owner for it"},
+	{key: "ci_rerun_request_workflow", kind: amBool, widen: amWidenOn, why: "where GitHub refuses the hive's App a CI re-run, the hive asks the repository's ci-rerun-request.yml workflow for it instead of a person"},
 	{key: "require_current_base_default", kind: amBool, widen: amWidenOff, why: "repositories without an override may merge without the current base tip"},
 	{key: "merge_train.enabled", kind: amBool},
 	{key: "merge_train.max_rebase_attempts", kind: amInt},

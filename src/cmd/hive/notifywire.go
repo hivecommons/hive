@@ -44,5 +44,6 @@ func syncAutoMergePolicyToGitHubClient(cfg *config.Config, ghClient *github.Clie
 	ghClient.SetHumanMergePinOnly(pinOnly)
 	ghClient.SetAutoMergeMinHeadAge(cfg.AutoMerge.EffectiveMinHeadAge())
 	ghClient.SetQueueAwareBaseSync(cfg.AutoMerge.EffectiveQueueAwareBaseSync(), cfg.AutoMerge.NativeMergeQueue.EffectiveProbeTTL())
+	ghClient.SetCIRerunRequestEnabled(cfg.AutoMerge.CIRerun.RequestsWorkflow())
 	return set, ok
 }

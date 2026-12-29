@@ -8,12 +8,8 @@
           <div class="kb-stat" data-action="acmmShowOverallDialog" style="cursor:pointer"><div class="val" id="acmm-overall-level">--</div><div class="lbl" id="acmm-lbl-overall">Overall ACMM</div></div>
           <div class="kb-stat" data-action="acmmShowAllCriteriaDialog" style="cursor:pointer"><div class="val" id="acmm-criteria-ratio">--</div><div class="lbl" id="acmm-lbl-criteria">Criteria Passed</div></div>
         </div>
-        <!-- #5822: the selector carried BOTH display:none and display:flex in one
-             style attribute. The later declaration wins, so it rendered visible —
-             holding only the "All (aggregate)" chip — until the first evaluation
-             response let acmmRenderCard hide it. Only display:none belongs here;
-             the flex layout arrives with the display:flex the renderer sets when
-             there is actually something to select. -->
+        <!-- #5822: only display:none belongs here; the renderer sets display:flex
+             when there is something to select. -->
         <div id="acmm-repo-selector" style="display:none;margin-top:var(--sp-4);font-size:var(--fs-sm);align-items:center;gap:var(--sp-3);flex-wrap:wrap">
           <span class="muted">Repo:</span>
           <button data-action="gh2" id="acmm-repo-btn-all" class="hv-btn repo-chip-btn btn-secondary">All (aggregate)</button>

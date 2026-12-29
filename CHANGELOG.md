@@ -11,6 +11,39 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-29 (v6.466.0)
+
+### Added
+
+- Where GitHub refuses the hive's App a CI re-run because it has no write access to Actions, the hive asks the repository's own `ci-rerun-request.yml` workflow for it, instead of sending workers to a flaky test or asking the owner. On by default and only where that workflow exists; `auto_merge.ci_rerun.request_workflow: false` turns it off ([#27894](https://github.com/hivecommons/hive/issues/27894)).
+- PRs by model: each judged model now shows its score on the page, in the color of its verdict, with the figure it must be above to be Good. Before, the score was only in the tooltip, and nothing on the row could be compared with the baseline. (#27994)
+- Settings → Review Gate → Scanner lane and the new admin MCP operation `scanner.dedupe_findings` can turn `scanner.act_on_dedupe_findings` on or off, so letting the hive close verified duplicates no longer needs an edit of the config file ([#28019](https://github.com/hivecommons/hive/issues/28019)).
+- The spoke dashboard now exports `dashboard.requests` and `dashboard.request.duration` over OpenTelemetry, labelled only by method, route pattern and status class, so latency regressions, 5xx bursts and refused sign-ins show up in a metrics pipeline; its request spans and these metrics keep working when the request log cannot be opened, where tracing used to switch off silently ([#28025](https://github.com/hivecommons/hive/issues/28025)).
+
+### Fixed
+
+- The ClankeR autoscaler now keeps enough scanner and reviewer replicas for busy workers when idle relays dilute utilisation, and skips finished items on idle workers when counting active work ([#27827](https://github.com/hivecommons/hive/issues/27827)).
+- A rework task pushed to a connected relay left no `relay_task_assigned` audit row, no "picked up" activity entry and no `task assigned` log line, so the record did not show who was given the pull request; it is now recorded like any other hand-out ([#27874](https://github.com/hivecommons/hive/issues/27874)).
+- The readiness probe (`/api/readyz`) no longer reports Ready while the crux sidecar runtime is unreachable ([#28024](https://github.com/hivecommons/hive/issues/28024)). A sidecar outage sustained past a one-minute grace window (so `CRUX_SUPERVISE=child` restart blips do not flap the pod) now withdraws the pod from Service endpoints instead of leaving a functionally agent-dead hive receiving traffic; `/api/health` semantics and sidecar-less deployments are unchanged.
+- When a scanner worker reported a pull request as superseded, the hive freed it before it had checked the report, so a relay could be given the same commit in between. The pull request now stays with the worker until the report is recorded ([#28029](https://github.com/hivecommons/hive/issues/28029)).
+- The forge PR stage pass no longer logs a warning on every cycle for a change request that merged or closed between the enumeration snapshot and its label write ([#28032](https://github.com/hivecommons/hive/issues/28032)). The automerge sweep runs on its own ticker and can land a merge inside that window; the stage pass now reads the closed change request as no work to do instead of a failed label write, so a merged forge PR stops generating repeated `forge PR stages: label not applied` warnings until the next enumeration drops it.
+
+## 2026-12-29 (v6.465.1)
+
+### Changed
+
+- Activity monitor: the lit chevron of every stage shows the face of whoever is on the row, or whom it waits for, "Claimed · waiting" included. Its badge tells a ClankeR worker, a contributor's relay, a hive agent and a person apart; a session under somebody's login wears the person badge. (#27918)
+- "Sign-off survives the squash" now fails a pull request to this repository whose commits credit an AI tool (`Co-authored-by:`, `Assisted-by:` or a "Generated with" line) or are written under a tool's own address, merge commits included, and says how to fix each one. A Tide squash copies those lines onto the release branch, where they cannot be removed. Hive workers now leave those lines out by default, on every launch path; `HIVE_AGENT_STRIP_AI_COAUTHORS=false` turns that off. A person's `Co-authored-by:` is not affected ([#28004](https://github.com/hivecommons/hive/issues/28004)).
+- **Merge lanes keep moving on a busy base ([#28017](https://github.com/hivecommons/hive/issues/28017)).** A lane pass that meets a destination lock another lane holds now waits up to 5 seconds per pull request, and 30 seconds per pass, instead of dropping the pull request until its next pass, and reads it again under the lock before it admits anything. The commit limit of `auto_merge.merge_train.skip_disjoint_refresh` is now a setting, `auto_merge.merge_train.skip_disjoint_max_base_commits`, with the previous limit of 10 as its default.
+
+### Fixed
+
+- An agent that asks a maintainer for the same decision again no longer files another parked issue when the ask names no file: if it cites at least two of the same issues or pull requests as its lane's earlier parked issue, it is added there as a comment ([#28007](https://github.com/hivecommons/hive/issues/28007)).
+
+### Security
+
+- The shell-aware command guard (`hive-bob-guard`) now checks interactive Claude agents as well as Bob, including wrapped commands and literal credential paths in command text and file-tool inputs. Hive protects Claude's settings link and restores the settings and credential links on relaunch if the agent's `.claude` directory was deleted, and a repository's own Claude settings can no longer turn the guard off with `disableAllHooks` or a shell prefix ([#27900](https://github.com/hivecommons/hive/issues/27900)).
+
 ## 2026-12-29 (v6.465.0)
 
 ### Added
