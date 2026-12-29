@@ -60,7 +60,7 @@ func TestRelayStatusShowsAutoUpdate(t *testing.T) {
 	if err := h.run(t, "", "relay", "status", "acme-opus", "-o", "json"); err != nil {
 		t.Fatalf("relay status -o json: %v", err)
 	}
-	if !strings.Contains(h.out.String(), `"auto_update":true`) {
+	if !strings.Contains(h.out.String(), `"auto_update": true`) {
 		t.Errorf("the status object does not report auto_update:\n%s", h.out.String())
 	}
 	if err := h.run(t, "", "relay", "status", "acme-opus"); err != nil {
