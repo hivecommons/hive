@@ -15,9 +15,6 @@
     .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); } /* modal panel recipe */
     .hive-dialog-wide { width: 720px; }
-    .tabbed-modal-shell { display:flex; flex-direction:column; overflow:hidden; }
-    .tabbed-modal-strip { flex:0 0 auto; }
-    .tabbed-modal-body { flex:1 1 auto; min-height:0; overflow:auto; }
     .hive-dialog-title { font-size: var(--fs-lg); font-weight: 700; color: var(--text); margin-bottom: var(--sp-5); }
     .hive-dialog-body { font-size: 0.9rem; color: var(--muted); line-height: 1.5; white-space: pre-wrap; margin-bottom: var(--sp-7); }
     .hive-dialog-body.long { max-height: min(55vh, 520px); }
@@ -51,6 +48,7 @@
     .hive-confirm-scroll > .hive-dialog-check { margin-top: 0; }
     .hive-dialog-check input { accent-color: var(--accent); margin: 0; }
     .hive-dialog-buttons { display: flex; gap: 10px; justify-content: flex-end; }
+    .ham-plan-owner-steps { display: contents; }
     /* Export / link viewer (hiveExportViewer): the handed-over text sits in
        the dialog's own type and colour tokens, full width, read-only and
        selectable, so an OAuth URL reads as part of the dialog rather than a

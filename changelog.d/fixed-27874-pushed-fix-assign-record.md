@@ -1,1 +1,0 @@
-- A rework task pushed to a connected relay left no `relay_task_assigned` audit row, no "picked up" activity entry and no `task assigned` log line, so the record did not show who was given the pull request; it is now recorded like any other hand-out ([#27874](https://github.com/hivecommons/hive/issues/27874)).

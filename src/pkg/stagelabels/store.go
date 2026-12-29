@@ -78,8 +78,8 @@ type Record struct {
 	// StallAction "needs-human" park asked about, as the dashboard's
 	// clankerLaneOutcome* value the park recorded with itself. The settled
 	// lift reads it to tell a finding a new green head answers (no work
-	// needed, unmoved, not writable) from one only a person can (superseded,
-	// blocked). Empty on every other fallback and on records written before
+	// needed, unmoved, not writable, blocked on red checks alone) from one
+	// only a person can (superseded, blocked). Empty on every other fallback and on records written before
 	// the field existed.
 	StallOutcome string `json:"stall_outcome,omitempty"`
 	// StallActionsByReason maps every reason class that has already spent
@@ -96,9 +96,9 @@ type Record struct {
 	// stage-label pass stages the issue; the dashboard ages the row from
 	// StageSinceAt so "since" restarts at the lift, not at issue creation.
 	UnblockedAt time.Time `json:"unblocked_at,omitempty"`
-	// BlockerClosedAt is when the newest closed blocker of this issue closed
-	// (NoteBlockerClosed, hivecommons/hive#26805). It outlives the stage
-	// like UnblockedAt.
+	// BlockerClosedAt is when a block here was last answered: a blocker closed
+	// (hivecommons/hive#26805), a recheck-after date passed or the hive took a
+	// step (NoteBlockerClosed). It outlives the stage like UnblockedAt.
 	BlockerClosedAt time.Time `json:"blocker_closed_at,omitempty"`
 	// Author is the item's author login, lower-cased, as the lane saw it
 	// (hivecommons/hive#12502). It lets the dashboard answer "which of this
@@ -464,6 +464,16 @@ type Record struct {
 	TrustedAuthorMergesHead string    `json:"trusted_author_merges_head,omitempty"`
 	TrustedAuthorHoldLabel  string    `json:"trusted_author_hold_label,omitempty"`
 	TrustedAuthorMergesAt   time.Time `json:"trusted_author_merges_at,omitempty"`
+	// LaneAuthorHead / LaneAuthorLane record the head whose author a merge
+	// lane accepted, and that lane; LaneAuthorAt is the pass that last said
+	// so. It is the lane's own answer to "may this author's pull request
+	// merge with nobody asked", and the Activity monitor reads it instead of
+	// working trust out again (hivecommons/hive#27991). It opens no merge
+	// gate. A new head, or no pass renewing it within LaneAuthorMaxAge,
+	// makes it stale (LaneAcceptsAuthor).
+	LaneAuthorHead string    `json:"lane_author_head,omitempty"`
+	LaneAuthorLane string    `json:"lane_author_lane,omitempty"`
+	LaneAuthorAt   time.Time `json:"lane_author_at,omitempty"`
 	// EntryCommentedTrustedMerges records whether the 085 entry comment
 	// was last rendered saying the trusted-author lane will still merge the
 	// PR (Route.TrustedAuthorMerges). The causes already explained do not
@@ -747,6 +757,10 @@ type Record struct {
 	// its head changes. omitempty, so a PR never lent persists exactly the
 	// bytes it did before.
 	LentPushRefusedHead string `json:"lent_push_refused_head,omitempty"`
+	// LentPushWorkflows is a worker's report that the fix for one head
+	// changes a workflow file, which a lent key cannot push
+	// (SetLentPushWorkflows, hivecommons/hive#28151). omitzero, as above.
+	LentPushWorkflows LentPushWorkflows `json:"lent_push_workflows,omitzero"`
 	// AuthorDirection is the hub's budget for handing a recorded author
 	// direction to the author's relay while the PR is parked at
 	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is
@@ -3958,6 +3972,43 @@ func (r Record) TrustedAuthorMergesOn(head string, now time.Time) string {
 		return ""
 	}
 	return r.TrustedAuthorHoldLabel
+}
+
+// LaneAuthorMaxAge is how long a merge lane's word that it accepts a pull
+// request's author stands without a pass renewing it. The lanes evaluate a
+// pull request every few minutes.
+const LaneAuthorMaxAge = TrustedAuthorMergesMaxAge
+
+// NoteLaneAuthor records on an existing record whether lane accepted the
+// author of head at `at`. A refusal clears that lane's own note and leaves
+// the other lane's: the pull request merges if either accepts it.
+func (s *Store) NoteLaneAuthor(key, head, lane string, accepted bool, at time.Time) {
+	head = strings.TrimSpace(head)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || head == "" {
+		return
+	}
+	switch {
+	case !accepted && r.LaneAuthorLane != lane:
+		return
+	case !accepted:
+		r.LaneAuthorHead, r.LaneAuthorLane, r.LaneAuthorAt = "", "", time.Time{}
+	case r.LaneAcceptsAuthor(head, at) && at.Sub(r.LaneAuthorAt) < time.Minute:
+		return // renewed at most once a minute
+	default:
+		r.LaneAuthorHead, r.LaneAuthorLane, r.LaneAuthorAt = head, lane, at
+	}
+	s.items[key] = r
+	s.dirty = true
+}
+
+// LaneAcceptsAuthor reports whether a merge lane accepted the author of head
+// within LaneAuthorMaxAge of now.
+func (r Record) LaneAcceptsAuthor(head string, now time.Time) bool {
+	head = strings.TrimSpace(head)
+	return head != "" && strings.EqualFold(r.LaneAuthorHead, head) && now.Sub(r.LaneAuthorAt) <= LaneAuthorMaxAge
 }
 
 // MarkEntryCommentedTrustedMerges records whether the 085 entry comment

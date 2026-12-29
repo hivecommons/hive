@@ -95,7 +95,7 @@ run_one() {
   t0="$(now)"
   case "$name" in
     build) (cd "$REPO_ROOT/src" && env "${env_args[@]}" go build ./... ./crux/... >/dev/null 2>&1) ;;
-    race) (cd "$REPO_ROOT/src" && env "${env_args[@]}" CGO_ENABLED=1 go test -race -count=1 -run xxx -exec /usr/bin/true ./pkg/... ./cmd/... ./internal/... ./crux/... >/dev/null 2>&1) ;;
+    race) (cd "$REPO_ROOT/src" && env "${env_args[@]}" CGO_ENABLED=1 go test -race -count=1 -run xxx -exec /usr/bin/true ./pkg/... ./cmd/... ./internal/... ./crux/... ./deploy/... >/dev/null 2>&1) ;;
   esac
   local rc=$?
   t1="$(now)"

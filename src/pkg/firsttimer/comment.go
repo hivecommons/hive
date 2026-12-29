@@ -8,7 +8,7 @@ import (
 )
 
 // DefaultDocsBase is where the hive's own contributor docs live.
-const DefaultDocsBase = "https://github.com/hivecommons/hive/blob/v5/src/docs"
+const DefaultDocsBase = "https://github.com/hivecommons/hive/blob/HEAD/src/docs"
 
 // Vars is the data a comment template renders.
 type Vars struct {

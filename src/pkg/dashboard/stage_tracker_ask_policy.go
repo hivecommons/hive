@@ -84,12 +84,17 @@ type StageTrackerOutcome struct {
 	RunApproval bool `json:"run_approval,omitempty"`
 	// Temporary marks the request for a re-review while a person’s review stands.
 	Temporary bool `json:"temporary,omitempty"`
+	// ownerWait is the kind of a plain "Waiting for you".
+	ownerWait askpolicy.OwnerWaitKind
 }
 
 func stageTrackerOutcomeOf(o askpolicy.Outcome) *StageTrackerOutcome {
 	out := &StageTrackerOutcome{State: string(o.State), Line: o.Line()}
 	if o.Ask != nil {
 		out.Ask, out.RunApproval, out.Temporary = string(o.Ask.Kind), o.Ask.RunApproval, o.Ask.Temporary
+	}
+	if o.Wait != nil {
+		out.ownerWait = o.Wait.Kind
 	}
 	if o.Step != nil {
 		out.Step = string(o.Step.Kind)
@@ -152,13 +157,18 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			ciOf[i] = facts.CI
 		}
 		o := settings.Resolve(facts, stageTrackerAskTried(*it))
+		if w := it.PRWait; w != nil && w.State == prWaitStuck && (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait) {
+			// The rule's facts know nothing of the lane's turn count, so it
+			// would name a step no worker is coming for.
+			o = askpolicy.Outcome{State: askpolicy.StateStuck, Stuck: &askpolicy.Stuck{Obstacle: "no worker can take it: " + w.For, Tried: []string{}}}
+		}
 		outcomes[i] = &o
 		if it.Kind == "pr" {
 			prs[key(it.Repo, it.Number)] = i
 		}
 	}
 	broke := map[int][]string{}
-	for i := range resp.Items {
+	for _, i := range stageTrackerPRsFirst(resp.Items) {
 		it := &resp.Items[i]
 		if it.Simple == nil || outcomes[i] == nil {
 			continue
@@ -181,6 +191,15 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		// request's answer, unless the state is the issue's own.
 		if it.Kind == "issue" && it.Simple.PR != 0 && !it.Simple.Own {
 			if j, ok := prs[key(it.Repo, stageTrackerNewestLivePR(*it, resp.Items, prs, key))]; ok && outcomes[j] != nil {
+				if pr := &resp.Items[j]; pr.Number == it.Simple.PR && it.Simple.NeedsDecision && pr.Simple.NeedsDecision && !pr.Simple.Checking {
+					// Its pull request asks, and the pull request's row, settled
+					// above, says why and carries the buttons. The issue's row
+					// is the one people see, so it is the same row
+					// (hivecommons/hive#27991).
+					row := *pr.Simple
+					row.PR, it.Simple, outcomes[i] = it.Simple.PR, &row, outcomes[j]
+					continue
+				}
 				it.Simple.RequestedChanges = resp.Items[j].RequestedChanges.Summary()
 				o = *outcomes[j]
 				outcomes[i] = &o
@@ -278,6 +297,20 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 	return broke
 }
 
+// stageTrackerPRsFirst is the order the rows are settled in: every pull
+// request before the issues that show one.
+func stageTrackerPRsFirst(items []StageTrackerItem) []int {
+	order := make([]int, 0, len(items))
+	for _, pr := range []bool{true, false} {
+		for i := range items {
+			if (items[i].Kind == "pr") == pr {
+				order = append(order, i)
+			}
+		}
+	}
+	return order
+}
+
 // stageTrackerSetRowFromOutcome makes the row say what the rule says. A row
 // the rule lets ask keeps the pill, buttons and sentence the resolver gave
 // it; any other row loses them.
@@ -361,6 +394,10 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	if it.noProgress != "" {
 		f.OwnerOnlyStep = it.noProgress
 	}
+	if it.ownerWillDo {
+		// The owner took the step: nothing else about the item is asked.
+		return askpolicy.Facts{Kind: stageTrackerAskKind(it), Finished: f.Finished, Held: f.Held, OwnerOnlyStep: ownerWillDoStep}
+	}
 	if it.Kind != "pr" {
 		f.Kind = askpolicy.KindIssue
 		f.TriagePending = it.triageWaiting || it.WaitKind == waitKindTriage
@@ -371,6 +408,12 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 				f.Options = optionsWhenOffered
 			}
 			if d := it.DecisionNeeded; d != nil && strings.Contains(strings.ToLower(d.Question+" "+d.Blocker+" "+d.Detail), "recommend") {
+				f.Recommendation = true
+			}
+			if it.likelyDone || stageTrackerAsksVerifiedDone(it, it.Labels) {
+				// The hive proposes to close it: a choice with a
+				// recommendation. No worker is offered such an issue, so
+				// nothing moves it until the answer.
 				f.Recommendation = true
 			}
 			if row.Stage == simpleStageClaimed {
@@ -410,7 +453,7 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	switch {
 	case it.hiveAuthored:
 		f.Author = askpolicy.TrustHive
-	case it.authorTrusted:
+	case it.authorTrusted || it.laneTakesAuthor:
 		f.Author = askpolicy.TrustTrusted
 	default:
 		f.Author = askpolicy.TrustUntrusted
@@ -426,7 +469,6 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	f.Conflicting = it.baseConflict || it.ConflictsWithBase || blocker == mergeBlockerConflict || slices.Contains(it.Modifiers, modNeedsRebase) ||
 		(row != nil && (row.Fact == simpleFactConflicts || row.stuckOn == simpleFactConflicts))
-	f.SignOffMissing = blocker == mergeBlockerSignOff
 	f.BaseRed = it.baseRedWait != ""
 	// CI is read from the checks on the current head. Green is positive
 	// knowledge only: checks that are missing, stale or another head's leave
@@ -516,6 +558,11 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	if gateRecord && parkLabel {
 		f.Held = stageTrackerOnHold(it) || it.Hold != nil
+	}
+	if !f.Untrusted() && f.MergeKind == "" && everyReviewerApproved(review) {
+		// Nobody is asked about it, so nothing waits for the hive's own
+		// summary of the verdicts: the review is finished.
+		f.ReviewFinished = true
 	}
 	if f.BaseRed {
 		// The base-red wait names the tracker the head's shared failure is

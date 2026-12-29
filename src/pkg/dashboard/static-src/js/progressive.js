@@ -1,4 +1,7 @@
     const DASHBOARD_BACKGROUND_CONCURRENCY = 2;
+    // A job still running after this gives its slot back: two requests that a
+    // restart left hanging must not stop every other refresh (#28040).
+    const DASHBOARD_BACKGROUND_JOB_MAX_MS = 60000;
     const DASHBOARD_IDLE_TIMEOUT_MS = 1000;
     const DASHBOARD_YIELD_MS = 32;
     const DASHBOARD_BACKGROUND_DELAY_MS = 350;
@@ -86,16 +89,21 @@
         if (!job) return;
         job.running = true;
         _dashboardBackgroundRunning++;
-        function finished() {
+        let done = false;
+        const overdue = setTimeout(function() { finished(false); job.resolve(); }, DASHBOARD_BACKGROUND_JOB_MAX_MS);
+        function finished(answer) {
+          if (done) return;
+          done = true;
+          clearTimeout(overdue);
           _dashboardBackgroundJobs.delete(job.key);
           _dashboardBackgroundRunning--;
-          if (typeof oneSectionRan === 'function') oneSectionRan(job.key);
+          if (typeof oneSectionRan === 'function') oneSectionRan(job.key, answer);
           dashboardWakeBackground();
         }
         Promise.resolve().then(job.fn).then(function(value) {
-          finished(); job.resolve(value);
+          finished(value); job.resolve(value);
         }, function(err) {
-          finished(); job.reject(err);
+          finished(false); job.reject(err);
         });
         dashboardWakeBackground();
       });

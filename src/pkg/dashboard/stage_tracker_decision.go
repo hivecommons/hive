@@ -107,8 +107,11 @@ const (
 	// (hivecommons/hive#26501): apply the churn-triaged label so the hive
 	// offers the issue to agents again, next to Close.
 	decisionActionGiveBackToAgents = "decide:give-back-to-agents"
-	decisionActionNeedsHuman       = "needs-human"
-	decisionActionRetry            = "retry"
+	// decisionActionOwnerWillDo is "I will do it" on a step only a person can
+	// take (stage_tracker_owner_will_do.go).
+	decisionActionOwnerWillDo = "decide:owner-will-do"
+	decisionActionNeedsHuman  = "needs-human"
+	decisionActionRetry       = "retry"
 )
 
 // Who asked, in the plain words the popover prints (owner, 2026-10-28:
@@ -452,12 +455,14 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 		// leads with the close; the churn-triaged label stays a GitHub
 		// action named in the caption (hivecommons/hive#25797).
 		return decisionForIssueChurn(it, held)
-	case it.Kind == "issue" && (stageTrackerHasLabel(it.Labels, ghpkg.VerifyCloseLabel) || stageTrackerOwnershipReasonCode(it) == OwnershipReasonVerifiedDone):
+	case it.Kind == "issue" && (stageTrackerHasLabel(it.Labels, ghpkg.VerifyCloseLabel) || !it.verifyPending && stageTrackerOwnershipReasonCode(it) == OwnershipReasonVerifiedDone):
 		// The scanner verified it complete; the hive only stopped short of
 		// closing it. The answer is Close, one click. The ownership pass
 		// also reads hive/already-done, hive/likely-done and a covered-by-pr
 		// label with no open PR as verified done (#26500), so its decision
-		// drives the same ask and the two ladders cannot disagree.
+		// drives the same ask and the two ladders cannot disagree. While the
+		// hive's own verification is still to come, the ownership reading
+		// alone asks nobody (it.verifyPending).
 		return decisionForVerifyClose(it, held)
 	case it.Kind == "issue" && it.likelyDone:
 		// The hive marked it likely done and left it without a stage on
@@ -584,8 +589,10 @@ func decisionForVerifyClose(it StageTrackerItem, held bool) *StageTrackerDecisio
 	closeOpt := decisionOption(decisionActionCloseIssue, "Close as completed", true, "")
 	closeOpt.Lead = true
 	closeOpt.Consequence = "Closes this issue as completed, attributed to you"
+	// Every ask offers Let hive decide (hivecommons/hive#27810).
 	d.Options = []StageTrackerDecisionOption{
 		closeOpt,
+		decisionDelegateOption(held, "The hive decides under its policy, or says why it leaves it to you"),
 		decisionOption(decisionActionDirection, "Send back", true, ""),
 		decisionHoldOption(held),
 	}
@@ -611,7 +618,7 @@ func decisionForIssueChurn(it StageTrackerItem, held bool) *StageTrackerDecision
 	closeOpt.Consequence = "Closes this issue as completed, attributed to you"
 	giveBack := decisionOption(decisionActionGiveBackToAgents, "Give it back to agents", !held, decisionWhyHeld)
 	giveBack.Consequence = "Applies `" + churnTriagedMarker + "`; the hive offers this issue to agents again on its next pass"
-	d.Options = []StageTrackerDecisionOption{closeOpt, giveBack, decisionHoldOption(held)}
+	d.Options = []StageTrackerDecisionOption{closeOpt, decisionDelegateOption(held, "The hive decides under its policy, or says why it leaves it to you"), giveBack, decisionHoldOption(held)}
 	return d
 }
 

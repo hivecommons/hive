@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -45,6 +46,7 @@ const (
 	// churn-triaged label applied so the hive offers the issue again
 	// (hivecommons/hive#26501).
 	operatorActionGiveBackToAgents = "give-back-to-agents"
+	operatorActionOwnerWillDo      = "owner-will-do"
 	operatorActionLetHiveDecide    = "let-hive-decide"
 	operatorActionHold             = "hold"
 	operatorActionRelease          = "release"
@@ -167,6 +169,9 @@ type OperatorAction struct {
 	// parsing Detail (hivecommons/hive#15126).
 	Verdict string `json:"verdict,omitempty"`
 	Rule    string `json:"rule,omitempty"`
+	// Ask is what a decision that kept the park left for a person to confirm
+	// or do, so the history can name it.
+	Ask string `json:"ask,omitempty"`
 	// JobID is the let-hive-decide job this record is for (the `id` the
 	// endpoint answered with), so the job's status can still be read back
 	// from the ledger once the in-memory job is gone: evicted after
@@ -253,6 +258,15 @@ func (st *operatorActionStore) Settle(repo string, number int, action, outcome, 
 // SettleDecision is Settle with the delegate's structured verdict and
 // rule kept on the record.
 func (st *operatorActionStore) SettleDecision(repo string, number int, action, outcome, detail, verdict, rule string, appliedHead ...string) (bool, error) {
+	head := ""
+	if len(appliedHead) > 0 {
+		head = appliedHead[0]
+	}
+	return st.settleDecision(repo, number, action, outcome, detail, verdict, rule, "", head)
+}
+
+// settleDecision is SettleDecision with what the decision left to a person.
+func (st *operatorActionStore) settleDecision(repo string, number int, action, outcome, detail, verdict, rule, ask, appliedHead string) (bool, error) {
 	if st == nil {
 		return false, nil
 	}
@@ -266,8 +280,9 @@ func (st *operatorActionStore) SettleDecision(repo string, number int, action, o
 			list[i].Detail = detail
 			list[i].Verdict = verdict
 			list[i].Rule = rule
-			if len(appliedHead) > 0 && appliedHead[0] != "" {
-				list[i].HeadSHA = appliedHead[0]
+			list[i].Ask = ask
+			if appliedHead != "" {
+				list[i].HeadSHA = appliedHead
 			}
 			return true, st.persist()
 		}
@@ -444,6 +459,8 @@ func operatorActionFromBody(endpoint string, body []byte) (operatorActionRequest
 			}
 		case repoItemDecisionGiveBackToAgents:
 			out.Action = operatorActionGiveBackToAgents
+		case repoItemDecisionOwnerWillDo:
+			out.Action = operatorActionOwnerWillDo
 		case repoItemDecisionMergeNow:
 			out.Action = operatorActionMergeNow
 		case repoItemDecisionAllowCI:
@@ -734,7 +751,11 @@ func (s *Server) settleOperatorAction(repoFull string, number int, job *delegate
 	if job.Decision != nil {
 		verdict, rule = string(job.Decision.Verdict), job.Decision.Rule
 	}
-	if _, err := s.operatorActions().SettleDecision(repoFull, number, operatorActionLetHiveDecide, outcome, detail, verdict, rule, job.ApprovalHeadSHA); err != nil && s.logger != nil {
+	ask := ""
+	if job.Decision != nil && delegatedecision.LeavesToOwner(*job.Decision) {
+		ask = truncateOperatorNote(askpolicy.PlainLogins(delegatedecision.OwnerStep(*job.Decision)))
+	}
+	if _, err := s.operatorActions().settleDecision(repoFull, number, operatorActionLetHiveDecide, outcome, detail, verdict, rule, ask, job.ApprovalHeadSHA); err != nil && s.logger != nil {
 		s.logger.Warn("operator action ledger write failed", "path", operatorActionsPath, "error", err)
 	}
 	s.invalidateStageTrackerCache()
@@ -1172,6 +1193,7 @@ func (s *Server) applyOperatorActions(items []StageTrackerItem, now time.Time) {
 		}
 		actions := st.List(it.Repo, it.Number)
 		it.OperatorActionCount = len(actions)
+		it.ownerWillDo = stageTrackerOwnerWillDo(*it, actions)
 		var exec operatorActionExecution
 		if len(actions) > 0 && actions[len(actions)-1].Outcome == operatorActionOutcomeExecuting {
 			rec, hasRec := store.Get(stagelabels.Key(it.Repo, it.Number))
@@ -1232,7 +1254,13 @@ func (s *Server) handleRepoItemDetail(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, resp)
 }
 
-// stageTrackerItemFor finds repo#number in the current tracker payload.
+// stageTrackerItemFor finds repo#number in the current tracker build. The
+// payload call stands: it builds the tracker when the cache is cold, as this
+// lookup always did. But the row is read as this process built it
+// (stageTrackerCache.items), not from the body the page is served: that one
+// also carries the previous process's saved rows
+// (stage_tracker_saved_board.go), which nothing that acts on a row may read.
+// The rows are shared: the caller gets a copy.
 func (s *Server) stageTrackerItemFor(repoFull string, number int) (StageTrackerItem, bool) {
 	s.statusMu.RLock()
 	status := s.status
@@ -1240,15 +1268,13 @@ func (s *Server) stageTrackerItemFor(repoFull string, number int) (StageTrackerI
 	if status == nil {
 		return StageTrackerItem{}, false
 	}
-	body, _, _, _ := s.stageTrackerPayload(status, time.Now().UTC())
-	if body == nil {
+	if body, _, _, _ := s.stageTrackerPayload(status, time.Now().UTC()); body == nil {
 		return StageTrackerItem{}, false
 	}
-	var resp StageTrackerResponse
-	if json.Unmarshal(body, &resp) != nil {
-		return StageTrackerItem{}, false
-	}
-	for _, it := range resp.Items {
+	s.stageTrackerCacheMu.Lock()
+	items := s.stageTrackerCache.items
+	s.stageTrackerCacheMu.Unlock()
+	for _, it := range items {
 		if it.Number == number && strings.EqualFold(it.Repo, repoFull) {
 			return it, true
 		}

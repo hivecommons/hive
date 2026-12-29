@@ -23,6 +23,7 @@
     const STAGE_TRACKER_SIMPLE_REVIEW = 'Review';
     const STAGE_TRACKER_SIMPLE_CLAIMED = 'Claimed';
     // Merge queue stages whose own name says more than the column's.
+    const STAGE_TRACKER_SIMPLE_SOAK = 95;
     const STAGE_TRACKER_SIMPLE_WORDS = { 95: 'Soaking', 100: 'Merging', 110: 'Merged' };
     // The fact of a pull request that is a member of the batch a merge train
     // pull request is testing now (simpleFactTestingInBatch,
@@ -30,11 +31,9 @@
     const STAGE_TRACKER_SIMPLE_IN_BATCH = 'testing in batch';
     // The fact of a pull request that waits for one of its base's refresh
     // slots (simpleFactTrainSlot), what the chevron says for it when the row
-    // has no place in a train, and how the fact of the one that holds a slot
-    // opens (simpleFactRefreshing: "refreshing onto v6").
+    // has no place in a train.
     const STAGE_TRACKER_SIMPLE_SLOT = 'waits for merge train slot';
-    const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting for a refresh slot';
-    const STAGE_TRACKER_SIMPLE_REFRESHING = 'refreshing onto ';
+    const STAGE_TRACKER_SIMPLE_SLOT_WORDS = 'waiting its turn';
     // Pure: where a row that waits for a refresh slot stands among the pull
     // requests waiting for one on its base, and for how long it has waited:
     // "4th for the refresh slot on v6 · waiting 23h." From the row's ticket
@@ -162,17 +161,18 @@
     // which calls this for that one branch.
     function stageTrackerSimpleWords(state, subject, place) {
       if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return [state.stage, state.fact, place ? stageTrackerOrdinal(place) : ''].filter(Boolean).join(' · ');
-      const word = STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
+      const left = stageTrackerSoakLeft(subject).replace(/^\W+/, '');
+      // A soak that is over leaves the row its place, not a bare "Soaking".
+      const word = Number(subject.stage) === STAGE_TRACKER_SIMPLE_SOAK && !left ? '' : STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
       // A member of the batch a merge train pull request is testing says so,
       // until it is merging or merged (simple.fact, from items[].train_batch).
       if (state.fact === STAGE_TRACKER_SIMPLE_IN_BATCH && !STAGE_TRACKER_SIMPLE_BATCH_OVER.includes(word)) return state.stage + ' · ' + state.fact;
-      const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : stageTrackerSoakLeft(subject).replace(/^\W+/, '');
+      const soak = word === STAGE_TRACKER_SIMPLE_WORDS[STAGE_TRACKER_TERMINAL] ? '' : left;
       // A row at the merge queue says what stands between it and its merge:
-      // the soak left, that it holds the base's refresh slot, its place in its
-      // train, or that it waits for a refresh slot (hivecommons/hive#27656).
+      // the soak left, its place in its train, or that it waits its turn
+      // (hivecommons/hive#27656).
       const said = String(state.fact || '');
-      const queued = word ? '' : said.indexOf(STAGE_TRACKER_SIMPLE_REFRESHING) === 0 ? said
-        : place ? stageTrackerOrdinal(place) : said === STAGE_TRACKER_SIMPLE_SLOT ? STAGE_TRACKER_SIMPLE_SLOT_WORDS : '';
+      const queued = word ? '' : place ? stageTrackerOrdinal(place) : said === STAGE_TRACKER_SIMPLE_SLOT ? STAGE_TRACKER_SIMPLE_SLOT_WORDS : '';
       const fact = soak || queued;
       return (word || state.stage) + (fact ? ' · ' + fact : '');
     }
@@ -307,8 +307,7 @@
     //   Merge queue · 2nd, Soaking · 4m left, Merging, Merged
     //   Merge queue · testing in batch  a merge train pull request is testing
     //                         it together with other pull requests
-    //   Merge queue · refreshing onto v6  it holds the base's refresh slot
-    //   Merge queue · waiting for a refresh slot  every slot of the base is in
+    //   Merge queue · waiting its turn  every slot of the base is in
     //                         use and the row has no place in a train
     // opts: age (a claim's), claim (what its holder has shown, in place of the
     // age), slot (the hover's line for a row waiting for a refresh slot), parked ('hold' / 'blocked' from the row's marker), work ('working'
@@ -346,7 +345,9 @@
       if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };
       if (state.claim) return { words: stage + ' · ' + state.claim, parked: '', reasons: dropped(state.claim).concat(!fact && state.why ? [String(state.why)] : [], seat) };
       // Why the pull request is in progress, whether or not anybody is on it.
-      if (stage === STAGE_TRACKER_SIMPLE_PR && state.word && fact !== STAGE_TRACKER_SIMPLE_STUCK) return { words: stage + ' · ' + state.word, parked: '', reasons: (why ? [why] : []).concat(seat) };
+      // A draft's checks count stands in for "draft"; the hover still says it is one.
+      const checks = /^\d+\/\d+$/.test(String(state.checks || '')) ? state.checks : '';
+      if (stage === STAGE_TRACKER_SIMPLE_PR && state.word && fact !== STAGE_TRACKER_SIMPLE_STUCK) return { words: stage + ' · ' + (state.word === 'draft' && checks || state.word), parked: '', reasons: (why ? [why] : []).concat(seat) };
       const waiting = opts.work === 'waiting';
       let name = stage, said = '';
       if (stage === STAGE_TRACKER_SIMPLE_CLAIMED) said = opts.claim || opts.age || '';
@@ -354,6 +355,7 @@
       else if (stage === STAGE_TRACKER_SIMPLE_PR) {
         name = waiting ? STAGE_TRACKER_SIMPLE_WAITING[stage] : stage;
         if (waiting) said = stageTrackerSimpleWaitWords(state, opts.now);
+        else said = checks;
       }
       else if (stage === STAGE_TRACKER_SIMPLE_REVIEW || stage === 'CI') said = count;
       // Who holds a claim, what it last showed and when it ends, whole.
@@ -542,6 +544,7 @@
       const placed = seated && (train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || String(state.fact || '') !== STAGE_TRACKER_SIMPLE_SLOT);
       const label = stageTrackerSimpleLabel(state, subject, placed ? train.place : 0, {
         slot: stageTrackerSimpleSlotHint(subject, state, nowMs),
+        queue: state.stage === STAGE_TRACKER_SIMPLE_MERGE ? stageTrackerSimpleWords(state, subject, train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN ? train.place : 0) : '',
         age: claim ? claim.age : '', claim: claim ? stageTrackerSimpleClaimWords(item, nowMs, claim.age) : '', now: nowMs, parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
         work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
       });
@@ -668,7 +671,7 @@
     // What happened, by the action the server says it took.
     const STAGE_TRACKER_SIMPLE_OUTCOMES = {
       approved: 'approved', 'queued-for-merge': 'approved, merging', merged: 'merged', 'rebase-queued': 'approved, rebasing first', 'sentinel-confirmed': 'approved', 'triage-accepted': 'approved',
-      adopted: 'sent back for rework', directed: 'sent back for rework', dispatched: 'sent back for rework', closed: 'closed', 'released-to-queue': 'sent back for rework',
+      adopted: 'sent back for rework', directed: 'sent back for rework', dispatched: 'sent back for rework', closed: 'closed', 'released-to-queue': 'sent back for rework', 'given-back-to-agents': 'handed to an agent', 'owner-will-do': 'waiting for you: you said you will do this',
       recommended: 'left to you', refused: 'left to you', 'no-effect': 'left to you', 'noop-already-applied': 'already done', 'decided-each': 'decided for each PR',
     };
     // The rules whose outcome is already one plain sentence (the early-stage

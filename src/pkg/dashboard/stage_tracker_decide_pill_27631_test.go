@@ -216,6 +216,11 @@ func TestStageTrackerAskingRowsShareOneGrammar(t *testing.T) {
 			Options: []StageTrackerDecisionOption{decisionOption(decisionActionApprove, "Approve", true, "")}}
 		return it
 	}
+	by := func(author, reason string) StageTrackerItem {
+		it := parked(reason)
+		it.Author = author
+		return it
+	}
 	asked := func(perspective string) StageTrackerItem {
 		it := consistencyPR(trackerNumberNeedsDecision, "passing", reviewStateHumanDecision)
 		it.ReviewActivity.Blocker, it.NeedsHuman = prose, true
@@ -248,7 +253,11 @@ func TestStageTrackerAskingRowsShareOneGrammar(t *testing.T) {
 		{"the needs-human label", parked(simpleReasonNeedsHumanLabel), simpleFactPassed, simpleWhyNeedsHuman},
 		{"the sign-off check, before any review", notReviewed, simpleFactStuck, simpleWhySignOff},
 		{"no review verdict", parked("review-gate:no-review-bundle"), simpleFactPassed, simpleWhyNoVerdict},
-		{"an unknown reason", parked("something-new"), simpleFactPassed, simpleWhyDefault},
+		{"a trusted author who cannot write to the repository", by("sam", humanNeedReasonAuthorPermission), simpleFactPassed, "sam has no write access to this repo: approve it to merge."},
+		{"the same with no author recorded", parked(humanNeedReasonAuthorPermission), simpleFactPassed, "The author has no write access to this repo: approve it to merge."},
+		{"a fork of somebody outside the org", by("sam", humanNeedReasonForkNonMember), simpleFactPassed, "It comes from a fork and sam isn't a member of the org: approve it to merge."},
+		{"a login longer than the line", by(strings.Repeat("a", 39), humanNeedReasonForkNonMember), simpleFactPassed, "It comes from a fork and the author isn't a member of the org: approve it to merge."},
+		{"an unknown reason", parked("something-new"), simpleFactPassed, "Nothing says what this needs. It was parked as something-new."},
 		{"a parked issue", issue, "", simpleWhyIssueParked},
 	} {
 		resp := consistencyApply(tc.item)
@@ -285,7 +294,7 @@ var simpleGrammarFaults = []string{conflictRuleAskOutsideStage, conflictRuleAppr
 // you", and nowhere else.
 func TestStageTrackerAskOffGrammarNamesTheDeviation(t *testing.T) {
 	ask := func(edit func(*StageTrackerSimple)) StageTrackerItem {
-		s := StageTrackerSimple{Stage: simpleStageReview, NeedsDecision: true, Fact: simpleFactPassed, Why: simpleWhyDefault, Approve: decisionActionApprove}
+		s := StageTrackerSimple{Stage: simpleStageReview, NeedsDecision: true, Fact: simpleFactPassed, Why: simpleWhyReviewer, Approve: decisionActionApprove}
 		edit(&s)
 		return StageTrackerItem{Kind: "pr", Simple: &s}
 	}
@@ -530,7 +539,7 @@ func TestStageTrackerMidFlightHeadAsksNothing(t *testing.T) {
 	}
 	// The rule names a row that still offers what the endpoint refuses.
 	off := rerun
-	off.Simple = &StageTrackerSimple{Stage: simpleStageReview, NeedsDecision: true, Fact: simpleFactPassed, Why: simpleWhyDefault, Approve: decisionActionApprove}
+	off.Simple = &StageTrackerSimple{Stage: simpleStageReview, NeedsDecision: true, Fact: simpleFactPassed, Why: simpleWhyReviewer, Approve: decisionActionApprove}
 	if got := stageTrackerAskOffGrammar(off); !slices.Contains(got, conflictRuleEndpointRefuses) {
 		t.Fatalf("rules = %v, want %s", got, conflictRuleEndpointRefuses)
 	}

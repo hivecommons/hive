@@ -506,7 +506,7 @@ func buildReviewQueueEntry(pr PullRequest, full, key string, opts ReviewQueueOpt
 		CIState:      reviewCIState(pr),
 		Stage:        reviewQueueStage(opts.StageStore, full, pr.Number, opts, now),
 	}
-	if wait := pr.ReviewCheckWait(opts.CheckLimits, now); wait.Cause != "" {
+	if wait := pr.LiveReviewCheckWait(full, opts.CheckLimits, now); wait.Cause != "" {
 		e.ChecksRunning, e.ChecksWait, e.HeadSeenAt = wait.Waiting, wait.Reason(now), wait.Since
 		e.Reasons = append(e.Reasons, e.ChecksWait)
 	}
@@ -753,7 +753,7 @@ func ReviewQueueFromActionable(actionable *ActionableResult, opts ReviewQueueOpt
 	prs := make([]PullRequest, 0, len(actionable.PRs.Items)+len(actionable.PRs.Held))
 	prs = append(prs, actionable.PRs.Items...)
 	prs = append(prs, actionable.PRs.Held...)
-	refreshed := refreshReviewQueueHeads(prs, opts.StageStore, opts.Org, actionable.GeneratedAt)
+	refreshed := refreshReviewQueueHeads(prs, opts.StageStore, opts.Org, actionable.GeneratedAt, actionable.ItemPatches)
 	held := make(map[string]bool, len(actionable.PRs.Held)+len(opts.Held))
 	for k, v := range opts.Held {
 		held[k] = v
@@ -800,7 +800,7 @@ func ReviewQueueFromActionable(actionable *ActionableResult, opts ReviewQueueOpt
 // It returns the queue keys it refreshed, with the instant the push was
 // booked, so the caller can report the fresher knowledge per row. prs is
 // modified in place; the caller passes a slice it owns.
-func refreshReviewQueueHeads(prs []PullRequest, store *stagelabels.Store, org string, generatedAt time.Time) map[string]time.Time {
+func refreshReviewQueueHeads(prs []PullRequest, store *stagelabels.Store, org string, generatedAt time.Time, reread map[string]ItemPatchMeta) map[string]time.Time {
 	if store == nil || len(prs) == 0 || generatedAt.IsZero() {
 		return nil
 	}
@@ -828,6 +828,10 @@ func refreshReviewQueueHeads(prs []PullRequest, store *stagelabels.Store, org st
 		// the snapshot's own head; anything else is the same knowledge or
 		// older, and the snapshot keeps its head.
 		if !rec.LastPushAt.After(generatedAt) {
+			continue
+		}
+		// A webhook re-read made after that push already names a later head.
+		if meta := reread[ItemPatchKey(prs[i].Repo, prs[i].Number, true)]; meta.HeadSHA == prs[i].HeadSHA && meta.FetchedAt.After(rec.LastPushAt) {
 			continue
 		}
 		prs[i].HeadSHA = seen

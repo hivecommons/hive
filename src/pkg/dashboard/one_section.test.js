@@ -42,6 +42,7 @@ const HASH_LISTENER = (() => {
 const TEMPLATE = /var DASHBOARD_LAYOUT_TEMPLATE=\{main:\[([^\]]*)\]\}/.exec(html)[1].split(',').map(s => s.replace(/'/g, '').trim());
 const KEY = 'hive.dashboard.oneSection';
 const ON = JSON.stringify({ v: 1, on: true });
+const LONG = JSON.stringify({ v: 1, on: false });
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
 // The page: options are the address, what this browser has stored, the
@@ -51,7 +52,7 @@ function page(opts = {}) {
   // js/layout.js names the sections and moves them into the root, in order.
   const root = document.getElementById('hive-dashboard-root');
   TEMPLATE.map(id => document.getElementById(id)).filter(Boolean).forEach(sec => { sec.setAttribute('data-dashboard-section', sec.id); root.appendChild(sec); });
-  const store = Object.assign(opts.on === false ? {} : { [KEY]: ON }, opts.store);
+  const store = Object.assign(opts.on === undefined ? {} : { [KEY]: opts.on ? ON : LONG }, opts.store);
   const log = { ran: [], toasts: [], tops: [], restored: [], closed: [], saidDom: '', idle: [], timers: [], frames: [], now: 0 };
   const window = Object.assign({
     localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; }, get length() { return Object.keys(store).length; }, key: i => Object.keys(store)[i] },
@@ -146,7 +147,6 @@ function page(opts = {}) {
   api.$ = id => document.getElementById(id);
   api.shown = () => document.querySelectorAll('#hive-dashboard-root > [data-dashboard-section]').filter(s => !s.hidden).map(s => s.id);
   api.menu = () => document.querySelectorAll('.oc-nav-item[data-section]').filter(a => !a.hidden && !a.classList.contains('one-nav-off') && !a.classList.contains('xp-nav-hidden')).map(a => a.getAttribute('data-section'));
-  api.tiles = () => document.querySelectorAll('#one-overview-tiles .one-tile').map(b => b.getAttribute('data-arg0'));
   // Run the scheduler until it has nothing left that may run.
   api.work = async () => { for (let i = 0; i < 60; i++) { const fn = log.idle.shift(); if (fn) fn(); await settle(); } };
   return api;
@@ -201,7 +201,7 @@ test('a section the viewer\'s level hides is not reachable by any way (hivecommo
   p.navigate('audit-section');
   assert.deepEqual(p.shown(), ['overview-section'], 'a click from somewhere else on the page');
   assert.match(p.log.toasts.at(-1).text, /does not show Audit log/);
-  assert.ok(!p.menu().includes('audit-section') && !p.tiles().includes('audit-section'), 'no menu entry and no tile');
+  assert.ok(!p.menu().includes('audit-section'), 'no menu entry');
   p.history.follow('#section-audit-section');
   assert.deepEqual(p.shown(), ['overview-section']);
 });
@@ -391,43 +391,101 @@ test('the page\'s own hiding of a section is kept apart from this layout\'s', as
   assert.equal(p.$('one-section-note').hidden, true);
 });
 
-test('Overview: the health line, what waits, and a tile per section with numbers the page has', async () => {
+// ---- the line that stands in for a section (hivecommons/hive#28178) -----
+// Throughput is hidden in the page until its first good answer. mode: what the loader does.
+const throughput = async load => {
+  const p = await open({ at: '#section-inbox-section' });
+  const sec = p.$('pr-throughput-section'), note = p.$('one-section-note');
+  p.ready();
+  p.schedule('pr-throughput', () => load(() => { sec.hidden = false; })).catch(() => {});
+  p.navigate('pr-throughput-section');
+  const line = () => (note.hidden ? '' : note.textContent);
+  return { p, sec, note, line, capReached: async () => { p.log.timers.filter(x => x.fn && x.ms === 10000).forEach(x => x.fn()); await settle(); } };
+};
+test('a slow section says Loading for as long as it takes, and the line goes when the content comes', async () => {
+  let answer;
+  const q = await throughput(draw => new Promise(ok => { answer = () => { draw(); ok(); }; }));
+  assert.equal(q.line(), 'Loading Throughput…', 'before its loader has started');
+  await q.p.work();
+  await q.capReached();
+  assert.equal(q.line(), 'Loading Throughput…', 'after the placeholder bars gave up');
+  answer(); await settle();
+  assert.equal(q.sec.hidden, false);
+  assert.equal(q.line(), '');
+});
+test('content that is there never has the line beside it', async () => {
+  const q = await throughput(draw => draw());
+  await q.p.work();
+  assert.equal(q.line(), '');
+  // Also between the moment the section shows itself and the next redraw of the line, and wherever a skin put it.
+  const css = q.p.$('hive-one-section-style').textContent;
+  assert.match(css, /#hive-dashboard-root:has\(>#pr-throughput-section:not\(\[hidden\],\[style\*="display: none"\]\)\)>\.one-section-note\{display:none;\}/);
+  assert.match(css, /#pr-throughput-section\[hidden\]\{display:none !important;\}/);
+});
+test('an answer that failed or was set aside is still loading; loaded with nothing is empty', async () => {
+  for (const [what, load] of [['set aside', () => false], ['threw', () => { throw new Error('x'); }]]) {
+    const q = await throughput(load);
+    await q.p.work();
+    assert.equal(q.line(), 'Loading Throughput…', what);
+    q.p.navigate('inbox-section'); q.p.navigate('pr-throughput-section');
+    assert.equal(q.line(), 'Loading Throughput…', what + ', opened again');
+  }
+  const q = await throughput(() => undefined);
+  await q.p.work();
+  assert.equal(q.line(), 'Throughput has nothing to show yet.');
+  q.sec.hidden = false; await settle();
+  assert.equal(q.line(), '', 'and goes when something comes later');
+});
+test('the Throughput loader says when it has no answer to draw', async () => {
+  const run = async (fetch, hold) => {
+    let drawn = 0;
+    const load = new Function('fetch', 'dashboardWarmupHoldPoll', 'draw', `let prtHours = 24, prtRepo = '', prtRole = '', prtLast; function fetchEvidenceSummary() {} function fetchBuzzsawPanel() {} function prtAnswerSize() { return 1; }
+      function renderPRThroughput() { draw(); } async ${fnSrc(js('throughput.js'), 'fetchPRThroughput')} return fetchPRThroughput;`)(fetch, () => hold, () => { drawn++; });
+    return [await load(), drawn];
+  };
+  const ok = async () => ({ ok: true, json: async () => ({}) });
+  assert.deepEqual(await run(ok, false), [undefined, 1]);
+  assert.deepEqual(await run(ok, true), [false, 0], 'the hive is still starting');
+  assert.deepEqual(await run(async () => ({ ok: false }), false), [false, 0]);
+  assert.deepEqual(await run(async () => { throw new Error('offline'); }, false), [false, 0]);
+});
+
+test('Overview: the health line and what waits, and no grid of sections', async () => {
   const p = await open();
   p.tracker = { health: { moving: 4, waiting_for_you: 1, stuck: 2 }, your_turn: { count: 7, items: Array.from({ length: 7 }, (_, i) => ({ repo: 'o/hive', number: i + 1, kind: 'triage' })) }, items: [{ repo: 'o/hive', number: 1, url: 'https://github.com/o/hive/issues/1', simple: { stage: 'Review' } }, { repo: 'o/hive', number: 2, simple: { stage: 'CI' } }] };
-  const badge = p.$('inbox-sidebar-badge'); badge.hidden = false; badge.textContent = '3';
   p.overview();
   assert.match(p.$('one-overview-health').textContent, /4 moving1 waiting for you0 waiting on something else2 stuck/);
   assert.equal(p.document.querySelectorAll('#one-overview-waiting li').length, 5, 'no long lists');
   assert.match(p.$('one-overview-waiting').textContent, /Show all 7/);
   assert.equal(p.document.querySelector('#one-overview-waiting a').getAttribute('href'), 'https://github.com/o/hive/issues/1');
-  const fact = id => p.document.querySelector('[data-one-fact="' + id + '"]').textContent;
-  assert.equal(fact('activity-monitor-section'), '4 moving · 1 waiting for you · 2 stuck');
-  assert.equal(fact('review-queue-section'), '1 in review');
-  assert.equal(fact('inbox-section'), '3 to triage');
-  assert.equal(fact('faq-section'), '');
-  const tile = p.document.querySelector('.one-tile[data-arg0="inbox-section"]');
-  badge.textContent = '4'; p.overview();
-  assert.equal(p.document.querySelector('.one-tile[data-arg0="inbox-section"]'), tile, 'a new count changes the text, not the tile');
-  assert.equal(fact('inbox-section'), '4 to triage');
+  // The left menu has the sections and their counts: no second list of them here (hivecommons/hive#28178).
+  assert.equal(p.document.querySelectorAll('#one-overview nav, #one-overview [data-action="ocNavigate"], .one-tile, .one-tiles').length, 0);
+  assert.doesNotMatch(p.$('one-overview').textContent, /Sections/);
   p.health('stuck');
   assert.deepEqual(p.shown(), ['activity-monitor-section']);
   assert.deepEqual(p.log.ran.slice(-1), ['filter:health=stuck']);
 });
 
 // ---- the setting, and the long page ------------------------------------
-test('off by default; the header button switches it, stored in this browser', async () => {
+test('the default for a browser that chose nothing; the header button switches it and the choice is kept (hivecommons/hive#27995)', async () => {
+  const first = await open();
+  assert.equal(first.active(), true);
+  assert.equal(first.shown().length, 1, 'one section is on the page');
+  assert.match(first.settingHtml(), /value="one" selected>One section at a time \(default\)/);
+  assert.equal(KEY in first.store, false, 'nothing is stored for a viewer who did not choose');
   const p = await open({ on: false });
   assert.equal(p.active(), false);
-  assert.match(p.settingHtml(), /value="long" selected/);
+  assert.match(p.settingHtml(), /value="long" selected>One long page</);
   p.toggle();
   assert.equal(p.store[KEY], ON);
   assert.equal(p.location.reloads, 1);
-  const q = await open();
+  const q = await open({ on: true });
   assert.equal(q.active(), true);
   assert.equal(q.$('oc-one-section-btn').getAttribute('aria-pressed'), 'true');
   assert.equal(q.$('oc-one-section-item').getAttribute('aria-checked'), 'true');
   q.toggle();
-  assert.equal(KEY in q.store, false);
+  assert.equal(q.store[KEY], LONG, 'the long page is written down, or the next load would not know');
+  assert.equal((await open({ store: { [KEY]: q.store[KEY] } })).active(), false, 'and the next load keeps it');
 });
 test('the choice in Settings is stored at once and never reloads by itself', async () => {
   const p = await open({ on: false });
@@ -436,6 +494,24 @@ test('the choice in Settings is stored at once and never reloads by itself', asy
   assert.equal(p.location.reloads, 0);
   p.log.toasts.at(-1).o.onAction();
   assert.equal(p.location.reloads, 1);
+  p.setting('long');
+  assert.equal(p.store[KEY], LONG);
+});
+test('the page is served with no menu entry marked: only the script knows which section is open (hivecommons/hive#27995)', async () => {
+  const nav = html.slice(html.indexOf('<nav id="oc-sidebar"'));
+  assert.doesNotMatch(nav.slice(0, nav.indexOf('</nav>')), /class="oc-nav-item[^"]*\bactive\b/);
+  const marked = p => p.document.querySelectorAll('.oc-nav-item.active').map(a => a.getAttribute('data-section'));
+  assert.deepEqual(marked(await open({ at: '#section-cost-panel' })), ['cost-panel']);
+  assert.deepEqual(marked(await open({ on: false })), ['overview-section'], 'the long page opens at its top');
+});
+test('a menu entry this layout hides takes its disclosure button along (hivecommons/hive#27995)', () => {
+  assert.match(css, /\.oc-nav-expandable:has\(> \.oc-nav-row > \.one-nav-off\)[^{]*\{ display: none !important; \}/);
+});
+test('text for a screen reader does not make the window taller than the screen (hivecommons/hive#27995)', () => {
+  // An absolute box with no positioned box around it belongs to the window. The body, which clips, has to hold it.
+  const body = css.match(/^\s*html\.hive-one-section body \{([^}]*)\}/m)[1];
+  assert.match(body, /position: relative/);
+  assert.match(css, /html\.hive-one-section, html\.hive-one-section body \{ overflow: clip; \}/);
 });
 test('with the setting off the long page is as it was', async () => {
   const p = await open({ on: false, at: '#section-inbox-section' });
@@ -462,9 +538,9 @@ test('with the setting off the long page is as it was', async () => {
 test('before the first paint: the stored setting and the address decide, in every view', () => {
   const boot = opts => page(opts).document.documentElement;
   assert.equal(boot({ at: '#section-cost-panel' }).getAttribute('data-one-section'), 'cost-panel');
-  const run = (hash, last, on = true, flags = {}) => {
+  const run = (hash, last, on = null, flags = {}) => {
     const { document, history } = createDocument('', 'http://hive.test/' + hash);
-    const store = { [KEY]: on ? ON : null, 'hive.dashboard.oneSectionLast': last ? JSON.stringify(last) : null };
+    const store = { [KEY]: on === null ? null : on ? ON : LONG, 'hive.dashboard.oneSectionLast': last ? JSON.stringify(last) : null };
     const window = Object.assign({ location: new URL('http://hive.test/' + hash), localStorage: { getItem: k => store[k] || null } }, flags);
     new Function('window', 'document', 'history', js('dashboard-prefs.js') + js('one-section-boot.js') + js('section-boot.js'))(window, document, history);
     return document;
@@ -476,9 +552,10 @@ test('before the first paint: the stored setting and the address decide, in ever
   assert.equal(run('#section-lifecycle-section', null).documentElement.getAttribute('data-one-part'), 'lifecycle-section');
   assert.equal(run('#scanner', null).documentElement.getAttribute('data-one-section'), 'oc-agent-detail');
   assert.equal(run('#section-audit-section', { v: 1, ids: ['inbox-section'] }).documentElement.getAttribute('data-one-section'), 'overview-section');
+  assert.ok(run('', null, true).documentElement.classList.contains('hive-one-section'), 'an earlier choice of this layout still counts');
   assert.ok(!run('#section-inbox-section', null, false).documentElement.classList.contains('hive-one-section'));
   for (const view of ['HIVE_KIOSK', 'HIVE_POPOUT', 'HIVE_DISPLAY', 'HIVE_READER']) {
-    assert.ok(!run('', null, true, { [view]: true }).documentElement.classList.contains('hive-one-section'), view + ' keeps its own layout');
+    assert.ok(!run('', null, null, { [view]: true }).documentElement.classList.contains('hive-one-section'), view + ' keeps its own layout');
   }
 });
 
@@ -506,13 +583,12 @@ function checkSkin(p, layout, label) {
   }
   pins.forEach(id => { if (p.document.querySelector('.oc-nav-item[data-section="' + id + '"]') && !p.document.querySelector('.oc-nav-item[data-section="' + id + '"]').hidden) assert.ok(pages.includes(id), label + ': pinned ' + id); });
   p.navigate(neverHide); p.overview();
-  assert.deepEqual(p.tiles(), pages.filter(id => id !== neverHide), label + ': a tile per section, in the skin\'s order');
   const order = (layout.order || []).filter(id => pages.includes(id));
   assert.deepEqual(pages.filter(id => order.includes(id)), order, label + ': the order is the skin\'s');
   // A section that is on screen has no column of the skin's grid.
   assert.match(css, /\[data-one-section\] #hive-dashboard-root > \[data-dashboard-section\] \{ grid-column: auto; grid-row: auto; \}/);
 }
-test('a skin that hides one section, brings one in and re-orders: menu, tiles and routing follow it', async () => {
+test('a skin that hides one section, brings one in and re-orders: menu and routing follow it', async () => {
   const p = await open({ at: '#section-inbox-section', visible: ALL.filter(id => id !== 'audit-section') });
   assert.ok(!p.pages().includes('audit-section') && !p.pages().includes('approvals-section'));
   p.$('approvals-section').style.display = '';
@@ -535,12 +611,6 @@ test('a change of skin keeps the section on screen when the new skin has it', as
   applySkin(p, fixture, 'desktop'); await settle();
   assert.deepEqual(p.shown(), ['overview-section']);
   assert.match(p.log.toasts.at(-1).text, /This skin does not show Inbox/);
-});
-test('a renamed menu entry names the tile', async () => {
-  const p = await open();
-  p.document.querySelector('.oc-nav-item[data-section="inbox-section"] .oc-nav-text').textContent = 'Post';
-  p.overview();
-  assert.match(p.document.querySelector('.one-tile[data-arg0="inbox-section"]').textContent, /Post/);
 });
 test('every shipped skin, on every device', { skip: shipped.length ? false : 'run through TestOneSectionLayout, which compiles the skins' }, async () => {
   const done = new Set(); // many skins share a layout, and most devices of a skin do

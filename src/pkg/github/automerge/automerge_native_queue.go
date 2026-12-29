@@ -828,7 +828,10 @@ func (c *Engine) reconcileNativeQueueGate(ctx context.Context, lane, owner, repo
 	if _, own := c.sweepLaneForAuthor(author); own && lane != stageLaneSelf && lane != nativeQueueLaneInactive {
 		return
 	}
-	if lane == stageLaneContributor && c.trustedAuthorDecision(author, c.currentTrustedAuthorPolicy().RequireRole).Allowed {
+	// The trusted-author lane owns the entry of an author it trusts, unless it
+	// left the head to the contributor lane: then that lane's hold, sentinel or
+	// change request must take the entry out (hivecommons/hive#28162).
+	if lane == stageLaneContributor && c.trustedAuthorDecision(author, c.currentTrustedAuthorPolicy().RequireRole).Allowed && !c.leftToContributorLane(owner, repo, pr.GetNumber(), head) {
 		return
 	}
 	// A missing or stale Hive queue approval says only that the queued lane

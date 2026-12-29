@@ -164,17 +164,15 @@ func escalationObservation(cfg *config.Config, pr github.PullRequest, owners map
 // label is on that check cannot pass and its red says nothing about the
 // code. Without this, the hive's own needs-human kept its escalation "red"
 // on a repository with no required checks, and the green un-park never
-// fired (hivecommons/hive#25403, seen on #25338). The annotation must
-// name needs-human as the only blocking label, so a red provider, a draft,
-// another hold or a fork head still reads as red.
+// fired (hivecommons/hive#25403, seen on #25338). The failure message read
+// for the check — the annotations, or the excerpt a restored listing keeps —
+// must name needs-human as the only blocking label, so a red provider, a
+// draft, another hold or a fork head still reads as red.
 func heldOnlyByNeedsHuman(pr github.PullRequest) bool {
 	if pr.CIStatus != "failure" || pr.CIChecksRunning || !escalation.HasNeedsHumanLabel(pr.Labels) {
 		return false
 	}
-	if len(pr.FailingChecks) != 1 || !strings.EqualFold(strings.TrimSpace(pr.FailingChecks[0]), github.NativeQueuePolicyCheck) {
-		return false
-	}
-	return strings.Contains(pr.CIFailureAnnotations, "is held by label "+escalation.NeedsHumanLabel+"; not eligible for admission")
+	return len(pr.FailingChecks) == 1 && pr.RedOnlyForNeedsHuman(pr.FailingChecks[0])
 }
 
 // requiredChecksGreenOnly reports a head whose CI has settled red while
@@ -1297,7 +1295,7 @@ const rotationTrigger = "provider-rotation"
 // runRotationCheck applies RFC #3958 provider rotation after an eval cycle:
 // for each agent not mid-task whose provider was positively measured as
 // exhausted for it — its plan used up, or the weekly limit for the agent's
-// own model (#26668) — move it to a backend with headroom at the same tier;
+// own model (#26668) — move it to a backend with headroom (any tier);
 // when nothing has headroom, pause it loudly (strand). Stranded agents are
 // auto-resumed when their provider recovers headroom. Never runs mid-task:
 // only idle agents are candidates.
@@ -3496,9 +3494,9 @@ func reviewCIFailing(pr github.PullRequest) (bool, []string) {
 
 // reviewCheckWait is whether a PR's review waits for its checks, by the same
 // test and limits the reviewer lane applies
-// (github.PullRequest.ReviewCheckWait).
+// (github.PullRequest.LiveReviewCheckWait).
 func reviewCheckWait(cfg *config.Config, pr github.PullRequest) github.ReviewCheckWait {
-	return pr.ReviewCheckWait(github.ReviewCheckLimits{Max: cfg.Review.EffectiveChecksMaxWait(), NoChecks: cfg.Review.EffectiveNoChecksWait()}, time.Now())
+	return pr.LiveReviewCheckWait(fullRepoName(pr.Repo, cfg.Project.Org), github.ReviewCheckLimits{Max: cfg.Review.EffectiveChecksMaxWait(), NoChecks: cfg.Review.EffectiveNoChecksWait()}, time.Now())
 }
 
 // reviewCIPending reports a PR whose review waits for its checks.

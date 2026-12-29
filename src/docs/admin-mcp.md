@@ -1277,6 +1277,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | GitHub                       | `github.agent_api_hourly_cap`, `github.settings`                                                                                                                                                                                        |
 | Fleet                        | `fleet.autonomy_level`                                                                                                                                                                                                                  |
 | Hive restart                 | `hive.restart` (owner only; current image, no upgrade) |
+| Hive upgrade                 | `hive.upgrade` (owner only; Podman/Quadlet with the host bridge) |
 | Upgrade pause                | `upgrade.pause`, `upgrade.resume` (owner only; automatic upgrades of this hive) |
 | Skins                        | `skins.import`, `skins.delete`, `skins.select` (see [Skins](#skins)) |
 | Plans                        | `plan.propose`, `plan.approve`, `plan.reject`                                                                                                                                                                                           |
@@ -1321,8 +1322,16 @@ Confirmation checks the deployment again, then calls the existing owner-only
 in that endpoint. Podman requires a host bridge helper with restart support;
 an older helper rejects the request. The reply acknowledges a request, not a
 completed restart, and the connection may close. Reconnect and check
-`version_read.startedAt` for a new process start before retrying. `hive.upgrade`
-is not exposed; the self-upgrade exclusion is unchanged.
+`version_read.startedAt` for a new process start before retrying.
+
+`hive.upgrade` takes no arguments and upgrades a Podman/Quadlet hive to the
+newest image of the release channel it already follows, through the owner-only
+`POST /api/self-upgrade` and the host bridge. It takes no image, version or
+channel. The preview shows the running and target commits and is refused when
+the hive is up to date, when the bridge is not installed, and on any other
+deployment. The reply acknowledges a request, not a completed upgrade:
+reconnect and read `version_read`, where `hash` is the running commit and
+`manualUpgrade.state` is `started`, `done` or `failed`.
 
 `upgrade.pause` takes `minutes` (1 to 10080, which is 7 days) and holds the
 hive's automatic upgrades for that long; `upgrade.resume` takes no arguments
@@ -1742,6 +1751,11 @@ refuses any other role.
   for the default (30m), or `off`. A saved change applies at once, also to
   claims already held. The one limit bounds every claimant: a relay
   contributor, a hive agent and a person.
+- `governor.feature_settings` also takes `claimsIdleDraftRelease`
+  (`governor.claims.idle_draft_release_s`): how long a person's own draft pull
+  request keeps their claim on its issue with no push to it and no comment by
+  them. A duration from `5m` to `24h`, blank for the default (60m), or `off`. A
+  saved change applies at once, also to claims already held.
 - `governor.feature_settings` also takes Ask Hive's `askEnabled` (`ask.enabled`)
   and `askMode` (`ask.mode`: `off`, `hub` or `direct`), the controls on
   Settings → Features → Ask Hive. Its preview names turning Ask on (`askEnabled: true`, or `askMode` `hub` or
@@ -2004,7 +2018,7 @@ dashboard's Review Gate controls. It is owner only.
   changed on the dashboard after the preview: the op never reads the section
   and sends it back whole.
 - **Sub-objects change field by field:** `reviewer_autoscale`, `severity`,
-  `backlog`, `contributor_prs`, `own_threads` and `review_bots`. A list (`reviewer_agents`,
+  `backlog`, `contributor_prs`, `operator_approval_labels`, `own_threads` and `review_bots`. A list (`reviewer_agents`,
   `perspectives`, `require_labels`, ...) and `perspective_prompts` are
   replaced by the value you give. `verdict_labels` and `recommendations` are
   replaced whole by the endpoint, so a key you leave out of them is cleared
@@ -2020,6 +2034,10 @@ dashboard's Review Gate controls. It is owner only.
   `require_approval` off, a less strict `severity.block_at`, turning
   `own_threads.resolve_fixed_blocking` on (see
   [review-bot-threads.md](review-bot-threads.md#resolve-fixed-blocking)),
+  turning `operator_approval_labels.label_write` on (the hive then writes
+  Prow's `lgtm` and `approved` labels itself on a person's dashboard
+  approval, which Prow counts as approval — merge authority under the
+  hive's account, [#27979](https://github.com/hivecommons/hive/issues/27979)),
   and turning `reviewer_autoscale` on or raising its `max` are disclosed as
   widening.
 - **The endpoint's checks are its own.** A value it refuses, such as an

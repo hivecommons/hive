@@ -169,7 +169,15 @@ func TestTrainFrontBeingReCheckedLeads(t *testing.T) {
 		stageTrackerSettleTrains(nil, queues, items, nil, nil)
 		want, stage, fact := []int{27832}, simpleStageCI, "52/65"
 		if refreshed != "" {
-			want, stage, fact = []int{27825, 27832}, simpleStageMerge, simpleFactRefreshing+"v6"
+			// In CI like any other, and still first: the ready one behind it
+			// does not jump it, and it keeps its refresh slot.
+			want = []int{27825, 27832}
+			if f, next := items[0].Preparation, items[1].Preparation; !stageTrackerReChecked(items[0]) || next == nil || next.Role != preparationRoleWaiting {
+				t.Errorf("the front holds %+v and the next one %+v, want the slot kept and the next one waiting", f, next)
+			}
+			if o := queues[0].Owner; o == nil || o.Number != 27825 {
+				t.Errorf("the slot's owner = %+v, want #27825", o)
+			}
 		}
 		if !reflect.DeepEqual(queues[0].Train, want) {
 			t.Errorf("refreshed %q: train = %v, want %v", refreshed, queues[0].Train, want)
@@ -223,7 +231,7 @@ func TestUnapprovedPullRequestsRideNoTrain(t *testing.T) {
 			if got := resp.BasePreparation[0].Train; !reflect.DeepEqual(got, want) {
 				t.Errorf("mode %s, approved %v: train = %v, want %v (#27854 reads %+v)", mode, approved, got, want, *resp.Items[1].Simple)
 			}
-			if f := resp.Items[0].Simple; f.Stage != simpleStageMerge || f.Fact != simpleFactRefreshing+"v6" {
+			if f := resp.Items[0].Simple; f.Stage != simpleStageCI || f.Fact != "85/86" {
 				t.Errorf("mode %s: the front reads %q %q", mode, f.Stage, f.Fact)
 			}
 		}

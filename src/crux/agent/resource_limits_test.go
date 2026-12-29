@@ -42,7 +42,7 @@ func TestEnsureTmuxSessionPutsThePaneUnderAMemoryLimit(t *testing.T) {
 	t.Cleanup(func() { newAgentLimitsController, tmuxPanePIDs, tmuxSessionExists = origCtl, origPIDs, origExists })
 	newAgentLimitsController = func() *agentlimits.Controller { return &agentlimits.Controller{Root: root, Proc: proc} }
 	tmuxPanePIDs = func(*Manager, *AgentProcess) ([]int, error) { return []int{4242}, nil }
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Setenv(agentlimits.EnvEnabled, "")
 	t.Setenv(agentlimits.EnvMemoryMax, "")
 

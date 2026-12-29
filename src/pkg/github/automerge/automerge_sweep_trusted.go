@@ -570,6 +570,12 @@ const trustedBotLaneSkipReason = prstage.TrustedBotLaneSkipReason
 // read as the contributor lane's.
 const trustedAuthorReasonAppAuthored = prstage.TrustedAuthorReasonAppAuthored
 
+// trustedAuthorReasonLeftToContributor is the trusted-author tier's skip
+// reason for a pull request whose author holds the role but not the GitHub
+// permission it asks for, when the contributor lane trusts that author: the
+// contributor lane decides, and this tier has no opinion.
+const trustedAuthorReasonLeftToContributor = prstage.TrustedAuthorReasonLeftToContributor
+
 // isTrustedBotLaneAuthor reports whether author falls in the "trusted-bot"
 // lane of sweepLaneForAuthor.
 func (c *Engine) isTrustedBotLaneAuthor(author string) bool {
@@ -822,8 +828,31 @@ func (c *Engine) trustedAuthorOrOperatorDecision(ctx context.Context, owner, rep
 	return TrustedAuthorDecision{Allowed: true, Role: trustedAuthorRoleOperatorApprovedPrefix + login}, true
 }
 
+// missingPermissionReason is why the trusted-author tier stops at an author
+// GitHub does not report as able to write to the repository. The permission is
+// this tier's own requirement: a contributor lane that serves the repository
+// and admits the author by registry tier carries the pull request through its
+// own gates. With no such lane it is a person's call.
+func (c *Engine) missingPermissionReason(displayRepo, author string, policy TrustedAuthorPolicy) string {
+	if lane := c.currentContributorLanePolicy(); lane.repoAllowed(displayRepo) && c.admittedRegistryTier(author, lane) != "" {
+		return trustedAuthorReasonLeftToContributor
+	}
+	if policy.RequireGitHubPermission {
+		return "author-permission-missing"
+	}
+	return "fork-non-member"
+}
+
+// leftToContributorLane reports whether the trusted-author tier last left
+// this exact head to the contributor lane (missingPermissionReason).
+func (c *Engine) leftToContributorLane(owner, repo string, number int, sha string) bool {
+	v, ok := c.mergeTrainVerdictFor(stageLaneTrusted, owner, repo, number, sha)
+	return ok && v.reason == trustedAuthorReasonLeftToContributor
+}
+
 // operatorApprovedDecision reports whether a decision came from
-// trustedAuthorOrOperatorDecision's operator-admission exception.
+// an operator's admission of the head (trustedAuthorOrOperatorDecision, or the
+// same admission read when the author's GitHub permission is missing).
 func operatorApprovedDecision(d TrustedAuthorDecision) bool {
 	return strings.HasPrefix(d.Role, trustedAuthorRoleOperatorApprovedPrefix)
 }
@@ -896,29 +925,27 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 	priorApprover, _ := c.trustedHumanApprovalForRequiresHuman(ctx, owner, repo, number, pr.GetHead().GetSHA(), verdict)
 	priorChecked := verdictNeedsHuman(stageDetail{Verdict: verdict, VerdictKnown: true})
 	permission := trustedAuthorPermission{Allowed: true, Level: "not-required"}
+	if (policy.RequireGitHubPermission || c.isForkPR(pr)) && !operatorApprovedDecision(decision) {
+		permission, err = c.authorRepoPermission(ctx, owner, repo, author)
+		if err != nil {
+			return AutoMergeSweepEvent{}, "author-permission-check", err
+		}
+		if !permission.Allowed {
+			// The approval stands in for the permission as it stands in for
+			// the role: the merge is the operator's, for this head only.
+			login := c.operatorAdmission(ctx, owner, repo, number, pr.GetHead().GetSHA())
+			if login == "" {
+				c.noteLaneAuthor(owner, repo, number, pr.GetHead().GetSHA(), stageLaneTrusted, false)
+				return AutoMergeSweepEvent{}, c.missingPermissionReason(displayRepo, author, policy), nil
+			}
+			decision = TrustedAuthorDecision{Allowed: true, Role: trustedAuthorRoleOperatorApprovedPrefix + login}
+			c.info("trusted-author lane admitted by operator approval", "repo", displayRepo, "pr", number, "author", author, "admitted_by", login, "permission", permission.Level, "head", pr.GetHead().GetSHA())
+		}
+	}
 	if operatorApprovedDecision(decision) {
-		permission.Level = "operator-approved"
+		permission = trustedAuthorPermission{Allowed: true, Level: "operator-approved"}
 	}
-	if policy.RequireGitHubPermission && !operatorApprovedDecision(decision) {
-		var err error
-		permission, err = c.authorRepoPermission(ctx, owner, repo, author)
-		if err != nil {
-			return AutoMergeSweepEvent{}, "author-permission-check", err
-		}
-		if !permission.Allowed {
-			return AutoMergeSweepEvent{}, "author-permission-missing", nil
-		}
-	}
-	if c.isForkPR(pr) && !policy.RequireGitHubPermission && !operatorApprovedDecision(decision) {
-		var err error
-		permission, err = c.authorRepoPermission(ctx, owner, repo, author)
-		if err != nil {
-			return AutoMergeSweepEvent{}, "author-permission-check", err
-		}
-		if !permission.Allowed {
-			return AutoMergeSweepEvent{}, "fork-non-member", nil
-		}
-	}
+	c.noteLaneAuthor(owner, repo, number, pr.GetHead().GetSHA(), stageLaneTrusted, true)
 	if standing, err := c.hasOutstandingChangesRequested(ctx, owner, repo, number, pr.GetHead().GetSHA()); err != nil {
 		return AutoMergeSweepEvent{}, "review-state-check", err
 	} else if reason := standing.reason("changes-requested"); reason != "" {

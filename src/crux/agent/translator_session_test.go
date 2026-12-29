@@ -40,7 +40,7 @@ func newTranslatorSessionManager(t *testing.T) (*Manager, *AgentProcess) {
 	// The session "exists" throughout, so ensureTmuxSession returns before it
 	// touches the filesystem; the tests assert only the kill decision.
 	orig := tmuxSessionExists
-	tmuxSessionExists = func(*Manager, *AgentProcess) bool { return true }
+	tmuxSessionExists = func(*Manager, *AgentProcess) (bool, error) { return true, nil }
 	t.Cleanup(func() { tmuxSessionExists = orig })
 	m := NewManager(map[string]config.AgentConfig{translatorSessionAgent: {Backend: "claude"}}, quietTestLogger(), ProjectContext{})
 	m.mu.RLock()

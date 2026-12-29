@@ -657,6 +657,51 @@ class Utilisation(Harness):
         self.assertEqual(kube.patched, [("clanker-scanner", 44), ("clanker-reviewer", 25)],
                          "30/35 = 86% and 17/20 = 85% both meet the 85% bar")
 
+    def test_one_idle_worker_does_not_block_a_small_pool(self):
+        kube = FakeKube({"clanker-scanner": 35, "clanker-reviewer": 5})
+        self.round(kube, self.hive(reviewer=(4, 5), reviewer_lane=10))
+        self.assertIn(("clanker-reviewer", 9), kube.patched, "4 of 5 busy with 10 on offer grows by one step")
+
+    def test_two_idle_workers_block_and_the_slack_is_a_setting(self):
+        rows = {"reviewer": {"total": 5, "busy": 3, "by_transport": {}}}
+        for slack, expected in (("1", 5), ("2", 13)):
+            mod = load({"ROLES": "reviewer", "UTIL_SCALE_UP_IDLE_SLACK": slack})
+            want, _ = mod.apply_utilisation("reviewer", 5, 13, mod.role_cfg("reviewer"), rows)
+            self.assertEqual(want, expected, "slack %s" % slack)
+
+    def test_items_a_worker_holds_are_not_demand_for_more_workers(self):
+        def item(expires):
+            return {"claimed_by": "farm#1", "claim_expires_at": expires} if expires else {}
+        soon, past = "2099-01-01T00:00:00Z", "2020-01-01T00:00:00Z"
+        for items, expected in (([soon] * 4, 0), ([soon] * 4 + [None] * 3, 3), ([past, None], 2)):
+            hive = self.hive(reviewer=(4, 4), reviewer_lane=len(items))
+            hive.lanes["reviewer"]["items"] = [item(e) for e in items]
+            sig, _ = self.sense(hive)
+            self.assertEqual(sig["offerable"]["reviewer"], expected)
+            self.assertEqual(self.mod.want_for("reviewer", sig)[0], 4 + expected, "busy plus the unclaimed offers")
+
+    def test_claims_are_read_from_the_largest_page(self):
+        asked = []
+        hive = self.hive()
+
+        def record(path):
+            asked.append(path)
+            return hive(path)
+
+        self.sense(record)
+        lanes = [p for p in asked if "role-work" in p]
+        self.assertTrue(lanes)
+        for path in lanes:
+            self.assertTrue(path.endswith("&limit=200"), path)
+
+    def test_reviewer_line_names_why_the_lane_withholds(self):
+        hive = self.hive(reviewer=(0, 1), reviewer_lane=0)
+        hive.lanes["reviewer"]["withheld"] = [
+            {"reason": "review_settled"}, {"reason": "review_checks_running"}, {"reason": "review_checks_running"}]
+        kube = FakeKube({"clanker-scanner": 35, "clanker-reviewer": 1})
+        line = self.role_line(self.round(kube, hive), "reviewer")
+        self.assertIn("lane withholds review_checks_running=2, review_settled=1", line)
+
     def test_idle_capacity_is_scaled_down_only_after_the_down_streak(self):
         kube = FakeKube({"clanker-scanner": 35, "clanker-reviewer": 20})
         state = self.mod.new_state()
@@ -726,8 +771,11 @@ class Utilisation(Harness):
 
     def test_finished_reviews_do_not_trigger_scale_up(self):
         # The roster keeps a completed item for display on an idle row.
-        # Only one of two reviewers is busy, below the scale-up threshold.
+        # Only one of three reviewers is busy, below the scale-up threshold
+        # and with more idle workers than UTIL_SCALE_UP_IDLE_SLACK lets pass.
         rows = [
+            {"role": "reviewer", "transport": "external", "state": "idle",
+             "items": [{"kind": "review", "state": "completed"}]},
             {"role": "reviewer", "transport": "external", "state": "idle",
              "items": [{"kind": "review", "state": "completed"}]},
             {"role": "reviewer", "transport": "external", "state": "reviewing",
@@ -735,10 +783,10 @@ class Utilisation(Harness):
         ]
         hive = FakeHive(status={"timestamp": FRESH, "clankerAgents": rows},
                         lanes={"reviewer": {"offerable_total": 4, "generated_at": FRESH}})
-        kube = FakeKube({"clanker-reviewer": 2})
+        kube = FakeKube({"clanker-reviewer": 3})
         log = self.round(kube, hive)
         self.assertEqual(kube.patched, [])
-        self.assertIn("BLOCKED by utilisation: 1 of 2 reviewer workers busy", self.role_line(log, "reviewer"))
+        self.assertIn("BLOCKED by utilisation: 1 of 3 reviewer workers busy", self.role_line(log, "reviewer"))
 
     def test_scanner_rework_and_review_count_in_separate_pools(self):
         # A scanner working on a PR and a reviewer working on a PR belong
