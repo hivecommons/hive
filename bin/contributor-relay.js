@@ -3496,6 +3496,7 @@ function handBackParallelFix(entry) {
   entry.released = true;
   if (entry.timer) entry.timer.clear();
   parallelFixes.delete(entry.task.task_id);
+  writeRelayStatus();
   sendTo(hub, { type: 'task_release', seq: nextSeq(), task_id: entry.task.task_id, task_gen: entry.task.task_gen, reason: 'contributor_hand_back' });
   if (entry.child && !entry.child.killed) entry.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
   console.log(`Handed ${taskKey(entry.task)} (parallel session) back to the hive.`);
@@ -10851,6 +10852,7 @@ function stopLentFixBesidePrimary(assignment, notice) {
     parallel.released = true;
     parallel.timer?.clear();
     parallelFixes.delete(task.task_id);
+    writeRelayStatus();
     parallel.child?.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
     if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
     return true;
@@ -11002,6 +11004,7 @@ function spawnParallelFix(msg, hub) {
   const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
   const entry = { task: msg, hub, child: null, mode: 'spawn', startedAt: Date.now() };
   parallelFixes.set(msg.task_id, entry);
+  writeRelayStatus();
   // The hub takes a fix back when it hears no task_progress for one lease
   // (15 minutes), so a parallel session reports on the same timer a headless
   // task does (#7778). A paused session is frozen and reports nothing.
@@ -11019,6 +11022,7 @@ function spawnParallelFix(msg, hub) {
     clearInterval(progress);
     parallelFixes.delete(msg.task_id);
     pausedTasks.delete(msg.task_id);
+    writeRelayStatus();
     if (entry.released) return;
     // Tokens can appear in agent output; redact before the tail leaves the host,
     // as the one-shot headless path does (and so the verdict reason parsed from
