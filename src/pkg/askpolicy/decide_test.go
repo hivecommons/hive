@@ -454,9 +454,16 @@ func TestParkLabels(t *testing.T) {
 // at once is waited on, never fixed once per pull request, never stuck and
 // never an ask, whatever was tried.
 func TestSharedCIFailureIsOneProblem(t *testing.T) {
-	failing := [][]string{{"docker (hive)"}, {"docker (hive)", "lint"}, {"docker (hive)"}, {"unit"}}
+	reds := func(checks ...string) []SharedCIFailureCheck {
+		out := make([]SharedCIFailureCheck, len(checks))
+		for i, check := range checks {
+			out[i] = SharedCIFailureCheck{Check: check}
+		}
+		return out
+	}
+	failing := [][]SharedCIFailureCheck{reds("docker (hive)"), reds("docker (hive)", "lint"), reds("docker (hive)"), reds("unit")}
 	shared := SharedCIFailures(failing, 0)
-	if len(shared) != 1 || shared["docker (hive)"] != 3 {
+	if len(shared) != 1 || shared[sharedCIFailureKey("docker (hive)", "")] != 3 {
 		t.Fatalf("shared = %v, want only docker (hive) on 3", shared)
 	}
 	if got := OnlySharedCIFailures(failing[0], shared); got != "docker (hive)" {
@@ -479,6 +486,79 @@ func TestSharedCIFailureIsOneProblem(t *testing.T) {
 		if line := o.Line(); !strings.Contains(line, "docker (hive)") || !strings.Contains(line, "#12") {
 			t.Fatalf("the wait must name the check and what tracks the fix: %q", line)
 		}
+	}
+}
+
+// TestSharedCIFailureSignatureTellsTwoErrorsApart: the group a head waits on
+// is one error, not one check name — two different errors in one check each
+// need the minimum on their own, messages differing only in numbers are one
+// error, and a head with no signature counts with the largest group.
+func TestSharedCIFailureSignatureTellsTwoErrorsApart(t *testing.T) {
+	reds := func(check, sig string) []SharedCIFailureCheck {
+		return []SharedCIFailureCheck{{Check: check, Signature: sig}}
+	}
+	// Two pull requests on error A, two on error B: under the default of 3
+	// neither group is shared, so no head waits.
+	mixed := [][]SharedCIFailureCheck{reds("docker", "a"), reds("docker", "a"), reds("docker", "b"), reds("docker", "b")}
+	if got := SharedCIFailures(mixed, 0); len(got) != 0 {
+		t.Fatalf("two errors of two pull requests each are not one shared failure: %v", got)
+	}
+	for _, head := range mixed {
+		if got := OnlySharedCIFailures(head, SharedCIFailures(mixed, 0)); got != "" {
+			t.Fatalf("a head whose error is shared with nobody waits on nothing: %q", got)
+		}
+	}
+	// Three on error A, one on error B: A's heads wait, B's does not.
+	mixed = [][]SharedCIFailureCheck{reds("docker", "a"), reds("docker", "a"), reds("docker", "a"), reds("docker", "b")}
+	shared := SharedCIFailures(mixed, 0)
+	if len(shared) != 1 || shared[sharedCIFailureKey("docker", "a")] != 3 {
+		t.Fatalf("shared = %v, want only docker's error a on 3", shared)
+	}
+	if got := OnlySharedCIFailures(reds("docker", "a"), shared); got != "docker" {
+		t.Fatalf("a head with the shared error waits on it: %q", got)
+	}
+	if got := OnlySharedCIFailures(reds("docker", "b"), shared); got != "" {
+		t.Fatalf("a head with an error of its own is its own to fix, got %q", got)
+	}
+	// A head with no signature counts with the check's largest group.
+	if got := OnlySharedCIFailures(reds("docker", ""), shared); got != "docker" {
+		t.Fatalf("a head whose error was not read counts with the largest group: %q", got)
+	}
+	// Messages differing only in numbers share a signature.
+	numbered := [][]SharedCIFailureCheck{
+		{{Check: "coverage", Signature: FailureSignature("coverage", "coverage: Failing shard(s): test-rest. Run 12 failed.")}},
+		{{Check: "coverage", Signature: FailureSignature("coverage", "coverage: Failing shard(s): test-rest. Run 4711 failed.")}},
+		{{Check: "coverage", Signature: FailureSignature("coverage", "coverage: Failing shard(s): test-sliced. Run 12 failed.")}},
+	}
+	got := SharedCIFailures(numbered, 2)
+	if len(got) != 1 || got[sharedCIFailureKey("coverage", FailureSignature("coverage", "coverage: Failing shard(s): test-rest. Run 12 failed."))] != 2 {
+		t.Fatalf("numbers alone must not split a signature: %v", got)
+	}
+}
+
+// TestFailureSignature: the signature is the check's first failure
+// annotation without its prefix, lower-cased, digits collapsed and the
+// length bounded; "" when the check printed nothing.
+func TestFailureSignature(t *testing.T) {
+	annotations := "docker: Building image failed (exit 42)\nlint: unused variable\nother: not asked for\ndocker: a second line"
+	if got := FailureSignature("docker", annotations); got != "building image failed (exit #)" {
+		t.Fatalf("signature = %q", got)
+	}
+	if got := FailureSignature("lint", annotations); got != "unused variable" {
+		t.Fatalf("signature = %q", got)
+	}
+	if got := FailureSignature("other-check", annotations); got != "" {
+		t.Fatalf("a check with no annotation has no signature: %q", got)
+	}
+	if got := FailureSignature("", annotations); got != "" {
+		t.Fatalf("no check, no signature: %q", got)
+	}
+	if got := FailureSignature("docker", "docker:   "); got != "" {
+		t.Fatalf("an empty message is no signature: %q", got)
+	}
+	long := strings.Repeat("x", failureSignatureMaxRunes+50)
+	if got := FailureSignature("docker", "docker: "+long+"9"); len([]rune(got)) != failureSignatureMaxRunes {
+		t.Fatalf("signature length = %d, want the bound %d", len([]rune(got)), failureSignatureMaxRunes)
 	}
 }
 

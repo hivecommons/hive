@@ -22,6 +22,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 func boolPtr(v bool) *bool { return &v }
@@ -997,5 +998,31 @@ func TestSelfSatisfyPassLeavesAPullRequestInLineForATrainAlone(t *testing.T) {
 	}
 	if result.Applied != 1 {
 		t.Fatalf("applied with trains off = %d, want #7 labelled now", result.Applied)
+	}
+}
+
+// An ADOPTERS change the pass leaves to a person is recorded as that merge
+// kind for its head, only where Tide gates the merge (hivecommons/hive#27747).
+func TestSelfSatisfyPassRecordsTheAdoptersMergeKind(t *testing.T) {
+	for _, noTide := range []bool{false, true} {
+		engine, _, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+			Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean",
+			Files: []string{"ADOPTERS.md"}, NoTide: noTide,
+		}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+		store := stagelabels.NewStore("", nil)
+		key := stagelabels.Key("acme/widget", 7)
+		store.Observe(key, stagelabels.AwaitingMergeAdmission, "")
+		engine.stageStore = store
+		if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+			t.Fatalf("pass error = %v", err)
+		}
+		want := "adopters-file"
+		if noTide {
+			want = ""
+		}
+		rec, _ := store.Get(key)
+		if got := rec.MergeKindFor("head7"); got != want {
+			t.Fatalf("noTide=%v: merge kind = %q, want %q", noTide, got, want)
+		}
 	}
 }
