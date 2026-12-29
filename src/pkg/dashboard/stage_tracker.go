@@ -780,8 +780,8 @@ type StageTrackerItem struct {
 	// (askpolicy.FailureSignature over the failure annotations read for the
 	// head), "" per check that carried none. The shared-CI count keys on it,
 	// so two heads red on one check with two different errors are two
-	// problems, not one shared failure (hivecommons/hive#27771). Unexported:
-	// only the ask policy reads it.
+	// problems, not one shared failure (hivecommons/hive#27771). Kept out
+	// of the JSON: only the ask policy reads it.
 	CIFailingSignatures map[string]string `json:"-"`
 	// baseConflict is GitHub's conflict with the base (or the needs-rebase
 	// label); noChangeWait is what a row withheld as "nothing to change" waits

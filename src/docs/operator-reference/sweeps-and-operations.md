@@ -520,8 +520,10 @@ governor's own snapshot every ~15 minutes:
 - After an incident for the same check and the same error closes it waits
   24 hours before filing again (7 days after a "not planned" close). The
   tracker records its error's signature in a hidden body marker, and a
-  different error in the same check files at once: one error's close does
-  not hold back another error's incident.
+  different error in the same check files at once. If either side has no
+  recorded signature, the wait applies whatever the error: a tracker filed
+  before signatures were recorded or by someone else, a red-main or base-red
+  tracker, or PRs whose error the hive could not read.
 - It reads nothing per PR. Only a repository with a shared failure costs
   calls: one open-issue listing per pass, one closed-issue listing before a
   filing, and the write itself. At most 5 writes per pass. Every write goes
