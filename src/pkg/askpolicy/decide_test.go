@@ -727,8 +727,8 @@ func TestLinkedIssueAndReviewGateReasons(t *testing.T) {
 	if ReasonParksPR("linked-issue:needs-decision:#12:needs-human") || !ReasonParksPR("linked-issue:hold:#12:hold") {
 		t.Fatal("only an issue on hold holds its pull request")
 	}
-	if held := s.Resolve(ApplyReason(readyPR(TrustHive), "linked-issue:hold:#12:hold"), Tried{}); held.State != StateHeld {
-		t.Fatalf("issue on hold: outcome = %+v", held)
+	if held := s.Resolve(ApplyReason(readyPR(TrustHive), "linked-issue:hold:#12:hold"), Tried{}); held.State != StateOutsideWait || !strings.Contains(held.Line(), "its issue #12, which is held or blocked") {
+		t.Fatalf("issue on hold: outcome = %+v, want the pull request to wait for it", held)
 	}
 	for _, reason := range []string{"review-gate:no-review-bundle", "review-gate:awaiting-review-approval"} {
 		f := ApplyReason(with(readyPR(TrustHive), func(f *Facts) { f.ReviewFinished = false }), reason)

@@ -237,6 +237,10 @@ type AggregateSummary struct {
 	// BillingBasis is unknown in P2: the proxy cannot observe whether a
 	// request was metered or subscription-covered.
 	BillingBasis string `json:"billing_basis,omitempty"`
+	// BobRecordedCoins is the Bobcoins bobshell 2.x recorded per agent
+	// (bob_store.go). bobshell 2.x stores no input/output tokens, so these are
+	// part of no token total; add them to any coin estimate made from tokens.
+	BobRecordedCoins map[string]float64 `json:"bob_recorded_coins,omitempty"`
 }
 
 // Diagnostics is the collector's non-secret explanation channel for consumers
@@ -300,6 +304,8 @@ type Collector struct {
 	// are used only by the scan goroutine.
 	codexScanErr     string
 	codexSinceMs     int64
+	bobLedger        *bobCoinLedger    // bob_store.go; scan goroutine only
+	bobStoreErrs     map[string]string // last error logged per bob store
 	diagnostics      Diagnostics
 	scanInterval     time.Duration
 	prevSessionCount int
@@ -537,6 +543,7 @@ func (c *Collector) scan() {
 		c.mu.Lock()
 		c.errorStreaks = streaks
 		c.mu.Unlock()
+		agg.BobRecordedCoins = c.scanBobStores(&diag)
 	}
 
 	if c.geminiSessionsDir != "" {

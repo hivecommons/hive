@@ -7237,7 +7237,7 @@
                     },
                     "tokens": {
                       "type": "object",
-                      "description": "dashboard.FrontendTokens — the status-embedded token rollup (lookbackHours, sessions, totals, byAgent, byModel, byAgentModel). This is a DIFFERENT shape from GET /api/tokens, which returns tokens.AggregateSummary with snake_case keys."
+                      "description": "dashboard.FrontendTokens — the status-embedded token rollup (lookbackHours, sessions, totals, byAgent, byModel, byAgentModel, and coinsByAgent: agent name to the Bobcoins bobshell recorded, present only when there are any). This is a DIFFERENT shape from GET /api/tokens, which returns tokens.AggregateSummary with snake_case keys."
                     },
                     "budget": {
                       "type": "object",
@@ -8564,6 +8564,13 @@
                     },
                     "session_count": {
                       "type": "integer"
+                    },
+                    "bob_recorded_coins": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "number"
+                      },
+                      "description": "Agent name to the Bobcoins bobshell 2.x recorded in its task store. Omitted when there are none; these carry no token counts."
                     },
                     "status": {
                       "type": "string",

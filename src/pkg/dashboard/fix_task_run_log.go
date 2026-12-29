@@ -144,6 +144,10 @@ type fixRunResult struct {
 	FailureReason    string
 	Reason           string
 	ModelVersion     string
+	// DifficultyLevel / DifficultyModel: the difficulty the relay rated the
+	// task at and the model its map chose (hivecommons/hive#27901).
+	DifficultyLevel string
+	DifficultyModel string
 	// LentPush: the hive lent this run a push key (hivecommons/hive#25022).
 	LentPush bool
 }
@@ -219,6 +223,8 @@ func (h *ContributeWSHub) fixTaskRunRecord(c *ContributorConnection, taskID stri
 	}
 	rec.Reason = res.Reason
 	rec.ModelVersion = strings.TrimSpace(res.ModelVersion)
+	rec.DifficultyLevel = strings.TrimSpace(res.DifficultyLevel)
+	rec.DifficultyModel = strings.TrimSpace(res.DifficultyModel)
 	rec.HiveVersion = taskRunHiveVersion()
 	for _, pr := range prs {
 		rec.FixPRs = append(rec.FixPRs, fixPRRef(pr.Repo, pr.Number))

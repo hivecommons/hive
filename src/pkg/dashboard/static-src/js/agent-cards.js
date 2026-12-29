@@ -61,6 +61,16 @@
       return `<span class="agent-spend-chip advisor-spend-chip" title="Advisor spend on this agent over the ${lbl}: ${adv.reviews} review${adv.reviews === 1 ? '' : 's'}">advisor ${fmtUSD(adv.cost_usd || 0)}</span>`;
     }
 
+    function agentCoinRow(name) {
+      const coins = Number((window._coinsByAgent || {})[name]) || 0;
+      if (coins <= 0) return '';
+      return `<div class="agent-field"><span class="label" title="Bobcoins Bob recorded for this agent's tasks over the last 30 days. Bob 2.x records no token counts.">Bobcoins</span><span class="value">${fmtBobcoins(coins)}</span></div>`;
+    }
+
+    function fmtBobcoins(n) {
+      return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(Number(n));
+    }
+
     function agentTokenRow(name, cadence) {
       const byAgent = window._tokensByAgent || {};
       const t = byAgent[name];
@@ -1248,6 +1258,7 @@
           <div class="agent-field"><span class="label" title="Which house style the last kick carried: repo (HIVE_STYLE.md), hive (project.style) or built-in.">style</span><span class="value">${styleSourceHtml(a)}</span></div>
           <div class="agent-field"><span class="label" title="When the governor will next kick this agent based on its cadence interval. If the previous pass is still running at that time, the kick waits for the CLI's input dialog.">next kick</span><span class="value">${isOnDemand ? 'on demand' : isPaused ? 'paused' : isOff ? esc(agentCadenceOffLabel()) : esc(agentKickDisplay(a.nextKick, a.nextKickAt))}</span></div>
           ${agentTokenRow(a.name, a.cadence)}
+          ${agentCoinRow(a.name)}
           ${agentSpendRow(a.name)}
           <div class="agent-field"><span class="label" title="Number of times this agent has been restarted in the last 24 hours. High counts may indicate instability or rate limiting.">restarts</span><span class="value${(a.restarts || 0) > 5 ? ' restart-high' : (a.restarts || 0) > 0 ? ' restart-warn' : ''}">${a.restarts || 0}<span class="restart-label">24h</span>${(a.restarts || 0) > 0 ? `<button class="restart-reset" data-action="resetRestarts" data-agent="${esc(a.name)}" title="Reset the restart counter to zero — does not affect the agent">✕</button>` : ''}<span class="restart-spark">${restartSparkSvg(a.name)}</span></span></div>
           ${watchdogConditionsRow(a)}

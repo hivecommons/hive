@@ -267,7 +267,7 @@ const db = new DatabaseSync(dbPath);
 db.exec('PRAGMA journal_mode = WAL');
 db.exec(schema);
 const ti = db.prepare('INSERT INTO tasks (id, project_id, parent_id, directory, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
-for (const t of tasks) ti.run(t.id, 'p', t.parent ?? null, t.dir, t.at, t.at);
+for (const t of tasks) ti.run(t.id, 'file:' + t.dir, t.parent ?? null, '', t.at, t.at);
 const mi = db.prepare('INSERT INTO messages (id, task_id, role, data, created_at) VALUES (?, ?, ?, ?, ?)');
 for (const m of messages) mi.run(m.id, m.task, m.role, m.data, m.at);
 db.close();

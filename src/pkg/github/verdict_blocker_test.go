@@ -200,3 +200,25 @@ func TestRecordVerdictBlocker_RejectsBadInput(t *testing.T) {
 		t.Fatal("a zero blocker number must error")
 	}
 }
+
+// An issue is not blocked on the pull request that closes it
+// (hivecommons/hive#27782 on #27784).
+func TestRecordVerdictBlocker_TheIssuesOwnFixBlocksNothing(t *testing.T) {
+	pr := func(body string) map[string]any {
+		return map[string]any{"id": 77, "number": 7, "state": "open", "title": "fix", "body": body, "pull_request": map[string]any{"url": "https://api.github.com/repos/o/r/pulls/7"}}
+	}
+	for body, want := range map[string]VerdictBlockerOutcome{"Fixes #5. Draft.": VerdictBlockerOwnFix, "Fixes #6, refs #5": VerdictBlockerMarked} {
+		f := &verdictBlockerFake{blockers: map[string]map[string]any{"o/r#7": pr(body)}}
+		c := newTestClient(t, f.server(t), "o", []string{"r"})
+		got, err := c.RecordVerdictBlocker(context.Background(), "o/r", 5, VerdictBlocker{Repo: "o/r", Number: 7})
+		if err != nil || got != want {
+			t.Fatalf("%q: got %q err=%v, want %q", body, got, err, want)
+		}
+		if want == VerdictBlockerOwnFix && len(f.posted) != 0 {
+			t.Fatalf("a marker was posted: %v", f.posted)
+		}
+		if own, err := c.PullRequestFixesIssue(context.Background(), "o/r", 7, "o/r", 5); err != nil || own != (want == VerdictBlockerOwnFix) {
+			t.Fatalf("%q: PullRequestFixesIssue = %v, %v", body, own, err)
+		}
+	}
+}

@@ -14,7 +14,7 @@ import (
 // auditStallFallbackLift is the audit action for a lifted fallback label.
 const auditStallFallbackLift = "stage_tracker_stall_fallback_lift"
 
-// stallFallbackLiftCandidate reports whether an item is parked at 085 only
+// stallFallbackLiftCandidate reports whether an item is held
 // by the stall fallback's own needs-human, after the adjudicator cleared it
 // (reviewer-passed, no hand-off or close recommendation) with every required
 // check green on the current head (hivecommons/hive#25831). It reads the row
@@ -25,7 +25,7 @@ func stallFallbackLiftCandidate(it StageTrackerItem, rec stagelabels.Record) boo
 	if rec.StallAction != stagelabels.StallActionNeedsHuman {
 		return false
 	}
-	if it.Reason != "label:"+config.DefaultNeedsHumanLabel || it.OnHold {
+	if !stallFallbackLiftReason(it.Reason) || it.OnHold {
 		return false
 	}
 	has := func(label string) bool { return hasLabelFold(it.Labels, label) }
@@ -35,6 +35,16 @@ func stallFallbackLiftCandidate(it StageTrackerItem, rec stagelabels.Record) boo
 	}
 	ci := it.CIActivity
 	return ci != nil && ci.State == "passing" && ci.Head != "" && ci.Head == it.Head
+}
+
+// stallFallbackLiftReason reports a row reason that leaves the lift open: the
+// row waits on the label itself, or a check is red. The caller still requires
+// every required check to be green, so a red one here is outside branch
+// protection, and the merge gate keeps holding the PR for it.
+func stallFallbackLiftReason(reason string) bool {
+	return reason == "label:"+config.DefaultNeedsHumanLabel ||
+		strings.HasPrefix(reason, "check-failing:") ||
+		strings.HasPrefix(reason, "ci-failed-run:")
 }
 
 // adjudicatorClearedHead reports whether appLogin submitted a DE-ESCALATE or
