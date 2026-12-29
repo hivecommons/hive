@@ -42,7 +42,7 @@ Send `"detailed"` to go back. Simple mode does not change any other setting, so 
 
 ## When a worker cannot act
 
-One report is enough. The item goes to Needs decision with the worker's sentence, and no worker is offered it again until something changes.
+One report is enough. The item goes to Needs decision with the worker's sentence, and no worker is offered it again until something changes. The exception is a `not_writable` report on a pull request whose author has a relay connected that can be handed the fix: it binds only the worker that made it, and you are not asked (see below the table).
 
 | The worker reports | On a pull request | On an issue |
 |---|---|---|

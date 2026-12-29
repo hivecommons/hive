@@ -488,6 +488,16 @@ func TestNoProgressIsVisibleOnTheTrackerRow(t *testing.T) {
 		t.Fatalf("an empty pill takes the sentence as it is: %+v", bare.Adoption)
 	}
 
+	// The simple lane never withholds on this count (hivecommons/hive#28233).
+	simpleMode(s, true)
+	offered := noProgressFixtureRow(true)
+	offered.Adoption = &StageTrackerAdoption{Text: "x"}
+	s.stageTrackerApplyLaneNoProgress(&offered)
+	if offered.Adoption.LaneNoProgress != "" || offered.Adoption.Text != "x" {
+		t.Fatalf("simple workflow: %+v, want no give-up sentence", offered.Adoption)
+	}
+	simpleMode(s, false)
+
 	// Rows the rule does not cover are left alone.
 	stranger := noProgressFixtureRow(true)
 	stranger.Author = "stranger"
