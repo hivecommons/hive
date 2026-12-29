@@ -110,6 +110,12 @@ type clankerLaneNoWork struct {
 	BaseOfferedAt  time.Time `json:"base_offered_at,omitzero"`
 	BaseOfferTurns int       `json:"base_offer_turns,omitempty"`
 	BaseOfferSpent bool      `json:"base_offer_spent,omitempty"`
+	// EarlierCannotPush are the other logins that reported "may not push" on
+	// this head before Holder did. TurnsSpent is set once the head's worker
+	// turns ran out under such a report: from then on it binds every login
+	// (worker_finding.go).
+	EarlierCannotPush []string `json:"earlier_cannot_push,omitempty"`
+	TurnsSpent        bool     `json:"turns_spent,omitempty"`
 }
 
 // withheldReason is the lane's named reason for a head under this record.
@@ -190,6 +196,16 @@ func (st *clankerLaneClaimStore) recordNoWork(repo string, number int, rec clank
 	}
 	if prev, ok := st.noWork[key]; ok && strings.EqualFold(prev.HeadSHA, rec.HeadSHA) && (prev.BaseOfferSpent || !prev.BaseOfferedAt.IsZero()) {
 		rec.BaseOfferSpent = true
+	}
+	if prev, ok := st.noWork[key]; ok && strings.EqualFold(prev.HeadSHA, rec.HeadSHA) {
+		// Kept across a different report in between, so a login that said it
+		// cannot push is not forgotten on the same head.
+		rec.TurnsSpent = prev.TurnsSpent
+		for _, login := range prev.cannotPushLogins() {
+			if !rec.reportedCannotPush(login) {
+				rec.EarlierCannotPush = append(rec.EarlierCannotPush, login)
+			}
+		}
 	}
 	st.noWork[key] = rec
 	// The head is withheld from now on: drop the shared lane snapshots, so

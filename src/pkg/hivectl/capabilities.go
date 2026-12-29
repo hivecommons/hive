@@ -129,8 +129,9 @@ const (
 	FeatureRelayLoginHoldGitHub = "relay.login_hold_github"
 	// FeatureRelayQuotaUnmeasurable means `relay status` reports a relay held
 	// because no quota reading is available as reason "quota_unmeasurable";
-	// a tool hive has a quota reader for holds by default, any other only with
-	// HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=hold (#24538).
+	// the relay holds by default and runs unprotected only with
+	// HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit or a pay_per_use or local
+	// budget kind (#24538, #28257).
 	FeatureRelayQuotaUnmeasurable = "relay.quota_unmeasurable"
 
 	// FeatureHivesShares means a hive profile has a share number

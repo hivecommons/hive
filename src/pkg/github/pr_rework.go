@@ -296,6 +296,14 @@ func BuildPRReworkStatsWithComments(pr PullRequest, reviews []prReviewEvent, com
 	if dispatched := dispatchedFixAttemptsForPR(pr.Repo, pr.Number); dispatched > fixAttempts {
 		fixAttempts = dispatched
 	}
+	for _, meta := range OpenPRAuthorLookup("").log.fixers(pr.Repo, pr.Number) {
+		if model := NormalizeAttributionModel(meta.Model); model != prAuthorUnknownModel {
+			fixerModels[model] = true
+		}
+		if backend := NormalizeAttributionValue(meta.Backend); backend != "" && backend != prAuthorUnknownModel {
+			fixerBackends[backend] = true
+		}
+	}
 	var models []string
 	for model := range fixerModels {
 		models = append(models, model)

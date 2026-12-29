@@ -1,0 +1,1 @@
+- A container relay with auto-update on no longer leaves one more waiting `just` process and temporary folder behind each time it restarts on a new contributor image ([#28226](https://github.com/hivecommons/hive/issues/28226)).
