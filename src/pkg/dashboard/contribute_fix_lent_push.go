@@ -186,6 +186,9 @@ func (h *ContributeWSHub) fixLentPushRefusal(c *ContributorConnection, repo stri
 	if hasRec && rec.LentPushRefusedHead != "" && strings.EqualFold(rec.LentPushRefusedHead, facts.headSHA) {
 		return "refused-at-head"
 	}
+	if _, needs := h.fixNeedsWorkflows(repo, number, facts.headSHA); needs {
+		return "needs-workflow-files"
+	}
 	// A PR sent back for a base merge the App could not push because it
 	// brings in workflow files does not conflict, so readFixLentMerge does
 	// not see it, and a lent key may not push that merge either
