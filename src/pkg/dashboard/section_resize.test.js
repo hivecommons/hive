@@ -212,7 +212,7 @@ const SCROLLER_PANES = [
 ];
 // Not a list: the banners above the one section on screen, capped so that
 // several at once cannot leave the section without room (css/one-section.css).
-SCROLLER_PANES.push('html.hive-one-section #hive-dashboard-root > #dash-notices');
+SCROLLER_PANES.push('html.hive-one-section #dash-notices.one-notices-tall');
 // The section box itself, and the hidden probe that measures its scrollbar.
 const SCROLLER_SECTION = [
   'html.hive-sec-sized :is(#hive-dashboard-root, body) > :is([data-dashboard-section], #governor):not(.collapsed):not([hidden]):not(.dashboard-section-hidden):not(.hive-skin-hidden):not(.xp-section-hidden)',

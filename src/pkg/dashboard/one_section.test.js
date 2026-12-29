@@ -228,6 +228,16 @@ test('an agent of the left menu is a page, and back leaves it', async () => {
   assert.ok(p.$('oc-agent-detail').classList.contains('active'));
 });
 
+test('an address that names no agent the hive has opens Overview', async () => {
+  const p = await open({ at: '#no-such-thing', window: { _lastAgents: [{ name: 'scanner' }] } });
+  p.sync(); await settle();
+  assert.deepEqual(p.shown(), ['overview-section']);
+  assert.equal(p.location.hash, '#section-overview-section');
+  const q = await open({ at: '#scanner', window: { _lastAgents: [{ name: 'scanner' }] } });
+  q.sync(); await settle();
+  assert.deepEqual(q.shown(), []);
+});
+
 test('a hidden section loads and draws nothing; the header\'s loaders keep running', async () => {
   const p = await open({ at: '#section-inbox-section' });
   p.ready();

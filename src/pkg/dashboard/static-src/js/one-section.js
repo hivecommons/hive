@@ -30,6 +30,8 @@
     const ONE_SECTION_SETTLE_MS = 15000;
     const ONE_SECTION_PLACE_SAVE_MS = 400;
     const ONE_SECTION_WAITING_MAX = 5;
+    // The part of the window the banners may take (css/one-section.css).
+    const ONE_SECTION_NOTICES_SHARE = 0.4;
     // Loaders that something outside their section depends on, so they run
     // whichever section is open: the header's "Your turn" count, the merge
     // toasts and the monitor's counts (stage-tracker), the upgrade banner
@@ -369,8 +371,11 @@
     }
     // For a section's own drawing, called straight from its loader: true when
     // the section is away, and then draw runs once when it is shown.
+    // True while a section is not on screen in this layout: its elements have
+    // no box, so nothing may measure them.
+    function oneSectionAway(sectionId) { return oneSectionActive() && oneSectionCurrentHost() !== sectionId; }
     function oneSectionDefer(sectionId, key, draw) {
-      if (!oneSectionActive() || oneSectionCurrentHost() === sectionId) return false;
+      if (!oneSectionAway(sectionId)) return false;
       _oneDeferred.set(key, { sectionId, draw });
       return true;
     }
@@ -682,11 +687,17 @@
     }
     function oneSectionKnown(page) {
       if (!window._lastStatus) return false;
+      if (page === ONE_SECTION_AGENT_PAGE) return true;
       if (performance.now() - _oneStartedAt > ONE_SECTION_SETTLE_MS) return true;
       if (typeof hiveExperienceMatrix === 'function' && !hiveExperienceMatrix()) return false;
       // A feature says it is on with an answer of its own, after the status.
       const nav = oneSectionNavItem(page);
       return !(nav && nav.hidden);
+    }
+    // An agent, or a doctor, the hive has. Until it said which, any name is.
+    function oneSectionAgentThere(name) {
+      const lists = [window._lastAgents, window._lastDoctors, window._configuredAgents].filter(Array.isArray);
+      return !lists.some(l => l.length) || lists.some(l => l.some(a => (a && a.name || a) === name));
     }
     function oneSectionQueueSync() {
       if (_oneSyncQueued) return;
@@ -697,14 +708,15 @@
       if (!oneSectionActive() || !_onePage) return;
       const agent = _onePage === ONE_SECTION_AGENT_PAGE;
       const next = oneSectionNext({
-        open: agent || oneSectionAvailable(_onePage), known: oneSectionKnown(_onePage),
+        open: agent ? oneSectionAgentThere(_ocSelectedAgent) : oneSectionAvailable(_onePage), known: oneSectionKnown(_onePage),
         pending: _onePending, pendingOpen: !!_onePending && oneSectionKnown(_onePending) && oneSectionAvailable(_onePending), chosen: _oneChosen,
       });
       if (next.show) { oneSectionShow(next.show, { address: 'replace' }); return; }
       if (next.home) {
         // Gone with a change of skin, level or feature: Overview, quietly at
         // load, with a word when the reader was on it.
-        if (_oneChosen) oneSectionFallBack(_onePage);
+        if (agent) { oneSectionLeaveAgent(); oneSectionShow(ONE_SECTION_HOME, { address: 'replace' }); } // an address that names nothing
+        else if (_oneChosen) oneSectionFallBack(_onePage);
         else { _onePending = _onePage; const wanted = _onePending; oneSectionShow(ONE_SECTION_HOME, { address: 'replace' }); _onePending = wanted; }
         return;
       }
@@ -761,6 +773,13 @@
       });
     }
 
+    // Many banners at once: they scroll by themselves, so the section keeps
+    // most of the window. One or two are never capped, which would clip what
+    // opens from them.
+    function oneSectionNoticesFit(notices) {
+      notices.classList.toggle('one-notices-tall', notices.scrollHeight > window.innerHeight * ONE_SECTION_NOTICES_SHARE);
+    }
+
     function initOneSection() {
       oneSectionButtons();
       if (!oneSectionActive()) return;
@@ -776,6 +795,8 @@
       note.hidden = true;
       root.appendChild(note);
       oneSectionLiftDialogs();
+      const notices = document.getElementById('dash-notices');
+      if (notices && typeof ResizeObserver !== 'undefined') new ResizeObserver(() => oneSectionNoticesFit(notices)).observe(notices);
       // An address without a section (a dialog that closed clears it) keeps
       // naming the section that is on screen.
       const urlWith = window.hiveURLWithHash;
@@ -793,6 +814,7 @@
       // The page the address asks for. The boot part has it on screen.
       const ask = oneSectionAsk(location.hash, _ocSectionFromHash);
       if (ask.kind === 'agent') { _ocSelectedAgent = ask.name; oneSectionShow(ONE_SECTION_AGENT_PAGE, { address: 'mark' }); return; }
+      _ocSelectedAgent = null;
       const page = ask.kind === 'section' ? ask.page : ONE_SECTION_HOME;
       const booted = document.documentElement.getAttribute(ONE_SECTION_PART_ATTR) || document.documentElement.getAttribute(ONE_SECTION_ATTR);
       const exists = !!document.getElementById(oneSectionHost(page)) && document.getElementById(oneSectionHost(page)).hasAttribute('data-dashboard-section');
