@@ -272,6 +272,12 @@ type reviewConfigPutBody struct {
 	ContributorPRs                  *struct {
 		BaseSync *bool `json:"base_sync"`
 	} `json:"contributor_prs"`
+	// OperatorApprovalLabels is review.operator_approval_labels
+	// (hivecommons/hive#27979): the owner's confirmation that the hive may
+	// write Prow's approval labels itself on a person's dashboard approval.
+	OperatorApprovalLabels *struct {
+		LabelWrite *bool `json:"label_write"`
+	} `json:"operator_approval_labels"`
 	// OwnThreads is review.own_threads (hivecommons/hive#21666).
 	OwnThreads *struct {
 		ResolveFixedBlocking *bool `json:"resolve_fixed_blocking"`
@@ -770,6 +776,9 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.ContributorPRs != nil && body.ContributorPRs.BaseSync != nil {
 		cfg.Review.ContributorPRs.BaseSync = *body.ContributorPRs.BaseSync
+	}
+	if body.OperatorApprovalLabels != nil && body.OperatorApprovalLabels.LabelWrite != nil {
+		cfg.Review.OperatorApprovalLabels.LabelWrite = *body.OperatorApprovalLabels.LabelWrite
 	}
 	if body.OwnThreads != nil && body.OwnThreads.ResolveFixedBlocking != nil {
 		cfg.Review.OwnThreads.ResolveFixedBlocking = *body.OwnThreads.ResolveFixedBlocking

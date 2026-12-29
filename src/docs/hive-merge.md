@@ -3052,6 +3052,16 @@ Operators can set `require_github_permission: false` only when the
 successful GitHub permission check so non-member forks do not merge through
 this tier.
 
+The permission is this tier's own requirement
+([#28162](https://github.com/hivecommons/hive/issues/28162)). When it is
+missing, an operator's approval of the current head stands in for it, as it
+does for the role, and the merge is attributed to that operator; a new push
+needs a new approval. Otherwise, if the contributor lane serves the repository
+and admits the author by registry tier, this tier steps aside
+(`trusted-author:left-to-contributor-lane`) and the pull request merges only
+through the contributor lane's own gates. With neither, it waits for a person
+as `author-permission-missing` or `fork-non-member`.
+
 The same block is editable from the dashboard: **Settings → Features → Auto
 Merge → Trusted-author auto-merge** writes `auto_merge.trusted_authors` through
 owner-only `GET/PUT /api/config/auto-merge`. The form exposes the enabled
