@@ -594,13 +594,16 @@ type DashboardStageTrackerFreshnessConfig struct {
 	// OpenStateM is how old the reading behind a row's open state, labels
 	// and head may be (dashboard.stage_tracker.freshness.open_state_m): the
 	// enumeration's listing, or a webhook re-read when one patched the item
-	// later. Default 15.
+	// later. Default 15. The tracker never applies less than the time
+	// the next listing needs: nothing else re-reads an item no webhook named.
 	OpenStateM int `yaml:"open_state_m,omitempty" json:"open_state_m,omitempty"`
 	// CIStateM is how old the head's CI reading may be while it still
 	// claims a check running or queued (dashboard.stage_tracker.freshness.ci_state_m);
 	// a concluded check is pinned by its head and never marks the row.
 	// Default 10, the same age at which the tracker asks for a fresh
-	// check-run listing.
+	// check-run listing. This and the two limits below judge a reading of
+	// their own; a fact that was only read with the item is judged by no less
+	// than the time the next listing needs, as the open state is.
 	CIStateM int `yaml:"ci_state_m,omitempty" json:"ci_state_m,omitempty"`
 	// ReviewStateM is how old the head's review reading may be while the
 	// review is still owed (dashboard.stage_tracker.freshness.review_state_m);
@@ -698,7 +701,8 @@ func (c *Config) StageTrackerCIActivityStale() time.Duration {
 
 // The defaults of dashboard.stage_tracker.freshness: how old each kind of
 // fact may be before a row built on it reads "checking". The open-state limit
-// covers three enumeration cycles at the default eval interval; the CI limit
+// covers three enumeration cycles at the default eval interval, and the
+// tracker raises it on a hive that lists more slowly; the CI limit
 // matches the age at which the tracker re-lists a head's check runs; a review
 // or a claim legitimately changes more slowly.
 const (
