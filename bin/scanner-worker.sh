@@ -1651,7 +1651,6 @@ stop_renewer() {
 }
 
 cleanup_worker() {
-  review_loan_stop
   # Presence first: stop the refresher and clear the row before the claim
   # release, so a worker that exits without pushing does not stay listed as
   # working after its claim is gone.
@@ -1698,7 +1697,6 @@ rotation_poll_sec() {
 # read failed.
 one_cycle() {
   HELD_NOW=""
-  PASS_IDLE=0
   if ! gate_check; then
     log "refused: $GATE_REASON; not reading the lane or claiming anything"
     return 0
@@ -1714,8 +1712,6 @@ one_cycle() {
     return 1
   fi
   NEXT_POLL_SEC="$(rotation_poll_sec "$lane")"
-  # Idle until this pass claims an item.
-  PASS_IDLE=1
   total="$(lane_total "$lane" 2>/dev/null || printf '0')"
   if [[ "$total" == "0" ]]; then
     # Nothing offered at all. Forget the held set so a future hold logs again.
@@ -1830,7 +1826,6 @@ one_cycle() {
   store_held
 
   if [[ -z "$chosen_repo" ]] && (( pass_unconfirmed > 0 )); then
-    PASS_IDLE=0
     log "confirmed no hub claim this cycle ($pass_unconfirmed unconfirmed); retrying the lane next cycle"
     return 1
   fi
@@ -1853,7 +1848,6 @@ one_cycle() {
     return 0
   fi
 
-  PASS_IDLE=0
   CURRENT_REPO="$chosen_repo"
   CURRENT_NUMBER="$chosen_number"
   # The head the item carried, read from the lane's own row for it: a CI item
@@ -1969,33 +1963,8 @@ run_loop() {
       log "exiting after one cycle"
       return 0
     fi
-    if [[ "$PASS_IDLE" == "1" && "$AGENT_SANDBOX" != "1" ]] && review_loan_enabled "$BIN_DIR" && review_loan_offered; then
-      # The scanner lane had nothing: one review turn, then the lane again.
-      if lend_worker_for_review; then
-        continue
-      fi
-    fi
     sleep "${NEXT_POLL_SEC:-$POLL_SEC}"
   done
-}
-
-# lend_worker_for_review runs one reviewer pass in this scanner worker's place
-# (review_loan_turn in bin/lib/lane-claims.sh). The scanner's presence loop
-# stops first, so the hive does not list the worker as an idle scanner while it
-# reviews; run_loop starts it again. Never called for a worker whose turns run
-# in Claude's native sandbox: the reviewer pass has none. Returns 0 when a
-# review was delivered.
-lend_worker_for_review() {
-  log "the lane is empty and the hive asked for a review ($REVIEW_LOAN_REASON)"
-  stop_presence_loop "${ROLE}-${WORKER_ID}"
-  if [[ -n "${HIVE_SCANNER_TOKEN:-}" ]]; then
-    export HIVE_REVIEWER_TOKEN="$HIVE_SCANNER_TOKEN"
-  else
-    export HIVE_REVIEWER_TOKEN_FILE="${HIVE_SCANNER_TOKEN_FILE:-$HOME/.config/hive/scanner-token}"
-  fi
-  export HIVE_REVIEWER_FARM_AGENT_CMD="${HIVE_SCANNER_AGENT_CMD:-}"
-  export HIVE_REVIEWER_FARM_AGENT_BIN="${HIVE_SCANNER_AGENT_BIN:-}"
-  review_loan_turn "$BIN_DIR" "$WORKER_ID" "$STATE" "$REPOS"
 }
 
 # pid_alive checks the PROCESS, not a tmux session name: a session can be

@@ -420,10 +420,6 @@ type clankerRoleWorkResponse struct {
 	// registered the caller's worker as waiting, and how soon to list
 	// again. Absent when the round-robin is off and on the CI lane.
 	Rotation *clankerRoleWorkRotation `json:"rotation,omitempty"`
-	// Assignment asks the calling worker to take one turn of another role
-	// (reviewer_fleet.go). Sent only to a worker that said its own lane had
-	// nothing for it (review_loan=<instance>).
-	Assignment *clankerRoleAssignment `json:"assignment,omitempty"`
 }
 
 // clankerRoleClaimRequest is the body shared by claim / renew / release.
@@ -1909,7 +1905,6 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// names the lane sources it takes (default: all of them).
 		q := r.URL.Query()
 		resp.Rotation = s.laneRotationAsk(role, username, q.Get("instance"), q.Get("sources"), q.Get("model"), time.Now())
-		resp.Assignment = s.reviewerFleetAssignment(role, username, q.Get("review_loan"), resp.OfferableTotal, time.Now())
 	}
 	jsonResponse(w, resp)
 }

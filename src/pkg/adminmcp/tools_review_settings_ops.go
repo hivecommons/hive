@@ -170,10 +170,6 @@ var reviewSettingsFields = []reviewSettingsField{
 	{key: "reviewer_autoscale.cooldown", read: "reviewers.autoscale.cooldown", kind: rsString},
 	{key: "reviewer_autoscale.cpu_per_reviewer", read: "reviewers.autoscale.cpu_per_reviewer", kind: rsNumber},
 	{key: "reviewer_autoscale.mem_per_reviewer_mb", read: "reviewers.autoscale.mem_per_reviewer_mb", kind: rsInt},
-	{key: "reviewer_fleet.enabled", read: "reviewers.fleet.enabled", kind: rsTriBool},
-	{key: "reviewer_fleet.min_scanners", read: "reviewers.fleet.min_scanners", kind: rsInt},
-	{key: "reviewer_fleet.max_share_percent", read: "reviewers.fleet.max_share_percent", kind: rsInt},
-	{key: "reviewer_fleet.check_every", read: "reviewers.fleet.check_every", kind: rsString},
 }
 
 // ReviewSettingsBodyFields lists every PUT /api/config/review body field

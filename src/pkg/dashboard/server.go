@@ -946,9 +946,6 @@ type StatusPayload struct {
 	// ScannerAutoscale is the scanner-lane autoscaler's snapshot
 	// (hivecommons/hive#21236); absent when autoscale is off.
 	ScannerAutoscale *autoscale.Status `json:"scannerAutoscale,omitempty"`
-	// ReviewerFleet says, per contributor, how many reviews wait, how many
-	// scanner workers were asked to review and why (hivecommons/hive#27819).
-	ReviewerFleet []ReviewerFleetStatus `json:"reviewerFleet,omitempty"`
 	// SLA is the fleet-wide Delivery SLA roll-up (spans, 30-day history,
 	// stale in-progress issues, targets); per-repo blocks sit on each repo.
 	SLA *FrontendSLA `json:"sla,omitempty"`
