@@ -155,6 +155,32 @@ func TestSavedRowsAreNotActedOn(t *testing.T) {
 			}
 		}
 	}
+	// The readers that look one row up in the last tracker served (the
+	// merged ledger's enrichment, the delegated decision, the item's audit
+	// history) read the built rows too: the body they could have decoded
+	// carries the saved board, and #9's saved row reads as settled.
+	var served StageTrackerResponse
+	if err := json.Unmarshal(c.body, &served); err != nil {
+		t.Fatal(err)
+	}
+	var servedPR *StageTrackerSimple
+	for i := range served.Items {
+		if served.Items[i].Kind == "pr" && served.Items[i].Number == 9 {
+			servedPR = served.Items[i].Simple
+		}
+	}
+	if servedPR == nil || servedPR.Unread {
+		t.Fatalf("the fixture's pull request is not shown from the saved board: %+v", servedPR)
+	}
+	s.stageTrackerCacheMu.Lock()
+	s.stageTrackerCache = c
+	s.stageTrackerCacheMu.Unlock()
+	if it, ok := s.stageTrackerCachedPR("acme/console", 9); !ok || it.Simple == nil || !it.Simple.Unread {
+		t.Fatalf("the cached pull request is the saved row: found=%v %+v", ok, it.Simple)
+	}
+	if it, _ := s.stageTrackerCachedItem("acme/console", 9); it == nil || it.Simple == nil || !it.Simple.Unread {
+		t.Fatalf("the cached item is the saved row: %+v", it.Simple)
+	}
 }
 
 // TestSavedFactPastItsLimitIsNotCurrent: the age of a fact runs from when it

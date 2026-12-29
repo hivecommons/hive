@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -214,23 +213,16 @@ func mergedApprovers(it StageTrackerItem) []string {
 	return out
 }
 
-// stageTrackerCachedPR finds a PR row in the last tracker body served.
-// The body is decoded on demand: merges are rare next to tracker polls,
-// and the response struct is not retained.
+// stageTrackerCachedPR finds a PR row in the last tracker build. The rows
+// are read as this process built them (stageTrackerCache.items), not from
+// the body the page is served: that one also carries the previous process's
+// saved rows (stage_tracker_saved_board.go), which nothing that acts on a
+// row may read. The rows are shared: the caller gets a copy.
 func (s *Server) stageTrackerCachedPR(repo string, number int) (StageTrackerItem, bool) {
 	s.stageTrackerCacheMu.Lock()
-	body := s.stageTrackerCache.body
+	items := s.stageTrackerCache.items
 	s.stageTrackerCacheMu.Unlock()
-	if len(body) == 0 {
-		return StageTrackerItem{}, false
-	}
-	var resp struct {
-		Items []StageTrackerItem `json:"items"`
-	}
-	if json.Unmarshal(body, &resp) != nil {
-		return StageTrackerItem{}, false
-	}
-	for _, it := range resp.Items {
+	for _, it := range items {
 		if it.Kind == "pr" && it.Number == number && strings.EqualFold(it.Repo, repo) {
 			return it, true
 		}

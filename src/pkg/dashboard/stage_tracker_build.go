@@ -1274,9 +1274,11 @@ type stageTrackerCache struct {
 	body        []byte
 	etag        string
 	generatedAt time.Time
-	// items are the rows body encodes, for in-process readers that need the
-	// issue/PR pairing without paying for a build (delegatedTrackerItems).
-	// They are shared: a reader copies what it changes.
+	// items are the rows this process built, before the previous process's
+	// saved board is drawn onto the served body (stage_tracker_saved_board.go):
+	// the readers that act on a row (delegatedTrackerItems,
+	// stageTrackerCachedPR, stageTrackerCachedItem) read them, never a saved
+	// row. They are shared: a reader copies what it changes.
 	items []StageTrackerItem
 	// stale is set by invalidateStageTrackerCache: the body is still served
 	// while the next request rebuilds, so an invalidation never blocks and a
