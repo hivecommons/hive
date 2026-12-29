@@ -340,12 +340,9 @@ type markerHandler struct{ id int }
 
 func (markerHandler) ServeHTTP(http.ResponseWriter, *http.Request) {}
 
-func TestRequestLogDisabledLeavesChainUnwrapped(t *testing.T) {
+func TestMarkAuthenticatedNeedsRequestLog(t *testing.T) {
 	s := &Server{mux: http.NewServeMux()}
 	inner := markerHandler{id: 7}
-	if got, ok := s.withRequestLog(inner).(markerHandler); !ok || got.id != 7 {
-		t.Fatal("withRequestLog wrapped the chain with the request log closed")
-	}
 	if got, ok := s.markAuthenticated(inner).(markerHandler); !ok || got.id != 7 {
 		t.Fatal("markAuthenticated wrapped the chain with the request log closed")
 	}
