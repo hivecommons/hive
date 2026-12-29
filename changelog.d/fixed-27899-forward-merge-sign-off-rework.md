@@ -1,1 +1,0 @@
-- In the simple workflow a forward-merge pull request whose only problem was a red sign-off on a commit it carries was handed to a fix worker again after every rebuild of its branch, although no push can turn that sign-off green; it is no longer offered as rework, and a maintainer's merge is what it asks for ([#27899](https://github.com/hivecommons/hive/issues/27899)).
