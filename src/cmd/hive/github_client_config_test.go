@@ -88,6 +88,8 @@ var clientSetterAllowlist = map[string]string{
 		"on every lane pass (publishTrainServing in automerge), so a rebuilt client gets the current " +
 		"answer on its next pass rather than at boot; the dashboard's live state (train_pull_request_live) " +
 		"reads it back with TrainLiveAll (#27656)",
+	"SetTrainChoice": "not a hook, like SetTrainServing: the merge engine writes its sentence here on every " +
+		"lane pass (publishTrainServing) (#28920)",
 	"SetSandboxSpoolRelays": "owned by the request-relay supervisor, like SetMergeRequestPolicyGate: " +
 		"startRequestRelays installs the sandbox spool's issue authorizer and topic handler on whichever " +
 		"client the review relay (which drains the spool) runs on, and every rebuilt client re-arms the " +

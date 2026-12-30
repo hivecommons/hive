@@ -21,15 +21,18 @@ import (
 // clears the restriction. ProofTTL and CheckEvery are Go durations; an empty
 // string goes back to the default.
 type trainPullRequestPatch struct {
-	Enabled     *bool    `json:"enabled"`
-	Repos       []string `json:"repos"`
-	Bases       []string `json:"bases"`
-	BatchSize   *int     `json:"batch_size"`
-	MaxBuilds   *int     `json:"max_builds"`
-	ProofTTL    *string  `json:"proof_ttl"`
-	CheckEvery  *string  `json:"check_every"`
-	MemberWait  *string  `json:"member_wait"`
-	PartnerWait *string  `json:"partner_wait"`
+	Enabled         *bool    `json:"enabled"`
+	Repos           []string `json:"repos"`
+	Bases           []string `json:"bases"`
+	BatchSize       *int     `json:"batch_size"`
+	MaxBuilds       *int     `json:"max_builds"`
+	ProofTTL        *string  `json:"proof_ttl"`
+	CheckEvery      *string  `json:"check_every"`
+	MemberWait      *string  `json:"member_wait"`
+	PartnerWait     *string  `json:"partner_wait"`
+	OnlyWhenFaster  *bool    `json:"only_when_faster"`
+	SingleMergeTime *string  `json:"single_merge_time"`
+	MinSaving       *string  `json:"min_saving"`
 }
 
 // updateTrainPullRequestSettings applies patch to the live settings and
@@ -46,6 +49,9 @@ func (s *Server) updateTrainPullRequestSettings(patch *trainPullRequestPatch, qu
 	if patch.Enabled != nil {
 		next.Enabled = *patch.Enabled
 	}
+	if patch.OnlyWhenFaster != nil {
+		next.OnlyWhenFaster = patch.OnlyWhenFaster
+	}
 	if patch.BatchSize != nil {
 		next.BatchSize = *patch.BatchSize
 	}
@@ -61,6 +67,8 @@ func (s *Server) updateTrainPullRequestSettings(patch *trainPullRequestPatch, qu
 		{"check_every", patch.CheckEvery, &next.CheckEvery},
 		{"member_wait", patch.MemberWait, &next.MemberWait},
 		{"partner_wait", patch.PartnerWait, &next.PartnerWait},
+		{"single_merge_time", patch.SingleMergeTime, &next.SingleMergeTime},
+		{"min_saving", patch.MinSaving, &next.MinSaving},
 	} {
 		if d.value == nil {
 			continue
@@ -150,15 +158,18 @@ func trainPullRequestScopeProblem(t config.TrainPullRequestAutoMergeConfig, queu
 // with the defaults resolved.
 func autoMergeTrainPullRequestResponse(t config.TrainPullRequestAutoMergeConfig) map[string]interface{} {
 	return map[string]interface{}{
-		"enabled":      t.Enabled,
-		"repos":        emptyIfNilStrings(t.Repos),
-		"bases":        emptyIfNilStrings(t.Bases),
-		"batch_size":   t.EffectiveBatchSize(),
-		"max_builds":   t.EffectiveMaxBuilds(),
-		"proof_ttl":    t.EffectiveProofTTL().String(),
-		"check_every":  t.EffectiveCheckEvery().String(),
-		"member_wait":  t.EffectiveMemberWait().String(),
-		"partner_wait": t.EffectivePartnerWait().String(),
+		"enabled":           t.Enabled,
+		"repos":             emptyIfNilStrings(t.Repos),
+		"bases":             emptyIfNilStrings(t.Bases),
+		"batch_size":        t.EffectiveBatchSize(),
+		"max_builds":        t.EffectiveMaxBuilds(),
+		"proof_ttl":         t.EffectiveProofTTL().String(),
+		"check_every":       t.EffectiveCheckEvery().String(),
+		"member_wait":       t.EffectiveMemberWait().String(),
+		"partner_wait":      t.EffectivePartnerWait().String(),
+		"only_when_faster":  t.OpensOnlyWhenFaster(),
+		"single_merge_time": t.EffectiveSingleMergeTime().String(),
+		"min_saving":        t.EffectiveMinSaving().String(),
 	}
 }
 
@@ -179,6 +190,9 @@ func changedTrainPullRequestKeys(prev, next config.TrainPullRequestAutoMergeConf
 		{"check_every", prev.EffectiveCheckEvery() == next.EffectiveCheckEvery()},
 		{"member_wait", prev.EffectiveMemberWait() == next.EffectiveMemberWait()},
 		{"partner_wait", prev.EffectivePartnerWait() == next.EffectivePartnerWait()},
+		{"only_when_faster", prev.OpensOnlyWhenFaster() == next.OpensOnlyWhenFaster()},
+		{"single_merge_time", prev.EffectiveSingleMergeTime() == next.EffectiveSingleMergeTime()},
+		{"min_saving", prev.EffectiveMinSaving() == next.EffectiveMinSaving()},
 	} {
 		if !k.same {
 			changed = append(changed, k.name)

@@ -266,6 +266,7 @@ type trainServing struct {
 	why    string
 	batch  int
 	at     time.Time
+	choice string
 }
 
 // TrainLive is how the merge train of one base is merging right now.
@@ -277,8 +278,12 @@ type TrainLive struct {
 	// NotServedWhy is its reason when it may not.
 	Served       bool
 	NotServedWhy string
-	BatchSize    int
-	ReportedAt   time.Time
+	// Choice says in one sentence whether the base merges in trains or one
+	// at a time now, why, and where the number comes from; "" when merge
+	// trains are off for the base or the engine's report is stale.
+	Choice     string
+	BatchSize  int
+	ReportedAt time.Time
 	// Stale is true when the engine's last report is older than
 	// TrainServingTTL; Served is then false.
 	Stale bool
@@ -303,6 +308,21 @@ func (c *Client) SetTrainServing(repo, base string, served bool, why string, bat
 		c.stacked.serving[key] = map[string]trainServing{}
 	}
 	c.stacked.serving[key][base] = trainServing{served: served, why: strings.TrimSpace(why), batch: batch, at: time.Now()}
+}
+
+// SetTrainChoice records the merge engine's sentence on why repo's base merges
+// in trains or one at a time now, "" when the setting does not cover the base.
+func (c *Client) SetTrainChoice(repo, base, sentence string) {
+	if c == nil {
+		return
+	}
+	key := c.stackRepoKey(repo)
+	c.stacked.mu.Lock()
+	defer c.stacked.mu.Unlock()
+	if sv, ok := c.stacked.serving[key][base]; ok {
+		sv.choice = strings.TrimSpace(sentence)
+		c.stacked.serving[key][base] = sv
+	}
 }
 
 // TrainLive reports how the merge train of repo's base is merging right now.
@@ -357,13 +377,14 @@ func (c *Client) TrainLiveAll() []TrainLive {
 func (c *Client) trainLiveLocked(key, base string, live TrainLive) TrainLive {
 	if sv, ok := c.stacked.serving[key][base]; ok {
 		live.Reported, live.Served, live.NotServedWhy, live.BatchSize, live.ReportedAt = true, sv.served, sv.why, sv.batch, sv.at
+		live.Choice = sv.choice
 		// The engine reports on every lane pass. A report older than
 		// TrainServingTTL means the lanes stopped (the repository's
 		// auto-merge went off, the hive is paused, a pass hangs): nothing
 		// lands by train then, whatever the last report said, so it is not
 		// read as serving (hivecommons/hive#27720).
 		if age := trainServingNow().Sub(sv.at); age > TrainServingTTL {
-			live.Stale = true
+			live.Stale, live.Choice = true, ""
 			if live.Served {
 				live.Served, live.NotServedWhy = false, fmt.Sprintf("the merge engine has not passed over this base for %s", age.Round(time.Minute))
 			}

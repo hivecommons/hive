@@ -39,7 +39,7 @@ func TestTrainPullRequestSettingsRoundTrip(t *testing.T) {
 	overlay := capTestLayers(t, deps.Config)
 	want := map[string]any{
 		"enabled": false, "repos": []any{}, "bases": []any{},
-		"batch_size": float64(5), "max_builds": float64(8), "proof_ttl": "1h30m0s", "check_every": "3m0s", "member_wait": "10m0s", "partner_wait": "10m0s",
+		"batch_size": float64(5), "max_builds": float64(8), "proof_ttl": "1h30m0s", "check_every": "3m0s", "member_wait": "10m0s", "partner_wait": "10m0s", "only_when_faster": true, "single_merge_time": "1m0s", "min_saving": "2m0s",
 	}
 	if got := governorTrainPullRequest(t, s); !reflect.DeepEqual(got, want) {
 		t.Fatalf("defaults:\n got %v\nwant %v", got, want)
@@ -68,7 +68,7 @@ func TestTrainPullRequestSettingsRoundTrip(t *testing.T) {
 	}
 	want = map[string]any{
 		"enabled": true, "repos": []any{"myorg/repo1"}, "bases": []any{"myorg/repo1#Release/V6", "myorg/repo1#release/v6"},
-		"batch_size": float64(2), "max_builds": float64(4), "proof_ttl": "45m0s", "check_every": "2m0s", "member_wait": "10m0s", "partner_wait": "10m0s",
+		"batch_size": float64(2), "max_builds": float64(4), "proof_ttl": "45m0s", "check_every": "2m0s", "member_wait": "10m0s", "partner_wait": "10m0s", "only_when_faster": true, "single_merge_time": "1m0s", "min_saving": "2m0s",
 	}
 	if got := governorTrainPullRequest(t, s); !reflect.DeepEqual(got, want) {
 		t.Fatalf("GET after PUT:\n got %v\nwant %v", got, want)

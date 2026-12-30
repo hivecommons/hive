@@ -2989,6 +2989,9 @@ landing would void the proof), exactly as they wait behind a front today.
 | `auto_merge.train_pull_request.check_every` | `3m` | How often an open train pull request is re-read. |
 | `auto_merge.train_pull_request.member_wait` | `10m` | How long an open train waits for a member whose own checks are running again, before it is rebuilt without that member. |
 | `auto_merge.train_pull_request.partner_wait` | `10m` | How long a ready pull request waits in line for a second one, before it merges alone. The wait stands still while a train is open. |
+| `auto_merge.train_pull_request.only_when_faster` | `true` | Open a train only while it is forecast to be faster than merging one at a time. |
+| `auto_merge.train_pull_request.single_merge_time` | `1m` | How long one merge takes when nothing has to be tested again. |
+| `auto_merge.train_pull_request.min_saving` | `2m` | How much sooner a train must be. |
 
 **When a train is faster.** One train is open per base at a time, so trains land
 at most one batch per combined CI run:
@@ -3008,11 +3011,32 @@ trains make merging slower, because the pull requests behind an open train wait.
 - Where every merge needs a CI run of its own first, one after another, a train
   is faster from two ready pull requests on.
 
+**The hive checks this itself** (`only_when_faster`, on by default). For each base
+it compares two forecasts and opens a train only when the train is at least
+`min_saving` sooner:
+
+- by train: the ready pull requests divided by `batch_size`, rounded up, times
+  how long checks take;
+- one at a time: the ready pull requests times `single_merge_time`. Where no
+  merger acts on labels, each one that shares files with another ready one adds
+  one more CI run, because it is tested again after that merge.
+
+How long checks take is the median of the last 10 green pull requests on the
+base; with fewer than 3 the answer is "one at a time". While that is the answer,
+everything works as with trains off: the labelling pass and approvals label as
+usual. A train that is already open is finished. The merge queue header's hover says
+which it is and why, for example "Merging one at a time: checks take about 22
+minutes, so a train would be slower (measured on the last 10 green pull
+requests)", and each change is logged as `merge train: trains or one at a time`
+with the numbers. The numbers are kept in memory and measured again after a
+restart.
+
 A train has a second use: it tests the pull requests together before they land.
-Where that matters more than speed, turn it on and accept the slower queue
+Where that matters more than speed, turn `only_when_faster` off and accept the
+slower queue
 ([#28920](https://github.com/hivecommons/hive/issues/28920)).
 
-**Turning it on.** The nine settings can be changed without editing
+**Turning it on.** The twelve settings can be changed without editing
 `hive.yaml` ([#26688](https://github.com/hivecommons/hive/issues/26688)): on
 the dashboard under **Settings → Features → Auto-merge → Merge train → Train
 pull request**, or through the owner-only settings API. The toggle reads
