@@ -291,15 +291,6 @@ func marketplaceNormaliseIndex(idx *bundle.Index) {
 	}
 	for i := range idx.Entries {
 		e := &idx.Entries[i]
-		if len(e.Adoption) == 0 {
-			e.Adoption = bundle.EmptyObject
-		}
-		if len(e.Ratings) == 0 {
-			e.Ratings = bundle.EmptyObject
-		}
-		if len(e.Benchmarks) == 0 {
-			e.Benchmarks = bundle.EmptyObject
-		}
 		e.NewerIngestAvailable = e.Tier == bundle.TierCurated && latestIngest[e.Name].After(e.PublishedAt)
 	}
 }
