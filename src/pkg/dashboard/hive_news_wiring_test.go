@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -84,8 +86,30 @@ func TestRegisterHiveNewsRoutesServeArchiveAndEdition(t *testing.T) {
 // bare Start() (a test boot) can never write editions onto a live host's
 // data volume.
 func TestStartHiveNewsPublisherSkipsUnwiredServer(t *testing.T) {
+	// Point the edition store at a temp dir whose parent exists, so the
+	// store is on a "data volume" and a publisher that wrongly started
+	// would write to it.
+	old := hiveNewsDir
+	hiveNewsDir = filepath.Join(t.TempDir(), "hive-news")
+	t.Cleanup(func() { hiveNewsDir = old })
+
 	s := newTestServer()
 	startHiveNewsPublisher(s, context.Background())
+
+	// A publisher that wrongly started publishes yesterday's edition on
+	// its first pass, which runs at once, so a file appears within
+	// milliseconds. Watch the store's directory and fail the moment one
+	// does, rather than trusting the skip.
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for {
+		if entries, err := os.ReadDir(hiveNewsDir); err == nil && len(entries) > 0 {
+			t.Fatalf("an unwired server published %d edition file(s); a bare Start() must not write editions onto the data volume", len(entries))
+		}
+		if !time.Now().Before(deadline) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // The extractor reads the merge ledger for what was merged and the status

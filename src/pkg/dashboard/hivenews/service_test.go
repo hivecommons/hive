@@ -272,11 +272,27 @@ func TestPublishDueSecondPassSkipsHandledDays(t *testing.T) {
 // publisher starts and stops without writing.
 func TestStartPublisherMemoryOnlyIsNoop(t *testing.T) {
 	now := time.Date(2026, 12, 30, 0, 5, 0, 0, time.UTC)
-	fs := &fixedSources{now: now}
+	fs := &fixedSources{
+		now:    now,
+		merged: []MergedEntry{{Repo: "acme/widget", Number: 1, Title: "🐛 Fix", MergedAt: time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)}},
+	}
 	s := New(fs.sources(), NewStore(""))
 	ctx, cancel := context.WithCancel(context.Background())
 	s.StartPublisher(ctx)
 	cancel()
+
+	// Without a store directory the publisher must not run a single pass:
+	// the merge record is never read, and yesterday's merged work neither
+	// loads nor appears in the archive.
+	if fs.mergedCalls != 0 {
+		t.Errorf("the memory-only publisher read the merge record %d time(s); it must not run without a data volume", fs.mergedCalls)
+	}
+	if _, ok := s.Edition(time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)); ok {
+		t.Error("a memory-only store must not serve a published edition")
+	}
+	if days := s.Archive(); len(days) != 0 {
+		t.Errorf("a memory-only archive = %+v; nothing is published without a data volume", days)
+	}
 }
 
 func mustDay(t *testing.T, date string) time.Time {
