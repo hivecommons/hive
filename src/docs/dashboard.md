@@ -1399,9 +1399,19 @@ agent does not count). It is also your turn immediately, with
 (`reviewer-handoff`): the change is fine but only a maintainer can unblock it,
 and the verdict comment's first line is the **Next step for a maintainer**. The
 reason tells the maintainer to remove `reviewer-handoff` together with
-`needs-human` once the step is done: Hive never removes reviewer labels, and a
+`needs-human` once the step is done: a person's removal stays the general rule
+(Hive removes no reviewer label on its own initiative), and a
 `reviewer-handoff` left on makes a later re-escalation repeat the hand-off
-reason for a step already taken.
+reason for a step already taken. *Let hive decide* answers a standing hand-off
+in the verdict's own terms: it shows the named step, keeps the park and sends
+no worker to "make CI green"; when the ruling the lane recorded for exactly
+this head is a repair or de-escalation that kept `needs-human` and the head is
+green with nothing else owed, it carries the maintainer's confirmation out
+itself with the same transition a trusted merger's `/hive approve` performs
+(`reviewer-passed` on, `reviewer-handoff` off, the hive's own `needs-human`
+lifted) — never on a head the ruling does not cover, and never over a security
+finding the review left a person's. A new head voids the ruling, so the
+ordinary rules apply again.
 Otherwise it waits elsewhere, with a reason such as "Waiting for the
 adjudicator (escalated 14:32Z); your turn at 18:32Z if it doesn't act", and
 becomes your turn four hours after escalation, with `adjudicator_wait_elapsed`

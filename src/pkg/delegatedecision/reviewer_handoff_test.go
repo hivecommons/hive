@@ -120,6 +120,50 @@ func TestDecideReviewerHandoffCarriesTheConfirmationOut(t *testing.T) {
 	}
 }
 
+// The confirmation is never carried out over an adopted head whose reviewer
+// swarm still requires a person: that call stays out of the delegate's reach
+// (RuleAdoptedSecurityFinding keeps a security finding a person's outright),
+// so the hand-off defers to the maintainer even on a green head with nothing
+// else owed.
+func TestDecideReviewerHandoffNeverConfirmsOverAnAdoptedHold(t *testing.T) {
+	base := Input{
+		Kind: KindPR, Number: 126, AdoptedByHive: true, CIGreen: true,
+		HeadSHA: "0123456789abcdef", Labels: []string{"needs-human", "reviewer-handoff"},
+		ReviewerHandoff:        true,
+		ReviewerHandoffConfirm: true,
+		ReviewerHandoffStep:    "confirm the adjudicator's REPAIR below, then reply /hive approve",
+	}
+	for name, in := range map[string]Input{
+		"a withheld security approval": func() Input {
+			in := base
+			in.ReviewerRequiresHuman, in.SecurityFinding = true, true
+			in.ReviewerFinding = "the security review withheld approval"
+			return in
+		}(),
+		"a plain requires_human": func() Input {
+			in := base
+			in.ReviewerRequiresHuman = true
+			return in
+		}(),
+	} {
+		d := Run(in)
+		if d.Rule != RuleReviewerHandoff || d.Verdict != VerdictRecommendOnly || !d.KeepsPark {
+			t.Fatalf("%s: decision = %s/%s keepsPark=%v, want the deferred recommendation", name, d.Rule, d.Verdict, d.KeepsPark)
+		}
+		for _, a := range d.Actions {
+			if a.Kind == ActionApproveReview {
+				t.Errorf("%s: the delegate must not confirm over an adopted hold: %+v", name, d.Actions)
+			}
+		}
+	}
+
+	// An adopted head the reviewer swarm no longer holds still earns the
+	// confirmation: the guard is the adopted hold, not the adoption.
+	if d := Run(base); d.Rule != RuleReviewerHandoffConfirmed || d.Verdict != VerdictApprove {
+		t.Fatalf("adopted without a hold: decision = %s/%s, want the carried-out confirmation", d.Rule, d.Verdict)
+	}
+}
+
 // A new head voids the hand-off — the caller leaves the fields unset for a
 // head the ruling does not cover — and the ordinary rules apply again; so
 // they do for a pull request that never had one.

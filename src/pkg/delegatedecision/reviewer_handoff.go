@@ -20,9 +20,11 @@ import "strings"
 // adjudicator's own repair or de-escalation (a verdict that kept
 // needs-human): once nothing else is owed on the head, the delegate
 // carries that confirmation out itself, with the same label transition a
-// trusted merger's /hive approve performs. The caller sets
-// Input.ReviewerHandoff only while the recorded ruling covers the head, so
-// a new head leaves the hand-off void and the ordinary rules apply again.
+// trusted merger's /hive approve performs — never on an adopted head whose
+// reviewer swarm still requires a person, a call the adopted branch keeps
+// out of the delegate's reach. The caller sets Input.ReviewerHandoff only
+// while the recorded ruling covers the head, so a new head leaves the
+// hand-off void and the ordinary rules apply again.
 
 const (
 	// RuleReviewerHandoff: the adjudicator's hand-off stands on this head
@@ -66,7 +68,7 @@ func decideReviewerHandoff(in Input, ref string) (Decision, bool) {
 		return Decision{}, false
 	}
 	step := reviewerHandoffStep(in)
-	if in.ReviewerHandoffConfirm && in.CIGreen && len(fixList(in)) == 0 {
+	if reviewerHandoffConfirmEarned(in) {
 		text := "approve " + ref + ": the adjudicator's step for this head was to confirm its own repair, and nothing else is owed on it"
 		return Decision{
 			Verdict: VerdictApprove, Rule: RuleReviewerHandoffConfirmed, Text: text,
@@ -82,4 +84,20 @@ func decideReviewerHandoff(in Input, ref string) (Decision, bool) {
 	return recommendOnly(RuleReviewerHandoff,
 		"the adjudicator handed "+ref+" to a maintainer for this head — "+step+" — and that step is not the hive's to take, so no worker is sent to make the head green",
 		"do the step the adjudicator named for "+ref+" ("+step+"), then reply /hive approve or remove the reviewer-handoff and needs-human labels"), true
+}
+
+// reviewerHandoffConfirmEarned reports whether the delegate may carry the
+// hand-off's confirmation out itself: the step is the maintainer's
+// confirmation of the adjudicator's own repair, the head is green, and
+// nothing else is owed on it. An adopted pull request whose reviewer swarm
+// still requires a person on the current head never earns it: the adopted
+// branch keeps that call out of the delegate's reach — a security finding
+// there is a person's outright (RuleAdoptedSecurityFinding), any other
+// finding the hive's own fixer's to address — so the confirmation stays
+// with the maintainer the hand-off named.
+func reviewerHandoffConfirmEarned(in Input) bool {
+	if !in.ReviewerHandoffConfirm || !in.CIGreen || len(fixList(in)) != 0 {
+		return false
+	}
+	return !(in.AdoptedByHive && in.ReviewerRequiresHuman)
 }
