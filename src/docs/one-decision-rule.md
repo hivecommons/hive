@@ -253,10 +253,13 @@ applied `hive/stuck` or the park label, when a person has since given a `/hive`
 command (the command decides), or while a security flag or an unsettled
 supersession holds the pull request. A `hold` is never removed.
 
-A stale draft of the hive's own that the lane will offer to no worker again on
-this head (its turns are spent, or a worker found it cannot move it), and a
-waiting contributor pull request whose adoption the engine holds, also read
-stuck, with that reason, without going through the adjudicator. This is only how
+A stale draft of the hive's own whose turns are spent (with the
+[retries](simple-workflow.md#a-pull-request-workers-cannot-move-is-retried-not-asked-about)
+on, offered to workers again after a pause; with them off, offered to no worker
+again on this head), one that a worker reported it cannot move (offered to no
+worker again on this head either way), and a waiting contributor pull request whose adoption the
+engine holds, also read stuck, with that reason, without going through the
+adjudicator. This is only how
 the row reads
 ([hivecommons/hive#27710](https://github.com/hivecommons/hive/issues/27710)):
 no `hive/stuck` label and no notification. It is counted as **Stuck** and ends
@@ -302,6 +305,8 @@ A row that needs nothing from the owner gives him nothing to read.
 | `Review · n/5`, or bare `Review`, with a security icon | A security flag asks for the sign-off before the review has passed, a draft included; while nothing is counted yet the row reads bare `Review`. No merge is offered. |
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
 | `Claimed` | The holder commented, committed or opened a pull request inside the no-output window, or a person claimed it. |
+| `Open · blocked` | The `blocked` label keeps it from every worker, whatever a worker reported. The line says until when or for what: the marker's date and reason, or the worker's own report. |
+| `Open` | Nobody is on it and nobody is asked. The line under the title, and the hover, say what it waits for: the merged pull request that covers it while the hive checks whether to close it, *Waiting: no worker is offered it:* and the reason, or how long it has been on offer and how many workers gave it back. |
 | `Claimed · waiting` | Handed out, and no worker has shown up on it yet. |
 | `Claimed · starting` | Its worker's session is connected and has shown no comment, commit or pull request yet. |
 | `Claimed · quiet` | The same, for longer than `governor.claims.quiet_after_fraction` (default one third) of the no-output window `governor.claims.no_evidence_release_s`. |
@@ -386,10 +391,12 @@ draft under a person's login (an owner's account, a maintainer's relay) is its
 author's: it waits for the author. Another contributor's relay draft follows the
 takeover clock; no takeover runs by itself on a person's own draft, or on one
 under an owner's or authorized user's login, so its row names no time (except
-where the repository opted into the person takeover timer). A hive draft that
-the lane will offer to no worker again on this head reads "stuck", with the
-lane's reason; so does a row on offer past its limit that no relay can be
-handed, with that reason.
+where the repository opted into the person takeover timer). A hive draft the
+lane is not offering to a worker on this head reads "stuck", with the lane's
+reason — where its turns are spent and the
+[retries](simple-workflow.md#a-pull-request-workers-cannot-move-is-retried-not-asked-about)
+are on, only until the pause ends and it is offered again; so does a row on
+offer past its limit that no relay can be handed, with that reason.
 
 The hive withholds the decision and its buttons when it cannot refresh a fact
 within its [age limit](dashboard-sections/activity-monitor.md#payload-freshness-and-stage-engine-reference).

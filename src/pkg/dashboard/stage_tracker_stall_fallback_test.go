@@ -50,6 +50,10 @@ func (f *stallFallbackGH) server(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"number": 8, "state": state, "title": "the blocker"})
 	})
+	mux.HandleFunc("/repos/myorg/repo1/pulls/7/files", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"filename":"src/a.go"}]`))
+	})
 	mux.HandleFunc("/repos/myorg/repo1/issues/7/labels", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.calls = append(f.calls, "labels")

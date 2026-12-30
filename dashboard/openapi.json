@@ -41958,7 +41958,7 @@
             }
           },
           "400": {
-            "description": "Invalid window, range, repository or band"
+            "description": "Invalid window, range or repository"
           }
         }
       }

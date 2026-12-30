@@ -74,7 +74,7 @@ const (
 // StageTrackerAutoAction is the newest step the hive took by itself on the
 // row's current head instead of asking a person.
 type StageTrackerAutoAction struct {
-	// Kind is rebase, ci-green, fix-lane or ci-rerun.
+	// Kind is rebase, ci-green, fix-lane, ci-rerun, takeover or decided.
 	Kind string `json:"kind"`
 	// Reason is "auto-action:<kind>".
 	Reason string `json:"reason"`
@@ -100,6 +100,10 @@ func autoActionText(kind string, checks []string) string {
 		return "Hive: sent back to make CI green"
 	case string(delegatedecision.AutoActionFixLane):
 		return "Hive: handed back to the fix lane"
+	case autoActionKindTakeover:
+		return "Hive: offered to another worker"
+	case autoActionKindDecided:
+		return "Hive: took its own next step"
 	case autoActionKindCIRerun:
 		if len(checks) == 0 {
 			return "Hive: re-ran the red CI runs"

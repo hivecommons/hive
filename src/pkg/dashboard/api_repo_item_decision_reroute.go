@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -287,7 +288,16 @@ func (s *Server) rerouteRepoItem(ctx context.Context, repoFull string, number in
 	}
 	now := time.Now()
 	store.NoteReroute(key, facts.HeadSHA, out.To, user, reason, now)
-	if err := gh.CreateIssueComment(ctx, repoFull, number, renderRepoItemRerouteComment(facts.Author, out.To, user, reason, s.reroutePickupTimeout())); err != nil {
+	if user == s.delegateHiveID() {
+		// Nobody asked: the note is the hive's own, and only where the gate
+		// allows it (fork_carrier.go).
+		item := StageTrackerItem{Kind: "pr", Repo: repoFull, Number: number, Author: facts.Author, Labels: facts.Labels}
+		if s.adoptWriteAllowed(repoFull, item) {
+			if err := gh.CreateIssueComment(ctx, repoFull, number, renderHiveRerouteComment(facts.Author, out.To, user)); err != nil { // writeback:gated by adoptWriteAllowed, above
+				s.logger.Warn("reroute note failed", "repo", repoFull, "pr", number, "error", err)
+			}
+		}
+	} else if err := gh.CreateIssueComment(ctx, repoFull, number, renderRepoItemRerouteComment(facts.Author, out.To, user, reason, s.reroutePickupTimeout())); err != nil {
 		return RerouteOutcome{}, http.StatusBadGateway, fmt.Errorf("posting reroute note: %w", err)
 	}
 	s.audit.LogRecord(user, auditRepoItemDecisionReroute, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "type", "pr", "to", out.To, "mode", out.Mode, "relay_failed", strconv.FormatBool(out.RelayFailed)), "", repoFull, number)
@@ -366,6 +376,13 @@ func renderRepoItemRerouteComment(author, to, by, reason string, timeout time.Du
 	return b.String()
 }
 
+// renderHiveRerouteComment is that note when the hive handed the work on by
+// itself. by is the hive's ID, which is no GitHub login.
+func renderHiveRerouteComment(author, to, by string) string {
+	return fmt.Sprintf("%s to=@%s by=%s reason=fork-not-writable -->\n%s, this pull request needs a push that neither the hive nor a worker can make on your fork, so %s carries it on: with a push here if the branch allows it, or with a pull request that supersedes this one and keeps your commits and sign-off. Push a new head here if you would rather finish it yourself.",
+		repoItemRerouteMarker, to, by, author, to)
+}
+
 func (s *Server) reroutePickupTimeout() time.Duration {
 	if s != nil && s.deps != nil && s.deps.Config != nil {
 		return s.deps.Config.Governor.Reroute.EffectivePickupTimeout()
@@ -413,6 +430,17 @@ func (s *Server) reroutePickupLapsed(repoFull string, number int, head, to, by s
 	}
 	if hub != nil {
 		hub.CancelReroute(to, repoFull, number)
+	}
+	if by == s.delegateHiveID() {
+		// The hive's own hand-out: the next round goes to another worker
+		// (simple_takeover.go), and nothing is adopted for it here.
+		store.ClearReroute(key, false, now)
+		if slices.ContainsFunc(rec.FixAttempts, func(a stagelabels.FixAttempt) bool {
+			return a.Outcome == "" && a.Head == head && a.SameWorker(to)
+		}) {
+			s.closeFixAttempt(repoFull, number, head, to, fixAttemptNotTaken, "", now)
+		}
+		return true
 	}
 	store.ClearReroute(key, true, now)
 	store.NoteAdoptionForced(key, by, now)
