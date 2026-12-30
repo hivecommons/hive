@@ -62,10 +62,7 @@ func (s *Server) registerWorkFlowRoutes() {
 		return
 	}
 	s.deps.MetricsCollector.SetIssueJourneyProvider(func() issueJourney {
-		now := time.Now().UTC()
-		in := workFlowInputs{Qualify: s.mergedRepoQualifier(), Merged: s.mergedLedger().Since(time.Time{}, now)}
-		in.Authored, _ = s.prModelsAttributedPRs(s.lastActionableForPRModels())
-		in.PRs, in.Stage = s.workFlowHistory()
+		in := s.workFlowWork(time.Now().UTC())
 		hands := newWorkFlowHands(in)
 		return func(a ghpkg.IssueActivity) issueStamp {
 			a.Repo = in.Qualify(a.Repo)
@@ -191,8 +188,8 @@ func (s *Server) workFlowInputs(ctx context.Context, now time.Time) workFlowInpu
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
-	in := workFlowInputs{Now: now, Rollup: loadIssueActivityRollup(issueActivityPath), Qualify: s.mergedRepoQualifier(),
-		IsClankerOwner: stageTrackerIsClankerOwner(), Merged: s.mergedLedger().Since(time.Time{}, now)}
+	in := s.workFlowWork(now)
+	in.Rollup, in.IsClankerOwner = loadIssueActivityRollup(issueActivityPath), stageTrackerIsClankerOwner()
 	if status != nil {
 		in.BaseURL = status.GitHubBaseURL
 		// Use the last build as it is and ask for the next one behind the
@@ -203,8 +200,6 @@ func (s *Server) workFlowInputs(ctx context.Context, now time.Time) workFlowInpu
 		s.stageTrackerCacheMu.Unlock()
 		go s.stageTrackerPayloadFrom(context.WithoutCancel(ctx), status, now, false, true)
 	}
-	in.PRs, in.Stage = s.workFlowHistory()
-	in.Authored, _ = s.prModelsAttributedPRs(s.lastActionableForPRModels())
 	in.Splits, _ = ghpkg.LoadSplitParents("") // without it GitHub's links remain
 	if s.deps != nil {
 		in.IsRFC = s.deps.IsRFC
@@ -212,6 +207,15 @@ func (s *Server) workFlowInputs(ctx context.Context, now time.Time) workFlowInpu
 			in.RFCs = s.deps.RFCTitles()
 		}
 	}
+	return in
+}
+
+// workFlowWork gathers the records of who did what, for the chart and for the
+// stamps the collector keeps.
+func (s *Server) workFlowWork(now time.Time) workFlowInputs {
+	in := workFlowInputs{Now: now, Qualify: s.mergedRepoQualifier(), Merged: s.mergedLedger().Since(time.Time{}, now)}
+	in.Authored, _ = s.prModelsAttributedPRs(s.lastActionableForPRModels())
+	in.PRs, in.Stage = s.workFlowHistory()
 	return in
 }
 

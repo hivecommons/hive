@@ -347,7 +347,7 @@ func buildWorkFlow(in workFlowInputs) WorkFlow {
 	out.PeopleOptions = know.peopleOptions(placed)
 	out.RFCOptions, out.RFCsUnlinked = know.rfcOptions(from, to)
 	placed = know.chosen(placed)
-	out.Notes = append(append(out.Notes, workFlowPeopleNotes(in, from)...), workFlowRFCNotes(in)...)
+	out.Notes = append(append(out.Notes, workFlowPeopleNotes(in, from)...), workFlowRFCNotes(in, from)...)
 	if note := workFlowUnreadNote(placed, in.Rollup.Fill); note != "" {
 		out.Notes = append(out.Notes, note)
 	}
