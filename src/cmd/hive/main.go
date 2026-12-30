@@ -2567,8 +2567,8 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// manage is public speech into someone else's project, so it remains
 	// human-reviewed at L6 too; outreach PRs into the agent's own repos are
 	// ordinary hive PRs. This is decided server-side from the authenticated
-	// agent identity, the PR's target repo and the authoritative hive level
-	// (GetACMMLevel), NOT from a client flag — the gh-wrapper.sh tail that used
+	// agent identity, the PR's target repo and the repository's level in force
+	// (GetACMMLevel, which the repo's acmm_level policy can only lower, #28676), NOT from a client flag — the gh-wrapper.sh tail that used
 	// to add the label was dead code after `exec hive-open-pr`. L1/L2 open no
 	// agent PRs (manual); non-outreach L6 PRs retain their existing automerge
 	// behavior. The red-team lane is held at every level (see shouldHoldAgentPR).

@@ -60,10 +60,12 @@ keeps one `<!-- hive:pr-supersession-sweep -->` notice per PR, edited in place.
   lets the PR continue in its lane. A refused update (conflict) is noted once
   per head and left to the fix lane. The hive's own earlier `needs-human` is
   released when it takes the resolution over; one a person applied is
-  honoured and the PR is left alone. Below L6 the PR is escalated instead.
+  honoured and the PR is left alone. Below the repository's L6 level in force
+  — a hive below L6, or a repository held below L6 by
+  `project.repo_policies[].acmm_level` (#28676) — the PR is escalated instead.
 - **Escalation goes through the stage engine.** Whenever the sweep hands a
   PR to a person (contributor PR with files the merged PR did not touch, or a
-  hive PR below L6) it adds `needs-human` *and* submits a `Parked` fact, so
+  hive PR whose repository's level in force is below L6) it adds `needs-human` *and* submits a `Parked` fact, so
   the PR lands at `stage/085-needs-decision` in the same pass — never a bare
   `needs-human` beside an active lane stage (#13782 wore
   `stage/050-review-pending` + `needs-human` until the next auto-merge tick).

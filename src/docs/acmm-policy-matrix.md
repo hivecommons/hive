@@ -176,9 +176,10 @@ Per-repo opt-in `auto_merge.queue_on_approve_and_unhold` (off by default) lets a
 
 **Permission boundary:** autonomous delivery lanes can open issues/PRs and
 eligible PRs can merge on green CI. Auto-merge is off below L6. Switching to
-L6 enables it for every active repository; owners can then toggle repositories
-individually. L6 does not remove other merge gates or grant every role merge
-authority.
+L6 enables it for every active repository except one held below L6 with
+`project.repo_policies[].acmm_level` (#28676); owners can then toggle
+repositories individually. L6 does not remove other merge gates or grant
+every role merge authority.
 
 #### Destination and author exceptions
 
@@ -566,8 +567,8 @@ same decision stated as a level: every merge and hold gate — the
 and the review hold — reads the level in force for the repository, so it
 does not merge by itself and its agent pull requests get the review hold,
 while issue/PR creation authority still follows the hive-wide level. Below
-the level in force, auto-merge is effectively off for every repo regardless
-of stored values, and merge authority is removed at
+the L6 level in force, auto-merge is effectively off for every repo
+regardless of stored values, and merge authority is removed at
 the `hive-merge` relay, App self-authored sweep, and proxy direct-merge seam.
 The dashboard toggle (`POST /api/repos/auto-merge`) is gated asymmetrically:
 switching auto-merge *off* needs the same tier as pausing the repo (verified
