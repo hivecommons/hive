@@ -1182,7 +1182,16 @@ For a matching pull request:
   holds on this lane too, on every merge path. A promotion that edits a fenced
   workflow or action file waits for an owner's approval of the head, unless the
   author is a GitHub App and the hive proves the promotion brings nothing the
-  protected `source` does not already have. Two head shapes are exempt: every
+  protected `source` does not already have, **and** `source`'s pull-request
+  protection requires at least one approving review — the classic setting's
+  `required_approving_review_count`, or the highest count the active ruleset
+  `pull_request` rules name, read live each time. That approval requirement is
+  what makes "the edit already passed this fence on its way into `source`"
+  true: a `source` configured for zero approvals lets a workflow edit land
+  with nobody approving it, and a promotion from it would carry that edit into
+  `target` past the fence, so such a source — like one whose protection cannot
+  be read — keeps the fence, and the promotion waits for an owner's approval
+  like any other workflow change. Two head shapes are exempt: every
   commit is on `source` (the `source` tip or an ancestor of it), or the only
   commit not on `source` is a two-parent merge of a `source` commit into a
   `target` commit that leaves each fenced file exactly as it is on the `source`
@@ -1190,7 +1199,7 @@ For a matching pull request:
   above has one parent, so it still matches the promotion rule but is **not**
   exempt from the fence: a workflow that opens promotions that way and touches
   workflow files needs an owner's approval of each head. A failed read keeps
-  the fence.
+  the fence, and the hold or exemption each names which case applied.
 - **The hive never writes to a promotion branch**, matched or not, and
   whether or not the promotion lane runs: every automerge lane's
   update-branch, current-base, merge-forward and merge-train steps, the hold
