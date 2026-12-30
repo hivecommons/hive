@@ -99,13 +99,18 @@ const header = () => parseInt(els['work-count'].textContent, 10);
 const rows = () => els['work-list'].innerHTML.split('class="work-item"').length - 1;
 const shown = (attr, value) => Number(fleet.find((b) => b.attrs[attr] === value).count.textContent);
 
-test('the card has the same search box as the Ready-work queue, outside the repainted list', () => {
+test('the card has the same search box as the Ready-work queue, between its title and the buttons', () => {
   const html = cardSlice('work');
   assert.match(html, /<div class="cc-q-search" id="work-search-wrap">/);
   assert.match(html, /<input type="text" id="work-search"[^>]*aria-label="Filter Fleet work"/);
   assert.match(html, /class="[^"]*cc-q-search-clear" id="work-search-clear"/);
+  // The approved look in #28672 puts the box between the card's title and the
+  // filter buttons, not under the buttons.
+  const head = html.indexOf('</div>', html.indexOf('class="ops-card-head"'));
+  const filters = html.indexOf('<div class="ops-filters"');
+  assert.ok(html.indexOf('id="work-search"') > head, 'the box is not below the card title');
+  assert.ok(html.indexOf('id="work-search"') < filters, 'the box is not above the button row');
   assert.ok(html.indexOf('id="work-search"') < html.indexOf('id="work-list"'), 'the box is not inside the list');
-  assert.ok(html.indexOf('id="work-search"') > html.indexOf('</div>', html.indexOf('class="ops-filters"')), 'the box is not inside the button row');
 });
 
 test('typing filters by repo, number with or without #, title and who works on it, in any case', () => {

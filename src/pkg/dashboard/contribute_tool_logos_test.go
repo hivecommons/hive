@@ -17,10 +17,11 @@ import (
 const lobeCommit = "c71762f85b4eb965f369de91a1063cd5cebbd623"
 
 // lobeLogos maps an EMB key to its Lobe Icons file and the start of its first
-// path, which only that logo has.
+// path, which only that logo has. Codex's pin is the glyph itself: the square
+// behind it is dropped on purpose (see TestToolTileLogosAreInlineAndVisibleInLightAndDark).
 var lobeLogos = []struct{ key, file, path string }{
 	{"claude", "claudecode-color.svg", `d="M20.998 10.949H24v3.102h-3v3.028`},
-	{"codex", "codex-color.svg", `d="M19.503 0H4.496A4.496 4.496 0 000 4.496`},
+	{"codex", "codex-color.svg", `d="M9.064 3.344a4.578 4.578 0 012.285-.312`},
 	{"copilot", "githubcopilot.svg", `d="M19.245 5.364c1.322 1.36 1.877 3.216`},
 	{"cline", "cline.svg", `d="M17.035 3.991c2.75 0 4.98 2.24 4.98 5.003`},
 	{"pi", "pi.svg", `d="M1 1h16.5v11H12v5.5H6.5V23H1V1z`},
@@ -103,6 +104,15 @@ func TestToolTileLogosAreInlineAndVisibleInLightAndDark(t *testing.T) {
 		if strings.Contains(strings.ToLower(svg), "#e6edf3") {
 			t.Errorf("%s draws in fixed near-white #e6edf3, which cannot be seen on light", key)
 		}
+	}
+	// The Codex colour logo at Lobe Icons carries an opaque white rounded
+	// square behind the glyph; on the near-black dark-skin tile it shows as a
+	// white square beside the other logos, so #28672's approved look drops it
+	// and keeps the gradient glyph alone. (Antigravity's SVG also contains a
+	// fill="#fff", but inside its <mask>, where white means "opaque", not a
+	// white shape; Codex's square was a plain path.)
+	if strings.Contains(emb["codex"], `fill="#fff"`) {
+		t.Error("codex keeps the white square behind the logo, which reads as a white tile in dark skins")
 	}
 	// The one-colour logos follow the skin's text colour.
 	for _, key := range []string{"copilot", "cline", "pi", "goose", "openrouter"} {
