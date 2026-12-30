@@ -1,8 +1,8 @@
 // The "All agents" clanker rows must be current with what the clankers are
 // doing, and must say so when they are not (hivecommons/hive#26140): the
 // section polls the live roster on its own, prints "updated Ns ago", and when
-// the last poll failed or no answer has come for too long it greys the rows
-// and says since when they are stale instead of showing old rows as live.
+// no news has come for too long it says once how old the rows are. It never
+// dims them: the page being out of date is not the workers being idle.
 //
 // Executes the shipped functions from the generated dashboard bundle against
 // a tiny fake DOM; no browser or Go process is started.
@@ -63,7 +63,7 @@ const CONSTS = [
 ];
 const FUNCS = [
   'clankerRosterAgents', 'clankerRosterNoteSuccess', 'clankerRosterNoteFailure', 'clankerRosterNowMs',
-  'clankerRosterClock', 'clankerRosterAge', 'clankerRosterFreshness', 'ocPollClankerRoster',
+  'clankerRosterAge', 'clankerRosterFreshness', 'clankerRosterNotePushed', 'ocPollClankerRoster',
   'ocTickClankerRosterFreshness', 'ocStartClankerRosterPoll', '_clankerItemMetaHTML', '_clankerInstanceMetaHTML',
   '_clankerGroupKey', '_clankerSinceMs', '_clankerRowGroups', '_clankerItemsText', '_sidebarClankerAgents',
   'clankerRosterTaskAgents', '_sidebarClankerTaskAgents',
@@ -146,7 +146,7 @@ function page(options) {
     'function agentTreeFoldsRead() { return allOpen; }',
     'const OC_NAV_AVATAR_PX = 18;',
     'this.api = { state: _clankerRoster, poll: ocPollClankerRoster, tick: ocTickClankerRosterFreshness, start: ocStartClankerRosterPoll,' +
-    ' freshness: clankerRosterFreshness, clockOf: clankerRosterClock, age: clankerRosterAge, nowMs: clankerRosterNowMs,' +
+    ' freshness: clankerRosterFreshness, notePushed: clankerRosterNotePushed, age: clankerRosterAge, nowMs: clankerRosterNowMs,' +
     ' render: ocUpdateSidebarAgents, noteSuccess: clankerRosterNoteSuccess, noteFailure: clankerRosterNoteFailure,' +
     ' consts: { poll: CLANKER_ROSTER_POLL_MS, timeout: CLANKER_ROSTER_TIMEOUT_MS, staleAfter: CLANKER_ROSTER_STALE_AFTER_MS, tick: CLANKER_ROSTER_TICK_MS, url: CLANKER_ROSTER_URL } };',
   ).join('\n'), ctx);
@@ -181,49 +181,32 @@ function instanceRows(body) {
   return body.match(/<div class="oc-clanker-instance"[\s\S]*?<\/div>/g) || [];
 }
 
-test('the freshness line counts up while fresh and names the last good answer once stale', () => {
-  const p = page();
-  const { freshness, consts } = p.api;
-  const clockOf = ms => 'T' + ms;
+test('the freshness line counts up while fresh and says how old the news is once stale', () => {
+  const { freshness, consts, age } = page().api;
   const base = 1000000;
+  const at = (state, ms) => freshness(state, base + ms, consts.staleAfter);
 
-  assert.equal(freshness({ receivedAtMs: 0, failedAtMs: 0 }, base, consts.staleAfter, clockOf).show, false,
-    'before the first poll the roster is not the source and says nothing');
-  assert.equal(freshness({ receivedAtMs: base, failedAtMs: base + 1, unsupported: true }, base, consts.staleAfter, clockOf).show, false,
-    'a hub without the route shows no roster freshness');
+  assert.equal(at({ receivedAtMs: 0, failedAtMs: 0 }, 0).show, false, 'before the first poll the roster is not the source and says nothing');
+  assert.equal(at({ receivedAtMs: base, failedAtMs: base + 1, unsupported: true }, 0).show, false, 'a hub without the route shows no roster freshness');
 
-  const fresh = freshness({ receivedAtMs: base, failedAtMs: 0 }, base + 3400, consts.staleAfter, clockOf);
-  assert.deepEqual({ show: fresh.show, stale: fresh.stale, failed: fresh.failed, text: fresh.text },
-    { show: true, stale: false, failed: false, text: 'updated 3s ago' });
+  const fresh = at({ receivedAtMs: base, failedAtMs: 0 }, 3400);
+  assert.deepEqual([fresh.show, fresh.stale, fresh.failed, fresh.text], [true, false, false, 'updated 3s ago']);
+  assert.equal(at({ receivedAtMs: base, failedAtMs: 0 }, consts.staleAfter).stale, false, 'exactly at the threshold is not yet stale');
 
-  const atBound = freshness({ receivedAtMs: base, failedAtMs: 0 }, base + consts.staleAfter, consts.staleAfter, clockOf);
-  assert.equal(atBound.stale, false, 'exactly at the threshold is not yet stale');
-  const old = freshness({ receivedAtMs: base, failedAtMs: 0 }, base + consts.staleAfter + 1000, consts.staleAfter, clockOf);
-  assert.equal(old.stale, true);
-  assert.equal(old.failed, false);
-  assert.equal(old.text, 'stale since T' + base + ', no answer for 16s');
+  // One failed poll says nothing about the workers: the rows are as fresh as
+  // the last news, whichever way the poll went.
+  const failed = at({ receivedAtMs: base, failedAtMs: base + 5000 }, 5001);
+  assert.deepEqual([failed.failed, failed.stale, failed.text], [true, false, 'updated 5s ago']);
 
-  // A failed poll is stale at once, however recent the last good answer.
-  const failed = freshness({ receivedAtMs: base, failedAtMs: base + 5000 }, base + 5001, consts.staleAfter, clockOf);
-  assert.equal(failed.stale, true);
-  assert.equal(failed.failed, true);
-  assert.equal(failed.text, 'stale since T' + base + ', last poll failed');
+  const old = at({ receivedAtMs: base, failedAtMs: base + 5000 }, 3 * 60 * 1000);
+  assert.deepEqual([old.stale, old.text], [true, 'ClankeR status last updated 3m ago; the rows show that moment']);
 
-  // A good answer after a failure clears it.
-  const recovered = freshness({ receivedAtMs: base + 10000, failedAtMs: base + 5000 }, base + 11000, consts.staleAfter, clockOf);
-  assert.deepEqual({ stale: recovered.stale, failed: recovered.failed, text: recovered.text },
-    { stale: false, failed: false, text: 'updated 1s ago' });
-
-  // Never answered, and the poll failed: the rows are the status payload's.
-  const never = freshness({ receivedAtMs: 0, failedAtMs: base }, base + 100, consts.staleAfter, clockOf);
+  const never = at({ receivedAtMs: 0, failedAtMs: base }, 100);
   assert.equal(never.stale, true);
-  assert.match(never.text, /^live roster unavailable, last poll failed/);
+  assert.match(never.text, /last status update/);
 
-  assert.equal(p.api.clockOf(new Date(2026, 11, 22, 9, 5, 7).getTime()), '09:05:07');
-  assert.deepEqual([0, 59000, 60000, 3599000, 3600000, 3900000, -5000].map(p.api.age),
-    ['0s', '59s', '1m', '59m', '1h', '1h 5m', '0s']);
-  assert.ok(consts.timeout < consts.poll, 'a request gives up before the next poll is due');
-  assert.ok(consts.staleAfter >= 2 * consts.poll, 'one late poll alone does not grey the rows');
+  assert.deepEqual([0, 59000, 60000, 3599000, 3600000, 3900000, -5000].map(age), ['0s', '59s', '1m', '59m', '1h', '1h 5m', '0s']);
+  assert.ok(consts.staleAfter >= consts.timeout + consts.poll, 'one slow answer that still arrives never marks the rows old');
 });
 
 test('a roster answer replaces the status rows, and the header count equals the rows under it', async () => {
@@ -258,8 +241,9 @@ test('a roster answer replaces the status rows, and the header count equals the 
   assert.equal(empty.count(), '(0)');
 });
 
-test('a failed poll keeps the rows, greys them and says since when they are stale', async () => {
-  let answer = () => ok(roster([worker('worker-1'), worker('worker-2')]));
+test('failing polls never dim the rows; old news is told once, and the workers\' ages stand still', async () => {
+  const alive = () => worker('worker-1', { lastSeen: '2026-12-22T12:59:55Z' });
+  let answer = () => ok(roster([alive(), worker('worker-2')]));
   const p = page({ fetch: () => answer() });
   await p.api.poll();
   const goodAt = p.clock.now;
@@ -268,25 +252,46 @@ test('a failed poll keeps the rows, greys them and says since when they are stal
   answer = () => status(503);
   await p.api.poll();
   assert.equal(instanceRows(p.body()).length, 2, 'the last rows stay on screen');
-  assert.match(p.body(), /class="oc-clanker-agent-list oc-clanker-stale"/, 'greyed');
-  const want = 'stale since ' + p.api.clockOf(goodAt) + ', last poll failed';
-  assert.ok(p.body().includes('<div class="oc-clanker-freshness oc-clanker-freshness-stale" id="oc-clanker-freshness" role="status"'), p.body());
-  assert.ok(p.body().includes('>' + want + '</div>'), 'freshness line reads "' + want + '": ' + p.body());
-  assert.ok(p.body().includes('HTTP 503'), 'the hover names why the poll failed');
+  assert.ok(p.body().includes('>updated 5s ago</div>'), 'one failed poll changes nothing');
+  assert.doesNotMatch(p.body(), /oc-clanker-freshness-stale/);
 
   // A request that throws (network down, timed out) is the same failure.
+  p.clock.now = goodAt + 3 * 60 * 1000;
   answer = () => Promise.reject(new Error('network down'));
   await p.api.poll();
-  assert.match(p.body(), /oc-clanker-stale/);
-  assert.ok(p.body().includes('network down'));
+  const want = 'ClankeR status last updated 3m ago; the rows show that moment';
+  assert.equal(p.body().split('>' + want + '</div>').length, 2, 'said once: ' + p.body());
+  assert.match(p.body(), /class="oc-clanker-freshness oc-clanker-freshness-stale" id="oc-clanker-freshness" role="status"/);
+  assert.ok(p.body().includes('network down'), 'the hover names why the poll failed');
+  assert.doesNotMatch(p.body(), /oc-clanker-stale/, 'no row is dimmed');
+  assert.doesNotMatch(p.body(), /seen 3m ago/, 'the page\'s silence is not the worker\'s');
 
   // The next good answer is fresh again, with the rows it carries.
-  p.clock.now += 5000;
-  answer = () => ok(roster([worker('worker-2')], '2026-12-22T13:00:10Z'));
+  answer = () => ok(roster([worker('worker-2')], '2026-12-22T13:03:00Z'));
   await p.api.poll();
-  assert.doesNotMatch(p.body(), /oc-clanker-stale/);
   assert.ok(p.body().includes('>updated 0s ago</div>'));
   assert.equal(instanceRows(p.body()).length, 1);
+});
+
+test('rows the hive pushes keep the panel current while polls do not answer', async () => {
+  const p = page({ fetch: () => ok(Object.assign(roster([worker('worker-1')]), { task_agents: [] })) });
+  p.api.notePushed(p.api.state, { clankerAgents: [worker('worker-early')] }, p.clock.now);
+  assert.equal(p.api.state.agents, null, 'a frame does not make the roster the source before it has answered');
+  await p.api.poll();
+
+  p.clock.now += 3 * 60 * 1000;
+  p.api.notePushed(p.api.state, { clankerAgents: [worker('worker-2', { lastSeen: '2026-12-22T13:02:50Z' })], clankerTaskAgents: [] }, p.clock.now);
+  p.api.render();
+  assert.match(p.body(), /worker-2/);
+  assert.doesNotMatch(p.body(), /worker-1/);
+  assert.ok(p.body().includes('>updated 0s ago</div>'));
+  assert.ok(p.body().includes('>seen 10s ago</span>'), 'ages are on the hub\'s clock: ' + p.body());
+
+  // Go leaves an empty list out of the frame: that is nobody, not no news.
+  p.api.notePushed(p.api.state, {}, p.clock.now);
+  assert.equal(p.api.state.agents.length + p.api.state.taskAgents.length, 0);
+  p.api.notePushed(p.api.state, null, p.clock.now + 1);
+  assert.equal(p.api.state.receivedAtMs, p.clock.now, 'a frame with no payload is no news');
 });
 
 test('rows go stale on the clock alone when no poll answers', async () => {
@@ -303,12 +308,10 @@ test('rows go stale on the clock alone when no poll answers', async () => {
   assert.equal(line.textContent, 'updated 4s ago');
   assert.equal(p.body(), before, 'a tick inside the fresh window repaints nothing');
 
-  // Past the threshold, with every poll since simply never answering, the
-  // tick itself greys the rows.
   p.clock.now = goodAt + p.api.consts.staleAfter + 2000;
   p.api.tick();
-  assert.match(p.body(), /class="oc-clanker-agent-list oc-clanker-stale"/);
-  assert.ok(p.body().includes('>stale since ' + p.api.clockOf(goodAt) + ', no answer for 17s</div>'), p.body());
+  assert.ok(p.body().includes('>ClankeR status last updated 32s ago; the rows show that moment</div>'), p.body());
+  assert.match(p.body(), /worker-1/);
 });
 
 test('a hub without the roster route leaves the status rows in charge', async () => {

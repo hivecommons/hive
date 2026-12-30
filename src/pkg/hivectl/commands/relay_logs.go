@@ -44,7 +44,7 @@ func (e *commandEnv) runRelayLogs(cmd *cobra.Command, name string, tail int, fol
 	if tail < 0 {
 		return &usageError{message: fmt.Sprintf("--tail must be 0 or more, got %d", tail)}
 	}
-	display, _, _, err := e.relayTarget(cmd, name)
+	display, _, _, _, err := e.relayTarget(cmd, name)
 	if err != nil {
 		return err
 	}

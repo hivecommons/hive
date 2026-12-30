@@ -339,6 +339,8 @@ The chart is drawn from records on disk, so it is there right after a restart. T
 
 **When it appears.** Always. On v5 and v6 it is a top-level section of its own.
 
+**While the hive starts.** The section is there as soon as the page is. Until the hive answers it shows the last pull request counts this browser had for the same window, repository and role, marked *as of* with their time, if they are at most a week old. Without any it says that the counts are being read. The other cards come one by one, each with its own message when its data is late, and the section on screen does not wait behind the page's other requests ([#28340](https://github.com/hivecommons/hive/issues/28340)).
+
 **Settings that change it.** The window, repository and role controls are in the section. `dashboard.work_flow.windows_h` sets the windows the **Where the work went** card offers. How far back data goes depends on how long the audit log keeps events. See [Throughput](../dashboard.md#throughput).
 
 ## Tokens

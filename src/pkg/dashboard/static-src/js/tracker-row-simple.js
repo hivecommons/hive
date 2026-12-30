@@ -483,6 +483,10 @@
       // of the five decisions (below), or a plain "Waiting for you". A row
       // the hive is handling has none (hivecommons/hive#27691).
       if (state.outcome && state.outcome.state === 'waiting-for-you' && state.outcome.line) return `<p class="ham-simple-why">${esc(state.outcome.line)}</p>`;
+      // An Open issue nobody is asked about says what it waits for: nothing
+      // else on the row does (stage_tracker_open_wait.go). A held or blocked one
+      // says it beside its marker.
+      if (state.stage === 'Open' && !state.needs_decision && !state.marker && !state.checking && !state.answer && state.why) return `<p class="ham-simple-why">${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`;
       // A reason to act and its buttons come together or not at all.
       if (!state.needs_decision || state.marker || state.answer || !state.why) return '';
       // A row that names somebody else says why it does, then the reason.
@@ -498,7 +502,7 @@
         // and no icon: it is as wide as they are (.ham-simple, tracker.css),
         // so it takes no short form. The other columns are their icon.
         if (i !== lit) return `<li class="ham-seg ${i < lit ? 'done' : 'todo'}" title="${esc(c.name)}">${stageTrackerIcon(c.icon, 'ham-ico', c.name)}</li>`;
-        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}${work.state ? ' ham-work-' + work.state : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
+        return `<li class="ham-seg active${c.name === STAGE_TRACKER_SIMPLE_MERGE ? ' ham-simple-go' : ''}" aria-current="step" title="${stageTrackerHoverAttr(stageTrackerChevronHover(words, work.lines))}">${work.say || ''}<span class="ham-chevron-copy"><span class="ham-seg-t">${esc(words)}</span></span>${stageTrackerSimpleSecurityHtml(state)}${work.face || ''}</li>`;
       }).join('');
       const label = open ? 'Hide details' : 'Show details';
       return `${cells}<li class="ham-seg cap todo"><button type="button" class="ham-simple-more" data-ux-tier="beginner" data-action="hamSimpleToggle" data-arg0="${esc(key)}" data-stop="1" aria-expanded="${open ? 'true' : 'false'}" aria-label="${label}" title="${label}">${typeof stageTrackerRowDetailsIconHtml === 'function' ? stageTrackerRowDetailsIconHtml(open) : stageTrackerIcon('history', 'ham-ico ham-history-ico')}</button></li>`;
@@ -534,9 +538,8 @@
       const held = !state.claim || STAGE_TRACKER_SIMPLE_CLAIM_ON.indexOf(state.claim) >= 0;
       const claim = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED && held && typeof stageTrackerClaimFacts === 'function' ? stageTrackerClaimFacts(item, nowMs) : null;
       // Is somebody on it? Asked of Claimed, PR in progress and Review, and
-      // answered with no icon: PR in progress and Review are solid with the
-      // worker's face, or dimmed and reading "waiting"; Claimed is solid with
-      // its holder's face. A row on hold or blocked answers neither.
+      // answered by the face and the hover, never by the chevron's shade. A row
+      // on hold or blocked answers neither.
       const review = state.stage === STAGE_TRACKER_SIMPLE_REVIEW;
       const claimed = state.stage === STAGE_TRACKER_SIMPLE_CLAIMED;
       const worked = (review || state.stage === STAGE_TRACKER_SIMPLE_PR || (claimed && !state.claim)) && typeof stageTrackerWorkLine === 'function';
@@ -565,8 +568,7 @@
       const owing = state.word && !label.parked ? [state.owed, having].filter(Boolean).join(' ') : workLine;
       const work = { lines: [parkedLine, claim ? stageTrackerClaimLine(item, nowMs) : '', owing].concat(reasons, stageTrackerSimpleSecurityHtml(state) ? [STAGE_TRACKER_SIMPLE_SECURITY_LABEL + '.'] : [], state.needs_decision ? [stageTrackerSimpleWaitsWhy(stageTrackerSimpleWaitsFor(state))] : []), parked: label.parked,
         face: (!label.parked && !state.checking ? stageTrackerChevronFaceHtml(state) : '') || (claim ? stageTrackerClaimFaceHtml(item) : '') || (on ? stageTrackerWorkFaceHtml(item, review) : ''),
-        // A row that waits for the reader is never drawn dim.
-        state: state.needs_decision || (state.outcome && state.outcome.state === 'waiting-for-you') ? '' : on && !claimed ? stageTrackerWorkState(item, review) : state.claim === 'waiting' && !label.parked ? state.claim : '', say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
+        say: on ? stageTrackerWorkSayHtml(item, nowMs, review) : '' };
       return `<div class="ham-strip-row"><ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerSimpleStripHtml(state, words, key, open, work)}</ol><span class="ham-simple-age" title="${esc(age.tip)}">${typeof stageTrackerRowHistoryHtml === 'function' ? stageTrackerRowHistoryHtml(item, nowMs) : ''}${esc(age.ms ? stageTrackerShortAgo(nowMs - age.ms) : '')}${stageTrackerSimpleActiveHtml(item, nowMs)}</span></div>`;
     }
     // Pure: when the row last moved, as far as the server says: the holder's

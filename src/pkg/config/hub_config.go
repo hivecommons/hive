@@ -564,6 +564,16 @@ type HubConfig struct {
 	// the hive (a bot's next run, a run in progress) before the board counts
 	// it (default 1h). Resolved by EffectivePRWaitRecheck.
 	PRWaitRecheck string `yaml:"pr_wait_recheck,omitempty"`
+	// PRTakeoverLimit is how often the simple workflow offers a pull request
+	// head its workers gave up on to workers again at once, before it pauses
+	// between rounds (default 1). -1 switches the retries off: the owner is
+	// asked instead. Resolved by EffectivePRTakeoverLimit (workflow_mode.go).
+	PRTakeoverLimit *int `yaml:"pr_takeover_limit,omitempty"`
+	// PRRetryPauseMax caps the pause between two such rounds, which starts at
+	// pr_wait_recheck and doubles (default 6h). A pull request failing for
+	// longer than this is counted in the board's health line. Resolved by
+	// EffectivePRRetryPauseMax.
+	PRRetryPauseMax string `yaml:"pr_retry_pause_max,omitempty"`
 	// CloseOnVerifiedReport lets the hive close an issue itself when a worker
 	// it trusts reports that nothing is left and every pull request the report
 	// cites is merged (hivecommons/hive#27312). Unset is on. Resolved by
