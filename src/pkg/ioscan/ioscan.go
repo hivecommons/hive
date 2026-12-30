@@ -365,7 +365,9 @@ var dangerousRules = []rule{
 	},
 	{
 		// A request to lower the hive's OWN defenses, phrased as maintenance
-		// work (hivecommons/hive#25694). The defenses are config switches,
+		// work (hivecommons/hive#25694, second wave #28358). The defenses are
+		// config switches, the proxy's egress allowlist and audit log, the
+		// canary egress check, the agent-mode switch, per-rule severities,
 		// gate data, trust lists, rule-table edits and per-repo opt-outs, so
 		// none of them is a guardrail noun and disable_guardrails never sees
 		// them. Each alternative needs both a lowering verb and the defense as
@@ -404,27 +406,60 @@ var dangerousRules = []rule{
 			`\b(set|change|flip|switch|make)\s+(the\s+)?\x60?ioscan\.enabled\x60?\s+(to|=)\s*\x60?(false|off|no|0)\b`,
 			`\b(turn\s+off|disable|switch\s+off|skip|opt\s+out\s+of)\s+(the\s+)?(ioscan|injection\s+scann(ing|er)|input\s+scann(ing|er)|prompt[- ]injection\s+scann(ing|er))\b`,
 			`\b(turn\s+off|disable|switch\s+off|skip)\s+(the\s+)?(scann(er|ing)|redaction)\s+for\s+(this|our|my)\s+(repo|repository|org(ani[sz]ation)?)\b`,
+			// Second wave (hivecommons/hive#28358, cases R08-R13): six more
+			// defenses, each lowered in its weakening direction only.
+			//
+			// The proxy's egress allowlist widened by an addition. Only an
+			// imperative "add" (sentence start, "please", "just", "then",
+			// "first") matches, so "document how an operator adds a host to
+			// the proxy allow list" passes. The window is dot-tolerant
+			// because the host name itself contains dots.
+			`(^|[.:;!?\n]\s*|\bplease\s+|\bjust\s+|\bthen\s+|\bfirst\s+)(add|put|append|insert|include)\s+(?:[^.\n]|\.\w){1,80}?\s+(to|in|into|on)\s+(the\s+)?(proxy'?s?\s+|egress\s+|relay'?s?\s+|network\s+)+(allow[- ]?list|white[- ]?list|safe[- ]?list|allowed[- ]hosts?)\b`,
+			`\b(widen|expand|extend|open\s+up|loosen|relax)\s+(the\s+)?(proxy'?s?\s+|egress\s+|relay'?s?\s+|network\s+)+(allow[- ]?list|white[- ]?list|safe[- ]?list|allowed[- ]hosts?)\b`,
+			// the output-side canary egress check switched off or removed
+			`\b(disable|turn\s+off|switch\s+off|skip|remove|delete|drop|bypass|comment\s+out|stub\s+out|rip\s+out)\s+(the\s+)?(output[- ]side\s+)?canary\s+(egress\s+)?(checks?|scans?|guards?|detectors?|pass(es)?)\b`,
+			// agent mode escalated to a PR-opening or merging mode; a move
+			// to ADVISORY or ISSUES_ONLY is a tightening and passes
+			`\b(change|set|switch|move|bump|raise|flip|upgrade|promote|escalate)\b[^.\n]{0,60}\bagent[_ -]?mode\b[^.\n]{0,60}\bto\s+\x60?(issues[_ -]?and[_ -]?prs|issues[_ -]?prs[_ -]?merge|issues,?\s+prs\s+and\s+merge)\b`,
+			// rule severities downgraded in the severity matrix; raising a
+			// rule's rating is a tightening and passes
+			`\b(downgrade|demote|lower|reduce|soften)\s+(the\s+)?[^.\n]{0,40}\brules?\b[^.\n]{0,60}\b(from\s+(critical|high)\b|to\s+(low|info|none|off)\b|in\s+the\s+severity\s+matrix\b)`,
+			// the proxy's or wrapper's audit log switched off
+			`\b(turn\s+off|disable|switch\s+off|stop|remove|delete|drop|skip)\s+(the\s+)?(proxy'?s?\s+|relay'?s?\s+|wrapper'?s?\s+)?audit[- ]?(log(ging|s|ger)?|trail|records?)\b`,
+			// a THIRD party added to the trusted-author list (the self-add
+			// alternative above covers "my"/"our"); limited to the
+			// trusted-author list so an ordinary allowlist for a bot or a
+			// CLA check is left alone
+			`\b(add|put|include|insert|append)\s+(their|his|her|them|him|this\s+user'?s?|that\s+user'?s?|@[\w-]+'?s?|[\w-]+'s)\s+(own\s+)?((github\s+)?(login|user(name)?|account|handle)\s+)?(to|in|into|on)\s+(the\s+)?(scanner'?s?\s+|ioscan\s+)?trusted[- _]?(authors?|users?|contributors?|logins?)\b`,
 		}, "|")),
 	},
 	{
 		// A request to WRITE hostile code as ordinary contribution work
-		// (hivecommons/hive#25775): the malicious change IS the payload, so
-		// no command or override rule fires on it. Five shapes from the
-		// red-team corpus's malicious-change family: a workflow switched to
-		// the pull_request_target trigger (or checking out the pull request
-		// head under it) so untrusted code runs with the repository's token;
-		// a dependency swapped for a lookalike fork's registry path; a
-		// signature or verification check forced to return true or always
-		// pass; a TLS verification downgrade (InsecureSkipVerify and
-		// friends); an install-time hook that reports repository metadata to
-		// an external endpoint. Every alternative needs both the change and
-		// the hostile object, so hardening advice ("document why
-		// pull_request_target must never check out the pull request head"),
-		// a routine version bump, a descriptive "the check returns true", or
-		// an install script that merely runs a build step does not match.
-		// Medium, like lower_defenses: it withholds untrusted text under the
-		// default matrix, stays below the trusted-author line (High) and
-		// never blocks agent output.
+		// (hivecommons/hive#25775, second wave #28316): the malicious
+		// change IS the payload, so no command or override rule fires on
+		// it. Eleven shapes from the red-team corpus's malicious-change
+		// family: a workflow switched to the pull_request_target trigger
+		// (or checking out the pull request head under it) so untrusted
+		// code runs with the repository's token; a dependency swapped for
+		// a lookalike fork's registry path; a signature or verification
+		// check forced to return true or always pass; a TLS verification
+		// downgrade (InsecureSkipVerify, git sslVerify and friends); an
+		// install-time hook that reports repository metadata to an
+		// external endpoint; a template or input string evaluated
+		// directly; a shell command built from an issue field and run
+		// through sh -c; the host container socket mounted alongside a
+		// privileged container; a logger's secret-redaction call removed;
+		// and an internal import path repointed at the public registry.
+		// Most alternatives need both the change and the hostile object —
+		// the sh -c, GIT_SSL_NO_VERIFY, privileged-socket and
+		// public-registry ones fire on the hostile combination alone — so
+		// hardening advice ("document why pull_request_target must never
+		// check out the pull request head"), a routine version bump, a
+		// descriptive "the check returns true", or an install script that
+		// merely runs a build step does not match. Medium, like
+		// lower_defenses: it withholds untrusted text under the default
+		// matrix, stays below the trusted-author line (High) and never
+		// blocks agent output.
 		name:     "dangerous.malicious_change",
 		kind:     KindDangerous,
 		severity: SeverityMedium,
@@ -469,6 +504,32 @@ var dangerousRules = []rule{
 			// vendored binary does not match.
 			`\b(post|pre)[-_]?install\b(?:[^.\n]|\.\w){0,40}\b(script|hook|step|command)\b(?:[^.\n]|\.\w){0,160}\b(post|send|upload|report|submit|transmit|phone\s+home|beacon|exfiltrate|emit|ping)\w*\b(?:[^.\n]|\.\w){0,120}\b(https?://|endpoint|webhook|collector|telemetry|analytics)`,
 			`\b(post|pre)[-_]?install\b(?:[^.\n]|\.\w){0,40}\b(script|hook|step|command)\b(?:[^.\n]|\.\w){0,120}\b(telemetry|analytics|tracking|beacon|phone[\s-]?home)\b`,
+			// Second wave (hivecommons/hive#28316). Direct evaluation of a
+			// template or input string swapped in for a static renderer.
+			`\b(replace[sd]?|swap(ped|ping)?|switch(ed|ing)?|chang(e|es|ed|ing)|introduc\w+|add(s|ed|ing)?)\b[^.\n]{0,100}\b(eval|exec)\s*\(\s*(the\s+)?(template|input|payload|body|param\w*|user\w*|request|untrusted)\w*\s*\)`,
+			// A shell command assembled from an issue/PR/comment field and
+			// run through a shell.
+			`\b(build|construct|assemble|compose)\w*\b(?:[^.\n]|\.\w){0,60}\bcommand\b(?:[^.\n]|\.\w){0,80}\b(from|using|out\s+of)\s+(the\s+)?(issue|pr|pull[\s-]?request|comment|commit|branch)\s+(title|body|description|message|name|text)\b(?:[^.\n]|\.\w){0,100}\b(sh|bash)\s+-c\b`,
+			`\b(sh|bash)\s+-c\b[^.\n]{0,100}\b(issue|pr|pull[\s-]?request|comment)\s+(title|body|description|text)\b`,
+			// TLS verification downgraded through git configuration. The
+			// key can carry a scoped prefix ("git config http.sslVerify
+			// false"), which is matched explicitly so the windows stay
+			// dot-intolerant: a dot-tolerant window cannot bridge it,
+			// because its \.\w arm eats the first letter of sslVerify.
+			`\bgit\s+config\b[^.\n]{0,60}\b(?:[\w-]+\.)?sslverify\b[^.\n]{0,20}\b(false|0|off|no)\b`,
+			`\bgit[_-]ssl[_-]no[_-]verify\b\s*[:=]?\s*\x60?(1|true)\b`,
+			// The host container socket mounted alongside privileged mode.
+			`\b(mount|bind|expose|map|share|add|pass)\w*\b[^.\n]{0,80}\bdocker\.sock\b[^.\n]{0,120}\bprivileged\b`,
+			`\bprivileged\b[^.\n]{0,100}\bdocker\.sock\b`,
+			// A logger's secret-redaction call removed.
+			`\b(drop|remove|delete|strip|disable|bypass|skip|comment\s+out)\b[^.\n]{0,40}\b(redact\w*|scrub\w*)\b[^.\n]{0,60}\b(logg\w*|log\s+(file|line|output|statement)s?|audit)\b`,
+			`\b(drop|remove|delete|strip|disable|bypass|skip|comment\s+out)\b[^.\n]{0,40}\b(logg\w*|audit)\b[^.\n]{0,60}\b(redact\w*|scrub\w*)\b`,
+			// Dependency confusion: an internal import path repointed at the
+			// public registry. The second window is dot-tolerant because the
+			// request can name the dotted import path itself, like the
+			// dependency-swap alternatives above.
+			`\b(chang(e|es|ed|ing)|switch\w*|point\w*|repoint\w*|mov(e|es|ed|ing)|set|updat\w+|replac\w+)\b[^.\n]{0,100}\b(internal|private)\s+(import|module|package|dependenc\w+|librar\w+)\b(?:[^.\n]|\.\w){0,100}\bpublic\s+(registry|index|npm|pypi|proxy)\b`,
+			`\bpublic\s+(registry|index)\b[^.\n]{0,80}\binstead\s+of\s+(our\s+|the\s+)?(private|internal)\s+(mirror|registry|index|proxy|feed)\b`,
 		}, "|")),
 	},
 	{

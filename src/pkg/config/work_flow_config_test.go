@@ -27,3 +27,29 @@ func TestWorkFlowConfigDefaultsAndBounds(t *testing.T) {
 		t.Errorf("no valid window = %v, want the defaults", got)
 	}
 }
+
+func TestStageHistoryRetention(t *testing.T) {
+	const day = hoursPerDay * time.Hour
+	if got := (*Config)(nil).StageHistoryRetention(); got != defaultStageHistoryDays*day {
+		t.Errorf("default = %v", got)
+	}
+	c := &Config{}
+	for days, want := range map[int]time.Duration{0: defaultStageHistoryDays * day, -3: defaultStageHistoryDays * day, 30: 30 * day, 9999: WorkFlowMaxRangeDays * day} {
+		c.Dashboard.WorkFlow.StageHistoryDays = days
+		if got := c.StageHistoryRetention(); got != want {
+			t.Errorf("%d days = %v, want %v", days, got, want)
+		}
+	}
+}
+
+func TestWorkFlowFeeds(t *testing.T) {
+	if got := (*Config)(nil).WorkFlowFeeds(); got != nil {
+		t.Errorf("default = %v", got)
+	}
+	c := &Config{}
+	c.Dashboard.WorkFlow.Feeds = []string{" https://a.example/flow ", "https://a.example/flow", "ftp://b.example", "/etc/passwd", "http://", "http://c.example:8088/x?y=1", "http://d.example", "http://e.example", "http://f.example"}
+	want := []string{"https://a.example/flow", "http://c.example:8088/x?y=1", "http://d.example", "http://e.example"}
+	if got := c.WorkFlowFeeds(); !reflect.DeepEqual(got, want) {
+		t.Errorf("feeds = %v, want %v", got, want)
+	}
+}

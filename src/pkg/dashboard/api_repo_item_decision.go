@@ -887,11 +887,11 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 	// Approve, whose dialog shows the finding. Merge-now merged straight through it and
 	// queue-merge answered a bare 502 from the approval guard; both now
 	// refuse before anything is admitted, commented or merged.
-	if on, err := s.pullRequestSentinelLabels(ctx, repoFull, number); err != nil {
+	if refusal, err := s.pullRequestMergeLabelRefusal(ctx, repoFull, number); err != nil {
 		jsonError(w, "reading the pull request labels: "+err.Error(), http.StatusBadGateway)
 		return
-	} else if len(on) > 0 {
-		jsonError(w, sentinelMergeRefusal(number, on[0]), http.StatusConflict)
+	} else if refusal != "" {
+		jsonError(w, refusal, http.StatusConflict)
 		return
 	}
 	// Queue-merge only promises a merge the sweep will perform. A PR on a
@@ -1054,22 +1054,30 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 		Result: repoItemDecisionResult(repoFull, number, "pr", decision, comment, "", base, nil)})
 }
 
-// pullRequestSentinelLabels reads the PR's labels live (not the cached PR
-// detail GetPRState may answer from) and returns the sentinel labels on it.
-func (s *Server) pullRequestSentinelLabels(ctx context.Context, repoFull string, number int) ([]string, error) {
+// pullRequestMergeLabelRefusal reads the PR's labels live (not the cached PR
+// detail GetPRState may answer from) and returns why they stop a merge or an
+// approval for one: the sentinel label, or a hold somebody set
+// (hivecommons/hive#28402). "" when nothing does.
+func (s *Server) pullRequestMergeLabelRefusal(ctx context.Context, repoFull string, number int) (string, error) {
 	owner, name, ok := strings.Cut(repoFull, "/")
 	if !ok {
-		return nil, fmt.Errorf("repository %q is not owner/name", repoFull)
+		return "", fmt.Errorf("repository %q is not owner/name", repoFull)
 	}
 	pr, _, err := s.deps.GHClient.GoGitHub().PullRequests.Get(ghpkg.WithRESTCaller(ctx, "hive:merge_decision_sentinel"), owner, name, number)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	labels := make([]string, 0, len(pr.Labels))
 	for _, l := range pr.Labels {
 		labels = append(labels, l.GetName())
 	}
-	return sentinelLabelsOn(labels, s.sentinelLabel()), nil
+	if on := sentinelLabelsOn(labels, s.sentinelLabel()); len(on) > 0 {
+		return sentinelMergeRefusal(number, on[0]), nil
+	}
+	if hold := s.deps.GHClient.MergeHoldLabel(labels, true); hold != "" {
+		return (&ghpkg.MergeHoldError{Label: hold, Number: number}).Error(), nil
+	}
+	return "", nil
 }
 
 // pullRequestHumanMergePathMatches returns the changed files of the PR that
@@ -1243,7 +1251,7 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 		jsonError(w, "pull request is already closed", http.StatusConflict)
 		return
 	case errors.Is(err, ghpkg.ErrPullRequestNotHiveAuthored):
-		jsonError(w, "the hive did not open this pull request, so it cannot carry a direction to its author; leave a changes-requested review instead", http.StatusConflict)
+		jsonError(w, "the hive did not open this pull request, so it cannot carry a direction to its author; push the change yourself if the pull request is yours, else leave a changes-requested review", http.StatusConflict)
 		return
 	case errors.Is(err, ghpkg.ErrPullRequestHeadUnknown):
 		jsonError(w, "could not read the pull request head; leave a changes-requested review instead", http.StatusBadGateway)

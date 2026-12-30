@@ -262,7 +262,7 @@ type Server struct {
 	stageTrackerCache   stageTrackerCache
 	stageTrackerCacheMu sync.Mutex
 	savedBoard          stageTrackerBoardStore // stage_tracker_saved_board.go
-	workFlow            workFlowCache          // GET /api/work-flow answers (api_work_flow.go)
+	workFlow            throughputFlowCaches   // GET /api/work-flow and /api/flow-charts answers (flow_chart.go)
 	// prMergeOperators remembers who requested a direct merge until the pr_merged
 	// audit line (pr_transition_hook.go), which precedes the repo_item_decision_merge
 	// entry that names the operator.

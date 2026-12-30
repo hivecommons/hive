@@ -672,6 +672,22 @@ type StageTrackerItem struct {
 	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
 	// worker will be offered again: the sentence the owner is asked with.
 	workerFinding string
+	// takeoverDue is set by stageTrackerCoverAbandoned on a row whose worker or
+	// contributor is gone while somebody else takes it over: it asks nobody
+	// (simple_takeover.go).
+	takeoverDue bool
+	// loneAsk is set by stageTrackerSettleLoneAsk on a row whose next step the
+	// hive takes itself on its next sweep (lone_ask.go).
+	// retryAt is when, zero for at once.
+	loneAsk bool
+	retryAt time.Time
+	// workerBlocked is what a worker said it was blocked by, in its words, when
+	// that report stands. returnedTurns is how many workers in a row took the
+	// issue and left it without a pull request.
+	workerBlocked string
+	returnedTurns int
+	// mergedCover is the merged pull request on record for the issue.
+	mergedCover string
 	// baseMergeNote says the head is on offer to its author's own relay for a
 	// base merge (clanker_lane_base_moved.go).
 	baseMergeNote string
@@ -1446,9 +1462,11 @@ type StageTrackerHold struct {
 }
 
 // stageTrackerHoldFrom maps the store's provenance to the payload; nil when
-// the record has none or the row no longer wears `hold`.
+// the record has none, or the row no longer wears the label it explains (a gate
+// label of the hive's own is a question, not a hold).
 func stageTrackerHoldFrom(rec stagelabels.Record, hasRec bool, labels []string) *StageTrackerHold {
-	if !hasRec || rec.Hold == nil || strings.TrimSpace(rec.Hold.By) == "" || !slices.ContainsFunc(labels, func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), modHold) }) {
+	if !hasRec || rec.Hold == nil || strings.TrimSpace(rec.Hold.By) == "" || github.IsHiveGateLabel(rec.Hold.LabelOrHold()) ||
+		!slices.ContainsFunc(labels, func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), rec.Hold.LabelOrHold()) }) {
 		return nil
 	}
 	h := &StageTrackerHold{By: rec.Hold.By, Source: rec.Hold.Source, Reason: rec.Hold.Reason, Issue: rec.Hold.Issue, Reporter: rec.Hold.Reporter, Association: strings.ToLower(rec.Hold.Association), Pill: rec.Hold.Pill()}

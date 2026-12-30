@@ -377,6 +377,9 @@ func (s *Server) ownCannotPushRefusal(repo string, number int, head, login strin
 	if claims == nil {
 		return ""
 	}
+	if why := s.takeoverForOthers(repo, number, head, login, claims.now()); why != "" {
+		return why
+	}
 	if rec, ok := s.standingNoWork(claims, repo, number, head); !ok || !rec.reportedCannotPush(login) {
 		return ""
 	}
@@ -436,7 +439,9 @@ func (s *Server) simplePRFindingText(it StageTrackerItem, claims *clankerLaneCla
 		// author's relay is connected the head stays on offer to every worker
 		// but the reporters, and nobody is asked (hivecommons/hive#27988).
 		// The limit on turns below still holds (hivecommons/hive#28233).
-		if !notWritableByAnother(rec, it.Author) || !s.contributeHub.fixHolderLiveAt(time.Now(), it.Author) {
+		// So does a report the hive answered with a takeover
+		// (hivecommons/hive#28269).
+		if (!rec.TakenOver || rec.TurnsSpent) && (!notWritableByAnother(rec, it.Author) || !s.contributeHub.fixHolderLiveAt(time.Now(), it.Author)) {
 			return rec.finding(stageTrackerReworkDefects(it).Conflicting, it.BaseRef)
 		}
 	}
@@ -514,6 +519,19 @@ func (h *ContributeWSHub) simpleKeepUnmoved(itemKey, finding string, now time.Ti
 	h.simpleForgetCounts(itemKey)
 }
 
+// simpleReturnedTurns is how many workers in a row left the issue without a pull
+// request since a person last decided on it.
+func (h *ContributeWSHub) simpleReturnedTurns(itemKey string, now time.Time) int {
+	decided := h.simpleDecidedAtKey(itemKey)
+	h.completedMu.Lock()
+	streak := h.noPRStreaks[itemKey]
+	h.completedMu.Unlock()
+	if streak.LastAt.Before(decided) || now.Sub(streak.LastAt) >= noPRStreakResetAfter {
+		return 0
+	}
+	return streak.Count
+}
+
 // issueVerifiedDone reports an issue whose row already asks to close it on
 // evidence the hive checked itself.
 func issueVerifiedDone(it StageTrackerItem) bool {
@@ -535,10 +553,11 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		if stageTrackerOnHold(*it) || it.Mirrored {
 			continue
 		}
-		it.rerunRefused = s.rerunRefusedOnHead(*it)
 		var v authorOwnedLaneVerdict
 		if it.Kind == "pr" {
 			v = s.simpleReworkLaneVerdict(*it, claims)
+			_, retries := s.prTakeoverLimit()
+			it.rerunRefused = s.rerunRefusedOnHead(*it) && (!retries || v.skip || v.withheldReason == withheldReasonRerunRefused)
 			// On offer for its mechanical job, or a worker has it: the row is
 			// work in progress and its question waits behind the job.
 			// A person-only park is offered its conflict as before and keeps
@@ -564,7 +583,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		finding, done := "", false
 		switch it.Kind {
 		case "pr":
-			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && s.simpleReworkUnheld(*it, now) && !s.simpleAwaitsCIRerun(*it, now) {
+			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && v.takeover == takeoverNone && s.simpleReworkUnheld(*it, now) && !s.simpleAwaitsCIRerun(*it, now) {
 				finding = v.detail
 			}
 		case "issue":
@@ -572,6 +591,9 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			// Asking the owner moves the issue to 045; on a partly done one the
 			// question stays "is anything left?".
 			asked := it.Stage == stagelabels.IssueNeedsDecision.Number() && issuePartlyDone(it.Labels)
+			if s.contributeHub != nil {
+				it.returnedTurns = s.contributeHub.simpleReturnedTurns(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now)
+			}
 			if s.contributeHub == nil || !waits && !asked || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it, now) {
 				continue
 			}
@@ -585,6 +607,9 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 				!(rec.Blocked && it.BlockedOutsideReason != "" && !stageTrackerOutsideWaitOverdue(*it, now)) {
 				finding, done = rec.workerQuestion(it.Labels, now), rec.saysDone()
 				it.remainderDone = done && issuePartlyDone(it.Labels)
+				if rec.Blocked {
+					it.workerBlocked = workerFindingText(rec.Reason)
+				}
 			}
 		}
 		if finding == "" {
@@ -600,7 +625,8 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 // greyUncarriedDirection turns off Send back on a pull request the decision
 // endpoint refuses a direction for (delegatedecision.DirectionCarrier). The
 // row's own author kind does not decide it: a registered contributor's pull
-// request reads clanker without the label the endpoint asks for. Like the
+// request reads clanker without the label the endpoint asks for, and only a
+// registry profile that has proved its login carries a direction. Like the
 // endpoint, it counts every account of the hive's own as the hive.
 func (s *Server) greyUncarriedDirection(it *StageTrackerItem) {
 	if it.Kind != "pr" || it.DecisionNeeded == nil {
@@ -608,7 +634,10 @@ func (s *Server) greyUncarriedDirection(it *StageTrackerItem) {
 	}
 	names := s.deps.Config.Governor.Labels.Author.Names()
 	own := it.hiveAuthored || s.deps.GHClient.IsOwnAccountLogin(it.Author)
-	if delegatedecision.DirectionCarrier(delegatedecision.Input{Labels: it.Labels, HiveAuthored: own}, names) {
+	if delegatedecision.DirectionCarrier(delegatedecision.Input{
+		Labels: it.Labels, HiveAuthored: own,
+		VerifiedRelayAuthor: s.deps.GHClient.IsVerifiedRelayContributorLogin(it.Author),
+	}, names) {
 		return
 	}
 	for i := range it.DecisionNeeded.Options {

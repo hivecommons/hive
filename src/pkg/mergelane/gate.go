@@ -536,10 +536,17 @@ func (g *RESTGitHub) Merge(ctx context.Context, repo string, number int, head st
 	if used == "" {
 		used = "squash"
 	}
-	if used == "squash" {
-		if pr, _, err := api.PullRequests.Get(ctx, owner, name, number); err == nil && ghub.IsMergeCommitPR(pr) {
-			used = "merge"
-		}
+	// Read for the hold as well: the lane read the labels when it took the front
+	// (hivecommons/hive#28402). Labels it cannot read may hold one.
+	pr, _, err := api.PullRequests.Get(ctx, owner, name, number)
+	if err != nil {
+		return "", effects.NotApplied(fmt.Errorf("reading #%d before its merge: %w", number, err))
+	}
+	if err := c.MergeHoldRefusal(pr, false); err != nil {
+		return "", effects.NotApplied(err)
+	}
+	if used == "squash" && ghub.IsMergeCommitPR(pr) {
+		used = "merge"
 	}
 	var res *gh.PullRequestMergeResult
 	var apiErr error

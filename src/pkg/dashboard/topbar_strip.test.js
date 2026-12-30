@@ -1,4 +1,5 @@
-// Phone top bar (responsive.css, max-width 768px): the right strip scrolls
+// Phone top bar (responsive.css, phone tier below 640px or coarse below
+// 820px): the right strip scrolls
 // sideways when its chips don't fit. topbar-strip.js keeps it scrolled to
 // the end (Help and the account menu) as chips come and go, until the user
 // scrolls it. Runs the shipped source against a fake strip.
@@ -102,7 +103,7 @@ test('topbar.css floors the center track with the published width', () => {
     'the middle track must not collapse below the fleet breaker chip');
   assert.ok(/\.oc-topbar-center \.nav-chip \{[^}]*flex-shrink: 0;[^}]*white-space: nowrap;/.test(css),
     'center chips keep their full label');
-  assert.ok(/@media \(min-width: 769px\) \{\s*\.oc-topbar-right \{ min-width: max-content; \}/.test(css),
+  assert.ok(/@media \(min-width: 641px\) \{\s*\.oc-topbar-right \{ min-width: max-content; \}/.test(css),
     'the right cluster keeps its width at every desktop width, so it cannot spill over the center');
 });
 

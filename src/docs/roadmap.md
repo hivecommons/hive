@@ -60,6 +60,20 @@ linked issue.
 | v6 dashboard-optional operation | Available on the v6 line (`candidate`); `stable` promotion soak-gated | Let people act through GitHub threads, chat, and escalation surfaces with the same permission checks. | [#7563](https://github.com/hivecommons/hive/issues/7563) |
 | v7 Hive for teams | RFC held for discussion | Shared, persistent sessions across every surface; org, project, and repo policy; multi-forge solutions; budgets and audit for more than one human at once. | [#17091](https://github.com/hivecommons/hive/issues/17091) |
 | v7 containment guardrails | Declined for now (RFC closed 2026-10-17); reopen conditions below | Deterministic, auditable limits on what an agent may touch, spend, and reach, enforced outside the model. | [#12815](https://github.com/hivecommons/hive/issues/12815), [#26094](https://github.com/hivecommons/hive/issues/26094) |
+| Control-arm evidence experiment | Dormant (recorded 2026-12-29, #28157); reopen conditions below | Prospective on/off comparison of review-gated and ungated PR outcomes. | [#13532](https://github.com/hivecommons/hive/issues/13532), [#28157](https://github.com/hivecommons/hive/issues/28157), [evidence reporting](evidence.md#rollout-status) |
+
+<a id="control-arm-disposition"></a>
+
+**Control-arm disposition.** The pre-registered control-arm experiment
+([amendment](research/control-arm-amendment-2026-10-22.md)) shipped only its
+reporting foundation (#13550). Nothing assigns `control_window`, and there is
+no per-repo opt-in or off-window schedule, so no cycle can start today. It is
+recorded **dormant**; the pre-registration stays intact and no engineering is
+scheduled. Reopen only when all of these hold: (1) a named evidence owner;
+(2) at least one consenting repository, with the UTC epoch, schedule version
+and planned stop date recorded as the amendment requires; (3) accepted build
+issues for the opt-in, the off-window schedule, and all-PR collection with
+assignment at open time.
 
 **Containment guardrails disposition.** The runtime-guardrails RFC
 [#12815](https://github.com/hivecommons/hive/issues/12815) (deterministic
@@ -95,7 +109,7 @@ hard-floor violations on one backend, no blocking), when any of these holds:
 | Stable promotion gate | Available; originally introduced on v4 | The current stable promotion (from the v6 candidate) waits for age, evidence, blocker, smoke, and generation gates. | [Stable policy](stable-soak-policy.md) |
 | Repo-scoped controls | Pause/custom-agent decisions recorded 2026-09-09; current code also supports narrower ACMM overrides | A repository override cannot raise authority above the hive-wide ACMM ceiling. | [Per-repo agents](per-repo-agents.md) |
 | Lite enrollment | Available entry path | `hivectl enroll OWNER/REPO` enrolls with a spoke; the hub tracks spokes, not a second repo registry. | [Lite enrollment](lite-enrollment.md) |
-| Workflow models | Implemented on v5 and v6; RFC closed 2026-11-16, follow-ups [#18354](https://github.com/hivecommons/hive/issues/18354)–[#18357](https://github.com/hivecommons/hive/issues/18357) merged by 2026-11-17 | A repository can bind an ingested lifecycle model — from GitHub Actions or Tekton pipelines, issue templates, branch rules, or a written spec — that drives the stage engine and Activity Monitor columns behind `workflow.enabled` (default off); repositories with no binding keep the built-in lifecycle. Signed bundles and the hub marketplace catalogue shipped with it, and the reserved adoption/ratings/benchmarks metadata remains future work without a separate tracker. | [#17620](https://github.com/hivecommons/hive/issues/17620), [design record](design/workflow-models.md) |
+| Workflow models | Implemented on v5 and v6; RFC closed 2026-11-16, follow-ups [#18354](https://github.com/hivecommons/hive/issues/18354)–[#18357](https://github.com/hivecommons/hive/issues/18357) merged by 2026-11-17 | A repository can bind an ingested lifecycle model — from GitHub Actions or Tekton pipelines, issue templates, branch rules, or a written spec — that drives the stage engine and Activity Monitor columns behind `workflow.enabled` (default off); repositories with no binding keep the built-in lifecycle. Signed bundles and the hub marketplace catalogue shipped with it; the marketplace is catalogue-only by design, with curation as the quality signal and no adoption/ratings/benchmarks metadata collected ([#28314](https://github.com/hivecommons/hive/issues/28314)). | [#17620](https://github.com/hivecommons/hive/issues/17620), [design record](design/workflow-models.md) |
 | Retrospective learning | Deterministic foundation delivered 2026-08-08 (#2809); advisor comparison read 2026-12-22, no verdict | The retro lane (`retro.enabled`, default off) reconstructs per-bead records and files deterministic findings. The knowledge-advisor arm comparison — the docs' own gate for further work — was read from the hosted hive where the advisor is enabled in rank mode (50% holdout): 17,297 decisions since 2026-12-12, but 0 of 46 closed work beads joined any arm, so the deliver-vs-holdout comparison is empty. Delivered-and-dormant as a Now item; the memory/learning graduation stays in Later, and reopening it is a new decision once armed closed beads exist. | [Retro lane](retro-lane.md), [#26068](https://github.com/hivecommons/hive/issues/26068) |
 
 ## Detailed decision record and historical evidence

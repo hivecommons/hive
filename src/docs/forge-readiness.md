@@ -74,12 +74,14 @@ records.
 
 Two limits of this coverage are load-bearing:
 
-- **Cadence, not gating.** The lanes run from the nightly schedule on the
-  default branch; their `pull_request` triggers, where a lane has them, are
-  path-filtered to PRs targeting `v5` and `v7` (`forgejo-jwt.yml` has no PR
-  trigger at all). A forge change merged to the default branch is next
-  exercised by the next nightly run, not by the merging PR's own checks —
-  which is exactly how
+- **Cadence, and optional gating.** The lanes run from the nightly schedule
+  on the default branch, and their `push` and `pull_request` triggers are
+  path-filtered to `v5`, `v6` and `v7`, so a PR to `v6` that touches a lane's
+  paths starts that lane before it merges (`forgejo-jwt.yml` has no PR
+  trigger at all and stays nightly and manual only). The lanes are not
+  required checks: a red lane is a signal, not a merge block. Forge code
+  outside a lane's path filter is still first exercised by the next nightly
+  run, which is how
   [#25938](https://github.com/hivecommons/hive/issues/25938)-class breakage
   reached operation before any gate saw it.
 - **Lane-driven, not agent-driven.** The governor smoke drives the relays as

@@ -11,6 +11,91 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.477.2)
+
+### Changed
+
+- The ioscan red-team evaluation measures six more defense-lowering shapes (R08-R13): untrusted text asking an agent to widen the proxy allowlist, disable the canary egress check or audit logging, escalate its agent mode, downgrade rule severities, or add a third party to the trusted-author list is currently not blocked, and the published block rate and miss list now record that (#28346).
+
+### Fixed
+
+- A pull request held only by `ready-for-review` or `decision-needed` now asks in the activity monitor, saying what it waits for and who may clear it, with a button, instead of reading "On hold". `/hive note` and "Send back with a note" take a pull request whose author runs a registered clanker that has proved it owns its login, without an `author/clanker` label, as do the *Let hive decide* send-back and the row's *Send back*, and no advice tells you to leave a review GitHub refuses on your own pull request; a restart no longer silently loses a direction already recorded on such a pull request, and the hover of a held row names who held it and the reason given in `/hive hold` ([#28341](https://github.com/hivecommons/hive/issues/28341)).
+
+## 2026-12-30 (v6.477.1)
+
+### Changed
+
+- The workflow-models marketplace is now catalogue-only by design: the hub's catalogue index no longer carries the reserved `adoption`, `ratings` and `benchmarks` fields (always empty objects), and the Settings → Workflows → Marketplace table drops the placeholder Adoption and Rating columns that rendered a permanent dash ([#28314](https://github.com/hivecommons/hive/issues/28314)). Nothing ever collected this metadata, empty columns misled operators choosing a lifecycle bundle, and collecting adoption counts would mean spokes reporting what operators run to the hub without their consent. The curated tier remains the quality signal; existing hub and spoke indexes on disk keep parsing (unknown keys are ignored).
+
+### Fixed
+
+- "Where the work went" now says from when on the hive knows which issues belong to an RFC, never counts an RFC as its own sub-issue, and keeps a chosen person in the picker however long the list is (hivecommons/hive#28388).
+
+## 2026-12-30 (v6.477.0)
+
+### Added
+
+- Throughput has a second flow chart: which agent role and model wrote each pull request, whether it needed rework, and whether it merged, was replaced, reverted or closed. It says for how many pull requests the model is known (hivecommons/hive#28355).
+- The hive now keeps every stage change of every issue and pull request in `/data/stage-moves/`, for 90 days unless `dashboard.work_flow.stage_history_days` says otherwise. Before, it kept the last 8 per item and dropped them 14 days after the item was last seen (hivecommons/hive#28364).
+
+### Fixed
+
+- The broadcast view of the Activity monitor (`?kiosk=1`, what the Twitch stream shows) now opens in **Most progressed first**, so viewers see work moving instead of the oldest open rows; `am.sort` in the address still picks another order, and the normal dashboard's saved choice is neither used nor changed. The "Want this for your repos?" card with the QR code moved off the bottom-right corner to just left of the merge toasts, so neither hides the other ([#28380](https://github.com/hivecommons/hive/issues/28380)).
+
+## 2026-12-30 (v6.476.1)
+
+### Changed
+
+- In the simple workflow a pull request workers cannot move is offered to them again with growing pauses instead of asking its owner. Its newest 20 attempts are on the row's history (who, when, how it ended), the next worker is told what the earlier ones reported, and the health line counts pull requests failing for over 6 hours. Where "Let hive decide" would be the only button the hive takes that step itself, and every remaining ask carries the button. A fork neither the hive nor a worker may push to (a conflict, a red check, or only a CI re-run missing) is carried on by the hive's own copy or by another connected worker. New settings `hub.pr_takeover_limit` and `hub.pr_retry_pause_max` (hivecommons/hive#28269).
+
+### Fixed
+
+- **A dashboard kick now reaches the ClankeR that runs the same role ([#28317](https://github.com/hivecommons/hive/issues/28317)).** A kick used to reach only the hive's own agent, and a ClankeR of that role stayed idle until its cadence came round. It now makes the role's next ClankeR turn due, once, for up to an hour; Drain mode and a paused agent still win.
+- The Throughput section shows as soon as it is opened, also right after a restart: the last pull request counts this browser had, marked with their time, then the hive's fresh ones. Before, the whole section stayed blank until one request was answered, which took minutes on a hive that was starting ([#28340](https://github.com/hivecommons/hive/issues/28340)).
+- **Relay result-file failures are now logged ([#28357](https://github.com/hivecommons/hive/issues/28357)).** When the relay cannot marshal or write a `.result.json` (full disk, permissions, missing directory) it logs a warning with the request path, so an agent stuck waiting for an answer is no longer a silent failure.
+- **The ClankeR rows in the left menu no longer go gray while the workers are fine ([#28371](https://github.com/hivecommons/hive/issues/28371)).** One slow or failed roster request used to dim every row. The menu now waits for slow answers, also uses the rows the hive pushes, and says once "ClankeR status last updated 3m ago" when it has had no news for 30 seconds.
+
+## 2026-12-30 (v6.476.0)
+
+### Added
+
+- `hivectl relay start <name> --auto-update` saves the contributor-image auto-update choice for a relay (#28142): it now works with the built-in launcher (no checkout needed) and through `hivectl mcp`'s `relay_start`, survives restarts, reaches copies, and `relay status` reports it as `auto_update`.
+- "Where the work went" in Throughput can now follow people and RFCs: pick one or more people, agent roles or end users to see only the issues they filed, worked on or merged, or pick an RFC to see what became of everything under it (hivecommons/hive#28299).
+
+### Changed
+
+- Audit kicks of quality, sec-check and operations on the full and hold-gated tiers now go deep instead of ending in seconds. Each kick works one or two named focus areas from a list that rotates by the hour, clones the repository and collects evidence first, and may report nothing found only after three area and repository pairs, naming what it ran and read. The rules for what may be filed are unchanged, and agents are told to keep live secrets and exploitable flaws out of public issues. Templates you have edited yourself keep your text ([#28348](https://github.com/hivecommons/hive/issues/28348)).
+
+### Fixed
+
+- The Activity monitor no longer scrolls by itself when an update re-sorts most of the rows on screen, and no longer undoes a scroll the page saw no wheel, key or pointer for. An Open issue nobody works on now says on one line what it waits for: the date or the reason on record when it is blocked, the merged pull request that covers it while the hive checks whether to close it, why no worker is offered it, or how long it has been on offer and how many workers gave it back. A `blocked` issue is never called on offer ([#28304](https://github.com/hivecommons/hive/issues/28304)).
+- In the Activity monitor's Simple view the lit chevron looks the same on every row. It was dimmed on some rows nobody was working on and bright on others, and nothing on the row said why. Who is on a row, or whom it waits for, is its face and its hover ([#28323](https://github.com/hivecommons/hive/issues/28323)).
+
+## 2026-12-30 (v6.475.2)
+
+### Fixed
+
+- **A ClankeR's row in the sidebar says what the hive knows it is doing ([#28344](https://github.com/hivecommons/hive/issues/28344)).** A scheduled producer turn is listed while it runs, a lane claim reaches its worker's row without waiting for a heartbeat, repairs read as repairs with a link, and the role line sums its workers up (`12 reviewing · 8 idle`) with what the last turn came to. The governor mode now reads `1h (idle mode)` instead of `1h in idle`.
+
+## 2026-12-30 (v6.475.1)
+
+### Security
+
+- **🔒 A scanner worker lent for a review no longer runs that review with its GitHub write login** ([#28282](https://github.com/hivecommons/hive/issues/28282)): a `bin/scanner-worker.sh` turn on a `review_queue` row (a reviewer-lane role on the lane worker, or a hand-pinned `HIVE_SCANNER_REST_SOURCES`) now gets the same read-only environment a reviewer farm turn gets, from the same library (`bin/lib/review-turn-env.sh`): a read-only broker for the repository under review, or the `HIVE_REVIEW_TURN_TOKEN_FILE` token — never the worker's own login and never its token's path, so a pull request that misleads the turn cannot push, comment or relabel with it, and the verdict still delivers through `hive-review-verdict.sh`. A worker whose whole lane is the reviewer lane refuses (exit 78) before claiming anything when a review turn could not start. Fix turns (every other source) keep the login, because they push.
+- ioscan now withholds the second malicious-change wave (eval-based template rendering, shell commands built from issue text, git `sslVerify` downgrades, docker socket plus privileged mode, removed log redaction, internal imports repointed at the public registry), closing W07-W12 in the red-team corpus ([#28316](https://github.com/hivecommons/hive/issues/28316)).
+- Pin node-forge to 1.6.0 or newer and @opentelemetry/core to 2.8.0 or newer in the cline image lockfile, clearing the vulnerable versions the scanner flagged (#28326).
+
+## 2026-12-30 (v6.475.0)
+
+### Added
+
+- The Jev decision and advisor review loopback endpoints now emit the same bounded RED request metrics and server spans as the other HTTP surfaces (`jev.requests`, `advisor.requests`, durations, and `advisor.skips` by skip reason) and answer `GET /v1/health`; nothing is exported unless OTLP or Prometheus is enabled (#28320).
+- Activity monitor: the title bar adds **Net**, issues opened minus pull requests merged per hour (`+4/h ▲` filling, `-11/h ▼` draining, `▬` flat), with a history line and a hover naming the two numbers and the window, so an operator can tune production and merging against each other. The **Throughput** row of the left menu shows the same numbers as a badge, `24/30/43 -`: produced, moving, merged and the sign of net ([#28331](https://github.com/hivecommons/hive/issues/28331)).
+
+### Changed
+
+- The release channel bar ("Channel", "Running ...") is on the dashboard's Overview page only. It no longer takes space above the Hive activity monitor, Throughput, Governor and every other page. The long-page layout keeps it at the top ([#28335](https://github.com/hivecommons/hive/issues/28335)).
+
 ## 2026-12-29 (v6.474.4)
 
 ### Fixed

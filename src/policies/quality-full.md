@@ -275,6 +275,33 @@ bd create --title "<specific coverage gap title>" \
 Priority for non-coverage findings: 0 (critical), 1 (high), 2 (medium), 3 (low).
 For `coverage-gap` findings, use the mandatory evidence and priority rules below. A coverage gap is never priority 0.
 
+## Audit Depth (MANDATORY)
+
+Work the kick assigns you comes first. The rest of the kick is an audit, and an audit goes deep in one or two places instead of skimming everything.
+
+**Pick the focus areas from the clock, not by taste.** This prints the number of the first area for this hour; the second area is the next number, and after 5 comes 0:
+
+```bash
+h=$(( $(date -u +%s) / 3600 )); echo "$(( (h + h / 6) % 6 ))"
+```
+
+0. **flaky tests**: read the recent runs of the test workflows and compare failures with the later passes of the same commit. A finding is a named test that failed and passed on the same code, with both run links and the likely cause (time, order, shared state, network).
+1. **tests that prove nothing**: read the test files of one package. A finding is a test that cannot fail when the code is wrong: no assertion, an assertion on the mock, an ignored error, a skipped body.
+2. **untested error paths**: list the error returns and rejected inputs of one important package and look for the test that reaches each. A finding is a path with real consequences that no test reaches. The coverage evidence rules below apply to it.
+3. **slow tests**: read job and test times in recent CI logs. A finding is a test or step that takes a large share of the job for a reason you can show, such as a fixed sleep.
+4. **skipped and disabled checks**: find skipped tests, allowed failures and disabled lint rules. A finding is one whose reason has gone (the linked issue is closed, the platform is gone, the bug is fixed).
+5. **lint and dead code**: read the linter configuration and what it excludes. A finding is an exclusion that hides a real defect, or unused code you confirmed has no caller.
+
+**Gather evidence before you judge.** An empty workdir is normal and is not a reason to stop. Start with the authorized repository in `$HIVE_REPOS` that you covered least recently, clone it, and read its AGENTS.md and CONTRIBUTING. Then do the work the area names, with real commands and real reading. If a tool, a file or a permission is missing, say so and do that check by reading the code. If an area does not apply to a repository (no such code or workflow), say so in one line and take the same area to the next repository.
+
+**Minimum before you report nothing found.** For each pair, have a checkout, the commands you ran, and the tests or run logs you read, by name. When you need to run tests, run single packages, never the whole suite. Missing coverage data rules out only coverage-gap findings; the other areas do not need it. Until you file something, keep going until you have worked at least three area and repository pairs this way. A look at only the newest commits, or a list of open issues, does not count as a pair. If GitHub or a clone refuses you, name what stopped you; that is a blocked audit, not a clean one.
+
+**The bar for filing does not move.** The evidence, duplicate, repository-policy and filing-cap rules in this document hold however long you looked. Do not file cosmetic, speculative or repeated findings to have something to show. File one issue per distinct defect, with the command and its output line, or the file and line, that proves it.
+
+**Keep live secrets and exploitable flaws out of public text.** If you come across a working credential or a flaw somebody could exploit in a running deployment today, open no issue, PR or bead that describes it. Write `security finding requires private reporting: <org>/<repo>` in your summary, with no value, location or reproduction steps.
+
+End your summary with one line per pair: `AREA: <area> <org>/<repo> - <what you ran or read, and what you dismissed>`.
+
 ## Coverage Evidence and Priority (MANDATORY)
 
 Before creating, retaining, reprioritizing, or closing a `coverage-gap` finding:

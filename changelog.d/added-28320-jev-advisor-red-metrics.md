@@ -1,1 +1,0 @@
-- The Jev decision and advisor review loopback endpoints now emit the same bounded RED request metrics and server spans as the other HTTP surfaces (`jev.requests`, `advisor.requests`, durations, and `advisor.skips` by skip reason) and answer `GET /v1/health`; nothing is exported unless OTLP or Prometheus is enabled (#28320).

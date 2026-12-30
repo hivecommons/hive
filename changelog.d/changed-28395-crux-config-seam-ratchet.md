@@ -1,0 +1,1 @@
+- Added a ratchet that fails new direct imports of `crux/config` in the root module and a completeness test that fails when `crux/config` exports a symbol `pkg/config` does not alias; `pkg/turn/llmrouter` now reaches the config types through `pkg/config` (#28395).

@@ -228,16 +228,61 @@
         let url = `/api/pr-throughput?hours=${encodeURIComponent(hours)}&role=${encodeURIComponent(role)}`;
         if (repo) url += `&repo=${encodeURIComponent(repo)}`;
         const r = await fetch(url);
-        if (!r.ok) return false; // no answer: js/one-section.js keeps saying Loading
+        if (!r.ok) { prtSayCounts(PRT_RETRY_TEXT); return false; } // no answer: js/one-section.js keeps saying Loading
         const dto = await r.json();
-        if (hours !== prtHours || repo !== prtRepo || role !== prtRole) return; // a newer selection is in flight
+        if (hours !== prtHours || repo !== prtRepo || role !== prtRole) return false; // a newer selection is in flight
         // A hive that is still starting has counted nothing, or part: the
         // cards on screen stay (refresh.js dashboardWarmupHoldPoll).
         if (typeof dashboardWarmupHoldPoll === 'function' && dashboardWarmupHoldPoll('pr-throughput:' + hours + ':' + repo + ':' + role, prtAnswerSize(dto))) return false;
         prtLast = dto;
         renderPRThroughput(dto);
-      } catch (e) { return false; /* transient — leave last render in place */ }
+        prtKeep(dto, hours, repo, role);
+      } catch (e) { prtSayCounts(PRT_RETRY_TEXT); return false; /* transient — leave last render in place */ }
     }
+
+    // The section shows as soon as the page is up, not when its first answer
+    // is in: after a restart that took minutes, and everything else in it
+    // waited too (hivecommons/hive#28340). The counts are the last ones this
+    // browser had, with their time, until the hive answers; without any, a
+    // line says what is being read. Each other card has its own state.
+    const PRT_KEPT_STORAGE_KEY = 'hive.prThroughput.last';
+    // Older than this they say nothing about today.
+    const PRT_KEPT_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+    const PRT_READING_TEXT = 'Reading the pull request counts from the hive\u2019s record\u2026';
+    const PRT_RETRY_TEXT = 'The hive has not sent the pull request counts yet. The page asks again on its own.';
+    // Pure: the kept answer to show for a selection, or null.
+    function prtKeptAnswer(text, now, hours, repo, role) {
+      let kept = null;
+      try { kept = JSON.parse(text || 'null'); } catch { return null; }
+      const age = kept ? now - Number(kept.at) : NaN;
+      if (!(age >= 0 && age <= PRT_KEPT_MAX_MS) || !kept.dto || typeof kept.dto !== 'object') return null;
+      if (kept.hours !== hours || kept.repo !== repo || kept.role !== role) return null;
+      return Object.assign({}, kept.dto, { kept_at: Number(kept.at) });
+    }
+    function prtKeep(dto, hours, repo, role) {
+      try { localStorage.setItem(PRT_KEPT_STORAGE_KEY, JSON.stringify({ at: Date.now(), hours, repo, role, dto })); } catch { /* full or not allowed: the next load starts with the line */ }
+    }
+    // What stands in the counts' place while there are none.
+    function prtSayCounts(text) {
+      const card = document.getElementById('pr-throughput-card');
+      if (card && !prtLast) setIfChanged(card, `<p class="prt-caption" role="status">${esc(text)}</p>`);
+    }
+    function showPRThroughputAtOnce() {
+      const section = document.getElementById('pr-throughput-section');
+      if (!section || prtLast) return;
+      section.hidden = false;
+      if (typeof syncWorkFlow === 'function') syncWorkFlow();
+      let kept = null;
+      try { kept = prtKeptAnswer(localStorage.getItem(PRT_KEPT_STORAGE_KEY), Date.now(), prtHours, prtRepo, prtRole); } catch { /* not allowed here */ }
+      if (kept) {
+        try { renderPRThroughput(kept); prtLast = kept; } catch (e) { console.error('kept throughput counts', e); }
+        // A starting hive's empty answer must not replace them (refresh.js).
+        if (typeof dashboardWarmupHoldPoll === 'function') dashboardWarmupHoldPoll('pr-throughput:' + prtHours + ':' + prtRepo + ':' + prtRole, prtAnswerSize(kept));
+      }
+      prtSayCounts(PRT_READING_TEXT);
+    }
+    // After the rest of the page's script, whose helpers the cards use.
+    if (typeof queueMicrotask === 'function') queueMicrotask(showPRThroughputAtOnce);
 
     // Pure: what it costs when open pull requests change the same files,
     // measured on the merged ones: the ones that overlapped another open pull

@@ -578,7 +578,11 @@ func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision
 	plan.Ladder, plan.WhyNot = d.Ladder, d.Ladder.WhyNot()
 	plan.MergeableAsIs = delegatedPlanMergeableAsIs(in, d)
 	if plan.Alternatives == nil {
-		plan.Alternatives = delegatedPlanAlternatives(in, d, mergerRole)
+		var authorLabels config.AuthorLabelsConfig
+		if s.deps.Config != nil {
+			authorLabels = s.deps.Config.Governor.Labels.Author
+		}
+		plan.Alternatives = delegatedPlanAlternatives(in, d, mergerRole, authorLabels)
 	}
 	delegatedPlanGateSentinel(plan, in, d)
 	s.delegatedPlanOwnerStep(plan, in, d)
@@ -909,13 +913,13 @@ func delegatedPlanMergeableAsIs(in delegatedecision.Input, d delegatedecision.De
 // delegatedPlanAlternatives are the other buttons: approve and let hive
 // merge (queue-merge, the lead, for a merger), merge now as maintainer,
 // send back, close as superseded.
-func delegatedPlanAlternatives(in delegatedecision.Input, d delegatedecision.Decision, mergerRole bool) []StageTrackerDecisionOption {
+func delegatedPlanAlternatives(in delegatedecision.Input, d delegatedecision.Decision, mergerRole bool, authorLabels config.AuthorLabelsConfig) []StageTrackerDecisionOption {
 	if in.Kind != delegatedecision.KindPR {
 		return []StageTrackerDecisionOption{
 			decisionOption(decisionActionDirection, "Give direction", true, ""),
 		}
 	}
-	opts := delegatedHumanMergeOptions(in, in.Number, mergerRole)
+	opts := delegatedHumanMergeOptions(in, in.Number, mergerRole, authorLabels)
 	if d.Verdict == delegatedecision.VerdictApprove {
 		// The hive would approve anyway, so "Approve and let hive merge" is
 		// the primary button under another name; merge-now is the one

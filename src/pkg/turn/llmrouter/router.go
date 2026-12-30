@@ -37,9 +37,9 @@ import (
 	"strings"
 	"time"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/inference"
 	"github.com/hivecommons/hive/crux/toolapprove"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/turn"
 )
 
@@ -80,7 +80,7 @@ type Provider struct {
 
 // FromGateway builds a Provider from a configured Hive Model Gateway. model
 // overrides the gateway's DefaultModel; one of them must be set.
-func FromGateway(gw cruxconfig.GatewayConfig, model string, dailyCap int) (Provider, error) {
+func FromGateway(gw config.GatewayConfig, model string, dailyCap int) (Provider, error) {
 	if strings.TrimSpace(model) == "" {
 		model = gw.DefaultModel
 	}
@@ -383,7 +383,7 @@ func (r *Router) report(a Attempt) Attempt {
 // and the cooldown to apply on failure.
 func (r *Router) try(ctx context.Context, p Provider, key string, extra map[string]string, body []byte, names toolNames) (turn.LLMResponse, Attempt, time.Duration) {
 	a := Attempt{Provider: p.Name}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cruxconfig.LiteLLMChatCompletionsURL(p.BaseURL), bytes.NewReader(withModel(body, p.Model, p.MaxTokens)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, config.LiteLLMChatCompletionsURL(p.BaseURL), bytes.NewReader(withModel(body, p.Model, p.MaxTokens)))
 	if err != nil {
 		a.Outcome, a.Detail = OutcomeRejected, err.Error()
 		return turn.LLMResponse{}, a, 0

@@ -395,6 +395,9 @@ type IssueUnparkSweepResult struct {
 	// completed (hivecommons/dibs#459); Decision carries the note after the
 	// command, if any.
 	Closed []IssueUnparkEvent
+	// Held lists the items a `/hive hold` comment put on hold; Decision is the
+	// reason given with it.
+	Held []IssueUnparkEvent
 	// ModelReplies lists the bound workflow model's reply verbs answered on
 	// items off the parked-issue path — PRs and issues that are not parked
 	// (hivecommons/hive#18357). Parked issues report theirs in Unparked.

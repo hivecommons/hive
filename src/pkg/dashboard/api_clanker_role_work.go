@@ -480,6 +480,8 @@ type clankerRoleClaimRequest struct {
 	// them.
 	IssuesFiled    int `json:"issues_filed,omitempty"`
 	IssuesVerified int `json:"issues_verified,omitempty"`
+	// Issues names the filed issues, as owner/repo#number, for the roster.
+	Issues []string `json:"issues,omitempty"`
 }
 
 // clankerLaneClaimStore is the per-server in-memory claim registry. One item
@@ -3341,6 +3343,9 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			// Booked outside the exclusion lock: it reads the tracker.
 			unlockFixers()
 			s.simpleLaneClaimed(r.Context(), canonicalRepo, req.Number, time.Now())
+			if !s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
+				s.openFixAttempt(canonicalRepo, req.Number, s.lanePRHead(r.Context(), canonicalRepo, req.Number), username, req.Model, time.Now())
+			}
 		}
 	}
 	if status == "claimed" && lane.Kind == clankerLaneIssues {
@@ -3509,6 +3514,7 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		// The release ends the turn the claim started
 		// (clanker_cadence_lane.go): the outcome becomes the turn's status
 		// and the worker's issue counts are recorded on it.
+		s.noteLaneTurnIssues(role, req.Issues)
 		s.finishCadenceTurnOnRelease(role, req.Outcome, req.IssuesFiled, req.IssuesVerified, time.Now().UTC())
 	}
 	extra := map[string]any{

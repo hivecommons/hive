@@ -1,10 +1,9 @@
     /* ---- Is somebody on it? ------------------------------------------------
        Asked of the lit "Claimed", "PR in progress" and "Review" chevrons, and
        answered by the server's `work` field (stage_tracker_work.go) and its
-       `review` (who is reviewing). In the Simple row the answer on PR in
-       progress and Review is the chevron itself: a solid fill and the face of
-       whoever is on it, or a dimmed fill and the word "waiting"
-       (stageTrackerSimpleLabel); Claimed is solid with its holder's face. The
+       `review` (who is reviewing). In the Simple row the answer is the face of
+       whoever is on it, or is waited for, and the hover; the chevron itself
+       looks the same either way (hivecommons/hive#28323). The
        Detailed strip carries one small still mark instead: a filled dot while
        somebody is on it, pause bars when nobody is. Who, or why nobody, is
        the hover. */
@@ -19,12 +18,16 @@
     function stageTrackerParkedLine(item) {
       const word = stageTrackerParkedWord(item);
       if (word !== 'hold') return word ? String(item.simple.why || '') : '';
-      const h = item.hold || {};
+      // Who held it: the hold record, else the newest "Put on hold" of the row's
+      // history, which also has the reason given with it.
+      const put = (Array.isArray(item.action_history) ? item.action_history : []).filter(e => e && e.action === 'Put on hold' && !e.on).pop() || {};
+      const h = item.hold || { by: put.by, since: put.at, reason: put.note };
+      const why = String(h.reason || '').trim();
       const since = Date.parse(h.since || '');
       const day = !since ? '' : typeof formatDashboardDate === 'function'
         ? formatDashboardDate(since, { day: 'numeric', month: 'short', year: 'numeric' }) : new Date(since).toISOString().slice(0, 10);
       if (!h.by && !day) return 'On hold: a person parked this; the hive leaves it alone.';
-      return 'On hold' + (day ? ' since ' + day : '') + (h.by ? ' by ' + (h.by === 'hive' ? 'the hive' : String(h.by).replace(/^@/, '')) : '') + '.';
+      return 'On hold' + (day ? ' since ' + day : '') + (h.by ? ' by ' + (h.by === 'hive' ? 'the hive' : String(h.by).replace(/^@/, '')) : '') + (why ? ': ' + why.replace(/\.$/, '') : '') + '.';
     }
     // ---- who holds a Claimed row, and for how long ----
     // What holds an item, in words, by the server's work.via / simple.actor.kind
@@ -120,11 +123,11 @@
         : stageTrackerIcon(kind, 'ham-ico', label);
       return `<span class="ham-claim-who" data-claim-kind="${esc(String(kind || ''))}">${face}${kind !== 'hive' ? stageTrackerIcon(kind, 'ham-ico ham-claim-bot', '') : ''}</span>`;
     }
-    // ---- working or waiting, said by the chevron itself (Simple row) ----
+    // ---- working or waiting: the Simple row's read-aloud, and its "PR waiting" word ----
     const STAGE_TRACKER_WORK_WORKING = 'working';
     const STAGE_TRACKER_WORK_WAITING = 'waiting';
     // Nobody is named on it, and it is not idle either: its checks or a review
-    // are running, or it was just pushed (work.moving). It is not dimmed.
+    // are running, or it was just pushed (work.moving).
     const STAGE_TRACKER_WORK_MOVING = 'moving';
     // Pure: the server's answer for this chevron, or null without the field (an
     // older server) or on a row on hold or blocked.
@@ -133,7 +136,7 @@
       return !w || stageTrackerParkedWord(item) ? null : w;
     }
     // Pure: 'working', 'moving', 'waiting', or '' when there is no answer. A
-    // finished review waits for no reviewer, so its chevron is never dimmed.
+    // finished review waits for no reviewer, so it takes no state.
     function stageTrackerWorkState(item, review) {
       const w = stageTrackerWorkAnswer(item, review);
       return !w || (review && !w.active && w.finished) ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : w.moving ? STAGE_TRACKER_WORK_MOVING : STAGE_TRACKER_WORK_WAITING;
@@ -146,7 +149,7 @@
       if (!who) return '';
       return stageTrackerWhoFaceHtml({ clanker: 'clanker', hive: 'hive' }[w.kind] || 'human', who, String(w.kind || 'person'));
     }
-    // Pure: what a screen reader hears in place of the fill: "Working: …" or
+    // Pure: what a screen reader hears: "Working: …" or
     // "Waiting: …" and the hover's line. '' when there is no answer.
     function stageTrackerWorkSayHtml(item, nowMs, review) {
       const state = stageTrackerWorkState(item, review);

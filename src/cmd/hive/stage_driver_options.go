@@ -76,9 +76,9 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	}
 	// SECURITY (audit F3): the merger tier is re-verified inside the sweep
 	// against the same allowlist the dashboard's queue endpoint uses.
-	opts.MergerAuthorizer = trustedMergerFunc(cfg)
+	opts.MergerAuthorizer = automerge.NewMergerAuthorizer(cfg)
 	opts.HumanChangeRequests = review.DefaultHumanChangeRequests()
-	opts.TrustedAuthorizer = trustedAuthorFunc(cfg)
+	opts.TrustedAuthorizer = automerge.NewTrustedAuthorizer(cfg)
 	opts.TrustedAuthorPolicy = trustedAuthorPolicyFunc(cfg)
 	opts.ContributorLanePolicy = contributorLanePolicyFunc(cfg)
 	opts.ContributorLaneVerdict = contributorLaneVerdictFunc(cfg, logger)

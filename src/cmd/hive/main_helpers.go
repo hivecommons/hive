@@ -72,7 +72,7 @@ func holdGuardOperatorApproval(ctx context.Context, cfg *config.Config, ghClient
 		return "", false
 	}
 	login := strings.TrimSpace(req.Actor)
-	if !trustedMergerFunc(cfg)(login) {
+	if !automerge.NewMergerAuthorizer(cfg)(login) {
 		return "", false
 	}
 	return login, true
@@ -203,7 +203,7 @@ func enforceHoldGuard(
 				if d := ghClient.WritebackAllowed(repo, ghClient.WritebackItemForPR(pr), writeback.KindHoldGateNotice, ""); !d.Allowed {
 					continue
 				}
-				approved, err := ghClient.HoldGuardApproved(ctx, pr.Repo, pr.Number, pr.HeadSHA, rec.ReHoldEventID, trustedMergerFunc(cfg))
+				approved, err := ghClient.HoldGuardApproved(ctx, pr.Repo, pr.Number, pr.HeadSHA, rec.ReHoldEventID, automerge.NewMergerAuthorizer(cfg))
 				if err != nil {
 					logger.Warn("hold guard: approval provenance unavailable", "repo", repo, "pr", pr.Number, "error", err)
 					continue
@@ -279,7 +279,7 @@ func enforceHoldGuard(
 		// A dashboard release is not a general approval: it only resolves
 		// this hold episode, and only for the head the operator selected.
 		if cfg != nil && pr.HeadSHA != "" && strings.EqualFold(rec.ReleasedHead, pr.HeadSHA) &&
-			trustedMergerFunc(cfg)(rec.ReleasedBy) {
+			automerge.NewMergerAuthorizer(cfg)(rec.ReleasedBy) {
 			store.Clear(repo, pr.Number)
 			logger.Info("hold guard: current head released by a trusted merger",
 				"repo", repo, "pr", pr.Number, "head_sha", pr.HeadSHA, "actor", rec.ReleasedBy)
@@ -304,7 +304,7 @@ func enforceHoldGuard(
 		// untrusted approvals, other heads and unreadable reviews never
 		// count and fall through to the lift-provenance check below.
 		if prReads != nil && cfg != nil && pr.HeadSHA != "" {
-			login, ok, err := prReads.HoldGuardHeadApproval(ctx, pr.Repo, pr.Number, pr.HeadSHA, trustedMergerFunc(cfg))
+			login, ok, err := prReads.HoldGuardHeadApproval(ctx, pr.Repo, pr.Number, pr.HeadSHA, automerge.NewMergerAuthorizer(cfg))
 			if err != nil {
 				logger.Warn("hold guard: could not read approvals; treating moved head as drift",
 					"repo", repo, "pr", pr.Number, "error", err)
@@ -331,7 +331,7 @@ func enforceHoldGuard(
 				// A dashboard release is written by the App; the note it
 				// leaves names the person, who counts only while a trusted
 				// merger (#20450).
-				lift = lift.WithTrustedDashboardActor(trustedMergerFunc(cfg))
+				lift = lift.WithTrustedDashboardActor(automerge.NewMergerAuthorizer(cfg))
 			}
 			if err != nil {
 				logger.Warn("hold guard: could not read gate-lift provenance; treating moved head as drift",

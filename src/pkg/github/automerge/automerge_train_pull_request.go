@@ -943,7 +943,7 @@ func (c *Engine) trainPRMemberEligible(ctx context.Context, plan *mergeTrainPlan
 	if c.isForkPR(pr) {
 		return false, trainPRMemberFork, nil
 	}
-	if c.isHeld(labelNames(pr.Labels)) {
+	if c.isHeld(labelNames(pr.Labels)) || c.mergeHoldLabel(labelNames(pr.Labels)) != "" {
 		return false, "held", nil
 	}
 	if pr.GetHead().GetSHA() != m.Head {

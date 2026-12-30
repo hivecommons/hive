@@ -2000,6 +2000,29 @@ it is not (for the scanner, to the lane-only list
 The hub's one-issue and one-fixer rules, not a client-side allowlist, are
 what keep a relay and a worker off the same item, so a widened pool costs a
 relay a pass-over, never double work.
+
+**A worker lent for reviews runs its review turns read-only**
+([#28282](https://github.com/hivecommons/hive/issues/28282)). A lane worker
+whose role's lane is `review_queue` (a reviewer-role agent started on
+`bin/scanner-worker.sh`, or a hand-pinned `HIVE_SCANNER_REST_SOURCES` that
+names the source) takes reviewer-lane rows, and such a turn reads a pull
+request whose author controls its text. It gets the same environment a
+reviewer farm turn gets, from the same library
+([What a reviewer turn can do on GitHub](#what-a-reviewer-turn-can-do-on-github)):
+the operator's read-only token (`HIVE_REVIEW_TURN_TOKEN_FILE`), or a
+read-only broker the worker runs for the length of the turn — never the
+worker's own GitHub login and never its token's path, so a pull request that
+misleads the turn cannot push, comment or label with it. The turn is given
+the reviewer's prompt, not the worker's fix prompt: it reads the reviewer
+policy (`reviewer-queue.md` from the policy directory, or `HIVE_SCANNER_REVIEW_POLICY`)
+and delivers its verdict through `hive-review-verdict.sh`, which reads the
+read-only token or the broker's key from the environment the turn was given.
+A lent review worker needs what a reviewer farm needs (node and git 2.32 or
+newer, see [Run a reviewer farm](#run-a-reviewer-farm)). Before the first review
+row is claimed, the worker refuses (exit 78) when a review turn could not
+start here, exactly as the farm does at start. Fix turns (every other source)
+keep the login, because they push.
+
 A board row carries its `stage` slug; a `fix_ci`/`fix_review` row with no
 `stage` is the fix queue's own, which the websocket serves and the lane's
 claim admits under the fix queue's own dispatch restrictions, applied to the
@@ -3048,6 +3071,13 @@ the job fires; when the governor moves to a mode that pauses producers, the
 next tick is told so and runs nothing. A tick that is told to wait exits in
 about a second and stages no GitHub credential.
 
+**A manual kick makes the next turn due.** Kicking the agent on the dashboard
+also counts for the ClankeR that runs the same role: its next ask is allowed
+even inside the interval, or in a mode that pauses the role. One kick is one
+turn, and it expires after an hour if nothing asks. A task handed to the role's
+relay does not use it up. Drain mode and an operator's pause of the agent still
+win ([#28317](https://github.com/hivecommons/hive/issues/28317)).
+
 When it is not time:
 
 ```json
@@ -3098,7 +3128,7 @@ starting a turn (a dashboard, an autoscaler), add `peek=true`.
 
 | Answer | What the entry point does |
 | --- | --- |
-| `allowed: true` with a `turn_id` | Runs the turn. Reports `started` before the agent launches and `finished` when the run ends, with the result status and the issues filed, to `POST /api/contribute/role-turn`. |
+| `allowed: true` with a `turn_id` | Runs the turn. Reports `started` before the agent launches and `finished` when the run ends, with the result status, how many issues were filed, and by name the issues and pull requests the turn opened, to `POST /api/contribute/role-turn`; both name the worker and the repository the turn focuses on. |
 | `allowed: false`, `refusal: "governor_cadence"` | Runs nothing, stages no GitHub credential, logs `PRODUCER_RESULT role=<role> status=cadence_wait next=<time> mode=<mode> cadence=<cadence> refusal=governor_cadence` and exits `0`. |
 | `allowed: false`, `refusal: "governor_paused"` (or `governor_cadence_invalid`) | The same, with `status=governor_paused next=none`. |
 | `allowed: false`, `refusal: "turn_claimed"` | A lane worker already holds the role's due turn: runs nothing, logs `PRODUCER_RESULT role=<role> status=turn_claimed` and exits `0`; the next tick asks again once the worker releases the turn (see the cadence lane below). |
@@ -3158,8 +3188,10 @@ HIVE_SCANNER_ROLE=strategist bin/scanner-worker.sh run
   turn item starts the role's turn record (the answer carries its
   `turn_id`) and restarts the cadence clock, exactly as an allowed
   `producer-allowed` answer does; a claim inside the interval is refused
-  with the cadence's own reason. A second worker's claim is answered `held`,
-  by name, and the claim renews and lapses like every lane claim.
+  with the cadence's own reason — unless a dashboard kick is pending for the
+  role, which makes the turn due at once. A second worker's claim is
+  answered `held`, by name, and the claim renews and lapses like every lane
+  claim.
 - **Unpaced roles get the lane's own minimum.** A role the governor's
   cadence paces with nothing — no cadence set, an on-demand hive agent, a
   `continuous` cadence, or a class off `governor.clanker_cadence_classes` —
@@ -3169,13 +3201,16 @@ HIVE_SCANNER_ROLE=strategist bin/scanner-worker.sh run
   turn's start (whichever entry point took the turn): the listing answers
   zero items with `refusal: "cadence_lane_min_interval"` and
   `cadence.next_allowed_at`, and a claim inside the hour is refused with the
-  same sentence. A governor cadence that does pace the role (interval, times
-  or cron) always wins — the floor never holds a turn the operator's own
-  cadence has made due, so set a cadence to pace a role differently.
+  same sentence — here too a pending dashboard kick is the exception, and
+  the turn is due at once. A governor cadence that does pace the role
+  (interval, times or cron) always wins — the floor never holds a turn the
+  operator's own cadence has made due, so set a cadence to pace a role
+  differently.
 - **The release ends the turn**: the outcome becomes the turn's status and
-  the optional `issues_filed` / `issues_verified` the release carries are
-  recorded on the turn record, so the roster's cadence block shows the last
-  turn with its issue counts.
+  the optional `issues_filed` / `issues_verified` counts and `issues` (the
+  filed issues by name, as `owner/repo#number`) the release carries are
+  recorded on the turn record, so the roster shows the last turn with its
+  issue counts and links the issues.
 - **Presence**: the lane worker announces the turn with kind `turn`, so a
   producer running turns shows on the roster the way a scanner or CI worker
   does.

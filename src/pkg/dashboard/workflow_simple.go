@@ -86,8 +86,21 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		finishDraft = true
 	}
 	if s.rerunRefusedOnHead(it) {
-		// No turn of a worker's makes this head green: only a re-run does.
-		return authorOwnedLaneVerdict{withheldReason: withheldReasonRerunRefused, detail: rerunRefusedStep}
+		_, on := s.prTakeoverLimit()
+		switch {
+		case !on:
+			// No turn of a worker's makes this head green: only a re-run does.
+			return authorOwnedLaneVerdict{withheldReason: withheldReasonRerunRefused, detail: rerunRefusedStep}
+		case it.FromFork && stageTrackerAuthorOnline(it):
+			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldFreshRun}
+		case it.FromFork:
+			if how, at := s.simpleTakeoverComing(it, claims); how != takeoverNone {
+				return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: rerunRefusedStep, takeover: how, retryAt: at}
+			}
+			return authorOwnedLaneVerdict{withheldReason: withheldReasonRerunRefused, detail: rerunRefusedStep}
+		}
+		// A branch of the repository: a worker's new commit runs CI again, and
+		// its title says that is all there is to do (takeoverTitle).
 	}
 	parkedFix := s.simpleParkedFix(it)
 	if simpleParked(it) && parkedFix == "" {
@@ -97,7 +110,8 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 	if !needsFix && !inRework && !finishDraft {
 		return skip
 	}
-	if it.OnHold || slices.Contains(it.Modifiers, modHold) {
+	if (it.OnHold || slices.Contains(it.Modifiers, modHold)) && (it.Hold != nil || !stageTrackerLevelGateOnly(it.Labels, it.hiveID)) {
+		// ready-for-review alone stops the merge, not the work a review asks for.
 		return authorOwnedLaneVerdict{withheldReason: contributorAdmissionReasonHeld, detail: simpleHeldHold}
 	}
 	// A live holder is on the same job the row would be offered for.
@@ -166,10 +180,18 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		if offer, open := s.baseMergeOffered(claims, it.Repo, it.Number, it.Head); open {
 			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: offer.detail(), baseMerge: offer.detail()}
 		}
-		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix}
+		how, at := s.simpleTakeoverComing(it, claims)
+		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix, takeover: how, retryAt: at}
+	}
+	if at := s.redPushRetryAt(it); !finishDraft && simpleLaneNow(claims).Before(at) {
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldRetry, takeover: takeoverPaused, retryAt: at}
 	}
 	if finishDraft && s.simpleOwnDraftSpent(it) {
-		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: simpleUnmovedFinding("push or a close")}
+		v := authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: simpleUnmovedFinding("push or a close")}
+		if _, on := s.prTakeoverLimit(); on {
+			v.takeover, v.retryAt = takeoverPaused, s.simpleOwnDraftRetryAt(it) // simpleOwnDraftSpent ends with the pause
+		}
+		return v
 	}
 	return authorOwnedLaneVerdict{admitted: true, parkedFix: parkedFix, finishDraft: finishDraft}
 }
@@ -446,6 +468,11 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		// (hivecommons/hive#28151).
 		if s.simpleWorkflowsFinding(it) == "" && s.simpleActBeforeAsking(ctx, it, rec, standing, store, now) {
 			return true
+		}
+		// Nor does it ask while another worker, or the hive itself, may still
+		// take the pull request over (simple_takeover.go).
+		if v.takeover != takeoverNone {
+			return s.simpleTakeOver(ctx, it, rec, v.takeover, store, now)
 		}
 		if !s.parkUnmoved(ctx, it, v.detail) {
 			return false
