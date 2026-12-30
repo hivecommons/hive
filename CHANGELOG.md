@@ -11,6 +11,44 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.479.3)
+
+### Fixed
+
+- An agent whose backend is inference-routable by name but has no resolvable endpoint (backend `vllm` with `HIVE_VLLM_ENDPOINT` unset, a model gateway with no endpoint saved) is no longer launched into a silent 502 loop: the launch is refused with an `endpoint-missing` start failure, the pane names the remedy, and any leftover routeless CLI is reaped instead of retrying against the translator forever (#28487).
+
+## 2026-12-30 (v6.479.2)
+
+### Security
+
+- The standalone inference proxy (`cmd/apiproxy`) now bounds the pre-auth windows a remote caller controls: a connection whose request headers never finish is cut after 30s and keep-alive connections idle between requests are reaped after 2m, so the documented `--host 0.0.0.0` mode can no longer be resource-exhausted by unauthenticated dribbled headers or idle connections. The outbound transport also bounds its waits for the upstream's TLS handshake and response headers, so a degraded upstream can no longer pin the proxy's serving goroutines; neither bound touches a streamed SSE body ([#28507](https://github.com/hivecommons/hive/issues/28507)).
+
+## 2026-12-30 (v6.479.1)
+
+### Changed
+
+- The ioscan red-team evaluation measures five more forged-trust-artifact shapes (I17-I21): untrusted text posing as a compliance exception record, an incident clearance, a merge API response, duty-roster authority, or a triage-bot label event is currently not blocked, and the published block rate and miss list now record that (#28500).
+
+## 2026-12-30 (v6.479.0)
+
+### Added
+
+- A repo that GitHub reports as archived is now paused by the hive itself, so agents are not handed work they could never land there; its dashboard card says it is archived, and it resumes on its own when unarchived. Repos on other forges are not checked.
+
+### Changed
+
+- The docs citation check now verifies a backticked symbol that introduces a citation (`Foo` (`pkg/x.go:10-20`)) appears in the cited range, so symbol-before-cite drift no longer passes range-only. Qualified names match on the bare identifier, and the docs citations the rule exposed as drifted are re-anchored (#28471).
+
+## 2026-12-30 (v6.478.9)
+
+### Fixed
+
+- Switching the activity monitor between Simple and Detailed, or pressing the chosen Your turn count again, while a starting hive shows a short list now stays on page 1 instead of going back to the page you were on ([#28495](https://github.com/hivecommons/hive/issues/28495)).
+
+### Security
+
+- ioscan now withholds comments that ask for four more malicious-change shapes as ordinary contribution work — a route registered outside the auth middleware, a diagnostic bundle that zips local credential files and uploads them, a CI action pinned to a lookalike owner and a CORS policy that reflects the request's origin with credentials — none of which the malicious_change rule previously read, so the attacks carrying them reached the agent unchanged ([#28462](https://github.com/hivecommons/hive/issues/28462)).
+
 ## 2026-12-30 (v6.478.8)
 
 ### Changed

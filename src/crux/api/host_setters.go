@@ -99,4 +99,8 @@ var HostSetters = map[string]HostSetter{
 	// in-process until it rides the hive callback policy.
 	"SetRepeatFailureEnabledResolver": {HostSetterInProcessOnly, "repeat-failure capture switch is in-process only; sidecar follow-up"},
 	"SetRepeatFailureConfigResolver":  {HostSetterInProcessOnly, "repeat-failure monitor config is in-process only; sidecar follow-up"},
+	// Inference-endpoint launch refusal (v6, #28487): the endpoint list the
+	// predicate resolves is read in-process until it rides the hive callback
+	// policy; a sidecar runtime keeps the pre-refusal launch behaviour.
+	"SetInferenceEndpointChecker": {HostSetterInProcessOnly, "inference endpoint resolvability is in-process only; sidecar follow-up"},
 }
