@@ -129,7 +129,7 @@ run() {
 }
 
 arg() { grep -E "^ARG $2=" "$TMP/$1" | cut -d= -f2-; }
-hive_sh_pin() { grep -E "^$2=" "$TMP/hive.sh" | cut -d= -f2- | tr -d '"'; }
+hive_sh_pin() { grep -E "^$1=" "$TMP/hive.sh" | cut -d= -f2- | tr -d '"'; }
 
 echo "-- list / current --"
 make_fixtures
