@@ -107143,7 +107143,16 @@ function burnAreaChart() {
         });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { if (pre) pre.textContent = ''; showToast(d.error || 'Preview failed', 'error'); return; }
-        if (pre) pre.textContent = d.rendered || '';
+        if (pre) {
+          // The built-in wording splits on whether the PR links an issue
+          // (hivecommons/hive#28580); the preview answers both cases, and
+          // shows one rendering when they do not differ.
+          const linked = d.rendered || '';
+          const unlinked = d.renderedWithoutLinkedIssues || '';
+          pre.textContent = linked === unlinked
+            ? linked
+            : 'When the PR links an issue:\n\n' + linked + '\n\nWhen the PR links no issue:\n\n' + unlinked;
+        }
       } catch (e) {
         if (pre) pre.textContent = '';
         showToast('Preview failed: ' + e.message, 'error');

@@ -455,6 +455,35 @@ func TestFetchPRs_ClankerRequestedParksUntrustedDirectPROnce(t *testing.T) {
 	}
 }
 
+// TestFetchPRs_ClankerRequestedParkNoticeForLinkedIssue is the park twin of
+// the linked-issue close notice (hivecommons/hive#28580): a stranger's PR
+// that fixes an existing issue is parked with the shared-pool wording, not
+// the ask-for-an-issue wording.
+func TestFetchPRs_ClankerRequestedParkNoticeForLinkedIssue(t *testing.T) {
+	pr := strangerPR(15)
+	pr.body = "Fixes #12."
+	h := newClankerPRHarness(t, pr)
+	c, _ := clankerTestClient(t, h, clankerFilter(true))
+
+	if _, held, _, _, _, _, _, err := c.fetchPRs(t.Context(), "r", newClankerRequestedBudget()); err != nil || len(held) != 1 {
+		t.Fatalf("fetchPRs: held=%+v err=%v", held, err)
+	}
+	if got := h.commentCount(15); got != 1 {
+		t.Fatalf("comments = %d, want 1", got)
+	}
+	body := h.comments[15][0].body
+	for _, want := range []string{ClankerRequestedNoticeMarker,
+		"**This PR is for an existing issue (#12), so there is no need to open a new one.**",
+		"parked with the `clanker-requested` label until it is resubmitted through the relay or a maintainer removes the label"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("notice missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "submit the problem or idea as an issue") {
+		t.Errorf("a PR that links an issue must not be asked for one:\n%s", body)
+	}
+}
+
 func TestEnumerateActionable_ClankerRequestedHeld(t *testing.T) {
 	h := newClankerPRHarness(t, strangerPR(8))
 	c, _ := clankerTestClient(t, h, clankerFilter(true))
