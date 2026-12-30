@@ -209,9 +209,14 @@ func TestJudgeUpgradeMarker(t *testing.T) {
 
 func TestResolveCoverageBadgeURL(t *testing.T) {
 	for _, org := range []string{"hivecommons", "kubestellar"} {
-		if got := resolveCoverageBadgeURL("", org); got != "https://gist.githubusercontent.com/clubanderson/b9a9ae8469f1897a22d5a40629bc1e82/raw/coverage-badge.json" {
+		if got := resolveCoverageBadgeURL("", org); got != defaultCoverageBadgeURL {
 			t.Fatalf("default for %s: %q", org, got)
 		}
+	}
+	// The default must be the auto-published quality-badges file, not a
+	// hand-updated mirror that can hold a stale percentage (#28644).
+	if got := defaultCoverageBadgeURL; got != "https://raw.githubusercontent.com/hivecommons/hive/quality-badges/coverage.json" {
+		t.Fatalf("default badge URL drifted from the published quality-badges coverage.json: %q", got)
 	}
 	// An adopter without its own badge shows 0 honestly rather than the
 	// flagship project's number.

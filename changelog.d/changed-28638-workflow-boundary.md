@@ -1,1 +1,0 @@
-- CI refuses a pull request that changes one workflow together with the shared workflow engine or another workflow, or that changes a workflow's pinned behaviour, unless a commit names each workflow it changes with a `Workflow-Change:` trailer. Code owners now cover the golden files that pin each workflow ([#28638](https://github.com/hivecommons/hive/issues/28638)).
