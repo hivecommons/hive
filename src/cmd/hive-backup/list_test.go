@@ -137,6 +137,23 @@ func TestMainListPrintsArchivesNewestFirst(t *testing.T) {
 	}
 }
 
+// Staging objects left by a killed publish must be visible, after the archives
+// and marked so an operator does not mistake one for a recovery point.
+func TestMainListShowsStagingObjectsAfterArchives(t *testing.T) {
+	const archive = "hive-hub-fleet-backup-20260731T000000.000000000Z-ab.tar.gz.enc"
+	const staged = "hive-hub-staging-hive-hub-fleet-backup-20260801T000000.000000000Z-cd.tar.gz.enc"
+	srv := listOCIMock(t, []string{staged, archive})
+
+	code, out := runMainHelper(t, listOCIEnv(t, srv.URL), "list")
+	if code != 0 {
+		t.Fatalf("exit code = %d; want 0\n%s", code, out)
+	}
+	want := archive + "\n" + staged + " (staging: not a published archive)\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("list output missing %q:\n%s", want, out)
+	}
+}
+
 // An empty bucket is a valid (if worrying) answer: list must exit zero and
 // print nothing rather than fabricate an error.
 func TestMainListEmptyBucketExitsZero(t *testing.T) {
