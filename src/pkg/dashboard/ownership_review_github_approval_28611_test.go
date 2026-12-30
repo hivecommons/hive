@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 )
@@ -105,6 +106,48 @@ func TestReviewAnsweredByGitHubApproval28611(t *testing.T) {
 				t.Fatalf("reason = %q", got.Reason)
 			}
 		})
+	}
+}
+
+// hivecommons/hive#28620 review: the answered wait says the hive merges the
+// pull request once its checks, soak and holds are clear, which is false
+// wherever no Hive lane merges. A hand-merge verdict (auto-merge off, a hive
+// below the autonomy level that merges, a breaking change, a human merge)
+// and an author no merge lane admits still ask for the hand merge instead of
+// waiting on a merge that will not happen; where the hive does merge, the
+// wait stands.
+func TestReviewAnsweredHandMergeStillAsks28620(t *testing.T) {
+	const head = "f04c0c9bdeadbeef"
+	pr := withHead12329(hivePR11565("stage/095-pre-merge-soak"), head)
+	pr.Protection = &github.ProtectionFacts{
+		LatestHumanReviewState:       github.ReviewDecisionApproved,
+		LatestHumanReviewBy:          "Danathar",
+		LatestHumanReviewSubmittedAt: ownershipNow11565.Add(-time.Hour),
+		LatestHumanReviewCommit:      head,
+	}
+	env := ownershipEnv11565(6)
+	env.stageApprover = func(github.PullRequest) string { return "Danathar" }
+	env.reviewVerdicts = []review.Aggregate{verdict12377(pr, head, review.VerdictRequiresHuman)}
+	decide := func(pr github.PullRequest, verdict *github.MergeVerdict) Ownership {
+		return decidePROwnershipGated(pr, verdict, false, config.DashboardIssueBandsConfig{}, env)
+	}
+
+	if got := decide(pr, nil); got.YourTurn || !got.WaitingElsewhere || !strings.Contains(got.Reason, "approved this head on GitHub") {
+		t.Fatalf("got %+v, want the answered wait: where the hive merges, the wait stands", got)
+	}
+	handMerge := &github.MergeVerdict{State: github.MergeVerdictOutstanding,
+		Reason: "auto-merge is off for this repo — a person merges it", HandMerge: true}
+	if got := decide(pr, handMerge); !got.YourTurn || got.ReasonCode != OwnershipReasonHandMerge || !strings.Contains(got.Reason, "Hive will not merge this PR") {
+		t.Fatalf("got %+v, want your turn asking for the hand merge a hand-merge verdict names", got)
+	}
+	// An eligible verdict on an author no merge lane admits is a hand merge
+	// too (prNeedsHandMerge), not a wait on the hive.
+	env.mergeLaneTakesAuthor = func(string, string) bool { return false }
+	person := pr
+	person.HiveAgent, person.Author = "", "alice"
+	eligible := &github.MergeVerdict{State: github.MergeVerdictEligible, Reason: "the sweep would merge this now"}
+	if got := decide(person, eligible); !got.YourTurn || got.ReasonCode != OwnershipReasonHandMerge {
+		t.Fatalf("got %+v, want your turn asking for the hand merge an unadmitted author needs", got)
 	}
 }
 
