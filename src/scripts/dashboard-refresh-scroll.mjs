@@ -10,8 +10,11 @@
 // the top, the middle and the very end of the monitor, and to the end of its
 // second page; then the hive refreshes in each way it can, and after every
 // refresh:
-//   - a reader at the top is at the top, one at the end is at the end;
-//   - anywhere else the first row on screen has not moved, or nothing scrolled;
+//   - a reader at the top is at the top;
+//   - anywhere else the rows on screen have not moved: the first one, or, when
+//     the refresh dealt them anew, at least one of them (hivecommons/hive#28759);
+//   - one at the end is still at the end, to within a row or two on screen that
+//     came, left or changed height;
 //   - the page of the list, the window and the left menu are where they were.
 // Runs by itself, and as part of dashboard-mobile-shots.mjs, whose CI job has a
 // browser. Chrome missing is a local SKIP but a canonical CI failure.
@@ -37,6 +40,8 @@ const READER_IDLE_MS = 1700;
 const WHEEL_STEP_PX = 400;
 const WHEEL_FRAME_MS = 16;
 const TOLERANCE_PX = 2;
+const END_DRIFT_PX = 240;
+const WHILE_SCROLLING = 'a refresh while scrolling to the end';
 const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png' };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -153,7 +158,7 @@ const PLACE = `(() => {
 })()`;
 
 // Pure: what moved between two places, [] when the reader was left alone.
-export function movedReader(spot, before, after, changed = new Set()) {
+export function movedReader(spot, before, after, scrolled = false) {
   const wrong = [];
   const near = (a, b) => Math.abs(a - b) <= TOLERANCE_PX;
   if (after.page !== before.page) wrong.push(`page ${before.page} became ${after.page}`);
@@ -161,12 +166,10 @@ export function movedReader(spot, before, after, changed = new Set()) {
   if (!near(after.menu, before.menu)) wrong.push(`the left menu scrolled ${before.menu} to ${after.menu}`);
   if (spot === 'top') {
     if (after.top > TOLERANCE_PX) wrong.push(`the top scrolled away to ${after.top}`);
-  } else if (spot.startsWith('end')) {
-    if (after.end > TOLERANCE_PX) wrong.push(`the end is ${Math.round(after.end)}px further down`);
   } else {
-    const lead = before.rows.find(r => !changed.has(r.key) && after.rows.some(a => a.key === r.key));
-    const now = lead && after.rows.find(a => a.key === lead.key);
-    if (!near(after.top, before.top) && !(now && near(now.top, lead.top))) wrong.push(`the list scrolled ${Math.round(before.top)} to ${Math.round(after.top)} and the first row moved ${now ? Math.round(now.top - lead.top) : 'away'}`);
+    if (spot.startsWith('end') && after.end - before.end > END_DRIFT_PX) wrong.push(`the end is ${Math.round(after.end - before.end)}px further down`);
+    const moved = before.rows.map(r => ({ from: r.top, now: after.rows.find(a => a.key === r.key) })).filter(r => r.now).map(r => r.now.top - r.from);
+    if (!scrolled && before.rows.length && !moved.some(px => near(px, 0)) && (moved.length || !near(after.top, before.top))) wrong.push(`the list scrolled ${Math.round(before.top)} to ${Math.round(after.top)} and the rows on screen moved ${moved.length ? moved.map(Math.round).join(', ') : 'away'}`);
   }
   return wrong;
 }
@@ -202,12 +205,11 @@ async function readSpot(chrome, root, [width, height], spot, report) {
 
     const check = async (what, change, undo) => {
       const before = await page.evaluate(PLACE);
-      board.changed.clear();
       await change();
       await sleep(SETTLE_MS);
       if (undo) { await undo(); await sleep(SETTLE_MS); }
       const after = await page.evaluate(PLACE);
-      const wrong = movedReader(spot, before, after, board.changed);
+      const wrong = movedReader(spot, before, after, what === WHILE_SCROLLING);
       report.push({ name, what, wrong, before: { top: before.top, end: before.end, page: before.page }, after: { top: after.top, end: after.end, page: after.page } });
     };
     const data = fn => () => { fn(); return server.refresh(); };
@@ -229,7 +231,7 @@ async function readSpot(chrome, root, [width, height], spot, report) {
     await check('everything at once', () => { board.add(3); board.remove(5); board.move(8); board.resize(); board.long = !board.long; server.status(25); return server.refresh(); });
     if (spot.startsWith('end')) {
       // The list changes while the reader is still scrolling down it.
-      await check('a refresh while scrolling to the end', async () => {
+      await check(WHILE_SCROLLING, async () => {
         await wheel(Math.round(width * 0.6), 6, -WHEEL_STEP_PX);
         const down = scroll();
         let last;

@@ -274,8 +274,9 @@ There is one box and one bar per section. The section itself is the scroll box (
 
 A background refresh never moves you inside a box ([#28434](https://github.com/hivecommons/hive/issues/28434)).
 At the top you stay at the top, and what is new appears there.
-At the end of the activity monitor's list, on any page, you stay at its end: the rows above change, the last row and the pager stay on screen.
-Anywhere else the first row or card on screen stays where it is, and the box is scrolled by exactly what changed above it, a notice over the box included.
+Anywhere else the first row or card on screen stays where it is, and the box is scrolled by exactly what changed above it, a notice over the box included ([#28759](https://github.com/hivecommons/hive/issues/28759)).
+Near the end of a page of the activity monitor's list, the page keeps the same number of rows below you, so its end and the pager stay too; it can then hold a few rows more or fewer than the page size.
+An update that arrives while you are scrolling, or while a row menu, a text selection or a note is open in the list, is drawn as soon as you are done, or after 30 seconds.
 If the hive answers with a short or empty list, as it can while it starts, your page and place come back with the rows for up to two minutes, unless you scroll, change page or change a filter or the view first.
 Only your own click, key or scroll moves the list.
 
@@ -876,7 +877,7 @@ The terms, in the order they are tried:
 
 The following tiles expose issue/PR splits such as `13 = 5 issues + 8 PRs`, and
 the operator glyphs between cards make the full strip read like `41 TOTAL OPEN
-ISSUES + 17 TOTAL OPEN PRS = 13 ACTIONABLE NOW + 4 YOUR TURN + 6 WAITING ON
+28759S + 17 TOTAL OPEN PRS = 13 ACTIONABLE NOW + 4 YOUR TURN + 6 WAITING ON
 SOMEONE ELSE + 13 HELD + 2 BLOCKED + 22 OUTSIDE`. The Your turn, Waiting on
 someone else and Outside terms carry a ⓘ breakdown in `/api/status` as
 `actionableNow.equation.terms[].breakdown[]`; `actionableNow.outside.breakdown[]`

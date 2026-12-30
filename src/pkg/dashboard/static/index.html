@@ -32889,10 +32889,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let total = 0;
       for (const g of groups || []) { total += g.count; flat.push({ group: g }); if (!g.collapsed) for (const it of g.rows) flat.push({ group: g, item: it }); }
       const entries = flat.filter(e => e.item);
-      const at = weightOf ? stageTrackerUnitPages(entries.map(e => weightOf(e.item)), f.size) : entries.map((e, i) => ({ page: Math.floor(i / f.size) + 1, from: i + 1, to: i + 1 }));
+      let at = weightOf ? stageTrackerUnitPages(entries.map(e => weightOf(e.item)), f.size) : entries.map((e, i) => ({ page: Math.floor(i / f.size) + 1, from: i + 1, to: i + 1 }));
       const shown = at.length ? at[at.length - 1].to : 0;
+      const page = Math.min(f.page, at.length ? at[at.length - 1].page : 1);
+      if (typeof hamPageHold === 'function') at = hamPageHold(at, entries.map(e => stageTrackerItemKey(e.item)), page);
       const pages = at.length ? at[at.length - 1].page : 1;
-      const page = Math.min(f.page, pages);
       const rows = [];
       let n = 0, lastHeader = null;
       for (const e of flat) {
@@ -35370,11 +35371,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // below it are laid out around it.
       for (const k of diff.removed) {
         if (k === STAGE_TRACKER_HEADER_KEY || regrouped(k, subsOf(old[k]), nowDrawn)) { old[k].remove(); }
-        else stageTrackerRowExit(old[k], animate, reduced);
+        else stageTrackerRowExit(old[k], animate && (typeof hamRowOnScreen !== 'function' || hamRowOnScreen(old[k])), reduced);
         out.exited++;
       }
       const back = {};
       for (const k of diff.added) back[k] = true;
+      const entered = [];
       let idx = 0;
       const place = node => {
         while (el.children[idx] && el.children[idx] !== node && el.children[idx].classList.contains('ham-leaving')) idx++;
@@ -35393,9 +35395,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (prev && !moved && stageTrackerRowAnimating(prev)) { place(prev); out.deferred++; continue; }
         const node = stageTrackerRowNode(r.key, r.html);
         if (prev) { el.replaceChild(node, prev); out.replaced++; }
-        else { out.entered++; if (animate && r.key !== STAGE_TRACKER_HEADER_KEY && !regrouped(r.key, r.subs || [], wasDrawn)) stageTrackerRowEnter(node, opts); }
+        else { out.entered++; if (animate && r.key !== STAGE_TRACKER_HEADER_KEY && !regrouped(r.key, r.subs || [], wasDrawn)) entered.push(node); }
         place(node);
       }
+      entered.filter(n => typeof hamRowAmongShown !== 'function' || hamRowAmongShown(n)).forEach(n => stageTrackerRowEnter(n, opts));
       return out;
     }
     // A maintainer typing a note in this row: the refresh keeps the node
@@ -36261,6 +36264,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerPage(rows, f, weightOf) {
       f = stageTrackerNormalizeFilter(f);
       if (weightOf) return stageTrackerUnitPage(rows || [], f, weightOf);
+      if (typeof _hamPageHold !== 'undefined' && _hamPageHold) return stageTrackerUnitPage(rows || [], f, () => 1);
       const total = (rows || []).length;
       const pages = Math.max(1, Math.ceil(total / f.size));
       const page = Math.min(f.page, pages);
@@ -37134,10 +37138,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // Pure: stageTrackerPage over entries that stand for weightOf(entry) rows.
     function stageTrackerUnitPage(rows, f, weightOf) {
-      const at = stageTrackerUnitPages(rows.map(weightOf), f.size);
+      let at = stageTrackerUnitPages(rows.map(weightOf), f.size);
+      const page = Math.min(f.page, at.length ? at[at.length - 1].page : 1);
+      if (typeof hamPageHold === 'function') at = hamPageHold(at, rows.map(stageTrackerItemKey), page);
       const last = at[at.length - 1];
       const pages = last ? last.page : 1;
-      const page = Math.min(f.page, pages);
       const here = at.filter(p => p.page === page);
       return { rows: rows.filter((r, i) => at[i].page === page), page, pages, from: here.length ? here[0].from : 0, to: here.length ? here[here.length - 1].to : 0, total: last ? last.to : 0, size: f.size };
     }
@@ -38967,6 +38972,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     function renderStageTracker(data, countRefresh = false) {
+      if (typeof hamUpdateWaits === 'function') {
+        const readers = _stageTrackerViewSig !== stageTrackerViewSignature(stageTrackerNormalizeFilter(_stageTrackerFilter), _stageTrackerGroup);
+        if (hamUpdateWaits(data, countRefresh, readers)) return;
+        data = hamUpdateTake(data, readers);
+      }
+      const updateMark = typeof hamUpdateBegin === 'function' ? hamUpdateBegin() : null;
       if (data && typeof data === 'object') { _stageTracker = data; stageTrackerReconcileMerges(data); stageTrackerNoteOpened(data); stageTrackerNoteMoves(data); }
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       // Row-action feedback rides the payload: a result toast leaves and a
@@ -39075,6 +39086,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // like the repo grouping, one header per person.
       const byPerson = _stageTrackerGroup === 'contributor' && typeof stageTrackerPersonGroups === 'function';
       const grouping = (_stageTrackerGroup === 'repo' || byPerson) && !tv;
+      const holding = !tv && typeof hamPageBegin === 'function', pageList = holding ? stageTrackerPageList(f) : '';
+      if (holding) hamPageBegin(pageList, f.page);
       const page = tv
         ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap(), weightOf)
         : grouping
@@ -39084,6 +39097,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerPageKeep === 'function') stageTrackerPageKeep(clamped ? f : null, nowMs);
       if (clamped) f.page = page.page;
       const pagedByData = f.page !== pageWas;
+      if (holding) hamPageDrawn(pageList, page.page, page.page === page.pages, page.rows.map(e => grouping ? e.item : e).filter(Boolean).map(stageTrackerItemKey));
       // Rows bound to a workflow model wear its columns (tracker-workflows.js),
       // so the header over them must be that model's too (hivecommons/hive#18002:
       // hive-default names over cncf-techdocs chevrons). Ungrouped, the
@@ -39202,6 +39216,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const headHtml = simple ? stageTrackerSimpleHeaderHtml() : typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
       const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => drawRow(it, stages, ctx));
       const rec = stageTrackerReconcile(el, rows, rowOpts);
+      if (updateMark) hamUpdateEnd(updateMark);
       if (rec.deferred) stageTrackerScheduleSettle();
       // Selection is keyed on the row, never baked into its HTML, so a kept
       // node stays selected across the refresh and a departed row leaves it.
@@ -84160,8 +84175,8 @@ function burnAreaChart() {
     //     menu closes on any window scroll.
     //
     // This keeps ONE owner of the scroll position while a tracker row is on
-    // screen. It remembers where a short list of rows sits (the row under
-    // the pointer or the open menu, else the first row shown whole; then the
+    // screen. It remembers where a short list of rows sits (the row pressed
+    // or with the open menu, else the first row shown whole; then the
     // rows below it, then the ones above), and after anything changes it
     // puts the first of them that still exists back at the same viewport
     // offset. Positions are compared net of the viewer's own scrolling, so
@@ -84171,8 +84186,8 @@ function burnAreaChart() {
     // (overflow-anchor: none) so the two never double-count.
     //
     // Only the row with its open menu is HELD — followed wherever a refresh
-    // puts it, so the menu stays on its row. A row the viewer pressed,
-    // focused or left the pointer on is preferred but never held: the
+    // puts it, so the menu stays on its row. A row the viewer pressed is
+    // preferred but never held: the
     // refresh that answers their own row action re-sorts that row (a decided
     // row moves to another stage column, a held one to another attention
     // tier), and chasing it dragged the page thousands of pixels away from
@@ -84207,7 +84222,7 @@ function burnAreaChart() {
     function hamViewPinLose(pin) {
       // The first one lost is the reader's place; what is on screen since then
       // is only where the short list left them.
-      if (!_hamViewPinLost) _hamViewPinLost = Object.assign({}, pin, { at: typeof performance !== 'undefined' ? performance.now() : Date.now() });
+      if (!_hamViewPinLost) _hamViewPinLost = Object.assign({}, pin, { hold: _hamPageUsed, at: typeof performance !== 'undefined' ? performance.now() : Date.now() });
     }
     // True when fewer than half of the rows the pin saw on screen are drawn.
     // There is no place to hold then: following the one or two that are left
@@ -84272,6 +84287,8 @@ function burnAreaChart() {
     // Rows whose positions changed by the same amount, to within this many
     // pixels, moved together (layout rounds each row to a fraction of one).
     const HAM_VIEW_PIN_TOGETHER_PX = 2;
+    // About a row: holding one that moved no further than this throws nobody.
+    const HAM_VIEW_PIN_NEAR_PX = 120;
     function hamViewPinDelta(cands, topOf, scrolled, view) {
       const live = [];
       for (const c of (cands || [])) {
@@ -84333,12 +84350,19 @@ function burnAreaChart() {
         // None of them was on screen: there is no row to take over.
         if (still.length && still.length >= held.length) hit = still[0];
         // Fewer than half of the rows that were on screen moved together: the
-        // update dealt the list anew, and there is no place to keep. Following
-        // the few scrolled a reader at the end of the list back up (measured:
-        // 3713 to 3478 when nine rows progressed in one update).
+        // update dealt the list anew. Another group that is at least half of
+        // them is held instead. With none, a row that is still near is held;
+        // else there is no place to keep, and the list is not scrolled: following the few scrolled a reader at the end
+        // of the list back up (measured: 3713 to 3478 when nine rows
+        // progressed in one update).
         else if (stayed.length < live.length) {
-          const were = live.filter(a => a.c.top - off >= lo && a.c.top - off < hi).length;
-          if (held.length * 2 < were) return { key: hit.c.key, delta: 0 };
+          // A row the bars cut counts too: it shows.
+          const were = live.filter(a => a.c.shown || (a.c.top - off >= lo && a.c.top - off < hi));
+          if (held.length * 2 < were.length) {
+            const group = a => were.filter(b => Math.abs(shift(a) - shift(b)) <= HAM_VIEW_PIN_TOGETHER_PX).length;
+            for (const a of were.slice().sort((x, y) => x.c.top - y.c.top)) if (group(a) > group(hit)) hit = a;
+            if (group(hit) * 2 < were.length && Math.abs(shift(hit)) > HAM_VIEW_PIN_NEAR_PX) return { key: hit.c.key, delta: 0 };
+          }
         }
       }
       return { key: hit.c.key, delta: shift(hit) };
@@ -84371,12 +84395,28 @@ function burnAreaChart() {
       const s = hamViewPinScroller();
       if (s) {
         const before = s.scrollTop;
+        hamViewPinRoom(s, before + delta);
         s.scrollTop = before + delta;
         return s.scrollTop - before;
       }
       const before = window.scrollY;
       window.scrollBy({ top: delta, left: 0, behavior: 'instant' });
       return window.scrollY - before;
+    }
+    // Blank room under the list, so that the box can stand at `top`. A list
+    // that got shorter below the reader cannot be scrolled as far any more:
+    // the browser pulls the box back and every row on screen moves down. The
+    // room is only what is missing, half a screen at most, and it goes as the
+    // list grows or the reader scrolls up.
+    let _hamViewPinRoomPx = 0;
+    function hamViewPinRoom(s, top) {
+      const foot = document.getElementById('activity-monitor-meta-foot');
+      if (!foot || !foot.style || !Number.isFinite(s.scrollHeight)) return;
+      const missing = Math.ceil(top + s.clientHeight - (s.scrollHeight - _hamViewPinRoomPx));
+      const px = Math.max(0, Math.min(Math.floor(s.clientHeight / 2), missing));
+      if (px === _hamViewPinRoomPx) return;
+      _hamViewPinRoomPx = px;
+      foot.style.marginBottom = px ? px + 'px' : '';
     }
     // The top edge of whatever is fixed over the bottom of the list (the
     // phone's bottom bar), or the viewport's own bottom.
@@ -84420,7 +84460,7 @@ function burnAreaChart() {
     }
     // The row the open row menu acts on: the ONE row followed wherever a
     // refresh puts it, so the menu stays on its row. '' when no menu is open
-    // (or it acts on a selection). A pressed, focused or hovered row is not
+    // (or it acts on a selection). A pressed or focused row is not
     // held: the refresh that answers the viewer's own action re-sorts it,
     // and the view does not chase it (hivecommons/hive#27307).
     function hamViewPinMenuKey() {
@@ -84429,18 +84469,17 @@ function burnAreaChart() {
       } catch (e) { /* menu state is optional */ }
       return '';
     }
-    // The row the viewer is on: the open row menu's, the one they just
-    // pressed, or the one under the pointer. '' when none: the row at the head
-    // of the view leads. A focused or expanded row does not: it stays so long
-    // after the reader has moved on. A preferred row that is not on screen is
-    // ignored by hamViewPinPick.
-    function hamViewPinPreferKey(panel) {
+    // The row the viewer is on: the open row menu's, or the one they just
+    // pressed. '' when none: the row at the head of the view leads. A focused
+    // or expanded row does not: it stays so long after the reader has moved
+    // on. Nor does the one under the pointer, which after a wheel turn is just
+    // where the mouse was left: a row closing between the head and the pointer
+    // pulled everything above it down (hivecommons/hive#28759). A preferred row
+    // that is not on screen is ignored by hamViewPinPick.
+    function hamViewPinPreferKey() {
       const menu = hamViewPinMenuKey();
       if (menu) return menu;
-      const pressed = hamViewPinPressed();
-      if (pressed) return pressed;
-      const hovered = panel.querySelector('.ham-row[data-ham-key]:hover');
-      return hovered ? hovered.getAttribute('data-ham-key') : '';
+      return hamViewPinPressed();
     }
     function hamViewPinRowTop(panel, key) {
       const safe = (window.CSS && CSS.escape) ? CSS.escape(key) : String(key).replace(/["\\]/g, '\\$&');
@@ -84465,6 +84504,8 @@ function burnAreaChart() {
     // was used for does not chase the row (hivecommons/hive#27307).
     function hamViewPinCapture(keepKey) {
       const pin = hamViewPinMeasure(keepKey);
+      // Only the room that is still needed: none of it is on screen to miss.
+      if (_hamViewPinRoomPx && hamViewPinScroller()) hamViewPinRoom(hamViewPinScroller(), hamViewPinScrollPos());
       hamViewPinOwn();
       return pin;
     }
@@ -84504,14 +84545,14 @@ function burnAreaChart() {
       const view = hamViewPinView();
       const viewTop = view.top, viewBottom = view.bottom;
       const kept = typeof keepKey === 'string' && keepKey ? rows.find(r => r.key === keepKey && !r.leaving && r.bottom > viewTop && r.top < viewBottom) : null;
-      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(panel), HAM_VIEW_PIN_NEIGHBOURS, hamViewPinMenuKey());
+      const cands = hamViewPinPick(rows, viewTop, viewBottom, kept ? kept.key : hamViewPinPreferKey(), HAM_VIEW_PIN_NEIGHBOURS, hamViewPinMenuKey());
       // In its own box, a list with no rows at all (the skeleton of a
       // re-read, a hive that is starting) keeps the pin it had: when the rows
       // are drawn again they go back where they were, instead of the list
       // being left at the top of its box. The same while the last rows are
       // still collapsing out of it.
       if (!cands.length && rows.every(r => r.leaving) && _hamViewPin && hamViewPinScroller()) return _hamViewPin;
-      _hamViewPin = cands.length ? { cands, scrollY: hamViewPinScrollPos(), boxed: !!hamViewPinScroller(), atTop: hamViewPinAtTop(), fromEnd: hamViewPinFromEnd(rows, viewBottom) } : null;
+      _hamViewPin = cands.length ? { cands, scrollY: hamViewPinScrollPos(), boxed: !!hamViewPinScroller(), atTop: hamViewPinAtTop() } : null;
       return _hamViewPin;
     }
     // The reader at the top of the monitor's box stays there: what arrives
@@ -84526,30 +84567,6 @@ function burnAreaChart() {
       if (was > 0) { s.scrollTop = 0; _hamViewPinSelfScrollAt = typeof performance !== 'undefined' ? performance.now() : Date.now(); }
       hamViewPinCapture();
       return -was;
-    }
-    // How far the monitor's box is from its end while the reader is at the end
-    // of the list (its last row shows whole), else null. They are held at the
-    // end, not on a row: a page of the list is always filled up, so a row that
-    // leaves above brings another one in below, and holding the rows on screen
-    // left the end, with its pager, further below them on every refresh
-    // (measured: 628px after ten rows left). A row the reader has just pressed,
-    // or whose menu is open, is held instead: what opens under it must not
-    // push it away.
-    function hamViewPinFromEnd(rows, viewBottom) {
-      const s = hamViewPinScroller();
-      if (!s || !(s.scrollTop > 0) || hamViewPinMenuKey() || hamViewPinPressed()) return null;
-      const last = rows.filter(r => !r.leaving && r.bottom > r.top).pop();
-      return last && last.bottom <= viewBottom + 1 ? Math.max(0, s.scrollHeight - s.clientHeight - s.scrollTop) : null;
-    }
-    // Put the end of the list back where it was. Returns the pixels scrolled.
-    function hamViewPinHoldEnd(pin) {
-      const s = hamViewPinScroller();
-      const moved = hamViewPinScrollBy(s.scrollHeight - s.clientHeight - pin.fromEnd - s.scrollTop);
-      if (moved) _hamViewPinSelfScrollAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const next = hamViewPinCapture();
-      // The last row can still be growing in: the end is held until it is.
-      if (next) next.fromEnd = pin.fromEnd;
-      return moved;
     }
     function hamViewPinPressed() {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -84582,6 +84599,7 @@ function burnAreaChart() {
       const forced = window.scrollY - mark.scrollY;
       if (Math.abs(forced) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
       pin.scrollY += forced;
+      pin.forced = true;
       return forced;
     }
     // The list's box was scrolled by the browser, not the reader (its content
@@ -84605,7 +84623,7 @@ function burnAreaChart() {
     function hamViewPinDrop() { _hamViewPin = null; _hamViewPinLost = null; }
     // The viewer asked for the top of the monitor (its entry in the left
     // menu): no row is held, and the list stays at its top through every
-    // refresh until they scroll it, or press or point at a row.
+    // refresh until they scroll it, or press a row.
     let _hamViewPinTop = false;
     function hamViewPinToTop() {
       hamViewPinDrop();
@@ -84621,7 +84639,7 @@ function burnAreaChart() {
       _hamViewPinTop = false;
       hamViewPinDrop();
     }
-    // The viewer turned to a row (pressed it, pointed at it, focused in it):
+    // The viewer turned to a row (pressed it, focused in it):
     // measure afresh. What changed since the last measure is put right first:
     // a render that moves the focus gets here before the observer does, and
     // measuring at once would take the shifted rows for where they belong.
@@ -84684,6 +84702,11 @@ function burnAreaChart() {
       }
       const pin = _hamViewPin;
       if (!pin) { hamViewPinCapture(); return 0; }
+      // The list is not scrolled while the reader is scrolling it: Safari
+      // scrolls on another thread, and a position written meanwhile threw the
+      // list back 228px and cut their scroll short. No update is drawn then
+      // (hamUpdateWaits); what else moves is taken as it is.
+      if (!pin.forced && hamReaderScrolling()) { hamViewPinCapture(); return 0; }
       if (hamViewPinHeld()) { hamViewPinCapture(); return 0; }
       const panel = hamViewPinPanel();
       if (!panel) { _hamViewPin = null; hamViewPinOwn(); return 0; }
@@ -84699,14 +84722,6 @@ function burnAreaChart() {
       const readerScrolled = byNobody ? 0 : hamViewPinScrollPos() - pin.scrollY;
       if (boxed && pin.atTop) {
         if (!(readerScrolled > 0)) return hamViewPinHoldTop();
-        hamViewPinCapture();
-        return 0;
-      }
-      if (boxed && pin.fromEnd != null) {
-        // Up from the end is the reader leaving it, unless the list got
-        // shorter and the box is at its new end: that is the browser.
-        const s = hamViewPinScroller();
-        if (!(readerScrolled < -1) || s.scrollTop >= s.scrollHeight - s.clientHeight - 1) return hamViewPinHoldEnd(pin);
         hamViewPinCapture();
         return 0;
       }
@@ -84732,6 +84747,172 @@ function burnAreaChart() {
         for (const c of next.cands) c.top -= owed;
       }
       return moved;
+    }
+
+    // ---- One gate for every update (hivecommons/hive#28759) ----
+    // An update never changes what the reader is looking at. renderStageTracker
+    // is the one function that draws the list, whatever asked for it (a poll, a
+    // push, a timer, a star, a decision, a filter), and it asks here:
+    //   1. hamUpdateWaits: not while the reader is scrolling, or has a row menu,
+    //      a text selection or a note open in the list. The newest update waits
+    //      and is drawn as soon as they are done.
+    //   2. hamPageBegin, hamPageHold: which rows the page of the list holds.
+    //   3. hamRowOnScreen: only what is on screen is animated; the rest changes
+    //      at once.
+    //   4. hamUpdateBegin, hamUpdateEnd: the rows are measured right before the
+    //      draw and put back right after it, before it is painted.
+    // What changes later without a draw goes through hamViewPinApply too. It
+    // does not use the browser's scroll anchoring, which Safari does not have.
+    const HAM_UPDATE_IDLE_MS = 200;
+    const HAM_UPDATE_HELD_MS = 5000;
+    // A menu or a selection left open does not stop the list for good.
+    const HAM_UPDATE_WAIT_MAX_MS = 30000;
+    const HAM_UPDATE_LOOK_MS = 100;
+    let _hamUpdateWaiting = null;
+    let _hamUpdateTimer = 0;
+    function hamReaderScrolling() {
+      if (typeof sectionReaderScrolledAt !== 'function') return false;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const ago = now - sectionReaderScrolledAt();
+      // A finger, or the scrollbar, still held after it last scrolled. Not for
+      // ever: a button let go outside the window is never reported.
+      return ago < HAM_UPDATE_IDLE_MS || (ago < HAM_UPDATE_HELD_MS && typeof _sectionInput !== 'undefined' && !!_sectionInput.down);
+    }
+    // The reader has something open in the list that an update would take away.
+    function hamReaderBusy() {
+      if (typeof _stageTrackerMenu !== 'undefined' && _stageTrackerMenu && _stageTrackerMenu.items) return true;
+      const panel = hamViewPinPanel();
+      if (!panel) return false;
+      const sel = typeof window !== 'undefined' && window.getSelection ? window.getSelection() : null;
+      if (sel && !sel.isCollapsed && sel.anchorNode && panel.contains(sel.anchorNode)) return true;
+      const a = document.activeElement;
+      return !!(a && a.matches && a.matches('textarea, [contenteditable], input:not([type="checkbox"]):not([type="button"])') && panel.contains(a));
+    }
+    // True when this draw has to wait; it is kept and drawn later. A draw the
+    // reader asked for (another filter, order, page or view) never waits. One
+    // without new data, such as the answer to their own click, waits only for
+    // their scrolling.
+    function hamUpdateWaits(data, countRefresh, readers) {
+      if (readers || !_hamViewPin || document.hidden) return false;
+      const was = _hamUpdateWaiting, fresh = !!data && data !== _stageTracker;
+      if (hamUpdateLate(was) || !(hamReaderScrolling() || (fresh && hamReaderBusy()))) return false;
+      _hamUpdateWaiting = { data: fresh ? data : (was && was.data) || data, countRefresh: !!countRefresh || !!(was && was.countRefresh), since: was ? was.since : performance.now() };
+      if (!_hamUpdateTimer) _hamUpdateTimer = setTimeout(hamUpdateResume, HAM_UPDATE_LOOK_MS);
+      return true;
+    }
+    function hamUpdateLate(was) { return !!was && performance.now() - was.since > HAM_UPDATE_WAIT_MAX_MS; }
+    // What a draw that goes ahead has to draw: new data, else what waited, and
+    // that never gets lost: the hive does not send it twice. The answer to a
+    // click leaves it waiting while a menu is still open.
+    function hamUpdateTake(data, readers) {
+      const was = _hamUpdateWaiting, fresh = !!data && data !== _stageTracker;
+      if (was && was.data && !fresh && !readers && !hamUpdateLate(was) && hamReaderBusy()) return data;
+      _hamUpdateWaiting = null;
+      return fresh || !was || !was.data ? data : was.data;
+    }
+    // Around a draw. The reader cannot scroll in the middle of one, so where
+    // the box is after it and not before is the browser's doing: a list that
+    // got shorter pulled it back. Within a moment of a wheel turn that was
+    // taken for the reader, and the list was left where it fell (305px).
+    function hamUpdateBegin() {
+      if (!_hamViewPin) return null;
+      hamViewPinApply();
+      return { pin: _hamViewPin, at: hamViewPinScrollPos() };
+    }
+    function hamUpdateEnd(mark) {
+      if (!mark || !mark.pin || mark.pin !== _hamViewPin) return;
+      const pulled = mark.at - hamViewPinScrollPos();
+      if (pulled) mark.pin.scrollY += hamViewPinScrollBy(pulled) - pulled;
+      mark.pin.forced = true;
+      hamViewPinApply();
+    }
+    function hamUpdateResume() {
+      _hamUpdateTimer = 0;
+      const was = _hamUpdateWaiting;
+      if (!was) return;
+      const busy = hamReaderScrolling() || (was.data && hamReaderBusy());
+      if (busy && !hamUpdateLate(was)) { _hamUpdateTimer = setTimeout(hamUpdateResume, HAM_UPDATE_LOOK_MS); return; }
+      if (was.data) stageTrackerDraw(was.data); else renderStageTracker(undefined, was.countRefresh);
+    }
+
+    // The list is shown a page at a time, and a page used to be dealt anew on
+    // every update: a row that left above brought another one in at the end.
+    // For a reader near the end there was then no right answer. Holding the
+    // rows moved the end away from them, holding the end moved the rows
+    // (measured on a live hive: 26 times in 150s, 84 to 204px each). So near an
+    // edge of the page, the number of rows between the reader and that edge
+    // stays what it was, and both hold. Away from the edges the page is dealt
+    // as always.
+    let _hamPageDrawn = null; // { list, page, last, keys }: the page on screen
+    let _hamPageHold = null; // the same and where the reader is, while the next one is dealt
+    let _hamPageUsed = null; // the one the page on screen was dealt with
+    function hamPageBegin(list, page) {
+      _hamPageHold = null;
+      const drawn = _hamPageDrawn, pin = _hamViewPin, panel = hamViewPinPanel();
+      // The rows left all at once and can be back: with the page they were on.
+      const lost = _hamViewPinLost && _hamViewPinLost.hold;
+      if (lost && lost.list === list && lost.page === page) _hamPageHold = lost;
+      if (!drawn || !pin || !panel || _hamViewPinLost || drawn.list !== list || drawn.page !== page || (page === 1 && pin.atTop)) return;
+      const rows = Array.from(panel.querySelectorAll('.ham-row[data-ham-key]:not(.ham-leaving)'));
+      if (!rows.length) return;
+      const view = hamViewPinView(), origin = hamViewPinOrigin(), screen = view.bottom - view.top;
+      const shown = pin.cands.filter(c => c.shown).sort((a, b) => a.top - b.top).map(c => c.key);
+      _hamPageHold = Object.assign({ lead: pin.cands[0].key, shown,
+        nearStart: rows[0].getBoundingClientRect().top - origin > view.top - screen,
+        nearEnd: rows[rows.length - 1].getBoundingClientRect().bottom - origin < view.bottom + screen }, drawn);
+    }
+    function hamPageDrawn(list, page, last, keys) { _hamPageUsed = _hamPageHold; _hamPageHold = null; _hamPageDrawn = { list, page, last, keys }; }
+    // Pure: at is each entry's { page, ... } as dealt, keys the entries' keys.
+    // Returns at with the entries of `page` chosen for the reader in hold.
+    function hamPageHold(at, keys, page, hold) {
+      hold = hold === undefined ? _hamPageHold : hold;
+      if (!hold || hold.page !== page || !at.length) return at;
+      const index = new Map(keys.map((k, i) => [k, i]));
+      const stay = hamPageStayed(hold.shown.filter(k => index.has(k)).map(k => ({ k, i: index.get(k) })));
+      if (!stay.length) return at;
+      const anchor = stay.find(s => s.k === hold.lead) || stay[0], was = hold.keys.indexOf(anchor.k);
+      let first = at.findIndex(p => p.page === page), last = -1;
+      at.forEach((p, i) => { if (p.page === page) last = i; });
+      if (was < 0 || first < 0) return at;
+      const dealt = last - first + 1;
+      if (hold.nearEnd) {
+        const end = anchor.i + hold.keys.length - 1 - was;
+        last = hold.last || last === at.length - 1 ? Math.max(last, end) : end;
+      }
+      last = Math.min(at.length - 1, Math.max(last, stay[stay.length - 1].i));
+      if (page > 1) first = Math.max(0, Math.min(hold.nearStart ? anchor.i - was : first, stay[0].i));
+      if (last - first + 1 > 2 * Math.max(dealt, hold.keys.length)) return at;
+      return at.map((p, i) => Object.assign({}, p, { page: i < first ? Math.min(p.page, page - 1) : i > last ? Math.max(p.page, page + 1) : page }));
+    }
+    // Pure: the longest run of rows that are still in the order they were in.
+    function hamPageStayed(rows) {
+      const best = rows.map(() => 1), from = rows.map(() => -1);
+      let end = -1;
+      rows.forEach((r, i) => {
+        for (let j = 0; j < i; j++) if (rows[j].i < r.i && best[j] + 1 > best[i]) { best[i] = best[j] + 1; from[i] = j; }
+        if (end < 0 || best[i] > best[end]) end = i;
+      });
+      const out = [];
+      for (let i = end; i >= 0; i = from[i]) out.unshift(rows[i]);
+      return out;
+    }
+    // True when the row shows. Only such a row is animated: one that closes or
+    // opens elsewhere shifted the list on every frame while it did. Read from
+    // the pin, not from the page: a draw asks while rows are being swapped, and
+    // measuring a list that is short for that moment pulls its box up.
+    function hamRowOnScreen(node) {
+      if (!_hamViewPin) return true;
+      const key = node.getAttribute('data-ham-key');
+      return _hamViewPin.cands.some(c => c.shown && c.key === key);
+    }
+    // The same for a row an update has just put in, before the list is put
+    // back: it shows when it is among the rows that did.
+    function hamRowAmongShown(node) {
+      const panel = hamViewPinPanel();
+      if (!_hamViewPin || !panel || typeof node.compareDocumentPosition !== 'function') return true;
+      const shown = new Set(_hamViewPin.cands.filter(c => c.shown).map(c => c.key));
+      const rows = Array.from(panel.querySelectorAll('.ham-row[data-ham-key]')).filter(n => shown.has(n.getAttribute('data-ham-key')));
+      return rows.some(n => node.compareDocumentPosition(n) & 2) && rows.some(n => node.compareDocumentPosition(n) & 4);
     }
 
     function hamViewPinFollowFrame() {
@@ -84819,10 +85000,6 @@ function burnAreaChart() {
         if (!row) return;
         _hamViewPinTouched = { key: row.getAttribute('data-ham-key'), at: performance.now() };
         hamViewPinTurn(true);
-      }, { capture: true, passive: true });
-      document.addEventListener('pointerover', function(e) {
-        const row = e.target && e.target.closest ? e.target.closest('#activity-monitor-panel .ham-row[data-ham-key]') : null;
-        if (row && (!_hamViewPin || _hamViewPin.cands[0].key !== row.getAttribute('data-ham-key'))) hamViewPinTurn(true);
       }, { capture: true, passive: true });
       hamViewPinCapture();
     }
