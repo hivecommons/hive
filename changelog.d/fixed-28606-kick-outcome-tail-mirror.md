@@ -1,1 +1,1 @@
-- Sidecar-mode consumers now receive the kick outcome `tail` diagnostic, and the per-agent mode/caps file paths are built in one place shared by `crux/agent` and `crux/proxy` ([#28606](https://github.com/hivecommons/hive/issues/28606)).
+- Sidecar-mode consumers now receive the kick outcome `tail` diagnostic, the pause-transition `agent` and the kick-history `source` (also kept across the persisted-state snapshot), and the per-agent mode/caps file paths are built in one place shared by `crux/agent` and `crux/proxy` ([#28606](https://github.com/hivecommons/hive/issues/28606)).

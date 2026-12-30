@@ -614,7 +614,7 @@ func TestSeedRoute(t *testing.T) {
 		Restarts:    &api.RestartSeed{Count: 2, Events: []api.RestartEvent{{At: at, Reason: "crash"}}, LastReason: "crash"},
 		TurnLoss:    loss,
 		LastKick:    &at,
-		KickHistory: &[]api.KickRecord{{Timestamp: at, Agent: "alpha", Snippet: "go"}},
+		KickHistory: &[]api.KickRecord{{Timestamp: at, Agent: "alpha", Snippet: "go", Source: "ci"}},
 	}
 	f.expect(http.MethodPost, api.SeedPath("alpha"), req, http.StatusNoContent, nil)
 	for _, m := range []string{"SeedPauseState", "SeedRestartTelemetry", "SeedTurnLoss", "SeedLastKick", "SeedKickHistory"} {
@@ -626,7 +626,7 @@ func TestSeedRoute(t *testing.T) {
 	if c := f.called("SeedTurnLoss"); c.Args[1].(crux.TurnLoss).Interruptions != 2 {
 		t.Fatalf("turn loss: %v", c)
 	}
-	if c := f.called("SeedKickHistory"); c.Args[1].([]crux.KickRecord)[0].Snippet != "go" {
+	if c := f.called("SeedKickHistory"); c.Args[1].([]crux.KickRecord)[0].Snippet != "go" || c.Args[1].([]crux.KickRecord)[0].Source != "ci" {
 		t.Fatalf("kick history: %v", c)
 	}
 	f.rt.Reset()

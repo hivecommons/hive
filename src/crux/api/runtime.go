@@ -437,6 +437,7 @@ type KickRecord struct {
 	Timestamp time.Time `json:"timestamp"`
 	Agent     string    `json:"agent"`
 	Snippet   string    `json:"snippet"`
+	Source    string    `json:"source,omitempty"`
 }
 
 // PauseSeed is Restorer.SeedPauseState's arguments.
@@ -574,6 +575,7 @@ type KickOutcome struct {
 
 // PauseTransition mirrors crux.PauseTransitionEvent.
 type PauseTransition struct {
+	Agent     string         `json:"agent,omitempty"`
 	Paused    bool           `json:"paused"`
 	Trigger   string         `json:"trigger,omitempty"`
 	Reason    string         `json:"reason,omitempty"`
