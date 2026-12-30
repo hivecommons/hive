@@ -1,0 +1,1 @@
+- A requeue of lost rework that asks about an older commit no longer erases a worker's blocked answer on the pull request's current commit, so the commit is not handed out again (hivecommons/hive#28565).
