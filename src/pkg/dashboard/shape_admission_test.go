@@ -26,9 +26,14 @@ import (
 // (#28571): the companion speech-report route is the eighth handler in
 // api_meetings_companion.go, following that file's one-method-per-route
 // pattern rather than a subpackage move.
+//
+// baselineServerMethods was bumped 3,250 → 3,252 for handleFeedbackPrepare
+// and feedbackHiveDiagnostics (#28612): the admin MCP's report-prepare tool
+// reuses the feedback form's own builders in feedback.go, so it follows that
+// file's handler-plus-helper pattern rather than a subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3250
+	baselineServerMethods = 3252
 	baselineRootGoFiles   = 1037
 )
 

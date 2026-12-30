@@ -272,6 +272,11 @@ func (p dashboardAdminMCPProvider) Read(_ context.Context, tool string, args map
 		}
 		return adminmcp.CapResult(data, adminmcp.LimitFromArgs(args)), nil
 	}
+	if tool == adminmcp.ToolFeedbackReportPrepare {
+		// The form's prepare path, as the caller: POST /api/feedback/prepare
+		// stores nothing, so this stays a read whatever the writes switch says.
+		return p.readFeedbackPrepare(args)
+	}
 	if tool == adminmcp.ToolSkinsList {
 		// The public catalogue, as the caller: built-in and installed skins
 		// with the default look and the viewer-choice policy.
@@ -392,6 +397,56 @@ func (p dashboardAdminMCPProvider) getVerifiedStatus(tool, path string, ownerVer
 	}
 	data, err := decodeAdminMCPJSON(rec.Body.Bytes())
 	return data, rec.Code, err
+}
+
+// readFeedbackPrepare serves feedback_report_prepare: the arguments are
+// validated by the shared adminmcp helper, then the request goes to the
+// form's prepare endpoint as the caller, so the attribution, redaction and
+// prefill are exactly the dashboard's.
+func (p dashboardAdminMCPProvider) readFeedbackPrepare(args map[string]any) (any, error) {
+	body, err := adminmcp.FeedbackPrepareRequestBody(args)
+	if err != nil {
+		return nil, err
+	}
+	data, err := p.post(adminmcp.ToolFeedbackReportPrepare, adminmcp.FeedbackPreparePath, body)
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// post serves one admin MCP read that needs a JSON body through the
+// dashboard mux as the caller and decodes the JSON answer. Only endpoints
+// that store nothing may be reached this way; a write goes through
+// ExecuteWrite and the preview-and-confirm contract instead.
+func (p dashboardAdminMCPProvider) post(tool, path string, body map[string]any) (any, error) {
+	if err := adminmcp.CheckRequestPath(path); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	if p.user != "" {
+		req.Header.Set("X-Hive-User", p.user)
+	}
+	if p.role != "" {
+		req.Header.Set("X-Hive-Role", p.role)
+	}
+	if p.ownerVerified && isOwnerRole(p.role) {
+		req.Header.Set(ownerRoleVerifiedHeader, "true")
+	}
+	p.server.mux.ServeHTTP(rec, req)
+	if rec.Code < http.StatusOK || rec.Code >= http.StatusMultipleChoices {
+		if reason := adminMCPRefusalReason(rec.Body.Bytes()); reason != "" {
+			return nil, fmt.Errorf("Hive API returned HTTP %d: %s", rec.Code, reason)
+		}
+		return nil, fmt.Errorf("Hive API returned HTTP %d", rec.Code)
+	}
+	return decodeAdminMCPJSON(rec.Body.Bytes())
 }
 
 func adminMCPRefusalReason(body []byte) string {

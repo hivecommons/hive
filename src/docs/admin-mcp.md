@@ -408,6 +408,12 @@ capped at 256 KiB.
 | `log_sources` | The log sources this hive can read, each marked available or not with a reason (see note 4) |
 | `log_read`    | The hive's own log, or another `log_sources` source (see note 5). Needs the read-write role |
 
+**Feedback**
+
+| Tool                       | Returns                                                                                                                                                                                                    |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `feedback_report_prepare` | A bug report or feature request prepared as the dashboard's **Report an Issue** form does, with nothing stored: the prefilled GitHub `issues/new` URL plus the redacted diagnostic markdown (see [Feedback reports](#feedback-reports)) |
+
 **Notes**
 
 1. **`fleet_status`:** `systemResources` also carries the container's memory
@@ -932,6 +938,43 @@ The public hub serves a separate, read-only skins MCP at
 `POST /api/skins/mcp` for browsing and verifying the marketplace catalogue
 (see [hub-server.md](api-reference/hub-server.md)).
 
+### Feedback reports
+
+`feedback_report_prepare` prepares a bug report or feature request exactly as
+the dashboard's **Report an Issue** form does, without storing anything. Give
+it `title` and `description` (both required), and optionally `request_type`
+(`bug` or `feature`, default `bug`), `target_repo` (`hive` or `docs`, default
+`hive`), `include_diagnostics` (default `true`) and `include_project_repos`
+(default `false`). It answers with:
+
+- `prefill_url` — the prefilled `https://github.com/hivecommons/<repo>/issues/new`
+  URL carrying the title, description, type, labels and, when the diagnostics
+  are included, the redacted diagnostic report in the body (kept under 6 KB).
+- `bundle_markdown` — the full redacted report to paste into the issue or
+  attach as a file, the same text the form's **Copy diagnostics** button
+  offers when it cannot store a bundle.
+- `opened_by`, `hive_id`, `hub_name` — the attribution line the issue will
+  carry, naming you as the hive verified you.
+
+The hive-side diagnostics the form's browser collects — version, commit,
+release channel, ACMM level, hive ID, hosted and hub-linked flags, and the
+agents with backend, model and state — are gathered by the hive itself here,
+so you never type them, and the browser-only fields (user agent, platform,
+language, screen and window size, page) are left out rather than invented.
+Everything runs through the same redaction, size limits and attribution rules
+as the form: a verified login wins, and an unverified one is never
+`@`-mentioned.
+
+Nothing is stored on GitHub and no issue is created — the hive holds no
+credential that authors one. Open `prefill_url` in a browser and submit the
+issue as yourself. This is a read: it works whatever the writes switch says,
+which settles the issue's open design point — a caller with writes turned off
+can still get the prefilled link and the diagnostics, with nothing stored.
+
+To also store the diagnostic bundle, so the prefilled issue links it instead
+of embedding the diagnostics, use the `feedback.bundle_store` write operation;
+see [Feedback bundle storage](#feedback-bundle-storage).
+
 ### What a read masks
 
 Every read result is scrubbed in two ways.
@@ -1307,6 +1350,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | ClankeR role grants          | `contribute.clanker_grant` (one contributor's grant to run one hive agent role) |
 | Contributors                 | `contributor.trust`, `contributor.agent_role`, `contributor.agent_role_grants`, `contributor.revoke`, `contributor.requeue`, `contributor.delete`                                                                                       |
 | Backup                       | `backup.create` (the archive itself is not returned through MCP)                                                                                                                                                                        |
+| Feedback                     | `feedback.bundle_store` (see [Feedback bundle storage](#feedback-bundle-storage))                                                                                                                                                        |
 | Circuit breaker              | `circuit_breaker.engage`, `circuit_breaker.release`                                                                                                                                                                                     |
 
 `hive.restart` takes no arguments: preview with
@@ -1566,6 +1610,37 @@ cannot tell from its side whether the record carries one.
 Neither operation itself adds or removes a label, approves, or merges
 anything. Turning reporter trust on does make later scans mark each held
 issue as waiting for triage, with a label and a one-time comment.
+
+### Feedback bundle storage
+
+`feedback.bundle_store` is the admin MCP's way to finish a report the
+dashboard's **Report an Issue** form finishes with its **Submit** button: it
+stores the diagnostic bundle and returns the prefilled issue URL that links
+it. It takes the same arguments as `feedback_report_prepare` (`title` and
+`description` required; `request_type`, `target_repo`, `include_diagnostics`
+and `include_project_repos` optional with the same defaults) and posts to the
+form's own `POST /api/feedback/report`, so the attribution, redaction, size
+limits and `feedback_submit` audit row are exactly a dashboard submission's.
+
+The arguments never carry diagnostics: the hive collects the hive-side ones
+server-side when the request asks for them, exactly as
+`feedback_report_prepare` shows. Call that read tool first — its
+`bundle_markdown` is what this operation will store.
+
+Storing a bundle commits to the **public** `hive-feedback` branch of
+`hivecommons/hive` or `hivecommons/docs` (a hub-linked hive relays it to the
+hub, which stores it with the spoke's GitHub App installation), which is why
+this is a write: it needs the writes switch, a read-write role, and the
+two-step preview and confirm like every other registered operation. The
+preview's widening disclosure names the public branch and what the bundle
+names (agents, models, hive ID) unless `include_diagnostics` is false.
+
+The hive still never creates the issue — not with this operation, not with
+any credential (#1927). The result carries `prefill_url` (linking
+`bundle_url` when the bundle was stored, or embedding the redacted
+diagnostics with a `warning` when it was not, exactly like the form on a
+self-hosted hive whose App is not installed on the target repository). Open
+it in a browser and submit the issue as yourself.
 
 ### ACMM gap issues
 

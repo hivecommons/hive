@@ -577,6 +577,19 @@ func (p readProvider) Read(ctx context.Context, tool string, args map[string]any
 		}
 		return adminmcp.SkinsListReadResult(data, args)
 	}
+	if tool == adminmcp.ToolFeedbackReportPrepare {
+		// The form's prepare endpoint, as the caller: it stores nothing, so
+		// the binary reaches it directly instead of through write_confirm.
+		body, err := adminmcp.FeedbackPrepareRequestBody(args)
+		if err != nil {
+			return nil, err
+		}
+		client, _, err := p.roster.activeClient()
+		if err != nil {
+			return nil, err
+		}
+		return client.Do(ctx, http.MethodPost, adminmcp.FeedbackPreparePath, nil, body)
+	}
 	if tool == adminmcp.ToolSkinsValidate {
 		// Pure validation with no hive state, so the binary runs it locally.
 		return adminmcp.SkinsValidateDocument(args)

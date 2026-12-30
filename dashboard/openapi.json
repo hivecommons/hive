@@ -35979,6 +35979,10 @@
                   "include_diagnostics": {
                     "type": "boolean"
                   },
+                  "include_project_repos": {
+                    "type": "boolean",
+                    "description": "Top-level opt-in for project org/repos per agent, used by callers (the admin MCP) that send no diagnostics object and get the hive-side ones collected server-side."
+                  },
                   "diagnostics": {
                     "type": "object"
                   },
@@ -36040,6 +36044,102 @@
           },
           "502": {
             "description": "Hub relay or GitHub issue creation failed"
+          }
+        }
+      }
+    },
+    "/api/feedback/prepare": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Prepare dashboard bug or feature feedback without storing it",
+        "description": "Prepares the same prefilled GitHub issue the dashboard's Report an Issue form builds, but stores nothing and creates no issue: the caller opens the returned prefilled issues/new URL in a browser and submits it as themselves (the admin MCP's feedback_report_prepare tool). When include_diagnostics is true and no diagnostics object is sent, the hive-side diagnostics (version, commit, channel, ACMM level, hive ID, hosted and hub-linked flags, agents with backend, model and state) are collected server-side; browser-only fields are never invented, and project org/repos per agent are included only when include_project_repos is true. The same validation, redaction, size limits and attribution as the form apply. To also store the diagnostic bundle, POST /api/feedback/report.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "request_type": {
+                    "type": "string",
+                    "enum": [
+                      "bug",
+                      "feature"
+                    ]
+                  },
+                  "target_repo": {
+                    "type": "string",
+                    "enum": [
+                      "hive",
+                      "docs"
+                    ]
+                  },
+                  "include_diagnostics": {
+                    "type": "boolean"
+                  },
+                  "include_project_repos": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "title",
+                  "description"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Prefilled issue URL and redacted diagnostics, nothing stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "prefill_url": {
+                      "type": "string"
+                    },
+                    "bundle_markdown": {
+                      "type": "string"
+                    },
+                    "diagnostics_included": {
+                      "type": "boolean"
+                    },
+                    "opened_by": {
+                      "type": "string"
+                    },
+                    "hive_id": {
+                      "type": "string"
+                    },
+                    "hub_name": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid payload"
+          },
+          "413": {
+            "description": "Payload too large"
           }
         }
       }

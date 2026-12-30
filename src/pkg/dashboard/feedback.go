@@ -213,20 +213,26 @@ type feedbackAttributionContext struct {
 }
 
 type feedbackReportRequest struct {
-	Title              string                    `json:"title"`
-	Description        string                    `json:"description"`
-	RequestType        string                    `json:"request_type"`
-	TargetRepo         string                    `json:"target_repo"`
-	HiveID             string                    `json:"hive_id,omitempty"`
-	CredentialLogin    string                    `json:"credential_login,omitempty"`
-	HubName            string                    `json:"hub_name,omitempty"`
-	Submitter          feedbackSubmitterIdentity `json:"submitter,omitempty"`
-	OpenedByHive       bool                      `json:"opened_by_hive,omitempty"`
-	Screenshots        []string                  `json:"screenshots,omitempty"`
-	IncludeDiagnostics bool                      `json:"include_diagnostics"`
-	Diagnostics        *feedbackDiagnostics      `json:"diagnostics,omitempty"`
-	ConsoleErrors      []feedbackConsoleError    `json:"console_errors,omitempty"`
-	FailedAPICalls     []feedbackFailedAPICall   `json:"failed_api_calls,omitempty"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	RequestType string `json:"request_type"`
+	TargetRepo  string `json:"target_repo"`
+	HiveID      string `json:"hive_id,omitempty"`
+	// IncludeProjectRepos is the top-level form of the diagnostics opt-in the
+	// browser sends inside diagnostics.include_project_repos. A caller that
+	// sends no diagnostics at all (the admin MCP's feedback operations) asks
+	// for the server-side collection with include_diagnostics and opts into
+	// project org/repos here.
+	IncludeProjectRepos bool                      `json:"include_project_repos,omitempty"`
+	CredentialLogin     string                    `json:"credential_login,omitempty"`
+	HubName             string                    `json:"hub_name,omitempty"`
+	Submitter           feedbackSubmitterIdentity `json:"submitter,omitempty"`
+	OpenedByHive        bool                      `json:"opened_by_hive,omitempty"`
+	Screenshots         []string                  `json:"screenshots,omitempty"`
+	IncludeDiagnostics  bool                      `json:"include_diagnostics"`
+	Diagnostics         *feedbackDiagnostics      `json:"diagnostics,omitempty"`
+	ConsoleErrors       []feedbackConsoleError    `json:"console_errors,omitempty"`
+	FailedAPICalls      []feedbackFailedAPICall   `json:"failed_api_calls,omitempty"`
 }
 
 // feedbackReportResponse is what POST /api/feedback/report returns. Since the
@@ -282,6 +288,13 @@ func (s *Server) handleFeedbackReport(w http.ResponseWriter, r *http.Request) {
 		reject(err.Error(), http.StatusBadRequest, err)
 		return
 	}
+	// A caller that asks for diagnostics but supplies none (the admin MCP's
+	// feedback operations) gets the hive-side ones collected here, server-side:
+	// the browser-only fields are left out, never invented. The browser always
+	// sends its own diagnostics object, so the form's path is unchanged.
+	if req.IncludeDiagnostics && req.Diagnostics == nil {
+		req.Diagnostics = s.feedbackHiveDiagnostics(req.IncludeProjectRepos)
+	}
 	sanitizeFeedbackRequest(&req)
 	ctx := s.feedbackAttributionContext(r, req.Submitter.GitHubLogin)
 	req.Submitter = feedbackSubmitterIdentity{Name: ctx.SubmitterName, GitHubLogin: ctx.SubmitterLogin}
@@ -308,6 +321,172 @@ func (s *Server) handleFeedbackReport(w http.ResponseWriter, r *http.Request) {
 	s.auditFromRequest(r, "feedback_submit", auditDetail("target", req.TargetRepo, "type", req.RequestType, "via", via), "")
 	resp := feedbackReportResponse{OK: true, PrefillURL: prefill, BundleURL: bundleURL, Warning: warning, BundleMarkdown: bundleMarkdown}
 	jsonResponse(w, resp)
+}
+
+// feedbackPrepareRequest is what POST /api/feedback/prepare accepts: the
+// form's request minus everything the browser collects (screenshots, console
+// errors, failed API calls), which the admin MCP cannot and must not invent.
+type feedbackPrepareRequest struct {
+	Title               string `json:"title"`
+	Description         string `json:"description"`
+	RequestType         string `json:"request_type"`
+	TargetRepo          string `json:"target_repo"`
+	IncludeDiagnostics  bool   `json:"include_diagnostics"`
+	IncludeProjectRepos bool   `json:"include_project_repos"`
+}
+
+// feedbackPrepareResponse is what POST /api/feedback/prepare returns: the
+// same prefilled issues/new URL and redacted diagnostics the report handler
+// answers with when it stores no bundle, computed without storing anything
+// and without creating any issue.
+type feedbackPrepareResponse struct {
+	OK                  bool   `json:"ok"`
+	PrefillURL          string `json:"prefill_url,omitempty"`
+	BundleMarkdown      string `json:"bundle_markdown,omitempty"`
+	DiagnosticsIncluded bool   `json:"diagnostics_included"`
+	OpenedBy            string `json:"opened_by,omitempty"`
+	HiveID              string `json:"hive_id,omitempty"`
+	HubName             string `json:"hub_name,omitempty"`
+	Note                string `json:"note,omitempty"`
+}
+
+// handleFeedbackPrepare serves POST /api/feedback/prepare, the admin MCP's
+// feedback_report_prepare tool: it prepares a bug report or feature request
+// exactly as the dashboard's form does — same validation, redaction,
+// attribution and prefill builder — but stores nothing on GitHub and creates
+// no issue, so it stays a read. Callers that also want the bundle stored use
+// the feedback.bundle_store write operation, which posts to
+// /api/feedback/report.
+func (s *Server) handleFeedbackPrepare(w http.ResponseWriter, r *http.Request) {
+	reject := func(msg string, status int, err error) {
+		if s.logger != nil {
+			s.logger.Warn("feedback: prepare rejected", "status", status, "reason", msg, "error", err)
+		}
+		jsonError(w, msg, status)
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, feedbackMaxRequestBytes+1))
+	if err != nil {
+		reject("could not read request", http.StatusBadRequest, err)
+		return
+	}
+	if len(body) > feedbackMaxRequestBytes {
+		reject("request too large", http.StatusRequestEntityTooLarge, nil)
+		return
+	}
+	var in feedbackPrepareRequest
+	if err := json.Unmarshal(body, &in); err != nil {
+		reject("invalid JSON", http.StatusBadRequest, err)
+		return
+	}
+	req := feedbackReportRequest{
+		Title:               in.Title,
+		Description:         in.Description,
+		RequestType:         in.RequestType,
+		TargetRepo:          in.TargetRepo,
+		IncludeDiagnostics:  in.IncludeDiagnostics,
+		IncludeProjectRepos: in.IncludeProjectRepos,
+	}
+	if err := validateFeedbackRequest(&req); err != nil {
+		reject(err.Error(), http.StatusBadRequest, err)
+		return
+	}
+	if req.IncludeDiagnostics && req.Diagnostics == nil {
+		req.Diagnostics = s.feedbackHiveDiagnostics(req.IncludeProjectRepos)
+	}
+	sanitizeFeedbackRequest(&req)
+	ctx := s.feedbackAttributionContext(r, "")
+	req.Submitter = feedbackSubmitterIdentity{Name: ctx.SubmitterName, GitHubLogin: ctx.SubmitterLogin}
+	req.Submitter.Source = ctx.SubmitterSource
+	req.HubName = ctx.HubName
+	if req.HiveID == "" {
+		req.HiveID = ctx.HiveID
+	}
+	// The same fallback the report handler uses when it could not store a
+	// bundle: the full redacted report rides in the prefilled body (capped by
+	// feedbackbundle) and is returned separately to paste or attach.
+	bundleMarkdown := buildFeedbackBundleReport(req)
+	prefill := feedbackPrefillURL(req, "", bundleMarkdown)
+	jsonResponse(w, feedbackPrepareResponse{
+		OK:                  true,
+		PrefillURL:          prefill,
+		BundleMarkdown:      bundleMarkdown,
+		DiagnosticsIncluded: req.IncludeDiagnostics && req.Diagnostics != nil,
+		OpenedBy:            feedbackPrefillOpenedByLine(req),
+		HiveID:              req.HiveID,
+		HubName:             req.HubName,
+		Note:                "Nothing was stored and no issue was created: open prefill_url in a browser and submit it as yourself. To also store the diagnostic bundle on the public hive-feedback branch, use the admin MCP's feedback.bundle_store write operation.",
+	})
+}
+
+// feedbackHiveDiagnostics collects the hive-side diagnostics the dashboard's
+// form collects in the browser (version, commit, channel, ACMM level, hive
+// ID, hosted and hub-linked flags, agents with backend, model and state),
+// from the server's own state. Browser-only fields (user agent, platform,
+// language, screen and window size, page) are left out, not invented: a
+// caller over the admin MCP has none. The result runs through the same
+// sanitizeFeedbackDiagnostics redaction as the form's payload.
+func (s *Server) feedbackHiveDiagnostics(includeProjectRepos bool) *feedbackDiagnostics {
+	d := &feedbackDiagnostics{IncludeProjectRepos: includeProjectRepos}
+	d.Version = versionShort
+	d.Commit = versionHash
+	d.Channel = feedbackReleaseChannel()
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return d
+	}
+	cfg := s.deps.Config
+	d.HiveID = strings.TrimSpace(cfg.HiveID)
+	d.ACMMLevel = strconv.Itoa(detectACMMLevel(cfg))
+	d.Hosted = s.hubProxied()
+	d.HubLinked = cfg.HubView().NPSHubLinked()
+	s.statusMu.RLock()
+	var agents []FrontendAgent
+	if s.status != nil {
+		agents = s.status.Agents
+	}
+	s.statusMu.RUnlock()
+	d.AgentCount = len(agents)
+	if len(agents) > 50 {
+		agents = agents[:50]
+	}
+	for _, a := range agents {
+		entry := feedbackAgentDiagnostic{Name: a.Name, Backend: a.CLI, Model: a.Model, State: a.State}
+		if includeProjectRepos {
+			entry.Repo, entry.Org = feedbackAgentProjectScope(cfg, a.Name)
+		}
+		d.Agents = append(d.Agents, entry)
+	}
+	return d
+}
+
+// feedbackAgentProjectScope returns the project repos one agent serves and
+// their owners, for the diagnostics opt-in the form renders as "Include
+// project org/repos in diagnostics". An unscoped agent serves every project
+// repo, which is what ReposForAgent reports.
+func feedbackAgentProjectScope(cfg *config.Config, agent string) (repo, org string) {
+	if cfg == nil {
+		return "", ""
+	}
+	repos := cfg.ReposForAgent(agent)
+	seen := map[string]bool{}
+	var orgs []string
+	for _, r := range repos {
+		if owner, _, ok := strings.Cut(r, "/"); ok && owner != "" && !seen[owner] {
+			seen[owner] = true
+			orgs = append(orgs, owner)
+		}
+	}
+	return strings.Join(repos, ", "), strings.Join(orgs, ", ")
+}
+
+// feedbackReleaseChannel is the release channel the version endpoint reports
+// (handleVersion): the Deployment image's channel when the image source is
+// known, else the channel recorded at build time.
+func feedbackReleaseChannel() string {
+	channel := versionChannel
+	if versionImageSource != nil {
+		channel = spoke.ImageReleaseChannel(versionImageSource())
+	}
+	return channel
 }
 
 // storeFeedbackBundle persists the full diagnostic report (and screenshots) so
