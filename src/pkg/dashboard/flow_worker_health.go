@@ -389,23 +389,32 @@ func buildFlowWorkerHealth(in flowWorkerHealthInput) flowWorkerHealthView {
 	// The workers half: a role the report covers reads "N of M <role>s"
 	// (with its evictions), a role it does not reads the roster count. Only
 	// roles somebody is running are named; a role with no worker and no
-	// report row is the limit sentence's business, not this half's.
-	roles := map[string]bool{}
+	// report row is the limit sentence's business, not this half's. The
+	// count the line leads with also orders it — biggest fleet first, the
+	// same lead the limit sentence takes with the most work waiting — with
+	// the role name breaking ties, so the line is deterministic whatever
+	// the map iteration order was.
+	counts := map[string]int{}
 	for role, count := range in.Workers {
 		if count > 0 {
-			roles[role] = true
+			counts[role] = count
 		}
 	}
 	if in.Report != nil {
 		for _, row := range in.Report.Roles {
-			roles[row.Role] = true
+			counts[row.Role] = row.Ready
 		}
 	}
-	names := make([]string, 0, len(roles))
-	for role := range roles {
+	names := make([]string, 0, len(counts))
+	for role := range counts {
 		names = append(names, role)
 	}
-	sort.Strings(names)
+	sort.SliceStable(names, func(i, j int) bool {
+		if counts[names[i]] != counts[names[j]] {
+			return counts[names[i]] > counts[names[j]]
+		}
+		return names[i] < names[j]
+	})
 	parts := make([]string, 0, len(names))
 	for _, role := range names {
 		if row := in.Report.role(role); row != nil {
@@ -416,9 +425,7 @@ func buildFlowWorkerHealth(in flowWorkerHealthInput) flowWorkerHealthView {
 			parts = append(parts, part)
 			continue
 		}
-		if count := in.Workers[role]; count > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", count, flowWorkerRolePlural(role)))
-		}
+		parts = append(parts, fmt.Sprintf("%d %s", counts[role], flowWorkerRoleWord(role, counts[role])))
 	}
 	line := "Workers: none."
 	if len(parts) > 0 {
@@ -517,13 +524,23 @@ func flowNoWorkerSentence(role string, waiting int) string {
 	return fmt.Sprintf("%s is the limit: %d %s wait and no %s is running.", stage, waiting, itemWord, role)
 }
 
-// flowWorkerRolePlural is the role's name as the line counts it: "6
-// reviewers", "3 producers".
+// flowWorkerRolePlural is the role's name in the plural the line counts:
+// "6 reviewers", "3 producers", and the report half's "6 of 8 reviewers".
 func flowWorkerRolePlural(role string) string {
 	if strings.HasSuffix(role, "s") {
 		return role
 	}
 	return role + "s"
+}
+
+// flowWorkerRoleWord is the role's name as the roster count states it: "6
+// reviewers", "3 producers" — and "1 scanner", a count of one taking the
+// role's own word.
+func flowWorkerRoleWord(role string, count int) string {
+	if count == 1 {
+		return role
+	}
+	return flowWorkerRolePlural(role)
 }
 
 // formatFlowCIAge renders a queued age the way the line states it: "14 min",
