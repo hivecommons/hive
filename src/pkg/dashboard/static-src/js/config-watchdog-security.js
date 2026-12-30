@@ -1614,12 +1614,12 @@
     // straight to it. The search index entries for this tab use `title` as
     // their `section`; TestFeaturesTabSections pins the two together.
     const FEATURES_SECTIONS = [
-      { id: 'auto-merge', title: 'Auto-merge', desc: 'Which green PRs Hive merges on its own: App-authored, trusted bots, trusted authors and the contributor lane.' },
+      { id: 'auto-merge', title: 'Auto-merge', desc: 'Which green PRs Hive merges on its own: App-authored, trusted bots, trusted authors and contributor PRs.' },
       { id: 'review', title: 'Review gate', desc: 'Review-swarm approval before merge, reviewer perspectives, external review bots and merge recommendations.' },
       { id: 'autonomy', title: 'Autonomy & ACMM', desc: 'Automatic ACMM level changes and the capabilities that unlock at higher levels.' },
       { id: 'work-intake', title: 'Work intake & issue lifecycle', desc: 'How issues are classified, claimed, closed on merge, de-duplicated, auto-closed and re-planned.' },
       { id: 'agents', title: 'Agents & tooling', desc: 'Agent session supervision and resume, provider rotation, the policy repo, decision models and workload identity.' },
-      { id: 'quality', title: 'Quality loops & release health', desc: 'Post-completion feedback lanes, audit publication and release CI repair.' },
+      { id: 'quality', title: 'Quality loops & release health', desc: 'Post-completion feedback loops, audit publication and release CI repair.' },
       { id: 'chat', title: 'Chat', desc: 'Hive Chat behavior: grounded answers and the owner-only config assist toggle.' },
       { id: 'integrations', title: 'Integrations & observability', desc: 'OpenTelemetry export plus the Linear, upstream-fork and self-report connections.' },
       { id: 'experimental', title: 'Experimental', desc: 'Pilots and report-only rollouts. Off by default; expect these to move or change.' },
