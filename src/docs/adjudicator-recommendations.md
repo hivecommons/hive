@@ -51,6 +51,7 @@ every fact that applies is named.
 | `revision_moved` | the item changed after the adjudicator read it |
 | `checks_unread`, `no_checks` | the checks could not be read, or none has reported |
 | `check_failed`, `check_cancelled`, `check_running` | a check on the commit failed, was cancelled, or is still running. Advisory checks count too |
+| `required_check_not_reported`, `required_checks_unread` | a check the target branch requires has not reported on the commit, or the branch's required list could not be read |
 | `review_unfinished` | the review of this commit has not finished |
 | `review_blocks` | a review perspective did not approve |
 | `review_defect` | a review perspective named a defect, also when it approved |

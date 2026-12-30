@@ -54,7 +54,14 @@ type Facts struct {
 	// not be read.
 	ChecksRead bool
 	Checks     []CheckResult
-	Review     Review
+	// RequiredNotReported names the checks the target branch requires that
+	// have not reported on Revision; RequiredRead is false when that list
+	// could not be read. A check that never started leaves no trace in
+	// Checks, so the fact check reads the branch's own list
+	// (hivecommons/hive#28819).
+	RequiredRead        bool
+	RequiredNotReported []string
+	Review              Review
 	// ChangesRequestedBy are the people whose request for changes stands.
 	ChangesRequestedBy []string
 	// CommitsRead is false when the commits could not all be read.
@@ -92,6 +99,8 @@ const (
 	FactCheckFailed      Fact = "check_failed"
 	FactCheckCancelled   Fact = "check_cancelled"
 	FactCheckRunning     Fact = "check_running"
+	FactRequiredUnread   Fact = "required_checks_unread"
+	FactRequiredMissing  Fact = "required_check_not_reported"
 	FactReviewUnfinished Fact = "review_unfinished"
 	FactReviewBlocks     Fact = "review_blocks"
 	FactReviewDefect     Fact = "review_defect"
@@ -194,6 +203,12 @@ func checkRuns(f Facts) []Refusal {
 	}
 	if ran == 0 {
 		out = append(out, Refusal{FactNoChecks, "No check has reported on this commit."})
+	}
+	if !f.RequiredRead {
+		out = append(out, Refusal{FactRequiredUnread, "Hive could not read the checks the target branch requires."})
+	} else if len(f.RequiredNotReported) > 0 {
+		out = append(out, Refusal{FactRequiredMissing,
+			fmt.Sprintf("A check the target branch requires has not reported on this commit: %s.", names(f.RequiredNotReported))})
 	}
 	return out
 }

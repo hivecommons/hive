@@ -53,7 +53,7 @@ func recServer(t *testing.T) (*Server, *recWorld) {
 	f := &recWorld{row: recAsking("pr"), rowFound: true, reviewFound: true, issueTitle: "t", issueBody: "b",
 		review: review.Aggregate{Verdict: review.VerdictApprove, Perspectives: map[review.Perspective]review.Verdict{review.PerspectiveCorrectness: review.VerdictApprove}},
 		change: forge.ChangeFacts{Open: true, Head: recHead, Author: "sam", Title: "fix the cache key",
-			ChecksRead: true, Checks: []adjudication.CheckResult{{Name: "test", State: adjudication.CheckPassed}},
+			ChecksRead: true, Checks: []adjudication.CheckResult{{Name: "test", State: adjudication.CheckPassed}}, RequiredRead: true,
 			CommitsRead: true, CommitMessages: []string{"fix the cache key\n\nSigned-off-by: Alice <alice@example.com>"},
 			PathsRead: true, Paths: []string{"src/cache.go"}}}
 	orig := recommendationTestReads
