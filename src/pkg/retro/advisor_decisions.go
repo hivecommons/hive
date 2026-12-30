@@ -2,8 +2,13 @@ package retro
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
+	"io"
 	"os"
+	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,15 +25,18 @@ const (
 	// alongside it like prompt-history.jsonl.
 	AdvisorDecisionsPath = "/data/knowledge-advisor-decisions.jsonl"
 
-	// A record is ~250 bytes. The advisor is capped at 300 model calls per
-	// fleet day, so 5 MiB holds roughly two months of decisions; the backups
-	// and age bound keep the store small next to prompt history.
+	// A record is ~250 bytes, and every decision is recorded, not only the
+	// paid model calls (hivecommons/hive#28619): a busy hive writes ~1,500 a
+	// day, so the 5 MiB active file holds about two weeks and the backups
+	// about two months in total. loadFromDisk reads the backups as well, up
+	// to the ring cap below, so a restart keeps that window instead of only
+	// the active file's slice of it.
 	advisorDecisionsMaxSizeMB  = 5
 	advisorDecisionsMaxBackups = 3
 	advisorDecisionsMaxAgeDays = 90
 
 	// advisorDecisionsRingCap is how many records are held in memory for the
-	// lane's reads: about two months at the fleet-day ceiling.
+	// lane's reads: about two weeks at the busy-hive rate above.
 	advisorDecisionsRingCap = 20000
 )
 
@@ -60,6 +68,12 @@ type AdvisorDecisionRecord struct {
 	ErrorClass  string `json:"error_class,omitempty"`
 	ErrorReason string `json:"error_reason,omitempty"`
 }
+
+// AdvisorVerdictRateLimited is the model-call verdict on a decision whose
+// call the endpoint answered 429. It is the same string as the outcome
+// constant (hivecommons/hive#18151): a rate-limited decision is counted but
+// assigns no arm.
+const AdvisorVerdictRateLimited = AdvisorOutcomeRateLimited
 
 // AdvisorDecisionArm is the arm a decision belongs to: holdout when the kick
 // was held out, shadow in shadow mode, deliver otherwise.
@@ -104,10 +118,28 @@ func NewAdvisorDecisionStore(path string) *AdvisorDecisionStore {
 	return s
 }
 
-// loadFromDisk repopulates the ring from the active JSONL file, skipping
-// malformed lines such as a final line truncated by a kill mid-write.
+// loadFromDisk repopulates the ring from the active JSONL file and the rotated
+// lumberjack backups beside it, oldest first, so a restart does not lose the
+// decisions that already rotated out of the active file
+// (hivecommons/hive#28619). Malformed lines such as a final line truncated by
+// a kill mid-write are skipped, and the ring keeps only its cap of newest
+// records.
 func (s *AdvisorDecisionStore) loadFromDisk(path string) {
-	data, err := os.ReadFile(path)
+	for _, backup := range advisorDecisionBackups(path) {
+		s.loadFile(backup)
+	}
+	s.loadFile(path)
+	if len(s.ring) > advisorDecisionsRingCap {
+		// Copy, as Record's trim does, so the dropped records' backing array
+		// is not kept alive by the re-slice.
+		s.ring = append(s.ring[:0:0], s.ring[len(s.ring)-advisorDecisionsRingCap:]...)
+	}
+}
+
+// loadFile appends the records of one JSONL file to the ring, decompressing a
+// rotated .gz backup. An unreadable file is skipped, as are malformed lines.
+func (s *AdvisorDecisionStore) loadFile(path string) {
+	data, err := readAdvisorDecisionFile(path)
 	if err != nil {
 		return
 	}
@@ -122,9 +154,87 @@ func (s *AdvisorDecisionStore) loadFromDisk(path string) {
 		}
 		s.ring = append(s.ring, rec)
 	}
-	if len(s.ring) > advisorDecisionsRingCap {
-		s.ring = s.ring[len(s.ring)-advisorDecisionsRingCap:]
+}
+
+// readAdvisorDecisionFile reads a plain or gzip-compressed JSONL file.
+func readAdvisorDecisionFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
 	}
+	defer func() { _ = f.Close() }()
+	if !strings.HasSuffix(path, ".gz") {
+		return io.ReadAll(f)
+	}
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = zr.Close() }()
+	return io.ReadAll(zr)
+}
+
+// advisorDecisionBackupStamp is lumberjack's rotation timestamp layout: the
+// suffix between the active file's base name and its extension in a backup's
+// name. The store's logger leaves LocalTime unset, so lumberjack stamps UTC.
+const advisorDecisionBackupStamp = "2006-01-02T15-04-05.000"
+
+// advisorDecisionBackups lists the rotated backups of the active file at
+// path, oldest first, as lumberjack names them: the base name, a rotation
+// timestamp, the original extension and, once the async compression ran, a
+// .gz suffix. A name whose timestamp does not parse is not a backup and is
+// left alone. A backup present both plain and gzipped — lumberjack's
+// async-compression window — is listed once, as its plain copy: the gzipped
+// file may still be incomplete.
+func advisorDecisionBackups(path string) []string {
+	base := filepath.Base(path)
+	ext := filepath.Ext(base)
+	stem := base[:len(base)-len(ext)]
+	// Lumberjack puts the rotation stamp between the stem and the extension
+	// (<stem>-<stamp><ext>), so glob the stem: path+"-*" would only ever
+	// match <path>-<stamp>, a shape lumberjack never writes.
+	matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), stem+"-*"))
+	if err != nil {
+		return nil
+	}
+	plain := map[string]bool{}
+	for _, m := range matches {
+		if !strings.HasSuffix(m, ".gz") {
+			plain[m] = true
+		}
+	}
+	prefix := stem + "-"
+	type backup struct {
+		stamp time.Time
+		path  string
+	}
+	var out []backup
+	for _, m := range matches {
+		if strings.HasSuffix(m, ".gz") && plain[strings.TrimSuffix(m, ".gz")] {
+			// Both shapes of the same backup exist: read the plain copy only.
+			continue
+		}
+		name := strings.TrimSuffix(filepath.Base(m), ".gz")
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		stamp, err := time.ParseInLocation(advisorDecisionBackupStamp, strings.TrimSuffix(strings.TrimPrefix(name, prefix), ext), time.UTC)
+		if err != nil {
+			continue
+		}
+		out = append(out, backup{stamp: stamp, path: m})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].stamp.Equal(out[j].stamp) {
+			return out[i].stamp.Before(out[j].stamp)
+		}
+		return out[i].path < out[j].path
+	})
+	paths := make([]string, len(out))
+	for i, b := range out {
+		paths[i] = b.path
+	}
+	return paths
 }
 
 // Record appends one decision. A missing timestamp or arm is filled in.

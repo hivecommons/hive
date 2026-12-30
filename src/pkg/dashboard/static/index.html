@@ -68987,9 +68987,16 @@ function burnAreaChart() {
         + n(c.no_decision) + ' without a matching advisor decision</div>';
     }
 
+    // Mean claim-to-close in hours (#28619): every closed bead carries it, so
+    // it stays comparable when the PR-metadata counters read zero. '–' when
+    // no bead in the arm carries a duration.
+    function kbAdvisorClaimToClose(a) {
+      return Number(a.claim_to_close_samples) > 0 ? kbAdvisorNum(a.mean_claim_to_close_hours, 1) : '–';
+    }
+
     function kbAdvisorArmRowHTML(a, note) {
       return '<tr><td>' + escapeHtml(a.arm) + (note ? ' <span class="kb-effective-meta">' + escapeHtml(note) + '</span>' : '') + '</td><td>' + escapeHtml(String(a.beads)) + '</td><td>'
-        + kbAdvisorNum(a.mean_fix_attempts, 2) + '</td><td>' + kbAdvisorNum(a.mean_ci_failure_count, 2) + '</td><td>' + kbAdvisorNum(a.mean_kicks_received, 2) + '</td></tr>';
+        + kbAdvisorNum(a.mean_fix_attempts, 2) + '</td><td>' + kbAdvisorNum(a.mean_ci_failure_count, 2) + '</td><td>' + kbAdvisorNum(a.mean_kicks_received, 2) + '</td><td>' + kbAdvisorClaimToClose(a) + '</td></tr>';
     }
 
     function kbAdvisorCardHTML(d, error, loading) {
@@ -69008,6 +69015,10 @@ function burnAreaChart() {
         + escapeHtml(String(st.max_calls_per_agent_hour == null ? '–' : st.max_calls_per_agent_hour)) + '/agent/hour'
         + (st.enabled ? '' : ' · advisor is turned off') + '</div>';
       if (st.problem) html += '<div class="kb-notice">Advisor misconfigured: ' + escapeHtml(String(st.problem)) + '</div>';
+      // A deliver arm the endpoint has been starving (#28619): calls answer
+      // 429, no completion, nothing delivered, so the comparison cannot reach
+      // a verdict. The endpoint, its quota or its key needs an operator.
+      if (d.deliver_starved) html += '<div class="kb-notice">Deliver arm starved: the model endpoint has been answering 429' + (d.starved_since ? ' since ' + escapeHtml(String(d.starved_since)) : '') + ' with no completion and nothing delivered, so no decision can deliver and the comparison cannot reach a verdict. Check the model endpoint, its quota or its key.</div>';
       html += '<div class="kb-effective-scope">' + escapeHtml(String(w.decisions || 0)) + ' decisions'
         + (w.first_decision ? ' from ' + escapeHtml(w.first_decision) + ' to ' + escapeHtml(w.last_decision || '') : '')
         + (w.rank_mode_start ? ' · rank mode since ' + escapeHtml(w.rank_mode_start) : '') + '</div>';
@@ -69026,7 +69037,7 @@ function burnAreaChart() {
           ? escapeHtml(String(closed)) + ' closed work beads, none classed into an arm yet.'
           : 'No closed work beads yet.') + '</div>';
       } else {
-        html += '<table class="kb-advisor-table"><thead><tr><th>Arm</th><th>Beads</th><th>Mean fix attempts</th><th>Mean CI failures</th><th>Mean kicks</th></tr></thead><tbody>';
+        html += '<table class="kb-advisor-table"><thead><tr><th>Arm</th><th>Beads</th><th>Mean fix attempts</th><th>Mean CI failures</th><th>Mean kicks</th><th>Mean claim→close (h)</th></tr></thead><tbody>';
         html += arms.map(a => kbAdvisorArmRowHTML(a, '')).join('');
         if (d.mixed) html += kbAdvisorArmRowHTML(d.mixed, 'in more than one arm; not comparable');
         if (d.none) html += kbAdvisorArmRowHTML(d.none, 'no advisor decision');
