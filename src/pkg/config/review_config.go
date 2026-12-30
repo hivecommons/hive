@@ -2216,7 +2216,8 @@ func (c *Config) ImplyReviewDispatchForEnforcingGate() bool {
 
 // reviewerAgentConfigured reports whether any enabled, unpaused, non-on-demand
 // agent is review-capable under the dispatcher's rule: review.reviewer_agents
-// names it, or its name/role/keywords carry the review token. It mirrors
+// names it, or its name/role/keywords carry the review token, unless it works
+// the adjudication lane (AgentAdjudicates, hivecommons/hive#28781). It mirrors
 // review.ReviewCapable without importing the review package (which imports
 // config), so load can decide before the dispatcher is built.
 func (c *Config) reviewerAgentConfigured() bool {

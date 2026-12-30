@@ -22,6 +22,11 @@ const adjudicationLaneRole = "reviewer"
 //
 // It reads only the agent's own entry: replicas and review heads copy their
 // base's queue_effect and role, and carry the base name in ReplicaOf.
+//
+// It mirrors the dashboard's agentAdjudicates
+// (src/pkg/dashboard/clanker_adjudication_lane.go), which admits the same
+// agents to the Clanker adjudication lane (hivecommons/hive#26216); keep the
+// two in step.
 func AgentAdjudicates(name string, ac AgentConfig) bool {
 	base := name
 	if ac.ReplicaOf != "" {
