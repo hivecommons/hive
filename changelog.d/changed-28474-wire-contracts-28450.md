@@ -1,0 +1,1 @@
+- pin cross-package wire contracts behind shared constants and a ratchet gate (#28474)
