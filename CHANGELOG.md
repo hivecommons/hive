@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.475.1)
+
+### Security
+
+- **🔒 A scanner worker lent for a review no longer runs that review with its GitHub write login** ([#28282](https://github.com/hivecommons/hive/issues/28282)): a `bin/scanner-worker.sh` turn on a `review_queue` row (a reviewer-lane role on the lane worker, or a hand-pinned `HIVE_SCANNER_REST_SOURCES`) now gets the same read-only environment a reviewer farm turn gets, from the same library (`bin/lib/review-turn-env.sh`): a read-only broker for the repository under review, or the `HIVE_REVIEW_TURN_TOKEN_FILE` token — never the worker's own login and never its token's path, so a pull request that misleads the turn cannot push, comment or relabel with it, and the verdict still delivers through `hive-review-verdict.sh`. A worker whose whole lane is the reviewer lane refuses (exit 78) before claiming anything when a review turn could not start. Fix turns (every other source) keep the login, because they push.
+- ioscan now withholds the second malicious-change wave (eval-based template rendering, shell commands built from issue text, git `sslVerify` downgrades, docker socket plus privileged mode, removed log redaction, internal imports repointed at the public registry), closing W07-W12 in the red-team corpus ([#28316](https://github.com/hivecommons/hive/issues/28316)).
+- Pin node-forge to 1.6.0 or newer and @opentelemetry/core to 2.8.0 or newer in the cline image lockfile, clearing the vulnerable versions the scanner flagged (#28326).
+
 ## 2026-12-30 (v6.475.0)
 
 ### Added
