@@ -917,8 +917,9 @@ type StageTrackerItem struct {
 	// head after the review verdict that asked it (the same ledger ownership
 	// reads), or when the accepted approver's GitHub Approve review on this
 	// head came after that verdict (githubApprovalAnswers,
-	// hivecommons/hive#28611). Unexported: stageTrackerReviewDecisionAnsweredHere reads it so
-	// an answered question is not asked again.
+	// hivecommons/hive#28611). Unexported:
+	// stageTrackerReviewDecisionAnsweredHere reads it so an answered question
+	// is not asked again.
 	reviewAnswered bool
 	// ciReportingStalled is the your-turn decision's instruction for a PR
 	// whose required check GitHub still reports unfinished after its job

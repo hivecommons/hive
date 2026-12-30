@@ -20,6 +20,23 @@ import (
 // a reviewer's requires_human, a sign-off or merge method refusal) stays a
 // decision.
 
+// stageRecordFor is the stage store's record for a pull request, with a short
+// repo name qualified by org; no GitHub call. ok is false when the store is
+// not wired, the number is unset, or the store has no record. The ownership
+// readers (stageReasonFor, prStageReasonFor, stageApproverFor,
+// abandonedPRFor) share this lookup.
+func stageRecordFor(org string, pr github.PullRequest) (stagelabels.Record, bool) {
+	store := adoptedPushStore()
+	if store == nil || pr.Number <= 0 {
+		return stagelabels.Record{}, false
+	}
+	repo := strings.TrimSpace(pr.Repo)
+	if !strings.Contains(repo, "/") && strings.TrimSpace(org) != "" {
+		repo = strings.TrimSpace(org) + "/" + repo
+	}
+	return store.Get(stagelabels.Key(repo, pr.Number))
+}
+
 // prParkReasonFor is the ownership pass's read of the stage store's reason
 // for a PR the store has at stage/085-needs-decision, or "" for any other
 // stage or an unknown PR. A short repo name is qualified with org, as
