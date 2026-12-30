@@ -2678,7 +2678,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			h.logger.Warn("[contribute-ws] contributor's fork is archived — not offering its repository to them",
 				"username", ownUsername, "repo", chosen.repoFull, "fork", fork, "issue", chosen.number)
 			h.recordDecision(decisionUsername(c), decisionRefused, taskID, chosen.repoFull, chosen.number,
-				"the fork "+fork+" is archived, so a push to it would be refused; to fix it, "+forkArchivedFix)
+				"the fork "+fork+" is archived, so a push to it would be refused; to fix it, "+forkArchivedFix(false))
 			pass.skippedForkArchived++
 			if pass.skippedForkArchived <= maxForkArchivedRetries {
 				pass.retry = true

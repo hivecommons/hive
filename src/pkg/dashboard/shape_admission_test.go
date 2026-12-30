@@ -61,10 +61,17 @@ import (
 // in server.go), holds no Server state and exports nothing to a handler, so
 // it follows request_log.go's root middleware pattern rather than a
 // subpackage move.
+//
+// baselineRootGoFiles was bumped 1,039 → 1,040 for
+// contribute_push_target.go (#28935): the fork-archived check behind the
+// contribute hub's hand-outs is reached from selectTaskPass
+// (contribute_select.go) and reads the ContributeWSHub state the other
+// contribute_* helpers hold, so it follows contribute_repo_push_hold.go's
+// contribute-hub-in-the-root pattern rather than a subpackage move.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3256
-	baselineRootGoFiles   = 1039
+	baselineRootGoFiles   = 1040
 )
 
 // packageShape is what the walker measures for one package directory.

@@ -24,6 +24,12 @@ package dashboard
 //     (gh creates one), a fork of something else, or a read that failed keeps
 //     the fork workflow, as before: the check never blocks on the forge being
 //     down. A read that gave no answer is not cached.
+//   - The live read is GitHub's: the fork the dispatch prompt tells the worker
+//     to push to is `gh repo fork`'s, on github.com, so a repository on another
+//     forge (GitLab, Gitea — Forgejo is excluded earlier, in
+//     contribute_select.go) has no fork this client could read, and asking
+//     github.com for it could match an unrelated repository that happens to
+//     share the slug. Such a repository keeps the fork workflow, unchanged.
 //   - The answer is cached per account and repository for
 //     forkPushTargetCacheTTL, so the selection scan reads only the cache and an
 //     unarchived fork is offered again once the entry lapses.
@@ -65,10 +71,16 @@ func forkPushTargetKey(repo, login string) string {
 	return strings.ToLower(strings.TrimSpace(repo)) + "\x00" + strings.ToLower(strings.TrimSpace(login))
 }
 
-// forkRepoReader is the forge read the check uses: the test hook when set,
-// otherwise the GitHub adapter over the hub's client. Nil when the hub has no
-// client, which keeps the fork workflow.
-func (h *ContributeWSHub) forkRepoReader() forge.RepoReader {
+// forkRepoReader is the forge read the check uses for repoFull: the test hook
+// when set, otherwise the GitHub adapter over the hub's client. Nil when the
+// hub has no client, or the repository does not live on GitHub, which keeps
+// the fork workflow: the dispatch prompt's fork step is `gh repo fork`
+// (github.com), so a GitLab or Gitea repository has no fork this client could
+// read — and reading github.com for it could match an unrelated repository
+// that happens to share the slug. Those forges are excluded here explicitly,
+// the same exclusion the Forgejo dispatch check in contribute_select.go makes,
+// rather than failing open by accident.
+func (h *ContributeWSHub) forkRepoReader(repoFull string) forge.RepoReader {
 	if h == nil {
 		return nil
 	}
@@ -76,6 +88,9 @@ func (h *ContributeWSHub) forkRepoReader() forge.RepoReader {
 		return h.forkRepoReaderHook
 	}
 	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+		return nil
+	}
+	if cfg := h.server.deps.Config; cfg != nil && !cfg.RepoOnGitHub(repoFull) {
 		return nil
 	}
 	return forge.GitHubRepoReader(h.server.deps.GHClient, "")
@@ -94,7 +109,7 @@ func (h *ContributeWSHub) contributorForkArchived(ctx context.Context, repoFull,
 	if e, hit := h.cachedForkPushTarget(repoFull, login, time.Now()); hit {
 		return e.fork, e.archived
 	}
-	reader := h.forkRepoReader()
+	reader := h.forkRepoReader(repoFull)
 	if reader == nil {
 		return "", false
 	}
@@ -161,8 +176,15 @@ func (h *ContributeWSHub) forkArchivedSkip(repoFull, login string, now time.Time
 }
 
 // forkArchivedFix is the one step that fixes an archived fork, the same words
-// on every surface.
-const forkArchivedFix = "unarchive it (the fork's Settings → Danger Zone → Unarchive this repository), or delete it so the next task forks afresh"
+// on every surface. plural is true when the sentence names more than one
+// fork, so every pronoun agrees with the count.
+func forkArchivedFix(plural bool) string {
+	it, its := "it", "the fork's"
+	if plural {
+		it, its = "them", "each fork's"
+	}
+	return "unarchive " + it + " (" + its + " Settings → Danger Zone → Unarchive this repository), or delete " + it + " so the next task forks afresh"
+}
 
 // forkArchivedIdleMessage tells the contributor which repositories are
 // withheld because their fork is archived, and how to fix it. Empty when none
@@ -176,11 +198,14 @@ func forkArchivedIdleMessage(forks map[string]string) string {
 		parts = append(parts, fork+" (fork of "+repo+")")
 	}
 	sort.Strings(parts)
-	noun := "fork is"
+	// Every clause agrees with how many forks are named: one fork is "it",
+	// several are "them" (#28942 review: the plural form once said "forks
+	// are" and then "push to it").
+	noun, them := "fork is", "it"
 	if len(parts) > 1 {
-		noun = "forks are"
+		noun, them = "forks are", "them"
 	}
 	return "Tasks from these repositories are not offered to you because your " + noun +
-		" archived, so every push to it is refused and no pull request can be opened from it: " +
-		strings.Join(parts, ", ") + ". To fix it, " + forkArchivedFix + "."
+		" archived, so every push to " + them + " is refused and no pull request can be opened from " + them + ": " +
+		strings.Join(parts, ", ") + ". To fix " + them + ", " + forkArchivedFix(len(parts) > 1) + "."
 }
