@@ -7,9 +7,11 @@
 .wtw-caption, .wtw-limits { margin: var(--sp-3) var(--sp-0) var(--sp-0); color: var(--text-muted); font-size: var(--fs-sm); }
 .wtw-limits { padding: var(--sp-3) var(--sp-5) var(--sp-3) var(--sp-7); color: var(--text); border: var(--line-width) solid var(--status-attention); border-radius: var(--r); }
 .wtw-summary { margin: var(--sp-3) var(--sp-0) var(--sp-0); font-size: var(--fs-md); font-weight: var(--fw-semibold); }
-.wtw-detail { box-sizing: border-box; min-height: 5.5em; margin: var(--sp-4) var(--sp-0); padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r); overflow-wrap: anywhere; }
+/* A fixed size: its words change under the pointer, and what stands below it
+   must not move (hivecommons/hive#28767). Longer words scroll inside. */
+.wtw-detail { box-sizing: border-box; height: 10em; overflow-y: auto; margin: var(--sp-4) var(--sp-0); padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r); overflow-wrap: anywhere; }
 .wtw-hint { color: var(--text-muted); }
-.wtw-examples { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-6); margin: var(--sp-2) var(--sp-0) var(--sp-0); padding: var(--sp-0); list-style: none; color: var(--text-muted); }
+.wtw-examples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-1) var(--sp-6); margin: var(--sp-2) var(--sp-0) var(--sp-0); padding: var(--sp-0); list-style: none; color: var(--text-muted); }
 .wtw-examples li { max-width: var(--full-size); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wtw-examples a { color: var(--status-info); font-weight: var(--fw-semibold); }
 .wtw-link { padding: var(--sp-0); border: none; background: none; color: var(--status-info); font: inherit; text-decoration: underline; cursor: pointer; }
@@ -24,7 +26,7 @@
 .wtw-ways { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); width: var(--full-size); }
 .wtw-choices .wtw-hint { margin: var(--sp-0); width: var(--full-size); }
 .wtw-said:empty { display: none; }
-.wtw-said, .wtw-change, .wtw-tracing { margin: var(--sp-3) var(--sp-0) var(--sp-0); }
+.wtw-said, .wtw-change { margin: var(--sp-3) var(--sp-0) var(--sp-0); }
 .wtw-card[aria-busy="true"] .wtw-svg, .wtw-card[aria-busy="true"] .wtw-bars { opacity: 0.55; }
 .wtw-items { margin: var(--sp-0); padding: var(--sp-0); list-style: none; }
 .wtw-items li { display: grid; grid-template-columns: minmax(6em, auto) minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-5); padding: var(--sp-2) var(--sp-0); border-bottom: var(--line-width) solid var(--line-subtle); }
@@ -55,6 +57,6 @@
 .wtw-table th, .wtw-table td { padding: var(--sp-2) var(--sp-5) var(--sp-2) var(--sp-0); border-bottom: var(--line-width) solid var(--line-subtle); text-align: right; font-weight: inherit; }
 .wtw-table th:first-child { text-align: left; }
 .wtw-table thead th { color: var(--text-muted); }
-@media (max-width: 640px) { .wtw-items li { grid-template-columns: minmax(0, 1fr); } .wtw-item-title { white-space: normal; } }
+@media (max-width: 640px) { .wtw-detail { height: 16em; } .wtw-examples { grid-template-columns: minmax(0, 1fr); } .wtw-items li { grid-template-columns: minmax(0, 1fr); } .wtw-item-title { white-space: normal; } }
 @media (forced-colors: active) { .wtw-ribbon { stroke: CanvasText; stroke-opacity: 1; } }
 @media (prefers-reduced-motion: no-preference) { .wtw-svg, .wtw-bars, .wtw-band { transition: opacity var(--duration-fast) ease; } }
