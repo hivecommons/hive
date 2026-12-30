@@ -58,6 +58,18 @@ test('Details has the rest', () => {
   assert.match(panel.view(answer({ by_unknown: 1 })).details[0], /1 not known yet\.$/);
 });
 
+test('the forge request budget in Details: what is left, when it resets, nothing when the forge reports none', () => {
+  const at = '2026-12-30T15:42:00Z';
+  const budget = extra => answer({ forge_budget: Object.assign({ remaining: 1320, limit: 5000, reset_at: at }, extra) });
+  assert.match(panel.view(budget()).details.join('\n'), /Forge requests: 1320 of 5000 left\. They go on at /);
+  assert.match(panel.view(budget({ remaining: 0, critical: true })).details.join('\n'), /Forge requests: 0 of 5000 left\. They go on at /);
+  // A forge that does not say when the window starts over: what is left, no time.
+  assert.doesNotMatch(panel.view(budget({ reset_at: undefined })).details.join('\n'), /They go on at/);
+  assert.match(panel.view(budget({ reset_at: undefined })).details.join('\n'), /Forge requests: 1320 of 5000 left\./);
+  // A forge that reports no budget at all says nothing.
+  assert.ok(!panel.view(answer()).details.join('\n').includes('Forge requests'));
+});
+
 // The "Not moving" line (#28745): one part per reason that has rows, each
 // opening the activity monitor on them, and no line at all with none.
 test('Not moving counts what does not move, by reason', () => {

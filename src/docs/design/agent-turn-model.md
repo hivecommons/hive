@@ -130,19 +130,19 @@ token-counter marker.
 **Correction to the task framing: `src/crux/agent/scheduler.go` does not exist.**
 Kick *timing* lives in `pkg/governor`; kick *text* is built in `pkg/scheduler`.
 
-- `Governor.agentsDueForKick` (`src/pkg/governor/governor.go:961`) compares
+- `Governor.agentsDueForKick` (`src/pkg/governor/governor.go:967`) compares
   `now - LastKick` against each agent's configured cadence
   (`AgentCadence`, `src/pkg/governor/governor.go:25`).
-- `Governor.Evaluate` (`src/pkg/governor/governor.go:435`) delegates to
-  `EvaluateWithRepoDepths` (`src/pkg/governor/governor.go:449`), which computes
-  the due list at `src/pkg/governor/governor.go:555` and returns it.
+- `Governor.Evaluate` (`src/pkg/governor/governor.go:441`) delegates to
+  `EvaluateWithRepoDepths` (`src/pkg/governor/governor.go:455`), which computes
+  the due list at `src/pkg/governor/governor.go:561` and returns it.
 - The driving loop is a single ticker in `main`:
   `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7585`, loop at
   `src/cmd/hive/main.go:7991`, evaluation via `deps.runEval` at
   `src/cmd/hive/main.go:7817` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:530`),
-  message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1358`
+  message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1365`
   (`src/pkg/scheduler/kickmessage.go:445`), and delivery via
-  `agentMgr.SendKick` wired into `dispatchAgentKicks` at `src/cmd/hive/main_eval_cycle.go:1981`.
+  `agentMgr.SendKick` wired into `dispatchAgentKicks` at `src/cmd/hive/main_eval_cycle.go:1988`.
 
 This matters for the RFC: the scheduler is already **stateless with respect to
 turns**. It does not hold a continuation, does not await turn *N* before

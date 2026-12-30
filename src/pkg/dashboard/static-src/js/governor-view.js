@@ -1826,7 +1826,7 @@
       const sevIcon = s => ({ critical: '🔴', high: '🟠', medium: '🟡', low: '🔵' }[s] || '⚪');
       const agents = Object.keys(digest.by_agent || {}).sort();
       let html = `<div id="advisory-digest-main-body" class="advisory-agent-body" style="max-height:none">`;
-      html += `<div style="font-size:0.78rem;color:var(--muted);margin-bottom:var(--sp-5)">
+      html += `<div class="muted-xs mb-5">
         <strong>Mode:</strong> ${escapeHtml(digest.mode)} | <strong>Findings:</strong> ${digest.total_count} | <strong>Updated:</strong> ${formatDashboardDateTime(digest.generated_at)}
       </div>`;
       for (const agent of agents) {
@@ -1840,7 +1840,7 @@
           </div>
           <div id="${agentKey}-body" class="advisory-agent-body${agentCollapsed ? ' collapsed' : ''}" style="display:flex;flex-direction:column;gap:var(--sp-2);${agentCollapsed ? 'max-height:0' : 'max-height:none'}">`;
         for (const f of findings) {
-          const loc = f.file ? ` <code style="font-size:0.72rem;color:var(--muted)">${escapeHtml(f.file)}${f.line ? ':' + f.line : ''}</code>` : '';
+          const loc = f.file ? ` <code class="muted-xs">${escapeHtml(f.file)}${f.line ? ':' + f.line : ''}</code>` : '';
           html += `<div style="font-size:0.8rem;padding:6px 10px;background:var(--bg);border-radius:var(--r-sm);border-left:3px solid ${f.severity === 'critical' ? 'var(--red)' : f.severity === 'high' ? 'var(--orange)' : f.severity === 'medium' ? 'var(--yellow)' : 'var(--muted)'}">
             ${sevIcon(f.severity)} <strong>[${escapeHtml(f.type || 'finding')}]</strong> ${escapeHtml(f.title)}${loc}
             ${f.detail ? `<div class="mt-2 text-muted fs-sm">${escapeHtml(f.detail)}</div>` : ''}

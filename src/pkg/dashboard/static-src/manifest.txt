@@ -114,6 +114,7 @@ js/skin-studio.js
 js/kick-outcomes.js
 js/agent-detail.js
 js/agent-queue-effect.js
+js/agent-scale.js
 js/sidebar.js
 js/nav-groups.js
 js/history-sparklines.js

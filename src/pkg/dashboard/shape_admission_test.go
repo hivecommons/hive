@@ -39,20 +39,28 @@ import (
 // handleContributeLanding's page (contribute_landing.go), so its template
 // pieces, link builder and the one foragerLaunchEnabled reader follow that
 // file's contributor-page-in-the-root pattern rather than a subpackage move.
-// The method count is measured on the tree after merging v6 (which carried
-// #28612's bump) into this branch: both bumps land together here.
 //
 // baselineServerMethods was bumped 3,252 → 3,255 for the Flow panel (#28692):
 // flowControl, which reads the merged ledger, the flow history and the audit
 // log beside stageTrackerFlow; its settings route handleFlowBalanceSettingsPut;
 // and flowLastCadenceChange, which reads the same audit log through Server
 // state to date the cool-down across a restart. The rules themselves are in
-// pkg/autobalance.
+// pkg/autobalance. The count is measured on the tree after merging v6 (which
+// now carries the Flow panel itself, #28719) into this branch: the forge
+// request budget this stack adds is free functions and payload fields, no
+// Server methods, so the count does not move.
 //
 // baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
 // (#28867): the store-nothing half of the feedback report reuses the form's
 // builders and the diagnostics collector in feedback.go, so it follows that
 // file's Server-method pattern rather than a subpackage move.
+//
+// Then the Flow worker health line (#28746) bumped baselineServerMethods
+// 3,256 → 3,258 and baselineRootGoFiles 1,038 → 1,039: the two route handlers
+// in flow_worker_health.go, which read the roster, the lane demand and the CI
+// pressure signals the same way the presence and role-work handlers do. The
+// fleet-report store itself is package state, not a Server field, so
+// baselineServerFields does not move.
 //
 // baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
 // (#28863, refs #28839): the connection-level clock behind the request log's
@@ -60,10 +68,12 @@ import (
 // (observeRequests in request_log.go, withServerTiming and the Start() hooks
 // in server.go), holds no Server state and exports nothing to a handler, so
 // it follows request_log.go's root middleware pattern rather than a
-// subpackage move.
+// subpackage move. Both root-file bumps landed on 1,038 from opposite sides,
+// so on the tree that merges this branch with that v6 the two stack:
+// 1,038 + flow_worker_health.go + conn_timing.go = 1,040.
 //
 // baselineServerFields was bumped 314 → 315, baselineServerMethods
-// 3256 → 3262 and baselineRootGoFiles 1039 → 1040 for hive_news.go
+// 3,258 → 3,264 and baselineRootGoFiles 1,040 → 1,041 for hive_news.go
 // (#28899, refs #28901): the Hive News routes (editions, one edition,
 // search) follow the one-method-per-route pattern of
 // merged_prs_api.go/battle_log.go because their handlers read Server state
@@ -71,11 +81,15 @@ import (
 // every other API file in the root; the rules themselves — edition model,
 // immutable store, plain builder, search, catch-up — live in pkg/hivenews,
 // and the file's helpers are plain functions so only the six
-// route/lifecycle methods the mux needs are counted.
+// route/lifecycle methods the mux needs are counted. The counts are
+// measured on the tree after merging v6 (which now carries
+// flow_worker_health.go and conn_timing.go) into this branch, so the two
+// sides stack: 314 + 1 Server field, 3,258 + 6 route/lifecycle methods,
+// 1,040 + hive_news.go.
 const (
 	baselineServerFields  = 315
-	baselineServerMethods = 3262
-	baselineRootGoFiles   = 1040
+	baselineServerMethods = 3264
+	baselineRootGoFiles   = 1041
 )
 
 // packageShape is what the walker measures for one package directory.
