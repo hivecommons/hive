@@ -308,6 +308,12 @@ func (h *flowHistory) MovingSince(since time.Time) []flowMovingSample {
 type flowHistoryOnce struct {
 	once    sync.Once
 	history *flowHistory
+
+	// The last cadence change found, and when the audit files were last read
+	// for one (flowLastCadenceChange).
+	cadenceMu      sync.Mutex
+	cadenceReadAt  time.Time
+	cadenceChanged time.Time
 }
 
 // flowHistory returns the server's flow history, loading it on first use:

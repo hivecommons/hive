@@ -26,6 +26,7 @@ test('three gauges, the limiting stage and the advice, from the answer alone', (
   assert.equal(v.workingBy, '31 issues, 53 pull requests. Checks 12, review 21, waiting for a person 6, stuck 2');
   assert.equal(v.merged, '24 merged in the last hour');
   assert.match(v.mergedBy, /^9 in the last 20 minutes\. 21\.5 per hour on average since /);
+  assert.match(panel.view(answer({ average_since: undefined })).mergedBy, /21\.5 per hour on average over 24 hours$/);
   assert.equal(v.limit, 'Limiting stage: Review: 21 pull requests are in review.');
   assert.match(v.advice, /^Advice: 84 items are open/);
   assert.equal(v.changes, 'How often they would run: quality from 3h to 4h.');

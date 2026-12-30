@@ -85,7 +85,11 @@ func TestAdviseFlowRules(t *testing.T) {
 		"dry, but people have a queue":  {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.Stages.Person = 10 }, FlowSteady, nil, "Under target"},
 		"dry, but merging at the range": {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.MergedLastHour = 20 }, FlowSteady, nil, "Within"},
 		"dry, just below the range":     {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.MergedLastHour = 19 }, FlowFaster, faster, ""},
-		"dry, only an open target":      {func(r *FlowReadings, t *FlowTargets) { flowStarved(r); *t = FlowTargets{OpenMax: 110} }, FlowFaster, faster, ""},
+		"dry, room under a high max": {func(r *FlowReadings, t *FlowTargets) {
+			flowStarved(r)
+			r.Stages.Review, *t = 25, FlowTargets{MergesMax: 60, OpenMax: 110}
+		}, FlowFaster, faster, ""},
+		"dry, only an open target": {func(r *FlowReadings, t *FlowTargets) { flowStarved(r); *t = FlowTargets{OpenMax: 110} }, FlowFaster, faster, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, targets := flowBase()

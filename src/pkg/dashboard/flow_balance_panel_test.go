@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,8 +54,8 @@ func TestFlowControlReadsTheBoard(t *testing.T) {
 	if got.Stages != (autobalance.FlowStages{Review: 2, CI: 1, Merging: 1, Person: 1, Stuck: 1}) {
 		t.Errorf("stages = %+v: a row is counted once, a held one not at all", got.Stages)
 	}
-	if got.MergedRecent != 1 || got.MergedHour != 2 || got.MergedAverage != 0.1 || got.AverageChosen {
-		t.Errorf("merged = %d recent, %d last hour, %v on average (chosen %v)", got.MergedRecent, got.MergedHour, got.MergedAverage, got.AverageChosen)
+	if got.MergedRecent != 1 || got.MergedHour != 2 || got.MergedAverage != 0.1 || got.AverageSince != nil {
+		t.Errorf("merged = %d recent, %d last hour, %v on average (since %v): the default start moves with the clock and is not sent", got.MergedRecent, got.MergedHour, got.MergedAverage, got.AverageSince)
 	}
 	if got.ByProducers != 1 || got.ByPeople != 1 || got.ByUnknown != 1 {
 		t.Errorf("opened by = %d/%d/%d, want one each", got.ByProducers, got.ByPeople, got.ByUnknown)
@@ -105,6 +107,29 @@ func TestFlowControlHolds(t *testing.T) {
 	}
 }
 
+// The cool-down is read from the audit files, so it holds after a restart and
+// after the log in memory has moved on.
+func TestFlowCooldownSurvivesARestart(t *testing.T) {
+	s, _, now := flowPanelServer(t)
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	t.Cleanup(setAuditLogPathForTest(path))
+	s.audit = &AuditLog{}
+	at := now.Add(-40 * time.Minute).UTC().Truncate(time.Second)
+	line, err := json.Marshal(AuditEntry{Timestamp: at.Format(time.RFC3339), Action: "config_agent_cadences"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.flowLastCadenceChange(now); !got.Equal(at) {
+		t.Fatalf("last change = %v, want %v from the file", got, at)
+	}
+	if got := s.flowLastCadenceChange(now.Add(21 * time.Minute)); !got.IsZero() {
+		t.Fatalf("a change older than the cool-down still holds: %v", got)
+	}
+}
+
 func TestFlowBaseRed(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Project.PrimaryRepo = "console"
@@ -118,6 +143,15 @@ func TestFlowBaseRed(t *testing.T) {
 	}
 	if flowBaseRed(cfg, at("console", own)) || flowBaseRed(cfg, at("docs", red)) {
 		t.Error("a pull request's own failure, or another repository, counts as the base")
+	}
+	cfg.Project.PrimaryRepo = ""
+	if !flowBaseRed(cfg, at("docs", red)) {
+		t.Error("the only repository is the primary one, named or not")
+	}
+	two := at("docs", red)
+	two.Repos = append(two.Repos, FrontendRepo{Name: "console", Full: "acme/console"})
+	if flowBaseRed(cfg, two) {
+		t.Error("with no primary repository named, one of several holds the whole hive")
 	}
 }
 

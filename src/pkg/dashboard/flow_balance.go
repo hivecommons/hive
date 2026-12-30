@@ -397,11 +397,12 @@ type StageTrackerFlowControl struct {
 	MergedRecent  int `json:"merged_recent"`
 	RecentMinutes int `json:"recent_minutes"`
 	MergedHour    int `json:"merged_hour"`
-	// MergedAverage is merges per hour since AverageSince; AverageChosen is
-	// true when the owner picked that start.
-	MergedAverage float64   `json:"merged_average"`
-	AverageSince  time.Time `json:"average_since"`
-	AverageChosen bool      `json:"average_chosen,omitempty"`
+	// MergedAverage is merges per hour since AverageSince, the start the owner
+	// picked, or over the last 24 hours when that is absent. The default start
+	// is not sent: it moves with the clock, and a payload that differs on
+	// every build is never answered 304.
+	MergedAverage float64    `json:"merged_average"`
+	AverageSince  *time.Time `json:"average_since,omitempty"`
 
 	Advice *autobalance.FlowAdvice `json:"advice,omitempty"`
 }
@@ -417,7 +418,9 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		Enabled: gov.FlowBalanceEnabled(), Targets: gov.FlowBalance.Targets, OpenItemsMax: targets.OpenItemsMax,
 		Stages:       flowStages(resp),
 		MergedRecent: merged(now.Add(-flowRecentWindow)), RecentMinutes: int(flowRecentWindow / time.Minute), MergedHour: merged(now.Add(-time.Hour)),
-		AverageSince: since, AverageChosen: gov.FlowBalance.AverageSince != nil && since.Equal(*gov.FlowBalance.AverageSince),
+	}
+	if at := gov.FlowBalance.AverageSince; at != nil && since.Equal(*at) {
+		out.AverageSince = &since
 	}
 	// Less than an hour counts as an hour, so the first merge after a new
 	// start does not read as a rate of dozens.
@@ -427,7 +430,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		Now: now, StartedAt: s.startedAt, Restoring: !resp.freshness.restoredAt.IsZero(), Stale: resp.OpenCountsStaleReason != "",
 		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status),
 		MergedLastHour: out.MergedHour, Open: resp.OpenIssues + resp.OpenPRs, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
-		Stages: out.Stages, LastChange: flowLastCadenceChange(s.audit, now), Cadences: flowCadences(cfg, status.Governor.Mode, now),
+		Stages: out.Stages, LastChange: s.flowLastCadenceChange(now), Cadences: flowCadences(cfg, status.Governor.Mode, now),
 	}
 	for _, sample := range samples {
 		if sample.Open == nil {
@@ -490,8 +493,12 @@ func flowStages(resp *StageTrackerResponse) autobalance.FlowStages {
 
 // flowBaseRed reports whether the primary repository's base branch is red: an
 // open pull request there fails only on checks the base fails too. Another
-// repository's red base stops its own merges, not the hive's flow.
+// repository's red base stops its own merges, not the hive's flow. With no
+// primary repository named, only a hive that watches one has an answer.
 func flowBaseRed(cfg *config.Config, status *StatusPayload) bool {
+	if cfg.Project.PrimaryRepo == "" && len(status.Repos) != 1 {
+		return false
+	}
 	for _, repo := range status.Repos {
 		if cfg.Project.PrimaryRepo != "" && !sameRepoSpelling(overviewRepoName(repo), cfg.Project.PrimaryRepo) {
 			continue
@@ -508,21 +515,42 @@ func flowBaseRed(cfg *config.Config, status *StatusPayload) bool {
 // flowCadenceActions are the audit actions that move a producer's cadence.
 var flowCadenceActions = []string{"config_agent_cadences", "flow_balance_apply", "producer_hold", "producer_release"}
 
+// flowCadenceReadEvery spaces the reads of the audit files: the board is built
+// several times a minute.
+const flowCadenceReadEvery = time.Minute
+
 // flowLastCadenceChange is when a cadence last changed within the cool-down,
-// by hand or by a suggestion; zero when none did.
-func flowLastCadenceChange(audit *AuditLog, now time.Time) time.Time {
-	var last time.Time
-	if audit == nil {
-		return last
+// by hand or by a suggestion; zero when none did. The audit files are the
+// record: the log in memory keeps its last few hundred entries only, less than
+// an hour's on a busy hive. It is read too, for a change made since the files
+// were.
+func (s *Server) flowLastCadenceChange(now time.Time) time.Time {
+	if s.audit == nil {
+		return time.Time{}
 	}
-	for _, action := range flowCadenceActions {
-		for _, e := range audit.RecentWithPrefixSince(now.Add(-autobalance.FlowCooldown), action) {
-			if at, err := time.Parse(time.RFC3339, e.Timestamp); err == nil && at.After(last) {
-				last = at
+	since := now.Add(-autobalance.FlowCooldown)
+	latest := func(last time.Time, read func(action string) []AuditEntry) time.Time {
+		for _, action := range flowCadenceActions {
+			for _, e := range read(action) {
+				if at, err := time.Parse(time.RFC3339, e.Timestamp); err == nil && at.After(last) {
+					last = at
+				}
 			}
 		}
+		return last
 	}
-	return last
+	f := &s.flow
+	f.cadenceMu.Lock()
+	defer f.cadenceMu.Unlock()
+	if age := now.Sub(f.cadenceReadAt); age < 0 || age >= flowCadenceReadEvery {
+		f.cadenceReadAt = now
+		f.cadenceChanged = latest(f.cadenceChanged, func(action string) []AuditEntry { return s.audit.ActionsWithPrefixSince(since, action, "") })
+	}
+	f.cadenceChanged = latest(f.cadenceChanged, func(action string) []AuditEntry { return s.audit.RecentWithPrefixSince(since, action) })
+	if f.cadenceChanged.Before(since) {
+		return time.Time{}
+	}
+	return f.cadenceChanged
 }
 
 // flowCadences lists the producers with the cadence each has in the governor

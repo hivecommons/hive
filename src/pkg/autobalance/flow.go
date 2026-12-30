@@ -55,6 +55,9 @@ type FlowCadence struct {
 
 // FlowStages is how many rows of the board stand at each stage. A row that
 // waits for a person or is stuck is counted there and at no other stage.
+// Outside (waits for something that is neither the hive nor the owner) and
+// Checking (its facts are being read again) are shown to API readers; no rule
+// uses them.
 type FlowStages struct {
 	Ready    int `json:"ready"`
 	Working  int `json:"working"`
@@ -235,13 +238,13 @@ func flowFloor(t FlowTargets) int { return t.OpenMax * flowFloorPct / 100 }
 // open work is still climbing, only makes the next cut larger.
 func flowTooLittle(r FlowReadings, t FlowTargets) string {
 	floor := flowFloor(t)
-	pipe, pipeMax := r.Stages.CI+r.Stages.Review+r.Stages.Merging, flowPipeDefault
-	if t.MergesMin > 0 {
-		pipeMax = t.MergesMin
-	}
 	enough := t.MergesMin // merges an hour that need no more production
 	if enough == 0 {
 		enough = t.MergesMax
+	}
+	pipe, pipeMax := r.Stages.CI+r.Stages.Review+r.Stages.Merging, flowPipeDefault
+	if enough > 0 {
+		pipeMax = enough
 	}
 	switch {
 	case r.Open >= floor, r.Stages.Ready > flowReadyLow, pipe > pipeMax:

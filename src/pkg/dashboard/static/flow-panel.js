@@ -34,7 +34,7 @@
       working: num(open) + ' open',
       workingBy: has && open != null ? d.open_issues + ' issues, ' + d.open_prs + ' pull requests. Checks ' + num(s.ci) + ', review ' + num(s.review) + ', waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) : '',
       merged: num(has ? c.merged_hour : null) + ' merged in the last hour',
-      mergedBy: has ? c.merged_recent + ' in the last ' + c.recent_minutes + ' minutes. ' + c.merged_average + ' per hour on average since ' + when(c.average_since) : '',
+      mergedBy: has ? c.merged_recent + ' in the last ' + c.recent_minutes + ' minutes. ' + c.merged_average + ' per hour on average ' + (c.average_since ? 'since ' + when(c.average_since) : 'over 24 hours') : '',
       limit: 'Limiting stage: ' + (advice && advice.limit ? advice.limit.line : 'not known yet.'),
       advice: !has ? 'Reading the numbers…' : advice ? 'Advice: ' + advice.line + (advice.until ? ' Until ' + when(advice.until) + '.' : '') : 'Advice is off.',
       changes: ((advice && advice.changes) || []).map(function (x) { return x.agent + ' from ' + x.from + ' to ' + x.to; }).join(', '),
