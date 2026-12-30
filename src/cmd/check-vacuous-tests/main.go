@@ -259,17 +259,28 @@ func Evaluate(found []Finding, base map[string]bool) (fresh []Finding, stale []s
 }
 
 func main() {
-	baseline := flag.String("baseline", ".vacuous-tests-baseline.txt", "baseline file")
-	write := flag.Bool("write", false, "rewrite the baseline from current findings (seeding only)")
-	flag.Parse()
+	os.Exit(run(os.Args[1:]))
+}
+
+// run is main's body, split out so the gate's own tests can drive every exit
+// path in-process (the cmd/flue-fixture shape: main() stays the single
+// statement the package's tests do not execute). The exit codes keep their
+// meaning: 0 green, 1 new assert-nothing test, 2 unusable input.
+func run(args []string) int {
+	flags := flag.NewFlagSet("check-vacuous-tests", flag.ContinueOnError)
+	baseline := flags.String("baseline", ".vacuous-tests-baseline.txt", "baseline file")
+	write := flags.Bool("write", false, "rewrite the baseline from current findings (seeding only)")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
 	root := "."
-	if flag.NArg() > 0 {
-		root = flag.Arg(0)
+	if flags.NArg() > 0 {
+		root = flags.Arg(0)
 	}
 	found, err := Scan(root)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "::error::", err)
-		os.Exit(2)
+		return 2
 	}
 	if *write {
 		var b strings.Builder
@@ -281,21 +292,21 @@ func main() {
 		}
 		if err := os.WriteFile(*baseline, []byte(b.String()), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, "::error::", err)
-			os.Exit(2)
+			return 2
 		}
 		fmt.Printf("wrote %d entries to %s\n", len(found), *baseline)
-		return
+		return 0
 	}
 	fh, err := os.Open(*baseline)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "::error::", err)
-		os.Exit(2)
+		return 2
 	}
 	base, err := ReadBaseline(fh)
 	fh.Close()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "::error::", err)
-		os.Exit(2)
+		return 2
 	}
 	fresh, stale := Evaluate(found, base)
 	for _, k := range stale {
@@ -305,7 +316,8 @@ func main() {
 		fmt.Printf("::error file=src/%s,line=%d::%s asserts nothing: it has no t.Error*/t.Fatal*/t.Fail* call and passes t to no helper. Make it fail when the behavior breaks, or add `// vacuous: <reason>` if that is deliberate (#28798)\n", f.Path, f.Line, f.Name)
 	}
 	if len(fresh) > 0 {
-		os.Exit(1)
+		return 1
 	}
 	fmt.Printf("ok: %d grandfathered, 0 new assert-nothing tests\n", len(base))
+	return 0
 }
