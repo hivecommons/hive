@@ -13,8 +13,9 @@ import (
 
 // DeriveForRepo returns a Deriver of fallback's kind that derives through
 // the model lookup returns for the item's repository, or through fallback
-// when lookup returns nil. Derivers are cached by the profile's
-// name, version and hash (the hash leaves the name out), so a rebinding takes effect on the next derivation.
+// when lookup returns nil. Derivers are cached by the profile's name,
+// version and hash (the hash leaves the name out), so a rebinding takes
+// effect on the next derivation.
 func DeriveForRepo(lookup func(owner, repo string) *workflowmodel.Profile, fallback Deriver) Deriver {
 	if lookup == nil || fallback == nil {
 		return fallback

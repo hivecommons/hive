@@ -50,9 +50,9 @@ type WorkflowDispatchLookup interface {
 
 // WithholdWorkflowOwned returns actionable without the issues and pull
 // requests whose bound model hands their current state to an agent
-// profile, or whose bound workflow is stopped, and how many it withheld. The input is never mutated: the
-// result is a shallow copy with fresh item slices whenever anything is
-// withheld, and actionable itself otherwise.
+// profile, or whose bound workflow is stopped, and how many it withheld.
+// The input is never mutated: the result is a shallow copy with fresh item
+// slices whenever anything is withheld, and actionable itself otherwise.
 func WithholdWorkflowOwned(actionable *github.ActionableResult, lookup WorkflowDispatchLookup) (*github.ActionableResult, int) {
 	if actionable == nil || lookup == nil {
 		return actionable, 0

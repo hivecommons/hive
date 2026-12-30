@@ -148,12 +148,14 @@ numbered state starts a new built-in stage record.
   /api/workflows/{name}/{version}`. Writes need the owner role and are audited; 503 when no
   store is configured.
 - **Engine**: `stageengine.Options.WorkflowFor(owner, repo) *Profile` and `DeriveForRepo` (a
-  per-profile, hash-cached deriver) route bound repositories through `DeriveFromModel`; unbound
-  repositories and `workflow.enabled: false` take the builtin path unchanged. An unusable
-  binding (missing or non-compiling model) warns once and stops its own repository: nothing there
-  is staged and the hive's own agents are not kicked for its items until the model is fixed or the
-  repository is unbound. Other repositories carry on. A binding to any version of `hive-default` is
-  the built-in workflow and never stops.
+  per-profile deriver cached by the profile's name, version and hash) route bound repositories
+  through `DeriveFromModel`; unbound repositories and `workflow.enabled: false` take the builtin
+  path unchanged. An unusable binding (missing, unreadable or non-compiling model) warns once and
+  stops its own repository: nothing there is staged and its items are withheld from the generic
+  kicks until the model is fixed or the repository is unbound. Review dispatch still plans from
+  the raw actionable set, so a reviewer can still be kicked for a stopped repository's pull
+  request. Other repositories carry on. A binding to any version of `hive-default` is the
+  built-in workflow and never stops.
 - **Tracker**: the response gains `workflows: {default: {...}, repos: {<repo>: {name, version,
   columns, numbers, error}}}` (nil when nothing is bound). The JS labels the model column,
   renders a per-row column strip by stage number, and shows an amber "Not covered" chevron for
@@ -618,7 +620,9 @@ now also remembers what it provisioned and reconciles on change
   repository already had for its own reasons is never in it.
 - **Diff.** When the profile hash differs from the record's — a rebind, a new version of the bound
   model, or an unbind (lookup returns nil or hive-default) — the engine computes
-  `previous − current` model labels.
+  `previous − current` model labels. A rebind to a model that is missing or does not compile is
+  not a diff: the repository is stopped instead, the reconcile is skipped, and the previous
+  workflow's labels stay until the model is fixed or the repository is unbound.
 - **Delete, only when safe.** A stale label is deleted only if it is in the record, is not in the
   built-in family (`stagelabels.LabelDefsFor` plus the retired spellings in `stagelabels.Renames`),
   and no open issue or PR wears it (one `label:"x" is:open` search per label; a failed search keeps
@@ -800,9 +804,10 @@ then the mode its own session runs in, and what to do if that does not cover the
 Every eval cycle, with `workflow.enabled` on:
 
 - `scheduler.WithholdWorkflowOwned` removes every issue and pull request whose bound model
-  hands its current state to a profile from the set the generic kicks (and manual kicks from
-  the cache) are built from. This holds whatever `workflow.dispatch` says: the item is the
-  profile's.
+  hands its current state to a profile, and every item of a repository whose bound workflow is
+  stopped, from the set the generic kicks (and manual kicks from the cache) are built from. This
+  holds whatever `workflow.dispatch` says: the item is the profile's, and a stopped repository's
+  items are not the generic lanes' to hand out under another workflow.
 - With `workflow.dispatch.enabled` on, the owned items (the enumerated ones, plus the open
   drafts of repositories whose model dispatches a pull-request state: the enumeration leaves
   drafts out) are planned by `scheduler.PlanWorkflowDispatch`: the agent that fills the
