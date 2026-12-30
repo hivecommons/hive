@@ -13,7 +13,9 @@ Usage: src/scripts/check-docs-citations.py [--fix] [docs-dir]
        (default docs-dir: src/docs)
 
 Generic docs citations verify existence/range, plus a lightweight content
-anchor when the citing line names a backticked symbol near the citation.
+anchor when the citing line names a backticked symbol near the citation: after
+it with a cue word (`where`, `contains`, ...), or directly before it as in
+"`Foo` are in `pkg/x.go:10-20`" / "`Foo` (`pkg/x.go:10-20`)".
 
 --fix first delegates api-reference.md and api-reference/*.md to check-api-reference-citations.sh
 --fix (route-registration aware), then re-anchors drifted generic citations by
@@ -55,6 +57,12 @@ CITATION_RE = re.compile(
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 BACKTICK_RE = re.compile(r"`([^`\n]+)`")
 ANCHOR_SLACK_LINES = 2
+# A backticked symbol that introduces the citation, e.g.
+# ``Foo` are in `pkg/x.go:10-20``, ``Foo` (`pkg/x.go:10-20`)`` (#28471).
+LEADING_ANCHOR_RE = re.compile(
+    r"`([^`\n]+)`\s*(?:\(|(?:is|are|lives|live|defined|declared|implemented)?\s*(?:in|at|from|by)\s+(?:the\s+)?)\s*$",
+    re.IGNORECASE,
+)
 ANCHOR_CUE_RE = re.compile(r"\b(descending|looping\s+until|where|contains?|containing|shows?)\b", re.IGNORECASE)
 
 
@@ -67,6 +75,7 @@ class Citation:
     line: str
     match_end: int
     spec_start: int = -1
+    match_start: int = -1
 
 
 def parse_line_spec(spec: str) -> list[tuple[int, int]]:
@@ -119,7 +128,21 @@ def is_symbol_anchor(text: str) -> bool:
     return bool(re.search(r"[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*\s*:", token))
 
 
-def citation_anchors(line: str, match_end: int) -> list[str]:
+def leading_anchor(line: str, match_start: int) -> list[str]:
+    """Symbol directly introducing the citation (symbol-before-cite form)."""
+    if match_start < 0:
+        return []
+    before = line[:match_start]
+    if before.endswith("`"):
+        before = before[:-1]
+    match = LEADING_ANCHOR_RE.search(before[-160:])
+    if not match:
+        return []
+    token = match.group(1).strip()
+    return [token] if is_symbol_anchor(token) else []
+
+
+def citation_anchors(line: str, match_end: int, match_start: int = -1) -> list[str]:
     # Support explicit explanatory anchors that follow the citation, e.g.
     # ``path/to/file.go:10-20`, where `SymbolName` appears``. Requiring a cue
     # word keeps older prose with many unrelated backticks in range-only mode.
@@ -128,7 +151,7 @@ def citation_anchors(line: str, match_end: int) -> list[str]:
         after = after[1:]
     after = after[:240]
     if not ANCHOR_CUE_RE.search(after):
-        return []
+        return leading_anchor(line, match_start)
 
     anchors: list[str] = []
     for match in BACKTICK_RE.finditer(after):
@@ -179,7 +202,7 @@ def iter_citations(docs_dir: Path) -> list[Citation]:
                     cited_path = match.group(1)
                     if is_probably_repo_local(cited_path):
                         citations.append(
-                            Citation(doc, line_no, cited_path, match.group(2), line, match.end(), match.start(2))
+                            Citation(doc, line_no, cited_path, match.group(2), line, match.end(), match.start(2), match.start())
                         )
     return citations
 
@@ -324,7 +347,7 @@ def verify_citations(
             drifted.append((citation, target))
             continue
 
-        anchors = citation_anchors(citation.line, citation.match_end)
+        anchors = citation_anchors(citation.line, citation.match_end, citation.match_start)
         if anchors:
             window = source_line_window(target, ranges)
             if not any(anchor in window for anchor in anchors):
@@ -370,7 +393,7 @@ def main(argv: list[str]) -> int:
         rewrites: list[tuple[Citation, str]] = []
         for citation, target in drifted:
             display_doc = citation.doc.relative_to(repo_root) if citation.doc.is_relative_to(repo_root) else citation.doc
-            new_spec, reason = reanchor_go_citation(target, citation_anchors(citation.line, citation.match_end))
+            new_spec, reason = reanchor_go_citation(target, citation_anchors(citation.line, citation.match_end, citation.match_start))
             if new_spec is None or new_spec == citation.line_spec:
                 print(
                     f"UNRESOLVED {display_doc}:{citation.line_no} {citation.cited_path}:{citation.line_spec} "

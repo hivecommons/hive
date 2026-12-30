@@ -108,6 +108,37 @@ else
 fi
 rm -f "${DOCS}/good-anchor.md"
 
+# Symbol-before-cite form (#28471): the symbol precedes the citation.
+cat > "${DOCS}/lead-bad.md" <<'EOF'
+# Leading bad
+
+The fields are in `two()` (`pkg/widget/routes.go:2`).
+Also `two()` are in `pkg/widget/routes.go:2`.
+EOF
+set +e
+output="$(python3 "$CHECKER" "$DOCS" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ] && [ "$(printf '%s\n' "$output" | grep -cF 'lacks anchor(s) near cited range: two()')" -eq 2 ]; then
+  pass "symbol-before-cite drift is reported"
+else
+  bad "expected symbol-before-cite drift failure"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+rm -f "${DOCS}/lead-bad.md"
+
+cat > "${DOCS}/lead-good.md" <<'EOF'
+# Leading good
+
+`two()` (`pkg/widget/routes.go:8`) and `two()` lives in `pkg/widget/routes.go:8`.
+EOF
+if python3 "$CHECKER" "$DOCS" >/dev/null 2>&1; then
+  pass "matching symbol-before-cite passes"
+else
+  bad "matching symbol-before-cite should pass"
+fi
+rm -f "${DOCS}/lead-good.md"
+
 cat > "${DOCS}/fenced.md" <<'EOF'
 # Fenced
 
