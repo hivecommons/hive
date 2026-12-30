@@ -29,6 +29,9 @@ hold, otherwise it is left untouched and still reported as DRIFT:
 The new range starts at the declaration and ends at the first line by which
 every anchor has appeared, so it always verifies clean under the checker and a
 second --fix run is a no-op. --fix exits non-zero while any drift remains.
+A single anchor with no top-level declaration is still rewritten when exactly
+one line declares it as a struct field, or, for a qualified or call-form anchor
+(`r.fleet.Restart(ctx, name)`), when exactly one line contains it.
 """
 from __future__ import annotations
 
@@ -285,6 +288,17 @@ def go_declaration_spans(lines: list[str], name: str) -> list[tuple[int, int]]:
     return spans
 
 
+def lone_anchor_line(lines: list[str], anchor: str, name: str) -> int | None:
+    """1-based line of the only struct field or literal occurrence of anchor."""
+    if anchor == name:
+        # gofmt indents the fields of a top-level struct by exactly one tab.
+        field_re = re.compile(r"^\t(?:\w+,\s*)*" + re.escape(name) + r"(?:,\s*\w+)*\s+[\w*\[(]")
+        hits = [n for n, line in enumerate(lines, 1) if field_re.match(line)]
+    else:
+        hits = [n for n, line in enumerate(lines, 1) if anchor in strip_go_line_comment(line)]
+    return hits[0] if len(hits) == 1 else None
+
+
 def reanchor_go_citation(target: Path, anchors: list[str]) -> tuple[str | None, str]:
     """Compute a replacement line spec for a drifted citation, or explain why not."""
     if target.suffix != ".go":
@@ -297,6 +311,10 @@ def reanchor_go_citation(target: Path, anchors: list[str]) -> tuple[str | None, 
     with target.open("r", encoding="utf-8", errors="ignore") as fh:
         lines = fh.readlines()
     spans = go_declaration_spans(lines, name)
+    if not spans and len(anchors) == 1:
+        lone = lone_anchor_line(lines, anchors[0].strip(), name)
+        if lone is not None:
+            return f"{lone}", ""
     if len(spans) != 1:
         return None, f"found {len(spans)} top-level declarations of {name}, need exactly 1"
     start, end = spans[0]

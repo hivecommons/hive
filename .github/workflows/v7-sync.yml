@@ -504,6 +504,13 @@ jobs:
           python3 -m pip install --quiet --disable-pip-version-check PyYAML==6.0.3
           python3 .github/scripts/generate-integration-ci.py
           bash src/scripts/check-release-lines.sh >/dev/null
+          # The docs cite src/crux by line, and v7's link check reads those
+          # lines from the pinned Crux, which moves apart from v6's copy.
+          # Re-anchor them to it. A citation the fixer cannot place stays as it
+          # is, and the link check on the sync PR names it (#28430).
+          crux_src="$(cd src && GOWORK=off go list -m -f '{{.Dir}}' github.com/hivecommons/crux)"
+          CRUX_SRC_DIR="${crux_src}" python3 src/scripts/check-docs-citations.py --fix src/docs \
+            || echo "::warning::some src/docs citations still drift from the pinned Crux; the link check on the sync PR will name them."
           # The pin bump above changed the module graph, so NOTICE no longer
           # matches it byte-for-byte. Without this regen the sync PR lands
           # with a permanently red "NOTICE matches the module graph" gate,
