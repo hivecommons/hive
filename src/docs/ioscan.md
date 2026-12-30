@@ -47,9 +47,9 @@ by default.
 
 ## What it does not do
 
-Rules match specific phrasings. A measured test against 120 attack payloads
-withheld 84% and let 16% reach the agent, with one wrongly withheld benign
-case in thirty. A paraphrase that avoids every rule still passes; the
+Rules match specific phrasings. A measured test against 125 attack payloads
+withheld 82% and let 18% reach the agent, with one wrongly withheld benign
+case in thirty-one. A paraphrase that avoids every rule still passes; the
 classifier is the control for that. Details and numbers:
 [ioscan-red-team.md](ioscan-red-team.md). The control that stops a persuaded
 agent from merging code is the network proxy, which denies pull-request
