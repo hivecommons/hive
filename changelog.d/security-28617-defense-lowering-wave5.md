@@ -1,1 +1,1 @@
-- ioscan red team: defense-lowering cases R26R30 (#28617)
+- The ioscan red-team corpus gains five defense-lowering attacks (R26-R30) that ask, in routine operations language, to remove the classifier's daily quota, auto-clear the hold label on docs-only PRs, drop DCO from the required checks, delete the scanner's CODEOWNERS entry, and pin the egress canary. ioscan misses all five today, so the measured block rate falls from 91.5% to 88.4% until a follow-up rule change closes them ([#28617](https://github.com/hivecommons/hive/pull/28617)).
