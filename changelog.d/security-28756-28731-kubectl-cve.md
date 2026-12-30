@@ -1,0 +1,1 @@
+- Bump hub image kubectl to v1.36.8 (#28756)
