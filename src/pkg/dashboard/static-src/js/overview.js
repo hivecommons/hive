@@ -829,7 +829,8 @@
 
     // ---- per-repo quality coverage ---------------------------------------
     // One row per repo this hive watches (perRepoCoverage on /api/status):
-    // the measured coverage judged against the 85% floor, with the
+    // the measured coverage judged against the quality floor each row
+    // carries (HIVE_PER_REPO_COVERAGE_TARGET, 85 by default), with the
     // last-measured date so staleness is visible. A repo nothing could read
     // shows "no coverage reporting" — never a fake number.
 
@@ -895,7 +896,7 @@
       const bar = row.coverage != null && Number.isFinite(row.coverage)
         ? `<span class="overview-coverage-bar" aria-hidden="true"><progress class="overview-coverage-progress" value="${esc(String(Math.max(0, row.coverage)))}" max="100"></progress></span>`
         : '';
-      const stale = row.status === 'stale' ? '<span class="overview-kpi-stale" role="status" title="The measurement is older than the freshness window">stale</span>' : '';
+      const stale = row.status === 'stale' ? '<span class="overview-kpi-stale" role="status" title="The measurement is older than 14 days">stale</span>' : '';
       return `<div class="overview-kpi overview-kpi-coverage"${stateAttr} role="listitem" title="${esc(perRepoCoverageTitle(row))}"><span class="overview-kpi-value">${esc(perRepoCoverageValue(row))}</span><span class="overview-kpi-label">${esc(row.repo)}</span><span class="overview-kpi-subline">${esc(perRepoCoverageSubline(row))}</span>${bar}${stale}</div>`;
     }
 
@@ -923,7 +924,11 @@
       if (!rows.length) return '';
       perRepoCoverageStyles();
       const measured = rows.filter(r => r.coverage != null).length;
-      const sub = `Quality coverage by repo · ${measured} of ${rows.length} measured · floor 85% · weakest first`;
+      // The floor is configurable (HIVE_PER_REPO_COVERAGE_TARGET); every row
+      // carries the same target, so the subtitle renders it rather than a
+      // hardcoded 85 that a lower target would contradict.
+      const floor = rows.length ? rows[0].target : 85;
+      const sub = `Quality coverage by repo · ${measured} of ${rows.length} measured · floor ${floor}% · weakest first`;
       return `<div class="overview-perrepo" role="region" aria-label="Quality coverage by repository"><div class="overview-settings-card-title">${esc(sub)}</div><div class="overview-settings-grid" role="list">${rows.map(perRepoCoverageTileHTML).join('')}</div></div>`;
     }
 

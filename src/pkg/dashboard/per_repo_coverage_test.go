@@ -269,8 +269,11 @@ func TestCollectPerRepoCoverageServesCacheWithinInterval(t *testing.T) {
 
 // TestBuildPerRepoCoverage pins the payload assembly: every watched repo
 // keeps a row, the target defaults to the 85% floor, numbers that round-trip
-// the metrics disk cache (float64 / json.Number) still read, and an
-// unmeasured repo carries its reason instead of a figure.
+// the metrics disk cache (float64 / json.Number) still read, an unmeasured
+// repo carries its reason instead of a figure, and a last-good figure the
+// fail-soft path keeps serving is re-stamped "stale" at assembly once it
+// ages past the window — the entry's own stamp was judged when it was
+// measured, so the payload is where the flip has to happen.
 func TestBuildPerRepoCoverage(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Project.Org = "hivecommons"
@@ -288,6 +291,12 @@ func TestBuildPerRepoCoverage(t *testing.T) {
 					"status":   "ok",
 					"source":   "https://github.com/hivecommons/buzzsaw/actions/runs/1",
 				},
+				"quorum": map[string]any{
+					"coverage":     98.7,
+					"status":       "ok",
+					"source":       "codecov.io",
+					"lastMeasured": "2026-11-01T00:00:00Z",
+				},
 				"colony": map[string]any{
 					"status": "unknown",
 					"reason": "no coverage statement found in the latest CI runs' job logs",
@@ -299,8 +308,8 @@ func TestBuildPerRepoCoverage(t *testing.T) {
 	if got == nil {
 		t.Fatal("perRepoCoverage payload missing")
 	}
-	if len(got) != 3 {
-		t.Fatalf("payload rows = %d, want 3", len(got))
+	if len(got) != 4 {
+		t.Fatalf("payload rows = %d, want 4", len(got))
 	}
 	hive := got["hive"]
 	if hive.Coverage == nil || *hive.Coverage != 89.6 || hive.Target != 85 || hive.LastMeasured != "2026-12-30T14:00:00Z" {
@@ -309,6 +318,13 @@ func TestBuildPerRepoCoverage(t *testing.T) {
 	buzzsaw := got["buzzsaw"]
 	if buzzsaw.Coverage == nil || *buzzsaw.Coverage != 81.3 {
 		t.Errorf("buzzsaw row (json.Number) = %+v", buzzsaw)
+	}
+	quorum := got["quorum"]
+	if quorum.Coverage == nil || *quorum.Coverage != 98.7 || quorum.LastMeasured != "2026-11-01T00:00:00Z" {
+		t.Errorf("aged row = %+v, want the figure and date kept", quorum)
+	}
+	if quorum.Status != "stale" {
+		t.Errorf("aged row status = %q, want stale re-stamped at assembly", quorum.Status)
 	}
 	colony := got["colony"]
 	if colony.Coverage != nil {
@@ -319,6 +335,128 @@ func TestBuildPerRepoCoverage(t *testing.T) {
 	}
 	if buildPerRepoCoverage(map[string]any{qualityAgentName: map[string]any{}}, cfg) != nil {
 		t.Errorf("no per-repo metrics must hide the section")
+	}
+}
+
+// TestPerRepoMergeUnscanned: a walk cut short mid-scan must not blank the
+// repos after the break — each keeps its last-good cached entry until the
+// next full scan — while a repo removed from the watched list is not
+// resurrected and the primary row is never taken from the cache.
+func TestPerRepoMergeUnscanned(t *testing.T) {
+	scan := map[string]any{
+		"forager": map[string]any{"coverage": 91.54, "status": "ok"},
+	}
+	cached := map[string]any{
+		"forager": map[string]any{"coverage": 70.1, "status": "ok"},
+		"buzzsaw": map[string]any{"coverage": 81.3, "status": "ok"},
+		"hive":    map[string]any{"coverage": 89.6, "status": "ok"},
+		"retired": map[string]any{"coverage": 50.0, "status": "ok"},
+	}
+	watched := []string{"hive", "forager", "buzzsaw"}
+	perRepoMergeUnscanned(scan, cached, watched, "hive")
+	if got, _ := scan["forager"].(map[string]any); got == nil || got["coverage"] != 91.54 {
+		t.Errorf("freshly scanned repo = %v, want the scan's own figure", scan["forager"])
+	}
+	if got, _ := scan["buzzsaw"].(map[string]any); got == nil || got["coverage"] != 81.3 {
+		t.Errorf("unscanned repo = %v, want the last-good cached figure", scan["buzzsaw"])
+	}
+	if _, have := scan["hive"]; have {
+		t.Errorf("primary row must come from this collect's badge reading, not the cache")
+	}
+	if _, have := scan["retired"]; have {
+		t.Errorf("repo removed from the watched list must not be resurrected")
+	}
+	// A first scan with nothing cached merges nothing and harms no one.
+	fresh := map[string]any{"forager": map[string]any{"coverage": 91.54, "status": "ok"}}
+	perRepoMergeUnscanned(fresh, nil, watched, "hive")
+	if len(fresh) != 1 {
+		t.Errorf("merge against a nil cache changed the scan: %v", fresh)
+	}
+}
+
+// TestCollectPerRepoCoverageKeepsUnscannedReposOnInterruptedWalk drives the
+// real walk into the break: forager measures fresh from codecov, the context
+// ends right after, and buzzsaw — never visited — must still keep its
+// last-good cached figure rather than vanishing for a refresh interval.
+func TestCollectPerRepoCoverageKeepsUnscannedReposOnInterruptedWalk(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	codecov := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/hivecommons/repos/forager" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"totals": {"coverage": 91.54}, "updatestamp": "2026-12-29T22:53:42Z"}`))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		// Let the collector finish reading the response, then end the walk:
+		// the pause after forager's successful measurement sees the done
+		// context and breaks, leaving buzzsaw unscanned.
+		time.Sleep(250 * time.Millisecond)
+		cancel()
+	}))
+	defer codecov.Close()
+
+	mc := &MetricsCollector{
+		codecovBaseURL: codecov.URL,
+		metrics:        make(map[string]any),
+		logger:         covBLogger(),
+	}
+	mc.scopeMu.Lock()
+	mc.org = "hivecommons"
+	mc.repo = "hive"
+	mc.repos = []string{"forager", "buzzsaw"}
+	mc.scopeMu.Unlock()
+	mc.perRepoCovMu.Lock()
+	mc.perRepoCov = map[string]any{
+		"buzzsaw": map[string]any{"coverage": 81.3, "status": "ok", "source": "https://ci/buzzsaw"},
+	}
+	mc.perRepoCovAt = time.Now().Add(-2 * perRepoCoverageRefreshInterval())
+	mc.perRepoCovMu.Unlock()
+
+	got := mc.collectPerRepoCoverage(ctx, 0, false)
+	forager, _ := got["forager"].(map[string]any)
+	if forager == nil || forager["coverage"] != 91.54 {
+		t.Fatalf("forager row = %v, want the fresh codecov figure", got["forager"])
+	}
+	buzzsaw, _ := got["buzzsaw"].(map[string]any)
+	if buzzsaw == nil || buzzsaw["coverage"] != 81.3 {
+		t.Fatalf("buzzsaw row = %v, want the last-good cached figure kept for the unscanned repo", got["buzzsaw"])
+	}
+}
+
+// TestCollectPerRepoCoverageKeepsLastGoodAcrossFailedRescan: a repo whose
+// re-scan cannot read anything (codecov 404, no GitHub client for CI logs)
+// keeps its last-good figure — the fail-soft promise the section's honesty
+// rests on.
+func TestCollectPerRepoCoverageKeepsLastGoodAcrossFailedRescan(t *testing.T) {
+	codecov := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer codecov.Close()
+
+	mc := &MetricsCollector{
+		codecovBaseURL: codecov.URL,
+		metrics:        make(map[string]any),
+		logger:         covBLogger(),
+	}
+	mc.scopeMu.Lock()
+	mc.org = "hivecommons"
+	mc.repo = "hive"
+	mc.repos = []string{"forager"}
+	mc.scopeMu.Unlock()
+	mc.perRepoCovMu.Lock()
+	mc.perRepoCov = map[string]any{
+		"forager": map[string]any{"coverage": 91.54, "status": "ok", "source": "codecov.io"},
+	}
+	mc.perRepoCovAt = time.Now().Add(-2 * perRepoCoverageRefreshInterval())
+	mc.perRepoCovMu.Unlock()
+
+	got := mc.collectPerRepoCoverage(context.Background(), 0, false)
+	forager, _ := got["forager"].(map[string]any)
+	if forager == nil || forager["coverage"] != 91.54 || forager["status"] != "ok" {
+		t.Fatalf("forager row = %v, want the last-good figure kept across the failed re-scan", got["forager"])
 	}
 }
 
@@ -363,7 +501,8 @@ const window = { _lastStatus: { perRepoCoverage: {
   buzzsaw: { coverage: 81.3, target: 85, status: 'ok', source: 'ci' },
   crux: { coverage: 78.1, target: 85, status: 'ok', source: 'ci' },
   colony: { status: 'unknown', reason: 'no coverage statement found', target: 85 },
-  hive2: { coverage: 80.1, target: 85, status: 'stale', lastMeasured: '2026-11-01T00:00:00Z' }
+  hive2: { coverage: 80.1, target: 85, status: 'stale', lastMeasured: '2026-11-01T00:00:00Z' },
+  pluk: { coverage: 70.2, target: 90, status: 'ok', source: 'ci' }
 } } };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 `)
@@ -411,11 +550,13 @@ process.stdout.write(JSON.stringify({ rows: rows.map(r => ({repo: r.repo, state:
 	for _, r := range got.Rows {
 		order = append(order, r.Repo)
 	}
-	want := "crux,hive2,buzzsaw,hive,colony" // 78.1 < 80.1 < 81.3 < 89.6, unmeasured last
+	want := "pluk,crux,hive2,buzzsaw,hive,colony" // 70.2 < 78.1 < 80.1 < 81.3 < 89.6, unmeasured last
 	if strings.Join(order, ",") != want {
 		t.Errorf("row order = %v, want %v", order, want)
 	}
-	for _, want := range []string{"Quality coverage by repo", "no coverage reporting", `data-coverage-state="danger"`, `data-coverage-state="success"`, "stale", "measured 2026-11-01", "4 of 5 measured", "overview-kpi-coverage"} {
+	// The subtitle renders the rows' target, not a hardcoded 85: pluk leads
+	// the sorted rows carrying a 90 floor, so the header must say floor 90%.
+	for _, want := range []string{"Quality coverage by repo", "no coverage reporting", `data-coverage-state="danger"`, `data-coverage-state="success"`, "stale", "measured 2026-11-01", "5 of 6 measured", "floor 90%", "overview-kpi-coverage"} {
 		if !strings.Contains(got.Section, want) {
 			t.Errorf("section render missing %q: %s", want, got.Section)
 		}

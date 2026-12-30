@@ -195,6 +195,7 @@ func (mc *MetricsCollector) collectPerRepoCoverage(ctx context.Context, coverage
 			break
 		}
 	}
+	perRepoMergeUnscanned(scan, cached, watched, primaryName)
 	mc.perRepoCovMu.Lock()
 	mc.perRepoCov = scan
 	mc.perRepoCovAt = now
@@ -205,6 +206,26 @@ func (mc *MetricsCollector) collectPerRepoCoverage(ctx context.Context, coverage
 		}
 	}
 	return out
+}
+
+// perRepoMergeUnscanned keeps a last-good cached entry for every watched
+// repo a scan left out. A walk cut short mid-scan — the context ended
+// between two repos — must not blank the repos after the break for a whole
+// refresh interval: they keep their cached tiles until the next full scan.
+// Only repos still on the watched list are merged, so a repo removed from
+// project.repos is not resurrected by an in-flight scan.
+func perRepoMergeUnscanned(scan, cached map[string]any, watched []string, primaryName string) {
+	for _, repo := range watched {
+		if repo == primaryName {
+			continue
+		}
+		if _, have := scan[repo]; have {
+			continue
+		}
+		if prev, had := cached[repo]; had {
+			scan[repo] = prev
+		}
+	}
 }
 
 // perRepoPrimaryEntry is the primary repo's per-repo row: the badge
@@ -622,6 +643,13 @@ func buildPerRepoCoverage(agentMetrics map[string]any, cfg *config.Config) map[s
 		}
 		if measured := perRepoString(fields["lastMeasured"]); measured != "" {
 			row.LastMeasured = measured
+			// Re-stamp at assembly: staleness was judged when the entry was
+			// measured, so a last-good figure the fail-soft path keeps serving
+			// must still flip to "stale" once it ages past the window — the
+			// value and date stay, the status is what the tile renders.
+			if t := perRepoParseTime(measured); !t.IsZero() && time.Since(t) > perRepoCoverageStaleWindow {
+				row.Status = "stale"
+			}
 		}
 		out[repo] = row
 	}
