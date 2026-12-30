@@ -3738,10 +3738,13 @@ A PR merges through this tier only when all of the following hold:
   the top-level files: an edit to an unlisted one merges after review.
   Three things ignore the scope:
   - the tests-removed fence below;
-  - held fork CI runs, which the lane never approves for any workflow edit
+  - held fork CI runs, which the lane never approves for any fenced-file
+    edit — a workflow or action file, a boundary-guard rule file or a
+    golden file, the same widened list the fence holds
+    ([#28724](https://github.com/hivecommons/hive/issues/28724)) —
     (`approve_held_runs_for_registry_trusted`);
-  - adoption, which never publishes any workflow edit as an upstream
-    branch.
+  - adoption, which never publishes any fenced-file edit (the same list)
+    as an upstream branch.
 
   Sentinel is separate. Its `sensitive_path` behaviour flags
   `.github/workflows/**` and `.github/actions/**` by default and labels a

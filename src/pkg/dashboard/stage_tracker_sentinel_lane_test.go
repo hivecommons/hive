@@ -516,18 +516,18 @@ assert.ok(!plain090.includes('Awaiting human merge') && plain090.includes('<span
 // payload's human_merge_reason code becomes the word's tail, its
 // human_merge_reason_text leads the lit chevron's tooltip, and a nested
 // linked PR carries the same.
-assert.strictEqual(stageTrackerHumanMergeReasonWord({ human_merge_reason: 'workflow-files' }), 'workflow files');
+assert.strictEqual(stageTrackerHumanMergeReasonWord({ human_merge_reason: 'workflow-files' }), 'fenced files');
 assert.strictEqual(stageTrackerHumanMergeReasonWord({ human_merge_reason: 'some-new-code' }), 'some new code');
 assert.strictEqual(stageTrackerHumanMergeReasonWord({}), '');
-assert.strictEqual(stageTrackerManualMergeWord({ human_approver: 'clubanderson', human_merge_reason: 'workflow-files' }), 'Awaiting human merge · workflow files · approved by @clubanderson');
-const whyTip = 'Changes .github/workflows/** — the hive never merges workflow changes; click Merge on GitHub';
+assert.strictEqual(stageTrackerManualMergeWord({ human_approver: 'clubanderson', human_merge_reason: 'workflow-files' }), 'Awaiting human merge · fenced files · approved by @clubanderson');
+const whyTip = 'It changes CI workflow / action files, the workflow boundary guard\'s rule files, or pinned workflow golden files, which hive never merges on its own; click Merge on GitHub';
 const why = stageTrackerRowHtml(P('o/r', 401, 90, { manual_merge: true, human_approver: 'clubanderson', human_merge_reason: 'workflow-files', human_merge_reason_text: whyTip }), stages, ctx);
-assert.ok(why.includes('<span class="ham-detour">Awaiting human merge · workflow files · approved by @clubanderson</span>'), 'manual-merge 090 word carries the reason: ' + why);
-assert.ok(why.includes('title="Awaiting human merge · workflow files · approved by @clubanderson — ' + whyTip), 'the lit 090 chevron tooltip leads with the reason: ' + why);
+assert.ok(why.includes('<span class="ham-detour">Awaiting human merge · fenced files · approved by @clubanderson</span>'), 'manual-merge 090 word carries the reason: ' + why);
+assert.ok(why.includes('title="Awaiting human merge · fenced files · approved by @clubanderson — ' + whyTip), 'the lit 090 chevron tooltip leads with the reason: ' + why);
 const whyPlain = stageTrackerRowHtml(P('o/r', 402, 90, { human_merge_reason: 'untrusted-author', human_merge_reason_text: 'No lane can vouch for the author' }), stages, ctx);
 assert.ok(whyPlain.includes('<span class="ham-detour">Ready for human merge · untrusted author</span>') && whyPlain.includes('title="Ready for human merge · untrusted author — No lane can vouch for the author'), 'plain 090 word carries the reason: ' + whyPlain);
 const whyNested = stageTrackerRowHtml(I('o/r', 400, 90, { linked_prs: [{ number: 401, stage: 90, title: 'Shard', manual_merge: true, human_approver: 'clubanderson', human_merge_reason: 'workflow-files', human_merge_reason_text: whyTip }] }), stages, ctx);
-assert.ok(whyNested.includes('Awaiting human merge · workflow files · approved by @clubanderson'), 'nested 090 PR carries the reason: ' + whyNested);
+assert.ok(whyNested.includes('Awaiting human merge · fenced files · approved by @clubanderson'), 'nested 090 PR carries the reason: ' + whyNested);
 // The breaking-change rule (hivecommons/hive#15442): the stage's own word
 // leads and the chip says "human merge"; an approval changes nothing.
 assert.strictEqual(stageTrackerManualMergeWord({ manual_merge: true, human_merge_reason: 'breaking-change' }), 'Ready for human merge · human merge');

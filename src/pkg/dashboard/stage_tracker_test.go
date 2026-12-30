@@ -258,7 +258,7 @@ func TestStageTrackerManualMergeApproved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"human_approver":"clubanderson","manual_merge":true,"human_merge_reason":"workflow-files","human_merge_reason_text":"It changes GitHub workflow files`) {
+	if !strings.Contains(string(raw), `"human_approver":"clubanderson","manual_merge":true,"human_merge_reason":"workflow-files","human_merge_reason_text":"It changes CI workflow / action files`) {
 		t.Fatalf("payload lacks the manual-merge / human-merge-reason fields: %s", raw)
 	}
 	if clean := trackerItem(t, resp, "pr", 101); clean.HumanApprover != "" || clean.ManualMerge || clean.HumanMergeReason != "" || clean.HumanMergeReasonText != "" {
@@ -317,7 +317,7 @@ func TestStageTrackerHumanMergeReason(t *testing.T) {
 	tests := []struct {
 		reason, wantCode, wantWord, wantTipPrefix string
 	}{
-		{"contributor-lane:workflow-path:human-approved@clubanderson", "workflow-files", "workflow files", "It changes GitHub workflow files"},
+		{"contributor-lane:workflow-path:human-approved@clubanderson", "workflow-files", "fenced files", "It changes CI workflow / action files"},
 		{"contributor-lane:tests-removed", "tests-removed", "tests removed", "It removes tests"},
 		{"human-merge-path:human-approved@octocat", "manual-merge-policy", "manual-merge policy", "It touches files this repo reserves"},
 		{"untrusted-author-role", "untrusted-author", "untrusted author", "Hive won't merge it alone"},
@@ -353,7 +353,7 @@ func TestStageTrackerHumanMergeReason(t *testing.T) {
 	resp := s.buildStageTracker(s.status, store, now)
 
 	pr401 := trackerItem(t, resp, "pr", 401)
-	if pr401.HumanMergeReason != "workflow-files" || !strings.HasPrefix(pr401.HumanMergeReasonText, "It changes GitHub workflow files") || pr401.NestedUnder != 400 {
+	if pr401.HumanMergeReason != "workflow-files" || !strings.HasPrefix(pr401.HumanMergeReasonText, "It changes CI workflow / action files") || pr401.NestedUnder != 400 {
 		t.Fatalf("PR 401 = reason %q text %q nested %d", pr401.HumanMergeReason, pr401.HumanMergeReasonText, pr401.NestedUnder)
 	}
 	issue400 := trackerItem(t, resp, "issue", 400)

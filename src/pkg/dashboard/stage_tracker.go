@@ -1012,7 +1012,7 @@ type StageTrackerItem struct {
 	// "workflow-files", "untrusted-author", "branch-protection", …;
 	// "policy" when the lane reason has no more specific code), and
 	// HumanMergeReasonText the one-sentence tooltip for it, so the gate
-	// cell reads "Ready for human merge · workflow files" rather than
+	// cell reads "Ready for human merge · fenced files" rather than
 	// leaving the owner to ask why (hivecommons/hive#14658).
 	HumanMergeReason     string `json:"human_merge_reason,omitempty"`
 	HumanMergeReasonText string `json:"human_merge_reason_text,omitempty"`

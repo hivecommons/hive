@@ -60,10 +60,12 @@ permissions:
   # PR-tree code does run in this workflow: the guard steps below execute
   # shell, python3 and node scripts from the PR's own tree (the changelog
   # and api-reference shell checks, #28638's workflow-boundary unit test,
-  # the comments .cjs) with this job's token. The boundary judge itself runs
-  # the base branch's manifest and script, extracted at the base commit the
-  # pin step captures before any of that PR-tree code runs (#28724), so a
-  # PR cannot change the rules that judge it. The mitigations: the checkout sets
+  # the comments .cjs) with this job's token. The boundary judge runs
+  # first — before any of that PR-tree code — on the base branch's
+  # manifest and script, extracted at the commit the pin step captures
+  # immediately after checkout (#28724), so a PR can neither change the
+  # rules that judge it nor touch the environment they run in. The
+  # mitigations: the checkout sets
   # persist-credentials: false so nothing lands in .git/config, fork PRs get
   # a read-only token, and no step exports a secret into a PR-tree script's
   # environment.
@@ -142,14 +144,16 @@ jobs:
 
       # #28724: the boundary step below judges this pull request with the
       # base branch's rules, but origin/<base> is a plain local ref in this
-      # clone — and later steps run scripts from the PR's own tree (the
+      # clone — and steps below run scripts from the PR's own tree (the
       # changelog and api-reference checks), which a pull request can edit,
-      # so a script could repoint the ref with `git update-ref` before the
-      # judge reads it. Pin the exact commit the ref names here, immediately
-      # after checkout and before any PR-tree code runs: a SHA is
-      # content-addressed and cannot be repointed later in the job. This
-      # step must stay directly after checkout and run nothing but
-      # git rev-parse (test-workflow-boundary-trusted-tree.py pins both).
+      # so a script could repoint the ref with `git update-ref`. Pin the
+      # exact commit the ref names here, immediately after checkout and
+      # before any PR-tree code runs: a SHA is content-addressed and cannot
+      # be repointed later in the job, and the extraction and the judge
+      # read it, never the ref. This step must stay directly after
+      # checkout, run nothing but git rev-parse, and be followed directly
+      # by the boundary step (test-workflow-boundary-trusted-tree.py pins
+      # all three).
       - name: Pin the base branch commit the boundary guard judges by
         id: base_commit
         if: ${{ steps.sync_branch.outputs.skip != 'true' }}
@@ -158,6 +162,53 @@ jobs:
         run: |
           set -euo pipefail
           echo "sha=$(git rev-parse "origin/${BASE_REF}")" >> "$GITHUB_OUTPUT"
+
+      # Every workflow runs on one engine (#28638). A PR that changes one
+      # workflow's files must not reach the engine or another workflow, or
+      # move a workflow's pinned behaviour, without naming the workflow in a
+      # `Workflow-Change:` commit trailer. It sits in this job because this
+      # context is required. Pure git and python3.
+      #
+      # The guard judges the pull request it runs on, so its rules cannot
+      # come from that pull request's head (#28724). The step sits directly
+      # after the pin step and ahead of every step that runs PR-head code —
+      # the changelog and api-reference checks below run the PR's own
+      # scripts, and a script that ran first could repoint the local
+      # origin/<base> ref or poison the environment this step executes in
+      # (a PATH or PYTHONPATH appended to $GITHUB_ENV reaches every later
+      # step) — so nothing the pull request controls has executed anywhere
+      # in this job when the rules are extracted and the verdict is
+      # computed. The judge runs the base branch's manifest and script,
+      # extracted from the pinned commit into a trusted tree under
+      # RUNNER_TEMP with their relative layout so the script finds the
+      # manifest next to itself, and the diff it computes reads that commit
+      # too, never the ref. The unit test at the end of the step still runs
+      # the PR's own copies, after the judge — it validates the PR's
+      # changes to the guard and judges nothing. A PR that edits the
+      # manifest or the script to exempt itself is still judged by the base
+      # branch's rules, and the workflow-file fence holds every PR that
+      # changes the manifest, the script or either test for a person on
+      # every merge path.
+      - name: A change to one workflow stays in that workflow, or names the others
+        if: ${{ steps.sync_branch.outputs.skip != 'true' }}
+        env:
+          # The base commit pinned above, before any PR-head code ran.
+          BASE_SHA: ${{ steps.base_commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          trusted="${RUNNER_TEMP}/workflow-boundary"
+          rm -rf "${trusted}"
+          mkdir -p "${trusted}/.github/scripts"
+          git show "${BASE_SHA}:.github/workflow-boundary.json" > "${trusted}/.github/workflow-boundary.json"
+          git show "${BASE_SHA}:.github/scripts/workflow-boundary.py" > "${trusted}/.github/scripts/workflow-boundary.py"
+          python3 "${trusted}/.github/scripts/workflow-boundary.py" "${BASE_SHA}"
+          # PR-head code runs only after the judge, and the rules it is
+          # judged by were fixed before any PR-head code ran in this job:
+          # the base commit was captured straight after checkout, the
+          # extraction and the judge read that immutable SHA (never the
+          # origin/${BASE_REF} ref a PR-head step could repoint), and this
+          # whole step ran before the first PR-tree script (#28724).
+          python3 .github/scripts/test-workflow-boundary.py
 
       - name: Code changes must carry a changelog.d fragment (or no-changelog)
         id: guard
@@ -202,49 +253,6 @@ jobs:
             echo "::error::This PR edited a server.go or static pages and src/docs/api-reference.md / api-reference/*.md citations drifted. Run 'bash src/scripts/check-api-reference-citations.sh --fix' and commit the result. If static pages under src/pkg/dashboard/ also changed, lower the matching baseline in src/pkg/dashboard/webstatic/style_ratchet_test.go (styleRatchetBaselines) in the same PR."
             exit 1
           fi
-
-      # Every workflow runs on one engine (#28638). A PR that changes one
-      # workflow's files must not reach the engine or another workflow, or
-      # move a workflow's pinned behaviour, without naming the workflow in a
-      # `Workflow-Change:` commit trailer. It sits in this job because this
-      # context is required. Pure git and python3.
-      #
-      # The guard judges the pull request it runs on, so its rules cannot
-      # come from that pull request's head (#28724). The guard itself runs
-      # from a trusted tree: the base branch's manifest and script,
-      # extracted under RUNNER_TEMP with their relative layout so the
-      # script finds the manifest next to itself. The extraction, the judge
-      # and the diff it computes all read the commit the "Pin the base
-      # branch commit" step captured immediately after checkout: earlier
-      # steps of this job run PR-head scripts (the changelog and
-      # api-reference checks) that are not fence-listed and could repoint
-      # the local origin/<base> ref, so nothing here reads that ref. The
-      # unit test below still runs the PR's own copies, after the judge —
-      # it validates the PR's changes to the guard and judges nothing. A
-      # PR that edits the manifest or the script to exempt itself is still
-      # judged by the base branch's rules, and the workflow-file fence
-      # holds every PR that changes the manifest, the script or either
-      # test for a person on every merge path.
-      - name: A change to one workflow stays in that workflow, or names the others
-        if: ${{ steps.sync_branch.outputs.skip != 'true' }}
-        env:
-          # The base commit pinned above, before any PR-head code ran.
-          BASE_SHA: ${{ steps.base_commit.outputs.sha }}
-        run: |
-          set -euo pipefail
-          trusted="${RUNNER_TEMP}/workflow-boundary"
-          rm -rf "${trusted}"
-          mkdir -p "${trusted}/.github/scripts"
-          git show "${BASE_SHA}:.github/workflow-boundary.json" > "${trusted}/.github/workflow-boundary.json"
-          git show "${BASE_SHA}:.github/scripts/workflow-boundary.py" > "${trusted}/.github/scripts/workflow-boundary.py"
-          python3 "${trusted}/.github/scripts/workflow-boundary.py" "${BASE_SHA}"
-          # PR-head code runs only after the judge, and the rules it is
-          # judged by were pinned before any PR-head code ran in this job:
-          # the base commit was captured straight after checkout, and both
-          # the extraction and the judge read that immutable SHA, never the
-          # origin/${BASE_REF} ref an earlier PR-head step could repoint
-          # (#28724).
-          python3 .github/scripts/test-workflow-boundary.py
 
       # docs/README.md must link every top-level docs/*.md page. The Go test
       # TestRepoDocsIndexListsEveryPage (src/pkg/config/docs_index_completeness_test.go)

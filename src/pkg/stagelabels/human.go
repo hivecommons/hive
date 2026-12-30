@@ -1507,13 +1507,14 @@ func BotAuthorOptionalRedRoute(head, bot, reason string) Route {
 	}
 }
 
-// fencedFileList mirrors prstage.FencedFileList (stagelabels cannot import
+// FencedFileList mirrors prstage.FencedFileList (stagelabels cannot import
 // prstage, which imports this package): the file classes the workflow-path
 // fence holds since hivecommons/hive#28724 — CI definitions, the workflow
 // boundary guard's rule files, and the pinned workflow golden files. A PR
 // held only for a rule file or a golden file must not be told it edits CI
-// workflow files.
-const fencedFileList = "CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files"
+// workflow files. Exported so the consumer-contract test can pin the two
+// copies equal (they cannot share one constant).
+const FencedFileList = "CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files"
 
 // DecisionActions names what clears an 085 park, per lane
 // (hivecommons/hive#13041, hivecommons/hive#13087). Empty when the route
@@ -1573,7 +1574,7 @@ func DecisionActions(r Route) string {
 		if r.Verdict == VerdictRequiresHuman {
 			settles = " and settles the reviewer's `requires_human` verdict"
 		}
-		steps = append(steps, "a trusted merger approves this head ("+head+") with a GitHub **Approve** review (or a `/hive decision approve` reply, typed here or from the dashboard), which releases the workflow-path fence (it holds "+fencedFileList+")"+settles+", and the hive merges the PR once the other gates clear; approval on an earlier head carries over only the hive's own merge of the base branch (diff unchanged), and a `/hive approve` reply does not release the fence")
+		steps = append(steps, "a trusted merger approves this head ("+head+") with a GitHub **Approve** review (or a `/hive decision approve` reply, typed here or from the dashboard), which releases the workflow-path fence (it holds "+FencedFileList+")"+settles+", and the hive merges the PR once the other gates clear; approval on an earlier head carries over only the hive's own merge of the base branch (diff unchanged), and a `/hive approve` reply does not release the fence")
 	} else if r.Verdict == VerdictRequiresHuman && r.TrustedAuthorMerges {
 		// The trusted-author lane does not hold on the verdict here, so an
 		// approval releases nothing: the answer decides the question, and

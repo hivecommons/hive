@@ -12,10 +12,16 @@ Two orderings make that trustworthy:
 
   * the base branch's exact commit is pinned by a step immediately after
     checkout, before any PR-head code runs anywhere in the job — the
-    changelog and api-reference checks earlier in the same job run the
-    PR's own scripts, which could otherwise repoint the local
-    origin/<base> ref the extraction reads — and the extraction, the judge
-    and the diff it computes all read that immutable SHA, never the ref;
+    changelog and api-reference checks later in the same job run the PR's
+    own scripts, which could otherwise repoint the local origin/<base>
+    ref — and the extraction, the judge and the diff it computes all read
+    that immutable SHA, never the ref;
+  * the boundary step sits directly after the pin step, ahead of every
+    step that runs PR-head code, so no PR-tree script has executed
+    anywhere in the job when the rules are extracted and the verdict is
+    computed: an earlier PR-tree script could not only repoint the ref but
+    poison the environment the judge executes in (a PATH or PYTHONPATH
+    appended to $GITHUB_ENV reaches every later step);
   * inside the boundary step the judge runs before the unit test, which
     shares the workspace; only that unit test (test-workflow-boundary.py),
     which judges nothing, still runs the PR's own copies, after the judge.
@@ -45,6 +51,7 @@ MANIFEST = ROOT / ".github/workflow-boundary.json"
 
 UNIT_TEST = "python3 .github/scripts/test-workflow-boundary.py"
 PIN_STEP = "Pin the base branch commit"
+BOUNDARY_STEP = "A change to one workflow"
 PIN_REV_PARSE = 'git rev-parse "origin/${BASE_REF}"'
 PIN_OUTPUT = 'echo "sha=$(git rev-parse "origin/${BASE_REF}")" >> "$GITHUB_OUTPUT"'
 BOUNDARY_ENV = "${{ steps.base_commit.outputs.sha }}"
@@ -124,6 +131,45 @@ class TrustedTreeWiring(unittest.TestCase):
             pin,
             pr_tree,
             f"the '{PIN_STEP}' step must run before the first PR-tree script ({FIRST_PR_TREE_SCRIPT})",
+        )
+
+    def test_the_judge_runs_before_any_pr_head_code_runs(self):
+        steps = job_steps()
+        pin = next(
+            (i for i, s in enumerate(steps) if str(s.get("name", "")).startswith(PIN_STEP)),
+            None,
+        )
+        self.assertIsNotNone(pin, f"changelog-fragment-guard.yml has no step named '{PIN_STEP}...'")
+        boundary = next(
+            (i for i, s in enumerate(steps) if str(s.get("name", "")).startswith(BOUNDARY_STEP)),
+            None,
+        )
+        self.assertIsNotNone(boundary, f"changelog-fragment-guard.yml has no step named '{BOUNDARY_STEP}...'")
+        # Directly after the pin step: nothing may run between the two, so
+        # no PR-head code can execute anywhere in the job before the base
+        # rules are extracted and the verdict is computed (#28724). An
+        # earlier PR-tree script could not only repoint the base ref but
+        # poison the environment the extraction and the judge execute in
+        # (a PATH or PYTHONPATH appended to $GITHUB_ENV reaches every
+        # later step), so the judge must come first, not just read a
+        # pinned commit.
+        self.assertEqual(
+            boundary,
+            pin + 1,
+            f"the '{BOUNDARY_STEP}...' step must sit directly after the '{PIN_STEP}' step, before any PR-head code runs",
+        )
+        # The first step that runs a script from the PR's own tree must
+        # come after the judge, so it can never influence the rules or the
+        # environment the pull request is judged by.
+        pr_tree = next(
+            (i for i, s in enumerate(steps) if FIRST_PR_TREE_SCRIPT in run_commands(s)),
+            None,
+        )
+        self.assertIsNotNone(pr_tree, f"changelog-fragment-guard.yml no longer runs {FIRST_PR_TREE_SCRIPT}")
+        self.assertLess(
+            boundary,
+            pr_tree,
+            f"the '{BOUNDARY_STEP}...' step must run before the first PR-tree script ({FIRST_PR_TREE_SCRIPT})",
         )
 
     def test_the_guard_runs_the_base_branchs_manifest_and_script(self):
