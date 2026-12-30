@@ -26,6 +26,9 @@ import (
 //     crux/config must be re-exported by pkg/config, or be listed in
 //     cruxConfigUnaliased. A new crux/config symbol with no alias fails, so the
 //     seam is updated in the same change.
+//
+// Both halves skip when the nested src/crux module is absent
+// (skipWithoutNestedCruxModule).
 
 const cruxConfigImportPath = "github.com/hivecommons/hive/crux/config"
 
@@ -157,6 +160,30 @@ func cruxConfigRoots() []string {
 	return []string{filepath.Join("..", "..", "pkg"), filepath.Join("..", "..", "cmd"), filepath.Join("..", "..", "internal")}
 }
 
+// skipWithoutNestedCruxModule skips the calling test when the nested
+// src/crux/config module is absent. The v7 line cuts src/crux entirely (Crux
+// is the external github.com/hivecommons/crux dependency there), so the
+// v6 -> v7 sync merges carry this file into trees that have no nested module
+// to enumerate and no imports of the nested crux/config path to count
+// (hivecommons/hive#28430): the alias-completeness half failed there with
+// "no Go files in ../../crux/config", and the direct-import ratchet would
+// read every entry of cruxConfigDirectImportBaseline as stale (nothing
+// imports the nested path on a crux-less tree). On this line the directory
+// exists and both tests run unchanged.
+//
+// The skip is not a silencing path here: src/go.mod replaces
+// github.com/hivecommons/hive/crux with the nested ./crux directory and
+// pkg/config imports crux/config, so removing the directory to trip the skip
+// fails the build loudly. A Stat error other than NotExist, and a present
+// but empty directory, still fail in the tests themselves.
+func skipWithoutNestedCruxModule(t *testing.T) {
+	t.Helper()
+	cruxDir := filepath.Join("..", "..", "crux", "config")
+	if _, err := os.Stat(cruxDir); os.IsNotExist(err) {
+		t.Skipf("no nested crux module at %s: the crux/config seam is not measured on the external-module line", cruxDir)
+	}
+}
+
 func parseGoFile(t *testing.T, path string) *ast.File {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
@@ -185,6 +212,8 @@ func importAlias(file *ast.File, importPath string) string {
 }
 
 func TestCruxConfigDirectImportRatchet(t *testing.T) {
+	skipWithoutNestedCruxModule(t)
+
 	got := map[string][]string{}
 	for _, root := range cruxConfigRoots() {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -265,19 +294,10 @@ func exportedTopLevel(file *ast.File) []string {
 }
 
 func TestCruxConfigAliasCompleteness(t *testing.T) {
+	skipWithoutNestedCruxModule(t)
+
 	cruxDir := filepath.Join("..", "..", "crux", "config")
 	cfgDir := filepath.Join("..", "..", "pkg", "config")
-
-	// The v7 line cuts the nested src/crux module (Crux is the external
-	// github.com/hivecommons/crux dependency there), so the v6 -> v7 sync
-	// merges carry this test into trees that have no src/crux/config to
-	// enumerate, and it failed there with "no Go files in ../../crux/config"
-	// (hivecommons/hive#28430). Skip when the nested module is absent; on
-	// this line the directory exists and the test runs unchanged. A present
-	// but empty directory still fails below.
-	if _, err := os.Stat(cruxDir); os.IsNotExist(err) {
-		t.Skipf("no nested crux module at %s: the alias seam is not enumerated on the external-module line", cruxDir)
-	}
 
 	exported := map[string]bool{}
 	for _, path := range goFilesIn(t, cruxDir) {
