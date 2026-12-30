@@ -46,8 +46,7 @@ func TestWorkflowsMarketplaceTabWiring(t *testing.T) {
 
 // Pure helpers under node: tier badge fallback, search/tier filtering,
 // installed detection, row ordering by tier, the newer-ingest flag, the
-// reserved adoption/rating cells, the stale banner and the publish button
-// gating.
+// stale banner and the publish button gating.
 func TestWorkflowsMarketplaceNode(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -60,18 +59,15 @@ function yamlHint(p) { return '<code>' + p + '</code>'; }
 const WF_MKT_TIERS = ['built-in', 'curated', 'ingested-unreviewed', 'local-published'];
 const WF_MKT_TIER_LABELS = { 'built-in': 'built-in', 'curated': 'curated', 'ingested-unreviewed': 'ingested · unreviewed', 'local-published': 'local-published' };
 const WF_MKT_TIER_TIPS = { 'built-in': 'b', 'curated': 'c', 'ingested-unreviewed': 'i', 'local-published': 'l' };
-` + jsFunc(t, html, "wfProvenanceOf") + jsFunc(t, html, "wfMktTierBadge") + jsFunc(t, html, "wfMktReservedCell") +
+` + jsFunc(t, html, "wfProvenanceOf") + jsFunc(t, html, "wfMktTierBadge") +
 		jsFunc(t, html, "wfMktFilter") + jsFunc(t, html, "wfMktInstalled") + jsFunc(t, html, "renderWorkflowMarketplaceRows") +
 		jsFunc(t, html, "renderWorkflowMarketplace") + jsFunc(t, html, "wfMktPublishButton") + `
 assert.ok(wfMktTierBadge('curated').includes('wf-prov-curated'));
 assert.ok(wfMktTierBadge('bogus').includes('wf-prov-local-published'), 'unknown tier falls back to local-published');
-assert.strictEqual(wfMktReservedCell({}, 'hives'), '<span class="text-muted">—</span>');
-assert.strictEqual(wfMktReservedCell(null, 'hives'), '<span class="text-muted">—</span>');
-assert.strictEqual(wfMktReservedCell({ hives: 12 }, 'hives'), '12');
 
 const entries = [
-  { name: 'envoy', version: 'ingested-20260314.1', tier: 'ingested-unreviewed', description: 'Envoy release train', source: 'envoyproxy/envoy', states: 9, columns: 7, publishedAt: '2026-03-14T03:00:00Z', publishedBy: 'marketplace-refresh', sourceSHA: 'abcdef1234567890', adoption: {}, ratings: {}, benchmarks: {} },
-  { name: 'techdocs', version: '2', tier: 'curated', description: 'Docs engagement', source: 'cncf/techdocs', states: 9, columns: 5, publishedAt: '2026-03-01T00:00:00Z', publishedBy: 'root', newerIngestAvailable: true, adoption: { hives: 3 }, ratings: {} },
+  { name: 'envoy', version: 'ingested-20260314.1', tier: 'ingested-unreviewed', description: 'Envoy release train', source: 'envoyproxy/envoy', states: 9, columns: 7, publishedAt: '2026-03-14T03:00:00Z', publishedBy: 'marketplace-refresh', sourceSHA: 'abcdef1234567890' },
+  { name: 'techdocs', version: '2', tier: 'curated', description: 'Docs engagement', source: 'cncf/techdocs', states: 9, columns: 5, publishedAt: '2026-03-01T00:00:00Z', publishedBy: 'root', newerIngestAvailable: true },
   { name: 'hive-default', version: '1', tier: 'built-in', states: 8, columns: 7 },
   { name: 'mine', version: '1', tier: 'local-published', source: 'acme/mine', publishedBy: 'hive:acme' },
 ];
@@ -93,7 +89,6 @@ assert.ok(rows.includes('Importing…'), 'busy key disables its import button');
 assert.ok(rows.includes('data-action="openWorkflowLibraryEntry" data-arg0="techdocs" data-arg1="2"'), 'installed entries open the library');
 assert.ok(rows.includes('>in library<'));
 assert.ok(rows.includes('data-action="wfMktImport" data-arg0="mine" data-arg1="1"'));
-assert.ok(rows.includes('>3<'), 'adoption.hives renders when present');
 assert.ok(rows.includes('abcdef123456</div>'), 'source SHA is abbreviated');
 assert.ok(!rows.includes('toLocaleString'));
 const readerRows = renderWorkflowMarketplaceRows(entries, [], false, '');

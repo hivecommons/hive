@@ -17,20 +17,29 @@ func TestSendBackIsOfferedOnlyWhereTheHiveTakesIt(t *testing.T) {
 		name    string
 		author  config.AuthorLabelsConfig
 		edit    func(*StageTrackerItem)
+		setup   func(s *Server)
 		enabled bool
 	}{
-		{"a registered contributor's, no author label", config.AuthorLabelsConfig{}, registered, false},
-		{"a person's", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.Author, it.AuthorKind = "someone", authorKindHuman }, false},
-		{"labeled author/clanker", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.Labels = []string{"author/clanker"} }, true},
-		{"labeled with the configured name", config.AuthorLabelsConfig{Clanker: "author/relay"}, func(it *StageTrackerItem) { it.Labels = []string{"author/relay"} }, true},
-		{"the hive's own", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.hiveAuthored = true }, true},
-		{"labeled author/hive", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.Labels = []string{"author/hive"} }, true},
-		{"another bot account of the hive's", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.Author = "second-hive[bot]" }, true},
+		{"a registered contributor's, no author label", config.AuthorLabelsConfig{}, registered, nil, false},
+		{"a registry-verified contributor's, no author label", config.AuthorLabelsConfig{}, registered, func(s *Server) {
+			// The endpoint's registry read (prOpenedByClanker): the
+			// profile proved it owns the login, so Send back stays offered.
+			s.deps.GHClient.SetRelayVerifiedFunc(func(login string) bool { return login == "contributor" })
+		}, true},
+		{"a person's", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.Author, it.AuthorKind = "someone", authorKindHuman }, nil, false},
+		{"labeled author/clanker", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.Labels = []string{"author/clanker"} }, nil, true},
+		{"labeled with the configured name", config.AuthorLabelsConfig{Clanker: "author/relay"}, func(it *StageTrackerItem) { it.Labels = []string{"author/relay"} }, nil, true},
+		{"the hive's own", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.hiveAuthored = true }, nil, true},
+		{"labeled author/hive", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.Labels = []string{"author/hive"} }, nil, true},
+		{"another bot account of the hive's", config.AuthorLabelsConfig{}, func(it *StageTrackerItem) { it.Author = "second-hive[bot]" }, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := stallFallbackServer(t, &stallFallbackGH{})
 			simpleMode(s, true)
 			s.deps.GHClient.SetAdditionalBotLogins([]string{"second-hive[bot]"})
+			if tc.setup != nil {
+				tc.setup(s)
+			}
 			s.deps.Config.Governor.Labels.Author = tc.author
 			it := findingPR()
 			tc.edit(&it)
