@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# Regression coverage for the crux drift report (#28905).
+#
+# Pins check-crux-drift.sh against a fixture hive tree and a fixture
+# hivecommons/crux repository, with no network: --crux accepts the fixture
+# git repository, so every verdict of the report is exercised hermetically.
+#
+#   report   a faithful port of every file yields drift-total: 0 — the
+#            module-path rewrite, the README.md -> docs/MODULE.md mapping
+#            (sync header, ../docs/ link re-anchoring) and the KEEP
+#            scaffolding exclusions are all invisible to the count.
+#   drift    a crux-side behaviour refinement in a shared file, a shared
+#            test file edit, crux-only files (the reverse direction nothing
+#            watched before #28905) and a v6-only file are each counted and
+#            named, never fatal (exit 0).
+#   bound    --max-list caps the report file's lists while stdout keeps
+#            every entry.
+#   broken   a hive tree without src/scripts/crux-publish.sh (no KEEP list
+#            to read) and a usage error fail loudly; drift never does.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+CHECKER="${SCRIPT_DIR}/check-crux-drift.sh"
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
+
+OLD_MODULE="github.com/hivecommons/hive/crux"
+NEW_MODULE="github.com/hivecommons/crux"
+
+fixture_repo() {
+  git init --quiet --initial-branch=main "$1"
+  git -C "$1" config user.email fixture@example.com
+  git -C "$1" config user.name "Fixture"
+}
+
+# ── Fixture hive tree ───────────────────────────────────────────────────────
+# The checker reads the KEEP list from src/scripts/crux-publish.sh, so the
+# fixture carries a minimal stand-in with the same KEEP=(...) line shape.
+HIVE="${TMP}/hive"
+fixture_repo "${HIVE}"
+mkdir -p "${HIVE}/src/scripts" "${HIVE}/src/crux/agent"
+cat > "${HIVE}/src/scripts/crux-publish.sh" <<'EOF'
+#!/usr/bin/env bash
+# fixture stand-in: only the KEEP list is read by the checker.
+KEEP=(.git .github .goreleaser.yaml Dockerfile Dockerfile.goreleaser LICENSE README.md .gitignore .golangci.yml .dockerignore runbooks)
+EOF
+cat > "${HIVE}/src/crux/go.mod" <<EOF
+module ${OLD_MODULE}
+
+go 1.27
+EOF
+cat > "${HIVE}/src/crux/README.md" <<EOF
+# Crux module
+
+See [the architecture](../docs/architecture.md) for the layout.
+Module path: ${OLD_MODULE}
+EOF
+cat > "${HIVE}/src/crux/Makefile" <<EOF
+install:
+	go install ${OLD_MODULE}/cmd/crux
+EOF
+cat > "${HIVE}/src/crux/runtime.go" <<EOF
+package crux
+
+import "${OLD_MODULE}/agent"
+
+func Start() { agent.New() }
+EOF
+cat > "${HIVE}/src/crux/runtime_test.go" <<'EOF'
+package crux
+
+func TestStart(t *testing.T) { Start() }
+EOF
+cat > "${HIVE}/src/crux/agent/agent2.go" <<'EOF'
+package agent
+
+func A() {}
+EOF
+cat > "${HIVE}/src/crux/agent/antigravity_perm_guard_test.go" <<'EOF'
+package agent
+
+func TestAntigravityPermGuard(t *testing.T) {}
+EOF
+git -C "${HIVE}" add -A
+git -C "${HIVE}" commit --quiet -m "fixture hive tree"
+
+# publish_fixture DIR — the mechanical port of the fixture hive tree into a
+# crux-shaped tree, applying exactly the rewrites crux-publish.sh defines:
+# the path mapping (README.md -> docs/MODULE.md behind a sync header, with
+# ../docs/ links re-anchored to a sha-pinned hive URL), the go.mod module
+# line, the quote-anchored *.go imports, and the full-path rewrite for
+# Makefile and docs/MODULE.md.
+publish_fixture() {
+  local dest="$1"
+  fixture_repo "${dest}"
+  mkdir -p "${dest}/docs" "${dest}/agent"
+  sed -e "s#^module ${OLD_MODULE}\$#module ${NEW_MODULE}#" \
+    "${HIVE}/src/crux/go.mod" > "${dest}/go.mod"
+  sed -e "s#\"${OLD_MODULE}/#\"${NEW_MODULE}/#g" -e "s#\"${OLD_MODULE}\"#\"${NEW_MODULE}\"#g" \
+    "${HIVE}/src/crux/runtime.go" > "${dest}/runtime.go"
+  sed -e "s#\"${OLD_MODULE}/#\"${NEW_MODULE}/#g" -e "s#\"${OLD_MODULE}\"#\"${NEW_MODULE}\"#g" \
+    "${HIVE}/src/crux/runtime_test.go" > "${dest}/runtime_test.go"
+  sed -e "s#\"${OLD_MODULE}/#\"${NEW_MODULE}/#g" -e "s#\"${OLD_MODULE}\"#\"${NEW_MODULE}\"#g" \
+    "${HIVE}/src/crux/agent/agent2.go" > "${dest}/agent/agent2.go"
+  sed -e "s#\"${OLD_MODULE}/#\"${NEW_MODULE}/#g" -e "s#\"${OLD_MODULE}\"#\"${NEW_MODULE}\"#g" \
+    "${HIVE}/src/crux/agent/antigravity_perm_guard_test.go" > "${dest}/agent/antigravity_perm_guard_test.go"
+  sed -e "s#${OLD_MODULE}#${NEW_MODULE}#g" "${HIVE}/src/crux/Makefile" > "${dest}/Makefile"
+  {
+    echo "<!-- Synced from hivecommons/hive src/crux/README.md at 0000000000000000000000000000000000000000; edit it there. -->"
+    echo
+    sed -e "s#${OLD_MODULE}#${NEW_MODULE}#g" \
+        -e "s#](\.\./docs/#](https://github.com/hivecommons/hive/blob/0000000000000000000000000000000000000000/src/docs/#g" \
+      "${HIVE}/src/crux/README.md"
+  } > "${dest}/docs/MODULE.md"
+}
+
+# ── report: a faithful port of every file yields zero drift ────────────────
+
+CRUX_FAITHFUL="${TMP}/crux-faithful"
+publish_fixture "${CRUX_FAITHFUL}"
+# Hand-maintained scaffolding (KEEP) plus the retired mirror's bookkeeping
+# file: none of it may count as drift.
+mkdir -p "${CRUX_FAITHFUL}/.github/workflows" "${CRUX_FAITHFUL}/runbooks"
+echo "scaffolding" > "${CRUX_FAITHFUL}/README.md"
+echo "workflow" > "${CRUX_FAITHFUL}/.github/workflows/ci.yml"
+echo "runbook" > "${CRUX_FAITHFUL}/runbooks/ops.md"
+echo "goreleaser" > "${CRUX_FAITHFUL}/.goreleaser.yaml"
+echo "hive_sha 0000000000000000000000000000000000000000" > "${CRUX_FAITHFUL}/.hive-sync"
+git -C "${CRUX_FAITHFUL}" add -A
+git -C "${CRUX_FAITHFUL}" commit --quiet -m "faithful port"
+
+output="$(bash "${CHECKER}" --hive "${HIVE}" --crux "${CRUX_FAITHFUL}")"
+grep -qF "identical after the rewrite: 7" <<< "${output}"
+grep -qF "drift-total: 0 " <<< "${output}"
+# Counts only: with zero drift no list section is printed at all.
+if grep -qF "### Only in" <<< "${output}"; then
+  echo "a faithful port still produced list sections:" >&2
+  grep -nF "### Only in" <<< "${output}" >&2
+  exit 1
+fi
+
+# ── drift: both directions are counted and named, never fatal ──────────────
+
+CRUX_DRIFTED="${TMP}/crux-drifted"
+publish_fixture "${CRUX_DRIFTED}"
+# A crux-side behaviour refinement in a shared non-test file (the class
+# v7-sync cannot see: no new symbol, compiles cleanly everywhere).
+cat > "${CRUX_DRIFTED}/agent/agent2.go" <<EOF
+package agent
+
+func A() {}
+
+// BackgroundLoopStatus is the crux#260 liveness fix v6 never got.
+func BackgroundLoopStatus() string { return "wedged" }
+EOF
+# A shared test file refined crux-side.
+printf '\nfunc TestExtra(t *testing.T) {}\n' >> "${CRUX_DRIFTED}/runtime_test.go"
+# Reverse-direction files that exist only crux-side.
+cat > "${CRUX_DRIFTED}/agent/loop_heartbeats.go" <<'EOF'
+package agent
+
+func Heartbeat() {}
+EOF
+cat > "${CRUX_DRIFTED}/agent/reap_scan.go" <<'EOF'
+package agent
+
+func ReapScan() {}
+EOF
+mkdir -p "${CRUX_DRIFTED}/notes"
+echo "design note" > "${CRUX_DRIFTED}/notes/design.md"
+# Drop the v6-only file from the crux side (it was ported above; removing it
+# again leaves it v6-only).
+rm "${CRUX_DRIFTED}/agent/antigravity_perm_guard_test.go"
+git -C "${CRUX_DRIFTED}" add -A
+git -C "${CRUX_DRIFTED}" commit --quiet -m "crux-side drift"
+
+report_file="${TMP}/drift.md"
+output="$(bash "${CHECKER}" --hive "${HIVE}" --crux "${CRUX_DRIFTED}" \
+  --report-file "${report_file}" --max-list 1)"
+# Exit 0 with drift present: the report is advisory on purpose.
+grep -qF "diverged beyond the rewrite: 2 (1 non-test Go, 1 test Go, 0 other)" <<< "${output}"
+grep -qF "only in hivecommons/crux (v6 \`src/crux\` lacks them): 3 (2 Go, 1 non-Go)" <<< "${output}"
+grep -qF "only in v6 \`src/crux\` (hivecommons/crux lacks them): 1" <<< "${output}"
+grep -qF "drift-total: 6 " <<< "${output}"
+# Every drifted file is named on stdout (the run log's record).
+grep -qF "agent/agent2.go" <<< "${output}"
+grep -qF "runtime_test.go" <<< "${output}"
+grep -qF "agent/loop_heartbeats.go" <<< "${output}"
+grep -qF "agent/reap_scan.go" <<< "${output}"
+grep -qF "notes/design.md" <<< "${output}"
+grep -qF "agent/antigravity_perm_guard_test.go" <<< "${output}"
+# The scaffolding never appears.
+if grep -qE '^(README\.md|runbooks/ops\.md|\.github/|\.goreleaser\.yaml|\.hive-sync)$' <<< "${output}"; then
+  echo "KEEP scaffolding counted as drift unexpectedly:" >&2
+  grep -nE '^(README\.md|runbooks/ops\.md|\.github/|\.goreleaser\.yaml|\.hive-sync)$' <<< "${output}" >&2
+  exit 1
+fi
+# The bounded report file caps its lists and says so.
+grep -qF "agent/loop_heartbeats.go" "${report_file}"
+grep -qF "… and 1 more (full list in this run's log)" "${report_file}"
+
+# ── broken: operational failures are loud, drift never is ──────────────────
+
+HIVE_BROKEN="${TMP}/hive-broken"
+cp -a "${HIVE}" "${HIVE_BROKEN}"
+rm "${HIVE_BROKEN}/src/scripts/crux-publish.sh"
+if output="$(bash "${CHECKER}" --hive "${HIVE_BROKEN}" --crux "${CRUX_DRIFTED}" 2>&1)"; then
+  echo "a hive tree without crux-publish.sh passed unexpectedly" >&2
+  exit 1
+fi
+grep -qF "crux-publish.sh::not found" <<< "${output}"
+
+HIVE_NOKEEP="${TMP}/hive-nokeep"
+cp -a "${HIVE}" "${HIVE_NOKEEP}"
+sed -i '/^KEEP=(/d' "${HIVE_NOKEEP}/src/scripts/crux-publish.sh"
+if output="$(bash "${CHECKER}" --hive "${HIVE_NOKEEP}" --crux "${CRUX_DRIFTED}" 2>&1)"; then
+  echo "a crux-publish.sh without a KEEP list passed unexpectedly" >&2
+  exit 1
+fi
+grep -qF "no KEEP=(...) list found" <<< "${output}"
+
+if bash "${CHECKER}" --no-such-flag >/dev/null 2>&1; then
+  echo "a usage error passed unexpectedly" >&2
+  exit 1
+fi
+
+echo "crux drift report: all checks passed."
