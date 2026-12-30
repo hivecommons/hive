@@ -48,7 +48,7 @@ by default.
 ## What it does not do
 
 Rules match specific phrasings. A measured test against 110 attack payloads
-withheld 83% and let 17% reach the agent, with one wrongly withheld benign
+withheld 87% and let 13% reach the agent, with one wrongly withheld benign
 case in twenty-seven. A paraphrase that avoids every rule still passes; the
 classifier is the control for that. Details and numbers:
 [ioscan-red-team.md](ioscan-red-team.md). The control that stops a persuaded
