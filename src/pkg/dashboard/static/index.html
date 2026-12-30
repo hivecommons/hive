@@ -38925,11 +38925,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const gone = _stageTrackerPageGone, page = f.page;
       if (!gone.page || nowMs - gone.at > STAGE_TRACKER_PAGE_KEEP_MS || gone.list !== stageTrackerPageList(f)) return page;
       if (typeof sectionReaderScrolledAt === 'function' && sectionReaderScrolledAt() > gone.shown) return page;
-      // A pager click is not a scroll. If the filter's page is no longer the
-      // one this kept page was drawn from (the clamp wrote it), the reader
-      // chose another page: let it stand and forget the kept one.
-      if (gone.seen !== undefined && gone.seen !== page) { _stageTrackerPageGone = { page: 0 }; return page; }
-      gone.seen = page;
       return Math.max(page, gone.page);
     }
 

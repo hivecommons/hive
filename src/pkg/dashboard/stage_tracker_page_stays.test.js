@@ -196,18 +196,3 @@ test('one short answer does not put a viewer on page 2 back on page 1', async ()
   assert.strictEqual(await after(api => { api.filter().kind = 'pr'; }, 5), 1, 'not in another view of the list');
   assert.strictEqual(await after(api => { api.clock.now += api.KEEP_MS + 1; }, 5), 1, 'not a long time later');
 });
-
-test('a pager move after a short answer is not undone by the kept page', async () => {
-  const { api, server } = load();
-  server.items = rows(api.size * 3);
-  await api.fetchStageTracker();
-  api.goToPage(3);
-  server.items = rows(api.size * 2);
-  await api.fetchStageTracker();
-  assert.strictEqual(api.shown().page, 2, 'clamped to the last page');
-  await api.fetchStageTracker();
-  api.goToPage(1);
-  server.items = rows(api.size * 3);
-  await api.fetchStageTracker();
-  assert.strictEqual(api.shown().page, 1, 'the reader chose page 1');
-});
