@@ -339,7 +339,7 @@ the floor applies automatically. `dashboard-mobile-shots.mjs` asserts it at
 
 ### Phone tap targets: `--tap-target-touch`
 
-`--tap-target` (40px) sizes icon-only controls on desktop and the 768px tier.
+`--tap-target` (40px) sizes icon-only controls on desktop and the phone tier.
 Phone tiers that must meet the Apple HIG / WCAG 2.5.5 coarse-pointer floor
 remap it for their subtree to `--tap-target-touch` (44px, `base.css`) rather
 than hard-coding sizes: the activity monitor does this in the
@@ -464,7 +464,8 @@ and tablets. It loads `src/pkg/dashboard/static/index.html` in headless Chrome
 and 768×1024@2, plus the landscape phone viewports 844×390@3, 932×430@3,
 667×375@2 and 740×360@3, in light and dark themes, and screenshots the
 collapsed page, each section expanded, Settings, Knowledge Sources and the
-terminal dialog. Landscape phones are wider than the 768px phone breakpoint, so
+terminal dialog. Landscape phones are wider than the phone tier's coarse-pointer
+820px edge, so
 `index.html` carries a separate
 `(max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)`
 tier for them (full-width topbar with notch insets, one-row topbar, full-screen

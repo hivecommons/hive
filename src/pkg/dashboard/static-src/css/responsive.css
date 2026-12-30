@@ -1,7 +1,9 @@
     /* A filtered topbar establishes the containing block for fixed menus;
        the scrolling strip then clips them. A mask also clips descendants.
-       Drop both effects while a phone menu is open so it can escape. */
-    @media (max-width: 768px), (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+       Drop both effects while a phone menu is open so it can escape.
+       The arms mirror the phone tier and the landscape-phone tier below. */
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)),
+           (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
       .oc-topbar:has(#oc-gh-user-menu:not([hidden]), #oc-help-menu:not([hidden])) {
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
@@ -11,6 +13,10 @@
         mask-image: none;
       }
     }
+    /* The phone tier: the agreed phone breakpoint (below 640px, #21298 Q2)
+       plus coarse pointers below 820px, the cutoff js/form-factors.js uses
+       to classify a touch device as a phone, so a 768px portrait tablet
+       keeps the phone layout it already had. */
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       .hive-dialog-overlay.has-modal-sheet { padding: var(--sp-0); align-items: stretch; justify-content: stretch; overflow: hidden; }
       .hive-dialog.modal-sheet {
@@ -96,7 +102,10 @@
        every render) so it lands at the end of the second row instead of
        taking the strip's width. Above 480px the one-line strip and its edge
        fade are unchanged. .ham-compact stays a real box: a display:contents
-       wrapper has no client rect and reads as hidden to the phone probes. */
+       wrapper has no client rect and reads as hidden to the phone probes.
+       480px is a deliberate very-narrow-phone refinement inside the phone
+       tier, not a device-class boundary (#28376): the two-row wrap is only
+       needed once the one-line strip stops fitting. */
     @media (max-width: 480px) {
       .ham-sticky { flex-wrap: wrap; column-gap: var(--sp-2); row-gap: var(--sp-1); align-items: center; }
       #activity-monitor-section .ham-compact { display: flex; flex: 1 1 100%; flex-wrap: wrap; column-gap: var(--sp-1); row-gap: var(--sp-1); min-width: 0; overflow: visible; animation: none; }
@@ -115,7 +124,11 @@
          hair of tracking keeps the counts inside the last ~4px of slack. */
       #activity-monitor-section .ham-compact .ham-merged-line { letter-spacing: -0.02em; }
     }
-    @media (max-width: 768px) {
+    /* The phone tier (see the modal-sheet block above): below the agreed
+       640px phone breakpoint, or a coarse pointer below 820px. A
+       fine-pointer window between 641px and 768px now takes the tablet
+       layout instead, per the breakpoints agreed in #21298 Q2. */
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       .agent-activity-table { width: max-content; min-width: 100%; }
       .agent-activity-table td.aa-now { min-width: 16rem; }
       .agent-activity-table td.aa-now .agent-now { word-break: normal; overflow-wrap: anywhere; }
@@ -145,10 +158,13 @@
          box can't reach, so chips there were cut off for good. The strip
          packs from the start instead, the ::before spacer keeps the chips
          right-aligned while they fit, and topbar-strip.js keeps it scrolled
-         to the end (Help and the account menu) until the user scrolls it. */
+         to the end (Help and the account menu) until the user scrolls it.
+         min-width resets the ≥641px cluster rule in topbar.css on the
+         coarse-pointer part of this tier (641-820px), where both match. */
       .oc-topbar-right {
         justify-content: flex-start;
         flex-wrap: nowrap;
+        min-width: var(--sp-0);
         overflow-x: auto;
         overflow-y: hidden;
         overscroll-behavior-x: contain;
@@ -668,9 +684,10 @@
       }
     }
     /* ── Landscape phones (#11860) ──
-       A phone turned sideways is 667-932px wide, so it falls out of the
-       width-only ≤768px phone block above, yet it still has touch, notch
-       safe-areas on the long edges and only ~360-430px of height. This tier
+       A phone turned sideways is 667-932px wide, so past the coarse-pointer
+       820px edge of the phone block above it falls out of that tier, yet it
+       still has touch, notch safe-areas on the long edges and only
+       ~360-430px of height. This tier
        keys on height + orientation + coarse pointer so desktop windows and
        tablets are untouched: it hands the topbar the full width with the
        notch insets, keeps the topbar to one 48px row so the height budget
@@ -701,7 +718,7 @@
         flex-wrap: nowrap;
         overflow: hidden;
       }
-      /* Same sideways scroll as the portrait phone strip (see the 768px block). */
+      /* Same sideways scroll as the portrait phone strip (see the phone-tier block). */
       .oc-topbar-right {
         justify-content: flex-start;
         overflow-x: auto;
@@ -921,8 +938,11 @@
       .ham-compact-more[data-ham-active] { background: var(--panel-strong); color: var(--text); border-color: var(--line-strong); }
     }
     /* Touch phones use one full-screen chat layout in either orientation.
-       Desktop docking/resizing controls do not apply to this layout. */
-    @media (max-width: 768px) and (pointer: coarse),
+       Desktop docking/resizing controls do not apply to this layout.
+       The first arm is the phone tier's coarse-pointer cutoff (820px, the
+       form-factors phone classification), so a fine-pointer window never
+       gets the sheet layout however narrow it is. */
+    @media ((pointer: coarse) and (max-width: 820px)),
            (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
       .hive-chat-panel,
       .hive-chat-panel.maximized,
@@ -960,6 +980,9 @@
         font-size: var(--tap-glyph);
       }
     }
+    /* A very-narrow-phone refinement inside the phone tier (#28376): the
+       tighter gutters and full-width segmented controls are only needed
+       once the phone layout itself stops fitting comfortably. */
     @media (max-width: 480px) {
       body {
         padding-left: max(var(--sp-4), env(safe-area-inset-left));
@@ -990,7 +1013,9 @@
        chips plus the ≡ and ACMM chips no longer fit one row, and the strip
        clips overflow rather than wrapping, so the lowest-priority chips go.
        Both stay reachable — Feedback from the drawer and the account menu,
-       Settings from the account menu (#15476). */
+       Settings from the account menu (#15476). 360px is a deliberate
+       very-narrow-phone exception below the agreed 640px phone breakpoint
+       (#28376): no chip-hiding combination fits the row above it. */
     @media (max-width: 360px) {
       #feedback-bug-btn,
       #oc-settings-btn {
