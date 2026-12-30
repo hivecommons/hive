@@ -39,12 +39,33 @@ The same four files are served on the hub landing page from
 `src/pkg/hub/static/integrations/`, next to copies of `podman.svg` and
 `kubernetes.svg` from the Simple Icons table above.
 
+## Lobe Icons (MIT), inlined in the contributor page
+
+The AI tool tiles on the contributor page (`/contribute`) show these logos ([#28672](https://github.com/hivecommons/hive/issues/28672)). They were copied from [lobehub/lobe-icons](https://github.com/lobehub/lobe-icons) at commit `c71762f85b4eb965f369de91a1063cd5cebbd623`, released under the [MIT license](https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/LICENSE) (Copyright (c) 2023 LobeHub). They are not files in this directory: each SVG is inlined in the `EMB` table of `src/pkg/dashboard/contribute_landing.go`, so the page loads nothing from outside for them. The only edits are taking off `width`, `height`, `style`, `xmlns` and `<title>`, and adding `aria-hidden="true"`, because the tool's name is written beside the logo. The one-colour logos draw in `currentColor`, so they follow the text colour of the light, dark and custom skins.
+
+| Tool | Tile key | Source file | Source URL |
+| --- | --- | --- | --- |
+| Claude Code | `claude` | `claudecode-color.svg` | <https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/claudecode-color.svg> |
+| OpenAI Codex | `codex` | `codex-color.svg` | <https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/codex-color.svg> |
+| GitHub Copilot | `copilot` | `githubcopilot.svg` | <https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/githubcopilot.svg> |
+| Cline | `cline` | `cline.svg` | <https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/cline.svg> |
+| Pi (pi.dev) | `pi` | `pi.svg` | <https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/pi.svg> |
+| Goose | `goose` | `goose.svg` | <https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/goose.svg> |
+| OpenRouter | `openrouter` | `openrouter.svg` | <https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/openrouter.svg> |
+| vLLM | `vllm` | `vllm-color.svg` | <https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/vllm-color.svg> |
+| Google Antigravity | `agy` | `antigravity-color.svg` | <https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/antigravity-color.svg> |
+| OpenHands | `openhands` | `openhands-color.svg` | <https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/openhands-color.svg> |
+
+Lobe Icons had no logo at that commit for Bob, LiteLLM, llm-d, Oh My Pi, Apple MLX or watsonx.ai. Their tiles, and the **Other** tile, keep the hive's own drawn symbol, which contains no third-party artwork.
+
 ## Text badges (generated, no third-party asset)
 
-No clearly redistributable logo was found for the projects below, or the brand
-guidelines do not permit redistribution. Each file is a small SVG generated in
-this repository (rounded rectangle plus the project name). It contains no
-third-party artwork and is covered by the repository license.
+When these badges were made, no clearly redistributable logo was found for the
+projects below, or the brand guidelines did not permit redistribution. Each file
+is a small SVG generated in this repository (rounded rectangle plus the project
+name). It contains no third-party artwork and is covered by the repository
+license. Since then the contributor page tiles use the Lobe Icons logos listed above for Codex, Goose, Pi, Antigravity, OpenHands, vLLM and
+OpenRouter; the documentation keeps the text badges below.
 
 | File | Project | Note |
 | --- | --- | --- |
@@ -71,7 +92,7 @@ third-party artwork and is covered by the repository license.
 
 ## Rules for adding a logo
 
-- Prefer the project's own brand page or a Simple Icons SVG (CC0).
+- Prefer the project's own brand page or a Simple Icons SVG (CC0). For the contributor page's AI tool tiles, Lobe Icons (MIT) is the chosen source (#28672).
 - Record the exact source URL and license here in the same PR.
 - Keep each SVG under 20 KB with no scripts, external references, or embedded images. Use a small PNG (128 px) when the upstream SVG is larger.
 - If no redistributable asset exists, add a text badge instead of copying a logo.
