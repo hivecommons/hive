@@ -26821,6 +26821,86 @@
         }
       }
     },
+    "/api/contribute/role-repos": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "List the managed repositories a worker role covers",
+        "description": "The hive's own answer to how many repositories a role's producers cover (hivecommons/hive#28769): every repository the hive manages for the role — the role's own scope when it declares one, project.repos otherwise — org-qualified and in project.repos order, minus those a repository setting restricts (a pause, open-PRs off or workflow-only, auto-merge off). Each held-back repository is named in restricted with the setting that holds it, so a caller can tell not covered from covered but held; the operator's free-text pause reason is owner-only and never in the answer. Like producer-allowed it is a status read behind the same server-verified identity and Clanker grant gate: always 200, with a refusal rather than a 403, and nothing about the hive's repositories to a caller the hive would not let run the role. bin/producer-entrypoint.sh and the lane worker's produce adapter substitute this list into the producer prompt template's @@REPOS@@/@@REPO_OF_RUN@@ placeholders and rotate over it, so a worker-side HIVE_PRODUCER_REPOS is only the fallback while the hive cannot be reached; an answer serving no repository at all is authoritative, never a signal to fall back. Starts no turn and records nothing.",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Hive agent role the coverage is computed for, for example quality or sec-check."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Managed-repository coverage for the role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "role",
+                    "repos"
+                  ],
+                  "properties": {
+                    "role": {
+                      "type": "string"
+                    },
+                    "repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Every managed repository the role covers, org-qualified (owner/repo) and in project.repos order. Empty is a real answer: the hive manages nothing for this role, or a setting restricts every one."
+                    },
+                    "restricted": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "repo",
+                          "setting"
+                        ],
+                        "properties": {
+                          "repo": {
+                            "type": "string"
+                          },
+                          "setting": {
+                            "type": "string",
+                            "description": "Comma-joined settings that restrict the hive on the repository: paused, open_prs:off, open_prs:workflow_only, auto_merge:off."
+                          }
+                        }
+                      },
+                      "description": "Each managed repository a setting restricts, with the setting, so a repository missing from repos is distinguishable from one held back."
+                    },
+                    "github_username": {
+                      "type": "string",
+                      "description": "Present when the caller's GitHub identity is verified."
+                    },
+                    "refusal": {
+                      "type": "string",
+                      "description": "Machine-readable code when the caller may not ask at all: identity_unknown, agent_role_not_permitted or config_unavailable."
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Sentence for the refusal."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/contribute/role-trust": {
       "get": {
         "tags": [
