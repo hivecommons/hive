@@ -314,7 +314,7 @@
         if (already) {
           html += '<div style="padding:var(--sp-4);margin-bottom:var(--sp-2);background:var(--bg);border-radius:var(--r);border:1px solid var(--border);opacity:0.5">' +
             '<span class="text-base">✅ ' + escapeHtml(repo) + '</span>' +
-            '<span style="font-size:0.72rem;color:var(--muted);margin-left:var(--sp-4)">(already passing)</span></div>';
+            '<span class="muted-xs" style="margin-left:var(--sp-4)">(already passing)</span></div>';
         } else {
           html += '<div data-action="ghAcmmCreateIssueDirect" data-arg0="' + escapeHtml(repo) + '" data-arg1="' + escapeHtml(criterionId) + '" data-arg2="' + level + '" data-arg-types="s,s,j" ' +
             'class="row-card" ' +
@@ -512,7 +512,7 @@
       if (failed > 0) {
         html += '<p class="text-base mt-4">' + failed + ' failed:</p>';
         for (const [reason, wheres] of failures) {
-          html += '<p class="error-note mt-3">' + escapeHtml(reason) + '<br><span style="font-size:0.7rem;color:var(--muted)">' + escapeHtml(wheres.join(', ')) + '</span></p>';
+          html += '<p class="error-note mt-3">' + escapeHtml(reason) + '<br><span class="muted-xs">' + escapeHtml(wheres.join(', ')) + '</span></p>';
         }
       }
       acmmShowDialog(failed > 0 ? 'Issues Created (' + failed + ' failed)' : 'Issues Created', html);
@@ -581,7 +581,7 @@
       const scopeNote = _acmmSelectedRepo ? ' Showing ' + escapeHtml(_acmmSelectedRepo) + '.' : (hasMultiRepo ? ' A criterion passes if it exists in <em>any</em> repo.' : '');
 
       let html = '<div style="margin-bottom:14px">' +
-        '<p style="font-size:0.78rem;color:var(--muted);margin:0 0 10px">Each level requires ≥70% of its criteria to pass. Levels must pass in order.' +
+        '<p class="muted-xs m-0 mb-4">Each level requires ≥70% of its criteria to pass. Levels must pass in order.' +
         scopeNote + '</p></div>';
 
       // Find first failing level for the "blocked at" callout
@@ -746,8 +746,8 @@
       // fight the shared class-based lock.
       overlay.innerHTML = '<div class="acmm-dialog modal-scroll">' +
         '<div class="row-between mb-5">' +
-        '<h3 style="margin:var(--sp-0);font-size:1rem;font-weight:700;color:var(--text)">' + title + '</h3>' +
-        '<button class="hv-btn btn-icon btn-sm" data-action="acmmCloseDialog">✕</button></div>' +
+        '<h2 class="config-title">' + title + '</h2>' +
+        '<button type="button" class="config-close" data-action="acmmCloseDialog" aria-label="Close">&times;</button></div>' +
         '<div>' + bodyHtml + '</div></div>';
     }
 
@@ -825,7 +825,7 @@
       // problem — the same reason the union number needed qualifying.
       const spread = rows.length > 1 && rows[0].gap > rows[rows.length - 1].gap;
 
-      let html = '<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-2)">Per-repo readiness — weakest first</div>' +
+      let html = '<div class="muted-xs mb-2">Per-repo readiness — weakest first</div>' +
         '<div style="border:1px solid var(--border);border-radius:var(--r);overflow:hidden">';
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i];
@@ -873,7 +873,7 @@
 
       const fmtLevel = (lvl) => {
         const name = ACMM_LEVEL_NAMES[lvl] || ('L'+lvl);
-        return '<span class="stat-num">L' + lvl + '</span><br><span style="font-size:0.7rem;color:var(--muted)">' + escapeHtml(name) + '</span>';
+        return '<span class="stat-num">L' + lvl + '</span><br><span class="muted-xs">' + escapeHtml(name) + '</span>';
       };
       // A RepoEvaluation and the aggregate carry the same field names, but a
       // repo missing a field must fall back to the aggregate rather than render

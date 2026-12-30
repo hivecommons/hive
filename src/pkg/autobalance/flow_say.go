@@ -1,6 +1,9 @@
 package autobalance
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // The one sentence at the top of the Flow panel (hivecommons/hive#28692). A
 // person who reads nothing else must know from it whether to do anything, so
@@ -11,6 +14,7 @@ import "fmt"
 // What the sentence is about, in the order they are looked at.
 const (
 	FlowSayBase      = "base"       // the base branch fails its checks
+	FlowSayBudget    = "budget"     // the forge request budget is used up
 	FlowSaySettling  = "settling"   // a restart, or the board is still being read
 	FlowSayPerson    = "person"     // too much waits for a person
 	FlowSayMerging   = "merging"    // merges are under target, and this stage holds the most
@@ -44,6 +48,8 @@ func SayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	switch {
 	case r.BaseRed:
 		return FlowSentence{FlowSayBase, "The base branch is failing its checks, so nothing can merge until that is fixed."}
+	case r.Budget.UsedUp(r.Now):
+		return FlowSentence{FlowSayBudget, flowBudgetLine(r.Budget, r.Now)}
 	case !r.StartedAt.IsZero() && r.Now.Before(r.StartedAt.Add(FlowRestartHold)):
 		return FlowSentence{FlowSaySettling, "The hive restarted a short while ago. The numbers settle within 20 minutes."}
 	case r.Restoring || r.Stale:
@@ -70,6 +76,18 @@ func SayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 		return FlowSentence{FlowSayOnTarget, "On target. " + flowCount(s.Person, "item waits", "items wait") + " for you."}
 	}
 	return FlowSentence{FlowSayOnTarget, "On target. Nothing needs you."}
+}
+
+// flowBudgetLine is the sentence about a used-up forge request budget
+// (hivecommons/hive#28747). The clock is UTC and says so, as the repo's other
+// copy about a forge reset does, so it is not read as the reader's own;
+// without a known reset the sentence stops at the problem.
+func flowBudgetLine(b *FlowBudget, now time.Time) string {
+	line := "The hive has used up its requests to the forge."
+	if b != nil && b.ResetAt != nil && now.Before(*b.ResetAt) {
+		line += " It goes on at " + b.ResetAt.UTC().Format("15:04Z") + "."
+	}
+	return line
 }
 
 // flowNext ends the sentence about open work: the suggestion, or why there is

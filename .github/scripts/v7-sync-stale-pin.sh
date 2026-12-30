@@ -23,7 +23,7 @@
 # bare build output as before.
 #
 # `--apply` runs the cycle instead of only reporting it (#24038): it pushes a
-# `v6-port-<sha>` branch to hivecommons/crux with the delta, opens the port
+# `v6-port-missing` branch to hivecommons/crux with the delta, opens the port
 # PR, bumps the v7 pin to that branch commit, regenerates NOTICE, and proves
 # the tree builds. When the delta is already on crux main - a human or an
 # agent ported it by hand, which the subject-based pin-to-delta mapping
@@ -34,11 +34,19 @@
 # `Hive-Commit: <full v6 sha>` trailer, or whose changes are already there,
 # is skipped; one that applies is committed with that trailer; only the ones
 # that do neither are named for a person, and the ones that did apply are
-# still pushed as a (partial) port PR. Partial ports share one branch
-# (`v6-port-partial`), so later runs update its open PR instead of opening
-# another, and a port branch holding commits the sync did not write is never
-# overwritten. Port commits that follow a failed one
-# get a subject suffix, so merging a partial port cannot move the pin-to-delta
+# still pushed as a (partial) port PR. Every port, complete or partial and in
+# either mode, uses that one branch, so later runs find its open PR instead of
+# opening another (#28873). While the branch is based on crux main's tip and
+# holds only the sync's own commits, with exactly the change this run would
+# push, the PR is reused as it is and the pin names its tip. When main has
+# moved, the sync rebuilds its own branch on the new tip before it pins; if it
+# cannot push that, v7 keeps its pin and the report says why. A branch a
+# person pushed to is never overwritten and never pinned: the run stops and
+# says so, and v7 keeps its pin until the port merges. A commit pushed under
+# the sync's own email is not trusted on the email alone: with a different
+# change it is replaced by the sync's own rebuild and never pinned. Port
+# commits that follow a failed one get a subject suffix, so merging a partial
+# port cannot move the pin-to-delta
 # mapping past the failed commit. Hand ports add the same trailer, so a
 # squashed or reshaped port is not retried. Exit 3
 # (EXIT_APPLIED): the port PR is open (or was not needed) and the v7 tree is
@@ -60,9 +68,7 @@
 # `--missing` runs only the port, for a tree that builds (#27855). A v6 change
 # that still compiles against the old pin breaks no build, so nothing ported
 # it. This mode takes no build log and changes neither the v7 pin nor the
-# tree: it opens or updates one port PR from the fixed branch
-# `v6-port-missing`, and leaves that PR alone while it already carries the
-# same commits, so its CI and approval survive the next v6 push. Exit 0:
+# tree: it opens, updates or reuses the same port PR as `--apply`. Exit 0:
 # nothing is missing, or the port PR holds everything that is. Exit 4: some
 # commits do not apply and are named, or a step failed.
 #
@@ -92,12 +98,10 @@ NOTICE='NOTICE'
 EXIT_NOT_STALE=1
 EXIT_APPLIED=3
 EXIT_APPLY_FAILED=4
-# Port branch name; the v6 commit is appended so a re-run of the same sync
-# targets the same branch. A partial port recurs on every sync run until a
-# person ports the rest, so it uses one fixed branch, and so one PR (#27573).
-PORT_BRANCH_PREFIX='v6-port-'
-PARTIAL_PORT_BRANCH="${PORT_BRANCH_PREFIX}partial"
-MISSING_PORT_BRANCH="${PORT_BRANCH_PREFIX}missing"
+# The one port branch, and so one PR. The same port recurs on every sync run
+# until it merges, and may go from partial to complete in between; a name that
+# held the v6 head or the kind of port opened a new PR each time (#28873).
+PORT_BRANCH='v6-port-missing'
 PORTED_THROUGH="${CRUX_PORTED_THROUGH:-daff635ce2c245496c6112f98f6aacc1c47dc097}"
 USAGE='usage: v7-sync-stale-pin.sh <go-build-output> [--apply] | --missing'
 BUILD_LOG="${1:?${USAGE}}"
@@ -109,11 +113,13 @@ for arg in "$@"; do
 done
 
 die() { echo "v7-sync-stale-pin: $*" >&2; exit 1; }
+apply_failed=''
 # apply_fail STEP DETAIL: name the failed step, still emit the report on
 # stdout, and use the dedicated status so a caller never confuses "this is not
 # the stale-pin class" with "the port failed halfway".
 apply_fail() {
   echo "v7-sync-stale-pin: apply failed at ${1}: ${2}" >&2
+  apply_failed="${1}: ${2}"
   write_report
   exit "${EXIT_APPLY_FAILED}"
 }
@@ -361,6 +367,10 @@ write_report() {
   else
     write_stale_header
   fi
+  if [ -n "${apply_failed}" ]; then
+    echo ''
+    echo "**Stopped at ${apply_failed}.** v7 keeps the Crux commit it is pinned to now."
+  fi
   echo ''
   echo '**Recipe** (the manual cycle from #24024 / #24032 - mechanical, a human merges the crux port):'
   echo ''
@@ -415,6 +425,12 @@ RECIPE
 
 # --- 4. --apply: run the cycle ---------------------------------------------
 
+# write_branch_kept: the report line for a port branch left alone because it
+# holds commits the sync did not write, so nothing was pushed or pinned.
+write_branch_kept() {
+  echo "\`${branch}\` on \`${CRUX_REPO}\` has commits the sync did not write, so this run left it as it is, pushed nothing and did not pin v7 to it. Merge its PR, or delete the branch if it is a leftover, and the next run can go on.${pr_url:+ Open PR: ${pr_url}}"
+}
+
 # write_port_outcome: the per-commit result of --apply (#27573), so a person
 # is pointed only at the commits that did not apply.
 write_port_outcome() {
@@ -439,7 +455,7 @@ write_port_outcome() {
     # only once the partial port PR is open.
     if [ -n "${branch_kept:-}" ]; then
       echo ''
-      echo "\`${branch}\` on \`${CRUX_REPO}\` has commits the sync did not write, so this run left it as it is and pushed nothing. Merge its PR, or delete the branch if it is a leftover, and the next run can update it.${pr_url:+ Open PR: ${pr_url}}"
+      write_branch_kept
       echo ''
       echo "${PARTIAL_MERGE_WARNING}"
     elif [ -n "${pr_url:-}" ]; then
@@ -448,6 +464,9 @@ write_port_outcome() {
       echo ''
       echo "${PARTIAL_MERGE_WARNING}"
     fi
+  elif [ -n "${branch_kept:-}" ]; then
+    echo ''
+    write_branch_kept
   fi
 }
 
@@ -510,16 +529,22 @@ has_foreign_commits() {
 }
 
 # branch_holds_port REPO BRANCH: the branch on the remote already carries
-# exactly the commits this run ported and still merges into main, so pushing
-# it again would only restart CI and drop the PR's approval.
+# every commit this run ported, is based on main's current tip, and changes
+# exactly what this run would change, so pushing it again would only restart CI
+# and drop the PR's approval. A branch behind main is rebuilt instead: pinned
+# as it is, it would leave out what main gained since. The change is compared,
+# not only the commit emails, because v7 is pinned to the branch and an email
+# is easy to forge.
 branch_holds_port() {
   local repo="$1" remote_ref="refs/remotes/origin/$2"
   git -C "${repo}" rev-parse --verify -q "${remote_ref}" >/dev/null || return 1
-  cmp -s \
+  [ -z "$(comm -13 \
     <(git -C "${repo}" log --format=%B "refs/remotes/origin/main..${remote_ref}" \
         | sed -nE 's/^Hive-Commit:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' | sort -u) \
-    <(printf '%s\n' "${port_ported[@]}" | sort -u) || return 1
-  git -C "${repo}" merge-tree --write-tree refs/remotes/origin/main "${remote_ref}" >/dev/null 2>&1
+    <(printf '%s\n' "${port_ported[@]}" | sort -u))" ] || return 1
+  git -C "${repo}" merge-base --is-ancestor refs/remotes/origin/main "${remote_ref}" || return 1
+  [ "$(git -C "${repo}" diff refs/remotes/origin/main "${remote_ref}" | git patch-id --stable | cut -d' ' -f1)" \
+    = "$(git -C "${repo}" diff refs/remotes/origin/main HEAD | git patch-id --stable | cut -d' ' -f1)" ]
 }
 
 # open_port_pr BRANCH: the URL of the open port PR for BRANCH, or nothing.
@@ -545,10 +570,9 @@ apply_cycle() {
   [ "${count}" -gt 0 ] || apply_fail port "no un-ported v6 src/crux commits since the pinned version"
 
   local crux="${WORK}/crux"
-  local branch="${PORT_BRANCH_PREFIX}${v6_ref:0:12}"
+  local branch="${PORT_BRANCH}"
   local err="${WORK}/apply.err"
   local ported_sha pr_url='' branch_kept='' already_ported=0 branch_current=''
-  [ "${MISSING}" = 0 ] || branch="${MISSING_PORT_BRANCH}"
   : > "${err}"
 
   git clone --quiet --no-tags "${CRUX_REMOTE}" "${crux}" 2>"${err}" \
@@ -641,17 +665,17 @@ apply_cycle() {
     ported_sha="$(git -C "${crux}" rev-parse HEAD)"
   elif [ "${#port_ported[@]}" -gt 0 ]; then
     ported_sha="$(git -C "${crux}" rev-parse HEAD)"
-    if [ "${#port_failed[@]}" -gt 0 ] && [ "${MISSING}" = 0 ]; then
-      branch="${PARTIAL_PORT_BRANCH}"
+    if ! has_foreign_commits "${crux}" "${branch}" && branch_holds_port "${crux}" "${branch}"; then
+      pr_url="$(open_port_pr "${branch}" 2>/dev/null)" || pr_url=''
     fi
-    if has_foreign_commits "${crux}" "${branch}"; then
-      [ "${#port_failed[@]}" -gt 0 ] \
-        || apply_fail port "${branch} on ${CRUX_REPO} has commits the sync did not write, so it was not overwritten; merge its PR, or delete the branch if it is a leftover"
+    if [ -n "${pr_url}" ]; then
+      branch_current=1
+      ported_sha="$(git -C "${crux}" rev-parse "refs/remotes/origin/${branch}")"
+    elif has_foreign_commits "${crux}" "${branch}"; then
       branch_kept=1
       pr_url="$(open_port_pr "${branch}" 2>/dev/null)" || pr_url=''
-    elif [ "${MISSING}" = 1 ] && branch_holds_port "${crux}" "${branch}"; then
-      pr_url="$(open_port_pr "${branch}" 2>/dev/null)" || pr_url=''
-      [ -z "${pr_url}" ] || branch_current=1
+      [ "${#port_failed[@]}" -gt 0 ] \
+        || apply_fail port "${branch} on ${CRUX_REPO} has commits the sync did not write, so it was not overwritten and v7 was not pinned to it; merge its PR, or delete the branch if it is a leftover"
     fi
   fi
 
@@ -726,7 +750,7 @@ apply_cycle() {
     echo '### v6 `src/crux` commits missing from crux'
     echo ''
     if [ -n "${branch_kept}" ]; then
-      echo "\`${branch}\` on \`${CRUX_REPO}\` has commits the sync did not write, so it was left as it is.${pr_url:+ Open PR: ${pr_url}}"
+      write_branch_kept
     elif [ -n "${pr_url}" ]; then
       echo "Port PR: ${pr_url}${branch_current:+ (already up to date)}"
     else
@@ -773,7 +797,7 @@ apply_cycle() {
       echo "The post-resolve build failed on Crux API that \`${CRUX_REPO}\` main did not carry, so the stale-pin resolver ported the v6 \`src/crux\` delta itself:"
       echo ''
       echo "- Port branch: \`${branch}\` in \`${CRUX_REPO}\` (\`${ported_sha:0:12}\`)"
-      echo "- Port PR: ${pr_url}"
+      echo "- Port PR: ${pr_url}${branch_current:+ (already open, reused as it is)}"
       echo "- v7 pin: \`${pinned_new}\`"
       echo "- NOTICE regenerated from the new module graph"
       echo ''

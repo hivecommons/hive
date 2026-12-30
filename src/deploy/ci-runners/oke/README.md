@@ -3,12 +3,13 @@
 Self-hosted CI for `hivecommons/hive` runs on two clusters at the same time:
 `hive-ci` on Linode LKE (scale set `hive-runners-lke`, see [../lke](../lke/README.md))
 and `hive-oke` on Oracle OKE (scale set `hive-runners-oke`, this directory). The
-split is permanent. Either pool can carry the whole load if the other is down.
+split is permanent. This pool is the smaller one: it keeps CI moving if the
+other is down, but it does not carry the full peak load.
 
 | Item | Value |
 | --- | --- |
-| OKE cluster | `hive-oke`, us-ashburn-1; shared with ingress-nginx and mail, which the CI pool never schedules onto (runner pods select `hive-ci-pool=oke`) |
-| Node pool | `hive-ci-e5`, `VM.Standard.E5.Flex` 8 OCPU / 64 GB (16 vCPU, x86_64), 200 GB boot volume, labels `hive-ci-runner=true`, `hive-ci-pool=oke`; cluster-autoscaler min 2, max 100 |
+| OKE cluster | `hive-oke`, us-ashburn-1; shared with other services. Runner pods select `hive-ci-pool=oke`, but those nodes carry no taint, so other services run on them too; `maxRunners` is what leaves them room |
+| Node pool | `hive-ci-e5`, `VM.Standard.E5.Flex` 8 OCPU / 64 GB (16 vCPU, x86_64), 200 GB boot volume, labels `hive-ci-runner=true`, `hive-ci-pool=oke`; 25 nodes as of 2026-12-30, not autoscaled (the cluster-autoscaler's `--nodes` names another pool) |
 | ARC | controller `gha-runner-scale-set-controller` 0.14.2 in `arc-systems`; scale set `hive-runners-oke` in `arc-hive`, same chart, image and pod shape as LKE |
 | Caches | `registry-cache` (`arc-systems`) and MinIO `hive-gocache` (same service DNS name as LKE, so `HIVE_GOCACHEPROG_ENDPOINT` works on both), both on the existing arm64 nodes |
 
@@ -34,7 +35,8 @@ unset GITHUB_TOKEN && src/deploy/ci-runners/oke/set-share.sh 100  # everything o
 
 `apply-routing.py` converts a workflow's `HIVE_RUNNER_LABELS` expressions to the
 split expression, one family at a time. `v2-tests.yml`, `v2-ci.yml`,
-`docker.yml`, `go-security-analysis.yml` and `coverage-hourly.yml` are converted;
+`docker.yml`, `go-security-analysis.yml`, `coverage-hourly.yml` and
+`dashboard-mobile-shots.yml` are converted;
 lines naming `HIVE_ARM64_RUNNER` (the arm64 QEMU lane) are skipped and stay on LKE.
 
 ## Node setup
