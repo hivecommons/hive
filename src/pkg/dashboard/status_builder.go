@@ -712,6 +712,9 @@ func buildFeatures(cfg *config.Config) FrontendFeatures {
 		ExperimentLab:           enabled,
 		StrategyLab:             enabled,
 		SubscriptionGaugeHeader: cfg.Dashboard.SubscriptionGaugeHeader,
+		// HubView copy, not a bare field read: the hub block is rewritten by
+		// request handlers and reloads (#27732).
+		ContributeEvalEnabled: cfg.HubView().ContributeEvalEnabled,
 	}
 }
 

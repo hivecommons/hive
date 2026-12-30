@@ -35,6 +35,30 @@ const contributeThemeLinkHeadHTML = `<script>
 </script>
 <noscript><link id="contributor-theme-css" rel="stylesheet" href="/api/theme.css?scope=contributor&theme=contributor-rank-metal"></noscript>`
 
+// contributeEvalHeadToHeadCardHTML is the Operations page's Head-to-head
+// (eval) card (#22316/#22358): sandboxed same-issue evaluation runs,
+// compared pairwise per model × effort × run configuration with
+// Bradley-Terry ratings. Deliberately beside the production
+// effective-models card but clearly labelled as EVALUATION results: the
+// numbers come from a separate eval log and never feed the production
+// score. Collapsed by default; fetched only when expanded.
+//
+// It reaches the page through the {{EVAL_HEAD_TO_HEAD_CARD}} pre-pass
+// sentinel, and only while evaluation mode is switched on
+// (hub.contribute_eval_enabled, #28741): with the switch off — the default —
+// the card would render permanently empty (no eval task is ever handed out),
+// so the handler substitutes an empty string and neither the card nor its
+// results request reaches the page. Like the rest of the template, the %% is
+// a format-string escape: the injected text becomes part of the Fprintf
+// format string, so a bare % there would render as a verb.
+const contributeEvalHeadToHeadCardHTML = `<div class="ops-card mb-7" id="eval-head-to-head-card" data-ops-card="eval-h2h">
+<div class="ops-card-head"><button type="button" class="ops-grip" data-ops-grip aria-label="Move Head-to-head (eval) card" aria-pressed="false">⠿</button><span class="feed-dot"></span><button type="button" class="ops-card-collapse-toggle section-header-toggle" id="eval-head-to-head-toggle" aria-expanded="false" aria-controls="eval-head-to-head-body" data-ops-section="eval-head-to-head-card" data-ops-default-collapsed title="Expand panel"><span class="section-chevron collapsed" aria-hidden="true">▼</span><span class="ops-card-title">Head-to-head (eval)</span></button><span class="ops-card-count" id="eval-head-to-head-count"></span></div>
+<div class="section-body collapsed" id="eval-head-to-head-body">
+<div id="eval-head-to-head-rows"><div class="ops-empty">Loading head-to-head evaluation results&hellip;</div></div>
+<p class="ops-note ops-note-inset">EVALUATION results, kept separate from production: sandboxed runs of the same issue by different configurations, compared pairwise (tests first, then similarity to the known fix) and rated with Bradley-Terry, ties as half wins, 95%% bootstrap intervals over 200 resamples. Rows with fewer than 5 compared pairs are listed but unrated. The <b>judge score</b> column is a separate, optional blinded LLM comparison and never enters the rating.</p>
+</div>
+</div>`
+
 // handleContributeLanding renders the public sign-up page for ClankeR, the
 // contributor relay: it explains the deal, offers per-CLI copy-paste setup
 // commands, and shows a live feed of contributor activity.
@@ -277,7 +301,19 @@ func (s *Server) handleContributeLanding(w http.ResponseWriter, r *http.Request)
 		foragerSectionHTML = fmtLiteral(contributeForagerLaunchHTML(foragerLaunchLink(foragerHiveAddress(wsProto, host))))
 		stepsHeading = contributeStepsHeadingForager
 	}
-	fmt.Fprintf(&page, strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`<!DOCTYPE html>
+	// {{EVAL_HEAD_TO_HEAD_CARD}} (hivecommons/hive#28741): the Head-to-head
+	// (eval) card ships only while evaluation mode is on. With
+	// hub.contribute_eval_enabled off — the default — no eval task is ever
+	// handed out, so the card could only ever show its empty message; the
+	// replacement is empty instead, and the card's loader finds no mount and
+	// never requests its results. Recorded results are kept and show again
+	// once the switch is turned back on. HubView copy, not a bare field read:
+	// the hub block is rewritten by request handlers and reloads (#27732).
+	evalHeadToHeadCardHTML := ""
+	if s.deps != nil && s.deps.Config != nil && s.deps.Config.HubView().ContributeEvalEnabled {
+		evalHeadToHeadCardHTML = contributeEvalHeadToHeadCardHTML
+	}
+	fmt.Fprintf(&page, strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Contribute to %s</title>
 <!-- #4549 theme FOUC guard. Runs BEFORE the stylesheet below is parsed, so a
      visitor who pinned a theme never sees a frame of the other one. Kept to the
@@ -2634,19 +2670,11 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <p class="ops-note" style="padding:10px 20px 14px;margin:var(--sp-0)">Ranked by the Wilson lower bound of first-pass merge rate, times one minus the upper bounds of the failure and nothing-to-ship rates, so a few clean runs count for less than many. Rows below the sample threshold are listed under <b>Not enough data yet</b>; every number is an aggregate for model + CLI. Run columns come from the contributor task-run log only; &mdash; means no runs were recorded, not a measured 0%%. Runs the contributor's own AI account refused (quota, login) are left out of the run columns and the failure rate. By default only failures the model caused (task failures) enter the failure rate and the score; environment and unclassified failures are shown as <b>setup reliability</b> instead, and the toggle restores the old count-everything view. <b>By run configuration</b> counts each run and PR once under its executor, prewalk planner and advisor; records without that metadata are shown as legacy / unknown, and runs whose relay does not report prewalk/advisor (every backend but Oh My Pi) as <b>roles not reported</b>; neither is ever counted as solo. Ranked rows are grouped into <b>tiers</b>: rows whose score intervals overlap the tier leader's share a tier, and differences within a tier are not significant. <b>Evidence</b> counts the distinct contributors, repos and run configurations behind a row; <b>single setup</b> marks a row where one contributor or configuration produced most of it. <b>Difficulty</b> is the row's merged PRs as easy / medium / hard / unknown. <b>Token columns</b> (e / p / a under each value: executor, prewalk, advisor; the per-PR split also names the roles) come only from runs whose relay reported usage; a dash or unknown means no run reported usage, not a measured 0, and <b>cost per merged PR</b> is derived from the hub's list-price tables only when every role's model is priced. A row marked <b>%% of turns on other models</b> spent at least a fifth of its recorded turns (and at least ten) on models other than the row&rsquo;s — subagents and mid-run switches, from the relay&rsquo;s own session records; the score still credits the row&rsquo;s model alone. <a class="effective-link" href="https://github.com/hivecommons/hive/blob/{{HIVE_BRANCH}}/docs/model-rankings.md" target="_blank" rel="noopener">How rankings work</a>. <span id="effective-models-coverage"></span></p>
 </div>
 </div>
-<!-- Head-to-head (eval) (#22316): sandboxed same-issue evaluation runs,
-     compared pairwise per model × effort × run configuration with
-     Bradley-Terry ratings. Deliberately beside the production
-     effective-models card but clearly labelled as EVALUATION results: the
-     numbers come from a separate eval log and never feed the production
-     score. Collapsed by default; fetched only when expanded. -->
-<div class="ops-card mb-7" id="eval-head-to-head-card" data-ops-card="eval-h2h">
-<div class="ops-card-head"><button type="button" class="ops-grip" data-ops-grip aria-label="Move Head-to-head (eval) card" aria-pressed="false">⠿</button><span class="feed-dot"></span><button type="button" class="ops-card-collapse-toggle section-header-toggle" id="eval-head-to-head-toggle" aria-expanded="false" aria-controls="eval-head-to-head-body" data-ops-section="eval-head-to-head-card" data-ops-default-collapsed title="Expand panel"><span class="section-chevron collapsed" aria-hidden="true">▼</span><span class="ops-card-title">Head-to-head (eval)</span></button><span class="ops-card-count" id="eval-head-to-head-count"></span></div>
-<div class="section-body collapsed" id="eval-head-to-head-body">
-<div id="eval-head-to-head-rows"><div class="ops-empty">Loading head-to-head evaluation results&hellip;</div></div>
-<p class="ops-note ops-note-inset">EVALUATION results, kept separate from production: sandboxed runs of the same issue by different configurations, compared pairwise (tests first, then similarity to the known fix) and rated with Bradley-Terry, ties as half wins, 95%% bootstrap intervals over 200 resamples. Rows with fewer than 5 compared pairs are listed but unrated. The <b>judge score</b> column is a separate, optional blinded LLM comparison and never enters the rating.</p>
-</div>
-</div>
+<!-- Head-to-head (eval) (#22316): injected by the {{EVAL_HEAD_TO_HEAD_CARD}}
+     pre-pass below — the card ships only while evaluation mode is switched on
+     (hub.contribute_eval_enabled, #28741); with it off the replacement is
+     empty, so neither the card nor its results request reaches the page. -->
+{{EVAL_HEAD_TO_HEAD_CARD}}
 <!-- Contributor PR outcomes (#24054): per-contributor PR totals, 14-day
      revert rate, and outside-the-queue share over the same PR history and
      window as Most effective models. Collapsed by default; fetched on expand. -->
@@ -4060,7 +4088,9 @@ document.addEventListener('click',function(e){
 // Head-to-head (eval) card (#22316): loads the Bradley-Terry table from the
 // eval-only endpoint. Same aggregation path as the dashboard governor panel
 // (one endpoint, both surfaces), so the two cannot drift. Judge columns are
-// displayed separately and never folded into the rating.
+// displayed separately and never folded into the rating. The card markup is
+// server-gated on hub.contribute_eval_enabled (#28741): while evaluation
+// mode is off the mount below does not exist, so no request is made either.
 var evalHeadToHeadRequested=false;
 function loadEvalHeadToHeadIfOpen(){
   if(evalHeadToHeadRequested||ccOpsSectionRead('eval-head-to-head-card'))return;
@@ -10122,7 +10152,7 @@ function ccLoadVersion(){
 }
 ccLoadVersion();
 </script>
-</body></html>`, "{{HIVE_BRANCH}}", upstreamBranch()), "{{HIVE_HUB_PROXIED}}", hubProxiedJS), "{{KNOWLEDGE_STATE_PROTOCOL_VERSION}}", knowledgeStateProtocolVersionJS), "{{DASHBOARD_ASSET_LINKS}}", contributeDashboardAssetLinksHTML), "{{CONTRIBUTOR_THEME_LINK}}", themeHeadHTML), "{{ACCEPTED_MODELS_ONBOARDING}}", onboardingModelNoticeHTML), "{{ACCEPTED_MODELS_OPERATIONS}}", opsModelNoticeHTML), "{{FORAGER_LAUNCH_SECTION}}", foragerSectionHTML), "{{ONBOARDING_STEPS_HEADING}}", stepsHeading), projectName, webstatic.MichromaFontFaceCSS, "", customStyleHeadHTML, projectName, len(profiles), tierBoxes.String(), hubURL, hubURLJS, projectNameJS, tierTableRows, customStyleNoticeHTML)
+</body></html>`, "{{HIVE_BRANCH}}", upstreamBranch()), "{{HIVE_HUB_PROXIED}}", hubProxiedJS), "{{KNOWLEDGE_STATE_PROTOCOL_VERSION}}", knowledgeStateProtocolVersionJS), "{{DASHBOARD_ASSET_LINKS}}", contributeDashboardAssetLinksHTML), "{{CONTRIBUTOR_THEME_LINK}}", themeHeadHTML), "{{ACCEPTED_MODELS_ONBOARDING}}", onboardingModelNoticeHTML), "{{ACCEPTED_MODELS_OPERATIONS}}", opsModelNoticeHTML), "{{FORAGER_LAUNCH_SECTION}}", foragerSectionHTML), "{{ONBOARDING_STEPS_HEADING}}", stepsHeading), "{{EVAL_HEAD_TO_HEAD_CARD}}", evalHeadToHeadCardHTML), projectName, webstatic.MichromaFontFaceCSS, "", customStyleHeadHTML, projectName, len(profiles), tierBoxes.String(), hubURL, hubURLJS, projectNameJS, tierTableRows, customStyleNoticeHTML)
 	webstatic.ApplyDocumentScriptSrcElem(w, page.Bytes())
 	_, _ = w.Write(page.Bytes())
 }
