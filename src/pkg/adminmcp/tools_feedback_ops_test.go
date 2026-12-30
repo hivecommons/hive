@@ -39,8 +39,7 @@ func TestFeedbackReportOpPreviewBuildsFormRequest(t *testing.T) {
 	if !strings.Contains(joined, "the hive never creates the issue") || !strings.Contains(joined, "agents with backend, model and state") {
 		t.Fatalf("effects = %+v", preview.Effects)
 	}
-	details, _ := preview.Details.(map[string]any)
-	if _, ok := details["diagnostics_fields"]; !ok {
+	if _, ok := preview.Details["diagnostics_fields"]; !ok {
 		t.Fatalf("details carry no diagnostics disclosure: %+v", preview.Details)
 	}
 	if isWidening(preview) {
@@ -70,7 +69,7 @@ func TestFeedbackReportOpPreviewVariants(t *testing.T) {
 	if _, has := body["diagnostics"]; has {
 		t.Fatalf("diagnostics must be omitted when include_diagnostics is false: %+v", body)
 	}
-	if _, ok := preview.Details.(map[string]any)["diagnostics_fields"]; ok {
+	if _, ok := preview.Details["diagnostics_fields"]; ok {
 		t.Fatalf("details must carry no diagnostics disclosure when they are left out")
 	}
 }
