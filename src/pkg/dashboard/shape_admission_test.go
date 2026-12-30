@@ -11,14 +11,14 @@ import (
 )
 
 // Baselines for TestAdmissionDashboardShapeDoesNotGrow, measured at this
-// branch's v6 merge base daff635ce2 (314 / 3,247 / 1,030 — the branch itself
+// branch's v6 merge base 77c8f120c4 (314 / 3,249 / 1,036 — the branch itself
 // adds only a _test.go file and a src/docs/ entry, nothing the walker
 // counts). Re-pin to the current merge base whenever the base grows, so the
 // constants, the tree and the PR's verification evidence always agree.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3247
-	baselineRootGoFiles   = 1030
+	baselineServerMethods = 3249
+	baselineRootGoFiles   = 1036
 )
 
 // packageShape is what the walker measures for one package directory.
