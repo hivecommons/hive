@@ -387,7 +387,6 @@
     .oc-clanker-mismatch { flex: 0 0 auto; color: var(--yellow); border: 1px solid var(--yellow); border-radius: var(--radius-sm); padding: 0 var(--sp-1); }
     .oc-clanker-freshness { padding: 0 var(--sp-2) var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums; }
     .oc-clanker-freshness-stale { color: var(--yellow); font-weight: 600; }
-    .oc-clanker-agent-list.oc-clanker-stale { opacity: 0.5; filter: grayscale(1); }
     .oc-clanker-unregistered { cursor: default; opacity: 0.8; }
     .oc-clanker-unauthorized { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--red); font-size: var(--fs-2xs); line-height: 1.4; }
     .oc-clanker-instance-unauth { flex: 0 0 auto; color: var(--red); font-size: var(--fs-2xs); }
@@ -21266,15 +21265,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // the same rows read from the hub at request time (presence table, live
     // sockets, claim ledger) and is cheap enough to poll every few seconds.
     //
-    // CLANKER_ROSTER_POLL_MS is the poll interval; CLANKER_ROSTER_TIMEOUT_MS
-    // gives up on one request before the next is due; after
-    // CLANKER_ROSTER_STALE_AFTER_MS without an answer (three missed polls),
-    // or as soon as a poll fails, the rows are greyed and the panel says
-    // since when they are stale.
+    // CLANKER_ROSTER_POLL_MS is the poll interval. One request may take up to
+    // CLANKER_ROSTER_TIMEOUT_MS: a busy hive has been seen to need ten seconds,
+    // and giving up earlier threw away answers that were on their way. The
+    // rows count as old only after CLANKER_ROSTER_STALE_AFTER_MS without news
+    // from any channel, one worker heartbeat; a single failed or slow poll
+    // says nothing about the workers.
     const CLANKER_ROSTER_URL = '/api/clankers/roster';
     const CLANKER_ROSTER_POLL_MS = 5000;
-    const CLANKER_ROSTER_TIMEOUT_MS = 4000;
-    const CLANKER_ROSTER_STALE_AFTER_MS = 15000;
+    const CLANKER_ROSTER_TIMEOUT_MS = 20000;
+    const CLANKER_ROSTER_STALE_AFTER_MS = 30000;
     const CLANKER_ROSTER_TICK_MS = 1000;
     const CLANKER_ROSTER_HTTP_NOT_FOUND = 404;
     // Characters of a head shown on a row; the hover carries the whole value.
@@ -21308,7 +21308,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // A failed poll keeps the rows it had: dropping them would read as "no
-    // clankers". The freshness line and the greyed rows say they are old.
+    // clankers". The freshness line says how old they are.
     function clankerRosterNoteFailure(state, reason, nowMs) {
       state.failedAtMs = nowMs;
       state.failure = String(reason || 'the request failed');
@@ -21316,17 +21316,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // "Now" on the hub's clock, for ages of the hub's own timestamps (since,
     // last seen, claim expiry): the answer's generated_at plus the time this
-    // tab has held it. A tab whose clock is minutes off still prints the
-    // right ages. Without a roster answer the tab's clock is all there is.
+    // tab has held it, up to the point where it counts as old: from then on the
+    // ages stand still, because "seen 3m ago" would blame the worker for a
+    // silence that is the page's own. A tab whose clock is minutes off still
+    // prints the right ages. Without a roster answer the tab's clock is all there is.
     function clankerRosterNowMs(state, nowMs) {
       if (!state || !state.receivedAtMs || !state.generatedAtMs) return nowMs;
-      return state.generatedAtMs + Math.max(0, nowMs - state.receivedAtMs);
-    }
-
-    function clankerRosterClock(ms) {
-      const d = new Date(ms);
-      const two = function(n) { return (n < 10 ? '0' : '') + n; };
-      return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds());
+      return state.generatedAtMs + Math.min(CLANKER_ROSTER_STALE_AFTER_MS, Math.max(0, nowMs - state.receivedAtMs));
     }
 
     // A short age: 12s, 4m, 1h 5m. Never negative.
@@ -21340,10 +21336,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // What the panel says about its own data. show is false while the roster
-    // poll is not the source. stale is true when the last poll failed or the
-    // newest answer is older than staleAfterMs; the text then names the time
-    // of the last good answer instead of an age that keeps looking alive.
-    function clankerRosterFreshness(state, nowMs, staleAfterMs, clock) {
+    // poll is not the source. stale is true when the newest news is older than
+    // staleAfterMs; the text then says how old it is, once for all the rows.
+    // The rows themselves are never dimmed: old news is not an idle worker.
+    function clankerRosterFreshness(state, nowMs, staleAfterMs) {
       const out = { show: false, stale: false, failed: false, ageSec: 0, text: '' };
       if (!state || state.unsupported) return out;
       const got = Number(state.receivedAtMs) || 0;
@@ -21353,18 +21349,29 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       out.failed = failedAt > got;
       if (!got) {
         out.stale = true;
-        out.text = 'live roster unavailable, last poll failed; rows are from the last status update';
+        out.text = 'live ClankeR status could not be read; the rows are from the last status update';
         return out;
       }
       const age = Math.max(0, nowMs - got);
       out.ageSec = Math.floor(age / 1000);
-      out.stale = out.failed || age > staleAfterMs;
-      if (!out.stale) {
-        out.text = 'updated ' + out.ageSec + 's ago';
-        return out;
-      }
-      out.text = 'stale since ' + clock(got) + (out.failed ? ', last poll failed' : ', no answer for ' + clankerRosterAge(age));
+      out.stale = age > staleAfterMs;
+      out.text = out.stale
+        ? 'ClankeR status last updated ' + clankerRosterAge(age) + ' ago; the rows show that moment'
+        : 'updated ' + out.ageSec + 's ago';
       return out;
+    }
+
+    // The hive pushes the same rows with every agent-status frame. While the
+    // roster is the source, a frame is as good as an answer, so a slow or
+    // failing poll alone does not leave the panel without news. The frame's own
+    // timestamp is that of the agent snapshot, not of the rows, so the hub's
+    // clock is carried on from the last answer.
+    function clankerRosterNotePushed(state, payload, nowMs) {
+      if (!clankerRosterAgents(state) || !payload) return;
+      state.generatedAtMs += Math.max(0, nowMs - state.receivedAtMs);
+      state.receivedAtMs = nowMs;
+      state.agents = Array.isArray(payload.clankerAgents) ? payload.clankerAgents : [];
+      if (Array.isArray(state.taskAgents)) state.taskAgents = Array.isArray(payload.clankerTaskAgents) ? payload.clankerTaskAgents : [];
     }
 
     // One poll. A request that fails or times out never throws: every
@@ -21395,10 +21402,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // Once a second: keep "updated Ns ago" counting, and repaint the section
-    // the moment the rows cross into (or out of) stale so they grey without
-    // waiting for the next poll, which may never answer.
+    // the moment the rows cross into (or out of) stale, without waiting for
+    // the next poll, which may never answer.
     function ocTickClankerRosterFreshness() {
-      const fresh = clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock);
+      const fresh = clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS);
       if (!fresh.show) return;
       if (fresh.stale !== _clankerRoster.shownStale) { ocUpdateSidebarAgents(); return; }
       const el = document.getElementById('oc-clanker-freshness');
@@ -22237,22 +22244,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (!Object.prototype.hasOwnProperty.call(clankerCollapsed, groupKey)) clankerCollapsed[groupKey] = false;
       });
       const roleCadences = _sidebarRoleCadences();
-      // The section's own freshness: "updated Ns ago", or, when the last poll
-      // failed or no answer has come for too long, "stale since HH:MM:SS"
-      // with the rows greyed. Old rows are never shown as if they were live.
+      // The section's own freshness: "updated Ns ago", or, when no news has
+      // come for too long, how long ago it last did. Old rows are never shown
+      // as if they were live, and never drawn as if the workers had stopped.
       const rosterFresh = typeof clankerRosterFreshness === 'function'
-        ? clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock)
+        ? clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS)
         : null;
       if (rosterFresh) _clankerRoster.shownStale = rosterFresh.stale;
       let freshnessHtml = '';
       if (rosterFresh && rosterFresh.show && (clankerAgents.length || taskAgents.length || rosterFresh.stale)) {
         freshnessHtml = '<div class="oc-clanker-freshness' + (rosterFresh.stale ? ' oc-clanker-freshness-stale' : '') + '" id="oc-clanker-freshness" role="status"' +
           ' title="' + esc(rosterFresh.stale
-            ? 'The rows below are the last ones the hive sent' + (_clankerRoster.failure ? ' (' + _clankerRoster.failure + ')' : '') + '. They may no longer be true.'
+            ? 'The rows below are the last ones the hive sent' + (_clankerRoster.failure ? ' (' + _clankerRoster.failure + ')' : '') + '. The page has had no newer news from the hive; this says nothing about the workers.'
             : 'Read from the hive\'s live connections, presence heartbeats and claim ledger.') + '">' +
           esc(rosterFresh.text) + '</div>';
       }
-      const clankerListStale = !!(rosterFresh && rosterFresh.show && rosterFresh.stale);
       // A task-driven row is open by default: its person heading is already
       // the fold, and the row under it is the only one that person has. A
       // saved choice still wins.
@@ -22487,7 +22493,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (users.length) {
           body.push({
             key: 'list',
-            open: '<div class="oc-clanker-agent-list' + (clankerListStale ? ' oc-clanker-stale' : '') + '" role="group" aria-label="' +
+            open: '<div class="oc-clanker-agent-list" role="group" aria-label="' +
               esc(section.id === AGENT_TREE_SECTION_TASK ? 'ClankeR sessions that take tasks' : 'Hive agents a ClankeR runs') + '">',
             close: '</div>',
             children: users,
@@ -95952,6 +95958,7 @@ function burnAreaChart() {
           window._lastDoctors = payload.doctors || [];
           window._lastClankerAgents = payload.clankerAgents || [];
           window._lastClankerTaskAgents = payload.clankerTaskAgents || [];
+          if (typeof clankerRosterNotePushed === 'function') clankerRosterNotePushed(_clankerRoster, payload, Date.now());
           window._lastUnregisteredClankerRoles = payload.unregisteredClankerRoles || [];
           window._lastClankerRoleCadences = payload.clankerRoleCadences || [];
           window._configuredAgents = payload.configuredAgents || window._configuredAgents || [];
