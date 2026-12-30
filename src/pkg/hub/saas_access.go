@@ -355,7 +355,7 @@ func (s *HubServer) handleAccessList(w http.ResponseWriter, r *http.Request) {
 	}
 	// Notes is admin-only; a non-admin owner viewing their hive's access gets
 	// name+Slack but not the admin's private CRM notes.
-	access := accessForHive(hiveID, listAllSaaSUsers(), isHubAdmin(username))
+	access := accessForHive(hiveID, listAllSaaSUsersCached(), isHubAdmin(username))
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"access": access})
 }
@@ -387,7 +387,7 @@ func (s *HubServer) handleGrantableUsers(w http.ResponseWriter, r *http.Request)
 	}
 	names := make([]string, 0)
 	entries := make([]grantableUserEntry, 0)
-	for _, u := range listAllSaaSUsers() {
+	for _, u := range listAllSaaSUsersCached() {
 		if u.GitHubUsername == "" {
 			continue
 		}
@@ -548,7 +548,7 @@ func (s *HubServer) handleAccessAdd(w http.ResponseWriter, r *http.Request) {
 	// time instead of the hive silently degrading later.
 	if expiresAt != "" && body.Role == "owner" {
 		ownerCount := 0
-		for _, u := range listAllSaaSUsers() {
+		for _, u := range listAllSaaSUsersCached() {
 			if u.Hives[hiveID] == "owner" && !canonicalEqual(u.GitHubUsername, body.Username) {
 				ownerCount++
 			}
@@ -637,7 +637,7 @@ func (s *HubServer) handleAccessRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	if target.Hives[hiveID] == "owner" {
 		ownerCount := 0
-		for _, u := range listAllSaaSUsers() {
+		for _, u := range listAllSaaSUsersCached() {
 			if u.Hives[hiveID] == "owner" {
 				ownerCount++
 			}
