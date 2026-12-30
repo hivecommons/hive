@@ -112,8 +112,19 @@ func (d acmmIssueDraft) fingerprint() string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
+// agentsPushWorkflows reports whether this hive's GitHub App is known to hold
+// workflows: write. A missing App or a failed probe reads as false, so the
+// issue text keeps its warning when that is not known (#28864).
+func (s *Server) agentsPushWorkflows(ctx context.Context) bool {
+	if s.deps == nil || s.deps.GHAppAuth == nil {
+		return false
+	}
+	info, err := installationPermissionProbe(ctx, s.deps.GHAppAuth)
+	return err == nil && info != nil && info.Granted("workflows", "write")
+}
+
 func (s *Server) draftACMMIssue(ctx context.Context, target acmmFilingTarget, criterion *ACMMCriterion) acmmIssueDraft {
-	title, body := acmmIssueContentFor(criterion, target.cfg, target.slug())
+	title, body := acmmIssueContentFor(criterion, target.cfg, target.slug(), s.agentsPushWorkflows(ctx))
 	personal := criterion.ID == acmmMergeQueueID && s.acmmRepoOwnedByUser(ctx, target.owner, target.repo)
 	if personal {
 		title, body = acmmMergeQueuePersonalIssueContent(criterion, target.repo)

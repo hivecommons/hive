@@ -237,6 +237,15 @@ func acmmIssueOutcome(item adminmcp.ACMMIssueItem, issue acmmFiledIssue, default
 	return item
 }
 
+// acmmBatchTimeout is the time one confirmed batch of n issues may take. Each
+// issue already runs under its own acmmEvalTimeout in fileACMMIssue, so the
+// batch deadline grows with n: one shared limit made every issue after the
+// first ~14 of a 22-issue batch fail (#28864). It still ends when GitHub does
+// not answer, after at most n times the per-issue limit.
+func acmmBatchTimeout(n int) time.Duration {
+	return acmmEvalTimeout * time.Duration(max(n, 1))
+}
+
 func (s *Server) handleACMMIssueBatch(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
 		return
@@ -275,7 +284,7 @@ func (s *Server) handleACMMIssueBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	result := adminmcp.ACMMIssueBatch{Repo: batch.Repo, Tracker: batch.Tracker, Team: batch.Team,
 		Items: make([]adminmcp.ACMMIssueItem, 0, len(batch.Items))}
-	ctx, cancel := context.WithTimeout(r.Context(), acmmEvalTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), acmmBatchTimeout(len(batch.Items)))
 	defer cancel()
 	r = r.WithContext(ctx)
 	for _, approval := range batch.Items {
