@@ -262,14 +262,16 @@ func TestStandingRulesSensitivePathsReadEveryLanesList(t *testing.T) {
 	}
 	// An operator-added sentinel path excludes even before the periodic
 	// sweep has labelled an item carrying it: a rule can never cover a path
-	// the sentinel watches.
-	deps.Config.Sentinel.SensitivePaths = []string{"charts/values.yaml"}
-	if !excludes("charts/values.yaml") {
+	// the sentinel watches. The fixture paths are deliberately outside the
+	// shipped defaults (charts/** and secrets* already are defaults), so
+	// each assertion answers its own list and only it.
+	deps.Config.Sentinel.SensitivePaths = []string{"ops/rotation.txt"}
+	if !excludes("ops/rotation.txt") {
 		t.Fatalf("a hive-wide sentinel.sensitive_paths path was not excluded")
 	}
 	// The security review's own extra globs exclude the same way.
-	deps.Config.Security.SensitivePaths = []string{"secrets/**"}
-	if !excludes("secrets/env") {
+	deps.Config.Security.SensitivePaths = []string{"internal/gateway.conf"}
+	if !excludes("internal/gateway.conf") {
 		t.Fatalf("a security.sensitive_paths path was not excluded")
 	}
 	// A repository's own repo_policies override of the sentinel list is read
@@ -279,10 +281,11 @@ func TestStandingRulesSensitivePathsReadEveryLanesList(t *testing.T) {
 	if !excludes("local/only.txt") {
 		t.Fatalf("a repo_policies sentinel override path was not excluded")
 	}
-	// The override replaces sentinel.sensitive_paths for that repository, but
-	// the feed's exclusion keeps the shipped defaults as its floor.
-	if excludes("charts/values.yaml") {
-		t.Fatalf("another repository's override path excluded this one's change")
+	// The override replaces sentinel.sensitive_paths for that repository —
+	// a path only the earlier hive-wide list named is no longer excluded —
+	// but the feed's exclusion keeps the shipped defaults as its floor.
+	if excludes("ops/rotation.txt") {
+		t.Fatalf("a path only the replaced hive-wide sentinel list named was still excluded")
 	}
 	if !excludes(".github/workflows/ci.yml", "src/main.go") {
 		t.Fatalf("the shipped default sensitive paths were dropped from the exclusion floor")
