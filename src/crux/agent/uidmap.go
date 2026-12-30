@@ -17,7 +17,7 @@ import (
 // on a host running a live hive the production map bleeds real agent UIDs into
 // unit tests (#4693). Production value unchanged; nothing outside tests may
 // mutate it.
-var UIDMapPath = "/var/run/hive/uid-map.json"
+var UIDMapPath = "/var/run/hive/uid-map.json" // mirrored by cmd/hive quorumUIDMapPaths, reviewerUIDMapPaths
 
 // PersistedUIDMapPath is the durable source of truth written by the entrypoint
 // on the /data volume. The runtime /var/run copy is still produced for

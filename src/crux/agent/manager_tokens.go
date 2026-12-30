@@ -372,7 +372,7 @@ func (m *Manager) agentMintIssuerLocked() AgentMintIssuer {
 // matching the ModeFileGlob/SharedRepoParent/GooseLogsDir seam convention
 // (/var/run is not writable in CI). Production value is unchanged and nothing
 // on the launch path mutates it.
-var agentTokenCacheDir = "/var/run/hive-metrics/agent-tokens"
+var agentTokenCacheDir = crux.DefaultAgentTokenCacheDir
 
 // agentTokenCachePerms restricts a per-agent credential file to owner-only.
 const agentTokenCachePerms = 0o600
