@@ -61,10 +61,17 @@ import (
 // in server.go), holds no Server state and exports nothing to a handler, so
 // it follows request_log.go's root middleware pattern rather than a
 // subpackage move.
+//
+// baselineServerMethods was bumped 3,256 → 3,263 and baselineRootGoFiles
+// 1,039 → 1,040 for clanker_adjudication_recommendation.go (#28737): the
+// adjudicator recommendation route and its helpers read Server state (lane
+// config, claim ledger, stage tracker, forge) like the neighbouring
+// clanker_adjudication_*.go handlers, following that pattern rather than a
+// subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3256
-	baselineRootGoFiles   = 1039
+	baselineServerMethods = 3263
+	baselineRootGoFiles   = 1040
 )
 
 // packageShape is what the walker measures for one package directory.
