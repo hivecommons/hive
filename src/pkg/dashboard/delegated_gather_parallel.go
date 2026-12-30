@@ -242,6 +242,10 @@ func (s *Server) gatherDelegatedPRFacts(ctx context.Context, repoFull string, nu
 	in.Author = author
 	in.HiveAuthored = client.IsHiveAuthorLogin(author)
 	in.TrustedAuthor = in.HiveAuthored
+	// The PR decision paths' registry read (prOpenedByClanker): a login
+	// that runs a registered relay which has proved it owns the login
+	// carries a direction to the author's own hive.
+	in.VerifiedRelayAuthor = client.IsVerifiedRelayContributorLogin(author)
 	// Who wrote it is read from labels and config, and both the PR-context
 	// and the ladder branches below start from it.
 	in.HumanAuthor = s.delegatedHumanAuthor(in.Labels)

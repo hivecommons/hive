@@ -526,7 +526,7 @@
   function peopleHtml(dto, sel) {
     var box = function (attr, value, on, label) { return '<label><input type="checkbox" ' + attr + '="' + esc(value) + '"' + (on ? ' checked' : '') + '> ' + esc(label) + '</label>'; };
     var options = dto.people_options || [];
-    return '<fieldset class="wtw-pick wtw-repos"><legend>People and agents</legend>' + box('data-wtw-person', '', !sel.people.length, 'Everyone') +
+    return '<fieldset class="wtw-pick wtw-choices"><legend>People and agents</legend>' + box('data-wtw-person', '', !sel.people.length, 'Everyone') +
       options.map(function (p) { return box('data-wtw-person', p.id, sel.people.indexOf(p.id) >= 0, p.label + ' (' + p.count + ')'); }).join('') +
       '<div class="wtw-ways" role="group" aria-label="How they took part">Issues they ' + Object.keys(WAYS).map(function (w) { return box('data-wtw-as', w, !sel.as.length || sel.as.indexOf(w) >= 0, WAYS[w]); }).join('') + '</div>' +
       '<p class="wtw-hint">Worked on: opened a pull request for the issue. Merged: merged one. In brackets: how many issues of this range each would keep.</p></fieldset>';
@@ -536,7 +536,7 @@
   function rfcsHtml(dto, sel) {
     var radio = function (value, label) { return '<label><input type="radio" name="wtw-rfc" data-wtw-rfc="' + esc(value) + '"' + (value === sel.rfc ? ' checked' : '') + '> ' + esc(label) + '</label>'; };
     var none = dto.rfcs_unlinked || 0;
-    return '<fieldset class="wtw-pick wtw-repos wtw-rfcs"><legend>RFCs</legend>' + radio('', 'All work') +
+    return '<fieldset class="wtw-pick wtw-choices wtw-rfcs"><legend>RFCs</legend>' + radio('', 'All work') +
       (dto.rfc_options || []).map(function (r) { return radio(r.id, rfcName(r) + ' (' + r.count + ' of ' + issues(r.total) + ' in this range)'); }).join('') +
       '<p class="wtw-hint">An issue belongs to an RFC when it is its sub-issue, or a sub-issue of one.' + (none ? ' ' + none + (none === 1 ? ' more RFC has' : ' more RFCs have') + ' no sub-issue on record.' : '') + '</p></fieldset>';
   }
@@ -602,14 +602,14 @@
       (dto.total > TINY ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-wtw-export title="Counts and category names only: no items, people or repository names">Download SVG</button>' : '') + '</div></div>' +
       (state.picking === 'range' ? '<div class="ev-custom-range wtw-pick" role="group" aria-label="Custom date range"><label>from <input type="date" name="wtw-from" value="' + esc(sel.from) + '" max="' + today + '"></label><label>to <input type="date" name="wtw-to" value="' + esc(sel.to) + '" max="' + today + '"></label><button type="button" data-wtw-apply>Apply</button><span>Both days are included, in UTC.</span>' +
         (state.rangeErr ? '<span class="ev-range-err" role="alert">' + esc(state.rangeErr) + '</span>' : '') + '</div>' : '') +
-      (state.picking === 'repos' ? '<fieldset class="wtw-pick wtw-repos"><legend>Repositories</legend><label><input type="checkbox" data-wtw-repo=""' + (sel.repos.length ? '' : ' checked') + '> All repos</label>' +
+      (state.picking === 'repos' ? '<fieldset class="wtw-pick wtw-choices"><legend>Repositories</legend><label><input type="checkbox" data-wtw-repo=""' + (sel.repos.length ? '' : ' checked') + '> All repos</label>' +
         watched.map(function (r) { return '<label><input type="checkbox" data-wtw-repo="' + esc(r) + '"' + (picked[r.toLowerCase()] ? ' checked' : '') + '> ' + esc(r) + '</label>'; }).join('') + '</fieldset>' : '') +
       (state.picking === 'people' ? peopleHtml(dto, sel) : '') + (state.picking === 'rfcs' ? rfcsHtml(dto, sel) : '') +
       '<p class="wtw-said" role="status" data-wtw-said>' + esc(state.said) + '</p>';
   }
   function rfcMoreHtml(dto) {
     var more = rfcMore(dto, new Date().toISOString().slice(0, 10));
-    return more ? '<p class="wtw-tools">' + esc(more.left === 1 ? '1 more issue under this RFC is' : more.left + ' more issues under this RFC are') + ' outside this range' + (sel.repos.length ? ' or these repositories' : '') + '. <button type="button" class="wtw-link" data-wtw-rfc-all>Show the whole RFC</button></p>' : '';
+    return more ? '<p class="wtw-tools">' + esc(more.left === 1 ? '1 more issue under this RFC is' : more.left + ' more issues under this RFC are') + ' outside this range' + (sel.people.length ? ', whoever had a part in them' : '') + (sel.repos.length ? ' or these repositories' : '') + '. <button type="button" class="wtw-link" data-wtw-rfc-all>Show the whole RFC</button></p>' : '';
   }
   function cardHtml(dto, width) {
     var head = controlsHtml(dto);

@@ -431,7 +431,8 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   If the same claim is still there after half an hour the hover says *Release was recorded but the claim came back.*
 - **On hold and blocked say so in the chevron**, in place of the column's own fact at any column while the row is current: *Open · hold*, *Review · hold*, *Open · blocked*.
   The same goes for the Detailed row, with one exception: a parent blocked on its own open child issues reads *Actionable · blocked* in the Simple view, while the Detailed row keeps `Tracking · 3/4` ([#27312](https://github.com/hivecommons/hive/issues/27312)).
-  A held row's hover says who parked it and when (*On hold since Dec 20, 2026 by ann.*).
+  A held row's hover says who parked it, when, and the reason given with `/hive hold` (*On hold since Dec 20, 2026 by ann: the counts are read first.*).
+  A pull request held only by a label of the hive's own (`ready-for-review`, `decision-needed`) is not *On hold*: it asks, with what it waits for and a **Release** button for anyone with write access, and `ready-for-review` does not keep workers off the fixes its review asks for ([#28341](https://github.com/hivecommons/hive/issues/28341)).
   A blocked row says why in one plain sentence, in the hover and beside its marker: *Waiting for #194 to be done.*, *Waiting for #335, then #336.*, *Waiting until 5 Feb 2027.*, *Waiting for you: create the self-signed certificate.*
   **Let hive decide** answers with the same sentence while the block stands.
   *Blocked, and nobody recorded why.*
@@ -544,7 +545,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   An issue's row also lists what was done to its pull requests, marked *on #N*.
   The row carries the 10 newest and counts the rest (*3 earlier actions not listed*).
   A row nobody acted on has no icon.
-  Starring or following a row is not history, and neither is a `/hive` comment command: the list is read from the dashboard's own per-item record of the buttons people pressed (`action_history` on the row, from the operator action ledger), which comment commands do not write to.
+  Starring or following a row is not history, and neither is a `/hive` comment command but `/hive hold`, which the sweep records as the hold it applies with its reason ([#28341](https://github.com/hivecommons/hive/issues/28341)): the list is read from the dashboard's own per-item record of the buttons people pressed (`action_history` on the row, from the operator action ledger), which the other comment commands do not write to.
   The list opens over the page and never moves the row;
   Escape, scrolling or a click elsewhere closes it.
   The Detailed row, behind the chevron, keeps its own decision badge, which shows the newest action and how many there were.
@@ -2075,7 +2076,8 @@ A delegated decision never writes them, nor does an approval of a pull request a
 
 The delegated *Let hive decide* path still posts the comments only — it recommends and never clears a sentinel alert — *Close as superseded by…* (a picker listing the other open PRs in the repo, or type `#458` / `owner/repo#458` / a URL;
 then an optional comment, then the sweep's labelled close), *Won't fix…* (a comment naming you, then a not-planned close) and *Give direction…* (your text is recorded as `/hive decision <text>` against the head, so the author agent pushes a new head;
-only on PRs the hive opened).
+on the hive's own PRs and a clanker's — stamped `author/clanker`, or unstamped and opened by a login that runs a registered relay whose contributor profile has proved it owns that login — the same set the row's *Send back with a note* and `/hive note` take, and the stalled-decision and untrusted-author dialogs grey *Send back for a new commit* on everything else, [#28341](https://github.com/hivecommons/hive/issues/28341);
+a person's PR still answers 409).
 
 For a parked issue, *Decide…* offers *Approve direction* (records the same `/hive approve` a maintainer would comment: the parking labels come off, `approved-direction` goes on, the stage engine logs the un-park and a reply comment names you;
 nothing is merged), *Send back to the hive…* (`/hive decision <text>`), *Close as superseded by…* and *Close as won't-fix…*.

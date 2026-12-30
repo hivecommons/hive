@@ -275,7 +275,14 @@ func (k *workFlowRecords) peopleOptions(placed []workFlowPlaced) []WorkFlowPerso
 		}
 		return a.ID < b.ID
 	})
-	return out[:min(len(out), workFlowPeopleListed)]
+	// A long list is cut, and somebody chosen stays on it.
+	kept := out[:0]
+	for i, p := range out {
+		if i < workFlowPeopleListed || slices.Contains(k.in.People, p.ID) {
+			kept = append(kept, p)
+		}
+	}
+	return kept
 }
 
 func workFlowPeopleLabel(id string) string {
