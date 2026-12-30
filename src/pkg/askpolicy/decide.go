@@ -96,12 +96,21 @@ func (s Settings) decidePR(f Facts) *Ask {
 		return &Ask{Kind: AskPRSecurity, Reason: reasonUnreadableLead + what + reasonUnreadableTail}
 	}
 	g := f
+	question := PlainLogins(strings.TrimSpace(f.ReviewOwnerQuestion))
+	// A change request that stands on the current head (the hive's review, any
+	// of its perspectives, or a person with write access) is the answer to
+	// every open question: the item is the author's or the fixer's, and nobody
+	// is asked. A security or trust question that was open is asked again once
+	// a new commit has passed review (hivecommons/hive#28794). A person's
+	// request the author has pushed past is not standing (fixPushed below).
+	if question == "" && (f.ChangesRequested || (f.PersonChangeRequest && !f.PushedSinceChangeRequest)) && !f.Superseded {
+		return nil
+	}
 	if s.SecurityReviewAsks && f.SecurityReviewRequiresPerson {
 		// The security perspective's question is the ask, not a change
-		// request, and it stands beside the changes another perspective wants.
+		// request; a change request beside it was handled above.
 		g.ReviewFinished, g.ChangesRequested = true, false
 	}
-	question := PlainLogins(strings.TrimSpace(f.ReviewOwnerQuestion))
 	if question != "" {
 		// The review ended on a question for the owner: that is its verdict,
 		// and it is not a change the author owes.

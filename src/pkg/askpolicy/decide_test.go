@@ -783,3 +783,30 @@ func TestPlainLogins(t *testing.T) {
 		}
 	}
 }
+
+// TestChangeRequestStandingAsksNobody: a change request on the current head,
+// the hive's or a person's, answers every open question (hivecommons/hive#28794).
+func TestChangeRequestStandingAsksNobody(t *testing.T) {
+	sec := func(f *Facts) { f.SecurityReviewRequiresPerson, f.ChangesRequested = true, true }
+	cases := []struct {
+		name  string
+		facts Facts
+		want  AskKind
+	}{
+		{"hive review: security asks beside changes", with(readyPR(TrustHive), sec), ""},
+		{"hive review: sentinel flag beside changes", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.ChangesRequested = true, true }), ""},
+		{"hive review: outside contributor beside changes", with(readyPR(TrustUntrusted), func(f *Facts) { f.ChangesRequested = true }), ""},
+		{"person's request standing", with(readyPR(TrustHive), func(f *Facts) { f.SecurityReviewRequiresPerson, f.PersonChangeRequest = true, true }), ""},
+		{"new commit passed review: security asked again", with(readyPR(TrustHive), func(f *Facts) { f.SecurityReviewRequiresPerson = true }), AskPRSecurity},
+		{"new commit passed review: outside contributor asked again", readyPR(TrustUntrusted), AskPRUntrustedAuthor},
+	}
+	for _, c := range cases {
+		got := Decide(c.facts)
+		switch {
+		case c.want == "" && got != nil:
+			t.Errorf("%s: asked %s, want nobody", c.name, got.Kind)
+		case c.want != "" && (got == nil || got.Kind != c.want):
+			t.Errorf("%s: got %v, want %s", c.name, got, c.want)
+		}
+	}
+}
