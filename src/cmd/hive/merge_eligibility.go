@@ -809,6 +809,12 @@ func relayLaneRefusal(ctx context.Context, pr github.PullRequest, fullRepo strin
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	refusal, err := gate(ctx, fullRepo, pr.Number, pr.HeadSHA)
+	var hold *github.TrainHoldError
+	if errors.As(err, &hold) {
+		// Ready, and only waiting for the open merge train: it stays listed,
+		// and the relay keeps a request for it queued until the train is done.
+		return ""
+	}
 	if err != nil {
 		logger.Warn("merge-eligible lane gate could not evaluate PR; leaving it listed", "repo", fullRepo, "number", pr.Number, "error", err)
 		return ""

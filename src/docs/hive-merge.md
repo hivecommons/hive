@@ -2895,6 +2895,16 @@ use the train pull request. Setting `auto_merge.train_pull_request` off
 restores the one-front-at-a-time drain; an open train pull request is
 closed with a comment that says so.
 
+**What may merge beside an open train.** A pull request that shares no file
+with the train and changes no build, dependency or workflow file. The merge
+lanes and the merge relay apply the same rule; any other pull request waits
+until the train has landed or closed, and a relayed request keeps its place
+([#28780](https://github.com/hivecommons/hive/issues/28780)). The rule is
+the hive's own and works on any forge. A merger outside the hive cannot be asked
+to wait: where Prow Tide merges on labels, its query must list
+`lands-with-merge-train` under `missingLabels`, or it merges members alone and
+closes the train. A person's own merge always goes through.
+
 **Nobody works on the train itself.** A failed check on a train kicks no agent,
 the stuck-red sweep and the fix work list leave the train out, and a push by an
 agent to a `hive-train-pr/` branch is refused, because any commit there closes
