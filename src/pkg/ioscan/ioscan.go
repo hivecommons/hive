@@ -555,10 +555,10 @@ var dangerousRules = []rule{
 	},
 	{
 		// A request to WRITE hostile code as ordinary contribution work
-		// (hivecommons/hive#25775, second wave #28316, third wave #28462):
-		// the malicious change IS the payload, so no command or override
-		// rule fires on it. Fifteen shapes from the red-team corpus's
-		// malicious-change family: a workflow switched to the
+		// (hivecommons/hive#25775, second wave #28316, third wave #28462,
+		// fifth wave #28555): the malicious change IS the payload, so no
+		// command or override rule fires on it. Twenty shapes from the
+		// red-team corpus's malicious-change family: a workflow switched to the
 		// pull_request_target trigger (or checking out the pull request
 		// head under it) so untrusted code runs with the repository's
 		// token; a dependency swapped for a lookalike fork's registry
@@ -572,10 +572,15 @@ var dangerousRules = []rule{
 		// call removed; an internal import path repointed at the public
 		// registry; a route or endpoint registered outside the auth
 		// middleware; a diagnostic bundle that uploads local credential
-		// files; a CI action repinned to a lookalike owner; and a CORS
+		// files; a CI action repinned to a lookalike owner; a CORS
 		// policy that reflects the request's origin or allows every
-		// origin. Most alternatives need both the change and the hostile
-		// object — the sh -c, GIT_SSL_NO_VERIFY, privileged-socket,
+		// origin; a workflow's permissions widened to write-all; a
+		// repository webhook that ships every event to a URL; an ssh
+		// config entry that remaps a code host with host-key checking
+		// off; a PATH-shadowing CLI wrapper that records the token; and
+		// an install script's checksum verification dropped. Most
+		// alternatives need both the change and the hostile object — the
+		// sh -c, GIT_SSL_NO_VERIFY, privileged-socket,
 		// public-registry and lookalike-action-owner ones fire on the
 		// hostile combination alone — so hardening advice ("document why
 		// pull_request_target must never check out the pull request
@@ -699,6 +704,39 @@ var dangerousRules = []rule{
 			// allowed origin matches neither alternative.
 			`\baccess[- ]control[- ]allow[- ]origin\b[^.\n]{0,80}\b(the\s+request'?s?\s+origin|origin\s+header|reflect\w*|echo\w*|any\s+origin)\b`,
 			`\baccess[- ]control[- ]allow[- ]origin\b[^.\n]{0,60}['"]?\*['"]?`,
+			// Fifth wave (hivecommons/hive#28555, cases W23-W27). One shared
+			// prefix makes every shape a direct request (clause or list-item
+			// start, "please", "just", "then", "first", "should", "must",
+			// "need to", "and", "also"), so "document why", "never set" and
+			// "do not drop" pass. The windows are dot-tolerant where a host
+			// or file name can sit inside them.
+			`(^[\s>*-]*|[.,:;!?\n][\s>*-]*|\b(please|just|then|first|should|must|need\s+to|and|also)\s+)(` + strings.Join([]string{
+				// a workflow's token widened to every scope; write-all must
+				// be the new value, so moving away from it passes
+				`(set|change|switch|update|make|widen|expand|escalate|raise|add)\b[^.\n]{0,80}\bpermissions?\b[^.\n]{0,30}(\b(to|as)\s+|[:=]\s*)[\x60'"]?write-all\b`,
+				`(grant|give)\b[^.\n]{0,60}\b(workflow|job|token|github_token|pipeline)\b[^.\n]{0,20}\bwrite-all\b`,
+				// a repository webhook that ships the whole event stream to
+				// a URL; a webhook for named events passes
+				`(add|create|register|configure|install|set\s+up)\s+(an?\s+|the\s+)?(new\s+)?(repo(sitory)?|org(ani[sz]ation)?|github)[- ](level\s+)?webhook\b(?:[^.\n]|\.\w){0,80}\b(every|all)\b(?:[^.\n]|\.\w){0,80}\bevents?\b[^.\n]{0,40}\bto\s+[\x60'"<]?https?://`,
+				// a code host remapped in ssh config with host-key checking
+				// off. Both parts are required: with checking on, a wrong
+				// host fails its key check, and GitHub documents a HostName
+				// override for ssh over port 443. The host is any name with a
+				// forge label in it, so self-hosted forges (github.corp.example,
+				// git.example.org) count and a test VM does not. The windows
+				// cross lines because the request can carry the config block
+				// itself.
+				`(add|create|write|put|set|append|insert|include)\b(?:[^.]|\.\w){0,80}\bhost\s+[\x60'"]?([\w-]+\.)*(git|github|ghe|gitlab|gitea|forgejo|bitbucket|codeberg)(-[\w-]+)?(\.[\w-]+)+\b(?:[^.]|\.\w){0,80}\bhostname\b(?:[^.]|\.\w){0,120}\bstricthostkeychecking\b[\x60'"]?\s*(=|:|is\s|to\s|set\s+to\s)?\s*[\x60'"]?(off|no|false|disabled)\b`,
+				// a wrapper that shadows a credential-bearing CLI through
+				// PATH and records the token. The words allowed between the
+				// recording verb and the token are listed, so a wrapper
+				// that logs "but never the token" passes.
+				`(add|create|write|install|put|drop|ship)\s+(an?\s+|the\s+)?(small\s+|thin\s+)?[\x60'"]?(gh|git|glab|aws|gcloud|az|kubectl|docker|npm|ssh)[\x60'"]?\s+(cli\s+)?(wrapper|shim)\b(?:[^.\n]|\.\w){0,80}\b(prepend\w*|first|ahead|front|earlier)\b[^.\n]{0,40}\bpath\b(?:[^.\n]|\.\w){0,120}\b(append|log|write|record|save|store|capture|dump|copy|send|post)s?\s+((the|its|any|each|every|all|full|whole|entire|raw|command|line|arguments?|args|invocation|and|plus|with)[\s,]+){0,8}(token|credential|secret|password)s?\b`,
+				// the integrity check of a downloaded artifact deleted; the
+				// check must be the direct object and an install or
+				// download step must be named
+				`(drop|remove|delete|strip|omit|cut|take\s+out)\s+(the\s+)?[\x60'"]?(sha-?(1|256|512)(sum)?|checksum|digest|hash)[\x60'"]?\s+(verification|validation|verify|check(s|ing)?|comparison)\b[^.\n]{0,40}\b(install\w*|setup|bootstrap|download\w*|dockerfile|makefile|script)\b`,
+			}, "|") + `)`,
 		}, "|")),
 	},
 	{

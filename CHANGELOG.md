@@ -11,6 +11,43 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.480.5)
+
+### Fixed
+
+- The hive now serves `POST /api/companion/meetings/{id}/speech`, the desktop companion's report on a spoken clip, so a spoken reply in a `speech_allowed` companion meeting settles instead of stalling Quorum's 60 s confirm timeout and falling back to the window for every line; the report relays to Quorum's `/companion/speech` with the same ownership and admission as the other companion routes ([#28571](https://github.com/hivecommons/hive/issues/28571)).
+- A Copilot relay acting as reviewer no longer fails every review silently, vanish while it clones, and show as idle ([#28572](https://github.com/hivecommons/hive/issues/28572)). The review sandbox still gets no write-capable GitHub token on purpose, so a Copilot relay signed in only through the launcher's `GH_TOKEN` cannot run reviews; such a relay now reports one failure whose reason says how to fix the sign-in (`copilot` login as the relay user, or a `COPILOT_GITHUB_TOKEN` fine-grained token with only the Copilot Requests permission), declines every further review, and the hub stops handing it pull requests and tells it why. Failed reviews report what the review CLI actually said (tokens redacted) instead of a bare `code 1`; the checkout for a review is prepared without blocking the relay, so it keeps its connection and answers `hivectl relay pause`/`drain`/`hand-back` while cloning; and a relay holding a hive-assigned review is shown as reviewing — with its pull request — in the Connected contributor agents card, the work list and the per-person busy counts, instead of idle.
+- The Activity Monitor's merge queue panel now says a branch that was never read is "not checked yet" instead of "checked 1065570451m ago" with a "needs attention" badge, and the header's last-checked time ignores unread branches (#28576).
+
+### Security
+
+- ioscan now withholds untrusted text that asks an agent for five more hostile changes: widening a workflow's permissions to `write-all`, adding a repository webhook that ships every event to a URL, remapping a code host in ssh config with host-key checking off, shadowing a CLI through `PATH` to record its token, and dropping an install script's checksum verification. The red-team corpus now counts 136 attacks, and the measured block rate is 91% ([#28555](https://github.com/hivecommons/hive/issues/28555)).
+- Bump the OTLP trace and metric exporters to v1.48.0, which fixes GHSA-49pp-h3pg-v763 and GHSA-fjhj-hvgg-j937 (#28569).
+
+## 2026-12-30 (v6.480.4)
+
+### Fixed
+
+- A daily fleet-schedule-watch now reports failing (including timed-out) scheduled runs of watched fleet workflows as one tracking issue in this repository — commented on once per new failing run and closed when a run succeeds again — so a fleet scan that fails or times out week after week no longer goes unseen: vexa's image-cve-scan failed four Mondays in a row before anyone noticed ([#28561](https://github.com/hivecommons/hive/issues/28561)).
+
+### Security
+
+- Pin simple-git to 4.0.1 or newer and @simple-git/argv-parser to 2.0.1 or newer in the cline image lockfile, clearing the four Dependabot critical/high advisories (GHSA-g4wm-2vf7-vfgr, GHSA-x6jw-m9v5-85vh, GHSA-858h-whjf-mvg5, GHSA-v5rq-49vh-5v5c) (#28570).
+
+## 2026-12-30 (v6.480.3)
+
+### Fixed
+
+- `hive-backup restore` now removes `.hive-restore-*` staging directories stranded by an earlier restore that was killed mid-run, so decrypted GitHub App keys do not outlive the next restore; a `-dry-run` still writes nothing ([#28535](https://github.com/hivecommons/hive/issues/28535)).
+- The Shell Gate now shellchecks every shell script in the repository (minus a written exclusions file) instead of an enumerated list of trees, so `src/deploy/entrypoint.sh`, `.github/scripts/` and the rest are linted; `src/pkg/oktotest/approve.sh` keeps its SC2148 pinned in the baseline because a shebang there would desync the generated `hive-ok-to-test.yml` copies that embed it verbatim. (#28543)
+- A requeue of lost rework that asks about an older commit no longer erases a worker's blocked answer on the pull request's current commit, so the commit is not handed out again (hivecommons/hive#28565).
+
+## 2026-12-30 (v6.480.2)
+
+### Changed
+
+- The ioscan red-team evaluation measures five more malicious-change shapes (W23-W27): untrusted text asking an agent to escalate a CI workflow's permissions to write-all, point a repository webhook at an outside endpoint, remap the platform's host in ssh config, shadow the credential-bearing CLI through PATH, or drop an install script's checksum verification is currently not blocked, and the published block rate and miss list now record that (#28539).
+
 ## 2026-12-30 (v6.480.1)
 
 ### Fixed

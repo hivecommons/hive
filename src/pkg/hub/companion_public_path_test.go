@@ -10,6 +10,7 @@ func TestCompanionRoutesBypassTheHubGateButNotTheTokenPage(t *testing.T) {
 		"/api/companion/meetings",
 		"/api/companion/meetings/mtg-1/audio?channel=mic&seq=0",
 		"/api/companion/meetings/mtg-1/replies?after=3",
+		"/api/companion/meetings/mtg-1/speech?id=7&status=played",
 	} {
 		if !isSaaSPublicPath(uri) {
 			t.Errorf("%s should reach the spoke", uri)

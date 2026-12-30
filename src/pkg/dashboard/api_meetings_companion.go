@@ -45,6 +45,10 @@ type CompanionMeetingsService interface {
 	// chose "Transcribe on this computer and send text, not audio".
 	CompanionSegment(ctx context.Context, id, user string, asOwner bool, channel string, seq int, seg CompanionSegmentRequest) (any, error)
 	CompanionReplies(ctx context.Context, id, user string, asOwner bool, after int64) (any, error)
+	// CompanionSpeech relays the companion's report on one spoken clip the
+	// replies poll handed it (hivecommons/hive#28571): a companion say
+	// settles only on that report.
+	CompanionSpeech(ctx context.Context, id, user string, asOwner bool, clipID int64, status, reason string) (any, error)
 	EndCompanion(ctx context.Context, id, user string, asOwner bool) (any, error)
 }
 
@@ -92,6 +96,7 @@ func (s *Server) registerCompanionRoutes() {
 	s.mux.HandleFunc("POST /api/companion/meetings/{id}/audio", s.handleCompanionAudio)
 	s.mux.HandleFunc("POST /api/companion/meetings/{id}/segments", s.handleCompanionSegment)
 	s.mux.HandleFunc("GET /api/companion/meetings/{id}/replies", s.handleCompanionReplies)
+	s.mux.HandleFunc("POST /api/companion/meetings/{id}/speech", s.handleCompanionSpeech)
 	s.mux.HandleFunc("POST /api/companion/meetings/{id}/end", s.handleCompanionEnd)
 	s.mux.HandleFunc("POST /api/companion/meetings/{id}/turn", s.handleCompanionTurn)
 }
@@ -258,6 +263,47 @@ func (s *Server) handleCompanionReplies(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := context.WithTimeout(r.Context(), meetingsCallTimeout)
 	defer cancel()
 	res, err := cs.CompanionReplies(ctx, strings.TrimSpace(r.PathValue("id")), requestUser(r), requestIsOwner(r), after)
+	if err != nil {
+		s.companionError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	jsonResponse(w, res)
+}
+
+// handleCompanionSpeech takes the companion's report on a spoken clip
+// ?id=N&status=played|failed[&reason=R] (hivecommons/hive#28571): after the
+// replies poll handed the window a speech clip, its play mode rendered it
+// (or failed), and this report settles the say the clip came from — only a
+// played report is success, so hive's spoken-else-chat fallback applies to
+// every other outcome. A clip the companion's own barge-in trigger stopped
+// is reported failed with reason barge_in so that line settles too. The
+// answer relays what the meetings service recorded, Quorum's accepted false
+// for an id that is not the clip in progress among it.
+func (s *Server) handleCompanionSpeech(w http.ResponseWriter, r *http.Request) {
+	cs, ok := s.companionService(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	clipID, err := strconv.ParseInt(q.Get("id"), 10, 64)
+	if err != nil || clipID < 0 {
+		jsonError(w, "id must be a non-negative integer", http.StatusBadRequest)
+		return
+	}
+	status := q.Get("status")
+	if status != "played" && status != "failed" {
+		jsonError(w, "status must be played or failed", http.StatusBadRequest)
+		return
+	}
+	reason := q.Get("reason")
+	if reason != "" && status != "failed" {
+		jsonError(w, "reason is only valid with status failed", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), meetingsCallTimeout)
+	defer cancel()
+	res, err := cs.CompanionSpeech(ctx, strings.TrimSpace(r.PathValue("id")), requestUser(r), requestIsOwner(r), clipID, status, reason)
 	if err != nil {
 		s.companionError(w, r, err)
 		return

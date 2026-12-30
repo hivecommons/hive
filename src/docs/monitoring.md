@@ -71,6 +71,7 @@ All series carry a `hive_id` label. Cost series are **estimates** (token counts 
 | `hive_pr_followup_*` | PR follow-up routing (resumed, fallback, skipped, deferred, handoffs, pruned pointers). Appear only once follow-ups have run. |
 | `hive_trajectory_*` | Trajectory review lane decisions: reviewed/skipped and the reasons, plus reviews that gave no verdict (`hive_trajectory_no_verdict_total{reason}`). |
 | `hive_stage_*` | Central stage engine: derivations, rejected transitions (`hive_stage_transition_anomaly_total`), writer writes and healed duplicate pills. |
+| `hive_sse_*` | Contribute live-activity stream ([#26075](https://github.com/hivecommons/hive/issues/26075)): `hive_sse_subscribers` (live subscribers, gauge), `hive_sse_events_dropped_total` (events discarded for a full subscriber buffer) and `hive_sse_streams_ended_total{reason}` (streams ended by close reason: `client_disconnect`, `write_error`, `registry_closed`). Process-local; the counters reset on restart. |
 | `hive_admin_mcp_tool_calls_total{tool,outcome}` | Admin MCP `tools/call` requests answered by the HTTP endpoint, per allowlisted tool (or `unknown`) and outcome class (`success`, `invalid_request`, `forbidden`, `no_change`, `error`). The endpoint answers JSON-RPC errors with HTTP 200. An already-satisfied repository auto-merge request counts as `no_change` and logs at Info. Other tool call errors log at Warn. |
 | `hive_dashboard_requests_total{method,route,status_class}`, `hive_dashboard_request_duration_seconds{method,route,status_class}` | Dashboard requests and their latency histogram. `route` is the route pattern (`GET /api/runs/{key}`), never the concrete path; `status_class` is `1xx` to `5xx`. A stream or websocket is recorded once, when it closes. |
 | `hive_hub_requests_total{method,route,status_class}`, `hive_hub_request_duration_seconds{method,route,status_class}` | The same for the hub control plane, served by the hub's own `/metrics` (see [Scraping a hub](#scraping-a-hub)). The hub's WebSocket routes are not requests: each hijacked session is counted once on `hive_hub_connections_total{method,route}` instead. |
@@ -124,6 +125,14 @@ The stage engine is rejecting transitions (`hive_stage_transition_anomaly_total`
 #### HiveNotificationAuthRejected
 
 The Discord bot's polls are answered 401/403 (`hive_notification_auth_rejected` is 1), so Discord chat commands do not get through. Check the Discord bot token and the bot's channel permissions. The Slack, Telegram and Matrix bots are not covered.
+
+#### HiveSSEEventsDropped
+
+A subscriber to the contribute live-activity stream (`/api/contribute/events`) fell behind and the hive discarded events for it (`hive_sse_events_dropped_total` is increasing): until it reloads, that client renders stale queue data as current. The hive logs name each stream that fell behind. Occasional drops are benign — the client is told it is behind and reconnects — but a steady rate means subscribers cannot keep up. See the component README's `HiveSSEEventsDropped` section for the full runbook.
+
+#### HiveSSEStreamWriteErrors
+
+Contribute live-activity streams are ending on write errors (`hive_sse_streams_ended_total{reason="write_error"}` is increasing): the connection broke mid-stream. The browser's EventSource reconnects on its own, so isolated errors are routine; a hive whose streams keep failing never shows current data for long. See the component README's `HiveSSEStreamWriteErrors` section for the full runbook.
 
 #### HiveBackupJobFailed
 
