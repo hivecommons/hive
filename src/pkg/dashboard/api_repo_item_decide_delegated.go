@@ -1442,7 +1442,26 @@ func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedeci
 			execErr = nil // The authoritative decision did land; do not re-decide it.
 		}
 	}()
+	// The hand-off confirmation applies its label transition before the
+	// approval lifts needs-human — the failure ordering
+	// releaseHiveNeedsHumanOnPR keeps — so a label write that fails leaves
+	// the park standing and the next decision retries the whole transition
+	// (hivecommons/hive#28783).
+	labelsAppliedEarly := false
 	if in.Kind == delegatedecision.KindPR && mergerRole && d.Verdict == delegatedecision.VerdictApprove && !d.KeepsPark && !in.SentinelAlert {
+		if d.Rule == delegatedecision.RuleReviewerHandoffConfirmed {
+			for _, action := range d.Actions {
+				if action.Kind != delegatedecision.ActionLabelsAdd && action.Kind != delegatedecision.ActionLabelsRemove {
+					continue
+				}
+				note, err := applyDelegatedLabelActions(ctx, client, repoFull, number, action)
+				if err != nil {
+					return notes, err
+				}
+				notes = append(notes, note)
+			}
+			labelsAppliedEarly = true
+		}
 		for _, action := range d.Actions {
 			if action.Kind != delegatedecision.ActionApproveReview {
 				continue
@@ -1585,24 +1604,15 @@ func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedeci
 					notes = append(notes, "`/lgtm` + `/approve` recorded; hive merges it on its next merge pass once CI is green and the head has soaked")
 				}
 			}
-		case delegatedecision.ActionLabelsAdd:
-			for _, l := range a.Labels {
-				color, desc := delegatedLabelMeta(l)
-				if err := client.EnsureIssueLabel(ctx, repoFull, l, color, desc); err != nil {
-					return notes, fmt.Errorf("ensuring label %s: %w", l, err)
-				}
+		case delegatedecision.ActionLabelsAdd, delegatedecision.ActionLabelsRemove:
+			if labelsAppliedEarly {
+				continue
 			}
-			if err := client.AddLabels(ctx, repoFull, number, a.Labels); err != nil {
-				return notes, fmt.Errorf("adding labels: %w", err)
+			note, err := applyDelegatedLabelActions(ctx, client, repoFull, number, a)
+			if err != nil {
+				return notes, err
 			}
-			notes = append(notes, "labels added: "+strings.Join(a.Labels, ", "))
-		case delegatedecision.ActionLabelsRemove:
-			for _, l := range a.Labels {
-				if err := delegatedRemoveLabel(ctx, client, repoFull, number, l); err != nil {
-					return notes, fmt.Errorf("removing label %s: %w", l, err)
-				}
-			}
-			notes = append(notes, "labels removed: "+strings.Join(a.Labels, ", "))
+			notes = append(notes, note)
 		case delegatedecision.ActionCloseDuplicate, delegatedecision.ActionCloseNotNow, delegatedecision.ActionCloseCompleted:
 			// All share one comment-then-close path so the writeback
 			// ratchet (pkg/writeback/testdata) sees no new write sites.
@@ -1787,6 +1797,34 @@ func (s *Server) liftDelegatedParkLabels(ctx context.Context, in delegatedecisio
 // decision's own label actions and the park-label lift.
 func delegatedRemoveLabel(ctx context.Context, client *ghpkg.Client, repo string, number int, label string) error {
 	return client.RemoveLabel(ctx, repo, number, label)
+}
+
+// applyDelegatedLabelActions applies one label action of a delegated
+// decision and returns its note: the write the actions loop performs,
+// shared with the hand-off confirmation, which applies its label
+// transition before the approval lifts needs-human
+// (releaseHiveNeedsHumanOnPR's failure ordering, hivecommons/hive#28783).
+func applyDelegatedLabelActions(ctx context.Context, client *ghpkg.Client, repoFull string, number int, a delegatedecision.Action) (string, error) {
+	switch a.Kind {
+	case delegatedecision.ActionLabelsAdd:
+		for _, l := range a.Labels {
+			color, desc := delegatedLabelMeta(l)
+			if err := client.EnsureIssueLabel(ctx, repoFull, l, color, desc); err != nil {
+				return "", fmt.Errorf("ensuring label %s: %w", l, err)
+			}
+		}
+		if err := client.AddLabels(ctx, repoFull, number, a.Labels); err != nil {
+			return "", fmt.Errorf("adding labels: %w", err)
+		}
+		return "labels added: " + strings.Join(a.Labels, ", "), nil
+	default: // ActionLabelsRemove
+		for _, l := range a.Labels {
+			if err := delegatedRemoveLabel(ctx, client, repoFull, number, l); err != nil {
+				return "", fmt.Errorf("removing label %s: %w", l, err)
+			}
+		}
+		return "labels removed: " + strings.Join(a.Labels, ", "), nil
+	}
 }
 
 func delegatedLabelMeta(label string) (color, description string) {

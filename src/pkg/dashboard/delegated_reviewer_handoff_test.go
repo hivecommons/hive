@@ -1,9 +1,14 @@
 package dashboard
 
 import (
+	"context"
+	"net/http"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
@@ -134,5 +139,43 @@ func TestAdjudicationRulingRecordsNextStep(t *testing.T) {
 func TestAdjudicationNextStepPrefixMatchesLane(t *testing.T) {
 	if got := adjudicationVerdictNextStep(scheduler.ReviewerHandoffNextStepPrefix + " x"); got != "x" {
 		t.Fatalf("extracted %q from the lane's own prefix", got)
+	}
+}
+
+// The confirmation applies its label transition before the approval lifts
+// needs-human (the failure ordering of releaseHiveNeedsHumanOnPR): a label
+// write that fails leaves the park standing and nothing approved, so the
+// next decision retries the whole transition.
+func TestDelegatedHandoffConfirmationWritesLabelsBeforeTheApproval(t *testing.T) {
+	prev := repoItemDecisionChangeRequests
+	t.Cleanup(func() { repoItemDecisionChangeRequests = prev })
+	path := filepath.Join(t.TempDir(), "approvals.json")
+	repoItemDecisionChangeRequests = func() review.HumanChangeRequestStore { return review.NewHumanChangeRequests(path) }
+	// removeError refuses the reviewer-handoff removal, the second label
+	// write of the transition, after reviewer-passed was added.
+	mock := &repoItemDecisionMock{removeError: http.StatusForbidden, prLabels: []string{"needs-human", "reviewer-handoff"}}
+	s := newDelegatedServer(t, mock)
+	in := delegatedecision.Input{Repo: "testorg/testrepo", Number: 8, Kind: delegatedecision.KindPR,
+		HeadSHA: delegatedOrderingHead, Author: "hive[bot]", HiveAuthored: true,
+		Labels: []string{"needs-human", "reviewer-handoff"}}
+	d := delegatedecision.Decision{Verdict: delegatedecision.VerdictApprove, Rule: delegatedecision.RuleReviewerHandoffConfirmed, Text: "approve",
+		Actions: []delegatedecision.Action{
+			{Kind: delegatedecision.ActionCommentDecision},
+			{Kind: delegatedecision.ActionLabelsAdd, Labels: []string{delegatedecision.LabelReviewerPassed}},
+			{Kind: delegatedecision.ActionLabelsRemove, Labels: []string{delegatedecision.LabelReviewerHandoff}},
+			{Kind: delegatedecision.ActionApproveReview},
+		}}
+	if _, err := s.executeDelegatedDecision(context.Background(), in, d, "writer", true); err == nil {
+		t.Fatal("a failed label write must fail the confirmation")
+	}
+	if len(mock.added) != 1 || mock.added[0] != delegatedecision.LabelReviewerPassed {
+		t.Fatalf("reviewer-passed was not applied first: %v", mock.added)
+	}
+	if _, ok := repoItemDecisionChangeRequests().For("testorg/testrepo", 8, delegatedOrderingHead); ok {
+		t.Fatal("the approval was recorded although the label transition failed")
+	}
+	all := strings.Join(mock.comments, "\n")
+	if strings.Contains(all, "/lgtm") || strings.Contains(all, "/approve") {
+		t.Fatalf("approval commands were posted over a failed label transition: %v", mock.comments)
 	}
 }
