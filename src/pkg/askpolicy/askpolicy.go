@@ -225,7 +225,9 @@ type Facts struct {
 	RequestedChangesChecked bool
 	// SentinelFlag: the security check's flag, or the sensitive-path decision
 	// gate, stands on the pull request. It asks for the owner's security
-	// sign-off as soon as it stands, whatever else the head still needs.
+	// sign-off as soon as it stands, whatever else the head still needs, except
+	// while a change request stands on the head: that is asked again once a new
+	// commit has passed review (hivecommons/hive#28794).
 	SentinelFlag bool
 	// AuthorHold: a trust hold stands on the person behind the work (the
 	// reporter-trust hold, a self-authorization hold). It is the

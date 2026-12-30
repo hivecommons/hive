@@ -89,7 +89,7 @@ func stageTrackerKeepUnmergeableOutOfReview(out *StageTrackerSimple, review Stag
 	if conflict && (out.Stage == simpleStageReview || out.Stage == simpleStageMerge) {
 		out.Stage, out.Fact = simpleStagePR, simpleFactConflicts
 	}
-	if conflict || red || reviewAskedForChanges(review) {
+	if conflict || red || reviewAskedForChanges(review) && review.State != reviewStateHumanDecision {
 		out.Approve = ""
 	}
 }

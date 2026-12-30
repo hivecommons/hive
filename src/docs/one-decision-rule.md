@@ -13,7 +13,7 @@ that a person is asked.
 
 | kind | when |
 |---|---|
-| `pr-security` | A security flag stands on a pull request: the Sentinel flag (its blocking label; an informational notice on a trusted author's pull request is not one) or the sensitive-path decision gate, as soon as it stands, whatever else the head still needs; or the hive's own security review perspective returning "requires a person" on a head that is otherwise ready, also when another perspective wants changes. The row shows the reviewer's own question, whole, with "High risk" when the reviewer marked it so. Also a pull request whose changed files or reviews the hive could not read at all, so it cannot tell whether the change is security-relevant. |
+| `pr-security` | A security flag stands on a pull request: the Sentinel flag (its blocking label; an informational notice on a trusted author's pull request is not one) or the sensitive-path decision gate, as soon as it stands, whatever else the head still needs; or the hive's own security review perspective returning "requires a person" on a head that is otherwise ready. Neither asks while a change request stands on the head (the hive's review or a person's): the item is the author's, and the question is asked again once a new commit has passed review. A review that ended on a question for the owner still asks. The row shows the reviewer's own question, whole, with "High risk" when the reviewer marked it so. Also a pull request whose changed files or reviews the hive could not read at all, so it cannot tell whether the change is security-relevant. |
 | `pr-untrusted-author` | The author is an outside contributor and the pull request is otherwise ready: its review finished with no change request, CI is green, it merges cleanly, it is signed off. An author without write access is this case, unless a merge lane trusts them (a registry tier the contributor lane accepts): the board asks the lanes' own rule, so a trusted author's pull request that only waits its turn asks nothing. A trust hold on the person behind the work (the reporter-trust hold, a self-authorization hold) is this case too and asks as soon as it stands. Once a person approved the head, it is not asked again. |
 | `issue-triage` | The issue's triage has not been accepted. |
 | `issue-choice` | The hive proposed options or a recommendation and a choice is owed. A decision that policy reserves to a maintainer (a sign-off waiver, branch protection, repository governance) arrives as a proposal with a recommendation, never as a bare "a person must decide". |
@@ -56,9 +56,10 @@ when the question itself names one (hivecommons/hive#27736).
 A pull request asks only when nothing mechanical is left on it, with these
 exceptions, all deliberate:
 
-- **A security flag.** It asks for the owner's sign-off as soon as it stands;
-  until the head is ready the row says what is owed and its buttons follow
-  when CI and review finish.
+- **A security flag.** It asks for the owner's sign-off as soon as it stands,
+  except while a change request stands on the head: then nobody is asked until
+  a new commit has passed review. Until the head is ready the row says what is
+  owed and its buttons follow when CI and review finish.
 - **A trust hold on the person behind the work.** Nothing is worked on until
   the owner admits them.
 
@@ -308,7 +309,7 @@ A row that needs nothing from the owner gives him nothing to read.
 | `CI · 53/78`, `Review · 3/5`, `PR in progress · 90/95` | A progress count, where one is counted. A draft stays at "PR in progress" and shows its head's checks there. |
 | `· hold` | A person put this item on hold: its own `hold` label. A pull request never reads "hold" because the issue it closes is held or blocked; it waits for that issue, and the hover names it. |
 | `· blocked` | It waits on something named. On a pull request, for a step only the owner can take, which the second line says. |
-| `Review · passed` | Every reviewer has answered and none asked for changes, whether or not the row asks, and also when a reviewer says a person decides. A security icon follows when a security sign-off is what it waits for. |
+| `Review · passed` | Every reviewer has answered and none asked for changes, whether or not the row asks, and also when a reviewer says a person decides. A security icon follows when a security sign-off is what it waits for; a standing change request defers that sign-off until a new commit has passed review. |
 | `Review · changes requested` | The review's verdict on this head asks for changes. While the hive has not taken the verdicts together yet, a row whose verdict asks a person keeps `changes requested`; any other reads their count, `Review · 5/5`. |
 | `Review · n/5`, or bare `Review`, with a security icon | A security flag asks for the sign-off before the review has passed, a draft included; while nothing is counted yet the row reads bare `Review`. No merge is offered. |
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
