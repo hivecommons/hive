@@ -124,19 +124,41 @@ var reviewerLaneInPodOffers = struct {
 	at map[string]time.Time
 }{at: map[string]time.Time{}}
 
-// noteReviewerLaneInPodOffer records the rows a kick is handing the in-pod
+// RecordReviewerLaneKick starts the hold on the rows msg handed the in-pod
+// adjudicator. The caller calls it once the kick was delivered: a kick that was
+// deferred, withheld or failed holds nothing (hivecommons/hive#28782). A kick
+// that is not a lane kick, a review kick to the same agent among them, holds
+// nothing either.
+func RecordReviewerLaneKick(msg KickMessage, deliveredAt time.Time) {
+	holdReviewerLaneRows(msg.reviewerLaneRows, deliveredAt)
+}
+
+// reviewerLaneKickRows are the rows a kick built now hands the in-pod
 // adjudicator: the first reviewerMaxPRsPerKick of its work list, the same
-// rows formatReviewerWorkList prints. Entries older than the hold window are
-// dropped here, so the record never outgrows the lane.
-func noteReviewerLaneInPodOffer(now time.Time) {
+// rows formatReviewerWorkList prints.
+func reviewerLaneKickRows() []string {
 	data, err := os.ReadFile(ciFailingPath)
 	if err != nil {
-		return
+		return nil
 	}
 	rows := reviewerWorkRows(data)
 	sortReviewerLaneRows(rows)
 	if len(rows) > reviewerMaxPRsPerKick {
 		rows = rows[:reviewerMaxPRsPerKick]
+	}
+	keys := make([]string, 0, len(rows))
+	for _, row := range rows {
+		keys = append(keys, reviewerLaneRowKey(row.Repo, row.Number))
+	}
+	return keys
+}
+
+// holdReviewerLaneRows withholds the rows from farm workers from now on.
+// Entries older than the hold window are dropped here, so the record never
+// outgrows the lane.
+func holdReviewerLaneRows(keys []string, now time.Time) {
+	if len(keys) == 0 {
+		return
 	}
 	reviewerLaneInPodOffers.mu.Lock()
 	defer reviewerLaneInPodOffers.mu.Unlock()
@@ -145,8 +167,8 @@ func noteReviewerLaneInPodOffer(now time.Time) {
 			delete(reviewerLaneInPodOffers.at, key)
 		}
 	}
-	for _, row := range rows {
-		reviewerLaneInPodOffers.at[reviewerLaneRowKey(row.Repo, row.Number)] = now
+	for _, key := range keys {
+		reviewerLaneInPodOffers.at[key] = now
 	}
 }
 

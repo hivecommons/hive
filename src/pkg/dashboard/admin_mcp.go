@@ -294,6 +294,13 @@ func (p dashboardAdminMCPProvider) Read(_ context.Context, tool string, args map
 		// Pure validation with no hive state; shared with the stdio binary.
 		return adminmcp.SkinsValidateDocument(args)
 	}
+	if tool == adminmcp.ToolFeedbackReportPrepare {
+		body, err := adminmcp.FeedbackPrepareBody(args)
+		if err != nil {
+			return nil, err
+		}
+		return p.prepareFeedback(body)
+	}
 	if tool == adminmcp.ToolSettingsRead {
 		// An unknown section or a missing agent is refused with its reason.
 		// A section may span several Settings blocks (PR notifications): each
@@ -392,6 +399,30 @@ func (p dashboardAdminMCPProvider) getVerifiedStatus(tool, path string, ownerVer
 	}
 	data, err := decodeAdminMCPJSON(rec.Body.Bytes())
 	return data, rec.Code, err
+}
+
+// prepareFeedback posts to the feedback prepare endpoint as the caller. It is
+// the one read that needs a request body. The path is fixed because nothing
+// that stores may be reached outside ExecuteWrite and its confirmation.
+func (p dashboardAdminMCPProvider) prepareFeedback(body map[string]any) (any, error) {
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, adminmcp.FeedbackPreparePath, bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	if p.user != "" {
+		req.Header.Set("X-Hive-User", p.user)
+	}
+	if p.role != "" {
+		req.Header.Set("X-Hive-Role", p.role)
+	}
+	p.server.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		return nil, fmt.Errorf("Hive API returned HTTP %d: %s", rec.Code, adminMCPRefusalReason(rec.Body.Bytes()))
+	}
+	return decodeAdminMCPJSON(rec.Body.Bytes())
 }
 
 func adminMCPRefusalReason(body []byte) string {
