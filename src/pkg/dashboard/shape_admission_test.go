@@ -11,10 +11,11 @@ import (
 )
 
 // Baselines for TestAdmissionDashboardShapeDoesNotGrow, measured at this
-// branch's v6 merge base 77c8f120c4 (314 / 3,249 / 1,036 — the branch itself
-// adds only a _test.go file and a src/docs/ entry, nothing the walker
-// counts). Re-pin to the current merge base whenever the base grows, so the
-// constants, the tree and the PR's verification evidence always agree.
+// branch's v6 merge base 3148ac3138 (314 / 3,252 / 1,038) plus this
+// branch's own additions — api_workflows_lineage.go, one root file with
+// one Server-receiver handler. Re-pin to the current merge base whenever
+// the base grows, so the constants, the tree and the PR's verification
+// evidence always agree.
 //
 // baselineRootGoFiles was bumped 1,036 → 1,037 for metrics_forgestate.go
 // (#28531, rendered on /metrics by #28532): the /metrics writer functions
@@ -38,10 +39,21 @@ import (
 // wiring follows the api_workflows*.go family in the package root — one
 // handler method in a new api_workflows_lineage.go, whose remaining
 // helpers are package-level functions — rather than a subpackage move.
+//
+// baselineRootGoFiles was bumped 1,038 → 1,039 and baselineServerMethods
+// 3,252 → 3,253 when v6 was merged into this branch, stacking
+// contribute_forager_launch.go (#28631, refs #28307) on top: the
+// contributor page's off-by-default Forager launch section renders inside
+// handleContributeLanding's page (contribute_landing.go), so its template
+// pieces, link builder and the one foragerLaunchEnabled reader follow that
+// file's contributor-page-in-the-root pattern rather than a subpackage
+// move. #28760 and #28631 were each pinned at 1,038 / 3,252 against the
+// same 77c8f120c4 lineage; merging v6 lands both bumps together, so the
+// constants below are measured on the merged tree (314 / 3,253 / 1,039).
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3252
-	baselineRootGoFiles   = 1038
+	baselineServerMethods = 3253
+	baselineRootGoFiles   = 1039
 )
 
 // packageShape is what the walker measures for one package directory.

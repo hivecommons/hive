@@ -104,14 +104,6 @@ const (
 	// the pod restarts that caused the incident this guard exists to prevent.
 	ClaimLedgerPath = "/data/pr-claims.json"
 
-	// CoveredByPRLabel marks an open issue with an API-verified open PR
-	// relation. It is the `stage/040-covered-by-pr` stage label
-	// (hivecommons/hive#12436; pkg/stagelabels owns the family and a test
-	// pins the spelling). It replaced `🐝 covered by PR` (#11888) and
-	// `hive/covered-by-pr` before it; see legacyCoveredByPRLabels. An issue
-	// whose covering PR has advanced carries the PR's stage instead, so
-	// readers use HasCoveredByPRLabel rather than comparing this string.
-	CoveredByPRLabel = "stage/040-covered-by-pr"
 	// CoveredByPRLabelColor is the shared stage-family colour (hive amber).
 	CoveredByPRLabelColor = stagelabels.StageColor
 	// CoveredByPRLabelDescription is the label description hive creates it with.
@@ -149,6 +141,16 @@ const (
 	// other operational state files under /data.
 	claimLedgerFileMode = 0o644
 )
+
+// CoveredByPRLabel marks an open issue with an API-verified open PR
+// relation. It is the `stage/040-covered-by-pr` stage label
+// (hivecommons/hive#12436; pkg/stagelabels owns the family and the consumer
+// contract test pins the derivation), so it is rendered from the table
+// rather than spelled here. It replaced `🐝 covered by PR` (#11888) and
+// `hive/covered-by-pr` before it; see legacyCoveredByPRLabels. An issue
+// whose covering PR has advanced carries the PR's stage instead, so
+// readers use HasCoveredByPRLabel rather than comparing this string.
+var CoveredByPRLabel = stagelabels.CoveredByPR.Label()
 
 // IssueClaim records that an open pull request authored by this hive already
 // claims to address a specific issue.

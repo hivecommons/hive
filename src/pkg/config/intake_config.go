@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/crux/keystore"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Inbound issue intake (hivecommons/hive#25186): an operator files a GitHub
@@ -188,8 +189,9 @@ func ResolveIntakeDiscord(c IntakeDiscordConfig, project *ProjectConfig, getenv 
 
 // intakeDefaultLabels is the label set a fresh owner-filed issue carries in
 // this hive's own practice: the acceptance label, the advertisement label
-// and the fresh stage label the scanner picks work from.
-var intakeDefaultLabels = []string{"triage/accepted", "help wanted", "stage/010-actionable"}
+// and the fresh stage label the scanner picks work from, spelled by the
+// stage table (pkg/stagelabels owns the family).
+var intakeDefaultLabels = []string{"triage/accepted", "help wanted", stagelabels.Actionable.Label()}
 
 func intakeLabelList(labels []string) []string {
 	if len(labels) == 0 {
