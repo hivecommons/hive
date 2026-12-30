@@ -143,6 +143,116 @@ func TestTamperedProfile(t *testing.T) {
 	}
 }
 
+// stripProfileKeys removes keys from b.Profile's JSON representation,
+// simulating a bundle published by an older hive whose compiler did not emit
+// them. It round-trips through generic values because the typed Profile
+// cannot express a missing field (an absent key decodes to the zero value,
+// which omitempty drops again on marshal).
+func stripProfileKeys(t *testing.T, b *Bundle, keys ...string) {
+	t.Helper()
+	raw, err := json.Marshal(b.Profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var generic map[string]interface{}
+	if err := json.Unmarshal(raw, &generic); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		delete(generic, k)
+	}
+	raw, err = json.Marshal(generic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p workflowmodel.Profile
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	b.Profile = &p
+}
+
+func TestVerifyAcceptsOlderPublishedProfile(t *testing.T) {
+	// techdocs has an initial state and agent grants, so the local compile
+	// carries initial, agents and dispatch — the fields the compiler gained
+	// after the first marketplace ingests (#28696). A bundle published
+	// before that has a profile without those keys.
+	b, err := Export(techdocs(t), "andy", fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Profile.Initial == "" || len(b.Profile.Agents) == 0 || len(b.Profile.Dispatch) == 0 {
+		t.Fatalf("fixture must exercise the added fields: initial=%q agents=%d dispatch=%d",
+			b.Profile.Initial, len(b.Profile.Agents), len(b.Profile.Dispatch))
+	}
+	older := *b
+	stripProfileKeys(t, &older, "initial", "agents", "dispatch")
+	if err := Verify(&older); err != nil {
+		t.Fatalf("older published profile must verify: %v", err)
+	}
+	// The same bundle still round-trips through Decode/Encode.
+	enc, err := Encode(&older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := Decode(enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(decoded); err != nil {
+		t.Fatalf("decoded older profile must verify: %v", err)
+	}
+	// A key missing from a nested object is tolerated the same way. The
+	// terminal flag is omitempty, so a deleted key stays missing through
+	// the typed round-trip instead of reappearing as a zero value.
+	nested := *b
+	raw, err := json.Marshal(nested.Profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var generic map[string]interface{}
+	if err := json.Unmarshal(raw, &generic); err != nil {
+		t.Fatal(err)
+	}
+	terminalColumn := -1
+	for i, c := range generic["columns"].([]interface{}) {
+		if col, ok := c.(map[string]interface{}); ok && col["terminal"] == true {
+			terminalColumn = i
+			delete(col, "terminal")
+			break
+		}
+	}
+	if terminalColumn < 0 {
+		t.Fatal("fixture must have a terminal column")
+	}
+	raw, err = json.Marshal(generic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p workflowmodel.Profile
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	nested.Profile = &p
+	if err := Verify(&nested); err != nil {
+		t.Fatalf("missing nested key must be tolerated: %v", err)
+	}
+	// An older profile whose carried fields were tampered with is still
+	// refused: the missing keys do not weaken the value comparison.
+	tampered := *b
+	stripProfileKeys(t, &tampered, "initial", "agents", "dispatch")
+	tampered.Profile.Columns = tampered.Profile.Columns[:1]
+	if err := Verify(&tampered); !errors.Is(err, ErrProfileMismatch) {
+		t.Fatalf("tampered older profile: %v", err)
+	}
+	changed := *b
+	stripProfileKeys(t, &changed, "initial", "agents", "dispatch")
+	changed.Profile.Terminal = map[string]bool{"nope": true}
+	if err := Verify(&changed); !errors.Is(err, ErrProfileMismatch) {
+		t.Fatalf("older profile with changed values: %v", err)
+	}
+}
+
 func TestEnvelopeErrors(t *testing.T) {
 	b, err := Export(techdocs(t), "andy", fixedNow)
 	if err != nil {

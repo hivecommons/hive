@@ -38,6 +38,13 @@ opens or closes a merge gate:
   otherwise ready. A head that is not ready goes on with what it still needs:
   the label stops the merge, not the work.
 
+`auto-merge-off` is also stated from the repository itself, not only from a
+lane's reason: the board reads the level in force for the repository and its
+auto-merge switch, and below the level where the hive merges no merge lane
+runs to give a reason. A ready pull request there asks for its merge by name
+— "a person merges it", with why — instead of joining a merge queue that
+never takes it. Once a person approved the head, it is not asked again.
+
 A review that ends on a question for the owner (a policy call the author
 cannot answer: the reviewer's decision question) is the choice case on a pull
 request. The row's reason is the question itself, with logins written without

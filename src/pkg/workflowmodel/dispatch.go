@@ -1,7 +1,10 @@
 package workflowmodel
 
 import (
+	"slices"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Agent dispatch (hivecommons/hive#17620 follow-up, cncf/techdocs#395).
@@ -26,6 +29,46 @@ import (
 // own lifecycle or a copy of it (Model.RunsHiveLifecycle): those grants
 // describe the fleet that already runs it, so only a grant with a dispatch
 // block of its own is dispatched.
+//
+// The same holds for hive-default's grants wherever they are copied
+// unchanged, in a model that is not itself a copy of the lifecycle
+// (hivecommons/hive#28697). Every workflow the marketplace generates from a
+// repository's CI starts from hive-default and carries its grants as they
+// are: read as live, they handed every actionable issue to `scanner`, which
+// produces only a claim and was told not to open a pull request, and hid
+// the issue from the hive's own lanes. A grant equal to one of
+// HiveDefaultAgents, without a dispatch block, therefore never dispatches;
+// the issue is worked the way hive-default works it. Adding a dispatch
+// block, or editing the grant, makes it live. Because this is decided when
+// a model compiles, entries already published behave this way without being
+// regenerated.
+
+// HiveDefaultAgents returns hive-default's agent grants: the fleet that
+// runs the built-in lifecycle. hivedefault.Generate declares exactly these;
+// a model that carries one of them unchanged and without a dispatch block
+// describes that fleet rather than handing items to it.
+func HiveDefaultAgents() []AgentGrant {
+	return []AgentGrant{
+		{Profile: "scanner", States: []string{stagelabels.Actionable.Slug(), stagelabels.TriageNeeded.Slug(), stagelabels.OpenForDiscussion.Slug()}, Produces: []string{"claim"}},
+		{Profile: "worker", States: []string{stagelabels.Claimed.Slug(), stagelabels.PRInProgress.Slug(), stagelabels.Fixing.Slug(), stagelabels.AdoptedByHive.Slug()}, Produces: []string{"pull-request", "push"}},
+		{Profile: "review-swarm", States: []string{stagelabels.ReviewPending.Slug()}, Produces: []string{"review"}},
+	}
+}
+
+// describesHiveFleet reports whether a is one of hive-default's own grants
+// copied unchanged and without a dispatch block: descriptive, not live.
+func describesHiveFleet(a AgentGrant) bool {
+	if a.Dispatch != nil {
+		return false
+	}
+	for _, d := range HiveDefaultAgents() {
+		if a.Profile == d.Profile && a.Backend == d.Backend &&
+			slices.Equal(a.States, d.States) && slices.Equal(a.Tools, d.Tools) && slices.Equal(a.Produces, d.Produces) {
+			return true
+		}
+	}
+	return false
+}
 
 // DispatchTarget is one state in which the hive hands an item to a profile.
 type DispatchTarget struct {
@@ -116,7 +159,7 @@ func (c *compiler) dispatch() {
 		gates[g.ID] = g
 	}
 	for _, a := range m.Spec.Agents {
-		if len(a.States) == 0 || (c.p.HiveLifecycle && a.Dispatch == nil) {
+		if len(a.States) == 0 || describesHiveFleet(a) || (c.p.HiveLifecycle && a.Dispatch == nil) {
 			continue
 		}
 		grantStates := map[string]bool{}

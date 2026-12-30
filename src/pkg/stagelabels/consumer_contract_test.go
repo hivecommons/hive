@@ -3,8 +3,13 @@ package stagelabels_test
 import (
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/gfi"
+	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/hivelitequeue"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -61,6 +66,56 @@ func TestCoversIssueExcludesParkingStages(t *testing.T) {
 	}
 	if stagelabels.IssueCoveredByPR([]string{stagelabels.IssueNeedsDecision.Label(), "needs-human", "stage/055-not-a-stage"}) {
 		t.Error("a parked issue with an unknown stage label must not read as covered")
+	}
+}
+
+// TestConsumerStageLabelsDeriveFromTable pins every consumer's stage-label
+// constant to its Table derivation (hivecommons/hive#28716): the Table is
+// THE owner of the stage vocabulary, so a Table edit that renames or
+// renumbers a stage must not leave a consumer package compiling green with
+// a stale hand copy. askpolicy, delegatedecision, github, gfi and
+// hivelitequeue now derive their constants from the table the way claims
+// does; this test is the tripwire that keeps them derived.
+func TestConsumerStageLabelsDeriveFromTable(t *testing.T) {
+	checks := []struct {
+		consumer string
+		got      string
+		want     string
+	}{
+		{"askpolicy.LabelPRDecision", askpolicy.LabelPRDecision, stagelabels.NeedsDecision.Label()},
+		{"askpolicy.LabelIssueDecision", askpolicy.LabelIssueDecision, stagelabels.IssueNeedsDecision.Label()},
+		{"delegatedecision.LabelNeedsDecision", delegatedecision.LabelNeedsDecision, stagelabels.NeedsDecision.Label()},
+		{"delegatedecision.LabelIssueNeedsDecision", delegatedecision.LabelIssueNeedsDecision, stagelabels.IssueNeedsDecision.Label()},
+		{"github.CoveredByPRLabel", github.CoveredByPRLabel, stagelabels.CoveredByPR.Label()},
+		{"hivelitequeue.StageActionableLabel", hivelitequeue.StageActionableLabel, stagelabels.Actionable.Label()},
+		{"hivelitequeue.StageClaimedLabel", hivelitequeue.StageClaimedLabel, stagelabels.Claimed.Label()},
+		{"hivelitequeue.StageNeedsHumanLabel", hivelitequeue.StageNeedsHumanLabel, stagelabels.ReadyForHumanMerge.Label()},
+	}
+	for _, c := range checks {
+		if c.got != c.want {
+			t.Errorf("%s = %q, want the table's %q", c.consumer, c.got, c.want)
+		}
+	}
+	contains := func(list []string, want string) bool {
+		for _, l := range list {
+			if l == want {
+				return true
+			}
+		}
+		return false
+	}
+	for _, want := range []string{stagelabels.IssueNeedsDecision.Label(), stagelabels.NeedsDecision.Label()} {
+		if !contains(gfi.AlwaysExcludeLabels, want) {
+			t.Errorf("gfi.AlwaysExcludeLabels must exclude the decision park %q", want)
+		}
+	}
+	for _, want := range []string{
+		stagelabels.Claimed.Label(), stagelabels.PRInProgress.Label(), stagelabels.CoveredByPR.Label(),
+		stagelabels.LegacyInProgress, stagelabels.LegacyCoveredByPRASCII, stagelabels.LegacyCoveredByPR,
+	} {
+		if !contains(gfi.DefaultExcludeLabels, want) {
+			t.Errorf("gfi.DefaultExcludeLabels must exclude %q", want)
+		}
 	}
 }
 

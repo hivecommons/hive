@@ -1,0 +1,1 @@
+- A pull request that is ready on a hive below ACMM L6, or on a repository whose auto-merge is switched off, now asks a person to merge it by name ("a person merges it", with why) instead of reading "in the merge queue", which no merge lane there would ever take ([#28678](https://github.com/hivecommons/hive/issues/28678)).
