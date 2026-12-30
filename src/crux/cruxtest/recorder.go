@@ -961,6 +961,9 @@ func (r *Recorder) SetKickLogSourceResolver(fn func() string) {
 func (r *Recorder) SetInferenceCallbacks(setRoute func(agentName, backend, model string), clearRoute func(agentName string)) {
 	r.record("SetInferenceCallbacks", setRoute != nil, clearRoute != nil)
 }
+func (r *Recorder) SetInferenceEndpointChecker(fn func(backend string) error) {
+	r.record("SetInferenceEndpointChecker", fn != nil)
+}
 func (r *Recorder) SetSandboxConfig(cfg config.AgentSandboxConfig) { r.record("SetSandboxConfig", cfg) }
 func (r *Recorder) SetSandboxMutationBoundary(boundary effects.Boundary) {
 	r.record("SetSandboxMutationBoundary", boundary != nil)

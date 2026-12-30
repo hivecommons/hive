@@ -23,6 +23,7 @@ const (
 	StartFailureCredentialMissing  = crux.StartFailureCredentialMissing
 	StartFailureBackendMismatch    = crux.StartFailureBackendMismatch
 	StartFailureBinaryMissing      = crux.StartFailureBinaryMissing
+	StartFailureEndpointMissing    = crux.StartFailureEndpointMissing
 	StartFailureNoOutput           = crux.StartFailureNoOutput
 )
 
@@ -136,6 +137,8 @@ func startFailureReason(backend string, class StartFailureClass, detail string) 
 		base = "backend/launch_cmd mismatch"
 	case StartFailureBinaryMissing:
 		base = backend + ": CLI binary not found"
+	case StartFailureEndpointMissing:
+		base = backend + ": no inference endpoint configured"
 	case StartFailureNoOutput:
 		base = backend + ": no CLI prompt after launch"
 	default:

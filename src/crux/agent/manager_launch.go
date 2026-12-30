@@ -120,6 +120,36 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	// Inference backends and configured gateway names use Claude Code as the CLI
 	// tool and route API traffic through the proxy to the selected endpoint.
 	if isInference {
+		// A backend that is routable by NAME but has no resolvable endpoint
+		// must not launch: the CLI below would be pointed at the translator
+		// with no route behind it, and every request would 502 "inference no
+		// route" until something else killed the session — the route callback
+		// even clears the route for vllm/llm-d, so the loop never recovers
+		// (hivecommons/hive#28487: a supervisor on backend vllm with
+		// HIVE_VLLM_ENDPOINT unset). Refuse the launch the same way bob
+		// without an API key does: mark failed, record the start failure, and
+		// name the remedy in the pane. A CLI left over from before the
+		// endpoint disappeared (a hive restart adopts it) is already unable
+		// to infer, so reap it too — otherwise it keeps retrying against the
+		// translator after this refusal.
+		if err := m.inferenceEndpointCheck(backend); err != nil {
+			agent.State = StateFailed
+			m.recordStartFailureLocked(agent, backend, StartFailureEndpointMissing, err.Error())
+			m.logger.Warn("inference backend has no resolvable endpoint; not launching",
+				"name", agent.Name,
+				"backend", backend,
+				"remedy", err.Error(),
+			)
+			if reaped := m.reapAgentCLI(agent); reaped > 0 {
+				m.logger.Info("reaped routeless CLI before refusing the launch",
+					"name", agent.Name, "reaped", reaped, "session", agent.tmuxSession)
+				time.Sleep(preLaunchShellClearDelay)
+			}
+			m.announceLaunchFailureInPane(agent, fmt.Sprintf(
+				"backend %s did not launch: %s. Configure the endpoint, then restart this agent; endpoints set as hive pod env vars also need a pod restart.",
+				backend, err.Error()))
+			return nil
+		}
 		binary = "claude"
 		m.ensureClaudeSettings(agent.Name, agent.UID)
 		if m.inferenceRouteCallback != nil {

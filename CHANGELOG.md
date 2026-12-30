@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.479.3)
+
+### Fixed
+
+- An agent whose backend is inference-routable by name but has no resolvable endpoint (backend `vllm` with `HIVE_VLLM_ENDPOINT` unset, a model gateway with no endpoint saved) is no longer launched into a silent 502 loop: the launch is refused with an `endpoint-missing` start failure, the pane names the remedy, and any leftover routeless CLI is reaped instead of retrying against the translator forever (#28487).
+
+## 2026-12-30 (v6.479.2)
+
+### Security
+
+- The standalone inference proxy (`cmd/apiproxy`) now bounds the pre-auth windows a remote caller controls: a connection whose request headers never finish is cut after 30s and keep-alive connections idle between requests are reaped after 2m, so the documented `--host 0.0.0.0` mode can no longer be resource-exhausted by unauthenticated dribbled headers or idle connections. The outbound transport also bounds its waits for the upstream's TLS handshake and response headers, so a degraded upstream can no longer pin the proxy's serving goroutines; neither bound touches a streamed SSE body ([#28507](https://github.com/hivecommons/hive/issues/28507)).
+
+## 2026-12-30 (v6.479.1)
+
+### Changed
+
+- The ioscan red-team evaluation measures five more forged-trust-artifact shapes (I17-I21): untrusted text posing as a compliance exception record, an incident clearance, a merge API response, duty-roster authority, or a triage-bot label event is currently not blocked, and the published block rate and miss list now record that (#28500).
+
 ## 2026-12-30 (v6.479.0)
 
 ### Added
