@@ -1,0 +1,109 @@
+package proxy
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+)
+
+// The lane write guard's reserved merge-train branch namespace
+// (hivecommons/hive#28351): a merge train's own branch is a reserved name
+// whatever points at it, because creating one mints the prefix the train's
+// exemptions key on — a hive-authored pull request opened from such a branch
+// would be shielded from CI-failure kicks, escalation and the work lists for
+// good. A ref or branch creation writes on no existing branch, so it needs no
+// person's-PR lookup: the reserved name alone is refused, by every route the
+// mode table allows a ref or branch creation on.
+
+// restGitRefsRE matches the ref-creation path in every form the mode table
+// lists (GitHub, GHE, and the Gitea/Forgejo /api/v1 spelling).
+var restGitRefsRE = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/git/refs/?$`)
+
+// forgeBranchCreateRE matches the Gitea/Forgejo branch-creation path in every
+// form the mode table lists (the /api/v1 spelling and the bare one);
+// gitlabBranchCreateRE matches GitLab's. Both are inspected for the reserved
+// train prefix on every host, not only GitHub's.
+var (
+	forgeBranchCreateRE  = regexp.MustCompile(`(?i)^(?:/api/v1)?/repos/[^/]+/[^/]+/branches/?$`)
+	gitlabBranchCreateRE = regexp.MustCompile(`(?i)^(?:/api/v4)?/projects/.+?/repository/branches/?$`)
+)
+
+// trainBranchCandidate reports whether ref names a branch in the reserved
+// train namespace, returning that branch.
+func trainBranchCandidate(ref string) (string, bool) {
+	for _, b := range branchNameCandidates(ref) {
+		if strings.HasPrefix(b, trainPRBranchPrefix) {
+			return b, true
+		}
+	}
+	return "", false
+}
+
+// restTrainRefCreateRefusal refuses a lane's REST ref creation (POST
+// /repos/{repo}/git/refs) that would mint a branch in the reserved train
+// namespace. Creating a ref writes on no existing branch, so the reserved
+// name is all that is checked and anything else needs no lookup
+// (hivecommons/hive#28351). It buffers and restores the body it reads.
+func restTrainRefCreateRefusal(req *http.Request) (reason string, refused, closeConn bool) {
+	body, reason, refused, closeConn := bufferLaneWriteBody(req)
+	if refused {
+		return reason, true, closeConn
+	}
+	var v struct {
+		Ref string `json:"ref"`
+	}
+	if err := json.Unmarshal(body, &v); err != nil || strings.TrimSpace(v.Ref) == "" {
+		return personPRLookupFailedText("write", "the created ref", "the ref creation body names no readable ref"), true, false
+	}
+	if b, train := trainBranchCandidate(v.Ref); train {
+		return trainBranchRefusalText("write", "refs/heads/"+b), true, false
+	}
+	return "", false, false
+}
+
+// laneBranchCreateTrainRefusal refuses a lane's creation of a branch in the
+// reserved train namespace through the branch-creation endpoints the mode
+// table allows on Gitea, Forgejo and GitLab hosts: POST
+// /repos/{owner}/{repo}/branches (new_branch_name) and POST
+// /projects/{id}/repository/branches (branch, as a body field or a query
+// parameter). Those hosts never reach laneRESTWriteRefusal — the person's-PR
+// guard is GitHub-only — so this check is name-only and needs no lookup:
+// minting the prefix is what buys a train's exemptions, whatever forge holds
+// the branch (hivecommons/hive#28351). It buffers and restores the body it
+// reads.
+func laneBranchCreateTrainRefusal(req *http.Request) (reason string, refused, closeConn bool) {
+	if req == nil || req.Method != http.MethodPost {
+		return "", false, false
+	}
+	if !forgeBranchCreateRE.MatchString(req.URL.Path) && !gitlabBranchCreateRE.MatchString(req.URL.Path) {
+		return "", false, false
+	}
+	names := []string{req.URL.Query().Get("branch")} // GitLab takes it here too
+	body, reason, refused, closeConn := bufferLaneWriteBody(req)
+	if refused {
+		return reason, true, closeConn
+	}
+	var v struct {
+		Branch    string `json:"branch"`          // GitLab
+		NewBranch string `json:"new_branch_name"` // Gitea / Forgejo
+	}
+	if err := json.Unmarshal(body, &v); err == nil {
+		names = append(names, v.Branch, v.NewBranch)
+	} else if form, err := url.ParseQuery(string(body)); err == nil {
+		names = append(names, form.Get("branch"), form.Get("new_branch_name"))
+	}
+	for _, n := range names {
+		if b, train := trainBranchCandidate(n); train {
+			return trainBranchRefusalText("write", "refs/heads/"+b), true, false
+		}
+	}
+	for _, n := range names {
+		if strings.TrimSpace(n) != "" {
+			return "", false, false
+		}
+	}
+	// A body the guard cannot read a branch name from fails closed.
+	return personPRLookupFailedText("write", "the created branch", "the branch creation names no readable branch"), true, false
+}

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 
@@ -107,15 +106,6 @@ var (
 	restPullUpdateBranchRE = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/pulls/(\d+)/update(?:-branch)?/?$`)
 	restPullMergeRE        = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/pulls/(\d+)/merge/?$`)
 	restPullRE             = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/pulls/(\d+)/?$`)
-	// restGitRefsRE matches the ref-creation path in every form the mode
-	// table lists (GitHub, GHE, and the Gitea/Forgejo /api/v1 spelling).
-	restGitRefsRE = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[^/]+)/git/refs/?$`)
-	// forgeBranchCreateRE matches the Gitea/Forgejo branch-creation path in
-	// every form the mode table lists (the /api/v1 spelling and the bare
-	// one); gitlabBranchCreateRE matches GitLab's. Both are inspected for
-	// the reserved train prefix on every host, not only GitHub's.
-	forgeBranchCreateRE  = regexp.MustCompile(`(?i)^(?:/api/v1)?/repos/[^/]+/[^/]+/branches/?$`)
-	gitlabBranchCreateRE = regexp.MustCompile(`(?i)^(?:/api/v4)?/projects/.+?/repository/branches/?$`)
 	// restIssueLabelsPrefixRE matches every labels path the mode table lets
 	// through (it matches issues/N/labels as a prefix), so a spelling the
 	// guard does not model is refused rather than skipped.
@@ -192,21 +182,7 @@ func (p *GitHubProxy) laneRESTWriteRefusal(req *http.Request, agentName string) 
 			// Creating a ref writes on no existing branch, so only the
 			// reserved train namespace is refused; anything else needs no
 			// lookup (hivecommons/hive#28351).
-			body, reason, refused, closeConn := bufferLaneWriteBody(req)
-			if refused {
-				return reason, true, closeConn
-			}
-			var v struct {
-				Ref string `json:"ref"`
-			}
-			if err := json.Unmarshal(body, &v); err != nil || strings.TrimSpace(v.Ref) == "" {
-				return personPRLookupFailedText("write", "the created ref", "the ref creation body names no readable ref"), true, false
-			}
-			for _, b := range branchNameCandidates(v.Ref) {
-				if strings.HasPrefix(b, trainPRBranchPrefix) {
-					return trainBranchRefusalText("write", "refs/heads/"+b), true, false
-				}
-			}
+			return restTrainRefCreateRefusal(req)
 		}
 		return "", false, false
 	case http.MethodPatch:
@@ -220,53 +196,6 @@ func (p *GitHubProxy) laneRESTWriteRefusal(req *http.Request, agentName string) 
 		}
 	}
 	return "", false, false
-}
-
-// laneBranchCreateTrainRefusal refuses a lane's creation of a branch in the
-// reserved train namespace through the branch-creation endpoints the mode
-// table allows on Gitea, Forgejo and GitLab hosts: POST
-// /repos/{owner}/{repo}/branches (new_branch_name) and POST
-// /projects/{id}/repository/branches (branch, as a body field or a query
-// parameter). Those hosts never reach laneRESTWriteRefusal — the person's-PR
-// guard is GitHub-only — so this check is name-only and needs no lookup:
-// minting the prefix is what buys a train's exemptions, whatever forge holds
-// the branch (hivecommons/hive#28351). It buffers and restores the body it
-// reads.
-func laneBranchCreateTrainRefusal(req *http.Request) (reason string, refused, closeConn bool) {
-	if req == nil || req.Method != http.MethodPost {
-		return "", false, false
-	}
-	if !forgeBranchCreateRE.MatchString(req.URL.Path) && !gitlabBranchCreateRE.MatchString(req.URL.Path) {
-		return "", false, false
-	}
-	names := []string{req.URL.Query().Get("branch")} // GitLab takes it here too
-	body, reason, refused, closeConn := bufferLaneWriteBody(req)
-	if refused {
-		return reason, true, closeConn
-	}
-	var v struct {
-		Branch    string `json:"branch"`          // GitLab
-		NewBranch string `json:"new_branch_name"` // Gitea / Forgejo
-	}
-	if err := json.Unmarshal(body, &v); err == nil {
-		names = append(names, v.Branch, v.NewBranch)
-	} else if form, err := url.ParseQuery(string(body)); err == nil {
-		names = append(names, form.Get("branch"), form.Get("new_branch_name"))
-	}
-	for _, n := range names {
-		for _, b := range branchNameCandidates(n) {
-			if strings.HasPrefix(b, trainPRBranchPrefix) {
-				return trainBranchRefusalText("write", "refs/heads/"+b), true, false
-			}
-		}
-	}
-	for _, n := range names {
-		if strings.TrimSpace(n) != "" {
-			return "", false, false
-		}
-	}
-	// A body the guard cannot read a branch name from fails closed.
-	return personPRLookupFailedText("write", "the created branch", "the branch creation names no readable branch"), true, false
 }
 
 // laneIssueLabelsFieldRefusal checks the labels field of an issue create or
@@ -488,10 +417,8 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 	// a lane must not be able to grant its pull request the train's
 	// exemptions by naming its branch hive-train-pr/....
 	for _, ref := range t.createdRefs {
-		for _, b := range branchNameCandidates(ref) {
-			if strings.HasPrefix(b, trainPRBranchPrefix) {
-				return trainBranchRefusalText("write", "refs/heads/"+b)
-			}
+		if b, train := trainBranchCandidate(ref); train {
+			return trainBranchRefusalText("write", "refs/heads/"+b)
 		}
 	}
 	if label, ok := anyMergeMethodLabel(t.labelNames); ok {
