@@ -74,9 +74,12 @@ func (g GovernorConfig) ProducerMaxIssuesForGlobal() int {
 }
 
 // StatesProducerMaxIssues reports whether the hive states a producer issue
-// cap at all (a global number or any per-role entry). The worker autoscaler
-// reads it to know when to stand back from HIVE_PRODUCER_MAX_ISSUES: while
-// the hive owns the cap, two controllers must not steer the same knob.
+// cap at all (a global number or any per-role entry): while the hive owns
+// the cap, two controllers must not steer the same knob, so the worker
+// autoscaler stands back from HIVE_PRODUCER_MAX_ISSUES. The autoscaler
+// itself never calls this — it reads the fields /api/status publishes
+// (producerMaxIssues / producerMaxIssuesByRole) — so in-tree this is the
+// tests' answer to that question.
 func (g GovernorConfig) StatesProducerMaxIssues() bool {
 	if g.ProducerMaxIssuesForGlobal() > 0 {
 		return true
