@@ -303,6 +303,17 @@ The chart is drawn from records on disk, so it is there right after a restart. T
 - The card says for how many pull requests the model and the role are known. The others stay in the chart as **Model not known** and **Workers, role not named**. Work from local sessions has no known model until Hive records it.
 - **Closed without a merge** can mean given up or turned down. Hive does not record which.
 
+**Where the time goes.** The hours that claimed issues and open pull requests spent at each stage, and what came next. The widest band is the slowest stage. Click it to read how long one stay there usually is. The time an issue waits before somebody claims it is left out, because it would hide everything else.
+
+![Where the time goes, with made-up numbers](../images/throughput/flow-stage-time.png)
+
+**What came back.** Every time a pull request fell back to an earlier stage or into a fix: from where, to where, and whether that pull request had come back before.
+
+![What came back, with made-up numbers](../images/throughput/flow-returns.png)
+
+- Hive keeps every stage change since the version that added these charts, for `dashboard.work_flow.stage_history_days` (90 by default). From before that it has only the last 8 of each item that was still in the pipeline. The card says so, because the numbers for that time are too low.
+- Hive has one stage for running checks and for waiting for a reviewer, so the chart cannot tell the two apart.
+
 **What it is good for.** Watch it over a week. If merged stays well below opened, work is piling up in review.
 
 **Example.** In 24 hours, 12 pull requests opened and 9 merged. The median time to merge is 2 hours. Review is keeping up.

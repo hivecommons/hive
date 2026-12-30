@@ -108,7 +108,7 @@
 
   // Pure: "2302 of 3864 pull requests have a known model, 60%."
   function coverageText(chart) {
-    return (chart.coverage || []).map(function (c) { return number(c.known) + ' of ' + units(chart, c.total) + ' ' + c.what + ', ' + share(c.known, c.total) + '.'; }).join(' ');
+    return (chart.coverage || []).map(function (c) { return number(c.known) + ' of ' + (c.of ? number(c.total) + ' ' + c.of : units(chart, c.total)) + ' ' + c.what + ', ' + share(c.known, c.total) + '.'; }).join(' ');
   }
   // Pure: what a band counts, and how what passes through it spreads over the
   // other columns.

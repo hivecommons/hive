@@ -41922,6 +41922,9 @@
                                 "total": {
                                   "type": "number"
                                 },
+                                "of": {
+                                  "type": "string"
+                                },
                                 "what": {
                                   "type": "string"
                                 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // The flow charts under "Where the work went" in the Throughput section
@@ -84,7 +85,9 @@ type FlowPath struct {
 type FlowCoverage struct {
 	Known float64 `json:"known"`
 	Total float64 `json:"total"`
-	What  string  `json:"what"`
+	// Of is what Total counts when that is not the chart's own unit.
+	Of   string `json:"of,omitempty"`
+	What string `json:"what"`
 }
 
 // FlowCharts is the GET /api/flow-charts response.
@@ -102,10 +105,18 @@ type flowInputs struct {
 	// for no limit.
 	PRs     []ghpkg.PullRequest
 	PRsFrom time.Time
+	// Moves is every stage change since a while before From; MovesFrom is from
+	// when on that is complete, zero without a record.
+	Moves     []stagelabels.Move
+	MovesFrom time.Time
 }
 
 // flowCharts is every chart in the order the section shows them.
-var flowCharts = []func(flowInputs) FlowChart{buildModelFlow}
+var flowCharts = []func(flowInputs) FlowChart{
+	buildModelFlow,
+	buildStageTimeFlow,
+	buildReturnsFlow,
+}
 
 func (in flowInputs) selected(repo string) bool {
 	return len(in.Repos) == 0 || slices.ContainsFunc(in.Repos, func(r string) bool { return strings.EqualFold(r, in.Qualify(repo)) })
@@ -298,5 +309,6 @@ func (s *Server) flowInputs(q workFlowQuery, now time.Time) flowInputs {
 	if !cov.Full {
 		in.PRsFrom = cov.Since
 	}
+	in.Moves, in.MovesFrom = s.stageStoreOrShared().Moves(in.From.Add(-flowMovesBefore))
 	return in
 }

@@ -30,4 +30,32 @@ function modelsFixture() {
   };
 }
 
-module.exports = { flowChartsFixture: () => ({ charts: [modelsFixture()] }), modelsFixture };
+const RECORD = 'The hive\'s record of every stage change.';
+const STAGES = [['claimed', 'Claimed', 'source'], ['draft', 'Pull request in progress', 'source'], ['fixing', 'Being fixed', 'waiting'], ['ci', 'CI, or waiting for a review', 'source'], ['reviewed', 'Reviewed', 'source'], ['person', 'Needs a person', 'waiting'], ['merge', 'Merge queue', 'good']];
+const stage = (id, column) => { const s = STAGES.find(x => x[0] === id); return node(s[0], column, s[1], s[2]); };
+const NEXT = [node('on', 1, 'Went on', 'good'), node('left', 1, 'Merged or closed', 'good'), node('back', 1, 'Came back', 'waiting'), node('still', 1, 'Still there', 'other')];
+
+function stageTimeFixture() {
+  const hours = { claimed: [96, 0, 14, 6], draft: [40, 4, 0, 8], fixing: [118.5, 9, 0, 31], ci: [231, 12, 104, 42.5], reviewed: [22, 3, 6, 0], person: [61, 14, 8, 77], merge: [0, 88, 19, 5] };
+  return {
+    id: 'stage-time', title: 'Where the time goes', unit: 'hour', units: 'hours', columns: ['Stage', 'What came next'], nodes: STAGES.map(s => stage(s[0], 0)).concat(NEXT),
+    paths: Object.entries(hours).flatMap(([id, list]) => list.map((value, i) => ({ nodes: [`0:${id}`, NEXT[i].id], value }))).filter(p => p.value),
+    headline: 'Most time went to "CI, or waiting for a review": 390 of 1019 hours, 38%. 214 stays, half of them shorter than 1 h.',
+    caption: 'Every hour that a claimed issue or an open pull request spent at a stage between 22 Dec 2026 and 29 Dec 2026 (UTC), added up. Time an issue waits before somebody claims it is not here.', source: RECORD, as_of: '2026-12-29T12:00:00Z',
+  };
+}
+function returnsFixture() {
+  const ways = [['ci', 'fixing', 44, 15, 6], ['reviewed', 'fixing', 12, 3, 1], ['reviewed', 'ci', 6, 2, 0], ['person', 'fixing', 5, 0, 0], ['merge', 'ci', 11, 8, 9], ['merge', 'fixing', 7, 2, 1]];
+  const times = [node('first', 2, 'First time', 'other'), node('second', 2, 'Second time', 'other'), node('more', 2, 'Third time or later', 'lost')];
+  return {
+    id: 'returns', title: 'What came back', unit: 'return', units: 'returns', columns: ['Came back from', 'To', 'For the pull request'],
+    nodes: ['ci', 'reviewed', 'person', 'merge'].map(id => stage(id, 0)).concat(['fixing', 'ci'].map(id => stage(id, 1)), times),
+    paths: ways.flatMap(([from, to, ...n]) => n.map((value, i) => ({ nodes: [`0:${from}`, `1:${to}`, times[i].id], value }))).filter(p => p.value),
+    headline: '85 of 236 pull requests came back at least once, 36%. Most often from "CI, or waiting for a review" to "Being fixed": 65 of 132 returns.',
+    caption: 'Every move of a pull request to an earlier stage or into a fix between 22 Dec 2026 and 29 Dec 2026 (UTC). One pull request can come back several times.', source: RECORD, as_of: '2026-12-29T12:00:00Z',
+    coverage: [{ known: 201, total: 236, of: 'pull requests', what: 'have their whole path on record' }],
+    notes: ['Every stage change is kept since 24 Dec 2026, 08:00 UTC. From before that the hive has only the last 8 of each item that was still in the pipeline then, so the numbers are too low.'],
+  };
+}
+
+module.exports = { flowChartsFixture: () => ({ charts: [modelsFixture(), stageTimeFixture(), returnsFixture()] }), modelsFixture, stageTimeFixture, returnsFixture };
