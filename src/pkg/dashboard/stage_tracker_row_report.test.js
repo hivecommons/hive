@@ -2,8 +2,9 @@
 // (js/tracker-row-report.js, hivecommons/hive#28749): last entry of the menu,
 // however the menu's list was made, opening the Report an Issue form with the
 // row's facts filled in. Holds the issue's three promises: the facts match
-// the row, a private repository's title and text are left out, and closing
-// the form sends nothing.
+// the row, a private repository's own words (title, sentence, reason token,
+// CI check names and caption) are left out, and closing the form sends
+// nothing.
 // Run: node --test src/pkg/dashboard/stage_tracker_row_report.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -98,24 +99,30 @@ test('an item the board only links to is not a row: no report entry', () => {
   assert.deepEqual(said, ['Copy link']);
 });
 
-test('a private repository leaves its title and sentence out', () => {
+test('a private repository leaves its own words out', () => {
   const p = page();
   const facts = p.ctx.stageTrackerRowReportFacts(Object.assign({}, ROW, { repo: 'acme/secret', private: true, title: 'Secret fix', caption: 'hidden sentence' }), []);
   assert.ok(facts.description.includes('Item: acme/secret#7 (pull request) — title left out (private repository) · ' + gh + 'pull/7'), facts.description);
   assert.ok(facts.description.includes('Sentence shown: left out (private repository)'), facts.description);
+  // The reason token can embed the repository's check names
+  // (check-failing:<name>), and the CI caption and failing names quote its
+  // workflows — all its own words, all left out.
   assert.ok(!facts.description.includes('Secret fix') && !facts.description.includes('hidden sentence'), 'nothing of the repository\u2019s own text is prefilled');
+  assert.ok(!facts.description.includes('needs-rebase'), 'the reason token is left out');
+  assert.ok(!facts.description.includes('failing: unit') && !facts.description.includes('re-running a check'), 'the CI check names and caption are left out');
   for (const line of ['Stage: CI · stage/062-ci', 'State and reason: fact “conflicts”', 'Head: abc123def4567890', 'Running build: running · 13/30 checks']) {
     assert.ok(facts.description.includes(line), 'the hive\u2019s own vocabulary stays: ' + line);
   }
 });
 
-test('a private repository\u2019s nested sub-row leaves its title and sentence out', () => {
+test('a private repository\u2019s nested sub-row leaves its own words out', () => {
   const p = page();
   // A covering PR nested under a private repository's issue, as the server
   // stamps it: the linked entry carries the same `private` flag as its
   // parent row, and the sub-row the menu acts on is rebuilt from it.
   const issue = { repo: 'acme/secret', kind: 'issue', number: 11, private: true,
-    linked_prs: [{ number: 12, title: 'Secret covering PR', url: 'https://github.com/acme/secret/pull/12', caption: 'CI \u00b7 1/2', state: 'open', private: true, head: 'fff0000000000000' }] };
+    linked_prs: [{ number: 12, title: 'Secret covering PR', url: 'https://github.com/acme/secret/pull/12', caption: 'CI \u00b7 1/2', state: 'open', private: true, head: 'fff0000000000000', reason: 'check-failing:secret-workflow',
+      ci_activity: { head: 'fff0000000000000', state: 'failing', checks_passed: 1, checks_total: 2, checks_failing: ['secret-workflow'], caption: 'CI failing \u00b7 secret-workflow red', url: 'https://github.com/acme/secret/pull/12/checks' } }] };
   const sub = p.ctx.stageTrackerLinkedPRItem(issue, issue.linked_prs[0]);
   assert.equal(sub.repo, 'acme/secret');
   assert.equal(sub.private, true, 'the sub-row carries the linked entry\u2019s stamped flag');
@@ -123,7 +130,10 @@ test('a private repository\u2019s nested sub-row leaves its title and sentence o
   assert.ok(facts.description.includes('Item: acme/secret#12 (pull request) \u2014 title left out (private repository) \u00b7 https://github.com/acme/secret/pull/12'), facts.description);
   assert.ok(facts.description.includes('Sentence shown: left out (private repository)'), facts.description);
   assert.ok(!facts.description.includes('Secret covering PR') && !facts.description.includes('CI \u00b7 1/2'), 'nothing of the repository\u2019s own text is prefilled');
+  assert.ok(!facts.description.includes('check-failing:secret-workflow'), 'the reason token is left out');
+  assert.ok(!facts.description.includes('secret-workflow'), 'the CI check names and caption are left out');
   assert.ok(facts.description.includes('Head: fff0000000000000'), 'the hive\u2019s own vocabulary stays');
+  assert.ok(facts.description.includes('Running build: failing \u00b7 1/2 checks'), 'the running build\u2019s state and counts stay');
 });
 
 test('a private repository\u2019s linked-issue badge leaves its title out', () => {
