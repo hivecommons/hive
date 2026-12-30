@@ -108,7 +108,7 @@ func TestStageTrackerETagIgnoresSoakCountdown(t *testing.T) {
 			t.Fatalf("rebuild at +%v must sit inside the soak window (deadline %v)", d, pr.Soak.Until)
 		}
 		s.invalidateStageTrackerCache()
-		etag, _, fresh := s.stageTrackerPayload(status, at)
+		_, etag, _, fresh := s.stageTrackerPayload(status, at)
 		if !fresh {
 			t.Fatalf("rebuild at +%v must rebuild", d)
 		}
