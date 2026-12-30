@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.476.0)
+
+### Added
+
+- `hivectl relay start <name> --auto-update` saves the contributor-image auto-update choice for a relay (#28142): it now works with the built-in launcher (no checkout needed) and through `hivectl mcp`'s `relay_start`, survives restarts, reaches copies, and `relay status` reports it as `auto_update`.
+- "Where the work went" in Throughput can now follow people and RFCs: pick one or more people, agent roles or end users to see only the issues they filed, worked on or merged, or pick an RFC to see what became of everything under it (hivecommons/hive#28299).
+
+### Changed
+
+- Audit kicks of quality, sec-check and operations on the full and hold-gated tiers now go deep instead of ending in seconds. Each kick works one or two named focus areas from a list that rotates by the hour, clones the repository and collects evidence first, and may report nothing found only after three area and repository pairs, naming what it ran and read. The rules for what may be filed are unchanged, and agents are told to keep live secrets and exploitable flaws out of public issues. Templates you have edited yourself keep your text ([#28348](https://github.com/hivecommons/hive/issues/28348)).
+
+### Fixed
+
+- The Activity monitor no longer scrolls by itself when an update re-sorts most of the rows on screen, and no longer undoes a scroll the page saw no wheel, key or pointer for. An Open issue nobody works on now says on one line what it waits for: the date or the reason on record when it is blocked, the merged pull request that covers it while the hive checks whether to close it, why no worker is offered it, or how long it has been on offer and how many workers gave it back. A `blocked` issue is never called on offer ([#28304](https://github.com/hivecommons/hive/issues/28304)).
+- In the Activity monitor's Simple view the lit chevron looks the same on every row. It was dimmed on some rows nobody was working on and bright on others, and nothing on the row said why. Who is on a row, or whom it waits for, is its face and its hover ([#28323](https://github.com/hivecommons/hive/issues/28323)).
+
 ## 2026-12-30 (v6.475.2)
 
 ### Fixed

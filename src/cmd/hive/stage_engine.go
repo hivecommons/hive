@@ -37,6 +37,7 @@ var stageEngine struct {
 // mode is the configured one at first call; later changes go through
 // syncStageEngineMode, never by rebuilding.
 func stageEngineOptions(cfg *config.Config, logger *slog.Logger) *stageengine.Options {
+	stagelabels.SetMoveRetention(cfg.StageHistoryRetention())
 	stageEngine.once.Do(func() {
 		if logger == nil {
 			logger = slog.Default()

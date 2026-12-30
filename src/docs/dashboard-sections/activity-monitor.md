@@ -1026,6 +1026,7 @@ Three buttons sit beside the ⚙ gear on the card header for working with the mo
 
 Neither mode changes any saved preference.
 Kiosk mode (`?kiosk=1`, [Streaming the activity monitor](../streaming-the-activity-monitor.md)) is the unattended cousin of pop-out: same layout, no cursor, no controls.
+It opens in *Most progressed first* unless the address names a sort (`am.sort`), and it does not change the filter saved in the browser.
 
 #### URL views (`am.*`)
 
