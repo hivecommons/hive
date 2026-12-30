@@ -12,6 +12,7 @@ import (
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // The deterministic auto-balancer (hivecommons/hive#22459). The rules and the
@@ -406,6 +407,11 @@ type StageTrackerFlowControl struct {
 	MergedAverage float64    `json:"merged_average"`
 	AverageSince  *time.Time `json:"average_since,omitempty"`
 
+	// Budget is the forge request budget: what is left and when it resets, for
+	// Details. Absent when the forge reports none, and then nothing about it
+	// shows (hivecommons/hive#28747).
+	Budget *autobalance.FlowBudget `json:"forge_budget,omitempty"`
+
 	Advice *autobalance.FlowAdvice `json:"advice,omitempty"`
 }
 
@@ -428,9 +434,10 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	// start does not read as a rate of dozens.
 	out.MergedAverage = math.Round(float64(merged(since))/math.Max(now.Sub(since).Hours(), 1)*10) / 10
 	out.ByProducers, out.ByPeople, out.ByUnknown = s.flowHistory().OpenedBy(now.Add(-time.Hour), now)
+	out.Budget = flowForgeBudget(s.deps)
 	r := autobalance.FlowReadings{
 		Now: now, StartedAt: s.startedAt, Restoring: !resp.freshness.restoredAt.IsZero(), Stale: resp.OpenCountsStaleReason != "",
-		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status),
+		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status), Budget: out.Budget,
 		MergedLastHour: out.MergedHour, Open: resp.OpenIssues + resp.OpenPRs, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
 		Stages: out.Stages, LastChange: s.flowLastCadenceChange(now), Cadences: flowCadences(cfg, status.Governor.Mode, now),
 	}
@@ -454,6 +461,33 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		out.Advice = &advice
 	}
 	return out
+}
+
+// flowForgeBudget reads the forge request budget the hive's own GitHub
+// transport recorded (hivecommons/hive#28747). The panel never calls the
+// forge, so this reads the same accounting /api/gh-rate-limits reports, not
+// the endpoint itself. nil without a GitHub client or before anything was
+// recorded: a forge that reports no budget shows nothing. An adapter on
+// another forge that reports one feeds the same line.
+func flowForgeBudget(deps *Dependencies) *autobalance.FlowBudget {
+	if deps == nil || deps.GHClient == nil {
+		return nil
+	}
+	mode, snapshot := deps.GHClient.APIBudgetMode()
+	return flowBudgetFromSnapshot(mode, snapshot)
+}
+
+// flowBudgetFromSnapshot shapes the GitHub reader's answer as the panel's
+// forge-neutral budget. A reader with nothing recorded yet has no budget to
+// report.
+func flowBudgetFromSnapshot(mode ghpkg.APIBudgetMode, snapshot ghpkg.APIBudgetSnapshot) *autobalance.FlowBudget {
+	if snapshot.Limit <= 0 && snapshot.Remaining <= 0 && snapshot.Reset.IsZero() {
+		return nil
+	}
+	return &autobalance.FlowBudget{
+		Remaining: snapshot.Remaining, Limit: snapshot.Limit, ResetAt: snapshot.Reset,
+		Critical: mode == ghpkg.APIBudgetCritical,
+	}
 }
 
 // flowStages counts the board's rows by stage: the rows the health line

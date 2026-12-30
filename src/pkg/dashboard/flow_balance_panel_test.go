@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -158,6 +159,80 @@ func TestFlowBaseRed(t *testing.T) {
 	two.Repos = append(two.Repos, FrontendRepo{Name: "console", Full: "acme/console"})
 	if flowBaseRed(cfg, two) {
 		t.Error("with no primary repository named, one of several holds the whole hive")
+	}
+}
+
+// The forge request budget (hivecommons/hive#28747): the GitHub reader feeds
+// the panel's neutral line without calling the forge, a forge that reports
+// none shows nothing, and the advice holds until the reset.
+func TestFlowControlForgeBudget(t *testing.T) {
+	s, g, now := flowPanelServer(t)
+	g.FlowBalance.Targets = config.FlowTargetsConfig{OpenItemsMax: 3}
+	resp := &StageTrackerResponse{OpenPRs: 8}
+	status := minimalPayload()
+	status.Governor.Mode = "busy"
+
+	// No GitHub client: the forge reports no budget here, so nothing shows
+	// and the advice is the board's own.
+	got := s.flowControl(resp, status, nil, now)
+	if got.Budget != nil || got.Say.About == autobalance.FlowSayBudget || got.Advice.State != autobalance.FlowSlower {
+		t.Fatalf("no client: budget %+v, sentence %+v, advice %+v", got.Budget, got.Say, got.Advice)
+	}
+
+	// Nothing recorded yet: a client that never saw a response has no budget
+	// to report either.
+	github.ResetRESTAccountingCoreForTest()
+	s.deps.GHClient = github.NewClientForTest("http://127.0.0.1:1", "myorg", []string{"repo1"}, s.deps.Logger)
+	if got := s.flowControl(resp, status, nil, now); got.Budget != nil || got.Say.About == autobalance.FlowSayBudget {
+		t.Fatalf("nothing recorded: budget %+v, sentence %+v", got.Budget, got.Say)
+	}
+
+	// A recorded core window below the critical floor: the sentence names the
+	// budget, and the advice holds until the reset the transport observed.
+	t.Cleanup(github.ResetRESTAccountingCoreForTest)
+	h := http.Header{}
+	h.Set("X-RateLimit-Limit", "5000")
+	h.Set("X-RateLimit-Remaining", "100")
+	h.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(42*time.Minute).Unix(), 10))
+	h.Set("X-RateLimit-Resource", "core")
+	github.RecordRESTRequest("hive", http.MethodGet, "/repos/myorg/repo1/pulls", http.StatusOK, h)
+	got = s.flowControl(resp, status, nil, now)
+	if got.Budget == nil || got.Budget.Remaining != 100 || got.Budget.Limit != 5000 || !got.Budget.Critical || got.Budget.ResetAt.IsZero() {
+		t.Fatalf("budget = %+v, want the recorded core window", got.Budget)
+	}
+	if got.Say.About != autobalance.FlowSayBudget || !strings.HasPrefix(got.Say.Line, "The hive has used up its requests to the forge.") {
+		t.Fatalf("sentence = %+v", got.Say)
+	}
+	if got.Advice.State != autobalance.FlowHold || got.Advice.Until == nil || !got.Advice.Until.Equal(got.Budget.ResetAt) {
+		t.Fatalf("advice = %+v, want held until the reset", got.Advice)
+	}
+
+	// The reader itself shapes the modes: what it calls normal or conserve is
+	// not used up, a reset that passed reads as available again, and a reader
+	// with nothing recorded reports no budget at all.
+	for name, c := range map[string]struct {
+		mode     github.APIBudgetMode
+		snapshot github.APIBudgetSnapshot
+		usedUp   bool
+	}{
+		"normal":       {github.APIBudgetNormal, github.APIBudgetSnapshot{Remaining: 4900, Limit: 5000, Reset: now.Add(time.Hour)}, false},
+		"conserve":     {github.APIBudgetConserve, github.APIBudgetSnapshot{Remaining: 700, Limit: 5000, Reset: now.Add(time.Hour)}, false},
+		"critical":     {github.APIBudgetCritical, github.APIBudgetSnapshot{Remaining: 100, Limit: 5000, Reset: now.Add(time.Hour)}, true},
+		"nothing left": {github.APIBudgetNormal, github.APIBudgetSnapshot{Limit: 5000, Reset: now.Add(time.Hour)}, true},
+		"reset passed": {github.APIBudgetCritical, github.APIBudgetSnapshot{Remaining: 0, Limit: 5000, Reset: now.Add(-time.Minute)}, false},
+		"not reported": {github.APIBudgetNormal, github.APIBudgetSnapshot{}, false},
+	} {
+		b := flowBudgetFromSnapshot(c.mode, c.snapshot)
+		if b == nil {
+			t.Errorf("%s: no budget shaped", name)
+			continue
+		}
+		if b.UsedUp(now) != c.usedUp {
+			t.Errorf("%s: used up = %v, want %v", name, b.UsedUp(now), c.usedUp)
+		}
+	}
+	if b := flowBudgetFromSnapshot(github.APIBudgetNormal, github.APIBudgetSnapshot{Mode: "normal"}); b != nil {
+		t.Errorf("a reader with nothing recorded shaped %+v", b)
 	}
 }
 

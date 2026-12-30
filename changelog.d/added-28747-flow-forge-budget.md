@@ -1,0 +1,1 @@
+- The Flow panel says when the hive has used up its requests to the forge ("The hive has used up its requests to the forge. It goes on at 15:42.") and holds its advice until they reset, so Auto does nothing either; Details shows what is left and when they go on again. On a forge that reports no budget, nothing shows (#28747).

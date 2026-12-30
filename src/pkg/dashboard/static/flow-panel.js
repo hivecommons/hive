@@ -30,6 +30,15 @@
     return low && high ? low + ' to ' + high : low ? 'at least ' + low : high ? 'at most ' + high : '';
   }
 
+  // Pure: the Details line about the forge request budget, what is left and
+  // when it resets; "" when the forge reports none.
+  function budgetLine(b) {
+    if (!b) return '';
+    var left = 'Forge requests: ' + num(b.remaining) + ' of ' + num(b.limit) + ' left';
+    var at = new Date(b.reset_at);
+    return isNaN(at) || at.getUTCFullYear() < 2001 ? left + '.' : left + '. They go on at ' + when(b.reset_at) + '.';
+  }
+
   // Pure: every text of the panel for one stage-tracker answer. An answer
   // without the numbers gives dashes, never zeros.
   function view(d) {
@@ -48,6 +57,7 @@
         'Opened in the last hour: ' + c.by_producers + ' by producers, ' + c.by_people + ' by people' + (c.by_unknown ? ', ' + c.by_unknown + ' not known yet' : '') + '.',
         open == null ? '' : 'Open now: ' + d.open_issues + ' issues and ' + d.open_prs + ' changes. Ready ' + num(s.ready) + ', being worked on ' + num(s.working) + ', in checks ' + num(s.ci) + ', in review ' + num(s.review) + ', merging ' + num(s.merging) + ', waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) + '.',
         'Merged: ' + c.merged_recent + ' in the last ' + c.recent_minutes + ' minutes. ' + c.merged_average + ' per hour on average ' + (c.average_since ? 'since ' + when(c.average_since) : 'over 24 hours') + '.',
+        budgetLine(c.forge_budget),
         advice && advice.limit ? 'What limits the flow: ' + advice.limit.line : '',
         advice ? advice.line + (advice.until ? ' Until ' + when(advice.until) + '.' : '') : '',
         changes ? 'How often they would run: ' + changes + '.' : '',

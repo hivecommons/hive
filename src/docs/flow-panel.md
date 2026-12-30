@@ -19,21 +19,26 @@ The panel reads the hive's own board and history, so it says the same on every [
 The sentence names one problem, the first in this list that holds.
 
 1. The base branch is failing its checks.
-2. The hive restarted less than 20 minutes ago, or is still reading the repositories.
-3. More items wait for you than the target allows.
-4. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named.
-5. There is too much open work.
-6. There is too little open work.
-7. Merges are under the target for another reason.
-8. Merges are over the target.
-9. On target. If a few items wait for you, it says how many.
+2. The hive has used up its requests to the forge. It goes on at 15:42.
+3. The hive restarted less than 20 minutes ago, or is still reading the repositories.
+4. More items wait for you than the target allows.
+5. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named.
+6. There is too much open work.
+7. There is too little open work.
+8. Merges are under the target for another reason.
+9. Merges are over the target.
+10. On target. If a few items wait for you, it says how many.
 
 The base branch counts as failing when a change in the primary repository fails only on checks that fail on the base too.
 The hive does not know that on every forge. Where it does not, the sentence never shows.
 
+The forge request budget is what the forge allows the hive to ask in the current window; on GitHub it is the API rate limit ([#28747](https://github.com/hivecommons/hive/issues/28747)).
+The sentence shows only when the budget is critical or nothing is left, and the advice holds until the time it names, so Auto does nothing either.
+A forge that reports no budget shows nothing about it.
+
 ## Details
 
-Details has what the numbers are made of, the stage that limits the flow, the full advice with how often each producer would run, and the targets.
+Details has what the numbers are made of, the stage that limits the flow, the full advice with how often each producer would run, the targets, and what is left of the forge's requests and when they go on again.
 
 An issue counts as a producer's when an account that is not a person opened it, or when a producer's turn named it.
 "Not known yet" is an issue the hive has not read in full.
@@ -79,6 +84,7 @@ The rules are one function, `AdviseFlow` in `src/pkg/autobalance/flow.go`. The f
 | The hive started less than 20 minutes ago, or has not finished reading the repositories | Wait |
 | Drain mode is on | Wait |
 | Changes in the primary repository fail only on checks that are red on the base branch too | Wait, and fix the base branch first |
+| The hive has used up its requests to the forge | Wait until they reset |
 | A cadence changed in the last hour, by anyone | Wait: the effect takes that long to show |
 | Over the open or waiting target, but lower than an hour ago | Nothing: it is coming down |
 | Over a target, and people opened more of the new issues than the producers did | Nothing: slowing the producers would not help much |
