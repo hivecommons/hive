@@ -106,9 +106,8 @@ func (s *Server) yourTurnRowsOf(items []StageTrackerItem) []yourTurnRow {
 			Number: it.Number, Title: it.Title, URL: it.URL, Author: it.Author, Labels: it.Labels, Ask: it.Simple.Why}
 		if key := recommendationKey(row.Repo, row.ID); seen[key] {
 			continue
-		} else {
-			seen[key] = true
 		}
+		seen[key] = true
 		if row.Type == adjudication.TypeChange {
 			switch ci := it.CIActivity; {
 			case ci != nil && strings.EqualFold(ci.Head, it.Head) && slices.ContainsFunc(ci.ChecksPending, func(n string) bool { return !github.IsPolicyVerdictCheck(n) }):
@@ -243,8 +242,15 @@ func (s *Server) addYourTurnItems(r *http.Request, resp *clankerRoleWorkResponse
 		}
 		resp.Items = append(resp.Items, item)
 	}
+	// The withheld array is one page capped at clankerLaneWorkMaxLimit, the
+	// same rule every other lane's listing applies, while lane_total counts
+	// every withheld row, so the lane's depth reads honestly past one page.
+	withheldTotal := len(withheld)
+	if room := clankerLaneWorkMaxLimit - len(resp.Withheld); room < withheldTotal {
+		withheld = withheld[:max(room, 0)]
+	}
 	resp.Withheld = append(resp.Withheld, withheld...)
-	resp.LaneTotal += len(withheld)
+	resp.LaneTotal += withheldTotal
 	resp.Total, resp.ActionableTotal = resp.LaneTotal, resp.LaneTotal
 }
 
