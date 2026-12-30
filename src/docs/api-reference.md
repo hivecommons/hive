@@ -24,7 +24,7 @@ History point limits, timestamp cutoffs, incremental cost reads and ETag/304 beh
 | Beads | [`api-reference/beads.md`](api-reference/beads.md) | 5 |
 | Sessions | [`api-reference/sessions.md`](api-reference/sessions.md) | 8 |
 | Customers | [`api-reference/customers.md`](api-reference/customers.md) | 13 |
-| Dashboard miscellaneous | [`api-reference/dashboard-misc.md`](api-reference/dashboard-misc.md) | 57 |
+| Dashboard miscellaneous | [`api-reference/dashboard-misc.md`](api-reference/dashboard-misc.md) | 60 |
 | Hub SaaS | [`api-reference/hub-saas.md`](api-reference/hub-saas.md) | 104 |
 | Hub server | [`api-reference/hub-server.md`](api-reference/hub-server.md) | 52 |
 
@@ -710,6 +710,9 @@ always resolved server-side from the validated token.
 | `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat: `active_contributors`, `active_contributor_names`, `active_agents`, `actionable_items`, `description`. A sent `actionable_items` (the hive's own `/api/contribute/status` value) sets the listing's `open_work` with `as_of` now; a sent `description` replaces the stored one when valid and is ignored otherwise. | `pkg/dashboard/api_contribute.go:499` |
 | `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:500` |
 | `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:501` |
+| `GET` | `/api/hive-news` | Dashboard auth/session | Hive News: today's live front page ([#28901](https://github.com/hivecommons/hive/issues/28901)), built on request from the hive's own records — the merge record on the data volume and the activity monitor's open list; no code-host call is made, so it reads the same on every forge. Marked `live`: it is published to the archive once the day ends. Stories are the plain grouped version, assembled from counts and citations only. See [Hive News](dashboard-sections/overview-and-metrics.md#hive-news) | `pkg/dashboard/hive_news.go:121` |
+| `GET` | `/api/hive-news/archive` | Dashboard auth/session | Every published Hive News edition, newest first, each with its lead headline and its counts. Editions are immutable once published (`hive-news/YYYY/MM/DD.json` on the hive's data volume); a later correction is a new story in a later edition. Days the hive missed while it was down are published when it is back, from the merge record alone, and marked `late` | `pkg/dashboard/hive_news.go:122` |
+| `GET` | `/api/hive-news/edition/{date}` | Dashboard auth/session | One day's Hive News edition exactly as it was published; today's date serves the live front page. A date with no published edition answers `404` | `pkg/dashboard/hive_news.go:123` |
 | `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2495` |
 ## Hub SaaS
 
