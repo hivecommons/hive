@@ -10,6 +10,8 @@
   "overrides": {
     "cross-spawn": "^7.1.2",
     "node-forge": "^1.6.0",
-    "@opentelemetry/core": "^2.8.0"
+    "@opentelemetry/core": "^2.8.0",
+    "simple-git": "~4.0.1",
+    "@simple-git/argv-parser": "^2.0.1"
   }
 }

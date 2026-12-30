@@ -21,9 +21,14 @@ import (
 // (metrics_stage_engine.go, metrics_admin_mcp.go, …) all live in the package
 // root, and this one follows that precedent — an intentional, review-visible
 // bump rather than a subpackage move.
+//
+// baselineServerMethods was bumped 3,249 → 3,250 for handleCompanionSpeech
+// (#28571): the companion speech-report route is the eighth handler in
+// api_meetings_companion.go, following that file's one-method-per-route
+// pattern rather than a subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3249
+	baselineServerMethods = 3250
 	baselineRootGoFiles   = 1037
 )
 

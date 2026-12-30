@@ -24,7 +24,9 @@
 
     function stageTrackerNativeAgeMs(value, nowMs) {
       const at = Date.parse(value || '');
-      if (!Number.isFinite(at) || at > nowMs) return NaN;
+      // Go's zero time (0001-01-01) is how the server says "never read"; it
+      // parses as a real, absurdly old date, so treat anything pre-epoch as unread.
+      if (!Number.isFinite(at) || at <= 0 || at > nowMs) return NaN;
       return nowMs - at;
     }
     function stageTrackerNativeAge(value, nowMs) {

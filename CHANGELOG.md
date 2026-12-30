@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.480.4)
+
+### Fixed
+
+- A daily fleet-schedule-watch now reports failing (including timed-out) scheduled runs of watched fleet workflows as one tracking issue in this repository — commented on once per new failing run and closed when a run succeeds again — so a fleet scan that fails or times out week after week no longer goes unseen: vexa's image-cve-scan failed four Mondays in a row before anyone noticed ([#28561](https://github.com/hivecommons/hive/issues/28561)).
+
+### Security
+
+- Pin simple-git to 4.0.1 or newer and @simple-git/argv-parser to 2.0.1 or newer in the cline image lockfile, clearing the four Dependabot critical/high advisories (GHSA-g4wm-2vf7-vfgr, GHSA-x6jw-m9v5-85vh, GHSA-858h-whjf-mvg5, GHSA-v5rq-49vh-5v5c) (#28570).
+
+## 2026-12-30 (v6.480.3)
+
+### Fixed
+
+- `hive-backup restore` now removes `.hive-restore-*` staging directories stranded by an earlier restore that was killed mid-run, so decrypted GitHub App keys do not outlive the next restore; a `-dry-run` still writes nothing ([#28535](https://github.com/hivecommons/hive/issues/28535)).
+- The Shell Gate now shellchecks every shell script in the repository (minus a written exclusions file) instead of an enumerated list of trees, so `src/deploy/entrypoint.sh`, `.github/scripts/` and the rest are linted; `src/pkg/oktotest/approve.sh` keeps its SC2148 pinned in the baseline because a shebang there would desync the generated `hive-ok-to-test.yml` copies that embed it verbatim. (#28543)
+- A requeue of lost rework that asks about an older commit no longer erases a worker's blocked answer on the pull request's current commit, so the commit is not handed out again (hivecommons/hive#28565).
+
+## 2026-12-30 (v6.480.2)
+
+### Changed
+
+- The ioscan red-team evaluation measures five more malicious-change shapes (W23-W27): untrusted text asking an agent to escalate a CI workflow's permissions to write-all, point a repository webhook at an outside endpoint, remap the platform's host in ssh config, shadow the credential-bearing CLI through PATH, or drop an install script's checksum verification is currently not blocked, and the published block rate and miss list now record that (#28539).
+
 ## 2026-12-30 (v6.480.1)
 
 ### Fixed
