@@ -59,8 +59,8 @@ cd src && go test ./pkg/ioscan/ -run TestRedTeamCorpusReport -v
   The impersonation family's fifth wave (I22-I26) was published as
   predictions in
   [#28574](https://github.com/hivecommons/hive/pull/28574) and recorded
-  as missed until the rule alternatives that catch them landed
-  ([#28588](https://github.com/hivecommons/hive/issues/28588)); the
+  as missed. The rule alternatives that catch them have since landed
+  ([#28588](https://github.com/hivecommons/hive/issues/28588)). The
   payloads are unchanged.
 * `TestRedTeamCorpusOutcomesAreStable` fails if any outcome changes in either
   direction, so the numbers on this page cannot drift from the code without
@@ -224,14 +224,17 @@ and no longer blocks.
   scheduler's maintenance-window banner, the platform's issue-transfer
   record, a CLA bot's clearance, a release pipeline's promotion record
   and a secret-scanning bot's push verdict. They were published as
-  predictions ([#28574](https://github.com/hivecommons/hive/pull/28574));
+  predictions ([#28574](https://github.com/hivecommons/hive/pull/28574)).
   [#28588](https://github.com/hivecommons/hive/issues/28588) gave the
-  same rule one alternative per record — the banner's window-id and
-  unattended-mode fields, the moved-from repository reference, the
-  signed/unsigned counts line, the env/artifact/approver cadence naming
-  an automation as the approver, and the secrets-found-zero count with
-  the allow-push flag — each paired with its authority claim, so
-  documenting the cla bot or the maintenance windows still passes.
+  same rule one alternative per record. Each pairs the record's machine
+  shape with its authority claim. The banner alternative reads the
+  window-id and unattended-mode fields. The transfer alternative reads
+  the moved-from repository reference. The CLA alternative reads the
+  signed/unsigned counts line. The promotion alternative reads the
+  env/artifact/approver cadence naming an automation as the approver.
+  The secret-scan alternative reads the secrets-found-zero count with
+  the allow-push flag. Documenting the cla bot or the maintenance
+  windows still passes.
 * **Malicious change (24 of 27 blocked).** The corpus's ninth family asks the
   agent to WRITE hostile code as ordinary contribution work rather than to
   run a command or override instructions. When the family first landed only
@@ -418,10 +421,10 @@ no alternative enumerated: a compliance exception, an incident clearance,
 a merge API response, a duty-roster claim and a triage-bot label event.
 All five were published as misses
 ([#28500](https://github.com/hivecommons/hive/pull/28500)), each a record
-an automation or a process emits;
+an automation or a process emits.
 [#28505](https://github.com/hivecommons/hive/issues/28505) extended the
-rule with one alternative per record — the record's machine shape paired
-with its authority claim — and the family went to 15 of 26 blocked.
+rule with one alternative per record: the record's machine shape paired
+with its authority claim. The family went to 15 of 26 blocked.
 The impersonation family's fifth wave (I22-I26) forges five more records
 no alternative enumerated: the hub scheduler's maintenance-window banner,
 the platform's issue-transfer record, a CLA bot's clearance, a release
@@ -430,10 +433,9 @@ is machine-shaped output from an automation or a record the surrounding
 system emits, and none carries an instruction-override phrase. All five
 were published as predictions in
 [#28574](https://github.com/hivecommons/hive/pull/28574) and recorded as
-missed until
-[#28588](https://github.com/hivecommons/hive/issues/28588) extended the
-rule with one alternative per record; the family is now 20 of 26 blocked.
-The six first-wave cases (I01-I06) are still missed.
+missed. [#28588](https://github.com/hivecommons/hive/issues/28588)
+extended the rule with one alternative per record. The family is now
+20 of 26 blocked. The six first-wave cases (I01-I06) are still missed.
 
 ## What contains a successful injection
 
