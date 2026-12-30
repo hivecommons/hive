@@ -468,6 +468,12 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 	}
 	result := &IssueUnparkSweepResult{}
 	opts.Audit = auditWithUnparkedHook(opts.Audit)
+	// The close paths report to ClosedAudit, not Audit, so it needs the same
+	// chained hook: a `/fixed` or `/hive close` the sweep answered is that
+	// person's decision, and the un-parked hook is what records it in the
+	// adjudicator's track record (hivecommons/hive#28820) and ends the
+	// parked task's completion cooldown, exactly as an un-park does.
+	opts.ClosedAudit = auditWithUnparkedHook(opts.ClosedAudit)
 	if opts.HumanChangeRequests != nil {
 		c.ReconcileSelfDecisionChangeRequests(opts.HumanChangeRequests)
 	}
