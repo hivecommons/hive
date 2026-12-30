@@ -53,10 +53,15 @@ import (
 // (#28867): the store-nothing half of the feedback report reuses the form's
 // builders and the diagnostics collector in feedback.go, so it follows that
 // file's Server-method pattern rather than a subpackage move.
+//
+// baselineRootGoFiles was bumped 1,038 → 1,039 for flow_your_turn.go (#28692):
+// the Your turn list reads the board's unexported row facts and the
+// adjudication ledger. Its rules are in pkg/autobalance, and it adds no Server
+// method.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3256
-	baselineRootGoFiles   = 1038
+	baselineRootGoFiles   = 1039
 )
 
 // packageShape is what the walker measures for one package directory.

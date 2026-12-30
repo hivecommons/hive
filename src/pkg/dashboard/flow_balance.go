@@ -407,6 +407,9 @@ type StageTrackerFlowControl struct {
 	AverageSince  *time.Time `json:"average_since,omitempty"`
 
 	Advice *autobalance.FlowAdvice `json:"advice,omitempty"`
+
+	// YourTurn are the rows that ask a person, longest waiting first.
+	YourTurn []autobalance.TurnRow `json:"your_turn"`
 }
 
 // flowControl reads the board and asks the rules.
@@ -418,7 +421,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	merged := func(from time.Time) int { return len(s.mergedLedger().Since(from, now)) }
 	out := &StageTrackerFlowControl{
 		Enabled: gov.FlowBalanceEnabled(), Targets: gov.FlowBalance.Targets, InForce: targets,
-		Stages:       flowStages(resp),
+		Stages: flowStages(resp), YourTurn: flowYourTurn(cfg, s.clankerLaneClaims(), resp.Items),
 		MergedRecent: merged(now.Add(-flowRecentWindow)), RecentMinutes: int(flowRecentWindow / time.Minute), MergedHour: merged(now.Add(-time.Hour)),
 	}
 	if at := gov.FlowBalance.AverageSince; at != nil && since.Equal(*at) {

@@ -33,7 +33,9 @@ test('the top level is three numbers, one sentence and one switch, with no targe
   assert.equal(count(/<p[ >]/g), 1, 'and no other text line');
   assert.equal(count(/class="flow-big"/g), 3, 'three numbers');
   assert.equal(count(/<fieldset/g), 1, 'one switch');
-  assert.ok(count(/<button/g) <= 1, 'at most one action');
+  const [state, turn] = top.split('<section');
+  assert.ok((state.match(/<button/g) || []).length <= 1, 'at most one action beside the sentence');
+  assert.equal((turn.match(/<button/g) || []).length, 2, 'Your turn: select all, approve');
   assert.equal(count(/<(form|select|textarea)|type="(number|text|checkbox)"/g), 0, 'no setting');
   assert.doesNotMatch(top, /cadence|lane|acmm|governor|bucket|github|pull request/i);
   assert.match(panel.markup(), /<details class="flow-details"><summary>/, 'Details is closed');
@@ -97,11 +99,33 @@ test('the card is made once, first in the section, and drawn from the last answe
   const window = {};
   const sync = new Function('document', 'window', 'IntersectionObserver', code + '\nreturn flowPanelSync;')(document, window, IntersectionObserver);
   sync(null); sync({ flow: { n: 1 } }); sync({ flow: { n: 2 } });
-  assert.equal(card.style.minHeight, '11rem');
+  assert.equal(card.style.minHeight, '19rem');
   assert.equal(added.length, 0, 'nothing is fetched while the section is folded or off screen');
   see([{ isIntersecting: true }]);
   assert.deepEqual(added.map(el => el.href || el.src), ['/flow-panel.css', '/flow-panel.js']);
   window.HiveFlowPanel = { update: (el, d) => drawn.push([el === card, d && d.flow.n]) };
   added[1].onload();
   assert.deepEqual(drawn, [[true, 2]]);
+});
+
+const turnRow = over => Object.assign({ key: 'acme/console/pr#8', repo: 'acme/console', id: '8', type: 'change', title: 'Fix the loop', author: 'rita', author_trusted: true,
+  why: 'It is yours to merge.', since: '2026-12-30T12:00:00Z', revision: 'abc', selectable: true,
+  recommendation: { recommendation: 'approve', reason: 'The checks pass.', revision: 'abc' } }, over);
+
+test('a Your turn row says who, why, how long and what the adjudicator thinks', () => {
+  const now = Date.parse('2026-12-30T14:30:00Z');
+  const v = panel.turnView(turnRow(), now);
+  assert.deepEqual([v.name, v.about, v.why, v.said, v.flagged], ['acme/console#8', 'rita · waiting 2 h', 'It is yours to merge.', 'Adjudicator: approve. The checks pass.', false]);
+  const w = panel.turnView(turnRow({ recommendation: undefined, selectable: false, author_trusted: false, flags: ['Workflow files', 'Author not trusted'] }), now);
+  assert.deepEqual([w.said, w.about, w.flags, w.flagged, w.selectable], ['Waiting for the adjudicator.', 'rita, not trusted · waiting 2 h', 'Workflow files · Author not trusted', true, false]);
+});
+
+test('an approval of several goes to the decision endpoint, pinned to the revision that was ticked', () => {
+  assert.deepEqual(panel.approval(turnRow(), 'abc', 'flow-1'), { url: '/api/repos/acme/console/items/8/decision',
+    body: { decision: 'approve', type: 'pr', comment: '', head: 'abc', bulk: 'flow-1' } });
+});
+
+test('Your turn says nothing before the hive sent it, and an empty list is a list', () => {
+  assert.equal(panel.view(answer()).turn, null);
+  assert.deepEqual(panel.view(answer({ your_turn: [] })).turn, []);
 });

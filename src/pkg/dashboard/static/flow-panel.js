@@ -1,6 +1,6 @@
 // The Throughput section's Flow panel (hivecommons/hive#28692). The top level
-// is three numbers, one sentence and one switch, and works with nothing set.
-// Everything else is in "Details", closed until somebody opens it.
+// is three numbers, one sentence, one switch and the Your turn list, and works
+// with nothing set. Everything else is in "Details", closed until somebody opens it.
 //
 // Served on its own and loaded by static-src/js/throughput.js when the section
 // first comes into view. It draws `flow` of GET /api/stage-tracker, the hive's
@@ -15,6 +15,9 @@
   var TARGET_MAX = 10000; // config.FlowTargetMax
   var LINE_W = 240, LINE_H = 28;
   var UNKNOWN = '–';
+  var TURN_HEIGHT = 384, TURN_MIN = 72; // px, the list scrolls inside
+  var TURN_RESULT_MS = 300000; // how long the result of an approval stays
+  var RECOMMENDS = { 'approve': 'approve', 'send-back': 'send it back', 'hold': 'hold', 'needs-owner': 'needs the owner' };
 
   function known(v) { return typeof v === 'number' && isFinite(v); }
   function num(v) { return known(v) ? String(v) : UNKNOWN; }
@@ -53,6 +56,7 @@
         changes ? 'How often they would run: ' + changes + '.' : '',
       ].filter(Boolean),
       lines: { produced: list(flow.produced_series), working: list(c.open_series), merged: list(((d && d.merged) || {}).velocity_series) },
+      turn: Array.isArray(c.your_turn) ? c.your_turn : null,
       targets: c.targets || {}, target: target, targetWords: range(target), enabled: has ? c.enabled !== false : true,
     };
   }
@@ -69,6 +73,35 @@
     return { targets: out };
   }
 
+  // Pure: how long since, in the largest unit that fits.
+  function waited(iso, now) {
+    var min = Math.floor((now - new Date(iso)) / 60000);
+    if (!isFinite(min) || min < 0) return '';
+    return 'waiting ' + (min < 60 ? min + ' min' : min < 2880 ? Math.floor(min / 60) + ' h' : Math.floor(min / 1440) + ' days');
+  }
+
+  // Pure: the texts of one Your turn row.
+  function turnView(row, now) {
+    var rec = row.recommendation;
+    return {
+      name: row.repo + '#' + row.id, title: row.title || '',
+      about: [row.author ? row.author + (row.author_trusted ? '' : ', not trusted') : '', row.since ? waited(row.since, now) : ''].filter(Boolean).join(' · '),
+      flags: (row.flags || []).join(' · '), why: row.why || '',
+      said: rec ? 'Adjudicator: ' + (RECOMMENDS[rec.recommendation] || 'needs the owner') + '. ' + (rec.reason || '') : 'Waiting for the adjudicator.',
+      selectable: !!row.selectable, flagged: !!(row.flags || []).length, revision: row.revision || '',
+    };
+  }
+
+  // Pure: what one approval of several sends. The revision is the one shown
+  // when it was ticked, and the hive refuses any other.
+  function approval(row, revision, bulk) {
+    var at = row.repo.indexOf('/');
+    return {
+      url: '/api/repos/' + encodeURIComponent(row.repo.slice(0, at)) + '/' + encodeURIComponent(row.repo.slice(at + 1)) + '/items/' + encodeURIComponent(row.id) + '/decision',
+      body: { decision: 'approve', type: 'pr', comment: '', head: revision, bulk: bulk },
+    };
+  }
+
   function number(title, name) {
     return '<div><div class="flow-name">' + title + '</div><div class="flow-big" data-flow="' + name + '"></div><div class="flow-line" data-flow-line="' + name + '"></div></div>';
   }
@@ -80,6 +113,10 @@
       + '</fieldset></div><div class="flow-numbers">'
       + number('Producing', 'produced') + number('Working', 'working') + number('Merging', 'merged')
       + '</div><p class="flow-say" role="status" data-flow="say"></p>'
+      + '<section class="flow-turn" aria-label="Your turn"><div class="flow-head"><h4 class="flow-title" data-turn-title>Your turn</h4><span>'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-turn-all title="Ticks what the adjudicator recommends and nothing flags" disabled>Select all recommended</button> '
+      + '<button type="button" class="hv-btn btn-primary btn-sm" data-turn-approve disabled>Approve</button></span></div>'
+      + '<ul class="flow-turn-list" data-turn-list tabindex="0"></ul></section>'
       + '<details class="flow-details"><summary>Details</summary><div data-flow-details></div><form class="flow-form" novalidate>'
       + field('merges_per_hour_min', 'Merges per hour, from') + field('merges_per_hour_max', 'to')
       + field('open_items_max', 'Open items, at most') + field('waiting_for_person_max', 'Waiting for a person, at most')
@@ -115,9 +152,117 @@
     setText(card.querySelector('[data-flow-note]'), st.said || (st.owner ? 'An empty box uses the default it shows.' : 'Only the owner can change this.'));
   }
 
+  function turnButtons(card) {
+    var st = card._flow, n = st.turn.filter(function (t) { return t.box.checked && !t.box.disabled; }).length;
+    var approve = card.querySelector('[data-turn-approve]'), all = card.querySelector('[data-turn-all]');
+    setText(approve, n ? 'Approve ' + n : 'Approve');
+    approve.disabled = !n || st.approving;
+    all.disabled = st.approving || !st.turn.some(function (t) { return t.view.selectable && !t.view.flagged && !t.done; });
+  }
+
+  // One row, made once. A refresh changes its texts only.
+  function turnRow(card, row) {
+    var t = { key: row.key, el: document.createElement('li'), parts: {} };
+    var part = function (tag, name, to) { var el = document.createElement(tag); el.className = 'flow-turn-' + name; t.parts[name] = el; to.appendChild(el); return el; };
+    t.box = document.createElement('input');
+    t.box.type = 'checkbox';
+    t.box.addEventListener('change', function () { t.ticked = t.box.checked ? t.view.revision : ''; turnButtons(card); });
+    t.el.appendChild(t.box);
+    var text = document.createElement('div');
+    text.className = 'flow-turn-text';
+    t.el.appendChild(text);
+    var link = part('a', 'link', text);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    ['about', 'flags', 'why', 'said', 'result'].forEach(function (name) { part('div', name, text); });
+    t.parts.result.setAttribute('role', 'status');
+    t.decide = document.createElement('button');
+    t.decide.type = 'button';
+    t.decide.className = 'hv-btn btn-secondary btn-sm';
+    t.decide.textContent = 'Decide';
+    t.decide.title = 'Go to this row in the activity monitor, where every choice is';
+    t.decide.addEventListener('click', function () {
+      var monitor = document.getElementById('activity-monitor-panel');
+      var found = monitor && typeof root.stageTrackerScrollToRow === 'function' && root.stageTrackerScrollToRow(monitor, t.key);
+      if (!found && link.href) root.open(link.href, '_blank', 'noopener');
+    });
+    t.el.appendChild(t.decide);
+    return t;
+  }
+
+  function drawTurn(card, rows) {
+    var st = card._flow, now = Date.now(), list = card.querySelector('[data-turn-list]'), seen = {};
+    rows.forEach(function (row) {
+      seen[row.key] = true;
+      var t = st.turn.find(function (x) { return x.key === row.key; });
+      if (!t) {
+        // At the end, so nothing above it moves.
+        t = turnRow(card, row);
+        st.turn.push(t);
+        list.appendChild(t.el);
+      }
+      var v = turnView(row, now), p = t.parts;
+      t.row = row;
+      t.view = v;
+      setText(p.link, v.name + '  ' + v.title);
+      if (/^https?:\/\//.test(row.url || '')) p.link.href = row.url; else p.link.removeAttribute('href');
+      ['about', 'flags', 'why', 'said'].forEach(function (name) { setText(p[name], v[name]); });
+      t.box.setAttribute('aria-label', 'Approve ' + v.name);
+      if (t.done && t.done.revision !== v.revision) t.done = null;
+      if (t.ticked && (t.ticked !== v.revision || !v.selectable)) {
+        setText(p.result, t.ticked !== v.revision ? 'Not selected any more: there are new commits.' : 'Not selected any more: the recommendation changed.');
+        t.ticked = '';
+      }
+      t.box.checked = !!t.ticked;
+      t.box.disabled = !v.selectable || !!t.done || !!st.approving;
+      t.box.style.visibility = v.selectable ? '' : 'hidden';
+    });
+    st.turn = st.turn.filter(function (t) {
+      // An approved row leaves the board at once. Its result stays a while.
+      if (seen[t.key] || t.done && now - t.done.at < TURN_RESULT_MS) return true;
+      if (t.el.contains(document.activeElement)) list.focus({ preventScroll: true });
+      t.el.remove();
+      return false;
+    });
+    setText(card.querySelector('[data-turn-title]'), 'Your turn (' + rows.length + ')');
+    if (!st.turnHeight) {
+      // Set once: rows that come and go scroll in here and move nothing below.
+      st.turnHeight = Math.max(TURN_MIN, Math.min(list.scrollHeight, TURN_HEIGHT));
+      list.style.height = st.turnHeight + 'px';
+    }
+    turnButtons(card);
+  }
+
+  // One after another, each with its own answer. One refusal stops nothing.
+  function approveTicked(card) {
+    var st = card._flow, bulk = 'flow-' + Date.now().toString(36);
+    var todo = st.turn.filter(function (t) { return t.ticked && !t.box.disabled; });
+    if (st.approving || !todo.length) return;
+    st.approving = true;
+    todo.forEach(function (t) { t.box.disabled = true; setText(t.parts.result, 'Waiting…'); });
+    turnButtons(card);
+    todo.reduce(function (before, t) {
+      return before.then(function () {
+        var revision = t.ticked, req = approval(t.row, revision, bulk);
+        setText(t.parts.result, 'Approving…');
+        return fetch(req.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body) }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (answer) {
+            if (!r.ok) throw new Error(answer.error || 'Not approved: the hive answered ' + r.status + '.');
+            t.done = { at: Date.now(), revision: revision };
+            setText(t.parts.result, (answer.result && answer.result.outcome) || 'Approved.');
+          });
+        }).catch(function (err) { setText(t.parts.result, err.message); }).then(function () { t.ticked = ''; t.box.checked = false; });
+      });
+    }, Promise.resolve()).then(function () {
+      st.approving = false;
+      st.turn.forEach(function (t) { t.box.disabled = !t.view.selectable || !!t.done; });
+      turnButtons(card);
+    });
+  }
+
   function build(card) {
     card.innerHTML = markup();
-    card._flow = { lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null };
+    card._flow = { turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null };
     var form = card.querySelector('form');
     form.addEventListener('input', function () { card._flow.dirty = true; });
     form.addEventListener('submit', function (e) {
@@ -133,6 +278,15 @@
         var on = el.value === 'advise';
         send(card, { enabled: on }, function () { card._flow.enabled = on; });
       });
+    });
+    card.querySelector('[data-turn-approve]').addEventListener('click', function () { approveTicked(card); });
+    card.querySelector('[data-turn-all]').addEventListener('click', function () {
+      card._flow.turn.forEach(function (t) {
+        if (!t.view.selectable || t.view.flagged || t.box.disabled) return;
+        t.box.checked = true;
+        t.ticked = t.view.revision;
+      });
+      turnButtons(card);
     });
     card.querySelector('[data-flow-since]').addEventListener('click', function () {
       // The hive refuses a start in its own future, and the clocks may differ.
@@ -162,7 +316,9 @@
       v.details.forEach(function (line) { var p = document.createElement('p'); p.textContent = line; details.appendChild(p); });
     }
     st.owner = root._hiveRole === 'owner';
-    card.querySelectorAll('input, button').forEach(function (el) { el.disabled = !st.owner; });
+    // Who may approve is the decision endpoint's to say, not only the owner.
+    card.querySelectorAll('.flow-switch input, .flow-form input, .flow-form button').forEach(function (el) { el.disabled = !st.owner; });
+    if (v.turn) drawTurn(card, v.turn);
     // The boxes follow the hive until somebody types in them. An answer built
     // before a save still has the old targets, so the saved ones stand until
     // an answer agrees.
@@ -185,7 +341,7 @@
     note(card);
   }
 
-  var api = { view: view, targetsOf: targetsOf, update: update, markup: markup };
+  var api = { turnView: turnView, approval: approval, view: view, targetsOf: targetsOf, update: update, markup: markup };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

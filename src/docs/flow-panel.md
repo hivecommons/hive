@@ -8,7 +8,8 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 
 - **Three numbers**, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Working** (open issues and changes) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
 - **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review."
-- **One switch**: **Off** says how things are and suggests nothing. **Advise** also suggests what to change.
+- **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
+- **Your turn**: what waits for you, with what the adjudicator recommends.
 - **Details**, closed until you open it.
 
 A "change" is a pull request or a merge request.
@@ -30,6 +31,25 @@ The sentence names one problem, the first in this list that holds.
 
 The base branch counts as failing when a change in the primary repository fails only on checks that fail on the base too.
 The hive does not know that on every forge. Where it does not, the sentence never shows.
+
+## Your turn
+
+The list has the rows the activity monitor marks as needing a decision, longest waiting first.
+Each says who opened it, why it asks, how long it has waited, and what the [adjudicator](clanker-hive-agent-roles.md) recommends for its current version.
+
+- A row the adjudicator recommends approving has a checkbox. **Select all recommended** ticks those that carry no flag. **Approve** approves what is ticked, one after another, and each row shows its own result.
+- A flag names something to look at first: a security finding, workflow files, protected files, `ADOPTERS`, a red-team change, or an author who is not trusted. You can tick such a row yourself. Nothing ticks it for you.
+- **Decide** goes to the row in the activity monitor, where every other choice is. Its buttons work as before.
+- An approval counts only for the version the adjudicator judged. After a new commit the tick goes and the hive refuses the approval.
+- The adjudicator only recommends. Nothing is approved without your click, and what an approval leads to is the same as in the activity monitor.
+
+**Today the adjudicator does not recommend approvals**, so no row has a checkbox yet ([#28737](https://github.com/hivecommons/hive/issues/28737)).
+It rules only on the hive's own pull requests that got stuck. Where it recommends closing one, or hands it to a person, the row says "needs the owner".
+Other rows say "Waiting for the adjudicator".
+
+The hive checks every approval of several itself: the item must be recommended for that version, whatever the page sent.
+A review that asks for changes, an unfinished review, checks that have not passed, or an AI credit line in a commit turn "approve" into "needs the owner".
+Each approval is in the audit log with who, the item, its head, the name of the press that covered it, and the adjudicator's reason.
 
 ## Details
 
