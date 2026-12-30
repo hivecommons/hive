@@ -1,1 +1,0 @@
-- refactor: move merge-eligibility authorizers into pkg/github/automerge (#28390)
