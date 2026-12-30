@@ -792,6 +792,15 @@ type Manager struct {
 	// An atomic read is lock-free and safe from any lock context.
 	isGatewayBackend       atomic.Pointer[func(backend string) bool]
 	inferenceContextWindow atomic.Pointer[func(agentName string) (window int, model string)] // see SetInferenceContextWindowLookup
+	// inferenceEndpointChecker is the hive-side predicate behind
+	// SetInferenceEndpointChecker: it reports, as an error carrying the
+	// operator's remedy, why the route-install decision tree cannot resolve
+	// an upstream endpoint for an inference backend, or nil when it can. The
+	// launch path refuses to launch on a backend it cannot resolve, so the
+	// CLI is never pointed at the translator with no route behind it
+	// (hivecommons/hive#28487). Atomic for the same reason as
+	// isGatewayBackend: read from the lock-holding launch path.
+	inferenceEndpointChecker atomic.Pointer[func(backend string) error]
 
 	// persistPauseCallback, when set, persists an agent's paused state to
 	// the on-disk config so it survives restarts. Nil in tests / bare setups.
