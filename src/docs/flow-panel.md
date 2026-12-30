@@ -45,7 +45,6 @@ An item came in when it was not on the board before, and left when it is gone, s
 An item that comes and goes between two readings is not counted.
 An hour nobody recorded stays empty, and until there are two hours in a row it says "Not enough history yet". Nothing is filled in afterwards.
 
-
 Details has what the numbers are made of, the stage that limits the flow, the full advice with how often each producer would run, and the targets.
 
 One line counts what is not moving, by reason, such as:
