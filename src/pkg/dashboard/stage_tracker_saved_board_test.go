@@ -40,9 +40,13 @@ func newSavedBoardFixture(t *testing.T) savedBoardFixture {
 func (fx savedBoardFixture) server(t *testing.T) *Server {
 	t.Helper()
 	s := newTestServer()
-	// No write may land in the directory while the test removes it.
+	// No write may land in the directory while the test removes it, and no
+	// build may run into the next test: it reads package-level paths that
+	// other tests redirect (hivecommons/hive#28592).
 	t.Cleanup(func() {
 		s.EnableStageTrackerSavedBoard("")
+		s.savedBoard.buildMu.Lock()
+		defer s.savedBoard.buildMu.Unlock()
 		s.savedBoard.writeMu.Lock()
 		defer s.savedBoard.writeMu.Unlock()
 	})
@@ -421,6 +425,42 @@ func TestSavedBoardFile(t *testing.T) {
 		return ok && r.Item.Simple.NeedsDecision
 	}) {
 		t.Fatalf("%d rows kept, want the one that asks among them", len(rows))
+	}
+}
+
+// TestSavedBoardBuildStopsWithTheFile: the build armed by a status publish runs
+// while the file is wanted, and not once it was turned off in the meantime. A
+// build that ran anyway raced whichever test came next (hivecommons/hive#28592).
+func TestSavedBoardBuildStopsWithTheFile(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		off  bool
+		want int
+	}{{"file on", false, 1}, {"file turned off after arming", true, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newSavedBoardFixture(t)
+			s := fx.server(t)
+			builds := 0
+			s.stageTrackerBuildFn = func(*StatusPayload, *stagelabels.Store, time.Time) StageTrackerResponse {
+				builds++
+				return StageTrackerResponse{}
+			}
+			s.UpdateStatus(fx.status(fx.now, time.Time{}))
+			s.savedBoard.mu.Lock()
+			armed := s.savedBoard.building
+			s.savedBoard.mu.Unlock()
+			if !armed {
+				t.Fatal("the publish armed no build")
+			}
+			if tc.off {
+				s.EnableStageTrackerSavedBoard("")
+			}
+			// The timer's own callback, without waiting for the interval.
+			s.buildStageTrackerBoard()
+			if builds != tc.want {
+				t.Fatalf("builds = %d, want %d", builds, tc.want)
+			}
+		})
 	}
 }
 
