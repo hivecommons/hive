@@ -18,12 +18,16 @@ const ChangesFirstReason = "a reviewer asked for changes, so the question for a 
 // (BlocksSelfMerge).
 //
 // It leaves alone a head somebody rejected, and one whose fix cycle is spent:
-// the hive has no further fix to ask for, so the person is asked.
+// the hive has no further fix to ask for, so the person is asked. So does a
+// question the operator escalated (SelfAuthoredDecisionPolicy=escalate,
+// Aggregate.DecisionEscalated) or the reviewer marked high risk
+// (Aggregate.DecisionRiskHigh): those are a person's by an explicit ruling,
+// ahead of any change a sibling perspective wants.
 //
 // AggregateReports ends with it and Normalize starts with it, so a verdict
 // recorded before the rule existed reads the same as a fresh one.
 func changesFirst(a Aggregate) Aggregate {
-	if a.Verdict != VerdictRequiresHuman || FixCycleCapReached(a) {
+	if a.Verdict != VerdictRequiresHuman || FixCycleCapReached(a) || a.DecisionEscalated || a.DecisionRiskHigh {
 		return a
 	}
 	asked := false

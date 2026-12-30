@@ -103,12 +103,15 @@ func blocksOnHead(current *review.Aggregate) bool {
 
 // carriedVerdictHold is review.LatestVerdictHold over the PR's verdicts: the
 // hold the self-merge sweep enforces, so the board shows what blocks a merge.
-// It also returns the head the holding verdict was recorded on.
+// It also returns the head the holding verdict was recorded on. Each verdict
+// is normalized before it is judged (hivecommons/hive#28794), so a verdict
+// recorded before the changes-first rule carries the same hold — or, with a
+// question waiting behind its change request, no hold at all — as a fresh one.
 func carriedVerdictHold(items []review.Aggregate, pr ghpkg.ReviewQueueEntry) (ReviewHold, string, bool) {
 	var mine []review.Aggregate
 	for _, a := range items {
 		if samePR(a.Repo, a.Number, pr) {
-			mine = append(mine, a)
+			mine = append(mine, a.Normalize())
 		}
 	}
 	h, ok := review.LatestVerdictHold(mine)

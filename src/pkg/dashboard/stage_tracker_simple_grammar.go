@@ -151,8 +151,9 @@ func stageTrackerReviewVocabulary(it StageTrackerItem, review StageTrackerActivi
 // requested" (the verdict asks a person and another perspective wants changes
 // too), "Review · fix pushed" (a person's change request stands and the
 // author has pushed since), "Review" with the security icon, counted or not
-// (a security sign-off owed before the review has passed; nothing is counted
-// yet on a flagged draft, hivecommons/hive#27866), and "PR in progress ·
+// (a security sign-off once the review has passed on the head, or on a hive
+// with no reviewer once nothing else is owed; while nothing is counted yet
+// the row reads bare, hivecommons/hive#28794), and "PR in progress ·
 // stuck: needs you". The
 // one ask ahead of all of them, "CI · held", is set after this
 // (stageTrackerApplyHeldCI). Every other ask the signals produce (a red or conflicting head no
@@ -197,11 +198,12 @@ func stageTrackerAskOnlyWhereAllowed(it StageTrackerItem, out *StageTrackerSimpl
 		return
 	}
 	if it.Kind == "pr" && stageTrackerSentinelHeld(it) && it.workerFinding == "" && !slices.Contains(simpleUnmergeableFacts, out.Fact) {
-		// A security flag is the owner's to sign off before the head is ready.
-		// "PR in progress" would say that work is under way and nobody waits
-		// for him (hivecommons/hive#27866): it asks in Review, with the
-		// security icon, and offers no merge. A red or conflicting head stays
-		// where its fix is.
+		// A security flag is the owner's to sign off once the review has
+		// passed on the head, or where no review is coming. "PR in progress"
+		// would say that work is under way and nobody waits
+		// for him (hivecommons/hive#27866, re-timed by hivecommons/hive#28794):
+		// it asks in Review, with the security icon, and offers no merge. A
+		// red or conflicting head stays where its fix is.
 		out.Stage, out.Fact, out.Security, out.Approve = simpleStageReview, "", true, ""
 		return
 	}

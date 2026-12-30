@@ -54,20 +54,24 @@ func TestDerive_CarriedVerdictHold(t *testing.T) {
 
 // A question that waits behind a change request asks nobody on that head, nor
 // on the head pushed to answer it until that head has a verdict of its own.
+// The verdicts are stored as they were recorded before the rule — a raw
+// requires_human with the sibling's change request in its perspectives — so
+// the read is what normalizes them (HeadVerdict, carriedVerdictHold), the
+// same way the dispatcher and the stage tracker normalize theirs.
 func TestDerive_WaitingQuestionAsksNobody(t *testing.T) {
 	waiting := agg(review.VerdictRequiresHuman, "head", t0)
 	waiting.RequiresHuman, waiting.Reasons = true, []string{"security requires human: confirm the credential"}
 	waiting.Perspectives = map[review.Perspective]review.Verdict{"security": review.VerdictRequiresHuman, "correctness": review.VerdictChangesRequested}
 	dispatch := review.DispatchState{Human: []review.HumanReviewHold{{Repo: testRepo, Number: 7, HeadSHA: "head", Reason: waiting.Reasons[0]}}}
-	if got := ReviewHolds(Inputs{PR: basePR(), Verdicts: []review.Aggregate{waiting.Normalize()}, Dispatch: dispatch}); len(got) != 0 {
+	if got := ReviewHolds(Inputs{PR: basePR(), Verdicts: []review.Aggregate{waiting}, Dispatch: dispatch}); len(got) != 0 {
 		t.Fatalf("holds on the head that owes changes = %+v, want none", got)
 	}
 	waiting.HeadSHA = "old"
-	if got := ReviewHolds(Inputs{PR: basePR(), Verdicts: []review.Aggregate{waiting.Normalize()}}); len(got) != 0 {
+	if got := ReviewHolds(Inputs{PR: basePR(), Verdicts: []review.Aggregate{waiting}}); len(got) != 0 {
 		t.Fatalf("holds on the pushed head before its review = %+v, want none", got)
 	}
 	again := reviewedAgg(review.VerdictRequiresHuman, "head", 1)
-	if got := ReviewHolds(Inputs{PR: basePR(), Verdicts: []review.Aggregate{waiting.Normalize(), again}}); len(got) != 1 || got[0].Kind != ReviewHoldRequiresHuman {
+	if got := ReviewHolds(Inputs{PR: basePR(), Verdicts: []review.Aggregate{waiting, again}}); len(got) != 1 || got[0].Kind != ReviewHoldRequiresHuman {
 		t.Fatalf("holds once the new head's review asks = %+v, want the question", got)
 	}
 }

@@ -146,9 +146,19 @@ func TestSelfAuthoredOperatorSensitivePathAskStaysAPersonsDecision(t *testing.T)
 }
 
 // The escalate policy already keeps every question; the new rule adds
-// nothing there, including no finding text in the 085 comment.
+// nothing there, including no finding text in the 085 comment. That holds
+// with a sibling change request standing too: the operator's standing rule
+// outranks the changes-first reading (Aggregate.DecisionEscalated), on the
+// fresh verdict and on the stored one Normalize reads.
 func TestSelfAuthoredWorkflowAskUnderEscalatePolicyUnchanged(t *testing.T) {
-	got := AggregateReports(bonedigger106Reports(".github/workflows/pr-validate.yml")[:1], AggregateOptions{SelfAuthoredDecisionPolicy: "escalate"})
+	got := AggregateReports(bonedigger106Reports(".github/workflows/pr-validate.yml"), AggregateOptions{SelfAuthoredDecisionPolicy: "escalate"})
+	if got.Verdict != VerdictRequiresHuman || !got.DecisionRequested || !got.DecisionEscalated || got.PersonQuestionWaits {
+		t.Fatalf("aggregate = %+v, want the escalate hold ahead of the sibling's change request", got)
+	}
+	if n := got.Normalize(); n.Verdict != VerdictRequiresHuman || !n.DecisionRequested || n.PersonQuestionWaits {
+		t.Fatalf("Normalize = %+v, want the escalate hold kept on re-read", n)
+	}
+	got = AggregateReports(bonedigger106Reports(".github/workflows/pr-validate.yml")[:1], AggregateOptions{SelfAuthoredDecisionPolicy: "escalate"})
 	if got.Verdict != VerdictRequiresHuman || !got.DecisionRequested {
 		t.Fatalf("aggregate = %+v, want the escalate hold", got)
 	}

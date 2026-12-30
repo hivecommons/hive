@@ -34,6 +34,31 @@ func TestChangesFirstLeavesASecurityQuestionAloneAsk(t *testing.T) {
 	}
 }
 
+// An operator's escalate rule and a reviewer's explicit high-risk marker are
+// a person's ruling on the question: a sibling change request waits behind
+// them instead of going ahead, on a stored verdict as on a fresh one
+// (hivecommons/hive#28794).
+func TestChangesFirstLeavesAnEscalatedQuestionAhead(t *testing.T) {
+	ruling := func(mark func(*Aggregate)) Aggregate {
+		a := Aggregate{
+			Repo: "o/r", Number: 7, HeadSHA: "abc", HiveAuthoredKnown: true,
+			Verdict: VerdictRequiresHuman, RequiresHuman: true,
+			DecisionRequested: true, DecisionQuestion: "Is the new credential acceptable?", DecisionFinding: "security review withheld approval",
+			Perspectives: map[Perspective]Verdict{PerspectiveSecurity: VerdictRequiresHuman, PerspectiveCorrectness: VerdictChangesRequested},
+		}
+		mark(&a)
+		return a.Normalize()
+	}
+	escalated := ruling(func(a *Aggregate) { a.DecisionEscalated = true })
+	if escalated.Verdict != VerdictRequiresHuman || !escalated.RequiresHuman || !escalated.DecisionRequested || escalated.PersonQuestionWaits {
+		t.Fatalf("escalate = %+v, want the question kept a person's ahead of the change", escalated)
+	}
+	highRisk := ruling(func(a *Aggregate) { a.DecisionRiskHigh = true })
+	if highRisk.Verdict != VerdictRequiresHuman || highRisk.PersonQuestionWaits {
+		t.Fatalf("high-risk marker = %+v, want the question kept a person's", highRisk)
+	}
+}
+
 // A verdict recorded before the rule reads the same as a fresh one, for a
 // security finding and for a question put to the owner, and reading it twice
 // changes nothing more.
