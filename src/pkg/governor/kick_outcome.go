@@ -5,7 +5,7 @@ package governor
 // RecordKick fires when a kick is DISPATCHED. It is the right moment to stamp
 // LastKick — the cadence must not re-kick an agent mid-turn — but it says
 // nothing about what the turn produced. The agent manager classifies how each
-// kicked turn ended once the CLI is back at its prompt (pkg/agent/kick_outcome.go)
+// kicked turn ended once the CLI is back at its prompt (crux/agent/kick_outcome.go)
 // and hands the verdict here. This file is what the governor DOES with it:
 //
 //   - a clarifying question ("What should I focus on?") is a defect: the kick

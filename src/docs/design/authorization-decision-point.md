@@ -110,8 +110,10 @@ The inputs the mode gates read:
   missing, unreadable or unparseable file, or an unidentified agent, is
   `ModeAdvisory`: fail closed on that input. The four modes are
   `src/crux/agentmode/agentmode.go:13-20`.
-- **Capabilities** come from `/tmp/.hive-caps-<agent>`. A missing file means
-  none (`src/crux/proxy/github_proxy.go:30-36`). Today only `converse` exists
+- **Capabilities** come from `/tmp/.hive-caps-<agent>`, the path
+  `agent.CapsFilePath` builds (`src/crux/agent/agent_state_paths.go:25-29`)
+  and `readAgentCaps` reads (`src/crux/proxy/github_proxy_identity.go:153-166`).
+  A missing file means none. Today only `converse` exists
   (`src/crux/agent/capabilities.go:68-70`).
 - **Per-repo autonomy** can swap the mode for one repository
   (`autonomyModeForRepo`, `src/crux/proxy/autonomy_levels.go:23-34`). For
