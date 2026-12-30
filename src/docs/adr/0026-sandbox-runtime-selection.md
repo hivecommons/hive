@@ -351,6 +351,40 @@ It is **opt-in per agent and off by default**; phase 2 stays the fallback.
 Configuration and the operator runbook are in
 [deploy/substrate.md](../../deploy/substrate.md#phase-3-the-broker-opt-in-per-agent).
 
+### Amendment (2026-12-30, #26155): Substrate v1.1.0
+
+Substrate v1.1.0 (2026-12-15) was read against this record; four points move,
+none of them a decision reversal ([#26155](https://github.com/hivecommons/hive/issues/26155)):
+
+- **Broker host trust.** A default v1.1 install still re-originates the
+  upstream TLS leg trusting only the public WebPKI roots, so the phase-3
+  broker host keeps needing a publicly trusted certificate. v1.1 adds a
+  gateway-wide custom upstream CA bundle
+  (`ate-setup --egress-upstream-ca-bundle-configmap`, substrate#4297) that
+  **replaces** the public roots; with it, a cluster-internal CA certificate on
+  the broker host works. The default stays public trust because it needs no
+  gateway reconfiguration; operators who prefer an internal CA now can.
+- **Worker NetworkPolicy.** Each WorkerPool's NetworkPolicy now allows worker
+  egress only to `atenet-egress` (TCP 443 and 8443) and DNS (port 53)
+  (substrate#4364). This matches what phase 2 already assumed — actor egress
+  is brokered by `atenet` under an `EgressPolicy` — so hive needs no change;
+  only clusters giving workers other direct egress (custom gateways, OTLP)
+  must add a policy first.
+- **`require_gateway_svid` stays off.** v1.1's egress gateway can present a
+  client certificate on `https` rules (substrate#4324, preview gate), but it
+  is the **actor's** certificate — minted per actor UID and bound to the actor
+  JWT on the same rule — not the gateway's own pod SVID. `CheckGatewaySVID`
+  requires the atenet-egress SVID, so on v1.1 as on v1.0 it would refuse
+  every request. Whether the broker should grow a complementary check that
+  accepts the actor's certificate is recorded on #26155; nothing is turned on
+  here.
+- **The generated client (`crux/sandbox/substrateapi`) needs no update for
+  v1.1.** The Control API changes are additive to, or outside, the trimmed
+  wire-compatible subset (the rename `execution_uid` → `activation_uid` and
+  the new `actor_activation_uid` touch fields hive does not carry; no RPC
+  hive calls changed shape), so the v1.0.0-pinned protos remain
+  wire-compatible with a v1.1 `ate-api-server`.
+
 ### Cluster prerequisites and which hive clusters qualify
 
 Substrate's real requirement is **not** a kernel floor: the gVisor class runs
