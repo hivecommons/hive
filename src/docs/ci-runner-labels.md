@@ -151,8 +151,8 @@ gh-free Docker, coverage, license and shell-test lanes can use the same
 fork-safe fleet expression as the rest of CI. This includes `docker.yml`'s
 `gate`, amd64 image build legs, arm64 image build legs via QEMU, and manifest
 `merge*` jobs, the remaining `v2-ci.yml` Docker smoke job,
-`coverage-hourly.yml`, `dco-post-merge.yml`, `fossa.yml`,
-`pr-auto-update-test.yml` and `notice-autofix.yml`.
+`coverage-hourly.yml`, `dco-post-merge.yml`, `fossa.yml` and
+`notice-autofix.yml`.
 
 A few jobs are still pinned to `ubuntu-latest` on purpose:
 
