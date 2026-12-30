@@ -103,6 +103,10 @@
     {
       "name": "Customers",
       "description": "A profile per person: identities, tags, goals and satisfaction"
+    },
+    {
+      "name": "Hive News",
+      "description": "The daily newspaper of what happened across the projects the hive looks after"
     }
   ],
   "paths": {
@@ -8110,6 +8114,142 @@
                       "beadsWorkers",
                       "beadsSupervisor"
                     ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/hive-news/editions": {
+      "get": {
+        "tags": [
+          "Hive News"
+        ],
+        "summary": "Hive News editions: today's front page and the archive list",
+        "description": "Owner or merger role (editions can name private repositories, so like the portfolio search they never answer a read-only session). Today's page is built on demand from the merged ledger and never archived; the archive lists every published daily edition, newest first, one JSON file per day under hive-news/ on the data volume. Published editions never change.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "today": {
+                      "nullable": true,
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/HiveNewsEdition"
+                        }
+                      ],
+                      "description": "Today's front page, built on demand and marked on_demand; null when it cannot be built."
+                    },
+                    "editions": {
+                      "type": "array",
+                      "description": "Published editions, newest first.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "date": {
+                            "type": "string",
+                            "description": "UTC day the edition covers, YYYY-MM-DD."
+                          },
+                          "generated_from": {
+                            "type": "integer",
+                            "description": "Items the edition was generated from."
+                          },
+                          "story_count": {
+                            "type": "integer",
+                            "description": "Stories in the edition."
+                          },
+                          "headline": {
+                            "type": "string",
+                            "description": "The lead story's headline."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/hive-news/editions/{date}": {
+      "get": {
+        "tags": [
+          "Hive News"
+        ],
+        "summary": "One Hive News edition",
+        "description": "Owner or merger role. The published edition exactly as it was published. 404 when no edition was published for that date.",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "UTC day the edition covers, YYYY-MM-DD."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The published edition, exactly as it was published.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HiveNewsEdition"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No edition for that date."
+          }
+        }
+      }
+    },
+    "/api/hive-news/search": {
+      "get": {
+        "tags": [
+          "Hive News"
+        ],
+        "summary": "Search every Hive News edition",
+        "description": "Owner or merger role. Stories from every archived edition that match every query term (headline, summary, item title, repo, author or number; '#42' and '42' both match item 42). Each result names its edition and story, so it opens the story in its edition. Today's on-demand page is not searched: it is still changing, and the same input must always give the same results. At most 50 results.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Query text; a query with no usable terms matches nothing."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string",
+                      "description": "The trimmed query string."
+                    },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/HiveNewsSearchResult"
+                      }
+                    }
                   }
                 }
               }
@@ -67706,6 +67846,182 @@
       }
     },
     "schemas": {
+      "HiveNewsEdition": {
+        "type": "object",
+        "description": "One day's Hive News newspaper (hivecommons/hive#28901). A published edition is immutable.",
+        "properties": {
+          "version": {
+            "type": "integer"
+          },
+          "date": {
+            "type": "string",
+            "description": "UTC day the edition covers, YYYY-MM-DD; the window is [window_start, window_end) in UTC."
+          },
+          "window_start": {
+            "type": "string",
+            "description": "RFC 3339; inclusive."
+          },
+          "window_end": {
+            "type": "string",
+            "description": "RFC 3339; exclusive."
+          },
+          "generated_at": {
+            "type": "string",
+            "description": "RFC 3339; every rendered page says 'Generated from N items at <time>'."
+          },
+          "generated_from": {
+            "type": "integer",
+            "description": "Input items the edition was generated from."
+          },
+          "on_demand": {
+            "type": "boolean",
+            "description": "True for a reader-picked window edition; on-demand editions are never archived."
+          },
+          "sources": {
+            "type": "array",
+            "description": "Every repository the edition drew on and which of them are private.",
+            "items": {
+              "$ref": "#/components/schemas/HiveNewsSource"
+            }
+          },
+          "stories": {
+            "type": "array",
+            "description": "Every story of the edition in render order; each input item is in exactly one story.",
+            "items": {
+              "$ref": "#/components/schemas/HiveNewsStory"
+            }
+          },
+          "sections": {
+            "type": "array",
+            "description": "Theme and repository sections placing stories on the page.",
+            "items": {
+              "$ref": "#/components/schemas/HiveNewsSection"
+            }
+          }
+        }
+      },
+      "HiveNewsSource": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "owner/name."
+          },
+          "private": {
+            "type": "boolean",
+            "description": "True when the repository is not in the hive's public set, so its text must never leave the hive."
+          }
+        }
+      },
+      "HiveNewsStory": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable anchor inside the edition (story-1, story-2, ...), so a search result opens the story in its edition."
+          },
+          "headline": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "why_it_matters": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HiveNewsItem"
+            }
+          }
+        }
+      },
+      "HiveNewsItem": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "merged, open_pr or issue."
+          },
+          "number": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "The URL the hive's own records carried; empty when unknown, never hand-built."
+          },
+          "at": {
+            "type": "string",
+            "description": "RFC 3339."
+          },
+          "author": {
+            "type": "string"
+          },
+          "author_kind": {
+            "type": "string",
+            "description": "agent, bot or human; empty when unknown."
+          },
+          "issue": {
+            "type": "integer"
+          }
+        }
+      },
+      "HiveNewsSection": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "theme or repository."
+          },
+          "title": {
+            "type": "string"
+          },
+          "story_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "HiveNewsSearchResult": {
+        "type": "object",
+        "description": "One story that matched a Hive News search (hivecommons/hive#28899).",
+        "properties": {
+          "edition_date": {
+            "type": "string",
+            "description": "The edition the story lives in, YYYY-MM-DD."
+          },
+          "story_id": {
+            "type": "string",
+            "description": "The story's anchor in its edition."
+          },
+          "headline": {
+            "type": "string"
+          },
+          "snippet": {
+            "type": "string",
+            "description": "The story's summary."
+          },
+          "matched_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "repo#number of the items whose own text matched."
+          }
+        }
+      },
       "ReviewCapacity": {
         "type": "object",
         "description": "Reviewer headroom and throttle state (hivecommons/hive#24895). Aggregates only: no provider account, token or per-user data.",

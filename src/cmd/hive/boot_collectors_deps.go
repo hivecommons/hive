@@ -40,7 +40,9 @@ type bootCollectorsDeps struct {
 	lookupTokenLogin       func(token, apiURL string) (string, error)
 	startContributeMetrics func(ctx context.Context, srv *dashboard.Server)
 	startCompliancePosture func(ctx context.Context, srv *dashboard.Server)
-	readLastActionable     func() ([]byte, error)
+	// startHiveNews runs the Hive News daily edition publisher (#28901).
+	startHiveNews      func(ctx context.Context, srv *dashboard.Server)
+	readLastActionable func() ([]byte, error)
 	// savedBoardPath is where the activity monitor is saved for the next
 	// process. Empty (as in tests) saves and shows nothing.
 	savedBoardPath string
@@ -73,6 +75,7 @@ func defaultBootCollectorsDeps(logger *slog.Logger) bootCollectorsDeps {
 		},
 		startContributeMetrics: func(ctx context.Context, srv *dashboard.Server) { srv.StartContributeMetrics(ctx) },
 		startCompliancePosture: func(ctx context.Context, srv *dashboard.Server) { srv.StartCompliancePosture(ctx) },
+		startHiveNews:          func(ctx context.Context, srv *dashboard.Server) { srv.StartHiveNewsPublisher(ctx) },
 		readLastActionable:     func() ([]byte, error) { return os.ReadFile(lastActionablePath) },
 		savedBoardPath:         savedBoardPath,
 		startDataJanitor: func(ctx context.Context, j *datajanitor.Janitor) {

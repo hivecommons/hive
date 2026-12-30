@@ -24,6 +24,7 @@ css/governor-matrix.css
 css/cost.css
 css/alerts-toasts.css
 css/feedback-faq.css
+css/hive-news.css
 css/config-dialog.css
 css/tracker-label-dialog.css
 css/governor-bulk.css
@@ -96,6 +97,7 @@ html/debug-logs.html
 html/agents.html
 html/tracker.html
 html/faq.html
+html/hive-news.html
 html/skin-coach.html
 glue/main-script-open.html
 js/core.js
@@ -283,5 +285,6 @@ js/linux-widgets.js
 js/topbar-strip.js
 js/nps.js
 js/welcome.js
+js/hive-news.js
 js/shimmy-handlers.js
 glue/main-script-close.html

@@ -4759,6 +4759,46 @@
       .burn-context { flex-wrap: wrap; gap: var(--sp-4); }
     }
 
+    .hive-news-panel { max-width: 860px; }
+    .hive-news-intro { color: var(--muted); margin: 0 0 var(--sp-6); line-height: 1.45; }
+    .hive-news-search-row { display: flex; align-items: center; gap: var(--sp-3); margin: 0 0 var(--sp-6); }
+    .hive-news-search-label { color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
+    .hive-news-search { flex: 1 1 auto; min-width: 0; padding: var(--sp-3) var(--sp-5); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r); color: var(--text); font-size: var(--fs-base); outline: none; }
+    .hive-news-search:focus { border-color: var(--accent); }
+    .hive-news-search-count { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
+    .hive-news-results { margin: 0 0 var(--sp-8); display: flex; flex-direction: column; gap: var(--sp-2); }
+    .hive-news-result { display: flex; gap: var(--sp-4); align-items: flex-start; width: 100%; box-sizing: border-box; text-align: left; padding: var(--sp-4) var(--sp-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); color: var(--text); font: inherit; cursor: pointer; }
+    .hive-news-result:hover { border-color: var(--accent); }
+    .hive-news-result-date { flex: 0 0 auto; color: var(--muted); font-size: var(--fs-sm); min-width: 6.5em; }
+    .hive-news-result-body { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+    .hive-news-result-headline { font-weight: 600; }
+    .hive-news-result-snippet { color: var(--muted); font-size: var(--fs-sm); }
+    .hive-news-result-names { color: var(--muted); font-size: var(--fs-xs); }
+    .hive-news-front-header { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-4); flex-wrap: wrap; margin: 0 0 var(--sp-5); }
+    .hive-news-date { font-weight: 700; }
+    .hive-news-mark { display: inline-block; margin-left: var(--sp-2); padding: 0 var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-pill); color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+    .hive-news-generated { color: var(--muted); font-size: var(--fs-sm); }
+    .hive-news-story { padding: var(--sp-5) 0; border-top: 1px solid var(--border); }
+    .hive-news-story--lead { border-top: none; }
+    .hive-news-story--lead .hive-news-headline { font-size: var(--fs-lg); }
+    .hive-news-headline { margin: 0 0 var(--sp-2); font-weight: 700; }
+    .hive-news-summary { margin: 0 0 var(--sp-2); line-height: 1.5; }
+    .hive-news-why { margin: 0 0 var(--sp-2); color: var(--muted); line-height: 1.5; }
+    .hive-news-links { margin: 0; font-size: var(--fs-sm); }
+    .hive-news-highlights { margin: 0 0 var(--sp-4); }
+    .hive-news-highlight { margin: 0 0 var(--sp-1); }
+    .hive-news-highlight-link { background: none; border: none; padding: 0; color: var(--accent); font: inherit; text-align: left; cursor: pointer; }
+    .hive-news-highlight-link:hover { text-decoration: underline; }
+    .hive-news-group-title { margin: var(--sp-8) 0 var(--sp-3); font-size: var(--fs-base); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    .hive-news-section-title { margin: 0 0 var(--sp-3); font-size: var(--fs-base); }
+    .hive-news-repo-section { margin: 0 0 var(--sp-6); }
+    .hive-news-archive-list { display: flex; flex-direction: column; gap: var(--sp-2); }
+    .hive-news-archive-row { display: flex; gap: var(--sp-4); align-items: baseline; width: 100%; box-sizing: border-box; text-align: left; padding: var(--sp-3) var(--sp-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); color: var(--text); font: inherit; cursor: pointer; }
+    .hive-news-archive-row:hover { border-color: var(--accent); }
+    .hive-news-archive-date { flex: 0 0 auto; min-width: 6.5em; color: var(--muted); font-size: var(--fs-sm); }
+    .hive-news-archive-headline { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hive-news-archive-count { flex: 0 0 auto; color: var(--muted); font-size: var(--fs-sm); }
+    .hive-news-empty { color: var(--muted); margin: 0 0 var(--sp-4); }
     .config-overlay { z-index: 10000; }
     .config-overlay.hidden { display: none; }
     @keyframes config-fade-in { from { opacity: 0; } to { opacity: 1; } }
@@ -11946,6 +11986,7 @@ function sectionSizeMigrateLegacy() {
       <a class="oc-nav-item" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
       <a class="oc-nav-item" data-section="runs-section" data-action="ocNavigate" data-arg0="runs-section"><span class="oc-nav-emoji">🏃</span><span class="oc-nav-text">Runs</span><span id="runs-sidebar-badge" class="oc-nav-count" style="display:none"></span></a>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span><span id="throughput-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden></span></a>
+      <a class="oc-nav-item" data-section="hive-news-section" data-action="ocNavigate" data-arg0="hive-news-section"><span class="oc-nav-emoji">📰</span><span class="oc-nav-text">Hive News</span></a>
     </div>
     <div class="oc-nav-group" id="collaborate-nav-group">
       <div class="oc-nav-label">Collaborate</div>
@@ -13072,6 +13113,28 @@ function sectionSizeMigrateLegacy() {
      only with body.kiosk-cta-on (kiosk=1 and not cta=off, see js/boot.js). -->
 <!-- hive-kiosk-cta -->
 
+  <div class="mt-6 mb-8" id="hive-news-section" data-dashboard-section="hive-news-section">
+    <h2 class="section-label section-header-toggle mb-4" data-action="toggleSection" data-arg0="hive-news-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Hive News section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 📰 Hive News</h2>
+    <div class="section-body">
+      <div id="hive-news-panel" class="hive-news-panel">
+
+        <p class="hive-news-intro">What happened across your projects, summed up as a daily newspaper: one edition per day,
+        grouped into stories, never changed after it is published. Search reaches every edition in the archive.</p>
+
+        <div class="hive-news-search-row">
+          <label for="hive-news-search" class="hive-news-search-label">Search</label>
+          <input id="hive-news-search" class="hive-news-search" type="search" placeholder="Search every edition…" autocomplete="off" data-input-action="hiveNewsSearchInput" aria-controls="hive-news-results">
+          <span id="hive-news-search-count" class="hive-news-search-count" aria-live="polite"></span>
+        </div>
+        <div id="hive-news-results" class="hive-news-results" hidden></div>
+
+        <div id="hive-news-front" class="hive-news-front"></div>
+
+        <div id="hive-news-archive" class="hive-news-archive"></div>
+
+      </div>
+    </div>
+  </div>
   <!-- Skin Coach (#22995, #23006). A short interview plus local usage counts
        proposes a personal look and experience layer. Nothing applies until the
        person clicks Apply; signals stay in this browser on this spoke. -->
@@ -14975,7 +15038,8 @@ function sectionSizeMigrateLegacy() {
       'pr-throughput-section', 'token-panel', 'cost-panel', 'advisory-section', 'knowledge-section', 'inbox-section',
       'calendar-section', 'meetings-section', 'customers-section',
       'contributors-section', 'sessions-section', 'acmm-eval-section', 'debug-section', 'audit-section',
-      'logs-section', 'nous-section', 'faq-section', 'runs-section', 'search-section'
+      'logs-section', 'nous-section', 'faq-section', 'runs-section', 'search-section',
+      'hive-news-section'
     ]);
     // Level-driven defaults: a section listed here starts collapsed once the
     // hive runs at or above the ACMM level, until the operator picks a state
@@ -15133,6 +15197,7 @@ function sectionSizeMigrateLegacy() {
       'agent-activity-section': { title: '📡 Activity', summary: '0 working / 0 total' },
       'activity-monitor-section': { title: '📍 Hive activity monitor', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML, badgeHtml: STAGE_TRACKER_HEADER_FLOW_HTML },
       'faq-section': { title: '❓ FAQ', summary: 'questions' },
+      'hive-news-section': { title: '📰 Hive News', summary: 'no editions yet' },
     });
     // Section help marks (#10915). Each entry's help sentence is word for word
     // the first line of its entry in src/docs/dashboard-sections.md, and the
@@ -15175,6 +15240,7 @@ function sectionSizeMigrateLegacy() {
       'agent-activity-section': { heading: 'Activity', help: 'One line per worker showing what it is doing now, how long since it last acted, and which issues it has reserved.' },
       'activity-monitor-section': { heading: 'Hive activity monitor', help: 'A progress strip per open issue and pull request showing which step of the pipeline it is on and who must act next.' },
       'faq-section': { heading: 'FAQ', help: 'Short answers to the questions people ask once a hive is running, each linking to the guide that explains it fully.' },
+      'hive-news-section': { heading: 'Hive News', help: 'What happened across your projects as a daily newspaper, with an archive and a search over every edition.' },
       'runs-section': { heading: 'Runs', help: 'Longer pieces of work Hive is carrying out in stages, and which ones are waiting for you.' },
     });
     // The one place that decides where dashboard help lives: every help mark and
@@ -129215,6 +129281,226 @@ function burnAreaChart() {
     dashboardSetInterval('welcome-gh-auth', checkGHAuth, GH_AUTH_CHECK_INTERVAL_MS);
     initWelcomeDialog();
     initNPSSurvey();
+    // ── Hive News: the daily newspaper and search over every edition ──
+    // GET /api/hive-news/editions carries today's on-demand front page and
+    // the archive list; GET /api/hive-news/editions/{date} one published
+    // edition; GET /api/hive-news/search?q= stories from every archived
+    // edition (hivecommons/hive#28899, spec #28901). Everything renders
+    // statically: no part of the page moves while it loads or refreshes
+    // (#28901 rule 8).
+    const HIVE_NEWS_SEARCH_DEBOUNCE_MS = 300;
+    const HIVE_NEWS_HIGHLIGHTS = 4;
+    let _hiveNewsData = null;   // {today, editions} from /api/hive-news/editions
+    let _hiveNewsError = '';
+    let _hiveNewsView = null;   // the edition on the page: today's, or an archived one
+    let _hiveNewsViewDate = ''; // '' while today's on-demand page is shown
+    let _hiveNewsSearchTimer = null;
+
+    function hiveNewsCanView() {
+      // Editions name private repositories, so like the portfolio search
+      // the API answers only a merger or the owner.
+      return typeof dashboardRoleAtLeast === 'function' ? dashboardRoleAtLeast(window._hiveRole || 'read', 'merger') : window._hiveRole === 'owner';
+    }
+    function hiveNewsRoleKnown() { return window._hiveRoleSettled === true || window._hiveRole !== undefined; }
+    function hiveNewsOnRoleReady() { hiveNewsLoad().catch(console.error); }
+    (window._hiveRoleListeners = window._hiveRoleListeners || []).push(hiveNewsOnRoleReady);
+
+    async function hiveNewsLoad() {
+      if (!hiveNewsRoleKnown()) return;
+      if (!hiveNewsCanView()) { _hiveNewsData = null; renderHiveNews(); return; }
+      try {
+        const r = await fetch('/api/hive-news/editions');
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) { _hiveNewsData = null; _hiveNewsError = data.error || ('HTTP ' + r.status); }
+        else {
+          _hiveNewsData = data; _hiveNewsError = '';
+          if (!_hiveNewsView) { _hiveNewsView = data.today; _hiveNewsViewDate = ''; }
+        }
+      } catch (e) {
+        if (!_hiveNewsData) _hiveNewsError = 'Hive News is unreachable right now.';
+      }
+      renderHiveNews();
+    }
+    dashboardScheduleWork('hive-news', hiveNewsLoad).catch(console.error);
+
+    function hiveNewsFormatTime(iso) {
+      if (!iso) return '';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return '';
+      try { return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(d); }
+      catch (e) { return d.toISOString(); }
+    }
+
+    function hiveNewsItemLink(it) {
+      const name = escapeHtml((it.repo || '?') + '#' + it.number);
+      // The URL is whatever the hive's own records carried; when the code
+      // host path is unknown the item is named without a link rather than
+      // guessing one (#28901 rule 1).
+      if (it.url) return '<a class="text-accent" href="' + escapeHtml(it.url) + '" target="_blank" rel="noopener">' + name + '</a>';
+      return '<span>' + name + '</span>';
+    }
+
+    function hiveNewsStoryHtml(story, opts) {
+      const links = (story.items || []).map(hiveNewsItemLink).join(' · ');
+      const why = story.why_it_matters ? '<p class="hive-news-why">' + escapeHtml(story.why_it_matters) + '</p>' : '';
+      return '<article class="hive-news-story' + (opts && opts.lead ? ' hive-news-story--lead' : '') + '" id="hive-news-story-' + escapeHtml(story.id) + '">' +
+        '<h4 class="hive-news-headline">' + escapeHtml(story.headline) + '</h4>' +
+        '<p class="hive-news-summary">' + escapeHtml(story.summary) + '</p>' + why +
+        '<p class="hive-news-links">' + links + '</p>' +
+        '</article>';
+    }
+
+    function hiveNewsLeadStory(edition) {
+      if (!edition || !edition.stories || !edition.stories.length) return null;
+      let lead = edition.stories[0];
+      for (const s of edition.stories) if (s.items && s.items.length > (lead.items || []).length) lead = s;
+      return lead;
+    }
+
+    function hiveNewsFrontHtml(edition) {
+      if (!edition) {
+        return '<p class="hive-news-empty">No edition yet. The first one is published after a day with merged work completes.</p>';
+      }
+      const onDemand = edition.on_demand ? ' <span class="hive-news-mark">On demand</span>' : '';
+      const head = '<div class="hive-news-front-header">' +
+        '<span class="hive-news-date">' + escapeHtml(edition.date) + onDemand + '</span>' +
+        '<span class="hive-news-generated">Generated from ' + edition.generated_from + ' item' + (edition.generated_from === 1 ? '' : 's') +
+        ' at ' + escapeHtml(hiveNewsFormatTime(edition.generated_at)) + '</span></div>';
+      const lead = hiveNewsLeadStory(edition);
+      const rest = edition.stories.filter(s => s !== lead);
+      const highlights = rest.length
+        ? '<div class="hive-news-highlights"><h3 class="hive-news-section-title">Highlights</h3>' +
+          rest.slice(0, HIVE_NEWS_HIGHLIGHTS).map(s =>
+            '<p class="hive-news-highlight"><button type="button" class="hive-news-highlight-link" data-action="hiveNewsScrollToStory" data-arg0="' + escapeHtml(s.id) + '">' +
+            escapeHtml(s.headline) + '</button></p>').join('') + '</div>'
+        : '';
+      return head + (lead ? hiveNewsStoryHtml(lead, { lead: true }) : '') + highlights;
+    }
+
+    function hiveNewsSectionHtml(edition, section) {
+      const stories = (section.story_ids || [])
+        .map(id => edition.stories.find(s => s.id === id))
+        .filter(Boolean);
+      if (!stories.length) {
+        // A repository nothing happened in is still named (#28901).
+        if (section.kind === 'repository') {
+          return '<div class="hive-news-repo-section"><h3 class="hive-news-section-title">' + escapeHtml(section.title) +
+            '</h3><p class="hive-news-empty">Nothing happened here that day.</p></div>';
+        }
+        return '';
+      }
+      return '<div class="hive-news-repo-section"><h3 class="hive-news-section-title">' + escapeHtml(section.title) + '</h3>' +
+        stories.map(s => hiveNewsStoryHtml(s)).join('') + '</div>';
+    }
+
+    function hiveNewsEditionHtml(edition) {
+      const sections = (edition.sections || []).map(sec => hiveNewsSectionHtml(edition, sec)).join('');
+      return hiveNewsFrontHtml(edition) + (sections ? '<h3 class="hive-news-group-title">Sections</h3>' + sections : '');
+    }
+
+    function hiveNewsArchiveHtml(data) {
+      const editions = (data && data.editions) || [];
+      if (!editions.length) return '';
+      const rows = editions.map(e =>
+        '<button type="button" class="hive-news-archive-row" data-action="hiveNewsOpenEdition" data-arg0="' + escapeHtml(e.date) + '">' +
+        '<span class="hive-news-archive-date">' + escapeHtml(e.date) + '</span>' +
+        '<span class="hive-news-archive-headline">' + escapeHtml(e.headline || '') + '</span>' +
+        '<span class="hive-news-archive-count">' + e.generated_from + ' item' + (e.generated_from === 1 ? '' : 's') + ' · ' + e.story_count + ' story' + (e.story_count === 1 ? '' : 'ies') + '</span>' +
+        '</button>').join('');
+      return '<h3 class="hive-news-group-title">Archive</h3><div class="hive-news-archive-list" role="list">' + rows + '</div>';
+    }
+
+    function renderHiveNews() {
+      const front = document.getElementById('hive-news-front');
+      const archive = document.getElementById('hive-news-archive');
+      if (!front || !archive) return;
+      if (!hiveNewsRoleKnown()) { front.innerHTML = '<p class="hive-news-empty">Loading…</p>'; archive.innerHTML = ''; return; }
+      if (!hiveNewsCanView()) {
+        front.innerHTML = '<p class="hive-news-empty">Hive News names private projects, so it needs merger or owner access.</p>';
+        archive.innerHTML = '';
+        return;
+      }
+      if (_hiveNewsError && !_hiveNewsView) {
+        front.innerHTML = '<p class="hive-news-empty">' + escapeHtml(_hiveNewsError) + '</p>';
+        archive.innerHTML = '';
+        return;
+      }
+      front.innerHTML = hiveNewsEditionHtml(_hiveNewsView);
+      archive.innerHTML = hiveNewsArchiveHtml(_hiveNewsData);
+    }
+
+    // hiveNewsOpenEdition shows one published edition on the page.
+    async function hiveNewsOpenEdition(date) {
+      try {
+        const r = await fetch('/api/hive-news/editions/' + encodeURIComponent(date));
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) return;
+        _hiveNewsView = data; _hiveNewsViewDate = date;
+        renderHiveNews();
+        ocNavigate('hive-news-section');
+        const section = document.getElementById('hive-news-section');
+        if (section && typeof sectionToTop === 'function') sectionToTop(section);
+      } catch (e) { /* the next load retries */ }
+    }
+
+    // hiveNewsScrollToStory jumps to a story on the page (highlight links
+    // and search results).
+    function hiveNewsScrollToStory(storyId) {
+      const el = document.getElementById('hive-news-story-' + storyId);
+      if (el) el.scrollIntoView({ block: 'start' });
+    }
+
+    // hiveNewsOpenStory opens the story in its edition: the search result's
+    // whole point (#28899).
+    async function hiveNewsOpenStory(date, storyId) {
+      if (_hiveNewsViewDate !== date || !_hiveNewsView) {
+        try {
+          const r = await fetch('/api/hive-news/editions/' + encodeURIComponent(date));
+          const data = await r.json().catch(() => ({}));
+          if (!r.ok) return;
+          _hiveNewsView = data; _hiveNewsViewDate = date;
+          renderHiveNews();
+        } catch (e) { return; }
+      }
+      ocNavigate('hive-news-section');
+      // Let the section render and unfold before scrolling to the story.
+      setTimeout(function() { hiveNewsScrollToStory(storyId); }, 50);
+    }
+
+    function hiveNewsResultHtml(r) {
+      const names = (r.matched_names || []).map(escapeHtml).join(' · ');
+      return '<button type="button" class="hive-news-result" data-action="hiveNewsOpenStory" data-arg0="' + escapeHtml(r.edition_date) + '" data-arg1="' + escapeHtml(r.story_id) + '">' +
+        '<span class="hive-news-result-date">' + escapeHtml(r.edition_date) + '</span>' +
+        '<span class="hive-news-result-body">' +
+        '<span class="hive-news-result-headline">' + escapeHtml(r.headline) + '</span>' +
+        '<span class="hive-news-result-snippet">' + escapeHtml(r.snippet) + '</span>' +
+        (names ? '<span class="hive-news-result-names">' + names + '</span>' : '') +
+        '</span></button>';
+    }
+
+    async function hiveNewsSearch() {
+      const input = document.getElementById('hive-news-search');
+      const box = document.getElementById('hive-news-results');
+      const count = document.getElementById('hive-news-search-count');
+      if (!input || !box || !count) return;
+      const q = input.value.trim();
+      if (!q) { box.hidden = true; box.innerHTML = ''; count.textContent = ''; return; }
+      try {
+        const r = await fetch('/api/hive-news/search?q=' + encodeURIComponent(q));
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) return;
+        const results = data.results || [];
+        box.innerHTML = results.map(hiveNewsResultHtml).join('') ||
+          '<p class="hive-news-empty">No story in any edition matches.</p>';
+        box.hidden = false;
+        count.textContent = results.length ? results.length + ' stor' + (results.length === 1 ? 'y' : 'ies') : '';
+      } catch (e) { /* retry on the next keystroke */ }
+    }
+
+    function hiveNewsSearchInput() {
+      if (_hiveNewsSearchTimer) clearTimeout(_hiveNewsSearchTimer);
+      _hiveNewsSearchTimer = setTimeout(hiveNewsSearch, HIVE_NEWS_SEARCH_DEBOUNCE_MS);
+    }
     // ── One-shot attention shimmy ──────────────────────────────────────
     // Draw the eye, once per page load, to two interactive affordances users
     // often miss: the ACMM level badge and the topbar Guide (Getting Started

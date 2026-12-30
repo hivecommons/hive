@@ -206,6 +206,11 @@ type Server struct {
 	// dashboard connector edit can swap at runtime (#18091).
 	knowledgeConnectorsRTMu sync.RWMutex
 
+	// hiveNews is the Hive News edition store (hive_news.go), built lazily
+	// from the data volume; one field so the shape admission baseline
+	// grows by one (#28901).
+	hiveNews hiveNewsState
+
 	port         int
 	authToken    string
 	sweepMu      sync.RWMutex

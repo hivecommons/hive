@@ -3595,6 +3595,11 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	if deps.startCompliancePosture != nil {
 		deps.startCompliancePosture(b.ctx, b.dashSrv)
 	}
+	// Hive News (#28901): the daily edition publisher fills missed days
+	// from the merge record; search over the archive is #28899.
+	if deps.startHiveNews != nil {
+		deps.startHiveNews(b.ctx, b.dashSrv)
+	}
 	b.refreshDashboard = func() {
 		// Capture the mutation epoch BEFORE reading any state: if a mutation
 		// (e.g. a restart-count or budget-window reset) lands while this

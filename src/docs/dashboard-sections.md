@@ -317,6 +317,12 @@ Short answers to the questions people ask once a hive is running, each linking t
 
 Full entry: [FAQ](dashboard-sections/activity-monitor.md#faq).
 
+## Hive News
+
+What happened across your projects as a daily newspaper, with an archive and a search over every edition.
+
+Full entry: [Hive News](dashboard-sections/hive-news.md).
+
 ## Runs
 
 Longer pieces of work Hive is carrying out in stages, and which ones are waiting for you.

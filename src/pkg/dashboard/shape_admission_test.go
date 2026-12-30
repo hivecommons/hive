@@ -61,10 +61,21 @@ import (
 // in server.go), holds no Server state and exports nothing to a handler, so
 // it follows request_log.go's root middleware pattern rather than a
 // subpackage move.
+//
+// baselineServerFields was bumped 314 → 315, baselineServerMethods
+// 3256 → 3262 and baselineRootGoFiles 1039 → 1040 for hive_news.go
+// (#28899, refs #28901): the Hive News routes (editions, one edition,
+// search) follow the one-method-per-route pattern of
+// merged_prs_api.go/battle_log.go because their handlers read Server state
+// (the merged ledger, config's managed repos, publicRepos()) exactly like
+// every other API file in the root; the rules themselves — edition model,
+// immutable store, plain builder, search, catch-up — live in pkg/hivenews,
+// and the file's helpers are plain functions so only the six
+// route/lifecycle methods the mux needs are counted.
 const (
-	baselineServerFields  = 314
-	baselineServerMethods = 3256
-	baselineRootGoFiles   = 1039
+	baselineServerFields  = 315
+	baselineServerMethods = 3262
+	baselineRootGoFiles   = 1040
 )
 
 // packageShape is what the walker measures for one package directory.
