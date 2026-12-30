@@ -257,7 +257,7 @@ func enrichProvisionRequests(requests []ProvisionRequest) []ProvisionRequest {
 	if len(requests) == 0 {
 		return requests
 	}
-	users := listAllSaaSUsers()
+	users := listAllSaaSUsersCached()
 	label := (&HubServer{}).identityLabeler()
 	for i := range requests {
 		if requests[i].UserID == "" {

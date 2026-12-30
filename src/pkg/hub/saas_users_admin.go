@@ -279,6 +279,10 @@ func writeSaaSUserFile(u *SaaSUser) error {
 		cleanup()
 		return err
 	}
+	// Every user-record save funnels through here, so this is the one
+	// invalidation point that keeps the roster snapshot (saas_roster_cache.go)
+	// from serving a record this write just changed (hivecommons/hive#28396).
+	invalidateSaaSUserRoster()
 	return nil
 }
 
@@ -467,7 +471,7 @@ func (s *HubServer) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *HubServer) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
-	users := listAllSaaSUsers()
+	users := listAllSaaSUsersCached()
 	// status_tier is computed HUB-side (it needs the hub's live/engaged
 	// presence view and the tier windows) so the dashboard renders and sorts a
 	// server-decided classification instead of re-deriving policy in JS.
@@ -893,6 +897,10 @@ func (s *HubServer) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
+	// The removal bypasses writeSaaSUserFile, so invalidate the roster
+	// snapshot here too — the deleted user must not be served for a TTL
+	// (hivecommons/hive#28396).
+	invalidateSaaSUserRoster()
 	s.logger.Info("audit: admin deleted user", "target", username, "by", s.getAuthUser(r))
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": "deleted"})

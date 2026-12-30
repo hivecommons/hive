@@ -964,7 +964,7 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 	var allSaaSUsers []SaaSUser
 	for _, h := range result {
 		if h.AccessRole == roleOwner || isAdmin {
-			allSaaSUsers = listAllSaaSUsers()
+			allSaaSUsers = listAllSaaSUsersCached()
 			break
 		}
 	}
