@@ -42022,6 +42022,44 @@
               ]
             },
             "description": "Adds the period before, read as it stood at the same age."
+          },
+          {
+            "name": "person",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Keep the issues these people or agents took part in: person:<login>, role:<agent role>, hive or end-users; repeat for several, at most 20. Default all."
+          },
+          {
+            "name": "as",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "filed",
+                  "worked",
+                  "merged"
+                ]
+              }
+            },
+            "description": "How they took part: filed the issue, opened a pull request for it (worked), or merged one; repeat for several. Default all three."
+          },
+          {
+            "name": "rfc",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "owner/name#number. Keep the issues that are sub-issues of this RFC, directly or through other issues."
           }
         ],
         "responses": {
@@ -42049,6 +42087,68 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "people": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "as": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "rfc": {
+                      "type": "string"
+                    },
+                    "people_options": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "rfc_options": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          },
+                          "total": {
+                            "type": "integer"
+                          },
+                          "first_opened": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "rfcs_unlinked": {
+                      "type": "integer"
                     },
                     "watched": {
                       "type": "array",
@@ -42372,6 +42472,44 @@
               ]
             },
             "description": "Adds the period before, read as it stood at the same age."
+          },
+          {
+            "name": "person",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Keep the issues these people or agents took part in: person:<login>, role:<agent role>, hive or end-users; repeat for several, at most 20. Default all."
+          },
+          {
+            "name": "as",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "filed",
+                  "worked",
+                  "merged"
+                ]
+              }
+            },
+            "description": "How they took part: filed the issue, opened a pull request for it (worked), or merged one; repeat for several. Default all three."
+          },
+          {
+            "name": "rfc",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "owner/name#number. Keep the issues that are sub-issues of this RFC, directly or through other issues."
           },
           {
             "name": "band",

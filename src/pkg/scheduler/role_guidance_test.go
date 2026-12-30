@@ -30,6 +30,7 @@ var residentOnlyKickText = []string{
 	"## Merge Sweep",
 	"## Dispatching Fixes",
 	"## Priority Order",
+	"## Audit Depth",
 	"run_in_background",
 	"## Project Authentication",
 	"AUTHORIZED REPOS",

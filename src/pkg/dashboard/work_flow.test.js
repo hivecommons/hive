@@ -178,7 +178,7 @@ test('the list behind a band: links, states and ages, grouped, sorted and cut sh
 });
 
 test('a selection survives the address, which keeps what is not ours', () => {
-  const sel = { repos: ['o/r', 'o/s'], hours: 168, from: '', to: '', view: STAGES, compare: true, trace: 'role:guide' };
+  const sel = { repos: ['o/r', 'o/s'], hours: 168, from: '', to: '', view: STAGES, compare: true, trace: 'role:guide', people: [], as: [], rfc: '' };
   const search = wf.writeAddress('?am.q=x', sel);
   assert.equal(search, '?am.q=x&flow.repo=o/r,o/s&flow.window=168&flow.view=stages&flow.compare=1&flow.source=role:guide');
   assert.deepEqual(wf.readAddress(search), sel);
@@ -242,4 +242,53 @@ test('the script is fetched once, when its place in the section comes on screen'
   sync();
   assert.deepEqual(calls, ['mount o/r', 'update o/r']);
   assert.equal(added.length, 2);
+});
+
+test('people and an RFC: the chart, its words and its address follow them, and the picture names neither', () => {
+  const q = { hours: 168, people: ['role:guide', 'person:alice'], rfc: 'example-org/app#2100' }, dto = workFlowFixture(q);
+  assert.ok(dto.total > 5 && dto.total < workFlowFixture().total);
+  for (const view of [FLOW, STAGES]) assert.ok(bandsOf(wf.chartSvg(dto, view, WIDTH)).length > 1);
+  assert.equal(sum(bandsOf(wf.chartSvg(dto, FLOW, WIDTH)).filter(b => b.id.startsWith('outcome:')), 'count'), dto.total);
+  assert.match(wf.headline(dto, FLOW), /opened in the last 7 days under RFC app#2100 that Guide or alice had a part in have merged/);
+  assert.match(wf.headline({ ...dto, as: ['filed'] }, FLOW), /that Guide or alice filed ha/);
+  assert.match(wf.cohort(dto), /issues that only mention it, are not counted/);
+  assert.doesNotMatch(wf.cohort(workFlowFixture()), /RFC/);
+  const picture = wf.exportSvg({ ...dto, sources: dto.sources.map(s => ({ ...s, label: 'x' })) }, FLOW, resolved, 'sans-serif', '');
+  assert.match(picture, /under one RFC that any of 2 chosen people or agents had a part in/);
+  assert.doesNotMatch(picture, /alice|2100|Example of/);
+
+  const sel = { repos: [], hours: 168, from: '', to: '', view: FLOW, compare: false, trace: '', people: q.people, as: ['filed', 'merged'], rfc: q.rfc };
+  assert.deepEqual(wf.readAddress(wf.writeAddress('?x=1', sel)), sel);
+  assert.equal(new URLSearchParams(wf.query(sel)).get('rfc'), q.rfc);
+  assert.deepEqual(new URLSearchParams(wf.query(sel)).getAll('person'), q.people);
+  const odd = wf.readAddress('?flow.people=role:guide,<b>,person:&flow.as=filed,worked,merged&flow.rfc=nope');
+  assert.deepEqual([odd.people, odd.as, odd.rfc], [['role:guide'], [], '']);
+});
+
+test('an RFC: what was split has its own band, comparing says so, and the rest of it is one click away', () => {
+  const dto = workFlowFixture({ hours: 168, rfc: 'example-org/app#2100', compare: true });
+  assert.ok(dto.outcomes.find(o => o.key === 'split').count > 0);
+  assert.match(wf.chartSvg(dto, FLOW, WIDTH), /data-wtw-band="outcome:split"/);
+  assert.match(wf.compared(dto), /still open or split/);
+  const today = '2026-12-29', rfc = dto.rfc_options.find(r => r.id === dto.rfc), more = wf.rfcMore(dto, today);
+  assert.equal(more.left, rfc.total - rfc.count);
+  assert.equal(more.from, rfc.first_opened.slice(0, 10));
+  assert.equal(wf.rfcMore(workFlowFixture(), today), null);
+  const whole = workFlowFixture({ from: more.from, to: today, rfc: dto.rfc });
+  assert.equal(whole.total, rfc.total);
+  assert.equal(wf.rfcMore(whole, today), null);
+  // A record that starts later than the RFC does not offer the same range again.
+  assert.equal(wf.rfcMore({ ...whole, rfc_options: [{ ...rfc, count: 1 }] }, today), null);
+});
+
+test('the pickers: counts beside each choice, the choice ticked, and nothing they are given is markup', () => {
+  const dto = workFlowFixture({ hours: 168, people: ['person:alice'] }), sel = { people: ['person:alice'], as: ['worked'], rfc: '' };
+  const people = wf.peopleHtml(dto, sel);
+  assert.match(people, /data-wtw-person="person:alice" checked> alice \(\d+\)/);
+  assert.match(people, /data-wtw-as="worked" checked/);
+  assert.doesNotMatch(people, /data-wtw-as="filed" checked/);
+  const rfcs = wf.rfcsHtml({ rfc_options: [{ id: 'o/r#1', title: '<img src=x>', count: 1, total: 2 }], rfcs_unlinked: 1 }, sel);
+  assert.match(rfcs, /r#1 &lt;img src=x&gt; \(1 of 2 issues in this range\)/);
+  assert.match(rfcs, /1 more RFC has no sub-issue on record/);
+  assert.doesNotMatch(rfcs, /<img/);
 });
