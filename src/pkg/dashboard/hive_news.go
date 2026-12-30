@@ -65,14 +65,14 @@ func (s *Server) hiveNews() *hivenews.Store {
 	if s == nil {
 		return nil
 	}
-	s.hiveNews.once.Do(func() {
+	s.news.once.Do(func() {
 		dir := hiveNewsDir
 		if _, err := os.Stat(filepath.Dir(dir)); err != nil {
 			dir = ""
 		}
-		s.hiveNews.store = hivenews.NewStore(dir)
+		s.news.store = hivenews.NewStore(dir)
 	})
-	return s.hiveNews.store
+	return s.news.store
 }
 
 // hiveNewsManagedRepos lists every repository the hive manages, for the

@@ -206,10 +206,11 @@ type Server struct {
 	// dashboard connector edit can swap at runtime (#18091).
 	knowledgeConnectorsRTMu sync.RWMutex
 
-	// hiveNews is the Hive News edition store (hive_news.go), built lazily
+	// news is the Hive News edition store (hive_news.go), built lazily
 	// from the data volume; one field so the shape admission baseline
-	// grows by one (#28901).
-	hiveNews hiveNewsState
+	// grows by one (#28901). Named like the merged ledger's `merged`
+	// field: the accessor is the hiveNews() method.
+	news hiveNewsState
 
 	port         int
 	authToken    string
