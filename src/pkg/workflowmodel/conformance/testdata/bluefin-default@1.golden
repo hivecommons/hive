@@ -1,5 +1,6 @@
 workflow bluefin-default@1
 definition e93ae11b280ccff3dab3740e85fb41cbff34ca92c457bb8555323b4a79b4b988
+level L6
 
 # issue
 opened                     010-actionable: actionable | state actionable | labels stage/010-actionable
