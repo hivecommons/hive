@@ -2858,7 +2858,13 @@ closed with a comment that says so.
 **Nobody works on the train itself.** A failed check on a train kicks no agent,
 the stuck-red sweep and the fix work list leave the train out, and a push by an
 agent to a `hive-train-pr/` branch is refused, because any commit there closes
-the train. The fix belongs on the member's own branch
+the train. A merge onto a train branch is refused the same way — the merge
+relay and the automerge engine refuse it beside the stacked person's-PR rule,
+and the egress proxy already refused it in a pod — and so is minting the name:
+neither REST `POST /git/refs` nor GraphQL `createRef` creates a
+`hive-train-pr/` ref, and the PR relay refuses a head that names one, so a
+lane cannot open a pull request that borrows the train's exemptions. The fix
+belongs on the member's own branch
 ([#28351](https://github.com/hivecommons/hive/issues/28351)).
 
 **What is counted.** Each member is one merge by the hive in the audit log, the

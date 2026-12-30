@@ -73,3 +73,22 @@ func TestWebhookCIFailureRecordedTrainStillNeedsHiveAuthorship(t *testing.T) {
 		t.Errorf("train = %v, want false: a pull request the hive did not author is not a train", got)
 	}
 }
+
+// The train refusal texts and the branch prefix are pinned exactly because
+// crux/proxy repeats them (trainBranchRefusalText and trainPRBranchPrefix in
+// push_person_pr.go) and cannot import this package: each side's test holds
+// its copy still, so a change on one side shows as a diff against the
+// other's pin (hivecommons/hive#28351).
+func TestTrainBranchRefusalTextAndPrefixArePinned(t *testing.T) {
+	if TrainPRBranchPrefix != "hive-train-pr/" {
+		t.Errorf("TrainPRBranchPrefix = %q, want the crux/proxy copy's hive-train-pr/", TrainPRBranchPrefix)
+	}
+	if got, want := TrainPRBranchPushRefusal(TrainPRBranchName("v6", 10)),
+		`branch "hive-train-pr/v6/10" is a merge train's own branch and only the merge engine writes it: a push there closes the train. Push the fix to the branch of the pull request that causes the failure`; got != want {
+		t.Errorf("push refusal = %q, want %q", got, want)
+	}
+	if got, want := TrainBranchMergeRefusal(300, TrainPRBranchName("v6", 10)),
+		`#300 is based on hive-train-pr/v6/10, a merge train's own branch and only the merge engine writes it: a merge there closes the train. The fix belongs on the branch of the pull request that causes the failure`; got != want {
+		t.Errorf("merge refusal = %q, want %q", got, want)
+	}
+}

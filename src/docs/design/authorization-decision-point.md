@@ -179,7 +179,7 @@ denies everything.
 | Relay | Authorizer and gates | Where |
 |---|---|---|
 | open PR | forge-resistance and ACMM push gate, repo policy gate, lane allowlist, repo pause, agent scope | `src/pkg/github/pr_request_watcher.go:152`, `:394-427` |
-| push branch | authorizer, lane allowlist, default-branch refusal | `src/pkg/github/push_branch_request_watcher.go:85`, `:342`, `:390` |
+| push branch | authorizer, lane allowlist, default-branch refusal, train-branch refusal | `src/pkg/github/push_branch_request_watcher.go:85`, `:342`, `:390`, `:523` |
 | merge | agent and CanMerge, then pinned SHA, then merge-eligible binding, then lane policy gate | `src/pkg/github/merge_request_watcher.go:84-100`, `src/cmd/hive/merge_eligibility.go:399-432` |
 | issue, review | authorizer and lane allowlist | `src/pkg/github/issue_request_watcher.go:248`, `src/pkg/github/review_request_watcher.go:126` |
 

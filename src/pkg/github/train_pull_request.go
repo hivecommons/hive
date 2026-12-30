@@ -51,9 +51,20 @@ func IsTrainPRBranch(branch string) bool {
 // TrainPRBranchPushRefusal is what a lane that pushes to a train branch is
 // told. crux/proxy refuses the same branch with the same words
 // (trainBranchRefusalText in push_person_pr.go); the two must stay in step —
-// that module cannot import this one.
+// that module cannot import this one. Each module's test pins the exact
+// text, so a change on one side shows as a diff against the other's.
 func TrainPRBranchPushRefusal(branch string) string {
 	return fmt.Sprintf("branch %q is a merge train's own branch and only the merge engine writes it: a push there closes the train. Push the fix to the branch of the pull request that causes the failure", branch)
+}
+
+// TrainBranchMergeRefusal is what a lane that asks for the merge of a pull
+// request based on a train branch is told, beside the stacked person's-PR
+// refusal (person_pr_head.go): the merge engine lands or splits the train
+// itself, and a merge onto its branch closes it. The egress proxy refuses
+// the same merge in a pod (laneStackedMergeRefusal); the two must stay in
+// step — that module cannot import this one.
+func TrainBranchMergeRefusal(number int, base string) string {
+	return fmt.Sprintf("#%d is based on %s, a merge train's own branch and only the merge engine writes it: a merge there closes the train. The fix belongs on the branch of the pull request that causes the failure", number, base)
 }
 
 // IsTrainBranchPR reports whether pr is a merge train the hive opened: its

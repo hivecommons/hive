@@ -26,3 +26,18 @@ func TestLanePushToATrainBranchIsRefused(t *testing.T) {
 		t.Fatalf("update-branch on a train = %q, want it refused", got)
 	}
 }
+
+// trainBranchRefusalText is pinned exactly because pkg/github refuses the
+// same branch with the same middle sentence (TrainPRBranchPushRefusal in
+// train_pull_request.go) and cannot be imported here: each side's test holds
+// its copy still, so a change on one side shows as a diff against the
+// other's pin (hivecommons/hive#28351).
+func TestTrainBranchRefusalTextAndPrefixArePinned(t *testing.T) {
+	if trainPRBranchPrefix != "hive-train-pr/" {
+		t.Errorf("trainPRBranchPrefix = %q, want the pkg/github copy's hive-train-pr/", trainPRBranchPrefix)
+	}
+	if got, want := trainBranchRefusalText("write", "refs/heads/hive-train-pr/v6/10"),
+		`write refused: refs/heads/hive-train-pr/v6/10 is a merge train's own branch and only the merge engine writes it: a push there closes the train. Push the fix to the branch of the pull request that causes the failure`; got != want {
+		t.Errorf("train refusal = %q, want %q", got, want)
+	}
+}

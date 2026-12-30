@@ -65,8 +65,8 @@ type trainPRFake struct {
 	// markAfter is how many reads of a member after the landing still say
 	// open: GitHub marks members merged a moment later.
 	markAfter int
-	openErr  error
-	listErr  error
+	openErr   error
+	listErr   error
 	// deleteErr makes DeleteTrainBranch fail (a refused delete, not a
 	// missing branch: the client reports a missing branch as success).
 	deleteErr error
