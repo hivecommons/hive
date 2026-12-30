@@ -99,11 +99,12 @@ func decideReviewerHandoff(in Input, ref string) (Decision, bool) {
 // attributed to the hive, so the confirmation never lifts a hold a trusted
 // merger's /hive approve would leave standing. An adopted pull request
 // whose reviewer swarm still requires a person on the current head never
-// earns it: the adopted branch keeps that call out of the delegate's
-// reach — a security finding there is a person's outright
-// (RuleAdoptedSecurityFinding), any other finding the hive's own fixer's
-// to address — so the confirmation stays with the maintainer the hand-off
-// named.
+// earns it, so the confirmation stays with the maintainer the hand-off
+// named. Because decidePR evaluates a standing hand-off before the
+// sentinel, adopted-by-hive and competing-PR rules, such a pull request is
+// answered with reviewer-handoff-maintainer rather than the wording of
+// RuleAdoptedSecurityFinding, sentinel-untrusted or the survivor rule; the
+// park and every merge gate still stand either way.
 func reviewerHandoffConfirmEarned(in Input) bool {
 	if !in.ReviewerHandoffConfirm || !in.CIGreen || len(fixList(in)) != 0 {
 		return false
