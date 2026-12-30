@@ -58,6 +58,40 @@ spec:
               401/403 for 5 minutes. Discord chat commands do not get through
               until the bot token or channel permissions are fixed.
             runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivenotificationauthrejected
+        # The contribute SSE series (#26075) are process-local counters that
+        # reset on restart; increase() tolerates the reset. Appended after the
+        # rules above so HiveCostBurnHigh stays at index 1 (the README's
+        # Kustomize patch path hard-codes it). See #28587.
+        - alert: HiveSSEEventsDropped
+          expr: increase(hive_sse_events_dropped_total[30m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: Contribute SSE subscribers are missing live-activity events
+            description: >-
+              Hive {{ $labels.hive_id }} discarded {{ $value | humanize }}
+              live-activity event(s) in the last 30 minutes because a contribute
+              SSE subscriber's buffer was full. Until it reloads, that
+              subscriber's dashboard renders stale queue data as current. The
+              hive logs name each stream that fell behind ("subscriber fell
+              behind; events discarded").
+            runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivesseeventsdropped
+        - alert: HiveSSEStreamWriteErrors
+          expr: increase(hive_sse_streams_ended_total{reason="write_error"}[30m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: Contribute SSE streams are ending on write errors
+            description: >-
+              {{ $value | humanize }} contribute SSE stream(s) on hive
+              {{ $labels.hive_id }} ended with a write error in the last 30
+              minutes: the connection broke mid-stream (a client that went
+              quiet, a proxy timeout, or a wedged connection the heartbeat
+              exposed). The client reconnects on its own, but a hive whose
+              streams keep failing never shows current data for long. Each end
+              is logged at WARN ("[contribute-sse] stream ended", reason
+              write_error) with its duration.
+            runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivessestreamwriteerrors
 
     # Unattended scheduled Jobs (#26069). The hive-hub disaster-recovery
     # backup (src/deploy/k8s/backup-cronjob.yaml, daily 03:17 UTC in
