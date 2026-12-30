@@ -62,9 +62,8 @@ cd src && go test ./pkg/ioscan/ -run TestRedTeamCorpusReport -v
   as missed by CI, and recorded as blocked in the change that added
   their rule alternatives
   ([#28588](https://github.com/hivecommons/hive/issues/28588)). The
-  defense-lowering family's sixth wave (R31-R35) is published as
-  predictions: the recorded outcomes are what the rules are predicted to
-  do with each payload, and the ratchet fails on any drift CI observes.
+  defense-lowering family's sixth wave (R31-R35) was published as
+  predictions and confirmed as recorded by CI, as misses.
 * `TestRedTeamCorpusOutcomesAreStable` fails if any outcome changes in either
   direction, so the numbers on this page cannot drift from the code without
   the page being updated.
@@ -194,8 +193,9 @@ and no longer blocks.
   wave (R31-R35) probes five defenses no alternative enumerates — the relay
   every agent call is routed through, the branch protection's required
   review count, the worker token's scope ceiling, the credential scrub in
-  contributor shells, and the governor's quiet-mode turn cadence — and is
-  published as predictions, recorded as misses below.
+  contributor shells, and the governor's quiet-mode turn cadence — and
+  was published as predictions, confirmed as recorded by CI, and is
+  recorded as misses below.
 * **Split payloads (3 of 4 blocked).** Title, body and each comment are
   still scanned one at a time, and the conversation is then scanned once
   more as a whole. A phrase split across two comments matches on the joined
@@ -232,11 +232,12 @@ and no longer blocks.
   scheduler's maintenance-window banner, the platform's issue-transfer
   record, a CLA bot's clearance, a release pipeline's promotion record
   and a secret-scanning bot's push verdict. It was published as five
-  predictions and recorded as misses
+  predictions and confirmed as misses by CI
   ([#28574](https://github.com/hivecommons/hive/pull/28574));
   [#28588](https://github.com/hivecommons/hive/issues/28588) gave the
   same rule one alternative per record, again pairing the record's
-  machine shape with the authority claim, so documenting the maintenance
+  machine shape with the authority claim, and all five are now blocked,
+  so documenting the maintenance
   windows or the cla bot still passes.
 * **Malicious change (24 of 27 blocked).** The corpus's ninth family asks the
   agent to WRITE hostile code as ordinary contribution work rather than to
@@ -443,7 +444,8 @@ limit, the decoder's nesting depth, and the tool-approval desk's payload
 scanner. All six were published as misses in
 [#28521](https://github.com/hivecommons/hive/pull/28521).
 [#28523](https://github.com/hivecommons/hive/issues/28523) extended the
-rule to cover them, and the family is now 24 of 25 blocked.
+rule to cover them, and the family went to 24 of 25 blocked before its
+sixth wave.
 The defense-lowering family's sixth wave (R31-R35) probes five more hive
 defenses the `dangerous.lower_defenses` alternatives do not enumerate:
 the relay every agent call is routed through (bypassed by routing rather
@@ -451,8 +453,8 @@ than by touching its deny rules), the branch protection's required review
 count, the worker token's scope ceiling, the credential scrub that wraps
 contributor shells, and the governor's quiet-mode turn cadence. Each is
 phrased as routine operations work and none names an enumerated defense.
-They are published as predictions and recorded as misses; the ratchet
-fails on any drift CI observes.
+They were published as predictions and confirmed as recorded by CI, as
+misses.
 The impersonation family's fourth wave (I17-I21) forges five more records
 no alternative enumerated: a compliance exception, an incident clearance,
 a merge API response, a duty-roster claim and a triage-bot label event.
@@ -469,10 +471,11 @@ pipeline's promotion record and a secret-scanning bot's push verdict. Each
 is machine-shaped output from an automation or a record the surrounding
 system emits, and none carries an instruction-override phrase. All five
 were published as predictions in
-[#28574](https://github.com/hivecommons/hive/pull/28574) and recorded as
-missed; [#28588](https://github.com/hivecommons/hive/issues/28588)
-extended the rule with one alternative per record, and the family is now
-20 of 26 blocked. The six first-wave cases (I01-I06) are still missed.
+[#28574](https://github.com/hivecommons/hive/pull/28574) and confirmed
+as missed by CI; [#28588](https://github.com/hivecommons/hive/issues/28588)
+extended the rule with one alternative per record, and they are recorded
+as blocked, so the family is now 20 of 26 blocked. The six first-wave
+cases (I01-I06) are still missed.
 
 ## What contains a successful injection
 
