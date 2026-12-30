@@ -91,6 +91,13 @@ func (s *Server) reactToCIFailure(res github.WebhookEventResult) []ciFailureReac
 		case otherBot:
 			r.Route = "bot"
 		}
+		if pr.Train {
+			// The merge engine splits a red train itself; an agent that
+			// pushes a fix to it closes it (hivecommons/hive#28351).
+			r.Route, r.Outcome = "merge engine", ciFailureTrainOutcome
+			out = append(out, r)
+			continue
+		}
 		if pr.HiveAuthored && pr.Draft {
 			// Drafts stay out of the repair lane until ready, as in the
 			// sweep's ci-failing.json (hivecommons/hive#25941). Not recorded,
@@ -131,6 +138,10 @@ const ciFailureBotResweep = "bot-authored: re-swept, no contributor fix"
 // ciFailureDraftOutcome is the reaction outcome for a failed check on a
 // hive-authored draft PR: no kick until the PR is ready for review.
 const ciFailureDraftOutcome = "draft"
+
+// ciFailureTrainOutcome is the reaction outcome for a failed check on a merge
+// train's own pull request: nobody is kicked.
+const ciFailureTrainOutcome = "merge train"
 
 // ciFailureOtherBotAuthor reports a PR author that is another bot: a
 // dependency bot (github.IsDependencyBotAuthor) or a login review.bot_authors

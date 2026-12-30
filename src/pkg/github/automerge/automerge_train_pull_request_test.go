@@ -235,6 +235,9 @@ func trainPRMemberPR(number int, head string, labels ...string) *gh.PullRequest 
 	}
 }
 
+// trainPRStatuses are the commit statuses the server reports on every head.
+var trainPRStatuses []map[string]string
+
 // trainPRTestServer serves the CI reads commitCIForPRSkipping makes on a
 // head: the base branch, its (empty) required-check policy, and per-SHA
 // check runs the test controls.
@@ -265,7 +268,7 @@ func trainPRTestServer(t *testing.T, checks func(sha string) []map[string]any) *
 			// (automerge_train_pull_request_tide_test.go).
 			json.NewEncoder(w).Encode(trainTideLabelled)
 		case strings.HasSuffix(r.URL.Path, "/status"):
-			json.NewEncoder(w).Encode(map[string]any{"state": "success", "total_count": 0, "statuses": []any{}})
+			json.NewEncoder(w).Encode(map[string]any{"state": "success", "total_count": len(trainPRStatuses), "statuses": append([]map[string]string{}, trainPRStatuses...)})
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):
 			sha := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/commits/"), "/check-runs")
 			json.NewEncoder(w).Encode(map[string]any{"total_count": len(checks(sha)), "check_runs": checks(sha)})

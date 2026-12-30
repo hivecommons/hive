@@ -72,6 +72,18 @@ import (
 // lane's commits keep their own author.
 const mergeMethodMergeLabel = "merge-method/merge"
 
+// trainPRBranchPrefix starts the name of every branch a merge train is built
+// on; it is pkg/github's TrainPRBranchPrefix, which this module cannot import.
+// Any commit pushed there closes the train, so no lane writes one
+// (hivecommons/hive#28351).
+const trainPRBranchPrefix = "hive-train-pr/"
+
+// trainBranchRefusalText is the agent-facing refusal for a lane write onto a
+// merge train's branch.
+func trainBranchRefusalText(verb, ref string) string {
+	return fmt.Sprintf("%s refused: %s is a merge train's own branch and only the merge engine writes it: a push there closes the train. Push the fix to the branch of the pull request that causes the failure", verb, ref)
+}
+
 // pushPRLookupPage bounds the PRs (any state) read per pushed branch. A full
 // page refuses the push (fail closed).
 const pushPRLookupPage = 30
@@ -181,6 +193,9 @@ func (p *GitHubProxy) personPRBranchRefusal(req *http.Request, agentName, verb, 
 // identity rule (#20636).
 func (p *GitHubProxy) personPRBranchVerdict(req *http.Request, agentName, verb, repo, branch string) (string, *pushHeadPR) {
 	ref := "refs/heads/" + branch
+	if strings.HasPrefix(branch, trainPRBranchPrefix) {
+		return trainBranchRefusalText(verb, ref), nil
+	}
 	token := p.reviewLookupToken(req, agentName, repo)
 	get := p.referenceLookupOrDefault()
 	lookup := func(u string) ([]byte, error) { return get(u, token) }
@@ -212,6 +227,9 @@ func (p *GitHubProxy) personPRBranchVerdict(req *http.Request, agentName, verb, 
 // itself (update-branch, #20632): refused when a person opened pr and it
 // does not carry the exemption label. ref names its head branch.
 func (p *GitHubProxy) personPRTargetRefusal(verb, ref, repo string, pr pushHeadPR) string {
+	if strings.HasPrefix(ref, "refs/heads/"+trainPRBranchPrefix) {
+		return trainBranchRefusalText(verb, ref)
+	}
 	hive, err := p.hiveAuthoredPR(repo, pr)
 	if err != nil {
 		return personPRLookupFailedText(verb, ref, err.Error())

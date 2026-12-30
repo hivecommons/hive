@@ -2272,6 +2272,11 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 		}
 		verdict = handMergeVerdict(verdict, prGates.repoAutoMergeOff)
 		verdicts[github.MergeVerdictKey(pr)] = verdict
+		if pr.IsTrainPullRequest() {
+			// The merge engine lands or splits its own train; neither work
+			// list offers it to a lane (hivecommons/hive#28351).
+			continue
+		}
 		if intentReason != "" {
 			iv := intentVerdicts[fmt.Sprintf("%s/%d", fullRepo, pr.Number)]
 			logger.Info("excluding PR from merge-eligible due to intent verification", "repo", fullRepo, "number", pr.Number, "tier", iv.Tier, "reason", intentReason)

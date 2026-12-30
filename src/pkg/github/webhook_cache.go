@@ -1003,8 +1003,11 @@ func (c *Client) webhookCIFailureResult(event string, p webhookEventPayload, ali
 			ref.BaseRef = pr.GetBase().GetRef()
 			ref.HiveAuthored = c.IsHiveAuthorLogin(ref.Author)
 			ref.Draft = pr.GetDraft()
+			ref.Train = ref.HiveAuthored && IsTrainPRBranch(pr.GetHead().GetRef())
 			break
 		}
+		// A number-only entry still names a train the engine has recorded.
+		ref.Train = ref.Train || (len(aliases) > 0 && c.IsTrainPullRequest(aliases[0], n))
 		if ref.Number > 0 {
 			f.PRs = append(f.PRs, ref)
 		}

@@ -135,6 +135,11 @@ type CommitCIState struct {
 	// "a required check is missing while CI is still running" from "a
 	// required check is missing and nothing on the head will ever report".
 	InFlight int
+	// InFlightMeta is the part of InFlight that is a merge gate or a mirror
+	// (isMetaCheck: Prow's tide among them) and not a test. Tide stays pending
+	// on a pull request that never gets its labels, so a caller asking "are
+	// the tests over" leaves these out (hivecommons/hive#28351).
+	InFlightMeta int
 	// EarliestActivity is the earliest status created_at / check-run
 	// started_at observed on the SHA (zero when none carries a timestamp).
 	// Every one of them postdates the push, so it is a safe lower bound on
@@ -667,6 +672,9 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 		noteActivity(s.GetCreatedAt().Time)
 		if s.GetState() == "pending" {
 			st.InFlight++
+			if isMetaCheck(ctxName) {
+				st.InFlightMeta++
+			}
 		}
 		if requiredKnown {
 			// Required-checks-only gating: skip anything not on the
@@ -718,6 +726,9 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 		noteActivity(cr.GetStartedAt().Time)
 		if cr.GetStatus() != "completed" {
 			st.InFlight++
+			if isMetaCheck(name) {
+				st.InFlightMeta++
+			}
 		} else if strings.EqualFold(cr.GetConclusion(), CheckConclusionSkipped) {
 			if st.SkippedCheckRuns == nil {
 				st.SkippedCheckRuns = make(map[string]bool)

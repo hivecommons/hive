@@ -41,6 +41,25 @@ func TrainPRBranchName(base string, front int) string {
 	return TrainPRBranchPrefix + strings.ReplaceAll(base, "/", "+") + "/" + fmt.Sprintf("%d", front)
 }
 
+// IsTrainPRBranch reports whether branch, with or without refs/heads/, is one
+// a train pull request is built on. Any commit pushed there voids the train,
+// so only the merge engine writes it (hivecommons/hive#28351).
+func IsTrainPRBranch(branch string) bool {
+	return strings.HasPrefix(strings.TrimPrefix(strings.TrimSpace(branch), "refs/heads/"), TrainPRBranchPrefix)
+}
+
+// TrainPRBranchPushRefusal is what a lane that pushes to a train branch is told.
+func TrainPRBranchPushRefusal(branch string) string {
+	return fmt.Sprintf("branch %q is a merge train's own branch and only the merge engine writes it: a push there closes the train. Push the fix to the branch of the pull request that causes the failure", branch)
+}
+
+// IsTrainPullRequest reports whether pr is a merge train the hive opened: its
+// head is a train branch of the repository itself. The engine splits or lands
+// it; no lane repairs it.
+func (pr PullRequest) IsTrainPullRequest() bool {
+	return !pr.FromFork && IsTrainPRBranch(pr.HeadRef)
+}
+
 // ErrTrainBranchConflict reports that a member's head does not merge
 // cleanly into the train branch (HTTP 409 from the merge endpoint): the
 // member needs a rebase against the combined tree, not a retry.

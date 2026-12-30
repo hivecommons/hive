@@ -399,6 +399,9 @@ func (c *Engine) mergeTrainStackGate(ctx context.Context, owner, repo, base stri
 // the other lanes. stacked is false when the stack does not serve the pull
 // request; the lane then goes on as without the setting.
 func (c *Engine) mergeTrainStackQueuedGate(ctx context.Context, owner, repo, base string, number int, head string, pr *gh.PullRequest) (reason string, stacked bool, err error) {
+	if reason := c.trainPRSentBackReason(owner, repo, number, head); reason != "" {
+		return reason, true, nil
+	}
 	reason, stacked, err = c.mergeTrainStackGate(ctx, owner, repo, base, number, head, pr, mergeTrainStackQueuedLane, false)
 	if !stacked || reason != "" || err != nil {
 		return reason, stacked, err
