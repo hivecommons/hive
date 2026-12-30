@@ -855,7 +855,7 @@
     }
 
     async function deleteContributor(contributorId) {
-      const ok = await hiveConfirm('Permanently remove this contributor? This cannot be undone.');
+      const ok = await hiveConfirm({ title: 'Remove this contributor for good?', message: 'Their record is deleted. You cannot undo this. They could sign up again: to keep them out, take away their access instead.', confirmLabel: 'Remove for good', danger: true });
       if (!ok) return;
       try {
         const res = await fetch('/api/contributors/' + contributorId, { method: 'DELETE' });
@@ -942,7 +942,7 @@
     }
 
     async function revokeContributor(contributorId) {
-      const ok = await hiveConfirm('Revoke this contributor? They will lose access.');
+      const ok = await hiveConfirm({ title: 'Take away this contributor\'s access?', message: 'They can no longer take work from this hive. Their record stays.', confirmLabel: 'Take away access', danger: true });
       if (!ok) return;
       try {
         const res = await fetch(`/api/contributors/${contributorId}/revoke`, { method: 'POST' });

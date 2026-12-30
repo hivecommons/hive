@@ -347,7 +347,7 @@
     }
 
     async function restartAgent(agent) {
-      if (!(await hiveConfirm(`Restart ${agent}? This will kill the current session and start fresh.`))) return;
+      if (!(await hiveConfirm({ title: `Restart ${agent}?`, message: 'It stops what it is doing now and starts again from the beginning.', confirmLabel: 'Restart agent', danger: true }))) return;
       const toast = showToast(`Restarting ${agent}...`, 'info', true);
       const res = await fetch(`/api/restart/${agent}`, { method: 'POST' });
       const data = await res.json();
@@ -414,7 +414,7 @@
       const why = gw
         ? `The ${method} gateway has no API key — ${method} needs one before this agent can run.`
         : `No ${method} gateway is configured — ${method} needs ${GATEWAY_KEY_REQUIRED_METHODS.includes(method) ? 'an endpoint and API key' : 'an endpoint'} before this agent can run.`;
-      if (!(await hiveConfirm(`${why}\n\nOpen Settings → Model Gateways to set it up? Unsaved changes in this dialog will be discarded.`))) {
+      if (!(await hiveConfirm({ title: 'Set up the model connection first?', message: `${why}\n\nThis opens Settings, Model Gateways. Changes you have not saved here are lost.`, confirmLabel: 'Open Model Gateways', danger: false }))) {
         return false;
       }
       // Land directly on a NEW gateway form pre-set to this method's kind

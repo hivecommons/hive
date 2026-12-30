@@ -1,0 +1,1 @@
+- Dialogs say what happens in plain words. Every confirmation button now names its action (for example "Delete files" and "Keep files") instead of "OK", and the General, Agents, Thresholds and Health settings and the autonomy level dialog explain themselves without internal terms ([#28832](https://github.com/hivecommons/hive/issues/28832)).

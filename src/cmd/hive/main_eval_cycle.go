@@ -2052,6 +2052,7 @@ func runEvalCycle(
 					kickoutcome.Key{PromptHash: kickoutcome.PromptHash(msg.Message), HeadSHA: msg.HeadSHA},
 					msg.IssueRefs, deliveredAt)
 				sched.RecordSupervisorKick(msg, deliveredAt)
+				scheduler.RecordReviewerLaneKick(msg, deliveredAt)
 				// A routed fixer rebase attempt's deadline starts when a
 				// kick carrying it reaches the fixer, not when it was routed.
 				recordRebaseAttemptDeliveries(msg.Agent, msg.Message, deliveredAt, logger)

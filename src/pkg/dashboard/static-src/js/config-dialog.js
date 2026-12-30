@@ -232,7 +232,7 @@
           const res = await fetch('/api/packs');
           _acmmPacks = await res.json();
         } catch (err) {
-          document.getElementById('acmm-packs-list').innerHTML = '<div class="text-muted">Failed to load packs</div>';
+          document.getElementById('acmm-packs-list').innerHTML = '<div class="text-muted">Could not load the levels. Close this and try again.</div>';
           return;
         }
       }
@@ -346,8 +346,8 @@
           </div>
           ${p.governor ? '<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-3)"><span style="font-weight:600">Governor:</span> ' + esc(p.governor.modes || 'none') + ' · <span style="font-weight:600">Merge:</span> ' + esc(p.governor.mergePolicy || 'manual') + '</div>' : ''}
           ${agentList ? '<details class="mt-3"><summary style="font-size:var(--fs-sm);font-weight:600;cursor:pointer;color:var(--fg)">Agents (' + p.agentCount + ')</summary><div style="margin-top:var(--sp-3);padding-left:var(--sp-2)">' + agentList + '</div></details>' : ''}
-          ${interactionNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">Agent Interactions</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + interactionNotes + '</div></details>' : ''}
-          ${knowledgeNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">Knowledge Base Usage</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + knowledgeNotes + '</div></details>' : ''}
+          ${interactionNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">How the agents work together</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + interactionNotes + '</div></details>' : ''}
+          ${knowledgeNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">What the agents look up in Knowledge</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + knowledgeNotes + '</div></details>' : ''}
         </div>`;
       }).join('');
     }
@@ -370,7 +370,7 @@
     // plain confirm and the preflight dialog show it, so an operator always
     // sees it before the level is applied.
     function acmmApplySummary(level, pack) {
-      return `This will:\n• Create ${pack.agentCount} agent(s) (existing agents with the same name are skipped)\n• Pause agents not in this level's pack\n• Resume agents that are in this level's pack${level === 6 ? '\n\nLevel 6 merges unattended. Read the operating guide first: https://docs.hivecommons.dev/docs/hive/running-at-level-6' : ''}`;
+      return `What happens next:\n• Hive adds the ${pack.agentCount} agent${pack.agentCount === 1 ? '' : 's'} this level uses. Agents you already have are kept.\n• Agents this level does not use are paused.\n• Paused agents this level uses start again.${level === 6 ? '\n\nLevel 6 merges unattended: Hive merges changes without asking you. Read the operating guide first: https://docs.hivecommons.dev/docs/hive/running-at-level-6' : ''}`;
     }
 
     // Resolves 'apply', 'failopen', { anchor } (Set it now) or false (Cancel).
@@ -379,13 +379,13 @@
       const items = unmet.map(u => `<li class="mt-2">${hiveDialogEscape(u.reason || u.id)}${u.settings ? ' <span class="text-muted">(' + hiveDialogEscape(u.settings) + ')</span>' : ''}${u.url ? ' <a class="text-accent" href="' + hiveDialogEscape(u.url) + '" target="_blank" rel="noopener">Open installation settings ↗</a>' : ''}${u.anchor ? ' <button type="button" class="hv-btn btn-secondary btn-sm acmm-pf-set" data-anchor="' + hiveDialogEscape(u.anchor) + '">Set it now</button>' : ''}</li>`).join('');
       // The body is white-space: pre-wrap, so it is built without layout whitespace.
       const body = [
-        `<div>L${hiveDialogEscape(level)} needs settings this hive has not configured yet:</div>`,
+        `<div>L${hiveDialogEscape(level)} needs some settings you have not filled in yet:</div>`,
         `<ul class="acmm-preflight-unmet">${items}</ul>`,
-        notes.length ? `<div class="mt-2">Token tier notes:</div><ul>${notes.map(n => `<li>${hiveDialogEscape(n)}</li>`).join('')}</ul>` : '',
-        '<div class="mt-2"><strong>Set it now</strong> opens the setting and does not apply the level yet.</div>',
-        '<div class="mt-2"><strong>Apply anyway</strong> applies the level now.' + (classifier ? ' The input classifier fails closed, so kicks that carry untrusted text are withheld until it is configured.' : ' The settings above stay unset until you configure them.') + '</div>',
-        classifier ? '<div class="mt-2"><strong>Apply with classifier fail-open</strong> applies the level and sets only the input classifier fail mode (ioscan.classifier.fail_mode) to open, so text passes on rule-cleaned when the classifier cannot answer. The hive-wide ioscan fail mode for the rule scan is unchanged.</div>' : '',
-        '<div class="mt-2">Setting a reviewer endpoint turns the Trajectory Review lane into a running lane. It pauses agents on divergence by default (<code>governor.trajectory.on_divergence</code>, default <code>pause</code>).</div>',
+        notes.length ? `<div class="mt-2">About model costs:</div><ul>${notes.map(n => `<li>${hiveDialogEscape(n)}</li>`).join('')}</ul>` : '',
+        '<div class="mt-2"><strong>Set it now</strong> opens that setting. The level does not change yet.</div>',
+        '<div class="mt-2"><strong>Switch anyway</strong> switches the level now.' + (classifier ? ' Agents will not be given text from people you do not trust until the input classifier (the check for harmful text) is set up.' : ' The settings above stay empty until you fill them in.') + '</div>',
+        classifier ? '<div class="mt-2"><strong>Switch and let text through</strong> switches the level and lets text through when the classifier cannot answer. Simple rules still clean that text first. This sets only <code>ioscan.classifier.fail_mode</code> to open.</div>' : '',
+        '<div class="mt-2">If you set a reviewer endpoint, a second model starts checking that agents stay on task (Trajectory Review). It pauses an agent that drifts off task. To change that, set <code>governor.trajectory.on_divergence</code>.</div>',
         `<div class="mt-2 acmm-pf-summary">${hiveDialogEscape(acmmApplySummary(level, pack))}</div>`,
       ].join('');
       return new Promise(resolve => {
@@ -393,12 +393,12 @@
         overlay.className = 'hive-dialog-overlay';
         hiveRememberModalOpen(overlay);
         overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="acmm-preflight-title">
-          <div id="acmm-preflight-title" class="hive-dialog-title">${hiveDialogEscape(`Apply ACMM Level ${level} (${pack.name})?`)}</div>
+          <div id="acmm-preflight-title" class="hive-dialog-title">${hiveDialogEscape(`Switch to level ${level} (${pack.name})?`)}</div>
           <div class="hive-dialog-body long modal-scroll">${body}</div>
           <div class="hive-dialog-buttons">
             <button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>
-            ${classifier ? '<button type="button" class="hv-btn btn-secondary hive-dialog-btn acmm-pf-failopen">Apply with classifier fail-open</button>' : ''}
-            <button type="button" class="hv-btn btn-primary hive-dialog-btn acmm-pf-apply">Apply anyway</button>
+            ${classifier ? '<button type="button" class="hv-btn btn-secondary hive-dialog-btn acmm-pf-failopen">Switch and let text through</button>' : ''}
+            <button type="button" class="hv-btn btn-primary hive-dialog-btn acmm-pf-apply">Switch anyway</button>
           </div></div>`;
         document.body.appendChild(overlay);
         const close = hiveWireDialog(overlay, resolve, false, '.acmm-pf-apply', '.cancel', done => done('apply'), false);
@@ -439,7 +439,7 @@
         if (!choice) return;
         if (typeof choice === 'object' && choice.anchor) { openACMMPreflightAnchor(choice.anchor); return; }
         failOpen = choice === 'failopen';
-      } else if (!(await hiveConfirm(`Apply ACMM Level ${level} (${pack.name})?\n\n${acmmApplySummary(level, pack)}${notes.length ? '\n\nToken tier notes:\n• ' + notes.join('\n• ') : ''}`))) return;
+      } else if (!(await hiveConfirm({ title: `Switch to level ${level} (${pack.name})?`, message: `${acmmApplySummary(level, pack)}${notes.length ? '\n\nAbout model costs:\n• ' + notes.join('\n• ') : ''}`, confirmLabel: `Switch to level ${level}`, danger: false }))) return;
 
       showACMMLoading('Applying Level ' + level + '…');
       try {
@@ -447,7 +447,7 @@
         const data = await res.json();
         hideACMMLoading();
         if (!res.ok) {
-          errEl.textContent = data.error || 'Failed to apply pack';
+          errEl.textContent = data.error || 'The level was not changed. Try again.';
           errEl.style.display = 'block';
           return;
         }

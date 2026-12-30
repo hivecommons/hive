@@ -117,15 +117,20 @@ func TestDispatchDeliverable(t *testing.T) {
 	}
 }
 
-func TestDispatchNeverForHiveDefault(t *testing.T) {
+// Hive's own lifecycle, under any name, dispatches only where a grant says so.
+func TestDispatchNeverByConventionForHiveLifecycle(t *testing.T) {
 	m := techdocs(t)
-	m.Metadata.Name = hiveDefaultModelName
+	m.Spec.Derivation = Derivation{Mode: DerivationBuiltin}
+	m.Spec.Meta.Source = SourceBuiltIn
+	for i := range m.Spec.Agents {
+		m.Spec.Agents[i].Dispatch = nil
+	}
 	p, _, err := Compile(m)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.Dispatches() {
-		t.Fatalf("hive-default dispatches %+v", p.Dispatch)
+		t.Fatalf("the lifecycle dispatches %+v", p.Dispatch)
 	}
 	var nilProfile *Profile
 	if _, ok := nilProfile.DispatchFor("x"); ok || nilProfile.Dispatches() {
