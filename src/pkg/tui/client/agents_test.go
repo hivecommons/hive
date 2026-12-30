@@ -19,7 +19,11 @@ import (
 // agent that is disabled, and an unscoped agent whose repos/watchedRepos are
 // absent on the wire. quality carries the scope fields, including the
 // declared-but-not-watched case the dashboard reports separately on purpose,
-// and reviewer carries pauseOwner.
+// and reviewer carries pauseOwner. guide is the scope shape quality only
+// hints at: declared over repos none of which this hive watches, so the wire
+// carries repos with watchedRepos absent — the empty intersection the
+// dashboard reports by omitting the field (`omitempty`), never as an empty
+// array — and it decodes to a nil WatchedRepos, not an empty slice.
 func TestAgentsDecodesFixture(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "agents.json"))
 	if err != nil {
@@ -76,6 +80,20 @@ func TestAgentsDecodesFixture(t *testing.T) {
 			Backend:     "claude",
 			Model:       "claude-sonnet-4-5",
 			PauseOwner:  "operator",
+		},
+		{
+			Name:        "guide",
+			ID:          "agt_guide01",
+			DisplayName: "Guide",
+			Enabled:     true,
+			Managed:     true,
+			Backend:     "codex",
+			Model:       "gpt-5-codex",
+			// Declared over repos none of which this hive watches: the wire
+			// omits watchedRepos entirely (empty intersection + `omitempty`),
+			// so it decodes to nil here — distinct from quality's non-empty
+			// subset and from scanner's unscoped absence of both fields.
+			Repos: []string{"not-watched", "never-heard-of-it"},
 		},
 	}
 
