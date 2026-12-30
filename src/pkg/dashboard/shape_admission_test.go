@@ -49,16 +49,22 @@ import (
 // state to date the cool-down across a restart. The rules themselves are in
 // pkg/autobalance.
 //
+// baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
+// (#28867): the store-nothing half of the feedback report reuses the form's
+// builders and the diagnostics collector in feedback.go, so it follows that
+// file's Server-method pattern rather than a subpackage move.
+//
 // Then the Flow worker health line (#28746) bumped baselineServerMethods
-// 3,255 → 3,257 and baselineRootGoFiles 1,038 → 1,039: the two route handlers
+// 3,256 → 3,258 and baselineRootGoFiles 1,038 → 1,039: the two route handlers
 // in flow_worker_health.go, which read the roster, the lane demand and the CI
 // pressure signals the same way the presence and role-work handlers do. The
 // fleet-report store itself is package state, not a Server field, so
 // baselineServerFields does not move. Both bumps are measured on the tree
-// after merging v6 (which carried the Flow panel's bump) into this branch.
+// after merging v6 (which carried #28867's bump) into this branch: the two
+// counts add up on the merged tree.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3257
+	baselineServerMethods = 3258
 	baselineRootGoFiles   = 1039
 )
 
