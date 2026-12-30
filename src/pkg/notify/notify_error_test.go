@@ -242,8 +242,12 @@ func TestWebhookNonSuccessStatusLogsHostOnly(t *testing.T) {
 		Discord: &config.DiscordConfig{Webhook: server.URL + hookPath},
 	}, slog.New(slog.NewJSONHandler(&buf, nil)))
 
-	n.sendSlack("Test", "message")
-	n.sendDiscordWebhook("Test", "message")
+	if got := n.sendSlack("Test", "message"); got != OutcomeFailed {
+		t.Fatalf("sendSlack(403) outcome = %q, want %q", got, OutcomeFailed)
+	}
+	if got := n.sendDiscordWebhook("Test", "message"); got != OutcomeFailed {
+		t.Fatalf("sendDiscordWebhook(403) outcome = %q, want %q", got, OutcomeFailed)
+	}
 
 	logged := buf.String()
 	for _, want := range []string{"slack send returned status", "discord webhook send returned status", `"status":403`} {
