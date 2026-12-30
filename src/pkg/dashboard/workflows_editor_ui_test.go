@@ -43,6 +43,23 @@ func TestWorkflowsEditorWiring(t *testing.T) {
 	}
 }
 
+// The editor's Source field is read-only (hivecommons/hive#28667): it records
+// where the model came from, so an owner cannot change it from the canvas. It
+// renders like Provenance — a value the model carries, not one a person picks.
+func TestWorkflowsEditorSourceFieldReadOnly(t *testing.T) {
+	html := indexHTML(t)
+	for _, want := range []string{
+		"wfEdField('Source', `<input type=\"text\" value=\"${esc(meta.source || 'hand')}\" readonly>`",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html missing read-only Source field wiring %q", want)
+		}
+	}
+	if strings.Contains(html, `wfEdSelectHtml('wfEdFieldSet', 'spec.meta.source'`) {
+		t.Error("index.html still offers spec.meta.source as an editable select")
+	}
+}
+
 // Exercise the editor's model helpers and save behavior under node.
 func TestWorkflowsEditorNode(t *testing.T) {
 	node, err := exec.LookPath("node")
