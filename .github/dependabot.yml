@@ -100,6 +100,21 @@ updates:
     commit-message:
       prefix: "🌱 build(deps)"
 
+  # pi's lockfile ships in both images (npm ci in src/Dockerfile and
+  # src/Dockerfile.contributor); package.json carries a minimatch override
+  # until @earendil-works/pi-coding-agent ships minimatch >= 11.0.25 itself.
+  - package-ecosystem: "npm"
+    directory: "/src/deploy/pi"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "no-changelog"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "🌱 build(deps)"
+
   # discord/ runs on hosts as hive-discord.service; its lockfile pins
   # discord.js's transitive undici, which has needed a hand bump.
   - package-ecosystem: "npm"
