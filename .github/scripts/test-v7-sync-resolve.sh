@@ -267,6 +267,16 @@ jobs:
     steps:
       - run: echo "./..."
 EOF
+  # v6 adds an allowlist entry inside the Crux block while v7 rewrote the
+  # block's module paths: the file must conflict, and the resolver must take
+  # v6's side so the sed converts the new entry too — keeping v7's hunks
+  # dropped it and TestDashboardImportRatchet failed on the merged tree
+  # (#28450's metricscache, #28430).
+  cat > src/internal/testutil/dashboard_import_allowlist.txt <<'EOF'
+github.com/hivecommons/hive/crux
+# metricscache: v6 added this inside the Crux block (#28450).
+github.com/hivecommons/hive/crux/metricscache
+EOF
   echo "# Changelog" > CHANGELOG.md
   echo "- v6 entry" >> CHANGELOG.md
   pin_governance
@@ -290,6 +300,8 @@ case_resolves() {
   grep -q 'github.com/hivecommons/crux v' src/go.mod || { echo "go.mod lacks external require"; return 1; }
   ! grep -q 'hivecommons/hive/crux' src/internal/testutil/dashboard_import_allowlist.txt \
     || { echo "allowlist not rewritten"; return 1; }
+  grep -q 'github.com/hivecommons/crux/metricscache' src/internal/testutil/dashboard_import_allowlist.txt \
+    || { echo "v6's allowlist entry added inside the Crux block was dropped"; return 1; }
   ! grep -q 'crux-sync' .github/release-lines.yml || { echo "crux-sync entry survived"; return 1; }
   ! grep -q 'test-agent' .github/workflows/v2-tests.yml || { echo "agent shard survived"; return 1; }
   grep -q 'v6-only comment' .github/workflows/v2-tests.yml || { echo "lost v6's other change"; return 1; }

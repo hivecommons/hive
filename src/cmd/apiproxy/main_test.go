@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -97,6 +98,29 @@ func TestOpenEventLogFailsWhenChmodDenied(t *testing.T) {
 func TestDefaultProxyHostIsLoopback(t *testing.T) {
 	if defaultProxyHost != "127.0.0.1" {
 		t.Fatalf("defaultProxyHost = %q, want loopback 127.0.0.1", defaultProxyHost)
+	}
+}
+
+// The server must bound the pre-auth windows a remote caller controls: the
+// header read completes before the client-auth gate in ServeHTTP runs, so
+// without ReadHeaderTimeout a dribbled header holds its connection (and a
+// file descriptor) indefinitely, and without IdleTimeout idle keep-alive
+// connections accumulate the same way (#28507).
+func TestNewHTTPServerBoundsPreAuthWindows(t *testing.T) {
+	srv := newHTTPServer("127.0.0.1:9000", http.NotFoundHandler())
+	if srv.ReadHeaderTimeout <= 0 {
+		t.Fatalf("ReadHeaderTimeout = %v, want a bound on the pre-auth header read", srv.ReadHeaderTimeout)
+	}
+	if srv.IdleTimeout <= 0 {
+		t.Fatalf("IdleTimeout = %v, want idle keep-alive connections reaped", srv.IdleTimeout)
+	}
+	// The SSE contract: neither whole-request timeout may be set, or a
+	// long-lived stream is cut mid-body (same shape as the substrate broker).
+	if srv.ReadTimeout != 0 {
+		t.Fatalf("ReadTimeout = %v, must stay unset for SSE streams", srv.ReadTimeout)
+	}
+	if srv.WriteTimeout != 0 {
+		t.Fatalf("WriteTimeout = %v, must stay unset for SSE streams", srv.WriteTimeout)
 	}
 }
 
