@@ -166,14 +166,23 @@
       add(document.getElementById('nps-survey-card'), dismissNPSSurvey, 30000);
       add(document.getElementById('hiveChatShortcuts'), function() { document.getElementById('hiveChatShortcuts').classList.remove('open'); }, 20001);
       document.querySelectorAll('.hive-dialog-overlay').forEach(function(el) { add(el, function() { if (typeof el.hiveDialogClose === 'function') el.hiveDialogClose(); else el.remove(); }, 20000); });
+      // The sign-in and key dialogs: Escape presses their own Cancel, which
+      // also stops what they are waiting for.
+      document.querySelectorAll('.cred-dialog-overlay').forEach(function(el) { add(el, function() { const b = el.querySelector('[data-action^="cancel"], [id$="-cancel"], .cancel'); if (b) b.click(); else el.remove(); }, 9999); });
       add(document.getElementById('acmm-dialog-overlay'), acmmCloseDialog, 10000);
       add(document.getElementById('feedback-overlay'), closeFeedbackModal, 10000);
+      add(document.getElementById('iphone-widget-overlay'), closeIPhoneWidgetModal, 10000);
+      add(document.getElementById('linux-widgets-overlay'), closeLinuxWidgetsDialog, 10000);
       add(document.getElementById('welcome-overlay'), closeWelcomeDialog, 10000);
       add(document.getElementById('config-overlay'), closeConfigDialog, 10000);
       add(document.getElementById('overview-chart-settings-overlay'), closeOverviewChartSettings, 10000);
       add(document.getElementById('activity-monitor-settings-overlay'), closeStageTrackerSettings, 10000);
       add(document.getElementById('activity-monitor-labels-overlay'), closeStageTrackerLabelDialog, 10000);
       add(document.getElementById('acmm-overlay'), closeACMMDialog, 10000);
+      // The Skin Coach interview: its closer lives in skin-coach.js and hides
+      // the overlay with the `hidden` class and attribute, not display.
+      const skinCoachOverlay = document.getElementById('skin-coach-overlay');
+      add(skinCoachOverlay, function() { if (typeof hiveSkinCoachClose === 'function') hiveSkinCoachClose(); else { skinCoachOverlay.classList.add('hidden'); skinCoachOverlay.hidden = true; } }, 10000);
       const nousOverlay = document.getElementById('nous-config-overlay');
       add(nousOverlay, function() { if (typeof closeNousConfig === 'function') closeNousConfig(); else nousOverlay.style.display = 'none'; }, 1000);
       const kbOverlay = document.getElementById('kb-modal-overlay');
@@ -320,13 +329,13 @@
         ).join('');
 
         const knowledgeNotes = (p.agents || []).filter(a => a.knowledgeUse).map(a =>
-          `<div style="font-size:0.7rem;color:var(--muted);padding:var(--sp-1) var(--sp-0)">
+          `<div class="muted-xs" style="padding:var(--sp-1) var(--sp-0)">
             <span style="font-weight:600">${esc(a.emoji || '')} ${esc(a.displayName || a.name)}</span>: ${esc(a.knowledgeUse || '').substring(0, 120)}${(a.knowledgeUse || '').length > 120 ? '…' : ''}
           </div>`
         ).join('');
 
         const interactionNotes = (p.agents || []).filter(a => a.interactions).map(a =>
-          `<div style="font-size:0.7rem;color:var(--muted);padding:var(--sp-1) var(--sp-0)">
+          `<div class="muted-xs" style="padding:var(--sp-1) var(--sp-0)">
             <span style="font-weight:600">${esc(a.emoji || '')} ${esc(a.displayName || a.name)}</span>: ${esc(a.interactions || '')}
           </div>`
         ).join('');
@@ -336,15 +345,15 @@
             <span style="font-size:var(--fs-2xl);font-weight:800;color:${color};min-width:32px">L${p.level}</span>
             <div style="flex:1">
               <div style="font-weight:700;font-size:0.9rem">${esc(p.name)} ${isCurrent ? '<span style="font-size:0.7rem;background:' + color + ';color:#fff;padding:var(--sp-1) var(--sp-4);border-radius:8px;margin-left:var(--sp-3)">CURRENT</span>' : ''}</div>
-              <div style="font-size:0.78rem;color:var(--muted);margin-top:var(--sp-1)">${esc(p.description || '')}</div>
+              <div class="muted-xs mt-1">${esc(p.description || '')}</div>
               ${p.level === guide.level ? '<div class="mt-2 fs-sm"><a class="text-accent" href="' + guide.url + '" target="_blank" rel="noopener">Read the Level 6 operating guide ↗</a> before switching: unattended merging needs real required checks and a tested merge stop.</div>' : ''}
             </div>
             <div style="text-align:right;min-width:80px">
-              <div style="font-size:0.7rem;color:var(--muted)">${p.agentCount} agent${p.agentCount !== 1 ? 's' : ''}</div>
+              <div class="muted-xs">${p.agentCount} agent${p.agentCount !== 1 ? 's' : ''}</div>
               ${!isCurrent && p.level > 0 ? '<button class="hv-btn btn-primary btn-sm" data-action="applyACMMPack" data-arg0="' + p.level + '" data-arg-types="j" style="margin-top:var(--sp-2);padding:6px 14px;background:' + color + ';color:#fff;border:none;border-radius:var(--r);font-size:var(--fs-sm);font-weight:600;cursor:pointer">Apply</button>' : ''}
             </div>
           </div>
-          ${p.governor ? '<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-3)"><span style="font-weight:600">Governor:</span> ' + esc(p.governor.modes || 'none') + ' · <span style="font-weight:600">Merge:</span> ' + esc(p.governor.mergePolicy || 'manual') + '</div>' : ''}
+          ${p.governor ? '<div class="muted-xs mb-3"><span style="font-weight:600">Governor:</span> ' + esc(p.governor.modes || 'none') + ' · <span style="font-weight:600">Merge:</span> ' + esc(p.governor.mergePolicy || 'manual') + '</div>' : ''}
           ${agentList ? '<details class="mt-3"><summary style="font-size:var(--fs-sm);font-weight:600;cursor:pointer;color:var(--fg)">Agents (' + p.agentCount + ')</summary><div style="margin-top:var(--sp-3);padding-left:var(--sp-2)">' + agentList + '</div></details>' : ''}
           ${interactionNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">How the agents work together</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + interactionNotes + '</div></details>' : ''}
           ${knowledgeNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">What the agents look up in Knowledge</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + knowledgeNotes + '</div></details>' : ''}

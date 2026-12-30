@@ -839,6 +839,15 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// api.go line numbers cited in src/docs/api-reference do not shift.
 	s.mux.HandleFunc("POST /api/feedback/prepare", s.handleFeedbackPrepare)
 	s.registerWorkFlowRoutes()
+	// Flow worker health (hivecommons/hive#28746): one line for the Flow
+	// panel's Details — live workers by role from the roster, the CI queue
+	// from governor.ci_pressure, and the worker autoscaler's
+	// wanted/ready/eviction report. The GET is display-only; the POST under
+	// /api/contribute is the autoscaler's report, authenticated and gated
+	// per role like a worker presence heartbeat, plus the hive owner.
+	// Registered last so the api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/flow-worker-health", s.handleFlowWorkerHealth)
+	s.mux.HandleFunc("POST /api/contribute/worker-fleet-report", s.workerRoute(s.handleWorkerFleetReport))
 	// The widget export's POST spelling (#28844): minting a widget token
 	// rotates the hive's single token, so the account-menu export dialog
 	// sends a POST, not a read. The GET route above stays registered for

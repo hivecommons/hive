@@ -338,7 +338,7 @@ func TestFeedbackStaticUIWiring(t *testing.T) {
 	if !strings.Contains(html, `data-action="openFeedbackModal" data-arg0="bug"`) {
 		t.Fatal("sidebar Report an Issue does not open the feedback modal on the bug tab")
 	}
-	open := jsFunctionBody(t, html, "function openFeedbackModal(tab)")
+	open := jsFunctionBody(t, html, "function openFeedbackModal(tab, prefill)")
 	if strings.Contains(open, "window.prompt") || strings.Contains(open, "alert(") || strings.Contains(open, "confirm(") {
 		t.Fatal("feedback modal uses a native browser dialog")
 	}

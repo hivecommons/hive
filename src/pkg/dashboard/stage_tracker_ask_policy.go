@@ -118,8 +118,7 @@ func (s *Server) oneRuleSettings() askpolicy.Settings {
 }
 
 // stageTrackerApplyAskPolicy sets every row from the one rule's answer and
-// returns, per item index, the rules the row broke. It also publishes the
-// health summary. A row says what the rule says in report mode too: that mode
+// returns, per item index, the rules the row broke. A row says what the rule says in report mode too: that mode
 // leaves the labels on GitHub alone, and a row GitHub still parks keeps its ask
 // (hivecommons/hive#27810).
 func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int][]string {
@@ -293,26 +292,10 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		}
 		it.Simple.Surface = &surface
 	}
-	var rows []askpolicy.Outcome
-	checking := 0
-	for _, i := range stageTrackerRowIndices(resp.Items) {
-		if resp.Items[i].Simple != nil && resp.Items[i].Simple.Checking {
-			// Rows the hive is still checking are counted as such, not by
-			// the outcome their stale facts would give.
-			checking++
-			continue
-		}
-		if outcomes[i] != nil && outcomes[i].State != askpolicy.StateDone {
-			rows = append(rows, *outcomes[i])
-		}
-	}
-	health := askpolicy.Summarise(rows)
-	if resp.freshness.restoredAt.IsZero() {
-		// After a restart one notice says why (stageTrackerSayRestart).
-		health.NoteChecking(checking)
-	}
-	health.NoteFailing(s.countFailing(resp.Items, resp.GeneratedAt))
-	resp.Health = &health
+	// The rows are counted once the list of decisions is settled
+	// (stageTrackerCountHealth).
+	resp.Health = &askpolicy.Health{}
+	resp.Health.NoteFailing(s.countFailing(resp.Items, resp.GeneratedAt))
 	return broke
 }
 

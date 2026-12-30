@@ -870,7 +870,7 @@
       let html = '<div style="text-align:center;padding:var(--sp-6) var(--sp-0)">';
       html += '<div class="fs-2xl mb-4">📚</div>';
       html += '<div style="font-size:0.88rem;font-weight:600;color:var(--fg);margin-bottom:var(--sp-2)">Connect Your Obsidian Vault</div>';
-      html += '<div style="font-size:0.74rem;color:var(--muted);margin-bottom:var(--sp-2);max-width:500px;margin-left:auto;margin-right:auto">Sync your notes as knowledge facts. Choose a connection method below.</div>';
+      html += '<div class="muted-xs mb-2" style="max-width:500px;margin-left:auto;margin-right:auto">Sync your notes as knowledge facts. Choose a connection method below.</div>';
       html += '</div>';
 
       html += '<div class="kb-setup-grid">';
@@ -930,7 +930,7 @@
       if (showForm) {
         html += '<div style="border-top:1px solid var(--border);padding-top:14px;margin-top:var(--sp-6)">';
         html += '<div style="font-size:var(--fs-base);font-weight:600;color:var(--fg);margin-bottom:var(--sp-4)">Connect vault now</div>';
-        html += '<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-4)">Mount the cloned repo into the container (e.g. <code>-v /path/to/vault:/data/vaults/my-vault</code>), then enter the container path below.</div>';
+        html += '<div class="muted-xs mb-4">Mount the cloned repo into the container (e.g. <code>-v /path/to/vault:/data/vaults/my-vault</code>), then enter the container path below.</div>';
         html += '<div style="display:grid;grid-template-columns:2fr 1fr auto;gap:var(--sp-4);align-items:center">';
         html += '<input id="kb-setup-vault-path" type="text" class="kb-search-box" placeholder="/data/vaults/hive-wiki">';
         html += '<input id="kb-setup-vault-name" type="text" class="kb-search-box" placeholder="Display name">';
@@ -1648,11 +1648,8 @@
       }
       overlay.style.display = 'flex';
       hiveRememberModalOpen(overlay);
-      overlay.innerHTML = `<div class="nous-config-dialog${dialogClass}"${dialogStyle}>
-        <h2 style="font-size:1rem;margin:var(--sp-0) var(--sp-0) var(--sp-0) var(--sp-0);padding:var(--sp-8) var(--sp-8) var(--sp-6);display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
-          ${title}
-          <button class="hv-btn btn-icon btn-sm" data-action="kbCloseModal">✕</button>
-        </h2>
+      overlay.innerHTML = `<div class="nous-config-dialog${dialogClass}"${dialogStyle} role="dialog" aria-modal="true" aria-labelledby="kb-modal-title">
+        <div class="config-header"><h2 class="config-title" id="kb-modal-title">${title}</h2><button type="button" class="config-close" data-action="kbCloseModal" aria-label="Close">&times;</button></div>
         <div class="nous-config-body modal-scroll">${bodyHtml}</div>
       </div>`;
     }
@@ -1853,7 +1850,7 @@
 
       const html = `
         <div class="stack">
-          <p style="font-size:0.78rem;color:var(--muted);margin:var(--sp-0)">Paste markdown or JSON content. Markdown headings (# or ##) become separate facts. JSON should be an array of {title, body, type, tags} objects.</p>
+          <p class="muted-xs m-0">Paste markdown or JSON content. Markdown headings (# or ##) become separate facts. JSON should be an array of {title, body, type, tags} objects.</p>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
             <label class="muted-note">Layer
               <select id="kb-import-layer" class="field-input field-input-block">${layerOpts}</select>
@@ -2051,7 +2048,7 @@
           html += '<div class="card-inset row-between mb-3" data-kb-gs-failed="1">';
           html += '<div style="min-width:0;flex:1">';
           html += `<div style="font-size:var(--fs-base);font-weight:600;color:var(--fg);display:flex;align-items:center;gap:var(--sp-3)"><span class="status-dot" data-status="error" style="width:7px;height:7px;min-width:7px"></span><span>${escapeHtml(failedGs.name)}</span></div>`;
-          html += `<div style="font-size:0.7rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(failedGs.url)}${failedGs.subpath ? ' / ' + escapeHtml(failedGs.subpath) : ''} &middot; error: ${escapeHtml(failedGs.error)}</div>`;
+          html += `<div class="muted-xs" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(failedGs.url)}${failedGs.subpath ? ' / ' + escapeHtml(failedGs.subpath) : ''} &middot; error: ${escapeHtml(failedGs.error)}</div>`;
           html += '</div><div class="row-end">';
           html += `<button class="hv-btn btn-secondary nous-btn btn-sm" data-action="kbRetryGitSource" title="Load this attempt back into the form to retry">Retry</button>`;
           html += '<button class="hv-btn btn-danger nous-btn btn-sm" data-action="kbDismissGitSourceFailure">Dismiss</button>';
@@ -2067,7 +2064,7 @@
             html += `<span class="status-dot" data-status="${gsStatus.status}" style="width:7px;height:7px;min-width:7px"></span>`;
             html += `<span style="overflow:hidden;text-overflow:ellipsis">${escapeHtml(gs.name)}</span></div>`;
             const repoHref = gs.subpath ? gs.url + '/tree/' + (gs.branch || 'main') + '/' + gs.subpath : gs.url;
-            html += `<div style="font-size:0.7rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">`;
+            html += `<div class="muted-xs" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">`;
             html += `<a href="${escapeHtml(repoHref)}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none" title="Open repo in new tab">${escapeHtml(gs.url)}`;
             if (gs.subpath) html += ` / ${escapeHtml(gs.subpath)}`;
             html += ` ↗</a>`;
@@ -2158,7 +2155,7 @@
             html += '<div class="card-inset row-between mb-3">';
             html += '<div style="min-width:0;flex:1">';
             html += `<div style="font-size:var(--fs-base);font-weight:600;color:var(--fg);display:flex;align-items:center;gap:var(--sp-3)">${dIcon} <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(d.slug || d.title || 'unnamed')}</span></div>`;
-            html += `<div style="font-size:0.7rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(dSource)} &middot; ${dFacts} facts</div>`;
+            html += `<div class="muted-xs" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(dSource)} &middot; ${dFacts} facts</div>`;
             html += '</div>';
             html += '<div style="display:flex;gap:var(--sp-2);flex-shrink:0;margin-left:var(--sp-4)">';
             html += `<button class="hv-btn btn-secondary nous-btn btn-primary btn-sm" data-action="kbReimportDoc" data-arg0="${escapeHtml(d.slug)}" title="Re-fetch and re-extract facts">🔄</button>`;

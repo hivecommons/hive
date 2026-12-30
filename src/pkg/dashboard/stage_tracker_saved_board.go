@@ -618,24 +618,8 @@ func stageTrackerRecount(resp *StageTrackerResponse) {
 			resp.WaitingOnPR++
 		}
 	}
-	if resp.Health != nil {
-		var rows []askpolicy.Outcome
-		checking := 0
-		for _, i := range stageTrackerRowIndices(resp.Items) {
-			row := resp.Items[i].Simple
-			switch {
-			case row == nil:
-			case row.Checking:
-				checking++
-			case row.Outcome != nil:
-				rows = append(rows, row.Outcome.counted())
-			}
-		}
-		health := askpolicy.Summarise(rows)
-		health.NoteChecking(checking)
-		resp.Health = &health
-	}
 	stageTrackerAlignWaiting(resp)
+	stageTrackerCountHealth(resp, true)
 	stageTrackerCountBeyondDecisions(resp)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))

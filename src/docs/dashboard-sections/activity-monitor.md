@@ -409,8 +409,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   The hive shows it when it cannot refresh a fact past its age limit.
   The hover explains that the hive is reading the facts again.
   The row shows no decision pill or decision buttons until the facts are current.
-  Select **Checking** in the health line to filter for these rows.
-  The count appears only when there are rows to check ([#27710](https://github.com/hivecommons/hive/issues/27710)).
+  The health line counts these rows under **Moving**, and its hover says how many there are ([#27710](https://github.com/hivecommons/hive/issues/27710), [#28903](https://github.com/hivecommons/hive/issues/28903)).
   A row the hive has not read again since it restarted is shown as the previous process left it while its facts are within their limits;
   past them, or when it is not on the saved board, it is this `checking` row like any stale one ([below](#payload-freshness-and-stage-engine-reference), [#28006](https://github.com/hivecommons/hive/issues/28006)).
   Only without a usable saved board, or when none of its rows is current any more, does such a row carry `unread` instead: it shows its stage alone with no qualifier, and the one line above the table says why once ([#27873](https://github.com/hivecommons/hive/issues/27873)).
@@ -2043,6 +2042,12 @@ The rest of the menu acts on that same item.
 For a closed issue that a pull request row only names, *Copy link* is the whole menu.
 Where the browser does not allow copying, the link opens in a small dialog to copy by hand.
 
+**Report this row…** is the last entry on every row of the board — a top-level row, a nested PR sub-row, a linked-issue badge — and never on an item the board only links to.
+It opens the dashboard's *Report an Issue* form (see [feedback.md](../feedback.md)) with the row's facts already filled in: the item (`owner/repo#N`, kind, title, link), its stage (the column name and the `stage/NNN` label), the sentence the row shows, the state and reason behind the chevron, the labels of the actions the menu offered (a disabled one with its reason), the head the lane last evaluated and the running build on that head — on the phone tier the offered actions include the sheet's own entries.
+Nothing is sent until you press **Submit** in that form; closing it sends nothing, and you can remove any fact before submitting.
+A private repository's own words stay out of the prefill: the row's `private` flag — stamped by the server from the same public set the hub activity digest trusts, on the nested sub-rows a menu can act on too — makes the title and the sentence each read *left out (private repository)* and also leaves out the reason token, the failing check names and the CI caption (all three can quote that repository's own check and workflow names), while the ref, stage, state, offered actions, head and the running build's state and counts stay, because they are the hive's own vocabulary.
+The person reporting adds what they expected the row to say, or to offer.
+
 The menu is positioned at the pointer, clamped to the viewport, uses `menu` / `menuitem` roles, moves focus with ↑ ↓ Home End, opens the *Decide…* group with → and closes it with ←, and closes on Esc, Tab, click-away, scroll or resize, returning focus to the row.
 Shift+right-click keeps the browser's own menu.
 Entries, each shown only when it applies: **Decide…** on a row waiting on a person — a PR wearing the *Needs human decision* pill at 085 on the Merge queue column (the primary case: e.g. two competing `dibs` PRs), an issue row whose one nested PR is parked there (the menu reads *Decide PR #458…* and acts on that PR, since the issue's own stage is only mirrored from it), or an issue parked at 045.
@@ -2107,7 +2112,8 @@ same permission as Hold, audited as `repo_item_accept_triage`, a no-op when alre
 **Mark needs-human…** (hidden once the chip is on;
 merger or owner role, applies `needs-human` and a marker comment through the review pipeline's send-to-human endpoint);
 **Open on GitHub**;
-**Copy link**.
+**Copy link**;
+**Report this row…** (opens the *Report an Issue* form with the row's facts filled in — see above).
 
 Entries you may not use are greyed with the reason in their tooltip, never hidden.
 Confirmation and free-text input use the dashboard's own dialogs — no browser prompts.
@@ -2380,14 +2386,19 @@ under reduced motion it says so and only pops.
 
 The row effect is reusable in the SPA as `celebrateRow(rowEl, {kind: 'merged' | 'closed-by-merge'})`.
 Class names: `ham-sticky` (the pinned bar), `ham-merged-count` / `ham-merged-pop` (chip, popover), `ham-merged-ico` (the bee), `ham-merged-n` / `ham-merged-sub` (the counters;
-each holds one `ham-odo` drum of `ham-odo-col` wheels — `ham-odo-roll` while one rolls — and `ham-odo-static` plates, with the value on `data-odo-value` and `aria-label`), `ham-merged-vel` (the merge velocity), `ham-merged-proj` (the week/year projections), `ham-merged-spark` (the 24-hour velocity sparkline), `cue-flight` / `cue-flight-fade` (the glyph), `merge-banners` / `merge-banner`.
+each holds one `ham-odo` drum of `ham-odo-col` wheels — `ham-odo-roll` while one rolls — and `ham-odo-static` plates, with the value on `data-odo-value` and `aria-label`), `ham-merged-vel` (the merge velocity), `ham-merged-avg` (the average beside it), `ham-merged-proj` (the week/year projections), `ham-merged-spark` (the 24-hour velocity sparkline), `cue-flight` / `cue-flight-fade` (the glyph), `merge-banners` / `merge-banner`.
 
-**Merge velocity, projections, and sparkline** — Beside the *N today · N this week* sub-line, the chip shows a **merge velocity** (`X.X/hr`), **projected merges per week** (`N/wk`) and **per year** (`N/yr`), and a **24-hour velocity sparkline**.
-All three are derived from the server's single `mergedLedgerVelocity` helper — the trailing 60-minute merge rate — so the dashboard chip, the activity-detail widget, and any other consumer agree by construction.
+**Merge velocity, projections, and sparkline** — Beside the *N today · N this week* sub-line, the chip shows a **merge velocity** (`X.X/hr now`), its **24-hour average** (`X.X/hr 24h avg`), **projected merges per week** (`N/wk`) and **per year** (`N/yr`), and a **24-hour velocity sparkline**.
+The rates come from the server's single `mergedLedgerVelocity` helper, over 60 minutes and over 24 hours, and the projections from the 60-minute one, so the dashboard chip, the activity-detail widget, and any other consumer agree by construction.
 
 - **Velocity** (`velocity_per_hour`): merges in the last 60 minutes, divided by 1 hour.
   A quiet hive reads an honest `0.0/hr`;
   an older hive whose payload predates the field hides the rate entirely (never a fabricated number).
+- **Average** (`average_per_hour`, `average_hours`): merges in the past 24 hours, divided by 24.
+  Before the hive has recorded 24 hours of merges it covers the hours there are, rounded up to whole hours, and says so: `0.8/hr 4h avg`, with the reason in the tooltip.
+  Nothing is extrapolated, and nothing is shown before the first merge ([#28903](https://github.com/hivecommons/hive/issues/28903)).
+  Both rates keep a fixed width, so a new number moves nothing beside it.
+  On a phone the average is in the chip's tooltip only.
 - **Projections** (`merged_per_week`, `merged_per_year`): simple extrapolations — `week = velocity × 168`, `year = velocity × 8760`.
   They are labelled *projected* in the tooltip and `aria-label` with the basis: "Projected from the trailing 60 min merge rate" (the window is `velocityWindowMinutes`, never a hardcoded 60;
   the `aria-label` reads "Projected merges N/wk and N/yr" before the basis, so a screen reader hears what the numbers are).
@@ -2523,7 +2534,7 @@ webhook-named passes run sooner, which the tooltip says.
 
 The menu exposes the action the row is asking a person to take ([#15078](https://github.com/hivecommons/hive/issues/15078)).
 Whenever a row — an issue row whose one nested PR is parked, or a PR sub-row — is in a state that asks a person for something, the ⋯ menu **leads** with the matching action(s), taken straight from the payload's `decision_needed.options`, each with its consequence as the hint;
-the generic entries (*Decide…*, *Hold*, *Refresh from GitHub*, *Mark needs-human…*, *Open on GitHub*, *Copy link*) follow under a separator, and the needs-human popover shows the same options with the consequence under each button (`ham-decision-consequences`).
+the generic entries (*Decide…*, *Hold*, *Refresh from GitHub*, *Mark needs-human…*, *Open on GitHub*, *Copy link*, *Report this row…*) follow under a separator, and the needs-human popover shows the same options with the consequence under each button (`ham-decision-consequences`).
 
 A Go table test (`TestStageTrackerNeedsHumanStatesCarryAnAction`) keeps every state `stageTrackerNeedsHuman` flags on a non-empty options list with at least one enabled action (or a disabled one whose `reason_if_disabled` is plain words), and renderer tests (`TestStageTrackerRowActionsLeadWithDecisionOptions`, `TestStageTrackerIssueRowWithNested090PRCarriesAllThree` — the issue row over its one nested 090 PR carries Approve and let hive merge, Merge PR… and Let hive decide) keep the menu leading with them.
 *Let hive decide* is on every needs-human state: where the hive cannot act it says so in plain words through the no-effect toast instead of silently recording a decision.
@@ -2964,6 +2975,14 @@ Each row shows:
 - **Since last action:** how long ago the worker last commented on, labelled, opened, reviewed or merged an issue or pull request.
   A worker that is working but has not touched an issue or pull request yet shows how long ago it started instead.
 - **Reserved:** every issue the worker has reserved, with the time each reservation ends. A reservation stops other workers picking the same issue. It is not proof the worker is still busy with it.
+
+**Sorting.**
+Click a column heading to sort the rows by it, or focus it and press Enter or Space.
+Click the same heading again to reverse the order; a third click goes back to the left menu's order, which is also the order before you sort.
+The active heading shows an arrow, and screen readers hear which column is sorted and in which direction.
+**Since last action** sorts by the real time, so "9 min ago" comes before "2 h ago", and **Reserved** sorts by the reservation that ends soonest.
+Rows that show "—" in the sorted column stay at the bottom in both directions, and rows with equal values keep the left menu's order.
+The sort stays when the card redraws, applies to this card only, and is not remembered after a page reload.
 
 **How the numbers are worked out.**
 

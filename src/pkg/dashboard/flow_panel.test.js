@@ -58,6 +58,42 @@ test('Details has the rest', () => {
   assert.match(panel.view(answer({ by_unknown: 1 })).details[0], /1 not known yet\.$/);
 });
 
+test('the forge request budget in Details: what is left, when it resets, nothing when the forge reports none', () => {
+  const at = '2026-12-30T15:42:00Z';
+  const budget = extra => answer({ forge_budget: Object.assign({ remaining: 1320, limit: 5000, reset_at: at }, extra) });
+  assert.match(panel.view(budget()).details.join('\n'), /Forge requests: 1320 of 5000 left\. They go on at /);
+  assert.match(panel.view(budget({ remaining: 0, critical: true })).details.join('\n'), /Forge requests: 0 of 5000 left\. They go on at /);
+  // A forge that does not say when the window starts over: what is left, no time.
+  assert.doesNotMatch(panel.view(budget({ reset_at: undefined })).details.join('\n'), /They go on at/);
+  assert.match(panel.view(budget({ reset_at: undefined })).details.join('\n'), /Forge requests: 1320 of 5000 left\./);
+  // A forge that reports no budget at all says nothing.
+  assert.ok(!panel.view(answer()).details.join('\n').includes('Forge requests'));
+});
+
+// The "Not moving" line (#28745): one part per reason that has rows, each
+// opening the activity monitor on them, and no line at all with none.
+test('Not moving counts what does not move, by reason', () => {
+  const nm = counts => panel.view(answer({ not_moving: counts }));
+  const sample = nm({ ready_not_merging: 9, oldest_ready: 2 * 3.6e12, conflicts: 4, failed_checks: 2, ai_credit_line: 1 });
+  assert.deepEqual(sample.notMoving.map(p => p.key), ['ready-not-merging', 'conflicts', 'failed-checks', 'ai-credit-line']);
+  assert.deepEqual(sample.notMoving.map(p => p.words),
+    ['9 ready but not merging, oldest 2 h', '4 conflicts', '2 failed checks', '1 AI credit line']);
+  assert.match(sample.details.join('\n'), /^Not moving: 9 ready but not merging, oldest 2 h\. 4 conflicts\. 2 failed checks\. 1 AI credit line\.$/m);
+
+  assert.deepEqual(nm({ ready_not_merging: 1, oldest_ready: 45 * 6e10 }).notMoving.map(p => p.words), ['1 ready but not merging, oldest 45 m']);
+  assert.deepEqual(nm({ duplicates: 1, disconnected: 2 }).notMoving.map(p => p.words),
+    ['1 duplicate change', '2 parked after workers disconnected']);
+  // A reason with 0 is not shown; with none, the line is not there.
+  for (const none of [undefined, {}, { ready_not_merging: 0, conflicts: 0 }]) {
+    const v = nm(none);
+    assert.deepEqual(v.notMoving, []);
+    assert.ok(!v.details.some(l => l.startsWith('Not moving: ')));
+  }
+  // The rows behind a number ride along, so the click can open the monitor.
+  const withRefs = nm({ conflicts: 2, refs: { conflicts: ['acme/console#4', 'acme/console#7'] } });
+  assert.deepEqual(withRefs.notMoving.map(p => p.key), ['conflicts']);
+});
+
 test('no numbers yet is a dash, never 0, and off still says how things are', () => {
   for (const d of [null, {}, { flow: {} }]) {
     const v = panel.view(d);

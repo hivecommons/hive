@@ -647,16 +647,15 @@
       overlay.id = 'copilot-auth-overlay';
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       overlay.innerHTML = '<div class="gh-auth-modal" style="max-width:480px;text-align:center">' +
-        '<h3 class="text-success">Login GitHub Copilot</h3>' +
+        '<h3 class="hive-dialog-title">Login GitHub Copilot</h3>' +
         '<p style="color:var(--muted);font-size:0.85rem;margin:var(--sp-5) var(--sp-0)">Enter this one-time code at github.com/login/device:</p>' +
         '<div id="copilot-user-code" style="font-size:var(--fs-3xl);font-weight:700;letter-spacing:4px;color:var(--green);' +
           'background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:14px;margin:var(--sp-5) var(--sp-0);cursor:pointer" ' +
           'title="Click to copy" data-action="copyCopilotCode">' + userCode + '</div>' +
         '<div id="copilot-auth-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin:var(--sp-4) var(--sp-0)">Waiting for authorization…</div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:center;margin-top:var(--sp-4)">' +
-          '<button data-action="ghOpenUrl" data-arg0="' + esc(verificationUri) + '" ' +
-            'style="background:var(--green);color:var(--bg);border:none;padding:var(--sp-3) var(--sp-6);border-radius:var(--r);font-weight:600;cursor:pointer">Open GitHub</button>' +
-          '<button data-action="cancelCopilotLogin" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
+        '<div class="hive-dialog-buttons">' +
+          '<button data-action="cancelCopilotLogin" class="hv-btn btn-secondary">Cancel</button>' +
+          '<button data-action="ghOpenUrl" data-arg0="' + esc(verificationUri) + '" class="hv-btn btn-primary">Open GitHub</button>' +
         '</div>' +
       '</div>';
       document.body.appendChild(overlay);
@@ -819,7 +818,7 @@
       overlay.id = 'bob-key-overlay';
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       overlay.innerHTML = '<div class="gh-auth-modal" style="max-width:520px;text-align:left">' +
-        '<h3 style="color:#4589ff;text-align:center">bob API key</h3>' +
+        '<h3 class="hive-dialog-title">bob API key</h3>' +
         '<p style="color:var(--muted);font-size:0.85rem;margin:var(--sp-5) var(--sp-0)">' +
           'bob cannot sign in with a browser inside this hive, so it authenticates with an API key. ' +
           'The key applies to every agent using the bob backend. It is stored in a private file ' +
@@ -837,16 +836,16 @@
           '<div style="color:var(--text);font-weight:600;margin-bottom:var(--sp-3)">How to get a key</div>' +
           '<ol style="margin:var(--sp-0);padding-left:18px;line-height:1.6">' +
             '<li>Sign in at <a href="' + BOB_PORTAL_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">bob.ibm.com</a> and open your subscription instance.</li>' +
+              'style="color:var(--accent)">bob.ibm.com</a> and open your subscription instance.</li>' +
             '<li>Go to <a href="' + BOB_API_KEY_MANAGE_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">API key management</a> and create a key with <strong>Scope: Inference</strong>.</li>' +
+              'style="color:var(--accent)">API key management</a> and create a key with <strong>Scope: Inference</strong>.</li>' +
             '<li>Copy it immediately — IBM shows the value only once.</li>' +
           '</ol>' +
           '<div class="mt-4">' +
             '<a href="' + BOB_API_KEY_DOCS_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">API key docs</a> · ' +
+              'style="color:var(--accent)">API key docs</a> · ' +
             '<a href="' + BOB_SHELL_SETUP_DOCS_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">bob Shell setup</a>' +
+              'style="color:var(--accent)">bob Shell setup</a>' +
           '</div>' +
         '</div>' +
         /* Optional label. Not a secret — it records WHICH key this is
@@ -864,13 +863,11 @@
           'style="width:100%;box-sizing:border-box;padding:var(--sp-4);border-radius:var(--r);border:1px solid var(--border);' +
           'background:var(--panel);color:var(--fg);font-family:monospace;margin:var(--sp-4) var(--sp-0)">' +
         '<div id="bob-key-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin:var(--sp-2) var(--sp-0)"></div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:flex-end;margin-top:var(--sp-4)">' +
-          '<button id="bob-key-cancel" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
-          '<button id="bob-key-test" style="background:var(--bg);color:var(--fg);border:1px solid var(--border);' +
-            'padding:var(--sp-3) var(--sp-6);border-radius:var(--r);font-weight:600;cursor:pointer" ' +
+        '<div class="hive-dialog-buttons">' +
+          '<button id="bob-key-cancel" class="hv-btn btn-secondary">Cancel</button>' +
+          '<button id="bob-key-test" class="hv-btn btn-secondary" ' +
             'title="Validate against the bob backend without saving: tests the pasted key if the field is non-empty, else the saved key">Test key</button>' +
-          '<button id="bob-key-save" style="background:#0f62fe;color:#fff;border:none;padding:var(--sp-3) var(--sp-6);' +
-            'border-radius:var(--r);font-weight:600;cursor:pointer">Save key</button>' +
+          '<button id="bob-key-save" class="hv-btn btn-primary">Save key</button>' +
         '</div>' +
       '</div>';
       document.body.appendChild(overlay);
@@ -1017,7 +1014,7 @@
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       var countdownSec = CLAUDE_AUTH_TAB_DELAY_MS / 1000;
       overlay.innerHTML = '<div class="gh-auth-modal" style="max-width:560px;text-align:left">' +
-        '<h3 style="color:#d97706;text-align:center">Sign in Claude for all agents</h3>' +
+        '<h3 class="hive-dialog-title">Sign in Claude for all agents</h3>' +
         '<p style="color:var(--muted);font-size:0.85rem;text-align:center;margin:var(--sp-2) var(--sp-0)">This is the fleet-wide sign-in: it replaces the one shared Claude login every claude agent uses, then resumes the agents the login detector paused.</p>' +
         '<div id="claude-countdown" style="text-align:center;color:#d97706;font-weight:600;font-size:0.9rem;margin:var(--sp-4) var(--sp-0)">' +
           'Opening Claude login in ' + countdownSec + 's…</div>' +
@@ -1029,9 +1026,9 @@
         '<input id="claude-callback-input" type="text" placeholder="Paste the authorization code here" ' +
           'style="width:100%;padding:10px;border:1px solid #d1d5db;border-radius:var(--r);font-size:0.9rem;margin:var(--sp-5) var(--sp-0);box-sizing:border-box">' +
         '<div id="claude-exchange-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin-bottom:var(--sp-4)"></div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:center">' +
+        '<div class="hive-dialog-buttons">' +
+          '<button data-action="cancelClaudeLogin" class="hv-btn btn-secondary">Cancel</button>' +
           '<button class="hv-btn btn-primary" data-action="submitClaudeCode">Submit</button>' +
-          '<button data-action="cancelClaudeLogin" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
         '</div>' +
       '</div>';
       document.body.appendChild(overlay);
