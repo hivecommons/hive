@@ -839,6 +839,11 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// api.go line numbers cited in src/docs/api-reference do not shift.
 	s.mux.HandleFunc("POST /api/feedback/prepare", s.handleFeedbackPrepare)
 	s.registerWorkFlowRoutes()
+	// The widget export's POST spelling (#28844): minting a widget token
+	// rotates the hive's single token, so the account-menu export dialog
+	// sends a POST, not a read. The GET route above stays registered for
+	// API clients. Registered last so the api-reference citations stay put.
+	s.mux.HandleFunc("POST /api/widget/export", s.handleWidgetExport)
 }
 
 var (
