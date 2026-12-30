@@ -194,7 +194,7 @@ Exact, hive-scoped dashboard hold. It is not provenance and intentionally avoids
 
 **Applies to:** Issues, PRs. **Kind:** Hard merge gate, applied by the hive.
 
-The labels the hive applies instead of `hold` ([#18468](https://github.com/hivecommons/hive/issues/18468)). Each blocks merges and agent work exactly like `hold` (exact-match members of the hold set: `github.IsHiveGateLabel`, read by `HasHoldLabelWith`, the merge-eligibility classifier and the stage engine), and each is created with a GitHub label description saying who acts next:
+The labels the hive applies instead of `hold` ([#18468](https://github.com/hivecommons/hive/issues/18468)). Each blocks merges exactly like `hold` (exact-match members of the hold set: `github.IsHiveGateLabel`, read by `HasHoldLabelWith`, the merge-eligibility classifier and the stage engine). `decision-needed` also blocks agent work like `hold`; `ready-for-review` does not: when it is a pull request's only hold label (no person's hold, no park label), the rework lane still offers a worker the fixes a review asks for, because the label stops the merge, not the work (`stageTrackerLevelGateOnly` in `src/pkg/dashboard/stage_tracker_merge_kinds.go`, read by `simpleReworkLaneVerdict` in `src/pkg/dashboard/workflow_simple.go`). Each is created with a GitHub label description saying who acts next:
 
 | Label | Description | Applied by |
 |---|---|---|
