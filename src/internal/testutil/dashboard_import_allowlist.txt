@@ -188,6 +188,13 @@ github.com/hivecommons/hive/pkg/policies
 # (hivecommons/hive#25216); a leaf importing config and atomicfile.
 github.com/hivecommons/hive/pkg/prnotice
 github.com/hivecommons/hive/pkg/promptsrc
+# prosefilter: POST /api/contribute/role-work/recommendation refuses an
+# approve when a head commit carries an AI credit line, and must apply the
+# same one matcher list the squash-attribution gate fails commits on, so the
+# route and the gate can never drift; read through the root-module entry
+# point that only delegates to crux/prosefilter (hivecommons/hive#28737,
+# matcher hivecommons/hive#26730).
+github.com/hivecommons/hive/pkg/prosefilter
 github.com/hivecommons/hive/pkg/rebasemerge
 github.com/hivecommons/hive/pkg/releasenotes
 # repoagents: /api/agents/discovered* handlers list and approve the .hive/agents/ discoverer's entries; the discoverer itself routes through Dependencies.RepoAgents (hivecommons/hive#18491).

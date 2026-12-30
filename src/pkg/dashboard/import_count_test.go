@@ -182,8 +182,12 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// the GitHub config save handler and the Evidence panel read instead of
 	// private copies of the paths, so moving either file cannot leave the
 	// dashboard writing or reading where the writer no longer does
-	// (hivecommons/hive#28450).
-	const maxDashboardInternalImports = 108
+	// (hivecommons/hive#28450), plus pkg/prosefilter, the root-module entry
+	// point to the one AI-attribution matcher (crux/prosefilter): the
+	// recommendation route's approve refusal reads it so a head commit that
+	// carries an AI credit line is refused by exactly the rule the
+	// squash-attribution gate fails commits on (hivecommons/hive#28737).
+	const maxDashboardInternalImports = 109
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

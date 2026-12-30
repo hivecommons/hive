@@ -29147,6 +29147,41 @@
         }
       }
     },
+    "/api/contribute/role-work/recommendation": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Record the adjudicator's recommendation on an item that asks a person",
+        "description": "Records one recommendation (approve, send-back, hold or needs-owner) for an item whose stage-tracker row asks a person, on behalf of a verified caller whose role works the adjudication_queue lane at ACMM level 5 or above. Uses the same identity and role grant as GET /api/contribute/role-work; the record's by (the role) and login come from the verified caller, never from the body. The newest record on an item wins, it is kept in the lane claim ledger beside the rulings so a restart keeps it, and GET /api/stage-tracker shows it as recommendation on the row until the head (for an issue, the text) changes or the row stops asking. Nothing is written to the forge. The server refuses an approve and stores needs-owner with its reason (requested and refused_code say what was asked and why) when the hive's review of that head is not an approval, a person's change request stands, no finished review of that head exists, a commit carries an AI credit line, or the head or text cannot be read or is not the one judged; the review and change-request checks run again when the tracker reads the record.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ClankerRoleRecommendation"
+        },
+        "responses": {
+          "200": {
+            "description": "Status is recorded; includes the stored recommendation (repo, number, type, recommendation, reason, note on a send-back, head_sha or body_digest, by, login, at, and requested with refused_code when an approve was refused and needs-owner stored)."
+          },
+          "400": {
+            "description": "Invalid recommendation JSON, or an incomplete request: a recommendation needs repo and a positive number, type pr or issue, one of the four recommendations, its reason (one or two plain sentences), a note on send-back, head_sha on a pull request and body_digest on an issue."
+          },
+          "401": {
+            "description": "No verified GitHub identity."
+          },
+          "403": {
+            "description": "Role is unknown or not permitted for this caller, or the role does not work the adjudication lane (only an adjudicator records a recommendation)."
+          },
+          "409": {
+            "description": "The adjudication lane is dormant, or the item does not ask a person right now (status not_asking); nothing was recorded."
+          },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token; the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "503": {
+            "description": "The stage tracker could not be read, so nothing was recorded (reason_code pull_request_unreadable, with Retry-After), GitHub could not be reached to check the caller's identity, or the record could not be written to the lane ledger (status not_durable: it may be lost on restart, so send it again)."
+          }
+        }
+      }
+    },
     "/api/contribute/role-work/renew": {
       "post": {
         "tags": [
@@ -67588,6 +67623,73 @@
                 "superseded_by": {
                   "type": "string",
                   "description": "With outcome superseded on a release: the merged pull request that carries this pull request's change, as owner/repo#123, #123 or its URL. The hive verifies it and never closes on it alone."
+                }
+              }
+            }
+          }
+        }
+      },
+      "ClankerRoleRecommendation": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "role",
+                "repo",
+                "number",
+                "type",
+                "recommendation",
+                "reason"
+              ],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "description": "Configured agent name; must resolve to the adjudication lane."
+                },
+                "repo": {
+                  "type": "string",
+                  "description": "Repository in owner/name form."
+                },
+                "number": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Issue or pull request number."
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "pr",
+                    "issue"
+                  ],
+                  "description": "Kind of item the recommendation is on."
+                },
+                "recommendation": {
+                  "type": "string",
+                  "enum": [
+                    "approve",
+                    "send-back",
+                    "hold",
+                    "needs-owner"
+                  ],
+                  "description": "The adjudicator's recommendation."
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "Why: one or two plain sentences."
+                },
+                "note": {
+                  "type": "string",
+                  "description": "Required with send-back: what to send the author. Dropped for every other recommendation."
+                },
+                "head_sha": {
+                  "type": "string",
+                  "description": "Required on a pull request: the head that was read. The server refuses an approve when the head moved."
+                },
+                "body_digest": {
+                  "type": "string",
+                  "description": "Required on an issue: the digest of the title and text that were read. The server refuses an approve when the text changed."
                 }
               }
             }
