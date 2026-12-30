@@ -751,7 +751,11 @@ For the curated `cncf-techdocs-assessment` model this gives, with no new field:
 Two profiles dispatched in one state, or a dispatch state outside the grant, refuse the compile
 (`duplicate-dispatch`, `unknown-state`); a dispatch reply the state does not declare is a
 `dispatch-reply-undeclared` warning. The built-in `hive-default` model never dispatches: its
-grants describe the fleet that already runs it.
+grants describe the fleet that already runs it. The same holds wherever a model carries one of
+those grants unchanged and without a `dispatch` block (`workflowmodel.HiveDefaultAgents`), as
+every workflow the marketplace generates from a repository's CI does: its issues are worked the
+way hive-default works them, including entries published before the rule. Adding a `dispatch`
+block to such a grant, or editing it, makes it live (hivecommons/hive#28697).
 
 **Deliverable.** For a profile that produces a pull request, the target also names the
 deliverable: the first pull-request state among the grant's later states, with the labels and
