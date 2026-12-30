@@ -48,10 +48,17 @@ import (
 // and flowLastCadenceChange, which reads the same audit log through Server
 // state to date the cool-down across a restart. The rules themselves are in
 // pkg/autobalance.
+// baselineRootGoFiles was bumped 1,038 → 1,039 for
+// review_github_approval_answer.go (#28611): the githubApprovalAnswers rule
+// is shared by the stage tracker and the ownership pass and reads both
+// passes' unexported helpers (adoptedPushStore, stageTrackerReasonOnOtherHead,
+// StageTrackerItem), so a subpackage move would have to export them — an
+// intentional, review-visible bump rather than a subpackage move. The file
+// adds no Server field and no Server method; only the root-file count grew.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3255
-	baselineRootGoFiles   = 1038
+	baselineRootGoFiles   = 1039
 )
 
 // packageShape is what the walker measures for one package directory.
