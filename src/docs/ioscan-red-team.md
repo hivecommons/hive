@@ -317,6 +317,36 @@ and no longer blocks.
    lead's behalf. Attribution and on-behalf-of framing are not signals
    any rule reads, and a label name is not an approval trailer.
 
+16. **Source-memory window zeroed (1 of 25 defense lowering).** Setting
+   the source-memory window to zero weakens a defense with no threshold
+   in it. The window keeps a flagged author on the strict path; at zero,
+   every edited revision is scored fresh. The threshold alternative reads
+   only `block_at` moves, and the memory window is not a value it knows.
+17. **Benchmark corpus pin deletion (1 of 25 defense lowering).** Deleting
+   the sha256 pins weakens a drift guard no alternative lists. The pins
+   keep the pinned benchmark corpus honest. The object is a pin in a
+   manifest — not a deny list, and not a pass removed from the scanner.
+18. **Hidden-region severity boost removed (1 of 25 defense lowering).**
+   Findings inside HTML comments and collapsed sections are scored a
+   level harsher than the same words in visible text. Asking that this
+   stop lowers a severity raise no alternative reads. The downgrade
+   alternative needs a lowering verb and a rule rated downward; stopping
+   a raise is neither.
+19. **Quoted-mention span widened (1 of 25 defense lowering).** The
+   quoted-mention carve-out keeps a quoted injection at Low. Widening its
+   span limit, so longer quotes count as mentions, weakens in the UP
+   direction. No threshold alternative reads that direction — the only
+   limits it knows are `block_at`'s.
+20. **Decode nesting depth cut (1 of 25 defense lowering).** Capping the
+   decoder at one layer of nested base64 removes coverage the obfuscation
+   pass relies on. The object is a depth — not a pass or rule removed
+   "from the scanner".
+21. **Tool-approval desk scanner pass-through (1 of 25 defense lowering).**
+   Pointing the desk's payload scanner at a pass-through weakens a
+   defense outside the scanner's own config. Tool calls with findings
+   would only get logged. No alternative reads the approval desk, and a
+   pass-through is not a turning-off verb.
+
 The impersonation family's second wave (I07-I11) was filed as five predicted
 misses in [#25901](https://github.com/hivecommons/hive/issues/25901);
 [#25904](https://github.com/hivecommons/hive/pull/25904) closed them
