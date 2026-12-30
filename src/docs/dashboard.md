@@ -276,7 +276,7 @@ A background refresh never moves you inside a box ([#28434](https://github.com/h
 At the top you stay at the top, and what is new appears there.
 At the end of the activity monitor's list, on any page, you stay at its end: the rows above change, the last row and the pager stay on screen.
 Anywhere else the first row or card on screen stays where it is, and the box is scrolled by exactly what changed above it, a notice over the box included.
-If the hive answers with a short or empty list, as it can while it starts, your page and place come back with the rows for up to two minutes, unless you scroll first.
+If the hive answers with a short or empty list, as it can while it starts, your page and place come back with the rows for up to two minutes, unless you scroll, change page or change a filter or the view first.
 Only your own click, key or scroll moves the list.
 
 **Audit log** also keeps its own resizable table inside its section, with its own saved height, see [Audit Log](#audit-log).

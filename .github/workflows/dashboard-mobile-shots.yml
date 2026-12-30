@@ -8,8 +8,10 @@ on:
     paths:
       - 'src/pkg/dashboard/**'
       - 'src/scripts/dashboard-mobile-shots.mjs'
+      - 'src/scripts/dashboard-refresh-scroll.mjs'
       - 'src/scripts/fixtures/dashboard-preparation-rail.mjs'
       - 'src/scripts/fixtures/dashboard-activity-density.mjs'
+      - 'src/scripts/fixtures/dashboard-refresh-scroll.mjs'
       - 'src/scripts/fixtures/dashboard-topbar-chips.mjs'
       - '.github/workflows/dashboard-mobile-shots.yml'
 

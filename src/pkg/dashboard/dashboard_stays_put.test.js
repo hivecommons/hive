@@ -516,12 +516,16 @@ test('the stored place: only for the same address, and only well-formed', () => 
 });
 
 test('with one section at a time no place is stored for the long page', () => {
-  const one = loadPage(newTab(), { one: true });
-  one.api.queue();
-  assert.ok(!one.timer, 'the two layouts measure a place differently');
-  const long = loadPage(newTab());
-  long.api.queue();
-  assert.ok(long.timer);
+  // Every save ends in dashboardPlaceSave: the queued one, leaving the page, hiding the tab, the timer.
+  const stored = opts => {
+    const tab = newTab(), p = loadPage(tab, opts);
+    p.api.queue();
+    p.timer();
+    p.api.save();
+    return tab.store[p.api.KEY];
+  };
+  assert.strictEqual(stored({ one: true }), undefined, 'the two layouts measure a place differently');
+  assert.ok(stored({}));
 });
 
 test('a reload lands on the same scroll position at once and holds it while the page fills in', () => {
