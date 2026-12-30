@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/escalation"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/stallfallback"
@@ -76,6 +77,13 @@ type clankerLaneRuling struct {
 	// written before the field existed carry none and the decider falls back
 	// to the comment's title.
 	NextStep string `json:"next_step,omitempty"`
+	// NeedsHumanKept is why the verdict left needs-human in place (an
+	// adjudicationKept* code); "" when it lifted the hold or never kept one.
+	// The delegated decider reads it to refuse carrying out a confirmation
+	// whose hold the verdict does not leave the hive's own
+	// (hivecommons/hive#28783); records written before the field existed
+	// carry none and are not confirmable either.
+	NeedsHumanKept string `json:"needs_human_kept,omitempty"`
 	// Pending is set while the comment is posted and the labels are not. The
 	// row stays on offer then, and the next verdict finishes these labels
 	// instead of posting a second comment.
@@ -128,6 +136,16 @@ func adjudicationVerdictNextStep(comment string) string {
 // predates the step being recorded), confirm marks the verdict whose step
 // is the maintainer's confirmation of the adjudicator's own repair or
 // de-escalation, and ok reports that a hand-off stands for this head.
+//
+// confirm is narrowed by why the verdict kept needs-human: person_applied
+// and applier_unknown kept the hold because a person owns it, and a record
+// with no kept code either predates the field or lifted the hold itself,
+// so none of them is confirmable. setting_off, the default, is the one
+// code whose hold may still be the hive's own — the forge read that settles
+// it (delegatedHandoffHoldIsHivesOwn) is the gather's to make, because the
+// confirmation claims to mirror /hive approve and that release lifts only
+// the hive's own hold. The board's fallback plan reads nothing from the
+// forge, so it leaves the step with the person the verdict named.
 func (s *Server) delegatedReviewerHandoff(repoFull string, number int, head string, labels []string) (step string, confirm, ok bool) {
 	if !stageTrackerHasLabel(labels, ownershipLabelReviewerHandoff) {
 		return "", false, false
@@ -138,9 +156,34 @@ func (s *Server) delegatedReviewerHandoff(repoFull string, number int, head stri
 	}
 	switch strings.ToLower(strings.TrimSpace(rec.Outcome)) {
 	case adjudicationOutcomeRepair, adjudicationOutcomeDeEscalate:
-		confirm = true
+		confirm = strings.ToLower(strings.TrimSpace(rec.NeedsHumanKept)) == adjudicationKeptSettingOff
 	}
 	return strings.TrimSpace(rec.NextStep), confirm, true
+}
+
+// delegatedHandoffHoldIsHivesOwn reports whether the needs-human a
+// confirmable hand-off kept on repo#number is the hive's own and still on
+// the pull request: the same attribution releaseHiveNeedsHumanOnPR reads
+// for a trusted merger's /hive approve, which lifts only the hive's own
+// hold and performs no transition at all over a person's or an unreadable
+// one — or over a head whose hold a person already took off by hand. The
+// confirmation mirrors that release, so it earns nothing broader
+// (hivecommons/hive#28783).
+func delegatedHandoffHoldIsHivesOwn(ctx context.Context, client *ghpkg.Client, repoFull string, number int, labels []string) bool {
+	if !stageTrackerHasLabel(labels, escalation.NeedsHumanLabel) {
+		return false
+	}
+	read := adjudicationNeedsHumanByHiveFunc
+	if read == nil {
+		if client == nil {
+			return false
+		}
+		read = client.NeedsHumanAppliedByHive
+	}
+	ctx, cancel := context.WithTimeout(ctx, adjudicationReadTimeout)
+	defer cancel()
+	byHive, _, err := read(ctx, repoFull, number)
+	return err == nil && byHive
 }
 
 // ruling returns the recorded ruling on repo#number, whatever its head.
@@ -366,8 +409,12 @@ func (s *Server) pendingAdjudicationVerdict(repo string, number int, head string
 }
 
 // recordAdjudicationRuling writes the ruling to the claim ledger. pending
-// marks a verdict whose labels are still to be written.
+// marks a verdict whose labels are still to be written. The kept-hold code
+// rides along on the completed record, so the delegated decider can refuse
+// a confirmation whose hold the verdict does not leave the hive's own
+// (hivecommons/hive#28783).
 func (s *Server) recordAdjudicationRuling(repo string, number int, rec clankerLaneRuling, v adjudicationVerdict, pending bool) {
+	rec.NeedsHumanKept = v.NeedsHumanKept
 	rec.Pending = nil
 	if pending {
 		rec.Pending = &clankerLanePendingRuling{AddLabels: v.AddLabels, RemoveLabels: v.RemoveLabels, NeedsHumanKept: v.NeedsHumanKept}

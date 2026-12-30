@@ -2,11 +2,13 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/scheduler"
@@ -48,11 +50,28 @@ func TestDelegatedReviewerHandoff(t *testing.T) {
 
 	// A repair or de-escalation that kept needs-human names the maintainer's
 	// confirmation as its step: the one hand-off the delegate can carry out.
+	// Only the setting-off code is confirmable — the one kept code whose
+	// hold may still be the hive's own; a person's hold, an unreadable
+	// applier and a record that predates the code are not.
 	s.clankerLaneClaims().recordRuling(adjTestRepo, 131, clankerLaneRuling{
 		HeadSHA: handoffTestHead, Outcome: "repair", Holder: "alice", NextStep: "confirm the adjudicator's REPAIR below",
+		NeedsHumanKept: adjudicationKeptSettingOff,
 	})
 	if got, confirm, ok := s.delegatedReviewerHandoff(adjTestRepo, 131, handoffTestHead, handoffLabels()); !ok || got != "confirm the adjudicator's REPAIR below" || !confirm {
 		t.Fatalf("confirmable hand-off = (%q, %v, %v), want the repair step, confirmable", got, confirm, ok)
+	}
+	for name, kept := range map[string]string{
+		"a person's hold":          adjudicationKeptPersonApplied,
+		"an unreadable hold":       adjudicationKeptApplierUnknown,
+		"a record before the code": "",
+	} {
+		s.clankerLaneClaims().recordRuling(adjTestRepo, 134, clankerLaneRuling{
+			HeadSHA: handoffTestHead, Outcome: "de-escalate", Holder: "alice", NextStep: "confirm the adjudicator's DE-ESCALATE below",
+			NeedsHumanKept: kept,
+		})
+		if _, confirm, ok := s.delegatedReviewerHandoff(adjTestRepo, 134, handoffTestHead, handoffLabels()); !ok || confirm {
+			t.Errorf("%s: confirmable = (%v, %v), want the hand-off to stand unconfirmed", name, confirm, ok)
+		}
 	}
 
 	// An unfinished ruling (its labels still to write) and a missing one
@@ -95,6 +114,53 @@ func TestGatherDelegatedRecordedParkReadsTheHandoff(t *testing.T) {
 	s.gatherDelegatedRecordedPark(adjTestRepo, 130, handoffTestHead, &issue)
 	if issue.ReviewerHandoff {
 		t.Error("an issue must not carry a PR hand-off")
+	}
+
+	// A confirmable ruling sets the candidate; the live gather attributes
+	// the kept hold before the decider acts, and the board's plan — which
+	// reads nothing from the forge — clears it, so only that gather's test
+	// and the attribution's own below cover the narrowing.
+	s.clankerLaneClaims().recordRuling(adjTestRepo, 131, clankerLaneRuling{
+		HeadSHA: handoffTestHead, Outcome: "repair", Holder: "alice", NextStep: "confirm the adjudicator's REPAIR below",
+		NeedsHumanKept: adjudicationKeptSettingOff,
+	})
+	candidate := delegatedecision.Input{Repo: adjTestRepo, Number: 131, Kind: delegatedecision.KindPR, Labels: handoffLabels()}
+	s.gatherDelegatedRecordedPark(adjTestRepo, 131, handoffTestHead, &candidate)
+	if !candidate.ReviewerHandoffConfirm {
+		t.Error("a setting-off repair ruling must set the confirm candidate")
+	}
+}
+
+// The confirmation may lift only the needs-human the hive itself applied —
+// the one hold a trusted merger's /hive approve lifts — and only while the
+// hold is still on the pull request: a person's hold, an unreadable
+// applier and a hold a person already took off by hand all leave the step
+// with the person the verdict named.
+func TestDelegatedHandoffHoldIsHivesOwn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		applier adjApplier
+		labels  []string
+		want    bool
+	}{
+		"the hive's own hold":   {adjApplier{byHive: true, actor: "hive-bot"}, handoffLabels(), true},
+		"a person's hold":       {adjApplier{actor: "maintainer"}, handoffLabels(), false},
+		"an unreadable applier": {adjApplier{err: errors.New("timeline unavailable")}, handoffLabels(), false},
+	} {
+		calls := adjSetApplier(t, tc.applier)
+		if got := delegatedHandoffHoldIsHivesOwn(context.Background(), nil, adjTestRepo, 130, tc.labels); got != tc.want {
+			t.Errorf("%s: hives own = %v, want %v", name, got, tc.want)
+		}
+		if *calls != 1 {
+			t.Errorf("%s: the applier read ran %d times, want once", name, *calls)
+		}
+	}
+	// A hold a person already took off is not worth a forge read.
+	calls := adjSetApplier(t, adjApplier{byHive: true, actor: "hive-bot"})
+	if delegatedHandoffHoldIsHivesOwn(context.Background(), nil, adjTestRepo, 130, []string{"reviewer-handoff"}) {
+		t.Error("a hold that is off must not read as the hive's own")
+	}
+	if *calls != 0 {
+		t.Fatalf("the applier was read %d times for an absent hold, want none", *calls)
 	}
 }
 
@@ -139,6 +205,109 @@ func TestAdjudicationRulingRecordsNextStep(t *testing.T) {
 func TestAdjudicationNextStepPrefixMatchesLane(t *testing.T) {
 	if got := adjudicationVerdictNextStep(scheduler.ReviewerHandoffNextStepPrefix + " x"); got != "x" {
 		t.Fatalf("extracted %q from the lane's own prefix", got)
+	}
+}
+
+// A repair that kept needs-human records why it kept it on the completed
+// ruling, so the delegate can refuse a confirmation whose hold the verdict
+// does not leave the hive's own.
+func TestAdjudicationRulingRecordsNeedsHumanKept(t *testing.T) {
+	s, _ := adjudicationTestServer(t, adjRowAt(135, handoffTestHead))
+	adjSetForge(t, handoffTestHead)
+	adjClaim(t, s, 135)
+	rec := adjPost(t, s, "release", "alice", 135, map[string]any{
+		"outcome": "repair", "reason": "fixed the nil check; go test passes",
+	})
+	if rec.Code != 200 {
+		t.Fatalf("verdict = %d %s", rec.Code, rec.Body.String())
+	}
+	ruling, ok := s.clankerLaneClaims().ruling(adjTestRepo, 135)
+	if !ok || ruling.NeedsHumanKept != adjudicationKeptSettingOff {
+		t.Fatalf("ruling = %+v ok=%v, want the kept code recorded (the switch is off by default)", ruling, ok)
+	}
+}
+
+// The click confirms the hand-off only when the kept hold is the hive's
+// own: the needs-human the hive applied is lifted with the /hive approve
+// transition, while a person's hold is answered with the deferred
+// recommendation and no write touches the pull request — exactly what a
+// trusted merger's /hive approve would leave behind.
+func TestDelegatedDecisionConfirmsOnlyTheHivesOwnHandoffHold(t *testing.T) {
+	for name, tc := range map[string]struct {
+		applier  string
+		wantRule string
+	}{
+		"the hive's own hold": {"hive[bot]", delegatedecision.RuleReviewerHandoffConfirmed},
+		"a person's hold":     {"maintainer", delegatedecision.RuleReviewerHandoff},
+	} {
+		mock := &repoItemDecisionMock{prLabels: []string{"needs-human", "reviewer-handoff"},
+			timeline: []map[string]any{{"event": "labeled", "label": map[string]any{"name": "needs-human"},
+				"actor":      map[string]any{"login": tc.applier, "type": "User"},
+				"created_at": "2026-12-30T10:00:00Z"}}}
+		srv := newDelegatedServer(t, mock)
+		srv.clankerLaneClaims().recordRuling(srv.canonicalLaneRepo("testorg/testrepo"), 8, clankerLaneRuling{
+			HeadSHA: delegatedOrderingHead, Outcome: "repair", Holder: "alice",
+			NextStep: "confirm the adjudicator's REPAIR below", NeedsHumanKept: adjudicationKeptSettingOff,
+		})
+
+		w := postDelegated(t, srv, 8, "writer", `{"type":"pr"}`, map[string]string{"X-Hive-Role": config.RoleMerger})
+		job := decodeDelegatedJob(t, w)
+		if w.Code != http.StatusOK || job.Status != delegatedJobStatusDone || job.Decision == nil {
+			t.Fatalf("%s: code=%d job=%+v", name, w.Code, job)
+		}
+		if job.Decision.Rule != tc.wantRule {
+			t.Fatalf("%s: rule = %s, want %s", name, job.Decision.Rule, tc.wantRule)
+		}
+		added, removed := strings.Join(mock.added, ","), strings.Join(mock.removed, ",")
+		if tc.wantRule == delegatedecision.RuleReviewerHandoffConfirmed {
+			if !strings.Contains(added, delegatedecision.LabelReviewerPassed) ||
+				!strings.Contains(removed, delegatedecision.LabelReviewerHandoff) ||
+				!strings.Contains(removed, "needs-human") {
+				t.Fatalf("%s: the confirmation's transition = added %v removed %v, want reviewer-passed on and reviewer-handoff with the hive's own needs-human off", name, mock.added, mock.removed)
+			}
+		} else if len(mock.added) != 0 || len(mock.removed) != 0 {
+			t.Fatalf("%s: a person's hold must see no label writes: added %v removed %v", name, mock.added, mock.removed)
+		}
+	}
+}
+
+// The confirmation writes its label transition only after re-reading the
+// pull request it is about to release: a head that moved since the
+// decision's gather fails the whole confirmation before any write, so the
+// hand-off label survives for the next decision instead of being voided
+// with no retry — on a head that has since gone red that would be
+// fix-then-merge sending a worker, the exact behaviour #28783 ends.
+func TestDelegatedHandoffConfirmationWritesNothingOnAMovedHead(t *testing.T) {
+	prev := repoItemDecisionChangeRequests
+	t.Cleanup(func() { repoItemDecisionChangeRequests = prev })
+	path := filepath.Join(t.TempDir(), "approvals.json")
+	repoItemDecisionChangeRequests = func() review.HumanChangeRequestStore { return review.NewHumanChangeRequests(path) }
+	// The mock serves PR #8 at feedface…; the decision was gathered on a
+	// head the branch has since been pushed past.
+	mock := &repoItemDecisionMock{prLabels: []string{"needs-human", "reviewer-handoff"}}
+	s := newDelegatedServer(t, mock)
+	in := delegatedecision.Input{Repo: "testorg/testrepo", Number: 8, Kind: delegatedecision.KindPR,
+		HeadSHA: "0123456789abcdef0123456789abcdef01234567", Author: "hive[bot]", HiveAuthored: true,
+		Labels: []string{"needs-human", "reviewer-handoff"}}
+	d := delegatedecision.Decision{Verdict: delegatedecision.VerdictApprove, Rule: delegatedecision.RuleReviewerHandoffConfirmed, Text: "approve",
+		Actions: []delegatedecision.Action{
+			{Kind: delegatedecision.ActionCommentDecision},
+			{Kind: delegatedecision.ActionLabelsAdd, Labels: []string{delegatedecision.LabelReviewerPassed}},
+			{Kind: delegatedecision.ActionLabelsRemove, Labels: []string{delegatedecision.LabelReviewerHandoff}},
+			{Kind: delegatedecision.ActionApproveReview},
+		}}
+	if _, err := s.executeDelegatedDecision(context.Background(), in, d, "writer", true); err == nil {
+		t.Fatal("a head that moved since the gather must fail the confirmation")
+	}
+	if len(mock.added) != 0 || len(mock.removed) != 0 {
+		t.Fatalf("a moved head must see no label writes: added %v removed %v", mock.added, mock.removed)
+	}
+	if _, ok := repoItemDecisionChangeRequests().For("testorg/testrepo", 8, in.HeadSHA); ok {
+		t.Fatal("the approval was recorded although the target had moved")
+	}
+	all := strings.Join(mock.comments, "\n")
+	if strings.Contains(all, "/lgtm") || strings.Contains(all, "/approve") {
+		t.Fatalf("approval commands were posted on a moved head: %v", mock.comments)
 	}
 }
 

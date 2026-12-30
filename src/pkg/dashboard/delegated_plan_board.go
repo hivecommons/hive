@@ -190,6 +190,12 @@ func (s *Server) delegatedBoardPRInput(repoFull string, row ghpkg.PullRequest, r
 	in.VerifiedRelayAuthor = client.IsVerifiedRelayContributorLogin(in.Author)
 	push.Fork, push.MaintainerCanModify = row.FromFork, row.MaintainerCanModify
 	s.gatherDelegatedRecordedPark(repoFull, row.Number, in.HeadSHA, in)
+	// The board reads nothing from the forge, so it cannot attribute the
+	// hold a confirmation would lift: the plan leaves the step with the
+	// person the verdict named, and the live decision — which the plan's
+	// caveat says may differ — carries the confirmation out only when the
+	// hold is the hive's own (hivecommons/hive#28783).
+	in.ReviewerHandoffConfirm = false
 
 	in.RepoPaused = client.RepoIsPaused(repoFull)
 	in.AuthorTooling = s.delegatedAuthorTooling(in.Labels, in.OwnerAuthor)

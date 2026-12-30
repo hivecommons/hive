@@ -1409,9 +1409,12 @@ this head is a repair or de-escalation that kept `needs-human` and the head is
 green with nothing else owed, it carries the maintainer's confirmation out
 itself with the same transition a trusted merger's `/hive approve` performs
 (`reviewer-passed` on, `reviewer-handoff` off, the hive's own `needs-human`
-lifted) — never on a head the ruling does not cover, and never over a security
-finding the review left a person's. A new head voids the ruling, so the
-ordinary rules apply again.
+lifted) — and only when that kept hold was the hive's own, the one hold
+`/hive approve` lifts: a `needs-human` a person applied, or one Hive cannot
+attribute, stays a person's to remove by hand, exactly as `/hive approve`
+leaves it. Never on a head the ruling does not cover, and never over a
+security finding the review left a person's. A new head voids the ruling, so
+the ordinary rules apply again.
 Otherwise it waits elsewhere, with a reason such as "Waiting for the
 adjudicator (escalated 14:32Z); your turn at 18:32Z if it doesn't act", and
 becomes your turn four hours after escalation, with `adjudicator_wait_elapsed`

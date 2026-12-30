@@ -251,6 +251,14 @@ func (s *Server) gatherDelegatedPRFacts(ctx context.Context, repoFull string, nu
 	in.HumanAuthor = s.delegatedHumanAuthor(in.Labels)
 	in.OwnerAuthor = s.delegatedOwnerLogin(in.Author)
 	s.gatherDelegatedRecordedPark(repoFull, number, pr.GetHead().GetSHA(), in)
+	// The confirmation a standing hand-off names may lift only the hive's
+	// own needs-human — the one hold a trusted merger's /hive approve
+	// lifts — so the live gather attributes the kept hold before the
+	// decider acts (hivecommons/hive#28783). The board's fallback plan
+	// reads nothing from the forge and leaves the step with the person.
+	if in.ReviewerHandoffConfirm && !delegatedHandoffHoldIsHivesOwn(ctx, client, repoFull, number, in.Labels) {
+		in.ReviewerHandoffConfirm = false
+	}
 	state := strings.ToLower(pr.GetMergeableState())
 
 	// Each branch fills its own copy of the input, or its own result, so no

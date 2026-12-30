@@ -2769,11 +2769,13 @@ hub:
   lifts the hive's own `needs-human`, removes `reviewer-handoff` and adds
   `reviewer-passed`, exactly as for a hand-off — and *Let hive decide* carries
   that confirmation out itself, with the same label transition, when the head
-  is green with nothing else owed and the ruling the lane recorded for exactly
-  this head is that repair or de-escalation (a head the ruling does not cover,
-  a head that still owes work, or an adopted head whose review still requires
-  a person keeps the confirmation with the maintainer). The pull request
-  leaves the lane either way: one pass per pull request.
+  is green with nothing else owed, the ruling the lane recorded for exactly
+  this head is that repair or de-escalation, and the `needs-human` it kept was
+  the hive's own (a person's hold, or one Hive cannot attribute, stays a
+  person's — a head the ruling does not cover, a head that still owes work, or
+  an adopted head whose review still requires a person keeps the confirmation
+  with the maintainer too). The pull request leaves the lane either way: one
+  pass per pull request.
 - **On.** The hive lifts a `needs-human` it applied itself as soon as the
   verdict is delivered, and the pull request can merge on green with no person
   involved. A `needs-human` a person applied is never lifted by a ClankeR
