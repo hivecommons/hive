@@ -57,7 +57,13 @@ permissions:
   # contents: write lets the autofix step push a generated fragment to
   # same-repo PR branches; pull-requests: write posts the sticky guidance
   # comment. Both are read-only on fork PRs and those steps are skipped there.
-  # No PR code is executed in this workflow — only git, grep and echo run.
+  # PR-tree code does run in this workflow: the guard steps below execute
+  # shell, python3 and node scripts from the PR's own tree (the changelog
+  # and api-reference shell checks, #28638's workflow-boundary python, the
+  # comments .cjs) with this job's token. The mitigations: the checkout sets
+  # persist-credentials: false so nothing lands in .git/config, fork PRs get
+  # a read-only token, and no step exports a secret into a PR-tree script's
+  # environment.
   # No actions: write: the autofix no longer dispatches the retired PR verifier after
   # a github.token push. The hive posts `verify PR contents` itself and its
   # backstop sweep covers such heads (#19040).
