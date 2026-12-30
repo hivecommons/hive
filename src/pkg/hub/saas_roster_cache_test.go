@@ -236,3 +236,46 @@ func TestListAllSaaSUsersCached_EmptyStoreNotCached(t *testing.T) {
 		t.Fatalf("read after direct write = %v, want bob (empty result must not be cached)", rosterNames(got))
 	}
 }
+
+// TestListAllSaaSUsersCached_InvalidationDuringFillNotOverwritten pins the
+// generation guard: a write that lands while a fill's directory walk is in
+// flight invalidates the snapshot, and the fill must not commit its pre-write
+// walk over that invalidation — otherwise the stale roster would serve for a
+// full TTL (hivecommons/hive#28396).
+func TestListAllSaaSUsersCached_InvalidationDuringFillNotOverwritten(t *testing.T) {
+	setupSaaSUsersDirOnly(t)
+	resetSaaSUserRosterCache(t)
+
+	if err := saveSaaSUser(&SaaSUser{GitHubUsername: "alice", Hives: map[string]string{}}); err != nil {
+		t.Fatalf("saveSaaSUser(alice): %v", err)
+	}
+	origScan := saasRosterScan
+	t.Cleanup(func() { saasRosterScan = origScan })
+	// One-shot walk that simulates the race: bob is saved (invalidating the
+	// roster) while the walk is "in flight", and the walk — already running —
+	// still returns the pre-write roster it started with.
+	saasRosterScan = func() []SaaSUser {
+		saasRosterScan = origScan
+		if err := saveSaaSUser(&SaaSUser{GitHubUsername: "bob", Hives: map[string]string{}}); err != nil {
+			t.Errorf("saveSaaSUser(bob) during walk: %v", err)
+		}
+		return []SaaSUser{{GitHubUsername: "alice", Hives: map[string]string{}}}
+	}
+	racing := listAllSaaSUsersCached()
+	if len(racing) != 1 || racing[0].GitHubUsername != "alice" {
+		t.Fatalf("racing read = %v, want the pre-write walk result (alice)", rosterNames(racing))
+	}
+
+	// The pre-write walk must not have been committed: the next read re-walks
+	// and serves bob, not the stale snapshot, within the TTL window.
+	got := listAllSaaSUsersCached()
+	if len(got) != 2 {
+		t.Fatalf("read after racing fill = %v, want alice and bob (pre-write snapshot was committed over the invalidation)", rosterNames(got))
+	}
+	saasRosterCache.mu.Lock()
+	committed := saasRosterCache.users != nil
+	saasRosterCache.mu.Unlock()
+	if !committed {
+		t.Fatal("post-race read did not commit a fresh snapshot")
+	}
+}

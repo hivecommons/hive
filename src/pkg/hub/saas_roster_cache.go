@@ -35,9 +35,20 @@ type saasRosterCacheState struct {
 	// loadedAt is when the snapshot was read; the cache is dropped once
 	// now.Sub(loadedAt) >= saasRosterCacheTTL.
 	loadedAt time.Time
+	// generation counts invalidations. A fill captures it before its
+	// directory walk and re-checks it before committing, so an invalidation
+	// that fires while the unlocked walk is still running is never
+	// overwritten with a pre-write snapshot (which would then serve for a
+	// full TTL).
+	generation uint64
 }
 
 var saasRosterCache saasRosterCacheState
+
+// saasRosterScan is the uncached directory walk that fills the snapshot
+// (listAllSaaSUsers). A var, not a direct call, so tests can interleave a
+// write's invalidation with the in-flight walk and pin the generation guard.
+var saasRosterScan = listAllSaaSUsers
 
 // invalidateSaaSUserRoster drops the cached roster snapshot so the next
 // listAllSaaSUsersCached re-reads the store. Every save funnels through
@@ -45,6 +56,7 @@ var saasRosterCache saasRosterCacheState
 // two call this — one invalidation point per write path, not one per caller.
 func invalidateSaaSUserRoster() {
 	saasRosterCache.mu.Lock()
+	saasRosterCache.generation++
 	saasRosterCache.users = nil
 	saasRosterCache.dir = ""
 	saasRosterCache.mu.Unlock()
@@ -98,9 +110,16 @@ func listAllSaaSUsersCached() []SaaSUser {
 		saasRosterCache.mu.Unlock()
 		return users
 	}
+	// Capture the invalidation generation and directory before dropping the
+	// lock for the walk. A write that lands while the walk runs bumps the
+	// generation, and the commit below must not then pin the walk's pre-write
+	// result as the snapshot — that would undo the invalidation and serve it
+	// for a full TTL.
+	gen := saasRosterCache.generation
+	dir := saasUsersDir
 	saasRosterCache.mu.Unlock()
 
-	users := listAllSaaSUsers()
+	users := saasRosterScan()
 	if len(users) == 0 {
 		// Nothing to cache: an empty roster is one cheap ReadDir away, and an
 		// unreadable directory must not be served as "no users" for a TTL.
@@ -108,9 +127,14 @@ func listAllSaaSUsersCached() []SaaSUser {
 	}
 
 	saasRosterCache.mu.Lock()
-	saasRosterCache.users = users
-	saasRosterCache.dir = saasUsersDir
-	saasRosterCache.loadedAt = time.Now()
+	if saasRosterCache.generation == gen {
+		saasRosterCache.users = users
+		saasRosterCache.dir = dir
+		saasRosterCache.loadedAt = time.Now()
+	}
 	saasRosterCache.mu.Unlock()
+	// A racing caller still gets this walk's result — the same pre-write view
+	// an uncached read racing the write would have returned — but it is not
+	// cached, so no later reader is served it.
 	return cloneSaaSUserRoster(users)
 }

@@ -888,6 +888,12 @@ func (s *HubServer) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusInternalServerError, "failed to erase user's customer record")
 		return
 	}
+	// The removal bypasses writeSaaSUserFile, so invalidate the roster
+	// snapshot here too — the deleted user must not be served for a TTL
+	// (hivecommons/hive#28396). Before the loop, not after: a partial removal
+	// that fails midway returns early, and that path must drop any snapshot
+	// holding the user too.
+	invalidateSaaSUserRoster()
 	// Delete both canonical and legacy representations; otherwise a leftover
 	// fallback would become the live account as soon as the first file is gone.
 	for _, path := range saaSUserFilePaths(username) {
@@ -897,10 +903,6 @@ func (s *HubServer) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	// The removal bypasses writeSaaSUserFile, so invalidate the roster
-	// snapshot here too — the deleted user must not be served for a TTL
-	// (hivecommons/hive#28396).
-	invalidateSaaSUserRoster()
 	s.logger.Info("audit: admin deleted user", "target", username, "by", s.getAuthUser(r))
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": "deleted"})
