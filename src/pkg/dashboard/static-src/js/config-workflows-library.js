@@ -920,7 +920,7 @@
       const newName = await hivePrompt({ title: 'Duplicate ' + name + '@' + version, message: 'Name for the copy (lower-case, digits, dashes). It is saved as version 1 with provenance local and a lineage block saying it was copied from ' + name + '@' + version + '; the original is untouched.', defaultValue: name === 'hive-default' ? 'my-lifecycle' : name + '-copy', confirmLabel: 'Duplicate' });
       if (!newName) return;
       const target = String(newName).trim().toLowerCase();
-      if (!/^[a-z0-9][a-z0-9._-]*$/.test(target)) { showToast('Name must be lower-case letters, digits, dots, dashes or underscores.', 'error'); return; }
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(target)) { showToast('Name must be lower-case letters, digits and dashes (max 64 characters).', 'error'); return; }
       try {
         // The server copies the model and records the copy's origin in its
         // lineage block (metadata.lineage.forkedFrom), so a duplicate says
