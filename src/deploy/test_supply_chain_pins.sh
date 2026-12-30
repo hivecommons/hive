@@ -353,6 +353,31 @@ else
        "add or raise the cross-spawn override in src/deploy/cline/package.json"
 fi
 
+# The lockfile must not carry a simple-git with the unsafe-operations guard
+# bypasses fixed in 4.0.1 (GHSA-g4wm-2vf7-vfgr, GHSA-x6jw-m9v5-85vh,
+# GHSA-858h-whjf-mvg5) or an @simple-git/argv-parser older than the VISUAL
+# editor fix in 2.0.1 (GHSA-v5rq-49vh-5v5c) (#28570). simple-git is pinned to
+# 4.0.x, not ^4, because 4.1+ depends on argv-parser 3.x, which the
+# argv-parser override here caps below.
+if python3 - "$cline_lock" <<'PY'
+import json, sys
+packages = json.load(open(sys.argv[1]))["packages"]
+floor = {"node_modules/simple-git": (4, 0, 1),
+         "node_modules/@simple-git/argv-parser": (2, 0, 1)}
+bad = [f"{name}@{meta['version']}" for name, meta in packages.items()
+       if name in floor
+       and tuple(int(p) for p in meta["version"].split(".")[:3]) < floor[name]]
+if bad:
+    print("vulnerable: " + ", ".join(bad))
+sys.exit(1 if bad else 0)
+PY
+then
+  pass "cline lockfile carries no simple-git older than 4.0.1 or argv-parser older than 2.0.1"
+else
+  fail "cline lockfile carries no simple-git older than 4.0.1 or argv-parser older than 2.0.1" \
+       "add or raise the simple-git/@simple-git/argv-parser overrides in src/deploy/cline/package.json"
+fi
+
 # --- 10. The dashboard proxy must install from the committed lockfile (#28472) ----
 # The proxy terminates the dashboard's API traffic, so it is not an optional
 # backend whose absence can be reported at launch: `npm install`
