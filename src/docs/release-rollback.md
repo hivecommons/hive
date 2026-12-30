@@ -101,8 +101,9 @@ different commit; do not fall back to a tag.
 
 ## Auxiliary images: `hive-mx` and `hive-fakehub`
 
-The pipeline publishes five images to `ghcr.io/hivecommons`. The other two are
-not part of the hub/spoke/relay rollback above and have different rollback
+The pipeline publishes six images to `ghcr.io/hivecommons`: the three core
+images, `hive-relays` and the two below. `hive-mx` and `hive-fakehub` are not
+part of the hub/spoke/relay rollback above and have different rollback
 targets:
 
 | Image | What it is | `:<7-hex-sha>` | `:v<X.Y.Z>` | Rollback target |
@@ -122,6 +123,13 @@ check. `hive-mx` is operator-deployed, so the hub's digest pin and upgrade pause
 (steps 2 and 3) do not manage it: change it in your own manifest or GitOps
 source. Roll the hub and `hive-mx` back to the same era, since `hive-mx` talks
 to the hub's `/api/mail/*` endpoints.
+
+`hive-relays` (the small sandbox relay image, `src/Dockerfile.relays`,
+[sandbox-isolation.md](sandbox-isolation.md)) needs no pin of its own. It is
+published with the same short-SHA tags and, like `hive-mx`, is never retagged
+`:v<X.Y.Z>` and is not in the prune workflows, but its digest is baked into the
+`hive` image as `HIVE_RELAY_IMAGE`, so pinning `hive` by digest carries the
+matching relay image with it.
 
 `hive-fakehub` is a test fixture for clients; it carries no production
 state. To pin a client's tests to a prior fixture, reference

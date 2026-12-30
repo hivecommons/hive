@@ -295,7 +295,7 @@ Concretely, per release:
    (the file's own documented convention — see its "How we maintain this
    file"), a new empty `## Unreleased` is left above it, and the consumed
    fragment files are deleted.
-4a. Syft generates an SPDX JSON SBOM for each of the three retagged images
+4a. Syft generates an SPDX JSON SBOM for each of the three core images (`hive`, `hive-contributor`, `hive-hub`)
    (see "Software bill of materials (SBOM)" below) — this happens before the
    changelog commit, using the version tag written in step 3.
 5. That change is committed (`git commit -s`, signed off by the release bot).
