@@ -485,10 +485,14 @@ func flowBudgetFromSnapshot(mode ghpkg.APIBudgetMode, snapshot ghpkg.APIBudgetSn
 	if snapshot.Limit <= 0 && snapshot.Remaining <= 0 && snapshot.Reset.IsZero() {
 		return nil
 	}
-	return &autobalance.FlowBudget{
-		Remaining: snapshot.Remaining, Limit: snapshot.Limit, ResetAt: snapshot.Reset,
+	b := &autobalance.FlowBudget{
+		Remaining: snapshot.Remaining, Limit: snapshot.Limit,
 		Critical: mode == ghpkg.APIBudgetCritical,
 	}
+	if !snapshot.Reset.IsZero() {
+		b.ResetAt = &snapshot.Reset
+	}
+	return b
 }
 
 // flowStages counts the board's rows by stage: the rows the health line

@@ -182,6 +182,7 @@ func TestFlowControlForgeBudget(t *testing.T) {
 
 	// Nothing recorded yet: a client that never saw a response has no budget
 	// to report either.
+	t.Cleanup(github.ResetRESTAccountingCoreForTest)
 	github.ResetRESTAccountingCoreForTest()
 	s.deps.GHClient = github.NewClientForTest("http://127.0.0.1:1", "myorg", []string{"repo1"}, s.deps.Logger)
 	if got := s.flowControl(resp, status, nil, now); got.Budget != nil || got.Say.About == autobalance.FlowSayBudget {
@@ -190,7 +191,6 @@ func TestFlowControlForgeBudget(t *testing.T) {
 
 	// A recorded core window below the critical floor: the sentence names the
 	// budget, and the advice holds until the reset the transport observed.
-	t.Cleanup(github.ResetRESTAccountingCoreForTest)
 	h := http.Header{}
 	h.Set("X-RateLimit-Limit", "5000")
 	h.Set("X-RateLimit-Remaining", "100")
@@ -198,13 +198,13 @@ func TestFlowControlForgeBudget(t *testing.T) {
 	h.Set("X-RateLimit-Resource", "core")
 	github.RecordRESTRequest("hive", http.MethodGet, "/repos/myorg/repo1/pulls", http.StatusOK, h)
 	got = s.flowControl(resp, status, nil, now)
-	if got.Budget == nil || got.Budget.Remaining != 100 || got.Budget.Limit != 5000 || !got.Budget.Critical || got.Budget.ResetAt.IsZero() {
+	if got.Budget == nil || got.Budget.Remaining != 100 || got.Budget.Limit != 5000 || !got.Budget.Critical || got.Budget.ResetAt == nil {
 		t.Fatalf("budget = %+v, want the recorded core window", got.Budget)
 	}
 	if got.Say.About != autobalance.FlowSayBudget || !strings.HasPrefix(got.Say.Line, "The hive has used up its requests to the forge.") {
 		t.Fatalf("sentence = %+v", got.Say)
 	}
-	if got.Advice.State != autobalance.FlowHold || got.Advice.Until == nil || !got.Advice.Until.Equal(got.Budget.ResetAt) {
+	if got.Advice.State != autobalance.FlowHold || got.Advice.Until == nil || !got.Advice.Until.Equal(*got.Budget.ResetAt) {
 		t.Fatalf("advice = %+v, want held until the reset", got.Advice)
 	}
 

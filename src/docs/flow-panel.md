@@ -19,7 +19,7 @@ The panel reads the hive's own board and history, so it says the same on every [
 The sentence names one problem, the first in this list that holds.
 
 1. The base branch is failing its checks.
-2. The hive has used up its requests to the forge. It goes on at 15:42.
+2. The hive has used up its requests to the forge. It goes on at 15:42Z.
 3. The hive restarted less than 20 minutes ago, or is still reading the repositories.
 4. More items wait for you than the target allows.
 5. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named.
@@ -33,12 +33,12 @@ The base branch counts as failing when a change in the primary repository fails 
 The hive does not know that on every forge. Where it does not, the sentence never shows.
 
 The forge request budget is what the forge allows the hive to ask in the current window; on GitHub it is the API rate limit ([#28747](https://github.com/hivecommons/hive/issues/28747)).
-The sentence shows only when the budget is critical or nothing is left, and the advice holds until the time it names, so Auto does nothing either.
+The sentence shows only when the budget is critical or nothing is left, and the advice holds until the window starts over — with no known end when the forge does not say when that is — so no cadence change is suggested until then.
 A forge that reports no budget shows nothing about it.
 
 ## Details
 
-Details has what the numbers are made of, the stage that limits the flow, the full advice with how often each producer would run, the targets, and what is left of the forge's requests and when they go on again.
+Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, and the targets.
 
 An issue counts as a producer's when an account that is not a person opened it, or when a producer's turn named it.
 "Not known yet" is an issue the hive has not read in full.

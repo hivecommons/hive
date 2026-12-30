@@ -79,9 +79,9 @@ type FlowStages struct {
 type FlowBudget struct {
 	Remaining int `json:"remaining"` // requests left in the window, when the forge counts them
 	Limit     int `json:"limit"`     // the most in one window, when the forge says
-	// ResetAt is when the window starts over; the zero time when the forge
-	// does not say.
-	ResetAt time.Time `json:"reset_at"`
+	// ResetAt is when the window starts over; nil when the forge does not
+	// say, like the payload's other optional times.
+	ResetAt *time.Time `json:"reset_at,omitempty"`
 	// Critical is set when the reader's own mode for the budget is critical.
 	Critical bool `json:"critical,omitempty"`
 }
@@ -94,7 +94,7 @@ func (b *FlowBudget) UsedUp(now time.Time) bool {
 	if b == nil {
 		return false
 	}
-	if !b.ResetAt.IsZero() && !now.Before(b.ResetAt) {
+	if b.ResetAt != nil && !now.Before(*b.ResetAt) {
 		return false
 	}
 	return b.Critical || b.Remaining <= 0
@@ -229,9 +229,14 @@ func flowHeld(r FlowReadings) (FlowAdvice, bool) {
 		return hold("The base branch is failing its own checks. Fix that first: nothing can merge until it passes.", time.Time{})
 	case r.Budget.UsedUp(r.Now):
 		// The forge stops answering, so the readings stop being current and
-		// merges stall; Auto must not move anything until the window resets
-		// (hivecommons/hive#28747).
-		return hold("The hive has used up its requests to the forge, so nothing is changed until it resets.", r.Budget.ResetAt)
+		// merges stall; the advice holds until the window resets
+		// (hivecommons/hive#28747), with no known end when the forge does
+		// not say when that is.
+		var reset time.Time
+		if r.Budget.ResetAt != nil {
+			reset = *r.Budget.ResetAt
+		}
+		return hold("The hive has used up its requests to the forge, so nothing is changed until it resets.", reset)
 	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(FlowCooldown)):
 		return hold("A cadence changed in the last hour. The effect takes that long to show.", r.LastChange.Add(FlowCooldown))
 	}

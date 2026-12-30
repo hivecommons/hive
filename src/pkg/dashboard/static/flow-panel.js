@@ -31,12 +31,13 @@
   }
 
   // Pure: the Details line about the forge request budget, what is left and
-  // when it resets; "" when the forge reports none.
+  // when it resets (left out when the forge does not say); "" when the forge
+  // reports none.
   function budgetLine(b) {
     if (!b) return '';
     var left = 'Forge requests: ' + num(b.remaining) + ' of ' + num(b.limit) + ' left';
-    var at = new Date(b.reset_at);
-    return isNaN(at) || at.getUTCFullYear() < 2001 ? left + '.' : left + '. They go on at ' + when(b.reset_at) + '.';
+    var at = b.reset_at ? new Date(b.reset_at) : null;
+    return at && !isNaN(at) ? left + '. They go on at ' + when(b.reset_at) + '.' : left + '.';
   }
 
   // Pure: every text of the panel for one stage-tracker answer. An answer

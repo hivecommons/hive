@@ -77,12 +77,13 @@ func SayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 }
 
 // flowBudgetLine is the sentence about a used-up forge request budget
-// (hivecommons/hive#28747). The clock is the reader's own; without a known
-// reset the sentence stops at the problem.
+// (hivecommons/hive#28747). The clock is UTC and says so, as the repo's other
+// copy about a forge reset does, so it is not read as the reader's own;
+// without a known reset the sentence stops at the problem.
 func flowBudgetLine(b *FlowBudget, now time.Time) string {
 	line := "The hive has used up its requests to the forge."
-	if b != nil && !b.ResetAt.IsZero() && now.Before(b.ResetAt) {
-		line += " It goes on at " + b.ResetAt.UTC().Format("15:04") + "."
+	if b != nil && b.ResetAt != nil && now.Before(*b.ResetAt) {
+		line += " It goes on at " + b.ResetAt.UTC().Format("15:04Z") + "."
 	}
 	return line
 }
