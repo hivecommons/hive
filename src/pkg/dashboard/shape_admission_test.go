@@ -63,9 +63,17 @@ import (
 // across a restart. The rules themselves are in pkg/autobalance. The count is
 // measured on the tree after merging v6 into this branch: both sides' bumps
 // land together here.
+//
+// baselineServerMethods was bumped 3,280 → 3,281 for handleFeedbackPrepare
+// (#28867), which v6 gained after this branch's previous merge: the
+// store-nothing half of the feedback report reuses the form's builders and
+// the diagnostics collector in feedback.go, so it follows that file's
+// Server-method pattern rather than a subpackage move. The count is measured
+// on the tree after merging v6 into this branch: both sides' bumps land
+// together here.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3280
+	baselineServerMethods = 3281
 	baselineRootGoFiles   = 1040
 )
 
