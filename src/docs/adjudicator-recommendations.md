@@ -56,14 +56,17 @@ every fact that applies is named.
 | `review_defect` | a review perspective named a defect, also when it approved |
 | `person_requested_changes` | a person's request for changes stands |
 | `commits_unread`, `ai_credit_in_commit` | the commits could not be read, or one carries a line that credits an AI tool. Such a line in the description is fine |
-| `changed_files_unread`, `protected_path` | the changed files could not be read, or one is kept for a person: CI pipeline files, `auto_merge.human_merge_paths` and `auto_merge.decision_gate.paths` |
-| `adopters_change` | the change edits an `ADOPTERS.md` |
+| `changed_files_unread` | the changed files could not be read |
 | `person_merges` | the title marks a breaking change, or a label keeps the merge for a person |
-| `security_alert` | the sentinel raised an alert on the change |
-| `red_team_item` | the item belongs to the red-team lane |
-| `author_not_trusted` | the merge lanes do not trust the author in this repository |
 | `level_too_low` | the ACMM level in force for this repository is below what the approval needs |
 | `merging_switched_off` | merging by the hive is switched off for this repository |
+
+Five things never refuse an approval, because the contract says so
+([#28737](https://github.com/hivecommons/hive/issues/28737)): sentinel findings,
+workflow files and other protected paths, red-team items, `ADOPTERS` changes
+and untrusted authors. They are flags the row itself always shows, and a row
+that carries one is never selected in advance. The check does not even read
+them.
 
 Two things are not failures. The merge queue's own status is always pending
 before the approval. And while an item carries `needs-human`, the
@@ -76,7 +79,7 @@ for it.
 
 The board checks a stored approval again each time it is built, with what it
 already knows: the review, a person's request for changes, red or re-running
-checks, an alert, and the level. A check that turns red later makes the row show
+checks, and the level. A check that turns red later makes the row show
 `needs-owner` until it is green again.
 
 On a forge without a reader for these facts every approval is refused. Only

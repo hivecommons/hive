@@ -2,11 +2,8 @@ package adjudication
 
 import (
 	"fmt"
-	"path"
 	"slices"
 	"strings"
-
-	"github.com/hivecommons/hive/pkg/intent"
 )
 
 // CheckState is what a forge reports about one check on a commit.
@@ -43,12 +40,12 @@ type Review struct {
 	Defects []string
 }
 
-// Facts is what the hive read about an item. The *Read fields, Revision, Open
-// and AuthorTrusted refuse an approval when they are left unset, so a read that
-// failed never lets one through.
+// Facts is what the hive read about an item. The *Read fields, Revision and
+// Open refuse an approval when they are left unset, so a read that failed never
+// lets one through.
 type Facts struct {
-	// Type is TypeChange or TypeIssue. An issue has a revision, a level and
-	// the red-team mark; the rest is about changes.
+	// Type is TypeChange or TypeIssue. An issue has a revision and a level;
+	// the rest is about changes.
 	Type string
 	// Open and Revision are the item as it is now.
 	Open     bool
@@ -64,23 +61,15 @@ type Facts struct {
 	// AICreditLines are the lines in them that credit an AI tool.
 	CommitsRead   bool
 	AICreditLines []string
-	// PathsRead is false when the changed files could not all be read.
-	// ProtectedPaths are the globs this repository keeps for a person;
-	// PipelinePaths are always added.
-	PathsRead      bool
-	Paths          []string
-	ProtectedPaths []string
+	// Paths are the changed files, and PathsRead is false when they could not
+	// all be read. The check does not inspect them — workflow files, other
+	// protected paths and ADOPTERS changes are flags the row shows, never a
+	// refusal (#28737) — but a read that failed still refuses an approval.
+	PathsRead bool
+	Paths     []string
 	// PersonMerges is why this repository's own rules keep the merge for a
 	// person ("" when they do not): a breaking change, or a label that says so.
 	PersonMerges string
-	// SecurityAlert is why the change carries an open security alert, "" when
-	// it carries none.
-	SecurityAlert string
-	// RedTeam is true for an item of the red-team lane.
-	RedTeam bool
-	// Author opened the change; AuthorTrusted is the hive's own answer.
-	Author        string
-	AuthorTrusted bool
 	// Level is the ACMM level in force for this repository, and LevelNeeded
 	// the lowest one at which the hive may do what an approval asks for.
 	// MergeOff is true when the repository's own switch stops the hive from
@@ -110,12 +99,7 @@ const (
 	FactCommitsUnread    Fact = "commits_unread"
 	FactAICredit         Fact = "ai_credit_in_commit"
 	FactPathsUnread      Fact = "changed_files_unread"
-	FactProtectedPath    Fact = "protected_path"
-	FactAdopters         Fact = "adopters_change"
 	FactPersonMerges     Fact = "person_merges"
-	FactSecurityAlert    Fact = "security_alert"
-	FactRedTeam          Fact = "red_team_item"
-	FactAuthorUntrusted  Fact = "author_not_trusted"
 	FactLevel            Fact = "level_too_low"
 	FactMergeOff         Fact = "merging_switched_off"
 )
@@ -126,21 +110,16 @@ type Refusal struct {
 	Detail string `json:"detail"`
 }
 
-// PipelinePaths are the files that define a repository's CI on any forge. A
-// change to one is merged by a person.
-var PipelinePaths = []string{
-	".github/workflows/**", ".github/actions/**", ".gitea/workflows/**", ".forgejo/workflows/**",
-	".gitlab-ci.yml", ".gitlab/ci/**", ".circleci/**", ".travis.yml", ".woodpecker.yml", ".woodpecker/**", "Jenkinsfile",
-}
-
-// adoptersFile is the file, in any folder and any case, only a person changes.
-const adoptersFile = "adopters.md"
-
 // namesShown bounds how many names one sentence lists.
 const namesShown = 5
 
 // Check returns every fact that stops an approval of judged, the revision the
 // adjudicator read. None means the approval may stand.
+//
+// Sentinel findings, workflow files and other protected paths, red-team items,
+// ADOPTERS changes and untrusted authors never stop one (#28737): they are
+// flags the row itself shows, and a row that carries them is never selected in
+// advance. Check knows nothing about them.
 func Check(judged string, f Facts) []Refusal {
 	if f.Revision == "" {
 		return []Refusal{{FactRevisionUnread, "Hive could not read the current version of this item."}}
@@ -157,9 +136,6 @@ func Check(judged string, f Facts) []Refusal {
 		// adjudicator did not judge.
 		add(FactRevisionMoved, "This item changed after the adjudicator read it. It read %s and the current version is %s.", short(judged), short(f.Revision))
 		return out
-	}
-	if f.RedTeam {
-		add(FactRedTeam, "This is a red-team item. Only a person approves those.")
 	}
 	if f.Level < f.LevelNeeded {
 		add(FactLevel, "This repository runs at ACMM level %d. Hive needs level %d to carry out an approval here.", f.Level, f.LevelNeeded)
@@ -181,25 +157,8 @@ func Check(judged string, f Facts) []Refusal {
 	if !f.PathsRead {
 		add(FactPathsUnread, "Hive could not read the full list of changed files.")
 	}
-	protected, adopters := personPaths(f)
-	if len(protected) > 0 {
-		add(FactProtectedPath, "This change edits files a person must approve: %s.", names(protected))
-	}
-	if len(adopters) > 0 {
-		add(FactAdopters, "This change edits the list of adopters: %s. Only a person approves that.", names(adopters))
-	}
 	if f.PersonMerges != "" {
 		add(FactPersonMerges, "A person must merge this change: %s.", f.PersonMerges)
-	}
-	if f.SecurityAlert != "" {
-		add(FactSecurityAlert, "A security alert is open on this change: %s.", clip(strings.TrimRight(f.SecurityAlert, ". "), MaxCheckedRunes))
-	}
-	if !f.AuthorTrusted {
-		if f.Author == "" {
-			add(FactAuthorUntrusted, "Hive does not know who opened this change.")
-		} else {
-			add(FactAuthorUntrusted, "Hive does not trust changes from %s in this repository.", f.Author)
-		}
 	}
 	return out
 }
@@ -257,21 +216,6 @@ func checkReview(f Facts) []Refusal {
 		out = append(out, Refusal{FactPersonChanges, "A person asked for changes and that request still stands: " + names(f.ChangesRequestedBy) + "."})
 	}
 	return out
-}
-
-// personPaths returns the changed files a person must approve, and the
-// adopters files among the changed ones.
-func personPaths(f Facts) (protected, adopters []string) {
-	globs := slices.Concat(PipelinePaths, f.ProtectedPaths)
-	for _, p := range f.Paths {
-		switch {
-		case strings.EqualFold(path.Base(p), adoptersFile):
-			adopters = append(adopters, p)
-		case intent.PathMatchesAny(p, globs):
-			protected = append(protected, p)
-		}
-	}
-	return protected, adopters
 }
 
 func names(list []string) string {

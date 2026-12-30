@@ -50,7 +50,6 @@ func recServer(t *testing.T) (*Server, *recWorld) {
 	s, delivered := adjudicationTestServer(t)
 	level := recLevel
 	s.deps.Config.ACMMLevel = &level
-	s.deps.MergeLaneTrustsAuthor = func(_, author string) bool { return author == "sam" }
 	f := &recWorld{row: recAsking("pr"), rowFound: true, reviewFound: true, issueTitle: "t", issueBody: "b",
 		review: review.Aggregate{Verdict: review.VerdictApprove, Perspectives: map[review.Perspective]review.Verdict{review.PerspectiveCorrectness: review.VerdictApprove}},
 		change: forge.ChangeFacts{Open: true, Head: recHead, Author: "sam", Title: "fix the cache key",
@@ -195,18 +194,21 @@ func TestRecommendationApproveRefused(t *testing.T) {
 		{"AI credit in a commit", func(_ *Server, f *recWorld) {
 			f.change.CommitMessages = append(f.change.CommitMessages, "tidy\n\nCo-authored-by: Claude Haiku 4 <claude@example.com>")
 		}, adjudication.FactAICredit},
-		{"workflow file", func(_ *Server, f *recWorld) { f.change.Paths = []string{".github/workflows/ci.yml"} }, adjudication.FactProtectedPath},
+		// The contract is explicit (#28737): sentinel findings, workflow files
+		// and other protected paths, red-team items, ADOPTERS changes and
+		// untrusted authors never stop a recommendation. They are flags the
+		// row itself shows, and such a row is never selected in advance.
+		{"workflow file", func(_ *Server, f *recWorld) { f.change.Paths = []string{".github/workflows/ci.yml"} }, ""},
 		{"human merge path", func(s *Server, f *recWorld) {
 			s.deps.Config.AutoMerge.HumanMergePaths = map[string][]string{adjTestRepo: {"src/**"}}
-		}, adjudication.FactProtectedPath},
-		{"credential path", func(_ *Server, f *recWorld) { f.change.Paths = []string{"src/auth/login.go"} }, adjudication.FactProtectedPath},
-		{"adopters", func(_ *Server, f *recWorld) { f.change.Paths = []string{"ADOPTERS.md"} }, adjudication.FactAdopters},
+		}, ""},
+		{"credential path", func(_ *Server, f *recWorld) { f.change.Paths = []string{"src/auth/login.go"} }, ""},
+		{"adopters", func(_ *Server, f *recWorld) { f.change.Paths = []string{"ADOPTERS.md"} }, ""},
 		{"breaking change", func(_ *Server, f *recWorld) { f.change.Title = "\u26a0\ufe0f drop the old key" }, adjudication.FactPersonMerges},
-		{"sentinel on the row", func(_ *Server, f *recWorld) { f.row.SentinelAlert = true }, adjudication.FactSecurityAlert},
-		{"sentinel label", func(_ *Server, f *recWorld) { f.change.Labels = []string{config.DefaultSentinelLabel} }, adjudication.FactSecurityAlert},
-		{"red-team agent", func(_ *Server, f *recWorld) { f.change.Agent = "redteam" }, adjudication.FactRedTeam},
-		{"red-team label", func(_ *Server, f *recWorld) { f.change.Labels = []string{"agent/redteam"} }, adjudication.FactRedTeam},
-		{"untrusted author", func(_ *Server, f *recWorld) { f.change.Author = "stranger" }, adjudication.FactAuthorUntrusted},
+		{"sentinel label", func(_ *Server, f *recWorld) { f.change.Labels = []string{config.DefaultSentinelLabel} }, ""},
+		{"red-team agent", func(_ *Server, f *recWorld) { f.change.Agent = "redteam" }, ""},
+		{"red-team label", func(_ *Server, f *recWorld) { f.change.Labels = []string{"agent/redteam"} }, ""},
+		{"untrusted author", func(_ *Server, f *recWorld) { f.change.Author = "stranger" }, ""},
 		{"repository held at a lower level", func(s *Server, _ *recWorld) {
 			low := recLevel - 1
 			s.deps.Config.Project.RepoPolicies = []config.RepoPolicy{{Repo: adjTestRepo, ACMMLevel: &low}}
@@ -258,7 +260,6 @@ func TestRecommendationApproveRecheckedOnRead(t *testing.T) {
 		"check re-run": {func(it *StageTrackerItem) {
 			it.CIActivity = &StageTrackerActivity{Head: recHead, ChecksPending: []string{"test"}}
 		}, adjudication.FactCheckRunning},
-		"alert": {func(it *StageTrackerItem) { it.SentinelAlert = true }, adjudication.FactSecurityAlert},
 	} {
 		it := recRow(recHead, true)
 		tc.edit(&it)
@@ -270,6 +271,12 @@ func TestRecommendationApproveRecheckedOnRead(t *testing.T) {
 	}
 	if got := recShown(s, recRow(recHead, true)); got == nil || got.Recommendation != adjudication.Approve {
 		t.Fatalf("reading changed the stored record: %+v", got)
+	}
+	// A sentinel alert on the row is a flag it shows, not a refusal (#28737).
+	alerted := recRow(recHead, true)
+	alerted.SentinelAlert = true
+	if got := recShown(s, alerted); got == nil || got.Recommendation != adjudication.Approve {
+		t.Fatalf("a sentinel alert took the approval back: %+v", got)
 	}
 }
 
