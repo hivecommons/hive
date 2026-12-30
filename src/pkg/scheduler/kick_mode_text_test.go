@@ -514,7 +514,7 @@ func TestHeldReposBelowHiveSectionNamesRepoAndMode(t *testing.T) {
 	section := s.heldReposBelowHiveSection("scanner")
 	for _, want := range []string{
 		"REPOS HELD BELOW THE HIVE'S LEVEL",
-		"test-org/docs — held at ACMM L3",
+		"test-org/docs (held at ACMM L3)",
 		"ADVISORY",
 		"advisory bead",
 	} {

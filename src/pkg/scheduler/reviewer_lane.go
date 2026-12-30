@@ -324,7 +324,7 @@ func (s *Scheduler) renderReviewerLaneTemplate(agentName string, actionable *git
 func reviewerCloseAuthority(level int) string {
 	if level >= reviewerCloseACMMLevel {
 		return fmt.Sprintf("     At this hive's ACMM level (%d) you MAY then close the PR yourself\n", level) +
-			"     (gh pr close <number>) after the audited review and bead are recorded — unless the\n" +
+			"     (gh pr close <number>) after the audited review and bead are recorded, unless the\n" +
 			"     PR's row above says close: operator-only: a repository held below the hive's\n" +
 			"     level is adjudicated at its own level, and closing there is the operator's."
 	}
@@ -375,7 +375,7 @@ func (s *Scheduler) buildReviewerMessageHardcoded(agentName string, level int, w
 		"        gh pr edit <number> --add-label %s\n", ReviewerRecommendCloseLabel))
 	if level >= reviewerCloseACMMLevel {
 		b.WriteString(fmt.Sprintf("     At this hive's ACMM level (%d) you MAY then close the PR yourself\n", level))
-		b.WriteString("     (gh pr close <number>) after the audited review and bead are recorded — unless the\n")
+		b.WriteString("     (gh pr close <number>) after the audited review and bead are recorded, unless the\n")
 		b.WriteString("     PR's row above says close: operator-only: a repository held below the hive's\n")
 		b.WriteString("     level is adjudicated at its own level, and closing there is the operator's.\n")
 	} else {
@@ -612,7 +612,7 @@ func formatReviewerWorkList(data []byte) string {
 			// A repository held below the close-authority level is adjudicated
 			// without close authority (hivecommons/hive#28677): closing there
 			// is the operator's, whatever the hive's own level allows.
-			b.WriteString(fmt.Sprintf("    close: operator-only — this repository is held at ACMM L%d, below the close-authority level\n", level))
+			b.WriteString(fmt.Sprintf("    close: operator-only: this repository is held at ACMM L%d, below the close-authority level\n", level))
 		}
 		if pr.Mergeable != "" || pr.CIStatus != "" {
 			b.WriteString(fmt.Sprintf("    state: mergeable=%s, ci=%s\n", orUnknown(pr.Mergeable), orUnknown(pr.CIStatus)))

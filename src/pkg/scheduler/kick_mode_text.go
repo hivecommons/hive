@@ -158,7 +158,7 @@ func (s *Scheduler) heldReposBelowHiveSection(agentName string) string {
 			continue
 		}
 		full := config.QualifyRepo(s.cfg.Project.Org, repo)
-		lines = append(lines, fmt.Sprintf("  %s — held at ACMM L%d: %s\n", full, level, s.heldRepoCapabilitySentence(agentName, repo, level)))
+		lines = append(lines, fmt.Sprintf("  %s (held at ACMM L%d): %s\n", full, level, s.heldRepoCapabilitySentence(agentName, repo, level)))
 	}
 	if len(lines) == 0 {
 		return ""
@@ -180,13 +180,13 @@ func (s *Scheduler) heldRepoCapabilitySentence(agentName, repo string, level int
 	switch {
 	case mode.CanPush():
 		if level >= holdGatedACMMMinLevel && level <= holdGatedACMMMaxLevel {
-			return fmt.Sprintf("you may open pull requests there, and each one carries `%s`, so green CI does not merge it — it merges after a maintainer reviews it and removes that label.", github.ReadyForReviewLabelName())
+			return fmt.Sprintf("you may open pull requests there, and each one carries `%s`, so green CI does not merge it: it merges after a maintainer reviews it and removes that label.", github.ReadyForReviewLabelName())
 		}
 		return "you may open pull requests there as elsewhere."
 	case mode.CanCreateIssues():
-		return "your mode there is ISSUES_ONLY — you may file and comment on issues but not open pull requests or push; do not run `hive-open-pr`, `gh pr create` or `git push` there: the relays refuse."
+		return "your mode there is ISSUES_ONLY: you may file and comment on issues but not open pull requests or push; do not run `hive-open-pr`, `gh pr create` or `git push` there: the relays refuse."
 	default:
-		return "your mode there is ADVISORY — you cannot file issues, open pull requests or push; record findings in an advisory bead instead, and do not run `hive-open-issue`, `hive-open-pr`, `gh pr create` or `git push` there: the relays refuse."
+		return "your mode there is ADVISORY: you cannot file issues, open pull requests or push; record findings in an advisory bead instead, and do not run `hive-open-issue`, `hive-open-pr`, `gh pr create` or `git push` there: the relays refuse."
 	}
 }
 
