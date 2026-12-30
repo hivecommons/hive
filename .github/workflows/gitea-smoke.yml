@@ -25,6 +25,7 @@ on:
   push:
     branches:
       - v5
+      - v6
       - v7
     paths:
       - 'src/pkg/forge/gitea*'
@@ -32,6 +33,7 @@ on:
   pull_request:
     branches:
       - v5
+      - v6
       - v7
     paths:
       - 'src/pkg/forge/gitea*'
