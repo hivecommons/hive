@@ -1,1 +1,0 @@
-- "Where the work went" now says from when on the hive knows which issues belong to an RFC, never counts an RFC as its own sub-issue, and keeps a chosen person in the picker however long the list is (hivecommons/hive#28388).

@@ -65,22 +65,6 @@ func roleTurnOpen(rec roleTurnRecord, now time.Time) bool {
 	return now.Sub(rec.StartedAt) < limit
 }
 
-// noteInstance records which worker runs turnID, once it says so.
-func (st *roleTurnStore) noteInstance(role, turnID, instance string) {
-	if st == nil || instance == "" {
-		return
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	rec, ok := st.records[role]
-	if !ok || rec.TurnID != turnID || rec.Instance == instance {
-		return
-	}
-	rec.Instance = instance
-	st.records[role] = rec
-	st.persistLocked()
-}
-
 // lastFinished returns the role's newest finished turn, which stays known
 // while a newer turn runs. The turn ledger keeps one record per role, so after
 // a restart it is known only when the recorded turn is itself finished.
@@ -103,6 +87,10 @@ func (s *Server) lastFinishedTurnView(role string) *roleTurnView {
 		return nil
 	}
 	view := roleTurnViewOf(rec)
+	if view != nil {
+		view.Issues = roleTurnItemViews(s.laneConfig(), rec.Issues, clankerItemKindIssue)
+		view.Pulls = roleTurnItemViews(s.laneConfig(), rec.Pulls, taskKindFixPR)
+	}
 	if view == nil || rec.Transport != roleTurnTransportLane {
 		return view
 	}
@@ -111,7 +99,9 @@ func (s *Server) lastFinishedTurnView(role string) *roleTurnView {
 		// after it, whose worker may have vanished without finishing it.
 		if normalizeAgentRole(rel.Role) == role && clankerCadenceTurnIs(rel.Repo, rel.Number) &&
 			!rel.At.Before(rec.StartedAt) && !rel.At.After(rec.FinishedAt) {
-			view.Reason = strings.TrimSpace(rel.Reason)
+			if view.Reason = strings.TrimSpace(rel.Reason); strings.HasPrefix(view.Reason, roleTurnCountsReason) {
+				view.Reason = ""
+			}
 		}
 	}
 	return view
@@ -220,7 +210,7 @@ func (s *Server) clankerRowsWithActivity(rows []FrontendClankerAgent, claims []c
 		extra = append(extra, FrontendClankerAgent{
 			Login: turn.By, Role: turn.Role, Transport: clankerTransportExtName, Instance: instance, Since: since,
 			State: clankerStateProducing,
-			Items: []FrontendClankerAgentItem{{Kind: clankerItemKindTurn, State: clankerStateProducing, Since: since, Source: clankerItemSourceTurn}},
+			Items: []FrontendClankerAgentItem{{Repo: turn.Repo, Kind: clankerItemKindTurn, State: clankerStateProducing, Since: since, Source: clankerItemSourceTurn}},
 		})
 	}
 	if len(extra) > 0 {

@@ -87,7 +87,7 @@ func (s *Store) noteMoveLocked(m Move) {
 func (s *Store) flushMovesLocked() {
 	dir := s.movesPath()
 	moves := s.moves
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+	if len(moveMonths(dir)) == 0 { // also when an earlier start failed halfway
 		moves = s.firstMovesLocked()
 	}
 	if len(moves) > 0 {
@@ -226,7 +226,7 @@ func readMoves(path string, each func(Move)) {
 // settleMoves drops undone moves and the second copy of a move that two pods
 // saw during a rollout.
 func settleMoves(moves []Move) []Move {
-	last := map[string]int{} // the index in out of an item's last move
+	last := map[string]int{} // the index in moves of an item's last move
 	before := map[string][]int{}
 	drop := map[int]bool{}
 	for i, m := range moves {

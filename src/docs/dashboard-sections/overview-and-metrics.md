@@ -308,6 +308,38 @@ The chart is drawn from records on disk, so it is there right after a restart. T
 - The card says for how many pull requests the model and the role are known. The others stay in the chart as **Model not known** and **Workers, role not named**. Work from local sessions has no known model until Hive records it.
 - **Closed without a merge** can mean given up or turned down. Hive does not record which.
 
+**Where the time goes.** The hours that claimed issues and open pull requests spent at each stage, and what came next. The widest band is the slowest stage. Click it to read how long one stay there usually is. The time an issue waits before somebody claims it is left out, because it would hide everything else.
+
+![Where the time goes, with made-up numbers](../images/throughput/flow-stage-time.png)
+
+**What came back.** Every time a pull request fell back to an earlier stage or into a fix: from where, to where, and whether that pull request had come back before.
+
+![What came back, with made-up numbers](../images/throughput/flow-returns.png)
+
+- Hive keeps every stage change since the version that added these charts, for `dashboard.work_flow.stage_history_days` (90 by default). From before that it has only the last 8 of each item that was still in the pipeline. The card says so, because the numbers for that time are too low.
+- Hive has one stage for running checks and for waiting for a reviewer, so the chart cannot tell the two apart.
+- An item that had not moved for 31 days before the chosen time is not in either chart. Look for those in the Activity monitor.
+
+**How work ended without a merge.** Every issue and pull request that closed in the chosen time without a merge: how far it got, whether a worker had given up on it or Hive had taken it over, and why it ended. An issue closed as done without a pull request is not counted as lost.
+
+![How work ended without a merge, with made-up numbers](../images/throughput/flow-exits.png)
+
+- A pull request that somebody turned down shows as **No reason on record**, because GitHub has no reason for a closed pull request.
+- An issue and its pull request are two items, so both can appear.
+
+**When a person had to step in.** Every action of a person on an issue or pull request: where it stood, what the person did, and where it is now. It counts the buttons of this dashboard and merges under a person's account, and names nobody. Use it to see at which stage the hive needs people most.
+
+![When a person had to step in, with made-up numbers](../images/throughput/flow-people.png)
+
+- Hive does not keep what it had asked, so a security question and a simple choice cannot be told apart. **Cleared a security alert** counts only alerts that somebody confirmed as safe here.
+- Reviews and comments on GitHub are not counted.
+- Steps the hive took by itself, such as a question it decided on its own, are not a person stepping in and are not counted.
+- Hive keeps the newest 20 actions of each item, so an item people acted on more often than that is undercounted. The card says so.
+
+**Where the CI minutes go.** With [Buzzsaw](../buzzsaw-panel.md) enabled, the last card shows the CI minutes of the last 24 hours by workflow and job, and how many went to jobs that were cancelled. Other tools can add charts in the same way, see [Flow chart format](../flow-chart-format.md). The filters above do not change these charts, and each says when its numbers were read.
+
+![Where the CI minutes go, with made-up numbers](../images/throughput/flow-ci-minutes.png)
+
 **What it is good for.** Watch it over a week. If merged stays well below opened, work is piling up in review.
 
 **Example.** In 24 hours, 12 pull requests opened and 9 merged. The median time to merge is 2 hours. Review is keeping up.

@@ -29,6 +29,7 @@
       "repo_scope_v1",
       "quota_hold_v1",
       "busy_elsewhere_v1",
+      "review_round_v1",
       "fix_only_ready_v1",
       "eval_task_v1",
       "console_diagnostics_v1"

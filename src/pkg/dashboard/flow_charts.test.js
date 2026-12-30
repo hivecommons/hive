@@ -5,23 +5,23 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./static/flow-charts.js');
-const { modelsFixture } = require('./testdata/flow-charts-fixture.cjs');
+const { flowChartsFixture, minutesFixture, modelsFixture, returnsFixture } = require('./testdata/flow-charts-fixture.cjs');
 
 const WIDTH = 1100, NARROW = 400;
 const bands = svg => [...svg.matchAll(/data-flow-node="([^"]+)".*?<rect x="[\d.]+" y="([\d.]+)" width="8" height="([\d.]+)"/g)].map(m => ({ id: m[1], y: Number(m[2]), h: Number(m[3]) }));
 const sum = list => list.reduce((a, b) => a + b, 0);
 
-test('every column adds up to the total, and bands never overlap', () => {
-  const chart = modelsFixture(), m = fc.measure(chart, ''), drawn = bands(fc.chartSvg(chart, WIDTH, ''));
+for (const chart of flowChartsFixture().charts) test('every column adds up to the total, and bands never overlap: ' + chart.id, () => {
+  const m = fc.measure(chart, ''), drawn = bands(fc.chartSvg(chart, WIDTH, ''));
   chart.columns.forEach((name, c) => {
     const col = drawn.filter(b => b.id.startsWith(c + ':'));
     assert.ok(col.length > 1, name);
-    assert.equal(sum(col.map(b => m.size[b.id])), m.total);
+    assert.ok(Math.abs(sum(col.map(b => m.size[b.id])) - m.total) < 0.01);
     assert.ok(Math.abs(sum(col.map(b => b.h)) - fc.CHART_PX) < 1, name);
     col.sort((a, b) => a.y - b.y).forEach((b, i) => { if (i) assert.ok(b.y >= col[i - 1].y + col[i - 1].h); });
   });
   // What enters a band leaves it.
-  for (const id of Object.keys(m.size).filter(x => /^[12]:/.test(x))) {
+  for (const id of Object.keys(m.size).filter(x => { const c = Number(x.split(':')[0]); return c > 0 && c < chart.columns.length - 1; })) {
     assert.equal(sum(m.links.filter(l => l.to === id).map(l => l.value)), m.size[id]);
     assert.equal(sum(m.links.filter(l => l.from === id).map(l => l.value)), m.size[id]);
   }
@@ -82,4 +82,16 @@ test('the last answer stands in for its own selection, and only while it is rece
 test('the script is fetched by the chart above it: the first page names neither', () => {
   assert.ok(!fs.readFileSync(path.join(__dirname, 'static/index.html'), 'utf8').includes('flow-charts'));
   assert.match(fs.readFileSync(path.join(__dirname, 'static/work-flow.js'), 'utf8'), /'\/flow-charts\.js'/);
+});
+
+test('coverage can count something other than the chart does', () => {
+  assert.equal(fc.coverageText(returnsFixture()), '201 of 236 pull requests have their whole path on record, 85%.');
+});
+
+test('a chart from another tool says that the filters do not reach it, and long names are cut in the drawing only', () => {
+  const chart = minutesFixture(), html = fc.cardHtml(chart, { width: WIDTH, through: '', narrow: false }), long = chart.nodes.find(n => n.label.length > 40);
+  assert.match(html, /The filters above do not change this chart\./);
+  assert.doesNotMatch(fc.cardHtml(modelsFixture(), { width: WIDTH, through: '' }), /filters above/);
+  assert.match(html, /a job with a name that is muc\u2026/);
+  assert.ok(fc.detailHtml(chart, long.id, false).includes(long.label));
 });

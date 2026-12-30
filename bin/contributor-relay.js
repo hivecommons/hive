@@ -2984,6 +2984,9 @@ function makeHub(url, token, disabled = false, contributorId = '', repoScope = n
     // working ANOTHER hive's task (busy_elsewhere, capability
     // busy_elsewhere_v1). Reset on every auth_ok, like quotaHoldSent.
     busyElsewhereSent: false,
+    // Same for the relay's own review round (review_round, capability
+    // review_round_v1): reset on every auth_ok.
+    reviewRoundSent: false,
     // Set by handleTLSHostMismatch when the dialed host is not in the served
     // certificate; parks the hub (no reconnect loop) until contributor.env
     // changes. relocationAttempted bounds the hub-registry re-resolution to
@@ -3956,6 +3959,8 @@ function writeRelayStatus() {
   // Every currentTask transition (assign, complete, fail, revoke) ends here
   // too, so the same holds for busy_elsewhere — see reportBusyElsewhere.
   reportBusyElsewhereToHubs();
+  // The relay's own review round is a currentTask too — see reportReviewRound.
+  reportReviewRoundToHubs();
   publishQueueRow();
 }
 
@@ -4029,7 +4034,8 @@ function reportLoginHoldToHubs() {
 // ends; a hub without the token never sees the frame, and keeps today's
 // reading. The frame carries only when the other task started — never which
 // hive, repository or issue — so one hive learns nothing about another's work.
-// The local review cycle belongs to no hub and is not reported.
+// The local review cycle belongs to no hub and is not reported here; see
+// reportReviewRound.
 function busyElsewhereFor(hub) {
   if (!currentTask || isLocalOnlyTask(currentTask)) return false;
   const owner = currentTask._hub;
@@ -4050,6 +4056,34 @@ function reportBusyElsewhere(hub) {
 
 function reportBusyElsewhereToHubs() {
   for (const hub of hubs) reportBusyElsewhere(hub);
+}
+
+// ── Own review round (review_round_v1, hivecommons/hive#28138) ───────────────
+// The relay starts its PR review cycle by itself, so no hub has a task or lease
+// for it and each one showed a relay hard at work as idle. Tell every hub that
+// advertises review_round_v1 when a round starts and ends, once per transition
+// per connection, restated after auth_ok. This is a statement about the relay,
+// not a claim on a task: it carries no task id (#5715), and no repository or
+// pull request, since a round can span several hives' repositories. A hub
+// without the token never sees the frame.
+function reviewRoundActive() {
+  return isLocalOnlyTask(currentTask);
+}
+
+function reportReviewRound(hub) {
+  if (!hub || !hub.authenticated || hub.disabled) return;
+  if (!Array.isArray(hub.serverCapabilities) || !hub.serverCapabilities.includes('review_round_v1')) return;
+  const active = reviewRoundActive();
+  if (active === hub.reviewRoundSent) return;
+  if (!hub.ws || hub.ws.readyState !== WebSocket.OPEN) return;
+  hub.reviewRoundSent = active;
+  sendTo(hub, active
+    ? { type: 'review_round', seq: nextSeq(), state: 'active', since: new Date(taskAssignedAt || Date.now()).toISOString() }
+    : { type: 'review_round', seq: nextSeq(), state: 'clear' });
+}
+
+function reportReviewRoundToHubs() {
+  for (const hub of hubs) reportReviewRound(hub);
 }
 
 // ── Console diagnostics transport (#22607) ──────────────────────────────────
@@ -19358,6 +19392,9 @@ function handleMessage(data, hub) {
       // hub, so restate another hive's running task to it.
       hub.busyElsewhereSent = false;
       reportBusyElsewhere(hub);
+      // And for a review round that kept running through the reconnect.
+      hub.reviewRoundSent = false;
+      reportReviewRound(hub);
       declareStandby(hub);
       hub.scopeSent = false;
       negotiateRepoScope(hub);

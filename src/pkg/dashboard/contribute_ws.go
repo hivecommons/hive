@@ -187,6 +187,13 @@ type ContributorConnection struct {
 	// holds no task), and it dies with the connection. A relay that never sends
 	// busy_elsewhere leaves it false, which is today's reading.
 	busyElsewhere bool
+	// reviewRound is the relay's own report (review_round, capability
+	// review_round_v1) that it is running its PR review round, which this hub
+	// never assigned; reviewRoundAt is when the round began. Display only
+	// (FleetClanker.ReviewRound). Set and cleared by the relay, cleared by its
+	// next `ready` like busyElsewhere, and gone with the connection.
+	reviewRound   bool
+	reviewRoundAt time.Time
 	// quotaHeld is the relay's own report (quota_hold, capability
 	// quota_hold_v1) that its contributor quota guard or provider quota hold
 	// is withholding `ready`: the socket stays up and heartbeats, but the
@@ -1499,10 +1506,18 @@ type ActivityEntry struct {
 	Verdict string `json:"verdict,omitempty"`
 	// DurationS is how long a "completed" or "failed" run took, in whole
 	// seconds, from its original assignment to the completion or failure
-	// frame: the same anchor as the run log's duration_s. Omitted when the hub
-	// does not know when the run started, on every other entry, and on
-	// entries retained from older hubs.
+	// frame: the same anchor as the run log's duration_s. An ended fix
+	// attempt carries it too, copied from its rework run record
+	// (hivecommons/hive#28095). Omitted when the hub does not know when the
+	// run started, on every other entry, and on entries retained from older
+	// hubs.
 	DurationS int `json:"duration_s,omitempty"`
+	// FixPush is what came of the push on an ended fix attempt
+	// (hivecommons/hive#28095): pushed, not_pushed, refused or unknown. It is
+	// the rework run record's fix_push, with that record's empty value
+	// spelled out as unknown. It says nothing about CI or a merge. Omitted on
+	// every other entry and on entries retained from older hubs.
+	FixPush string `json:"fix_push,omitempty"`
 }
 
 // activityPRLink canonicalizes a verified PR URL for the activity feed: the
@@ -2704,22 +2719,23 @@ func (h *ContributeWSHub) addCompletedActivity(verifiedPR, verdict, verdictReaso
 	if verdict != completionVerdictShipped {
 		reason = verdictReason
 	}
-	h.addActivityEntryVerdict(reason, verifiedPR, verdict, durationS, username, "completed", role, cli, model, effort, effortSource, task, advisor...)
+	h.addActivityEntryVerdict(reason, verifiedPR, verdict, "", durationS, username, "completed", role, cli, model, effort, effortSource, task, advisor...)
 }
 
 // addFailedActivity books a "failed" feed entry with the relay's reason and
 // how long the run took (0 when its start is unknown).
 func (h *ContributeWSHub) addFailedActivity(reason string, durationS int, username, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
-	h.addActivityEntryVerdict(reason, "", "", durationS, username, "failed", role, cli, model, effort, effortSource, task, advisor...)
+	h.addActivityEntryVerdict(reason, "", "", "", durationS, username, "failed", role, cli, model, effort, effortSource, task, advisor...)
 }
 
-// addActivityEntry is addActivityEntryVerdict with no verdict and no duration.
+// addActivityEntry is addActivityEntryVerdict with no verdict, no push result
+// and no duration.
 func (h *ContributeWSHub) addActivityEntry(reason, verifiedPR, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
-	h.addActivityEntryVerdict(reason, verifiedPR, "", 0, username, action, role, cli, model, effort, effortSource, task, advisor...)
+	h.addActivityEntryVerdict(reason, verifiedPR, "", "", 0, username, action, role, cli, model, effort, effortSource, task, advisor...)
 }
 
 // addActivityEntryVerdict is the one place a feed entry is built and appended.
-func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict string, durationS int, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
+func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict, fixPush string, durationS int, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
 	adv := advisorInfo{}
 	if len(advisor) > 0 {
 		adv = advisor[0]
@@ -2773,6 +2789,7 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict st
 		AdvisorEffort: adv.Effort,
 		Task:          task,
 		Reason:        activityFeedReason(reason, task),
+		FixPush:       fixPush,
 	}
 	if action == "completed" {
 		entry.PRURL, entry.PRRef = activityPRLink(verifiedPR)
@@ -4140,6 +4157,8 @@ func (s *wsSession) dispatch(msg WSMessage) (stop bool) {
 		s.handleTaskUnpark(msg)
 	case "busy_elsewhere":
 		s.handleBusyElsewhere(msg)
+	case "review_round":
+		s.handleReviewRound(msg)
 	case "knowledge_state":
 		s.handleKnowledgeState(msg)
 	case "console_sharing":
@@ -5109,6 +5128,39 @@ func (s *wsSession) logBusyElsewhereChange(busy bool, since, source string) {
 		"source", source)
 }
 
+// handleReviewRound records the relay's report that its own PR review round has
+// started ("active") or ended (any other State), capability review_round_v1
+// (hivecommons/hive#28138). The round is no task of this hub's, so this only
+// feeds the fleet card: it changes no lease, claim, assignment, coverage or
+// offer. Since is client-supplied; one that is missing, malformed or in the
+// future falls back to the time of receipt.
+func (s *wsSession) handleReviewRound(msg WSMessage) {
+	if s.contributor == nil {
+		return
+	}
+	active := strings.EqualFold(strings.TrimSpace(msg.State), "active")
+	var since time.Time
+	if active {
+		since = time.Now()
+		if at, err := time.Parse(time.RFC3339, strings.TrimSpace(msg.Since)); err == nil && at.Before(since) {
+			since = at
+		}
+	}
+	s.contributor.mu.Lock()
+	changed := s.contributor.reviewRound != active
+	if changed {
+		s.contributor.reviewRound = active
+		s.contributor.reviewRoundAt = since
+	}
+	s.contributor.mu.Unlock()
+	if changed {
+		s.h.logger.Info("[contribute-ws] contributor relay review round changed",
+			"id", s.contributor.connID,
+			"username", contributorUsername(s.contributor),
+			"active", active)
+	}
+}
+
 func normalizeStandbyLanes(lanes []string) []string {
 	if len(lanes) == 0 {
 		return []string{"all"}
@@ -5528,6 +5580,9 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 	if !keepTask {
 		wasBusyElsewhere = s.contributor.busyElsewhere
 		s.contributor.busyElsewhere = false
+		// Likewise its own review round: a relay in one asks for nothing.
+		s.contributor.reviewRound = false
+		s.contributor.reviewRoundAt = time.Time{}
 		abandoned = s.contributor.currentTask
 	}
 	// #7317: captured under the same lock as currentTask so the run record
