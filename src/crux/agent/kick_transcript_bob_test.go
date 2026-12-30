@@ -9,12 +9,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -418,5 +421,257 @@ func TestBobTranscriptQuery_MatchesResolvedDirectory(t *testing.T) {
 	out, err := bobTranscriptQuery(ctx, db, dirs, ms)
 	if err != nil || !strings.Contains(string(out), "hi") {
 		t.Fatalf("query by symlinked dir: %q, %v", out, err)
+	}
+}
+
+// --- the per-UID home (#28773) -----------------------------------------------
+//
+// A per-UID agent's home is 0700 and owned by the agent, so the hive uid
+// cannot traverse it: the direct Lstat of the store fails with EACCES and
+// the reads run as the agent's own user instead. "Unreadable to the hive
+// process" is simulated with mode 0000 (the test process is not root), the
+// same convention as claude_session_adopt_test.go.
+
+// stubBobNodeAsUser stands in for the su-exec helper: the real one runs node
+// as the home's owner, who can traverse the 0000-mode home; the fake widens
+// the home's mode just long enough to run the same argv as this user. It
+// returns the specs the helper was asked to run as.
+func stubBobNodeAsUser(t *testing.T, home string) *[]string {
+	t.Helper()
+	var specs []string
+	prev := bobNodeAsUser
+	bobNodeAsUser = func(ctx context.Context, spec string, argv ...string) ([]byte, error) {
+		specs = append(specs, spec)
+		if err := os.Chmod(home, 0o700); err != nil {
+			return nil, err
+		}
+		defer func() { _ = os.Chmod(home, 0o000) }()
+		var buf bytes.Buffer
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Stdout = &buf
+		if err := cmd.Run(); err != nil {
+			return nil, err
+		}
+		return buf.Bytes(), nil
+	}
+	t.Cleanup(func() {
+		bobNodeAsUser = prev
+		_ = os.Chmod(home, 0o700)
+	})
+	return &specs
+}
+
+// lockBobHome chmods the agent home to 0000 and skips the test when that
+// does not actually block this process (running as root), because the
+// per-UID path is then not reachable.
+func lockBobHome(t *testing.T, home, store string) {
+	t.Helper()
+	if err := os.Chmod(home, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
+	if _, err := os.Lstat(store); !errors.Is(err, fs.ErrPermission) {
+		t.Skipf("cannot simulate an unreadable home here (running as root?): %v", err)
+	}
+}
+
+// moveBobStore places a built store at the path the reader looks up.
+func moveBobStore(t *testing.T, db, home string) string {
+	t.Helper()
+	store := filepath.Join(home, bobDBRelPath)
+	if err := os.MkdirAll(filepath.Dir(store), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(db, store); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+// Without the as-user fallback every per-UID bob agent's kick log silently
+// fell back to the scrollback even with the transcript source selected: the
+// store is read here as the home's owner, through the real stat and query
+// scripts.
+func TestArchiveKickLog_BobTranscriptSourceAsAgentUser(t *testing.T) {
+	m, agent, dir, home := transcriptTestManager(t, "bob", kickLogSourceTranscript)
+	work := t.TempDir()
+	m.workDir = work
+	ms := bobTestStart.UnixMilli()
+	db := buildRealBobStore(t,
+		[]bobTestTask{{ID: "cur", Dir: filepath.Join(work, "scanner"), At: ms}},
+		[]bobTestMessage{
+			{ID: "m1", Task: "cur", Role: "user", Data: `{"role":"user","content":"fix issue 42"}`, At: ms + 1000},
+			{ID: "m2", Task: "cur", Role: "assistant", Data: `{"role":"assistant","content":"Done."}`, At: ms + 2000},
+		})
+	store := moveBobStore(t, db, home)
+	lockBobHome(t, home, store)
+	specs := stubBobNodeAsUser(t, home)
+	if !m.archiveKickLogLocked(agent, "kick") {
+		t.Fatal("archive not written")
+	}
+	body := newestArchiveBody(t, m, dir)
+	for _, want := range []string{"source: transcript\n", "fix issue 42", "Done."} {
+		if !strings.Contains(body, want) {
+			t.Errorf("archive missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "SCROLLBACK") {
+		t.Errorf("transcript archive carries scrollback content:\n%s", body)
+	}
+	// The reads ran as the home's owner.
+	info, err := os.Lstat(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("no unix ownership for the home")
+	}
+	wantSpec := fmt.Sprintf("%d:%d", st.Uid, st.Gid)
+	if len(*specs) == 0 {
+		t.Fatal("the store was not read as the agent user")
+	}
+	for _, spec := range *specs {
+		if spec != wantSpec {
+			t.Errorf("helper ran as %q, want the home owner %q", spec, wantSpec)
+		}
+	}
+}
+
+// The stale-store gate holds on the as-user path too: a store whose last
+// write predates the kick is not queried, and the archive falls back to the
+// scrollback with one warning.
+func TestArchiveKickLog_BobAsAgentUserStaleStoreFallsBack(t *testing.T) {
+	m, agent, dir, home := transcriptTestManager(t, "bob", kickLogSourceTranscript)
+	var logs bytes.Buffer
+	m.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	ms := bobTestStart.UnixMilli()
+	db := buildRealBobStore(t, []bobTestTask{{ID: "cur", Dir: "/w", At: ms}}, nil)
+	store := moveBobStore(t, db, home)
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(store, old, old); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Lstat(store + suffix); err == nil {
+			if err := os.Chtimes(store+suffix, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	kick := time.Now().Add(-time.Hour)
+	agent.LastKick = &kick
+	lockBobHome(t, home, store)
+	prev := bobNodeAsUser
+	bobNodeAsUser = func(ctx context.Context, spec string, argv ...string) ([]byte, error) {
+		for _, a := range argv {
+			if strings.Contains(a, "SELECT id FROM tasks") {
+				t.Error("queried a store older than the kick")
+			}
+		}
+		if err := os.Chmod(home, 0o700); err != nil {
+			return nil, err
+		}
+		defer func() { _ = os.Chmod(home, 0o000) }()
+		var buf bytes.Buffer
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Stdout = &buf
+		if err := cmd.Run(); err != nil {
+			return nil, err
+		}
+		return buf.Bytes(), nil
+	}
+	t.Cleanup(func() {
+		bobNodeAsUser = prev
+		_ = os.Chmod(home, 0o700)
+	})
+	if !m.archiveKickLogLocked(agent, "kick") {
+		t.Fatal("archive not written")
+	}
+	body := newestArchiveBody(t, m, dir)
+	if !strings.Contains(body, "source: scrollback\n") || !strings.HasSuffix(body, transcriptTestScrollback) {
+		t.Errorf("fallback archive is not the scrollback:\n%s", body)
+	}
+	if n := strings.Count(logs.String(), "transcript unavailable"); n != 1 {
+		t.Errorf("fallback warnings = %d, want 1:\n%s", n, logs.String())
+	}
+}
+
+// A locked home with no store in it is still "no reader" (bobshell 1.x
+// shape), so auto mode falls back silently rather than warning.
+func TestArchiveKickLog_BobAsAgentUserMissingStore(t *testing.T) {
+	m, agent, dir, home := transcriptTestManager(t, "bob", kickLogSourceAuto)
+	var logs bytes.Buffer
+	m.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	store := filepath.Join(home, bobDBRelPath)
+	lockBobHome(t, home, store)
+	stubBobNodeAsUser(t, home)
+	if !m.archiveKickLogLocked(agent, "kick") {
+		t.Fatal("archive not written")
+	}
+	body := newestArchiveBody(t, m, dir)
+	if !strings.Contains(body, "source: scrollback\n") || !strings.HasSuffix(body, transcriptTestScrollback) {
+		t.Errorf("fallback archive is not the scrollback:\n%s", body)
+	}
+	if n := strings.Count(logs.String(), "transcript unavailable"); n != 0 {
+		t.Errorf("fallback warnings = %d, want 0:\n%s", n, logs.String())
+	}
+}
+
+func TestParseBobStoreStat(t *testing.T) {
+	if _, err := parseBobStoreStat([]byte("missing"), "/db"); !errors.Is(err, errNoKickTranscriptReader) {
+		t.Errorf("missing: err = %v, want no transcript reader", err)
+	}
+	if _, err := parseBobStoreStat([]byte("notregular"), "/db"); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("notregular: err = %v", err)
+	}
+	ts, err := parseBobStoreStat([]byte("1798667749728\n"), "/db")
+	if err != nil || !ts.Equal(time.UnixMilli(1798667749728)) {
+		t.Errorf("mtime = %v, %v; want 1798667749728ms", ts, err)
+	}
+	if _, err := parseBobStoreStat([]byte("garbage"), "/db"); err == nil {
+		t.Error("garbage stat accepted")
+	}
+}
+
+func TestBobStoreUserSpec(t *testing.T) {
+	home := t.TempDir()
+	info, err := os.Lstat(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("no unix ownership for the home")
+	}
+	if st.Uid == 0 {
+		t.Skip("home is root-owned; root-owned homes are refused by design")
+	}
+	want := fmt.Sprintf("%d:%d", st.Uid, st.Gid)
+	for _, uid := range []int{0, int(st.Uid)} {
+		spec, err := bobStoreUserSpec(home, uid)
+		if err != nil || spec != want {
+			t.Errorf("bobStoreUserSpec(home, %d) = %q, %v; want %q", uid, spec, err, want)
+		}
+	}
+	if _, err := bobStoreUserSpec(home, int(st.Uid)+1); err == nil {
+		t.Error("a home owned by another uid was accepted")
+	}
+	link := filepath.Join(t.TempDir(), "home-link")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bobStoreUserSpec(link, 0); err == nil {
+		t.Error("a symlinked home was accepted")
+	}
+	if _, err := bobStoreUserSpec(filepath.Join(home, "gone"), 0); err == nil {
+		t.Error("a missing home was accepted")
+	}
+	file := filepath.Join(home, "file")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bobStoreUserSpec(file, 0); err == nil {
+		t.Error("a non-directory home was accepted")
 	}
 }
