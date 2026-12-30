@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.481.0)
+
+### Added
+
+- The monitoring component now consumes the contribute SSE observability series: `HiveSSEEventsDropped` fires when live-activity events are discarded for a full subscriber buffer and `HiveSSEStreamWriteErrors` when streams end on write errors, each with a runbook section in the component README and an entry in `docs/monitoring.md`'s alert reference, and the bundled Grafana dashboard gains a Contribute SSE row (subscribers, dropped events, streams ended by reason) — dropped events and wedged contribute streams now page an operator instead of ending silently at `/metrics` ([#28587](https://github.com/hivecommons/hive/issues/28587)).
+
 ## 2026-12-30 (v6.480.5)
 
 ### Fixed
