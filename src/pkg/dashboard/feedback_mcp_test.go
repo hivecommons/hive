@@ -206,6 +206,11 @@ func TestAdminMCPFeedbackReportPrepare(t *testing.T) {
 	if err := json.Unmarshal([]byte(resp.Result.Content[0].Text), &out); err != nil {
 		t.Fatal(err)
 	}
+	// The tool result rides in the data envelope (EncodeResult), the same
+	// one adminMCPFeedbackCall unwraps.
+	if data, ok := out["data"].(map[string]any); ok {
+		out = data
+	}
 	if out["ok"] != true || out["diagnostics_included"] != true {
 		t.Fatalf("out = %#v", out)
 	}
@@ -302,8 +307,14 @@ func TestAdminMCPFeedbackBundleStore(t *testing.T) {
 		t.Fatalf("bundle_url = %q", bundleURL)
 	}
 	prefill, _ := result["prefill_url"].(string)
-	if !strings.Contains(prefill, "Diagnostic bundle: "+bundleURL) {
-		t.Fatalf("prefill does not link the bundle: %s", prefill)
+	pu, err := url.Parse(prefill)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The prefill URL is query-encoded, so the link is asserted on the
+	// decoded body, the way the form's own tests read it.
+	if pb := pu.Query().Get("body"); !strings.Contains(pb, "Diagnostic bundle: "+bundleURL) {
+		t.Fatalf("prefill does not link the bundle: %s", pb)
 	}
 	// The stored report carries the diagnostics the caller never typed.
 	for _, want := range []string{"## Diagnostics included", "scanner: backend=claude model=sonnet state=working", "Opened by octocat"} {
