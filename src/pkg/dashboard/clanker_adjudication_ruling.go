@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -233,6 +234,11 @@ func (st *clankerLaneClaimStore) tryRecordRuling(repo string, number int, rec cl
 				oldest, found = key, true
 			}
 		}
+		// A ruling evicted here takes a standing hand-off's evidence with
+		// it: "Let hive decide" falls back to the ordinary rules for that
+		// pull request. Say so rather than regress silently.
+		slog.Warn("adjudication ruling evicted at ledger cap; a standing reviewer-handoff on it no longer has its ruling",
+			"key", oldest, "cap", clankerLaneNoWorkMax)
 		delete(st.rulings, oldest)
 	}
 	st.persistLocked()
