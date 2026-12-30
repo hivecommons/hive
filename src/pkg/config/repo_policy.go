@@ -988,8 +988,8 @@ func (c *Config) RepoAutoMergeEnabled(repo string) bool {
 // RepoAutoMergeSwitchedOff reports whether an owner switched this repo's
 // auto-merge off with `project.repo_policies[].auto_merge: false` at L6 or
 // above. It is the observe-only staging predicate (hivecommons/hive#17552):
-// below the L6 level in force RepoAutoMergeEnabled is false for every repo
-// — a hive below L6 is not staged, and a repo held below L6 was not
+// below the L6 level in force, RepoAutoMergeEnabled is false for every
+// repo — a hive below L6 is not staged, and a repo held below L6 was not
 // switched off by an owner — so this is narrower than !RepoAutoMergeEnabled.
 func (c *Config) RepoAutoMergeSwitchedOff(repo string) bool {
 	if c == nil || c.EffectiveACMMLevelForRepo(repo) < SelfMergeMinACMMLevel {

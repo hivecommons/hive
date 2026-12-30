@@ -420,8 +420,9 @@ func (s *Server) issueFilterConfig() *config.IssueFilterConfig {
 }
 
 // stageTrackerAutoMergeOffGateText is the merge gate of a 000-new pull
-// request on a repo whose auto-merge is off. Below ACMM L6 in force every
-// repo reads off (config.RepoAutoMergeEnabled), and the sentence says so.
+// request on a repo whose auto-merge is off. Below the L6 level in force
+// for the repository every repo reads off (config.RepoAutoMergeEnabled),
+// and the sentence says so.
 const stageTrackerAutoMergeOffGateText = "auto-merge is off for this repo (its auto-merge setting, or the repo's level in force is below ACMM L6) — a person merges it"
 
 // stageTrackerAutoMergeOffNew rewrites the 000-new narration of a pull

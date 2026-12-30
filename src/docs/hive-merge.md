@@ -704,8 +704,8 @@ unchanged: it still refuses such a pull request.
 
 ### One human step at L5: approve and unhold
 
-At the repository's level in force of ACMM L5 an agent PR carries the level
-`hold`, and Hive cannot merge its own PRs below L6, so a person normally
+When the repository's level in force is ACMM L5, an agent PR carries the
+level `hold`, and Hive cannot merge its own PRs below L6, so a person normally
 removes `hold` and then separately merges or queues the PR.
 `auto_merge.queue_on_approve_and_unhold` is a per-repo opt-in
 (empty by default, so nothing changes until a repo is listed) that turns those
