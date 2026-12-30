@@ -1,0 +1,229 @@
+package dashboard
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestAdmissionDashboardShapeDoesNotGrow is the admission test asked for by
+// hivecommons/hive#28368, modelled on the ADR-0025 single-writer guard
+// (pkg/stageengine/admission_test.go): every dashboard feature used to land
+// as new fields and methods on the one Server type in this package root,
+// with no internal boundary left to grow into. The test pins the package's
+// current shape to the baselines below and fails when any count grows:
+//
+//   - fields on `type Server struct`;
+//   - methods with a Server receiver (pointer or value) in non-test files
+//     of the package root;
+//   - non-test .go files directly in the package root.
+//
+// Subpackages (pkg/dashboard/skin, pkg/dashboard/theme, pkg/dashchat, …)
+// are the intended home for new dashboard features and are not counted, so
+// moving code out always improves the numbers and adding a subpackage costs
+// nothing. Shrinking a count below its baseline passes; lower the baseline
+// in the same PR so the ratchet only tightens. An intentional bump must
+// edit these constants, which makes the growth visible in review.
+const (
+	baselineServerFields  = 314
+	baselineServerMethods = 3205
+	baselineRootGoFiles   = 1023
+)
+
+// packageShape is what the walker measures for one package directory.
+type packageShape struct {
+	rootGoFiles int // non-test .go files directly in the package root
+	serverField int // fields on `type Server struct` (each name in a, b int counts)
+	serverMeth  int // methods with a Server receiver in non-test root files
+}
+
+func TestAdmissionDashboardShapeDoesNotGrow(t *testing.T) {
+	shape := dashboardShape(t, dashboardPkgDir(t))
+	if shape.serverField > baselineServerFields {
+		t.Errorf(
+			"pkg/dashboard: Server grew to %d fields (baseline %d). New dashboard state "+
+				"belongs in a subpackage of pkg/dashboard (see pkg/dashboard/skin or "+
+				"src/pkg/dashchat for the pattern), wired into Server through a small "+
+				"interface or extractor type — not more fields on the monolith. If the "+
+				"growth is intentional and reviewed, bump baselineServerFields in "+
+				"shape_admission_test.go. Refs hivecommons/hive#28368.",
+			shape.serverField, baselineServerFields)
+	}
+	if shape.serverMeth > baselineServerMethods {
+		t.Errorf(
+			"pkg/dashboard: %d methods now have a Server receiver (baseline %d). New "+
+				"behaviour belongs in a subpackage of pkg/dashboard (see pkg/dashboard/skin "+
+				"or src/pkg/dashchat for the pattern), reached from Server through a small "+
+				"interface — not more methods on the monolith. If the growth is intentional "+
+				"and reviewed, bump baselineServerMethods in shape_admission_test.go. Refs "+
+				"hivecommons/hive#28368.",
+			shape.serverMeth, baselineServerMethods)
+	}
+	if shape.rootGoFiles > baselineRootGoFiles {
+		t.Errorf(
+			"pkg/dashboard: %d non-test .go files now sit directly in the package root "+
+				"(baseline %d). Place new dashboard features in a subpackage of "+
+				"pkg/dashboard (see pkg/dashboard/skin or src/pkg/dashchat for the pattern) "+
+				"instead of a new file in the package root. If the growth is intentional "+
+				"and reviewed, bump baselineRootGoFiles in shape_admission_test.go. Refs "+
+				"hivecommons/hive#28368.",
+			shape.rootGoFiles, baselineRootGoFiles)
+	}
+	if shape.serverField < baselineServerFields || shape.serverMeth < baselineServerMethods || shape.rootGoFiles < baselineRootGoFiles {
+		t.Logf(
+			"pkg/dashboard shrank below the pinned baseline (fields %d/%d, methods %d/%d, "+
+				"root files %d/%d): lower the constants in shape_admission_test.go in the "+
+				"same PR so the ratchet only tightens.",
+			shape.serverField, baselineServerFields, shape.serverMeth, baselineServerMethods,
+			shape.rootGoFiles, baselineRootGoFiles)
+	}
+}
+
+// dashboardPkgDir returns this package's directory: the test binary runs
+// with the package root as its working directory, and walking up to the
+// module's go.mod keeps that assumption checkable rather than silent.
+func dashboardPkgDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			pkg := filepath.Join(dir, "pkg", "dashboard")
+			if _, err := os.Stat(filepath.Join(pkg, "server.go")); err != nil {
+				t.Fatalf("dashboard package not found at %s: %v", pkg, err)
+			}
+			return pkg
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("go.mod not found above " + dir)
+		}
+		dir = parent
+	}
+}
+
+// dashboardShape walks the non-test .go files directly inside root (no
+// subdirectories — those are separate packages and the escape valve the
+// admission test leaves open) and counts the Server shape.
+func dashboardShape(t *testing.T, root string) packageShape {
+	t.Helper()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	var shape packageShape
+	serverDecls := 0
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		path := filepath.Join(root, e.Name())
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		shape.rootGoFiles++
+		for _, decl := range f.Decls {
+			if gd, ok := decl.(*ast.GenDecl); ok && gd.Tok == token.TYPE {
+				for _, spec := range gd.Specs {
+					ts, ok := spec.(*ast.TypeSpec)
+					if !ok || ts.Name.Name != "Server" {
+						continue
+					}
+					st, ok := ts.Type.(*ast.StructType)
+					if !ok {
+						continue
+					}
+					serverDecls++
+					for _, fld := range st.Fields.List {
+						n := len(fld.Names)
+						if n == 0 {
+							n = 1 // embedded field
+						}
+						shape.serverField += n
+					}
+				}
+			}
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Recv == nil || len(fd.Recv.List) != 1 {
+				continue
+			}
+			if receiverIsServer(fd.Recv.List[0].Type) {
+				shape.serverMeth++
+			}
+		}
+	}
+	if serverDecls != 1 {
+		t.Fatalf("found %d 'type Server struct' declarations under %s, want exactly 1", serverDecls, root)
+	}
+	return shape
+}
+
+// receiverIsServer reports whether a method receiver's base type is Server,
+// for both `func (s *Server)` and `func (s Server)` forms.
+func receiverIsServer(expr ast.Expr) bool {
+	switch e := expr.(type) {
+	case *ast.StarExpr:
+		id, ok := e.X.(*ast.Ident)
+		return ok && id.Name == "Server"
+	case *ast.Ident:
+		return e.Name == "Server"
+	}
+	return false
+}
+
+// TestShapeAdmissionWalkerCounts pins the walker itself: a synthetic
+// package must produce the expected counts, and the escapes that would
+// quietly grow the real Server (a test file, a subpackage, a method on
+// another type, a multi-name or embedded field) must be classified the way
+// the admission test assumes.
+func TestShapeAdmissionWalkerCounts(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, src string) {
+		t.Helper()
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("srv.go", "package dashboard\n"+
+		"type Server struct {\n"+
+		"	A, B string\n"+ // 2 fields
+		"	mu syncMutex\n"+ // 1 field
+		"	*C\n"+ // embedded, 1 field
+		"}\n"+
+		"func (s *Server) Foo() {}\n"+
+		"func (s Server) Bar() {}\n"+
+		"func (o other) Baz() {}\n")
+	write("extra.go", "package dashboard\n"+
+		"func (s *Server) Qux() {}\n"+
+		"type unrelated struct{ X int }\n")
+	write("srv_test.go", "package dashboard\n"+
+		"func (s *Server) InTestFile() {}\n"+
+		"type Server struct{ Y int }\n") // test files never count
+	write("sub/inner.go", "package sub\n"+
+		"func (s *Server) InSubpackage() {}\n"+
+		"type Server struct{ Z int }\n") // subpackages never count
+	write("notes.txt", "not go\n")
+
+	shape := dashboardShape(t, root)
+	if shape.rootGoFiles != 2 {
+		t.Errorf("rootGoFiles = %d, want 2 (non-test .go files in the package root only)", shape.rootGoFiles)
+	}
+	if shape.serverField != 4 {
+		t.Errorf("serverField = %d, want 4 (A, B, mu and the embedded C)", shape.serverField)
+	}
+	if shape.serverMeth != 3 {
+		t.Errorf("serverMeth = %d, want 3 (Foo, Bar, Qux)", shape.serverMeth)
+	}
+}
