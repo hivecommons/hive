@@ -684,7 +684,7 @@
     // every update: a row that left above brought another one in at the end.
     // For a reader near the end there was then no right answer. Holding the
     // rows moved the end away from them, holding the end moved the rows
-    // (measured on a live hive: 26 times in 150s, 84 to 204px each). So near an
+    // (measured on a live hive: 16 times in 150s, 84 to 204px each). So near an
     // edge of the page, the number of rows between the reader and that edge
     // stays what it was, and both hold. Away from the edges the page is dealt
     // as always.
