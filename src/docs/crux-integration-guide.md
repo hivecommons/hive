@@ -389,10 +389,10 @@ what the saved records show.
 
 Hive is one driver among the ones the RFC names, and today a partial one.
 The cutover happened on 2026-12-14: the code of every slice now lives in
-[hivecommons/crux](https://github.com/hivecommons/crux), and hive v7 pins a
-tagged release of it. The old [publish sync](crux-publish.md) is retired. The
-"Hive today" column below describes the pre-cutover `v5`/`v6` lines, which
-still carry `src/crux`.
+[hivecommons/crux](https://github.com/hivecommons/crux), and hive v7 pins
+its `main` tip by commit. The old [publish sync](crux-publish.md) is retired.
+The "Hive today" column below describes the pre-cutover `v5`/`v6` lines,
+which still carry `src/crux`.
 
 | Concern | Hive today (`v5`/`v6`) | After the cutover |
 |---|---|---|

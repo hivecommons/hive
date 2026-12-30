@@ -23,8 +23,8 @@ without a consumer pulling hive.
 |---|---|---|
 | `.github/workflows/crux-sync.yml` | hive | Retired. `workflow_dispatch` only, kept so the emergency path stays auditable. It carries its own RETIRED banner. Do not re-enable automatic triggers. |
 | `src/scripts/crux-publish.sh` | hive | Destructive against a live crux checkout: step 2 deletes everything except the preserved scaffolding and replaces it with `src/crux`. Not part of any routine. |
-| `src/crux` | hive | Stale in-tree copy. New Crux work goes to `hivecommons/crux`, and hive v7 pins tagged `github.com/hivecommons/crux` releases. |
-| `ci`, `dco`, `mutation`, `nightly`, `release`, `v6-drift`, `ai-credit-check` | hivecommons/crux | Live there. The `sync-guard` workflow no longer exists, so Go pull requests are accepted in crux. |
+| `src/crux` | hive | Stale in-tree copy. New Crux work goes to `hivecommons/crux`, and hive v7 pins `github.com/hivecommons/crux` at the tip of its `main`, by commit (bumped by the v7 sync). |
+| `ci`, `dco`, `mutation`, `nightly`, `release`, `ai-credit-check` | hivecommons/crux | Live there. The `sync-guard` workflow no longer exists, so Go pull requests are accepted in crux. |
 | `v6-drift` | hivecommons/crux | Reports how far hive's `src/crux` has diverged from crux; its daily report is the place to see the gap. |
 
 ## How the mirror worked (historical)
