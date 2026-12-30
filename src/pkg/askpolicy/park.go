@@ -3,16 +3,26 @@ package askpolicy
 import (
 	"context"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// The two decision parks are stage labels, so their spellings are derived
+// from the stage table (pkg/stagelabels owns the family; the consumer
+// contract test pins the derivation) the way pkg/claims derives its claim
+// labels.
+var (
+	// LabelPRDecision records that a pull request asks (AskPRSecurity,
+	// AskPRUntrustedAuthor, AskPRHiveMayNotMerge): stage/085-needs-decision.
+	LabelPRDecision = stagelabels.NeedsDecision.Label()
+	// LabelIssueDecision records that an issue asks (AskIssueChoice):
+	// stage/045-needs-decision.
+	LabelIssueDecision = stagelabels.IssueNeedsDecision.Label()
 )
 
 // The labels that park an item on a person, and the one that records the
 // stuck state. They are the durable record on GitHub of an Outcome.
 const (
-	// LabelPRDecision records that a pull request asks (AskPRSecurity,
-	// AskPRUntrustedAuthor, AskPRHiveMayNotMerge).
-	LabelPRDecision = "stage/085-needs-decision"
-	// LabelIssueDecision records that an issue asks (AskIssueChoice).
-	LabelIssueDecision = "stage/045-needs-decision"
 	// LabelNeedsHuman is no longer written by the hive. A person may add it:
 	// it is then that person's hold.
 	LabelNeedsHuman = "needs-human"

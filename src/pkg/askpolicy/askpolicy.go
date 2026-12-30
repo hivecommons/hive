@@ -53,7 +53,8 @@ const (
 	// reason is the question.
 	AskIssueChoice AskKind = "issue-choice"
 	// AskPRHiveMayNotMerge: the pull request is ready and is of a kind the
-	// hive may not merge by itself (MergeKind).
+	// hive may not merge by itself (MergeKind), or stands on a repository
+	// the hive may not merge on (PersonMerges).
 	AskPRHiveMayNotMerge AskKind = "pr-hive-may-not-merge"
 )
 
@@ -265,6 +266,13 @@ type Facts struct {
 	// MergeKind is set when the pull request is of a kind the hive may not
 	// merge by itself.
 	MergeKind MergeKind
+	// PersonMerges: the hive may not merge on the pull request's repository —
+	// the level in force there is below the one where the hive merges, or the
+	// repository's auto-merge switch is off — so a person merges it. No lane
+	// says this one: below that level no merge lane runs to give a reason, so
+	// the caller states it from the repository's own level and switch. Zero
+	// means the hive may merge here.
+	PersonMerges bool
 	// OwnerApproved: a person already approved this head, so neither the
 	// author nor the kind of merge is asked about again.
 	OwnerApproved bool

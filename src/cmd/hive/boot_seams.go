@@ -218,8 +218,12 @@ func judgeUpgradeMarker(m upgradeMarker, runningSHA string) upgradeMarkerVerdict
 // coverageBadgeURLEnv overrides the coverage badge the dashboard renders.
 const coverageBadgeURLEnv = "HIVE_COVERAGE_BADGE_URL"
 
-// defaultCoverageBadgeURL is the fleet-wide badge used when the env is unset.
-const defaultCoverageBadgeURL = "https://gist.githubusercontent.com/clubanderson/b9a9ae8469f1897a22d5a40629bc1e82/raw/coverage-badge.json"
+// defaultCoverageBadgeURL is the fleet-wide badge used when the env is unset:
+// the coverage.json quality-report.yml force-publishes to the quality-badges
+// branch — the same file the README badge renders — so the dashboard tracks
+// the badge the pipeline actually updates. (It replaced a hand-updated gist
+// that could hold a stale percentage indefinitely, #28644.)
+const defaultCoverageBadgeURL = "https://raw.githubusercontent.com/hivecommons/hive/quality-badges/coverage.json"
 
 func resolveCoverageBadgeURL(env, org string) string {
 	if env != "" {
