@@ -194,7 +194,7 @@ func restAPI(t *testing.T, mergeBodies *[]map[string]any) *httptest.Server {
 				"mergeable_state": "clean", "mergeable": true, "title": "PR " + n,
 				"head":   map[string]any{"sha": "h1", "ref": "feature"},
 				"base":   map[string]any{"ref": "main"},
-				"labels": []map[string]string{{"name": "hold"}},
+				"labels": []map[string]string{{"name": "size/S"}},
 			})
 		case r.Method == http.MethodGet && p == "/repos/acme/widgets/branches/main":
 			enc(w, map[string]any{"name": "main", "commit": map[string]any{"sha": "t0"}})
