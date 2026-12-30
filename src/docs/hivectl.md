@@ -404,6 +404,27 @@ hivectl github token set --stdin < /run/secrets/github_pat
 hivectl github token set                                     # prompts; input hidden
 ```
 
+### ok-to-test-template — emit the /ok-to-test approval workflow
+
+Prints the self-contained `issue_comment` GitHub Actions workflow that lets a repository's own `GITHUB_TOKEN` approve held (`action_required`) workflow runs on trusted same-repo bot PRs after a Hive App posts the command. The rendered workflow references no reusable workflow, so it works in repositories whose Actions policy only allows selected actions, on GitHub Enterprise Server, and in organizations that do not permit workflows from `hivecommons`; the Hive App itself needs no `actions: write` grant for this path. Install it in each governed repository by redirecting the output to `.github/workflows/hive-ok-to-test.yml`:
+
+```bash
+hivectl ok-to-test-template > .github/workflows/hive-ok-to-test.yml
+hivectl ok-to-test-template --app-login hivecommons-hive[bot] > .github/workflows/hive-ok-to-test.yml
+hivectl --server http://127.0.0.1:3001 ok-to-test-template > .github/workflows/hive-ok-to-test.yml
+```
+
+When `--app-login` is omitted, the login is read from the hive's `/api/config` (the `--server` the CLI points at). `--app-login` is required — a usage error, exit 2 — when the hive has no GitHub App configured.
+
+| Flag | Default | What it does |
+| --- | --- | --- |
+| `--app-login <logins>` | the hive's configured App bot login | comma-separated Hive App bot login(s) allowed to issue the command |
+| `--hive-app-login <logins>` | — | deprecated alias for `--app-login` |
+| `--trusted-authors <authors>` | `dependabot[bot],renovate[bot]` | comma-separated trusted PR authors whose held runs the workflow approves; the App login(s) are always trusted |
+| `--command <command>` | `/ok-to-test` | the slash command Hive posts on a held PR head |
+
+The workflow's own behavior — who may issue the command, the same-repo-only rule, the `sentinel-alert` refusal and the approval step itself — is described in [GitHub App setup](github-app-setup.md). Fork heads are never covered: GitHub holds only same-repository `pull_request` runs behind the gate this workflow releases.
+
 ### claim / unclaim / claims — issue claims
 
 ```bash
