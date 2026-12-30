@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -63,8 +64,9 @@ func TestSearchAllWithVaultsEmpty(t *testing.T) {
 	api := NewKnowledgeAPI(nil, KnowledgeConfig{Enabled: true, Engine: "file"}, slog.Default())
 
 	results := api.SearchAllWithVaults(context.Background(), "", "", 0)
-	// No vaults connected — should return empty or base results
-	_ = results
+	if len(results) != 0 {
+		t.Errorf("no layers, vaults or git sources: expected no results, got %+v", results)
+	}
 }
 
 func TestVaultFactsConnected(t *testing.T) {
@@ -107,13 +109,26 @@ Content here.
 `), 0644)
 
 	api := NewKnowledgeAPI(nil, KnowledgeConfig{Enabled: true, Engine: "file"}, slog.Default())
-	api.ConnectVault(vaultDir, "slug-vault")
+	if err := api.ConnectVault(vaultDir, "slug-vault"); err != nil {
+		t.Fatalf("ConnectVault: %v", err)
+	}
 
 	fact, err := api.VaultFact("my-fact")
 	if err != nil {
-		t.Logf("VaultFact: %v (may need exact slug format)", err)
+		t.Fatalf("VaultFact: %v", err)
 	}
-	_ = fact
+	if fact.Slug != "my-fact" {
+		t.Errorf("slug = %q, want %q", fact.Slug, "my-fact")
+	}
+	if fact.Title != "My Fact" {
+		t.Errorf("title = %q, want %q", fact.Title, "My Fact")
+	}
+	if fact.Type != FactType("pattern") {
+		t.Errorf("type = %q, want %q", fact.Type, "pattern")
+	}
+	if !strings.HasPrefix(string(fact.SourceLayer), "vault:sha256:") {
+		t.Errorf("source layer = %q, want a vault:sha256: id", fact.SourceLayer)
+	}
 }
 
 func TestVaultFactNotFound(t *testing.T) {
@@ -127,7 +142,9 @@ func TestVaultFactNotFound(t *testing.T) {
 func TestLayersWithFileEngine(t *testing.T) {
 	api := NewKnowledgeAPI(nil, KnowledgeConfig{Enabled: true, Engine: "file"}, slog.Default())
 	layers := api.Layers()
-	_ = layers
+	if len(layers) != 0 {
+		t.Errorf("no wiki layers configured: expected none, got %v", layers)
+	}
 }
 
 func TestObsidianSyncPathTraversal(t *testing.T) {
@@ -163,18 +180,27 @@ func TestObsidianSyncValid(t *testing.T) {
 }
 
 func TestObsidianSyncNoExtension(t *testing.T) {
+	baseDir := t.TempDir()
+	SetBaseDirForTest(t, baseDir)
 	api := NewKnowledgeAPI(nil, KnowledgeConfig{Enabled: true, Engine: "file"}, slog.Default())
 	result, err := api.ObsidianSync(context.Background(), ObsidianSyncRequest{
 		Filename: "my-fact.markdown",
 		Content:  "Some content",
 	})
 	if err != nil {
-		t.Logf("ObsidianSync markdown ext: %v", err)
+		t.Fatalf("ObsidianSync markdown ext: %v", err)
 	}
-	_ = result
+	if result.Slug != "my-fact" {
+		t.Errorf("slug = %q, want the .markdown extension trimmed to %q", result.Slug, "my-fact")
+	}
+	if _, err := os.Stat(filepath.Join(baseDir, "project", "my-fact.md")); err != nil {
+		t.Errorf("synced note not written as my-fact.md: %v", err)
+	}
 }
 
 func TestObsidianSyncBadLayer(t *testing.T) {
+	baseDir := t.TempDir()
+	SetBaseDirForTest(t, baseDir)
 	api := NewKnowledgeAPI(nil, KnowledgeConfig{Enabled: true, Engine: "file"}, slog.Default())
 	result, err := api.ObsidianSync(context.Background(), ObsidianSyncRequest{
 		Filename: "test.md",
@@ -184,12 +210,19 @@ func TestObsidianSyncBadLayer(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Logf("ObsidianSync bad layer: %v", err)
+		t.Fatalf("ObsidianSync bad layer: %v", err)
 	}
-	_ = result
+	if result.Fact.Layer != LayerProject {
+		t.Errorf("layer = %q, want sanitized %q", result.Fact.Layer, LayerProject)
+	}
+	if _, err := os.Stat(filepath.Join(baseDir, "project", "test.md")); err != nil {
+		t.Errorf("synced note not written under the project layer: %v", err)
+	}
 }
 
 func TestObsidianSyncEmptyLayer(t *testing.T) {
+	baseDir := t.TempDir()
+	SetBaseDirForTest(t, baseDir)
 	api := NewKnowledgeAPI(nil, KnowledgeConfig{Enabled: true, Engine: "file"}, slog.Default())
 	result, err := api.ObsidianSync(context.Background(), ObsidianSyncRequest{
 		Filename: "test.md",
@@ -199,19 +232,28 @@ func TestObsidianSyncEmptyLayer(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Logf("ObsidianSync empty layer: %v", err)
+		t.Fatalf("ObsidianSync empty layer: %v", err)
 	}
-	_ = result
+	if result.Fact.Layer != LayerProject {
+		t.Errorf("layer = %q, want sanitized %q", result.Fact.Layer, LayerProject)
+	}
+	if _, err := os.Stat(filepath.Join(baseDir, "project", "test.md")); err != nil {
+		t.Errorf("synced note not written under the project layer: %v", err)
+	}
 }
 
 func TestListIdeationFactsFileEngine(t *testing.T) {
 	api := NewKnowledgeAPI(nil, KnowledgeConfig{Enabled: true, Engine: "file"}, slog.Default())
 	facts := api.ListIdeationFacts(context.Background())
-	_ = facts
+	if len(facts) != 0 {
+		t.Errorf("no wiki layers configured: expected no ideation facts, got %+v", facts)
+	}
 }
 
 func TestGetConstitutionFileEngine(t *testing.T) {
 	api := NewKnowledgeAPI(nil, KnowledgeConfig{Enabled: true, Engine: "file"}, slog.Default())
 	c := api.GetConstitution(context.Background())
-	_ = c
+	if c != nil {
+		t.Errorf("no wiki layers configured: expected nil constitution, got %+v", c)
+	}
 }
