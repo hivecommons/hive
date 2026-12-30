@@ -561,6 +561,13 @@ type StageTrackerItem struct {
 	// states (stage_tracker_merge_kinds.go). Server-side only.
 	forwardMerge, signOffRed, levelGateOnly bool
 	laneMergeKind                           askpolicy.MergeKind
+	// personMerges: the hive may not merge on the item's repository — the
+	// level in force there is below the one where the hive merges, or the
+	// repository's auto-merge switch is off (stageTrackerHumanMerges). Below
+	// that level no merge lane runs to say it, so the build states it and a
+	// ready row asks for its merge instead of joining a merge queue that
+	// never takes it (hivecommons/hive#28678). Server-side only.
+	personMerges bool
 	// Tier is the author/<tier> admission label without its prefix.
 	Tier string `json:"tier,omitempty"`
 	// Origin is the origin/<source> provenance label without its prefix:

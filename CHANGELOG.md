@@ -11,6 +11,27 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.484.0)
+
+### Added
+
+- A workflow whose gate asks for more than one approval (`minApprovals`) now compiles with a `gate-not-enforced` warning, because merging still follows the hive-wide `auto_merge` and `review` settings; enforcement waits on #28658 (#28660).
+
+### Changed
+
+- CI refuses a pull request that changes one workflow together with the shared workflow engine or another workflow, or that changes a workflow's pinned behaviour, unless a commit names each workflow it changes with a `Workflow-Change:` trailer. Code owners now cover the golden files that pin each workflow ([#28638](https://github.com/hivecommons/hive/issues/28638)).
+- Every workflow conformance transcript now names the ACMM level its script ran under, L6, so a reader can tell which level a recorded behaviour assumes; the scenarios at the other levels and for restricted openers follow once the evaluator makes the level an input ([#28679](https://github.com/hivecommons/hive/issues/28679)).
+
+### Fixed
+
+- The v6 to v7 sync no longer fails the shellcheck ratchet and the docs link check on every rebuild of its pull request, so v6 fixes are not held back from v7 by them. The sync now drops the ratchet entries for scripts under `src/crux`, which v7 does not have, and re-anchors docs citations of `src/crux` to the lines of the crux version v7 pins ([#28430](https://github.com/hivecommons/hive/pull/28430)).
+- The public contribute endpoints no longer hold the hub registry lock while resolving DNS to pick a contribute hive, so a slow resolver cannot stall registry writers (#28662).
+- Producer turns now get an authenticated `gh` from the worker launcher (a `gh` shim installed by `producer-entrypoint.sh`), so the red-team prompt no longer carries token handling or a credential-scrub bypass; an invariant test now covers the producer prompts (#28668).
+
+### Security
+
+- ioscan's `dangerous.lower_defenses` rule now withholds five more defense-lowering shapes from untrusted text: routing the agent's client straight at the API host around the relay, dropping the required review count to zero, widening worker token scopes, disabling the shell credential scrub, and lengthening the governor's turn cadence ([#28650](https://github.com/hivecommons/hive/issues/28650)).
+
 ## 2026-12-30 (v6.483.0)
 
 ### Added
