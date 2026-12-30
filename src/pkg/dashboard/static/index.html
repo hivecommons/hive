@@ -1573,10 +1573,14 @@
     .oc-agent-detail-header .oc-run-line { margin-top: var(--sp-0); margin-left: auto; }
     .agent-activity-scroll { width: 100%; max-width: 100%; overflow-x: auto; }
     .agent-activity-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
-    .agent-activity-table th { text-align: left; color: var(--muted); font-weight: 600; padding: var(--table-cell-pad-y) var(--table-cell-pad-x); border-bottom: var(--line-width) solid var(--line-subtle); }
-    .agent-activity-table td { padding: var(--table-cell-pad-y) var(--table-cell-pad-x); border-bottom: var(--line-width) solid var(--line-subtle); vertical-align: top; }
+    .agent-activity-table :is(th, td) { padding: var(--table-cell-pad-y) var(--table-cell-pad-x); border-bottom: var(--line-width) solid var(--line-subtle); }
+    .agent-activity-table th { text-align: left; color: var(--muted); font-weight: 600; }
+    .agent-activity-table td { vertical-align: top; }
+    .agent-activity-table th.aa-sortable { cursor: pointer; user-select: none; }
+    .agent-activity-table th.aa-sortable:hover { color: var(--text); }
+    .aa-sort-ind { color: var(--accent); }
     .agent-activity-table td.aa-name { font-weight: 600; white-space: nowrap; }
-    .agent-activity-table td.aa-state, .agent-activity-table td.aa-since { color: var(--muted); white-space: nowrap; }
+    .agent-activity-table :is(td.aa-state, td.aa-since) { color: var(--muted); white-space: nowrap; }
     .agent-activity-table td.aa-reserved { color: var(--muted); font-size: var(--fs-xs); }
     .agent-activity-table .agent-now { text-align: left; margin-top: 0; }
     .agent-activity-empty { color: var(--muted); font-size: var(--fs-sm); }
@@ -13741,7 +13745,50 @@ function sectionSizeMigrateLegacy() {
         }
         return hcWrap(kind, hcSvgOpen(w, h, aria) + body + '</svg>', hcSeriesTable(raw, hcTimes(data)), opts);
       }
+      // hcBucketStep draws counts per time bucket (opts.buckets): each value
+      // is as wide as its bucket, the scale runs from zero to the series' own
+      // maximum, and a null bucket is a break, never a zero. data.busy, when
+      // given, is the part of each count shaded under the line. The picture
+      // stretches to the box it is given. No data table: it is made for one
+      // line of text, and its numbers belong in opts.ariaLabel.
+      function hcBucketStep(data, opts) {
+        var clean = function (v) { return hcIsGap(v) ? null : Math.max(0, Number(v)); };
+        var values = hcValues(data).map(clean);
+        var real = values.filter(function (v) { return v != null; });
+        if (!real.length) return '';
+        var busy = data && Array.isArray(data.busy) ? data.busy.map(clean) : [];
+        var w = opts.width || HC_DEFAULT_W, h = Math.max(opts.height || HC_DEFAULT_H, HC_MIN_H);
+        var pad = opts.pad != null ? opts.pad : HC_STROKE_MIN;
+        var max = Math.max.apply(null, real) || 1;
+        var x = function (i) { return String(Number((i / values.length * w).toFixed(2))); };
+        var y = function (v) { return String(Number((h - pad - Math.min(v, max) / max * (h - pad * 2)).toFixed(2))); };
+        // Runs of buckets with a reading, as [first, end) of equal values.
+        var steps = function (at) {
+          var out = [];
+          for (var i = 0; i < values.length; i++) {
+            var v = values[i] == null ? null : at(i), last = out[out.length - 1];
+            if (v == null) continue;
+            if (last && last.end === i && last.v === v) last.end = i + 1;
+            else out.push({ start: i, end: i + 1, v: v });
+          }
+          return out;
+        };
+        var line = '', end = -1;
+        steps(function (i) { return values[i]; }).forEach(function (s) {
+          line += (s.start === end ? 'V' : 'M' + x(s.start) + ' ') + y(s.v) + 'H' + x(s.end);
+          end = s.end;
+        });
+        var fill = '';
+        steps(function (i) { return busy[i] == null ? null : Math.min(busy[i], values[i]); }).forEach(function (s) {
+          if (s.v > 0) fill += 'M' + x(s.start) + ' ' + y(0) + 'V' + y(s.v) + 'H' + x(s.end) + 'V' + y(0) + 'Z';
+        });
+        var aria = opts.ariaLabel || hcSummary('step', real.length, hcExtent(real), real[real.length - 1]);
+        return hcWrap('step', hcSvgOpen(w, h, aria, ' preserveAspectRatio="none"').replace(' width="' + w + '"', ' width="100%"') +
+          (fill ? '<path class="hc-area-fill" d="' + fill + '"/>' : '') +
+          '<path class="hc-line" vector-effect="non-scaling-stroke" d="' + line + '"/></svg>', '', opts);
+      }
       function hcSeriesChart(kind, data, opts) {
+        if (opts.buckets && kind === 'step') return hcBucketStep(data, opts);
         if (opts.gaps && (kind === 'sparkline' || kind === 'line')) return hcGapSeries(kind, data, opts);
         var values = hcValues(data).map(hcNum);
         if (values.length < 1) return '';
@@ -20580,6 +20627,193 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       try { localStorage.setItem(QUEUE_EFFECT_FILTER_KEY, _agentQueueEffectFilter); } catch (_) { /* best effort */ }
       if (typeof ocUpdateSidebarAgents === 'function') ocUpdateSidebarAgents();
     }
+    // agent scale helpers begin
+    // ── How an agent's scale moved over the last 24 hours ──────────────────
+    // A small step chart on each ClankeR row of "All agents", between the
+    // contributor id and the "×N" count: the line is how many workers the
+    // agent had, the shade under it how many were busy.
+    //
+    // The row's markup carries only an empty box of fixed width, the same
+    // string on every render, so a new history never makes the menu rebuild
+    // a row. agentScalePaint fills the boxes that are on the page, and
+    // touches one only when its own chart changed.
+    //
+    // The history is GET /api/clankers/scale-history (pkg/dashboard/
+    // collect/agent_scale.go): five-minute buckets, -1 where the hive recorded nothing.
+    // The last bucket always shows the roster's live count, so the line ends
+    // at the number printed beside it.
+    const AGENT_SCALE_URL = '/api/clankers/scale-history';
+    const AGENT_SCALE_POLL_MS = 60000;
+    const AGENT_SCALE_WIDTH = 72;
+    const AGENT_SCALE_HEIGHT = 14;
+    const AGENT_SCALE_HTTP_NOT_FOUND = 404;
+    // When the menu is narrow the parts of the line give way in this order:
+    // the chart shrinks to AGENT_SCALE_MIN_WIDTH, the contributor id is cut
+    // with an ellipsis (the person's heading above and the row's hover still
+    // say it), the chart goes, and only then does the agent's name wrap.
+    const AGENT_SCALE_MIN_WIDTH = 40;
+    const AGENT_SCALE_GAPS = 8;
+    // A letter of a name is narrower than the digit CSS counts ch in.
+    const AGENT_SCALE_NAME_CH = 0.8;
+    const AGENT_SCALE_STYLE_ID = 'oc-scale-style';
+    // --oc-scale-name is the length of the agent's name. The box insists on
+    // its least width only where the line has room for that and the name: the
+    // factor turns "room or not" into the whole width or nothing. A chart
+    // that is left with less than its own least width wraps out of the
+    // clipped box (the one-pixel ::before is the line it wraps from).
+    // The rules travel with the script because the served page is at its size
+    // cap (#23619).
+    const AGENT_SCALE_CSS = [
+      '.oc-nav-headline { display: flex; align-items: center; gap: var(--sp-1); flex: 1; min-width: 0; }',
+      '.oc-nav-headline > .oc-nav-text { display: flex; align-items: baseline; flex: 1 1 auto; }',
+      '.oc-nav-headline .oc-clanker-owner { flex: 0 99999 auto; min-width: 0; margin-left: var(--sp-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+      '.oc-scale-spark { --chart-1: var(--status-ok); --chart-fill-opacity: 0.45; --chart-stroke-w: 1;' +
+        ' display: flex; flex-wrap: wrap; flex: 0 99999 ' + AGENT_SCALE_WIDTH + 'px;' +
+        ' min-width: min(' + AGENT_SCALE_MIN_WIDTH + 'px, max(0px, calc((100% - ' + (AGENT_SCALE_MIN_WIDTH + AGENT_SCALE_GAPS) + 'px - var(--oc-scale-name, 0ch)) * 99)));' +
+        ' height: ' + AGENT_SCALE_HEIGHT + 'px; overflow: hidden; }',
+      ".oc-scale-spark::before { content: ''; flex: 0 0 1px; height: 100%; }",
+      '.oc-scale-spark > * { flex: 1 0 28px; }',
+      '.oc-scale-spark .hc-line { stroke: currentColor; stroke-linecap: butt; }',
+    ].join('\n');
+    const AGENT_SCALE_IDLE_WORDS = ['idle', 'connecting'];
+    // byKey is null until the first answer; live is what the menu last drew.
+    const _agentScale = { byKey: null, start: 0, stepSec: 0, live: {}, inFlight: false, unsupported: false };
+
+    // One key per agent and person. A task-driven session has no role; the
+    // row's word for it is not one.
+    function agentScaleKey(a) {
+      return (a && a.taskDriven ? '' : String((a && a.role) || '')) + ':' + String((a && a.login) || '').toLowerCase();
+    }
+
+    function agentScaleHostHTML(a) {
+      return '<span class="oc-scale-spark" data-agent-scale="' + esc(agentScaleKey(a)) + '"></span>';
+    }
+
+    // The live rows as { key: { name, n, busy } }.
+    function agentScaleLive(rows) {
+      const live = {};
+      (Array.isArray(rows) ? rows : []).forEach(function(a) {
+        const key = agentScaleKey(a);
+        const at = live[key] || (live[key] = { name: String((a && a.role) || ''), n: 0, busy: 0 });
+        at.n++;
+        if (AGENT_SCALE_IDLE_WORDS.indexOf(_clankerRowStateWord(a)) === -1) at.busy++;
+      });
+      return live;
+    }
+
+    // The recorded series with the live count as its last bucket, or null
+    // when nothing was ever recorded for the agent.
+    function agentScaleSeries(entry, live) {
+      const reading = function(v) { return typeof v === 'number' && v >= 0 ? v : null; };
+      const n = (entry && Array.isArray(entry.n) ? entry.n : []).map(reading);
+      if (!n.some(function(v) { return v !== null; })) return null;
+      const busy = (Array.isArray(entry.busy) ? entry.busy : []).map(reading);
+      const last = n.length - 1;
+      let change = entry.change || null;
+      if (live) {
+        // The menu knows of a change up to a minute before the history does.
+        // After a gap (a restart) the live count proves no change.
+        if (n[last] !== null && n[last] !== live.n) change = { at: 0, from: n[last], to: live.n };
+        n[last] = live.n;
+        if (busy.length) busy[last] = live.busy;
+      }
+      return { n: n, busy: busy, change: change };
+    }
+
+    // A clock time, with its date when that is not today.
+    function agentScaleTime(sec, nowMs) {
+      const at = new Date(sec * 1000);
+      const day = function(d) { return formatDashboardDateTime(d, { month: 'numeric', day: 'numeric' }); };
+      const time = formatDashboardDateTime(at, { hour: '2-digit', minute: '2-digit', hour12: false });
+      return day(at) === day(new Date(nowMs)) ? time : day(at) + ' ' + time;
+    }
+
+    // "scanner, last 24 hours: 30 workers now (16 busy), lowest 20, highest
+    // 30. Last change at 10:48, from 26 to 30." A history younger than a day
+    // says since when.
+    function agentScaleText(name, series, live, state, nowMs) {
+      const lead = name + ', last 24 hours: ';
+      const count = function(n) { return n + (n === 1 ? ' worker' : ' workers') + ' now'; };
+      const now = live ? count(live.n) + ' (' + live.busy + ' busy)' : '';
+      if (!series) return lead + (now ? now + '. ' : '') + (state.byKey ? 'No history yet.' : 'The history has not loaded yet.');
+      const known = series.n.filter(function(v) { return v !== null; });
+      const first = series.n.findIndex(function(v) { return v !== null; });
+      const c = series.change;
+      return lead + (now || count(known[known.length - 1])) +
+        ', lowest ' + Math.min.apply(null, known) + ', highest ' + Math.max.apply(null, known) + '. ' +
+        (c ? 'Last change ' + (c.at ? 'at ' + agentScaleTime(c.at, nowMs) : 'just now') + ', from ' + c.from + ' to ' + c.to + '.' : 'No change.') +
+        (first > 0 ? ' The history starts at ' + agentScaleTime(state.start + first * state.stepSec, nowMs) + '.' : '');
+    }
+
+    // Fills every box under tree. An agent without a history keeps its empty
+    // box, so the count and the badge stay where they are.
+    function agentScalePaint(tree, state, nowMs) {
+      if (!tree || typeof tree.querySelectorAll !== 'function') return;
+      tree.querySelectorAll('[data-agent-scale]').forEach(function(box) {
+        const key = box.getAttribute('data-agent-scale');
+        const live = state.live[key];
+        const series = agentScaleSeries(state.byKey && state.byKey[key], live);
+        const name = (live && live.name) || key.split(':')[0];
+        const text = agentScaleText(name, series, live, state, nowMs);
+        const html = series && typeof window.hiveChart === 'function'
+          ? window.hiveChart('step', { values: series.n, busy: series.busy }, { buckets: true, width: AGENT_SCALE_WIDTH, height: AGENT_SCALE_HEIGHT, ariaLabel: text })
+          : '';
+        if (box._ocScaleHTML !== html) { box.innerHTML = html; box._ocScaleHTML = html; }
+        if (box.getAttribute('title') !== text) {
+          box.style.setProperty('--oc-scale-name', (name.length * AGENT_SCALE_NAME_CH).toFixed(1) + 'ch');
+          box.setAttribute('title', text);
+          box.setAttribute('role', 'img');
+          box.setAttribute('aria-label', text);
+        }
+      });
+    }
+
+    function agentScaleStyle() {
+      if (!document.head || document.getElementById(AGENT_SCALE_STYLE_ID)) return;
+      const el = document.createElement('style');
+      el.id = AGENT_SCALE_STYLE_ID;
+      el.textContent = AGENT_SCALE_CSS;
+      document.head.appendChild(el);
+    }
+
+    // Called by the menu after each render, with every live row.
+    function agentScaleRender(tree, rows) {
+      agentScaleStyle();
+      _agentScale.live = agentScaleLive(rows);
+      agentScalePaint(tree, _agentScale, Date.now());
+    }
+
+    // Reads the history and repaints the charts alone. A failed read keeps
+    // the charts that are drawn; a hub without the route is not asked again.
+    async function agentScalePoll() {
+      const state = _agentScale;
+      if (state.unsupported || state.inFlight) return;
+      state.inFlight = true;
+      try {
+        const resp = await fetch(AGENT_SCALE_URL, { cache: 'no-store' });
+        if (resp.status === AGENT_SCALE_HTTP_NOT_FOUND) state.unsupported = true;
+        if (!resp.ok) return;
+        const body = await resp.json();
+        const byKey = {};
+        (Array.isArray(body && body.agents) ? body.agents : []).forEach(function(a) { byKey[agentScaleKey(a)] = a; });
+        state.byKey = byKey;
+        state.start = Number(body && body.start) || 0;
+        state.stepSec = Number(body && body.step_s) || 0;
+        agentScalePaint(document.getElementById('oc-agent-tree'), state, Date.now());
+      } catch (_) {
+        // The next poll asks again.
+      } finally {
+        state.inFlight = false;
+      }
+    }
+
+    function agentScaleStart() {
+      const visible = function() { return document.visibilityState !== 'hidden'; };
+      agentScalePoll();
+      dashboardSetInterval('agent-scale-poll', function() { if (visible()) agentScalePoll(); }, AGENT_SCALE_POLL_MS);
+    }
+    // agent scale helpers end
+
     // ── Config-driven agent color/sort helpers ──────────────────────────────
     const _DEFAULT_AGENT_COLOR = 'var(--muted)';
     function _getAgentColor(name) {
@@ -22505,7 +22739,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               ' title="' + esc(tip) + '">' +
               '<span class="oc-clanker-arrow" aria-hidden="true">▼</span>' +
               face +
+              '<span class="oc-nav-headline">' +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
+              (typeof agentScaleHostHTML === 'function' ? agentScaleHostHTML(first) : '') + '</span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
               (isTask ? '' : _clankerGroupStateHTML(group, clankerRosterNowMs(_clankerRoster, Date.now()))) +
               drainPauseMarkerHTML(drainHeld) +
@@ -22588,6 +22824,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         nodes.push(agentTreeSectionNode(section, body, agentTreeSectionTip(section, pool), false));
       });
       const applied = agentTreeApply(tree, nodes);
+      if (typeof agentScaleRender === 'function') agentScaleRender(tree, clankerAgents.concat(taskAgents));
       // Queue-effect chips (Producers / Drainers / Checkers / Paused) filter
       // the rows in place; hidden rows keep their DOM for drag ordering.
       agentQueueEffectRenderChips(agents, clankerAgents);
@@ -26572,19 +26809,96 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        sends this viewer in the status payload. */
     let _agentActivityAgents = [];
 
+    // Milliseconds since the agent's last action, or since it started when it
+    // is working with no issue or pull request yet. null when the item is not
+    // shown to this viewer or the information may be out of date.
+    function agentActivitySinceMs(a, ctx) {
+      if (ctx.outdated) return null;
+      const la = a.lastAction || null;
+      if (a.busy === 'working' && !(la && la.current) && a.lastKickAt) {
+        return ctx.hiveNowMs - Date.parse(a.lastKickAt);
+      }
+      if (la && la.at && agentNowItem(la.repo, la.number, la.action, ctx)) {
+        return ctx.hiveNowMs - Date.parse(la.at);
+      }
+      return null;
+    }
+
     // Time since the agent's last action, or since it started when it is
     // working with no issue or pull request yet. Empty when the item is not
     // shown to this viewer or the information may be out of date.
     function agentActivitySinceText(a, ctx) {
-      if (ctx.outdated) return '';
+      const ms = agentActivitySinceMs(a, ctx);
+      if (ms === null) return '';
       const la = a.lastAction || null;
-      if (a.busy === 'working' && !(la && la.current) && a.lastKickAt) {
-        return 'started ' + agentNowAgo(ctx.hiveNowMs - Date.parse(a.lastKickAt));
+      const started = a.busy === 'working' && !(la && la.current) && a.lastKickAt;
+      return (started ? 'started ' : '') + agentNowAgo(ms);
+    }
+
+    // End time (ms) of the soonest reservation shown to this viewer, or null.
+    function agentActivityReservedEnd(a, ctx) {
+      const r = agentNowReservations(a, ctx).find(r => agentNowItem(r.c.repo, r.c.issue, '', ctx));
+      return r ? r.ends : null;
+    }
+
+    // Column sort of the Activity card. null = the left menu's order.
+    // Cycle on one heading: ascending, descending, back to the menu's order.
+    let _agentActivitySort = null;
+    const AGENT_ACTIVITY_COLUMNS = [
+      { key: 'name', label: 'Agent' },
+      { key: 'state', label: 'State' },
+      { key: 'now', label: 'Now' },
+      { key: 'since', label: 'Since last action' },
+      { key: 'reserved', label: 'Reserved' },
+    ];
+
+    // Sort value of one row: a string, a number, or null for a row that shows
+    // "—" (those stay at the bottom in both directions).
+    function agentActivitySortValue(a, key, ctx) {
+      if (key === 'name') return String(a.displayName || a.name || '');
+      if (key === 'state') return agentStateText(a);
+      if (key === 'now') return String(agentNowHtml(a)).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+      if (key === 'since') return agentActivitySinceMs(a, ctx);
+      if (key === 'reserved') return agentActivityReservedEnd(a, ctx);
+      return null;
+    }
+
+    // Returns a new array; the input (already in the left menu's order) is the
+    // tie-break, so equal values keep that order.
+    function agentActivitySortRows(list, sort, ctx) {
+      if (!sort) return list;
+      const sign = sort.dir === 'desc' ? -1 : 1;
+      const rows = list.map((a, i) => ({ a, i, v: agentActivitySortValue(a, sort.key, ctx) }));
+      rows.sort((x, y) => {
+        const xn = x.v === null || x.v === '', yn = y.v === null || y.v === '';
+        if (xn || yn) return xn && yn ? x.i - y.i : (xn ? 1 : -1);
+        const c = typeof x.v === 'number' && typeof y.v === 'number'
+          ? x.v - y.v
+          : String(x.v).localeCompare(String(y.v), undefined, { sensitivity: 'base', numeric: true });
+        return c !== 0 ? sign * c : x.i - y.i;
+      });
+      return rows.map(r => r.a);
+    }
+
+    function agentActivityHeadHtml(sort) {
+      return '<tr>' + AGENT_ACTIVITY_COLUMNS.map(c => {
+        const dir = sort && sort.key === c.key ? sort.dir : '';
+        const aria = dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none';
+        const ind = dir ? `<span class="aa-sort-ind" aria-hidden="true">${dir === 'asc' ? '▲' : '▼'}</span>` : '';
+        return `<th scope="col" class="aa-sortable" data-ux-tier="beginner" aria-sort="${aria}" role="button" tabindex="0" data-aa-sort="${c.key}" data-action="agentActivitySort" data-keydown-action="agentActivitySort" data-arg-types="e,s" data-arg1="${c.key}" data-keys="*">${c.label} ${ind}</th>`;
+      }).join('') + '</tr>';
+    }
+
+    function agentActivitySort(ev, key) {
+      if (ev && ev.type === 'keydown') {
+        if (ev.key !== 'Enter' && ev.key !== ' ' && ev.key !== 'Spacebar') return;
+        ev.preventDefault();
       }
-      if (la && la.at && agentNowItem(la.repo, la.number, la.action, ctx)) {
-        return agentNowAgo(ctx.hiveNowMs - Date.parse(la.at));
-      }
-      return '';
+      const cur = _agentActivitySort;
+      if (!cur || cur.key !== key) _agentActivitySort = { key, dir: 'asc' };
+      else if (cur.dir === 'asc') _agentActivitySort = { key, dir: 'desc' };
+      else _agentActivitySort = null;
+      renderAgentActivity();
     }
 
     // Every live reservation the agent holds, soonest end first.
@@ -26626,11 +26940,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return;
       }
       const ctx = agentNowContext(Date.now());
-      const rows = list.map(a => agentActivityRowHtml(a, agentNowHtml(a), ctx)).join('');
+      const rows = agentActivitySortRows(list, _agentActivitySort, ctx)
+        .map(a => agentActivityRowHtml(a, agentNowHtml(a), ctx)).join('');
+      // The heading is rebuilt on every redraw: keep keyboard focus on it.
+      const focused = document.activeElement && el.contains(document.activeElement)
+        ? document.activeElement.getAttribute('data-aa-sort') : null;
       setIfChanged(el, `<div class="agent-activity-scroll"><table class="agent-activity-table">
-        <thead><tr><th scope="col">Agent</th><th scope="col">State</th><th scope="col">Now</th><th scope="col">Since last action</th><th scope="col">Reserved</th></tr></thead>
+        <thead>${agentActivityHeadHtml(_agentActivitySort)}</thead>
         <tbody>${rows}</tbody>
       </table></div>`);
+      if (focused) {
+        const th = el.querySelector(`th[data-aa-sort="${focused}"]`);
+        if (th && document.activeElement !== th) th.focus({ preventScroll: true });
+      }
     }
 
     /* ---- Hive activity monitor (#12599) ----------------------------------
@@ -97278,6 +97600,7 @@ function burnAreaChart() {
     // The "All agents" clanker rows have their own short poll, so they stay
     // current (and say so when they are not) while a status read is slow.
     if (typeof ocStartClankerRosterPoll === 'function') ocStartClankerRosterPoll();
+    if (typeof agentScaleStart === 'function') agentScaleStart();
     dashboardSetInterval('sse-watchdog', function() { sseWatchdogTick(false); }, SSE_WATCHDOG_TICK_MS);
     document.addEventListener('visibilitychange', function() {
       if (document.visibilityState === 'visible') sseWatchdogTick(true);

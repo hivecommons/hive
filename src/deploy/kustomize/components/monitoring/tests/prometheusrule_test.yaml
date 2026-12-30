@@ -209,6 +209,40 @@ tests:
         alertname: HiveSSEStreamWriteErrors
         exp_alerts: []
 
+  # Dropped / queue-full chat deliveries (#28831). Sent and poll_failed series
+  # and a quiet hive must not fire.
+  - interval: 1m
+    input_series:
+      - series: 'hive_notification_delivery_total{hive_id="h1", outcome="dropped"}'
+        values: '0x10 3+0x40'
+      - series: 'hive_notification_delivery_total{hive_id="h1", outcome="sent"}'
+        values: '0x10 9+0x40'
+      - series: 'hive_notification_delivery_total{hive_id="quiet", outcome="dropped"}'
+        values: '0x50'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HiveNotificationDeliveryFailures
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HiveNotificationDeliveryFailures
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              hive_id: h1
+              outcome: dropped
+            exp_annotations:
+              summary: Hive chat or notification messages are being dropped
+              description: >-
+                Hive h1 dropped 3
+                dropped chat/notification message(s) in the last 30
+                minutes: a message exhausted its send retries or was refused by
+                the transport (dropped), or the send queue was full at enqueue
+                (queue_full). Operators and chat users are not receiving them.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivenotificationdeliveryfailures
+      - eval_time: 45m
+        alertname: HiveNotificationDeliveryFailures
+        exp_alerts: []
+
   # A failed backup Job (#26069): kube-state-metrics flips
   # kube_job_status_failed 0 -> 1. The lookalike series (same job-name
   # shape, wrong namespace) proves the rule is pinned to the real backup.

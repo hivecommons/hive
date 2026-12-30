@@ -49,14 +49,19 @@ var bobTranscriptMaxOutput = 64 << 20
 // recorded for the working directory (any directory when it is empty), from
 // sinceMs on, one JSON row per line. bobshell records the directory as
 // project_id "file:<dir>" and leaves the directory column empty
-// (hivecommons/hive#27984). Arguments: db path, directory, sinceMs.
+// (hivecommons/hive#27984). The directory argument is one or more
+// newline-separated spellings of the same directory (as given and with
+// symlinks resolved), because bobshell records the path its process saw.
+// Arguments: db path, directories, sinceMs.
 const bobTranscriptQueryScript = `
 const {DatabaseSync} = require('node:sqlite');
 const [dbPath, dir, sinceArg] = process.argv.slice(-3);
 const since = Number(sinceArg) || 0;
 const db = new DatabaseSync(dbPath, {readOnly: true});
 try {
-  const task = db.prepare("SELECT id FROM tasks WHERE parent_id IS NULL AND (? = '' OR project_id = 'file:' || ?) ORDER BY updated_at DESC, id DESC LIMIT 1").get(dir, dir);
+  const dirs = dir.split('\n').filter(Boolean);
+  const where = dirs.length ? ' AND project_id IN (' + dirs.map(() => '?').join(',') + ')' : '';
+  const task = db.prepare('SELECT id FROM tasks WHERE parent_id IS NULL' + where + ' ORDER BY updated_at DESC, id DESC LIMIT 1').get(...dirs.map(d => 'file:' + d));
   if (!task) { process.stderr.write('no bob task for this directory\n'); process.exit(3); }
   const rows = db.prepare('SELECT role, data, created_at FROM messages WHERE task_id = ? AND created_at >= ? ORDER BY created_at ASC, rowid ASC').all(task.id, since);
   const out = [];
@@ -158,11 +163,25 @@ func loadBobTranscriptRows(t kickTranscriptTarget) (io.Reader, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), bobTranscriptQueryTimeout)
 	defer cancel()
-	out, err := bobTranscriptQuery(ctx, dbPath, t.workDir, sinceMs)
+	out, err := bobTranscriptQuery(ctx, dbPath, bobProjectDirs(t.workDir), sinceMs)
 	if err != nil {
 		return nil, err
 	}
 	return bytes.NewReader(out), nil
+}
+
+// bobProjectDirs lists the spellings bobshell may have recorded for dir: the
+// path as hive knows it and, when it differs, the path with symlinks resolved
+// (the agent's CLI sees the resolved cwd). Empty dir stays empty (any task).
+func bobProjectDirs(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	dir = filepath.Clean(dir)
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+		return dir + "\n" + real
+	}
+	return dir
 }
 
 // bobTranscriptRow is one messages row as bobTranscriptQueryScript prints it.
