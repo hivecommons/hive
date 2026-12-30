@@ -81,7 +81,8 @@ type RestoreOptions struct {
 
 	// DryRun reports what WOULD be written without writing anything. The
 	// archive is still decrypted and verified, and the identity and
-	// destination checks still run.
+	// destination checks still run. The stale-staging sweep is skipped too,
+	// so a dry run leaves the destination untouched.
 	DryRun bool
 }
 
@@ -132,8 +133,11 @@ type RestoreResult struct {
 // Nothing reaches a real destination path until the archive has been verified
 // (SHA-256 manifest) AND the identity check has passed: the archive is decrypted
 // into a staging directory first, and that staging directory is removed on every
-// path out. A refused restore therefore leaves the destination byte-for-byte as
-// it was, having written no config and no GitHub App key.
+// path out. A refused restore writes no config and no GitHub App key, but it is
+// not quite byte-for-byte: stale .hive-restore-* staging directories stranded by
+// an earlier, interrupted restore are swept before the identity check runs (see
+// sweepStaleStaging), so even a refusal removes them and the decrypted GitHub
+// App keys they hold. A dry run skips the sweep and writes nothing at all.
 func Restore(key, sealed []byte, opts RestoreOptions, logger *slog.Logger) (*RestoreResult, error) {
 	if len(key) == 0 {
 		return nil, fmt.Errorf("no backup key supplied: a spoke archive cannot be opened without the key that sealed it")
@@ -150,6 +154,12 @@ func Restore(key, sealed []byte, opts RestoreOptions, logger *slog.Logger) (*Res
 	// is the primary case, so a missing directory is normal, not an error.
 	if err := os.MkdirAll(dataDir, restoreDirMode); err != nil {
 		return nil, fmt.Errorf("prepare destination %s: %w", dataDir, err)
+	}
+
+	// The sweep writes to the destination, so a dry run — whose contract is
+	// to write nothing — skips it; the next real restore sweeps instead.
+	if !opts.DryRun {
+		sweepStaleStaging(dataDir, logger)
 	}
 
 	staging, err := os.MkdirTemp(dataDir, restoreStagingPrefix)
@@ -657,4 +667,31 @@ func readHiveID(path string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(content)), nil
+}
+
+// sweepStaleStaging removes staging directories stranded by a restore that was
+// killed before its deferred cleanup could run (SIGKILL, OOM, SIGINT, power
+// loss). They hold the archive's decrypted contents, GitHub App keys included,
+// and nothing else ever removes them. The prefix is created only by Restore.
+// Symlinks are never followed: only real directories are removed.
+func sweepStaleStaging(dataDir string, logger *slog.Logger) {
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		logger.Warn("spoke restore: could not scan for stale staging directories",
+			"dir", dataDir, "err", err)
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), restoreStagingPrefix) || !e.Type().IsDir() {
+			continue
+		}
+		dir := filepath.Join(dataDir, e.Name())
+		if err := os.RemoveAll(dir); err != nil {
+			logger.Warn("spoke restore: could not remove stale staging directory",
+				"dir", dir, "err", err)
+			continue
+		}
+		logger.Warn("spoke restore: removed staging directory left by an interrupted restore",
+			"dir", dir)
+	}
 }

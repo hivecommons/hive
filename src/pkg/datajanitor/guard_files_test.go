@@ -138,7 +138,6 @@ func TestSharedHomeDeepGoModules(t *testing.T) {
 	}
 }
 
-
 func TestPerAgentHomeCaches(t *testing.T) {
 	forceWalk(t)
 	f := newFixture(t)

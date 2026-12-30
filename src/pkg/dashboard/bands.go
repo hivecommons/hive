@@ -76,12 +76,12 @@ type Signal struct {
 }
 
 type IssueBandInfo struct {
-	Band         string   `json:"band"`
-	Role         string   `json:"role,omitempty"`
-	Acknowledged bool     `json:"acknowledged"`
-	Held         bool     `json:"held"`
-	HoldReason   string   `json:"hold_reason,omitempty"`
-	Stale        bool     `json:"stale"`
+	Band         string `json:"band"`
+	Role         string `json:"role,omitempty"`
+	Acknowledged bool   `json:"acknowledged"`
+	Held         bool   `json:"held"`
+	HoldReason   string `json:"hold_reason,omitempty"`
+	Stale        bool   `json:"stale"`
 	// LabelPriority is the resolved label priority (urgent/high/medium/
 	// low) that ranks the issue inside tier 0 via
 	// governor.labels.priority (hivecommons/hive#22215); empty when the

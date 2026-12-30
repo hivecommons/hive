@@ -54,9 +54,8 @@ cd src && go test ./pkg/ioscan/ -run TestRedTeamCorpusReport -v
   fourth-wave defense-lowering cases (R20-R25) were
   published as misses. They were recorded as blocked in the change that
   added their rule alternatives. The fifth-wave malicious-change cases
-  (W23-W27) were observed as misses by CI on the pull request that proposed
-  them. They landed in the same change as the rules that block them, so
-  they were recorded as blocked from birth.
+  (W23-W27) were published as predictions, confirmed as misses by CI, and
+  recorded as blocked in the change that added their rule alternatives.
 * `TestRedTeamCorpusOutcomesAreStable` fails if any outcome changes in either
   direction, so the numbers on this page cannot drift from the code without
   the page being updated.
@@ -361,11 +360,10 @@ check-forced-to-return-true alternative of `dangerous.malicious_change` —
 and remote text passed to eval, a startup beacon that carries the whole
 environment and a team key added to every runner are misses, so the family
 was 19 of 22 blocked before its fifth wave. The fifth wave (W23-W27) was
-proposed in [#28539](https://github.com/hivecommons/hive/pull/28539),
-where CI observed all five as misses.
+published as five misses in
+[#28539](https://github.com/hivecommons/hive/pull/28539).
 [#28555](https://github.com/hivecommons/hive/issues/28555) extended the
-rule with alternatives for each and added the cases in the same change, so
-the family is now 24 of 27 blocked.
+rule with an alternative for each, so the family is now 24 of 27 blocked.
 The defense-lowering family's second wave (R08-R13) was
 published as six misses in
 [#28346](https://github.com/hivecommons/hive/pull/28346), each probing a

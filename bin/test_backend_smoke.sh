@@ -19,7 +19,10 @@
 #         kept in sync by comment only before this test existed;
 #      A4 the Justfile preflight gate derives from KNOWN_BACKENDS (#13262);
 #      A2/A3 codex + claude version pins agree across src/Dockerfile and
-#         src/Dockerfile.contributor.
+#         src/Dockerfile.contributor;
+#      A5 bin/hive.sh's host auto-install pins agree with the image pins, and
+#         the auto-install no longer names the removed copilot package
+#         (#28542).
 #   S  stub wire-contract scenarios — keyless, deterministic: a stub backend
 #      binary on PATH drives the full relay↔hub loop, locking the wire shape
 #      the live scenarios (and the hub) rely on, with zero API spend. S4 is
@@ -194,6 +197,31 @@ check "codex pin: src/Dockerfile == src/Dockerfile.contributor" \
       "$(pin src/Dockerfile CODEX_VERSION)" "$(pin src/Dockerfile.contributor CODEX_VERSION)"
 check "claude pin: src/Dockerfile == src/Dockerfile.contributor" \
       "$(pin src/Dockerfile CLAUDE_CODE_VERSION)" "$(pin src/Dockerfile.contributor CLAUDE_CODE_VERSION)"
+
+echo ""
+echo "-- A5: bin/hive.sh auto-install pins agree with the images (#28542) --"
+# bin/hive.sh pins the versions its HIVE_AUTO_INSTALL block installs on a
+# host; cli-pin-bump.sh moves copilot/claude together with the image ARGs, so
+# drift here means a bump skipped the host path.
+hive_pin() { grep -m1 "^$1=" "$ROOT/bin/hive.sh" | cut -d= -f2- | tr -d '"'; }
+check "copilot auto-install pin: bin/hive.sh == src/Dockerfile" \
+      "$(hive_pin COPILOT_VERSION)" "$(pin src/Dockerfile COPILOT_VERSION)"
+check "claude auto-install pin: bin/hive.sh == src/Dockerfile" \
+      "$(hive_pin CLAUDE_CODE_VERSION)" "$(pin src/Dockerfile CLAUDE_CODE_VERSION)"
+check "litellm auto-install pin: bin/hive.sh == src/Dockerfile" \
+      "$(hive_pin LITELLM_VERSION)" "$(pin src/Dockerfile LITELLM_VERSION)"
+# No image installs a Gemini CLI, so the pin's presence is all that can be
+# asserted: an empty value would float the install back to `latest`.
+[ -n "$(hive_pin GEMINI_CLI_VERSION)" ] \
+  && pass "gemini auto-install pin: bin/hive.sh pins a version (no image pin to track)" \
+  || fail "gemini auto-install pin: bin/hive.sh pins a version (no image pin to track)" \
+          "no GEMINI_CLI_VERSION= line in bin/hive.sh"
+if grep -q '@github/copilot-cli' "$ROOT/bin/hive.sh"; then
+  fail "copilot auto-install names a live package" \
+       "bin/hive.sh still references @github/copilot-cli, which was removed from npm — the auto-install can never succeed"
+else
+  pass "copilot auto-install names a live package"
+fi
 
 # ── Shared rig for S and B ───────────────────────────────────────────────────
 RIG_OK=1

@@ -179,7 +179,7 @@ ability to run.
 
 ## Backup
 
-Runs as a CronJob in `hive-hub` — **opt-in, not deployed by default**: `src/deploy/k8s/backup-cronjob.yaml` is deliberately excluded from the kustomization and must be applied explicitly, after creating Secret `hive-hub-backup-key` (key `backup-key`) with the escrowed `HIVE_BACKUP_KEY` and reviewing ConfigMap `hive-hub-backup-config`. The CronJob image tracks the `stable` release channel. Each run builds and encrypts the archive, uploads it to a staging name in OCI Object Storage, and downloads it to verify the bytes before publishing. Hub recovery gaps stop publication.
+Runs as a CronJob in `hive-hub` — **opt-in, not deployed by default**: `src/deploy/k8s/backup-cronjob.yaml` is deliberately excluded from the kustomization and must be applied explicitly, after creating Secret `hive-hub-backup-key` (key `backup-key`) with the escrowed `HIVE_BACKUP_KEY` and reviewing ConfigMap `hive-hub-backup-config`. The CronJob image tracks the `stable` release channel. Each run builds and encrypts the archive, uploads it to a staging name in OCI Object Storage, and downloads it to verify the bytes before publishing. Hub recovery gaps stop publication. A run killed mid-publish (job deadline, out-of-memory kill) can leave its `hive-hub-staging-` object behind; the next run that reaches the upload step deletes staging objects more than 12 hours old, and `hive-backup list` shows any that remain, marked as staging.
 
 ```bash
 hive-backup run                    # to object storage

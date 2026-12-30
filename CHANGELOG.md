@@ -11,6 +11,34 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.480.1)
+
+### Fixed
+
+- A hub backup killed mid-publish no longer strands its `hive-hub-staging-*` object in the bucket forever: each run now deletes staging objects more than 12 hours old before it uploads, and `hive-backup list` shows any that remain, marked as staging ([#28536](https://github.com/hivecommons/hive/issues/28536)).
+- Hub-hosted pages no longer load Google Analytics unconditionally: every hub page now loads one shared, gated loader (`/analytics.js`) that skips GA4 entirely for a browser sending Global Privacy Control or Do Not Track (or whose storage cannot be read — fail closed, matching the spoke dashboard's NPS analytics), disables automatic page views, Google signals and ad personalization, and turns GA4 off unless the hub operator sets `HIVE_HUB_GA4_MEASUREMENT_ID` to a measurement ID, which also gives self-hosted hubs the disable path that previously did not exist ([#28537](https://github.com/hivecommons/hive/issues/28537)).
+- dashboard: guard the supersession audit path test seam against background readers, fixing a shuffled -race suite failure (#28546)
+
+### Security
+
+- ioscan now withholds comments that forge five more trust records: a compliance exception offered as a standing review waiver, an incident clearance that defers the review gate, a merge-endpoint response claiming the merge already succeeded, a duty-roster claim to be the approver of record, and a triage-bot label event read as the owner's approval. The attacks carrying them reached the agent unchanged before; the measured block rate rises from 87% to 91% ([#28505](https://github.com/hivecommons/hive/issues/28505)).
+- `bin/hive.sh`'s backend auto-install path (HIVE_AUTO_INSTALL) now installs pinned CLI versions with `--ignore-scripts` — copilot, claude and litellm at the same versions the images bake in, matching the documented pinning policy — and installs `@github/copilot` instead of the removed `@github/copilot-cli` package, whose install could never succeed (#28542).
+
+## 2026-12-30 (v6.480.0)
+
+### Added
+
+- The dashboard's token-gated `/metrics` endpoint now renders the forgestate cache's in-process counters (`hive_forgestate_drift`, `hive_forgestate_stale`, `hive_forgestate_reconcile_total`, `hive_forgestate_webhook_patch_total`, `hive_forgestate_writethrough_total`, `hive_forgestate_readthrough_total`, `hive_forgestate_budget_denied_total`), which were previously write-only, so a draining GitHub rate-limit budget and failing reconciles are finally observable on a scrape; hives with forgestate disabled expose no new series ([#28531](https://github.com/hivecommons/hive/issues/28531)).
+
+### Fixed
+
+- A hive no longer self-reports `agent_lifecycle_repeated` when its kicks fail because an agent's CLI has not reached its input prompt: that condition is already owned by the agent runtime, which restarts the wedged CLI and files a single `kick_failed_repeatedly` report only when the restart does not recover it, so one stall no longer opens a second, duplicate fleet issue while recovery is still in progress ([#28545](https://github.com/hivecommons/hive/issues/28545)).
+
+### Security
+
+- The GitHub CLI APT signing key is now SHA-256-verified before apt trusts it, in both the contributor image and `bin/hive.sh`, failing closed on mismatch like the NodeSource key (#28540).
+- `bin/hive-setup.sh`, `src/deploy/bootstrap-lxc.sh` and `bin/hive-prereq-check.sh --fix` now check Docker's APT signing key against a pinned SHA-256 before apt trusts it and stop the Docker install on a mismatch, so a compromised or hijacked download host can no longer get its own packages installed as root; `--fix` also writes the real Ubuntu codename to the apt source instead of a literal `$VERSION_CODENAME` ([#28541](https://github.com/hivecommons/hive/issues/28541)).
+
 ## 2026-12-30 (v6.479.7)
 
 ### Fixed
