@@ -54,6 +54,13 @@ import (
 // builders and the diagnostics collector in feedback.go, so it follows that
 // file's Server-method pattern rather than a subpackage move.
 //
+// baselineServerMethods was bumped 3,256 → 3,257 for
+// handleContributeRelayPeers (#28841): the Settings > Extensions relay-peer
+// projection is the next handler in api_contribute.go, following that file's
+// one-method-per-route pattern (the logic lives on ContributeWSHub.RelayPeers
+// in contribute_fleet.go, reached from Server through the hub) rather than a
+// subpackage move.
+//
 // baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
 // (#28863, refs #28839): the connection-level clock behind the request log's
 // queue_ms/accept_ms is plumbing for the root middleware chains that read it
@@ -63,7 +70,7 @@ import (
 // subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3256
+	baselineServerMethods = 3257
 	baselineRootGoFiles   = 1039
 )
 
