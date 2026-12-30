@@ -1,0 +1,1 @@
+- Project worksource items into the scheduler envelope once (#28811)
