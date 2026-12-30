@@ -83,7 +83,7 @@ Prerequisites:
   hot-reloads the poller on save, so no `hive.yaml` hand-edit in the pod is
   needed ([Channels](settings.md#channels)). The config fields
   and defaults include `summoners`, `min_role`, and the default `eyes` ack
-  reaction (`src/pkg/config/github_integration_config.go:10-23`). If webhook acceleration is
+  reaction (`src/pkg/config/github_integration_config.go:10-31`). If webhook acceleration is
   used, set `github.mentions.webhook_secret_env`; polling alone is acceptable
   (`src/pkg/config/github_integration_config.go:21`, `src/pkg/mention/webhook.go:32-41`).
 - The selected agent must be enabled, hold `Converse`, have a mention channel,
@@ -106,8 +106,8 @@ Run:
    `src/pkg/mention/types.go:116-239`).
 4. If the run completes, link the App-bot completion reply or the run log. The
    responder promotes pending mention kicks when it sees `kick-delivered` /
-   `kick-log-archived` and can post a thread reply (`src/pkg/mention/responder.go:34-61`,
-   `src/pkg/mention/responder.go:87-97`).
+   `kick-log-archived` and can post a thread reply (`HandleAgentEvent`,
+   `src/pkg/mention/responder.go:45-112`).
 
 Evidence checklist:
 
@@ -376,7 +376,7 @@ Prerequisites:
   `room_id`, and an `allowed_users` entry containing the maintainer's MXID. The
   config field names and allowed-user contract are in `MatrixConfig`
   (`src/pkg/config/notifications_config.go:128-142`), and startup requires homeserver URL,
-  access token, and room ID (`src/pkg/config/validate.go:625-635`).
+  access token, and room ID (`src/pkg/config/validate.go:622-631`).
 
 Run:
 
@@ -387,7 +387,7 @@ Run:
    transition; save the Matrix event link/screenshot.
 4. If retry/backoff occurs, save `matrix sync failed` with `retry_after`;
    successful inbound messages are delivered from `m.room.message` events after
-   `ioscan` (`src/pkg/matrix/bot.go:239-254`, `src/pkg/matrix/bot.go:267-277`).
+   `ioscan` (`deliverEvent`, `src/pkg/matrix/bot.go:340-351`).
 
 Evidence checklist:
 
@@ -519,7 +519,7 @@ Prerequisites:
   digest recipients are optional. The design shows the operator-facing block
   (`src/docs/design/escalation-surfaces.md:73-103`), while the config schema
   and validation require host/from/to when enabled
-  (`src/pkg/config/escalation_config.go:37-43`, `src/pkg/config/validate.go:882-900`).
+  (`src/pkg/config/escalation_config.go:37-50`, `src/pkg/config/validate.go:882-900`).
 
 Run:
 
