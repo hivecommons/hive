@@ -73,13 +73,14 @@ All series carry a `hive_id` label. Cost series are **estimates** (token counts 
 | `hive_stage_*` | Central stage engine: derivations, rejected transitions (`hive_stage_transition_anomaly_total`), writer writes and healed duplicate pills. |
 | `hive_admin_mcp_tool_calls_total{tool,outcome}` | Admin MCP `tools/call` requests answered by the HTTP endpoint, per allowlisted tool (or `unknown`) and outcome class (`success`, `invalid_request`, `forbidden`, `no_change`, `error`). The endpoint answers JSON-RPC errors with HTTP 200. An already-satisfied repository auto-merge request counts as `no_change` and logs at Info. Other tool call errors log at Warn. |
 | `hive_dashboard_requests_total{method,route,status_class}`, `hive_dashboard_request_duration_seconds{method,route,status_class}` | Dashboard requests and their latency histogram. `route` is the route pattern (`GET /api/runs/{key}`), never the concrete path; `status_class` is `1xx` to `5xx`. A stream or websocket is recorded once, when it closes. |
-| `hive_hub_requests_total{method,route,status_class}`, `hive_hub_request_duration_seconds{method,route,status_class}` | The same for the hub control plane, served by the hub's own `/metrics` (see [Scraping a hub](#scraping-a-hub)), except that the hub's WebSocket routes are not requests: they are counted only on the OTLP `hub.connections` instrument, which `/metrics` does not serve. |
+| `hive_hub_requests_total{method,route,status_class}`, `hive_hub_request_duration_seconds{method,route,status_class}` | The same for the hub control plane, served by the hub's own `/metrics` (see [Scraping a hub](#scraping-a-hub)). The hub's WebSocket routes are not requests: each hijacked session is counted once on `hive_hub_connections_total{method,route}` instead. |
+| `hive_hub_tunnel_failures_total{reason}`, `hive_hub_connections_total{method,route}` | Hub tunnel requests the hub refused or could not deliver, by fixed reason (`gate_rejected`, `tunnel_offline`, `tunnel_unreachable`), and hijacked (WebSocket) sessions by route pattern. Served by the hub's `/metrics` ([#28530](https://github.com/hivecommons/hive/issues/28530)); the counter is the series to alert on when tunnels break. |
 
 The authoritative list is the comment block at the top of `pkg/dashboard/metrics_prometheus.go`; `curl` the endpoint to see what your hive exports.
 
 ### Request rate, errors and latency
 
-The request series ([#28204](https://github.com/hivecommons/hive/issues/28204)) are the OpenTelemetry instruments `dashboard.requests`, `dashboard.request.duration`, `hub.requests` and `hub.request.duration`. They need no OTLP collector; with one configured they go to both places. Counters restart at zero with the process. The monitoring component ships no alert on them, because a useful threshold depends on the deployment. Starting points:
+The request series ([#28204](https://github.com/hivecommons/hive/issues/28204)) are the OpenTelemetry instruments `dashboard.requests`, `dashboard.request.duration`, `hub.requests` and `hub.request.duration`; the hub's `/metrics` also serves its `hub.tunnel.failures` and `hub.connections` counters ([#28530](https://github.com/hivecommons/hive/issues/28530)). They need no OTLP collector; with one configured they go to both places. Counters restart at zero with the process. The monitoring component ships no alert on them, because a useful threshold depends on the deployment. Starting points:
 
 ```promql
 # share of dashboard requests answered 5xx
@@ -88,11 +89,14 @@ sum by (hive_id) (rate(hive_dashboard_requests_total{status_class="5xx"}[5m]))
 
 # 95th percentile hub latency per route
 histogram_quantile(0.95, sum by (le, route) (rate(hive_hub_request_duration_seconds_bucket[5m])))
+
+# tunnel requests the hub refused or could not deliver, by reason
+sum by (hive_id, reason) (rate(hive_hub_tunnel_failures_total[5m]))
 ```
 
 ### Scraping a hub
 
-A hub (`HIVE_MODE=hub`) is a separate process with its own `GET /metrics` on the hub port. It takes the same two environment variables and fails closed in the same way, but serves only the `hive_hub_*` request series. The monitoring component covers the `hive` Deployment only, so set the variables on the hub Deployment and add a scrape target for it yourself. The hub port is usually reachable from the internet: use a strong token, and one that differs from the spokes'.
+A hub (`HIVE_MODE=hub`) is a separate process with its own `GET /metrics` on the hub port. It takes the same two environment variables and fails closed in the same way, but serves only the `hive_hub_*` request, tunnel-failure and connection series. The monitoring component covers the `hive` Deployment only, so set the variables on the hub Deployment and add a scrape target for it yourself. The hub port is usually reachable from the internet: use a strong token, and one that differs from the spokes'.
 
 ## Alerts and runbooks
 

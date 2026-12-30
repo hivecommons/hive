@@ -226,20 +226,17 @@ func clonePRDetail(pr *gh.PullRequest) *gh.PullRequest {
 		MergedBy:            cloneUserLogin(pr.MergedBy),
 		MergeCommitSHA:      clonePtr(pr.MergeCommitSHA),
 		MaintainerCanModify: clonePtr(pr.MaintainerCanModify),
-		Head:                clonePRBranchSHA(pr.Head),
-		Base:                clonePRBranchRef(pr.Base),
+		Head:                clonePRBranch(pr.Head),
+		Base:                clonePRBranch(pr.Base),
 	}
 	return out
 }
 
-func clonePRBranchSHA(in *gh.PullRequestBranch) *gh.PullRequestBranch {
-	if in == nil {
-		return nil
-	}
-	return &gh.PullRequestBranch{SHA: clonePtr(in.SHA), Ref: clonePtr(in.Ref)}
-}
-
-func clonePRBranchRef(in *gh.PullRequestBranch) *gh.PullRequestBranch {
+// clonePRBranch copies a pull request branch, head or base. The branch's
+// repository is kept — its full name is how a fork's head stays recognisable
+// as one (pullRequestIsFromFork, pr_merge_state), so a cached pull request
+// must not forget where its head lives (hivecommons/hive#28351).
+func clonePRBranch(in *gh.PullRequestBranch) *gh.PullRequestBranch {
 	if in == nil {
 		return nil
 	}

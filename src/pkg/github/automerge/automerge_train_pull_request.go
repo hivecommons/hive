@@ -1113,8 +1113,10 @@ func (c *Engine) trainPRReconcile(ctx context.Context, plan *mergeTrainPlan, g *
 	// A head with nothing running yet (checks not started, "ci-unverified")
 	// or still in flight is a wait, not a verdict: the proof timeout below
 	// bounds it. A completed failure with no evidence otherwise is the
-	// verdict bisection narrows.
-	red := st.Evidence > 0 && st.InFlight == 0 && !hgithub.CommitCIReasonIsPending(st.Reason) && st.Reason != "ci-unverified"
+	// verdict bisection narrows. Prow's tide stays pending on every train
+	// pull request, so it is not waited for (hivecommons/hive#28351).
+	failing := trainPRFirstFailing(st.NotGreen)
+	red := failing != trainPRNoFailingCheck && st.OnlyMetaChecksInFlight() && !hgithub.CommitCIReasonIsPending(st.Reason) && st.Reason != "ci-unverified"
 	if !red {
 		if c.clock().Sub(s.BuiltAt) > c.trainPRPolicy().proofTTL() {
 			c.warn("train pull request: checks did not finish in time; the base merges one front at a time for now", "repo", plan.displayRepo, "pr", s.Number, "reason", st.Reason, "waited", c.clock().Sub(s.BuiltAt).Round(time.Minute))
@@ -1129,7 +1131,6 @@ func (c *Engine) trainPRReconcile(ctx context.Context, plan *mergeTrainPlan, g *
 	// failing alone is the culprit and leaves the train; its
 	// required-check-failing verdict keeps it out of the next plan, and
 	// the same-pass exclusion keeps it out of the rebuild below.
-	failing := trainPRFirstFailing(st.NotGreen)
 	if len(s.Members) == 1 {
 		culprit := s.Members[0]
 		c.info("train pull request: the member failed on the combined tree and leaves the train", "repo", plan.displayRepo, "pr", culprit.PR, "check", failing)
@@ -1157,15 +1158,21 @@ func (c *Engine) trainPRReconcile(ctx context.Context, plan *mergeTrainPlan, g *
 	return reason, err
 }
 
+// trainPRNoFailingCheck is trainPRFirstFailing's answer when no test failed.
+const trainPRNoFailingCheck = ""
+
 // trainPRFirstFailing names one failing check (sorted, so the reason is
-// stable), "unknown" when the state named none.
+// stable), trainPRNoFailingCheck when the state named none. A merge gate such as Prow's
+// tide is not a test and is never the answer.
 func trainPRFirstFailing(notGreen map[string]bool) string {
-	if len(notGreen) == 0 {
-		return "unknown"
-	}
 	names := make([]string, 0, len(notGreen))
 	for name := range notGreen {
-		names = append(names, name)
+		if !hgithub.IsMetaCheck(name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return trainPRNoFailingCheck
 	}
 	sort.Strings(names)
 	return names[0]
@@ -1536,6 +1543,19 @@ func (c *Engine) trainPREjected(owner, repo string, number int) (trainPREjection
 	defer st.mu.Unlock()
 	ej, ok := st.ejected[trainPREjectionKey(owner, repo, number)]
 	return ej, ok
+}
+
+// trainPRSentBackReason is the reason a head a train sent back does not merge:
+// the check that failed on the combined tree, in the words of a red required
+// check, so the pull request goes back to "PR in progress" and a worker gets
+// it like any other red one (hivecommons/hive#28351). Its own checks are green,
+// so without this the next pass read it as ready to merge. "" for every other
+// head: a new commit is judged afresh.
+func (c *Engine) trainPRSentBackReason(owner, repo string, number int, head string) string {
+	if ej, ok := c.trainPREjected(owner, repo, number); ok && ej.Head != "" && strings.EqualFold(ej.Head, head) {
+		return requiredCheckFailingPrefix + ej.Check
+	}
+	return ""
 }
 
 // trainPRSendBack tells m's author that it fails check on the combined tree

@@ -50,6 +50,7 @@ func (c *Client) SetOpenTrain(repo, base string, number int, members map[int]str
 		return
 	}
 	c.noteTrainPRLocked(key, number)
+	c.noteEngineTrainPRLocked(key, number)
 	if c.stacked.trains == nil {
 		c.stacked.trains = map[string]map[string]openTrain{}
 	}
@@ -72,15 +73,32 @@ func (c *Client) SetOpenTrain(repo, base string, number int, members map[int]str
 const trainPRBodyMark = "<!-- hive-train {"
 
 // noteTrainPullRequest remembers number when its head branch or body says it is
-// a train pull request, and reports whether it is.
-func (c *Client) noteTrainPullRequest(repo string, number int, headRef, body string) bool {
+// a train pull request, and reports whether it is. A head branch in the
+// reserved namespace is the engine's own marking — only it writes those
+// branches — so it seeds the engine-vouched record too, but only for a pull
+// request the hive itself authored in the repository: the head ref is read
+// from any pull request the webhook refreshes, and one a person or a fork
+// opened on a borrowed name must not quiet its own CI-failure kick
+// (hivecommons/hive#28351). The body marker alone seeds the broad record
+// only, because anyone can paste it into a pull request body.
+func (c *Client) noteTrainPullRequest(repo string, number int, headRef, body string, hiveAuthored, fromFork bool) bool {
 	if c == nil || number <= 0 {
 		return false
 	}
-	if strings.HasPrefix(headRef, TrainPRBranchPrefix) || strings.Contains(body, trainPRBodyMark) {
+	key := c.stackRepoKey(repo)
+	if strings.HasPrefix(headRef, TrainPRBranchPrefix) {
 		c.stacked.mu.Lock()
 		defer c.stacked.mu.Unlock()
-		c.noteTrainPRLocked(c.stackRepoKey(repo), number)
+		c.noteTrainPRLocked(key, number)
+		if hiveAuthored && !fromFork {
+			c.noteEngineTrainPRLocked(key, number)
+		}
+		return true
+	}
+	if strings.Contains(body, trainPRBodyMark) {
+		c.stacked.mu.Lock()
+		defer c.stacked.mu.Unlock()
+		c.noteTrainPRLocked(key, number)
 		return true
 	}
 	return c.IsTrainPullRequest(repo, number)
@@ -98,6 +116,18 @@ func (c *Client) noteTrainPRLocked(key string, number int) {
 	c.stacked.trainPRs[key][number] = true
 }
 
+// noteEngineTrainPRLocked remembers number as a train pull request the
+// engine itself vouches for. It holds stacked.mu.
+func (c *Client) noteEngineTrainPRLocked(key string, number int) {
+	if c.stacked.engineTrainPRs == nil {
+		c.stacked.engineTrainPRs = map[string]map[int]bool{}
+	}
+	if c.stacked.engineTrainPRs[key] == nil {
+		c.stacked.engineTrainPRs[key] = map[int]bool{}
+	}
+	c.stacked.engineTrainPRs[key][number] = true
+}
+
 // IsTrainPullRequest reports whether repo#number is a train pull request this
 // process has seen, open or finished.
 func (c *Client) IsTrainPullRequest(repo string, number int) bool {
@@ -110,6 +140,23 @@ func (c *Client) IsTrainPullRequest(repo string, number int) bool {
 	return c.stacked.trainPRs[key][number]
 }
 
+// IsEngineTrainPullRequest reports whether repo#number is a train pull
+// request the engine itself recorded (SetOpenTrain) or saw on a head branch
+// in the reserved hive-train-pr/ namespace — not one whose body alone
+// carries the train marker, which anyone can paste. The webhook's
+// CI-failure suppression keys on this rather than on IsTrainPullRequest, so
+// a lane cannot quiet its own kick by writing the marker into its pull
+// request body (hivecommons/hive#28351).
+func (c *Client) IsEngineTrainPullRequest(repo string, number int) bool {
+	if c == nil {
+		return false
+	}
+	key := c.stackRepoKey(repo)
+	c.stacked.mu.Lock()
+	defer c.stacked.mu.Unlock()
+	return c.stacked.engineTrainPRs[key][number]
+}
+
 // noteTrainMergers remembers the train pull requests in a closed listing and
 // adds who merged each one, by its merge commit. GitHub gives every member the
 // train's merge commit and names no merger for it, so without this a merge the
@@ -117,7 +164,8 @@ func (c *Client) IsTrainPullRequest(repo string, number int) bool {
 func (c *Client) noteTrainMergers(ctx context.Context, owner, repo string, prs []*gh.PullRequest, mergers map[string]string) {
 	for _, pr := range prs {
 		sha := pr.GetMergeCommitSHA()
-		if !c.noteTrainPullRequest(owner+"/"+repo, pr.GetNumber(), pr.GetHead().GetRef(), pr.GetBody()) || pr.GetMergedAt().IsZero() || sha == "" || mergers[sha] != "" {
+		if !c.noteTrainPullRequest(owner+"/"+repo, pr.GetNumber(), pr.GetHead().GetRef(), pr.GetBody(),
+			c.IsHiveAuthorLogin(safeGetLogin(pr.GetUser())), pullRequestIsFromFork(pr)) || pr.GetMergedAt().IsZero() || sha == "" || mergers[sha] != "" {
 			continue
 		}
 		mergers[sha] = c.prTerminalMergedBy(ctx, owner, repo, pr)

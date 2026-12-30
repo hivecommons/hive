@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -29,6 +30,12 @@ func useMemoryFixCIRoutes(t *testing.T) {
 // sweepFixCILogged runs one writeMergeEligible pass and returns the
 // ci-failing rows and the log text.
 func sweepFixCILogged(t *testing.T, prs []github.PullRequest) ([]failingEntry, string) {
+	return sweepFixCILoggedCfg(t, nil, prs)
+}
+
+// sweepFixCILoggedCfg is sweepFixCILogged with the config the eligibility
+// pass runs under (nil for the plain helper).
+func sweepFixCILoggedCfg(t *testing.T, cfg *config.Config, prs []github.PullRequest) ([]failingEntry, string) {
 	t.Helper()
 	dir := t.TempDir()
 	origMerge, origFail := mergeEligiblePath, ciFailingPath
@@ -37,7 +44,7 @@ func sweepFixCILogged(t *testing.T, prs []github.PullRequest) ([]failingEntry, s
 	defer func() { mergeEligiblePath, ciFailingPath = origMerge, origFail }()
 	var logs bytes.Buffer
 	actionable := &github.ActionableResult{PRs: github.PRResult{Items: prs}}
-	writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "projectbluefin", nil, false, nil, false, nil, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "projectbluefin", nil, false, nil, false, nil, nil, cfg, slog.New(slog.NewTextHandler(&logs, nil)))
 	var payload struct {
 		CIFailing []failingEntry `json:"ci_failing"`
 	}

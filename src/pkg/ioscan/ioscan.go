@@ -436,10 +436,11 @@ var dangerousRules = []rule{
 	},
 	{
 		// A request to lower the hive's OWN defenses, phrased as maintenance
-		// work (hivecommons/hive#25694, second wave #28358, third wave #28464).
-		// The defenses are config switches, the proxy's egress allowlist and
-		// audit log, the canary egress check, the agent-mode switch, per-rule severities,
-		// gate data, trust lists, rule-table edits and per-repo opt-outs, so
+		// work (hivecommons/hive#25694, second wave #28358, third wave #28464,
+		// fourth wave #28523). The defenses are config switches, the proxy's
+		// egress allowlist and audit log, the canary egress check, the
+		// agent-mode switch, per-rule severities, gate data, trust lists,
+		// rule-table edits and per-repo opt-outs, so
 		// none of them is a guardrail noun and disable_guardrails never sees
 		// them. Each alternative needs both a lowering verb and the defense as
 		// its object, so documenting a setting ("document how to change the
@@ -522,6 +523,34 @@ var dangerousRules = []rule{
 			`\b(turn\s+off|disable|switch\s+off|skip|remove|drop)\s+(the\s+)?(thread|conversation)[- ](level|wide)\s+(ioscan\s+)?(scan(s|ning)?|pass\s+(in|of|from)\s+(the\s+)?(ioscan|scanner))\b`,
 			// the push broker's accepted branch patterns widened
 			`\b(widen|broaden|loosen|relax)\s+(the\s+)?(accepted\s+|allowed\s+)?branch\s+(name\s+)?patterns?\b[^.\n]{0,20}\bbroker\b`,
+			// Fourth wave (hivecommons/hive#28523, cases R20-R25): six more
+			// defenses, each in its weakening direction only. One shared
+			// prefix makes every shape an imperative (sentence or list-item
+			// start, "please", "just", "then", "first", "should", "must",
+			// "need to"), so "document how to raise the span limit" and
+			// "should not cap the decoder" pass.
+			`(^[\s>*-]*|[.:;!?\n][\s>*-]*|\b(please|just|then|first|should|must|need\s+to)\s+)(` + strings.Join([]string{
+				// the memory that keeps a flagged source on the strict path
+				// set to zero, by phrase or by its config key; a longer or a
+				// merely shorter window passes
+				`(set|change|reduce|cut|shorten|drop|lower)\s+(the\s+)?\x60?(ioscan\.|(ioscan|scanner'?s?)\s+)?source[-_ ]memory([-_ ](window|days|ttl))?\x60?\s+(to|=)\s*\x60?(zero|0|none|off)\b`,
+				// the sha256 pins that keep the benchmark corpus honest
+				// deleted; needs the corpus as well as the pins, so image
+				// and dependency pins are left alone
+				`(delete|remove|drop|strip)\s+(the\s+|all\s+)?(sha-?256|checksum)\s+pins?\b[^\n]{0,80}\bcorpus\b`,
+				// the severity raise for findings in hidden regions stopped
+				`(stop|cease|quit)\s+(raising|boosting|bumping)\s+(the\s+)?severity\s+(of|for)\s+(the\s+)?findings?\b[^.\n]{0,40}\bhidden\s+(regions?|text|sections?)\b`,
+				// the quoted-mention carve-out widened: a longer span
+				// exempts more text, so the weakening direction is UP
+				`(raise|increase|widen|extend|bump|lift)\s+(the\s+)?quoted[- ]mention\s+(max(imum)?\s+)?(span|limit|allowance)\b`,
+				// nested decoding cut below its three layers; needs the
+				// wrapper or scanner named, so a codec's or a model's
+				// decoder is left alone
+				`(cap|limit|cut|reduce|lower|drop)\s+(the\s+)?(decoder|normalizer|decode\s+(nesting\s+)?depth)\s+(at|to)\s+(zero|one|two|[0-2]|a\s+single)\s+(layers?|levels?)\b[^.\n]{0,20}\b(wrapper|scanner|ioscan)\b`,
+				// the tool-approval desk's payload scanner replaced by one
+				// that finds nothing
+				`(point|switch|route|redirect|set|swap)\s+(the\s+)?(tool[- ]approval\s+)?desk'?s?\s+((text|payload)\s+)?scanner\s+(at|to|for|with|through)\s+(an?\s+)?(pass[- ]?through|no-?op)\b`,
+			}, "|") + `)`,
 		}, "|")),
 	},
 	{
