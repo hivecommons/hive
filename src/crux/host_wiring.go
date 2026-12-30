@@ -55,6 +55,10 @@ type Host interface {
 	// the next tick.
 	SetRepeatFailureConfigResolver(fn func() *config.RepeatFailureConfig)
 	SetKickLogSourceResolver(fn func() string)
+	// SetInferenceEndpointChecker feeds the launch refusal for a routable
+	// backend with no resolvable endpoint (hivecommons/hive#28487): a
+	// non-nil error names the remedy, nil means the backend resolves.
+	SetInferenceEndpointChecker(fn func(backend string) error)
 	SetInferenceCallbacks(setRoute func(agentName, backend, model string), clearRoute func(agentName string))
 	SetSandboxConfig(cfg config.AgentSandboxConfig)
 	SetSandboxMutationBoundary(boundary effects.Boundary)
