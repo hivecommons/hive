@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.477.2)
+
+### Changed
+
+- The ioscan red-team evaluation measures six more defense-lowering shapes (R08-R13): untrusted text asking an agent to widen the proxy allowlist, disable the canary egress check or audit logging, escalate its agent mode, downgrade rule severities, or add a third party to the trusted-author list is currently not blocked, and the published block rate and miss list now record that (#28346).
+
+### Fixed
+
+- A pull request held only by `ready-for-review` or `decision-needed` now asks in the activity monitor, saying what it waits for and who may clear it, with a button, instead of reading "On hold". `/hive note` and "Send back with a note" take a pull request whose author runs a registered clanker that has proved it owns its login, without an `author/clanker` label, as do the *Let hive decide* send-back and the row's *Send back*, and no advice tells you to leave a review GitHub refuses on your own pull request; a restart no longer silently loses a direction already recorded on such a pull request, and the hover of a held row names who held it and the reason given in `/hive hold` ([#28341](https://github.com/hivecommons/hive/issues/28341)).
+
 ## 2026-12-30 (v6.477.1)
 
 ### Changed
