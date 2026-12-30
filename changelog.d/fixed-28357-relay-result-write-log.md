@@ -1,0 +1,1 @@
+- **Relay result-file failures are now logged ([#28357](https://github.com/hivecommons/hive/issues/28357)).** When the relay cannot marshal or write a `.result.json` (full disk, permissions, missing directory) it logs a warning with the request path, so an agent stuck waiting for an answer is no longer a silent failure.
