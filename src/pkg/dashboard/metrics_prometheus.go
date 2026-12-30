@@ -10,6 +10,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/adminmcp"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/forgestate"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
@@ -87,6 +88,9 @@ func metricsToken() string {
 //	hive_admin_mcp_tool_calls_total{hive_id,tool,outcome}  — admin MCP tools/call answered by the HTTP endpoint (#26057)
 //	hive_dashboard_requests_total{hive_id,method,route,status_class} — dashboard requests (#28204)
 //	hive_dashboard_request_duration_seconds{hive_id,method,route,status_class} — dashboard request latency histogram (#28204)
+//	hive_forgestate_<series> — forgestate cache counters and gauges (#28531): drift{repo}, stale{repo},
+//	  reconcile_total{repo,result}, webhook_patch_total{repo,result}, writethrough_total{repo,op},
+//	  readthrough_total{repo,result}, budget_denied_total{bucket}; none until forgestate records its first sample
 //
 // The hive_pr_followup_* series (#9583) appear only once the PR follow-up
 // resume feature has written its counter file.
@@ -187,6 +191,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writePRFollowUpMetrics(&b, hiveID, writeHeader)
 	writeTrajectoryMetrics(&b, hiveID, writeHeader)
 	writeStageEngineMetrics(&b, hiveID, writeHeader, stageengine.DefaultCounters())
+	writeForgeStateMetrics(&b, hiveID, writeHeader, forgestate.DefaultCounters())
 	fixerDiffs, _ := s.fixerDiffs.snapshot()
 	writeFixerAuthorityMetrics(&b, hiveID, writeHeader, fixerDiffs)
 	var stackCfg *config.Config
