@@ -513,10 +513,12 @@ func flowBudgetFromSnapshot(mode ghpkg.APIBudgetMode, snapshot ghpkg.APIBudgetSn
 }
 
 // flowStages counts the board's rows by stage: the rows the health line
-// counts, each once. A row that waits for a person or is stuck is counted
-// there whatever its column, and a held row nowhere.
+// counts, each once. A row that is somebody's turn or is stuck is counted there
+// whatever its column, and a held row nowhere. Person is the "Your turn" count
+// itself.
 func flowStages(resp *StageTrackerResponse) autobalance.FlowStages {
-	var out autobalance.FlowStages
+	out := autobalance.FlowStages{Person: stageTrackerYourTurnCount(resp)}
+	yourTurn := stageTrackerYourTurnRows(resp.Items)
 	for _, i := range stageTrackerRowIndices(resp.Items) {
 		row := resp.Items[i].Simple
 		if row == nil {
@@ -527,13 +529,12 @@ func flowStages(resp *StageTrackerResponse) autobalance.FlowStages {
 			state = askpolicy.State(row.Outcome.State)
 		}
 		switch {
+		case yourTurn[i]: // counted above, from the "Your turn" list itself
 		case row.Checking:
 			out.Checking++
-		case state == askpolicy.StateAsks || state == askpolicy.StateOwnerWait || state == askpolicy.StateParked:
-			out.Person++
 		case state == askpolicy.StateStuck:
 			out.Stuck++
-		case state == askpolicy.StateOutsideWait:
+		case askpolicy.Row{Outcome: askpolicy.Outcome{State: state}}.Group() == askpolicy.GroupWaitingOutside:
 			out.Outside++
 		case state == askpolicy.StateHeld || state == askpolicy.StateDone:
 		case row.Stage == simpleStageActionable:
