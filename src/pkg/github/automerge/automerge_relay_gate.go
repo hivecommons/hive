@@ -53,7 +53,8 @@ const relayQueueRejectedDetail = " (the merge queue rejected this head again on 
 // displayRepo#number at expectSHA under the lane policy the auto-merge
 // sweeps apply. It returns "" when the merge may proceed, a refusal naming
 // the gate otherwise, and an error when the evidence could not be read (the
-// relay fails closed on it through its bounded retry path).
+// relay fails closed on it through its bounded retry path). An error that is a
+// *hgithub.TrainHoldError is a wait: the merge would void the open train.
 //
 // A head the merge queue rejected repeatedly is refused whoever wrote it, as
 // every lane holds it until the slow retry, a new head or an approval.
@@ -79,6 +80,30 @@ func (c *Engine) RelayMergeRefusal(ctx context.Context, displayRepo string, numb
 	if err != nil {
 		return "", fmt.Errorf("%s#%d could not be fetched to check the lane policy (fail closed): %w", displayRepo, number, err)
 	}
+	refusal, err := c.relayLaneRefusal(ctx, displayRepo, owner, repo, number, expectSHA, pr)
+	if err != nil || refusal != "" {
+		return refusal, err
+	}
+	return "", c.relayTrainHold(ctx, owner, repo, pr)
+}
+
+// relayTrainHold holds a relayed merge that would void the train open on its
+// base, by the rule the lanes apply (trainPRLandsBeside). The lanes waited
+// while the relay merged such pull requests, and the train was thrown away
+// (hivecommons/hive#28780). It is a wait and not a refusal: the caller gets a
+// *hgithub.TrainHoldError and keeps the request queued.
+func (c *Engine) relayTrainHold(ctx context.Context, owner, repo string, pr *gh.PullRequest) error {
+	base := pr.GetBase().GetRef()
+	s := c.trainPRSessionFor(trainPRSessionKey(owner, repo, base))
+	if s == nil || !c.trainPRServesBase(owner, repo, base) || c.trainPRLandsBeside(ctx, nil, owner, repo, s, pr) {
+		return nil
+	}
+	return &hgithub.TrainHoldError{Train: s.Number, Number: pr.GetNumber(), Outside: c.trainPRHoldReason(owner, repo, pr.GetNumber(), "") == ""}
+}
+
+// relayLaneRefusal is RelayMergeRefusal's lane policy on the pull request it
+// read.
+func (c *Engine) relayLaneRefusal(ctx context.Context, displayRepo, owner, repo string, number int, expectSHA string, pr *gh.PullRequest) (string, error) {
 	if c.integrationExecution != nil {
 		decision, routeErr := c.integrationExecution(ctx, owner+"/"+repo, pr, nil)
 		if routeErr != nil {

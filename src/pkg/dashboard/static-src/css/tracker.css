@@ -392,7 +392,10 @@
     /* Workflow-model columns (RFC 17620): the model badge on a
        bound repository's group header, its own column header, and the
        "Not covered" chevron for a stage the model has no state for. */
-    .ham-wf-badge { flex: 0 0 auto; font-family: var(--font-mono); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; color: var(--indigo); background: color-mix(in srgb, var(--indigo) 12%, transparent); border: 1px solid color-mix(in srgb, var(--indigo) 40%, transparent); }
+    .ham-wf-badge { flex: 0 0 auto; font-family: var(--font-mono); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; color: var(--wf-ink, var(--indigo)); background: color-mix(in srgb, var(--wf-ink, var(--indigo)) 12%, transparent); border: 1px solid color-mix(in srgb, var(--wf-ink, var(--indigo)) 40%, transparent); }
+    /* The stopped notice wears the warn tint, not the model badge's indigo
+       (hivecommons/hive issue 28667): one ink token re-tints the badge. */
+    .ham-wf-badge.ham-wf-stopped { --wf-ink: var(--status-warn); }
     .ham-wf-cols { position: static; }
     .ham-wf-cols .ham-wf-col { color: var(--indigo); }
     /* Model chevrons wear the column's stage icon (hivecommons/hive issue 18033):
@@ -404,6 +407,10 @@
     .ham-seg.ham-wf-seg.done .ham-stage-ico { opacity: 0.6; }
     .ham-emoji-ico { display: inline-block; width: 12px; height: 12px; font-size: var(--fs-xs); line-height: 12px; text-align: center; font-style: normal; }
     .ham-seg.ham-wf-uncovered { background: color-mix(in srgb, var(--amber) 18%, transparent); color: var(--amber); outline: 1px dashed var(--amber); }
+    /* A merged item's columns after Merged (Main CI, Release, Deploy) that
+       no observer has reported on: dashed and faint, never done
+       (hivecommons/hive#28698). */
+    .ham-seg.ham-wf-unobserved { color: var(--text-faint); outline: 1px dashed color-mix(in srgb, var(--text-faint) 45%, transparent); }
     /* A model-owned row whose profile no hive agent fills (hivecommons/hive issue 18690). */
     .ham-badge-wf-gap { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-group-dist { flex: 0 0 auto; margin-left: auto; margin-right: calc(4em + var(--sp-3)); display: inline-flex; align-items: flex-end; gap: var(--sp-1); height: 0.9em; }

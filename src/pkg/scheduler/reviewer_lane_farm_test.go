@@ -3,11 +3,15 @@ package scheduler
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // farmLaneFile points the lane at a work file holding rows and restores the
@@ -174,7 +178,7 @@ func TestInPodOfferHoldsOnlyItsOwnRowsForTheWindow(t *testing.T) {
 		t.Fatal("a row is held before any kick offered it")
 	}
 	SetReviewerLaneFarmClaimed(func(_ string, number int) bool { return number == 2 })
-	noteReviewerLaneInPodOffer(now)
+	holdReviewerLaneRows(reviewerLaneKickRows(), now)
 	want := map[int]bool{1: true, 2: false, 3: true, 4: true, 5: false}
 	for number, held := range want {
 		if got := ReviewerLaneInPodOffered("Acme/Widget", number, now.Add(time.Minute)); got != held {
@@ -190,7 +194,7 @@ func TestInPodOfferHoldsOnlyItsOwnRowsForTheWindow(t *testing.T) {
 	// A later kick drops expired entries and records its own.
 	later := now.Add(2 * ReviewerLaneInPodHoldWindow)
 	SetReviewerLaneFarmClaimed(func(_ string, number int) bool { return number != 5 })
-	noteReviewerLaneInPodOffer(later)
+	holdReviewerLaneRows(reviewerLaneKickRows(), later)
 	reviewerLaneInPodOffers.mu.Lock()
 	n := len(reviewerLaneInPodOffers.at)
 	reviewerLaneInPodOffers.mu.Unlock()
@@ -199,5 +203,29 @@ func TestInPodOfferHoldsOnlyItsOwnRowsForTheWindow(t *testing.T) {
 	}
 	// An unreadable work file records nothing and does not panic.
 	ciFailingPath = filepath.Join(t.TempDir(), "missing.json")
-	noteReviewerLaneInPodOffer(later)
+	holdReviewerLaneRows(reviewerLaneKickRows(), later)
+}
+
+// hivecommons/hive#28782: building the adjudicator's kick holds nothing. The
+// hold starts when the kick is delivered, and only for the rows it carried.
+func TestReviewerLaneHoldStartsAtDelivery(t *testing.T) {
+	farmLaneFile(t, farmLaneRow(1, 2*time.Hour), farmLaneRow(2, time.Hour))
+	level := reviewerLaneMinACMMLevel
+	s := New(&config.Config{ACMMLevel: &level, Agents: map[string]config.AgentConfig{"adjudicator": {Enabled: true, Role: RoleReviewer}}}, slog.Default())
+	now := time.Now()
+	msgs := s.BuildKickMessages(&github.ActionableResult{}, []string{"adjudicator"})
+	if len(msgs) != 1 || len(msgs[0].reviewerLaneRows) != 2 {
+		t.Fatalf("messages = %+v, want one kick carrying two rows", msgs)
+	}
+	if ReviewerLaneInPodOffered("acme/widget", 1, now) {
+		t.Fatal("a kick that was only built holds its rows")
+	}
+	RecordReviewerLaneKick(KickMessage{Agent: "adjudicator", Message: "review this"}, now)
+	if ReviewerLaneInPodOffered("acme/widget", 1, now) {
+		t.Fatal("a review kick to the same agent holds the adjudication rows")
+	}
+	RecordReviewerLaneKick(msgs[0], now)
+	if !ReviewerLaneInPodOffered("acme/widget", 1, now) || !ReviewerLaneInPodOffered("acme/widget", 2, now) {
+		t.Fatal("a delivered kick does not hold its rows")
+	}
 }

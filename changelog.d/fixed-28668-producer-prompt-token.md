@@ -1,1 +1,0 @@
-- Producer turns now get an authenticated `gh` from the worker launcher (a `gh` shim installed by `producer-entrypoint.sh`), so the red-team prompt no longer carries token handling or a credential-scrub bypass; an invariant test now covers the producer prompts (#28668).

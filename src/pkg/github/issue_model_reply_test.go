@@ -212,6 +212,59 @@ func TestRecordOperatorIssueModelReplyRefusesUnparkedIssue(t *testing.T) {
 	}
 }
 
+// A model reply chosen in the dashboard on a pull request
+// (hivecommons/hive#28667) is recorded where the item sits, as the sweep's
+// comment path records `/hive <verb>` on a PR: the mapped label is applied
+// and one answer comment posted, no park label lifted; a closed PR takes
+// nothing.
+func TestRecordOperatorPRModelReply(t *testing.T) {
+	pr := modelParkedIssue(8)
+	// The wire fixture carries no state, and the recorder refuses anything
+	// not open before it writes; say the PR is open the way GitHub would.
+	pr.State = "open"
+	pr.PullRequest = &unparkWirePRLink{URL: "https://example.test/pulls/8"}
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{pr}, nil)
+	c := newTestClient(t, server, "org", []string{"repo"})
+	p := techdocsReplyProfile(t)
+
+	event, err := c.RecordOperatorIssueModelReply(context.Background(), "org/repo", 8, "maintainer", "Revise", " section 2 is thin ", p)
+	if err != nil {
+		t.Fatalf("pr reply: %v", err)
+	}
+	if event.Decision != "revise: section 2 is thin" || event.Actor != "maintainer" {
+		t.Fatalf("event = %+v", event)
+	}
+	added := strings.Join(rec.added[8], ",")
+	if !strings.Contains(added, "techdocs/analysis") {
+		t.Fatalf("expected the model's mapped label applied, got %v", rec.added[8])
+	}
+	if strings.Contains(added, HumanAckLabel) {
+		t.Fatalf("a PR is not un-parked, so no ack label: %v", rec.added[8])
+	}
+	if len(rec.removed[8]) != 0 {
+		t.Fatalf("a PR's reply lifts no park label, got %v", rec.removed[8])
+	}
+	joined := strings.Join(rec.posted[8], "\n")
+	if !strings.Contains(joined, "Workflow reply `revise` moves the item from `analysis-review` to `analysing`; `techdocs/analysis` applied.") || !strings.Contains(joined, "hive dashboard") {
+		t.Fatalf("reply = %v", rec.posted[8])
+	}
+	if strings.Contains(joined, "Un-parked") {
+		t.Fatalf("the reply must not claim an un-park: %v", rec.posted[8])
+	}
+
+	closed := modelParkedIssue(9)
+	closed.PullRequest = &unparkWirePRLink{URL: "https://example.test/pulls/9"}
+	closed.State = "closed"
+	server2, rec2 := newUnparkServer(t, "org", "repo", []unparkWireIssue{closed}, nil)
+	c2 := newTestClient(t, server2, "org", []string{"repo"})
+	if _, err := c2.RecordOperatorIssueModelReply(context.Background(), "org/repo", 9, "maintainer", "revise", "", p); !errors.Is(err, ErrDirectionIssueClosed) {
+		t.Fatalf("closed pr: err = %v, want ErrDirectionIssueClosed", err)
+	}
+	if len(rec2.added[9])+len(rec2.posted[9]) != 0 {
+		t.Fatalf("a closed PR must not be written to, got added=%v posted=%v", rec2.added[9], rec2.posted[9])
+	}
+}
+
 func TestRecordOperatorIssueModelReplyArgumentErrors(t *testing.T) {
 	server, _ := newUnparkServer(t, "org", "repo", []unparkWireIssue{modelParkedIssue(7)}, nil)
 	c := newTestClient(t, server, "org", []string{"repo"})

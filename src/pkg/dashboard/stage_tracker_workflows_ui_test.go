@@ -16,12 +16,15 @@ func TestStageTrackerWorkflowColumnsWiring(t *testing.T) {
 	for _, want := range []string{
 		`ctx.workflows = d.workflows || null;`,
 		`function stageTrackerWorkflowOf(ctx, repo)`,
+		`function stageTrackerWorkflowStoppedOf(ctx, repo)`,
+		`function stageTrackerWorkflowStoppedHtml(w)`,
 		`function stageTrackerWorkflowColumnIndex(wf, stage)`,
 		`function stageTrackerWorkflowStripItems(item, wf, stages)`,
 		`function stageTrackerWorkflowHeaderHtml(wf)`,
 		`const rowWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, item.repo) : null;`,
 		`${rowWorkflow ? stageTrackerWorkflowStripItems(shown, rowWorkflow, stages) : stageTrackerStripItems(`,
 		`const groupWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, g.repo) : null;`,
+		`const stoppedWorkflow = !groupWorkflow && typeof stageTrackerWorkflowStoppedOf === 'function' ? stageTrackerWorkflowStoppedOf(ctx, g.repo) : null;`,
 		`stageTrackerGroupColumnsHtml(g, groupWorkflow, stages, ctx)`,
 		// The sticky header and the ungrouped run headers follow the model
 		// the rows wear, never hive-default's names over model chevrons.
@@ -30,7 +33,11 @@ func TestStageTrackerWorkflowColumnsWiring(t *testing.T) {
 		`stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages)`,
 		`stageTrackerWorkflowRunHeaderRows(inlineRows, wfRuns, stages)`,
 		`.ham-wf-badge {`,
+		`.ham-wf-badge.ham-wf-stopped {`,
 		`.ham-seg.ham-wf-uncovered {`,
+		// A merged item's post-merge columns draw not-observed, never done
+		// (hivecommons/hive#28698).
+		`.ham-seg.ham-wf-unobserved {`,
 		// Settings → Repos binding select.
 		`function renderRepoWorkflowRow(repo)`,
 		// The option label is the key alone and the select is capped, so a
@@ -63,7 +70,7 @@ func TestStageTrackerWorkflowColumnsNode(t *testing.T) {
 	script := `const assert = require('assert');
 const STAGE_TRACKER_TERMINAL = 110;
 function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
-` + jsFunc(t, html, "stageTrackerWorkflowOf") + jsFunc(t, html, "stageTrackerWorkflowColumnIndex") +
+` + jsFunc(t, html, "stageTrackerWorkflowOf") + jsFunc(t, html, "stageTrackerWorkflowStoppedOf") + jsFunc(t, html, "stageTrackerWorkflowStoppedHtml") + jsFunc(t, html, "stageTrackerWorkflowColumnIndex") +
 		jsFunc(t, html, "stageTrackerWorkflowBadgeHtml") + jsFunc(t, html, "stageTrackerWorkflowHeaderHtml") +
 		jsFunc(t, html, "stageTrackerWorkflowColumnIconHtml") + jsFunc(t, html, "stageTrackerWorkflowStripItems") + jsFunc(t, html, "stageTrackerWorkflowKey") +
 		jsFunc(t, html, "stageTrackerColumnsHeaderHtml") + jsFunc(t, html, "stageTrackerWorkflowRuns") +
@@ -84,6 +91,19 @@ assert.strictEqual(stageTrackerWorkflowOf(ctx, 'cncf/plain'), null, 'bound to hi
 assert.strictEqual(stageTrackerWorkflowOf(ctx, 'cncf/broken'), null, 'unusable binding falls back');
 assert.strictEqual(stageTrackerWorkflowOf(ctx, 'cncf/techdocs'), td);
 
+// A stopped workflow resolves no model but is not silent about it
+// (hivecommons/hive#28667): the row group and the ungrouped run say it is
+// stopped, with the server's reason on hover.
+assert.strictEqual(stageTrackerWorkflowStoppedOf(ctx, 'cncf/broken'), ctx.workflows.repos['cncf/broken']);
+assert.strictEqual(stageTrackerWorkflowStoppedOf(ctx, 'cncf/techdocs'), null, 'a resolving model is not stopped');
+assert.strictEqual(stageTrackerWorkflowStoppedOf(ctx, 'cncf/plain'), null, 'hive-default is not stopped');
+assert.strictEqual(stageTrackerWorkflowStoppedOf(ctx, 'cncf/other'), null, 'unbound is not stopped');
+assert.strictEqual(stageTrackerWorkflowStoppedOf({}, 'cncf/broken'), null, 'no payload block');
+const stoppedHtml = stageTrackerWorkflowStoppedHtml(ctx.workflows.repos['cncf/broken']);
+assert.ok(stoppedHtml.includes('>workflow stopped: x@1<') && stoppedHtml.includes('ham-wf-stopped') && stoppedHtml.includes('not found'), stoppedHtml);
+assert.ok(stoppedHtml.includes('follow hive-default'), stoppedHtml);
+assert.strictEqual(stageTrackerWorkflowStoppedHtml(null), '');
+
 assert.strictEqual(stageTrackerWorkflowColumnIndex(td, 0), 0);
 assert.strictEqual(stageTrackerWorkflowColumnIndex(td, 45), 1);
 assert.strictEqual(stageTrackerWorkflowColumnIndex(td, 70), 2);
@@ -103,6 +123,34 @@ assert.ok(li(s)[0].includes('ham-wf-uncovered') && words(s)[0] === 'Not covered'
 assert.ok(s.includes('stage/085 is not a state of cncf-techdocs@1'));
 s = stageTrackerWorkflowStripItems({ stage: 0 }, td, stages);
 assert.deepStrictEqual(li(s)[0], 'ham-seg ham-wf-seg active');
+
+// An ingested model's post-merge chain (hivecommons/hive#28698): Merged is
+// terminal, Main CI, Release and Deploy follow it, and the final Done column
+// is terminal too. A merged item claims nothing past Merged — those columns
+// are not observed, never done — unless an observer reported the post-merge
+// pipelines green.
+const ing = { name: 'cncf-ingested', version: '1', columns: [
+  { id: 'open', label: 'Open', states: [], numbers: [0] },
+  { id: 'merged', label: 'Merged', terminal: true, states: [], numbers: [] },
+  { id: 'main-ci', label: 'Main CI', states: [], numbers: [] },
+  { id: 'release', label: 'Release', states: [], numbers: [] },
+  { id: 'deploy', label: 'Deploy', states: [], numbers: [] },
+  { id: 'done', label: 'Done', terminal: true, states: [], numbers: [] },
+]};
+s = stageTrackerWorkflowStripItems({ stage: 110 }, ing, stages);
+assert.deepStrictEqual(li(s), ['ham-seg ham-wf-seg done', 'ham-seg ham-wf-seg active cap',
+  'ham-seg ham-wf-seg todo ham-wf-unobserved', 'ham-seg ham-wf-seg todo ham-wf-unobserved',
+  'ham-seg ham-wf-seg todo ham-wf-unobserved', 'ham-seg ham-wf-seg todo cap ham-wf-unobserved'],
+  'a merged item marks nothing after Merged done, the final Done column included');
+assert.ok(s.includes('Main CI — not observed: nothing reports this column for a merged pull request yet (pipeline.status is unknown)'), s);
+s = stageTrackerWorkflowStripItems({ stage: 110, post_merge: { status: 'green' } }, ing, stages);
+assert.deepStrictEqual(li(s), ['ham-seg ham-wf-seg done', 'ham-seg ham-wf-seg active cap',
+  'ham-seg ham-wf-seg done', 'ham-seg ham-wf-seg done', 'ham-seg ham-wf-seg done', 'ham-seg ham-wf-seg done cap'],
+  'a green post-merge report is evidence: the chain after Merged is done');
+s = stageTrackerWorkflowStripItems({ stage: 110, post_merge: { status: 'red' } }, ing, stages);
+assert.ok(li(s)[2].includes('ham-wf-unobserved') && !li(s)[2].includes('done'), 'a red report is not evidence that the pipelines ran');
+s = stageTrackerWorkflowStripItems({ stage: 0 }, ing, stages);
+assert.ok(li(s).every(x => !x.includes('ham-wf-unobserved')), 'a pre-merge item never wears the not-observed mark');
 
 const head = stageTrackerWorkflowHeaderHtml(td);
 assert.ok(head.includes('data-ham-workflow="cncf-techdocs@1"') && head.includes('title="Asked for"') && li(head).length === 4, head);
@@ -133,6 +181,20 @@ const withHeads = stageTrackerWorkflowRunHeaderRows(keyed, runs, []);
 assert.deepStrictEqual(withHeads.map(r => r.key), ['cncf/plain/issue#1', 'cncf/plain/issue#3', 'group:workflow:cncf-techdocs@1', 'cncf/techdocs/issue#2', 'cncf/techdocs/pr#4']);
 assert.strictEqual(withHeads[2].html, head, 'the run header is the model header');
 assert.deepStrictEqual(stageTrackerWorkflowRunHeaderRows(keyed, runs.slice(0, 1), []), keyed, 'one run → untouched');
+// A stopped workflow's rows get their own run, headed by the stopped notice
+// over hive-default's column names — the strips its rows wear — and a run
+// that sorts first is not left silent under the sticky header.
+const stoppedRows = [{ repo: 'cncf/plain', kind: 'issue', number: 1 }, { repo: 'cncf/broken', kind: 'issue', number: 5 }, { repo: 'cncf/plain', kind: 'issue', number: 3 }];
+let sruns = stageTrackerWorkflowRuns(stoppedRows, ctx);
+assert.deepStrictEqual(sruns.map(r => [r.key, r.rows.map(x => x.number)]), [['', [1, 3]], ['stopped:x@1', [5]]], 'a stopped workflow partitions into its own run');
+const skeyed = sruns.reduce((all, r) => all.concat(r.rows), []).map(it => ({ key: stageTrackerItemKey(it), html: 'row' }));
+const withStopped = stageTrackerWorkflowRunHeaderRows(skeyed, sruns, []);
+assert.deepStrictEqual(withStopped.map(r => r.key), ['cncf/plain/issue#1', 'cncf/plain/issue#3', 'group:workflow:stopped:x@1', 'cncf/broken/issue#5']);
+assert.ok(withStopped[2].html.includes('workflow stopped: x@1') && withStopped[2].html.includes('ham-cols default'), 'a stopped run heads with the notice, then hive-default columns: ' + withStopped[2].html);
+sruns = stageTrackerWorkflowRuns(stoppedRows.slice(1), ctx);
+const skeyed2 = sruns.reduce((all, r) => all.concat(r.rows), []).map(it => ({ key: stageTrackerItemKey(it), html: 'row' }));
+const withStopped2 = stageTrackerWorkflowRunHeaderRows(skeyed2, sruns, []);
+assert.deepStrictEqual(withStopped2.map(r => r.key), ['group:workflow:stopped:x@1', 'cncf/broken/issue#5', 'group:workflow:hive-default', 'cncf/plain/issue#3'], 'a stopped first run says so instead of hiding under the sticky header');
 assert.strictEqual(stageTrackerGroupColumnsHtml({ collapsed: false }, td, [], {}), head);
 assert.strictEqual(stageTrackerGroupColumnsHtml({ collapsed: true }, td, [], {}), '');
 assert.strictEqual(stageTrackerGroupColumnsHtml({ collapsed: false }, null, [], { leadWorkflow: null }), '', 'hive-default group under the hive-default sticky header: nothing to repeat');

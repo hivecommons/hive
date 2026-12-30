@@ -69,7 +69,7 @@
     }
 
     async function kbDisconnectVault(path) {
-      if (!(await hiveConfirm('Disconnect vault at ' + path + '?'))) return;
+      if (!(await hiveConfirm({ title: 'Disconnect this folder of notes?', message: 'Agents stop reading from ' + path + '. The files stay where they are.', confirmLabel: 'Disconnect', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/vaults', {
           method: 'DELETE', headers: _inceptionAuthHeaders(),

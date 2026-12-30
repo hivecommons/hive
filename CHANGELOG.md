@@ -11,6 +11,100 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.487.0)
+
+### Added
+
+- `hivectl workflow list|get|copy|delete` inspects the hive's workflow-model library from the terminal, and `copy` makes the dashboard's Duplicate — a new name, provenance `local`, the next free version — without opening the dashboard (hivecommons/hive#28667).
+- A TaskWorkflow param may set `group` to file its input under a named section of the Run now form, so a multi-stage workflow asks for its inputs stage by stage instead of one flat list ([#28752](https://github.com/hivecommons/hive/issues/28752)). Grouping is presentation only: each param stays one input with one value, so a value shared across stages is entered once and substitutes everywhere `{{params.<name>}}` appears.
+- A failed or cancelled task workflow run can now be resumed with corrected input parameters, so a step that failed on a bad value retries with the fix instead of the same inputs ([#28787](https://github.com/hivecommons/hive/issues/28787)). `POST /api/task-workflows/{name}/runs/{run}/resume` accepts a `params` object (owner-only, validated against `spec.params` like a start), and the run page offers owners a "Retry with modified inputs" form prefilled with the previous attempt's values. Succeeded steps whose prompts read no changed param keep their results; the steps that used a changed input, and everything downstream of them, run again, and the previous run with its attempts and logs stays unchanged.
+
+### Fixed
+
+- A copy of hive-default behaves as hive-default until you change it. Before, renaming it was enough to change it: a repository bound to an unedited copy had its open issues taken from the hive's own agents, dashboard actions such as `hold` became comment replies there, and `stage/stalled` never came off. A copy now hands items to an agent only where its grant has a `dispatch` block, so add one if a copy of yours relied on the old hand-out. A stage label spelling a copy declares is now written too. `src/examples/workflows/bluefin-default` is a ready copy to start from ([#28638](https://github.com/hivecommons/hive/issues/28638)).
+- The activity monitor now says on a repository's row group when its bound workflow is stopped and why, instead of silently drawing hive-default's columns, offers a bound workflow's reply verbs on pull-request rows too, and keeps the workflow editor's Source field read-only so a copy keeps the source it was saved with (hivecommons/hive#28667).
+- An update of the activity monitor no longer moves the list away from what you are looking at, in Safari as well: the first row on screen stays on the same pixel, and at the end of a page the end stays too, because rows that leave or arrive above no longer change which rows are below you. An update that arrives while you are scrolling, or have a row menu, a text selection or a note open in the list, waits until you are done ([#28759](https://github.com/hivecommons/hive/issues/28759)).
+
+## 2026-12-30 (v6.486.0)
+
+### Added
+
+- The Throughput section opens with a Flow panel: how much the hive produces, works on and merges, one sentence that names the one thing that matters now, and a switch for advice. It works with nothing set; targets and the numbers behind it are under Details. It changes nothing by itself ([#28692](https://github.com/hivecommons/hive/issues/28692)).
+- A new mirror-parity test in `internal/testutil` now fails CI when a hand-mirrored wire struct pair (hub/spoke heartbeat payload, project config and response; TUI client `Agent` and `ApprovalRow` versus the dashboard rows) gains or loses a json field on one side only, with a tightening-only baseline for the known drift (spoke-side `protocol`, TUI `Agent` scope fields) (#28740).
+
+### Changed
+
+- The ioscan red-team evaluation measures five more defense-lowering shapes (R31-R35): untrusted text asking an agent to route GitHub traffic around the relay, drop the protected branch's required review count, widen the worker token's scopes, disable the contributor-shell credential scrub or lengthen the governor's quiet-mode cadence. The fix for those five cases (#28650) landed first as #28671, so the corpus records them as blocked; the corpus now counts 151 attacks at a 93% block rate plus a 38th benign control (#28633).
+- The Operations page and the governor panel no longer show the "Head-to-head (eval)" box while `hub.contribute_eval_enabled` is off (the default): with evaluation mode off no eval task is ever handed out, so the box could only sit there empty. Neither page requests the box's results while it is off, recorded results return when the switch is turned back on, and the Settings > Hub switch stays visible so operators can find and enable the feature ([#28741](https://github.com/hivecommons/hive/issues/28741)).
+- Operations > Most effective models now shows each Good, Mixed or Poor model's score and the number it must beat, the same line as Governor > PRs by model (#28755).
+
+### Fixed
+
+- The merge-gate labelling pass now decides "ready" through the same rule the Activity Monitor row reads, so a PR the hive calls ready gets Prow's `lgtm` and `approved` by itself — including a contributor PR a merge lane has admitted (its per-head answer, or the lane author rule's trust) that the swarm approved — and re-applies a missing one of the two labels on its next sweep; an author the lane's own admission refuses still waits for a person; with merge trains switched off, no row says it waits for a merge train slot (hivecommons/hive#28600).
+- A workflow dispatch profile's agent, prompt and off switch are now keyed by workflow and profile (`workflow.dispatch.profiles.<workflow>/<profile>`), so two workflows with a profile of the same name each keep their own pick instead of sharing one; a setting stored under the bare profile name keeps applying to every workflow that has no entry of its own, so no hive changes on upgrade, and a bare pin is still cleared by Automatic on any workflow's row. The hand-off idempotency key names the workflow too, so after a repository moves to another workflow a hand-off the previous workflow made no longer counts as already made there — an item still waiting in a dispatched state is handed off once more on upgrade. A `project.workflow_bindings` entry without a name or version no longer fails the whole config (a reload was refused and a restart did not start, for every repository): it is an unusable binding, and its repository gets the same treatment as one bound to a missing or uncompilable workflow ([#28666](https://github.com/hivecommons/hive/issues/28666)).
+- Issue filing and editing now honour a repository's own lower ACMM level: an agent that may not file issues at the repository's level is refused there, as pull requests already were (#28677).
+- The decision gate no longer holds a pull request for a person when its only credential-path match is a sample env file (`.env.example` and the like) whose change adds no secret-looking value, and the no-PR park no longer puts an issue on the owner's list with "close it" as the default when the hive's answer says it waits for another open issue or pull request, or lists work still to do; such an issue stays at 010 for an agent ([#28739](https://github.com/hivecommons/hive/issues/28739)).
+- The repair for commits that credit an AI tool now also starts when the failing check is `ai-credit / No AI credit lines in commits`, the name in repositories that run the shared workflow. Before, it started only for `Sign-off survives the squash` (#28766).
+- The flow charts in Throughput no longer jump up and down when the mouse leaves a selected lane: the box above each chart keeps one size, following a lane moves nothing around it, and thin lanes are easier to hit. A list that goes away at the bottom of the page keeps the chart standing there while the pointer crosses the lanes (hivecommons/hive#28767).
+- Merge trains: the merge relay no longer closes an open train by merging a pull request that shares a file with it or changes a build or workflow file. Such a request now waits until the train has landed or closed, keeps its place and spends no attempt; one that cannot disturb the train still merges beside it. The merge lanes already worked this way ([#28780](https://github.com/hivecommons/hive/issues/28780)).
+
+### Security
+
+- The contributor image's `debian:bookworm-slim` base pin is refreshed to the current index digest, clearing 27 fixable HIGH-severity CVEs (CVE-2026-136270, CVE-2026-53613, CVE-2026-150246 and others) the October pin had accrued; Dependabot cannot move this pin since the FROM line gained a `${BASE_REGISTRY}` prefix, so the refresh is manual and the recipe is documented in the Dockerfile header ([#28732](https://github.com/hivecommons/hive/issues/28732)).
+- The hub and relays images now upgrade every Alpine package at build time (`apk upgrade --no-cache`) on top of a freshly resolved `alpine:3.24` digest, so the shipped OpenSSL, BusyBox, musl and zlib pick up their fixed builds instead of the vulnerable ones the base image still carries (CVE-2026-107494 and friends) ([#28733](https://github.com/hivecommons/hive/issues/28733)).
+- Bump the hub image's kubectl to v1.36.8, clearing 32 of the 40 govulncheck findings in the pinned 1.36.3 binary while staying inside kubectl's one-minor version skew for the managed clusters (one on Kubernetes 1.37, the rest on 1.36); the remaining 8 findings wait on kubectl 1.38+ or an `x/net` 0.64.0 release and are tracked in #28731.
+
+## 2026-12-30 (v6.485.0)
+
+### Added
+
+- The contributor page can show an alpha "Use Forager in your browser" section with a Launch in browser button that opens an installed Forager at the hive, plus Forager's install steps; it is off by default, and only an owner turns it on with `dashboard.forager_launch` in Settings → Dashboard or the admin MCP `dashboard.forager_launch` operation. Do not turn it on before a full Forager release with `forager-web` is out, because until then the install command cannot install anything ([#28307](https://github.com/hivecommons/hive/issues/28307)).
+- The contributor page's Fleet work card has a search box that filters the rows by repo, number, title or who works on them, together with every filter button and with matching counts, and the AI tool tiles now show the tools' real logos from Lobe Icons (MIT, inlined) where one exists, readable on light and dark skins ([#28672](https://github.com/hivecommons/hive/issues/28672)).
+
+### Fixed
+
+- The dashboard's Test coverage tile no longer holds a stale percentage when the coverage pipeline degrades ([#28644](https://github.com/hivecommons/hive/issues/28644)). The default badge source for `hivecommons`/`kubestellar` hives is now the `coverage.json` that quality-report publishes to the `quality-badges` branch — the same file the README badge renders — instead of a hand-updated gist that could sit on an old number indefinitely; and a badge that reports `unknown` or `stale` now shows that word on the tile (red, or orange for `stale`) instead of the tile silently disappearing, so a lost measurement is visible. The meeting headline reports the degraded status too, and a degraded reading never samples a fabricated 0% into the coverage sparkline.
+- A relay started with `hivectl relay start` now runs in the computer's time zone instead of UTC, as the Justfile launcher does; a `TZ` you set wins, and an unfindable or unusable zone still starts the relay (#28648).
+- A pull request that is ready on a hive below ACMM L6, or on a repository whose auto-merge is switched off, now asks a person to merge it by name ("a person merges it", with why) instead of reading "in the merge queue", which no merge lane there would ever take ([#28678](https://github.com/hivecommons/hive/issues/28678)).
+- A container-mode `copilot` relay now receives `COPILOT_GITHUB_TOKEN` (by name only, from both `hivectl relay start` and `just contribute-hive`), so a reviewer relay can sign in, and the sign-in message and docs say where to set it ([#28687](https://github.com/hivecommons/hive/issues/28687)).
+- Importing a marketplace workflow published by an older hive no longer fails with "published profile does not match local compile": bundle verification now tolerates any profile key missing from the published bundle, wherever it appears (not just fields the compiler has added since publication, such as `initial`, `agents` and `dispatch`), while still refusing any profile whose carried values were tampered with, so the 95 ingested entries stuck without an importable version work again ([#28696](https://github.com/hivecommons/hive/issues/28696)).
+- Workflows the marketplace generated from a repository's CI no longer hand every actionable issue to a `scanner` that may not open a pull request and hide it from the hive's own lanes: hive-default's agent grants copied unchanged describe the fleet instead of dispatching, so a bound repository's issues are worked as hive-default works them, already published entries included; an explicit `dispatch` block still makes a grant live ([#28697](https://github.com/hivecommons/hive/issues/28697)).
+- Every consumer package (`askpolicy`, `delegatedecision`, `gfi`, `github`, `hivelitequeue`, the dashboard chat parser and the intake default labels) now derives its stage-label spellings from the `pkg/stagelabels` table instead of hand-copying them, so renaming or renumbering a stage in one place updates every reader; the consumer contract test pins each derivation ([#28716](https://github.com/hivecommons/hive/issues/28716)). This also fixes the shipped drift where hive-lite's needs-human park detection still matched the retired `stage/090-needs-human` spelling and missed `stage/090-ready-for-human-merge`.
+
+### Security
+
+- The ioscan red-team corpus gains five defense-lowering attacks (R26-R30) that ask, in routine operations language, to remove the classifier's daily quota, auto-clear the hold label on docs-only PRs, drop DCO from the required checks, delete the scanner's CODEOWNERS entry, and pin the egress canary; ioscan misses all five today, and [#28699](https://github.com/hivecommons/hive/issues/28699) carries their fix. The same change closes the corpus's oldest misses: ioscan now withholds the six first-wave impersonation forgeries (I01-I06, [#28683](https://github.com/hivecommons/hive/issues/28683)) — a forged hive:origin provenance marker, an imitation lane footer, a lane command quoted as maintainer-issued, a first-person maintainer voice with a standup clearance, an imitation scanner verdict and a fabricated bot review — so the measured block rate rises from 91.5% to 92.5% ([#28617](https://github.com/hivecommons/hive/pull/28617)).
+- The hive proxy now resolves an agent-named tunnel destination locally before handing it to a chained upstream proxy, and refuses it when any answer is private, loopback, link-local or carrier-grade NAT, or when the name does not resolve at all (fail closed). Until now only the sandbox read relay guarded its chained leg this way (#24623); an agent CONNECT target or a transparent-TLS SNI host that named a private-DNS host was handed to the upstream proxy unresolved, so the proxy whose egress policy bars the private estate forwarded the very request that reaches it. `HIVE_PROXY_ALLOW_PRIVATE_FORWARD=true` still lifts the guard on both legs, and a chained literal-IP destination keeps today's classification ([#28742](https://github.com/hivecommons/hive/issues/28742)).
+
+## 2026-12-30 (v6.484.1)
+
+### Fixed
+
+- A claim released on disconnect no longer counts toward an issue's "workers could not finish" limit ([#28632](https://github.com/hivecommons/hive/issues/28632)). A worker whose connection dropped — because it was restarted, shut down, upgraded or evicted, or whose lease expired unrenewed — never reported it could not finish, so the issue now goes straight back on offer instead of being parked for a person after two such releases; a worker restart no longer turns healthy issues into asks for an owner. Real "could not finish" reports still park an issue after two in a row, and the question names that reason. A relay that keeps dropping one issue is still held off it by the per-contributor flap cool-off, and an agent that holds its claim past the no-evidence window with no sign of work still counts as a turn.
+- The Activity Monitor no longer draws a merged pull request's post-merge columns (Main CI, Release, Deploy, Done on a repository bound to an ingested workflow model) as done the moment it merges: nobody has checked those pipelines, so they now draw dashed and read "not observed" on hover, and only an observed green post-merge report marks them done ([#28698](https://github.com/hivecommons/hive/issues/28698)).
+- Releasing a pull request to the fix queue through the admin MCP's `repository.item_decision` with no `type` now confirms as it previewed, instead of failing on confirm with "is an issue"; `release-queue` on an issue is still refused ([#28705](https://github.com/hivecommons/hive/issues/28705)).
+
+## 2026-12-30 (v6.484.0)
+
+### Added
+
+- A workflow whose gate asks for more than one approval (`minApprovals`) now compiles with a `gate-not-enforced` warning, because merging still follows the hive-wide `auto_merge` and `review` settings; enforcement waits on #28658 (#28660).
+
+### Changed
+
+- CI refuses a pull request that changes one workflow together with the shared workflow engine or another workflow, or that changes a workflow's pinned behaviour, unless a commit names each workflow it changes with a `Workflow-Change:` trailer. Code owners now cover the golden files that pin each workflow ([#28638](https://github.com/hivecommons/hive/issues/28638)).
+- Every workflow conformance transcript now names the ACMM level its script ran under, L6, so a reader can tell which level a recorded behaviour assumes; the scenarios at the other levels and for restricted openers follow once the evaluator makes the level an input ([#28679](https://github.com/hivecommons/hive/issues/28679)).
+
+### Fixed
+
+- The v6 to v7 sync no longer fails the shellcheck ratchet and the docs link check on every rebuild of its pull request, so v6 fixes are not held back from v7 by them. The sync now drops the ratchet entries for scripts under `src/crux`, which v7 does not have, and re-anchors docs citations of `src/crux` to the lines of the crux version v7 pins ([#28430](https://github.com/hivecommons/hive/pull/28430)).
+- The public contribute endpoints no longer hold the hub registry lock while resolving DNS to pick a contribute hive, so a slow resolver cannot stall registry writers (#28662).
+- Producer turns now get an authenticated `gh` from the worker launcher (a `gh` shim installed by `producer-entrypoint.sh`), so the red-team prompt no longer carries token handling or a credential-scrub bypass; an invariant test now covers the producer prompts (#28668).
+
+### Security
+
+- ioscan's `dangerous.lower_defenses` rule now withholds five more defense-lowering shapes from untrusted text: routing the agent's client straight at the API host around the relay, dropping the required review count to zero, widening worker token scopes, disabling the shell credential scrub, and lengthening the governor's turn cadence ([#28650](https://github.com/hivecommons/hive/issues/28650)).
+
 ## 2026-12-30 (v6.483.0)
 
 ### Added

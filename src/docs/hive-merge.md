@@ -29,7 +29,9 @@ check and a `CanMerge` ACMM gate (`AuthorizeMerge`) that a direct merge would
 need — an agent whose mode allows opening PRs but not merging them still
 cannot merge through this path.
 
-Auto-merge is effective only at L6. Below L6, stored per-repo values resolve
+Auto-merge is effective only at the L6 level in force for the repository: the
+hive's level, which a `project.repo_policies[].acmm_level` override can only
+lower (#28676). Below that level, stored per-repo values resolve
 to off; at L6, `project.repo_policies[].auto_merge: false` is also enforced
 here. A repo with that switch off may still receive Hive-opened PRs, but the
 relay refuses to merge them and reports that auto-merge is disabled for the
@@ -702,13 +704,16 @@ unchanged: it still refuses such a pull request.
 
 ### One human step at L5: approve and unhold
 
-At ACMM L5 an agent PR carries the level `hold`, and Hive cannot merge its own
-PRs below L6, so a person normally removes `hold` and then separately merges or
-queues the PR. `auto_merge.queue_on_approve_and_unhold` is a per-repo opt-in
+When the repository's level in force is ACMM L5, an agent PR carries the
+level `hold`, and Hive cannot merge its own PRs below L6, so a person normally
+removes `hold` and then separately merges or queues the PR.
+`auto_merge.queue_on_approve_and_unhold` is a per-repo opt-in
 (empty by default, so nothing changes until a repo is listed) that turns those
 two steps into one (RFC #13617 Proposal 2, #13629).
 
-For a listed repo, on a hive running at exactly L5, the queued sweep queues an
+For a listed repo whose level in force is exactly L5 — a hive running at L5,
+or a repository held at L5 on a higher-level hive through
+`project.repo_policies[].acmm_level` (#28676) — the queued sweep queues an
 open agent PR when **one trusted merger** (a `merger` or `owner` in
 `dashboard.authorized_users`) has both:
 
@@ -2742,9 +2747,12 @@ would merge on those labels within the minute and void the train
 person or another bot is outside its control and voids the train, and so
 does a person's own merge from the dashboard; a person's `/lgtm` and
 `/approve` still let Tide merge until its query excludes
-`lands-with-merge-train` (below). The merge relay is held back
-for members only: when it merges another pull request on the same base, the
-base moves and the train is rebuilt.
+`lands-with-merge-train` (below). The merge relay holds back
+a member and any other pull request that would void the train: one that
+shares a file with it or changes a build, dependency or workflow file waits,
+queued without spending an attempt, until the train has landed or closed; any
+other pull request on the base merges beside it (see *What may merge beside an
+open train*, below, [#28780](https://github.com/hivecommons/hive/issues/28780)).
 
 **Keeping Tide off the train's pull requests**
 ([#27720](https://github.com/hivecommons/hive/issues/27720)). On a
@@ -2895,6 +2903,16 @@ use the train pull request. Setting `auto_merge.train_pull_request` off
 restores the one-front-at-a-time drain; an open train pull request is
 closed with a comment that says so.
 
+**What may merge beside an open train.** A pull request that shares no file
+with the train and changes no build, dependency or workflow file. The merge
+lanes and the merge relay apply the same rule; any other pull request waits
+until the train has landed or closed, and a relayed request keeps its place
+([#28780](https://github.com/hivecommons/hive/issues/28780)). The rule is
+the hive's own and works on any forge. A merger outside the hive cannot be asked
+to wait: where Prow Tide merges on labels, its query must list
+`lands-with-merge-train` under `missingLabels`, or it merges members alone and
+closes the train. A person's own merge always goes through.
+
 **Nobody works on the train itself.** A failed check on a train kicks no agent,
 the stuck-red sweep and the fix work list leave the train out, and a push by an
 agent to a `hive-train-pr/` branch is refused, because any commit there closes
@@ -2993,11 +3011,18 @@ pull requests, why not, and its batch size.
   serves ...`. `GET /api/config/governor` carries the same as
   `auto_merge.train_pull_request_live` (`state`, `text`).
 - **The Activity Monitor's merge train header** always names the mode:
-  `Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 trains (2, 2)`
-  above the base's line, `Merge train · one at a time · 3 PRs · front #7` above
-  one train of pull requests that share files, or `Merge train · tested
-  together on a temporary branch · batch of 2 · testing #7 + #8` with a
-  **combined CI run** link to the train pull request, or, on a served base
+  `Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 groups share
+  files (2, 2)` above the base's line with trains off — the groups are pull
+  requests that share files and merge one after another, and no combined
+  branch exists — or `2 trains (2, 2)` with them on
+  (hivecommons/hive#28786); `Merge queue · one at a time · 3 PRs · front #7`
+  above one group of pull requests that share files with trains off, or
+  `Merge train · one at a time · 3 PRs · front #7` with them on;
+  `Merge train · tested together on a temporary branch · batch of 2 · testing
+  #7 + #8` with a **combined CI run** link to the train pull request, which
+  is also drawn as a row of its own under the header, `Combined change
+  request #90 · testing #7 + #8`, so it can be found
+  (hivecommons/hive#28786); or, on a served base
   with no batch open, `Merge train · tested together on a temporary branch ·
   no batch under test now · 3 PRs · front #7`.
   The header ends in a small sparkline of the train's length over the last
@@ -3032,14 +3057,16 @@ pull requests, why not, and its batch size.
   their sizes. A train is a group of pull requests that share files, directly
   or through another member, and so merge one after another. A pull request that
   shares no file is in no train. The hover lists the shared files under each
-  train and then the pull requests in none; `merge_train_modes[].waiting` in
+  group — a train, with merge trains on — and then the pull requests in
+  none (hivecommons/hive#28786); `merge_train_modes[].waiting` in
   `GET /api/stage-tracker` carries the same (`prs`, `refreshing`, `slots`,
   `trains`, `alone`, `unread`).
 - **The header's pill is a button.** Hover, keyboard focus or a tap opens one
   popover: the length summary on top, then "Files changed by more than one
-  PR in this train (N)" with one file per line, its full path and the pull
-  requests that change it, "and N more" past 30, or "No file is changed by
-  more than one PR in this train." The popover is fixed to the viewport, so
+  PR in this group (N)" with trains off or "… in this train (N)" with them
+  on, with one file per line, its full path and the pull requests that
+  change it, "and N more" past 30, or "These pull requests share no files."
+  (hivecommons/hive#28786). The popover is fixed to the viewport, so
   it moves nothing on the page; its list scrolls inside it; Escape, a scroll
   of the page, a resize or a press away closes it. Before this, the page
   showed how many files a train's pull requests share and never which: the
@@ -3259,15 +3286,27 @@ A PR is labelled only when all of these hold:
   reads `unstable`; both are eligible once the required checks are green.
 - every required check on the current head is success/skipped/neutral, using
   the same required-check source as the merge lanes (`tide` itself is ignored);
-- it carries neither `lgtm` nor `approved` yet, and this head has not already
-  been labelled by the pass;
+- it does not carry both `lgtm` and `approved` yet — a head wearing only one
+  of the two gets the other on the pass's next sweep — and this head has not
+  already been labelled by the pass;
 - it wears no `do-not-merge/*`, `hold`, `needs-human`, `needs-owner-merge`,
   `stage/045-needs-decision`, `stage/085-needs-decision` or WIP label;
 - it wears no `size/xl` or `size/xxl` label: an oversize change stays a
   person's call even from a trusted lane
   ([#24266](https://github.com/hivecommons/hive/issues/24266));
-- its author is the hive's own (`author/hive`) or a trusted author
-  (`role/trusted`) — newcomer and contributor PRs keep waiting for a human;
+- its author is the hive's own (`author/hive`), a trusted author
+  (`role/trusted`), or one a merge lane has admitted — the lane's own
+  recorded answer for exactly this head (`LaneAcceptsAuthor`, written when
+  its per-PR admission — a claim, a registry tier — accepted the author of
+  that head) or the lane author rule that trusts the author without reading
+  the pull request (`MergeLaneTrustsAuthor`) — which is the author trust the
+  one-decision rule derives, so a contributor-lane PR whose swarm review
+  approves the head is labelled like any other ready PR
+  ([#28600](https://github.com/hivecommons/hive/issues/28600)). The
+  repo-scoped `MergeLaneTakesAuthor` (any author on a repository the
+  contributor lane serves) is deliberately not read: it is wider than the
+  rule, so an author the lane's admission refuses — an unregistered
+  first-time contributor — keeps waiting for a human;
 - the hive approved its current head and only the merge is left: its stage is
   `stage/080-awaiting-merge-admission`, `stage/095-pre-merge-soak` or
   `stage/100-merge-queue`. A PR with no stage, still in review (050, 060),
@@ -3278,6 +3317,17 @@ A PR is labelled only when all of these hold:
   this list, so a green trusted PR no longer waits for a person's label round
   while it sits in review
   ([#24363](https://github.com/hivecommons/hive/issues/24363));
+- the hive's own state for the head is ready through the one rule the
+  Activity Monitor row reads (`askpolicy.MergeReady`, the rule behind the
+  row's "In the merge queue: it is ready"), asked under the same configured
+  settings the row's rule runs (`decisions.one_rule`): the pass states the
+  facts it has verified — author trust, review verdict, CI, mergeability, a
+  `Depends-on` hold read from the same blocked-sweep memory the row reads —
+  and asks the same question, so the row's text and the labelling follow one
+  decision ([#28600](https://github.com/hivecommons/hive/issues/28600)). A
+  head whose rule answer asks a person — an author it cannot place, a pull
+  request it waits on — is never labelled, however green it is; a fact the
+  pass cannot read is left unset, which never makes a head ready;
 - the repository's auto-merge is on — where a person merges every PR, the
   labels stay that person's to give;
 - Tide reports a `tide` commit status on the head. A repository that merges
@@ -3824,7 +3874,12 @@ unattended (for example `mrbobbytables`):
 2. Grant them `trusted` (or `merger`) in **Contributors**.
 3. Issues the relay leases to them from then on carry `tier=trusted
    verified=true`, and their green, reviewed, soaked PRs merge through this
-   tier. Every other contributor's PRs keep waiting for a human `/lgtm`.
+   tier. A contributor the lane has not admitted — no tier in
+   `require_tiers`, no claim on the head — keeps waiting for a human
+   `/lgtm`; the [merge-gate self-satisfaction
+   pass](#prow-merge-gate-self-satisfaction-lgtm--approved) never labels an
+   author the lane's own admission refuses
+   ([#28600](https://github.com/hivecommons/hive/issues/28600)).
 
 A claim keeps the tier the contributor held when it was taken, so grant the
 tier before the issue is leased.

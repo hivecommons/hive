@@ -32,10 +32,31 @@ import (
 // diagnostics collector reads Server state (deps.Config, hubProxied, the
 // status snapshot) like every other helper in feedback.go, following that
 // file's Server-method pattern rather than a subpackage move.
+//
+// baselineRootGoFiles was bumped 1,037 → 1,038 and baselineServerMethods
+// 3,251 → 3,252 for contribute_forager_launch.go (#28631, refs #28307): the
+// contributor page's off-by-default Forager launch section renders inside
+// handleContributeLanding's page (contribute_landing.go), so its template
+// pieces, link builder and the one foragerLaunchEnabled reader follow that
+// file's contributor-page-in-the-root pattern rather than a subpackage move.
+// The method count is measured on the tree after merging v6 (which carried
+// #28612's bump) into this branch: both bumps land together here.
+//
+// baselineServerMethods was bumped 3,252 → 3,255 for the Flow panel (#28692):
+// flowControl, which reads the merged ledger, the flow history and the audit
+// log beside stageTrackerFlow; its settings route handleFlowBalanceSettingsPut;
+// and flowLastCadenceChange, which reads the same audit log through Server
+// state to date the cool-down across a restart. The rules themselves are in
+// pkg/autobalance.
+//
+// baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
+// (#28867): the store-nothing half of the feedback report reuses the form's
+// builders and the diagnostics collector in feedback.go, so it follows that
+// file's Server-method pattern rather than a subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3251
-	baselineRootGoFiles   = 1037
+	baselineServerMethods = 3256
+	baselineRootGoFiles   = 1038
 )
 
 // packageShape is what the walker measures for one package directory.

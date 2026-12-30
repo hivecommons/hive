@@ -32,9 +32,11 @@ type repoItemDecisionMock struct {
 	comments    []string
 	edits       []map[string]any
 	// prForeign makes PR #8 look like a human opened it; prLabels are the
-	// labels pulls/8 reports.
-	prForeign bool
-	prLabels  []string
+	// labels pulls/8 reports. prIssueLabels are the labels the issues API
+	// reports for PR #8/#9 (a model reply on a PR reads them).
+	prForeign     bool
+	prLabels      []string
+	prIssueLabels []string
 	// prAuthor, when set, is PR #8's author login (a Bot); prHeadRef is
 	// its head ref. Together they make a dependency bot's branch.
 	prAuthor  string
@@ -161,7 +163,14 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 			if strings.HasSuffix(path, "/issues/9") {
 				n = 9
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"number": n, "state": "open", "labels": []any{}, "pull_request": map[string]any{"url": "x"}, "user": map[string]any{"login": "hive[bot]", "type": "Bot"}})
+			// prIssueLabels are the labels the issues API reports for the PR
+			// (what a model reply on a PR resolves its state from); empty is
+			// the label-free PR every other test expects.
+			prLabels := make([]map[string]string, 0, len(m.prIssueLabels))
+			for _, label := range m.prIssueLabels {
+				prLabels = append(prLabels, map[string]string{"name": label})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": n, "state": "open", "labels": prLabels, "pull_request": map[string]any{"url": "x"}, "user": map[string]any{"login": "hive[bot]", "type": "Bot"}})
 		case r.Method == http.MethodGet && strings.HasSuffix(path, "/issues/42"):
 			state := "open"
 			if m.fixedIssueClosedBy > 0 {
