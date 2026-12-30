@@ -246,7 +246,7 @@ func profileCompatible(have, want interface{}) bool {
 		if err != nil {
 			return false
 		}
-		wb, err := json.Marshal(w)
+		wb, err := json.Marshal(want)
 		if err != nil {
 			return false
 		}
