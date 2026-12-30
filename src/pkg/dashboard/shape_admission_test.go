@@ -74,10 +74,19 @@ import (
 // following that file's Server-method pattern rather than a subpackage move.
 // b3d9cf965b added the file without the bump; measured on the tree of that
 // commit, the walker counts 3,289 methods and 1,041 root files.
+//
+// baselineRootGoFiles was bumped 1,041 → 1,042 merging v6, which carried
+// conn_timing.go (#28863, refs #28839): the connection-level clock behind
+// the request log's queue_ms/accept_ms is plumbing for the root middleware
+// chains that read it (observeRequests in request_log.go, withServerTiming
+// and the Start() hooks in server.go), holds no Server state and exports
+// nothing to a handler, so it follows request_log.go's root middleware
+// pattern rather than a subpackage move. conn_timing.go adds no Server
+// methods, so baselineServerMethods stays at this branch's 3,289.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3289
-	baselineRootGoFiles   = 1041
+	baselineRootGoFiles   = 1042
 )
 
 // packageShape is what the walker measures for one package directory.

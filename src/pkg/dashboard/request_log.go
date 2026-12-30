@@ -111,12 +111,23 @@ func (s *Server) markAuthenticated(next http.Handler) http.Handler {
 // parents to it through the derived context. When the span was sampled, the
 // record carries its trace_id and span_id so the request log and the trace
 // timeline can be joined during incident triage (hivecommons/hive#26076).
+//
+// The record also carries the pre-handler wait (hivecommons/hive#28839):
+// queue_ms since the connection read the request, and accept_ms since the
+// connection was accepted (first request on a connection only) — the part of
+// a slow spell duration_ms cannot see because its clock starts here. A
+// request that came through the dashboard auth proxy also carries that
+// proxy's request id, so the two request logs join per request.
 func (s *Server) observeRequests(next http.Handler) http.Handler {
 	logger := s.requestLog
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		// Read before serving: a handler may change the request's URL.
 		method, route := r.Method, dashboardRoute(s.mux, r)
+		// The pre-handler wait is over the moment this line runs; read the
+		// connection's clock now, before anything else adds to duration_ms.
+		queue, accept, hasAccept, timed := connQueueWait(r.Context(), start)
+		requestID := boundedProxyRequestID(r)
 		ctx, span := tracing.StartServerSpan(r.Context(), "dashboard.request",
 			append(tracing.HTTPRequestAttributes(method, r.URL.Path),
 				attribute.String(tracing.AttrHTTPRoute, route))...)
@@ -156,6 +167,18 @@ func (s *Server) observeRequests(next http.Handler) http.Handler {
 			slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
 			slog.String("auth", authOutcome(public, state.admitted, presented)),
 		}
+		if timed {
+			attrs = append(attrs, slog.Float64("queue_ms", float64(queue.Microseconds())/1000))
+			// Only a connection's first request carries accept_ms: on a
+			// reused keep-alive connection the accept time predates this
+			// request by however long the client kept it open.
+			if hasAccept {
+				attrs = append(attrs, slog.Float64("accept_ms", float64(accept.Microseconds())/1000))
+			}
+		}
+		if requestID != "" {
+			attrs = append(attrs, slog.String("request_id", requestID))
+		}
 		// Only a sampled span is exported, so only then do the IDs identify
 		// anything to join on; unsampled and disabled requests log with no
 		// empty fields.
@@ -167,6 +190,26 @@ func (s *Server) observeRequests(next http.Handler) http.Handler {
 		}
 		logger.LogAttrs(context.Background(), requestLogLevel(status), "request", attrs...)
 	})
+}
+
+// boundedProxyRequestID returns the dashboard auth proxy's request id when
+// the request carries one, so the hive's request record and the proxy's
+// record of the same request join (hivecommons/hive#28839). The id is only a
+// join key: it grants nothing, and a client that reaches the API port
+// directly can forge it, so it is bounded to the proxy's 16-hex-character
+// shape (and never logged when it is not) to keep a forged value from
+// padding the log.
+func boundedProxyRequestID(r *http.Request) string {
+	id := r.Header.Get("X-Hive-Request-Id")
+	if len(id) != 16 {
+		return ""
+	}
+	for _, c := range id {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return ""
+		}
+	}
+	return id
 }
 
 func authOutcome(public, admitted, presented bool) string {

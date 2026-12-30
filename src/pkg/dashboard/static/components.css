@@ -786,6 +786,80 @@ a.nav-chip:active,
 }
 
 /* ===== utilities ===== */
+/* ===== dialogs =====
+ * One type recipe for every dialog and Settings tab, whichever panel class
+ * draws it. A dialog uses .config-title or .hive-dialog-title for its title
+ * and .config-close for its close control, and sets no font size of its own.
+ */
+:is(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal, .gh-setup-modal, .skin-coach-panel) {
+  font-family: var(--font-ui);
+  font-size: var(--fs-base);
+}
+:is(.config-title, .hive-dialog-title),
+:is(.gh-auth-modal, .gh-setup-modal) > h3 {
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  letter-spacing: normal;
+  line-height: var(--lh-tight);
+  text-transform: none;
+}
+/* Two classes, so a panel's own h2 margin cannot push the title off centre. */
+.config-title,
+.config-header .config-title { margin: 0; }
+.config-close {
+  background: none;
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+  flex: 0 0 auto;
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xl);
+  line-height: 1;
+  padding: var(--sp-2) var(--sp-4);
+}
+.config-close:hover { background: var(--line-strong); color: var(--text); }
+.config-close:focus-visible { outline: var(--sp-1) solid var(--accent); outline-offset: var(--line-width); }
+/* Two headings keep a look of their own on purpose: the red 🗑️ Data heading
+ * marks the Experiment Lab's destructive reset section, and the Extensions
+ * sub-section labels read as eyebrow labels, like .section-label. */
+:is(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .skin-coach-panel) h3:not(.hive-dialog-title, .nous-reset-section h3) {
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 700;
+}
+:is(.config-modal, .nous-config-dialog, .acmm-dialog) h4:not(.section-label, .extension-section h4) {
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 700;
+}
+.hive-dialog-body,
+:is(.gh-auth-modal, .gh-setup-modal) p { font-size: var(--fs-base); }
+/* Help under a field reads as help: smaller and quieter than the value. */
+:is(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal) :is(.config-help, .muted-xs, .muted-note) {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+/* Form controls do not inherit the page font on their own. One element of
+ * specificity: enough to beat the page reset, and any class recipe still wins. */
+:where(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal) :is(input, select, textarea, button) { font-family: inherit; }
+:where(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal) :is(select, textarea, input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]))) {
+  background: var(--surface-2);
+  border: var(--line-width) solid var(--line-strong);
+  border-radius: var(--r);
+  color: var(--text);
+  font-size: var(--fs-base);
+  padding: var(--sp-3) var(--sp-4);
+}
+:where(.config-modal, .hive-dialog, .nous-config-dialog) fieldset {
+  border: var(--line-width) solid var(--line-subtle);
+  border-radius: var(--r);
+  margin-bottom: var(--sp-5);
+  padding: var(--sp-4) var(--sp-5);
+}
+
 .fs-2xs { font-size: var(--fs-2xs); }
 .fs-xs { font-size: var(--fs-xs); }
 .fs-sm { font-size: var(--fs-sm); }
