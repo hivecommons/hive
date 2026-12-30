@@ -37,7 +37,7 @@
 
         html += '<div style="border-top:1px solid var(--border);padding-top:var(--sp-5);margin-top:var(--sp-4)">';
         html += '<div style="font-size:var(--fs-base);font-weight:600;color:var(--fg);margin-bottom:var(--sp-4)">Connect Vault</div>';
-        html += '<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-4)">Mount an Obsidian vault or markdown directory into the container (e.g. <code>-v /path/to/vault:/data/vaults/my-vault</code>), then enter the container path below.</div>';
+        html += '<div class="muted-xs mb-4">Mount an Obsidian vault or markdown directory into the container (e.g. <code>-v /path/to/vault:/data/vaults/my-vault</code>), then enter the container path below.</div>';
         html += '<div style="display:grid;grid-template-columns:2fr 1fr;gap:var(--sp-4);margin-bottom:var(--sp-4)">';
         html += '<input id="kb-vault-path" type="text" class="kb-search-box" placeholder="/data/vaults/my-obsidian-vault">';
         html += '<input id="kb-vault-name" type="text" class="kb-search-box" placeholder="Display name">';
