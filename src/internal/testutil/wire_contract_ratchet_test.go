@@ -43,7 +43,11 @@ import (
 // hand-copied contract fails here and must be shared, mirrored, or justified
 // in review by adding it to the list. Stale entries — a literal that is no
 // longer multi-package — fail too, so the baseline cannot outlive the
-// hand-copies it names.
+// hand-copies it names. The one exception is the v7 line, which has no
+// src/crux: Crux is the external github.com/hivecommons/crux module there, so
+// an entry whose other copy is in Crux looks stale. The list is maintained on
+// v6, which has both sides, and v7 takes it unchanged through the forward
+// merge, so v7 only logs those entries.
 //
 // Test files are out of scope: they pin behaviour, not package coupling,
 // and several suites deliberately fake the far side. The scan covers both
@@ -266,7 +270,9 @@ func TestWireContractRatchet(t *testing.T) {
 			"  \"mirrors <pkg>\" comment on every occurrence, or justify the hand-copy in\n" +
 			"  internal/testutil/wire_contract_allowlist.txt.\n")
 	}
-	if len(scan.staleAllowlist) > 0 {
+	if _, err := os.Stat(filepath.Join(wireContractRoot, "crux")); os.IsNotExist(err) {
+		t.Logf("no src/crux on this line; allowlist entries not checked for staleness: %v", scan.staleAllowlist)
+	} else if len(scan.staleAllowlist) > 0 {
 		fmt.Fprintf(&b, "internal/testutil/wire_contract_allowlist.txt contains entries that are no longer\n"+
 			"multi-package; remove them so the ratchet tightens:\n")
 		for _, literal := range scan.staleAllowlist {
