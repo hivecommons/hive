@@ -2497,7 +2497,7 @@ func labelApprovalPolicyResolver(cfg *config.Config) func(repo string) (github.L
 }
 
 var (
-	ciFailingPath      = "/var/run/hive-metrics/ci-failing.json"
+	ciFailingPath      = scheduler.CIFailingPath
 	intentVerdictsPath = "/var/run/hive-metrics/intent-verdicts.json"
 )
 
