@@ -136,6 +136,12 @@ github.com/hivecommons/hive/pkg/feedbackbundle
 github.com/hivecommons/hive/pkg/filelock
 github.com/hivecommons/hive/pkg/fixqueue
 github.com/hivecommons/hive/pkg/fleetreport
+# forge: the workflow lineage warnings (hivecommons/hive#28760) judge a
+# model's lineage assumptions through the adapters' own fact table
+# (forge.ReportsFact) and name the ingest forge kind, so adding a forge
+# capability cannot drift from what the dashboard warns about; no existing
+# seam reaches the adapters' fact table.
+github.com/hivecommons/hive/pkg/forge
 github.com/hivecommons/hive/pkg/forgestate
 github.com/hivecommons/hive/pkg/gfi
 github.com/hivecommons/hive/pkg/github

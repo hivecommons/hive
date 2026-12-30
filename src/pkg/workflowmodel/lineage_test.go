@@ -6,11 +6,10 @@ import (
 	"testing"
 )
 
-// lineageModel is a compiling model carrying a lineage block, for the
-// reader and compile-equivalence tests (hivecommons/hive#28760).
-func lineageModel() *Model {
-	m := HiveDefault(testScope())
-	m.Metadata.Lineage = &Lineage{
+// testLineage is the lineage block the reader and compile-equivalence
+// tests attach to a model (hivecommons/hive#28760).
+func testLineage() *Lineage {
+	return &Lineage{
 		Forge:      LineageForge{Kind: "github", Host: "github.com"},
 		Repository: "example/repo",
 		Commit:     "0123abc",
@@ -27,6 +26,13 @@ func lineageModel() *Model {
 			Elsewhere: "List the people of the role in the workflow",
 		}},
 	}
+}
+
+// lineageModel is a model carrying a lineage block, for the JSON
+// round-trip test (hivecommons/hive#28760).
+func lineageModel() *Model {
+	m := HiveDefault(testScope())
+	m.Metadata.Lineage = testLineage()
 	return m
 }
 
@@ -64,27 +70,32 @@ func TestLineageAbsentLeavesJSONUnchanged(t *testing.T) {
 
 // TestLineageChangesNoVerdict pins the acceptance that a bundle with and
 // without the block compiles to the same profile and so gives the same
-// transcripts (#28760): the compiler runs on spec alone.
+// transcripts (#28760): the compiler runs on spec alone. The base is the
+// techdocs fixture, a model that compiles; a bare HiveDefault carries no
+// version, columns or derivation mode and never reaches the comparison.
 func TestLineageChangesNoVerdict(t *testing.T) {
-	with := lineageModel()
-	without := HiveDefault(testScope())
+	with := techdocs(t)
+	with.Metadata.Lineage = testLineage()
+	without := techdocs(t)
 	if with.Hash() != without.Hash() {
 		t.Fatal("lineage must not change the spec hash")
 	}
-	pWith, diags, err := Compile(with)
+	pWith, dWith, err := Compile(with)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pWithout, _, err := Compile(without)
+	pWithout, dWithout, err := Compile(without)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(diags) != 0 {
-		t.Fatalf("lineage must not add diagnostics: %v", diags)
 	}
 	a, _ := json.Marshal(pWith)
 	b, _ := json.Marshal(pWithout)
 	if string(a) != string(b) {
 		t.Fatal("a model with and without a lineage block must compile to the same profile")
+	}
+	da, _ := json.Marshal(dWith)
+	db, _ := json.Marshal(dWithout)
+	if string(da) != string(db) {
+		t.Fatalf("lineage must not add diagnostics: %s", da)
 	}
 }

@@ -182,8 +182,12 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// the GitHub config save handler and the Evidence panel read instead of
 	// private copies of the paths, so moving either file cannot leave the
 	// dashboard writing or reading where the writer no longer does
-	// (hivecommons/hive#28450).
-	const maxDashboardInternalImports = 108
+	// (hivecommons/hive#28450), plus pkg/forge, whose adapter fact table
+	// (forge.ReportsFact) the workflow lineage warnings consult so a
+	// model's assumptions are judged by the adapter that owns them rather
+	// than a list of forge names in the dashboard
+	// (hivecommons/hive#28760).
+	const maxDashboardInternalImports = 109
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
