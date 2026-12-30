@@ -56,6 +56,10 @@ const (
 	// FeatureHivesRelayBackend means `hives relay edit --backend`.
 	FeatureHivesRelayBackend = "hives.relay_backend"
 
+	// FeatureHivesSetAITool means `hives set --backend|--model|--effort|--clear-ai-tool`
+	// changes or clears the AI tool saved on a hive's own profile (#28625).
+	FeatureHivesSetAITool = "hives.set_ai_tool"
+
 	// FeatureRelayBudgetDeclaration means `hives relay edit --budget-kind
 	// --monthly-cap` stores a relay's budget, a local or pay_per_use relay is
 	// not held by quota_unmeasurable, a reached cap holds new tasks as
@@ -199,7 +203,7 @@ func Features() []string {
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable, FeatureRelayStart,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost, FeatureHivesStats, FeatureHivesLeaderboardOptOut, FeatureHivesWaiting,
-		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake, FeatureRelayStatusTasks, FeatureRelayTaskControl, FeatureRelayBudgetDeclaration, FeatureRelayTaskPark, FeatureHivesModelServer,
+		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake, FeatureRelayStatusTasks, FeatureRelayTaskControl, FeatureRelayBudgetDeclaration, FeatureRelayTaskPark, FeatureHivesModelServer, FeatureHivesSetAITool,
 		FeatureHivesListModel, FeatureRelayStatusImagePull, FeatureRelayCopies, FeatureRelayStatusQuotaCause,
 	}
 	sort.Strings(features)
