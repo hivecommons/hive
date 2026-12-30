@@ -110,6 +110,7 @@ at the matching section below.
 | `HiveNotificationAuthRejected` | `hive_notification_auth_rejected == 1` for 5m | warning |
 | `HiveSSEEventsDropped` | `increase(hive_sse_events_dropped_total[30m]) > 0` | warning |
 | `HiveSSEStreamWriteErrors` | `increase(hive_sse_streams_ended_total{reason="write_error"}[30m]) > 0` | warning |
+| `HiveNotificationDeliveryFailures` | `increase(hive_notification_delivery_total{outcome=~"dropped\|queue_full"}[30m]) > 0` | warning |
 | `HiveBackupJobFailed` | a `hive-hub-backup-*` Job failed in the last hour | warning |
 | `HiveBackupStale` | `hive-hub-backup` last succeeded more than 26h ago | critical |
 | `HiveSurgeryWatchdogJobFailed` | a `hive-surgery-watchdog-*` Job failed in the last hour | critical |
@@ -203,6 +204,20 @@ pod (proxy timeouts, load balancer idle limits); long durations followed by a
 burst suggest clients suspending (laptops sleeping, tabs backgrounded). The
 counter is process-local and resets on restart; the alert reads `increase()`
 over 30 minutes, so a restart alone does not fire it.
+
+### HiveNotificationDeliveryFailures
+
+Chat or notification messages were dropped for a reason other than an auth
+rejection (`HiveNotificationAuthRejected` covers that). The `outcome` label is
+`dropped` (the message exhausted its send retries or the transport refused it)
+or `queue_full` (the send queue was full at enqueue). Check the hive logs for the
+send warnings and the `notification_delivery` check on `/api/health/deep`, which
+also names the failing backend (see
+[notifications.md](../../../../docs/notifications.md#delivery-health)). The
+counter is process-local and resets on restart; the alert reads `increase()` over
+30 minutes, so a restart alone does not fire it. Route it to a receiver that does
+not depend on the failing chat channel. `poll_failed` is not alerted: it is
+visible only through the deep-health streak warning.
 
 ### HiveBackupJobFailed
 
