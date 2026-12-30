@@ -1,6 +1,9 @@
 package autobalance
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // The one sentence at the top of the Flow panel (hivecommons/hive#28692). A
 // person who reads nothing else must know from it whether to do anything, so
@@ -11,6 +14,7 @@ import "fmt"
 // What the sentence is about, in the order they are looked at.
 const (
 	FlowSayBase      = "base"       // the base branch fails its checks
+	FlowSayBudget    = "budget"     // the forge request budget is used up
 	FlowSaySettling  = "settling"   // a restart, or the board is still being read
 	FlowSayUncounted = "uncounted"  // the one rule is off, so what is in work is not counted
 	FlowSayPerson    = "person"     // too much waits for a person
@@ -55,6 +59,8 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	switch {
 	case r.BaseRed:
 		return FlowSentence{About: FlowSayBase, Line: "The base branch is failing its checks, so nothing can merge until that is fixed."}
+	case r.Budget.UsedUp(r.Now):
+		return FlowSentence{About: FlowSayBudget, Line: flowBudgetLine(r.Budget, r.Now)}
 	case !r.StartedAt.IsZero() && r.Now.Before(r.StartedAt.Add(FlowRestartHold)):
 		return FlowSentence{About: FlowSaySettling, Line: "The hive restarted a short while ago. The numbers settle within 20 minutes."}
 	case r.Restoring || r.Stale:
@@ -83,6 +89,18 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 		return FlowSentence{About: FlowSayOnTarget, Line: "On target. " + flowCount(s.Person, "item waits", "items wait") + " for you."}
 	}
 	return FlowSentence{About: FlowSayOnTarget, Line: "On target. Nothing needs you."}
+}
+
+// flowBudgetLine is the sentence about a used-up forge request budget
+// (hivecommons/hive#28747). The clock is UTC and says so, as the repo's other
+// copy about a forge reset does, so it is not read as the reader's own;
+// without a known reset the sentence stops at the problem.
+func flowBudgetLine(b *FlowBudget, now time.Time) string {
+	line := "The hive has used up its requests to the forge."
+	if b != nil && b.ResetAt != nil && now.Before(*b.ResetAt) {
+		line += " It goes on at " + b.ResetAt.UTC().Format("15:04Z") + "."
+	}
+	return line
 }
 
 // flowNext ends the sentence about the work in progress: the suggestion, or why there is
@@ -131,6 +149,11 @@ func flowSource(about string, r FlowReadings, t FlowTargets) string {
 	switch about {
 	case FlowSayBase:
 		return "A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last."
+	case FlowSayBudget:
+		if r.Budget != nil && r.Budget.Limit > 0 {
+			return fmt.Sprintf("%d of %d requests left in this window, from the forge's own answer.", r.Budget.Remaining, r.Budget.Limit)
+		}
+		return "The requests left in this window, from the forge's own answer."
 	case FlowSaySettling:
 		if r.Restoring || r.Stale {
 			return "The last scan of the repositories is not complete, from the hive's own scan."

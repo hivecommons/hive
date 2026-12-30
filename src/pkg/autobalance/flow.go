@@ -74,6 +74,36 @@ type FlowStages struct {
 	Checking int `json:"checking"`
 }
 
+// FlowBudget is the forge request budget: what is left of the requests the
+// hive may make to its forge until the window starts over
+// (hivecommons/hive#28747). It is nil when the forge reports none, and then
+// nothing about it shows. Any forge can feed it; the GitHub reader does
+// today, and an adapter on another forge that reports one feeds the same
+// line.
+type FlowBudget struct {
+	Remaining int `json:"remaining"` // requests left in the window, when the forge counts them
+	Limit     int `json:"limit"`     // the most in one window, when the forge says
+	// ResetAt is when the window starts over; nil when the forge does not
+	// say, like the payload's other optional times.
+	ResetAt *time.Time `json:"reset_at,omitempty"`
+	// Critical is set when the reader's own mode for the budget is critical.
+	Critical bool `json:"critical,omitempty"`
+}
+
+// UsedUp reports whether the budget is spent: the reader's mode is critical,
+// or nothing is left. A reset time already passed reads as available again,
+// as the reader itself reads it: the window has started over, and the next
+// request brings a fresh number.
+func (b *FlowBudget) UsedUp(now time.Time) bool {
+	if b == nil {
+		return false
+	}
+	if b.ResetAt != nil && !now.Before(*b.ResetAt) {
+		return false
+	}
+	return b.Critical || b.Remaining <= 0
+}
+
 // The reasons the panel counts work as not moving
 // (hivecommons/hive#28745), in the order a row is asked about them: a row
 // counts once, under the first that fits. They key NotMoving.Refs.
@@ -129,6 +159,7 @@ type FlowReadings struct {
 	Stale     bool      // the repository scan is not complete or current
 	Drain     bool      // Drain mode holds the producers
 	BaseRed   bool      // every open failure on some pull request is the base branch's own
+	Budget    *FlowBudget
 	// NoHealth is true when the board carries no health line, so InWork was
 	// not counted: the one rule is off and the summary that counts the rows
 	// in work never ran (decisions.one_rule.mode=off). The 0 in InWork is a
@@ -200,8 +231,9 @@ type FlowAdvice struct {
 // AdviseFlow is the whole rule table, in the order it is read:
 //
 //	restart, stale readings, Drain mode,
-//	base branch red, no count of the work in progress
-//	(the one rule is off), change inside the cool-down -> hold
+//	base branch red, forge request budget used up,
+//	no count of the work in progress (the one rule is off),
+//	change inside the cool-down                -> hold
 //	too much in work, or too much waiting on a person,
 //	and producers opened it                    -> one step slower
 //	little in work, nothing ready, pipe drained,
@@ -267,6 +299,16 @@ func flowHeld(r FlowReadings) (FlowAdvice, bool) {
 		return hold("Drain mode is on, so the producers are paused.", time.Time{})
 	case r.BaseRed:
 		return hold("The base branch is failing its own checks. Fix that first: nothing can merge until it passes.", time.Time{})
+	case r.Budget.UsedUp(r.Now):
+		// The forge stops answering, so the readings stop being current and
+		// merges stall; the advice holds until the window resets
+		// (hivecommons/hive#28747), with no known end when the forge does
+		// not say when that is.
+		var reset time.Time
+		if r.Budget.ResetAt != nil {
+			reset = *r.Budget.ResetAt
+		}
+		return hold("The hive has used up its requests to the forge, so nothing is changed until it resets.", reset)
 	case r.NoHealth:
 		return hold("The one rule is off, so the work in progress is not counted.", time.Time{})
 	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(FlowCooldown)):

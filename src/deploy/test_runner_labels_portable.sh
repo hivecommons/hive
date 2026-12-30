@@ -184,6 +184,32 @@ else
   printf '%s' "$missing" | sed 's/^/          /'
 fi
 
+# ── A heavy workflow sends every job through the pool split ───────────────
+#
+# A job added later with the plain expression silently ignores
+# HIVE_RUNNER_OKE_SHARE and waits on the primary pool while the second one is
+# idle. The arm64 lane (HIVE_ARM64_RUNNER) is exempt, see apply-routing.py.
+SPLIT_WORKFLOWS=(v2-tests.yml v2-ci.yml docker.yml go-security-analysis.yml
+  coverage-hourly.yml dashboard-mobile-shots.yml)
+unsplit=""
+for name in "${SPLIT_WORKFLOWS[@]}"; do
+  f="$WORKFLOWS/$name"
+  if ! grep -q 'runs-on:.*HIVE_RUNNER_OKE_SHARE' "$f" 2>/dev/null; then
+    unsplit+="$name: no job uses the split"$'\n'
+    continue
+  fi
+  while IFS= read -r line; do
+    unsplit+="$name:$line"$'\n'
+  done < <(grep -n 'runs-on:.*HIVE_RUNNER_LABELS' "$f" | grep -vE 'HIVE_RUNNER_OKE_SHARE|HIVE_ARM64_RUNNER' | cut -c1-120)
+done
+if [ -z "$unsplit" ]; then
+  ok "every fleet job of the heavy workflows honours HIVE_RUNNER_OKE_SHARE"
+else
+  bad "a heavy workflow has a fleet job outside the pool split" \
+      "run python3 src/deploy/ci-runners/oke/apply-routing.py on the workflow:"
+  printf '%s' "$unsplit" | sed 's/^/          /'
+fi
+
 echo
 echo "=== $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]

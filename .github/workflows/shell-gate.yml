@@ -27,14 +27,20 @@ name: Shell Gate
 #     src/scripts/test-scripts-suites-wired.sh, #26015).
 #   - hack/ joined both in #28216. The CI load harness there opens real PRs,
 #     so it also gets a syntax check before an operator runs it.
+#   - bin/test_bin_readme_index.sh fails when a non-test script directly
+#     under bin/ has no first-column row in bin/README.md (#28893) — the
+#     script-by-script index CONTRIBUTING.md points contributors at, which
+#     had drifted four times (#5972, #5253, #8213, #28893) because nothing
+#     fails when a shipped script simply never gets a row.
 #
 # Trigger on either language in the guarded trees, root shell scripts,
-# the ratchet baseline and this workflow. Trigger paths are excluded from
-# the inventory guard's reference corpus.
+# the ratchet baseline, the bin/ index and this workflow. Trigger paths are
+# excluded from the inventory guard's reference corpus.
 on:
   push:
     paths:
       - 'bin/**/*.sh'
+      - 'bin/README.md'
       - 'dashboard/**/*.sh'
       - 'scripts/**/*.sh'
       - 'src/scripts/**/*.sh'
@@ -51,6 +57,7 @@ on:
   pull_request:
     paths:
       - 'bin/**/*.sh'
+      - 'bin/README.md'
       - 'dashboard/**/*.sh'
       - 'scripts/**/*.sh'
       - 'src/scripts/**/*.sh'
@@ -104,3 +111,12 @@ jobs:
       - name: Inventory guard fixtures for script discovery and wiring (#26040, #27919)
         working-directory: .
         run: bash bin/test_shell_scripts_wired_fixture.sh
+
+      # The index guard (#28893): bin/README.md is the script-by-script index
+      # CONTRIBUTING.md points contributors at, and it drifted four times
+      # (#5972, #5253, #8213, #28893) because nothing fails when a shipped
+      # script simply never gets a row. A first-column row is required, not a
+      # mention in prose, so the index stays scannable.
+      - name: Every non-test bin/ script has a row in the bin/ index (#28893)
+        working-directory: .
+        run: bash bin/test_bin_readme_index.sh
