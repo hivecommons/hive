@@ -15,19 +15,19 @@ const advisorSmallNBeads = 30
 
 const advisorSmallNCaveat = "Small sample: fewer than 30 closed beads in the deliver or holdout arm, so the means below are not evidence yet."
 
-// advisorStarvedAfter is how long a decision window in which the endpoint
-// answered 429 to every model call, and nothing was delivered, must run
-// before the summary reports the deliver arm as starved
+// advisorStarvedAfter is how long a decision window that holds a
+// rate-limited call, no completion and nothing delivered must run before
+// the summary reports the deliver arm as starved
 // (hivecommons/hive#28619): a throttled hour must not read as starvation,
 // but days of 429s with zero completions must not stay silent either.
 const advisorStarvedAfter = 24 * time.Hour
 
 // advisorDeliverStarved reports whether the deliver arm cannot fill because
-// the model endpoint has been refusing every call: decisions in the window
-// ended rate-limited, none of them returned a completion or delivered
-// anything, and the first 429 is at least advisorStarvedAfter old. The
-// returned timestamp is that first rate-limited decision, empty when not
-// starved.
+// no decision in the window returned a completion or delivered anything
+// while the endpoint has been answering 429: the window holds at least one
+// rate-limited decision, and the first 429 is at least advisorStarvedAfter
+// old. The returned timestamp is that first rate-limited decision, empty
+// when not starved.
 func advisorDeliverStarved(sum retro.AdvisorDecisionSummary, now time.Time) (bool, string) {
 	if sum.ByVerdict[retro.AdvisorVerdictRateLimited] == 0 || sum.TokenSamples > 0 {
 		return false, ""
@@ -93,9 +93,9 @@ func toAdvisorArmJSON(a retro.ArmSummary) advisorArmJSON {
 // bead (the attribution has no window). coverage says how many closed beads
 // had no ref or no matching decision, so an empty arms list is distinguishable
 // from no closed beads (hivecommons/hive#19577). deliver_starved flags a model
-// endpoint that has answered 429 to every call for over a day with nothing
-// delivered, so a deliver arm that cannot fill reads as a problem instead of
-// silence (hivecommons/hive#28619).
+// endpoint that has been answering 429 for over a day with no completion and
+// nothing delivered, so a deliver arm that cannot fill reads as a problem
+// instead of silence (hivecommons/hive#28619).
 func (s *Server) handleKnowledgeAdvisorSummary(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if role := r.Header.Get("X-Hive-Role"); role != "" && !config.RoleAtLeast(role, config.RoleRead) {
@@ -242,10 +242,11 @@ func (s *Server) handleKnowledgeAdvisorSummary(w http.ResponseWriter, r *http.Re
 		},
 		"small_n":       smallN,
 		"small_n_beads": advisorSmallNBeads,
-		// deliver_starved: the model endpoint has answered 429 to every call
-		// for at least 24 hours and nothing was delivered, so the deliver arm
-		// cannot fill and the comparison cannot reach a verdict; starved_since
-		// is the first rate-limited decision in the window (#28619).
+		// deliver_starved: the model endpoint has been answering 429 for at
+		// least 24 hours, no decision returned a completion and nothing was
+		// delivered, so the deliver arm cannot fill and the comparison cannot
+		// reach a verdict; starved_since is the first rate-limited decision
+		// in the window (#28619).
 		"deliver_starved": starved,
 		"starved_since":   nilIfEmpty(starvedSince),
 		"caveat":          "",

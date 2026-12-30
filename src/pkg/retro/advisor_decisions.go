@@ -36,7 +36,7 @@ const (
 	advisorDecisionsMaxAgeDays = 90
 
 	// advisorDecisionsRingCap is how many records are held in memory for the
-	// lane's reads: about two months at the fleet-day ceiling.
+	// lane's reads: about two weeks at the busy-hive rate above.
 	advisorDecisionsRingCap = 20000
 )
 
@@ -130,7 +130,9 @@ func (s *AdvisorDecisionStore) loadFromDisk(path string) {
 	}
 	s.loadFile(path)
 	if len(s.ring) > advisorDecisionsRingCap {
-		s.ring = s.ring[len(s.ring)-advisorDecisionsRingCap:]
+		// Copy, as Record's trim does, so the dropped records' backing array
+		// is not kept alive by the re-slice.
+		s.ring = append(s.ring[:0:0], s.ring[len(s.ring)-advisorDecisionsRingCap:]...)
 	}
 }
 
@@ -172,16 +174,18 @@ func readAdvisorDecisionFile(path string) ([]byte, error) {
 	return io.ReadAll(zr)
 }
 
-// advisorDecisionBackupStamp is lumberjack's rotation timestamp layout, in
-// local time: the suffix between the active file's base name and its
-// extension in a backup's name.
+// advisorDecisionBackupStamp is lumberjack's rotation timestamp layout: the
+// suffix between the active file's base name and its extension in a backup's
+// name. The store's logger leaves LocalTime unset, so lumberjack stamps UTC.
 const advisorDecisionBackupStamp = "2006-01-02T15-04-05.000"
 
 // advisorDecisionBackups lists the rotated backups of the active file at
 // path, oldest first, as lumberjack names them: the base name, a rotation
 // timestamp, the original extension and, once the async compression ran, a
 // .gz suffix. A name whose timestamp does not parse is not a backup and is
-// left alone.
+// left alone. A backup present both plain and gzipped — lumberjack's
+// async-compression window — is listed once, as its plain copy: the gzipped
+// file may still be incomplete.
 func advisorDecisionBackups(path string) []string {
 	base := filepath.Base(path)
 	ext := filepath.Ext(base)
@@ -193,6 +197,12 @@ func advisorDecisionBackups(path string) []string {
 	if err != nil {
 		return nil
 	}
+	plain := map[string]bool{}
+	for _, m := range matches {
+		if !strings.HasSuffix(m, ".gz") {
+			plain[m] = true
+		}
+	}
 	prefix := stem + "-"
 	type backup struct {
 		stamp time.Time
@@ -200,11 +210,15 @@ func advisorDecisionBackups(path string) []string {
 	}
 	var out []backup
 	for _, m := range matches {
+		if strings.HasSuffix(m, ".gz") && plain[strings.TrimSuffix(m, ".gz")] {
+			// Both shapes of the same backup exist: read the plain copy only.
+			continue
+		}
 		name := strings.TrimSuffix(filepath.Base(m), ".gz")
 		if !strings.HasPrefix(name, prefix) {
 			continue
 		}
-		stamp, err := time.ParseInLocation(advisorDecisionBackupStamp, strings.TrimSuffix(strings.TrimPrefix(name, prefix), ext), time.Local)
+		stamp, err := time.ParseInLocation(advisorDecisionBackupStamp, strings.TrimSuffix(strings.TrimPrefix(name, prefix), ext), time.UTC)
 		if err != nil {
 			continue
 		}

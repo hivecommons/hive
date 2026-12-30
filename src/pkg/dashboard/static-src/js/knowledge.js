@@ -1403,10 +1403,10 @@
         + escapeHtml(String(st.max_calls_per_agent_hour == null ? '–' : st.max_calls_per_agent_hour)) + '/agent/hour'
         + (st.enabled ? '' : ' · advisor is turned off') + '</div>';
       if (st.problem) html += '<div class="kb-notice">Advisor misconfigured: ' + escapeHtml(String(st.problem)) + '</div>';
-      // A deliver arm the endpoint has been starving (#28619): every call 429,
-      // no completion, nothing delivered, so the comparison cannot reach a
-      // verdict. The endpoint, its quota or its key needs an operator.
-      if (d.deliver_starved) html += '<div class="kb-notice">Deliver arm starved: every model call' + (d.starved_since ? ' since ' + escapeHtml(String(d.starved_since)) : '') + ' ended rate-limited (HTTP 429) with no completion, so no decision can deliver and the comparison cannot reach a verdict. Check the model endpoint, its quota or its key.</div>';
+      // A deliver arm the endpoint has been starving (#28619): calls answer
+      // 429, no completion, nothing delivered, so the comparison cannot reach
+      // a verdict. The endpoint, its quota or its key needs an operator.
+      if (d.deliver_starved) html += '<div class="kb-notice">Deliver arm starved: the model endpoint has been answering 429' + (d.starved_since ? ' since ' + escapeHtml(String(d.starved_since)) : '') + ' with no completion and nothing delivered, so no decision can deliver and the comparison cannot reach a verdict. Check the model endpoint, its quota or its key.</div>';
       html += '<div class="kb-effective-scope">' + escapeHtml(String(w.decisions || 0)) + ' decisions'
         + (w.first_decision ? ' from ' + escapeHtml(w.first_decision) + ' to ' + escapeHtml(w.last_decision || '') : '')
         + (w.rank_mode_start ? ' · rank mode since ' + escapeHtml(w.rank_mode_start) : '') + '</div>';

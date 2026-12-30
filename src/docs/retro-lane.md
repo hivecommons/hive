@@ -95,10 +95,10 @@ returns the same comparison without an exec, and the Knowledge section shows it 
 - `small_n` and `caveat`: true, with a one-line caveat, while either `deliver` or `holdout`
   has fewer than 30 closed beads.
 - `deliver_starved` and `starved_since`: true, with the first rate-limited decision's
-  timestamp, when every model call in the window ended rate-limited (HTTP 429), none
-  returned a completion and nothing was delivered for over 24 hours — a deliver arm that
-  cannot fill reads as a problem on the Advisor card instead of silence
-  (hivecommons/hive#28619).
+  timestamp, when the window's decisions include a rate-limited one (HTTP 429) but none
+  returned a completion and nothing was delivered, and that first 429 is over 24 hours
+  old — a deliver arm that cannot fill reads as a problem on the Advisor card instead of
+  silence (hivecommons/hive#28619).
 
 Only counts and means are returned: never a slug, ref, agent, kick id or any entry content.
 

@@ -122,6 +122,13 @@ func TestAdvisorDecisionStoreLoadsRotatedBackups(t *testing.T) {
 	}
 	writeBackup("knowledge-advisor-decisions-2026-12-10T10-00-00.000.jsonl.gz",
 		`{"ts":"2026-12-10T10:00:00Z","agent":"dev","kick":"dev#1","refs":["o/r#1"],"mode":"rank","arm":"holdout","outcome":"held-out"}`)
+	// A backup caught in lumberjack's async-compression window exists both
+	// plain and gzipped; the plain copy is the complete one, so the store
+	// must read it once, not twice.
+	writeBackup("knowledge-advisor-decisions-2026-12-15T10-00-00.000.jsonl.gz",
+		`{"ts":"2026-12-15T10:00:00Z","agent":"dev","kick":"dev#6","refs":["o/r#3"],"mode":"rank","arm":"holdout","outcome":"held-out"}`)
+	writePlain("knowledge-advisor-decisions-2026-12-15T10-00-00.000.jsonl",
+		`{"ts":"2026-12-15T10:00:00Z","agent":"dev","kick":"dev#6","refs":["o/r#3"],"mode":"rank","arm":"holdout","outcome":"held-out"}`)
 	writePlain("knowledge-advisor-decisions-2026-12-20T10-00-00.000.jsonl",
 		`{"ts":"2026-12-20T10:00:00Z","agent":"dev","kick":"dev#2","refs":["o/r#2"],"mode":"rank","arm":"deliver","outcome":"delivered"}`,
 		`not json at all`)
@@ -144,12 +151,15 @@ func TestAdvisorDecisionStoreLoadsRotatedBackups(t *testing.T) {
 	if got := store.AdvisorDecisions("o/r#2"); len(got) != 2 {
 		t.Fatalf("o/r#2 decisions = %+v, want the plain-backup and the active one", got)
 	}
+	if got := store.AdvisorDecisions("o/r#3"); len(got) != 1 {
+		t.Fatalf("o/r#3 decisions = %+v, want the backup counted once although it exists plain and gzipped", got)
+	}
 	if got := store.AdvisorDecisions("o/r#9"); got != nil {
 		t.Fatalf("o/r#9 decisions = %+v, want none: a name without a rotation stamp is not a backup", got)
 	}
 	sum := store.Summarize(time.Time{})
-	if sum.Total != 4 || sum.FirstDecision != "2026-12-10T10:00:00Z" || sum.LastDecision != "2026-12-30T11:00:00Z" {
-		t.Fatalf("summary = %+v, want 4 decisions spanning the backups and the active file", sum)
+	if sum.Total != 5 || sum.FirstDecision != "2026-12-10T10:00:00Z" || sum.LastDecision != "2026-12-30T11:00:00Z" {
+		t.Fatalf("summary = %+v, want 5 decisions spanning the backups and the active file", sum)
 	}
 }
 
@@ -170,7 +180,9 @@ func TestAdvisorDecisionStoreRingCapSpansBackups(t *testing.T) {
 	for i := 0; i < advisorDecisionsRingCap; i++ {
 		backup.WriteString(record("o/r#1") + "\n")
 	}
-	if err := os.WriteFile(path+"-2026-12-01T00-00-00.000.jsonl", []byte(backup.String()), 0o644); err != nil {
+	// Named as lumberjack names backups, <stem>-<stamp><ext>: the stamp sits
+	// between the stem and the extension, not after the extension.
+	if err := os.WriteFile(filepath.Join(dir, "decisions-2026-12-01T00-00-00.000.jsonl"), []byte(backup.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var active strings.Builder

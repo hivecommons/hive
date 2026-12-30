@@ -52,10 +52,10 @@ test('a starved deliver arm reads as a problem, not silence (#28619)', () => {
     caveat: '',
   });
   const out = h.kbAdvisorCardHTML(starved, '', false);
-  assert.match(out, /Deliver arm starved: every model call since 2026-12-25T17:21:00Z ended rate-limited \(HTTP 429\) with no completion/);
+  assert.match(out, /Deliver arm starved: the model endpoint has been answering 429 since 2026-12-25T17:21:00Z with no completion and nothing delivered/);
   assert.match(out, /Check the model endpoint, its quota or its key\./);
   const noSince = Object.assign({}, payload, { deliver_starved: true, starved_since: null, caveat: '' });
-  assert.match(h.kbAdvisorCardHTML(noSince, '', false), /Deliver arm starved: every model call ended rate-limited/);
+  assert.match(h.kbAdvisorCardHTML(noSince, '', false), /Deliver arm starved: the model endpoint has been answering 429 with no completion/);
   assert.doesNotMatch(h.kbAdvisorCardHTML(payload, '', false), /starved/i);
 });
 
