@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./static/flow-charts.js');
-const { flowChartsFixture, modelsFixture, returnsFixture } = require('./testdata/flow-charts-fixture.cjs');
+const { flowChartsFixture, minutesFixture, modelsFixture, returnsFixture } = require('./testdata/flow-charts-fixture.cjs');
 
 const WIDTH = 1100, NARROW = 400;
 const bands = svg => [...svg.matchAll(/data-flow-node="([^"]+)".*?<rect x="[\d.]+" y="([\d.]+)" width="8" height="([\d.]+)"/g)].map(m => ({ id: m[1], y: Number(m[2]), h: Number(m[3]) }));
@@ -86,4 +86,12 @@ test('the script is fetched by the chart above it: the first page names neither'
 
 test('coverage can count something other than the chart does', () => {
   assert.equal(fc.coverageText(returnsFixture()), '201 of 236 pull requests have their whole path on record, 85%.');
+});
+
+test('a chart from another tool says that the filters do not reach it, and long names are cut in the drawing only', () => {
+  const chart = minutesFixture(), html = fc.cardHtml(chart, { width: WIDTH, through: '', narrow: false }), long = chart.nodes.find(n => n.label.length > 40);
+  assert.match(html, /The filters above do not change this chart\./);
+  assert.doesNotMatch(fc.cardHtml(modelsFixture(), { width: WIDTH, through: '' }), /filters above/);
+  assert.match(html, /a job with a name that is muc\u2026/);
+  assert.ok(fc.detailHtml(chart, long.id, false).includes(long.label));
 });

@@ -62,6 +62,9 @@ type FlowChart struct {
 	From     *time.Time     `json:"from,omitempty"`
 	To       *time.Time     `json:"to,omitempty"`
 	AsOf     *time.Time     `json:"as_of,omitempty"`
+	// Fixed marks a chart with a time and a scope of its own, which the filters
+	// of the section do not change: one that another tool fills.
+	Fixed bool `json:"fixed,omitempty"`
 }
 
 // FlowNode is one band of one column (0 is the leftmost). A column shows its
@@ -266,6 +269,7 @@ type flowChartsCache struct {
 type throughputFlowCaches struct {
 	workFlowCache
 	charts flowChartsCache
+	feeds  flowFeeds
 }
 
 type flowChartsCached struct {
@@ -300,6 +304,7 @@ func (s *Server) handleFlowCharts(w http.ResponseWriter, r *http.Request) {
 		c.From, c.To, c.AsOf = &in.From, &in.To, &in.Now
 		dto.Charts = append(dto.Charts, c)
 	}
+	dto.Charts = append(dto.Charts, s.workFlow.feeds.charts(flowFeedList(cfg, now), now)...)
 	if s.workFlow.charts.byID == nil || len(s.workFlow.charts.byID) >= flowCacheMax {
 		s.workFlow.charts.byID = map[string]flowChartsCached{}
 	}

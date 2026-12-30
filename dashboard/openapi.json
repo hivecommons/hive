@@ -41902,6 +41902,9 @@
                               }
                             }
                           },
+                          "fixed": {
+                            "type": "boolean"
+                          },
                           "headline": {
                             "type": "string"
                           },

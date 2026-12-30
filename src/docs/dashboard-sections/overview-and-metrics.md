@@ -333,6 +333,10 @@ The chart is drawn from records on disk, so it is there right after a restart. T
 - Hive does not keep what it had asked, so a security question and a simple choice cannot be told apart. **Cleared a security alert** counts only alerts that somebody confirmed as safe here.
 - Reviews and comments on GitHub are not counted.
 
+**Where the CI minutes go.** With [Buzzsaw](../buzzsaw-panel.md) enabled, the last card shows the CI minutes of the last 24 hours by workflow and job, and how many went to jobs that were cancelled. Other tools can add charts in the same way, see [Flow chart format](../flow-chart-format.md). The filters above do not change these charts, and each says when its numbers were read.
+
+![Where the CI minutes go, with made-up numbers](../images/throughput/flow-ci-minutes.png)
+
 **What it is good for.** Watch it over a week. If merged stays well below opened, work is piling up in review.
 
 **Example.** In 24 hours, 12 pull requests opened and 9 merged. The median time to merge is 2 hours. Review is keeping up.

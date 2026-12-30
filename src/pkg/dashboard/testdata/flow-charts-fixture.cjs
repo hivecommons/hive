@@ -90,4 +90,18 @@ function peopleFixture() {
   };
 }
 
-module.exports = { flowChartsFixture: () => ({ charts: [modelsFixture(), stageTimeFixture(), returnsFixture(), exitsFixture(), peopleFixture()] }), peopleFixture, exitsFixture, modelsFixture, stageTimeFixture, returnsFixture };
+// As Buzzsaw's GET /v1/measure becomes it (flow_chart_ci.go).
+function minutesFixture() {
+  const jobs = [['Tests', 'go test (example shards)', 2140, 610], ['Tests', 'race', 820, 205], ['Tests', 'node test', 190, 22], ['Images', 'build (linux/amd64)', 960, 340], ['Images', 'build (linux/arm64)', 1310, 0], ['Lint', 'lint', 240, 18], ['Lint', 'a job with a name that is much too long to draw', 60, 0], ['Security', 'code scan', 410, 96]];
+  const names = [...new Set(jobs.map(j => j[0]))], total = jobs.reduce((n, j) => n + j[2] + j[3], 0), lost = jobs.reduce((n, j) => n + j[3], 0);
+  return {
+    id: 'buzzsaw-ci-minutes', fixed: true, title: 'Where the CI minutes go', unit: 'minute', units: 'minutes', columns: ['Workflow', 'Job', 'What came of it'],
+    nodes: [...names.map(n => node(n, 0, n, 'source')), ...jobs.map(j => node(`${j[0]}/${j[1]}`, 1, j[1], 'source')), node('done', 2, 'Ran to the end', 'good'), node('cancelled', 2, 'Cancelled', 'lost')],
+    paths: jobs.flatMap(([w, j, done, cancelled]) => [[done, 'done'], [cancelled, 'cancelled']].filter(p => p[0]).map(([value, end]) => ({ nodes: [`0:${w}`, `1:${w}/${j}`, `2:${end}`], value }))),
+    headline: `${total} CI minutes in 24 hours, of which ${lost} went to jobs that were cancelled, ${Math.round(lost / total * 100)}%.`,
+    caption: 'Runner minutes of CI jobs on the pull requests of example-org/app (branch main) between 28 Dec 2026, 12:00 and 29 Dec 2026, 12:00 (UTC).', source: 'Buzzsaw\'s measurement of the workflow runs on GitHub.', as_of: '2026-12-29T12:00:00Z',
+    notes: ['12 of 940 runs are estimated: Buzzsaw timed each of them as one job, because reading all jobs would have cost too many GitHub requests.'],
+  };
+}
+
+module.exports = { flowChartsFixture: () => ({ charts: [modelsFixture(), stageTimeFixture(), returnsFixture(), exitsFixture(), peopleFixture(), minutesFixture()] }), minutesFixture, peopleFixture, exitsFixture, modelsFixture, stageTimeFixture, returnsFixture };

@@ -23,8 +23,10 @@
   var HEAD_PX = 28;
   var FOOT_PX = 10;
   var EXAMPLE_PATHS = 4;
+  var NAME_CHARS = 30;       // a longer name is cut in the drawing, not in the box above it
 
   function number(v) { return String(r2(v)); }
+  function short(name) { return name.length > NAME_CHARS ? name.slice(0, NAME_CHARS - 1) + '\u2026' : name; }
   function units(chart, n) { return number(n) + ' ' + (n === 1 ? chart.unit : chart.units); }
 
   // Pure: the sizes that follow from the paths. through is the band followed,
@@ -88,7 +90,7 @@
         '<rect class="wtw-hit" x="' + r2(first ? 0 : n.x) + '" y="' + r2(n.mid - Math.max(n.h, ROW_PX) / 2) + '" width="' + r2(first ? SIDE_PX + NODE_PX : Math.min(SIDE_PX, step || SIDE_PX)) + '" height="' + r2(Math.max(n.h, ROW_PX)) + '" fill="transparent"/>' +
         '<rect x="' + r2(n.x) + '" y="' + r2(n.y) + '" width="' + NODE_PX + '" height="' + r2(Math.max(n.h, 1)) + '" fill="' + kit.color(n.node.tone) + '"/>' +
         kit.text(first ? n.x - LABEL_PX : n.x + NODE_PX + LABEL_PX, n.mid + 4, first ? 'end' : 'start', kit.color('text'),
-          first ? esc(n.node.label) + '  <tspan font-weight="600">' + count + '</tspan>' : '<tspan font-weight="600">' + count + '</tspan>  ' + esc(n.node.label)) + '</g>';
+          first ? esc(short(n.node.label)) + '  <tspan font-weight="600">' + count + '</tspan>' : '<tspan font-weight="600">' + count + '</tspan>  ' + esc(short(n.node.label))) + '</g>';
     });
     var full = r2(HEAD_PX + height + FOOT_PX);
     return '<svg class="wtw-svg" width="' + width + '" height="' + full + '" viewBox="0 0 ' + width + ' ' + full + '" role="group" aria-label="' + esc(chart.headline) + '">' + svg + '</svg>';
@@ -137,7 +139,7 @@
   function cardHtml(chart, opts) {
     var m = measure(chart, ''), through = m.size[opts.through] ? opts.through : '', cover = coverageText(chart);
     return '<div class="wtw-head"><h3 class="wtw-title">' + esc(chart.title) + '</h3></div><p class="wtw-summary">' + esc(chart.headline) + '</p>' +
-      '<p class="wtw-caption">' + esc(chart.caption + (cover ? ' ' + cover : '') + ' Source: ' + chart.source + (chart.as_of ? ' As of ' + kit.when(chart.as_of) + '.' : '')) + '</p>' +
+      '<p class="wtw-caption">' + esc(chart.caption + (chart.fixed ? ' The filters above do not change this chart.' : '') + (cover ? ' ' + cover : '') + ' Source: ' + chart.source + (chart.as_of ? ' As of ' + kit.when(chart.as_of) + '.' : '')) + '</p>' +
       ((chart.notes || []).length ? '<ul class="wtw-limits">' + chart.notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>' : '') +
       (m.total ? '<div class="wtw-detail" data-flow-detail>' + detailHtml(chart, through, !!through) + '</div>' + (opts.narrow ? barsHtml(chart, through) : chartSvg(chart, opts.width, through)) +
         '<details class="wtw-data"' + (opts.open ? ' open' : '') + '><summary>Show as a table</summary>' + tableHtml(chart) + '</details>' : '');
