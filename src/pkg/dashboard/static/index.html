@@ -113663,8 +113663,9 @@ function burnAreaChart() {
     // recompiles the model; the imported model is pinned name@version and
     // no binding moves), and lets an owner publish a local model back to
     // the hub. Catalogue tiers: built-in · curated · ingested · unreviewed ·
-    // local-published. Ratings/adoption columns are reserved and render
-    // "—" until the hub fills them.
+    // local-published. The catalogue is deliberately catalogue-only: curation
+    // (the curated tier) is the quality signal; the hub collects no adoption,
+    // rating or benchmark metadata (#28314).
     //
     // Render functions are pure (node-testable in
     // workflows_marketplace_ui_test.go); state lives in _wfMkt.
@@ -113686,12 +113687,6 @@ function burnAreaChart() {
     function wfMktTierBadge(tier) {
       const t = WF_MKT_TIER_LABELS[tier] ? tier : 'local-published';
       return `<span class="wf-prov wf-prov-${esc(t)}" title="${esc(WF_MKT_TIER_TIPS[t] || '')}">${esc(WF_MKT_TIER_LABELS[t])}</span>`;
-    }
-
-    // Reserved read-only cells: "—" until the hub populates the object.
-    function wfMktReservedCell(obj, key, suffix) {
-      if (!obj || typeof obj !== 'object' || obj[key] === undefined || obj[key] === null || obj[key] === '') return '<span class="text-muted">—</span>';
-      return esc(String(obj[key])) + (suffix ? esc(suffix) : '');
     }
 
     // Case-insensitive match on name, description and source; tier filter
@@ -113719,7 +113714,7 @@ function burnAreaChart() {
         if (ta !== tb) return (ta < 0 ? 99 : ta) - (tb < 0 ? 99 : tb);
         return (a.name + '@' + a.version).localeCompare(b.name + '@' + b.version);
       });
-      if (!list.length) return '<tr><td colspan="9" class="text-muted">No catalogue entries match.</td></tr>';
+      if (!list.length) return '<tr><td colspan="7" class="text-muted">No catalogue entries match.</td></tr>';
       return list.map(e => {
         const key = e.name + '@' + e.version;
         const installed = wfMktInstalled(e, workflows);
@@ -113734,8 +113729,6 @@ function burnAreaChart() {
           `<td>${esc(e.source || '')}${e.sourceSHA ? `<div class="mono text-muted wf-mkt-sub" title="${esc(e.sourceSHA)}">${esc(String(e.sourceSHA).slice(0, 12))}</div>` : ''}</td>` +
           `<td class="wf-num">${esc(String(e.states || 0))} / ${esc(String(e.columns || 0))}</td>` +
           `<td>${e.publishedAt ? esc(formatDashboardDateTime(e.publishedAt)) : '—'}${e.publishedBy ? `<div class="text-muted wf-mkt-sub">${esc(e.publishedBy)}</div>` : ''}</td>` +
-          `<td class="wf-num">${wfMktReservedCell(e.adoption, 'hives')}</td>` +
-          `<td class="wf-num">${wfMktReservedCell(e.ratings, 'average')}</td>` +
           `<td>${installed ? '<span class="wf-compiled wf-compiled-ok">in library</span>' : '<span class="text-muted">—</span>'}</td>` +
           `<td class="kc-actions">${action}</td></tr>`;
       }).join('');
@@ -113761,7 +113754,7 @@ function burnAreaChart() {
         '</div>';
       let body;
       if (!st.loaded && st.loading) body = '<p class="text-muted">Loading the catalogue…</p>';
-      else body = '<table class="kc-table wf-table wf-mkt-table"><thead><tr><th>Model</th><th>Tier</th><th>Source</th><th title="states / columns">S / C</th><th>Published</th><th title="Hives that imported this entry (reserved; the hub does not report it yet).">Adoption</th><th title="Reserved for operator ratings; the hub does not collect them yet.">Rating</th><th>Local</th><th></th></tr></thead>' +
+      else body = '<table class="kc-table wf-table wf-mkt-table"><thead><tr><th>Model</th><th>Tier</th><th>Source</th><th title="states / columns">S / C</th><th>Published</th><th>Local</th><th></th></tr></thead>' +
         '<tbody>' + renderWorkflowMarketplaceRows(shown, workflows, owner, st.busy) + '</tbody></table>';
       return '<div class="config-section" data-section="workflows-marketplace">' +
         '<h3>Marketplace</h3>' +
