@@ -1,12 +1,11 @@
-package dashboard
+package github
 
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"testing"
 	"time"
-
-	"github.com/hivecommons/hive/pkg/github"
 )
 
 // Somebody who labels a pull request for Tide on the forge has it put in line
@@ -26,17 +25,17 @@ func TestAdmitLabelledToTrain(t *testing.T) {
 		"another label":           {body("alice", "docs", both, "open"), false},
 		"the hive's own label":    {body("hive-bot[bot]", "approved", both, "open"), false},
 		"already closed":          {body("alice", "approved", both, "closed"), false},
-		"already in line":         {body("alice", "approved", both+`,{"name":"`+github.TrainTideHoldLabel+`"}`, "open"), true},
+		"already in line":         {body("alice", "approved", both+`,{"name":"`+TrainTideHoldLabel+`"}`, "open"), true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newGitHubWebhookTestServer(t)
-			s.deps.GHClient.SetAppBotLogin("hive-bot[bot]")
+			c := NewClientForTest("http://127.0.0.1:1", "o", []string{"r"}, slog.New(slog.DiscardHandler))
+			c.SetAppBotLogin("hive-bot[bot]")
 			asked := make(chan string, 1)
-			s.deps.GHClient.SetTrainAdmission(func(_ context.Context, repo string, number int) bool {
+			c.SetTrainAdmission(func(_ context.Context, repo string, number int) bool {
 				asked <- fmt.Sprintf("%s#%d", repo, number)
 				return true
 			})
-			if got := s.admitLabelledToTrain("pull_request", tc.body, github.WebhookEventResult{}); got != tc.want {
+			if got := c.AdmitLabelledToTrain("pull_request", tc.body, WebhookEventResult{}); got != tc.want {
 				t.Fatalf("asked = %v, want %v", got, tc.want)
 			}
 			if !tc.want {
@@ -51,13 +50,5 @@ func TestAdmitLabelledToTrain(t *testing.T) {
 				t.Fatal("the merge engine was not asked")
 			}
 		})
-	}
-}
-
-// The board's hover says when a row stands in line; the chevron's words do not
-// change.
-func TestSimpleRowSaysItStandsInTheTrainLine(t *testing.T) {
-	if !stageTrackerInTrainLine([]string{"lgtm", "approved", github.TrainTideHoldLabel}) || stageTrackerInTrainLine([]string{"lgtm", "approved"}) {
-		t.Fatal("the row's place in line must follow the hive's own label")
 	}
 }
