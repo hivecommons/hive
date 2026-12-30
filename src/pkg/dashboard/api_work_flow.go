@@ -59,6 +59,7 @@ func (s *Server) registerWorkFlowRoutes() {
 	s.mux.HandleFunc("GET /api/work-flow", s.handleWorkFlow)
 	s.mux.HandleFunc("GET /api/work-flow/items", s.handleWorkFlowItems)
 	s.mux.HandleFunc("GET /api/flow-charts", s.handleFlowCharts)
+	s.mux.HandleFunc("GET /api/clankers/scale-history", s.flow.agentScale.ServeHTTP)
 	if s.deps == nil || s.deps.MetricsCollector == nil {
 		return
 	}
