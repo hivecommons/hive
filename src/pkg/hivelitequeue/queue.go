@@ -52,6 +52,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/issueclaim"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 const (
@@ -249,7 +250,7 @@ func isHoldLabel(low string) bool {
 	if strings.HasPrefix(low, ProvenanceLabelPrefix) {
 		return false
 	}
-	return holdLabels[low] || strings.HasPrefix(low, "do-not-merge") || strings.HasPrefix(low, HoldLabelPrefix)
+	return holdLabels[low] || strings.HasPrefix(low, stagelabels.DoNotMergeLabel) || strings.HasPrefix(low, HoldLabelPrefix)
 }
 
 // liveClaim reports who holds the issue at now: the latest live
