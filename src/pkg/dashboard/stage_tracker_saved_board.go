@@ -291,13 +291,14 @@ func (s *Server) buildStageTrackerBoardSoon() {
 		return
 	}
 	b.building = true
-	time.AfterFunc(every, s.buildStageTrackerBoard)
+	time.AfterFunc(every, func() { b.build(s) })
 }
 
-// buildStageTrackerBoard is the build buildStageTrackerBoardSoon armed. The
-// file may have been turned off since; then nobody wants the board.
-func (s *Server) buildStageTrackerBoard() {
-	b := &s.savedBoard
+// build is the build buildStageTrackerBoardSoon armed, run for s. The file
+// may have been turned off since; then nobody wants the board. It is a method
+// of the store, which owns its locks, so that Server does not grow a method
+// for it (shape_admission_test.go, hivecommons/hive#28368).
+func (b *stageTrackerBoardStore) build(s *Server) {
 	b.buildMu.Lock()
 	defer b.buildMu.Unlock()
 	b.mu.Lock()

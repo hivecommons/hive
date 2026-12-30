@@ -456,7 +456,7 @@ func TestSavedBoardBuildStopsWithTheFile(t *testing.T) {
 				s.EnableStageTrackerSavedBoard("")
 			}
 			// The timer's own callback, without waiting for the interval.
-			s.buildStageTrackerBoard()
+			s.savedBoard.build(s)
 			if builds != tc.want {
 				t.Fatalf("builds = %d, want %d", builds, tc.want)
 			}
