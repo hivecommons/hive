@@ -755,6 +755,8 @@ jobs:
         if: ${{ !cancelled() && steps.build.outputs.crux_port_applied != 'true' && steps.build.outputs.stale_pin != 'true' }}
         env:
           CRUX_TOKEN: ${{ secrets.CRUX_SYNC_TOKEN != '' && secrets.CRUX_SYNC_TOKEN || secrets.TOPUP_PUSH_TOKEN }}
+          SYNC_PR: ${{ steps.pr.outputs.bot == 'true' && steps.pr.outputs.number || '' }}
+          SYNC_PR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           # v6's copy: on a v7 push the checkout can hold an older one.
@@ -763,6 +765,23 @@ jobs:
           bash "$RUNNER_TEMP/v7-sync-stale-pin.sh" --missing > "$RUNNER_TEMP/crux-missing.md" || rc=$?
           cat "$RUNNER_TEMP/crux-missing.md" >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/crux-missing.md"
+          # Say in the sync PR that v7 would lack a v6 change. The step that
+          # refreshes the PR writes its body anew, so this never piles up.
+          if [ -n "${SYNC_PR}" ] && ! grep -qE '^(None:|No v6 )' "$RUNNER_TEMP/crux-missing.md"; then
+            if GH_TOKEN="${SYNC_PR_TOKEN}" gh api "repos/${GITHUB_REPOSITORY}/pulls/${SYNC_PR}" --jq .body > "$RUNNER_TEMP/sync-body.md"; then
+              {
+                echo ""
+                sed '/^\*\*Recipe\*\*/,$d' "$RUNNER_TEMP/crux-missing.md"
+                echo ""
+                echo "If this PR merges before crux main has these changes, v7 lacks them."
+              } >> "$RUNNER_TEMP/sync-body.md"
+              GH_TOKEN="${SYNC_PR_TOKEN}" gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/${SYNC_PR}" \
+                -F body=@"$RUNNER_TEMP/sync-body.md" >/dev/null \
+                || echo "::warning::could not name the missing crux changes in sync PR #${SYNC_PR}"
+            else
+              echo "::warning::could not read sync PR #${SYNC_PR} to name the missing crux changes"
+            fi
+          fi
           if [ "${rc}" -ne 0 ]; then
             echo "::error::v6 src/crux changes are missing from hivecommons/crux and need a person; the step output names them."
             exit 1
