@@ -432,6 +432,21 @@ type Input struct {
 	// current head ("changes_requested", "requires_human", …); "" when the
 	// head has none recorded.
 	HeadReviewVerdict string
+	// ReviewerHandoff: the adjudicator's hand-off still stands on this
+	// head — the reviewer lane recorded its verdict for exactly this head
+	// and left the one step to a maintainer (a HAND-OFF, or a repair or
+	// de-escalation that kept needs-human). ReviewerHandoffStep is that
+	// step as the verdict posted it ("" when the record predates the step
+	// being recorded). ReviewerHandoffConfirm marks the step that is the
+	// maintainer's confirmation of the adjudicator's own repair or
+	// de-escalation — the one hand-off step the hive can carry out itself,
+	// by releasing the head once nothing else is owed on it. The caller
+	// sets these only while the recorded ruling covers the head; a new
+	// head leaves them unset, so the ordinary rules apply again
+	// (hivecommons/hive#28783).
+	ReviewerHandoff        bool
+	ReviewerHandoffStep    string
+	ReviewerHandoffConfirm bool
 	// HiveSuperseding: the hive App's own superseding copy of another PR
 	// (hive-authored, body declares `Supersedes #N`). The owner's rule is
 	// that it auto-merges with no operator decision; HiveSupersederHardStop
@@ -1138,6 +1153,13 @@ func decidePR(in Input) Decision {
 		if why != "" {
 			return humanOnlyDecision(ref, why)
 		}
+	}
+	// The adjudicator's hand-off stands on this head: the step it names is
+	// a person's (or the confirmation the delegate can carry out itself
+	// once nothing else is owed), never a worker's "make CI green"
+	// (hivecommons/hive#28783).
+	if d, ok := decideReviewerHandoff(in, ref); ok {
+		return d
 	}
 	if in.SentinelAlert {
 		if !in.TrustedAuthor {

@@ -70,6 +70,12 @@ type clankerLaneRuling struct {
 	Outcome    string    `json:"outcome"`
 	Holder     string    `json:"holder"`
 	At         time.Time `json:"at"`
+	// NextStep is the maintainer's step the verdict named: its comment's
+	// first line after the hand-off prefix. The delegated decider shows it
+	// when it leaves the step to a person (hivecommons/hive#28783); records
+	// written before the field existed carry none and the decider falls back
+	// to the comment's title.
+	NextStep string `json:"next_step,omitempty"`
 	// Pending is set while the comment is posted and the labels are not. The
 	// row stays on offer then, and the next verdict finishes these labels
 	// instead of posting a second comment.
@@ -89,6 +95,52 @@ func (rec clankerLaneRuling) covers(head string) bool {
 	head = strings.TrimSpace(head)
 	return head == "" || strings.EqualFold(head, rec.HeadSHA) ||
 		(rec.ListedHead != "" && strings.EqualFold(head, rec.ListedHead))
+}
+
+// adjudicationVerdictNextStep is the maintainer's step a verdict comment
+// names: the text after the hand-off prefix on its first non-blank line, ""
+// when the comment opens with something else (a verdict that lifted
+// needs-human posts no step).
+func adjudicationVerdictNextStep(comment string) string {
+	for _, line := range strings.Split(comment, "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		rest, ok := strings.CutPrefix(line, scheduler.ReviewerHandoffNextStepPrefix)
+		if !ok {
+			return ""
+		}
+		return strings.TrimSpace(rest)
+	}
+	return ""
+}
+
+// delegatedReviewerHandoff reads the adjudicator's hand-off that still
+// stands on repo#number at head, for the delegated decider's input
+// (hivecommons/hive#28783). It stands when the pull request carries the
+// hand-off label and the lane recorded a complete ruling for exactly this
+// head: a ruling on an older head — the branch moved after the verdict —
+// is void, and so is a label a person already took off. A fresh
+// needs-human escalation does not void it (adjudicationRuled refuses one
+// so the lane may rule again; the delegate asks the opposite question,
+// whether a person's step is still owed, and the label answers that).
+// step is the verdict's named maintainer step ("" when the record
+// predates the step being recorded), confirm marks the verdict whose step
+// is the maintainer's confirmation of the adjudicator's own repair or
+// de-escalation, and ok reports that a hand-off stands for this head.
+func (s *Server) delegatedReviewerHandoff(repoFull string, number int, head string, labels []string) (step string, confirm, ok bool) {
+	if !stageTrackerHasLabel(labels, ownershipLabelReviewerHandoff) {
+		return "", false, false
+	}
+	rec, ruled := s.clankerLaneClaims().ruling(s.canonicalLaneRepo(repoFull), number)
+	if !ruled || rec.Pending != nil || !rec.covers(head) {
+		return "", false, false
+	}
+	switch strings.ToLower(strings.TrimSpace(rec.Outcome)) {
+	case adjudicationOutcomeRepair, adjudicationOutcomeDeEscalate:
+		confirm = true
+	}
+	return strings.TrimSpace(rec.NextStep), confirm, true
 }
 
 // ruling returns the recorded ruling on repo#number, whatever its head.
