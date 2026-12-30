@@ -142,6 +142,19 @@ type DashboardConfig struct {
 	//
 	// Deprecated: set dashboard.experiment_lab instead.
 	StrategyLab bool `yaml:"strategy_lab,omitempty" json:"strategy_lab,omitempty"`
+	// ForagerLaunch shows the alpha "Use Forager in your browser" section on
+	// the contributor page (/contribute, Onboarding tab): a Launch in browser
+	// button that opens an installed Forager at this hive through a
+	// forager://hive/<address> link, and the steps to install Forager
+	// (hivecommons/hive#28307). Off by default, for new hives and for hives
+	// that update; while it is off the contributor page is unchanged. Only an
+	// owner changes it (Settings → Dashboard, or the admin MCP
+	// dashboard.forager_launch operation); the page reads the live config, so
+	// a change applies to the next page load without a restart. Forager's
+	// install command downloads only from a full Forager release, and no full
+	// release with forager-web exists yet, so no hive should turn it on before
+	// one is out.
+	ForagerLaunch bool `yaml:"forager_launch,omitempty" json:"forager_launch,omitempty"`
 	// SubscriptionGaugeHeader also shows the owner the plan usage gauge (a
 	// row per provider) as a chip in the dashboard header; the gauge is on the
 	// Overview by default and needs no config. It is display-only: it reads

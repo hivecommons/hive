@@ -189,13 +189,15 @@ func (h *ContributeWSHub) simpleDropDecidedTurns(itemKey string) {
 	}
 }
 
-// simpleBookVanishedTurn counts a turn whose worker went away with the claim and
-// left nothing: a dropped connection or a lease nobody renewed. Only the turn
-// that still held the claim counts, so one vanished worker is one turn. Without
-// it hivecommons/forager#335 was taken and dropped for hours and nothing said so.
-// It returns when the turn was booked, zero when nothing was counted, so a
-// lease-bound resume can return exactly that turn (the review of
-// hivecommons/hive#27027).
+// simpleBookVanishedTurn counts a turn whose worker went away with the claim
+// and left nothing. Only the turn that still held the claim counts, so one
+// vanished worker is one turn. Without it hivecommons/forager#335 was taken
+// and dropped for hours and nothing said so. A disconnect or lease-expiry
+// release no longer reaches here (hivecommons/hive#28632): a worker that went
+// away never reported it could not finish, so its claim release puts the
+// issue back on offer without spending a turn, and only this path — an agent
+// that held its claim past the no-evidence window with no sign of work —
+// still books one.
 func (h *ContributeWSHub) simpleBookVanishedTurn(itemKey string, now time.Time) time.Time {
 	if h.simpleWorkflow() {
 		return h.simpleBookIssueTurn(itemKey, now)
@@ -495,13 +497,16 @@ func (s *Server) simpleSettlePRFinding(it StageTrackerItem, labelled bool, now t
 	return rec, standing
 }
 
-// simpleIssueUnmovedFinding says how many workers left an issue without a pull
-// request, with the last one's own words when the hive has them.
+// simpleIssueUnmovedFinding says how many workers could not finish an issue,
+// with the last one's own words when the hive has them. Since a claim
+// released on disconnect no longer counts (hivecommons/hive#28632), every
+// turn the sentence counts is a worker that had the issue and did not finish
+// it, so the question names that reason.
 func (h *ContributeWSHub) simpleIssueUnmovedFinding(itemKey string) string {
 	h.completedMu.Lock()
 	last := workerFindingText(h.idleCompletions[itemKey].Reason)
 	h.completedMu.Unlock()
-	text := fmt.Sprintf("%d workers in a row left this without a pull request.", config.SimpleWorkflowMaxIssueTurns)
+	text := fmt.Sprintf("%d workers in a row could not finish this.", config.SimpleWorkflowMaxIssueTurns)
 	if last != "" {
 		text += " The last one said: " + last + "."
 	}
