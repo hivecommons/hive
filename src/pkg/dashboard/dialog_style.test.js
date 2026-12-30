@@ -77,6 +77,23 @@ test('the recipe holds the one field label, badge shape and table sizes', () => 
   assert.match(recipe, /:is\(\.qa-table,[^{]*\) \{[^}]*font-size: var\(--fs-sm\)/s);
 });
 
+test('the field-label recipe leaves layout to the family rules', () => {
+  // :is() takes the specificity of its most specific argument: an unwrapped
+  // `.nous-config-section label:not(.nous-config-check)` makes the whole
+  // recipe (0,2,1), which out-ranks the per-family layout rules that load
+  // after it — `.skin-coach-tweak label { display: grid }` (experience.css)
+  // stacks a tweak label above its select, and `.smart-classifier-decisions
+  // label` keeps its checkbox row. The section class rides in a :where() so
+  // the recipe stays at one class and one element, the specificity the
+  // per-family rules it replaced had.
+  const rule = recipe.match(/:is\(\.config-field label,[^{]*\)\s*\{/s);
+  assert.ok(rule, 'field-label recipe not found');
+  assert.match(rule[0], /:where\(\.nous-config-section\) label:not\(\.nous-config-check\)/);
+  assert.doesNotMatch(rule[0].replace(/:where\(\.nous-config-section\) label:not\(\.nous-config-check\)/, ''), /label:not\(|[.#][\w-]+ [.#][\w-]+ label/);
+  const experience = fs.readFileSync(path.join(src, 'css/experience.css'), 'utf8');
+  assert.match(experience, /\.skin-coach-tweak label \{[^}]*display: grid/s);
+});
+
 test('the what/why callout on a Settings tab is the shared recipe', () => {
   // The Settings templates reference the class; without a rule in the
   // dialogs recipe the tinted box renders as plain body text.

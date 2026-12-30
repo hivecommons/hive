@@ -861,8 +861,13 @@ a.nav-chip:active,
  * most used of the 22 measured label variants. A label that names a control
  * carries no size, case or colour of its own. Checkbox and radio labels keep
  * their sentence-case row look and are excluded; notes inside a label reset
- * the case (`.settings-yaml-hint`, `.nous-lab-h3-note` already do). */
-:is(.config-field label, .hive-dialog-label, .nous-config-section label:not(.nous-config-check), .nous-new-exp label, .advisor-set-label, .qa-schedule-label, .faq-filter-label, .skin-coach-tweak label) {
+ * the case (`.settings-yaml-hint`, `.nous-lab-h3-note` already do).
+ * :is() takes the specificity of its most specific argument, so the nous
+ * section class rides in a :where(): the recipe stays at one class and one
+ * element — the specificity the per-family rules it replaced had — and a
+ * family layout rule that loads later still wins (`.skin-coach-tweak label
+ * { display: grid }`, `.smart-classifier-decisions label`'s checkbox row). */
+:is(.config-field label, .hive-dialog-label, :where(.nous-config-section) label:not(.nous-config-check), .nous-new-exp label, .advisor-set-label, .qa-schedule-label, .faq-filter-label, .skin-coach-tweak label) {
   color: var(--text-muted);
   display: block;
   font-size: var(--fs-xs);

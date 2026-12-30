@@ -338,6 +338,13 @@ like every other overlay. `dialog_style.test.js` checks the title and
 close-control rules and the Escape registry; the heading, help-text and body
 sizes and the button order are review-enforced, not test-enforced.
 
+The element recipes stay at one class and one element of specificity: any
+section class that would raise a recipe (`label:not(.nous-config-check)`)
+rides in a `:where()`, because `:is()` takes the specificity of its most
+specific argument. A family rule that only sets layout and loads after the
+recipe — `.skin-coach-tweak label { display: grid }` stacking a tweak label
+above its select — therefore still wins.
+
 ### Long-content modals: `.modal-scroll` and the mobile sheet
 
 Any modal body that can run longer than the viewport (release notes / *What

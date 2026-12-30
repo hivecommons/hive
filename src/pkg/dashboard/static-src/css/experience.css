@@ -446,7 +446,9 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
 
 .skin-coach-tweak label {
   /* Type from the field-label recipe (components.css, "dialogs"); the grid
-     stacks the label text above its select. */
+     stacks the label text above its select. This loads after the recipe and
+     holds the same one class + label specificity, so the layout wins the
+     tie — keep the recipe at or below that (its :where() wrap). */
   display: grid;
   gap: var(--sp-1, 0.25rem);
 }
