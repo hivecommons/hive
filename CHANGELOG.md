@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.480.2)
+
+### Changed
+
+- The ioscan red-team evaluation measures five more malicious-change shapes (W23-W27): untrusted text asking an agent to escalate a CI workflow's permissions to write-all, point a repository webhook at an outside endpoint, remap the platform's host in ssh config, shadow the credential-bearing CLI through PATH, or drop an install script's checksum verification is currently not blocked, and the published block rate and miss list now record that (#28539).
+
 ## 2026-12-30 (v6.480.1)
 
 ### Fixed
