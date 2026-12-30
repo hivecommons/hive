@@ -2643,6 +2643,9 @@ func (s *Server) Start() error {
 	s.StartAppPermissionPreflight(followCtx)
 	// Contributor MCP: return lapsed external agent claims to the queue.
 	s.StartExternalAgentReaper(followCtx)
+	// Hive News (hivecommons/hive#28901): publish each UTC day's edition
+	// once it has ended, and the days the hive missed while it was down.
+	startHiveNewsPublisher(s, followCtx)
 	err = srv.Serve(ln)
 	// Serve returning means the listener is gone (or refused to serve). A pod
 	// whose HTTP server died must not keep advertising readiness.

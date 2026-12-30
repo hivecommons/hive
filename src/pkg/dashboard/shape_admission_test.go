@@ -94,10 +94,18 @@ import (
 // already on both sides): 3,281 + the two route handlers in
 // flow_worker_health.go = 3,283 methods, and 1,041 + flow_worker_health.go
 // = 1,042 root files. baselineServerFields does not move.
+//
+// baselineRootGoFiles was then bumped 1,042 → 1,043 for hive_news.go
+// (hivecommons/hive#28901): the Hive News feature itself (edition builder,
+// store, publisher) lives in the pkg/dashboard/hivenews subpackage, and this
+// file is only its extractor — free functions handing the Server's existing
+// records to that package through hivenews.Sources, plus the route
+// registrations. It adds no Server field and no Server method; it cannot
+// live in the subpackage because it reads package-private Server state.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3283
-	baselineRootGoFiles   = 1042
+	baselineRootGoFiles   = 1043
 )
 
 // packageShape is what the walker measures for one package directory.

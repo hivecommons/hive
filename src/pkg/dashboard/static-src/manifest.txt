@@ -16,6 +16,7 @@ css/evidence.css
 css/throughput.css
 css/buzzsaw.css
 css/repos.css
+css/hive-news.css
 css/label-filter.css
 css/overview.css
 css/usage-mini.css
@@ -96,6 +97,7 @@ html/debug-logs.html
 html/agents.html
 html/tracker.html
 html/faq.html
+html/hive-news.html
 html/skin-coach.html
 glue/main-script-open.html
 js/core.js
@@ -220,6 +222,7 @@ js/vault-audit.js
 js/review-queue.js
 js/contributors.js
 js/refresh.js
+js/hive-news.js
 js/experience.js
 js/onboarding-gate.js
 js/skin-coach.js

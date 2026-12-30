@@ -24,6 +24,7 @@ var SECTION_SIZE_DEFAULT_PX = {
   'governor': 640,
   'runs-section': 360,
   'pr-throughput-section': 640,
+  'hive-news-section': 560,
   'repos-section': 640,
   'activity-monitor-section': SECTION_SIZE_FILL,
   'knowledge-section': 520,

@@ -68104,6 +68104,118 @@
           }
         }
       }
+    },
+    "/api/hive-news": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Hive News: today's live front page",
+        "description": "The daily newspaper's front page for the current UTC day, built on request from the hive's own records — the merge record on the data volume and the activity monitor's open list; no code-host call is made, so it reads the same on every forge. Marked live: it is published to the archive once the day ends. Stories are the plain grouped version, assembled from counts and citations only. Slice 1 of hivecommons/hive#28901; settings, reader-picked windows, model-written stories, search over editions and RFC drafting are follow-ups (#28896-#28900).",
+        "responses": {
+          "200": {
+            "description": "Today's edition",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HiveNewsEdition"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/hive-news/archive": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Hive News: the archive of published editions",
+        "description": "Every published edition, newest first, each with its lead headline and its counts. Editions are immutable once published (hive-news/YYYY/MM/DD.json on the hive's data volume); a later correction is a new story in a later edition. Days the hive missed while it was down are published when it is back, from the merge record alone, and marked late.",
+        "responses": {
+          "200": {
+            "description": "The archive list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "days": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "date": {
+                            "type": "string",
+                            "description": "YYYY-MM-DD, the UTC day the edition covers."
+                          },
+                          "headline": {
+                            "type": "string"
+                          },
+                          "items": {
+                            "type": "integer"
+                          },
+                          "stories": {
+                            "type": "integer"
+                          },
+                          "merged": {
+                            "type": "integer"
+                          },
+                          "open": {
+                            "type": "integer"
+                          },
+                          "late": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/hive-news/edition/{date}": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Hive News: one day's edition",
+        "description": "A past day's edition exactly as it was published; today's date serves the live front page. A date with no published edition answers 404.",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "YYYY-MM-DD."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The day's edition",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HiveNewsEdition"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The date is not a valid YYYY-MM-DD."
+          },
+          "404": {
+            "description": "No edition exists for that date."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -68156,6 +68268,183 @@
       }
     },
     "schemas": {
+      "HiveNewsEdition": {
+        "type": "object",
+        "description": "One day's Hive News edition (hivecommons/hive#28901). Built only from the hive's own records; the stories are the plain grouped version, whose sentences are assembled from the group's counts and repository names alone.",
+        "properties": {
+          "version": {
+            "type": "integer"
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD, the UTC day the edition covers."
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "window_start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "window_end": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "generated_from": {
+            "type": "integer",
+            "description": "The item count behind the 'Generated from N items at <time>' line."
+          },
+          "live": {
+            "type": "boolean",
+            "description": "Today's front page, built on request and not yet in the archive."
+          },
+          "late": {
+            "type": "boolean",
+            "description": "Published after its day from the merge record alone; leaves out still-open work."
+          },
+          "lead": {
+            "type": "string",
+            "description": "Id of the lead story."
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the highlight stories, at most one per repository so one busy repository cannot fill the page."
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "slug": {
+                  "type": "string",
+                  "enum": ["feature", "fix", "security", "docs", "upkeep"]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "stories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "repos": {
+            "type": "array",
+            "description": "One row per repository the hive manages, quiet ones included; a repository that appears in the facts without being managed is named too.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "repo": {
+                  "type": "string"
+                },
+                "private": {
+                  "type": "boolean",
+                  "description": "Same public/private test as the report-this-row form; text from a private repository never leaves the hive."
+                },
+                "managed": {
+                  "type": "boolean"
+                },
+                "merged": {
+                  "type": "integer"
+                },
+                "open_prs": {
+                  "type": "integer"
+                },
+                "open_issues": {
+                  "type": "integer"
+                },
+                "issues_opened": {
+                  "type": "integer"
+                },
+                "stories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "quiet": {
+                  "type": "boolean",
+                  "description": "Nothing in this edition touched the repository."
+                }
+              }
+            }
+          },
+          "stories": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "repo": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": ["feature", "fix", "security", "docs", "upkeep"]
+                },
+                "headline": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string",
+                  "description": "Two or three sentences assembled from the group's counts only."
+                },
+                "why_it_matters": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array",
+                  "description": "Every issue and pull request the story covers.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "repo": {
+                        "type": "string"
+                      },
+                      "number": {
+                        "type": "integer"
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": ["pr", "issue"]
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string",
+                        "description": "The record's own link; never hand-built from a code host."
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": ["merged", "open"]
+                      }
+                    }
+                  }
+                },
+                "merged": {
+                  "type": "integer"
+                },
+                "open": {
+                  "type": "integer"
+                },
+                "issues_opened": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      },
       "ReviewCapacity": {
         "type": "object",
         "description": "Reviewer headroom and throttle state (hivecommons/hive#24895). Aggregates only: no provider account, token or per-user data.",

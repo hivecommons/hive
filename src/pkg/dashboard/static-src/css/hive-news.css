@@ -1,0 +1,44 @@
+/* Hive News (hivecommons/hive#28901): a daily newspaper of what happened
+   across the projects. Newspaper styling on the shared design tokens; no
+   transitions or animations anywhere — the page holds still by design
+   (issue rule 8), so nothing moves when data refreshes or the pointer
+   passes over it. */
+.hive-news-panel { max-width: 80rem; }
+.hive-news-meta { color: var(--muted); font-size: var(--fs-xs); margin-bottom: var(--sp-4); overflow-wrap: anywhere; }
+.hive-news-story { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); margin-bottom: var(--sp-4); }
+.hive-news-story--lead { background: var(--bg-soft); }
+/* Inner spacing sits on the story's children rather than the story box, so
+   the item list can run edge to edge under its divider. */
+.hive-news-headline { font-size: var(--fs-md); font-weight: 600; margin: var(--sp-3) var(--sp-4) var(--sp-2); }
+.hive-news-story--lead .hive-news-headline { font-size: var(--fs-lg); }
+.hive-news-kind-icon { margin-right: var(--sp-2); }
+.hive-news-summary { margin: 0 var(--sp-4) var(--sp-2); font-size: var(--fs-base); }
+.hive-news-why { margin: 0 var(--sp-4) var(--sp-3); color: var(--muted); font-size: var(--fs-sm); }
+.hive-news-why-label { font-weight: 600; }
+.hive-news-items { list-style: none; margin: 0; border-top: 1px solid var(--border); }
+.hive-news-items li { border-bottom: 1px solid var(--border); font-size: var(--fs-sm); overflow-wrap: anywhere; padding: var(--sp-2) var(--sp-4); }
+.hive-news-items li:last-child { border-bottom: none; }
+.hive-news-item-title { color: var(--muted); }
+.hive-news-item-state { color: var(--muted); margin-left: var(--sp-2); }
+.hive-news-item-state--merged { color: var(--green); }
+.hive-news-highlights { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--sp-4); }
+.hive-news-highlights .hive-news-story { margin-bottom: 0; }
+.hive-news-theme { margin-top: var(--sp-6); }
+.hive-news-theme-title { font-size: var(--fs-sm); font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); border-bottom: 1px solid var(--border); margin-bottom: var(--sp-3); }
+.hive-news-repo-list { list-style: none; margin: 0; }
+.hive-news-repo { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); justify-content: space-between; border-bottom: 1px solid var(--border); font-size: var(--fs-sm); padding: var(--sp-2) 0; }
+.hive-news-repo:last-child { border-bottom: none; }
+.hive-news-repo--quiet .hive-news-repo-name { color: var(--muted); }
+.hive-news-repo-counts { color: var(--muted); }
+.hive-news-private { border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted); font-size: var(--fs-2xs); margin-left: var(--sp-2); }
+.hive-news-late { border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted); font-size: var(--fs-2xs); margin-left: var(--sp-2); }
+.hive-news-archive { margin-top: var(--sp-6); }
+.hive-news-archive-list { list-style: none; margin: 0; }
+.hive-news-archive-list li { border-bottom: 1px solid var(--border); }
+.hive-news-archive-month { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .08em; padding: var(--sp-2) 0; }
+.hive-news-archive-day { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); align-items: baseline; width: 100%; background: none; border: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; padding: var(--sp-2) var(--sp-2); }
+.hive-news-archive-day:hover, .hive-news-archive-day:focus-visible { background: var(--bg-soft); }
+.hive-news-archive-date { font-family: var(--font-mono); font-size: var(--fs-xs); flex-shrink: 0; }
+.hive-news-archive-headline { flex: 1 1 auto; min-width: 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.hive-news-archive-counts { color: var(--muted); font-size: var(--fs-xs); flex-shrink: 0; }
+.hive-news-dayview { margin-bottom: var(--sp-4); }

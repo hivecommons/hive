@@ -144,6 +144,12 @@ How many pull requests were opened, merged and closed over a chosen time window,
 
 Full entry: [Throughput](dashboard-sections/overview-and-metrics.md#throughput).
 
+## Hive News
+
+A daily newspaper of what happened across your projects: the big stories, what was finished, and what is still being worked on.
+
+Full entry: [Hive News](dashboard-sections/overview-and-metrics.md#hive-news).
+
 ## Tokens
 
 How much text the AI models read and wrote for Hive recently, broken down by model and by worker.

@@ -53,6 +53,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Skins look layer (RFC #22969). Routes register unconditionally; with
 	// no saved documents they resolve to the built-in theme.
 	s.registerSkinRoutes()
+	// Hive News (hivecommons/hive#28901): today's front page, the daily
+	// archive and one day's edition, all read from the hive's own records.
+	registerHiveNewsRoutes(s)
 
 	s.mux.HandleFunc("GET /api/version", s.handleVersion)
 	s.mux.HandleFunc("GET /api/version/release-notes", s.handleVersionReleaseNotes)

@@ -13,7 +13,7 @@
     // marker key records whether the browser predates the defaults ('legacy',
     // keeps the historical all-expanded default forever) or is new ('v1').
     const DASHBOARD_DEFAULT_COLLAPSED_SECTIONS = Object.freeze([
-      'pr-throughput-section', 'token-panel', 'cost-panel', 'advisory-section', 'knowledge-section', 'inbox-section',
+      'pr-throughput-section', 'hive-news-section', 'token-panel', 'cost-panel', 'advisory-section', 'knowledge-section', 'inbox-section',
       'calendar-section', 'meetings-section', 'customers-section',
       'contributors-section', 'sessions-section', 'acmm-eval-section', 'debug-section', 'audit-section',
       'logs-section', 'nous-section', 'faq-section', 'runs-section', 'search-section'
@@ -149,6 +149,7 @@
       'acmm-reco-section': { title: '⬆️ Ready to level up?', summary: 'L— · stay', badgeHtml: '<span class="dash-card-badge">advisory</span>' },
       'lifecycle-section': { title: '🔀 PR timeline', summary: '0 in flight · 0 merged' },
       'pr-throughput-section': { title: '📈 Throughput', summary: '0 merged · 0 opened (24h)', subtitleHtml: 'pull/merge requests across tracked forges' },
+      'hive-news-section': { title: '📰 Hive News', summary: 'today\'s edition' },
       'token-panel': { title: '🪙 Tokens', summary: '0 sessions' },
       'cost-panel': { title: '💵 Cost', summary: '$0' },
       'repos-section': { title: '📦 Projects', summary: '0 repos', settingsHtml: sectionSettingsGear('Projects', 'gh1', 'Manage monitored projects') },
@@ -192,6 +193,7 @@
       'acmm-reco-section': { heading: 'Ready to level up?', help: 'Whether Hive thinks you could safely let it do more on its own, and what still has to be true first.' },
       'lifecycle-section': { heading: 'PR timeline', help: 'A timeline of recent pull requests, from when they were opened to when they were merged or got stuck.' },
       'pr-throughput-section': { heading: 'Throughput', help: 'How many pull requests were opened, merged and closed over a chosen time window, and who did the work.' },
+      'hive-news-section': { heading: 'Hive News', help: 'A daily newspaper of what happened across your projects: the big stories, what was finished, and what is still being worked on.' },
       'token-panel': { heading: 'Tokens', help: 'How much text the AI models read and wrote for Hive recently, broken down by model and by worker.' },
       'cost-panel': { heading: 'Cost', help: "What Hive's use of AI models would cost at public per-token list prices; an estimate, not a bill." },
       'repos-section': { heading: 'Projects', help: 'One card per repository Hive looks after, listing its open issues and pull requests grouped by what each one needs next.' },

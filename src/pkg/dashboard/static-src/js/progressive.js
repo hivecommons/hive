@@ -13,6 +13,7 @@
       'acmm-reco': ['advisory-section'],
       'lifecycle': ['advisory-section'],
       'pr-throughput': ['pr-throughput-section'],
+      'hive-news': ['hive-news-section'],
       'approvals': ['approvals-section'],
       'fact-history': ['knowledge-section'],
       'overview-kpi-history': ['overview-section'],

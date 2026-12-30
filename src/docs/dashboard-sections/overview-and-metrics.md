@@ -352,6 +352,22 @@ The chart is drawn from records on disk, so it is there right after a restart. T
 
 **Settings that change it.** The window, repository and role controls are in the section. `dashboard.work_flow.windows_h` sets the windows the **Where the work went** card offers. How far back data goes depends on how long the audit log keeps events. See [Throughput](../dashboard.md#throughput).
 
+## Hive News
+
+A daily newspaper of what happened across your projects: the big stories, what was finished, and what is still being worked on.
+
+**What it tells you.** One page sums up the last day across every project the hive looks after, in plain words a new reader can follow. The front page leads with the biggest thing that happened, then a few highlights spread across different projects so one busy project cannot fill the page. Below that, stories sit in sections by theme — New things you can do, Problems fixed, Safer, Guides and docs, Upkeep — and a By project list names every project the hive manages, including the ones where nothing happened. A line under the page says what it is made from: "Generated from N items at <time>", with the day it covers.
+
+**A story.** Each story groups related work into a headline, a summary of two or three sentences, a "Why it matters" line, and links to every issue and pull request it covers. The summary only states counts the hive can cite — how many pull requests were merged, how many are still open, how many new issues were opened — and every item is linked by its project and number. Nothing else counts as a fact.
+
+**Where the facts come from.** The hive's own records only: the merge record on its data volume (which every code host it supports feeds) and the activity monitor's list of open work. Hive News makes no call to any code host, so it reads the same on every forge. Each edition records which projects it drew on and which of them are private; text from a private project never leaves the hive.
+
+**The archive.** One edition is published per day, a few minutes after the day ends, and never changes after that; a later correction is a new story in a later edition. Browse by year, month and day; each day shows its headline and its counts, and opening one shows that day's front page exactly as it was published. If the hive was down when an edition was due, it publishes the missed days when it is back, from the merge record alone; such an edition is marked "late" and leaves out what was still being worked on, because nobody recorded that at the time.
+
+**Today's page.** Opening Hive News during the day shows today's edition so far, marked as live. It is built when you open it and is not polled: nothing on the page moves while you read it. Reload to see the latest.
+
+Settings for the section (on or off, publishing time, window and which sections to show), an edition for a window you pick, model-written stories, search over every edition and starting an RFC from a story are planned follow-ups ([#28896](https://github.com/hivecommons/hive/issues/28896)–[#28900](https://github.com/hivecommons/hive/issues/28900)).
+
 ## Tokens
 
 How much text the AI models read and wrote for Hive recently, broken down by model and by worker.
