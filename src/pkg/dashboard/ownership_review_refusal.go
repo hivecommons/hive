@@ -37,15 +37,7 @@ func prParkReasonFor(org string) func(pr github.PullRequest) string {
 // prParkReasonFor (085) and prMergeGateReasonFor (080) are its two readers.
 func prStageReasonFor(org string, stage stagelabels.Stage) func(pr github.PullRequest) string {
 	return func(pr github.PullRequest) string {
-		store := adoptedPushStore()
-		if store == nil || pr.Number <= 0 {
-			return ""
-		}
-		repo := strings.TrimSpace(pr.Repo)
-		if !strings.Contains(repo, "/") && strings.TrimSpace(org) != "" {
-			repo = strings.TrimSpace(org) + "/" + repo
-		}
-		rec, ok := store.Get(stagelabels.Key(repo, pr.Number))
+		rec, ok := stageRecordFor(org, pr)
 		if !ok || rec.Stage != stage {
 			return ""
 		}
@@ -65,15 +57,7 @@ func prStageReasonFor(org string, stage stagelabels.Stage) func(pr github.PullRe
 // does.
 func stageReasonFor(org string) func(pr github.PullRequest) string {
 	return func(pr github.PullRequest) string {
-		store := adoptedPushStore()
-		if store == nil || pr.Number <= 0 {
-			return ""
-		}
-		repo := strings.TrimSpace(pr.Repo)
-		if !strings.Contains(repo, "/") && strings.TrimSpace(org) != "" {
-			repo = strings.TrimSpace(org) + "/" + repo
-		}
-		rec, ok := store.Get(stagelabels.Key(repo, pr.Number))
+		rec, ok := stageRecordFor(org, pr)
 		if !ok {
 			return ""
 		}

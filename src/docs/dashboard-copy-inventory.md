@@ -1399,6 +1399,7 @@ nothing.
   *· 2/5* qualifiers and every hover sentence (a dropped fact, a re-running train member's place) are the `stageTrackerSimpleLabel` row's — the column or the merge-queue word that says more, plus at most one short fact
   (*Merge queue · 2nd*,
   *Soaking · 4m left*,
+  a bare *Soaking* when the soak's time left is unknown and the soak is not over,
   *Merging*,
   *Merged*)
 - **Words** — ≤ 3
