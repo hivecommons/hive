@@ -1664,6 +1664,7 @@
     .ham-meta .ham-count { color: var(--muted); }
     .ham-meta .ham-updated.ham-stale { color: var(--amber); }
     .ham-meta .ham-updated .ham-poll-failing { font-weight: 600; }
+    .ham-star-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--muted); margin: calc(-1 * var(--sp-1)) 0 var(--sp-3); }
     .ham-pager { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .ham-pager .ham-chip:disabled { opacity: 0.4; cursor: default; }
     .ham-cols { position: sticky; top: calc(var(--navbar-sticky-height) + var(--ham-sticky-bar-h)); z-index: var(--z-sticky); background: var(--panel); padding: 0 var(--sp-2) var(--sp-2) calc(var(--ham-tab-w) + var(--sp-2)); border-bottom: var(--line-width) solid var(--line-subtle); margin-bottom: var(--sp-2); }
@@ -2242,6 +2243,7 @@
     .ham-star { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
     .ham-star[aria-pressed="true"] { opacity: 1; color: var(--amber); }
     .ham-row:hover .ham-star, .ham-row:focus-within .ham-star { opacity: 1; }
+    .ham-star-err { position: absolute; left: calc(100% + var(--sp-1)); top: var(--ham-tool-size); padding: var(--sp-1) var(--sp-2); border: var(--line-width) solid color-mix(in srgb, var(--red) 55%, transparent); border-radius: var(--r-sm); background: var(--panel); color: var(--red); font-size: var(--fs-xs); line-height: 1; white-space: nowrap; z-index: 2; }
     .ham-row:hover .ham-sel, .ham-row:hover .ham-kebab, .ham-row:focus-within .ham-sel, .ham-row:focus-within .ham-kebab, .ham-row.ham-selected .ham-sel, .ham-row.ham-selected .ham-kebab, .ham-has-sel .ham-sel, .ham-has-sel .ham-kebab, .ham-menu-open .ham-sel, .ham-menu-open .ham-kebab { opacity: 1; }
     @media (hover: none) { .ham-sel, .ham-kebab { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .ham-sel, .ham-kebab { transition: none; } }
@@ -2524,6 +2526,7 @@
       #activity-monitor-section .ham-header-tool { width: var(--tap-target); min-width: var(--tap-target); height: var(--tap-target); min-height: var(--tap-target); padding: 0; font-size: var(--tap-glyph); }
       #activity-monitor-panel { padding-left: 0; }
       #activity-monitor-section .ham-row > .ham-row-tools, #activity-monitor-section .ham-sub > .ham-row-tools { left: auto; right: 0; top: 0; width: auto; flex-direction: row; align-items: flex-start; gap: var(--sp-4); z-index: 1; }
+      #activity-monitor-section .ham-row > .ham-row-tools .ham-star-err, #activity-monitor-section .ham-sub > .ham-row-tools .ham-star-err { left: auto; right: calc(100% + var(--sp-2)); top: 0; }
       #activity-monitor-section .ham-row > .ham-row-head, #activity-monitor-section .ham-sub > .ham-row-head { padding-right: calc(2 * var(--tap-target) + var(--sp-4) + var(--sp-4)); min-height: var(--tap-target); }
       #activity-monitor-section .ham-pr-group-issue > .ham-row-head.ham-row-head { padding-right: 0; min-height: 0; }
       #activity-monitor-section .ham-pr-group .ham-train-chip > .ham-pr-ref { display: inline-flex; flex: 0 0 auto; }
@@ -2589,6 +2592,7 @@
       #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { border-color: var(--ham-act-line, var(--ham-act-fill)); }
       #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] .ham-act-label { border-style: dashed; }
       .ham-phone-actions .ham-row-tools { position: static; left: auto; right: auto; top: auto; width: auto; flex: 0 0 auto; display: inline-flex; flex-direction: row; align-items: center; gap: var(--ham-phone-action-gap); }
+      .ham-phone-actions .ham-star-err { position: static; }
       .ham-phone-actions .ham-row-tools .ham-sel { display: none; }
       .ham-select-mode .ham-phone-actions .ham-row-tools .ham-sel { display: inline-flex; }
       #activity-monitor-section .ham-row .ham-sel, #activity-monitor-section .ham-sub .ham-sel { display: none; }
@@ -12723,14 +12727,18 @@ function sectionSizeMigrateLegacy() {
         <button type="button" class="ham-chip" id="activity-monitor-attention" data-action="hamFilter" data-arg0="attention" data-arg1="toggle" aria-pressed="false" title="Asks for your decision, stalled, held, draft, hive bot lacks permission, needs-human, needs-decision, needs-rebase, blocked, on 045 / 071 / 072 / 085 / 090, or regressed while parked on a person. Merge-gate pills (sentinel, needs-human, needs-decision) count only once the PR reaches the merge gate">Needs attention</button>
         <button type="button" class="ham-chip ham-chip--waiting" id="activity-monitor-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="false" title="Only items the hive is waiting on you for: a decision asked at 045 / 085, a triage, a PR ready for a human merge at 090, an approval the hive cannot give, or a contributor offline past their grace so you are the fallback. The same set as the sidebar badge, the topbar pill and the Overview tile.">Your turn</button>
         <label class="ham-repo-filter"><span>Decisions</span><select id="activity-monitor-acted" class="ham-select" data-change-action="hamFilter" data-arg0="acted" data-arg-types="s,v" aria-label="Filter by whether you acted on the row" title="Awaiting my decision: the row says Needs decision and no earlier answer is still being carried out. I acted: an action was recorded from this dashboard (history badge). Acted, still stuck: acted, but the item has not moved past that stage (amber history badge)"><option value="any">Any</option><option value="awaiting">Awaiting my decision</option><option value="acted">I acted</option><option value="stuck">Acted, still stuck</option></select></label>
-        <label class="ham-repo-filter"><span>Sort</span><select id="activity-monitor-sort" class="ham-select" title="Rows you starred come first in every order. A starred row on hold is not moved up: it stays last in Oldest first and Most progressed first." data-change-action="hamFilter" data-arg0="sort" data-arg-types="s,v"><option value="furthest">Furthest along</option><option value="progress">Most progressed first</option><option value="waiting">Longest waiting</option><option value="newest">Newest</option><option value="number">Number</option><option value="finisher" title="Rows Hive can finish on its own first, then rows waiting on someone else, then rows that need a person. Reverse the direction for rows that need a person first.">Hive end to end first</option><optgroup label="Column — its rows first (or click a column header)" id="activity-monitor-sort-columns"></optgroup></select> <button type="button" class="ham-chip ham-dir" id="activity-monitor-dir" data-action="hamFilter" data-arg0="dir" data-arg1="toggle" aria-label="Reverse sort direction" title="Attention-first within each column; arrow flips age order">↓</button></label>
+        <label class="ham-repo-filter"><span>Sort</span><select id="activity-monitor-sort" class="ham-select" title="Rows you starred come first in every order, held or not." data-change-action="hamFilter" data-arg0="sort" data-arg-types="s,v"><option value="furthest">Furthest along</option><option value="progress">Most progressed first</option><option value="waiting">Longest waiting</option><option value="newest">Newest</option><option value="number">Number</option><option value="finisher" title="Rows Hive can finish on its own first, then rows waiting on someone else, then rows that need a person. Reverse the direction for rows that need a person first.">Hive end to end first</option><optgroup label="Column — its rows first (or click a column header)" id="activity-monitor-sort-columns"></optgroup></select> <button type="button" class="ham-chip ham-dir" id="activity-monitor-dir" data-action="hamFilter" data-arg0="dir" data-arg1="toggle" aria-label="Reverse sort direction" title="Attention-first within each column; arrow flips age order">↓</button></label>
         <label class="ham-repo-filter"><span>Group</span><select id="activity-monitor-group" class="ham-select" data-change-action="hamGroup" data-arg-types="v" title="Group rows under one collapsible header per repository or per contributor"><option value="none">None</option><option value="repo">Repo</option><option value="contributor">Contributor</option></select></label>
         <label class="ham-repo-filter"><span>Per page</span><select id="activity-monitor-size" class="ham-select" data-change-action="hamFilter" data-arg0="size" data-arg-types="s,v"><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option></select></label>
         <button type="button" class="ham-chip ham-reset" id="activity-monitor-reset" data-action="hamFilter" data-arg0="reset" hidden>Clear filters</button>
         <button type="button" class="ham-chip ham-sound" id="activity-monitor-sound" data-action="hamSoundToggle" aria-pressed="false" aria-label="Sound off — turn on (merge zap + new-item buzz; plays a test of each)" title="Sound off — turn on (merge zap + new-item buzz; plays a test of each)">🔇</button>
       </div>
       <div class="ham-labels" id="activity-monitor-labels" role="group" aria-label="Filter by label"></div>
-      <div class="ham-meta" id="activity-monitor-meta" aria-live="polite"></div>      <div class="ham-selbar" id="activity-monitor-selbar" role="toolbar" aria-label="Selected rows" hidden></div>
+      <div class="ham-meta" id="activity-monitor-meta" aria-live="polite"></div>      <!-- A star that moved its row out of sight says so here, with a way to
+           go to it (#28425); written by hamStarMovedNote, dropped by any view
+           change. -->
+      <div class="ham-star-note" id="activity-monitor-star-note" role="status" aria-live="polite" hidden></div>
+      <div class="ham-selbar" id="activity-monitor-selbar" role="toolbar" aria-label="Selected rows" hidden></div>
       <div class="ham-sticky" id="activity-monitor-sticky">
         <!-- Phone-only compact filter bar (#17159): the toolbar above is
              hidden under the .modal-sheet tier and these chips take over;
@@ -31591,15 +31599,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Pure: an ungrouped page's rows partitioned, stably and in first-seen
     // order, by the model each row's repository follows: [{ wf, key, rows }].
     // One run when every row follows the same model (or none does), so a
-    // hive-default page is left exactly as sorted.
+    // hive-default page is left exactly as sorted. With ctx.starredLift (the
+    // keys the viewer's stars lifted, #28425) the rows the stars lifted are
+    // partitioned first, so a starred row leads the page across models too;
+    // a model with both kinds draws one run for each part.
     function stageTrackerWorkflowRuns(rows, ctx) {
+      const lift = ctx && ctx.starredLift;
+      const parts = lift && lift.size
+        ? [(rows || []).filter(it => lift.has(stageTrackerItemKey(it))), (rows || []).filter(it => !lift.has(stageTrackerItemKey(it)))]
+        : [rows || []];
       const runs = [];
-      const by = {};
-      for (const it of rows || []) {
-        const wf = stageTrackerWorkflowOf(ctx, it.repo);
-        const key = stageTrackerWorkflowKey(wf);
-        if (!by[key]) { by[key] = { wf, key, rows: [] }; runs.push(by[key]); }
-        by[key].rows.push(it);
+      for (const part of parts) {
+        const by = {};
+        for (const it of part) {
+          const wf = stageTrackerWorkflowOf(ctx, it.repo);
+          const key = stageTrackerWorkflowKey(wf);
+          if (!by[key]) { by[key] = { wf, key, rows: [] }; runs.push(by[key]); }
+          by[key].rows.push(it);
+        }
       }
       return runs;
     }
@@ -35883,6 +35900,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // list the hive answers in the meantime.
     var _hamStarsWanted = new Map();
     var _hamStarsSaved = []; // the hive's own list, as it last answered it
+    // Stars that could not be saved, key to the reason the save gave: the
+    // row itself says so until the next try (#28425).
+    var _hamStarsError = {};
+    // The star note (#28425): the row a star just moved out of sight, and
+    // the page it landed on (null when it left the viewport on this page).
+    // One note at a time; any view change drops it.
+    var _hamStarMoved = null;
+    // The page each row of the render's list sits on, keyed by star key —
+    // written by renderStageTracker, read by the star note.
+    var _stageTrackerRowPage = null;
     function hamStarsAdopt(list) {
       _hamStarsSaved = Array.isArray(list) ? list : [];
       _hamStars = new Set(_hamStarsSaved);
@@ -35913,9 +35940,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const want = { on: !was };
       const settle = () => { if (_hamStarsWanted.get(key) === want) _hamStarsWanted.delete(key); };
       _hamStarsWanted.set(key, want);
+      delete _hamStarsError[key]; // a new try starts clean
       if (was) _hamStars.delete(key); else _hamStars.add(key);
       let drawError = null;
       try { renderStageTracker(); } catch (err) { drawError = err; }
+      // The row the star moved out of sight says so (#28425); best effort,
+      // a note that cannot be drawn must not fail the save.
+      if (!drawError && typeof hamStarMovedNote === 'function') { try { hamStarMovedNote(key, !was); } catch (e) { /* nothing to say */ } }
       _hamStarsPending = _hamStarsPending.then(async () => {
         try {
           if (drawError) throw drawError;
@@ -35926,10 +35957,61 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         } catch (err) {
           settle();
           hamStarsAdopt(_hamStarsSaved);
+          // The row itself says the star was not saved (#28425), and the
+          // note about where it moved to goes: the row went back.
+          _hamStarsError[key] = err.message || String(err);
+          if (typeof hamStarMovedClear === 'function') hamStarMovedClear();
           if (typeof showToast === 'function') showToast('Could not save star: ' + err.message, 'error');
         }
         renderStageTracker();
       }).catch(err => console.error('Could not render stars:', err));
+    }
+
+    // Pure: the star note's words — what moved, where it went, and the way
+    // to it (#28425).
+    function stageTrackerStarMovedHtml(note) {
+      if (!note) return '';
+      return `<span class="ham-star-note-text">${note.on ? '★ Starred ' : '☆ Unstarred '}${esc(note.key)} — it moved out of view${note.page ? ', to page ' + note.page : ''}.</span> <button type="button" class="ham-chip ham-star-goto" data-action="hamStarGoTo" title="Show the row where it is now">Go to it</button>`;
+    }
+    // Stateful: draw the note when the row a star just moved left the
+    // screen — not drawn on this page, or drawn outside the viewport. The
+    // row was in sight when its star was clicked, so anything else moved.
+    function hamStarMovedNote(key, on) {
+      if (typeof document === 'undefined' || !document.querySelector) return;
+      const safe = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(key) : String(key).replace(/["\\]/g, '\\$&');
+      const node = document.querySelector('[data-ham-star-key="' + safe + '"]');
+      let page = null;
+      if (node && typeof node.getBoundingClientRect === 'function') {
+        const r = node.getBoundingClientRect();
+        if (r.height > 0 && r.bottom > 0 && r.top < window.innerHeight) return; // still in sight
+      } else {
+        page = _stageTrackerRowPage ? _stageTrackerRowPage.get(key) : null;
+        if (!page) return; // drawn nowhere this render knows: nothing to say
+      }
+      _hamStarMoved = { key, on: !!on, page };
+      const el = document.getElementById('activity-monitor-star-note');
+      if (el) { el.hidden = false; setIfChanged(el, stageTrackerStarMovedHtml(_hamStarMoved)); }
+    }
+    // Stateful: drop the star note — the viewer changed the view, or the
+    // star came back unsaved.
+    function hamStarMovedClear() {
+      _hamStarMoved = null;
+      const el = typeof document !== 'undefined' && document.getElementById ? document.getElementById('activity-monitor-star-note') : null;
+      if (el && !el.hidden) { el.hidden = true; el.textContent = ''; }
+    }
+    // Stateful: the note's "Go to it" — the page the row landed on, then
+    // the row itself in view. The viewer asked for this row, so the view
+    // pin stands down rather than holding their old place.
+    function hamStarGoTo() {
+      const note = _hamStarMoved;
+      if (!note) return;
+      hamStarMovedClear();
+      if (note.page && note.page !== _stageTrackerFilter.page) hamFilter('page', note.page);
+      if (typeof hamViewPinDrop === 'function') hamViewPinDrop();
+      if (typeof document === 'undefined' || !document.querySelector) return;
+      const safe = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(note.key) : String(note.key).replace(/["\\]/g, '\\$&');
+      const row = document.querySelector('[data-ham-star-key="' + safe + '"]');
+      if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center' });
     }
 
     function hamNotesPanelId(key) { return 'ham-notes-' + String(key || '').replace(/[^a-z0-9]+/gi, '-'); }
@@ -36211,6 +36293,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const from = total ? (page - 1) * f.size + 1 : 0;
       const to = Math.min(total, page * f.size);
       return { rows: (rows || []).slice(from ? from - 1 : 0, to), page, pages, from, to, total, size: f.size };
+    }
+
+    // Pure: the page each row of a paged list sits on, keyed by star key
+    // (lowercase owner/repo#N), for the star note's "go to it" (#28425).
+    // groups, when given, is the grouped list the pager cut (a collapsed
+    // group's rows are not paged); weightOf is the pager's own weight;
+    // membersOf flattens a folded entry onto the rows it stands for. The
+    // same cuts stageTrackerPage / stageTrackerGroupPage make.
+    function stageTrackerRowPageMap(ordered, groups, weightOf, membersOf, size) {
+      const m = new Map();
+      size = Number(size) || 0;
+      if (size <= 0) return m;
+      const rows = groups ? groups.filter(g => !g.collapsed).flatMap(g => g.rows || []) : (ordered || []);
+      const at = weightOf ? stageTrackerUnitPages(rows.map(it => weightOf(it)), size) : rows.map((_, i) => ({ page: Math.floor(i / size) + 1 }));
+      rows.forEach((it, i) => (membersOf ? membersOf(it) : [it]).forEach(row => m.set(hamStarKey(row), at[i].page)));
+      return m;
     }
 
     // label facet model begin
@@ -38213,24 +38311,35 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return ['shared:' + (parentOf[key] || key)].concat(train ? ['train:' + train.key] : [], group ? ['pr-group:' + group.key] : []);
       };
     }
-    // Pure: the rows with every starred one, and everything grouped with it,
-    // first; both parts keep their order. A row is starred when anything drawn
-    // on it is (stageTrackerRowSet). A row on hold is never lifted.
-    function stageTrackerStarredFirst(rows, data, kind, stages, stars) {
-      if (!stars || !stars.size) return rows;
+    // Pure: the item keys of the rows the stars lift — every starred one and
+    // everything grouped with it — so another pass (the workflow-model split)
+    // can keep them ahead of the unstarred rows too. Empty when no stars.
+    function stageTrackerStarredKeys(rows, data, kind, stages, stars) {
+      const keys = new Set();
+      if (!stars || !stars.size) return keys;
       const starred = new Set(stageTrackerRowSet(data.items, kind).filter(r => r.members.some(m => stageTrackerItemStarred(m, stars))).map(r => stageTrackerItemKey(r.item)));
-      const free = rows.filter(it => stageTrackerSimpleState(it).marker !== 'hold');
-      const top = new Set(free.filter(it => starred.has(stageTrackerItemKey(it))));
-      if (!top.size) return rows;
-      const groupsOf = stageTrackerStarGroups(free, data, stages);
+      const top = new Set(rows.filter(it => starred.has(stageTrackerItemKey(it))));
+      if (!top.size) return keys;
+      const groupsOf = stageTrackerStarGroups(rows, data, stages);
       const lit = new Set();
       // Groups can share a row, so go on until nothing more joins.
       for (let before = -1; before !== top.size;) {
         before = top.size;
         top.forEach(it => groupsOf(it).forEach(g => lit.add(g)));
-        free.forEach(it => { if (groupsOf(it).some(g => lit.has(g))) top.add(it); });
+        rows.forEach(it => { if (!top.has(it) && groupsOf(it).some(g => lit.has(g))) top.add(it); });
       }
-      return rows.filter(it => top.has(it)).concat(rows.filter(it => !top.has(it)));
+      top.forEach(it => keys.add(stageTrackerItemKey(it)));
+      return keys;
+    }
+    // Pure: the rows with every starred one, and everything grouped with it,
+    // first; both parts keep their order. A row is starred when anything drawn
+    // on it is (stageTrackerRowSet). A row on hold is lifted like any other
+    // (#28425): the star is the viewer's own pin, ahead of every row that is
+    // not starred.
+    function stageTrackerStarredFirst(rows, data, kind, stages, stars) {
+      const top = stageTrackerStarredKeys(rows, data, kind, stages, stars);
+      if (!top.size) return rows;
+      return rows.filter(it => top.has(stageTrackerItemKey(it))).concat(rows.filter(it => !top.has(stageTrackerItemKey(it))));
     }
     // ---- expanders that stay as the reader left them ----
     // A region the dashboard redraws while it polls is new markup each time,
@@ -38943,12 +39052,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // like the repo grouping, one header per person.
       const byPerson = _stageTrackerGroup === 'contributor' && typeof stageTrackerPersonGroups === 'function';
       const grouping = (_stageTrackerGroup === 'repo' || byPerson) && !tv;
+      const groups = grouping
+        ? (byPerson ? stageTrackerPersonGroups(ordered, { collapsed: _stageTrackerCollapsed, membersOf }) : stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages, membersOf }))
+        : null;
       const page = tv
         ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap(), weightOf)
         : grouping
-          ? stageTrackerGroupPage(byPerson ? stageTrackerPersonGroups(ordered, { collapsed: _stageTrackerCollapsed, membersOf }) : stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages, membersOf }), f, weightOf)
+          ? stageTrackerGroupPage(groups, f, weightOf)
           : stageTrackerPage(ordered, f, weightOf);
       if (!tv && page.page !== f.page) f.page = page.page;
+      // The page each row of this render's list sits on, keyed by star key,
+      // for the star note's "go to it" (#28425). A TV display ignores stars,
+      // so it keeps no map.
+      _stageTrackerRowPage = !tv && typeof stageTrackerRowPageMap === 'function' ? stageTrackerRowPageMap(ordered, groups, weightOf, membersOf, f.size) : null;
       // Rows bound to a workflow model wear its columns (tracker-workflows.js),
       // so the header over them must be that model's too (hivecommons/hive#18002:
       // hive-default names over cncf-techdocs chevrons). Ungrouped, the
@@ -38956,6 +39072,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // header per run; grouped, a group header carries its own columns
       // when the sticky header is another model's. The sticky header is
       // the lead row's. A hive with no binding resolves one run, no model.
+      // The split keeps the rows the stars lifted ahead of the unstarred
+      // ones across models too (#28425).
+      ctx.starredLift = pinStars && !simple && !grouping && typeof stageTrackerStarredKeys === 'function' ? stageTrackerStarredKeys(prepared, d, f.kind, stages, _hamStars) : null;
       const wfRuns = !simple && !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;
       if (wfRuns && wfRuns.length > 1) page.rows = wfRuns.reduce((all, run) => all.concat(run.rows), []);
       const leadRepo = page.rows.length ? (grouping ? (byPerson ? ((page.rows[0].group.rows[0] || {}).repo || '') : page.rows[0].group.repo) : page.rows[0].repo) : '';
@@ -39024,6 +39143,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // refreshes only, and must not chase a row to wherever a new sort or
       // filter put it.
       if (viewChanged && typeof hamViewPinDrop === 'function') hamViewPinDrop();
+      // The star note names where a starred row went in the view in force;
+      // a new view is a different list, so the note goes with it (#28425).
+      if (viewChanged && typeof hamStarMovedClear === 'function') hamStarMovedClear();
       const rowOpts = { effect, hidden: document.hidden, suppress: viewChanged, reduced: stageTrackerReducedMotion() };
       if (!visible.length && !Object.keys(_stageTrackerCelebrating).length) {
         _stageTrackerMoves = {};
@@ -39555,7 +39677,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const starKey = ref.toLowerCase();
       const on = typeof _hamStars !== 'undefined' && _hamStars.has(starKey);
       const star = typeof window !== 'undefined' && window._hiveUser ? `<button type="button" class="ham-star" data-ux-tier="intermediate" data-ham-star-key="${esc(starKey)}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${on ? 'Unstar' : 'Star'} ${esc(ref)}" title="${on ? 'Unstar' : 'Star: pin to the top and show under ★ Starred'}" data-action="hamStarToggle" data-arg-types="e,t" data-stop="1" data-prevent="1">${on ? '★' : '☆'}</button>` : '';
-      return `<span class="ham-row-tools">${star}<button type="button" class="ham-sel" role="checkbox" aria-checked="false" aria-label="Select ${esc(ref)} (Shift+click for a range)" data-action="hamSelectClick" data-arg-types="e,t" data-stop="1" data-prevent="1"></button><button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
+      // A star that could not be saved says so on the row itself (#28425).
+      const starErr = typeof _hamStarsError !== 'undefined' && _hamStarsError[starKey] ? `<span class="ham-star-err" role="alert" title="${esc('Star not saved: ' + _hamStarsError[starKey])}">star not saved</span>` : '';
+      return `<span class="ham-row-tools">${star}${starErr}<button type="button" class="ham-sel" role="checkbox" aria-checked="false" aria-label="Select ${esc(ref)} (Shift+click for a range)" data-action="hamSelectClick" data-arg-types="e,t" data-stop="1" data-prevent="1"></button><button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
     }
     // Pure: the next selection after a click on `key`. Shift extends from
     // the anchor over the rows' current order (Cmd/Ctrl+Shift keeps what was

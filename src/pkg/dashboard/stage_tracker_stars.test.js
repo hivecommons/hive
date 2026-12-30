@@ -65,7 +65,7 @@ test('starred chip hides at zero unless on', () => {
 });
 
 test('row tools render without browser globals and use the same canonical star key', () => {
-  const rowTools = new Function('window', '_hamStars', [
+  const rowTools = new Function('window', '_hamStars', '_hamStarsError', [
     fnSrc('stageTrackerRefOf'), fnSrc('stageTrackerRowToolsHtml'),
     'const esc = s => String(s); return stageTrackerRowToolsHtml;',
   ].join('\n'));
@@ -75,9 +75,14 @@ test('row tools render without browser globals and use the same canonical star k
   assert.doesNotMatch(signedOut, /class="ham-star"/);
   const signedIn = rowTools({ _hiveUser: 'viewer' }, new Set([h.hamStarKey(item)]))(item);
   assert.match(signedIn, /data-ham-star-key="owner\/repo#7" aria-pressed="true"/);
+  // A star that could not be saved says so on the row itself (#28425).
+  assert.doesNotMatch(signedIn, /ham-star-err/);
+  const errored = rowTools({ _hiveUser: 'viewer' }, new Set(), { 'owner/repo#7': 'refused' })(item);
+  assert.match(errored, /class="ham-star-err"[^>]*title="Star not saved: refused"/);
+  assert.match(errored, />star not saved<\/span>/);
 });
 
-const STAR_STATE = 'var _hamStars = new Set(); var _hamStarsPending = Promise.resolve(); var _hamStarsWanted = new Map(); var _hamStarsSaved = [];';
+const STAR_STATE = 'var _hamStars = new Set(); var _hamStarsPending = Promise.resolve(); var _hamStarsWanted = new Map(); var _hamStarsSaved = []; var _hamStarsError = {};';
 const SAVE_RETRY = fs.readFileSync(path.join(__dirname, 'static-src/js/save-retry.js'), 'utf8') + '\nHIVE_SAVE_RETRY_MS = [0, 0];';
 
 // A page whose star saves are answered by `reply(call)`: a status, or null for
@@ -86,6 +91,8 @@ function starPage(reply) {
   const calls = [];
   const saved = new Set();
   const toasts = [];
+  const noted = [];
+  let cleared = 0;
   const fetch = async (url, opts) => {
     const { key, starred } = JSON.parse(opts.body);
     calls.push([key, starred]);
@@ -95,11 +102,12 @@ function starPage(reply) {
     if (starred) saved.add(key); else saved.delete(key);
     return { ok: true, status, json: async () => ({ stars: [...saved] }) };
   };
-  const page = new Function('renderStageTracker', 'fetch', 'showToast', [
+  const page = new Function('renderStageTracker', 'fetch', 'showToast', 'hamStarMovedNote', 'hamStarMovedClear', [
     STAR_STATE, SAVE_RETRY, fnSrc('hamStarsAdopt'), fnSrc('hamStarToggle'),
-    'return { toggle: hamStarToggle, pending: () => _hamStarsPending, stars: () => [..._hamStars] };',
-  ].join('\n'))(() => {}, fetch, (message, kind) => toasts.push([kind, message]));
-  return { calls, toasts, stars: page.stars, pending: page.pending, click: key => page.toggle(null, { closest: () => ({ getAttribute: () => key }) }) };
+    'return { toggle: hamStarToggle, pending: () => _hamStarsPending, stars: () => [..._hamStars], errors: () => _hamStarsError };',
+  ].join('\n'))(() => {}, fetch, (message, kind) => toasts.push([kind, message]),
+    (key, on) => noted.push([key, on]), () => { cleared++; });
+  return { calls, toasts, noted, cleared: () => cleared, stars: page.stars, errors: page.errors, pending: page.pending, click: key => page.toggle(null, { closest: () => ({ getAttribute: () => key }) }) };
 }
 
 test('a star clicked while the hive is starting is saved without an error', async () => {
@@ -161,4 +169,108 @@ test('star queue keeps working after a render or toast throws', async () => {
   assert.deepStrictEqual(toggle.stars(), []);
   assert.strictEqual(writes, 2, 'subsequent toggles reached the server');
   assert.strictEqual(errors.length, 2);
+});
+
+test('a star that cannot be saved says so on the row, and the moved-row note goes', async () => {
+  const refused = starPage(() => 400);
+  refused.click('a/b#1');
+  await refused.pending();
+  assert.deepStrictEqual(refused.errors(), { 'a/b#1': 'refused' }, 'the row\'s own message names the refusal');
+  assert.strictEqual(refused.cleared(), 1, 'the note about where the row moved goes: it moved back');
+  assert.deepStrictEqual(refused.noted, [['a/b#1', true]], 'the click still asked for a note');
+  // A later try that succeeds clears the row's message.
+  const again = starPage(call => (call === 1 ? 400 : 200));
+  again.click('a/b#1');
+  await again.pending();
+  assert.deepStrictEqual(again.errors(), { 'a/b#1': 'refused' });
+  again.click('a/b#1');
+  await again.pending();
+  assert.deepStrictEqual(again.errors(), {}, 'a successful save clears it');
+});
+
+test('the note says where a starred row went and offers to go to it', () => {
+  const note = new Function('esc', fnSrc('stageTrackerStarMovedHtml') + '\nreturn stageTrackerStarMovedHtml;')(s => String(s));
+  assert.strictEqual(note(null), '');
+  const moved = note({ key: 'a/b#1', on: true, page: 3 });
+  assert.ok(moved.includes('★ Starred a/b#1 — it moved out of view, to page 3.'), moved);
+  assert.match(moved, /data-action="hamStarGoTo"/);
+  assert.ok(note({ key: 'a/b#1', on: true, page: null }).includes('★ Starred a/b#1 — it moved out of view.'));
+  assert.ok(note({ key: 'a/b#1', on: false, page: null }).includes('☆ Unstarred a/b#1'));
+});
+
+test('a row that left the screen gets a note; one still in sight does not', () => {
+  const el = { hidden: true, html: '' };
+  let node = { getBoundingClientRect: () => ({ height: 40, top: 100, bottom: 140 }) };
+  const note = new Function('document', 'window', 'setIfChanged', '_stageTrackerRowPage', fnSrc('hamStarMovedNote') + '\nreturn hamStarMovedNote;')(
+    { querySelector: () => node, getElementById: () => el },
+    { innerHeight: 800 },
+    (e, html) => { e.html = html; },
+    new Map([['a/b#9', 4]])
+  );
+  note('a/b#1', true);
+  assert.strictEqual(el.hidden, true, 'a row still on screen says nothing');
+  node = { getBoundingClientRect: () => ({ height: 40, top: -200, bottom: -160 }) };
+  note('a/b#1', true);
+  assert.strictEqual(el.hidden, false);
+  assert.ok(el.html.includes('★ Starred a/b#1 — it moved out of view.'), 'no page named: it left the viewport, not the page');
+  node = null;
+  note('a/b#9', false);
+  assert.ok(el.html.includes('☆ Unstarred a/b#9 — it moved out of view, to page 4.'));
+  node = null;
+  note('a/b#40', true);
+  assert.ok(el.html.includes('a/b#9'), 'a row drawn nowhere this render knows says nothing');
+});
+
+test('the note\'s "Go to it" pages to the row and scrolls it into view', () => {
+  const went = [];
+  const pages = [];
+  let cleared = 0;
+  const row = { scrollIntoView: opts => went.push(opts) };
+  const go = new Function('document', 'hamFilter', 'hamViewPinDrop', 'hamStarMovedClear', '_hamStarMoved', '_stageTrackerFilter', fnSrc('hamStarGoTo') + '\nreturn hamStarGoTo;')(
+    { querySelector: () => row },
+    (k, v) => pages.push([k, v]),
+    () => {},
+    () => { cleared++; },
+    { key: 'a/b#1', on: true, page: 3 },
+    { page: 1 }
+  );
+  go();
+  assert.deepStrictEqual(pages, [['page', 3]], 'it pages to where the row landed');
+  assert.deepStrictEqual(went, [{ block: 'center' }], 'then the row itself is brought into view');
+  assert.strictEqual(cleared, 1);
+  // Already on the row's page: just scroll, no page change.
+  const go2 = new Function('document', 'hamFilter', 'hamViewPinDrop', 'hamStarMovedClear', '_hamStarMoved', '_stageTrackerFilter', fnSrc('hamStarGoTo') + '\nreturn hamStarGoTo;')(
+    { querySelector: () => row },
+    (k, v) => pages.push([k, v]),
+    () => {},
+    () => { cleared++; },
+    { key: 'a/b#1', on: true, page: null },
+    { page: 1 }
+  );
+  go2();
+  assert.deepStrictEqual(pages, [['page', 3]], 'no page change when the row is on this page');
+  assert.strictEqual(went.length, 2);
+});
+
+test('a row the star moved names the page it landed on', () => {
+  const unitPages = new Function(fnSrc('stageTrackerUnitPages') + '\nreturn stageTrackerUnitPages;')();
+  const pageOf = new Function('hamStarKey', 'stageTrackerUnitPages', fnSrc('stageTrackerRowPageMap') + '\nreturn stageTrackerRowPageMap;')(h.hamStarKey, unitPages);
+  const row = (repo, number) => ({ repo, number });
+  // A plain list, 25 rows a page.
+  const rows = Array.from({ length: 60 }, (_, i) => row('a/b', i + 1));
+  const plain = pageOf(rows, null, null, null, 25);
+  assert.strictEqual(plain.get('a/b#1'), 1);
+  assert.strictEqual(plain.get('a/b#25'), 1);
+  assert.strictEqual(plain.get('a/b#26'), 2);
+  assert.strictEqual(plain.get('a/b#60'), 3);
+  // A folded entry stands for its members: they share its page.
+  const folded = pageOf([row('a/b', 1), row('a/b', 2)], null, () => 2, it => [it, row('a/b', it.number + 100)], 3);
+  assert.strictEqual(folded.get('a/b#1'), 1);
+  assert.strictEqual(folded.get('a/b#101'), 1);
+  assert.strictEqual(folded.get('a/b#2'), 2);
+  assert.strictEqual(folded.get('a/b#102'), 2);
+  // A grouped list: a collapsed group's rows are not paged.
+  const groups = [{ rows: [row('a/b', 1)], collapsed: false }, { rows: [row('a/b', 2)], collapsed: true }];
+  const grouped = pageOf([], groups, null, null, 25);
+  assert.ok(grouped.has('a/b#1') && !grouped.has('a/b#2'));
 });

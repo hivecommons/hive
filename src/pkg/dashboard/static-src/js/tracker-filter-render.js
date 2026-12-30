@@ -339,12 +339,19 @@
       // like the repo grouping, one header per person.
       const byPerson = _stageTrackerGroup === 'contributor' && typeof stageTrackerPersonGroups === 'function';
       const grouping = (_stageTrackerGroup === 'repo' || byPerson) && !tv;
+      const groups = grouping
+        ? (byPerson ? stageTrackerPersonGroups(ordered, { collapsed: _stageTrackerCollapsed, membersOf }) : stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages, membersOf }))
+        : null;
       const page = tv
         ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap(), weightOf)
         : grouping
-          ? stageTrackerGroupPage(byPerson ? stageTrackerPersonGroups(ordered, { collapsed: _stageTrackerCollapsed, membersOf }) : stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages, membersOf }), f, weightOf)
+          ? stageTrackerGroupPage(groups, f, weightOf)
           : stageTrackerPage(ordered, f, weightOf);
       if (!tv && page.page !== f.page) f.page = page.page;
+      // The page each row of this render's list sits on, keyed by star key,
+      // for the star note's "go to it" (#28425). A TV display ignores stars,
+      // so it keeps no map.
+      _stageTrackerRowPage = !tv && typeof stageTrackerRowPageMap === 'function' ? stageTrackerRowPageMap(ordered, groups, weightOf, membersOf, f.size) : null;
       // Rows bound to a workflow model wear its columns (tracker-workflows.js),
       // so the header over them must be that model's too (hivecommons/hive#18002:
       // hive-default names over cncf-techdocs chevrons). Ungrouped, the
@@ -352,6 +359,9 @@
       // header per run; grouped, a group header carries its own columns
       // when the sticky header is another model's. The sticky header is
       // the lead row's. A hive with no binding resolves one run, no model.
+      // The split keeps the rows the stars lifted ahead of the unstarred
+      // ones across models too (#28425).
+      ctx.starredLift = pinStars && !simple && !grouping && typeof stageTrackerStarredKeys === 'function' ? stageTrackerStarredKeys(prepared, d, f.kind, stages, _hamStars) : null;
       const wfRuns = !simple && !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;
       if (wfRuns && wfRuns.length > 1) page.rows = wfRuns.reduce((all, run) => all.concat(run.rows), []);
       const leadRepo = page.rows.length ? (grouping ? (byPerson ? ((page.rows[0].group.rows[0] || {}).repo || '') : page.rows[0].group.repo) : page.rows[0].repo) : '';
@@ -420,6 +430,9 @@
       // refreshes only, and must not chase a row to wherever a new sort or
       // filter put it.
       if (viewChanged && typeof hamViewPinDrop === 'function') hamViewPinDrop();
+      // The star note names where a starred row went in the view in force;
+      // a new view is a different list, so the note goes with it (#28425).
+      if (viewChanged && typeof hamStarMovedClear === 'function') hamStarMovedClear();
       const rowOpts = { effect, hidden: document.hidden, suppress: viewChanged, reduced: stageTrackerReducedMotion() };
       if (!visible.length && !Object.keys(_stageTrackerCelebrating).length) {
         _stageTrackerMoves = {};

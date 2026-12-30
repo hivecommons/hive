@@ -136,15 +136,24 @@
     // Pure: an ungrouped page's rows partitioned, stably and in first-seen
     // order, by the model each row's repository follows: [{ wf, key, rows }].
     // One run when every row follows the same model (or none does), so a
-    // hive-default page is left exactly as sorted.
+    // hive-default page is left exactly as sorted. With ctx.starredLift (the
+    // keys the viewer's stars lifted, #28425) the rows the stars lifted are
+    // partitioned first, so a starred row leads the page across models too;
+    // a model with both kinds draws one run for each part.
     function stageTrackerWorkflowRuns(rows, ctx) {
+      const lift = ctx && ctx.starredLift;
+      const parts = lift && lift.size
+        ? [(rows || []).filter(it => lift.has(stageTrackerItemKey(it))), (rows || []).filter(it => !lift.has(stageTrackerItemKey(it)))]
+        : [rows || []];
       const runs = [];
-      const by = {};
-      for (const it of rows || []) {
-        const wf = stageTrackerWorkflowOf(ctx, it.repo);
-        const key = stageTrackerWorkflowKey(wf);
-        if (!by[key]) { by[key] = { wf, key, rows: [] }; runs.push(by[key]); }
-        by[key].rows.push(it);
+      for (const part of parts) {
+        const by = {};
+        for (const it of part) {
+          const wf = stageTrackerWorkflowOf(ctx, it.repo);
+          const key = stageTrackerWorkflowKey(wf);
+          if (!by[key]) { by[key] = { wf, key, rows: [] }; runs.push(by[key]); }
+          by[key].rows.push(it);
+        }
       }
       return runs;
     }

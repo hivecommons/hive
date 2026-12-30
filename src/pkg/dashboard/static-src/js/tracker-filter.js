@@ -479,6 +479,16 @@
     // list the hive answers in the meantime.
     var _hamStarsWanted = new Map();
     var _hamStarsSaved = []; // the hive's own list, as it last answered it
+    // Stars that could not be saved, key to the reason the save gave: the
+    // row itself says so until the next try (#28425).
+    var _hamStarsError = {};
+    // The star note (#28425): the row a star just moved out of sight, and
+    // the page it landed on (null when it left the viewport on this page).
+    // One note at a time; any view change drops it.
+    var _hamStarMoved = null;
+    // The page each row of the render's list sits on, keyed by star key —
+    // written by renderStageTracker, read by the star note.
+    var _stageTrackerRowPage = null;
     function hamStarsAdopt(list) {
       _hamStarsSaved = Array.isArray(list) ? list : [];
       _hamStars = new Set(_hamStarsSaved);
@@ -509,9 +519,13 @@
       const want = { on: !was };
       const settle = () => { if (_hamStarsWanted.get(key) === want) _hamStarsWanted.delete(key); };
       _hamStarsWanted.set(key, want);
+      delete _hamStarsError[key]; // a new try starts clean
       if (was) _hamStars.delete(key); else _hamStars.add(key);
       let drawError = null;
       try { renderStageTracker(); } catch (err) { drawError = err; }
+      // The row the star moved out of sight says so (#28425); best effort,
+      // a note that cannot be drawn must not fail the save.
+      if (!drawError && typeof hamStarMovedNote === 'function') { try { hamStarMovedNote(key, !was); } catch (e) { /* nothing to say */ } }
       _hamStarsPending = _hamStarsPending.then(async () => {
         try {
           if (drawError) throw drawError;
@@ -522,10 +536,61 @@
         } catch (err) {
           settle();
           hamStarsAdopt(_hamStarsSaved);
+          // The row itself says the star was not saved (#28425), and the
+          // note about where it moved to goes: the row went back.
+          _hamStarsError[key] = err.message || String(err);
+          if (typeof hamStarMovedClear === 'function') hamStarMovedClear();
           if (typeof showToast === 'function') showToast('Could not save star: ' + err.message, 'error');
         }
         renderStageTracker();
       }).catch(err => console.error('Could not render stars:', err));
+    }
+
+    // Pure: the star note's words — what moved, where it went, and the way
+    // to it (#28425).
+    function stageTrackerStarMovedHtml(note) {
+      if (!note) return '';
+      return `<span class="ham-star-note-text">${note.on ? '★ Starred ' : '☆ Unstarred '}${esc(note.key)} — it moved out of view${note.page ? ', to page ' + note.page : ''}.</span> <button type="button" class="ham-chip ham-star-goto" data-action="hamStarGoTo" title="Show the row where it is now">Go to it</button>`;
+    }
+    // Stateful: draw the note when the row a star just moved left the
+    // screen — not drawn on this page, or drawn outside the viewport. The
+    // row was in sight when its star was clicked, so anything else moved.
+    function hamStarMovedNote(key, on) {
+      if (typeof document === 'undefined' || !document.querySelector) return;
+      const safe = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(key) : String(key).replace(/["\\]/g, '\\$&');
+      const node = document.querySelector('[data-ham-star-key="' + safe + '"]');
+      let page = null;
+      if (node && typeof node.getBoundingClientRect === 'function') {
+        const r = node.getBoundingClientRect();
+        if (r.height > 0 && r.bottom > 0 && r.top < window.innerHeight) return; // still in sight
+      } else {
+        page = _stageTrackerRowPage ? _stageTrackerRowPage.get(key) : null;
+        if (!page) return; // drawn nowhere this render knows: nothing to say
+      }
+      _hamStarMoved = { key, on: !!on, page };
+      const el = document.getElementById('activity-monitor-star-note');
+      if (el) { el.hidden = false; setIfChanged(el, stageTrackerStarMovedHtml(_hamStarMoved)); }
+    }
+    // Stateful: drop the star note — the viewer changed the view, or the
+    // star came back unsaved.
+    function hamStarMovedClear() {
+      _hamStarMoved = null;
+      const el = typeof document !== 'undefined' && document.getElementById ? document.getElementById('activity-monitor-star-note') : null;
+      if (el && !el.hidden) { el.hidden = true; el.textContent = ''; }
+    }
+    // Stateful: the note's "Go to it" — the page the row landed on, then
+    // the row itself in view. The viewer asked for this row, so the view
+    // pin stands down rather than holding their old place.
+    function hamStarGoTo() {
+      const note = _hamStarMoved;
+      if (!note) return;
+      hamStarMovedClear();
+      if (note.page && note.page !== _stageTrackerFilter.page) hamFilter('page', note.page);
+      if (typeof hamViewPinDrop === 'function') hamViewPinDrop();
+      if (typeof document === 'undefined' || !document.querySelector) return;
+      const safe = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(note.key) : String(note.key).replace(/["\\]/g, '\\$&');
+      const row = document.querySelector('[data-ham-star-key="' + safe + '"]');
+      if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center' });
     }
 
     function hamNotesPanelId(key) { return 'ham-notes-' + String(key || '').replace(/[^a-z0-9]+/gi, '-'); }
@@ -807,6 +872,22 @@
       const from = total ? (page - 1) * f.size + 1 : 0;
       const to = Math.min(total, page * f.size);
       return { rows: (rows || []).slice(from ? from - 1 : 0, to), page, pages, from, to, total, size: f.size };
+    }
+
+    // Pure: the page each row of a paged list sits on, keyed by star key
+    // (lowercase owner/repo#N), for the star note's "go to it" (#28425).
+    // groups, when given, is the grouped list the pager cut (a collapsed
+    // group's rows are not paged); weightOf is the pager's own weight;
+    // membersOf flattens a folded entry onto the rows it stands for. The
+    // same cuts stageTrackerPage / stageTrackerGroupPage make.
+    function stageTrackerRowPageMap(ordered, groups, weightOf, membersOf, size) {
+      const m = new Map();
+      size = Number(size) || 0;
+      if (size <= 0) return m;
+      const rows = groups ? groups.filter(g => !g.collapsed).flatMap(g => g.rows || []) : (ordered || []);
+      const at = weightOf ? stageTrackerUnitPages(rows.map(it => weightOf(it)), size) : rows.map((_, i) => ({ page: Math.floor(i / size) + 1 }));
+      rows.forEach((it, i) => (membersOf ? membersOf(it) : [it]).forEach(row => m.set(hamStarKey(row), at[i].page)));
+      return m;
     }
 
     // label facet model begin

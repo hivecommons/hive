@@ -17,7 +17,7 @@ function load(globals) {
   const ctx = vm.createContext(Object.assign({
     Date, Map, Set, JSON, console,
     localStorage: { getItem: () => null, setItem() {} }, document: { querySelectorAll: () => [], getElementById: () => null },
-    STAGE_TRACKER_TERMINAL: 110,
+    STAGE_TRACKER_TERMINAL: 110, STAGE_TRACKER_GROUP_KEY_PREFIX: 'group:',
     stageTrackerItemKey: it => it.repo + '/' + it.kind + '#' + it.number,
     stageTrackerNormalizeFilter: f => f,
     stageTrackerAdoptOrphanPRs: items => items, stageTrackerLinkedPROpen: () => true,
@@ -26,7 +26,7 @@ function load(globals) {
   }, globals));
   for (const name of ['stageTrackerTrain', 'stageTrackerRowTrain', 'stageTrackerTrainKey', 'stageTrackerTrainOrder', 'stageTrackerTrainContiguous', 'stageTrackerOrdinal', 'stageTrackerSharedPRParent', 'stageTrackerSharedPRGroups', 'stageTrackerSharedPRRebind', 'stageTrackerSharedPRContiguous']) vm.runInContext(fn('tracker-words-core', name), ctx);
   for (const name of ['hamNotesKey', 'hamStarKey', 'stageTrackerItemStarred', 'hamStarsAdopt', 'hamStarToggle', 'stageTrackerIsReviewNote', 'stageTrackerIsStandingMeta', 'stageTrackerRowSet', 'stageTrackerPage']) vm.runInContext(fn('tracker-filter', name), ctx);
-  for (const name of ['save-retry', 'tracker-row-simple', 'tracker-preparation', 'tracker-sort-progress', 'tracker-sort-starred', 'tracker-pr-group']) vm.runInContext(source(name), ctx);
+  for (const name of ['save-retry', 'tracker-row-simple', 'tracker-preparation', 'tracker-sort-progress', 'tracker-sort-starred', 'tracker-pr-group', 'tracker-workflows']) vm.runInContext(source(name), ctx);
   return ctx;
 }
 const row = (kind, number, stage, day, extra) => Object.assign({ kind, repo: REPO, number, head: 'h' + number, base_ref: 'v6', created_at: `2026-12-${day}T00:00:00Z`, simple: { stage, needs_decision: false } }, extra);
@@ -42,16 +42,16 @@ function list(app, items, stars, { sort = 'furthest', dir = 'desc', data = {} } 
 }
 const numbers = rows => rows.map(it => it.number).join();
 
-test('starred rows lead in every order and direction, each part in the chosen order; a starred hold is not lifted', () => {
+test('starred rows lead in every order and direction, each part in the chosen order; a starred hold is lifted too', () => {
   const app = load();
   const held = issue(5, 'Review', '01');
   held.simple.marker = 'hold';
   const items = [issue(1, 'Merge queue', '01'), issue(2, 'Open', '20'), issue(3, 'CI', '10'), issue(4, 'Review', '05'), held];
   const stars = [2, 3, 5];
-  assert.equal(numbers(list(app, items, stars)), '3,2,1,4,5');
-  assert.equal(numbers(list(app, items, stars, { dir: 'asc' })), '2,3,4,1,5');
-  assert.equal(numbers(list(app, items, stars, { sort: 'progress' })), '3,2,1,4,5');
-  assert.equal(numbers(list(app, items, stars, { sort: 'progress', dir: 'asc' })), '2,3,4,1,5');
+  assert.equal(numbers(list(app, items, stars)), '3,2,5,1,4');
+  assert.equal(numbers(list(app, items, stars, { dir: 'asc' })), '2,3,5,4,1');
+  assert.equal(numbers(list(app, items, stars, { sort: 'progress' })), '3,2,5,1,4');
+  assert.equal(numbers(list(app, items, stars, { sort: 'progress', dir: 'asc' })), '2,3,5,4,1');
   assert.equal(numbers(list(app, items, [])), '1,4,3,2,5');
 });
 
@@ -91,9 +91,9 @@ test('one starred issue lifts its whole pull request group, and the group keeps 
     const { rows, units } = app.stageTrackerPRGroupFold(shown || items.filter(it => it.kind === 'issue'), app.stageTrackerPRGroups(items));
     return app.stageTrackerPRGroupStarredFirst(rows, units, { items }, 'all', [], new Set(stars.map(key))).map(it => numbers(app.stageTrackerPRGroupMembers(it, units))).join(' | ');
   };
-  for (const star of [20, 30, 50]) assert.equal(groups([star]), '20,30,40 | 10 | 60', '#' + star);
+  // #40 is on hold: a starred hold lifts its group like any other (#28425).
+  for (const star of [20, 30, 40, 50]) assert.equal(groups([star]), '20,30,40 | 10 | 60', '#' + star);
   assert.equal(groups([60, 30]), '20,30,40 | 60 | 10');
-  assert.equal(groups([40]), '10 | 20,30,40 | 60', 'an issue on hold lifts nothing');
   assert.equal(groups([30], [items[0], items[2], items[3]]), '30,40 | 10');
 });
 
@@ -108,7 +108,7 @@ test('pages cut the list after the stars are applied', () => {
 test('a click moves the row before the server answers', async () => {
   const seen = [];
   let answer;
-  const app = load({ _hamStars: new Set(), _hamStarsPending: Promise.resolve(), _hamStarsWanted: new Map(), _hamStarsSaved: [], fetch: () => new Promise(r => { answer = r; }) });
+  const app = load({ _hamStars: new Set(), _hamStarsPending: Promise.resolve(), _hamStarsWanted: new Map(), _hamStarsSaved: [], _hamStarsError: {}, fetch: () => new Promise(r => { answer = r; }) });
   const items = [issue(1, 'Open', '01'), issue(2, 'Open', '02')];
   app.renderStageTracker = () => seen.push(numbers(app.stageTrackerStarredFirst(items, { items }, 'all', [], app._hamStars)));
   const button = { closest: () => ({ getAttribute: () => key(2) }) };
@@ -124,5 +124,33 @@ test('the list is drawn from this order, filtered or grouped, and the Sort menu 
   const render = source('tracker-filter-render');
   assert.match(render, /const pinStars = typeof stageTrackerStarredFirst === 'function' && !\(typeof stageTrackerDisplayTv/);
   assert.match(render, /stageTrackerStarredFirst\(prepared, d, f\.kind, stages, _hamStars\)/);
-  assert.match(fs.readFileSync(path.join(__dirname, 'static-src/html/tracker.html'), 'utf8'), /id="activity-monitor-sort"[^>]*title="Rows you starred come first in every order\. A starred row on hold is not moved up/);
+  assert.match(fs.readFileSync(path.join(__dirname, 'static-src/html/tracker.html'), 'utf8'), /id="activity-monitor-sort"[^>]*title="Rows you starred come first in every order, held or not\./);
+});
+
+test('the keys the stars lift name every row that moved, held rows included', () => {
+  const app = load();
+  const held = issue(5, 'Review', '01');
+  held.simple.marker = 'hold';
+  const items = [issue(1, 'Merge queue', '01'), issue(2, 'Open', '20'), issue(3, 'CI', '10'), issue(4, 'Review', '05'), held];
+  const keys = stars => app.stageTrackerStarredKeys(items, { items }, 'all', [], new Set(stars.map(key)));
+  assert.equal(keys([]).size, 0, 'no stars lift nothing');
+  assert.deepEqual([...keys([2])].sort(), [app.stageTrackerItemKey(issue(2, 'Open', '20'))]);
+  // #5 is on hold and still lifts (#28425).
+  assert.deepEqual([...keys([5])].sort(), [app.stageTrackerItemKey(held)]);
+  assert.equal(keys([2, 3, 5]).size, 3);
+});
+
+test('the workflow-model split keeps starred rows ahead across models', () => {
+  const app = load();
+  const mk = (repo, number) => ({ kind: 'issue', repo, number, head: 'h' + number, base_ref: 'v6', created_at: '2026-12-01T00:00:00Z', simple: { stage: 'Open', needs_decision: false } });
+  const ctx = { workflows: { repos: { 'acme/api': { name: 'm1', version: '1', columns: [{ id: 'open', label: 'Open', states: ['open'], numbers: [] }] }, 'acme/other': { name: 'm2', version: '1', columns: [{ id: 'open', label: 'Open', states: ['open'], numbers: [] }] } } } };
+  const rows = [mk('acme/api', 1), mk('acme/other', 2), mk('acme/api', 3), mk('acme/other', 4)];
+  // No stars: the stable first-seen partition, unchanged.
+  assert.deepEqual(app.stageTrackerWorkflowRuns(rows, ctx).map(r => r.rows.map(x => x.number)), [[1, 3], [2, 4]]);
+  // A starred row in the second model leads the page across models (#28425):
+  // the lifted rows are partitioned first, each part in first-seen order.
+  const lift = new Set([app.stageTrackerItemKey(mk('acme/other', 2))]);
+  const split = app.stageTrackerWorkflowRuns(rows, Object.assign({}, ctx, { starredLift: lift }));
+  assert.deepEqual(split.map(r => r.rows.map(x => x.number)), [[2], [1, 3], [4]]);
+  assert.deepEqual(split.map(r => r.key), ['m2@1', 'm1@1', 'm2@1'], 'a model with both kinds draws one run for each part');
 });

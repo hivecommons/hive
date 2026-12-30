@@ -845,10 +845,12 @@ The `attentionFirst` filter field (default on) drives this and has no toolbar co
 Rows you starred with ☆ lead the list, in the chosen order, and the rest follow in the same order.
 It moves on the click, and it works with filters set.
 A merge train, or the issues that share one pull request, moves as a whole when any member is starred.
-A starred row on hold is not moved up: it stays last in *Oldest first* and *Most progressed first*.
+A starred row on hold is lifted like any other ([#28425](https://github.com/hivecommons/hive/issues/28425)): the star is your pin, ahead of every row that is not starred.
 Only your own stars count, not the other reasons a row wears the **priority** chip.
 With **Group** on, starred rows lead inside their group.
 The TV display, a shared screen, ignores stars.
+When the row a star moves leaves the screen — another page, or above the view, which keeps your place — a note above the list says where it went and offers **Go to it**; the note goes when you change the view.
+When a star cannot be saved, the row itself says **star not saved** (the reason on hover) until the next try.
 
 **Most progressed first** in the Sort menu orders both views by the stage the row resolved to (the chevron the Simple view lights), latest first: Merge queue, Review, CI, PR in progress, Claimed, Actionable, Open.
 Within a stage the oldest comes first, and in the merge queue the place in the train decides.

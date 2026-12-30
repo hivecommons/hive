@@ -129,6 +129,9 @@
     .ham-meta .ham-count { color: var(--muted); }
     .ham-meta .ham-updated.ham-stale { color: var(--amber); }
     .ham-meta .ham-updated .ham-poll-failing { font-weight: 600; }
+    /* A star that moved its row out of sight (#28425): one line under the
+       counts, the "Go to it" chip beside it. */
+    .ham-star-note { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--muted); margin: calc(-1 * var(--sp-1)) 0 var(--sp-3); }
     .ham-pager { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .ham-pager .ham-chip:disabled { opacity: 0.4; cursor: default; }
     /* The column header renders the same .ham-strip-row > .ham-strip grid the
@@ -1147,6 +1150,9 @@
     .ham-star { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
     .ham-star[aria-pressed="true"] { opacity: 1; color: var(--amber); }
     .ham-row:hover .ham-star, .ham-row:focus-within .ham-star { opacity: 1; }
+    /* A star that could not be saved says so beside its button (#28425):
+       a small red badge off the narrow tools gutter. */
+    .ham-star-err { position: absolute; left: calc(100% + var(--sp-1)); top: var(--ham-tool-size); padding: var(--sp-1) var(--sp-2); border: var(--line-width) solid color-mix(in srgb, var(--red) 55%, transparent); border-radius: var(--r-sm); background: var(--panel); color: var(--red); font-size: var(--fs-xs); line-height: 1; white-space: nowrap; z-index: 2; }
     .ham-row:hover .ham-sel, .ham-row:hover .ham-kebab, .ham-row:focus-within .ham-sel, .ham-row:focus-within .ham-kebab, .ham-row.ham-selected .ham-sel, .ham-row.ham-selected .ham-kebab, .ham-has-sel .ham-sel, .ham-has-sel .ham-kebab, .ham-menu-open .ham-sel, .ham-menu-open .ham-kebab { opacity: 1; }
     @media (hover: none) { .ham-sel, .ham-kebab { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) { .ham-sel, .ham-kebab { transition: none; } }
@@ -1598,6 +1604,9 @@
       #activity-monitor-section .ham-header-tool { width: var(--tap-target); min-width: var(--tap-target); height: var(--tap-target); min-height: var(--tap-target); padding: 0; font-size: var(--tap-glyph); }
       #activity-monitor-panel { padding-left: 0; }
       #activity-monitor-section .ham-row > .ham-row-tools, #activity-monitor-section .ham-sub > .ham-row-tools { left: auto; right: 0; top: 0; width: auto; flex-direction: row; align-items: flex-start; gap: var(--sp-4); z-index: 1; }
+      /* The tools sit at the row's right here, so the not-saved badge grows
+           left (#28425). */
+      #activity-monitor-section .ham-row > .ham-row-tools .ham-star-err, #activity-monitor-section .ham-sub > .ham-row-tools .ham-star-err { left: auto; right: calc(100% + var(--sp-2)); top: 0; }
       #activity-monitor-section .ham-row > .ham-row-head, #activity-monitor-section .ham-sub > .ham-row-head { padding-right: calc(2 * var(--tap-target) + var(--sp-4) + var(--sp-4)); min-height: var(--tap-target); }
       /* Pull request group: the issue's tools are in its line, not over it. */
       #activity-monitor-section .ham-pr-group-issue > .ham-row-head.ham-row-head { padding-right: 0; min-height: 0; }
@@ -1708,6 +1717,7 @@
       #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { border-color: var(--ham-act-line, var(--ham-act-fill)); }
       #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] .ham-act-label { border-style: dashed; }
       .ham-phone-actions .ham-row-tools { position: static; left: auto; right: auto; top: auto; width: auto; flex: 0 0 auto; display: inline-flex; flex-direction: row; align-items: center; gap: var(--ham-phone-action-gap); }
+      .ham-phone-actions .ham-star-err { position: static; }
       .ham-phone-actions .ham-row-tools .ham-sel { display: none; }
       .ham-select-mode .ham-phone-actions .ham-row-tools .ham-sel { display: inline-flex; }
       /* Every row kind hides the bulk checkbox in the phone tier, including
