@@ -2238,7 +2238,7 @@
     .ham-sub.ham-selected .ham-sel, .ham-sub.ham-selected .ham-kebab, .ham-sub:hover .ham-sel, .ham-sub:hover .ham-kebab, .ham-sub:focus-within .ham-sel, .ham-sub:focus-within .ham-kebab { opacity: 1; }
     .ham-sel, .ham-kebab { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
     .ham-star { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
-    .ham-star[aria-pressed="true"] { opacity: 1; color: var(--amber); }
+    .ham-star[aria-pressed="true"], .ham-star[data-ham-star-failed] { opacity: 1; color: var(--amber); }
     .ham-row:hover .ham-star, .ham-row:focus-within .ham-star { opacity: 1; }
     .ham-row:hover .ham-sel, .ham-row:hover .ham-kebab, .ham-row:focus-within .ham-sel, .ham-row:focus-within .ham-kebab, .ham-row.ham-selected .ham-sel, .ham-row.ham-selected .ham-kebab, .ham-has-sel .ham-sel, .ham-has-sel .ham-kebab, .ham-menu-open .ham-sel, .ham-menu-open .ham-kebab { opacity: 1; }
     @media (hover: none) { .ham-sel, .ham-kebab { opacity: 1; } }
@@ -12723,7 +12723,7 @@ function sectionSizeMigrateLegacy() {
         <button type="button" class="ham-chip" id="activity-monitor-attention" data-action="hamFilter" data-arg0="attention" data-arg1="toggle" aria-pressed="false" title="Asks for your decision, stalled, held, draft, hive bot lacks permission, needs-human, needs-decision, needs-rebase, blocked, on 045 / 071 / 072 / 085 / 090, or regressed while parked on a person. Merge-gate pills (sentinel, needs-human, needs-decision) count only once the PR reaches the merge gate">Needs attention</button>
         <button type="button" class="ham-chip ham-chip--waiting" id="activity-monitor-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="false" title="Only items the hive is waiting on you for: a decision asked at 045 / 085, a triage, a PR ready for a human merge at 090, an approval the hive cannot give, or a contributor offline past their grace so you are the fallback. The same set as the sidebar badge, the topbar pill and the Overview tile.">Your turn</button>
         <label class="ham-repo-filter"><span>Decisions</span><select id="activity-monitor-acted" class="ham-select" data-change-action="hamFilter" data-arg0="acted" data-arg-types="s,v" aria-label="Filter by whether you acted on the row" title="Awaiting my decision: the row says Needs decision and no earlier answer is still being carried out. I acted: an action was recorded from this dashboard (history badge). Acted, still stuck: acted, but the item has not moved past that stage (amber history badge)"><option value="any">Any</option><option value="awaiting">Awaiting my decision</option><option value="acted">I acted</option><option value="stuck">Acted, still stuck</option></select></label>
-        <label class="ham-repo-filter"><span>Sort</span><select id="activity-monitor-sort" class="ham-select" title="Rows you starred come first in every order. A starred row on hold is not moved up: it stays last in Oldest first and Most progressed first." data-change-action="hamFilter" data-arg0="sort" data-arg-types="s,v"><option value="furthest">Furthest along</option><option value="progress">Most progressed first</option><option value="waiting">Longest waiting</option><option value="newest">Newest</option><option value="number">Number</option><option value="finisher" title="Rows Hive can finish on its own first, then rows waiting on someone else, then rows that need a person. Reverse the direction for rows that need a person first.">Hive end to end first</option><optgroup label="Column — its rows first (or click a column header)" id="activity-monitor-sort-columns"></optgroup></select> <button type="button" class="ham-chip ham-dir" id="activity-monitor-dir" data-action="hamFilter" data-arg0="dir" data-arg1="toggle" aria-label="Reverse sort direction" title="Attention-first within each column; arrow flips age order">↓</button></label>
+        <label class="ham-repo-filter"><span>Sort</span><select id="activity-monitor-sort" class="ham-select" title="Rows you starred come first in every order." data-change-action="hamFilter" data-arg0="sort" data-arg-types="s,v"><option value="furthest">Furthest along</option><option value="progress">Most progressed first</option><option value="waiting">Longest waiting</option><option value="newest">Newest</option><option value="number">Number</option><option value="finisher" title="Rows Hive can finish on its own first, then rows waiting on someone else, then rows that need a person. Reverse the direction for rows that need a person first.">Hive end to end first</option><optgroup label="Column — its rows first (or click a column header)" id="activity-monitor-sort-columns"></optgroup></select> <button type="button" class="ham-chip ham-dir" id="activity-monitor-dir" data-action="hamFilter" data-arg0="dir" data-arg1="toggle" aria-label="Reverse sort direction" title="Attention-first within each column; arrow flips age order">↓</button></label>
         <label class="ham-repo-filter"><span>Group</span><select id="activity-monitor-group" class="ham-select" data-change-action="hamGroup" data-arg-types="v" title="Group rows under one collapsible header per repository or per contributor"><option value="none">None</option><option value="repo">Repo</option><option value="contributor">Contributor</option></select></label>
         <label class="ham-repo-filter"><span>Per page</span><select id="activity-monitor-size" class="ham-select" data-change-action="hamFilter" data-arg0="size" data-arg-types="s,v"><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option></select></label>
         <button type="button" class="ham-chip ham-reset" id="activity-monitor-reset" data-action="hamFilter" data-arg0="reset" hidden>Clear filters</button>
@@ -31592,7 +31592,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // order, by the model each row's repository follows: [{ wf, key, rows }].
     // One run when every row follows the same model (or none does), so a
     // hive-default page is left exactly as sorted.
-    function stageTrackerWorkflowRuns(rows, ctx) {
+    // Starred rows (lead, a Set) are partitioned by themselves, ahead of the
+    // rest, so a model's section never puts an unstarred row above one.
+    function stageTrackerWorkflowRuns(rows, ctx, lead) {
+      if (lead && lead.size) {
+        const top = stageTrackerWorkflowRuns(rows.filter(it => lead.has(it)), ctx), rest = stageTrackerWorkflowRuns(rows.filter(it => !lead.has(it)), ctx);
+        // The last starred section goes on with that model's other rows.
+        const last = top[top.length - 1], more = last ? rest.findIndex(run => run.key === last.key) : -1;
+        if (more >= 0) last.rows.push(...rest.splice(more, 1)[0].rows);
+        return top.concat(rest);
+      }
       const runs = [];
       const by = {};
       for (const it of rows || []) {
@@ -31614,10 +31623,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // keep by key gets no header rather than a misplaced one.
     function stageTrackerWorkflowRunHeaderRows(rows, runs, stages) {
       const out = (rows || []).slice();
+      const headed = new Set();
       (runs || []).slice(1).forEach(run => {
         const lead = run.rows[0] ? stageTrackerItemKey(run.rows[0]) : null;
         const at = out.findIndex(r => r.key === lead);
-        if (at >= 0) out.splice(at, 0, { key: STAGE_TRACKER_WORKFLOW_HEADER_KEY_PREFIX + (run.key || 'hive-default'), html: stageTrackerColumnsHeaderHtml(run.wf, stages) });
+        // A model with starred and other rows can head two runs.
+        let key = STAGE_TRACKER_WORKFLOW_HEADER_KEY_PREFIX + (run.key || 'hive-default');
+        if (headed.has(key)) key += ':rest';
+        headed.add(key);
+        if (at >= 0) out.splice(at, 0, { key, html: stageTrackerColumnsHeaderHtml(run.wf, stages) });
       });
       return out;
     }
@@ -35883,6 +35897,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // list the hive answers in the meantime.
     var _hamStarsWanted = new Map();
     var _hamStarsSaved = []; // the hive's own list, as it last answered it
+    // Stars the hive did not save, key to the reason: the row says so.
+    var _hamStarsFailed = new Map();
     function hamStarsAdopt(list) {
       _hamStarsSaved = Array.isArray(list) ? list : [];
       _hamStars = new Set(_hamStarsSaved);
@@ -35913,9 +35929,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const want = { on: !was };
       const settle = () => { if (_hamStarsWanted.get(key) === want) _hamStarsWanted.delete(key); };
       _hamStarsWanted.set(key, want);
+      _hamStarsFailed.delete(key);
+      const seen = typeof hamStarOnScreen === 'function' && hamStarOnScreen(key);
       if (was) _hamStars.delete(key); else _hamStars.add(key);
       let drawError = null;
       try { renderStageTracker(); } catch (err) { drawError = err; }
+      // After this frame, in which the list puts the reader's place back.
+      if (seen && !was && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(() => { if (_hamStars.has(key)) hamStarTellMoved(key); }));
       _hamStarsPending = _hamStarsPending.then(async () => {
         try {
           if (drawError) throw drawError;
@@ -35926,7 +35946,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         } catch (err) {
           settle();
           hamStarsAdopt(_hamStarsSaved);
-          if (typeof showToast === 'function') showToast('Could not save star: ' + err.message, 'error');
+          // A star that could not be taken off is still there: no mark on it.
+          if (want.on && !_hamStarsWanted.has(key)) _hamStarsFailed.set(key, err.message);
+          if (typeof showToast === 'function') showToast('Could not ' + (want.on ? 'save the star on ' : 'take the star off ') + key + ': ' + err.message, 'error');
         }
         renderStageTracker();
       }).catch(err => console.error('Could not render stars:', err));
@@ -38198,6 +38220,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     /* ---- Starred rows first ------------------------------------------------
        Whatever the Sort menu says, the rows this viewer starred (_hamStars,
        the set the star buttons toggle) lead the list, in the chosen order.
+       A row on hold is lifted like any other (hivecommons/hive#28425).
        Only stars lift a row: the priority chip's other reasons are the hive's
        hand-out order, not the viewer's. */
     // Pure: the names of the groups a row is drawn in, so a group moves as a
@@ -38213,24 +38236,72 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return ['shared:' + (parentOf[key] || key)].concat(train ? ['train:' + train.key] : [], group ? ['pr-group:' + group.key] : []);
       };
     }
-    // Pure: the rows with every starred one, and everything grouped with it,
-    // first; both parts keep their order. A row is starred when anything drawn
-    // on it is (stageTrackerRowSet). A row on hold is never lifted.
-    function stageTrackerStarredFirst(rows, data, kind, stages, stars) {
-      if (!stars || !stars.size) return rows;
+    // Pure: the rows a star lifts: every starred one, on hold or not, and
+    // everything grouped with it. A row is starred when anything drawn on it is
+    // (stageTrackerRowSet).
+    function stageTrackerStarredRows(rows, data, kind, stages, stars) {
+      if (!stars || !stars.size) return new Set();
       const starred = new Set(stageTrackerRowSet(data.items, kind).filter(r => r.members.some(m => stageTrackerItemStarred(m, stars))).map(r => stageTrackerItemKey(r.item)));
-      const free = rows.filter(it => stageTrackerSimpleState(it).marker !== 'hold');
-      const top = new Set(free.filter(it => starred.has(stageTrackerItemKey(it))));
-      if (!top.size) return rows;
-      const groupsOf = stageTrackerStarGroups(free, data, stages);
+      const top = new Set(rows.filter(it => starred.has(stageTrackerItemKey(it))));
+      if (!top.size) return top;
+      const groupsOf = stageTrackerStarGroups(rows, data, stages);
       const lit = new Set();
       // Groups can share a row, so go on until nothing more joins.
       for (let before = -1; before !== top.size;) {
         before = top.size;
         top.forEach(it => groupsOf(it).forEach(g => lit.add(g)));
-        free.forEach(it => { if (groupsOf(it).some(g => lit.has(g))) top.add(it); });
+        rows.forEach(it => { if (groupsOf(it).some(g => lit.has(g))) top.add(it); });
       }
-      return rows.filter(it => top.has(it)).concat(rows.filter(it => !top.has(it)));
+      return top;
+    }
+    // Pure: the rows with those first; both parts keep their order, so a held
+    // row is still last among the starred ones where the sort puts holds last.
+    function stageTrackerStarredFirst(rows, data, kind, stages, stars) {
+      const top = stageTrackerStarredRows(rows, data, kind, stages, stars);
+      return top.size ? rows.filter(it => top.has(it)).concat(rows.filter(it => !top.has(it))) : rows;
+    }
+    /* ---- Where a starred row went (hivecommons/hive#28425) -------------------
+       The list keeps the reader's place while rows move (tracker-view-pin.js),
+       so a row starred further down leaves the screen for the top, or for
+       another page. A toast says so and offers the way there. */
+    function hamStarButton(key) {
+      return Array.from(document.querySelectorAll('.ham-row:not(.ham-leaving) [data-ham-star-key]')).find(b => b.getAttribute('data-ham-star-key') === key) || null;
+    }
+    function hamStarOnScreen(key) {
+      const btn = hamStarButton(key), row = btn && btn.closest('.ham-row');
+      if (!row) return false;
+      const r = row.getBoundingClientRect(), view = hamViewPinView(), origin = hamViewPinOrigin();
+      return r.bottom - origin > view.top && r.top - origin < view.bottom;
+    }
+    // Go to the starred row: ungrouped it is on page 1, grouped it leads its
+    // group, which can be on any page. Every page change puts a new filter
+    // object in _stageTrackerFilter, so it is read again each time. There are
+    // never more pages than items, so the search ends even when nothing draws.
+    const HAM_STAR_SECTION = 'activity-monitor-section';
+    function hamStarShow(key) {
+      // The reader may have opened another section since the toast appeared:
+      // a list that is not on screen is not drawn.
+      const away = () => typeof oneSectionAway === 'function' && oneSectionAway(HAM_STAR_SECTION);
+      if (away()) ocNavigate(HAM_STAR_SECTION);
+      if (away()) return;
+      const from = _stageTrackerFilter.page, most = ((_stageTracker && _stageTracker.items) || []).length;
+      for (let page = 1; page <= most && !hamStarButton(key); page++) {
+        hamFilter('page', page);
+        if (_stageTrackerFilter.page !== page) break; // past the last page
+      }
+      const btn = hamStarButton(key);
+      if (!btn) {
+        if (_stageTrackerFilter.page !== from) hamFilter('page', from);
+        showToast(key + ' is not in the list shown now.', 'info');
+        return;
+      }
+      hamViewPinFree();
+      btn.closest('.ham-row').scrollIntoView({ block: 'center' });
+      btn.focus({ preventScroll: true });
+    }
+    function hamStarTellMoved(key) {
+      if (hamStarOnScreen(key)) return;
+      showToast(key + ' moved to the top.', 'info', { actionLabel: 'Show', onAction: () => hamStarShow(key) });
     }
     // ---- expanders that stay as the reader left them ----
     // A region the dashboard redraws while it polls is new markup each time,
@@ -38956,7 +39027,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // header per run; grouped, a group header carries its own columns
       // when the sticky header is another model's. The sticky header is
       // the lead row's. A hive with no binding resolves one run, no model.
-      const wfRuns = !simple && !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;
+      const wfRuns = !simple && !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx, pinStars && _hamStars.size ? stageTrackerStarredRows(ordered, d, f.kind, stages, _hamStars) : null) : null;
       if (wfRuns && wfRuns.length > 1) page.rows = wfRuns.reduce((all, run) => all.concat(run.rows), []);
       const leadRepo = page.rows.length ? (grouping ? (byPerson ? ((page.rows[0].group.rows[0] || {}).repo || '') : page.rows[0].group.repo) : page.rows[0].repo) : '';
       ctx.leadWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, leadRepo) : null;
@@ -39554,7 +39625,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const ref = stageTrackerRefOf(item);
       const starKey = ref.toLowerCase();
       const on = typeof _hamStars !== 'undefined' && _hamStars.has(starKey);
-      const star = typeof window !== 'undefined' && window._hiveUser ? `<button type="button" class="ham-star" data-ux-tier="intermediate" data-ham-star-key="${esc(starKey)}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${on ? 'Unstar' : 'Star'} ${esc(ref)}" title="${on ? 'Unstar' : 'Star: pin to the top and show under ★ Starred'}" data-action="hamStarToggle" data-arg-types="e,t" data-stop="1" data-prevent="1">${on ? '★' : '☆'}</button>` : '';
+      const failed = typeof _hamStarsFailed !== 'undefined' && _hamStarsFailed.get(starKey);
+      const starName = failed ? `Star not saved on ${ref}: ${failed.replace(/\.$/, '')}. Press to try again.` : `${on ? 'Unstar' : 'Star'} ${ref}`;
+      const star = typeof window !== 'undefined' && window._hiveUser ? `<button type="button" class="ham-star" data-ux-tier="intermediate" data-ham-star-key="${esc(starKey)}"${failed ? ' data-ham-star-failed="1"' : ''} aria-pressed="${on ? 'true' : 'false'}" aria-label="${esc(starName)}" title="${failed ? esc(starName) : on ? 'Unstar' : 'Star: pin to the top and show under ★ Starred'}" data-action="hamStarToggle" data-arg-types="e,t" data-stop="1" data-prevent="1">${failed ? '⚠' : on ? '★' : '☆'}</button>` : '';
       return `<span class="ham-row-tools">${star}<button type="button" class="ham-sel" role="checkbox" aria-checked="false" aria-label="Select ${esc(ref)} (Shift+click for a range)" data-action="hamSelectClick" data-arg-types="e,t" data-stop="1" data-prevent="1"></button><button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
     }
     // Pure: the next selection after a click on `key`. Shift extends from
@@ -84176,7 +84249,8 @@ function burnAreaChart() {
         const shown = stayed.filter(a => a.c.top - off >= lo && a.c.top - off < hi);
         const still = shown.filter(a => Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX);
         const held = shown.filter(a => Math.abs(shift(a) - shift(hit)) <= HAM_VIEW_PIN_TOGETHER_PX);
-        if (still.length >= held.length) hit = still[0];
+        // None of them was on screen: there is no row to take over.
+        if (still.length && still.length >= held.length) hit = still[0];
         // Fewer than half of the rows that were on screen moved together: the
         // update dealt the list anew, and there is no place to keep. Following
         // the few scrolled a reader at the end of the list back up (measured:

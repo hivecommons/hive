@@ -97,9 +97,11 @@ or when a Dockerfile installs the CLI more than once.
 
 ## Why a bump workflow
 
-Nothing else moves these pins. `.github/dependabot.yml` covers Go modules,
-GitHub Actions, `FROM` tags and the proxy's npm tree, none of which reach an
-`ARG *_VERSION` line. Left alone the pins drift until a user hits a wall,
+Nothing else moves an `ARG *_VERSION` line. Dependabot does watch the npm trees
+in `src/deploy/cline` and `src/deploy/pi`, so one of its PRs can bump the Cline
+or pi version there, but it leaves the matching `ARG` alone and the image
+build's drift check fails until both agree. Left alone the pins drift until a
+user hits a wall,
 which is what [#8417](https://github.com/hivecommons/hive/issues/8417) was:
 Claude Code 2.1.226 refusing `claude-opus-5-5` six weeks after 2.1.280 shipped.
 
