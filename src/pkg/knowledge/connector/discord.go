@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/hivecommons/hive/pkg/discord/rest"
 )
 
 // TypeDiscord is the connector type for Discord meetings: finished
@@ -27,9 +29,12 @@ import (
 // the Discord REST API.
 const TypeDiscord = "discord"
 
-// Discord endpoints. Variables so tests point them at a fake server.
+// Discord endpoints. Variables so tests point them at a fake server. The API
+// base and the bot headers come from the shared Discord REST core
+// (pkg/discord/rest), which both Discord clients use
+// (hivecommons/hive#28451).
 var (
-	discordAPIBase = "https://discord.com/api/v10"
+	discordAPIBase = rest.APIBase
 	discordWebBase = "https://discord.com"
 	// discordCDNHosts are the hosts attachment URLs may point at. Only these
 	// are fetched (transcripts) or handed to the browser (audio), and never
@@ -40,8 +45,6 @@ var (
 const (
 	// discordLabel is the human name used in headings and messages.
 	discordLabel = "Discord"
-	// discordUserAgent follows the format the Discord API requires of bots.
-	discordUserAgent = "DiscordBot (https://github.com/hivecommons/hive, 5)"
 	// discordPageSize is the messages page size (API maximum).
 	discordPageSize = 100
 	// discordMaxScanMessages bounds how many messages one recordings channel
@@ -57,8 +60,9 @@ const (
 	// snowflake.
 	discordSnowflakeTimeShift = 22
 	// discordRateLimitRetries is how often a 429 is retried after waiting the
-	// retry_after the API asks for.
-	discordRateLimitRetries = 3
+	// retry_after the API asks for; the bound is the shared one
+	// (pkg/discord/rest).
+	discordRateLimitRetries = rest.MaxRateLimitRetries
 	// discordRateLimitMaxWait caps one retry_after wait.
 	discordRateLimitMaxWait = 60 * time.Second
 	// discordRateLimitDefaultWait is used when a 429 carries no retry_after.
@@ -201,16 +205,10 @@ func newDiscordConnector(cfg ConnectorConfig, deps Deps) (Connector, error) {
 	return c, nil
 }
 
-// discordSleep waits d or until ctx is done.
+// discordSleep waits d or until ctx is done; the timer logic is the shared
+// REST core's.
 func discordSleep(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
+	return rest.Sleep(ctx, d)
 }
 
 func (c *discordConnector) Type() string { return TypeDiscord }
@@ -280,29 +278,39 @@ func (c *discordConnector) token() (string, error) {
 }
 
 // get performs an authenticated API GET, waiting out 429 rate limits with
-// the retry_after the reply carries.
+// the retry_after the reply carries. The bot headers and the bounded retry
+// loop come from the shared Discord REST core (pkg/discord/rest), which the
+// chat bot uses too (hivecommons/hive#28451); this connector keeps its own
+// hardened HTTPClient as the transport and its own wait policy.
 func (c *discordConnector) get(ctx context.Context, token, apiPath string, q url.Values) ([]byte, error) {
 	link := discordAPIBase + apiPath
 	if len(q) > 0 {
 		link += "?" + q.Encode()
 	}
-	h := http.Header{}
-	h.Set("Authorization", "Bot "+token)
-	h.Set("User-Agent", discordUserAgent)
-	for attempt := 0; ; attempt++ {
+	ex := rest.Do(ctx, rest.Options{
+		MaxRetries: discordRateLimitRetries,
+		Wait:       func(rl rest.Exchange) time.Duration { return discordRetryAfter(string(rl.Body)) },
+		Sleep:      c.sleep,
+	}, func() rest.Exchange {
+		h := http.Header{}
+		rest.Authorize(h, token)
 		resp, err := c.http.Get(ctx, link, h)
-		if err == nil {
-			return resp.Body, nil
-		}
-		var se *StatusError
-		if errors.As(err, &se) && se.StatusCode == http.StatusTooManyRequests && attempt < discordRateLimitRetries {
-			if serr := c.sleep(ctx, discordRetryAfter(se.Body)); serr != nil {
-				return nil, serr
+		if err != nil {
+			// The hardened HTTPClient surfaces non-2xx replies as
+			// *StatusError; keep status and body alongside the error so the
+			// shared loop can still recognize a 429.
+			var se *StatusError
+			if errors.As(err, &se) {
+				return rest.Exchange{Status: se.StatusCode, Body: []byte(se.Body), Err: err}
 			}
-			continue
+			return rest.Exchange{Err: err}
 		}
-		return nil, discordAuthError(err)
+		return rest.Exchange{Status: resp.StatusCode, Body: resp.Body}
+	})
+	if ex.Err != nil {
+		return nil, discordAuthError(ex.Err)
 	}
+	return ex.Body, nil
 }
 
 // getObject is get plus object decoding.
@@ -328,18 +336,18 @@ func (c *discordConnector) getArray(ctx context.Context, token, apiPath string, 
 }
 
 // discordRetryAfter reads retry_after (seconds, fractional) from a 429 body.
+// The parsing lives in the shared REST core (pkg/discord/rest); this is the
+// connector's policy on top of it — the body only, a one-second default and
+// a 60s cap.
 func discordRetryAfter(body string) time.Duration {
-	var m struct {
-		RetryAfter float64 `json:"retry_after"`
-	}
-	if err := json.Unmarshal([]byte(body), &m); err != nil || m.RetryAfter <= 0 {
+	wait, ok := rest.RetryAfter([]byte(body), "")
+	if !ok {
 		return discordRateLimitDefaultWait
 	}
-	d := time.Duration(m.RetryAfter * float64(time.Second))
-	if d > discordRateLimitMaxWait {
-		d = discordRateLimitMaxWait
+	if wait > discordRateLimitMaxWait {
+		return discordRateLimitMaxWait
 	}
-	return d
+	return wait
 }
 
 // discordErrorCode reads the JSON error code of a Discord error body.
