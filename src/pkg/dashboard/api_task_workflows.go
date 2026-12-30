@@ -24,8 +24,9 @@ import (
 // workflow model already routes /api/workflows/{name}/{version}.
 //
 // Reads are open to any authenticated dashboard user. Cancelling and
-// re-running a run, and starting one on the workflow's defaults, take the
-// merger or owner role; starting with params and every other write (save,
+// re-running a run, resuming one on its previous inputs, and starting one on
+// the workflow's defaults, take the merger or owner role; starting with
+// params, resuming with modified params and every other write (save,
 // delete, approve, tokens) is owner-only. All writes are audited. The hooks routes accept only a run-trigger token
 // and are the only routes that do. While the feature is off (no engine was
 // handed over), every route answers 404.
@@ -457,13 +458,33 @@ func (s *Server) handleTaskWorkflowResume(w http.ResponseWriter, r *http.Request
 	if !ok || !requireMergerOrOwnerRole(w, r) {
 		return
 	}
+	var body taskRunStartBody
+	if r.ContentLength != 0 {
+		if err := decodeBody(r, &body); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	// Params are substituted verbatim into owner-authored prompts, exactly as
+	// on start: a merger may resume on the previous run's inputs, but only an
+	// owner may change them (hivecommons/hive#28787).
+	if len(body.Params) > 0 && !isOwnerRole(r.Header.Get("X-Hive-Role")) {
+		jsonError(w, "only an owner may resume a run with modified params; a merger resumes on the previous run's params", http.StatusForbidden)
+		return
+	}
 	name, id := r.PathValue("name"), r.PathValue("run")
-	run, err := eng.Resume(name, id, requestUser(r))
+	var run *taskworkflow.Run
+	var err error
+	if len(body.Params) > 0 {
+		run, err = eng.ResumeWithParams(name, id, body.Params, requestUser(r))
+	} else {
+		run, err = eng.Resume(name, id, requestUser(r))
+	}
 	if err != nil {
 		taskWorkflowStoreError(w, err)
 		return
 	}
-	s.auditFromRequest(r, "task_workflow_run_resume", auditDetail("workflow", name, "run", run.ID, "resumed_from", id), "")
+	s.auditFromRequest(r, "task_workflow_run_resume", auditDetail("workflow", name, "run", run.ID, "resumed_from", id, "params_overridden", strconv.FormatBool(len(body.Params) > 0)), "")
 	jsonStatusResponse(w, http.StatusAccepted, map[string]any{"ok": true, "run_id": run.ID, "resumed_from": id, "status": run.Status})
 }
 

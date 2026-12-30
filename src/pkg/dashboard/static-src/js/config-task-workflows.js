@@ -5,10 +5,11 @@
     // feature is off so an owner can turn it on), and, while the runner is
     // on, the task workflow list, a YAML editor with live validation, the
     // runs of a workflow, a run's DAG with step states, attempts, durations
-    // and results, run-trigger tokens, and Run, Cancel, Re-run and Approve.
-    // Starting a run on the workflow's defaults, cancelling and re-running
-    // take the merger or owner role; starting with params, saving, deleting,
-    // approving and tokens take the owner. The server checks again and
+    // and results, run-trigger tokens, and Run, Cancel, Re-run, Resume and
+    // Resume-with-modified-inputs (#28787). Starting a run on the workflow's
+    // defaults, cancelling, re-running and resuming take the merger or owner
+    // role; starting with params, resuming with modified params, saving,
+    // deleting, approving and tokens take the owner. The server checks again and
     // audits every write. An active run refreshes itself while it is shown,
     // and each attempt can load the redacted record of its kick.
     const TWF_STEP_STATES = ['pending', 'awaiting-approval', 'queued', 'dispatching', 'running', 'retry-wait', 'succeeded', 'failed', 'skipped', 'cancelled'];
@@ -456,6 +457,45 @@
       if (d && d.run_id) await twfOpenRun(d.run_id);
     }
 
+    // The "retry with modified inputs" form on a failed or cancelled run
+    // (hivecommons/hive#28787): the inputs the previous attempt ran with,
+    // prefilled, for an owner to correct and resume. The server decides which
+    // succeeded steps keep their results (those that read no changed input).
+    function twfRenderRetryForm(owner, r) {
+      if (!owner || !r || (r.status !== 'failed' && r.status !== 'cancelled')) return '';
+      const params = (r.spec && r.spec.spec && r.spec.spec.params) || [];
+      if (!params.length) return '';
+      const prev = r.params || {};
+      const inputs = params.map(p => {
+        const label = esc(p.display_name || p.name) + (p.required ? ' *' : '');
+        const v = prev[p.name] !== undefined && prev[p.name] !== null ? prev[p.name] : (p.default || '');
+        if (Array.isArray(p.enum) && p.enum.length) {
+          const opts = p.enum.map(e => `<option value="${esc(e)}"${e === v ? ' selected' : ''}>${esc(e)}</option>`).join('');
+          return `<label class="config-field">${label}<select class="twf-retry-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${opts}</select></label>`;
+        }
+        return `<label class="config-field">${label}<input type="text" class="twf-retry-param" data-param="${esc(p.name)}" value="${esc(v)}"${p.pattern ? ` pattern="${esc(p.pattern)}"` : ''} title="${esc(p.description || '')}"></label>`;
+      }).join('');
+      return '<div class="twf-run-form"><h4>Retry with modified inputs</h4>' +
+        '<p class="text-muted fs-sm">Resumes this run as a new linked run with the inputs below, prefilled from this attempt. Steps that already succeeded and did not use a changed input keep their results; the rest run again. This run and its attempts stay unchanged.</p>' +
+        inputs +
+        `<div class="kc-actions"><button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResumeWithParams" data-ux-tier="intermediate" data-arg0="${esc(r.id)}" ${_twf.busy ? 'disabled' : ''}>Resume with these inputs</button></div></div>`;
+    }
+
+    async function twfResumeWithParams(id) {
+      if (!twfOwner()) { showToast('Owner role is required to resume with modified inputs.', 'error'); return; }
+      // Every field is sent, including unchanged ones: what the form shows is
+      // what the resumed run runs with (an emptied field sets an empty value).
+      const params = {};
+      document.querySelectorAll('.twf-retry-param').forEach(el => { params[el.getAttribute('data-param')] = el.value; });
+      _twf.busy = true; wfLibRerender();
+      try {
+        const d = await twfFetch('/api/task-workflows/' + encodeURIComponent(_twf.name) + '/runs/' + encodeURIComponent(id) + '/resume', { method: 'POST', body: JSON.stringify({ params }) });
+        showToast('Resumed as a new run with the given inputs.');
+        if (d && d.run_id) await twfOpenRun(d.run_id);
+      } catch (err) { showToast('Could not resume with these inputs: ' + err.message, 'error'); }
+      finally { _twf.busy = false; wfLibRerender(); }
+    }
+
     // The latest hive-step-progress of a running attempt.
     function twfProgressHtml(a) {
       const p = a.progress;
@@ -498,6 +538,7 @@
         (canRun && active ? `<button type="button" class="hv-btn btn-danger btn-sm" data-action="twfCancel" data-arg0="${esc(r.id)}">Cancel run</button>` : '') +
         (canRun && resumable ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResume" data-ux-tier="intermediate" data-arg0="${esc(r.id)}" title="Reuse finished steps and run the rest">Resume</button>` : '') +
         (canRun && !active ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfRerun" data-arg0="${esc(r.id)}">Re-run</button>` : '') + '</div>' +
+        twfRenderRetryForm(owner, r) +
         twfGraphHtml(specSteps, state) + `<div class="twf-dag">${cols}</div></div>`;
     }
 
