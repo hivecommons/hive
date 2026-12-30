@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/classify"
 	"github.com/hivecommons/hive/pkg/config"
@@ -431,6 +432,9 @@ type KickMessage struct {
 	HeadSHA string
 
 	supervisorFaults map[string]struct{}
+	// reviewerLaneRows are the pull requests an adjudication kick hands the
+	// in-pod adjudicator (RecordReviewerLaneKick).
+	reviewerLaneRows []string
 }
 
 func (s *Scheduler) BuildKickMessages(actionable *github.ActionableResult, agentsDue []string) []KickMessage {
@@ -504,6 +508,10 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 			if elideStuffed && s.logger != nil {
 				s.logger.Info("task MCP stuffed context elided", "agent", agentName, "elided_bytes", len(msg))
 			}
+			var laneRows []string
+			if s.routesToReviewerLane(agentName) {
+				laneRows = reviewerLaneKickRows()
+			}
 			messages = append(messages, KickMessage{
 				Agent:     agentName,
 				Repo:      repo,
@@ -512,6 +520,7 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 				IssueRefs: issueRefsForAgent(agentName, s.kickIssueRefsFor(agentName, s.withoutBundleHeld(agentName, targetIssues, targetActionable), kickPRView(targetActionable)), s.issueCap()),
 
 				supervisorFaults: faults,
+				reviewerLaneRows: laneRows,
 			})
 		}
 	}
@@ -548,6 +557,11 @@ func (s *Scheduler) BuildAgentMessageFromLastActionable(agentName string) string
 		s.recordClassified(classified)
 		classified = s.applyRunTriage(sweepCtx, classified)
 		cancelSweep()
+	}
+	if s.routesToReviewerLane(agentName) {
+		// A kick started by hand is sent as soon as it is built and reports no
+		// delivery here, so its rows are held at once.
+		holdReviewerLaneRows(reviewerLaneKickRows(), time.Now())
 	}
 	return s.BuildAgentMessage(agentName, classified, actionable)
 }

@@ -85,6 +85,33 @@ Set nothing and CI runs on GitHub-hosted runners. If your fork *does* have its
 own fleet, set `HIVE_RUNNER_LABELS` to its labels and the same workflows will
 use it.
 
+## Splitting runs between two runner pools
+
+A job names one runner scale set, so a queue on one pool never drains into
+another by itself. The heavy workflows (`v2-tests.yml`, `v2-ci.yml`,
+`docker.yml`, `go-security-analysis.yml`, `coverage-hourly.yml`,
+`dashboard-mobile-shots.yml`) therefore pick a pool per run:
+
+| Variable | Meaning |
+| --- | --- |
+| `HIVE_RUNNER_LABELS_OKE` | labels of the second pool; empty sends everything to the primary pool |
+| `HIVE_RUNNER_OKE_SHARE` | percent of runs on the second pool, 0 to 100 in steps of 10, default 0 |
+
+The last digit of the run id decides, so all jobs of a run land on one pool.
+Set the share in proportion to what each pool can hold, not to its queue. Only
+new runs use a changed share:
+
+```sh
+src/deploy/ci-runners/oke/set-share.sh 30
+```
+
+The share does not limit how many runners start: `maxRunners` on the scale set
+does, and it is what protects other services on shared nodes. A fork sets
+neither variable and still gets `ubuntu-latest`.
+
+`src/deploy/test_runner_labels_portable.sh` fails when a job of these workflows
+bypasses the split. The arm64 lane is exempt.
+
 ## What still runs on GitHub-hosted runners, and why
 
 The current runner image has the Go/Node toolchains and a Docker daemon, so

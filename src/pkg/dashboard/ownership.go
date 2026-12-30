@@ -1502,8 +1502,9 @@ func laneCanOpenPRAt(env ownershipEnv, agentStatuses map[string]*crux.Process) f
 }
 
 // selfAuthorizationHoldActive resolves the self-authorization hold as
-// processing does: at the hive-wide ACMM level, honouring a repository's own
-// override.
+// processing does: at the ACMM level in force for the repository, which a
+// repository policy can only lower (hivecommons/hive#28676), honouring the
+// repository's own hold override.
 func selfAuthorizationHoldActive(cfg *config.Config, repo string) bool {
 	if cfg == nil {
 		return true

@@ -208,7 +208,7 @@ test('the merge queue may carry one fact: the soak left or the place in the trai
   // it; the chevron has one qualifier, so the seat is in the hover.
   const rerun = row(app, { stage: 'CI', fact: '85/86', needs_decision: false }, { stage: 80, merge_train: { id: 't', position: 2, size: 12, front: 6 } });
   assert.deepEqual(lit(rerun), ['CI · 85/86']);
-  assert.ok(rerun.includes('aria-current="step" title="CI · 85/86&#10;2nd in its merge train."'));
+  assert.ok(rerun.includes('aria-current="step" title="CI · 85/86&#10;2nd in the merge queue, behind #6."'));
 });
 
 test('a merge train is one header line over members with no pill', () => {
@@ -244,15 +244,15 @@ function refreshTrain(owner, waiting, stages, train, modes) {
 test('train places are 1..N over the members it has now, and the front is the 1st', () => {
   const t = n => ({ number: n }), gone = n => ({ number: n, state: 'inactive' });
   const before = refreshTrain(t(14), [t(13), t(99), t(23)]);
-  assert.deepEqual(before.head, ['Merge train · one at a time · 4 PRs · front #14']);
+  assert.deepEqual(before.head, ['Merge queue · one at a time · 4 PRs · front #14']);
   assert.deepEqual(before.rows, [[14, 'Merge queue · 1st'], [13, 'Merge queue · 2nd'], [99, 'Merge queue · 3rd'], [23, 'Merge queue · 4th']]);
   // The front merges, and tickets of merged pull requests are still in the
   // line: everyone moves up. This is the live report: "3 PRs · front #26214"
   // over rows marked CI, 3rd and 4th.
   const after = refreshTrain(gone(14), [gone(1), t(13), gone(2), t(99), t(23), gone(3)], { 13: { stage: 'CI', fact: '85/86' } });
-  assert.deepEqual(after.head, ['Merge train · one at a time · 3 PRs · front #13']);
+  assert.deepEqual(after.head, ['Merge queue · one at a time · 3 PRs · front #13']);
   assert.deepEqual(after.rows, [[13, 'CI · 85/86'], [99, 'Merge queue · 2nd'], [23, 'Merge queue · 3rd']]);
-  assert.equal(after.detailed, 'Merge train · one at a time · 3 PRs · front: #13');
+  assert.equal(after.detailed, 'Merge queue · one at a time · 3 PRs · front: #13');
   // A new member joins at the back; no recorded front at all reads the same.
   assert.deepEqual(refreshTrain(null, [t(99), t(23), t(40)]).rows.map(r => r[1]), ['Merge queue · 1st', 'Merge queue · 2nd', 'Merge queue · 3rd']);
   // One member left is no train: no header and, off the queue, no place.
@@ -272,9 +272,37 @@ test('a ticket still in CI is not drawn in the train, and the header counts the 
   assert.deepEqual(refreshTrain(t(27813), [t(27753), t(27792)], {}, [27753]).head, []);
 });
 
+// hivecommons/hive#28786: with trains on and a batch under test, the
+// combined change request is a row of its own under the header, linked and
+// naming the members it is testing, once per base — in the Simple view and
+// under the Detailed view's header alike. With trains off it is not drawn.
+test('a batch under test draws the combined change request as its own row', () => {
+  const app = load({ stageTrackerAdoptOrphanPRs: items => items, stageTrackerLinkedSorted: () => [], stageTrackerTrainAccentClass: () => '', stageTrackerPreparationAge: () => '4m' });
+  for (const f of ['tracker-preparation.js', 'tracker-health.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js', f), 'utf8'), app);
+  const item = n => Object.assign({}, noisy, { number: n, simple: { stage: 'Merge queue', needs_decision: false } });
+  const items = [item(14), item(13)];
+  const ticket = n => ({ number: n, state: 'current', head_sha: 'h' + n, refreshing: false });
+  const data = { items, base_preparation: [{ repo: 'acme/api', base_ref: 'v6', state: 'observed', owner: ticket(14), waiting: [ticket(13)] }],
+    merge_train_modes: [{ repo: 'acme/api', base_ref: 'v6', mode: 'batch', text: 'tested together on a temporary branch · batch of 2 · testing #7 + #8', train_pr: 90, members: [7, 8], url: 'https://github.com/acme/api/pull/90' }] };
+  const draw = () => {
+    const ordered = app.stageTrackerPreparationOrderRows(data, items, []);
+    app.stageTrackerPreparationVisualSync(data, ordered, ordered, [], NOW);
+    return app.stageTrackerSimpleRows(ordered, (it, i, rail) => ({ key: String(it.number), html: app.stageTrackerSimpleRowHtml(it, [], { nowMs: NOW, items, simpleTrain: rail }) }), []);
+  };
+  const rows = draw();
+  const combined = rows.filter(r => r.key.startsWith('simple-combined:'));
+  assert.equal(combined.length, 1, 'one combined row for the base');
+  assert.match(combined[0].html, /Combined change request #90 · testing #7 \+ #8/);
+  assert.match(combined[0].html, /href="https:\/\/github\.com\/acme\/api\/pull\/90"/);
+  assert.match(app.stageTrackerPreparationHeaderHtml(vm.runInContext('_stageTrackerPreparationInline', app)[0], 'x', false), /Combined change request #90/, 'the Detailed view header carries the row too');
+  // Trains off: the base merges one at a time and no combined row is drawn.
+  data.merge_train_modes = [];
+  assert.equal(draw().filter(r => r.key.startsWith('simple-combined:')).length, 0);
+});
+
 test('a front being re-checked is not called the front: the header says so and names the ready one after it', () => {
   const seen = refreshTrain({ number: 27852, refreshing: true }, [{ number: 27860 }], { 27852: { stage: 'CI', fact: '41/77' } }, [27852, 27860]);
-  assert.deepEqual(seen.head, ['Merge train · one at a time · 2 PRs · #27852 re-checked before it merges · next #27860']);
+  assert.deepEqual(seen.head, ['Merge queue · one at a time · 2 PRs · #27852 re-checked before it merges · next #27860']);
   assert.match(seen.detailed, /2 PRs · #27852 re-checked before it merges · next #27860$/);
 });
 
@@ -286,11 +314,11 @@ test('a queued row that carries the one rule\'s answer shows its place in the he
   const slot = { fact: 'waits for merge train slot', outcome };
   const stages = front => Object.assign(Object.fromEntries(nums.map(n => [n, slot])), front);
   const queued = refreshTrain(t(28098), nums.slice(1).map(t), stages(), nums);
-  assert.deepEqual(queued.head, ['Merge train · one at a time · 5 PRs · front #28098']);
+  assert.deepEqual(queued.head, ['Merge queue · one at a time · 5 PRs · front #28098']);
   assert.deepEqual(queued.rows, nums.map((n, i) => [n, 'Merge queue · ' + ['1st', '2nd', '3rd', '4th', '5th'][i]]));
   // The front is back in CI after its base refresh: the others keep their numbers.
   const again = refreshTrain({ number: 28098, refreshing: true }, nums.slice(1).map(t), stages({ 28098: { stage: 'CI', fact: '99/106', outcome } }), nums);
-  assert.deepEqual(again.head, ['Merge train · one at a time · 5 PRs · #28098 re-checked before it merges · next #28126']);
+  assert.deepEqual(again.head, ['Merge queue · one at a time · 5 PRs · #28098 re-checked before it merges · next #28126']);
   assert.deepEqual(again.rows, [[28098, 'CI · 99/106']].concat(queued.rows.slice(1)));
   // A pull request in no train keeps its words.
   assert.deepEqual(refreshTrain(t(28098), [], stages(), [28098]).rows, [[28098, 'Merge queue · waiting its turn']]);

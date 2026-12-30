@@ -1,1 +1,0 @@
-- Issue filing and editing now honour a repository's own lower ACMM level: an agent that may not file issues at the repository's level is refused there, as pull requests already were (#28677).

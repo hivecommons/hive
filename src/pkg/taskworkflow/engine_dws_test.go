@@ -183,6 +183,112 @@ func TestResumeRefusals(t *testing.T) {
 	}
 }
 
+const retryYAML = `
+apiVersion: workflow.hivecommons.dev/v1alpha1
+kind: TaskWorkflow
+metadata: {name: retry}
+spec:
+  params:
+    - {name: image, required: true, enum: ["old:1.0", "new:2.0"]}
+    - {name: namespace, required: true}
+  steps:
+    - {id: prep, agent: a1, prompt: "prep the cluster in {{params.namespace}}"}
+    - {id: install, agent: a2, depends_on: [prep], prompt: "install {{params.image}}"}
+    - {id: verify, agent: a3, depends_on: [install], prompt: "verify the install"}
+`
+
+// A failed run resumes with corrected inputs (hivecommons/hive#28787): a
+// succeeded step that read no changed param keeps its result, a succeeded
+// step that read the changed one runs again under the new value, the failed
+// step and everything behind it start fresh, and the previous run keeps its
+// own inputs and attempts.
+func TestResumeWithModifiedParams(t *testing.T) {
+	h := newHarness(t, retryYAML, "a1", "a2", "a3")
+	r := h.start("retry", map[string]string{"image": "old:1.0", "namespace": "apps"})
+	h.tickN(2)
+	if err := h.report(r, "prep", true, "cluster ready"); err != nil {
+		t.Fatal(err)
+	}
+	h.tickN(2)
+	if err := h.report(r, "install", true, "installed old:1.0"); err != nil {
+		t.Fatal(err)
+	}
+	h.tickN(2)
+	if err := h.report(r, "verify", false, "tests flaked"); err != nil {
+		t.Fatal(err)
+	}
+	h.tickN(2)
+	if got := h.run("retry", r.ID); got.Status != RunFailed {
+		t.Fatalf("run status = %s, want failed", got.Status)
+	}
+	kicksPrep := h.rt.kicks("a1")
+
+	res, err := h.eng.ResumeWithParams("retry", r.ID, map[string]string{"image": "new:2.0"}, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Params["image"] != "new:2.0" || res.Params["namespace"] != "apps" {
+		t.Fatalf("params = %v, want the override applied and the rest kept", res.Params)
+	}
+	if s := res.Step("prep"); !s.Reused || s.Result != "cluster ready" {
+		t.Fatalf("prep read no changed input, so it should be reused: %+v", s)
+	}
+	inst := res.Step("install")
+	if inst.Reused || inst.Status != StepPending {
+		t.Fatalf("install read the changed input, so it should run again: %+v", inst)
+	}
+	if inst.Reason == "" {
+		t.Fatalf("a rerun succeeded step should say why: %+v", inst)
+	}
+	if s := res.Step("verify"); s.Reused || s.Status != StepPending {
+		t.Fatalf("verify failed before, so it should start fresh: %+v", s)
+	}
+	h.tickN(2)
+	running := h.wantStep(res, "install", StepRunning)
+	if p := h.rt.lastPrompt(running.Attempts[0].Agent); !strings.Contains(p, "install new:2.0") {
+		t.Fatalf("retry not kicked with the corrected input:\n%s", p)
+	}
+	if h.rt.kicks("a1") != kicksPrep {
+		t.Fatal("prep ran again although its input did not change")
+	}
+	if got := h.run("retry", r.ID); got.Status != RunFailed || got.Params["image"] != "old:1.0" || len(got.Step("install").Attempts) != 1 {
+		t.Fatalf("source run was modified: %+v", got)
+	}
+
+	// An override that does not change a value reuses every succeeded step.
+	if err := h.eng.Cancel("retry", res.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	res2, err := h.eng.ResumeWithParams("retry", r.ID, map[string]string{"image": "old:1.0"}, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := res2.Step("install"); !s.Reused || s.Result != "installed old:1.0" {
+		t.Fatalf("an unchanged override must not invalidate a succeeded step: %+v", s)
+	}
+}
+
+func TestResumeWithModifiedParamsRefusals(t *testing.T) {
+	h := newHarness(t, retryYAML, "a1", "a2", "a3")
+	r := h.start("retry", map[string]string{"image": "old:1.0", "namespace": "apps"})
+	if _, err := h.eng.ResumeWithParams("retry", r.ID, map[string]string{"image": "new:2.0"}, "owner"); !errors.Is(err, ErrNotResumable) {
+		t.Fatalf("active run: err = %v", err)
+	}
+	if err := h.eng.Cancel("retry", r.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.eng.ResumeWithParams("retry", r.ID, map[string]string{"bogus": "x"}, "owner"); err == nil || !strings.Contains(err.Error(), "unknown param") {
+		t.Fatalf("unknown param: err = %v", err)
+	}
+	if _, err := h.eng.ResumeWithParams("retry", r.ID, map[string]string{"image": "ghost:9.9"}, "owner"); err == nil || !strings.Contains(err.Error(), "must be one of") {
+		t.Fatalf("constraint violation: err = %v", err)
+	}
+	// Nothing was admitted: the workflow still has no active run.
+	if h.eng.ActiveRunCount("retry") != 0 {
+		t.Fatal("a refused resume left an active run behind")
+	}
+}
+
 const callbackYAML = `
 apiVersion: workflow.hivecommons.dev/v1alpha1
 kind: TaskWorkflow

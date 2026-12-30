@@ -142,7 +142,7 @@ func delegatedRowActionResult(in delegatedecision.Input, d delegatedecision.Deci
 // delegatedHumanMergesNext is the toast's next step for a PR the decision
 // cleared on a repo whose auto-merge is off (Server.delegatedHumanMerges):
 // no hive merge pass lands it, a person does.
-const delegatedHumanMergesNext = "A person merges this PR — auto-merge is off for this repo (its auto-merge setting, or the hive is below ACMM L6). Merge it by hand on GitHub (or Merge now, for a maintainer) once its checks are green."
+const delegatedHumanMergesNext = "A person merges this PR — auto-merge is off for this repo (its auto-merge setting, or the repo's level in force is below ACMM L6). Merge it by hand on GitHub (or Merge now, for a maintainer) once its checks are green."
 
 // delegatedRowActionResultWith is delegatedRowActionResult with whether a
 // person merges the PR (Server.delegatedHumanMerges): the approval toast

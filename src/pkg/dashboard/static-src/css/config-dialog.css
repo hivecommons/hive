@@ -15,8 +15,8 @@
     .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); } /* modal panel recipe */
     .hive-dialog-wide { width: 720px; }
-    .hive-dialog-title { font-size: var(--fs-lg); font-weight: 700; color: var(--text); margin-bottom: var(--sp-5); }
-    .hive-dialog-body { font-size: 0.9rem; color: var(--muted); line-height: 1.5; white-space: pre-wrap; margin-bottom: var(--sp-7); }
+    .hive-dialog-title { margin-bottom: var(--sp-5); }
+    .hive-dialog-body { color: var(--muted); line-height: 1.5; white-space: pre-wrap; margin-bottom: var(--sp-7); }
     .hive-dialog-body.long { max-height: min(55vh, 520px); }
     .hive-dialog.hive-confirm-scroll { display: flex; flex-direction: column; overflow: hidden; }
     .hive-confirm-scroll > .modal-scroll { min-height: 0; overflow-wrap: anywhere; }
@@ -105,12 +105,6 @@
       display: flex; align-items: center; justify-content: space-between;
       padding: var(--sp-6) var(--sp-7); border-bottom: 1px solid var(--border);
     }
-    .config-title { font-size: var(--fs-lg); font-weight: 700; }
-    .config-close {
-      background: none; border: none; color: var(--muted); font-size: var(--fs-2xl);
-      cursor: pointer; padding: var(--sp-2) var(--sp-4); border-radius: var(--r-sm);
-    }
-    .config-close:hover { color: var(--text); background: var(--border); }
     .ws-wavefront-card { border: 1px solid var(--border); border-radius: var(--r); padding: var(--sp-5); margin: var(--sp-5) 0; }
     .ws-wavefront-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-4); }
     .ws-wavefront-kicker { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
@@ -340,7 +334,7 @@
     .extension-card-header { display: flex; justify-content: space-between; gap: var(--sp-6); align-items: flex-start; margin-bottom: var(--sp-4); }
     .extension-card-copy { min-width: 0; }
     .extension-title-row { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
-    .extension-title-row h3 { margin: var(--sp-0); font-size: 1rem; color: var(--text); }
+    .extension-title-row h3 { margin: var(--sp-0); }
     .extension-card-copy p { margin: var(--sp-2) var(--sp-0) var(--sp-0); color: var(--muted); line-height: 1.45; }
     .extension-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-4); flex-wrap: wrap; }
     .extension-toggle { margin-bottom: var(--sp-0); white-space: nowrap; }
@@ -435,7 +429,7 @@
     .config-section-rule { border: none; border-top: 1px solid var(--border); margin: var(--sp-6) var(--sp-0); }
     .smart-classifier-section { display: grid; gap: var(--sp-6); }
     .smart-classifier-card { border: var(--line-width) solid var(--border); border-radius: var(--r); background: var(--surface); padding: var(--sp-6); }
-    .smart-classifier-card h3 { margin: var(--sp-0) var(--sp-0) var(--sp-3); color: var(--text); font-size: var(--fs-lg); }
+    .smart-classifier-card h3 { margin: var(--sp-0) var(--sp-0) var(--sp-3); }
     .smart-classifier-copy { margin: var(--sp-0); color: var(--muted); line-height: 1.5; }
     .smart-classifier-checklist { display: grid; gap: var(--sp-3); margin-top: var(--sp-4); }
     .smart-classifier-check { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); color: var(--text); }

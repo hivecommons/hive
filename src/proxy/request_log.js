@@ -12,7 +12,7 @@
 //
 //   {"time":"<RFC3339>","level":"info","msg":"request","id":"<16 hex>",
 //    "method":"GET","path":"/api/health?","status":200,"duration_ms":1,
-//    "auth":"public"}
+//    "auth":"public","accept_ms":2,"forward_ms":1}
 //
 //   - time and level come FIRST, exactly like the slog JSON the hive itself
 //     logs, because logread.parseHead (src/crux/logread/parse.go) reads them
@@ -36,7 +36,21 @@
 //     decided, so the enum cannot grow with the URL space.
 //   - id is echoed to the client in X-Hive-Request-Id and appears in the
 //     proxy's failure lines, so a proxy-side refusal can be correlated with
-//     the Go request-log record of the same request.
+//     the Go request-log record of the same request. For requests the proxy
+//     forwards to the Go API the id is also sent upstream in the same
+//     header, and the Go request log records it as request_id, so during a
+//     slow spell (hivecommons/hive#28839) one request's records join across
+//     both logs.
+//   - accept_ms and forward_ms are the gateway's half of the pre-handler
+//     wait the Go request log's duration_ms cannot see (hivecommons/hive#28839):
+//     accept_ms, on a socket's FIRST request only, from the socket being
+//     accepted (server.js stamps it) to the proxy starting on the request —
+//     the network in front of the gateway; forward_ms, on a forwarded
+//     request, from the proxy starting on it to sending it upstream — the
+//     proxy's own gates and event loop. The rest of the wait shows up in the
+//     Go record's queue_ms (the hive's process) or nowhere the logs can see
+//     (the network between gateway and hive), which is exactly what the
+//     join is for.
 //
 // Websocket upgrades bypass Express entirely (Node routes them to the
 // server's 'upgrade' handler), so that handler records them through the same
@@ -104,9 +118,9 @@ export function createRequestLogger(opts = {}) {
   const now = opts.now || Date.now;
   const newId = opts.newId || newRequestId;
 
-  function write(req, status, auth, startMs, id) {
+  function write(req, status, auth, startMs, id, extra = {}) {
     const end = now();
-    emit(JSON.stringify({
+    const rec = {
       time: new Date(end).toISOString(),
       level: requestLogLevel(status),
       msg: 'request',
@@ -116,7 +130,13 @@ export function createRequestLogger(opts = {}) {
       status,
       duration_ms: end - startMs,
       auth,
-    }));
+    };
+    // The pre-request fields are optional (hivecommons/hive#28839): absent
+    // when the socket carried no accept stamp or the request was never
+    // forwarded, so an old record's shape is unchanged.
+    if (Number.isFinite(extra.acceptMs)) rec.accept_ms = extra.acceptMs;
+    if (Number.isFinite(extra.forwardMs)) rec.forward_ms = extra.forwardMs;
+    emit(JSON.stringify(rec));
   }
 
   return {
@@ -128,11 +148,27 @@ export function createRequestLogger(opts = {}) {
       req.hiveRequestId = id;
       res.setHeader('X-Hive-Request-Id', id);
       const start = now();
+      // The gateway's own pre-request wait (hivecommons/hive#28839): on a
+      // socket's first request, how long the socket had been accepted before
+      // Node parsed the request. On a reused keep-alive socket the accept
+      // time predates this request by however long the client kept it open,
+      // so no accept_ms is recorded rather than a misleading one.
+      const socket = req.socket;
+      const firstOnSocket = socket && !socket.hiveRequestSeen;
+      if (socket) socket.hiveRequestSeen = true;
+      const acceptMs = firstOnSocket && Number.isFinite(socket.hiveAcceptedAt)
+        ? start - socket.hiveAcceptedAt
+        : undefined;
       let done = false;
       const record = (status) => {
         if (done) return;
         done = true;
-        write(req, status === undefined ? res.statusCode : status, proxyAuthOutcome(req), start, id);
+        write(req, status === undefined ? res.statusCode : status, proxyAuthOutcome(req), start, id, {
+          acceptMs,
+          // server.js stamps req.hiveForwardAt when it hands the request to
+          // the Go API; measured from this middleware's start.
+          forwardMs: Number.isFinite(req.hiveForwardAt) ? req.hiveForwardAt - start : undefined,
+        });
       };
       res.on('finish', () => record());
       // A client that hangs up mid-response never reaches 'finish'; record
