@@ -88,6 +88,19 @@ linters:
   exclusions:
     generated: lax
 
+# Formatting gate. Same ratchet as the linters above: enabled only once the
+# tree was clean against it, so the gate starts green. Before this the only
+# gofmt checks in CI covered two generated files (.github/scripts/
+# claude-model-freshness.sh, price-table-refresh.yml), so hand-written Go
+# drifted silently and the documented local check (gofmt -l on changed
+# files) reported pre-existing drift contributors did not cause (#28544).
+formatters:
+  default: none
+  enable:
+    # RATCHET: gofmt enabled after its 18 drifted files were reformatted in
+    # the same PR (#28544). Formatting only, no semantic changes.
+    - gofmt
+
 issues:
   # Report every occurrence. The defaults (50 per linter, 3 per identical
   # issue) hide the true size of a problem, which matters when deciding

@@ -425,4 +425,3 @@ func (s *Server) handleContributeEvalJudgeRun(w http.ResponseWriter, r *http.Req
 		"kind":   "judge_score",
 	})
 }
-
