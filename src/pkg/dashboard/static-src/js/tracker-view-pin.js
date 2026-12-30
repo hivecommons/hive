@@ -380,6 +380,13 @@
       const s = hamViewPinScroller();
       return !!s && s.scrollTop <= 0 && !hamViewPinMenuKey() && !hamViewPinPressed();
     }
+    // Put the monitor's box back at its top. Returns the pixels scrolled.
+    function hamViewPinHoldTop() {
+      const s = hamViewPinScroller(), was = s.scrollTop;
+      if (was > 0) { s.scrollTop = 0; _hamViewPinSelfScrollAt = typeof performance !== 'undefined' ? performance.now() : Date.now(); }
+      hamViewPinCapture();
+      return -was;
+    }
     // How far the monitor's box is from its end while the reader is at the end
     // of the list (its last row shows whole), else null. They are held at the
     // end, not on a row: a page of the list is always filled up, so a row that
@@ -521,12 +528,7 @@
     // In the monitor's own box only the box is scrolled, never the page.
     // light (the per-frame follow) skips the re-measure when nothing moved.
     function hamViewPinApply(light) {
-      if (_hamViewPinTop && hamViewPinScroller() && !hamViewPinMenuKey()) {
-        const s = hamViewPinScroller(), was = s.scrollTop;
-        if (was > 0) s.scrollTop = 0;
-        hamViewPinCapture();
-        return -was;
-      }
+      if (_hamViewPinTop && hamViewPinScroller() && !hamViewPinMenuKey()) return hamViewPinHoldTop();
       if (_hamViewPinLost && hamViewPinScroller() && !hamViewPinHeld()) {
         const lostPanel = hamViewPinPanel();
         const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -556,10 +558,9 @@
         && !(hamViewPinScrollPos() > pin.scrollY && typeof sectionScrollUnseen === 'function' && sectionScrollUnseen(hamViewPinScroller(), pin.scrollY));
       const readerScrolled = byNobody ? 0 : hamViewPinScrollPos() - pin.scrollY;
       if (boxed && pin.atTop) {
-        const was = readerScrolled > 0 ? 0 : hamViewPinScrollPos();
-        if (was > 0) { hamViewPinScrollBy(-was); _hamViewPinSelfScrollAt = typeof performance !== 'undefined' ? performance.now() : Date.now(); }
+        if (!(readerScrolled > 0)) return hamViewPinHoldTop();
         hamViewPinCapture();
-        return -was;
+        return 0;
       }
       if (boxed && pin.fromEnd != null) {
         // Up from the end is the reader leaving it, unless the list got

@@ -75,9 +75,11 @@ const src = [
   'function renderStageTracker(d) { if (d) _stageTracker = d; const f = _stageTrackerFilter; const tv = false; const nowMs = clock.now; ' + KEPT + ' const page = stageTrackerPage(_stageTracker.items, f); ' + CLAMP + ' shown = page; }',
   'async ' + fnSrc('fetchStageTracker'),
   fnSrc('stageTrackerAfterActions'), fnSrc('stageTrackerGateRefresh'),
+  'function stageTrackerPagerAnchor() { return null; }',
+  fnSrc('hamFilter'),
   `return { fetchStageTracker, stageTrackerAfterActions, stageTrackerGateRefresh, size: STAGE_TRACKER_DEFAULT_PAGE_SIZE,
     clock, KEEP_MS: STAGE_TRACKER_PAGE_KEEP_MS, filter: () => _stageTrackerFilter, shown: () => shown, loads: () => loads, urlFilters: () => urlFilters,
-    goToPage: n => { _stageTrackerFilter.page = n; renderStageTracker(); } };`,
+    goToPage: n => hamFilter('page', n) };`, // what every pager click runs
 ].join('\n');
 
 const FILTER_KEY = new Function(constLine('STAGE_TRACKER_FILTER_KEY') + '\nreturn STAGE_TRACKER_FILTER_KEY;')();
@@ -195,4 +197,33 @@ test('one short answer does not put a viewer on page 2 back on page 1', async ()
   assert.strictEqual(await after(api => { api.clock.now = 50; api.clock.readerAt = 40; }, 5), 1, 'not once the viewer has scrolled on page 1');
   assert.strictEqual(await after(api => { api.filter().kind = 'pr'; }, 5), 1, 'not in another view of the list');
   assert.strictEqual(await after(api => { api.clock.now += api.KEEP_MS + 1; }, 5), 1, 'not a long time later');
+});
+
+// A viewer on page 3 of 3 whose hive restarts; each count is one answer, read twice.
+async function onPage3(...counts) {
+  const { api, server } = load();
+  const answer = async pages => {
+    server.items = rows(Math.ceil(api.size * pages));
+    await api.fetchStageTracker();
+    await api.fetchStageTracker();
+    return api.shown().page;
+  };
+  await answer(3);
+  api.goToPage(3);
+  assert.strictEqual(api.shown().page, 3);
+  for (const pages of counts) assert.strictEqual(await answer(pages), pages, 'the last page there is');
+  return { api, answer };
+}
+
+test('a list that comes back in steps ends on the page the viewer was on', async () => {
+  const { answer } = await onPage3(1, 2);
+  assert.strictEqual(await answer(3), 3, 'one page, two pages, all three: page 3 again');
+});
+
+test('a pager click while the list is short is honoured', async () => {
+  const { api, answer } = await onPage3(2);
+  api.goToPage('prev');
+  assert.strictEqual(api.shown().page, 1, 'Prev from page 2 goes to page 1');
+  assert.strictEqual(await answer(2), 1, 'the next refresh leaves it there');
+  assert.strictEqual(await answer(3), 1, 'and so does the whole list coming back');
 });

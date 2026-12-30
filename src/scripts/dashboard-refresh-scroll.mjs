@@ -88,7 +88,8 @@ function startServer(root, board) {
 
 async function startChrome(bin) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dashboard-refresh-scroll-'));
-  const child = spawn(bin, ['--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // No network but this machine: every other host fails to resolve.
+  const child = spawn(bin, ['--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const endpoint = await new Promise((resolve, reject) => {
     let log = '';
     const timer = setTimeout(() => reject(new Error('Chrome did not start: ' + log.slice(-400))), STARTUP_MS);

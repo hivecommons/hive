@@ -480,10 +480,11 @@ function loadPage(tab, opts) {
     sectionAnchorOf: () => null,
     sectionAnchorRestore: (s, stored) => { s.anchored = stored.top; if (Math.abs(s.scrollTop - stored.top) >= 1) s.scrollTop = stored.top; return Math.abs(s.scrollTop - stored.top) < 1; },
     dashboardWhenPopulated: fn => { page.populated = fn; },
+    oneSectionOn: () => !!opts.one,
   };
   const names = Object.keys(env);
   page.api = new Function(...names, `${PREFS_SRC}\n${PLACE_SRC}
-    return { init: initDashboardPlace, save: dashboardPlaceSave, owns: dashboardPlaceOwns, holding: dashboardPlaceHolding, INPUTS: DASHBOARD_PLACE_INPUTS, parse: dashboardPlaceParse, text: dashboardPlaceText, rowDelta: dashboardPlaceRowDelta, anchor: dashboardPlaceAnchor, address: dashboardPlaceAddress, KEY: DASHBOARD_PLACE_KEY };`)(...names.map(n => env[n]));
+    return { init: initDashboardPlace, save: dashboardPlaceSave, queue: dashboardPlaceQueueSave, owns: dashboardPlaceOwns, holding: dashboardPlaceHolding, INPUTS: DASHBOARD_PLACE_INPUTS, parse: dashboardPlaceParse, text: dashboardPlaceText, rowDelta: dashboardPlaceRowDelta, anchor: dashboardPlaceAnchor, address: dashboardPlaceAddress, KEY: DASHBOARD_PLACE_KEY };`)(...names.map(n => env[n]));
   page.frame = () => { const q = page.frames.splice(0); q.forEach(fn => fn()); };
   page.input = type => { [...(page.on[type] || [])].forEach(fn => fn({ type })); };
   // A scroll event, as the browser fires one: window scrolls report the
@@ -512,6 +513,15 @@ test('the stored place: only for the same address, and only well-formed', () => 
   const off = { b: 300, c: 380 };
   assert.strictEqual(p.api.rowDelta([{ key: 'a', off: 100 }, { key: 'b', off: 180 }, { key: 'c', off: 260 }], k => (k in off ? off[k] : null)), 120);
   assert.strictEqual(p.api.rowDelta([{ key: 'a', off: 100 }], () => null), null, 'none of them drawn: nothing to align on yet');
+});
+
+test('with one section at a time no place is stored for the long page', () => {
+  const one = loadPage(newTab(), { one: true });
+  one.api.queue();
+  assert.ok(!one.timer, 'the two layouts measure a place differently');
+  const long = loadPage(newTab());
+  long.api.queue();
+  assert.ok(long.timer);
 });
 
 test('a reload lands on the same scroll position at once and holds it while the page fills in', () => {
@@ -1012,7 +1022,7 @@ function monitorBox(count) {
     sectionFills: () => true, // one section on screen: positions are the screen's
     sectionReaderScrolling: () => page.now - page.readerAt < 1500,
   };
-  const originSrc = SIZE_SRC.match(/function sectionOrigin\(sec\) \{.*\}/)[0];
+  const originSrc = fnSrc('sectionOrigin');
   const names = Object.keys(env);
   const pin = new Function(...names, `var _hashScrollPending = false; var _stageTrackerMenu = null;\n${originSrc}\n${PIN_SRC}\nreturn { capture: hamViewPinCapture, apply: hamViewPinApply, kick: hamViewPinKick };`)(...names.map(n => env[n]));
   return {
