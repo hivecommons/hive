@@ -149,17 +149,43 @@
       const filed = Number(t.issues_filed || 0);
       const status = String(t.status || '');
       const counts = t.transport !== 'relay' && c.queue_effect === 'produces';
-      let text = filed > 0 ? 'filed ' + filed + (filed === 1 ? ' issue' : ' issues') : (counts ? 'filed nothing' : 'finished');
+      const pulls = Array.isArray(t.pulls) ? t.pulls.length : 0;
+      const did = [];
+      if (filed > 0) did.push('filed ' + filed + (filed === 1 ? ' issue' : ' issues'));
+      if (pulls > 0) did.push('opened ' + pulls + (pulls === 1 ? ' pull request' : ' pull requests'));
+      let text = did.join(', ') || (counts ? 'filed nothing' : 'finished');
       // Any status but a plain end is part of the answer: turn_failed, ...
       if (['', 'ok', 'completed', 'filed'].indexOf(status) === -1) text += ' (' + status.replace(/_/g, ' ') + ')';
       if (t.reason) text += ': ' + t.reason;
       return 'last turn ' + roleCadenceTimeText(t.finished_at) + ': ' + text;
     }
 
+    // The issues and pull requests the last finished turn opened, as far as
+    // its worker named them.
+    function roleLastTurnItems(c) {
+      const t = (c && c.last_finished_turn) || {};
+      return [].concat(t.issues || [], t.pulls || []).filter(function(i) { return i && i.ref; });
+    }
+
+    // The same turn in the opened row, with a link per item: a hover can name
+    // them, but nothing in it can be clicked.
+    function roleLastTurnItemsHTML(c) {
+      const items = roleLastTurnItems(c);
+      if (!items.length) return '';
+      return '<div class="oc-clanker-instance oc-clanker-last-turn">' + esc(roleLastTurnText(c)) + '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
+        items.map(function(i) {
+          const ref = '<span class="oc-clanker-item-ref">' + esc(i.ref) + '</span>';
+          return /^https?:\/\//i.test(i.url || '')
+            ? '<a class="oc-clanker-active-item" href="' + esc(i.url) + '" target="_blank" rel="noopener noreferrer">' + ref + '</a>'
+            : '<span class="oc-clanker-active-item">' + ref + '</span>';
+        }).join(' ') + '</div>';
+    }
+
     // The last finished turn as its own line under a Clanker row, or ''.
     function roleLastTurnHTML(c) {
       const text = roleLastTurnText(c);
-      return text ? `<span class="oc-nav-role-cadence oc-nav-role-last-turn" title="${esc(text)}"><span class="oc-nav-role-cadence-text">${esc(text)}</span></span>` : '';
+      const tip = [text].concat(roleLastTurnItems(c).map(function(i) { return i.ref; })).join('\n');
+      return text ? `<span class="oc-nav-role-cadence oc-nav-role-last-turn" title="${esc(tip)}"><span class="oc-nav-role-cadence-text">${esc(text)}</span></span>` : '';
     }
 
     // The hover: mode, cadence and where it came from, the last turn, the

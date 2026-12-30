@@ -122,6 +122,9 @@ function render(clankerAgents, options) {
     extractFunction(html, 'roleCadenceMarkerHTML'),
     extractFunction(html, 'roleLastTurnText'),
     extractFunction(html, 'roleLastTurnHTML'),
+    extractFunction(html, 'roleLastTurnItems'),
+    extractFunction(html, 'roleLastTurnItemsHTML'),
+    extractFunction(html, '_clankerTurnFocus'),
     extractFunction(html, 'clankerRosterAge'),
     'function clankerRosterNowMs() { return Date.parse("2026-12-22T15:20:00Z"); }',
     'const _clankerRoster = {};',
@@ -1000,4 +1003,24 @@ test('a scheduled producer turn is listed beside the idle long-lived worker, and
   const alone = groupLine(render([run('scheduled run')], { status }).body, 'architect:octocat');
   assert.equal(alone.text, 'producing · 2m');
   assert.equal((alone.group.match(/scheduled run<\/span>/g) || []).length, 1, 'an unnamed run is not labelled twice');
+});
+
+test('a turn names its focus and no placeholder, and the opened row links what the last one left', () => {
+  const run = repo => Object.assign(presence('octocat', 'architect', 'run-1', DOING_SINCE, [{ repo, number: 0, kind: 'turn', state: 'producing', since: DOING_SINCE, source: 'turn' }]), { state: 'producing' });
+  const status = { clankerRoleCadences: [{ role: 'architect', mode: 'busy', queue_effect: 'produces', cadence: '1h', last_finished_turn: {
+    turn_id: 'a-1', transport: 'one_shot', finished_at: '2026-12-22T14:30:00Z', status: 'ok', issues_filed: 1,
+    issues: [{ ref: 'acme/widgets#481', url: 'https://github.com/acme/widgets/issues/481' }], pulls: [{ ref: 'acme/widgets#484', url: 'javascript:alert(1)' }] } }] };
+  const focused = groupLine(render([run('acme/widgets')], { status }).body, 'architect:octocat');
+  assert.equal(focused.text, 'producing on widgets · 2m');
+  assert.match(focused.group, /<span class="oc-clanker-item-state">producing on widgets<\/span>/);
+  assert.ok(focused.group.includes('last turn HH:MM&lt;2026-12-22T14:30:00Z&gt;: filed 1 issue, opened 1 pull request\nacme/widgets#481\nacme/widgets#484'), 'the hover names them: ' + focused.group);
+  assert.match(focused.group, /<a class="oc-clanker-active-item" href="https:\/\/github.com\/acme\/widgets\/issues\/481"/);
+  assert.doesNotMatch(focused.group, /href="javascript/);
+
+  // Neither an old worker that names nothing nor a lane turn's reserved name.
+  for (const repo of ['', 'cadence:turn']) {
+    const plain = groupLine(render([run(repo)]).body, 'architect:octocat');
+    assert.equal(plain.text, 'producing · 2m');
+    assert.doesNotMatch(plain.group, />item<|cadence:turn/);
+  }
 });

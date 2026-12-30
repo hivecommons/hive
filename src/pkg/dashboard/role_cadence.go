@@ -83,8 +83,9 @@ const (
 	roleTurnsFileName = "role-turns.json"
 	// roleTurnIDBytes is the random half of a turn id.
 	roleTurnIDBytes = 6
-	// roleTurnReportMaxBodyBytes bounds a role-turn report.
-	roleTurnReportMaxBodyBytes = 4096
+	// roleTurnReportMaxBodyBytes bounds a role-turn report, the items it
+	// names included.
+	roleTurnReportMaxBodyBytes = 16384
 	// roleTurnMaxStatusLen bounds the free-text status a worker reports.
 	roleTurnMaxStatusLen = 64
 	// roleTurnMaxIssues bounds the issue counts a worker reports, so a
@@ -108,6 +109,9 @@ type roleTurnRecord struct {
 	Transport      string    `json:"transport,omitempty"`
 	By             string    `json:"by,omitempty"`
 	Instance       string    `json:"instance,omitempty"` // the worker that runs it, when it said
+	Repo           string    `json:"repo,omitempty"`     // the turn's focus, when it said
+	Issues         []string  `json:"issues,omitempty"`   // what it filed, as owner/repo#number
+	Pulls          []string  `json:"pulls,omitempty"`    // the pull requests it opened
 	StartedAt      time.Time `json:"started_at,omitzero"`
 	FinishedAt     time.Time `json:"finished_at,omitzero"`
 	Status         string    `json:"status,omitempty"`
@@ -377,6 +381,7 @@ type roleTurnView struct {
 	Transport      string `json:"transport,omitempty"`
 	By             string `json:"by,omitempty"`
 	Instance       string `json:"instance,omitempty"`
+	Repo           string `json:"repo,omitempty"`
 	StartedAt      string `json:"started_at,omitempty"`
 	FinishedAt     string `json:"finished_at,omitempty"`
 	Status         string `json:"status,omitempty"`
@@ -385,9 +390,12 @@ type roleTurnView struct {
 	// Reported is false when the hive only knows it allowed the turn: the
 	// worker never confirmed it (an entry point older than turn reports).
 	Reported bool `json:"reported"`
-	// Reason is what a cadence-lane worker said when it ended the turn. Set
-	// on last_finished_turn only.
-	Reason string `json:"reason,omitempty"`
+	// Reason is what a cadence-lane worker said when it ended the turn, and
+	// Issues and Pulls the items the turn opened, when its worker named them.
+	// Set on last_finished_turn only.
+	Reason string             `json:"reason,omitempty"`
+	Issues []roleTurnItemView `json:"issues,omitempty"`
+	Pulls  []roleTurnItemView `json:"pulls,omitempty"`
 }
 
 func roleTurnViewOf(rec roleTurnRecord) *roleTurnView {
@@ -395,7 +403,7 @@ func roleTurnViewOf(rec roleTurnRecord) *roleTurnView {
 		return nil
 	}
 	v := &roleTurnView{
-		TurnID: rec.TurnID, Transport: rec.Transport, By: rec.By, Instance: rec.Instance,
+		TurnID: rec.TurnID, Transport: rec.Transport, By: rec.By, Instance: rec.Instance, Repo: rec.Repo,
 		StartedAt: rec.StartedAt.UTC().Format(time.RFC3339), Status: rec.Status,
 		IssuesFiled: rec.IssuesFiled, IssuesVerified: rec.IssuesVerified, Reported: rec.Reported,
 	}
@@ -755,9 +763,7 @@ func (s *Server) clankerRoleCadences(rows []FrontendClankerAgent, now time.Time)
 	sort.Strings(names)
 	out := make([]roleCadenceInfo, 0, len(names))
 	for _, role := range names {
-		info := s.statusRoleCadence(role, now)
-		info.LastFinishedTurn = s.lastFinishedTurnView(role)
-		out = append(out, info)
+		out = append(out, s.statusRoleTurns(s.statusRoleCadence(role, now), now))
 	}
 	return out
 }
@@ -792,6 +798,12 @@ type roleTurnReportRequest struct {
 	// Instance names the worker that runs the turn, for the roster. Optional
 	// and display only; a name outside the presence alphabet is ignored.
 	Instance string `json:"instance"`
+	// Repo is the repository the turn focuses on; Issues and Pulls name what
+	// it opened, as owner/repo#number. Optional, display only, and dropped
+	// when malformed.
+	Repo   string   `json:"repo"`
+	Issues []string `json:"issues"`
+	Pulls  []string `json:"pulls"`
 }
 
 // roleTurnReportResponse is the answer to a turn report.
@@ -858,19 +870,19 @@ func (s *Server) handleContributeRoleTurn(w http.ResponseWriter, r *http.Request
 	}
 	now := time.Now().UTC()
 	turnID := strings.TrimSpace(req.TurnID)
+	detail := roleTurnDetail{Instance: req.Instance, Repo: req.Repo, Issues: req.Issues, Pulls: req.Pulls}
 	switch phase {
 	case roleTurnPhaseStarted:
 		rec := s.roleTurns().reportStarted(role, turnID, roleTurnTransportOneShot, username, now)
-		if instance := strings.TrimSpace(req.Instance); externalWorkerInstanceRE.MatchString(instance) {
-			s.roleTurns().noteInstance(role, rec.TurnID, instance)
-			rec.Instance = instance
-		}
+		s.roleTurns().noteDetail(role, rec.TurnID, detail)
+		rec, _ = s.roleTurns().get(role)
 		resp.OK, resp.Recorded, resp.Turn = true, true, roleTurnViewOf(rec)
 	case roleTurnPhaseFinished:
 		status := strings.TrimSpace(req.Status)
 		if len(status) > roleTurnMaxStatusLen {
 			status = status[:roleTurnMaxStatusLen]
 		}
+		s.roleTurns().noteDetail(role, turnID, detail)
 		rec, recorded := s.roleTurns().reportFinished(role, turnID, status, clampRoleTurnIssues(req.IssuesFiled), clampRoleTurnIssues(req.IssuesVerified), now)
 		resp.OK, resp.Recorded = true, recorded
 		if recorded {

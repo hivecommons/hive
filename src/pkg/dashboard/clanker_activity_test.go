@@ -3,6 +3,7 @@ package dashboard
 import (
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -114,18 +115,18 @@ func TestLastFinishedTurnSurvivesARestartAndIsNilSafe(t *testing.T) {
 	ledger := filepath.Join(t.TempDir(), roleTurnsFileName)
 	st, now := newRoleTurnStore(ledger), time.Now().UTC()
 	turn := st.start("quality", roleTurnTransportOneShot, "alice", now)
-	st.noteInstance("quality", "another-turn", "w1")
-	st.noteInstance("quality", turn.TurnID, "")
+	st.noteDetail("quality", "another-turn", roleTurnDetail{Instance: "w1"})
+	st.noteDetail("quality", turn.TurnID, roleTurnDetail{Instance: "not a <name>", Repo: "no-owner", Issues: []string{"#1"}})
 	if rec, _ := st.get("quality"); rec.Instance != "" {
 		t.Fatalf("a name for another turn was recorded: %+v", rec)
 	}
-	st.noteInstance("quality", turn.TurnID, "w1")
+	st.noteDetail("quality", turn.TurnID, roleTurnDetail{Instance: "w1"})
 	st.reportFinished("quality", turn.TurnID, "ok", 2, 2, now)
 	if rec, ok := newRoleTurnStore(ledger).lastFinished("quality"); !ok || rec.IssuesFiled != 2 || rec.Instance != "w1" {
 		t.Fatalf("after a restart the last finished turn = %+v %v", rec, ok)
 	}
 	var none *roleTurnStore
-	none.noteInstance("quality", "q", "w1")
+	none.noteDetail("quality", "q", roleTurnDetail{Instance: "w1"})
 	if _, ok := none.lastFinished("quality"); ok {
 		t.Fatal("a nil store has a finished turn")
 	}
@@ -273,5 +274,73 @@ func TestLaneItemLinkFollowsTheRepositorysForge(t *testing.T) {
 	cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "acme/widgets", Forge: config.ForgeGitLab, ForgeURL: "https://git.example"}}
 	if got := clankerLaneItemURL(cfg, item); !strings.HasPrefix(got, "https://git.example/acme/widgets/-/merge_requests/") {
 		t.Errorf("GitLab link = %q", got)
+	}
+}
+
+// A turn that was already running when the hive starts is on the roster from
+// the first read: the turn ledger outlives the process.
+func TestRunningTurnIsListedAfterARestart(t *testing.T) {
+	s := cadenceServer(t, governor.ModeBusy)
+	ledger := filepath.Join(t.TempDir(), roleTurnsFileName)
+	before := newRoleTurnStore(ledger)
+	started := time.Now().UTC().Add(-20 * time.Minute).Truncate(time.Second)
+	turn := before.start("quality", roleTurnTransportOneShot, "alice", started)
+	before.reportStarted("quality", turn.TurnID, roleTurnTransportOneShot, "alice", time.Now().UTC())
+	before.noteDetail("quality", turn.TurnID, roleTurnDetail{Instance: "run-1", Repo: "acme/widgets"})
+
+	s.roleTurns()
+	s.roleTurnStore = newRoleTurnStore(ledger)
+	resp := rosterGet(t, s)
+	row := rosterRow(t, resp, "run-1")
+	if row.State != clankerStateProducing || row.Items[0].Repo != "acme/widgets" || row.Items[0].Since != clankerRosterTime(started) {
+		t.Fatalf("row after a restart = %+v, want the turn from its own start, with its focus", row)
+	}
+	// The hover's record is in the same answer.
+	if len(resp.RoleCadences) != 1 || resp.RoleCadences[0].LastTurn == nil || resp.RoleCadences[0].LastTurn.TurnID != turn.TurnID ||
+		resp.RoleCadences[0].LastTurn.Status != roleTurnStatusRunning {
+		t.Fatalf("role cadences = %+v, want the running turn of the row", resp.RoleCadences)
+	}
+	// Past the time it can still run, neither says it does.
+	late := s.clankerRoster(started.Add(roleTurnRunningFor))
+	if late.Count != 0 || len(late.RoleCadences) != 1 || late.RoleCadences[0].LastTurn.Status != roleTurnNoEndStatus {
+		t.Fatalf("roster past the deadline = %+v / %+v, want no row and no running turn", late.Agents, late.RoleCadences)
+	}
+}
+
+// The items a turn opened are kept by name, linked, and only when well formed.
+func TestFinishedTurnNamesWhatItOpened(t *testing.T) {
+	s := cadenceServer(t, governor.ModeBusy)
+	turn := producerAllowed(t, s, "role=quality", "alice")
+	many := make([]string, 0, roleTurnMaxRefs+1)
+	for i := 1; i <= roleTurnMaxRefs+1; i++ {
+		many = append(many, "acme/widgets#"+strconv.Itoa(i))
+	}
+	if got := roleTurnRefs(many); len(got) != roleTurnMaxRefs {
+		t.Fatalf("kept %d refs, want %d", len(got), roleTurnMaxRefs)
+	}
+	if code, resp := postRoleTurn(t, s, "alice", map[string]any{"role": "quality", "turn_id": turn.TurnID, "phase": "finished", "status": "ok", "issues_filed": 2,
+		"issues": []string{"acme/widgets#481", "acme/widgets#481", "widgets#1", "acme/widgets#0", "acme/widgets", "a/b#<x>"},
+		"pulls":  []string{"acme/widgets#484"}}); code != http.StatusOK || !resp.Recorded {
+		t.Fatalf("finish report = %d %+v", code, resp)
+	}
+	done := s.lastFinishedTurnView("quality")
+	if done == nil || len(done.Issues) != 1 || done.Issues[0] != (roleTurnItemView{Ref: "acme/widgets#481", URL: "https://github.com/acme/widgets/issues/481"}) ||
+		len(done.Pulls) != 1 || done.Pulls[0] != (roleTurnItemView{Ref: "acme/widgets#484", URL: "https://github.com/acme/widgets/pull/484"}) {
+		t.Fatalf("last finished turn = %+v, want its one issue and its pull request, linked", done)
+	}
+
+	// A lane worker names them as it releases the turn, and the counts it
+	// repeats as a reason are not one.
+	lane := roleWorkTestServer(t)
+	item := map[string]any{"role": "strategist", "repo": clankerCadenceTurnRepo, "number": clankerCadenceTurnNumber, "instance": "w1"}
+	if rec := roleWorkPost(t, lane, "/api/contribute/role-work/claim", "alice", item); rec.Code != http.StatusOK {
+		t.Fatalf("claim = %d %s", rec.Code, rec.Body.String())
+	}
+	item["outcome"], item["reason"], item["issues_filed"], item["issues"] = "completed", "filed=1 verified=1", 1, []string{"acme/widgets#7"}
+	if rec := roleWorkPost(t, lane, "/api/contribute/role-work/release", "alice", item); rec.Code != http.StatusOK {
+		t.Fatalf("release = %d %s", rec.Code, rec.Body.String())
+	}
+	if done := lane.lastFinishedTurnView("strategist"); done == nil || done.Reason != "" || len(done.Issues) != 1 || done.Issues[0].Ref != "acme/widgets#7" {
+		t.Fatalf("lane turn = %+v, want its issue and no reason", done)
 	}
 }

@@ -427,6 +427,10 @@ type ClankerRosterResponse struct {
 	// TaskCount is counted from TaskAgents.
 	TaskCount  int                    `json:"task_count"`
 	TaskAgents []FrontendClankerAgent `json:"task_agents"`
+	// RoleCadences is the status payload's clankerRoleCadences, read at the
+	// same moment as the rows, so a row and what is said about its role come
+	// from one answer.
+	RoleCadences []roleCadenceInfo `json:"role_cadences"`
 }
 
 // clankerRoster builds the roster answer at now.
@@ -438,6 +442,10 @@ func (s *Server) clankerRoster(now time.Time) ClankerRosterResponse {
 	if taskAgents == nil {
 		taskAgents = []FrontendClankerAgent{}
 	}
+	cadences := s.clankerRoleCadences(agents, now)
+	if cadences == nil {
+		cadences = []roleCadenceInfo{}
+	}
 	resp := ClankerRosterResponse{
 		OK:          true,
 		GeneratedAt: now.UTC().Format(time.RFC3339Nano),
@@ -446,6 +454,8 @@ func (s *Server) clankerRoster(now time.Time) ClankerRosterResponse {
 		Agents:      agents,
 		TaskCount:   len(taskAgents),
 		TaskAgents:  taskAgents,
+
+		RoleCadences: cadences,
 	}
 	index := map[string]int{}
 	for _, a := range agents {

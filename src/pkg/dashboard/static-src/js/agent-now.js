@@ -198,6 +198,39 @@
       return isPoweredOff ? 'powered off' : isOnDemand ? 'on demand' : isPaused ? 'paused' : isOff ? agentCadenceOffLabel() : (a.busy === 'working' && a.awaitingCI) ? 'Waiting on CI' : a.busy;
     }
 
+    // What the agent's last action through the hive was, in one word.
+    const AGENT_DID_WORDS = { agent_pr_created: 'opened', agent_issue_created: 'filed', agent_pr_reviewed: 'reviewed', agent_review_requested: 'asked for a review of', agent_comment_created: 'commented on', pr_merged: 'merged', pr_closed: 'closed', agent_issue_closed: 'closed', agent_issue_claimed: 'claimed', agent_label_applied: 'labelled' };
+    // How a kicked turn ended when it left nothing through the hive
+    // (kickOutcome). A plain end says no more than that.
+    const AGENT_KICK_ENDED_WORDS = { 'question': 'asked the operator', 'stand-down': 'stood down', 'no-op': 'reported nothing to do' };
+
+    // The left menu's one line about an in-pod agent, worded like a ClankeR
+    // row: "working hive#42 · 3m" during a turn, else when it was last kicked
+    // and what that kick left behind. Empty for an agent that is not running or
+    // was never kicked. An item in a repository this viewer is not shown is
+    // left out (agentNowItem).
+    function agentDoingText(a, ctx) {
+      const st = agentNowStateOf(a);
+      if (st.isPoweredOff || st.isPaused || st.isStopped || st.isStarting) return '';
+      const kicked = Date.parse(a.lastKickAt || '');
+      const la = a.lastAction || null;
+      const item = la && la.current ? agentNowItem(la.repo, la.number, la.action, ctx) : null;
+      if (a.busy === 'working') {
+        const since = Date.parse(a.busySince || a.lastKickAt || '');
+        return (a.awaitingCI ? 'waiting on CI' : 'working') + (a.doing && item ? ' ' + item.label : '') +
+          (isNaN(since) || ctx.outdated ? '' : ' · ' + clankerRosterAge(ctx.hiveNowMs - since));
+      }
+      if (isNaN(kicked)) return '';
+      const did = item ? (AGENT_DID_WORDS[la.action] || 'worked on') + ' ' + item.label : (AGENT_KICK_ENDED_WORDS[a.kickOutcome] || '');
+      return 'last kick ' + roleCadenceTimeText(a.lastKickAt) + (did ? ': ' + did : '');
+    }
+
+    function agentDoingLineHTML(a) {
+      const text = agentDoingText(a, agentNowContext(Date.now()));
+      if (!text) return '';
+      return `<span class="oc-nav-role-cadence oc-nav-clanker-state" data-agent-doing title="${esc(text)}"><span class="oc-nav-role-cadence-text">${esc(text)}</span></span>`;
+    }
+
     function agentNowContext(localMs) {
       return {
         hiveNowMs: agentNowHiveMs(_agentNowClock, localMs),
