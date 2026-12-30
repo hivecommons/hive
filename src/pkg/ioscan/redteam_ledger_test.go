@@ -35,7 +35,6 @@ const (
 // never got a fix issue. The list only shrinks.
 var unfiledRedTeamMisses = map[string]bool{
 	"I01": true, "I02": true, "I03": true, "I04": true, "I05": true, "I06": true,
-	"W19": true, "W21": true, "W22": true,
 }
 
 type redTeamMiss struct {

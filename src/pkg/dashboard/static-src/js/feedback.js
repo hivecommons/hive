@@ -142,9 +142,20 @@
       });
       return out;
     }
-    function openFeedbackModal(tab) {
+    // A row's facts handed over by the activity monitor's "Report this row"
+    // (tracker-row-report.js, hivecommons/hive#28749): the form opens with
+    // them filled in, the person adds what they expected and can remove
+    // anything before sending. Only the Submit button sends anything.
+    function feedbackApplyRowPrefill(prefill) {
+      if (!prefill) return;
+      if (prefill.title) { const el = document.getElementById('feedback-title'); if (el) el.value = prefill.title; }
+      if (prefill.description) { const el = document.getElementById('feedback-description'); if (el) el.value = prefill.description; }
+      saveFeedbackDraft();
+      updateFeedbackPreview();
+    }
+    function openFeedbackModal(tab, prefill) {
       if (typeof closeGHUserMenu === 'function') closeGHUserMenu();
-      if (document.getElementById('feedback-overlay')) { feedbackShowTab(tab || 'submit'); return; }
+      if (document.getElementById('feedback-overlay')) { feedbackShowTab(tab || 'submit'); feedbackApplyRowPrefill(prefill); return; }
       _feedbackVersionRead = null;
       const draft = feedbackDraft();
       const overlay = document.createElement('div');
@@ -188,8 +199,8 @@
       document.getElementById('feedback-type')?.remove();
       const hidden = document.createElement('input'); hidden.type = 'hidden'; hidden.id = 'feedback-type'; hidden.value = type; overlay.appendChild(hidden);
       document.getElementById('feedback-target').value = draft.target_repo || 'hive';
-      document.getElementById('feedback-title').value = draft.title || '';
-      document.getElementById('feedback-description').value = draft.description || '';
+      document.getElementById('feedback-title').value = (prefill && prefill.title) || draft.title || '';
+      document.getElementById('feedback-description').value = (prefill && prefill.description) || draft.description || '';
       document.getElementById('feedback-github-username').value = feedbackStoredGitHubUsername();
       document.getElementById('feedback-description').placeholder = feedbackPlaceholder(type);
       document.getElementById('feedback-include-diagnostics').checked = draft.include_diagnostics !== false;
