@@ -128,7 +128,10 @@ Leave `HIVE_LIGHT_RUNNER_LABELS` unset to run them on `ubuntu-latest`. To send
 them to a pool instead, set it to that pool's labels, for example
 `["hive-runners-lke"]`; deleting the variable undoes it. Workflows that also
 read `HIVE_HOSTED_TO_POOL` need their switch listed there before this variable
-applies to them.
+applies to them. The variable is only read where its expression is reached:
+fork pull requests keep the fork guard's `ubuntu-latest` fallback, and the
+switch-gated workflows consult it only on same-repository pull requests — on
+push and schedule events the expression's trailing fallback picks the runner.
 
 A job is light if it finishes in under two minutes and does not build or test
 Go, run a browser or containers, or need tools from the pool image. To move one:

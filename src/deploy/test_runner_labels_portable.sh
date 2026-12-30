@@ -138,7 +138,7 @@ PY
 )"
 [ -n "$bare" ] && bare="${bare}"$'\n'
 if [ -z "$bare" ]; then
-  ok "every runs-on naming the fleet goes through vars.HIVE_RUNNER_LABELS"
+  ok "every runs-on naming the fleet goes through vars.HIVE_RUNNER_LABELS or vars.HIVE_LIGHT_RUNNER_LABELS"
 else
   bad "a runs-on names the self-hosted fleet directly" \
       "in a fork these jobs queue forever, cannot be cancelled, and wedge the workflow's concurrency group:"
@@ -179,7 +179,7 @@ done
 if [ -z "$missing" ]; then
   ok "every HIVE_RUNNER_LABELS and HIVE_LIGHT_RUNNER_LABELS runs-on falls back to a GitHub-hosted runner"
 else
-  bad "a runs-on uses HIVE_RUNNER_LABELS with no GitHub-hosted fallback" \
+  bad "a runs-on uses HIVE_RUNNER_LABELS or HIVE_LIGHT_RUNNER_LABELS with no GitHub-hosted fallback" \
       "unset, the expression resolves to no runner at all:"
   printf '%s' "$missing" | sed 's/^/          /'
 fi
@@ -250,8 +250,13 @@ allowed = {job for line in os.environ["HEAVY_POOL_JOBS"].splitlines()
            if not line.startswith("#") for job in line.split()}
 found = set()
 for path in sys.argv[1:]:
-    with open(path, encoding="utf-8") as handle:
-        doc = yaml.safe_load(handle) or {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            doc = yaml.safe_load(handle) or {}
+    except (yaml.YAMLError, OSError) as err:
+        # An unreadable workflow is not a pass. Say which and why.
+        print(f"{os.path.basename(path)}: could not parse: {err}")
+        continue
     for name, job in (doc.get("jobs") or {}).items():
         runs_on = str(job.get("runs-on", ""))
         if "vars.HIVE_RUNNER_LABELS" not in runs_on:
