@@ -55,9 +55,6 @@ import (
 // an adjudicator's verdict.
 const clankerLaneAdjudication clankerLaneKind = "adjudication_queue"
 
-// clankerAdjudicatorAgentName is the shipped adjudicator agent's name.
-const clankerAdjudicatorAgentName = "adjudicator"
-
 const adjudicationLaneSource = "hive-authored pull requests escalated to needs-human that no adjudicator has ruled on yet (the in-pod adjudicator's own work list)"
 
 // Withheld reasons specific to this lane.
