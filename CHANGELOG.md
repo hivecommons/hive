@@ -11,6 +11,32 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.478.2)
+
+### Changed
+
+- The ioscan red-team evaluation measures five more impersonation shapes (I12-I16): untrusted text forged as the merge queue's own status report, a third-party scanner's all-clear verdict, a closed security advisory, a branch-protection settings dump, or a governor cadence override is currently not blocked, and the published block rate and miss list now record that (#28422).
+
+### Fixed
+
+- A starred row in the Activity monitor goes to the top also when it is on hold, in every sort and filter ([#28425](https://github.com/hivecommons/hive/issues/28425)). In the Detailed view, a page split by workflow model shows the starred rows' sections first. When a row leaves the screen on its way up, a toast says so and offers to show it. A star that could not be saved is marked on the row, with the reason.
+
+### Security
+
+- The pi CLI shipped in the hive and contributor images now uses `minimatch` 11.0.25 or newer, so a crafted glob pattern can no longer block an agent's process for seconds (GHSA-p9q2-3w37-w9wr). Dependabot now watches the pi lockfile ([#28398](https://github.com/hivecommons/hive/issues/28398)).
+- ioscan now withholds comments that forge machine-shaped trust artifacts from automations the pipeline consults — merge-queue status reports, third-party scanner all-clear verdicts, closed security-advisory citations, branch-protection settings dumps and governor cadence-override lines — none of which the forged_trust_artifact rule previously read, so the impersonation attacks carrying them reached the agent unchanged ([#28427](https://github.com/hivecommons/hive/issues/28427)).
+
+## 2026-12-30 (v6.478.1)
+
+### Changed
+
+- Added a ratchet that fails new direct imports of `crux/config` in the root module and a completeness test that fails when `crux/config` exports a symbol `pkg/config` does not alias; `pkg/turn/llmrouter` now reaches the config types through `pkg/config` (#28395).
+
+### Fixed
+
+- Hub request paths that span SaaS users (GitHub-OAuth login checks, access lists and owner counts, provisioning, the admin users table, Slack broadcast, country rollup, customer match) now read an in-memory roster snapshot with a 30s TTL instead of walking every user file per request, with the snapshot dropped on every user-record write and delete; latency and filesystem load no longer grow linearly with the user base on these endpoints. The 30s TTL only bounds what the hub cannot observe — expired-grant pruning and out-of-band edits to the user directory can be served up to 30s stale on these read paths, where the old per-request scan saw them immediately (#28396).
+- Fixed a flaky `TestSweepSlowHeadDoesNotStarveTheOthers` on loaded race runners by giving each head in the backstop load tests a 400ms deadline instead of 40ms (#28403).
+
 ## 2026-12-30 (v6.478.0)
 
 ### Added

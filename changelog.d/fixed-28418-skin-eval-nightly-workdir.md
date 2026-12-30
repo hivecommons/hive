@@ -1,0 +1,1 @@
+- The nightly skin eval workflow now runs its regression check, artifact upload, job summary and tracking-issue steps from `src/`, so it no longer fails every night and regressions are reported ([#28418](https://github.com/hivecommons/hive/issues/28418)).
