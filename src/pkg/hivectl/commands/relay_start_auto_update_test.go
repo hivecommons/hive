@@ -124,3 +124,100 @@ func TestRelayStartAutoUpdateThroughMCP(t *testing.T) {
 		t.Fatalf("the confirmed relay_start call did not save the choice: %+v", relay)
 	}
 }
+
+// Saving the choice a relay already holds changes nothing and says nothing:
+// the second start leaves the saved entry as it is and prints no new note.
+func TestRelayStartAutoUpdateSameChoiceIsQuiet(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	newFakeRelays(t, h.dir)
+
+	if err := h.run(t, "", "relay", "start", "acme-opus", "--auto-update"); err != nil {
+		t.Fatalf("relay start --auto-update: %v", err)
+	}
+	h.errs.Reset()
+	if err := h.run(t, "", "relay", "start", "acme-opus", "--auto-update"); err != nil {
+		t.Fatalf("second relay start --auto-update: %v", err)
+	}
+	if strings.Contains(h.errs.String(), "Auto-update: saved") {
+		t.Errorf("an unchanged choice was announced again:\n%s", h.errs.String())
+	}
+	_, relay := h.profiles(t).FindRelay("acme-opus")
+	if relay == nil || relay.AutoUpdate == nil || !*relay.AutoUpdate {
+		t.Fatalf("saved choice = %+v, want auto_update true", relay)
+	}
+}
+
+// `relay start --count` writes the choice once, on the saved relay every copy
+// derives from, before any copy starts.
+func TestRelayStartCountSavesAutoUpdate(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	newFakeRelays(t, h.dir)
+
+	if err := h.run(t, "", "relay", "start", "acme-opus", "--count", "2", "--auto-update"); err != nil {
+		t.Fatalf("relay start --count 2 --auto-update: %v", err)
+	}
+	if !strings.Contains(h.errs.String(), "Auto-update: saved on for relay acme-opus") {
+		t.Errorf("the count start did not say the choice was saved:\n%s", h.errs.String())
+	}
+	_, relay := h.profiles(t).FindRelay("acme-opus")
+	if relay == nil || relay.AutoUpdate == nil || !*relay.AutoUpdate {
+		t.Fatalf("saved choice = %+v, want auto_update true", relay)
+	}
+}
+
+// Naming a copy (acme-opus.2) that is not a saved entry saves the choice on
+// its base, the entry every copy derives from.
+func TestRelayStartAutoUpdateOnACopySavesOnItsBase(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	newFakeRelays(t, h.dir)
+
+	if err := h.run(t, "", "relay", "start", "acme-opus.2", "--auto-update"); err != nil {
+		t.Fatalf("relay start acme-opus.2 --auto-update: %v", err)
+	}
+	if !strings.Contains(h.errs.String(), "Auto-update: saved on for relay acme-opus;") {
+		t.Errorf("the choice was not reported against the base relay:\n%s", h.errs.String())
+	}
+	_, base := h.profiles(t).FindRelay("acme-opus")
+	if base == nil || base.AutoUpdate == nil || !*base.AutoUpdate {
+		t.Fatalf("saved choice on the base = %+v, want auto_update true", base)
+	}
+}
+
+// Turning it off is a saved choice too, and an unknown relay saves nothing:
+// each form of the command names what it could not find.
+func TestRelayStartAutoUpdateOffAndUnknownRelay(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	newFakeRelays(t, h.dir)
+
+	if err := h.run(t, "", "relay", "start", "acme-opus", "--auto-update=false"); err != nil {
+		t.Fatalf("relay start --auto-update=false: %v", err)
+	}
+	if !strings.Contains(h.errs.String(), "Auto-update: saved off for relay acme-opus;") {
+		t.Errorf("the start did not say the choice was saved:\n%s", h.errs.String())
+	}
+	_, relay := h.profiles(t).FindRelay("acme-opus")
+	if relay == nil || relay.AutoUpdate == nil || *relay.AutoUpdate {
+		t.Fatalf("saved choice = %+v, want auto_update false", relay)
+	}
+	for _, args := range [][]string{
+		{"relay", "start", "nobody", "--auto-update"},
+		{"relay", "start", "nobody", "--count", "2", "--auto-update"},
+		{"relay", "stop", "nobody"},
+		{"relay", "logs", "nobody"},
+		{"relay", "launch", "nobody"},
+		{"relay", "permit", "nobody"},
+		{"relay", "intake", "nobody", "--stop"},
+		{"relay", "task", "pause", "nobody", "3f9c1d"},
+	} {
+		if err := h.run(t, "", args...); err == nil || !strings.Contains(err.Error(), `no saved hive or relay named "nobody"`) {
+			t.Errorf("%v = %v, want the unknown relay named", args, err)
+		}
+	}
+	if err := h.run(t, "", "relay", "intake", "acme-opus"); err == nil || !strings.Contains(err.Error(), "exactly one of --stop or --resume") {
+		t.Errorf("relay intake with neither flag = %v, want a usage error", err)
+	}
+}
