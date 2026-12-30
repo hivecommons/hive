@@ -99,7 +99,7 @@ formatters:
   # the v2 config schema (only enable/settings/exclusions), and golangci-lint
   # v2.16.0's config verify rejects a "default" entry as invalid.
   enable:
-    # RATCHET: gofmt enabled after its 18 drifted files were reformatted in
+    # RATCHET: gofmt enabled after its 17 drifted files were reformatted in
     # the same PR (#28544). Formatting only, no semantic changes.
     - gofmt
   settings:
