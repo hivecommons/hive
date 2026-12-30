@@ -126,11 +126,11 @@ func (s *Server) readRelayedDelivery(w http.ResponseWriter, r *http.Request, kin
 		return d, false
 	}
 	if reason := s.verifyRelayedRequest(r.Header, body, key, time.Now()); reason != "" {
-		s.webhookLogger().Warn("hub-relayed mail rejected", "reason", reason, "delivery", r.Header.Get(webhookRelayDeliveryHeader))
+		s.webhookLogger().Warn("hub-relayed mail rejected", "reason", reason, "delivery", r.Header.Get(github.WebhookRelayDeliveryHeader))
 		jsonError(w, "relay rejected: "+reason, http.StatusUnauthorized)
 		return d, false
 	}
-	if err := json.Unmarshal(body, &d); err != nil || d.Kind != kind || d.ID != r.Header.Get(webhookRelayDeliveryHeader) {
+	if err := json.Unmarshal(body, &d); err != nil || d.Kind != kind || d.ID != r.Header.Get(github.WebhookRelayDeliveryHeader) {
 		jsonError(w, "invalid delivery", http.StatusBadRequest)
 		return d, false
 	}

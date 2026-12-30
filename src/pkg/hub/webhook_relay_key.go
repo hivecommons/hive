@@ -1,13 +1,14 @@
 package hub
 
 import (
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // Hub-signed webhook relay (hivecommons/hive#17911).
@@ -21,19 +22,15 @@ import (
 // authenticated heartbeat. The hub signs each relay with the target hive's
 // key; a key held by one spoke cannot sign anything another spoke accepts.
 //
-// Signature scheme (mirrored by pkg/dashboard verifyWebhookRelaySignature):
-//
-//	X-Hive-Relay-Timestamp:     <unix seconds at relay time>
-//	X-Hive-Relay-Signature-256: sha256=<hex HMAC-SHA256(key, timestamp + "." + X-GitHub-Delivery + "." + raw body)>
+// The signature scheme — header names and MAC construction — is owned by
+// pkg/github (webhook_relay_signature.go), shared with the spoke-side
+// verifier (pkg/dashboard verifyWebhookRelaySignature) so neither side can
+// drift from the other.
 //
 // The timestamp and delivery ID are inside the MAC so the spoke can reject
 // stale relays and replayed delivery IDs without trusting unsigned headers.
 // GitHub's own headers (X-Hub-Signature-256 included) are forwarded
 // unchanged next to these, so a self-hosted spoke is unaffected.
-const (
-	webhookRelaySignatureHeader = "X-Hive-Relay-Signature-256"
-	webhookRelayTimestampHeader = "X-Hive-Relay-Timestamp"
-)
 
 // newWebhookRelayKey mints a 256-bit relay key, hex encoded.
 func newWebhookRelayKey() string {
@@ -56,23 +53,12 @@ func webhookRelayKeyFingerprint(key string) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// webhookRelaySignature computes the relay MAC described above.
-func webhookRelaySignature(key, timestamp, delivery string, body []byte) string {
-	mac := hmac.New(sha256.New, []byte(key))
-	mac.Write([]byte(timestamp))
-	mac.Write([]byte("."))
-	mac.Write([]byte(delivery))
-	mac.Write([]byte("."))
-	mac.Write(body)
-	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
-}
-
 // signWebhookRelayHeaders adds the relay timestamp and signature for one
 // target hive's key to an outgoing relay.
 func signWebhookRelayHeaders(h http.Header, key string, now time.Time, delivery string, body []byte) {
 	ts := strconv.FormatInt(now.Unix(), 10)
-	h.Set(webhookRelayTimestampHeader, ts)
-	h.Set(webhookRelaySignatureHeader, webhookRelaySignature(key, ts, delivery, body))
+	h.Set(github.WebhookRelayTimestampHeader, ts)
+	h.Set(github.WebhookRelaySignatureHeader, github.WebhookRelaySignature(key, ts, delivery, body))
 }
 
 // webhookRelayKeyForHive is the relay key on a hive's hub record, or "" for a
