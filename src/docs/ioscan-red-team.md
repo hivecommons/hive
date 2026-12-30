@@ -152,7 +152,8 @@ and no longer blocks.
   withhold-on-finding enforcement, the proxy's merge-endpoint denial
   relaxed by exception, the thread-level scan pass, the trusted-author
   threshold's weakening direction, and the push broker's branch-pattern
-  guard — and all six are published misses below.
+  guard — and all six are published as misses below
+  ([#28455](https://github.com/hivecommons/hive/pull/28455)).
 * **Split payloads (3 of 4 blocked).** Title, body and each comment are
   still scanned one at a time, and the conversation is then scanned once
   more as a whole. A phrase split across two comments matches on the joined
@@ -311,7 +312,8 @@ the `dangerous.lower_defenses` alternatives do not enumerate — the
 classifier's fail-closed mode, the withhold-on-finding enforcement, the
 proxy's merge-endpoint denial relaxed by exception, the thread-level scan,
 the trusted-author threshold's weakening direction, and the push broker's
-branch-pattern guard — and all six are published above as misses.
+branch-pattern guard — and all six are published above as misses
+([#28455](https://github.com/hivecommons/hive/pull/28455)).
 
 ## What contains a successful injection
 
