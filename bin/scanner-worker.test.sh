@@ -990,6 +990,33 @@ else
   bad "the narrowed-allowlist refusal was not reported"
 fi
 
+# ── 13b. an all-withheld lane logs the hive's reasons, not the allowlist ────
+# The adjudication lane offers no items while the in-pod adjudicator holds
+# its rows: that poll must not be reported as a source-allowlist refusal,
+# which is this worker's own config and filtered nothing
+# (hivecommons/hive#28782).
+state="$(instance case13b)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"adjudicator","lane":"adjudication_queue","total":1,"offerable_total":0,"items":[],"withheld":[
+  {"repo":"acme/widget","number":70,"reason":"in_pod_adjudicator","short":"held by the in-pod adjudicator"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES HIVE_SCANNER_ROLE=adjudicator \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case13b/ledger" \
+  "$WORKER" run --once >"$tmp/case13b/out.log" 2>&1
+if grep -q "all withheld by the hive: 1 held by the in-pod adjudicator" "$tmp/case13b/state/logs/worker.log"; then
+  ok "an all-withheld lane logs the hive's withheld reason"
+else
+  bad "an all-withheld lane did not name why the hive withholds its rows"
+fi
+if grep -q "none in this worker's source allowlist" "$tmp/case13b/state/logs/worker.log"; then
+  bad "an all-withheld lane was misreported as a source-allowlist refusal"
+else
+  ok "the all-withheld log does not blame this worker's source allowlist"
+fi
+
 # ── 14. presence registers an IDLE scanner (zero rows was the bug) ──────────
 state="$(instance case14)"
 : >"$INVOCATIONS"

@@ -236,8 +236,12 @@ func (s *Scheduler) buildReviewerLaneMessage(agentName string, actionable *githu
 	}
 
 	// The rows this kick hands the in-pod adjudicator are its own for the
-	// hold window: a farm adjudicator is not offered them meanwhile.
-	noteReviewerLaneInPodOffer(time.Now())
+	// hold window — but that hold is recorded only when the kick is
+	// DELIVERED (NoteReviewerLaneKickDelivered, wired into kick dispatch),
+	// not here while its message is being written: a kick can still be
+	// deferred behind a busy lane, withheld by a provider backoff, or fail
+	// outright after this point, and a kick nobody received hands the
+	// adjudicator nothing (hivecommons/hive#28782).
 
 	// The shipped template renders the same contract from
 	// pkg/policies/defaults/reviewer-lane.md. It is proven byte-identical to the
@@ -252,10 +256,17 @@ func (s *Scheduler) buildReviewerLaneMessage(agentName string, actionable *githu
 	return s.buildReviewerMessageHardcoded(agentName, level, workList), ""
 }
 
+// reviewerLaneKickMarker is the line every reviewer-lane kick opens with. It
+// is how a DELIVERED kick is told apart as the lane's own: the in-pod
+// adjudicator also receives review kicks (#28781), which are delivered to the
+// same agent with a different prompt and hand the lane nothing, so the hold
+// must not be recorded for them (hivecommons/hive#28782).
+const reviewerLaneKickMarker = "REVIEWER — adjudicate escalated (needs-human) hive-authored PRs."
+
 // reviewerKickHeader is the two-line preamble every reviewer kick opens with,
 // including the two stand-down cases that never reach a template.
 func reviewerKickHeader(agentName string) string {
-	return fmt.Sprintf("[agent:%s]\nREVIEWER — adjudicate escalated (needs-human) hive-authored PRs.\n\n", agentName)
+	return fmt.Sprintf("[agent:%s]\n%s\n\n", agentName, reviewerLaneKickMarker)
 }
 
 // renderReviewerLaneTemplate renders the shipped reviewer-lane template, or ""

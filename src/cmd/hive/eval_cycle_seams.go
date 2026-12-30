@@ -527,6 +527,14 @@ type kickDispatchDeps struct {
 	// onDeferred optionally records kicks that wait for a busy agent's lane.
 	// It runs in message order, like the delivered and failed effects.
 	onDeferred func(msg scheduler.KickMessage)
+	// noteReviewerLaneOffer records the rows a DELIVERED kick handed the
+	// in-pod adjudicator (scheduler.NoteReviewerLaneKickDelivered): they are
+	// that adjudicator's for its hold window, so a farm adjudicator is not
+	// offered them meanwhile. It runs only on the delivered path — a kick
+	// deferred behind a busy lane, withheld by a provider backoff, or failed
+	// hands the adjudicator nothing, so it holds nothing
+	// (hivecommons/hive#28782).
+	noteReviewerLaneOffer func(msg scheduler.KickMessage)
 	// markProbeReleased stamps the provider-budget probe. Called at most once
 	// per dispatch, and only after a kick actually goes out.
 	markProbeReleased func(at time.Time)
@@ -582,6 +590,10 @@ type kickDeliveryOutcome struct {
 //     actually goes out. Stamping on a withheld or failed kick would re-arm
 //     suppression without having learned anything about the provider, which is
 //     the entire point of releasing a probe.
+//   - The reviewer lane's in-pod hold is noted only for a kick that actually
+//     goes out (noteReviewerLaneOffer). A deferred, failed or withheld kick
+//     hands the in-pod adjudicator nothing, so it holds nothing from the farm
+//     (hivecommons/hive#28782).
 func dispatchAgentKicks(msgs []scheduler.KickMessage, releaseProbe bool, deps kickDispatchDeps, logger *slog.Logger) []string {
 	var delivered []string
 	now := deps.now
@@ -695,6 +707,9 @@ func dispatchAgentKicks(msgs []scheduler.KickMessage, releaseProbe bool, deps ki
 			releaseProbe = false
 		}
 		deps.onDelivered(msg, out.deliveredAt)
+		// The reviewer lane's hold starts here, on the delivery the rest of
+		// this branch proves — not back when the message was written.
+		deps.noteReviewerLaneOffer(msg)
 		delivered = append(delivered, msg.Agent)
 	}
 	return delivered

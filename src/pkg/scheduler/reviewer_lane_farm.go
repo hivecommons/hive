@@ -21,8 +21,10 @@ import (
 //
 //   - a row a farm worker holds a live lane claim on is left out of the in-pod
 //     work list (SetReviewerLaneFarmClaimed, applied by reviewerWorkRows);
-//   - a row a kick handed the in-pod adjudicator is withheld from the farm for
-//     ReviewerLaneInPodHoldWindow (ReviewerLaneInPodOffered).
+//   - a row a kick DELIVERED to the in-pod adjudicator handed it is withheld
+//     from the farm for ReviewerLaneInPodHoldWindow (ReviewerLaneInPodOffered,
+//     noted by NoteReviewerLaneKickDelivered — on delivery, not on the kick's
+//     message being written, hivecommons/hive#28782).
 //
 // The in-pod adjudicator keeps its cap of reviewerMaxPRsPerKick rows per
 // kick, oldest first, so with both running it takes the oldest rows and the
@@ -124,10 +126,12 @@ var reviewerLaneInPodOffers = struct {
 	at map[string]time.Time
 }{at: map[string]time.Time{}}
 
-// noteReviewerLaneInPodOffer records the rows a kick is handing the in-pod
+// noteReviewerLaneInPodOffer records the rows a kick handed the in-pod
 // adjudicator: the first reviewerMaxPRsPerKick of its work list, the same
-// rows formatReviewerWorkList prints. Entries older than the hold window are
-// dropped here, so the record never outgrows the lane.
+// rows formatReviewerWorkList prints. It runs when a kick is DELIVERED
+// (NoteReviewerLaneKickDelivered), never while the kick's message is being
+// written. Entries older than the hold window are dropped here, so the
+// record never outgrows the lane.
 func noteReviewerLaneInPodOffer(now time.Time) {
 	data, err := os.ReadFile(ciFailingPath)
 	if err != nil {
@@ -164,4 +168,32 @@ func resetReviewerLaneInPodOffers() {
 	reviewerLaneInPodOffers.mu.Lock()
 	defer reviewerLaneInPodOffers.mu.Unlock()
 	reviewerLaneInPodOffers.at = map[string]time.Time{}
+}
+
+// NoteReviewerLaneKickDelivered records the in-pod adjudicator's hold for a
+// kick that was DELIVERED to agentName carrying message: the rows that kick's
+// work list hands the in-pod adjudicator are its own for
+// ReviewerLaneInPodHoldWindow, so a farm adjudicator is not offered them
+// meanwhile.
+//
+// The hold is recorded here, on delivery, and not while the kick's message is
+// being written (hivecommons/hive#28782): a kick can still be dropped after
+// its message is built — deferred when the agent is busy or got another kick
+// in the same delivery pass, withheld by a provider backoff, or failed
+// outright — and a kick nobody received holds rows nobody is working, which
+// kept them from every adjudicator for the whole window.
+//
+// message must be the lane's own kick (it opens with
+// reviewerLaneKickMarker) for an agent that routes to the reviewer lane: the
+// in-pod adjudicator also receives review kicks (#28781), which reach the
+// same agent with a different prompt and hand the lane nothing. A kick whose
+// lane went dormant or idle before delivery records nothing.
+func (s *Scheduler) NoteReviewerLaneKickDelivered(agentName, message string, now time.Time) {
+	if !strings.Contains(message, reviewerLaneKickMarker) || !s.routesToReviewerLane(agentName) {
+		return
+	}
+	if _, _, idleReason := s.reviewerLaneGate(); idleReason != "" {
+		return
+	}
+	noteReviewerLaneInPodOffer(now)
 }

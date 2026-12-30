@@ -929,6 +929,28 @@ lane_total() {
   jq -r 'if (.total|type) == "number" then (.total|tostring) else (.items|length|tostring) end' <<<"$1"
 }
 
+# lane_items_count counts the claimable items the lane offered (0 when the
+# response carries none, as on a lane whose every row is withheld).
+lane_items_count() {
+  jq -r 'if (.items|type) == "array" then (.items|length|tostring) else "0" end' <<<"$1"
+}
+
+# lane_withheld_summary renders the lane's withheld rows as a per-reason count
+# summary ("1 held by the in-pod adjudicator; 2 cooldown"). It prints nothing
+# when the lane carries no withheld rows: the caller's message is then about
+# something else (an empty lane, or a source allowlist that filtered every
+# OFFERED item — an allowlist never explains a row the hive itself withheld).
+# Short is the scannable phrase, Detail the one-line English, Reason the code;
+# the first present wins so a hive that sends only the code still reads.
+# shellcheck disable=SC2016 # the jq program must not expand in the shell
+LANE_WITHHELD_SUMMARY_JQ='(.withheld // []) as $w
+  | select(($w | length) > 0)
+  | [$w[] | (.short // .detail // .reason // "withheld")]
+  | group_by(.) | map("\(length) \(.[0])") | join("; ")'
+lane_withheld_summary() {
+  jq -r "$LANE_WITHHELD_SUMMARY_JQ" <<<"$1" 2>/dev/null || true
+}
+
 lane_reason() {
   jq -r '.reason // "the hive offered no scanner lane"'
 }
@@ -1993,7 +2015,18 @@ one_cycle() {
     # an empty lane: the lane does have work, it is just not this worker's
     # (a narrowed HIVE_SCANNER_REST_SOURCES or HIVE_SCANNER_REPOS).
     rm -f "$HELD_SEEN_FILE" "$HELD_SUMMARY_FILE" 2>/dev/null || true
-    log "lane offered $total item(s), none in this worker's source allowlist ($REST_SOURCES)${REPOS:+ or allowed repos ($REPOS)}; polling again in ${POLL_SEC}s"
+    local offered withheld_summary
+    offered="$(lane_items_count "$lane")"
+    withheld_summary="$(lane_withheld_summary "$lane")"
+    if [[ "$offered" == "0" && -n "$withheld_summary" ]]; then
+      # The lane offered nothing to ANY worker and says why: every row is
+      # withheld by the hive itself (the in-pod adjudicator's hold, a live
+      # claim, a cooldown). Name that reason — this worker's source
+      # allowlist filtered nothing here (hivecommons/hive#28782).
+      log "lane offered $total item(s), all withheld by the hive: $withheld_summary; polling again in ${POLL_SEC}s"
+    else
+      log "lane offered $total item(s), none in this worker's source allowlist ($REST_SOURCES)${REPOS:+ or allowed repos ($REPOS)}; polling again in ${POLL_SEC}s"
+    fi
     return 0
   fi
 

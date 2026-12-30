@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // farmLaneFile points the lane at a work file holding rows and restores the
@@ -200,4 +202,54 @@ func TestInPodOfferHoldsOnlyItsOwnRowsForTheWindow(t *testing.T) {
 	// An unreadable work file records nothing and does not panic.
 	ciFailingPath = filepath.Join(t.TempDir(), "missing.json")
 	noteReviewerLaneInPodOffer(later)
+}
+
+// The hold is recorded when a kick is DELIVERED to the lane's agent, not when
+// its message is written (hivecommons/hive#28782): a kick can still be
+// deferred behind a busy lane, withheld by a provider backoff, or fail
+// outright after its message is built, and a kick nobody received holds rows
+// nobody is working — keeping them from every adjudicator for the window.
+func TestInPodOfferNotedWhenTheKickIsDeliveredNotWritten(t *testing.T) {
+	s := reviewerTestScheduler(t, 5, "")
+	farmLaneFile(t, farmLaneRow(9, time.Hour), farmLaneRow(3, 2*time.Hour))
+	now := time.Now()
+
+	// Writing the kick's message alone holds nothing.
+	laneKick := s.buildReviewerMessage("adjudicator", &github.ActionableResult{})
+	if !strings.Contains(laneKick, "ADJUDICATION CONTRACT") {
+		t.Fatalf("the lane has work, so the kick must carry the contract:\n%s", laneKick)
+	}
+	if ReviewerLaneInPodOffered("acme/widget", 9, now) || ReviewerLaneInPodOffered("acme/widget", 3, now) {
+		t.Fatal("writing the kick's message recorded an in-pod offer")
+	}
+
+	// A delivered review kick reaches the same agent with a different prompt
+	// (#28781): it hands the lane nothing, so it holds nothing.
+	s.NoteReviewerLaneKickDelivered("adjudicator", "[agent:adjudicator]\nreview the pull request", now)
+	if ReviewerLaneInPodOffered("acme/widget", 9, now) {
+		t.Fatal("a delivered kick that is not the lane's own recorded an in-pod offer")
+	}
+
+	// A delivered kick carrying the lane's own message hands the adjudicator
+	// exactly the rows its work list printed.
+	s.NoteReviewerLaneKickDelivered("adjudicator", laneKick, now)
+	if !ReviewerLaneInPodOffered("acme/widget", 9, now) || !ReviewerLaneInPodOffered("acme/widget", 3, now) {
+		t.Fatal("a delivered kick to the lane's agent did not record its rows")
+	}
+
+	// A delivered kick while the lane is idle records nothing: there are no
+	// rows to hand.
+	farmLaneFile(t)
+	s.NoteReviewerLaneKickDelivered("adjudicator", laneKick, now.Add(time.Minute))
+	if ReviewerLaneInPodOffered("acme/widget", 9, now.Add(time.Minute)) {
+		t.Fatal("a delivered kick over an idle lane recorded an in-pod offer")
+	}
+
+	// Below the lane's ACMM gate a delivered kick records nothing either.
+	dormant := reviewerTestScheduler(t, 4, "")
+	farmLaneFile(t, farmLaneRow(9, time.Hour))
+	dormant.NoteReviewerLaneKickDelivered("adjudicator", laneKick, now)
+	if ReviewerLaneInPodOffered("acme/widget", 9, now) {
+		t.Fatal("a delivered kick below the lane's ACMM gate recorded an in-pod offer")
+	}
 }

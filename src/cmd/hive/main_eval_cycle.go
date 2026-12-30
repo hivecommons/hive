@@ -2031,6 +2031,15 @@ func runEvalCycle(
 				}
 				fixQueue.Deferred(msg)
 			},
+			noteReviewerLaneOffer: func(msg scheduler.KickMessage) {
+				// The reviewer lane's hold starts when the kick reaches the
+				// in-pod adjudicator, not when its message was written
+				// (hivecommons/hive#28782): the rows this delivered kick
+				// handed it are its own for the hold window. Only the lane's
+				// own kick carries the marker — a review kick to the same
+				// agent hands the lane nothing.
+				sched.NoteReviewerLaneKickDelivered(msg.Agent, msg.Message, time.Now())
+			},
 			onFailed: func(msg scheduler.KickMessage, err error) {
 				if k, ok := workflowKickByMessage[workflowDispatchKickKey(msg)]; ok {
 					releaseWorkflowDispatch(k)

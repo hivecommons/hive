@@ -32,6 +32,9 @@ type kickDispatchRecorder struct {
 	probeStamp []time.Time
 	// deliveredAt is what onDelivered received per delivered message.
 	deliveredAt []time.Time
+	// inPodOffers is what noteReviewerLaneOffer received per delivered
+	// message, in order.
+	inPodOffers []string
 	sendErr     map[string]error
 	startErr    map[string]error
 	started     []string
@@ -97,6 +100,12 @@ func (r *kickDispatchRecorder) deps() kickDispatchDeps {
 			defer r.mu.Unlock()
 			r.calls = append(r.calls, "delivered:"+msg.Agent)
 			r.deliveredAt = append(r.deliveredAt, deliveredAt)
+		},
+		noteReviewerLaneOffer: func(msg scheduler.KickMessage) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.calls = append(r.calls, "inpod-offer:"+msg.Agent)
+			r.inPodOffers = append(r.inPodOffers, msg.Agent)
 		},
 		markProbeReleased: func(at time.Time) {
 			r.mu.Lock()
@@ -306,6 +315,7 @@ func TestDispatchAgentKicks_EffectOrderIsPreserved(t *testing.T) {
 		"span-end:alpha",
 		"probe-stamp",
 		"delivered:alpha",
+		"inpod-offer:alpha",
 	}
 	if !equalStrings(r.calls, want) {
 		t.Fatalf("effect order changed.\n got: %v\nwant: %v", r.calls, want)
@@ -391,6 +401,34 @@ func TestDispatchAgentKicks_SameAgentDefersAfterDelivery(t *testing.T) {
 	}
 	if want := []string{"fix first"}; !equalStrings(msgsSeen, want) {
 		t.Fatalf("same-agent kicks reordered: %v, want %v", msgsSeen, want)
+	}
+}
+
+// TestDispatchAgentKicks_InPodLaneOfferNotedOnlyForDeliveredKicks pins the
+// reviewer lane's hold to the kicks that actually go out
+// (hivecommons/hive#28782). A kick deferred behind a delivered one in the
+// same lane, a kick deferred behind a busy lane, a kick withheld by a
+// provider backoff and a kick whose send fails all hand the in-pod
+// adjudicator nothing — none of them may hold rows from the farm while
+// nobody works them.
+func TestDispatchAgentKicks_InPodLaneOfferNotedOnlyForDeliveredKicks(t *testing.T) {
+	r := newKickDispatchRecorder()
+	r.sendErr["busy"] = fmt.Errorf("prompt wait: %w", crux.ErrAgentBusy)
+	r.sendErr["failed"] = errors.New("tmux pane gone")
+	r.backoff["withheld"] = true
+	msgs := []scheduler.KickMessage{
+		{Agent: "delivered", Message: "lane kick"},
+		{Agent: "delivered", Message: "second kick in the same lane"},
+		{Agent: "busy", Message: "busy lane kick"},
+		{Agent: "failed", Message: "failed kick"},
+		{Agent: "withheld", Message: "withheld kick"},
+	}
+	delivered := dispatchAgentKicks(msgs, false, r.deps(), discardLogger())
+	if want := []string{"delivered"}; !equalStrings(delivered, want) {
+		t.Fatalf("delivered = %v, want %v", delivered, want)
+	}
+	if want := []string{"delivered"}; !equalStrings(r.inPodOffers, want) {
+		t.Fatalf("in-pod offers = %v, want %v (only the delivered kick's agent)", r.inPodOffers, want)
 	}
 }
 
