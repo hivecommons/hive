@@ -4327,10 +4327,15 @@ that CANNOT be finished on the fork's own branch is left with its author at
 the nudge on that head, or at once while the author's relay is away past
 the adoption clock, the hive takes it over onto `hive/adopt-<n>` through
 `supersedeAdoptedPR`, but only while every guard holds: the fork allows
-maintainer edits, the PR's own diff publishes no `.github/workflows/`
-change (a branch in the base repository runs with the repository's secrets
+maintainer edits, the PR's own diff publishes no fenced-file change — a
+workflow or action file, the boundary guard's rule files
+(`.github/workflow-boundary.json`, `.github/scripts/workflow-boundary.py`
+and its two tests), or a pinned workflow golden file under
+`src/pkg/workflowmodel/{conformance,hivedefault}/testdata/**`
+([#28724](https://github.com/hivecommons/hive/issues/28724)) — (a branch in
+the base repository runs with the repository's secrets
 and write tokens and skips its fork-only guards, so a fork diff that edits
-workflow or action files is still never published from the hive), a diff
+any of them is still never published from the hive), a diff
 fence it trips (a test deletion) is carried in the copy's body so its merge
 stays a person's, and no sentinel alert, hold (a `hold`-class label, a
 configured hold or a `hive-pause/<id>` pause) or reviewer hand-off to a
