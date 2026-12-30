@@ -15,6 +15,12 @@ import (
 // both kinds of turn — otherwise an operator lowering the cap would slow the
 // Clanker producers while the in-pod agents kept filing at the old rate.
 
+// producerCapKickHeader opens the cap section; the seam is skipped when the
+// kick already carries it. Every sibling seam guards on its header constant
+// (customerContextKickHeader, maintainerNotesKickHeader, …), never on a
+// config key the policy body could legitimately mention.
+const producerCapKickHeader = "PRODUCER ISSUE CAP:"
+
 // producerIssueCapSection is the kick section a producer agent whose cap the
 // hive states gets. It says "file at most N", matching the worker's rule
 // (the lower of the hive's number and the worker's own), because the hive's
@@ -25,7 +31,7 @@ func producerIssueCapSection(role string, cap int) string {
 	if cap == 1 {
 		plural = ""
 	}
-	return fmt.Sprintf("PRODUCER ISSUE CAP: this hive caps one %s turn at %d issue%s filed (governor.producer_max_issues). File no more than that this turn; a turn that finds more than it may file reports the rest as beads, not as issues.", role, cap, plural)
+	return producerCapKickHeader + fmt.Sprintf(" this hive caps one %s turn at %d issue%s filed (governor.producer_max_issues). File no more than that this turn; a turn that finds more than it may file reports the rest as beads, not as issues.", role, cap, plural)
 }
 
 // addProducerIssueCap appends the cap section to a producer agent's kick when
@@ -47,7 +53,7 @@ func (s *Scheduler) addProducerIssueCap(agentName, message string) string {
 	// entry.
 	role := s.agentRole(agentName)
 	cap, ok := s.cfg.Governor.ProducerMaxIssuesFor(role)
-	if !ok || cap < 1 || strings.Contains(message, "governor.producer_max_issues") {
+	if !ok || cap < 1 || strings.Contains(message, producerCapKickHeader) {
 		return message
 	}
 	return appendKickSection(message, producerIssueCapSection(role, cap))
