@@ -493,6 +493,8 @@
     var from = String(a).match(NUMBER), i = 0;
     return String(b).replace(NUMBER, function (n) { var x = Number(from[i++]); return r2(x + (Number(n) - x) * t); });
   }
+  // What the other flow charts of the section draw with (flow-charts.js).
+  api.kit = { esc: esc, r2: r2, share: share, when: when, ribbon: ribbon, text: text, color: pageColor, contentWidth: contentWidth, NARROW_PX: NARROW_PX };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ── The card ──────────────────────────────────────────────────────────────
@@ -655,8 +657,23 @@
     clearTimeout(retry);
     retry = state.failed || !state.dto || !state.dto.ready ? setTimeout(function () { if (document.hidden) retryLater(); else load(); }, RETRY_MS) : 0;
   }
+  // The other flow charts take the time and the repositories from here. Their
+  // script is fetched once, after this card stands.
+  var FLOW_CHARTS_SCRIPT = '/flow-charts.js';
+  var chartsAsked = false;
+  function syncCharts() {
+    if (root.HiveFlowCharts) { root.HiveFlowCharts.update(query({ hours: sel.hours, from: sel.from, to: sel.to, repos: sel.repos, people: [], as: [] })); return; }
+    if (chartsAsked) return;
+    chartsAsked = true;
+    var script = document.createElement('script');
+    script.src = FLOW_CHARTS_SCRIPT;
+    script.addEventListener('load', syncCharts);
+    script.addEventListener('error', function () { chartsAsked = false; });
+    document.head.appendChild(script);
+  }
   function load() {
     var want = query(sel);
+    syncCharts();
     state.at = Date.now(); state.busy = true;
     if (card()) card().setAttribute('aria-busy', 'true');
     return fetch(API + (want ? '?' + want : '')).then(function (r) {
@@ -778,7 +795,9 @@
   // repository filter carries over when it changes.
   api.update = function (repo) {
     if ((repo || '') !== state.sectionRepo) { state.sectionRepo = repo || ''; choose({ repos: repo ? [repo] : [] }); return load(); }
-    return Date.now() - state.at >= REFRESH_MS ? load() : Promise.resolve();
+    if (Date.now() - state.at >= REFRESH_MS) return load();
+    syncCharts();
+    return Promise.resolve();
   };
   root.HiveWorkFlow = api;
 })(typeof window !== 'undefined' ? window : globalThis);
