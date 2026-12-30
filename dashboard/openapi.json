@@ -35989,6 +35989,95 @@
         }
       }
     },
+    "/api/feedback/prepare": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Prepare a feedback report without storing it",
+        "description": "Builds the report the dashboard's Report an Issue form would, stores nothing, sends nothing to GitHub or the hub, and creates no issue. Returns the hive-side diagnostics values to show the person, the redacted report and a prefilled GitHub issues/new link that carries it. To store a bundle, send the diagnostics object the person agreed to share to POST /api/feedback/report.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "request_type": {
+                    "type": "string",
+                    "enum": [
+                      "bug",
+                      "feature"
+                    ]
+                  },
+                  "target_repo": {
+                    "type": "string",
+                    "enum": [
+                      "hive",
+                      "docs"
+                    ]
+                  },
+                  "include_diagnostics": {
+                    "type": "boolean"
+                  },
+                  "include_project_repos": {
+                    "type": "boolean",
+                    "description": "Also include each agent's project org/repos in the diagnostics."
+                  }
+                },
+                "required": [
+                  "title",
+                  "description",
+                  "request_type"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The prepared report; nothing was stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "prefill_url": {
+                      "type": "string"
+                    },
+                    "bundle_markdown": {
+                      "type": "string"
+                    },
+                    "diagnostics": {
+                      "type": "object"
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid payload"
+          },
+          "413": {
+            "description": "Payload too large"
+          }
+        }
+      }
+    },
     "/api/feedback/report": {
       "post": {
         "tags": [
@@ -36035,7 +36124,8 @@
                     "type": "boolean"
                   },
                   "diagnostics": {
-                    "type": "object"
+                    "type": "object",
+                    "description": "The diagnostics values the person was shown. Required when include_diagnostics is true: the hive never fills them in, and a request that asks for diagnostics without them is refused with 400. POST /api/feedback/prepare returns this object."
                   },
                   "console_errors": {
                     "type": "array",

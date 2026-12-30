@@ -1014,7 +1014,7 @@ possible security override, privilege escalation or codebase damage, and Hive
 will not merge it until a maintainer reviews it and removes the label. Trusted
 authors normally get a sentinel comment rather than the label, so their PRs are
 usually not red. The label name reaches the page through `/api/role`
-(`sentinel_label`, every role); until it is known no row is drawn red. Repository cards also show a labelled auto-merge switch: it is effectively off below L6, switching the hive to L6 turns it on for every active repo, and owners may toggle individual repos afterward.
+(`sentinel_label`, every role); until it is known no row is drawn red. Repository cards also show a labelled auto-merge switch: it is effectively off below the L6 level in force for the repository, switching the hive to L6 turns it on for every active repo except one held below L6 with `project.repo_policies[].acmm_level` ([#28676](https://github.com/hivecommons/hive/issues/28676)), and owners may toggle individual repos afterward.
 
 Actionable issue pills are grouped client-side for display only; enumeration,
 holds, filters, ranking, and agent kick behaviour are unchanged. Bands are
@@ -1162,12 +1162,13 @@ An item is your turn only when no agent lane will move it at the repository's
 current autonomy level without a human action. The decision accounts for the
 repository's effective ACMM level (the hive level, lowered by a
 repository-policy override), whether agent-filed proposals need acknowledgment
-(the self-authorization hold, resolved at the hive-wide level), the sources of
-any hold, reporter trust, which parking label an issue carries, whether an
-issue Hive verified as done could not be closed, and whether the adjudicator
-lane has already passed on a pull request. It reads only the status snapshot,
-so it never calls GitHub, and it never changes how Hive admits, routes, claims,
-reviews, merges or closes anything: it only decides what the dashboard shows.
+(the self-authorization hold, resolved at the repository's level in force),
+the sources of any hold, reporter trust, which parking label an issue carries,
+whether an issue Hive verified as done could not be closed, and whether the
+adjudicator lane has already passed on a pull request. It reads only the
+status snapshot, so it never calls GitHub, and it never changes how Hive
+admits, routes, claims, reviews, merges or closes anything: it only decides
+what the dashboard shows.
 
 **Verbs.** Exactly one of: `DECIDE` (parked for a decision), `STEER` (parked
 for direction), `SPEC` (parked until it has a spec), `REVIEW` (a person must

@@ -1480,8 +1480,8 @@
     .gh-auth-overlay { z-index: 9999; }
     .cred-dialog-overlay { z-index: 10001; }
     .gh-auth-modal { padding: var(--sp-9); max-width: 420px; width: 90%; text-align: center; }
-    .gh-auth-modal h3 { margin: var(--sp-0) var(--sp-0) var(--sp-4); font-size: var(--fs-lg); font-weight: 700; color: var(--text); }
-    .gh-auth-modal p { color: var(--muted); font-size: 0.85rem; margin: var(--sp-2) var(--sp-0); }
+    .gh-auth-modal h3 { margin: var(--sp-0) var(--sp-0) var(--sp-4); }
+    .gh-auth-modal p { color: var(--muted); margin: var(--sp-2) var(--sp-0); }
     .gh-auth-modal .device-code { font-family: var(--font-mono); font-size: var(--fs-3xl); font-weight: 800; color: var(--green); letter-spacing: 4px; padding: var(--sp-6); background: var(--green-bg); border-radius: 8px; margin: var(--sp-6) var(--sp-0); user-select: all; }
     .gh-auth-modal .gh-verify-link { display: inline-block; margin: var(--sp-5) var(--sp-0); padding: var(--sp-4) var(--sp-7); background: var(--green); color: var(--bg); text-decoration: none; border-radius: var(--r); font-weight: 600; }
     .gh-auth-modal .gh-verify-link:hover { background: color-mix(in srgb, var(--green) 85%, #fff); }
@@ -1492,8 +1492,8 @@
     .claude-auth-btn:hover { background: #f59e0b; }
     .claude-auth-status { font-size: 0.8rem; color: var(--muted); }
     .claude-auth-status.logged-in { color: var(--green); font-weight: 600; }
-    .gh-setup-modal h3 { margin: var(--sp-0) var(--sp-0) var(--sp-6); font-size: var(--fs-lg); font-weight: 700; color: var(--text); text-align: center; }
-    .gh-setup-modal p { color: var(--muted); font-size: 0.85rem; margin: var(--sp-4) var(--sp-0); line-height: 1.5; }
+    .gh-setup-modal h3 { margin: var(--sp-0) var(--sp-0) var(--sp-6); text-align: center; }
+    .gh-setup-modal p { color: var(--muted); margin: var(--sp-4) var(--sp-0); line-height: 1.5; }
     .gh-setup-modal .setup-option { background: var(--bg); border: 2px solid var(--line); border-radius: 8px; padding: var(--sp-6); margin: var(--sp-5) var(--sp-0); cursor: pointer; transition: border-color 0.15s; }
     .gh-setup-modal .setup-option:hover { border-color: var(--green); }
     .gh-setup-modal .setup-option h4 { margin: var(--sp-0) var(--sp-0) var(--sp-3); font-size: 0.95rem; color: var(--text); }
@@ -1573,10 +1573,14 @@
     .oc-agent-detail-header .oc-run-line { margin-top: var(--sp-0); margin-left: auto; }
     .agent-activity-scroll { width: 100%; max-width: 100%; overflow-x: auto; }
     .agent-activity-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
-    .agent-activity-table th { text-align: left; color: var(--muted); font-weight: 600; padding: var(--table-cell-pad-y) var(--table-cell-pad-x); border-bottom: var(--line-width) solid var(--line-subtle); }
-    .agent-activity-table td { padding: var(--table-cell-pad-y) var(--table-cell-pad-x); border-bottom: var(--line-width) solid var(--line-subtle); vertical-align: top; }
+    .agent-activity-table :is(th, td) { padding: var(--table-cell-pad-y) var(--table-cell-pad-x); border-bottom: var(--line-width) solid var(--line-subtle); }
+    .agent-activity-table th { text-align: left; color: var(--muted); font-weight: 600; }
+    .agent-activity-table td { vertical-align: top; }
+    .agent-activity-table th.aa-sortable { cursor: pointer; user-select: none; }
+    .agent-activity-table th.aa-sortable:hover { color: var(--text); }
+    .aa-sort-ind { color: var(--accent); }
     .agent-activity-table td.aa-name { font-weight: 600; white-space: nowrap; }
-    .agent-activity-table td.aa-state, .agent-activity-table td.aa-since { color: var(--muted); white-space: nowrap; }
+    .agent-activity-table :is(td.aa-state, td.aa-since) { color: var(--muted); white-space: nowrap; }
     .agent-activity-table td.aa-reserved { color: var(--muted); font-size: var(--fs-xs); }
     .agent-activity-table .agent-now { text-align: left; margin-top: 0; }
     .agent-activity-empty { color: var(--muted); font-size: var(--fs-sm); }
@@ -4659,11 +4663,11 @@
     .feedback-bug-btn { position:relative; min-width:34px; }
     .feedback-pill { position:absolute; top:-7px; right:-7px; min-width:16px; height:16px; padding:var(--sp-0) var(--sp-1); border-radius:var(--r-pill); background:var(--red); color:var(--text); font-size:var(--fs-2xs); font-weight:800; line-height:16px; text-align:center; box-shadow:var(--shadow-raised); }
     .feedback-pill[hidden] { display:none; }
-    .feedback-modal { max-width: 720px; width: min(94vw, 720px); height: min(82vh, 720px); max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); display:flex; flex-direction:column; overflow: hidden; padding: var(--sp-0); }
+    .config-modal.feedback-modal { max-width: 720px; width: min(94vw, 720px); height: min(82vh, 720px); max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); display:flex; flex-direction:column; overflow: hidden; padding: var(--sp-0); }
     .feedback-header { flex:0 0 auto; position: sticky; top: 0; z-index: 2; display:flex; justify-content:space-between; align-items:flex-start; gap:var(--sp-6); padding:var(--sp-8); border-bottom:1px solid var(--border); background:var(--panel); }
     .feedback-header h2 { margin:0 0 var(--sp-2); }
     .feedback-intro { color:var(--muted); margin:0; line-height:1.45; }
-    .iphone-widget-modal { max-width: 560px; width: min(94vw, 560px); padding: var(--sp-0); display:flex; flex-direction:column; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow:hidden; }
+    .config-modal.iphone-widget-modal, .config-modal.linux-widgets-modal { max-width: 560px; width: min(94vw, 560px); padding: var(--sp-0); display:flex; flex-direction:column; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow:hidden; }
     .iphone-widget-body { padding: var(--sp-6) var(--sp-8) var(--sp-8); overflow:auto; line-height:1.5; }
     .iphone-widget-steps { margin: var(--sp-2) 0 var(--sp-4); padding-left: 1.4em; }
     .iphone-widget-steps li { margin-bottom: var(--sp-5); }
@@ -4773,8 +4777,8 @@
     .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); }
     .hive-dialog-wide { width: 720px; }
-    .hive-dialog-title { font-size: var(--fs-lg); font-weight: 700; color: var(--text); margin-bottom: var(--sp-5); }
-    .hive-dialog-body { font-size: 0.9rem; color: var(--muted); line-height: 1.5; white-space: pre-wrap; margin-bottom: var(--sp-7); }
+    .hive-dialog-title { margin-bottom: var(--sp-5); }
+    .hive-dialog-body { color: var(--muted); line-height: 1.5; white-space: pre-wrap; margin-bottom: var(--sp-7); }
     .hive-dialog-body.long { max-height: min(55vh, 520px); }
     .hive-dialog.hive-confirm-scroll { display: flex; flex-direction: column; overflow: hidden; }
     .hive-confirm-scroll > .modal-scroll { min-height: 0; overflow-wrap: anywhere; }
@@ -4846,12 +4850,6 @@
       display: flex; align-items: center; justify-content: space-between;
       padding: var(--sp-6) var(--sp-7); border-bottom: 1px solid var(--border);
     }
-    .config-title { font-size: var(--fs-lg); font-weight: 700; }
-    .config-close {
-      background: none; border: none; color: var(--muted); font-size: var(--fs-2xl);
-      cursor: pointer; padding: var(--sp-2) var(--sp-4); border-radius: var(--r-sm);
-    }
-    .config-close:hover { color: var(--text); background: var(--border); }
     .ws-wavefront-card { border: 1px solid var(--border); border-radius: var(--r); padding: var(--sp-5); margin: var(--sp-5) 0; }
     .ws-wavefront-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-4); }
     .ws-wavefront-kicker { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
@@ -5038,7 +5036,7 @@
     .extension-card-header { display: flex; justify-content: space-between; gap: var(--sp-6); align-items: flex-start; margin-bottom: var(--sp-4); }
     .extension-card-copy { min-width: 0; }
     .extension-title-row { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
-    .extension-title-row h3 { margin: var(--sp-0); font-size: 1rem; color: var(--text); }
+    .extension-title-row h3 { margin: var(--sp-0); }
     .extension-card-copy p { margin: var(--sp-2) var(--sp-0) var(--sp-0); color: var(--muted); line-height: 1.45; }
     .extension-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-4); flex-wrap: wrap; }
     .extension-toggle { margin-bottom: var(--sp-0); white-space: nowrap; }
@@ -5124,7 +5122,7 @@
     .config-section-rule { border: none; border-top: 1px solid var(--border); margin: var(--sp-6) var(--sp-0); }
     .smart-classifier-section { display: grid; gap: var(--sp-6); }
     .smart-classifier-card { border: var(--line-width) solid var(--border); border-radius: var(--r); background: var(--surface); padding: var(--sp-6); }
-    .smart-classifier-card h3 { margin: var(--sp-0) var(--sp-0) var(--sp-3); color: var(--text); font-size: var(--fs-lg); }
+    .smart-classifier-card h3 { margin: var(--sp-0) var(--sp-0) var(--sp-3); }
     .smart-classifier-copy { margin: var(--sp-0); color: var(--muted); line-height: 1.5; }
     .smart-classifier-checklist { display: grid; gap: var(--sp-3); margin-top: var(--sp-4); }
     .smart-classifier-check { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); color: var(--text); }
@@ -6108,7 +6106,7 @@
     .nous-config-dialog > h2 { flex: 0 0 auto; padding: var(--sp-8) var(--sp-8) var(--sp-0); }
     .nous-config-dialog > .nous-config-body { flex: 1 1 auto; min-height:0; overflow: auto; padding: var(--sp-6) var(--sp-8); }
     .nous-config-dialog > .nous-config-footer { flex: 0 0 auto; padding: var(--sp-5) var(--sp-8); border-top: 1px solid var(--border); }
-    .nous-config-dialog h2 { font-size: var(--fs-lg); margin: var(--sp-0) var(--sp-0) var(--sp-6) var(--sp-0); display: flex; align-items: center; gap: var(--sp-4); }
+    .nous-config-dialog h2 { margin: var(--sp-0) var(--sp-0) var(--sp-6) var(--sp-0); display: flex; align-items: center; gap: var(--sp-4); }
     .nous-config-dialog.kb-sources-dialog { width: min(1480px, 94vw); height: min(92vh, 1100px); }
     .nous-config-dialog.kb-sources-dialog > .nous-config-body { padding: var(--sp-6) var(--sp-9) var(--sp-9); }
     .kb-sources-intro { font-size: var(--fs-sm); color: var(--text-muted); line-height: 1.5; margin-bottom: var(--sp-8); padding: var(--sp-6) var(--sp-7); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
@@ -6131,7 +6129,7 @@
     .kb-sources-file input { font-size: var(--fs-xs); }
     .nous-config-section { margin-bottom: var(--sp-7); padding-bottom: var(--sp-6); border-bottom: 1px solid var(--border); }
     .nous-config-section:last-child { border-bottom: none; margin-bottom: var(--sp-0); padding-bottom: var(--sp-0); }
-    .nous-config-section h3 { font-size: 0.85rem; color: var(--accent); margin: 0 0 10px 0; display: flex; align-items: center; gap: var(--sp-3); }
+    .nous-config-section h3 { margin: 0 0 10px 0; display: flex; align-items: center; gap: var(--sp-3); }
     .nous-config-section label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: var(--sp-2); }
     .nous-config-section textarea, .nous-config-section input[type="text"], .nous-config-section input[type="number"] {
       width: 100%; resize: vertical;
@@ -6182,7 +6180,7 @@
     .nous-lab-dialog .nous-config-section { margin: var(--sp-0); padding: var(--sp-7); background: var(--surface); border: var(--line-width) solid var(--line-subtle); border-bottom: var(--line-width) solid var(--line-subtle); border-radius: var(--r-lg); min-width: 0; }
     .nous-lab-card-head { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-6); }
     .nous-lab-eyebrow { color: var(--muted); font-size: var(--fs-2xs); font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase; }
-    .nous-lab-dialog .nous-config-section h3 { font-size: var(--fs-md); margin: var(--sp-0); line-height: var(--lh-tight); }
+    .nous-lab-dialog .nous-config-section h3 { margin: var(--sp-0); line-height: var(--lh-tight); }
     .nous-lab-dialog .nous-config-section h3 .nous-lab-h3-note { font-weight: 400; color: var(--muted); font-size: var(--fs-sm); }
     .nous-lab-card-desc { margin: var(--sp-0); color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; max-width: 80ch; }
     .nous-lab-dialog .nous-config-section label { font-size: var(--fs-sm); line-height: 1.4; margin-bottom: var(--sp-3); }
@@ -8904,17 +8902,10 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
 
 .skin-coach-head h2 {
   margin: 0;
-  font-size: var(--fs-xl, 1.3rem);
 }
 
 .skin-coach-close {
   margin-left: auto;
-  background: none;
-  border: 0;
-  color: var(--muted);
-  font-size: var(--fs-xl);
-  line-height: 1;
-  cursor: pointer;
 }
 
 .skin-coach-body {
@@ -11882,7 +11873,7 @@ function sectionSizeMigrateLegacy() {
   <div class="config-modal">
     <div class="config-header">
       <h2 class="config-title"></h2>
-      <button class="config-close" data-action="closeConfigDialog">&times;</button>
+      <button class="config-close" aria-label="Close" data-action="closeConfigDialog">&times;</button>
     </div>
     <nav class="config-tabs" id="config-tabs"></nav>
     <div class="settings-search-panel" id="settings-search-panel" role="search" aria-label="Search global settings" hidden>
@@ -11909,7 +11900,7 @@ function sectionSizeMigrateLegacy() {
   <div class="config-modal" style="max-width:800px;max-height:85vh">
     <div class="config-header">
       <h2 class="config-title">ACMM Maturity Level <span id="acmm-dialog-current" style="font-size:0.72em;font-weight:400;color:var(--muted)"></span></h2>
-      <button class="config-close" data-action="closeACMMDialog">&times;</button>
+      <button class="config-close" aria-label="Close" data-action="closeACMMDialog">&times;</button>
     </div>
     <div class="config-body modal-scroll" style="padding:var(--sp-6) var(--sp-8);overflow-y:auto;max-height:calc(85vh - 120px)">
       <p style="font-size:var(--fs-base);color:var(--muted);margin:var(--sp-0) var(--sp-0) var(--sp-6)">
@@ -11925,7 +11916,7 @@ function sectionSizeMigrateLegacy() {
   <div class="config-modal welcome-modal">
     <div class="config-header">
       <h2 class="config-title">🐝 Getting Started<span id="welcome-progress" class="welcome-progress"></span></h2>
-      <button class="config-close" data-action="closeWelcomeDialog">&times;</button>
+      <button class="config-close" aria-label="Close" data-action="closeWelcomeDialog">&times;</button>
     </div>
     <!-- Bee-to-hive banner. Markup is injected from beeStageHtml() on dialog
          open so this and the ACMM "Applying Level…" overlay stay in sync. -->
@@ -13093,9 +13084,9 @@ function sectionSizeMigrateLegacy() {
       <header class="skin-coach-head">
         <div>
           <div class="skin-coach-eyebrow">Personal setup</div>
-          <h2 id="skin-coach-title">Skin Coach</h2>
+          <h2 id="skin-coach-title" class="config-title">Skin Coach</h2>
         </div>
-        <button type="button" data-ux-tier="beginner" id="skin-coach-close" class="skin-coach-close" data-action="skinCoachClose" aria-label="Close Skin Coach">×</button>
+        <button type="button" data-ux-tier="beginner" id="skin-coach-close" class="config-close skin-coach-close" data-action="skinCoachClose" aria-label="Close Skin Coach">×</button>
       </header>
       <div id="skin-coach-body" class="skin-coach-body"></div>
     </div>
@@ -13156,10 +13147,11 @@ function sectionSizeMigrateLegacy() {
           // Self-hosted hive with a token configured but none stored locally:
           // ask the operator to paste it once. It persists in localStorage.
           const prompt = hivePrompt({
-            title: 'Dashboard token required',
+            title: 'Enter the dashboard token',
+            confirmLabel: 'Continue',
             label: _authRejected
-              ? 'The stored dashboard token was rejected — it is probably stale (rotated since this browser saved it). Paste the current HIVE_DASHBOARD_TOKEN:'
-              : 'This hive requires its dashboard token to make changes. Paste HIVE_DASHBOARD_TOKEN:'
+              ? 'The token saved in this browser no longer works. Somebody has probably changed it. Paste the current one (HIVE_DASHBOARD_TOKEN):'
+              : 'You need this hive\'s token (a kind of password) to make changes. The person who installed it has it. Paste it here (HIVE_DASHBOARD_TOKEN):'
           });
           _setAuthPromptOpen(true);
           const entered = await prompt.finally(() => _setAuthPromptOpen(false));
@@ -14492,9 +14484,20 @@ function sectionSizeMigrateLegacy() {
       });
       return out;
     }
-    function openFeedbackModal(tab) {
+    // A row's facts handed over by the activity monitor's "Report this row"
+    // (tracker-row-report.js, hivecommons/hive#28749): the form opens with
+    // them filled in, the person adds what they expected and can remove
+    // anything before sending. Only the Submit button sends anything.
+    function feedbackApplyRowPrefill(prefill) {
+      if (!prefill) return;
+      if (prefill.title) { const el = document.getElementById('feedback-title'); if (el) el.value = prefill.title; }
+      if (prefill.description) { const el = document.getElementById('feedback-description'); if (el) el.value = prefill.description; }
+      saveFeedbackDraft();
+      updateFeedbackPreview();
+    }
+    function openFeedbackModal(tab, prefill) {
       if (typeof closeGHUserMenu === 'function') closeGHUserMenu();
-      if (document.getElementById('feedback-overlay')) { feedbackShowTab(tab || 'submit'); return; }
+      if (document.getElementById('feedback-overlay')) { feedbackShowTab(tab || 'submit'); feedbackApplyRowPrefill(prefill); return; }
       const draft = feedbackDraft();
       const overlay = document.createElement('div');
       overlay.id = 'feedback-overlay';
@@ -14502,7 +14505,7 @@ function sectionSizeMigrateLegacy() {
       hiveRememberModalOpen(overlay);
       overlay.innerHTML = `<div class="config-modal feedback-modal" role="dialog" aria-modal="true" aria-labelledby="feedback-title-h">
         <header class="feedback-header">
-          <div><h2 id="feedback-title-h" class="modal-h">Feedback</h2><p class="feedback-intro">Report a bug or request a feature. Submissions create GitHub issues in hivecommons/hive or hivecommons/docs.</p></div>
+          <div><h2 id="feedback-title-h" class="config-title">Feedback</h2><p class="feedback-intro">Report a bug or request a feature. Submissions create GitHub issues in hivecommons/hive or hivecommons/docs.</p></div>
           <button class="config-close" data-action="closeFeedbackModal" aria-label="Close feedback modal">&times;</button>
         </header>
         <div class="feedback-body">
@@ -14537,8 +14540,8 @@ function sectionSizeMigrateLegacy() {
       document.getElementById('feedback-type')?.remove();
       const hidden = document.createElement('input'); hidden.type = 'hidden'; hidden.id = 'feedback-type'; hidden.value = type; overlay.appendChild(hidden);
       document.getElementById('feedback-target').value = draft.target_repo || 'hive';
-      document.getElementById('feedback-title').value = draft.title || '';
-      document.getElementById('feedback-description').value = draft.description || '';
+      document.getElementById('feedback-title').value = (prefill && prefill.title) || draft.title || '';
+      document.getElementById('feedback-description').value = (prefill && prefill.description) || draft.description || '';
       document.getElementById('feedback-github-username').value = feedbackStoredGitHubUsername();
       document.getElementById('feedback-description').placeholder = feedbackPlaceholder(type);
       document.getElementById('feedback-include-diagnostics').checked = draft.include_diagnostics !== false;
@@ -14596,7 +14599,7 @@ function sectionSizeMigrateLegacy() {
       const hiveURL = iphoneWidgetHiveURL();
       overlay.innerHTML = `<div class="config-modal iphone-widget-modal" role="dialog" aria-modal="true" aria-labelledby="iphone-widget-title-h">
         <header class="feedback-header">
-          <div><h2 id="iphone-widget-title-h" class="modal-h">📱 iPhone widget</h2><p class="feedback-intro">Put <strong>${escapeHtml(hiveURL.replace(/^https?:\/\//, ''))}</strong> on your Home Screen: open issues, open PRs and your-turn counts with sparklines. Runs in the free Scriptable app.</p></div>
+          <div><h2 id="iphone-widget-title-h" class="config-title">📱 iPhone widget</h2><p class="feedback-intro">Put <strong>${escapeHtml(hiveURL.replace(/^https?:\/\//, ''))}</strong> on your Home Screen: open issues, open PRs and your-turn counts with sparklines. Runs in the free Scriptable app.</p></div>
           <button class="config-close" data-action="closeIPhoneWidgetModal" aria-label="Close iPhone widget dialog">&times;</button>
         </header>
         <div class="feedback-body iphone-widget-body modal-scroll">
@@ -21168,7 +21171,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     async function ocAddSidebarGroup() {
-      const name = await hivePrompt({title: 'Group name', label: 'Group name:'});
+      const name = await hivePrompt({title: 'New group', label: 'Name for the group in the left menu', confirmLabel: 'Add group'});
       if (!name || !name.trim()) return;
       const groups = _sidebarReadLayout() || [];
       groups.push({ name: name.trim(), agents: [] });
@@ -21189,7 +21192,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     async function ocRenameSidebarGroup(oldName) {
-      const newName = await hivePrompt({title: 'Rename group', label: 'Rename group:', defaultValue: oldName});
+      const newName = await hivePrompt({title: 'Rename group', label: 'New name', defaultValue: oldName, confirmLabel: 'Rename'});
       if (!newName || !newName.trim() || newName.trim() === oldName) return;
       const groups = _sidebarReadLayout() || [];
       const group = groups.find(g => g.name === oldName);
@@ -26573,19 +26576,96 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        sends this viewer in the status payload. */
     let _agentActivityAgents = [];
 
+    // Milliseconds since the agent's last action, or since it started when it
+    // is working with no issue or pull request yet. null when the item is not
+    // shown to this viewer or the information may be out of date.
+    function agentActivitySinceMs(a, ctx) {
+      if (ctx.outdated) return null;
+      const la = a.lastAction || null;
+      if (a.busy === 'working' && !(la && la.current) && a.lastKickAt) {
+        return ctx.hiveNowMs - Date.parse(a.lastKickAt);
+      }
+      if (la && la.at && agentNowItem(la.repo, la.number, la.action, ctx)) {
+        return ctx.hiveNowMs - Date.parse(la.at);
+      }
+      return null;
+    }
+
     // Time since the agent's last action, or since it started when it is
     // working with no issue or pull request yet. Empty when the item is not
     // shown to this viewer or the information may be out of date.
     function agentActivitySinceText(a, ctx) {
-      if (ctx.outdated) return '';
+      const ms = agentActivitySinceMs(a, ctx);
+      if (ms === null) return '';
       const la = a.lastAction || null;
-      if (a.busy === 'working' && !(la && la.current) && a.lastKickAt) {
-        return 'started ' + agentNowAgo(ctx.hiveNowMs - Date.parse(a.lastKickAt));
+      const started = a.busy === 'working' && !(la && la.current) && a.lastKickAt;
+      return (started ? 'started ' : '') + agentNowAgo(ms);
+    }
+
+    // End time (ms) of the soonest reservation shown to this viewer, or null.
+    function agentActivityReservedEnd(a, ctx) {
+      const r = agentNowReservations(a, ctx).find(r => agentNowItem(r.c.repo, r.c.issue, '', ctx));
+      return r ? r.ends : null;
+    }
+
+    // Column sort of the Activity card. null = the left menu's order.
+    // Cycle on one heading: ascending, descending, back to the menu's order.
+    let _agentActivitySort = null;
+    const AGENT_ACTIVITY_COLUMNS = [
+      { key: 'name', label: 'Agent' },
+      { key: 'state', label: 'State' },
+      { key: 'now', label: 'Now' },
+      { key: 'since', label: 'Since last action' },
+      { key: 'reserved', label: 'Reserved' },
+    ];
+
+    // Sort value of one row: a string, a number, or null for a row that shows
+    // "—" (those stay at the bottom in both directions).
+    function agentActivitySortValue(a, key, ctx) {
+      if (key === 'name') return String(a.displayName || a.name || '');
+      if (key === 'state') return agentStateText(a);
+      if (key === 'now') return String(agentNowHtml(a)).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+      if (key === 'since') return agentActivitySinceMs(a, ctx);
+      if (key === 'reserved') return agentActivityReservedEnd(a, ctx);
+      return null;
+    }
+
+    // Returns a new array; the input (already in the left menu's order) is the
+    // tie-break, so equal values keep that order.
+    function agentActivitySortRows(list, sort, ctx) {
+      if (!sort) return list;
+      const sign = sort.dir === 'desc' ? -1 : 1;
+      const rows = list.map((a, i) => ({ a, i, v: agentActivitySortValue(a, sort.key, ctx) }));
+      rows.sort((x, y) => {
+        const xn = x.v === null || x.v === '', yn = y.v === null || y.v === '';
+        if (xn || yn) return xn && yn ? x.i - y.i : (xn ? 1 : -1);
+        const c = typeof x.v === 'number' && typeof y.v === 'number'
+          ? x.v - y.v
+          : String(x.v).localeCompare(String(y.v), undefined, { sensitivity: 'base', numeric: true });
+        return c !== 0 ? sign * c : x.i - y.i;
+      });
+      return rows.map(r => r.a);
+    }
+
+    function agentActivityHeadHtml(sort) {
+      return '<tr>' + AGENT_ACTIVITY_COLUMNS.map(c => {
+        const dir = sort && sort.key === c.key ? sort.dir : '';
+        const aria = dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none';
+        const ind = dir ? `<span class="aa-sort-ind" aria-hidden="true">${dir === 'asc' ? '▲' : '▼'}</span>` : '';
+        return `<th scope="col" class="aa-sortable" data-ux-tier="beginner" aria-sort="${aria}" role="button" tabindex="0" data-aa-sort="${c.key}" data-action="agentActivitySort" data-keydown-action="agentActivitySort" data-arg-types="e,s" data-arg1="${c.key}" data-keys="*">${c.label} ${ind}</th>`;
+      }).join('') + '</tr>';
+    }
+
+    function agentActivitySort(ev, key) {
+      if (ev && ev.type === 'keydown') {
+        if (ev.key !== 'Enter' && ev.key !== ' ' && ev.key !== 'Spacebar') return;
+        ev.preventDefault();
       }
-      if (la && la.at && agentNowItem(la.repo, la.number, la.action, ctx)) {
-        return agentNowAgo(ctx.hiveNowMs - Date.parse(la.at));
-      }
-      return '';
+      const cur = _agentActivitySort;
+      if (!cur || cur.key !== key) _agentActivitySort = { key, dir: 'asc' };
+      else if (cur.dir === 'asc') _agentActivitySort = { key, dir: 'desc' };
+      else _agentActivitySort = null;
+      renderAgentActivity();
     }
 
     // Every live reservation the agent holds, soonest end first.
@@ -26627,11 +26707,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return;
       }
       const ctx = agentNowContext(Date.now());
-      const rows = list.map(a => agentActivityRowHtml(a, agentNowHtml(a), ctx)).join('');
+      const rows = agentActivitySortRows(list, _agentActivitySort, ctx)
+        .map(a => agentActivityRowHtml(a, agentNowHtml(a), ctx)).join('');
+      // The heading is rebuilt on every redraw: keep keyboard focus on it.
+      const focused = document.activeElement && el.contains(document.activeElement)
+        ? document.activeElement.getAttribute('data-aa-sort') : null;
       setIfChanged(el, `<div class="agent-activity-scroll"><table class="agent-activity-table">
-        <thead><tr><th scope="col">Agent</th><th scope="col">State</th><th scope="col">Now</th><th scope="col">Since last action</th><th scope="col">Reserved</th></tr></thead>
+        <thead>${agentActivityHeadHtml(_agentActivitySort)}</thead>
         <tbody>${rows}</tbody>
       </table></div>`);
+      if (focused) {
+        const th = el.querySelector(`th[data-aa-sort="${focused}"]`);
+        if (th && document.activeElement !== th) th.focus({ preventScroll: true });
+      }
     }
 
     /* ---- Hive activity monitor (#12599) ----------------------------------
@@ -32458,12 +32546,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Pure: a nested PR as a row item of its own — the object every row
     // action receives (runRowAction(action, row)), so a ⋯ menu or popover
     // on a sub-row acts on THAT PR: its number, repo and head, never the
-    // parent issue's. `parent` names the issue; `siblings` the other open
+    // parent issue's — and its own privacy flag (`lp.private`, stamped by
+    // the server with the repository's), so "Report this row" on a sub-row
+    // leaves a private repository's text out. `parent` names the issue;
+    // `siblings` the other open
     // PRs under it (the superseded-by prompt pre-fills the one sibling).
     function stageTrackerLinkedPRItem(issue, lp) {
       const open = Array.isArray(issue.linked_prs) ? issue.linked_prs.filter(x => x && x.number !== lp.number && stageTrackerLinkedPROpen(x, issue)) : [];
       const canonical = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+(?:[?#].*)?$/.exec(String(lp.url || ''));
-      return { repo: canonical ? canonical[1] : (lp.repo || issue.repo), number: lp.number, kind: 'pr', title: lp.title || '', url: lp.url || '', author: lp.author || '', author_kind: lp.author_kind || '',
+      return { repo: canonical ? canonical[1] : (lp.repo || issue.repo), number: lp.number, kind: 'pr', private: !!lp.private, title: lp.title || '', url: lp.url || '', author: lp.author || '', author_kind: lp.author_kind || '',
         ci_activity: lp.ci_activity || null, review_activity: lp.review_activity || null, code_activity: lp.code_activity || null, display_column: lp.display_column || 0,
         review_conversation_blocker: lp.review_conversation_blocker || '',
         state: lp.state || '', terminal_merge: !!lp.terminal_merge, merged_by: lp.merged_by || '',
@@ -33859,9 +33950,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const dropped = said => (fact && fact !== said ? [count ? stage + ' ' + count + '.' : stageTrackerSimpleFactLine(fact), why] : []).filter(Boolean);
       if (stage === STAGE_TRACKER_SIMPLE_MERGE && !parked) {
         const words = stageTrackerSimpleWords(state, subject, place);
-        return { words, parked: '', reasons: dropped('').concat(opts.slot ? [opts.slot] : []) };
+        // A place in line says what it waits behind — the front of its
+        // train — never the word "train": with trains off there is no
+        // combined branch to look for (hivecommons/hive#28786).
+        const behind = place > 1 && opts.behind ? [stageTrackerOrdinal(place) + ', behind #' + opts.behind + '.'] : [];
+        return { words, parked: '', reasons: dropped('').concat(opts.slot ? [opts.slot] : [], behind) };
       }
-      const seat = place ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
+      const seat = place ? [stageTrackerOrdinal(place) + ' in the merge queue' + (place > 1 && opts.behind ? ', behind #' + opts.behind : '') + '.'] : [];
       if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };
       if (state.claim) return { words: stage + ' · ' + state.claim, parked: '', reasons: dropped(state.claim).concat(!fact && state.why ? [String(state.why)] : [], seat) };
       // Why the pull request is in progress, whether or not anybody is on it.
@@ -34071,6 +34166,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const placed = seated && (train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || String(state.fact || '') !== STAGE_TRACKER_SIMPLE_SLOT);
       const label = stageTrackerSimpleLabel(state, subject, placed ? train.place : 0, {
         slot: stageTrackerSimpleSlotHint(subject, state, nowMs),
+        behind: train.front,
         queue: state.stage === STAGE_TRACKER_SIMPLE_MERGE ? stageTrackerSimpleWords(state, subject, train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN ? train.place : 0) : '',
         age: claim ? claim.age : '', claim: claim ? stageTrackerSimpleClaimWords(item, nowMs, claim.age) : '', now: nowMs, parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
         work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
@@ -34159,7 +34255,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const t = it ? stageTrackerSimpleTrain(it, stages) : null;
         return t && t.key && t.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN ? t : null;
       });
-      const out = [], runs = {};
+      const out = [], runs = {}, combinedShown = new Set();
       entries.forEach((e, i) => {
         const t = trains[i], prev = trains[i - 1], next = trains[i + 1];
         if (t && (!prev || prev.key !== t.key)) {
@@ -34174,6 +34270,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             ? stageTrackerMergeTrainPillHtml(stageTrackerMergeTrainHead(t.repo, t.base || stageTrackerTrainBase(it, t.train), rest, t.train), icon)
             : `<span class="ham-train-chip">${icon} ${esc('Merge train · ' + rest)}</span>`;
           out.push({ key: 'simple-train:' + t.key + ':' + runs[t.key], html: `<div class="ham-train-head" role="row">${pill}</div>` });
+          // The combined change request is a row of its own under the first
+          // header of its base (hivecommons/hive#28786): with trains on and a
+          // batch under test, the train pull request is linked where its
+          // members are drawn, once per base.
+          if (typeof stageTrackerCombinedRowHtml === 'function' && typeof stageTrackerMergeTrainMode === 'function') {
+            const base = t.base || (it && it.base_ref) || stageTrackerTrainBase(it, t.train);
+            const combinedKey = 'simple-combined:' + (t.repo || '') + '|' + base;
+            if (!combinedShown.has(combinedKey)) {
+              const combined = stageTrackerCombinedRowHtml(stageTrackerMergeTrainMode(t.repo, base));
+              if (combined) { combinedShown.add(combinedKey); out.push({ key: combinedKey, html: combined }); }
+            }
+          }
         }
         out.push(rowOf(e, i, t ? ' ham-train' + (!next || next.key !== t.key ? ' ham-train-last' : '') : ''));
       });
@@ -37346,8 +37454,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // temporary branch. Every merge train header prints it, always.
     var _stageTrackerMergeTrainModes = [];
     const STAGE_TRACKER_TRAIN_ONE_AT_A_TIME = 'one at a time';
+    const STAGE_TRACKER_TRAIN_MODE_ONE = 'one-at-a-time';
     const STAGE_TRACKER_TRAIN_MODE_BATCH = 'batch';
     const STAGE_TRACKER_TRAIN_BATCH_LINK = 'combined CI run';
+    // Pure: the lead word of a merge train header — "Merge queue" when the
+    // base merges one at a time, so with trains off no word points at a
+    // combined branch that is not there (hivecommons/hive#28786). A base the
+    // payload does not name merges one at a time, like
+    // stageTrackerMergeTrainMode's fallback.
+    function stageTrackerMergeTrainLead(m) {
+      return !m || m.mode === STAGE_TRACKER_TRAIN_MODE_ONE ? 'Merge queue' : 'Merge train';
+    }
     // Pure: the mode entry of repo's base; a base the payload does not name
     // merges one at a time.
     function stageTrackerMergeTrainMode(repo, base) {
@@ -37419,13 +37536,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return w && Array.isArray(w.trains) ? w : null;
     }
     // Pure: "7 PRs waiting to merge · 3 of 6 refreshing · 2 trains (2, 2)".
-    // A train is a group that shares files; the others are in none.
-    function stageTrackerMergeWaitingWords(w) {
+    // A train is a group that shares files; the others are in none. With
+    // trains off (one at a time) the groups are called what they are —
+    // "2 groups share files (2, 2)" — so no reader looks for a combined
+    // branch that is not there (hivecommons/hive#28786).
+    function stageTrackerMergeWaitingWords(w, m) {
       const on = (Array.isArray(w.refreshing) ? w.refreshing : []).length, slots = Number(w.slots) || 0;
       const sizes = w.trains.map(t => (Array.isArray(t.prs) ? t.prs : []).length);
       const known = (Array.isArray(w.unread) ? w.unread : []).length ? ' known' : '';
+      const one = stageTrackerMergeTrainLead(m) === 'Merge queue';
       return Number(w.prs) + ' PRs waiting to merge · ' + on + (slots ? ' of ' + Math.max(slots, on) : '') + ' refreshing · '
-        + (sizes.length ? sizes.length + (sizes.length === 1 ? ' train' : ' trains') + known + ' (' + sizes.join(', ') + ')' : 'no trains' + known);
+        + (sizes.length ? sizes.length + (one ? (sizes.length === 1 ? ' group shares files' : ' groups share files') : sizes.length === 1 ? ' train' : ' trains') + known + ' (' + sizes.join(', ') + ')'
+          : (one ? 'no groups share files' : 'no trains') + known);
     }
     function stageTrackerTrainPopFilesHtml(files) {
       return `<ul class="ham-train-pop-files">${files.map(f => `<li><code class="ham-train-pop-path">${esc(f.path)}</code><span class="ham-train-pop-prs">${esc(stageTrackerPRRefs(f.prs))}</span></li>`).join('')}</ul>`;
@@ -37434,19 +37556,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return (Array.isArray(prs) ? prs : []).map(n => '#' + Number(n)).join(' ');
     }
     // Pure: the hover's body for the base's line: one block a train with the
-    // files it shares, then the pull requests that are in none.
+    // files it shares, then the pull requests that are in none. With trains
+    // off the blocks say "group", never "train"
+    // (hivecommons/hive#28786).
     function stageTrackerMergeWaitingHtml(m, w) {
       const line = text => `<div class="ham-train-pop-more">${esc(text)}</div>`;
       const title = text => `<div class="ham-train-pop-head">${esc(text)}</div>`;
       const refs = stageTrackerPRRefs, on = refs(w.refreshing), alone = Array.isArray(w.alone) ? w.alone : [];
+      const one = stageTrackerMergeTrainLead(m) === 'Merge queue', noun = one ? 'group' : 'train';
       return (m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH ? line('Tested together now: ' + refs(m.members)) : '')
         + (on ? line('Refreshing on the new base now: ' + on) : '')
         + w.trains.map(t => {
           const files = (Array.isArray(t.files) ? t.files : []).filter(f => f && f.path), total = Math.max(Number(t.total) || 0, files.length);
-          return title('Train of ' + (Array.isArray(t.prs) ? t.prs : []).length + ': ' + refs(t.prs) + ' · ' + total + (total === 1 ? ' shared file' : ' shared files'))
+          return title((one ? 'Group' : 'Train') + ' of ' + (Array.isArray(t.prs) ? t.prs : []).length + ': ' + refs(t.prs) + ' · ' + total + (total === 1 ? ' shared file' : ' shared files'))
             + stageTrackerTrainPopFilesHtml(files) + (total > files.length ? line('and ' + (total - files.length) + ' more') : '');
         }).join('')
-        + (alone.length ? title('In no train, no shared files (' + alone.length + ')') + line(refs(alone)) : '')
+        + (alone.length ? title('In no ' + noun + ', no shared files (' + alone.length + ')') + line(refs(alone)) : '')
         + (Array.isArray(w.unread) ? w.unread : []).filter(u => u && u.pr).map(u => line('Files of #' + Number(u.pr) + ' not known: ' + (u.why || 'no reason given') + '.')).join('');
     }
     // Pure: what a screen reader hears for the pill: the mode, the size of
@@ -37454,21 +37579,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // summary.
     function stageTrackerMergeTrainLabel(m, text, train) {
       if (stageTrackerMergeWaiting(m, train)) return [String(text).replace(/ · /g, ', '), m.history && m.history.alt].filter(Boolean).join(', ');
-      const o = stageTrackerMergeTrainOverlap(m, train);
-      const parts = o ? ['Merge train', String(m.text || ''), Number(o.members) + ' pull requests', Number(o.total) + ' files changed by more than one pull request'] : [String(text || 'Merge train').replace(/ · /g, ', ')];
+      const o = stageTrackerMergeTrainOverlap(m, train), lead = stageTrackerMergeTrainLead(m);
+      const parts = o ? [lead, String(m.text || ''), Number(o.members) + ' pull requests', Number(o.total) + ' files changed by more than one pull request'] : [String(text || lead).replace(/ · /g, ', ')];
       if (m && m.history && m.history.alt) parts.push(String(m.history.alt));
       return parts.filter(Boolean).join(', ');
     }
     // Pure: the popover's content for a mode entry, or for one train on it.
+    // With trains off the words say "group", never "train"
+    // (hivecommons/hive#28786).
     function stageTrackerMergeTrainPopHtml(m, train) {
       const h = m && m.history, o = stageTrackerMergeTrainOverlap(m, train);
+      const one = stageTrackerMergeTrainLead(m) === 'Merge queue', noun = one ? 'group' : 'train';
       const top = h && (h.title || h.alt) ? `<div class="ham-train-pop-length">${esc(h.title || h.alt)}</div>` : '';
       let body;
       const waiting = stageTrackerMergeWaiting(m, train);
       if (waiting) {
         body = stageTrackerMergeWaitingHtml(m, waiting);
       } else if (!o) {
-        body = '<div class="ham-train-pop-none">This train changed since the page loaded; its files come with the next refresh.</div>';
+        body = `<div class="ham-train-pop-none">This ${noun} changed since the page loaded; its files come with the next refresh.</div>`;
       } else {
         const files = (Array.isArray(o.files) ? o.files : []).filter(f => f && f.path).slice(0, STAGE_TRACKER_TRAIN_POP_FILES);
         const total = Math.max(Number(o.total) || 0, files.length);
@@ -37477,17 +37605,31 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const unread = (Array.isArray(o.unread) ? o.unread : []).filter(u => u && u.pr);
         const read = Number(o.members) - unread.length;
         const none = !unread.length ? STAGE_TRACKER_TRAIN_POP_NONE : read >= 2 ? 'The other ' + read + ' pull requests share no files.' : '';
-        body = `<div class="ham-train-pop-head">Files changed by more than one PR in this train (${total}${unread.length ? ' known' : ''})</div>`
+        body = `<div class="ham-train-pop-head">Files changed by more than one PR in this ${noun} (${total}${unread.length ? ' known' : ''})</div>`
           + (total ? stageTrackerTrainPopFilesHtml(files) + (total > files.length ? `<div class="ham-train-pop-more">and ${total - files.length} more</div>` : '')
             : none ? `<div class="ham-train-pop-none">${esc(none)}</div>` : '')
           + unread.map(u => `<div class="ham-train-pop-more">Files of #${Number(u.pr)} not known: ${esc(u.why || 'no reason given')}.</div>`).join('');
       }
-      return `<div class="ham-train-pop" role="dialog" aria-label="Merge train: length and shared files" tabindex="-1">${top}${body}</div>`;
+      return `<div class="ham-train-pop" role="dialog" aria-label="${esc(stageTrackerMergeTrainLead(m))}: length and shared files" tabindex="-1">${top}${body}</div>`;
     }
     // Pure: the pill as a button that owns the popover, then the batch link
     // (a link cannot sit inside a button). icon is the train icon's html.
     function stageTrackerMergeTrainPillHtml(head, icon) {
       return `<button type="button" class="ham-train-chip ham-train-pop-trigger" data-ham-train-pop="${esc(head.key)}" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-label="${esc(head.label)}">${icon} ${esc(head.text)}${head.spark}</button>${head.link}`;
+    }
+    // Pure: the combined change request as its own row
+    // (hivecommons/hive#28786): with trains on and a batch under test, the
+    // train pull request that carries the batch is a change request in its
+    // own right, so the board draws it under the header — linked, with the
+    // members it is testing — and a reader finds it without knowing the
+    // header's "combined CI run" link is it. '' with trains off, no batch
+    // open, or no https link to it.
+    function stageTrackerCombinedRowHtml(m) {
+      const n = Number(m && m.train_pr) || 0;
+      if (!n || m.mode !== STAGE_TRACKER_TRAIN_MODE_BATCH || !/^https:\/\//.test(String(m.url || ''))) return '';
+      const members = (Array.isArray(m.members) ? m.members : []).map(x => '#' + Number(x)).join(' + ');
+      const icon = typeof stageTrackerTrainIconHtml === 'function' ? stageTrackerTrainIconHtml('ham-train-icon', 'Merge queue') : '';
+      return `<div class="ham-train-head ham-train-combined" role="row">${icon}<a class="ham-train-link" href="${esc(m.url)}" target="_blank" rel="noopener" data-stop="1">Combined change request #${n}${members ? ' · testing ' + esc(members) : ''}</a></div>`;
     }
     // Pure: a merge train header's words, for a batch under test the link to
     // the train pull request where its combined CI run reports, and the
@@ -37502,9 +37644,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const elsewhere = !!(own && Array.isArray(own.prs) && Array.isArray(m.members)) && !own.prs.some(n => m.members.includes(n));
       const batch = m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH && !elsewhere;
       const waiting = stageTrackerMergeWaiting(m, train);
-      const words = waiting ? stageTrackerMergeWaitingWords(waiting) : batch ? '' : rest;
-      const text = waiting && m.mode === 'one-at-a-time' ? 'Merge queue · ' + words
-        : 'Merge train · ' + (elsewhere ? STAGE_TRACKER_TRAIN_ONE_AT_A_TIME : m.text) + (words ? ' · ' + words : '');
+      const words = waiting ? stageTrackerMergeWaitingWords(waiting, m) : batch ? '' : rest;
+      const text = waiting && m.mode === STAGE_TRACKER_TRAIN_MODE_ONE ? 'Merge queue · ' + words
+        : stageTrackerMergeTrainLead(m) + ' · ' + (elsewhere ? STAGE_TRACKER_TRAIN_ONE_AT_A_TIME : m.text) + (words ? ' · ' + words : '');
       return { text, key: stageTrackerMergeTrainKey({ repo, base_ref: base }, train), label: stageTrackerMergeTrainLabel(m, text, train),
         spark: stageTrackerMergeTrainSparkHtml(m),
         link: batch && /^https:\/\//.test(String(m.url || ''))
@@ -37759,11 +37901,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         ? ' · ' + (group.owner ? 'front: #' : 'recorded front: #') + q.owner.number
         : current.length && current[0].place === 1 ? ' · front: #' + current[0].ticket.number : '';
       const recheck = group.owner && group.owner.ticket.refreshing ? stageTrackerTrainFrontWords(current, '') : '';
-      const head = q.state !== 'observed' ? { text: 'Merge train · unavailable', link: '', spark: stageTrackerMergeTrainSparkHtml(null), key: '', label: 'Merge train, unavailable' }
+      const lead = stageTrackerMergeTrainLead(stageTrackerMergeTrainMode(q.repo, q.base_ref));
+      const head = q.state !== 'observed' ? { text: lead + ' · unavailable', link: '', spark: stageTrackerMergeTrainSparkHtml(null), key: '', label: lead + ', unavailable' }
         : stageTrackerMergeTrainHead(q.repo, q.base_ref, count + (recheck || front));
       head.text += continuation ? ' · continuation' : '';
       const id = 'ham-prep-head-' + encodeURIComponent((q.repo || '') + '|' + (q.base_ref || '') + '|' + suffix);
-      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head">${stageTrackerMergeTrainPillHtml(head, stageTrackerTrainIconHtml('ham-train-icon', 'Merge train'))}${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
+      // The combined change request is a row of its own under the header,
+      // once: a continuation repeats the header, never the row.
+      const combined = continuation ? '' : stageTrackerCombinedRowHtml(stageTrackerMergeTrainMode(q.repo, q.base_ref));
+      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head">${stageTrackerMergeTrainPillHtml(head, stageTrackerTrainIconHtml('ham-train-icon', lead))}${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>${combined}`;
     }
     // A lone ticket is the base-refresh lock holder, not a train: its row
     // comment already says owner/waiting and verified/unverified. The header
@@ -39840,7 +39986,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       for (const it of d.items) if (stageTrackerItemKey(it) === key) return it;
       for (const it of d.items) {
         for (const li of (Array.isArray(it.linked_issues) ? it.linked_issues : [])) {
-          const issue = { repo: it.repo, number: li.number, kind: 'issue', title: li.title || '', url: li.url || '', state: li.state || '' };
+          const issue = { repo: it.repo, number: li.number, kind: 'issue', title: li.title || '', url: li.url || '', state: li.state || '', private: !!li.private };
           if (stageTrackerItemKey(issue) === key) return issue;
         }
         for (const lp of (Array.isArray(it.linked_prs) ? it.linked_prs : [])) {
@@ -39853,7 +39999,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Linked issues in a PR-only view still have their own exact target.
     function stageTrackerLinkedIssueToolsHtml(item) {
       return (Array.isArray(item.linked_issues) ? item.linked_issues : []).filter(li => li && Number(li.number) > 0 && li.state === 'open').map(li => {
-        const issue = { repo: item.repo, number: li.number, kind: 'issue' };
+        const issue = { repo: item.repo, number: li.number, kind: 'issue', private: !!li.private };
         const ref = stageTrackerRefOf(issue);
         return `<span class="ham-badge" data-ham-sub-key="${esc(stageTrackerItemKey(issue))}">Issue #${Number(li.number)} <button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
       }).join('');
@@ -40913,6 +41059,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         actions = stageTrackerPhoneMenuExtras(items[0], stageTrackerActionCtx(items[0].repo), actions);
       }
       if (items.length === 1 && typeof stageTrackerMenuCopyFirst === 'function') actions = stageTrackerMenuCopyFirst(items[0], actions);
+      // "Report this row" ends the menu the way Copy link heads it: last,
+      // however the menu's list was made (hivecommons/hive#28749).
+      if (items.length === 1 && typeof stageTrackerMenuReportLast === 'function') actions = stageTrackerMenuReportLast(items[0], actions);
       if (items.length === 1 && stageTrackerMenuOffersDelegate(actions)) stageTrackerPrefetchDelegatePlan(items[0]);
       const head = items.length === 1 ? stageTrackerRefOf(items[0]) + (items[0].title ? ' · ' + items[0].title : '') : items.length + ' selected';
       const tpl = document.createElement('template');
@@ -42672,7 +42821,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'decide:close-superseded': {
           const options = stageTrackerSupersederOptions(_stageTracker, items);
           const sibling = stageTrackerSupersederDefault(items);
-          const by = await hivePrompt({ title: 'Close as superseded by', label: 'Which pull request supersedes ' + refs + '? (#number, owner/repo#number or URL; leave empty if none)', placeholder: options.length ? options[0].value : '#123', defaultValue: sibling, options, validate: s => stageTrackerSupersederValid(s, items) });
+          const by = await hivePrompt({ title: 'Close as superseded by', label: 'Which pull request supersedes ' + refs + '? (#number, owner/repo#number or URL; leave empty if none)', placeholder: options.length ? options[0].value : '#123', defaultValue: sibling, options, validate: s => stageTrackerSupersederValid(s, items), confirmLabel: 'Next' });
           if (by == null) return null;
           const v = await stageTrackerAsk(id, 'prompt', { title: 'Close as superseded', label: 'Comment for ' + refs + ' (optional)', placeholder: 'Why this is closed', confirmLabel: 'Close' });
           return v == null ? null : { comment: v, supersededBy: by };
@@ -43269,6 +43418,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         } catch (e) { showToast('Could not copy: ' + (e && e.message ? e.message : 'clipboard unavailable'), 'error'); }
         return { toasts: [], pending: [] };
       }
+      if (id === 'report') {
+        // "Report this row" (hivecommons/hive#28749) opens the Report an
+        // Issue form with the row's facts filled in; nothing is sent until
+        // the person submits the form there.
+        if (items[0] && typeof stageTrackerOpenRowReport === 'function') stageTrackerOpenRowReport(items[0]);
+        return { toasts: [], pending: [] };
+      }
       if (id === 'decide:adopt') {
         // Adopt acts on the nudged PR row itself (072, not a decision park)
         // or on the row whose decision card offers it.
@@ -43540,6 +43696,110 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof hiveExportViewer !== 'function') return false;
       hiveExportViewer({ title: links.length > 1 ? links.length + ' links' : 'Link', text: links.join('\n'), sourceURL: links.length > 1 ? '' : links[0], allowOpen: true, note: 'The browser did not allow copying. Select the text and copy it from here.' });
       return true;
+    }
+    /* ---- "Report this row" in the row menu (hivecommons/hive#28749) -----
+       When a row in the activity monitor says the wrong thing or lacks the
+       button it should have, judging that stays with a person; writing down
+       the facts does not have to. The entry opens the dashboard's Report an
+       Issue form (feedback.js) with the row's facts filled in — item, stage,
+       the sentence shown, the state and reason behind it, the actions the
+       menu offered, the head and the running build. The person adds what
+       they expected and can remove anything before sending; closing the
+       form sends nothing. A private repository's own words stay out unless
+       the person puts them in: its title and sentence, its reason token,
+       its failing check names and its CI caption (the payload's per-item
+       `private` flag, stamped server-side from the same public set the hub
+       activity digest trusts — on a nested sub-row too, whose linked entry
+       carries the same flag). */
+    // Pure: the menu entry, however the menu's list was made — the server's
+    // short list (simple.surface.menu) names decisions only, and a report is
+    // not one, so it is appended after that list the way Copy link is
+    // prepended before it.
+    function stageTrackerReportMenuItem() {
+      return { id: 'report', label: 'Report this row\u2026', enabled: true, why: '' };
+    }
+    // Pure: one item's menu with Report this row last. An item the board
+    // only links to (a closed issue) is not a row of the board: it has no
+    // facts to report, so its menu keeps Copy link alone.
+    function stageTrackerMenuReportLast(item, actions) {
+      if (!item || item.link_only) return actions;
+      const out = (Array.isArray(actions) ? actions : []).filter(a => a && a.id !== 'report');
+      out.push(stageTrackerReportMenuItem());
+      return out;
+    }
+    // Pure: the running build's words — the CI activity on the head, as the
+    // row reads it: state, the counted checks, the failing names, the
+    // caption and the link. '' when the row carries none. A private
+    // repository keeps its failing names and caption out: both quote the
+    // repository's own check names (the caption embeds them server-side),
+    // so only the state, the counts and the link stay.
+    function stageTrackerRowReportBuild(ci, priv) {
+      if (!ci) return '';
+      return [
+        String(ci.state || ''),
+        Number(ci.checks_total) > 0 ? (Number(ci.checks_passed) || 0) + '/' + ci.checks_total + ' checks' : '',
+        !priv && Array.isArray(ci.checks_failing) && ci.checks_failing.length ? 'failing: ' + ci.checks_failing.join(', ') : '',
+        !priv && ci.caption ? '\u201c' + ci.caption + '\u201d' : '',
+        String(ci.url || ''),
+      ].filter(Boolean).join(' \u00b7 ');
+    }
+    // Pure: the row's facts as the report form shows them, one line each.
+    // Every fact the issue names is always a line, so a reader can see the
+    // row had none to give ('none') rather than wonder whether the form
+    // dropped it. A private repository's own words are left out (the person
+    // can put them in): the title and sentence, and the reason token, the
+    // failing check names and the CI caption too, which embed that
+    // repository's check names rather than the hive's vocabulary. The ref,
+    // stage, state, offered actions, head and the running build's state and
+    // counts stay, so the report still names what the row does.
+    function stageTrackerRowReportFacts(item, actions) {
+      const it = item || {};
+      const priv = !!it.private;
+      const ref = typeof stageTrackerRefOf === 'function' ? stageTrackerRefOf(it) : String(it.repo || '') + '#' + (Number(it.number) || 0);
+      const kind = it.kind === 'pr' ? 'pull request' : 'issue';
+      const simple = it.simple || {};
+      const stage = [String(simple.stage || ''), String(it.stage_label || '')].filter(Boolean).join(' \u00b7 ');
+      const state = [
+        simple.fact ? 'fact \u201c' + simple.fact + '\u201d' : '',
+        !priv && it.reason ? 'reason \u201c' + it.reason + '\u201d' : '',
+        it.actor ? 'next: ' + it.actor : '',
+      ].filter(Boolean).join(' \u00b7 ');
+      const offered = (Array.isArray(actions) ? actions : [])
+        .filter(a => a && a.id !== 'report')
+        .map(a => String(a.label || a.id || '') + (a.enabled === false && a.why ? ' (not available: ' + a.why + ')' : ''))
+        .filter(Boolean).join(' \u00b7 ');
+      const title = priv ? '' : String(it.title || '').trim();
+      const lines = [
+        'Item: ' + ref + ' (' + kind + ')' + (title ? ' \u2014 ' + title : priv ? ' \u2014 title left out (private repository)' : '') + (it.url ? ' \u00b7 ' + it.url : ''),
+        'Stage: ' + (stage || 'none'),
+        'Sentence shown: ' + (priv ? 'left out (private repository)' : (it.caption ? '\u201c' + it.caption + '\u201d' : 'none')),
+        'State and reason: ' + (state || 'none'),
+        'Actions offered: ' + (offered || 'none'),
+        'Head: ' + (String(it.head || '') || 'none'),
+        'Running build: ' + (stageTrackerRowReportBuild(it.ci_activity, priv) || 'none'),
+      ];
+      const description = 'A row in the Activity monitor, reported with its facts as the dashboard shows them. Remove anything you would rather not send.\n\n'
+        + lines.join('\n')
+        + '\n\nWhat did you expect the row to say, or offer?';
+      return { title: 'Activity monitor row ' + ref, description };
+    }
+    // Opens the Report an Issue form with the row's facts filled in. Nothing
+    // is sent here: the person edits the form and submits it there.
+    function stageTrackerOpenRowReport(item) {
+      if (!item || typeof openFeedbackModal !== 'function') return;
+      const ctx = typeof stageTrackerActionCtx === 'function' ? stageTrackerActionCtx(item.repo) : {};
+      // Which actions the row's ⋯ menu offered, as that menu builds them:
+      // the row's own list, the phone sheet's extras folded in on the phone
+      // tier, Copy link first — exactly the list the entry was picked from.
+      const build = typeof stageTrackerRowMenu === 'function' ? stageTrackerRowMenu : (typeof stageTrackerRowActions === 'function' ? stageTrackerRowActions : null);
+      let actions = build ? build(item, ctx) : [];
+      if (typeof stageTrackerPhoneMenuExtras === 'function' && typeof stageTrackerPhoneLayout === 'function' && stageTrackerPhoneLayout()) {
+        actions = stageTrackerPhoneMenuExtras(item, ctx, actions);
+      }
+      if (typeof stageTrackerMenuCopyFirst === 'function') actions = stageTrackerMenuCopyFirst(item, actions);
+      if (typeof stageTrackerMenuReportLast === 'function') actions = stageTrackerMenuReportLast(item, actions);
+      const facts = stageTrackerRowReportFacts(item, actions);
+      openFeedbackModal('submit', facts);
     }
     /* ---- An acted-on row keeps moving until it changes --------------------
        Owner (2026-12-23): "they must see that 'hive deciding' animation until
@@ -47607,7 +47867,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // A draft stays at "PR in progress" and shows its checks' count there.
       else if (/^\d+\/\d+$/.test(String(state.checks || ''))) said = state.checks;
       const hover = o.line || state.why || '';
-      const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
+      // A place in line says what it waits behind — the front of its train —
+      // never the word "train" (hivecommons/hive#28786).
+      const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in the merge queue' + (place > 1 && opts.behind ? ', behind #' + opts.behind : '') + '.'] : [];
       return { words: queue || state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }
     // Produced, Moving, Merged and Net in the monitor's title bar
@@ -49049,7 +49311,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        is surfaced verbatim rather than as a generic failure. */
     async function submitLoginCode(agentName) {
       if (!agentName) return;
-      const code = await hivePrompt({title: 'Submit login code', label: `Paste the authorization code for "${agentName}".\n\nIt is sent to the server and typed into the agent's terminal, so the browser terminal cannot corrupt it.`});
+      const code = await hivePrompt({title: `Sign in to ${agentName}`, confirmLabel: 'Send code', label: `Paste the authorization code for "${agentName}".\n\nHive types it into the agent's terminal for you.`});
       if (code === null) return;
       if (!code.trim()) { showToast('No code entered', 'error'); return; }
       try {
@@ -53770,7 +54032,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const resuming = !!paused;
       let reason = '';
       if (!resuming) {
-        reason = await hivePrompt({title: 'Pause ' + repo, label: 'Why?\n\nAgents stop writing to this repo and stop being handed work on it. It stays watched, scored and visible here. Recorded with your name and the time.'});
+        reason = await hivePrompt({title: 'Pause ' + repo + '?', confirmLabel: 'Pause repo', label: 'Agents stop working on this repo until you resume it. You still see it here.\n\nWhy are you pausing it? Hive saves your answer with your name and the time.'});
         if (reason === null) return;
       }
       const label = btn ? btn.textContent : '';
@@ -66846,7 +67108,7 @@ function burnAreaChart() {
     }
 
     const NOUS_CAMPAIGN_ACTION_CONFIRM = {
-      archive: 'Archive this experiment? It stops observing and its results become read-only under Previous experiments.',
+      archive: { title: 'Archive this experiment?', message: 'It stops running. You can still read its results under Previous experiments.', confirmLabel: 'Archive', danger: false },
     };
 
     async function nousCampaignAction(id, action) {
@@ -67344,7 +67606,7 @@ function burnAreaChart() {
 
     async function nousReject() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm('Reject this experiment proposal?'))) return;
+      if (!(await hiveConfirm({ title: 'Reject this experiment?', message: 'Hive records that you turned it down.', confirmLabel: 'Reject', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
         if (!r.ok) { showToast('Reject failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
@@ -67355,7 +67617,7 @@ function burnAreaChart() {
 
     async function nousAbort() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm('Abort the active experiment? Its proposed repo change will be withdrawn.'))) return;
+      if (!(await hiveConfirm({ title: 'Stop the running experiment?', message: 'Hive records that you stopped it.', confirmLabel: 'Stop experiment', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
         if (!r.ok) { showToast('Abort failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
@@ -67404,8 +67666,8 @@ function burnAreaChart() {
     // Sources modal (#12000); sizing lives on .nous-lab-dialog.
     function nousLabShell(bodyHtml, footerHtml) {
       let h = '<div class="nous-config-dialog nous-lab-dialog" role="dialog" aria-modal="true" aria-labelledby="nous-lab-title">';
-      h += '<h2 id="nous-lab-title"><span class="nous-lab-title">⚙️ Experiment Lab Configuration</span>';
-      h += '<button type="button" class="hv-btn btn-icon btn-sm" data-action="closeNousConfig" aria-label="Close Experiment Lab configuration">✕</button></h2>';
+      h += '<h2 id="nous-lab-title" class="config-title"><span class="nous-lab-title">⚙️ Experiment Lab Configuration</span>';
+      h += '<button type="button" class="config-close" data-action="closeNousConfig" aria-label="Close Experiment Lab configuration">&times;</button></h2>';
       h += `<div class="nous-config-body modal-scroll">${bodyHtml}</div>`;
       if (footerHtml) h += `<div class="nous-config-footer nous-config-btn-bar">${footerHtml}</div>`;
       h += '</div>';
@@ -67537,7 +67799,7 @@ function burnAreaChart() {
           h += '<div class="nous-config-principle-row">';
           h += `<span class="conf">${conf}%</span>`;
           h += `<span class="text">${escapeHtml(p.text || p.id)}</span>`;
-          h += `<button class="del-btn" data-action="deleteNousPrinciple" data-arg0="${escapeHtml(p.id)}" title="Invalidate this principle">✕</button>`;
+          h += `<button class="del-btn" data-action="deleteNousPrinciple" data-arg0="${escapeHtml(p.id)}" title="Remove this lesson">✕</button>`;
           h += '</div>';
         }
         h += '</div>';
@@ -67675,7 +67937,7 @@ function burnAreaChart() {
 
     async function deleteNousPrinciple(id) {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm('Invalidate this principle? It will be removed from the store.'))) return;
+      if (!(await hiveConfirm({ title: 'Remove this lesson?', message: 'Agents stop using it. You cannot undo this.', confirmLabel: 'Remove lesson', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/principles/' + encodeURIComponent(id), { method: 'DELETE' });
         const j = await r.json();
@@ -69331,8 +69593,8 @@ function burnAreaChart() {
     async function kbAutoMemoryReview(slug, state, sourceLayer) {
       if (!sourceLayer) return;
       const question = state === 'approved'
-        ? 'Approve "' + slug + '"? It was written by an agent, and once approved it is injected into the kicks of every agent whose scope includes it.'
-        : 'Discard "' + slug + '"? It is marked deprecated, no agent receives it, and the drain will not re-draft it.';
+        ? { title: 'Approve "' + slug + '"?', message: 'An agent wrote this. Once you approve it, every agent working on this topic reads it before it starts.', confirmLabel: 'Approve', danger: false }
+        : { title: 'Discard "' + slug + '"?', message: 'No agent will read it, and Hive will not suggest it again.', confirmLabel: 'Discard', danger: true };
       if (!(await hiveConfirm(question))) return;
       try {
         const r = await fetch('/api/knowledge/entry/' + encodeURIComponent(slug) + '/state', {
@@ -69418,11 +69680,8 @@ function burnAreaChart() {
       }
       overlay.style.display = 'flex';
       hiveRememberModalOpen(overlay);
-      overlay.innerHTML = `<div class="nous-config-dialog${dialogClass}"${dialogStyle}>
-        <h2 style="font-size:1rem;margin:var(--sp-0) var(--sp-0) var(--sp-0) var(--sp-0);padding:var(--sp-8) var(--sp-8) var(--sp-6);display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
-          ${title}
-          <button class="hv-btn btn-icon btn-sm" data-action="kbCloseModal">✕</button>
-        </h2>
+      overlay.innerHTML = `<div class="nous-config-dialog${dialogClass}"${dialogStyle} role="dialog" aria-modal="true" aria-labelledby="kb-modal-title">
+        <div class="config-header"><h2 class="config-title" id="kb-modal-title">${title}</h2><button type="button" class="config-close" data-action="kbCloseModal" aria-label="Close">&times;</button></div>
         <div class="nous-config-body modal-scroll">${bodyHtml}</div>
       </div>`;
     }
@@ -69580,7 +69839,7 @@ function burnAreaChart() {
 
     async function kbDelete(slug, sourceLayer, layer) {
       const request = _kbFactRequest;
-      if (!(await hiveConfirm('Delete fact "' + slug + '" from ' + layer + '?'))) return;
+      if (!(await hiveConfirm({ title: 'Delete "' + slug + '"?', message: 'This removes the fact from ' + layer + '. Agents stop reading it.', confirmLabel: 'Delete fact', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/' + encodeURIComponent(sourceLayer) + '/' + encodeURIComponent(slug), { method: 'DELETE' });
         if (!r.ok) { const e = await r.json(); await hiveAlert(e.error || 'Failed to delete'); return; }
@@ -69596,7 +69855,7 @@ function burnAreaChart() {
     }
 
     async function kbPromote(slug, fromLayer, toLayer) {
-      const reason = await hivePrompt({title: 'Promote to ' + toLayer, label: 'Reason for promoting to ' + toLayer + ':', defaultValue: 'Useful for the broader team'});
+      const reason = await hivePrompt({title: 'Share with ' + toLayer + '?', label: 'More agents and people will see this fact. Why should they?', defaultValue: 'Useful for the broader team', confirmLabel: 'Share'});
       if (reason === null) return;
       try {
         const r = await fetch('/api/knowledge/promote', {
@@ -69746,9 +70005,9 @@ function burnAreaChart() {
         await hiveAlert('"' + name + '" is a built-in layer, not a removable channel.');
         return;
       }
-      if (!await hiveConfirm('Remove channel "' + name + '"? It stops feeding agents. By default the imported files stay on disk (you can re-add the channel later).', 'Remove channel')) return;
+      if (!await hiveConfirm({ title: 'Remove "' + name + '"?', message: 'Agents stop reading from it. Next, you choose whether to keep its files.', confirmLabel: 'Remove', danger: true })) return;
       // Offer the destructive option separately, defaulting to keep-files.
-      const purge = await hiveConfirm('Also DELETE the imported files permanently? This cannot be undone.\n\nOK = delete files · Cancel = keep files on disk', 'Delete files?');
+      const purge = await hiveConfirm({ title: 'Delete its files too?', message: 'Keep the files if you may want to add "' + name + '" again later. Deleted files cannot be brought back.', confirmLabel: 'Delete files', cancelLabel: 'Keep files', danger: true });
       try {
         // Resolve the channel name → on-disk path from the channels list.
         const listR = await fetch('/api/knowledge/channels');
@@ -70150,7 +70409,7 @@ function burnAreaChart() {
     }
 
     async function kbRemoveGitSource(url, subpath) {
-      if (!(await hiveConfirm('Remove git source ' + url + (subpath ? ' (' + subpath + ')' : '') + '?'))) return;
+      if (!(await hiveConfirm({ title: 'Stop using this repository?', message: 'Agents stop reading facts from ' + url + (subpath ? ' (' + subpath + ')' : '') + '. The repository itself does not change.', confirmLabel: 'Stop using it', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/git-sources', {
           method: 'DELETE', headers: _inceptionAuthHeaders(),
@@ -70181,7 +70440,7 @@ function burnAreaChart() {
     }
 
     async function kbRemoveSub(url) {
-      if (!(await hiveConfirm('Remove subscription to ' + url + '?'))) return;
+      if (!(await hiveConfirm({ title: 'Stop following this source?', message: 'Agents no longer get new facts from ' + url + '.', confirmLabel: 'Stop following', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/subscriptions', {
           method: 'DELETE', headers: _inceptionAuthHeaders(),
@@ -70291,7 +70550,7 @@ function burnAreaChart() {
     }
 
     async function kbDeleteDoc(slug) {
-      if (!(await hiveConfirm('Delete document "' + slug + '" and all extracted facts?'))) return;
+      if (!(await hiveConfirm({ title: 'Delete "' + slug + '"?', message: 'This deletes the document and every fact Hive took from it.', confirmLabel: 'Delete document', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/documents/' + encodeURIComponent(slug), { method: 'DELETE' });
         if (!r.ok) { await hiveAlert('Delete failed'); return; }
@@ -71041,7 +71300,7 @@ function burnAreaChart() {
     }
     async function kbPlaudDisconnect(name) {
       const label = kbAuthLabel(name);
-      if (!(await hiveConfirm('Sign out of ' + label + '? Synced recordings stay in the vault until you remove the connector.'))) return;
+      if (!(await hiveConfirm({ title: 'Sign out of ' + label + '?', message: 'Hive stops fetching new recordings. The ones it already has stay until you remove the connection.', confirmLabel: 'Sign out', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/connectors/' + encodeURIComponent(name) + '/auth/disconnect', { method: 'POST' });
         const data = await r.json().catch(() => ({}));
@@ -72328,7 +72587,7 @@ function burnAreaChart() {
     async function inboxDismissSelected() {
       const items = Array.from(_inboxSelected).map(k => { const i = k.indexOf('/'); return { source: k.slice(0, i), item_id: k.slice(i + 1) }; });
       if (!items.length) return;
-      if (!(await hiveConfirm('Mark ' + items.length + ' item' + (items.length === 1 ? '' : 's') + ' as Knowledge only? They stay searchable as facts; no RFC or dibs idea is created.', 'Knowledge only'))) return;
+      if (!(await hiveConfirm({ title: 'Keep ' + (items.length === 1 ? 'this item' : 'these ' + items.length + ' items') + ' as Knowledge only?', message: 'You and your agents can still search for ' + (items.length === 1 ? 'it' : 'them') + '. Hive does not turn ' + (items.length === 1 ? 'it' : 'them') + ' into a proposal or an idea.', confirmLabel: 'Keep as Knowledge', danger: false }))) return;
       try { const d = await inboxPostDismiss(items, false); _inboxSelected.clear(); if (d && d.waiting_transcript) showToast(d.waiting_transcript + ' item' + (d.waiting_transcript === 1 ? '' : 's') + ' will be kept once transcribed', 'success'); await fetchInbox(); }
       catch (e) { showToast('Dismiss failed: ' + e.message, 'error'); }
     }
@@ -75304,7 +75563,7 @@ function burnAreaChart() {
     function inboxRecRetry() { if (_inboxRec && _inboxRec.uploader) _inboxRec.uploader.retryNow(); }
     async function inboxRecAbort() {
       if (!_inboxRec) return;
-      if (!(await hiveConfirm('Discard this recording? Nothing of it is kept.', 'Discard'))) return;
+      if (!(await hiveConfirm({ title: 'Discard this recording?', message: 'It is deleted now. You cannot get it back.', confirmLabel: 'Discard recording', danger: true }))) return;
       await _inboxRec.abort();
       inboxRecWakeLock(false);
       _inboxRec = null;
@@ -75315,7 +75574,7 @@ function burnAreaChart() {
     // still open on the hive (another tab or device stopped sending), so a
     // new one can start.
     async function inboxRecFinishEarlier(id) {
-      if (!(await hiveConfirm('Finish the earlier recording with what the hive received so far? If it is still running in another tab or device, that recording stops there.', 'Finish it'))) return;
+      if (!(await hiveConfirm({ title: 'Finish the earlier recording?', message: 'Hive saves what it has received so far. If you are still recording in another tab or on another device, that recording stops.', confirmLabel: 'Finish and save', danger: false }))) return;
       try {
         const r = await fetch('/api/inbox/recordings/' + encodeURIComponent(id) + '/finalize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         const data = await r.json().catch(() => ({}));
@@ -79844,7 +80103,7 @@ function burnAreaChart() {
     }
 
     async function kbDisconnectVault(path) {
-      if (!(await hiveConfirm('Disconnect vault at ' + path + '?'))) return;
+      if (!(await hiveConfirm({ title: 'Disconnect this folder of notes?', message: 'Agents stop reading from ' + path + '. The files stay where they are.', confirmLabel: 'Disconnect', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/vaults', {
           method: 'DELETE', headers: _inceptionAuthHeaders(),
@@ -81683,7 +81942,7 @@ function burnAreaChart() {
     }
 
     async function deleteContributor(contributorId) {
-      const ok = await hiveConfirm('Permanently remove this contributor? This cannot be undone.');
+      const ok = await hiveConfirm({ title: 'Remove this contributor for good?', message: 'Their record is deleted. You cannot undo this. They could sign up again: to keep them out, take away their access instead.', confirmLabel: 'Remove for good', danger: true });
       if (!ok) return;
       try {
         const res = await fetch('/api/contributors/' + contributorId, { method: 'DELETE' });
@@ -81770,7 +82029,7 @@ function burnAreaChart() {
     }
 
     async function revokeContributor(contributorId) {
-      const ok = await hiveConfirm('Revoke this contributor? They will lose access.');
+      const ok = await hiveConfirm({ title: 'Take away this contributor\'s access?', message: 'They can no longer take work from this hive. Their record stays.', confirmLabel: 'Take away access', danger: true });
       if (!ok) return;
       try {
         const res = await fetch(`/api/contributors/${contributorId}/revoke`, { method: 'POST' });
@@ -92863,11 +93122,8 @@ function burnAreaChart() {
       }
       overlay.style.display = 'flex';
       hiveRememberModalOpen(overlay);
-      overlay.innerHTML = `<div class="nous-config-dialog" style="width:680px">
-        <h2 style="font-size:1rem;margin:var(--sp-0);padding:var(--sp-8) var(--sp-8) var(--sp-6);display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
-          ${title}
-          <button class="hv-btn btn-icon btn-sm" data-action="planCloseModal">✕</button>
-        </h2>
+      overlay.innerHTML = `<div class="nous-config-dialog" style="width:680px" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title">
+        <div class="config-header"><h2 class="config-title" id="plan-modal-title">${title}</h2><button type="button" class="config-close" data-action="planCloseModal" aria-label="Close">&times;</button></div>
         <div class="nous-config-body modal-scroll">${bodyHtml}</div>
       </div>`;
     }
@@ -93196,7 +93452,7 @@ function burnAreaChart() {
     }
 
     async function restartAgent(agent) {
-      if (!(await hiveConfirm(`Restart ${agent}? This will kill the current session and start fresh.`))) return;
+      if (!(await hiveConfirm({ title: `Restart ${agent}?`, message: 'It stops what it is doing now and starts again from the beginning.', confirmLabel: 'Restart agent', danger: true }))) return;
       const toast = showToast(`Restarting ${agent}...`, 'info', true);
       const res = await fetch(`/api/restart/${agent}`, { method: 'POST' });
       const data = await res.json();
@@ -93263,7 +93519,7 @@ function burnAreaChart() {
       const why = gw
         ? `The ${method} gateway has no API key — ${method} needs one before this agent can run.`
         : `No ${method} gateway is configured — ${method} needs ${GATEWAY_KEY_REQUIRED_METHODS.includes(method) ? 'an endpoint and API key' : 'an endpoint'} before this agent can run.`;
-      if (!(await hiveConfirm(`${why}\n\nOpen Settings → Model Gateways to set it up? Unsaved changes in this dialog will be discarded.`))) {
+      if (!(await hiveConfirm({ title: 'Set up the model connection first?', message: `${why}\n\nThis opens Settings, Model Gateways. Changes you have not saved here are lost.`, confirmLabel: 'Open Model Gateways', danger: false }))) {
         return false;
       }
       // Land directly on a NEW gateway form pre-set to this method's kind
@@ -93296,7 +93552,7 @@ function burnAreaChart() {
         // centered buttons, 480px max width (#1787).
         overlay.className = 'gh-auth-overlay cred-dialog-overlay';
         overlay.innerHTML = `<div class="gh-auth-modal" style="max-width:480px;text-align:left">
-          <h3 style="color:var(--amber);text-align:center">Configure LiteLLM</h3>
+          <h3 class="hive-dialog-title">Configure LiteLLM</h3>
           <p style="margin:0 0 14px;line-height:1.5">No LiteLLM gateway is configured yet. Enter the gateway URL and your API key (editable later under Settings → Model Gateways → Legacy LiteLLM endpoint).</p>
           <div class="config-field">
             <label>Endpoint URL</label>
@@ -93320,9 +93576,9 @@ function burnAreaChart() {
             </div>
           </details>
           <div id="litellm-setup-result" style="display:none;font-size:var(--fs-sm);margin:0 0 10px;white-space:pre-wrap;line-height:1.4"></div>
-          <div style="display:flex;gap:var(--sp-4);justify-content:center">
-            <button class="hv-btn btn-primary hive-dialog-btn primary">Save &amp; Test</button>
+          <div class="hive-dialog-buttons">
             <button class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>
+            <button class="hv-btn btn-primary hive-dialog-btn primary">Save &amp; Test</button>
           </div></div>`;
         document.body.appendChild(overlay);
         overlay.style.display = 'flex';
@@ -94455,8 +94711,8 @@ function burnAreaChart() {
       // fight the shared class-based lock.
       overlay.innerHTML = '<div class="acmm-dialog modal-scroll">' +
         '<div class="row-between mb-5">' +
-        '<h3 style="margin:var(--sp-0);font-size:1rem;font-weight:700;color:var(--text)">' + title + '</h3>' +
-        '<button class="hv-btn btn-icon btn-sm" data-action="acmmCloseDialog">✕</button></div>' +
+        '<h2 class="config-title">' + title + '</h2>' +
+        '<button type="button" class="config-close" data-action="acmmCloseDialog" aria-label="Close">&times;</button></div>' +
         '<div>' + bodyHtml + '</div></div>';
     }
 
@@ -98292,14 +98548,23 @@ function burnAreaChart() {
       add(document.getElementById('nps-survey-card'), dismissNPSSurvey, 30000);
       add(document.getElementById('hiveChatShortcuts'), function() { document.getElementById('hiveChatShortcuts').classList.remove('open'); }, 20001);
       document.querySelectorAll('.hive-dialog-overlay').forEach(function(el) { add(el, function() { if (typeof el.hiveDialogClose === 'function') el.hiveDialogClose(); else el.remove(); }, 20000); });
+      // The sign-in and key dialogs: Escape presses their own Cancel, which
+      // also stops what they are waiting for.
+      document.querySelectorAll('.cred-dialog-overlay').forEach(function(el) { add(el, function() { const b = el.querySelector('[data-action^="cancel"], [id$="-cancel"], .cancel'); if (b) b.click(); else el.remove(); }, 9999); });
       add(document.getElementById('acmm-dialog-overlay'), acmmCloseDialog, 10000);
       add(document.getElementById('feedback-overlay'), closeFeedbackModal, 10000);
+      add(document.getElementById('iphone-widget-overlay'), closeIPhoneWidgetModal, 10000);
+      add(document.getElementById('linux-widgets-overlay'), closeLinuxWidgetsDialog, 10000);
       add(document.getElementById('welcome-overlay'), closeWelcomeDialog, 10000);
       add(document.getElementById('config-overlay'), closeConfigDialog, 10000);
       add(document.getElementById('overview-chart-settings-overlay'), closeOverviewChartSettings, 10000);
       add(document.getElementById('activity-monitor-settings-overlay'), closeStageTrackerSettings, 10000);
       add(document.getElementById('activity-monitor-labels-overlay'), closeStageTrackerLabelDialog, 10000);
       add(document.getElementById('acmm-overlay'), closeACMMDialog, 10000);
+      // The Skin Coach interview: its closer lives in skin-coach.js and hides
+      // the overlay with the `hidden` class and attribute, not display.
+      const skinCoachOverlay = document.getElementById('skin-coach-overlay');
+      add(skinCoachOverlay, function() { if (typeof hiveSkinCoachClose === 'function') hiveSkinCoachClose(); else { skinCoachOverlay.classList.add('hidden'); skinCoachOverlay.hidden = true; } }, 10000);
       const nousOverlay = document.getElementById('nous-config-overlay');
       add(nousOverlay, function() { if (typeof closeNousConfig === 'function') closeNousConfig(); else nousOverlay.style.display = 'none'; }, 1000);
       const kbOverlay = document.getElementById('kb-modal-overlay');
@@ -98358,7 +98623,7 @@ function burnAreaChart() {
           const res = await fetch('/api/packs');
           _acmmPacks = await res.json();
         } catch (err) {
-          document.getElementById('acmm-packs-list').innerHTML = '<div class="text-muted">Failed to load packs</div>';
+          document.getElementById('acmm-packs-list').innerHTML = '<div class="text-muted">Could not load the levels. Close this and try again.</div>';
           return;
         }
       }
@@ -98472,8 +98737,8 @@ function burnAreaChart() {
           </div>
           ${p.governor ? '<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-3)"><span style="font-weight:600">Governor:</span> ' + esc(p.governor.modes || 'none') + ' · <span style="font-weight:600">Merge:</span> ' + esc(p.governor.mergePolicy || 'manual') + '</div>' : ''}
           ${agentList ? '<details class="mt-3"><summary style="font-size:var(--fs-sm);font-weight:600;cursor:pointer;color:var(--fg)">Agents (' + p.agentCount + ')</summary><div style="margin-top:var(--sp-3);padding-left:var(--sp-2)">' + agentList + '</div></details>' : ''}
-          ${interactionNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">Agent Interactions</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + interactionNotes + '</div></details>' : ''}
-          ${knowledgeNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">Knowledge Base Usage</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + knowledgeNotes + '</div></details>' : ''}
+          ${interactionNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">How the agents work together</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + interactionNotes + '</div></details>' : ''}
+          ${knowledgeNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">What the agents look up in Knowledge</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + knowledgeNotes + '</div></details>' : ''}
         </div>`;
       }).join('');
     }
@@ -98496,7 +98761,7 @@ function burnAreaChart() {
     // plain confirm and the preflight dialog show it, so an operator always
     // sees it before the level is applied.
     function acmmApplySummary(level, pack) {
-      return `This will:\n• Create ${pack.agentCount} agent(s) (existing agents with the same name are skipped)\n• Pause agents not in this level's pack\n• Resume agents that are in this level's pack${level === 6 ? '\n\nLevel 6 merges unattended. Read the operating guide first: https://docs.hivecommons.dev/docs/hive/running-at-level-6' : ''}`;
+      return `What happens next:\n• Hive adds the ${pack.agentCount} agent${pack.agentCount === 1 ? '' : 's'} this level uses. Agents you already have are kept.\n• Agents this level does not use are paused.\n• Paused agents this level uses start again.${level === 6 ? '\n\nLevel 6 merges unattended: Hive merges changes without asking you. Read the operating guide first: https://docs.hivecommons.dev/docs/hive/running-at-level-6' : ''}`;
     }
 
     // Resolves 'apply', 'failopen', { anchor } (Set it now) or false (Cancel).
@@ -98505,13 +98770,13 @@ function burnAreaChart() {
       const items = unmet.map(u => `<li class="mt-2">${hiveDialogEscape(u.reason || u.id)}${u.settings ? ' <span class="text-muted">(' + hiveDialogEscape(u.settings) + ')</span>' : ''}${u.url ? ' <a class="text-accent" href="' + hiveDialogEscape(u.url) + '" target="_blank" rel="noopener">Open installation settings ↗</a>' : ''}${u.anchor ? ' <button type="button" class="hv-btn btn-secondary btn-sm acmm-pf-set" data-anchor="' + hiveDialogEscape(u.anchor) + '">Set it now</button>' : ''}</li>`).join('');
       // The body is white-space: pre-wrap, so it is built without layout whitespace.
       const body = [
-        `<div>L${hiveDialogEscape(level)} needs settings this hive has not configured yet:</div>`,
+        `<div>L${hiveDialogEscape(level)} needs some settings you have not filled in yet:</div>`,
         `<ul class="acmm-preflight-unmet">${items}</ul>`,
-        notes.length ? `<div class="mt-2">Token tier notes:</div><ul>${notes.map(n => `<li>${hiveDialogEscape(n)}</li>`).join('')}</ul>` : '',
-        '<div class="mt-2"><strong>Set it now</strong> opens the setting and does not apply the level yet.</div>',
-        '<div class="mt-2"><strong>Apply anyway</strong> applies the level now.' + (classifier ? ' The input classifier fails closed, so kicks that carry untrusted text are withheld until it is configured.' : ' The settings above stay unset until you configure them.') + '</div>',
-        classifier ? '<div class="mt-2"><strong>Apply with classifier fail-open</strong> applies the level and sets only the input classifier fail mode (ioscan.classifier.fail_mode) to open, so text passes on rule-cleaned when the classifier cannot answer. The hive-wide ioscan fail mode for the rule scan is unchanged.</div>' : '',
-        '<div class="mt-2">Setting a reviewer endpoint turns the Trajectory Review lane into a running lane. It pauses agents on divergence by default (<code>governor.trajectory.on_divergence</code>, default <code>pause</code>).</div>',
+        notes.length ? `<div class="mt-2">About model costs:</div><ul>${notes.map(n => `<li>${hiveDialogEscape(n)}</li>`).join('')}</ul>` : '',
+        '<div class="mt-2"><strong>Set it now</strong> opens that setting. The level does not change yet.</div>',
+        '<div class="mt-2"><strong>Switch anyway</strong> switches the level now.' + (classifier ? ' Agents will not be given text from people you do not trust until the input classifier (the check for harmful text) is set up.' : ' The settings above stay empty until you fill them in.') + '</div>',
+        classifier ? '<div class="mt-2"><strong>Switch and let text through</strong> switches the level and lets text through when the classifier cannot answer. Simple rules still clean that text first. This sets only <code>ioscan.classifier.fail_mode</code> to open.</div>' : '',
+        '<div class="mt-2">If you set a reviewer endpoint, a second model starts checking that agents stay on task (Trajectory Review). It pauses an agent that drifts off task. To change that, set <code>governor.trajectory.on_divergence</code>.</div>',
         `<div class="mt-2 acmm-pf-summary">${hiveDialogEscape(acmmApplySummary(level, pack))}</div>`,
       ].join('');
       return new Promise(resolve => {
@@ -98519,12 +98784,12 @@ function burnAreaChart() {
         overlay.className = 'hive-dialog-overlay';
         hiveRememberModalOpen(overlay);
         overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="acmm-preflight-title">
-          <div id="acmm-preflight-title" class="hive-dialog-title">${hiveDialogEscape(`Apply ACMM Level ${level} (${pack.name})?`)}</div>
+          <div id="acmm-preflight-title" class="hive-dialog-title">${hiveDialogEscape(`Switch to level ${level} (${pack.name})?`)}</div>
           <div class="hive-dialog-body long modal-scroll">${body}</div>
           <div class="hive-dialog-buttons">
             <button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>
-            ${classifier ? '<button type="button" class="hv-btn btn-secondary hive-dialog-btn acmm-pf-failopen">Apply with classifier fail-open</button>' : ''}
-            <button type="button" class="hv-btn btn-primary hive-dialog-btn acmm-pf-apply">Apply anyway</button>
+            ${classifier ? '<button type="button" class="hv-btn btn-secondary hive-dialog-btn acmm-pf-failopen">Switch and let text through</button>' : ''}
+            <button type="button" class="hv-btn btn-primary hive-dialog-btn acmm-pf-apply">Switch anyway</button>
           </div></div>`;
         document.body.appendChild(overlay);
         const close = hiveWireDialog(overlay, resolve, false, '.acmm-pf-apply', '.cancel', done => done('apply'), false);
@@ -98565,7 +98830,7 @@ function burnAreaChart() {
         if (!choice) return;
         if (typeof choice === 'object' && choice.anchor) { openACMMPreflightAnchor(choice.anchor); return; }
         failOpen = choice === 'failopen';
-      } else if (!(await hiveConfirm(`Apply ACMM Level ${level} (${pack.name})?\n\n${acmmApplySummary(level, pack)}${notes.length ? '\n\nToken tier notes:\n• ' + notes.join('\n• ') : ''}`))) return;
+      } else if (!(await hiveConfirm({ title: `Switch to level ${level} (${pack.name})?`, message: `${acmmApplySummary(level, pack)}${notes.length ? '\n\nAbout model costs:\n• ' + notes.join('\n• ') : ''}`, confirmLabel: `Switch to level ${level}`, danger: false }))) return;
 
       showACMMLoading('Applying Level ' + level + '…');
       try {
@@ -98573,7 +98838,7 @@ function burnAreaChart() {
         const data = await res.json();
         hideACMMLoading();
         if (!res.ok) {
-          errEl.textContent = data.error || 'Failed to apply pack';
+          errEl.textContent = data.error || 'The level was not changed. Try again.';
           errEl.style.display = 'block';
           return;
         }
@@ -100793,7 +101058,7 @@ function burnAreaChart() {
     async function hiveSkinTabDelete() {
       const id = (this && this.dataset && this.dataset.skinId) || '';
       if (!id) return;
-      if (!(await hiveConfirm('Delete the skin "' + id + '"?\n\nEvery selection that names it falls back to the default look.'))) return;
+      if (!(await hiveConfirm({ title: 'Delete the skin "' + id + '"?', message: 'Anyone using it goes back to the default look.', confirmLabel: 'Delete skin', danger: true }))) return;
       try {
         const res = await fetch('/api/skins/document?id=' + encodeURIComponent(id), { method: 'DELETE', headers: _inceptionAuthHeaders() });
         const data = await res.json().catch(() => ({}));
@@ -102310,7 +102575,7 @@ function burnAreaChart() {
           <div class="mb-4">${picker}</div>
           <div style="display:flex;gap:var(--sp-4);margin-top:var(--sp-2)">
             <button class="hv-btn btn-primary" data-action="orStartFlow">Generate QR</button>
-            <button class="hv-btn btn-primary" data-action="closeOpenRouterFund">Cancel</button>
+            <button class="hv-btn btn-secondary" data-action="closeOpenRouterFund">Cancel</button>
           </div>
           <div class="mt-5" id="or-qr-area"></div>
           <div id="or-status" style="margin-top:var(--sp-4);font-size:0.78rem"></div>
@@ -104893,7 +105158,7 @@ function burnAreaChart() {
         'daily': 'Daily cadence (idle: 4h, quiet: 2h, busy: 1h, surge: 30m)'
       };
       const desc = templateDescriptions[templateKey] || templateKey;
-      if (!(await hiveConfirm(`Apply global cadence template "${desc}" to all configured agents across all governor modes? This replaces existing interval, schedule and on-demand cadences; continuous cadences are kept.`))) return;
+      if (!(await hiveConfirm({ title: 'Change how often every agent runs?', message: `All agents switch to "${desc}".\n\nThis replaces the times you set for each agent. Agents that run all the time (continuous) keep doing so.`, confirmLabel: 'Change all agents', danger: false }))) return;
       try {
         const res = await fetch('/api/config/governor/cadence-templates', {
           method: 'POST',
@@ -106055,9 +106320,9 @@ function burnAreaChart() {
       const descriptionOwner = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
       return `
         <h3 style="margin:var(--sp-0) var(--sp-0) var(--sp-2);font-size:0.9rem;color:var(--text)">Governor</h3>
-        <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:14px">General hive instance settings. The governor's controls — agents, thresholds, budget, notifications, and more — live in the tabs above.</p>
+        <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:14px">The basics of this hive. Everything else is in the tabs above.</p>
         <div class="config-field">
-          <label>Hive ID ${settingHelpMark('settings', 'general', 'Hive ID', `Unique identifier for this hive instance. Stamped into beads and available as \${HIVE_ID} in agent CLAUDE.md templates. Persists across container restarts.`)}</label>
+          <label>Hive ID ${settingHelpMark('settings', 'general', 'Hive ID', `This hive's own name. It never changes on its own. Agent instructions can use it as \${HIVE_ID}.`)}</label>
           <div style="display:flex;gap:var(--sp-4);align-items:center">
             <input type="text" id="cfg-hive-id" value="${esc(currentId)}" placeholder="hive-xxxxxxxx" style="flex:1" ${hiveIdEditable ? '' : 'readonly disabled'} data-input-action="markDirty" data-arg0="general" data-arg1="hiveId" data-arg-types="s,s,v">
             ${hiveIdEditable ? '<button class="hv-btn btn-primary btn-sm" data-action="saveHiveId">Save</button>' : '<span style="font-size:0.7rem;color:var(--muted);white-space:nowrap">&#128274; Hub-managed</span>'}
@@ -106065,7 +106330,7 @@ function burnAreaChart() {
           <span style="font-size:0.65rem;color:var(--muted);margin-top:var(--sp-2);display:block">${hiveIdEditable ? 'Format: hive-adjective-noun (e.g. hive-bold-hawk). Lowercase letters, digits and hyphens only. Changes take effect immediately.' : esc(hiveIdLockReason)}</span>
         </div>
         <div class="config-field" data-setting-key="project.description">
-          <label for="cfg-hive-description">Description ${yamlHint('project.description')} ${settingHelpMark('settings', 'general', 'Description', `One line of plain text that a hub lists next to this hive's name, so contributors can see what it works on. At most 200 characters, no markup or links. Clear the field and save to remove it from the listing. Owner only.`)}</label>
+          <label for="cfg-hive-description">Description ${yamlHint('project.description')} ${settingHelpMark('settings', 'general', 'Description', `One line that tells people what this hive works on. It is shown next to the hive's name in the public list. At most 200 characters, no links. Leave it empty to show nothing. Only the owner can change it.`)}</label>
           <div class="cfg-desc-row">
             <input type="text" id="cfg-hive-description" value="${esc(genAdv.description || '')}" maxlength="200" placeholder="What this hive works on" ${descriptionOwner ? '' : 'readonly disabled'}>
             ${descriptionOwner ? '<button class="hv-btn btn-primary btn-sm" data-ux-tier="beginner" data-action="saveHiveDescription">Save</button>' : '<span class="cfg-desc-owner-note">&#128274; Owner only</span>'}
@@ -106073,22 +106338,22 @@ function burnAreaChart() {
           <span id="cfg-hive-description-error" class="cfg-desc-error" role="alert" hidden></span>
         </div>
         <div class="config-field" data-setting-key="acmm_level">
-          <label>Maturity Level ${settingHelpMark('agent-configuration', 'acmm-levels-agent-rosters-as-packs', 'Maturity Level', `ACMM (AI Codebase Maturity Model) level — controls which agents run and how autonomous they are, from advisory-only (L1) to autonomous (L6).`)}</label>
+          <label>Maturity Level ${settingHelpMark('agent-configuration', 'acmm-levels-agent-rosters-as-packs', 'Maturity Level', `How much Hive may do without asking you. At L1 agents only give advice. At L6 they also merge changes on their own. ACMM stands for AI Codebase Maturity Model.`)}</label>
           <div style="display:flex;gap:10px;align-items:center">
             <span style="display:inline-block;padding:3px 12px;border-radius:var(--r-pill);font-size:var(--fs-sm);font-weight:700;background:color-mix(in srgb, var(--amber) 14%, transparent);border:1px solid color-mix(in srgb, var(--amber) 45%, transparent);color:var(--amber)">${currentACMMLevel > 0 ? acmmLevelLabel(currentACMMLevel) : 'Not set'}</span>
             <button class="hv-btn btn-secondary btn" data-action="gh41" title="Open the ACMM maturity level selector">Change&hellip;</button>
           </div>
-          <span style="font-size:0.65rem;color:var(--muted);margin-top:var(--sp-2);display:block">Each level applies a curated agent pack. Change&hellip; opens the level selector.</span>
+          <span style="font-size:0.65rem;color:var(--muted);margin-top:var(--sp-2);display:block">Each level comes with its own set of agents. Press Change&hellip; to compare the levels.</span>
           <div class="mt-4">${securityPostureStripHtml()}</div>
         </div>
         <div class="config-field" style="margin-top:14px">
-          <label>Eval interval (seconds) ${yamlHint('governor.eval_interval_s')} ${settingHelpMark('settings', 'general', 'Eval interval (seconds)', `How often the governor evaluates the hive (sensing, mode ladder, agent kicks). Default 300. Lower = more responsive, more API calls.`)}</label>
+          <label>Eval interval (seconds) ${yamlHint('governor.eval_interval_s')} ${settingHelpMark('settings', 'general', 'Eval interval (seconds)', `How often Hive looks for new work and starts agents, in seconds. The default is 300 (5 minutes). A lower number reacts faster but uses more of your GitHub API limit.`)}</label>
           <input type="number" min="10" max="86400" value="${evalInterval || ''}" placeholder="300" data-change-action="gh70" style="width:140px">
           <span style="font-size:0.65rem;color:var(--muted);margin-top:var(--sp-2);display:block">Applies from the next eval cycle.</span>
         </div>
         ${renderGovApiBudgetPacing(genAdv)}
         <div class="config-field" style="margin-top:14px">
-          <label>Default explain mode ${yamlHint('governor.explain_mode')} ${settingHelpMark('agent-configuration', 'fleet-wide-default', 'Default explain mode', `Hive-wide default for agents that leave their own Explain Mode unset. Asks agents to say WHY they made each tool call, on EXPLAIN: lines alongside the work &mdash; they still act, they do not narrate instead. Costs extra tokens on every kick, so leave it off unless you are debugging. An agent with its own explicit value, including &quot;off&quot;, keeps it. Takes precedence over the HIVE_EXPLAIN_MODE deployment environment variable.`)}</label>
+          <label>Default explain mode ${yamlHint('governor.explain_mode')} ${settingHelpMark('agent-configuration', 'fleet-wide-default', 'Default explain mode', `Asks agents to write down why they do each step, on lines that start with EXPLAIN:. This costs extra tokens every time an agent runs, so turn it on only to find out what went wrong. An agent with its own Explain Mode setting keeps it. This setting wins over the HIVE_EXPLAIN_MODE environment variable.`)}</label>
           <select data-change-action="gh75" style="width:320px">
             ${HIVE_EXPLAIN_MODES.map(m => `<option value="${m.value}" ${explainMode === m.value ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
           </select>
@@ -106096,7 +106361,7 @@ function burnAreaChart() {
         </div>
         <div class="config-toggle" style="margin-top:14px">
           <div class="config-toggle-switch ${attribOn ? 'on' : ''}" data-action="toggleAttributionTrailer" data-arg-types="t"></div>
-          <span class="config-toggle-label">Show attribution trailer on PRs/issues ${settingHelpMark('settings', 'general', 'Show attribution trailer on PRs/issues', `Append attribution trailer (agent, backend, model) to agent-created PRs and issues &mdash; audit log always records regardless. Hive-wide: one setting for all agents.`)}</span>
+          <span class="config-toggle-label">Show attribution trailer on PRs/issues ${settingHelpMark('settings', 'general', 'Show attribution trailer on PRs/issues', `Adds a line to each PR and issue an agent creates, saying which agent and which AI model wrote it. The audit log always records this, even when the line is off. One setting for all agents.`)}</span>
         </div>
         ${renderGovWriteForFloorTier(genAdv)}
         <div class="config-toggle mt-5" data-setting-key="project.plain_text_agent_footer">
@@ -106152,7 +106417,7 @@ function burnAreaChart() {
       return `
         <div class="config-toggle mt-4">
           <div class="config-toggle-switch ${on ? 'on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" ${action}></div>
-          <span class="config-toggle-label">Pace GitHub API calls over the rate-limit window ${yamlHint('governor.api_budget_pacing')} ${settingHelpMark('settings', 'general', 'Pace GitHub API calls over the rate-limit window', `Off by default. When on, the hive measures how fast its own loops spend the GitHub API budget. If that rate would use up the calls left above the reserve (github.api_reserve) before the rate-limit window resets, the eval interval and the sweep intervals are lengthened so the budget lasts until the reset. It never shortens an interval and never goes past the max eval interval. Webhook and review wakes still run at once. Owner only; applies from the next eval cycle.`)}</span>
+          <span class="config-toggle-label">Pace GitHub API calls over the rate-limit window ${yamlHint('governor.api_budget_pacing')} ${settingHelpMark('settings', 'general', 'Pace GitHub API calls over the rate-limit window', `GitHub limits how many requests Hive can make each hour. When this is on, Hive checks less often if it is about to run out. It keeps a few requests spare (github.api_reserve). Hive still reacts at once to news from GitHub. Off by default. Only the owner can change it.`)}</span>
         </div>
         <div class="config-help" id="gov-api-budget-pacing-state">${apiBudgetPacingStateHtml(genAdv.api_budget_pacing_state)}</div>`;
     }
@@ -106161,7 +106426,7 @@ function burnAreaChart() {
     // of the general-advanced settings (the same block /api/status serves).
     function apiBudgetPacingStateHtml(st) {
       if (!st) return '';
-      if (!st.enabled) return 'Pacing is off: the loop runs at its usual interval.';
+      if (!st.enabled) return 'Off: Hive checks at its usual pace.';
       const head = st.active ? `Pacing now: interval stretched &times;${esc(String(st.factor))}.` : 'Pacing is on and not stretching.';
       const interval = st.effective_interval_s ? ` Eval interval now ${esc(String(st.effective_interval_s))}s.` : '';
       const burn = ` The hive's own loops use about ${esc(String(st.burn_per_min || 0))} GitHub calls a minute.`;
@@ -106190,16 +106455,16 @@ function burnAreaChart() {
         <div class="card-inset mt-5">
           <div class="settings-subsection-title">Eval loop pacing</div>
           <div class="config-field-row">
-            ${num('eval_interval_max_s', 'Max eval interval (seconds)', 'governor.eval_interval_max_s', 'Cap when API budget mode stretches evals.', 'Upper bound on the eval interval after the API-budget stretch and the webhook interval are applied. Must be at least the eval interval. Default 1800.')}
-            ${num('eval_interval_webhook_s', 'Webhook eval interval (seconds)', 'governor.eval_interval_webhook_s', 'Base interval while GitHub webhooks are healthy.', 'While signed GitHub webhooks keep arriving the base eval interval rises to this value, because webhooks already trigger the work polling would find. Capped by the max eval interval. Default 900.')}
+            ${num('eval_interval_max_s', 'Max eval interval (seconds)', 'governor.eval_interval_max_s', 'The longest Hive may wait between two checks.', 'Hive sometimes checks less often to save GitHub requests. It never waits longer than this. It must be at least the eval interval. The default is 1800 seconds (30 minutes).')}
+            ${num('eval_interval_webhook_s', 'Webhook eval interval (seconds)', 'governor.eval_interval_webhook_s', 'How often Hive checks while GitHub is sending it news.', 'GitHub can tell Hive about changes as they happen (webhooks). While that works, Hive does not need to check as often. The default is 900 seconds (15 minutes).')}
           </div>
           <div class="config-field-row">
-            ${num('webhook_wake_debounce_s', 'Webhook wake debounce (seconds)', 'governor.webhook_wake_debounce_s', 'How long a verified webhook delivery waits for more before it wakes an early eval cycle.', 'A verified GitHub webhook that changes a PR or issue schedules an early eval cycle; deliveries arriving within this window are coalesced into that one cycle, which re-enriches only the items the webhooks marked dirty. Default 10.')}
-            ${num('webhook_wake_min_gap_s', 'Webhook wake minimum gap (seconds)', 'governor.webhook_wake_min_gap_s', 'Shortest gap between two webhook-triggered eval cycles.', 'Caps how often webhook deliveries can wake the loop: a wake that would land sooner than this after the previous webhook-triggered cycle is deferred to the gap. Default 30.')}
+            ${num('webhook_wake_debounce_s', 'Webhook wake debounce (seconds)', 'governor.webhook_wake_debounce_s', 'How long Hive collects news from GitHub before it reacts.', 'When a PR or issue changes, Hive waits this long for more changes and then handles them together. The default is 10 seconds.')}
+            ${num('webhook_wake_min_gap_s', 'Webhook wake minimum gap (seconds)', 'governor.webhook_wake_min_gap_s', 'The shortest time between two early checks.', 'Stops a burst of changes from making Hive check all the time. The next early check waits until this much time has passed. The default is 30 seconds.')}
           </div>
           <div class="config-field-row">
-            ${num('conserve_interval_multiplier', 'Conserve-mode multiplier', 'governor.conserve_interval_multiplier', 'Eval interval multiplier in API budget conserve mode.', 'When remaining GitHub API quota drops below the reserve, the eval interval is multiplied by this factor. Default 2.')}
-            ${num('optional_sweep_every_n_cycles', 'Optional sweeps every N cycles', 'governor.optional_sweep_every_n_cycles', 'Run optional sweeps every Nth normal cycle (1 = every cycle).', 'The optional enrichment steps of an eval cycle run only on every Nth cycle while the API budget is normal; in conserve or critical mode they are skipped regardless. Default 1, every cycle.')}
+            ${num('conserve_interval_multiplier', 'Conserve-mode multiplier', 'governor.conserve_interval_multiplier', 'How much slower Hive checks when GitHub requests run low.', 'When few GitHub requests are left, the time between checks is multiplied by this number. The default is 2: Hive checks half as often.')}
+            ${num('optional_sweep_every_n_cycles', 'Optional sweeps every N cycles', 'governor.optional_sweep_every_n_cycles', 'Do the optional extra checks every Nth time (1 = every time).', 'Some checks are nice to have but not needed every time. A higher number runs them less often and saves GitHub requests. Hive skips them when requests run low. The default is 1.')}
           </div>
           <div class="config-field-row">
             ${num('provider_budget_probe_interval_s', 'Provider spend-limit probe (seconds)', 'governor.provider_budget.probe_interval_s', 'How long a provider spending-limit refusal suppresses kicks before one cycle probes again.', 'After the inference provider refuses on a spending limit, kicks are withheld; once the last refusal is older than this, one cycle&#39;s kicks go through to test whether the provider serves again. Shorter recovers sooner but burns a run on a still-clipped provider. Default 1800.')}
@@ -106437,9 +106702,9 @@ function burnAreaChart() {
       }).join('');
       const sandboxNote = sec.agentSandboxEnabled
         ? `${sec.sandboxedAgents || 0}/${sec.totalAgents || agents.length} agents sandboxed`
-        : 'Sandbox global gate is off — per-agent opt-ins are staged but not active.';
+        : 'Sandboxing is off for the whole hive. Agents set to run in a sandbox (a separate, locked-down space) do not use it yet.';
       return `
-        <p class="fs-sm text-muted mb-4">Managed agents. Click name to configure.</p>
+        <p class="fs-sm text-muted mb-4">The agents in this hive. Click a name to change its settings.</p>
         ${drainControlHtml()}
         <div style="font-size:0.72rem;color:var(--muted);margin-bottom:10px">${esc(sandboxNote)}</div>
         ${govBulkToolbarHtml()}
@@ -106454,7 +106719,7 @@ function burnAreaChart() {
         </div>
         <div class="config-section mt-6">
           <h3>Backend placement policy</h3>
-          <p class="text-muted fs-base">Restrict which CLI or inference backends agents may use. Deny wins over allow; an empty allow list permits every supported backend.</p>
+          <p class="text-muted fs-base">Choose which AI tools agents may use. If a tool is on both lists, it is blocked. If the allowed list is empty, every tool that is not blocked is allowed.</p>
           <div class="config-field-row">
             <div class="config-field"><label>Allowed backends ${yamlHint('backends.allow[]')}</label><textarea rows="4" placeholder="copilot&#10;claude" data-change-action="markBackendsPolicy" data-arg0="allow" data-arg-types="s,v">${esc((backendPolicy.allow || []).join('\n'))}</textarea></div>
             <div class="config-field"><label>Denied backends ${yamlHint('backends.deny[]')}</label><textarea rows="4" placeholder="codex" data-change-action="markBackendsPolicy" data-arg0="deny" data-arg-types="s,v">${esc((backendPolicy.deny || []).join('\n'))}</textarea></div>
@@ -106605,7 +106870,7 @@ function burnAreaChart() {
         ['open_to_merge_h', 'Open → merge', 'Hours from the issue opening on GitHub to the fixing PR merging.'],
       ];
       return `<div class="config-field mb-7">
-          <label>Delivery SLA targets (hours) ${settingHelpMark('operator-reference/sweeps-and-operations', 'delivery-sla', 'Delivery SLA targets', `Per-span budgets the Throughput section's Delivery SLA tiles and sparklines are coloured against: green within target, amber up to ${PRT_SLA_WARN_RATIO}× target, red beyond. 0 restores the default (${defaults.start_to_pr_h} / ${defaults.pr_to_merge_h} / ${defaults.open_to_merge_h} h).`)}</label>
+          <label>Delivery SLA targets (hours) ${settingHelpMark('operator-reference/sweeps-and-operations', 'delivery-sla', 'Delivery SLA targets', `How many hours each step should take. In the Throughput section a step is green when it is on time, amber up to ${PRT_SLA_WARN_RATIO} times the target, and red after that. Enter 0 to go back to the default (${defaults.start_to_pr_h} / ${defaults.pr_to_merge_h} / ${defaults.open_to_merge_h} h).`)}</label>
           <div class="config-field-row">${fields.map(([key, label, tip]) => {
             const v = dirty[key] !== undefined ? dirty[key] : (eff[key] !== undefined ? eff[key] : defaults[key]);
             return `<div class="config-field" data-setting-key="sla.targets.${esc(key)}"><label for="cfg-sla-${esc(key)}" title="${esc(tip)}">${esc(label)}</label><input type="number" min="0" max="8760" step="0.5" id="cfg-sla-${esc(key)}" value="${esc(String(v))}" data-input-action="markDirty" data-arg0="sla" data-arg1="${esc(key)}" data-arg-types="s,s,N" data-setting-path="sla.targets.${esc(key)}" aria-label="${esc(label)} target in hours"></div>`;
@@ -106673,14 +106938,14 @@ function burnAreaChart() {
         : '';
       return `
         <div class="config-field mb-7">
-          <label>Cadence mode scope ${settingHelpMark('governor-thresholds', '', 'Cadence mode scope', `Aggregate preserves the current one-mode behavior. Per repo computes each successfully scanned repo's mode from its own actionable queue; hive-wide agents continue using the aggregate mode.`)} ${yamlHint('governor.cadence_scope')}</label>
+          <label>Cadence mode scope ${settingHelpMark('governor-thresholds', '', 'Cadence mode scope', `Agents run more often when more work is waiting. Aggregate counts the work in all repos together. Per repo counts each repo on its own, so a busy repo does not speed up a quiet one. Agents that serve the whole hive always use the total.`)} ${yamlHint('governor.cadence_scope')}</label>
           <select id="cfg-cadence-scope" data-change-action="markDirty" data-arg0="cadence-scope" data-arg1="cadenceScope" data-arg-types="s,s,v">
             ${[['aggregate', 'Aggregate (default)'], ['per_repo', 'Per repo']]
               .map(([v, label]) => `<option value="${v}" ${activeScope === v ? 'selected' : ''}>${label}</option>`).join('')}
           </select>
         </div>
         <div class="config-field mb-7">
-          <label>Multi-repo threshold scaling ${settingHelpMark('governor-thresholds', '', 'Multi-repo threshold scaling', `How issue/PR thresholds scale as repo count grows. Square-root is recommended for large hives.`)} ${yamlHint('governor.threshold_scaling')}</label>
+          <label>Multi-repo threshold scaling ${settingHelpMark('governor-thresholds', '', 'Multi-repo threshold scaling', `More repos means more work is normal. This raises the limits below as you add repos. Pick Square-root if you have many repos.`)} ${yamlHint('governor.threshold_scaling')}</label>
           <select id="cfg-threshold-scaling" data-change-action="markDirty" data-arg0="threshold-scaling" data-arg1="thresholdScaling" data-arg-types="s,s,v" ${activeScope === 'per_repo' ? 'disabled style="opacity:0.6"' : ''}>
             ${[['linear', 'Linear'], ['sqrt', 'Square-root (default)'], ['none', 'None']]
               .map(([v, label]) => `<option value="${v}" ${activeScaling === v ? 'selected' : ''}>${label}</option>`).join('')}
@@ -106688,10 +106953,10 @@ function burnAreaChart() {
           ${activeScope === 'per_repo' ? '<p style="font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Scaling is ignored when cadence mode scope is per repo.</p>' : ''}
         </div>
         <div class="config-field mb-7">
-          <label>Coverage goal (%) ${settingHelpMark('governor-thresholds', '', 'Coverage goal', `Test-coverage percentage the quality card, ci-maintainer bar, agent coverage preamble, and ACMM L6 gate measure against (1-100, default 91).`)}</label>
+          <label>Coverage goal (%) ${settingHelpMark('governor-thresholds', '', 'Coverage goal', `How much of your code should be covered by tests, in percent. Agents are told to aim for it, and level 6 needs it. The default is 91.`)}</label>
           <input type="number" min="1" max="100" id="cfg-coverage-target" value="${activeCoverageTarget}" data-input-action="markDirty" data-arg0="coverage-target" data-arg1="coverageTarget" data-arg-types="s,s,N">
         </div>
-        <p class="fs-sm text-muted mb-7">Drag the handles to set issue-count thresholds for governor mode transitions.</p>
+        <p class="fs-sm text-muted mb-7">Hive has four speeds: idle, quiet, busy and surge. Drag a handle to choose how many waiting issues move it to the next speed.</p>
         ${effNote}
         ${scalingSummary ? `<p class="fs-sm text-muted mb-4" id="thresh-scaling-summary"><strong>${scalingSummary}</strong></p>` : ''}
         <div class="thresh-bar-wrap">
@@ -109501,8 +109766,8 @@ function burnAreaChart() {
     function renderWatchdogSection(w) {
       if (!w) return '';
       const modes = [
-        ['observe', 'Observe', 'Watch and report only. Publishes conditions and records what it WOULD have done, but never restarts or pauses an agent.'],
-        ['heal', 'Heal', 'Full self-healing. Restarts dead agents with backoff, and pauses an agent that will not recover.'],
+        ['observe', 'Observe', 'Only watches. It writes down what it would have done, but never restarts or pauses an agent.'],
+        ['heal', 'Heal', 'Fixes stuck agents. It restarts them, waiting longer after each try, and pauses an agent that does not recover.'],
         ['off', 'Off', 'The watchdog does not run at all.'],
       ];
       const mode = w.mode || 'observe';
@@ -109527,7 +109792,7 @@ function burnAreaChart() {
 
       const observeBanner = mode === 'observe' && !w.paused ? `
         <div style="border:1px solid var(--line);border-left:3px solid var(--accent);padding:8px 10px;margin-bottom:10px;font-size:var(--fs-sm);color:var(--muted)">
-          <strong class="text-default">Observe only — no agent is being restarted or paused.</strong>
+          <strong class="text-default">Watching only. No agent is restarted or paused.</strong>
           Conditions below and <code>watchdog-*-observed</code> entries in the Audit Log show what healing WOULD have done. Review those, then switch to Heal.
         </div>` : '';
 
@@ -109536,30 +109801,30 @@ function burnAreaChart() {
       return `
         <h4 style="margin:18px 0 8px">Agent Watchdog</h4>
         <p style="font-size:var(--fs-sm);color:var(--muted);margin:0 0 10px">
-          Observes each agent's actual terminal rather than its configured state, and can restart agents that are running but dead.
+          The watchdog looks at each agent's terminal to see if it is really working. It can restart an agent that is stuck.
         </p>
         <p class="config-help">YAML keys: <code>governor.watchdog.enabled</code>, <code>governor.watchdog.mode</code>, <code>governor.watchdog.auth_probe</code>, <code>governor.watchdog.probe_interval_s</code>, <code>governor.watchdog.liveness.login_streak</code>, <code>governor.watchdog.liveness.shell_prompt_after</code>, <code>governor.watchdog.liveness.stuck_overlay_after</code>, <code>governor.watchdog.readiness.no_production_for</code>, <code>governor.watchdog.restart.backoff[]</code>, <code>governor.watchdog.restart.crash_loop_after</code>, <code>governor.watchdog.restart.healthy_reset</code>.</p>
         ${pausedBanner}${healBanner}${observeBanner}
         ${renderWatchdogActivityShell()}
         <div class="config-field-row">
           <div class="config-field" data-setting-key="governor.watchdog.mode">
-            <label>Mode ${settingHelpMark('agent-watchdog', 'configuration', 'Mode', `How much authority the watchdog has over your agents. Start in Observe, read the Audit Log, then move to Heal.`)}</label>
+            <label>Mode ${settingHelpMark('agent-watchdog', 'configuration', 'Mode', `What the watchdog may do. Start with Observe and read the Audit Log for a few days. If you agree with what it reports, switch to Heal.`)}</label>
             <select data-change-action="markDirty" data-arg0="health" data-arg1="watchdogMode" data-arg-types="s,s,s">${opts}</select>
             <div id="watchdog-promotion-hint" style="font-size:0.7rem;margin-top:var(--sp-2);min-height:1em"></div>
           </div>
           <div class="config-field" data-setting-key="governor.watchdog.probe_interval_s">
-            <label>Probe interval (sec) ${settingHelpMark('agent-watchdog', 'configuration', 'Probe interval (sec)', `Minimum seconds between watchdog sweeps. Each sweep captures one terminal per agent, so this is the main throttle on its cost.`)}</label>
+            <label>Probe interval (sec) ${settingHelpMark('agent-watchdog', 'configuration', 'Probe interval (sec)', `How many seconds the watchdog waits between two looks at your agents. A lower number notices problems sooner but uses more computing power.`)}</label>
             <input type="number" min="30" max="86400" value="${esc(String(w.probeIntervalS || 300))}" data-change-action="markDirty" data-arg0="health" data-arg1="watchdogProbeIntervalS" data-arg-types="s,s,N">
           </div>
         </div>
         <div style="font-size:0.7rem;color:var(--muted);margin:-4px 0 12px;line-height:1.5">${modeHelp}</div>
         <div class="config-field-row">
           <div class="config-field">
-            <label>Give up after (failed restarts) ${settingHelpMark('agent-watchdog', 'configuration', 'Give up after (failed restarts)', `How many consecutive failed restarts before the watchdog stops trying and pauses the agent for a human. Restarting forever is never the answer.`)}</label>
+            <label>Give up after (failed restarts) ${settingHelpMark('agent-watchdog', 'configuration', 'Give up after (failed restarts)', `After this many failed restarts in a row, the watchdog pauses the agent and waits for you.`)}</label>
             <input type="number" min="1" max="50" value="${esc(String(w.crashLoopAfter || 5))}" data-change-action="markDirty" data-arg0="health" data-arg1="watchdogCrashLoopAfter" data-arg-types="s,s,N">
           </div>
           <div class="config-field">
-            <label>Healthy reset window ${settingHelpMark('agent-watchdog', 'configuration', 'Healthy reset window', `How long an agent must stay continuously healthy before its failure count clears. One good check is not enough — that would let a flapping agent launder its record.`)}</label>
+            <label>Healthy reset window ${settingHelpMark('agent-watchdog', 'configuration', 'Healthy reset window', `How long an agent must work without a problem before its failed restarts are forgotten.`)}</label>
             <input type="text" placeholder="30m" value="${esc(w.healthyReset || '30m')}" data-change-action="markDirty" data-arg0="health" data-arg1="watchdogHealthyReset" data-arg-types="s,s,s">
           </div>
         </div>
@@ -115608,7 +115873,7 @@ function burnAreaChart() {
         <h4 style="margin:18px 0 8px">Escalation Breaker</h4>
         <div class="fs-sm text-muted">Loading…</div>`;
       const enabled = !e.disabled;
-      const tip = 'When an agent hits this many consecutive red attempts, Hive escalates to a human. Disable only in test environments.';
+      const tip = 'When this many tries to fix a change have failed in a row, Hive stops trying and asks a person for help. Turn this off only on a test hive.';
       return `
         <h4 style="margin:18px 0 8px">Escalation Breaker</h4>
         <div class="config-toggle">
@@ -116902,7 +117167,7 @@ function burnAreaChart() {
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       overlay.innerHTML =
         '<div class="gh-auth-modal" style="max-width:560px;text-align:left">' +
-        '<h3 style="margin:var(--sp-0) var(--sp-0) var(--sp-4)">' + (configured ? 'Replace' : 'Set') + ' backup encryption key</h3>' +
+        '<h3 class="hive-dialog-title">' + (configured ? 'Replace' : 'Set') + ' backup encryption key</h3>' +
         '<p style="color:var(--muted);font-size:0.8rem;line-height:1.5;margin:var(--sp-0) var(--sp-0) var(--sp-4)">' +
         'Generate one with <code>openssl rand -hex 32</code> and store it outside this hive. ' +
         'Backups are encrypted with it and the key is not included in the archive, so a lost key means an unrestorable backup.' +
@@ -116915,8 +117180,8 @@ function burnAreaChart() {
         '<input id="backup-key-input" type="password" autocomplete="off" spellcheck="false" placeholder="64 hex characters" ' +
         'style="width:100%;padding:var(--sp-4);border:1px solid var(--border);border-radius:var(--r);background:var(--bg);color:var(--fg);font-family:var(--font-mono)">' +
         '<div id="backup-key-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin:var(--sp-3) var(--sp-0)"></div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:flex-end">' +
-        '<button id="backup-key-cancel" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
+        '<div class="hive-dialog-buttons">' +
+        '<button id="backup-key-cancel" class="hv-btn btn-secondary">Cancel</button>' +
         '<button class="hv-btn btn-primary" id="backup-key-save">Save key</button>' +
         '</div></div>';
       document.body.appendChild(overlay);
@@ -125065,11 +125330,11 @@ function burnAreaChart() {
     function _packAgentNote(name) {
       const packAgents = (window._lastStatus && window._lastStatus.acmmPackAgents) || [];
       if (!packAgents.includes(name)) return '';
-      return `\n\n"${name}" is part of this hive's ACMM pack. The deletion will be recorded, so no restart or ACMM level change will bring it back. Add it again from the Agents tab if you change your mind.`;
+      return `\n\nYour autonomy level (ACMM) normally includes "${name}". It stays deleted after a restart or a level change. To get it back, add it again in the Agents tab.`;
     }
 
     async function deleteAgentFromConfig(name) {
-      if (!(await hiveConfirm(`Delete agent "${name}"?\n\nThis will remove its env file, governor config, and sidebar entry. The tmux session (if running) will NOT be killed.${_packAgentNote(name)}`))) return;
+      if (!(await hiveConfirm({ title: `Delete agent "${name}"?`, message: `Its settings and saved variables are deleted. If it is working now, that session keeps running until it ends.${_packAgentNote(name)}`, confirmLabel: 'Delete agent', danger: true }))) return;
       fetch(`/api/config/governor/agents/${name}`, { method: 'DELETE' })
         .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
         .then(d => {
@@ -125094,7 +125359,7 @@ function burnAreaChart() {
     }
 
     async function removeAgent(name) {
-      if (!(await hiveConfirm(`Remove agent "${name}"? This will delete its configuration.${_packAgentNote(name)}`))) return;
+      if (!(await hiveConfirm({ title: `Delete agent "${name}"?`, message: `Its settings are deleted.${_packAgentNote(name)}`, confirmLabel: 'Delete agent', danger: true }))) return;
       fetch(`/api/config/governor/agents/${name}`, { method: 'DELETE' })
         .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
         .then(d => {
@@ -127201,16 +127466,15 @@ function burnAreaChart() {
       overlay.id = 'copilot-auth-overlay';
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       overlay.innerHTML = '<div class="gh-auth-modal" style="max-width:480px;text-align:center">' +
-        '<h3 class="text-success">Login GitHub Copilot</h3>' +
+        '<h3 class="hive-dialog-title">Login GitHub Copilot</h3>' +
         '<p style="color:var(--muted);font-size:0.85rem;margin:var(--sp-5) var(--sp-0)">Enter this one-time code at github.com/login/device:</p>' +
         '<div id="copilot-user-code" style="font-size:var(--fs-3xl);font-weight:700;letter-spacing:4px;color:var(--green);' +
           'background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:14px;margin:var(--sp-5) var(--sp-0);cursor:pointer" ' +
           'title="Click to copy" data-action="copyCopilotCode">' + userCode + '</div>' +
         '<div id="copilot-auth-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin:var(--sp-4) var(--sp-0)">Waiting for authorization…</div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:center;margin-top:var(--sp-4)">' +
-          '<button data-action="ghOpenUrl" data-arg0="' + esc(verificationUri) + '" ' +
-            'style="background:var(--green);color:var(--bg);border:none;padding:var(--sp-3) var(--sp-6);border-radius:var(--r);font-weight:600;cursor:pointer">Open GitHub</button>' +
-          '<button data-action="cancelCopilotLogin" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
+        '<div class="hive-dialog-buttons">' +
+          '<button data-action="cancelCopilotLogin" class="hv-btn btn-secondary">Cancel</button>' +
+          '<button data-action="ghOpenUrl" data-arg0="' + esc(verificationUri) + '" class="hv-btn btn-primary">Open GitHub</button>' +
         '</div>' +
       '</div>';
       document.body.appendChild(overlay);
@@ -127373,7 +127637,7 @@ function burnAreaChart() {
       overlay.id = 'bob-key-overlay';
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       overlay.innerHTML = '<div class="gh-auth-modal" style="max-width:520px;text-align:left">' +
-        '<h3 style="color:#4589ff;text-align:center">bob API key</h3>' +
+        '<h3 class="hive-dialog-title">bob API key</h3>' +
         '<p style="color:var(--muted);font-size:0.85rem;margin:var(--sp-5) var(--sp-0)">' +
           'bob cannot sign in with a browser inside this hive, so it authenticates with an API key. ' +
           'The key applies to every agent using the bob backend. It is stored in a private file ' +
@@ -127391,16 +127655,16 @@ function burnAreaChart() {
           '<div style="color:var(--text);font-weight:600;margin-bottom:var(--sp-3)">How to get a key</div>' +
           '<ol style="margin:var(--sp-0);padding-left:18px;line-height:1.6">' +
             '<li>Sign in at <a href="' + BOB_PORTAL_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">bob.ibm.com</a> and open your subscription instance.</li>' +
+              'style="color:var(--accent)">bob.ibm.com</a> and open your subscription instance.</li>' +
             '<li>Go to <a href="' + BOB_API_KEY_MANAGE_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">API key management</a> and create a key with <strong>Scope: Inference</strong>.</li>' +
+              'style="color:var(--accent)">API key management</a> and create a key with <strong>Scope: Inference</strong>.</li>' +
             '<li>Copy it immediately — IBM shows the value only once.</li>' +
           '</ol>' +
           '<div class="mt-4">' +
             '<a href="' + BOB_API_KEY_DOCS_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">API key docs</a> · ' +
+              'style="color:var(--accent)">API key docs</a> · ' +
             '<a href="' + BOB_SHELL_SETUP_DOCS_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">bob Shell setup</a>' +
+              'style="color:var(--accent)">bob Shell setup</a>' +
           '</div>' +
         '</div>' +
         /* Optional label. Not a secret — it records WHICH key this is
@@ -127418,13 +127682,11 @@ function burnAreaChart() {
           'style="width:100%;box-sizing:border-box;padding:var(--sp-4);border-radius:var(--r);border:1px solid var(--border);' +
           'background:var(--panel);color:var(--fg);font-family:monospace;margin:var(--sp-4) var(--sp-0)">' +
         '<div id="bob-key-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin:var(--sp-2) var(--sp-0)"></div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:flex-end;margin-top:var(--sp-4)">' +
-          '<button id="bob-key-cancel" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
-          '<button id="bob-key-test" style="background:var(--bg);color:var(--fg);border:1px solid var(--border);' +
-            'padding:var(--sp-3) var(--sp-6);border-radius:var(--r);font-weight:600;cursor:pointer" ' +
+        '<div class="hive-dialog-buttons">' +
+          '<button id="bob-key-cancel" class="hv-btn btn-secondary">Cancel</button>' +
+          '<button id="bob-key-test" class="hv-btn btn-secondary" ' +
             'title="Validate against the bob backend without saving: tests the pasted key if the field is non-empty, else the saved key">Test key</button>' +
-          '<button id="bob-key-save" style="background:#0f62fe;color:#fff;border:none;padding:var(--sp-3) var(--sp-6);' +
-            'border-radius:var(--r);font-weight:600;cursor:pointer">Save key</button>' +
+          '<button id="bob-key-save" class="hv-btn btn-primary">Save key</button>' +
         '</div>' +
       '</div>';
       document.body.appendChild(overlay);
@@ -127571,7 +127833,7 @@ function burnAreaChart() {
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       var countdownSec = CLAUDE_AUTH_TAB_DELAY_MS / 1000;
       overlay.innerHTML = '<div class="gh-auth-modal" style="max-width:560px;text-align:left">' +
-        '<h3 style="color:#d97706;text-align:center">Sign in Claude for all agents</h3>' +
+        '<h3 class="hive-dialog-title">Sign in Claude for all agents</h3>' +
         '<p style="color:var(--muted);font-size:0.85rem;text-align:center;margin:var(--sp-2) var(--sp-0)">This is the fleet-wide sign-in: it replaces the one shared Claude login every claude agent uses, then resumes the agents the login detector paused.</p>' +
         '<div id="claude-countdown" style="text-align:center;color:#d97706;font-weight:600;font-size:0.9rem;margin:var(--sp-4) var(--sp-0)">' +
           'Opening Claude login in ' + countdownSec + 's…</div>' +
@@ -127583,9 +127845,9 @@ function burnAreaChart() {
         '<input id="claude-callback-input" type="text" placeholder="Paste the authorization code here" ' +
           'style="width:100%;padding:10px;border:1px solid #d1d5db;border-radius:var(--r);font-size:0.9rem;margin:var(--sp-5) var(--sp-0);box-sizing:border-box">' +
         '<div id="claude-exchange-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin-bottom:var(--sp-4)"></div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:center">' +
+        '<div class="hive-dialog-buttons">' +
+          '<button data-action="cancelClaudeLogin" class="hv-btn btn-secondary">Cancel</button>' +
           '<button class="hv-btn btn-primary" data-action="submitClaudeCode">Submit</button>' +
-          '<button data-action="cancelClaudeLogin" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
         '</div>' +
       '</div>';
       document.body.appendChild(overlay);
@@ -127710,8 +127972,8 @@ function burnAreaChart() {
         `<label class="linux-widgets-choice"><input type="radio" name="linux-widgets-target" value="${id}"${i === 0 ? ' checked' : ''}> ${linuxWidgetsEsc(LINUX_WIDGET_DESKTOPS[id])}</label>`).join(' ');
       overlay.innerHTML = `<div class="config-modal linux-widgets-modal" role="dialog" aria-modal="true" aria-labelledby="linux-widgets-title-h">
         <header class="feedback-header">
-          <div><h2 id="linux-widgets-title-h" class="modal-h">Linux widgets</h2><p class="feedback-intro">Hive widgets for KDE Plasma 6 and GNOME Shell 45+. Each widget you export gets its own read-only key, so creating or revoking one never disconnects any other widget.</p></div>
-          <button data-ux-tier="intermediate" class="config-close" data-action="closeLinuxWidgetsDialog" aria-label="Close Linux widgets dialog">&times;</button>
+          <div><h2 id="linux-widgets-title-h" class="config-title">Linux widgets</h2><p class="feedback-intro">Hive widgets for KDE Plasma 6 and GNOME Shell 45+. Each widget you export gets its own read-only key, so creating or revoking one never disconnects any other widget.</p></div>
+          <button data-ux-tier="beginner" class="config-close" data-action="closeLinuxWidgetsDialog" aria-label="Close Linux widgets dialog">&times;</button>
         </header>
         <div class="feedback-body modal-scroll">
           <fieldset class="linux-widgets-group"><legend>Desktop</legend>${desktops}</fieldset>

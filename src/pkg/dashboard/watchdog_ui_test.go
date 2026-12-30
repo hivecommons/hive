@@ -95,7 +95,7 @@ func TestWatchdogObserveModeIsVisuallyDistinct(t *testing.T) {
 	// Observe mode: the banner and the per-agent note must both say no action
 	// was taken.
 	for _, snippet := range []string{
-		"Observe only — no agent is being restarted or paused.",
+		"Watching only. No agent is restarted or paused.",
 		"observe mode — reported only, no restart or pause was performed",
 	} {
 		if !strings.Contains(html, snippet) {

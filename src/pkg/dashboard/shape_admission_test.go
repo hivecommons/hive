@@ -54,13 +54,24 @@ import (
 // adjudicator recommendation route and its helpers read Server state (lane
 // config, claim ledger, stage tracker, forge) like the neighbouring
 // clanker_adjudication_*.go handlers, following that pattern rather than a
-// subpackage move. Both counts are measured on the tree after merging v6
-// (which carried #28692's bump) into this branch: both bumps land together
-// here.
+// subpackage move.
+//
+// baselineServerMethods was bumped 3,262 → 3,263 for handleFeedbackPrepare
+// (#28867): the store-nothing half of the feedback report reuses the form's
+// builders and the diagnostics collector in feedback.go, so it follows that
+// file's Server-method pattern rather than a subpackage move.
+//
+// baselineRootGoFiles was bumped 1,039 → 1,040 for conn_timing.go
+// (#28863, refs #28839): the connection-level clock behind the request log's
+// queue_ms/accept_ms is plumbing for the root middleware chains that read it
+// (observeRequests in request_log.go, withServerTiming and the Start() hooks
+// in server.go), holds no Server state and exports nothing to a handler, so
+// it follows request_log.go's root middleware pattern rather than a
+// subpackage move. Both branches' bumps land together here.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3262
-	baselineRootGoFiles   = 1039
+	baselineServerMethods = 3263
+	baselineRootGoFiles   = 1040
 )
 
 // packageShape is what the walker measures for one package directory.
