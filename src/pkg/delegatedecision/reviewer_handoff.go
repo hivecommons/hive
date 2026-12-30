@@ -27,9 +27,10 @@ import "strings"
 // the verdict's own comment promises. The confirmation is also never
 // carried out on an adopted head whose reviewer swarm still requires a
 // person, a call the adopted branch keeps out of the delegate's reach. The
-// caller sets Input.ReviewerHandoff only while the recorded ruling covers
-// the head, so a new head leaves the hand-off void and the ordinary rules
-// apply again.
+// caller sets Input.ReviewerHandoff only while the recorded ruling — or,
+// for the in-pod adjudicator's hand-off, the relayed verdict review —
+// covers the head, so a new head leaves the hand-off void and the ordinary
+// rules apply again.
 
 const (
 	// RuleReviewerHandoff: the adjudicator's hand-off stands on this head
