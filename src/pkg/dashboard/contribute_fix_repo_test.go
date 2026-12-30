@@ -62,7 +62,7 @@ func recordingAppAuth(t *testing.T) (*ghpkg.AppAuth, *[]([]string)) {
 	}
 	keyFile := filepath.Join(t.TempDir(), "app-key.pem")
 	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{
-		Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKC1PrivateKey(key),
+		Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key),
 	}), 0o600); err != nil {
 		t.Fatalf("write key: %v", err)
 	}
