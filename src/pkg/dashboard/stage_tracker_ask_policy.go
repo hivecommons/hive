@@ -253,11 +253,13 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 				// The row said a person was owed; say what the hive is doing.
 				it.Simple.Why, it.Simple.WhyFull = o.Line(), ""
 			}
-		} else if (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait || asked && o.State == askpolicy.StateHeld && !stageTrackerPersonHeld(*it)) && stageTrackerStillParked(*it) && !stageTrackerParkIsHandOff(*it) {
+		} else if (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait || asked && o.State == askpolicy.StateHeld && !stageTrackerPersonHeld(*it)) && stageTrackerStillParked(*it) && !stageTrackerParkIsHandOff(*it) && !stageTrackerAskNotOpen(stageTrackerShownPR(resp.Items, prs, key, *it)) {
 			// The rule says nobody is asked, and the item is still parked on
 			// GitHub: no lane touches it until a person lifts the park. The
 			// row may stop asking only when the park is lifted, so it keeps
 			// its ask and says why it is parked; the count above names it.
+			// Not a row whose question is not open yet: the next stage pass
+			// moves its label (hivecommons/hive#28794).
 			parked := askpolicy.Outcome{State: askpolicy.StateParked}
 			outcomes[i] = &parked
 			it.Simple.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateParked), Line: stageTrackerParkedLine(*it, o)}
@@ -272,12 +274,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			outcomes[i] = &unready
 			it.Simple.Outcome = &StageTrackerOutcome{State: string(unready.State), Line: unready.Line()}
 		}
-		shown := *it
-		if it.Kind == "issue" && it.Simple.PR != 0 && !it.Simple.Own {
-			if j, ok := prs[key(it.Repo, it.Simple.PR)]; ok {
-				shown = resp.Items[j]
-			}
-		}
+		shown := stageTrackerShownPR(resp.Items, prs, key, *it)
 		stageTrackerSayPermission(it.Simple, s.stageTrackerPermissionBlock(shown))
 		s.stageTrackerSayRerun(it.Simple, shown)
 		kind := askpolicy.KindIssue
@@ -517,29 +514,17 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		f.CI = askpolicy.CIUnknown
 	}
 	f.ReviewFinished = review.State == reviewStateApproved || review.State == reviewStateHumanDecision
-	f.ChangesRequested = reviewAskedForChanges(review)
 	f.RequestedChangesChecked = it.RequestedChanges.Settled()
-	if len(it.RequestedChanges) > 0 && !it.RequestedChanges.AllDone() {
-		f.ChangesRequested = true
-	}
-	personRequest := len(it.ChangesRequestedBy) > 0 || (!it.reasonOnOtherHead && strings.TrimSpace(it.Reason) == stagelabels.LaneReasonHumanChangesRequested)
-	if personRequest {
-		f.PersonChangeRequest = true
-		// The review must predate the push. An approval from the swarm
-		// alone says nothing about when a maintainer asked for changes.
-		f.PushedSinceChangeRequest = it.changesRequestedOnOlderCommit && !f.ChangesRequested
-	}
+	stageTrackerSetChangeRequests(it, review, &f)
+	f.NoReviewComing = it.reviewByPerson
 	// Only a finding that blocks the merge asks. An informational notice (a
 	// trusted author, no label) says itself that the merge is not blocked.
 	f.SentinelFlag = stageTrackerSentinelHeld(it)
 	if review.State == reviewStateHumanDecision && !it.reviewAnswered {
-		security := slices.ContainsFunc(review.Perspectives, func(p StageTrackerPerspective) bool {
-			return p.Verdict == reviewVerdictRequiresHuman && strings.EqualFold(strings.TrimSpace(p.Name), reviewPerspectiveSecurity)
-		})
 		// The review's own question, when it recorded one, is for the owner:
 		// the ask is that question, never a note to the author.
 		f.ReviewOwnerQuestion, f.ReviewRiskHigh = strings.TrimSpace(review.askedQuestion), review.askedRiskHigh
-		if security {
+		if stageTrackerSecurityAsks(review) {
 			f.SecurityReviewRequiresPerson = true
 		} else if f.ReviewOwnerQuestion != "" || !f.ChangesRequested {
 			f.ReviewRequiresPerson = true
@@ -770,6 +755,17 @@ func stageTrackerStillParked(it StageTrackerItem) bool {
 		return true
 	}
 	return slices.ContainsFunc(it.Labels, askpolicy.IsParkLabel)
+}
+
+// stageTrackerShownPR is the pull request a row speaks for: the row itself, or
+// the one an issue's row shows.
+func stageTrackerShownPR(items []StageTrackerItem, prs map[string]int, key func(string, int) string, it StageTrackerItem) StageTrackerItem {
+	if it.Kind == "issue" && it.Simple != nil && it.Simple.PR != 0 && !it.Simple.Own {
+		if j, ok := prs[key(it.Repo, it.Simple.PR)]; ok {
+			return items[j]
+		}
+	}
+	return it
 }
 
 // stageTrackerParkIsHandOff reports a park that is only the gate's hand-off to

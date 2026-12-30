@@ -35,9 +35,15 @@ func bonedigger106Reports(workflowFile string) []PerspectiveReport {
 	return []PerspectiveReport{intent, correctness}
 }
 
+// The change another perspective wants is the fixer's and goes first; the ask is
+// a person's once nothing else is owed (hivecommons/hive#28794).
 func TestSelfAuthoredWorkflowAskStaysAPersonsDecision(t *testing.T) {
 	reports := bonedigger106Reports(".github/workflows/pr-validate.yml")
-	got := AggregateReports(reports, AggregateOptions{})
+	both := AggregateReports(reports, AggregateOptions{})
+	if both.Verdict != VerdictChangesRequested || !both.PersonQuestionWaits || !BlocksSelfMerge(both) {
+		t.Fatalf("aggregate = %+v, want the sibling's change first and the ask waiting behind it", both)
+	}
+	got := AggregateReports(reports[:1], AggregateOptions{})
 	if got.Verdict != VerdictRequiresHuman || !got.RequiresHuman || got.FixCycle || got.MergeEligible {
 		t.Fatalf("aggregate = %+v, want a requires_human hold, not the fixer", got)
 	}
@@ -133,7 +139,7 @@ func TestSelfAuthoredOperatorSensitivePathAskStaysAPersonsDecision(t *testing.T)
 	if got := AggregateReports(reports, AggregateOptions{}); got.Verdict != VerdictChangesRequested {
 		t.Fatalf("aggregate = %+v, want an unlisted path to go to the fixer", got)
 	}
-	got := AggregateReports(reports, AggregateOptions{SensitivePaths: []string{"internal/proxy/**"}})
+	got := AggregateReports(reports[:1], AggregateOptions{SensitivePaths: []string{"internal/proxy/**"}})
 	if got.Verdict != VerdictRequiresHuman || !strings.Contains(got.DecisionFinding, "sensitive path internal/proxy/allow.go") {
 		t.Fatalf("aggregate = %+v, want security.sensitive_paths honoured", got)
 	}
@@ -142,7 +148,7 @@ func TestSelfAuthoredOperatorSensitivePathAskStaysAPersonsDecision(t *testing.T)
 // The escalate policy already keeps every question; the new rule adds
 // nothing there, including no finding text in the 085 comment.
 func TestSelfAuthoredWorkflowAskUnderEscalatePolicyUnchanged(t *testing.T) {
-	got := AggregateReports(bonedigger106Reports(".github/workflows/pr-validate.yml"), AggregateOptions{SelfAuthoredDecisionPolicy: "escalate"})
+	got := AggregateReports(bonedigger106Reports(".github/workflows/pr-validate.yml")[:1], AggregateOptions{SelfAuthoredDecisionPolicy: "escalate"})
 	if got.Verdict != VerdictRequiresHuman || !got.DecisionRequested {
 		t.Fatalf("aggregate = %+v, want the escalate hold", got)
 	}

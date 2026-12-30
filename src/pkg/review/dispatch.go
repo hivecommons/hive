@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2606,6 +2607,15 @@ func (p *DispatchPlan) addHuman(pr PullRequest, reason string, now time.Time) {
 // PlacedByVerdict reports whether h is the hold the dispatcher parks for agg's
 // own reject or requires_human verdict, as opposed to a fix-cap or no-fixer hold.
 func (h HumanReviewHold) PlacedByVerdict(agg Aggregate) bool {
+	if h.Reason == humanReason(agg) {
+		return true
+	}
+	if !agg.PersonQuestionWaits {
+		return false
+	}
+	// The hold was placed when the verdict still read requires_human.
+	agg.Reasons = slices.DeleteFunc(slices.Clone(agg.Reasons), func(r string) bool { return r == ChangesFirstReason })
+	agg.Verdict = VerdictRequiresHuman
 	return h.Reason == humanReason(agg)
 }
 

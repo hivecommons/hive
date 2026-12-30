@@ -459,7 +459,7 @@ func stageTrackerCIGateBlocksVerb(it StageTrackerItem, verb string) bool {
 
 // stageTrackerHumanGateReasons derives the reasons a person is owed on the row.
 func stageTrackerHumanGateReasons(it StageTrackerItem) []string {
-	if stageTrackerHumanGateInert(it) {
+	if stageTrackerHumanGateInert(it) || stageTrackerFixOwed(it) {
 		return nil
 	}
 	pr := it.Kind == "pr"

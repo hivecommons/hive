@@ -516,14 +516,19 @@ tests-removed lane rule and a reporter-trust hold are the lane-side
 equivalents and park the PR the same way. The finding is recorded as
 `decision_finding` and the 085 comment and tracker popover print it as
 `the review found: …` next to the reviewer's question, so the operator is
-told WHAT was found. Another perspective's `changes_requested` on the same
-head does not fold that exit into the fix cycle: the aggregate stays
-`requires_human` with the finding, and the change requests wait in the
-review for the person who decides
-([projectbluefin/utah-packages#890](https://github.com/projectbluefin/utah-packages/pull/890)
-went to its author at `stage/072-returned-to-contributor` for a PR-body
-edit while the security review's App-credential question waited on a
-maintainer).
+told WHAT was found.
+
+**Requested changes come first.** When another perspective asked for changes on
+the same head, whoever wrote the PR, the aggregate is `changes_requested`: the
+head goes to its author or the hive's fixer and nobody is asked to decide about
+a commit that is about to be replaced
+([#28794](https://github.com/hivecommons/hive/issues/28794)). The question is
+not lost. The finding stays recorded, `person_question_waits` keeps the
+self-merge hold the question placed until a later review approves, and the new
+head is reviewed by the perspective that asked, so it asks again if the
+question still stands. Two cases keep `requires_human` or `reject`: a head
+whose fix cycle is spent (the hive has no fix left to ask for) and a head a
+perspective rejected.
 
 The rule makes a question advisory, not another perspective's `reject`. A
 contributor PR where one perspective rejects and another asks a

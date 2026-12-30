@@ -13,7 +13,7 @@ that a person is asked.
 
 | kind | when |
 |---|---|
-| `pr-security` | A security flag stands on a pull request: the Sentinel flag (its blocking label; an informational notice on a trusted author's pull request is not one) or the sensitive-path decision gate, as soon as it stands, whatever else the head still needs; or the hive's own security review perspective returning "requires a person" on a head that is otherwise ready, also when another perspective wants changes. The row shows the reviewer's own question, whole, with "High risk" when the reviewer marked it so. Also a pull request whose changed files or reviews the hive could not read at all, so it cannot tell whether the change is security-relevant. |
+| `pr-security` | A security flag stands on a pull request: the Sentinel flag (its blocking label; an informational notice on a trusted author's pull request is not one) or the sensitive-path decision gate, once the review has passed on the current head; or the hive's own security review perspective returning "requires a person" on a head that is otherwise ready. The row shows the reviewer's own question, whole, with "High risk" when the reviewer marked it so. Also a pull request whose changed files or reviews the hive could not read at all, so it cannot tell whether the change is security-relevant. |
 | `pr-untrusted-author` | The author is an outside contributor and the pull request is otherwise ready: its review finished with no change request, CI is green, it merges cleanly, it is signed off. An author without write access is this case, unless a merge lane trusts them (a registry tier the contributor lane accepts): the board asks the lanes' own rule, so a trusted author's pull request that only waits its turn asks nothing. A trust hold on the person behind the work (the reporter-trust hold, a self-authorization hold) is this case too and asks as soon as it stands. Once a person approved the head, it is not asked again. |
 | `issue-triage` | The issue's triage has not been accepted. |
 | `issue-choice` | The hive proposed options or a recommendation and a choice is owed. A decision that policy reserves to a maintainer (a sign-off waiver, branch protection, repository governance) arrives as a proposal with a recommendation, never as a bare "a person must decide". |
@@ -56,9 +56,9 @@ when the question itself names one (hivecommons/hive#27736).
 A pull request asks only when nothing mechanical is left on it, with these
 exceptions, all deliberate:
 
-- **A security flag.** It asks for the owner's sign-off as soon as it stands;
-  until the head is ready the row says what is owed and its buttons follow
-  when CI and review finish.
+- **A security flag where no review is coming.** A flag waits for the review
+  like any other ask. On a hive with no reviewer it asks once the head is
+  otherwise ready. It does not wait for the base branch to stand still.
 - **A trust hold on the person behind the work.** Nothing is worked on until
   the owner admits them.
 
@@ -89,6 +89,32 @@ exceptions, all deliberate:
   reviews after every point is done. It rereads the standing reviews, checks
   the current head and author, and records the reason on GitHub and in the
   audit log. GitHub's merge rules still apply.
+
+### Requested changes come first
+
+A pull request whose current head owes changes asks nobody to decide,
+whatever else stands on it
+([#28794](https://github.com/hivecommons/hive/issues/28794)). The changes are
+owed when a review perspective of the hive, or a person whose review blocks the
+merge, asked for them on the current commit. The rule is one function,
+`askpolicy.Facts.FixOwed`; the row's column, its buttons, its reason, the
+"Your turn" count and the decision endpoint all read it.
+
+- The row reads `PR in progress · fix owed` and says who owes the fix: the
+  author, or the hive's fixer. The usual send-back and takeover clock run.
+- An open security or trust question is not dropped. The next commit is reviewed
+  again, and the question is asked once that review has passed.
+- A person's own "request changes" review is that person's answer to an open
+  question.
+- A new commit clears the request and goes back to review.
+- The self-merge hold of an open question stays in place the whole time.
+
+A blocking review whose commit the forge does not name counts as made on the
+current one, so it stays owed until its reviewer withdraws it or approves.
+
+Rows no worker can move keep saying so: a hold, `needs-human`, a pull request
+the adjudicator has, a worker's report that it cannot do it, and a fix cycle
+that is spent.
 
 ### Parks lifted at their source
 

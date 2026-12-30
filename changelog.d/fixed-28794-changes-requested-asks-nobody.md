@@ -1,0 +1,1 @@
+- A pull request whose review asked for changes no longer shows decision buttons: it moves to "PR in progress", says who owes the fix and leaves "Your turn". An open security or trust question is asked again once a new commit has passed review ([#28794](https://github.com/hivecommons/hive/issues/28794)).

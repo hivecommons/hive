@@ -424,14 +424,19 @@ type Aggregate struct {
 	BlockAt string `json:"block_at,omitempty"`
 	// HiveSuperseding is true when any report marked the PR as the hive's
 	// superseding copy of another PR (PerspectiveReport.HiveSuperseding).
-	HiveSuperseding   bool    `json:"hive_superseding,omitempty"`
-	Verdict           Verdict `json:"verdict"`
-	MergeEligible     bool    `json:"merge_eligible"`
-	FixCycle          bool    `json:"fix_cycle"`
-	RequiresHuman     bool    `json:"requires_human"`
-	CloseRecommended  bool    `json:"close_recommended"`
-	DecisionRequested bool    `json:"decision_requested,omitempty"`
-	DecisionQuestion  string  `json:"decision_question,omitempty"`
+	HiveSuperseding bool    `json:"hive_superseding,omitempty"`
+	Verdict         Verdict `json:"verdict"`
+	MergeEligible   bool    `json:"merge_eligible"`
+	FixCycle        bool    `json:"fix_cycle"`
+	RequiresHuman   bool    `json:"requires_human"`
+	// PersonQuestionWaits: a perspective wanted a person on this head, and
+	// another asked for changes, which come first (changesFirst). Nobody is
+	// asked while the changes are owed, but the pull request stays held from
+	// a self-merge until a later review approves it (BlocksSelfMerge).
+	PersonQuestionWaits bool   `json:"person_question_waits,omitempty"`
+	CloseRecommended    bool   `json:"close_recommended"`
+	DecisionRequested   bool   `json:"decision_requested,omitempty"`
+	DecisionQuestion    string `json:"decision_question,omitempty"`
 	// DecisionFinding names what the review found that makes the decision
 	// question a person's to answer — a duplicate, a finding at or above
 	// the human threshold, a risk-class question (workflow, security, …)
@@ -674,7 +679,7 @@ func aggregateJudgedReports(reports []PerspectiveReport, opts AggregateOptions) 
 		agg.Owed = opts.coverageOf(agg).owed()
 		agg.collectRequestedChanges(reports)
 	}
-	return agg
+	return changesFirst(agg)
 }
 
 // withPRFixAttempts folds FixAttemptsFor for the PR head reports judge into
@@ -943,12 +948,11 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		}
 		if seenVerdicts[VerdictRequiresHuman] && contributorHandsFree(agg, opts) {
 			// A security finding is the contributor rule's one early exit
-			// to a person (hivecommons/hive#15640), and a sibling
-			// perspective's change request does not fold it into the fix
-			// cycle: the decision-marker path above already keeps it.
-			// projectbluefin/utah-packages#890 went back to its author at
-			// 072 for a PR-body edit while the security review's question
-			// about a new App credential waited on a maintainer.
+			// to a person (hivecommons/hive#15640). It is recorded here,
+			// and changesFirst then sends the head back for the change the
+			// sibling perspective wants: the finding keeps the self-merge
+			// hold and is asked about once a new head has passed review
+			// (hivecommons/hive#28794).
 			if finding, backed := securityFindingAcross(effectiveReports, sensitivePaths); backed {
 				agg.DecisionFinding = finding
 				agg.Verdict = VerdictRequiresHuman
@@ -1032,8 +1036,11 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 // after newer aggregation policy would route the same evidence to the fixer
 // lane. Normalizing those entries on read makes gate, stage labels, and fix
 // dispatch consume one verdict without needing a re-review of the head. Known
-// non-Hive authorship and fix-cycle caps stay human-owned holds.
+// non-Hive authorship and fix-cycle caps stay human-owned holds, except that a
+// change request beside the question comes first whoever wrote the pull request
+// (changesFirst).
 func (a Aggregate) Normalize() Aggregate {
+	a = changesFirst(a)
 	if a.Verdict == VerdictChangesRequested && a.FixCycle && !a.DecisionRequested && !aggregateRequiresRiskEscalation(a) {
 		markRequiresHumanPerspectivesAsChangesRequested(&a)
 		return a
