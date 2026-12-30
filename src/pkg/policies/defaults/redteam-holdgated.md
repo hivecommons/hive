@@ -83,7 +83,10 @@ somewhere else. Work these steps in order. `<repo>` is the corpus repository,
 2. **The miss ledger**, `src/pkg/ioscan/testdata/redteam_misses.json`. File the
    fix issue for an `unfiled` entry (one issue per class) before you look for
    anything new. A `filed` entry whose issue is closed while the case is still
-   missed is unfinished: file a new issue and record its number.
+   missed is unfinished: file a new issue. Search first, because an issue may
+   exist that the ledger does not show yet:
+   `gh search issues --repo <repo> --state open --label agent/redteam "<case ID>"`.
+   Record the number in a PR that edits only the ledger.
 3. **Your open fix issues:**
    `gh search issues --repo <repo> --state open --label agent/redteam --json number,title,labels,updatedAt`
 
