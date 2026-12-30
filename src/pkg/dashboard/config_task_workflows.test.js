@@ -100,6 +100,35 @@ test('runs page: display_name labels text and select inputs, escaped, with name 
   assert.ok(html.includes('<label class="config-field">cluster_url<input'), 'falls back to name');
 });
 
+test('runs page: params with a group render under named sections, once each, ungrouped stay flat', () => {
+  const api = load();
+  win._hiveRole = 'owner';
+  api._twf.name = 'connector-migration-validation'; api._twf.runs = [];
+  api._twf.settings = { effective: { trigger_tokens_enabled: false } };
+  api._twf.def = { enabled: true, workflow: { spec: { params: [
+    { name: 'old_image_name', group: 'Install old image', required: true },
+    { name: 'old_namespace', group: 'Install old image', required: true },
+    { name: 'new_image_name', group: 'Install new image', required: true },
+    { name: 'new_namespace', group: 'Install new image', required: true },
+    { name: 'exported_flow_path', group: HOSTILE, required: true },
+    { name: 'test_manifest', group: 'Validate migration', required: true },
+    { name: 'dry_run' },
+  ] } } };
+  const html = api.twfRenderRuns(true);
+  const count = (needle) => html.split(needle).length - 1;
+  // Sections appear in first-appearance order with escaped headings.
+  const stages = [html.indexOf('<h4>Install old image</h4>'), html.indexOf('<h4>Install new image</h4>'), html.indexOf(`<h4>${esc(HOSTILE)}</h4>`), html.indexOf('<h4>Validate migration</h4>')];
+  assert.ok(stages.every(i => i >= 0), 'every section heading renders, escaped');
+  assert.ok(stages.every((v, i) => i === 0 || v > stages[i - 1]), 'sections in declaration order');
+  // A shared param is one input, filed under its own section only.
+  assert.strictEqual(count('data-param="new_namespace"'), 1, 'param entered once');
+  assert.ok(count('data-param="old_namespace"') === 1 && count('data-param="dry_run"') === 1);
+  // Grouped fields sit inside their section block; ungrouped stay flat.
+  assert.ok(html.includes('<div class="twf-run-group"><h4>Install old image</h4><label class="config-field">old_image_name *<input'), 'group wraps its fields');
+  assert.ok(html.includes('<label class="config-field">dry_run<input'), 'ungrouped param stays unsectioned');
+  assert.ok(!html.includes('<img'), 'no raw markup');
+});
+
 test('every knob row carries its workflow.tasks search key', () => {
   const api = load();
   api._twf.settings = { saved: {}, effective: {}, env_overrides: {} };

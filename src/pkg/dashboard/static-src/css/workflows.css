@@ -117,6 +117,11 @@
     .twf-diag-error strong { color: var(--status-error); }
     .twf-diag-warning strong { color: var(--status-warn); }
     .twf-run-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); margin: var(--sp-3) var(--sp-0); }
+    /* One named section of the Run now form (#28752): its params stack
+       under a small heading while unsectioned params stay flex items. */
+    .twf-run-group { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-2); }
+    .twf-run-group h4 { margin: var(--sp-0); color: var(--muted); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.08em; }
+    .twf-run-group .config-field { margin: var(--sp-0); }
     .twf-token-new { border: var(--line-width) solid var(--status-warn); border-radius: var(--r-sm); padding: var(--sp-3); margin: var(--sp-3) var(--sp-0); }
     .twf-token-secret { display: block; overflow-wrap: anywhere; font-family: var(--font-mono); }
     .twf-state { display: inline-block; border-radius: var(--r-pill); padding: var(--sp-0) var(--sp-2); font-size: var(--fs-xs); font-weight: 700; border: var(--line-width) solid var(--border); color: var(--muted); white-space: nowrap; }

@@ -247,17 +247,37 @@
       wfLibRerender();
     }
 
+    // One Run now input for a param, labelled by display_name (or name) and
+    // rendered as a select when the param declares an enum.
+    function twfParamField(p) {
+      const label = esc(p.display_name || p.name) + (p.required ? ' *' : '');
+      if (Array.isArray(p.enum) && p.enum.length) {
+        const opts = p.enum.map(v => `<option value="${esc(v)}"${v === p.default ? ' selected' : ''}>${esc(v)}</option>`).join('');
+        return `<label class="config-field">${label}<select class="twf-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${p.default ? '' : '<option value="">(default)</option>'}${opts}</select></label>`;
+      }
+      return `<label class="config-field">${label}<input type="text" class="twf-param" data-param="${esc(p.name)}" placeholder="${esc(p.default || '')}"${p.pattern ? ` pattern="${esc(p.pattern)}"` : ''} title="${esc(p.description || '')}"></label>`;
+    }
+
+    // The Run now form's params as named sections (#28752): a param with a
+    // group renders under that group's heading, sections in first-appearance
+    // order, and params without a group share one unsectioned block at the
+    // position of the first of them. A param is still one input wherever its
+    // stages use it; {{params.<name>}} keeps substituting the same value.
+    function twfParamSections(params) {
+      const sections = [];
+      const fields = new Map();
+      for (const p of params) {
+        const g = typeof p.group === 'string' && p.group.trim() !== '' ? p.group.trim() : '';
+        if (!fields.has(g)) { fields.set(g, ''); sections.push(g); }
+        fields.set(g, fields.get(g) + twfParamField(p));
+      }
+      return sections.map(g => g === '' ? fields.get(g) : `<div class="twf-run-group"><h4>${esc(g)}</h4>${fields.get(g)}</div>`).join('');
+    }
+
     function twfRenderRuns(owner) {
       const d = _twf.def;
       const params = (d && d.workflow && d.workflow.spec && d.workflow.spec.params) || [];
-      const paramInputs = params.map(p => {
-        const label = esc(p.display_name || p.name) + (p.required ? ' *' : '');
-        if (Array.isArray(p.enum) && p.enum.length) {
-          const opts = p.enum.map(v => `<option value="${esc(v)}"${v === p.default ? ' selected' : ''}>${esc(v)}</option>`).join('');
-          return `<label class="config-field">${label}<select class="twf-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${p.default ? '' : '<option value="">(default)</option>'}${opts}</select></label>`;
-        }
-        return `<label class="config-field">${label}<input type="text" class="twf-param" data-param="${esc(p.name)}" placeholder="${esc(p.default || '')}"${p.pattern ? ` pattern="${esc(p.pattern)}"` : ''} title="${esc(p.description || '')}"></label>`;
-      }).join('');
+      const paramInputs = twfParamSections(params);
       const rows = (_twf.runs || []).map(r => `<tr><td><a href="#" class="wf-key" data-action="twfOpenRun" data-arg0="${esc(r.id)}" data-prevent="1">${esc(r.id)}</a></td><td>${twfState(r.status)}</td><td>${esc(r.trigger && r.trigger.kind || '')}${r.trigger && r.trigger.by ? ' <span class="text-muted">' + esc(r.trigger.by) + '</span>' : ''}</td><td>${esc(formatDashboardDateTime(r.created_at))}</td><td class="wf-num">${esc(twfDuration(r.created_at, r.finished_at))}</td></tr>`).join('');
       return '<div class="config-section" data-section="task-workflow-runs">' +
         `<div class="wf-detail-head"><h3>${esc(_twf.name)}: runs</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfShow" data-arg0="list">← Task workflows</button></div>` +
