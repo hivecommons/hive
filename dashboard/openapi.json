@@ -6720,6 +6720,86 @@
         }
       }
     },
+    "/api/clankers/scale-history": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "How many workers each agent had over the last 24 hours",
+        "description": "The history behind the sparkline on the dashboard's All agents rows. The hive samples the live roster about once a minute into five-minute buckets and keeps the last 24 hours across restarts. Agents that had no worker for the whole span are left out. Never cached (Cache-Control: no-store).",
+        "responses": {
+          "200": {
+            "description": "The scaling history",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "v": {
+                      "type": "integer",
+                      "description": "Shape version."
+                    },
+                    "start": {
+                      "type": "integer",
+                      "description": "Start of the first bucket, in Unix seconds."
+                    },
+                    "step_s": {
+                      "type": "integer",
+                      "description": "Width of a bucket in seconds."
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string",
+                            "description": "The agent; empty for sessions that declared no role."
+                          },
+                          "login": {
+                            "type": "string"
+                          },
+                          "n": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            },
+                            "description": "Workers per bucket, oldest first; the last bucket is still open. -1 means nothing was recorded."
+                          },
+                          "busy": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            },
+                            "description": "How many of them were neither idle nor connecting; -1 means nothing was recorded."
+                          },
+                          "change": {
+                            "type": "object",
+                            "description": "The newest change of the count within the span, if any.",
+                            "properties": {
+                              "at": {
+                                "type": "integer",
+                                "description": "Unix seconds."
+                              },
+                              "from": {
+                                "type": "integer"
+                              },
+                              "to": {
+                                "type": "integer"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/clankers/roster": {
       "get": {
         "tags": [

@@ -1,0 +1,172 @@
+    // agent scale helpers begin
+    // ── How an agent's scale moved over the last 24 hours ──────────────────
+    // A small step chart on each ClankeR row of "All agents", between the
+    // contributor id and the "×N" count: the line is how many workers the
+    // agent had, the shade under it how many were busy.
+    //
+    // The row's markup carries only an empty box of fixed width, the same
+    // string on every render, so a new history never makes the menu rebuild
+    // a row. agentScalePaint fills the boxes that are on the page, and
+    // touches one only when its own chart changed.
+    //
+    // The history is GET /api/clankers/scale-history (pkg/dashboard/
+    // agentscale): five-minute buckets, -1 where the hive recorded nothing.
+    // The last bucket always shows the roster's live count, so the line ends
+    // at the number printed beside it.
+    const AGENT_SCALE_URL = '/api/clankers/scale-history';
+    const AGENT_SCALE_POLL_MS = 60000;
+    const AGENT_SCALE_WIDTH = 72;
+    const AGENT_SCALE_HEIGHT = 14;
+    const AGENT_SCALE_HTTP_NOT_FOUND = 404;
+    // The chart's box has its width before there is anything to draw, and gives
+    // way first when the menu is narrow: it shrinks, and below the chart's own
+    // least width the chart wraps out of the clipped box (the one-pixel
+    // ::before is the line it wraps from). Only then does the name wrap.
+    // The rules travel with the script because the served page is at its size
+    // cap (#23619).
+    const AGENT_SCALE_STYLE_ID = 'oc-scale-style';
+    const AGENT_SCALE_CSS = [
+      '.oc-nav-headline { display: flex; align-items: center; gap: var(--sp-1); flex: 1; min-width: 0; }',
+      '.oc-nav-headline > .oc-nav-text { flex: 1 1 auto; }',
+      '.oc-scale-spark { --chart-1: var(--status-ok); --chart-fill-opacity: 0.45; --chart-stroke-w: 1;' +
+        ' display: flex; flex-wrap: wrap; flex: 0 9999 ' + AGENT_SCALE_WIDTH + 'px; min-width: 0;' +
+        ' height: ' + AGENT_SCALE_HEIGHT + 'px; overflow: hidden; }',
+      ".oc-scale-spark::before { content: ''; flex: 0 0 1px; height: 100%; }",
+      '.oc-scale-spark > * { flex: 1 0 28px; }',
+      '.oc-scale-spark .hc-line { stroke: currentColor; stroke-linecap: butt; }',
+    ].join('\n');
+    const AGENT_SCALE_IDLE_WORDS = ['idle', 'connecting'];
+    // byKey is null until the first answer; live is what the menu last drew.
+    const _agentScale = { byKey: null, start: 0, stepSec: 0, live: {}, inFlight: false, unsupported: false };
+
+    // One key per agent and person. A task-driven session has no role; the
+    // row's word for it is not one.
+    function agentScaleKey(a) {
+      return (a && a.taskDriven ? '' : String((a && a.role) || '')) + ':' + String((a && a.login) || '').toLowerCase();
+    }
+
+    function agentScaleHostHTML(a) {
+      return '<span class="oc-scale-spark" data-agent-scale="' + esc(agentScaleKey(a)) + '"></span>';
+    }
+
+    // The live rows as { key: { name, n, busy } }.
+    function agentScaleLive(rows) {
+      const live = {};
+      (Array.isArray(rows) ? rows : []).forEach(function(a) {
+        const key = agentScaleKey(a);
+        const at = live[key] || (live[key] = { name: String((a && a.role) || ''), n: 0, busy: 0 });
+        at.n++;
+        if (AGENT_SCALE_IDLE_WORDS.indexOf(_clankerRowStateWord(a)) === -1) at.busy++;
+      });
+      return live;
+    }
+
+    // The recorded series with the live count as its last bucket, or null
+    // when nothing was ever recorded for the agent.
+    function agentScaleSeries(entry, live) {
+      const reading = function(v) { return typeof v === 'number' && v >= 0 ? v : null; };
+      const n = (entry && Array.isArray(entry.n) ? entry.n : []).map(reading);
+      if (!n.some(function(v) { return v !== null; })) return null;
+      const busy = (Array.isArray(entry.busy) ? entry.busy : []).map(reading);
+      const last = n.length - 1;
+      let change = entry.change || null;
+      if (live) {
+        // The menu knows of a change up to a minute before the history does.
+        // After a gap (a restart) the live count proves no change.
+        if (n[last] !== null && n[last] !== live.n) change = { at: 0, from: n[last], to: live.n };
+        n[last] = live.n;
+        if (busy.length) busy[last] = live.busy;
+      }
+      return { n: n, busy: busy, change: change };
+    }
+
+    // A clock time, with its date when that is not today.
+    function agentScaleTime(sec, nowMs) {
+      const at = new Date(sec * 1000);
+      const day = function(d) { return formatDashboardDateTime(d, { month: 'numeric', day: 'numeric' }); };
+      const time = formatDashboardDateTime(at, { hour: '2-digit', minute: '2-digit', hour12: false });
+      return day(at) === day(new Date(nowMs)) ? time : day(at) + ' ' + time;
+    }
+
+    // "scanner replicas over 24h: now 30 (16 busy), min 20, max 30, last
+    // change 10:48 26 to 30". A history younger than a day says since when.
+    function agentScaleText(name, series, live, state, nowMs) {
+      const lead = name + ' replicas over 24h: ';
+      const now = live ? 'now ' + live.n + ' (' + live.busy + ' busy)' : '';
+      if (!series) return lead + (now ? now + ', ' : '') + (state.byKey ? 'no history yet' : 'history not loaded');
+      const known = series.n.filter(function(v) { return v !== null; });
+      const first = series.n.findIndex(function(v) { return v !== null; });
+      const c = series.change;
+      return lead + (now || 'now ' + known[known.length - 1]) +
+        ', min ' + Math.min.apply(null, known) + ', max ' + Math.max.apply(null, known) +
+        (c ? ', last change ' + (c.at ? agentScaleTime(c.at, nowMs) : 'just now') + ' ' + c.from + ' to ' + c.to : ', no change') +
+        (first > 0 ? ', recorded since ' + agentScaleTime(state.start + first * state.stepSec, nowMs) : '');
+    }
+
+    // Fills every box under tree. An agent without a history keeps its empty
+    // box, so the count and the badge stay where they are.
+    function agentScalePaint(tree, state, nowMs) {
+      if (!tree || typeof tree.querySelectorAll !== 'function') return;
+      tree.querySelectorAll('[data-agent-scale]').forEach(function(box) {
+        const key = box.getAttribute('data-agent-scale');
+        const live = state.live[key];
+        const series = agentScaleSeries(state.byKey && state.byKey[key], live);
+        const text = agentScaleText((live && live.name) || key.split(':')[0], series, live, state, nowMs);
+        const html = series && typeof window.hiveChart === 'function'
+          ? window.hiveChart('step', { values: series.n, busy: series.busy }, { buckets: true, width: AGENT_SCALE_WIDTH, height: AGENT_SCALE_HEIGHT, ariaLabel: text })
+          : '';
+        if (box._ocScaleHTML !== html) { box.innerHTML = html; box._ocScaleHTML = html; }
+        if (box.getAttribute('title') !== text) {
+          box.setAttribute('title', text);
+          box.setAttribute('role', 'img');
+          box.setAttribute('aria-label', text);
+        }
+      });
+    }
+
+    function agentScaleStyle() {
+      if (!document.head || document.getElementById(AGENT_SCALE_STYLE_ID)) return;
+      const el = document.createElement('style');
+      el.id = AGENT_SCALE_STYLE_ID;
+      el.textContent = AGENT_SCALE_CSS;
+      document.head.appendChild(el);
+    }
+
+    // Called by the menu after each render, with every live row.
+    function agentScaleRender(tree, rows) {
+      agentScaleStyle();
+      _agentScale.live = agentScaleLive(rows);
+      agentScalePaint(tree, _agentScale, Date.now());
+    }
+
+    // Reads the history and repaints the charts alone. A failed read keeps
+    // the charts that are drawn; a hub without the route is not asked again.
+    async function agentScalePoll() {
+      const state = _agentScale;
+      if (state.unsupported || state.inFlight) return;
+      state.inFlight = true;
+      try {
+        const resp = await fetch(AGENT_SCALE_URL, { cache: 'no-store' });
+        if (resp.status === AGENT_SCALE_HTTP_NOT_FOUND) state.unsupported = true;
+        if (!resp.ok) return;
+        const body = await resp.json();
+        const byKey = {};
+        (Array.isArray(body && body.agents) ? body.agents : []).forEach(function(a) { byKey[agentScaleKey(a)] = a; });
+        state.byKey = byKey;
+        state.start = Number(body && body.start) || 0;
+        state.stepSec = Number(body && body.step_s) || 0;
+        agentScalePaint(document.getElementById('oc-agent-tree'), state, Date.now());
+      } catch (_) {
+        // The next poll asks again.
+      } finally {
+        state.inFlight = false;
+      }
+    }
+
+    function agentScaleStart() {
+      const visible = function() { return document.visibilityState !== 'hidden'; };
+      agentScalePoll();
+      dashboardSetInterval('agent-scale-poll', function() { if (visible()) agentScalePoll(); }, AGENT_SCALE_POLL_MS);
+    }
+    // agent scale helpers end
+

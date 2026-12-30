@@ -20,6 +20,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/dashboard/agentscale"
 )
 
 // ClankerTaskDrivenRole is the name RoleBreakdown counts role-less
@@ -138,11 +140,28 @@ func (s *Server) clankerTaskRosterAgents(now time.Time) []FrontendClankerAgent {
 // clankerRosterBoth is the live roster in one read of the hub: the role rows
 // exactly as clankerRosterAgents serves them, and the task-driven rows
 // exactly as clankerTaskRosterAgents serves them, both taken from the same
-// pass over the connections under one acquisition of the hub lock.
+// pass over the connections under one acquisition of the hub lock. Every read
+// offers the rows to the scale history, which keeps about one a minute; the
+// agent-status tick reads them with nobody watching.
 func (s *Server) clankerRosterBoth(now time.Time) (agents, taskAgents []FrontendClankerAgent) {
 	if s == nil {
 		return nil, nil
 	}
 	agents, taskAgents = s.contributeHub.ClankerAgentsAndTasks(now)
-	return s.clankerReconciledRows(agents, now), taskAgents
+	agents = s.clankerReconciledRows(agents, now)
+	s.flow.agentScale.Observe(now, agentScaleRows(agents, taskAgents))
+	return agents, taskAgents
+}
+
+// agentScaleRows is the live roster as the scale history samples it. A worker
+// is busy unless it is idle or still connecting.
+func agentScaleRows(lists ...[]FrontendClankerAgent) []agentscale.Row {
+	var rows []agentscale.Row
+	for _, list := range lists {
+		for _, a := range list {
+			busy := a.State != "" && a.State != clankerStateIdle && a.State != clankerStateConnecting
+			rows = append(rows, agentscale.Row{Role: a.Role, Login: a.Login, Busy: busy})
+		}
+	}
+	return rows
 }
