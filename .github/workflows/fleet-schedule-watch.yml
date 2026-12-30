@@ -1,0 +1,91 @@
+name: Fleet scheduled-run watch
+
+# Reports FAILING SCHEDULED runs of workflows in fleet repositories, as
+# tracking issues in THIS repository (#28561). hivecommons/vexa's weekly
+# image-cve-scan is the only run that scans the images vexa ships (built
+# images are deliberately not scanned on pull requests, see that workflow's
+# header), the repository has issues disabled (the API returns 410 on
+# create), and nothing else read the run's conclusion — so it failed four
+# Mondays in a row before anyone noticed.
+#
+# .github/scripts/fleet-schedule-watch.py does the work, daily:
+#   - a latest scheduled run that concluded "failure" opens ONE tracking
+#     issue per watched (repository, workflow), labelled
+#     fleet-schedule-watch, created on the first failure and edited in place
+#     afterwards; a COMMENT is added only when the failing run id changes, so
+#     an unchanged failure notifies once, not once per day;
+#   - a latest scheduled run that concluded "success" comments on and closes
+#     the open tracking issue; cancelled, startup-failure and in-flight runs
+#     change nothing (infrastructure is not a green scan);
+#   - the report lists the recent scheduled runs and the latest run's failed
+#     jobs with links to their logs, so triage is one click away.
+#
+# Why a watch HERE rather than a report step in the watched workflow (the
+# variant #28561 proposed first): that step would need a cross-repo token and
+# a maintainer-chosen destination, because the watched repository cannot host
+# the issue. Pulling public Actions data from this repository needs neither:
+# the workflow's own GITHUB_TOKEN files the issue where people already look,
+# and the watched repository is never written to. Adding a watch is one Watch
+# entry in the script.
+#
+# Modelled on static-model-freshness.yml: hermetic tests on every PR touching
+# the machinery, the reporting job off pull requests, no secret beyond the
+# default token, and job-scoped (never workflow-wide) issues: write.
+
+on:
+  schedule:
+    # Daily at 08:33 UTC. vexa's scan runs Mondays 06:43, so a Monday failure
+    # is reported the same morning; a daily cadence also survives a starved
+    # schedule delivery (see quality-report.yml) and re-checks the recovery
+    # closing every day of the week. :33 is unused by any other workflow.
+    - cron: '33 8 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print the actions the watch would take; open, comment on and close nothing'
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - '.github/workflows/fleet-schedule-watch.yml'
+      - '.github/scripts/fleet-schedule-watch.py'
+      - '.github/scripts/test-fleet-schedule-watch.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fleet-schedule-watch-${{ github.event_name == 'pull_request' && github.pull_request.number || 'watch' }}
+  cancel-in-progress: false
+
+jobs:
+  selftest:
+    name: hermetic watch tests
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',fleet-schedule-watch,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Hermetic tests (no network)
+        run: python3 .github/scripts/test-fleet-schedule-watch.py
+
+  watch:
+    name: watch fleet scheduled runs
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',fleet-schedule-watch,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Watch and report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Interpolated through env, never the shell line (zizmor).
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+        run: python3 -I .github/scripts/fleet-schedule-watch.py
