@@ -105,12 +105,19 @@ type flowMovingSample struct {
 	Moving int       `json:"moving"`
 	Open   *int      `json:"open,omitempty"`
 	Person *int      `json:"person,omitempty"`
+	// In and Out are how many items came into and left the open set since the
+	// sample before (flow_queue.go); nil when that is not known. Stages is how
+	// many rows stood at each stage.
+	In     *int           `json:"in,omitempty"`
+	Out    *int           `json:"out,omitempty"`
+	Stages map[string]int `json:"stages,omitempty"`
 }
 
 type flowHistoryFile struct {
 	Version int                `json:"version"`
 	Issues  []flowOpenedIssue  `json:"issues"`
 	Moving  []flowMovingSample `json:"moving"`
+	Queue   *flowOpenSet       `json:"queue,omitempty"`
 }
 
 // flowHistory is the persistent record; use newFlowHistory.
@@ -120,6 +127,7 @@ type flowHistory struct {
 	issues []flowOpenedIssue // oldest first
 	seen   map[string]bool
 	moving []flowMovingSample // oldest first
+	queue  *flowOpenSet       // nil until a complete board was read
 }
 
 // newFlowHistory loads the history at path ("" keeps it in memory only).
@@ -143,7 +151,7 @@ func newFlowHistory(path string) *flowHistory {
 	for _, e := range f.Issues {
 		h.addLocked(e)
 	}
-	h.moving = f.Moving
+	h.moving, h.queue = f.Moving, f.Queue
 	h.sortLocked()
 	return h
 }
@@ -248,6 +256,10 @@ func (h *flowHistory) Sample(sample flowMovingSample, now time.Time) bool {
 		return false
 	}
 	sample.At = now.UTC()
+	if sample.Stages != nil {
+		// Only a complete board says what came and went.
+		sample.In, sample.Out = h.queue.take()
+	}
 	h.moving = append(h.moving, sample)
 	h.settleLocked(now)
 	return true
@@ -271,7 +283,7 @@ func (h *flowHistory) settleLocked(now time.Time) {
 	if h.path == "" {
 		return
 	}
-	data, err := json.Marshal(flowHistoryFile{Version: flowHistoryVersion, Issues: h.issues, Moving: h.moving})
+	data, err := json.Marshal(flowHistoryFile{Version: flowHistoryVersion, Issues: h.issues, Moving: h.moving, Queue: h.queue})
 	if err == nil {
 		err = writeFileAtomicUnique(h.path, data)
 	}
@@ -392,7 +404,12 @@ func (s *Server) stageTrackerFlow(resp *StageTrackerResponse, status *StatusPayl
 	h.NoteProducerTurns(s.roleTurns().list(), now)
 	if resp.Health != nil && resp.freshness.restoredAt.IsZero() {
 		open, person := resp.OpenIssues+resp.OpenPRs, resp.Health.WaitingForYou
-		h.Sample(flowMovingSample{Moving: resp.Health.Moving, Open: &open, Person: &person}, now)
+		sample := flowMovingSample{Moving: resp.Health.Moving, Open: &open, Person: &person}
+		if resp.OpenCountsStaleReason == "" {
+			h.NoteOpen(flowOpenKeys(resp.Items), now)
+			sample.Stages = flowStageCounts(resp.Items)
+		}
+		h.Sample(sample, now)
 	}
 	out := &StageTrackerFlow{WindowMinutes: int(window / time.Minute), SustainedHours: sustained,
 		Merged: len(s.mergedLedger().Since(now.Add(-window), now))}

@@ -7,6 +7,7 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 ## What you see
 
 - **Three numbers**, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Working** (open issues and changes) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
+- Under **Working**, whether the queue grew: "▲ up 12 in the last hour". Its line has two sides: what came in (solid) and what left (dashed), per hour. The space between is orange while the queue grows and blue while it shrinks.
 - **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review."
 - **One switch**: **Off** says how things are and suggests nothing. **Advise** also suggests what to change.
 - **Details**, closed until you open it.
@@ -34,6 +35,16 @@ The hive does not know that on every forge. Where it does not, the sentence neve
 While changes are ready but not merging and that is the largest hold, the panel does not advise running the producers more often: more work behind a merge path that does not take its turn is not what the flow needs.
 
 ## Details
+
+**Where the open work stands, by hour** stacks the activity monitor's rows by stage for the last 24 hours.
+A band that gets thicker is where work piles up.
+Point at it, or use the arrow keys, to read the stage and count. **Show as a table** has the same numbers.
+
+The hive reads the board every 15 minutes at most and keeps it for 48 hours, also across a restart (`flow-history.json`).
+An item came in when it was not on the board before, and left when it is gone, so the two sides add up to the change in the open count.
+An item that comes and goes between two readings is not counted.
+An hour nobody recorded stays empty, and until there are two hours in a row it says "Not enough history yet". Nothing is filled in afterwards.
+
 
 Details has what the numbers are made of, the stage that limits the flow, the full advice with how often each producer would run, and the targets.
 
