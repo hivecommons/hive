@@ -81,6 +81,7 @@ The rules are one function, `AdviseFlow` in `src/pkg/autobalance/flow.go`. The f
 | Changes in the primary repository fail only on checks that are red on the base branch too | Wait, and fix the base branch first |
 | A cadence changed in the last hour, by anyone | Wait: the effect takes that long to show |
 | Over the open or waiting target, but lower than an hour ago | Nothing: it is coming down |
+| Over a target, and the producers opened nothing in the last hour | Nothing: slowing them would not help |
 | Over a target, and people opened more of the new issues than the producers did | Nothing: slowing the producers would not help much |
 | Over a target otherwise | Every producer one step less often |
 | Under 45% of the open target, not rising, at most 5 issues ready, checks, review and merge queue together holding no more than an hour of the merge target, the waiting target not reached, and merges below their target | Every producer one step more often |

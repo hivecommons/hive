@@ -88,6 +88,11 @@ type FlowReadings struct {
 	Stages         FlowStages
 	LastChange     time.Time // the last cadence change by anyone
 	Cadences       []FlowCadence
+	// NoSingleMode is true when the governor resolves its mode per repository,
+	// or the mode in force is not one hive.yaml names: there is then no one
+	// mode to move, and Cadences is empty for that reason, not because every
+	// producer is paused, on a schedule or at the end of the ladder.
+	NoSingleMode bool
 }
 
 // Flow advice states.
@@ -150,7 +155,7 @@ func AdviseFlow(r FlowReadings, t FlowTargets) FlowAdvice {
 		}
 		changes := flowStep(r.Cadences, true, why)
 		if len(changes) == 0 {
-			return say(FlowSteady, why+" No producer can run less often: each one is paused, on a schedule or at its slowest.")
+			return say(FlowSteady, why+" "+flowNoneMovable(r, "less", "slowest"))
 		}
 		a := say(FlowSlower, why+" Run the producers one step less often.")
 		a.Changes = changes
@@ -159,7 +164,7 @@ func AdviseFlow(r FlowReadings, t FlowTargets) FlowAdvice {
 	if why := flowTooLittle(r, t); why != "" {
 		changes := flowStep(r.Cadences, false, why)
 		if len(changes) == 0 {
-			return say(FlowSteady, why+" No producer can run more often: each one is paused, on a schedule or at its fastest.")
+			return say(FlowSteady, why+" "+flowNoneMovable(r, "more", "fastest"))
 		}
 		a := say(FlowFaster, why+" Run the producers one step more often.")
 		a.Changes = changes
@@ -266,6 +271,16 @@ func flowStep(cadences []FlowCadence, slower bool, why string) []Change {
 		out = append(out, Change{Agent: c.Agent, Mode: c.Mode, From: c.Cadence, To: flowCadence(to), Reason: why})
 	}
 	return out
+}
+
+// flowNoneMovable says why no producer can be moved one step: with no single
+// governor mode in force there is no one mode to move, else every producer is
+// paused, on a schedule or at the end of the ladder.
+func flowNoneMovable(r FlowReadings, direction, end string) string {
+	if r.NoSingleMode {
+		return "There is no single governor mode in force, so no producer can be named to run " + direction + " often."
+	}
+	return "No producer can run " + direction + " often: each one is paused, on a schedule or at its " + end + "."
 }
 
 // flowRung is the next rung from every in the asked direction. ok is false at
