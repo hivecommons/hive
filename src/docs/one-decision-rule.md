@@ -123,7 +123,8 @@ Where the rule says nobody is asked and GitHub still parks the item (it wears
 a park label or stands at a decision stage), no lane will move it, so the row does not pretend
 the hive is: it keeps its ask, its outcome reads `parked`, and the hover says
 "Still parked on GitHub (<reason>). Once the park is lifted: <the next step>".
-Such rows are counted in "Waiting for you" as "still parked N" and under the
+Such a row counts under "Your turn" when it has a question to answer, and under
+"Waiting on something else" when it has none. Both are counted under the
 consistency rule `ask-outside-the-rule`. A reason the rule does not know lands
 here, so an unknown reason fails towards asking.
 
@@ -292,11 +293,25 @@ and audited (`one_rule_park_label_dropped`).
 
 At the top of the activity monitor:
 
-`Moving 71 · Waiting for you 4 (security 1, outside contributor 1, triage 1, choice 1) · Waiting on something else 9 · Stuck 2 · Checking 3`
+`Moving 74 · Your turn 4 · Waiting on something else 11 · Stuck 2`
 
-Each count filters the table. The hive counts a row it is still verifying
-under **Checking** and leaves it out of the outcome counts. **Checking** appears
-only when its count is positive. Only a non-zero "Stuck" is coloured.
+Each count filters the table, and every row is in one count
+([#28903](https://github.com/hivecommons/hive/issues/28903)):
+
+- **Moving**: the hive is taking a step, or the row is in a queue that ends by
+  itself. A row whose facts the hive is checking again counts here; the row
+  itself says "checking", and the hover says how many there are.
+- **Your turn**: the decisions that wait for you. The number is the length of
+  the one list behind the "Your turn" button, the menu badge and the Flow card,
+  and pressing it is pressing that button. The hover splits it by kind. Two
+  issues that share one pull request's question are one decision.
+- **Waiting on something else**: a blocker, an outside event, a step only you
+  can take outside the hive, or an item still parked on GitHub that asks
+  nothing. None of these rows has a question to answer. The hover names the last
+  two.
+- **Stuck**: the hive ran out of steps.
+
+A row on hold is in no count. Only a non-zero "Stuck" is coloured.
 
 ## What a row says
 
