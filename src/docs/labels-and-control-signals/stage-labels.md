@@ -1458,8 +1458,12 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    does not: the hold, and any approval of it, follow the PR onto that
    head. A direction lifts the hold: a maintainer's new GitHub
    change-request review on the head (one that was not already standing
-   when the hive held it; on a PR the hive did not open, Give direction and
-   `/hive decision <text>` point there), or any other decision recorded on
+   when the hive held it; on a PR the hive did not open and cannot send
+   back, Give direction and `/hive decision <text>` point there — a
+   clanker's PR, stamped `author/clanker` or unstamped and opened by a
+   login that runs a registered relay whose contributor profile has proved
+   it owns that login, records the direction instead and sends it back to
+   the author's own hive, [#28341](https://github.com/hivecommons/hive/issues/28341)), or any other decision recorded on
    the head after the hold that is not an approval. The adoption clock is
    not restarted, so if the author's hive is still offline the hive adopts
    the PR on its next pass. An approval made after the hold by a trusted

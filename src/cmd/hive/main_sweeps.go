@@ -2368,6 +2368,9 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg,
 	if result == nil {
 		return
 	}
+	for _, held := range result.Held {
+		dashSrv.RecordHeldByCommand(held.Repo, held.Number, held.Actor, held.Decision)
+	}
 	if len(result.Unparked) > 0 || len(result.Closed) > 0 || result.Replies > 0 || len(result.LabelApproved) > 0 || len(result.PRDecisions) > 0 {
 		logger.Info("issue un-park sweep complete",
 			"seen", result.Seen, "unparked", len(result.Unparked), "closed", len(result.Closed), "label_approved", len(result.LabelApproved), "pr_decisions", len(result.PRDecisions), "replies", result.Replies, "skipped", result.Skipped)

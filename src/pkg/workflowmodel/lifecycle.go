@@ -30,8 +30,7 @@ const (
 	SourceBuiltIn        MetaSource = "built-in"
 )
 
-// Provenance tiers. Ratings and adoption never change a tier; only a
-// human review does.
+// Provenance tiers. Only a human review changes a tier.
 type Provenance string
 
 // Provenance values.
