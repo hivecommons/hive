@@ -5,6 +5,7 @@
        subtle 2px amber focus ring. Grouped selectors — no renames. */
     .config-field input[type="text"], .config-field input[type="number"], .config-field input[type="password"], .config-field select,
     .config-field textarea,
+    .hive-dialog-input, .field-input,
     .nous-config-section textarea, .nous-config-section input[type="text"], .nous-config-section input[type="number"],
     .config-list-add input,
     .rv-perspective-focus, #rv-new-perspective,
@@ -20,6 +21,7 @@
     }
     .config-field input[type="text"]:focus, .config-field input[type="number"]:focus, .config-field input[type="password"]:focus, .config-field select:focus,
     .config-field textarea:focus,
+    .hive-dialog-input:focus, .field-input:focus,
     .nous-config-section textarea:focus, .nous-config-section input[type="text"]:focus, .nous-config-section input[type="number"]:focus,
     .config-list-add input:focus,
     .rv-perspective-focus:focus, #rv-new-perspective:focus,
@@ -87,31 +89,36 @@
     .advisor-rec-text { margin-top: var(--sp-1); white-space: pre-wrap; }
     .advisor-set-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); margin-top: var(--sp-4); }
     .advisor-set-wide { grid-column: 1 / -1; }
-    .advisor-set-label { display: block; font-size: var(--fs-xs); color: var(--muted); margin-bottom: var(--sp-1); }
+    /* .advisor-set-label — field-label recipe (components.css, "dialogs"). */
     .advisor-set-input { width: 100%; box-sizing: border-box; }
     .advisor-set-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-4); }
     .advisor-set-h { font-weight: 600; margin-top: var(--sp-6); }
-    .advisor-set-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); margin-top: var(--sp-3); }
-    .advisor-set-table th, .advisor-set-table td { text-align: left; vertical-align: top; padding: var(--sp-1) var(--sp-4) var(--sp-1) var(--sp-0); }
-    .advisor-set-table th { color: var(--muted); font-weight: 600; }
+    /* .advisor-set-table — dialog-table recipe (components.css, "dialogs");
+       rows keep their flush start edge. */
+    .advisor-set-table { margin-top: var(--sp-3); }
+    .advisor-set-table th, .advisor-set-table td { text-align: left; padding-left: var(--sp-0); }
     .advisor-src { font-size: var(--fs-xs); color: var(--muted); }
     .advisor-src-agent { color: var(--accent); }
     .advisor-spend-chip { border-style: dashed; }
-    .muted-note { font-size: 0.78rem; color: var(--muted); }
-    .muted-xs { font-size: 0.72rem; color: var(--muted); }
+    /* Sizes from the type tokens; inside dialogs the shared help-text
+       recipe (components.css) sets --fs-sm. */
+    .muted-note { font-size: var(--fs-sm); color: var(--muted); }
+    .muted-xs { font-size: var(--fs-xs); color: var(--muted); }
     .title-sm { font-size: var(--fs-md); font-weight: 600; color: var(--fg); }
     .modal-h { font-size: var(--fs-md); margin: var(--sp-0) var(--sp-0) var(--sp-4) var(--sp-0); color: var(--accent); }
     .summary-label { cursor: pointer; font-size: 0.78rem; font-weight: 600; color: var(--fg); }
     .card-inset { background: var(--surface-3); padding: var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-lg); }
     .empty-dashed { text-align: center; padding: var(--sp-5); color: var(--muted); font-size: var(--fs-sm); border: 1px dashed var(--border); border-radius: var(--r); }
-    .field-input { padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); color: var(--fg); font-size: 0.78rem; }
+    /* .field-input — input recipe (input system above). */
     .field-input-block { width: 100%; margin-top: var(--sp-2); }
     .code-chip { background: var(--surface); padding: 1px 4px; border-radius: 3px; }
-    .tag-chip { font-size: var(--fs-xs); color: var(--muted); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 1px 6px; }
+    /* .tag-chip shape — badge recipe (components.css). */
+    .tag-chip { color: var(--muted); background: var(--surface); border: 1px solid var(--border); }
     /* filled-blue / surface button tints (sit after the button-system ghost
        recipe so they win ties on .nous-btn etc.) */
     /* ACMM dialog/card utilities */
-    .dialog-note { font-size: var(--fs-base); color: var(--muted); margin: var(--sp-0) var(--sp-0) var(--sp-5); }
+    /* .dialog-note size/colour — help-text recipe (components.css). */
+    .dialog-note { margin: var(--sp-0) var(--sp-0) var(--sp-5); }
     .text-base { font-size: var(--fs-base); }
     .stat-num { font-size: 1.2rem; font-weight: 700; }
     .dialog-btn { padding: 6px 14px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--r); cursor: pointer; color: var(--muted); font-size: 0.78rem; }

@@ -92,6 +92,19 @@ spec:
               is logged at WARN ("[contribute-sse] stream ended", reason
               write_error) with its duration.
             runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivessestreamwriteerrors
+        - alert: HiveNotificationDeliveryFailures
+          expr: increase(hive_notification_delivery_total{outcome=~"dropped|queue_full"}[30m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: Hive chat or notification messages are being dropped
+            description: >-
+              Hive {{ $labels.hive_id }} dropped {{ $value | humanize }}
+              {{ $labels.outcome }} chat/notification message(s) in the last 30
+              minutes: a message exhausted its send retries or was refused by
+              the transport (dropped), or the send queue was full at enqueue
+              (queue_full). Operators and chat users are not receiving them.
+            runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivenotificationdeliveryfailures
 
     # Unattended scheduled Jobs (#26069). The hive-hub disaster-recovery
     # backup (src/deploy/k8s/backup-cronjob.yaml, daily 03:17 UTC in
