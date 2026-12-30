@@ -430,26 +430,34 @@ const (
 	SuperviseExternal                       = cruxconfig.SuperviseExternal
 )
 
+// Deliberately split into two blocks rather than one: dupl
+// (src/.golangci-dupl.yml, threshold 120) reads two alias blocks with the
+// same entry count as node-for-node clones, and a single 25-entry block
+// here matched the 25-entry block near the top of this file
+// (hivecommons/hive#28435). Keep every alias block under 24 entries.
 var (
-	AddExtraCredentialEnvVars         = cruxconfig.AddExtraCredentialEnvVars
-	AgyLaunchEffort                   = cruxconfig.AgyLaunchEffort
-	DefaultServeSocket                = cruxconfig.DefaultServeSocket
-	DefaultServeSocketDir             = cruxconfig.DefaultServeSocketDir
-	ExtraCredentialEnvVars            = cruxconfig.ExtraCredentialEnvVars
-	GatewayAPIKeyFileField            = cruxconfig.GatewayAPIKeyFileField
-	IsReservedSandboxPodMetadataKey   = cruxconfig.IsReservedSandboxPodMetadataKey
-	KiroAPIKeyFile                    = cruxconfig.KiroAPIKeyFile
-	Modes                             = cruxconfig.Modes
-	OpenShellPreflightWarnings        = cruxconfig.OpenShellPreflightWarnings
-	ParseMode                         = cruxconfig.ParseMode
-	ParseSupervision                  = cruxconfig.ParseSupervision
-	ReadKiroAPIKey                    = cruxconfig.ReadKiroAPIKey
-	ResolveReasoningEffort            = cruxconfig.ResolveReasoningEffort
-	RuntimeConfigFromEnv              = cruxconfig.RuntimeConfigFromEnv
-	SetOpenShellPreflight             = cruxconfig.SetOpenShellPreflight
-	SetSubstratePreflight             = cruxconfig.SetSubstratePreflight
-	SubstratePreflightWarnings        = cruxconfig.SubstratePreflightWarnings
-	UsesKiroAPIKey                    = cruxconfig.UsesKiroAPIKey
+	AddExtraCredentialEnvVars       = cruxconfig.AddExtraCredentialEnvVars
+	AgyLaunchEffort                 = cruxconfig.AgyLaunchEffort
+	DefaultServeSocket              = cruxconfig.DefaultServeSocket
+	DefaultServeSocketDir           = cruxconfig.DefaultServeSocketDir
+	ExtraCredentialEnvVars          = cruxconfig.ExtraCredentialEnvVars
+	GatewayAPIKeyFileField          = cruxconfig.GatewayAPIKeyFileField
+	IsReservedSandboxPodMetadataKey = cruxconfig.IsReservedSandboxPodMetadataKey
+	KiroAPIKeyFile                  = cruxconfig.KiroAPIKeyFile
+	Modes                           = cruxconfig.Modes
+	OpenShellPreflightWarnings      = cruxconfig.OpenShellPreflightWarnings
+	ParseMode                       = cruxconfig.ParseMode
+	ParseSupervision                = cruxconfig.ParseSupervision
+	ReadKiroAPIKey                  = cruxconfig.ReadKiroAPIKey
+	ResolveReasoningEffort          = cruxconfig.ResolveReasoningEffort
+	RuntimeConfigFromEnv            = cruxconfig.RuntimeConfigFromEnv
+	SetOpenShellPreflight           = cruxconfig.SetOpenShellPreflight
+	SetSubstratePreflight           = cruxconfig.SetSubstratePreflight
+	SubstratePreflightWarnings      = cruxconfig.SubstratePreflightWarnings
+	UsesKiroAPIKey                  = cruxconfig.UsesKiroAPIKey
+)
+
+var (
 	ValidateRuntimeClassName          = cruxconfig.ValidateRuntimeClassName
 	ValidateSandboxJobAffinity        = cruxconfig.ValidateSandboxJobAffinity
 	ValidateSandboxJobNamespace       = cruxconfig.ValidateSandboxJobNamespace
