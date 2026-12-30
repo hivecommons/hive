@@ -334,7 +334,7 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/contribute/announcement/dismiss", s.handleContributeAnnouncementDismiss)
 	s.mux.HandleFunc("PUT /api/contribute/help-links", s.handleContributeHelpLinks)
 	s.mux.HandleFunc("GET /api/contribute/activity", s.handleContributeActivity)
-	s.mux.HandleFunc("GET /api/contribute/fleet", s.handleContributeFleet)
+	s.mux.HandleFunc("GET /api/contribute/fleet", gzipJSON(s.handleContributeFleet))
 	// Read-only live event stream for the Operations command center. Under the
 	// /api/contribute* prefix, so isPublicPath (server.go) makes it PUBLIC —
 	// anonymous viewers may subscribe to this read-only info. GET only.
@@ -450,7 +450,7 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/contribute/dossier", s.handleContributeDossier)
 	s.mux.HandleFunc("POST /api/contributors/tokens/revoke-all", s.handleContributorTokenRevoke)
 	s.mux.HandleFunc("POST /api/contributors/{id}/token/revoke", s.handleContributorTokenRevoke)
-	s.mux.HandleFunc("GET /api/contributors", s.handleContributorsList)
+	s.mux.HandleFunc("GET /api/contributors", gzipJSON(s.handleContributorsList))
 	s.mux.HandleFunc("GET /api/contributors/registration-clients", s.handleContributorRegistrationClients)
 	s.mux.HandleFunc("GET /api/contributors/{id}", s.handleContributorGet)
 	s.mux.HandleFunc("POST /api/contributors/{id}/wall-mute", s.handleContributorWallMute)

@@ -145,6 +145,7 @@
     function openFeedbackModal(tab) {
       if (typeof closeGHUserMenu === 'function') closeGHUserMenu();
       if (document.getElementById('feedback-overlay')) { feedbackShowTab(tab || 'submit'); return; }
+      _feedbackVersionRead = null;
       const draft = feedbackDraft();
       const overlay = document.createElement('div');
       overlay.id = 'feedback-overlay';
@@ -411,9 +412,13 @@
       const enteredLogin = feedbackGitHubLogin(feedbackVal('feedback-github-username'));
       return { request_type: feedbackVal('feedback-type') || 'bug', target_repo: feedbackVal('feedback-target') || 'hive', title: feedbackRedact(feedbackVal('feedback-title')), description: feedbackRedact(feedbackVal('feedback-description')), submitter: { github_login: enteredLogin }, screenshots: window._feedbackScreenshots || [], include_diagnostics: document.getElementById('feedback-include-diagnostics')?.checked !== false, diagnostics: diag, console_errors: feedbackConsoleErrors.map(e => ({...e, message: feedbackRedact(e.message), source: feedbackStripQuery(e.source || '')})), failed_api_calls: feedbackFailedApiCalls.map(c => ({...c, path: feedbackStripQuery(c.path || '')})) };
     }
+    let _feedbackVersionRead = null;
     async function collectFeedbackDiagnostics() {
       const st = window._lastStatus || {}; let version = {};
-      try { const r = await fetch('/api/version'); if (r.ok) version = await r.json(); } catch {}
+      // The preview is built several times while the dialog opens: one read
+      // of the version serves all of them.
+      if (!_feedbackVersionRead) _feedbackVersionRead = fetch('/api/version').then(r => (r.ok ? r.json() : {})).catch(() => { _feedbackVersionRead = null; return {}; });
+      version = await _feedbackVersionRead;
       const includeRepos = document.getElementById('feedback-include-projects')?.checked === true;
       const agents = (st.agents || []).map(a => ({ name: a.name || '', backend: a.backend || a.activeBackend || '', model: a.model || '', state: a.state || a.status || '', repo: includeRepos ? (a.repo || '') : '', org: includeRepos ? (a.org || '') : '' }));
       return feedbackDiagnosticPayloadFromValues({ version: version.short || version.version || '', commit: version.hash || '', channel: version.channel || '', acmm_level: String(st.acmmLevel || st.acmm_level || ''), hive_id: st.hiveId || '', hosted: !!(st.hosted || st.hubProxied), hub_linked: !!(version.autoUpgrade || st.hubLinked), agent_count: agents.length, agents: agents, include_project_repos: includeRepos, browser_user_agent: navigator.userAgent || '', browser_platform: navigator.platform || '', browser_language: navigator.language || '', screen_size: (screen.width + 'x' + screen.height), window_size: (window.innerWidth + 'x' + window.innerHeight), page: location.pathname + location.hash });

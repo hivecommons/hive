@@ -1,0 +1,1 @@
+- Settings and dialogs open faster. Settings shows the last values at once and unlocks them when the hive has confirmed them, a tab starts all of its reads together, and going back to a tab no longer loads it again. The largest dashboard answers are now compressed, so the board no longer sends over 1 MB every two seconds to each open page.
