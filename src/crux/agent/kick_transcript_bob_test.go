@@ -625,6 +625,94 @@ func TestArchiveKickLog_BobAsAgentUserMissingStore(t *testing.T) {
 	}
 }
 
+// stubLoggingSuExec prepends a fake su-exec to PATH that records every
+// invocation (the spec and argv, one line per call) and then execs the rest
+// of argv — the observable contract production relies on. It returns the
+// call log's path, so a test can assert how the helper was used; in
+// particular, that a kill was delegated through it rather than delivered by
+// the hive uid directly.
+func stubLoggingSuExec(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >>%q\nshift\nexec \"$@\"\n", log)
+	bin := filepath.Join(dir, "su-exec")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	waitExecutable(t, bin)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return log
+}
+
+// The output-cap stop must reach a child the hive uid cannot signal: on the
+// per-UID path node runs as the agent's own user, so a bare Process.Kill
+// fails with EPERM and Wait blocks on the unread full pipe forever, wedging
+// the archive read (which holds the manager lock). The kill is delegated
+// through su-exec as that user, so the over-cap read fails at once.
+func TestBobNodeAsUser_OverCapKillsThroughSuExec(t *testing.T) {
+	log := stubLoggingSuExec(t)
+	ms := bobTestStart.UnixMilli()
+	big := `{"role":"user","content":"` + strings.Repeat("x", 64<<10) + `"}`
+	var msgs []bobTestMessage
+	for i := 0; i < 64; i++ {
+		msgs = append(msgs, bobTestMessage{ID: "m" + strconv.Itoa(i), Task: "cur", Role: "user", Data: big, At: ms + int64(i)})
+	}
+	db := buildRealBobStore(t, []bobTestTask{{ID: "cur", Dir: "/w", At: ms}}, msgs)
+	prev := bobTranscriptMaxOutput
+	bobTranscriptMaxOutput = 128 << 10
+	t.Cleanup(func() { bobTranscriptMaxOutput = prev })
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), bobTranscriptQueryTimeout)
+	defer cancel()
+	start := time.Now()
+	_, err = bobNodeAsUser(ctx, "1001:1001", append([]string{node}, bobTranscriptQueryArgs(db, "/w", 0)...)...)
+	if err == nil || !strings.Contains(err.Error(), "exceed") {
+		t.Fatalf("err = %v, want the over-cap error", err)
+	}
+	if ctx.Err() != nil || time.Since(start) > bobTranscriptQueryTimeout/2 {
+		t.Errorf("over-cap read took %s (ctx %v): the su-exec'd child was left blocked", time.Since(start), ctx.Err())
+	}
+	calls, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(calls), "kill -s KILL") {
+		t.Errorf("the over-cap stop was not delegated through su-exec:\n%s", calls)
+	}
+}
+
+// The context timeout takes the same delegated path: os/exec calls Cancel
+// when the context is done, and on the per-UID path that hook is the su-exec
+// kill, not the Process.Kill the hive uid cannot deliver.
+func TestBobNodeAsUser_ContextTimeoutKillsThroughSuExec(t *testing.T) {
+	log := stubLoggingSuExec(t)
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = bobNodeAsUser(ctx, "1001:1001", node, "--no-warnings", "-e", "setInterval(() => {}, 1000)")
+	if err == nil {
+		t.Fatal("a timed-out read must fail")
+	}
+	if elapsed := time.Since(start); elapsed > bobTranscriptQueryTimeout/2 {
+		t.Errorf("timed-out read took %s: the child was not stopped at the deadline", elapsed)
+	}
+	calls, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(calls), "kill -s KILL") {
+		t.Errorf("the timeout kill was not delegated through su-exec:\n%s", calls)
+	}
+}
+
 func TestParseBobStoreStat(t *testing.T) {
 	if _, err := parseBobStoreStat([]byte("missing"), "/db"); !errors.Is(err, errNoKickTranscriptReader) {
 		t.Errorf("missing: err = %v, want no transcript reader", err)

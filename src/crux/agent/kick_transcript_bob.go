@@ -46,6 +46,13 @@ const (
 	// bobTranscriptQueryTimeout bounds the node:sqlite read. It runs on the
 	// archive path, which already shells out to tmux under the manager lock.
 	bobTranscriptQueryTimeout = 10 * time.Second
+	// bobNodeKillWaitDelay bounds how long a Wait on a node child that will
+	// not die may block: after it, os/exec closes the child's pipes, so a
+	// node left blocked writing to a pipe nobody reads dies of EPIPE
+	// instead of wedging the archive read, which holds the manager lock. It
+	// only matters when even the delegated kill (bobKillNodeAsUser) could
+	// not run; a delivered kill makes Wait return at once.
+	bobNodeKillWaitDelay = 2 * time.Second
 )
 
 // bobTranscriptMaxOutput bounds the rows read back from node; a variable so a
@@ -99,7 +106,9 @@ func bobTranscriptQueryArgs(dbPath, dir string, sinceMs int64) []string {
 // runBobNodeCmd runs one node invocation against the store and enforces the
 // output cap while it streams: nothing reads the rest of the pipe past the
 // cap, so node is stopped at once rather than left blocked on a full pipe
-// until the context timeout kills it. what names the invocation in errors.
+// until the context timeout kills it. Stopping goes through the cmd's Cancel
+// hook (stopBobNode), which on the per-UID path is a kill delegated to the
+// user that owns the child. what names the invocation in errors.
 func runBobNodeCmd(what string, cmd *exec.Cmd) ([]byte, error) {
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedBuffer{buf: &stderr, max: 4 << 10}
@@ -112,7 +121,9 @@ func runBobNodeCmd(what string, cmd *exec.Cmd) ([]byte, error) {
 	}
 	out, rerr := io.ReadAll(io.LimitReader(stdout, int64(bobTranscriptMaxOutput)+1))
 	if rerr == nil && len(out) > bobTranscriptMaxOutput {
-		_ = cmd.Process.Kill()
+		// Nothing reads the rest of the pipe: stop node now rather than
+		// leave it blocked on a full pipe until the timeout kills it.
+		stopBobNode(cmd)
 		_ = cmd.Wait()
 		return nil, fmt.Errorf("bob task store rows exceed %d bytes", bobTranscriptMaxOutput)
 	}
@@ -124,6 +135,31 @@ func runBobNodeCmd(what string, cmd *exec.Cmd) ([]byte, error) {
 		return nil, fmt.Errorf("%s: %w: %s", what, werr, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
+}
+
+// stopBobNode stops cmd's node child, from the output cap or the context
+// timeout. CommandContext defaults Cancel to Process.Kill, which reaches a
+// child the hive uid owns, so the direct read path is unchanged; the
+// per-UID-home child runs as the agent's own user once su-exec has dropped
+// to it, and the hive uid cannot signal another user's process — a bare Kill
+// there fails with EPERM and leaves node blocked on the unread pipe, wedging
+// the caller, which holds the manager lock — so bobNodeAsUser overrides
+// Cancel with a kill delegated through su-exec as that user (#28773, the
+// Supervisor.signalChild pattern, src/pkg/meetings/quorumproc/execuser.go).
+func stopBobNode(cmd *exec.Cmd) {
+	if cmd.Cancel != nil {
+		_ = cmd.Cancel()
+		return
+	}
+	_ = cmd.Process.Kill()
+}
+
+// bobKillNodeAsUser sends SIGKILL to pid as the su-exec user spec, because
+// the hive uid cannot signal the agent user's node child (#28773). Var (not
+// func) as a test seam, matching bobNodeAsUser; like every command run as an
+// agent user it carries the scrubbed environment (GHSA-4gvf-ww8h-xwq9).
+var bobKillNodeAsUser = func(spec string, pid int) error {
+	return agentUserCommand("su-exec", spec, "sh", "-c", `kill -s KILL -- "$1"`, "sh", strconv.Itoa(pid)).Run()
 }
 
 // bobNodeAsUser runs node with argv as the su-exec user spec, streaming
@@ -140,7 +176,17 @@ var bobNodeAsUser = func(ctx context.Context, spec string, argv ...string) ([]by
 	if _, err := exec.LookPath("su-exec"); err != nil {
 		return nil, fmt.Errorf("su-exec unavailable: %w", err)
 	}
-	return runBobNodeCmd("reading bob task store", agentUserCommandContext(ctx, "su-exec", append([]string{spec}, argv...)...))
+	cmd := agentUserCommandContext(ctx, "su-exec", append([]string{spec}, argv...)...)
+	// The child is not the hive uid's to signal once su-exec has dropped it
+	// to the agent's user, so both kill paths — the context timeout, which
+	// os/exec routes through Cancel, and the output-cap stop (stopBobNode) —
+	// delegate the kill as that user, and WaitDelay bounds Wait for the case
+	// where even that delegation cannot run: the pipes close, node dies of
+	// EPIPE, and a padded store delays one archive read instead of wedging
+	// the manager lock (#28773).
+	cmd.Cancel = func() error { return bobKillNodeAsUser(spec, cmd.Process.Pid) }
+	cmd.WaitDelay = bobNodeKillWaitDelay
+	return runBobNodeCmd("reading bob task store", cmd)
 }
 
 // limitedBuffer keeps the first max bytes written and discards the rest.
