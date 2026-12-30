@@ -526,9 +526,12 @@ a commit that is about to be replaced
 not lost. The finding stays recorded, `person_question_waits` keeps the
 self-merge hold the question placed until a later review approves, and the new
 head is reviewed by the perspective that asked, so it asks again if the
-question still stands. Two cases keep `requires_human` or `reject`: a head
-whose fix cycle is spent (the hive has no fix left to ask for) and a head a
-perspective rejected.
+question still stands. Four cases keep `requires_human` or `reject`: a head
+whose fix cycle is spent (the hive has no fix left to ask for), a head a
+perspective rejected, a question the operator escalated
+(`SelfAuthoredDecisionPolicy=escalate`), and a question the reviewer marked
+high risk. The last two are a person's by an explicit ruling, ahead of any
+change a sibling perspective wants.
 
 The rule makes a question advisory, not another perspective's `reject`. A
 contributor PR where one perspective rejects and another asks a

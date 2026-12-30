@@ -110,7 +110,8 @@ merge, asked for them on the current commit. The rule is one function,
 - The self-merge hold of an open question stays in place the whole time.
 
 A blocking review whose commit the forge does not name counts as made on the
-current one, so it stays owed until its reviewer withdraws it or approves.
+current one, so it stays owed until its reviewer withdraws it or approves, or
+the stage engine has seen the push that answered it.
 
 Rows no worker can move keep saying so: a hold, `needs-human`, a pull request
 the adjudicator has, a worker's report that it cannot do it, and a fix cycle
