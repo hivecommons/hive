@@ -37,11 +37,34 @@ var (
 // train namespace, returning that branch.
 func trainBranchCandidate(ref string) (string, bool) {
 	for _, b := range branchNameCandidates(ref) {
-		if strings.HasPrefix(b, trainPRBranchPrefix) {
+		if isTrainBranchName(b) {
 			return b, true
 		}
 	}
 	return "", false
+}
+
+// isTrainBranchName reports whether branch names a branch in the reserved
+// train namespace, whatever leading refs/heads/ spellings it carries. The
+// exemption side (pkg/github's IsTrainPRBranch, which this module cannot
+// import) strips one refs/heads/ before testing the prefix, so a branch
+// literally named refs/heads/hive-train-pr/... — what a doubled
+// refs/heads/refs/heads/... spelling mints, a legal refname — is a train
+// branch there; every leading refs/heads/ is stripped here so each refusal
+// honours every spelling of the names the exemptions honour
+// (hivecommons/hive#28351).
+func isTrainBranchName(branch string) bool {
+	b := strings.TrimSpace(branch)
+	for {
+		if strings.HasPrefix(b, trainPRBranchPrefix) {
+			return true
+		}
+		next, ok := strings.CutPrefix(b, "refs/heads/")
+		if !ok || next == "" {
+			return false
+		}
+		b = next
+	}
 }
 
 // trainNameUnreadableText is the fail-closed refusal when a train guard could

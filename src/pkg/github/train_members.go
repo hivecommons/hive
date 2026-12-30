@@ -75,10 +75,13 @@ const trainPRBodyMark = "<!-- hive-train {"
 // noteTrainPullRequest remembers number when its head branch or body says it is
 // a train pull request, and reports whether it is. A head branch in the
 // reserved namespace is the engine's own marking — only it writes those
-// branches — so it seeds the engine-vouched record too; the body marker
-// alone seeds the broad record only, because anyone can paste it into a
-// pull request body (hivecommons/hive#28351).
-func (c *Client) noteTrainPullRequest(repo string, number int, headRef, body string) bool {
+// branches — so it seeds the engine-vouched record too, but only for a pull
+// request the hive itself authored in the repository: the head ref is read
+// from any pull request the webhook refreshes, and one a person or a fork
+// opened on a borrowed name must not quiet its own CI-failure kick
+// (hivecommons/hive#28351). The body marker alone seeds the broad record
+// only, because anyone can paste it into a pull request body.
+func (c *Client) noteTrainPullRequest(repo string, number int, headRef, body string, hiveAuthored, fromFork bool) bool {
 	if c == nil || number <= 0 {
 		return false
 	}
@@ -87,7 +90,9 @@ func (c *Client) noteTrainPullRequest(repo string, number int, headRef, body str
 		c.stacked.mu.Lock()
 		defer c.stacked.mu.Unlock()
 		c.noteTrainPRLocked(key, number)
-		c.noteEngineTrainPRLocked(key, number)
+		if hiveAuthored && !fromFork {
+			c.noteEngineTrainPRLocked(key, number)
+		}
 		return true
 	}
 	if strings.Contains(body, trainPRBodyMark) {
@@ -159,7 +164,8 @@ func (c *Client) IsEngineTrainPullRequest(repo string, number int) bool {
 func (c *Client) noteTrainMergers(ctx context.Context, owner, repo string, prs []*gh.PullRequest, mergers map[string]string) {
 	for _, pr := range prs {
 		sha := pr.GetMergeCommitSHA()
-		if !c.noteTrainPullRequest(owner+"/"+repo, pr.GetNumber(), pr.GetHead().GetRef(), pr.GetBody()) || pr.GetMergedAt().IsZero() || sha == "" || mergers[sha] != "" {
+		if !c.noteTrainPullRequest(owner+"/"+repo, pr.GetNumber(), pr.GetHead().GetRef(), pr.GetBody(),
+			c.IsHiveAuthorLogin(safeGetLogin(pr.GetUser())), pullRequestIsFromFork(pr)) || pr.GetMergedAt().IsZero() || sha == "" || mergers[sha] != "" {
 			continue
 		}
 		mergers[sha] = c.prTerminalMergedBy(ctx, owner, repo, pr)

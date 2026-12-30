@@ -194,7 +194,10 @@ func (p *GitHubProxy) personPRBranchRefusal(req *http.Request, agentName, verb, 
 // identity rule (#20636).
 func (p *GitHubProxy) personPRBranchVerdict(req *http.Request, agentName, verb, repo, branch string) (string, *pushHeadPR) {
 	ref := "refs/heads/" + branch
-	if strings.HasPrefix(branch, trainPRBranchPrefix) {
+	// The exemption side also honours a branch literally named
+	// refs/heads/hive-train-pr/... (IsTrainPRBranch strips one qualifier), so
+	// the refusal tests every spelling of the name, not only the bare prefix.
+	if isTrainBranchName(branch) {
 		return trainBranchRefusalText(verb, ref), nil
 	}
 	token := p.reviewLookupToken(req, agentName, repo)
@@ -228,7 +231,10 @@ func (p *GitHubProxy) personPRBranchVerdict(req *http.Request, agentName, verb, 
 // itself (update-branch, #20632): refused when a person opened pr and it
 // does not carry the exemption label. ref names its head branch.
 func (p *GitHubProxy) personPRTargetRefusal(verb, ref, repo string, pr pushHeadPR) string {
-	if strings.HasPrefix(ref, "refs/heads/"+trainPRBranchPrefix) {
+	// ref carries the refs/heads/ its callers compose onto the head branch
+	// name, and the head branch itself may carry another (a branch literally
+	// named refs/heads/hive-train-pr/...), so every spelling is tested.
+	if isTrainBranchName(ref) {
 		return trainBranchRefusalText(verb, ref)
 	}
 	hive, err := p.hiveAuthoredPR(repo, pr)

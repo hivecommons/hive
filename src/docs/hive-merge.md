@@ -2875,12 +2875,15 @@ agent to a `hive-train-pr/` branch is refused, because any commit there closes
 the train. A merge onto a train branch is refused the same way — the merge
 relay, the automerge engine and the egress proxy in a pod all refuse it beside
 the stacked person's-PR rule — and so is minting the name: neither REST
-`POST /git/refs` nor GraphQL `createRef` creates a `hive-train-pr/` ref, and
+`POST /git/refs` nor GraphQL `createRef` creates a `hive-train-pr/` ref, in
+any spelling — the exemptions strip one `refs/heads/`, so a branch literally
+named `refs/heads/hive-train-pr/…` is refused like the bare name — and
 the branch-creation endpoints of Gitea, Forgejo and GitLab refuse it too, as
 does GitLab's commits endpoint, which mints the named branch — on a
 non-GitHub host the mode table allows those routes but the GitHub-only write
-guard never runs, so a host-agnostic name check takes them — and the PR relay
-refuses a head that names one, so a lane cannot open a pull request that
+guard never runs, so a host-agnostic name check takes them — and both a
+GraphQL `createPullRequest` and the PR relay refuse a head that names one, so
+a lane cannot open a pull request that
 borrows the train's exemptions. A train is told by its head branch in the
 repository itself, and by the hive's authorship of the pull request, so a
 fork that borrows the name is an ordinary pull request and so is a person's

@@ -90,7 +90,7 @@ func TestWebhookCIFailureRecordedTrainStillNeedsHiveAuthorship(t *testing.T) {
 		Number: gh.Ptr(43), State: gh.Ptr("open"), User: &gh.User{Login: gh.Ptr("octocat")},
 		Head: &gh.PullRequestBranch{SHA: gh.Ptr("badcafe"), Ref: gh.Ptr("octocat/fix")}, Base: &gh.PullRequestBranch{Ref: gh.Ptr("main")},
 	})
-	if !c.noteTrainPullRequest("acme/widgets", 43, "octocat/fix", "text\n"+trainPRBodyMark+`"v":1} -->`) {
+	if !c.noteTrainPullRequest("acme/widgets", 43, "octocat/fix", "text\n"+trainPRBodyMark+`"v":1} -->`, false, false) {
 		t.Fatal("the record was not seeded for the test")
 	}
 	res, err := c.HandleWebhookEvent("status", []byte(`{"sha":"badcafe","state":"failure","context":"ci/test","repository":{"full_name":"acme/widgets"}}`))
@@ -117,7 +117,7 @@ func TestWebhookCIFailureRecordedTrainNeedsTheEngineOwnRecord(t *testing.T) {
 		Number: gh.Ptr(46), State: gh.Ptr("open"), User: &gh.User{Login: gh.Ptr("hive-bot[bot]")},
 		Head: &gh.PullRequestBranch{SHA: gh.Ptr("f00dbadc"), Ref: gh.Ptr("hive-bot/fix")}, Base: &gh.PullRequestBranch{Ref: gh.Ptr("main")},
 	})
-	if !c.noteTrainPullRequest("acme/widgets", 46, "hive-bot/fix", "text\n"+trainPRBodyMark+`"v":1} -->`) {
+	if !c.noteTrainPullRequest("acme/widgets", 46, "hive-bot/fix", "text\n"+trainPRBodyMark+`"v":1} -->`, true, false) {
 		t.Fatal("the record was not seeded for the test")
 	}
 	if c.IsEngineTrainPullRequest("acme/widgets", 46) {
@@ -142,6 +142,66 @@ func TestWebhookCIFailureRecordedTrainNeedsTheEngineOwnRecord(t *testing.T) {
 	}
 	if got := res.CIFailure.PRs[0].Train; !got {
 		t.Errorf("train = %v, want true: the engine's own record still names the train", got)
+	}
+}
+
+// The engine-vouched record is seeded from the head branch the webhook
+// refresh reads on every pull request, so the reserved namespace alone must
+// not be enough: only the hive's own same-repository pull request seeds it.
+// A person's pull request on a borrowed name of the repository itself, and a
+// fork's, stay ordinary ones whose CI-failure kick still fires
+// (hivecommons/hive#28351).
+func TestEngineTrainRecordNeedsTheHiveOwnPullRequest(t *testing.T) {
+	c := NewClientForTest("http://127.0.0.1:1", "acme", []string{"widgets"}, slog.New(slog.DiscardHandler))
+	c.SetAppBotLogin("hive-bot[bot]")
+	// A person's pull request on a borrowed train branch name of the
+	// repository itself: the broad record yes, the engine's own no.
+	if !c.noteTrainPullRequest("acme/widgets", 47, TrainPRBranchName("main", 10), "", false, false) {
+		t.Fatal("the broad record was not seeded for the test")
+	}
+	if c.IsEngineTrainPullRequest("acme/widgets", 47) {
+		t.Error("a person's pull request on a borrowed name seeded the engine's own record")
+	}
+	// A fork's pull request whose fork branch borrows the name, whatever
+	// login opened it: same answer.
+	if !c.noteTrainPullRequest("acme/widgets", 48, TrainPRBranchName("main", 10), "", true, true) {
+		t.Fatal("the broad record was not seeded for the test")
+	}
+	if c.IsEngineTrainPullRequest("acme/widgets", 48) {
+		t.Error("a fork's pull request on a borrowed name seeded the engine's own record")
+	}
+	// The hive's own pull request in the repository still seeds it, and so
+	// does the engine's own SetOpenTrain record.
+	if !c.noteTrainPullRequest("acme/widgets", 49, TrainPRBranchName("main", 10), "", true, false) {
+		t.Fatal("the broad record was not seeded for the test")
+	}
+	if !c.IsEngineTrainPullRequest("acme/widgets", 49) {
+		t.Error("the hive's own pull request on a train branch did not seed the engine's own record")
+	}
+}
+
+// The person's and the fork's borrowed name above must not quiet the webhook's
+// CI-failure reaction either: the kick on their failed checks still fires
+// (hivecommons/hive#28351).
+func TestWebhookCIFailureKicksABorrowedTrainName(t *testing.T) {
+	t.Cleanup(resetPRDetailCacheForTest(nil, 0))
+	t.Cleanup(ResetWebhookTrackerForTest())
+	c := NewClientForTest("http://127.0.0.1:1", "acme", []string{"widgets"}, slog.New(slog.DiscardHandler))
+	c.SetAppBotLogin("hive-bot[bot]")
+	// A person's pull request on a branch that borrows the reserved name, as
+	// the webhook item refresh would see it.
+	sharedPRDetailCache.put("acme/widgets", 50, &gh.PullRequest{
+		Number: gh.Ptr(50), State: gh.Ptr("open"), User: &gh.User{Login: gh.Ptr("octocat")},
+		Head: &gh.PullRequestBranch{SHA: gh.Ptr("50badcafe"), Ref: gh.Ptr(TrainPRBranchName("main", 10))},
+		Base: &gh.PullRequestBranch{Ref: gh.Ptr("main")},
+	})
+	c.noteTrainPullRequest("acme/widgets", 50, TrainPRBranchName("main", 10), "", false, false)
+	res, err := c.HandleWebhookEvent("status", []byte(`{"sha":"50badcafe","state":"failure","context":"ci/test","repository":{"full_name":"acme/widgets"}}`))
+	if err != nil || res.CIFailure == nil || len(res.CIFailure.PRs) != 1 {
+		t.Fatalf("result = %+v err = %v, want one pull request", res.CIFailure, err)
+	}
+	if got := res.CIFailure.PRs[0].Train; got {
+		t.Errorf("train = %v, want false: a person's pull request on a borrowed name is an ordinary one", got)
 	}
 }
 

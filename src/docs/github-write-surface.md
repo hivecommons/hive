@@ -250,12 +250,16 @@ gates are its own:
   the fix belongs on the branch of the pull request that caused the failure
   (hivecommons/hive#28351). The egress proxy refuses the same branch with
   the same words, and so does creating the name: neither REST
-  `POST /git/refs` nor GraphQL `createRef` mints a `hive-train-pr/` ref, the
+  `POST /git/refs` nor GraphQL `createRef` mints a `hive-train-pr/` ref, in
+  any spelling — the exemptions strip one `refs/heads/`, so a branch
+  literally named `refs/heads/hive-train-pr/…` is refused like the bare
+  name — and the
   branch-creation endpoints of Gitea, Forgejo and GitLab refuse it too — as
   does GitLab's commits endpoint, which mints the named branch, and the
   forge spelling of `POST /git/refs`, which the GitHub-only write guard
-  never sees on a non-GitHub host — and the PR relay refuses a head that
-  names one, so no lane can borrow the train's exemptions.
+  never sees on a non-GitHub host — and both a GraphQL `createPullRequest`
+  and the PR relay refuse a head that names one, so no lane can borrow the
+  train's exemptions.
 
 A rework push uses `--force-with-lease`; there is deliberately no plain
 `--force`. Git reports `(stale info)` when the checkout's view of the remote

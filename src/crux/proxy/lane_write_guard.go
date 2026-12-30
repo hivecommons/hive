@@ -352,7 +352,7 @@ func graphQLBodyAmbiguity(req *http.Request, body []byte) string {
 // spelling "label". A document that matches nothing is not parsed. Field
 // names cannot be escaped in GraphQL, and an alias still spells the real
 // field, so a guarded mutation always matches.
-var laneGraphQLGuardedRe = regexp.MustCompile(`(?i)(label|\b(createCommitOnBranch|createRef|updateRef|updateRefs|deleteRef|mergeBranch|updatePullRequest|updatePullRequestBranch|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b)`)
+var laneGraphQLGuardedRe = regexp.MustCompile(`(?i)(label|\b(createCommitOnBranch|createRef|createPullRequest|updateRef|updateRefs|deleteRef|mergeBranch|updatePullRequest|updatePullRequestBranch|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b)`)
 
 // laneGraphQLGuarded reports whether the guard must parse gq. A label input
 // passed as a variable (updatePullRequest(input:$in) with labelIds inside
@@ -675,6 +675,18 @@ func collectLaneGraphQLTargets(g *scopedGraphQL) (laneGraphQLTargets, error) {
 			var name string
 			if name, err = str("name"); err == nil {
 				t.createdRefs = append(t.createdRefs, name)
+			}
+		case "createPullRequest":
+			// The head a pull request is opened from is a name the mode table
+			// already allows a lane to write, and one in the reserved train
+			// namespace is the mint that matters: a hive-authored pull request
+			// from it would borrow the train's exemptions. Opening a pull
+			// request writes on no existing branch, so the head name is read
+			// alone and judged with the ref creations, before any lookup
+			// (hivecommons/hive#28351).
+			var head string
+			if head, err = str("headRefName"); err == nil {
+				t.createdRefs = append(t.createdRefs, "refs/heads/"+head)
 			}
 		case "updateRef", "deleteRef":
 			var id string
