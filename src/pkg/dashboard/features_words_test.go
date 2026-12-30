@@ -12,10 +12,17 @@ import (
 // (#28843): a reader who has never used Hive should not meet a sentence of
 // more than 20 words. This pins that rule for every settingHelpMark tooltip
 // in static-src/js/config-features.js, the file that renders the Features
-// tab. YAML-key and skip-reason enumerations in config-help paragraphs are
-// reference lists rather than prose, so only tooltips are checked.
+// tab: calls with a literal title, calls with a variable title (b.login, r,
+// label — a variable title does not shorten the tooltip), and the tooltips
+// routed through the train-pull-request subsection's local help(label, tip)
+// wrapper. YAML-key and skip-reason enumerations in config-help paragraphs
+// are reference lists rather than prose, so only tooltips are checked.
 
-var featuresTooltipRe = regexp.MustCompile("settingHelpMark\\('([^']*)', '([^']*)', '([^']*)', `([^`]*)`")
+var featuresTooltipRe = regexp.MustCompile("settingHelpMark\\('([^']*)', '([^']*)', ('[^']*'|[^,]+), `([^`]*)`")
+
+// featuresTrainHelpRe matches the help() wrapper's call sites; the wrapper
+// itself just forwards to settingHelpMark with a fixed page and anchor.
+var featuresTrainHelpRe = regexp.MustCompile("\\$\\{help\\('([^']*)', `([^`]*)`\\)\\}")
 
 var featuresWordRe = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9'/#.\-]*`)
 
@@ -59,13 +66,24 @@ func TestFeaturesTooltipSentencesAreShort(t *testing.T) {
 		t.Fatalf("reading config-features.js: %v", err)
 	}
 	marks := featuresTooltipRe.FindAllStringSubmatch(string(src), -1)
-	if len(marks) < 300 {
-		t.Fatalf("found %d settingHelpMark calls in config-features.js, want at least 300 — the tooltip regex drifted", len(marks))
+	if len(marks) < 360 {
+		t.Fatalf("found %d settingHelpMark calls in config-features.js, want at least 360 — the tooltip regex drifted", len(marks))
+	}
+	helps := featuresTrainHelpRe.FindAllStringSubmatch(string(src), -1)
+	if len(helps) < 8 {
+		t.Fatalf("found %d help() wrapper calls in config-features.js, want at least 8 — the tooltip regex drifted", len(helps))
 	}
 	for _, m := range marks {
 		for _, s := range featuresTooltipSentences(m[4]) {
 			if n := len(featuresWordRe.FindAllString(s, -1)); n > 20 {
 				t.Errorf("tooltip for %q has a %d-word sentence: %s", m[3], n, s)
+			}
+		}
+	}
+	for _, m := range helps {
+		for _, s := range featuresTooltipSentences(m[2]) {
+			if n := len(featuresWordRe.FindAllString(s, -1)); n > 20 {
+				t.Errorf("tooltip for %q has a %d-word sentence: %s", m[1], n, s)
 			}
 		}
 	}
