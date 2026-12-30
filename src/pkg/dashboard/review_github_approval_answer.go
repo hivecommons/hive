@@ -92,9 +92,27 @@ func stageApproverFor(org string) func(pr github.PullRequest) string {
 	}
 }
 
+// githubApprovedWaitTail ends every githubApprovedWaitReason;
+// githubApprovalWaiting reads it back so the gate rules can still decide a
+// row the approval answered.
+const githubApprovedWaitTail = "; the hive merges it once its checks, soak and holds are clear"
+
 // githubApprovedWaitReason is the wait once a person's GitHub approval
 // answered the review's question on this head: the hive carries the pull
 // request on.
 func githubApprovedWaitReason(by string) string {
-	return "@" + strings.TrimPrefix(strings.TrimSpace(by), "@") + " approved this head on GitHub, which answers Hive's review; the hive merges it once its checks, soak and holds are clear"
+	return "@" + strings.TrimPrefix(strings.TrimSpace(by), "@") + " approved this head on GitHub, which answers Hive's review" + githubApprovedWaitTail
+}
+
+// githubApprovalWaiting reports a waiting decision reviewHoldOwnership made
+// because the accepted approver's GitHub approval answered the review's
+// question (githubApprovedWaitReason). Unlike the other review waits, the
+// gate rules may still decide such a row (decidePROwnershipGated): the wait
+// says the hive merges the pull request, which is false wherever no Hive
+// lane merges it — a hand-merge verdict (auto-merge off, a hive below the
+// autonomy level that merges, a breaking change), an author no lane admits —
+// and the decisions that say so must not hide behind the wait
+// (hivecommons/hive#28620 review).
+func githubApprovalWaiting(o *Ownership) bool {
+	return o != nil && o.WaitingElsewhere && !o.YourTurn && strings.HasSuffix(o.Reason, githubApprovedWaitTail)
 }
