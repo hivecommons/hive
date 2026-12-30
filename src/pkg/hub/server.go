@@ -5519,10 +5519,20 @@ func (s *HubServer) StopSaveLoop() {
 }
 
 func (s *HubServer) findContributeHive() *RegistryEntry {
+	// Snapshot the candidates under the read lock and release it before the
+	// SSRF guard: isPrivateURL resolves DNS, which can block for seconds, and
+	// holding s.mu across it stalls every registry writer on the public
+	// contribute endpoints (#28662).
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	var candidates []RegistryEntry
 	for _, h := range s.registry.Hives {
-		if h.Online && h.IsPublic && h.DashboardURL != "" && !isPrivateURL(context.Background(), h.DashboardURL) && h.Owner != "" {
+		if h.Online && h.IsPublic && h.DashboardURL != "" && h.Owner != "" {
+			candidates = append(candidates, h)
+		}
+	}
+	s.mu.RUnlock()
+	for _, h := range candidates {
+		if !isPrivateURL(context.Background(), h.DashboardURL) {
 			cp := h
 			return &cp
 		}
