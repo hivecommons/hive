@@ -161,7 +161,11 @@ func Decode(data []byte) (*Bundle, error) {
 // (agents, dispatch, initial — whatever comes next) may be absent, so a
 // bundle published by an older hive still verifies (#28696). A value change,
 // an extra field, or a different list length is a mismatch, reported as
-// ErrProfileMismatch.
+// ErrProfileMismatch. The absent-key tolerance is load-bearing on new Profile
+// fields keeping their omitempty JSON tag: without it, a key missing from the
+// published bundle reappears as an emitted zero value once the decoded profile
+// is re-marshalled, instead of staying absent, and older bundles stop
+// verifying again.
 func Verify(b *Bundle) error {
 	if b == nil || b.Model == nil {
 		return ErrMissingModel
