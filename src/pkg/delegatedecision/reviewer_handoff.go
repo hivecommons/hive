@@ -20,11 +20,16 @@ import "strings"
 // adjudicator's own repair or de-escalation (a verdict that kept
 // needs-human): once nothing else is owed on the head, the delegate
 // carries that confirmation out itself, with the same label transition a
-// trusted merger's /hive approve performs — never on an adopted head whose
-// reviewer swarm still requires a person, a call the adopted branch keeps
-// out of the delegate's reach. The caller sets Input.ReviewerHandoff only
-// while the recorded ruling covers the head, so a new head leaves the
-// hand-off void and the ordinary rules apply again.
+// trusted merger's /hive approve performs — which lifts only the
+// needs-human the hive itself applied, so the caller marks the step
+// confirmable only for a kept hold the ruling does not name a person's and
+// the gather attributes to the hive; a person's hold stays a person's, as
+// the verdict's own comment promises. The confirmation is also never
+// carried out on an adopted head whose reviewer swarm still requires a
+// person, a call the adopted branch keeps out of the delegate's reach. The
+// caller sets Input.ReviewerHandoff only while the recorded ruling covers
+// the head, so a new head leaves the hand-off void and the ordinary rules
+// apply again.
 
 const (
 	// RuleReviewerHandoff: the adjudicator's hand-off stands on this head
@@ -72,7 +77,7 @@ func decideReviewerHandoff(in Input, ref string) (Decision, bool) {
 		text := "approve " + ref + ": the adjudicator's step for this head was to confirm its own repair, and nothing else is owed on it"
 		return Decision{
 			Verdict: VerdictApprove, Rule: RuleReviewerHandoffConfirmed, Text: text,
-			Rationale: "the hand-off's only step was the maintainer's confirmation of the adjudicator's own repair, and the head is green with nothing owed, so the delegate carries the confirmation out — the same transition a trusted merger's /hive approve performs — and the merge still waits on every ordinary gate",
+			Rationale: "the hand-off's only step was the maintainer's confirmation of the adjudicator's own repair, the head is green with nothing owed and the hold it lifts is the hive's own, so the delegate carries the confirmation out — the same transition a trusted merger's /hive approve performs — and the merge still waits on every ordinary gate",
 			Actions: []Action{
 				decisionComment(text),
 				{Kind: ActionLabelsAdd, Labels: []string{LabelReviewerPassed}},
@@ -89,12 +94,16 @@ func decideReviewerHandoff(in Input, ref string) (Decision, bool) {
 // reviewerHandoffConfirmEarned reports whether the delegate may carry the
 // hand-off's confirmation out itself: the step is the maintainer's
 // confirmation of the adjudicator's own repair, the head is green, and
-// nothing else is owed on it. An adopted pull request whose reviewer swarm
-// still requires a person on the current head never earns it: the adopted
-// branch keeps that call out of the delegate's reach — a security finding
-// there is a person's outright (RuleAdoptedSecurityFinding), any other
-// finding the hive's own fixer's to address — so the confirmation stays
-// with the maintainer the hand-off named.
+// nothing else is owed on it. The caller marks the step confirmable only
+// for a kept hold the ruling does not name a person's and the gather
+// attributed to the hive, so the confirmation never lifts a hold a trusted
+// merger's /hive approve would leave standing. An adopted pull request
+// whose reviewer swarm still requires a person on the current head never
+// earns it: the adopted branch keeps that call out of the delegate's
+// reach — a security finding there is a person's outright
+// (RuleAdoptedSecurityFinding), any other finding the hive's own fixer's
+// to address — so the confirmation stays with the maintainer the hand-off
+// named.
 func reviewerHandoffConfirmEarned(in Input) bool {
 	if !in.ReviewerHandoffConfirm || !in.CIGreen || len(fixList(in)) != 0 {
 		return false

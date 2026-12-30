@@ -1290,7 +1290,10 @@ func (s *Server) gatherDelegatedRecordedPark(repoFull string, number int, head s
 	// decider answers it in the verdict's own terms instead of directing a
 	// worker at the head (hivecommons/hive#28783). Both the GitHub gather
 	// and the board gather come through here with the labels and the head
-	// they know.
+	// they know. The confirm flag is the ruling's candidate (setting_off is
+	// the only kept code whose hold may be the hive's own): the GitHub
+	// gather attributes the hold before the decider acts, and the board
+	// gather, which reads nothing from the forge, clears it.
 	if in.Kind == delegatedecision.KindPR {
 		if step, confirm, standing := s.delegatedReviewerHandoff(repoFull, number, head, in.Labels); standing {
 			in.ReviewerHandoff, in.ReviewerHandoffStep, in.ReviewerHandoffConfirm = true, step, confirm
@@ -1450,6 +1453,15 @@ func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedeci
 	labelsAppliedEarly := false
 	if in.Kind == delegatedecision.KindPR && mergerRole && d.Verdict == delegatedecision.VerdictApprove && !d.KeepsPark && !in.SentinelAlert {
 		if d.Rule == delegatedecision.RuleReviewerHandoffConfirmed {
+			// The approval validates its target only after this transition,
+			// so a head that moved between the gather and the click would
+			// lose its hand-off label with no retry — on a head that has
+			// since gone red that is fix-then-merge sending a worker, the
+			// exact behaviour #28783 ends. Re-read the target first and
+			// write nothing when it changed.
+			if err := delegatedConfirmTargetUnchanged(ctx, client, in); err != nil {
+				return notes, err
+			}
 			for _, action := range d.Actions {
 				if action.Kind != delegatedecision.ActionLabelsAdd && action.Kind != delegatedecision.ActionLabelsRemove {
 					continue
@@ -1797,6 +1809,39 @@ func (s *Server) liftDelegatedParkLabels(ctx context.Context, in delegatedecisio
 // decision's own label actions and the park-label lift.
 func delegatedRemoveLabel(ctx context.Context, client *ghpkg.Client, repo string, number int, label string) error {
 	return client.RemoveLabel(ctx, repo, number, label)
+}
+
+// delegatedConfirmTargetUnchanged re-reads the pull request whose hand-off
+// confirmation is about to write its label transition and reports whether it
+// is still the one the decision validated: the approval's own head, author
+// and body-digest check runs only after the transition, so without this read
+// a target that moved between the gather and the click would lose its
+// reviewer-handoff label and never see the transition retried
+// (hivecommons/hive#28783).
+func delegatedConfirmTargetUnchanged(ctx context.Context, client *ghpkg.Client, in delegatedecision.Input) error {
+	owner, name, ok := strings.Cut(in.Repo, "/")
+	if client == nil || !ok || owner == "" || name == "" || in.Number <= 0 {
+		return errors.New("the hand-off confirmation has no pull request to re-read")
+	}
+	ctx, cancel := context.WithTimeout(ctx, adjudicationReadTimeout)
+	defer cancel()
+	pr, _, err := client.GoGitHub().PullRequests.Get(ctx, owner, name, in.Number)
+	if err != nil {
+		return fmt.Errorf("re-reading %s#%d before the hand-off confirmation: %w", in.Repo, in.Number, err)
+	}
+	if strings.EqualFold(pr.GetState(), "closed") {
+		return fmt.Errorf("the hand-off confirmation found %s#%d closed; nothing was written", in.Repo, in.Number)
+	}
+	head := ""
+	if pr.GetHead() != nil {
+		head = strings.TrimSpace(pr.GetHead().GetSHA())
+	}
+	if head != strings.TrimSpace(in.HeadSHA) ||
+		!strings.EqualFold(strings.TrimSpace(pr.GetUser().GetLogin()), strings.TrimSpace(in.Author)) ||
+		review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody()) != review.PullRequestBodyDigest(in.Title, in.Body) {
+		return errors.New("approval target changed since the decision; the hand-off label transition was not written — decide again")
+	}
+	return nil
 }
 
 // applyDelegatedLabelActions applies one label action of a delegated

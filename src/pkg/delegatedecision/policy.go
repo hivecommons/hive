@@ -443,10 +443,12 @@ type Input struct {
 	// being recorded). ReviewerHandoffConfirm marks the step that is the
 	// maintainer's confirmation of the adjudicator's own repair or
 	// de-escalation — the one hand-off step the hive can carry out itself,
-	// by releasing the head once nothing else is owed on it (never on an
-	// adopted head whose reviewer swarm still requires a person). The
-	// caller sets these only while the recorded ruling covers the head; a
-	// new head leaves them unset, so the ordinary rules apply again
+	// by releasing the head once nothing else is owed on it — and only for
+	// a kept hold the gather attributed to the hive itself, the one hold a
+	// trusted merger's /hive approve lifts (never on an adopted head whose
+	// reviewer swarm still requires a person). The caller sets these only
+	// while the recorded ruling covers the head; a new head leaves them
+	// unset, so the ordinary rules apply again
 	// (hivecommons/hive#28783).
 	ReviewerHandoff        bool
 	ReviewerHandoffStep    string
