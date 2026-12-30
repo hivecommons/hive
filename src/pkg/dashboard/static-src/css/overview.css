@@ -278,3 +278,13 @@
     .sg-dial[data-stale="true"] .sg-dial__hub { fill: var(--text-muted); }
     /* ACMM level setup checklist on the overview (v5 #20520 preflight). */
     .overview-card.acmm-setup-checklist { margin-bottom: var(--sp-4); padding: var(--sp-4); }
+
+    /* Per-repo quality coverage (perRepoCoverage) renders as Overview KPI
+       tiles: the grid, tile, state colours and progress bar are the existing
+       .overview-settings-grid / .overview-kpi / .overview-kpi-coverage /
+       .overview-coverage-bar styles, so the section adds only its spacing
+       and an honest cursor (the tiles are not buttons, unlike the KPI row).
+       TestDashboardScriptRealIndexShellBudget caps the served shell, which
+       is why nothing larger is added here. */
+    .overview-perrepo { margin-top: var(--sp-4); }
+    .overview-perrepo .overview-kpi { cursor: default; }

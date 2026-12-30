@@ -531,6 +531,7 @@ func BuildFrontendStatus(
 		APIBudget:             apiBudgetFromRateLimits(ghRateLimits),
 		AgentMetrics:          agentMetrics,
 		OverviewCoverage:      buildOverviewCoverage(agentMetrics, cfg),
+		PerRepoCoverage:       buildPerRepoCoverage(agentMetrics, cfg),
 		Hold:                  buildHold(actionable),
 		FleetRun:              fleetRun,
 		IssueToMerge:          issueToMerge,

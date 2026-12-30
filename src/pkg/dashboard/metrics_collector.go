@@ -170,6 +170,14 @@ type MetricsCollector struct {
 	// keyed by lower-cased owner/name; see repoMetadata.
 	repoMetaMu sync.Mutex
 	repoMeta   map[string]repoMetadataEntry
+	// perRepoCov caches the per-repo quality-coverage scan (per_repo_coverage.go)
+	// for perRepoCoverageRefreshInterval; the scan walks every watched repo's
+	// CI, far too dear to repeat on each five-minute collect.
+	perRepoCovMu sync.Mutex
+	perRepoCov   map[string]any
+	perRepoCovAt time.Time
+	// codecovBaseURL overrides the public codecov API base in tests.
+	codecovBaseURL string
 	// repoSpacing is the pause between per-repo GitHub calls in one collect.
 	repoSpacing time.Duration
 }
@@ -402,7 +410,13 @@ func (mc *MetricsCollector) collect(ctx context.Context) {
 	target := mc.effectiveCoverageTarget()
 	ciMaintainer := ciMaintainerCoverageMetrics(coveragePct, coverageOK, target)
 	metrics[metricscache.CIMaintainerKey] = ciMaintainer
-	metrics[qualityAgentName] = qualityCoverageMetrics(coveragePct, coverageOK, target)
+	quality := qualityCoverageMetrics(coveragePct, coverageOK, target)
+	// One row per watched repo (per_repo_coverage.go), beside the primary
+	// repo's own figure above: the dashboard's org-wide coverage section.
+	if perRepo := mc.collectPerRepoCoverage(ctx, coveragePct, coverageOK); len(perRepo) > 0 {
+		quality[perRepoCoverageKey] = perRepo
+	}
+	metrics[qualityAgentName] = quality
 
 	architect := mc.collectArchitect()
 	metrics["architect"] = architect
