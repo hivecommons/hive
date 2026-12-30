@@ -545,6 +545,37 @@ back into `docker.yml`'s `build-push-action` steps (e.g. by flipping
 `sbom: true`), it reopens #3760 — that is exactly what the guard workflow
 exists to catch.
 
+## Image CVE scanning
+
+The SBOM records what an image contains; it says nothing about whether what
+it contains has a fixable CVE. That gap is closed by
+`.github/workflows/image-cve-scan.yml`
+([#28731](https://github.com/hivecommons/hive/issues/28731)): a weekly Trivy
+scan, also dispatchable on demand, of the images this repository publishes,
+pulled from the moving `<branch>-latest` tag that `publish-image-tags.sh`
+refreshes on every push — so a newly published advisory against an unchanged
+image is caught without rebuilding anything. Scanning the published image
+rather than the source tree carries the same reasoning as the SBOM above:
+the shipped filesystem is the truth, not what `go.mod`/`package.json` ask
+for.
+
+The scan fails on any fixed HIGH/CRITICAL finding not allow-listed in
+`.github/trivy-ignore.yaml`. That file holds only expiring entries for a
+prebuilt upstream binary with no fixed release to move to whose vulnerable
+code this repository does not reach — the rule established for the kubectl
+release binary in
+[hivecommons/vexa#135](https://github.com/hivecommons/vexa/pull/135).
+Anything else is fixed by moving the package (a base-image digest re-pin, an
+`apk upgrade`, a dependency bump), never by adding an entry; on an entry's
+expiry date its finding fails the scan again and is re-read. A pull request
+that touches the workflow, the allow list or a scanned image's Dockerfile
+runs the same scan report-only, because a PR publishes no images and must
+not fail for debt it did not introduce.
+
+Coverage today is the `hive-hub` image, that finding's subject; the other
+published images still carry fixable findings and join the scan as each
+scans clean.
+
 ## Third-party notices (NOTICE)
 
 The repo root carries a generated [`NOTICE`](../../NOTICE) file: one entry per
