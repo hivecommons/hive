@@ -1,0 +1,1 @@
+- The Shell Gate now shellchecks every shell script in the repository (minus a written exclusions file) instead of an enumerated list of trees, so `src/deploy/entrypoint.sh`, `.github/scripts/` and the rest are linted; the `approve.sh` shebang is added. (#28543)
