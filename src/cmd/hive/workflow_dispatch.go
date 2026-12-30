@@ -280,19 +280,19 @@ func workflowDispatchReplyFor(ctx context.Context, cfg *config.Config, ghClient 
 
 // resolveWorkflowDispatchAgent resolves the hive agent that fills the
 // item's profile (config.ResolveWorkflowDispatch), telling the resolver the
-// item's repository and whether the profile opens a pull request or reviews
-// one: every step picks only an agent that may do that there
+// item's workflow, repository and whether the profile opens a pull request or
+// reviews one: every step picks only an agent that may do that there
 // (hivecommons/hive#18690, hivecommons/hive#18749). exclude names agents an
 // earlier hand-off of the item went to without starting it.
 func resolveWorkflowDispatchAgent(cfg *config.Config, d github.WorkflowDispatch, manual bool, exclude ...string) config.WorkflowDispatchResolution {
 	need := workflowDispatchNeedFor(d)
 	need.Exclude = exclude
-	return cfg.ResolveWorkflowDispatch(d.Target.Profile, need, manual)
+	return cfg.ResolveWorkflowDispatch(d.WorkflowName(), d.Target.Profile, need, manual)
 }
 
 // workflowDispatchFix is where the owner closes a gap, for the log.
-func workflowDispatchFix(profile string) string {
-	return "pick an agent that may do the profile's work on the repository's workflow row in Settings → Repos (workflow.dispatch.profiles." + profile + ".agent), or raise an agent's mode"
+func workflowDispatchFix(workflow, profile string) string {
+	return "pick an agent that may do the profile's work on the repository's workflow row in Settings → Repos (workflow.dispatch.profiles." + config.WorkflowDispatchProfileKey(workflow, profile) + ".agent), or raise an agent's mode"
 }
 
 // planWorkflowDispatchKicks reviews the hand-offs already made, plans the
@@ -356,7 +356,7 @@ func buildWorkflowDispatchKicks(cfg *config.Config, rt *workflowDispatchRuntime,
 		if logger != nil && s.Reason != scheduler.WorkflowSkipDone && s.Reason != scheduler.WorkflowSkipNoReply {
 			reason, prov := workflowSkipReasonLog(s, dlog, now)
 			attrs := append([]any{"item", s.Ref, "profile", s.Profile, "reason", reason,
-				"problem", problems[s.Ref], "fix", workflowDispatchFix(s.Profile)}, prov...)
+				"problem", problems[s.Ref], "fix", workflowDispatchFix(s.Workflow, s.Profile)}, prov...)
 			if s.Wait != "" {
 				attrs = append(attrs, "same_agent_retry", s.Wait)
 			}
@@ -369,7 +369,7 @@ func buildWorkflowDispatchKicks(cfg *config.Config, rt *workflowDispatchRuntime,
 			continue
 		}
 		c.AgentMode = cfg.AgentInteractionMode(c.Agent).String()
-		set := cfg.Workflow.Dispatch.Profile(c.Dispatch.Target.Profile)
+		set := cfg.Workflow.Dispatch.Profile(c.Dispatch.WorkflowName(), c.Dispatch.Target.Profile)
 		msg := scheduler.BuildWorkflowDispatchPrompt(c, set.PromptTemplate)
 		var refs []string
 		if c.Dispatch.Kind == workflowmodel.KindIssue {
@@ -484,7 +484,7 @@ func workflowDispatchPrepare(cfg *config.Config, client func() *github.Client, l
 		if !claimForWorkflowDispatch(cfg, ledger, c, logger) {
 			return dashboard.WorkflowDispatchPlan{}, dashboard.ErrWorkflowDispatchHeld
 		}
-		message := scheduler.BuildWorkflowDispatchPrompt(c, cfg.Workflow.Dispatch.Profile(d.Target.Profile).PromptTemplate)
+		message := scheduler.BuildWorkflowDispatchPrompt(c, cfg.Workflow.Dispatch.Profile(d.WorkflowName(), d.Target.Profile).PromptTemplate)
 		// Provenance for the per-repo open-PRs gate, before the handler
 		// sends the kick (repo_open_prs.go).
 		workflowHandoffKicks.record(agent, d.Ref(), message, time.Now())

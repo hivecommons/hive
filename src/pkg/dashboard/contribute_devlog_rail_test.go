@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // The Development log was moved out of the Operations right column into a dedicated,
@@ -24,6 +26,33 @@ func renderContributePage(t *testing.T) string {
 	t.Helper()
 	setupContributeEnv(t)
 	s := NewServer(0, slog.Default())
+	s.registerContributeRoutes()
+	req := httptest.NewRequest(http.MethodGet, "/contribute", nil)
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	return rec.Body.String()
+}
+
+// renderContributePageEvalMode renders /contribute with evaluation mode
+// (hub.contribute_eval_enabled) forced the way the test needs (#28741): the
+// Head-to-head (eval) card ships only while the switch is on, so tests that
+// pin the card set it explicitly instead of relying on the off-by-default
+// config. renderContributePage above keeps the bare server (no deps), which
+// renders the page exactly as a hive with the switch off.
+func renderContributePageEvalMode(t *testing.T, evalEnabled bool) string {
+	t.Helper()
+	setupContributeEnv(t)
+	s := NewServer(0, slog.Default())
+	// Deps are assigned BEFORE registerContributeRoutes: that call starts the
+	// contribute hub, whose background loops read s.deps, and a later
+	// assignment would race them under -race.
+	s.deps = &Dependencies{Config: &config.Config{}}
+	// UpdateHub, not a bare field write: the hub block is lock-guarded and
+	// the contribute hub's loops may read it (#27732).
+	s.deps.Config.UpdateHub(func(h *config.HubConfig) { h.ContributeEvalEnabled = evalEnabled })
 	s.registerContributeRoutes()
 	req := httptest.NewRequest(http.MethodGet, "/contribute", nil)
 	rec := httptest.NewRecorder()

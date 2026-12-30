@@ -392,8 +392,12 @@ func TestWorkflowDispatchItemThatLeftTheStateIsSettled(t *testing.T) {
 // are one item with one key. After the governor had declined the item
 // (a record under the short repo form, before the key was canonical) and
 // the owner then handed it off by hand, the next governor pass sees the
-// hand-off: nothing is kicked again, no stale "declined" reason is logged,
-// and the dashboard's not-started list does not show the item.
+// hand-off: nothing is kicked again and no stale "declined" reason is
+// logged. The decline was written before the key named the workflow
+// (hivecommons/hive#28666), so it no longer collapses into the manual
+// record: it stays in the log as history, and the dashboard lists it once
+// as an earlier hand-off's decline — stale, never retried, never the
+// item's state now.
 func TestWorkflowDispatchManualHandoffThenGovernorPass(t *testing.T) {
 	cfg := handoffFleet()
 	at := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
@@ -436,7 +440,11 @@ func TestWorkflowDispatchManualHandoffThenGovernorPass(t *testing.T) {
 		t.Fatalf("a stale reason was logged:\n%s", logs.String())
 	}
 	rt.noteSeen(reviewWorkflowHandoffs(cfg, dlog, items, nil, nil, nil, true, nil, at.Add(2*time.Hour), logger))
-	if listed := rt.notStarted(cfg, nil); len(listed) != 0 {
-		t.Fatalf("the dashboard lists a stale not-started record: %+v", listed)
+	listed := rt.notStarted(cfg, nil)
+	if len(listed) != 1 || listed[0].Agent != "quality" || !listed[0].Stale || listed[0].Retrying {
+		t.Fatalf("the superseded decline must be listed once, as history: %+v", listed)
+	}
+	if !strings.Contains(listed[0].Next, "this decline is history") {
+		t.Fatalf("a stale decline shown as the item's state now: %+v", listed[0])
 	}
 }

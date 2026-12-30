@@ -53,7 +53,13 @@ func TestValidateWorkflowBindings(t *testing.T) {
 		{nil, ""},
 		{[]WorkflowBinding{{Repo: "a", Name: "m", Version: "1"}}, ""},
 		{[]WorkflowBinding{{Name: "m", Version: "1"}}, "repo is required"},
-		{[]WorkflowBinding{{Repo: "a", Name: "m"}}, "name and version"},
+		// A binding without a name or version is unusable, not invalid: it
+		// stops its own repository (the stage engine treats it like a
+		// workflow that does not compile, hivecommons/hive#28652) instead of
+		// failing the whole config (hivecommons/hive#28666).
+		{[]WorkflowBinding{{Repo: "a"}}, ""},
+		{[]WorkflowBinding{{Repo: "a", Name: "m"}}, ""},
+		{[]WorkflowBinding{{Repo: "a", Version: "1"}}, ""},
 		{[]WorkflowBinding{{Repo: "a", Name: "m", Version: "1"}, {Repo: "A", Name: "n", Version: "1"}}, "bound twice"},
 	}
 	for _, tc := range cases {
@@ -64,5 +70,31 @@ func TestValidateWorkflowBindings(t *testing.T) {
 		if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Fatalf("%+v: %v", tc.bs, err)
 		}
+	}
+}
+
+// A binding without a name or version must not fail the whole config: a
+// reload is accepted and a restart starts, for every repository
+// (hivecommons/hive#28666).
+func TestValidateAcceptsUnusableWorkflowBinding(t *testing.T) {
+	c := &Config{
+		Project: ProjectConfig{Org: "hivecommons"},
+		GitHub:  GitHubConfig{Token: "t"},
+		AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{
+			"scanner": {Enabled: true, Backend: "claude"},
+		}},
+	}
+	c.Project.WorkflowBindings = []WorkflowBinding{
+		{Repo: "docs", Name: "cncf-techdocs", Version: "1"},
+		{Repo: "broken"},             // no name or version
+		{Repo: "draft", Name: "wip"}, // a name with no version
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("an unusable binding failed the whole config: %v", err)
+	}
+	// What cannot be attributed to one repository still fails.
+	c.Project.WorkflowBindings = append(c.Project.WorkflowBindings, WorkflowBinding{Name: "m", Version: "1"})
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "repo is required") {
+		t.Fatalf("a binding with no repo = %v", err)
 	}
 }

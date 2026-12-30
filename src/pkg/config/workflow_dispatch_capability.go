@@ -50,6 +50,29 @@ func (c *Config) PRRepoPolicyRefusal(agentName, repo string) error {
 	return nil
 }
 
+// IssueRepoPolicyRefusal is the per-repository gate the issue relay applies
+// to filing and editing: when the repository is held at a lower ACMM level
+// than the hive, the agent must be able to create issues (and, for an edit
+// of a pull request, open them) at the repository's level. Repositories
+// without a lower override are untouched, so the agent manager's own mode
+// check stays the only gate there. Nil when allowed
+// (hivecommons/hive#28677).
+func (c *Config) IssueRepoPolicyRefusal(agentName, repo, kind string) error {
+	if c == nil || kind != "issue" && kind != "edit_pr" {
+		return nil
+	}
+	hive := c.ACMMLevelOrZero()
+	level := c.EffectiveACMMLevelForRepo(repo)
+	if level <= 0 || level >= hive {
+		return nil
+	}
+	mode := crux.DefaultAgentMode(agentName, level)
+	if kind == "edit_pr" && !mode.CanCreatePRs() || !mode.CanCreateIssues() {
+		return fmt.Errorf("repo %s effective ACMM L%d does not allow %s to file or edit issues", repo, level, agentName)
+	}
+	return nil
+}
+
 // action is what the need asks the agent to be allowed to do, as the
 // reasons word it.
 func (n WorkflowDispatchNeed) action() string {

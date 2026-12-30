@@ -1,0 +1,1 @@
+- A container-mode `copilot` relay now receives `COPILOT_GITHUB_TOKEN` (by name only, from both `hivectl relay start` and `just contribute-hive`), so a reviewer relay can sign in, and the sign-in message and docs say where to set it ([#28687](https://github.com/hivecommons/hive/issues/28687)).
