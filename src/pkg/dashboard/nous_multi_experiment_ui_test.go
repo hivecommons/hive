@@ -64,12 +64,33 @@ func TestNousMultiExperimentCardsUI(t *testing.T) {
 		".nous-stat-grid + .nous-exp-cards { margin-top: var(--sp-4); }",
 		".nous-exp-row .campaign-row-meta { margin-top: var(--sp-3); }",
 		".nous-exp-row .nous-exp-stage, .nous-exp-row .nous-exp-baseline { margin-top: var(--sp-3); }",
-		".nous-new-exp label { display: block; font-size: var(--fs-sm); font-weight: 600; margin-bottom: var(--sp-3); }",
 		`.nous-exp-stage[data-loop-idle="1"] .nous-exp-stage-label { color: var(--yellow); }`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html missing %q", want)
 		}
+	}
+	// The form's labels used to carry a per-family rule in index.html
+	// (".nous-new-exp label { display: block; font-size: var(--fs-sm); … }");
+	// with the shared field-label recipe (#28842) they ride the one
+	// components.css selector instead, so pin that the recipe still covers
+	// them rather than a rule that no longer exists.
+	cssBytes, err := staticFS.ReadFile("static/components.css")
+	if err != nil {
+		t.Fatalf("reading embedded static/components.css: %v", err)
+	}
+	css := string(cssBytes)
+	at := strings.Index(css, ":is(.config-field label,")
+	if at < 0 {
+		t.Fatal("components.css has no field-label recipe")
+	}
+	end := strings.Index(css[at:], "{")
+	if end < 0 {
+		t.Fatal("components.css field-label recipe has no rule body")
+	}
+	selector := css[at : at+end]
+	if !strings.Contains(selector, ".nous-new-exp label") {
+		t.Error("components.css field-label recipe no longer covers .nous-new-exp label; the experiment form's labels would render unstyled")
 	}
 	// kellya's report: the lab told a user with a question and a 100%
 	// baseline "No defined experiments yet — switch to Suggest…". That copy
