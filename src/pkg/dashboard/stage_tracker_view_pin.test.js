@@ -515,6 +515,36 @@ test('a held row is followed through a re-sort, and a re-sort that moves most of
   assert.deepStrictEqual(p.api.delta(cands, k => pushed[k], 0, view), { key: 'a', delta: 80 });
 });
 
+// Recorded at the end of a 50-row list under "Most progressed first": nine rows
+// progressed in one update, six of the eight rows on screen went elsewhere and
+// the view followed the two that moved together, 235px up, with nobody touching it.
+const RESORT_ANEW = [['issue#483', 57, -2546], ['issue#20809', 134, 287], ['issue#28142', 212, 596], ['issue#28120', 293, 519], ['issue#17091', 369, 134], ['issue#18464', 446, 211], ['issue#22638', 523, 366], ['issue#24095', 600, 442], ['issue#444', -20, -2703], ['issue#27912', -96, 57], ['issue#416', -173, -20], ['issue#27483', -251, -98], ['issue#27251', -328, -175], ['issue#26332', -405, -251], ['issue#26155', -482, -328]];
+test('recorded: an update that deals the rows on screen anew leaves the list where it is (was 235px up)', () => {
+  const p = makePage(keys(1));
+  const now = {}; RESORT_ANEW.forEach(r => { now[r[0]] = r[2]; });
+  const hit = p.api.delta(RESORT_ANEW.map(r => ({ key: r[0], top: r[1], held: false })), key => now[key], 0, { top: 0, bottom: 802 });
+  assert.strictEqual(hit.delta, 0);
+});
+
+test('at the end of a long list no kind of update scrolls it', () => {
+  const rows = keys(120), end = 5000 + 120 * 80 - VIEW_H;
+  const kinds = {
+    'one row redrawn': p => { p.rows[115] = Object.assign({}, p.rows[115]); },
+    'a full refresh': p => { p.rows = p.rows.map(r => Object.assign({}, r)); },
+    'a toast, or a line of text elsewhere': p => { p.api.mutated([{ target: { nodeType: 1, closest: () => null } }]); },
+    'rows above changing places': p => { p.rows.splice(20, 0, p.rows.splice(60, 1)[0]); },
+    'most of the rows on screen progressing to the top': p => { const last = p.rows.splice(110); p.rows = [0, 2, 3, 5, 6, 7, 9].map(i => last[i]).concat(p.rows, [8, 1, 4].map(i => last[i])); },
+  };
+  for (const [name, update] of Object.entries(kinds)) {
+    const p = makePage(rows, { scrollY: end, maxScroll: end });
+    p.api.capture();
+    update(p);
+    p.api.apply();
+    assert.strictEqual(p.scrollY, end, name);
+    assert.deepStrictEqual(p.scrolls, [], name);
+  }
+});
+
 test('no re-sort: a row arriving on screen below the lead leaves the lead where it is', () => {
   const p = makePage(keys(40), { scrollY: 5000 + 10 * 80 - STICKY_BOTTOM });
   const pin = p.api.capture();
