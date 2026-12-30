@@ -49,10 +49,27 @@ import (
 // state to date the cool-down across a restart. The rules themselves are in
 // pkg/autobalance.
 //
-// baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
-// (#28867): the store-nothing half of the feedback report reuses the form's
+// baselineServerMethods was bumped 3,255 → 3,263 and baselineRootGoFiles
+// 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
+// adjudicator recommendation route and its helpers read Server state (lane
+// config, claim ledger, stage tracker, forge) like the neighbouring
+// clanker_adjudication_*.go handlers, following that pattern rather than a
+// subpackage move. The method count is measured on the tree after merging v6
+// (which carried #28692's Flow panel bump) into this branch: both bumps land
+// together here.
+//
+// baselineServerMethods was bumped again 3,263 → 3,264 when merging v6
+// (which carried #28867's handleFeedbackPrepare bump, 3,255 → 3,256 on the
+// base): the store-nothing half of the feedback report reuses the form's
 // builders and the diagnostics collector in feedback.go, so it follows that
-// file's Server-method pattern rather than a subpackage move.
+// file's Server-method pattern rather than a subpackage move. Both bumps land
+// together in this merge.
+//
+// baselineServerMethods was bumped 3,264 → 3,281 and baselineRootGoFiles
+// 1,039 → 1,040 for your_turn_lane.go (#28793): the adjudicator's lane over
+// the board's own asking rows sits on the role-work claim store and the board
+// build. What needs neither, the record, the check and the track record, is in
+// pkg/adjudication.
 //
 // baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
 // (#28863, refs #28839): the connection-level clock behind the request log's
@@ -63,8 +80,8 @@ import (
 // subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3256
-	baselineRootGoFiles   = 1039
+	baselineServerMethods = 3281
+	baselineRootGoFiles   = 1041
 )
 
 // packageShape is what the walker measures for one package directory.
