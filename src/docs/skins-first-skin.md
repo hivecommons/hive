@@ -156,6 +156,8 @@ In the **Assets** section, drag and drop up to 16 images or fonts. Each becomes 
 | "The custom CSS is more than 32 KiB" | Move colours into tokens; keep CSS for structural tweaks only |
 | "The overview section cannot be hidden" | Remove `overview-section` from the hide list; collapse it instead |
 | Skin looks broken after a hive upgrade | The skin fell back to `hive/hive`. Open the studio, fix any validation errors, and save again |
+| The hive's default skin is broken or unreadable for everyone | An owner runs `hivectl skins rollback --yes` to clear `dashboard.skin` back to the look derived from the theme; see [hivectl skins](hivectl.md#skins--validate-pack-inspect-and-preview-skin-documents) |
+| Want to check a document before uploading it | `hivectl skins validate skin.yaml` prints the same coded problems offline; `hivectl skins dev skin.yaml` previews it on fixture data |
 | Phone preview doesn't match | The activity monitor's phone geometry is fixed (26px action row, 44px targets, 11px text floor). Adjust `bottom_bar` instead of hiding the monitor |
 
 ## Cross-references

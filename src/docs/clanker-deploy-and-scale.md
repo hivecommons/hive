@@ -337,6 +337,16 @@ repositories setting is required — the comma-separated `owner/name` list, one
 of which is the focus of each run — and the governor's cadence, not the
 schedule, decides how often a turn really runs.
 
+A role whose prompt ships in `src/deploy/clanker-producer/prompts/` (`redteam`
+today) gets that prompt instead of the placeholder. A running deployment keeps
+the prompt it has until you update its ConfigMap, so after the file changes run
+this from an up-to-date checkout. The next turn reads the new text:
+
+```bash
+kubectl -n <namespace> patch configmap <prompts-configmap> --type merge \
+  --patch "$(jq -n --rawfile p src/deploy/clanker-producer/prompts/redteam.md '{data: {"redteam.md": $p}}')"
+```
+
 A producer role with no item lane (`strategist`, `redteam`), or `dedupe`, can
 also run as a lane worker: its cadence lane offers exactly one turn item while the
 governor's cadence allows a turn to start and nothing while it holds the role

@@ -170,6 +170,7 @@ A skin document may carry `digest: sha256:<hex>`, computed over the canonical JS
 - Go validation: `skin.Validate()` returns coded problems (`Problem{Code, Field, Message, Fix}`)
 - Every problem carries a stable code, one plain sentence, and a suggested fix
 - The schema is a convenience; spoke and hub always re-validate in Go
+- Offline: `hivectl skins schema` prints the schema, `hivectl skins validate <file>` runs the same Go validation on your machine, and `hivectl skins pack <file>` prints the canonical JSON and its digest; see [hivectl skins](hivectl.md#skins--validate-pack-inspect-and-preview-skin-documents)
 
 ## Built-in skins
 

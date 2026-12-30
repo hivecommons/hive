@@ -184,27 +184,35 @@
       const bottom = bar ? bar.getBoundingClientRect().bottom : 0;
       if (bottom > 0) host.style.setProperty('--usage-mini-top', Math.round(bottom) + 'px');
       else host.style.removeProperty('--usage-mini-top');
+      usageMiniApplyPlace(host);
     }
 
     function renderUsageMini() {
       const host = document.getElementById('usage-mini');
       if (!host) return;
+      // The controls and the gauges container are script-mounted (#28602):
+      // they do not ship in the page shell.
+      usageMiniMount();
+      const gauges = document.getElementById('usage-mini-gauges');
+      if (!gauges || usageMiniHoldRender()) return;
+      usageMiniBind(host);
       const wanted = typeof subscriptionGaugeOwner === 'function' && subscriptionGaugeOwner() &&
         typeof subscriptionGaugeOverviewEnabled === 'function' && subscriptionGaugeOverviewEnabled();
       const items = wanted && typeof subscriptionGaugeCurrentModel === 'function' ? usageMiniItems(subscriptionGaugeCurrentModel()) : [];
       if (!items.length) {
         host.hidden = true;
-        host.replaceChildren();
+        gauges.replaceChildren();
         return;
       }
       const active = document.activeElement;
-      const focusedProvider = active && host.contains(active) ? active.dataset.provider : '';
-      host.replaceChildren.apply(host, items.map(usageMiniGauge));
+      const focusedProvider = active && gauges.contains(active) ? active.dataset.provider : '';
+      gauges.replaceChildren.apply(gauges, items.map(usageMiniGauge));
       if (focusedProvider) {
-        const again = host.querySelector('[data-provider="' + CSS.escape(focusedProvider) + '"]');
+        const again = gauges.querySelector('[data-provider="' + CSS.escape(focusedProvider) + '"]');
         if (again) again.focus({ preventScroll: true });
       }
       host.hidden = false;
+      usageMiniSyncToggle(host, items);
       usageMiniPlace(host);
       usageMiniObserve();
     }
@@ -212,7 +220,7 @@
     function usageMiniApply(overviewInView) {
       const host = document.getElementById('usage-mini');
       if (!host) return;
-      const next = usageMiniVisibility(_usageMiniShown, overviewInView, usageMiniReduceMotion());
+      const next = usageMiniVisibility(_usageMiniShown, overviewInView, usageMiniReduceMotion() || usageMiniCollapsed());
       if (next.effect === 'none') return;
       _usageMiniShown = next.shown;
       usageMiniStopFlight(host);
