@@ -4930,11 +4930,9 @@ func (s *HubServer) handleFleetStats(w http.ResponseWriter, r *http.Request) {
 // window would reload the pre-delete registry from disk and the deleted hive
 // would reappear in "My Hives" — the in-memory removal alone is not durable.
 // Deletion is rare and user-initiated, so paying the write cost inline is fine.
-func (s *HubServer) removeRegistryEntry(id, by string) {
-	// The hive is going away, so its uncollectible-upgrade de-dup entry must go
-	// with it. An uncollectible hive is by definition never armed, so this is
-	// the ONLY path that can ever retire its entry (see forgetUncollectibleUpgrade).
-	s.forgetUncollectibleUpgrade(id)
+//
+// It reports whether the registry held the hive.
+func (s *HubServer) removeRegistryEntry(id, by string) bool {
 	s.mu.Lock()
 	removed := false
 	for i, h := range s.registry.Hives {
@@ -4944,13 +4942,10 @@ func (s *HubServer) removeRegistryEntry(id, by string) {
 			break
 		}
 	}
-	// Memory-only activity digests must not outlive the hive (#16002). Forgotten
-	// under s.mu so a heartbeat (which records under s.mu too) cannot slip a
-	// digest in between the removal and the purge (#16010).
-	s.activity.forget(id)
+	s.forgetHive(id)
 	s.mu.Unlock()
 	if !removed {
-		return
+		return false
 	}
 	if err := s.saveRegistryNow(); err != nil {
 		// The in-memory removal already happened, so the listing is correct for
@@ -4960,6 +4955,7 @@ func (s *HubServer) removeRegistryEntry(id, by string) {
 		s.requestSave()
 	}
 	s.logger.Info("audit: registry entry removed", "id", id, "by", by)
+	return true
 }
 
 // regPath returns this server's registry file path: the per-instance field
@@ -4999,29 +4995,7 @@ func (s *HubServer) handleRegistryDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	id := r.PathValue("id")
-	s.forgetUncollectibleUpgrade(id)
-	s.mu.Lock()
-	removed := false
-	for i, h := range s.registry.Hives {
-		if h.ID == id {
-			s.registry.Hives = append(s.registry.Hives[:i], s.registry.Hives[i+1:]...)
-			removed = true
-			break
-		}
-	}
-	// Memory-only activity digests must not outlive the hive (#16002). Forgotten
-	// under s.mu so a heartbeat (which records under s.mu too) cannot slip a
-	// digest in between the removal and the purge (#16010).
-	s.activity.forget(id)
-	s.mu.Unlock()
-	if removed {
-		// Synchronous flush for the same durability reason as removeRegistryEntry.
-		if err := s.saveRegistryNow(); err != nil {
-			s.logger.Error("admin registry removal persist failed", "id", id, "error", err)
-			s.requestSave()
-		}
-		s.logger.Info("audit: admin removed registry entry", "id", id, "admin", primaryHubAdmin())
-	}
+	removed := s.removeRegistryEntry(id, primaryHubAdmin())
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"removed": removed, "id": id})
 }
@@ -5099,6 +5073,7 @@ func (s *HubServer) handleHubVersion(w http.ResponseWriter, r *http.Request) {
 func (s *HubServer) markStaleHives() []offlineSweepEvent {
 	now := time.Now()
 	var offline []offlineSweepEvent
+	var evicted []string
 	kept := s.registry.Hives[:0]
 	for i := range s.registry.Hives {
 		if s.registry.Hives[i].LastHeartbeat == "" {
@@ -5115,6 +5090,7 @@ func (s *HubServer) markStaleHives() []offlineSweepEvent {
 		age := now.Sub(t)
 		if age > staleRemoveAge {
 			s.logger.Info("removing stale hive", "id", s.registry.Hives[i].ID, "last_heartbeat", s.registry.Hives[i].LastHeartbeat)
+			evicted = append(evicted, s.registry.Hives[i].ID)
 			continue
 		}
 		wasOnline := s.registry.Hives[i].Online
@@ -5125,6 +5101,10 @@ func (s *HubServer) markStaleHives() []offlineSweepEvent {
 		kept = append(kept, s.registry.Hives[i])
 	}
 	s.registry.Hives = kept
+	// After the row drop: forgetHive reads the remaining rows.
+	for _, id := range evicted {
+		s.forgetHive(id)
+	}
 	return offline
 }
 
