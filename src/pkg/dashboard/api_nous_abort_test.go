@@ -36,10 +36,21 @@ func TestNousAbortPausesActiveCampaign(t *testing.T) {
 		t.Fatalf("campaign in abort response = %v, want campaign 1 paused", body["campaign"])
 	}
 
+	// The status read shows the pause the same way PATCH action=pause does:
+	// the campaign is listed in "campaigns" as paused, and the single
+	// "campaign" block is gone because a paused campaign is not active —
+	// the lab stops observing it (#28844).
 	st := nousStatusJSON(t, s)
-	live := nousBlock(t, st, "campaign")
-	if live["status"] != "paused" {
-		t.Fatalf("campaign after abort = %v, want paused", live)
+	if st["campaign"] != nil {
+		t.Fatalf("campaign block after abort = %v, want none: a paused campaign is not active", st["campaign"])
+	}
+	all, _ := st["campaigns"].([]interface{})
+	if len(all) != 1 {
+		t.Fatalf("campaigns after abort = %v, want campaign 1", st["campaigns"])
+	}
+	live, _ := all[0].(map[string]interface{})
+	if live["id"] != float64(1) || live["status"] != "paused" {
+		t.Fatalf("campaign 1 after abort = %v, want paused", live)
 	}
 	if e := lastAudit(t, s, "nous_abort"); !strings.Contains(e.Detail, "campaign=paused") {
 		t.Fatalf("nous_abort audit detail = %q, want campaign=paused", e.Detail)
@@ -90,8 +101,9 @@ func TestNousAbortAnswersPendingGate(t *testing.T) {
 		t.Fatalf("gate decisions = %v, want one abort for g-abort-1", store.decided)
 	}
 	// The pending gate is cleared and the decision is served, exactly like
-	// an explicit PUT /api/nous/gate-decision.
-	if rec := doGet(s, "/api/nous/gate-pending"); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "null" {
+	// an explicit PUT /api/nous/gate-decision: gate-pending answers an
+	// empty object once a gate has been served, never null.
+	if rec := doGet(s, "/api/nous/gate-pending"); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "{}" {
 		t.Fatalf("gate-pending after abort = %d %s, want cleared", rec.Code, rec.Body.String())
 	}
 	if rec := doGet(s, "/api/nous/gate-response"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"abort"`) {
