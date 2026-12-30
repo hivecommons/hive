@@ -1,11 +1,11 @@
     .feedback-bug-btn { position:relative; min-width:34px; }
     .feedback-pill { position:absolute; top:-7px; right:-7px; min-width:16px; height:16px; padding:var(--sp-0) var(--sp-1); border-radius:var(--r-pill); background:var(--red); color:var(--text); font-size:var(--fs-2xs); font-weight:800; line-height:16px; text-align:center; box-shadow:var(--shadow-raised); }
     .feedback-pill[hidden] { display:none; }
-    .feedback-modal { max-width: 720px; width: min(94vw, 720px); height: min(82vh, 720px); max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); display:flex; flex-direction:column; overflow: hidden; padding: var(--sp-0); }
+    .config-modal.feedback-modal { max-width: 720px; width: min(94vw, 720px); height: min(82vh, 720px); max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); display:flex; flex-direction:column; overflow: hidden; padding: var(--sp-0); }
     .feedback-header { flex:0 0 auto; position: sticky; top: 0; z-index: 2; display:flex; justify-content:space-between; align-items:flex-start; gap:var(--sp-6); padding:var(--sp-8); border-bottom:1px solid var(--border); background:var(--panel); }
     .feedback-header h2 { margin:0 0 var(--sp-2); }
     .feedback-intro { color:var(--muted); margin:0; line-height:1.45; }
-    .iphone-widget-modal { max-width: 560px; width: min(94vw, 560px); padding: var(--sp-0); display:flex; flex-direction:column; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow:hidden; }
+    .config-modal.iphone-widget-modal, .config-modal.linux-widgets-modal { max-width: 560px; width: min(94vw, 560px); padding: var(--sp-0); display:flex; flex-direction:column; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow:hidden; }
     .iphone-widget-body { padding: var(--sp-6) var(--sp-8) var(--sp-8); overflow:auto; line-height:1.5; }
     .iphone-widget-steps { margin: var(--sp-2) 0 var(--sp-4); padding-left: 1.4em; }
     .iphone-widget-steps li { margin-bottom: var(--sp-5); }

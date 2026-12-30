@@ -28,6 +28,10 @@ const (
 	// flowPipeDefault is how many pull requests may sit in CI, review and the
 	// merge queue when no merge target says how many an hour's merges are.
 	flowPipeDefault = 20
+	// FlowReadyWait is how long a change the hive's own verdict calls ready
+	// may stay open before it counts as not moving: the merge path gets this
+	// long to take its turn (hivecommons/hive#28745).
+	FlowReadyWait = 15 * time.Minute
 )
 
 // flowLadder is the cadences a step moves along. One step is one rung.
@@ -70,6 +74,53 @@ type FlowStages struct {
 	Checking int `json:"checking"`
 }
 
+// The reasons the panel counts work as not moving
+// (hivecommons/hive#28745), in the order a row is asked about them: a row
+// counts once, under the first that fits. They key NotMoving.Refs.
+const (
+	FlowNotMovingReadyNotMerging = "ready-not-merging"
+	FlowNotMovingAICreditLine    = "ai-credit-line"
+	FlowNotMovingFailedChecks    = "failed-checks"
+	FlowNotMovingConflicts       = "conflicts"
+	FlowNotMovingDuplicates      = "duplicates"
+	FlowNotMovingDisconnected    = "disconnected"
+)
+
+// FlowNotMoving is the work that is finished or nearly finished and does not
+// move, by reason (hivecommons/hive#28745). Every count comes from the rows
+// of the stage tracker's own answer, so the panel and the board cannot
+// disagree; a reason with 0 is not shown, and with none the line is not
+// there. The hive's automatic paths own every reason, so a number that stays
+// up says one of them is failing.
+type FlowNotMoving struct {
+	// ReadyNotMerging: the hive's own verdict is ready — its one rule's next
+	// step is the merge — and the change is still open after FlowReadyWait.
+	// Not read from labels: `lgtm` and `approved` are one setup's way to
+	// merge (hivecommons/hive#28600).
+	ReadyNotMerging int `json:"ready_not_merging,omitempty"`
+	// OldestReady is how long the oldest of those has been ready; 0 with none.
+	OldestReady time.Duration `json:"oldest_ready,omitempty"`
+	// AICreditLine: a commit credits an AI tool, so the squash sign-off check
+	// fails; the fix lane rewrites the messages.
+	AICreditLine int `json:"ai_credit_line,omitempty"`
+	// FailedChecks: checks fail on the head. The hive re-runs a flaky one,
+	// up to its limit (decisions.one_rule.limits.rerun_ci).
+	FailedChecks int `json:"failed_checks,omitempty"`
+	// Conflicts: the head conflicts with, or is behind, its base. The update
+	// path rebases it, up to its limit (limits.rebase).
+	Conflicts int `json:"conflicts,omitempty"`
+	// Duplicates: two changes for one issue. The sweep suggests; a person
+	// closes one.
+	Duplicates int `json:"duplicates,omitempty"`
+	// Disconnected: the workers' loop guard parked the issue — workers left
+	// it without a pull request, the turns were spent and the hive asked the
+	// owner (simpleKeepUnmoved, hivecommons/hive#28632).
+	Disconnected int `json:"disconnected,omitempty"`
+	// Refs names the rows each count is made of, per reason above, so a
+	// number can open the activity monitor on them ("owner/repo#n", capped).
+	Refs map[string][]string `json:"refs,omitempty"`
+}
+
 // FlowReadings is what the hive sees now.
 type FlowReadings struct {
 	Now       time.Time
@@ -86,6 +137,7 @@ type FlowReadings struct {
 	ByProducers    int // issues opened in the last hour, by who opened them
 	ByPeople       int
 	Stages         FlowStages
+	NotMoving      FlowNotMoving
 	LastChange     time.Time // the last cadence change by anyone
 	Cadences       []FlowCadence
 	// NoSingleMode is true when the governor resolves its mode per repository,
@@ -111,8 +163,13 @@ const (
 	FlowLimitCI         = "ci"
 	FlowLimitReview     = "review"
 	FlowLimitMerge      = "merge"
-	FlowLimitPerson     = "person"
-	FlowLimitStuck      = "stuck"
+	// FlowLimitReadyNotMerging is the merge limit sharpened: the rows are not
+	// merely waiting to merge, the hive's own verdict has been ready for a
+	// while and nothing takes its turn (hivecommons/hive#28745). It stands
+	// before Review and Merging, so it is the limit when it is the largest.
+	FlowLimitReadyNotMerging = "ready-not-merging"
+	FlowLimitPerson          = "person"
+	FlowLimitStuck           = "stuck"
 )
 
 // FlowLimit is the stage that holds the most work, in words with its number.
@@ -140,7 +197,8 @@ type FlowAdvice struct {
 //	too much open, or too much waiting on a person,
 //	and producers opened it                    -> one step slower
 //	little open, nothing ready, pipe drained,
-//	merges below the range                     -> one step faster
+//	merges below the range                     -> one step faster,
+//	  unless changes are ready but not merging (hivecommons/hive#28745)
 //	anything else                              -> steady
 func AdviseFlow(r FlowReadings, t FlowTargets) FlowAdvice {
 	limit := flowLimit(r, t)
@@ -162,6 +220,12 @@ func AdviseFlow(r FlowReadings, t FlowTargets) FlowAdvice {
 		return a
 	}
 	if why := flowTooLittle(r, t); why != "" {
+		// Work that is ready but not merging is the merge path's failure, not
+		// a lack of work: piling more behind it would only hide it
+		// (hivecommons/hive#28745).
+		if limit != nil && limit.Stage == FlowLimitReadyNotMerging {
+			return say(FlowSteady, why+" Changes are approved but not merging, so running the producers more often would not help.")
+		}
 		changes := flowStep(r.Cadences, false, why)
 		if len(changes) == 0 {
 			return say(FlowSteady, why+" "+flowNoneMovable(r, "more", "fastest"))
@@ -315,13 +379,21 @@ func flowCadence(d time.Duration) string {
 
 // flowLimit names the stage that holds the flow back: production when the
 // workers run out of work, else the stage with the most rows. The later stage
-// wins a tie, because work there is closer to done. nil while the board is not
-// read.
+// wins a tie, because work there is closer to done. Work the hive itself calls
+// ready that is not merging stands before all of them, Review and Merging
+// included, and before production too: more work behind a merge path that
+// does not take its turn is not what the flow needs
+// (hivecommons/hive#28745). nil while the board is not read.
 func flowLimit(r FlowReadings, t FlowTargets) *FlowLimit {
 	if r.Restoring || r.Stale {
 		return nil
 	}
 	s := r.Stages
+	if ready := r.NotMoving.ReadyNotMerging; ready > 0 &&
+		ready >= s.Ready && ready >= s.Working && ready >= s.CI && ready >= s.Review && ready >= s.Merging && ready >= s.Person && ready >= s.Stuck {
+		return &FlowLimit{Stage: FlowLimitReadyNotMerging, Count: ready,
+			Line: flowLimitNames[FlowLimitReadyNotMerging] + ": " + flowCount(ready, "change is", "changes are") + " approved but not merging."}
+	}
 	if s.Ready+s.Working+s.CI+s.Review+s.Merging+s.Person+s.Stuck == 0 || flowTooLittle(r, t) != "" {
 		return &FlowLimit{Stage: FlowLimitProduction, Count: s.Ready, Line: "Production: " + flowCount(s.Ready, "issue is", "issues are") + " ready for a worker."}
 	}
@@ -347,6 +419,9 @@ func flowLimit(r FlowReadings, t FlowTargets) *FlowLimit {
 var flowLimitNames = map[string]string{
 	FlowLimitMerge: "Merging", FlowLimitReview: "Review", FlowLimitCI: "Checks", FlowLimitPerson: "A person's answer",
 	FlowLimitStuck: "Stuck work", FlowLimitWork: "Workers", FlowLimitClaims: "Picking up work",
+	// The sharpened merge limit keeps the merge name: the sentence says what
+	// the fix is, not which counter fired.
+	FlowLimitReadyNotMerging: "Merging",
 }
 
 func flowCount(n int, one, many string) string {
