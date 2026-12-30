@@ -2,9 +2,6 @@ package dashboard
 
 import (
 	"bytes"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -18,13 +15,12 @@ import (
 	"github.com/hivecommons/hive/pkg/github"
 )
 
-// signWebhookRelayForTest is the hub's relay signature (pkg/hub
-// webhookRelaySignature), computed independently here.
+// signWebhookRelayForTest is the hub's relay signature, through the shared
+// pkg/github construction the hub's signer also uses: this test then pins the
+// spoke-side verifier against the same MAC the hub sends, instead of a third
+// hand-copy of the scheme (hivecommons/hive#28450).
 func signWebhookRelayForTest(key, ts, delivery string, body []byte) string {
-	mac := hmac.New(sha256.New, []byte(key))
-	mac.Write([]byte(ts + "." + delivery + "."))
-	mac.Write(body)
-	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	return github.WebhookRelaySignature(key, ts, delivery, body)
 }
 
 // withWebhookRelayKey gives this spoke a hub relay key (as a heartbeat
@@ -50,10 +46,10 @@ func postRelayedWebhook(s *Server, event, delivery, ts, relaySig string, body []
 	// GitHub's own signature rides along unchanged; this spoke cannot verify it.
 	req.Header.Set("X-Hub-Signature-256", signGitHubWebhookForTest("app-secret-the-spoke-never-has", body))
 	if ts != "" {
-		req.Header.Set(webhookRelayTimestampHeader, ts)
+		req.Header.Set(github.WebhookRelayTimestampHeader, ts)
 	}
 	if relaySig != "" {
-		req.Header.Set(webhookRelaySignatureHeader, relaySig)
+		req.Header.Set(github.WebhookRelaySignatureHeader, relaySig)
 	}
 	rec := httptest.NewRecorder()
 	s.handleGitHubWebhook(rec, req)

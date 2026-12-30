@@ -1,0 +1,1 @@
+- Switching the activity monitor between Simple and Detailed, or pressing the chosen Your turn count again, while a starting hive shows a short list now stays on page 1 instead of going back to the page you were on ([#28495](https://github.com/hivecommons/hive/issues/28495)).

@@ -7,11 +7,14 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/hivecommons/hive/internal/wirecontract"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
-// hiveIDFilePath is the persistent file where the Hive ID is stored.
-const hiveIDFilePath = "/data/hive-id"
+// hiveIDFilePath is the persistent file where the Hive ID is stored: the
+// shared wire contract constant (internal/wirecontract), the same one the
+// hive process writes at boot and the OpenBao keystore reads.
+const hiveIDFilePath = wirecontract.HiveIDFile
 
 // hiveIDPattern constrains a Hive ID to a DNS-label-safe token.
 //

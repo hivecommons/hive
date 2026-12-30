@@ -325,6 +325,7 @@
       _stageTrackerFilter.yourTurn = true;
       _stageTrackerFilter.yourTurnKind = valid ? which : 'all';
       _stageTrackerFilter.page = 1;
+      if (typeof stageTrackerPageKeep === 'function') stageTrackerPageKeep(null);
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       stageTrackerSaveFilter();
       renderStageTracker();

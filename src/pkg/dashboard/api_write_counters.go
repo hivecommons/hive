@@ -5,15 +5,20 @@ import (
 	"errors"
 	"net/http"
 	"os"
+
+	"github.com/hivecommons/hive/crux/proxy"
+	"github.com/hivecommons/hive/pkg/intent"
 )
 
-// writeCountersPath is proxy.WriteCountersPath, the durable attempted-vs-blocked
-// agent write counters (#12069). It is written only by the hive process.
-var writeCountersPath = "/data/hive-metrics/write-counters.json"
+// writeCountersPath is the durable attempted-vs-blocked agent write counters
+// file (#12069), written only by the hive process: the writer's own
+// proxy.WriteCountersPath, so the reader cannot point anywhere else.
+var writeCountersPath = proxy.WriteCountersPath
 
-// intentCountersPath is intent.CountersPath, the durable evaluated-vs-would-block
-// intent counters (#12362). It is written only by the hive process.
-var intentCountersPath = "/data/hive-metrics/intent-counters.json"
+// intentCountersPath is the durable evaluated-vs-would-block intent counters
+// file (#12362), written only by the hive process: the writer's own
+// intent.CountersPath, so the reader cannot point anywhere else.
+var intentCountersPath = intent.CountersPath
 
 // handleWriteCounters serves GET /api/evidence/write-counters: the durable
 // counters by intent tier and block reason, with a weekly series. Read-only

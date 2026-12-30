@@ -69,8 +69,12 @@ on:
           Must match the live runner version — see the Dockerfile header.
           GitHub rejects deprecated runner versions (#27017), so move this
           forward when ci-runner-version.yml reports the pin is behind.
+          A tag@sha256 digest pin is preferred (the Dockerfile default carries
+          one, #28477): the digest pins the multi-arch index the tag resolves
+          to, so the registry cannot serve a different image under the tag.
+          Resolve the NEW tag's digest when bumping the version.
         required: false
-        default: summerwind/actions-runner:v2.339.1-ubuntu-24.04
+        default: summerwind/actions-runner:v2.339.1-ubuntu-24.04@sha256:2b6ab63cff4696415001c80be0aebf0f380bef07d1e04467f797eb2ea3789d51
         type: string
       tag_suffix:
         description: >-
@@ -148,8 +152,12 @@ jobs:
               echo "::error::tag suffix '$suffix' must match [A-Za-z0-9._-]+"
               exit 1 ;;
           esac
-          version="${base##*:}"
-          if [ "$version" = "$base" ] || [ -z "$version" ]; then
+          # A `@sha256:` digest suffix (the preferred form, #28477) is part of
+          # the pull reference, not of the tag we derive and push; strip it
+          # before splitting off the version.
+          version="${base%%@*}"
+          version="${version##*:}"
+          if [ "$version" = "${base%%@*}" ] || [ -z "$version" ]; then
             echo "::error::base image '$base' carries no tag; pin the runner version (name:vX.Y.Z-ubuntu-NN.NN)"
             exit 1
           fi

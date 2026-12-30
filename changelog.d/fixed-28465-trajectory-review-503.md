@@ -1,1 +1,0 @@
-- Trajectory reviewer 502/503/504 answers no longer file fleet self-reports: the review fails open and retries on the next pass, so a short reviewer-endpoint outage is a local condition, not a hive defect; the warning stays in local logs and other failures (auth, malformed responses) remain reportable ([#28465](https://github.com/hivecommons/hive/issues/28465)).

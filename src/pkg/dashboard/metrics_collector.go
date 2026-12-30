@@ -16,6 +16,7 @@ import (
 	"time"
 
 	gogithub "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/crux/metricscache"
 	"github.com/hivecommons/hive/pkg/forgestate"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
@@ -23,7 +24,7 @@ import (
 const (
 	metricsCollectInterval = 5 * time.Minute
 	httpTimeout            = 10 * time.Second
-	metricsCacheFile       = "/data/metrics/agent-metrics-cache.json"
+	metricsCacheFile       = metricscache.Path
 	mttrCacheFile          = "/data/metrics/issue-to-merge.json"
 	prIssueCountsCacheFile = "/data/metrics/pr-issue-counts.json"
 
@@ -400,7 +401,7 @@ func (mc *MetricsCollector) collect(ctx context.Context) {
 	coveragePct, coverageOK := mc.measureCoverage(ctx)
 	target := mc.effectiveCoverageTarget()
 	ciMaintainer := ciMaintainerCoverageMetrics(coveragePct, coverageOK, target)
-	metrics["ci-maintainer"] = ciMaintainer
+	metrics[metricscache.CIMaintainerKey] = ciMaintainer
 	metrics[qualityAgentName] = qualityCoverageMetrics(coveragePct, coverageOK, target)
 
 	architect := mc.collectArchitect()
@@ -917,11 +918,11 @@ func (mc *MetricsCollector) measureCoverage(ctx context.Context) (int, bool) {
 // unknown reading stays 0 there for backwards compatibility.
 func ciMaintainerCoverageMetrics(pct int, ok bool, target int) map[string]any {
 	result := map[string]any{
-		"coverage":       0,
-		"coverageTarget": target,
+		metricscache.CoverageKey:       0,
+		metricscache.CoverageTargetKey: target,
 	}
 	if ok {
-		result["coverage"] = pct
+		result[metricscache.CoverageKey] = pct
 	}
 	return result
 }
@@ -935,11 +936,11 @@ const qualityCoverageSource = "coverage badge (HIVE_COVERAGE_BADGE_URL)"
 // "coverage" entirely so the card renders "—" instead of a fabricated 0%.
 func qualityCoverageMetrics(pct int, ok bool, target int) map[string]any {
 	result := map[string]any{
-		"coverageTarget": target,
-		"coverageSource": qualityCoverageSource,
+		metricscache.CoverageTargetKey: target,
+		"coverageSource":               qualityCoverageSource,
 	}
 	if ok {
-		result["coverage"] = pct
+		result[metricscache.CoverageKey] = pct
 	}
 	return result
 }
@@ -1242,8 +1243,10 @@ var coveragePercentPattern = regexp.MustCompile(`(\d{1,3})(?:\.\d+)?\s*%`)
 // rendered figure.
 var markupTagPattern = regexp.MustCompile(`<[^>]*>`)
 
-// coverageTarget is the default pct-bar target (governor.coverage_target unset).
-const coverageTarget = 91
+// coverageTarget is the default pct-bar target (governor.coverage_target
+// unset): the shared metrics-cache contract's default, the same one the Crux
+// reader falls back to.
+const coverageTarget = metricscache.DefaultCoverageTarget
 
 // fetchCoverageBadge returns the raw badge body for badgeURL, dispatching on
 // the scheme: repo:// goes through the GitHub client, anything else is a
