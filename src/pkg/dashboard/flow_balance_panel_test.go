@@ -173,9 +173,10 @@ func TestFlowControlForgeBudget(t *testing.T) {
 	status.Governor.Mode = "busy"
 
 	// No GitHub client: the forge reports no budget here, so nothing shows
-	// and the advice is the board's own.
+	// and the advice is the board's own: too much open, but nothing was
+	// opened by a producer in the last hour, so slowing them would not help.
 	got := s.flowControl(resp, status, nil, now)
-	if got.Budget != nil || got.Say.About == autobalance.FlowSayBudget || got.Advice.State != autobalance.FlowSlower {
+	if got.Budget != nil || got.Say.About == autobalance.FlowSayBudget || got.Advice.State != autobalance.FlowSteady {
 		t.Fatalf("no client: budget %+v, sentence %+v, advice %+v", got.Budget, got.Say, got.Advice)
 	}
 
