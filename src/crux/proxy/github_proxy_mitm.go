@@ -393,6 +393,21 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 				blockCode = laneWriteDenyCode(reason)
 			}
 		}
+		// The reserved train namespace is refused on every forge's
+		// branch- and ref-creation endpoint, not only GitHub's: the
+		// Gitea/Forgejo and GitLab spellings the mode table allows —
+		// including the forge /git/refs route, which the GitHub-only guard
+		// above never sees on a non-GitHub host — would let a lane mint the
+		// name there. The check is name-only, so it needs no lookup
+		// (hivecommons/hive#28351).
+		if !blocked && agentName != internalCallerName {
+			if reason, refused, closeConn := laneBranchCreateTrainRefusal(req); refused {
+				closeAfterBlock = closeConn
+				blocked = true
+				blockReason = reason
+				blockCode = laneWriteDenyCode(reason)
+			}
+		}
 		if reason, code, deny, ok := p.inspectGitHubWriteEgress(agentName, req); ok {
 			if deny {
 				blocked = true

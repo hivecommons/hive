@@ -1003,8 +1003,26 @@ func (c *Client) webhookCIFailureResult(event string, p webhookEventPayload, ali
 			ref.BaseRef = pr.GetBase().GetRef()
 			ref.HiveAuthored = c.IsHiveAuthorLogin(ref.Author)
 			ref.Draft = pr.GetDraft()
+			// A train is recognised by its head branch in the repository
+			// itself, the same test IsTrainBranchPR makes: a fork that
+			// borrows the name is an ordinary pull request
+			// (hivecommons/hive#28351).
+			ref.Train = ref.HiveAuthored && !pullRequestIsFromFork(pr) && IsTrainPRBranch(pr.GetHead().GetRef())
 			break
 		}
+		// The engine's record can name a train the branch test above missed,
+		// but only the record the engine itself wrote counts — SetOpenTrain,
+		// or a head branch in the reserved namespace — because the broad
+		// record is seeded from pull request bodies too, and a lane authors
+		// its own pull requests: pasting the train marker into the body must
+		// not quiet a lane's own CI-failure kick any more than a person's
+		// (hivecommons/hive#28351). That record vouches for the pull request
+		// on its own, without the cached detail: a delivery for a head
+		// invalidates the head's pull request from the cache, so every
+		// delivery after the first — one arrives per check — would otherwise
+		// read no author and lose the train, kicking on the engine's own
+		// pull request, the very thing the record exists to prevent.
+		ref.Train = ref.Train || (len(aliases) > 0 && c.IsEngineTrainPullRequest(aliases[0], n))
 		if ref.Number > 0 {
 			f.PRs = append(f.PRs, ref)
 		}

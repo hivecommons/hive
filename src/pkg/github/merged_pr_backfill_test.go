@@ -111,7 +111,7 @@ func TestFetchClaimScan_TrainMembersTakeTheTrainsMerger(t *testing.T) {
 			t.Errorf("#%d is a train pull request = %v, want %v", n, got, want)
 		}
 	}
-	if !c.noteTrainPullRequest("spyre-inference", 9, "", "text\n"+trainPRBodyMark+`"v":1} -->`) || !c.IsTrainPullRequest("spyre-inference", 9) {
+	if !c.noteTrainPullRequest("spyre-inference", 9, "", "text\n"+trainPRBodyMark+`"v":1} -->`, false, false) || !c.IsTrainPullRequest("spyre-inference", 9) {
 		t.Error("a train pull request is not known by its body")
 	}
 }
