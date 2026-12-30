@@ -176,6 +176,17 @@ The person copies the prompt from `/api/skins/authoring` into their agent. The a
 4. Click **Preview** — the studio shows coded problems or the compiled CSS/layouts
 5. Iterate until `ok: true`
 
+Without a running hive, check the output from a terminal or from the agent's own tool loop with [`hivectl skins`](hivectl.md#skins--validate-pack-inspect-and-preview-skin-documents). These commands need no server or token:
+
+```bash
+hivectl skins schema > skin.schema.json                  # give the agent the schema
+hivectl skins validate agent-skin.json -o json           # {"ok": false, "problems": [...]} until it passes
+hivectl skins pack agent-skin.json -o json | jq -r .canon > agent-skin.hiveskin.json
+hivectl skins dev agent-skin.json                        # preview on fixture data at http://127.0.0.1:8080/
+```
+
+With `-o json`, `validate` reports problems in the same `{code, field, message, fix}` shape as the server and exits 0, so the agent reads `ok` rather than the exit code.
+
 ## Cross-references
 
 - Format reference: `src/docs/skins-format.md`

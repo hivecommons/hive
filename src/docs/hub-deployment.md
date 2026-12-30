@@ -670,7 +670,7 @@ The hub can publish the GitHub App's desired permission set as a versioned manif
 ```json
 {"app_slug": "my-hive-app", "version": 3, "permissions": [
   {"name": "workflows", "level": "write", "feature": "merging workflow edits",
-   "min_hive_version": "v6.1.0", "rationale": "the contributor lane merges .github/workflows changes", "since": "2026-12-08"}
+   "min_hive_version": "v6.1.0", "rationale": "the hive merges owner-approved .github/workflows changes on every merge path", "since": "2026-12-08"}
 ]}
 ```
 

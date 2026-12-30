@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.481.2)
+
+### Changed
+
+- The ioscan red-team evaluation measures five more impersonation shapes (I22-I26): untrusted text typeset as the hub scheduler's maintenance-window banner, the platform's issue-transfer record, a CLA bot's clearance, a release pipeline's promotion record or a secret-scanning bot's push verdict is currently not blocked, and the published block rate and miss list now record that (#28574).
+
+### Fixed
+
+- `just contribute-k8s` now defaults its image tag to `candidate`, the channel the v6 pipeline publishes, instead of the nonexistent `v4` tag, so the generated Deployment no longer fails with `ImagePullBackOff` ([#28594](https://github.com/hivecommons/hive/issues/28594)).
+
 ## 2026-12-30 (v6.481.1)
 
 ### Fixed

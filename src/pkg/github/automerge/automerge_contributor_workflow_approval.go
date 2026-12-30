@@ -566,10 +566,10 @@ func workflowApprovalComment(headSHA string, approval workflowApproval, verdictS
 		// The approval was on an earlier head; head only merges the base in
 		// (the PR's diff is unchanged), so say so rather than claim this head.
 		return marker + " from=" + strings.ToLower(approval.CarriedFrom) + " -->\n" +
-			"@" + approver + " approved head `" + shortSHA(approval.CarriedFrom) + "`, which edits CI workflow / action files. Head `" + shortSHA(headSHA) + "` is only the hive's own merge of the base branch into it — the PR's diff is unchanged — so that approval still releases the contributor lane's workflow-path fence: " + gates + " Any other push re-arms the fence until the new head is approved again."
+			"@" + approver + " approved head `" + shortSHA(approval.CarriedFrom) + "`, which edits CI workflow / action files. Head `" + shortSHA(headSHA) + "` is only the hive's own merge of the base branch into it — the PR's diff is unchanged — so that approval still releases the hive's workflow-file fence: " + gates + " Any other push re-arms the fence until the new head is approved again."
 	}
 	return marker + " -->\n" +
-		"@" + approver + " approved head `" + shortSHA(headSHA) + "`, which edits CI workflow / action files. That explicit owner approval releases the contributor lane's workflow-path fence: " + gates + " A new push re-arms the fence until the new head is approved again; the hive's own merge of the base branch, which leaves the diff unchanged, does not."
+		"@" + approver + " approved head `" + shortSHA(headSHA) + "`, which edits CI workflow / action files. That explicit owner approval releases the hive's workflow-file fence: " + gates + " A new push re-arms the fence until the new head is approved again; the hive's own merge of the base branch, which leaves the diff unchanged, does not."
 }
 
 // commentWorkflowApproval posts the audit comment once per head: an existing

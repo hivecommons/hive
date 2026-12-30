@@ -830,6 +830,32 @@ case_missing_ported_without_build_failure() {
   ! grep -qxE 'edit|create' "$d.gh.log" || { echo "a PR was opened with nothing missing"; return 1; }
 }
 
+# The two sandbox admission policies live outside src/crux, but crux keeps
+# byte-identical copies in kubejob/testdata, so a port carries them too.
+add_v6_policy_change() {
+  mkdir -p src/deploy/k8s
+  echo 'policy: job' > src/deploy/k8s/sandbox-job-admission.yaml
+  echo 'policy: copy' > src/deploy/k8s/sandbox-job-copy-admission.yaml
+  echo 'policy: other' > src/deploy/k8s/other-admission.yaml
+  git add -A && git commit -qm "v6 changes the admission policies"
+}
+
+case_missing_ports_admission_policies() {
+  local d="$WORK/missing-policy" name copy
+  stale_pin_fixture "$d" add_v6_policy_change || return 1
+  cd "$d"
+  CRUX_PORTED_THROUGH="$(git rev-parse 'v6^')" CRUX_REMOTE="$d.crux" \
+    GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
+    bash "$DIAG" --missing > "$d.md" 2> "$d.err" || { cat "$d.err"; return 1; }
+  copy="$(git --git-dir="$d.crux" ls-tree -r --name-only v6-port-missing -- kubejob src)"
+  [ "$copy" = "$(printf 'kubejob/testdata/%s\n' sandbox-job-admission.yaml sandbox-job-copy-admission.yaml)" ] \
+    || { echo "want only the two policies, in kubejob/testdata; got: $copy"; return 1; }
+  for name in sandbox-job-admission.yaml sandbox-job-copy-admission.yaml; do
+    diff "src/deploy/k8s/$name" <(git --git-dir="$d.crux" show "v6-port-missing:kubejob/testdata/$name") \
+      || { echo "$name is not byte-identical in crux"; return 1; }
+  done
+}
+
 # A commit that does not apply stays named on every run, also after the ones
 # that did apply have merged and become crux main's tip.
 case_missing_names_failed_commits() {
@@ -1528,6 +1554,7 @@ expect stale-pin-diagnosed ok case_stale_pin_diagnosed
 expect stale-pin-other-failure-refused ok case_stale_pin_other_failure_refused
 expect stale-pin-new-package ok case_stale_pin_new_package
 expect missing-ported-without-build-failure ok case_missing_ported_without_build_failure
+expect missing-ports-admission-policies ok case_missing_ports_admission_policies
 expect missing-names-failed-commits ok case_missing_names_failed_commits
 expect stale-pin-unmapped-fallback ok case_stale_pin_unmapped_fallback
 expect stale-pin-applied ok case_stale_pin_applied
