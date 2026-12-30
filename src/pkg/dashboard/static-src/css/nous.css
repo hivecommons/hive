@@ -182,8 +182,8 @@
     .nous-lab-dialog .nous-config-row input[type="number"], .nous-lab-dialog .nous-config-row-2 input[type="number"] { box-sizing: border-box; }
     .nous-config-output-note { font-size: var(--fs-base); line-height: 1.55; max-width: 90ch; }
     .nous-lab-checks { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-6); }
-    /* Beats `.nous-config-section label { display: block }`, which was
-       flattening the flex row and dropping the checkbox/text gap. */
+    /* The field-label recipe (components.css) excludes checkbox labels, so
+       this keeps the flex row and the checkbox/text gap in the lab dialog. */
     .nous-lab-dialog .nous-config-section .nous-config-check { display: flex; align-items: flex-start; gap: var(--sp-4); font-size: var(--fs-base); line-height: 1.5; margin: var(--sp-0); padding: var(--sp-2) var(--sp-0); }
     .nous-lab-dialog .nous-config-check input[type="checkbox"] { flex: 0 0 auto; margin: calc((1.5em - 16px) / 2) var(--sp-0) var(--sp-0); }
     .nous-lab-dialog .nous-config-check > span { min-width: 0; }

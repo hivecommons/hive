@@ -1,0 +1,1 @@
+- Dialogs and Settings now share one field-label, input, table, badge and help-text recipe: the 9.6&nbsp;px table cells in Features and Security come up to the shared size, and the YAML key under "Clanker-requested action" in Settings &gt; Repos wraps instead of running over the column next to it.

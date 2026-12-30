@@ -69,3 +69,53 @@ test('Escape closes the widget, sign-in, key and skin-coach dialogs like every o
   for (const id of ['iphone-widget-overlay', 'linux-widgets-overlay', 'feedback-overlay', 'skin-coach-overlay']) assert.ok(dismiss.includes("'" + id + "'"), id);
   assert.ok(dismiss.includes("'.cred-dialog-overlay'"));
 });
+
+test('the recipe holds the one field label, badge shape and table sizes', () => {
+  assert.match(recipe, /:is\(\.config-field label,[^{]*\)[^{]*\{[^}]*font-size: var\(--fs-xs\)[^}]*text-transform: uppercase/s);
+  assert.match(recipe, /:is\(\.skills-badge,[^{]*\)[^{]*\{[^}]*border-radius: var\(--r-pill\)/s);
+  assert.match(recipe, /:is\(\.qa-table,[^{]*\) th \{[^}]*font-size: var\(--fs-xs\)/s);
+  assert.match(recipe, /:is\(\.qa-table,[^{]*\) \{[^}]*font-size: var\(--fs-sm\)/s);
+});
+
+test('no stylesheet part sizes a field label, badge or dialog table again', () => {
+  const labelSel = /\.(config-field label|hive-dialog-label|nous-config-section label|nous-new-exp label|advisor-set-label|qa-schedule-label|faq-filter-label)\s*(,|$)/;
+  const badgeSel = /\.(skills-badge|role-badge|hub-exc-badge|clanker-grant-chip|ev-repo-chip|acmm-hive-use|acmm-recommend|tag-chip)\s*[,{]/;
+  const tableSel = /\.(qa-table|cmp-table|ev-grant-table|advisor-set-table)\s*(th|td)?\s*[,{]/;
+  for (const [name, text] of css) {
+    for (const [rule, selector, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const sel = selector.trim();
+      if (labelSel.test(sel)) assert.doesNotMatch(body, /font-size|color|text-transform|letter-spacing/, name + ': ' + rule.trim().slice(0, 120));
+      if (badgeSel.test(sel) && !/-(ok|warn|owner|read|read-write|merger|active|yes|skip|used|x)/.test(sel)) assert.doesNotMatch(body, /font-size|border-radius|padding/, name + ': ' + rule.trim().slice(0, 120));
+      if (tableSel.test(sel)) assert.doesNotMatch(body, /font-size/, name + ': ' + rule.trim().slice(0, 120));
+    }
+  }
+});
+
+test('dialog table cells never render below --fs-xs', () => {
+  // The 9.6px cells measured in Features and Security came from table-level
+  // font-size steps; the recipe sets --fs-sm cells and --fs-xs headers.
+  for (const [name, text] of css) {
+    for (const [rule, selector, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!/(qa-table|cmp-table|ev-grant-table|advisor-set-table)/.test(selector)) continue;
+      for (const [, size] of body.matchAll(/font-size:\s*([^;]+)/g)) {
+        const v = size.trim();
+        if (v.startsWith('var(')) continue;
+        assert.ok(parseFloat(v) >= 10.8, name + ': ' + rule.trim().slice(0, 80) + ' has ' + v);
+      }
+    }
+  }
+});
+
+test('help text under a field uses tokens, not a size of its own', () => {
+  for (const [name, text] of css) {
+    for (const [rule, selector, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!/\.(muted-xs|muted-note|dialog-note|qa-note|config-help)\b/.test(selector.trim())) continue;
+      assert.doesNotMatch(body, /font-size:\s*[\d.]/, name + ': ' + rule.trim().slice(0, 120));
+    }
+  }
+});
+
+test('a long YAML key wraps inside its label instead of overflowing', () => {
+  const shell = fs.readFileSync(path.join(src, 'css/config-dialog.css'), 'utf8');
+  assert.match(shell, /\.settings-yaml-hint code \{[^}]*overflow-wrap: anywhere/);
+});

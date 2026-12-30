@@ -459,12 +459,12 @@
             <div class="config-field mt-4">
               <label>Read Key From Environment Variable</label>
               <input type="text" id="litellm-setup-keyenv" placeholder="HIVE_LITELLM_API_KEY" style="width:100%;box-sizing:border-box">
-              <div style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-1)">Enter the NAME of an environment variable on the hive container that contains your key (self-hosted installs). Hosted users: paste your key in the API Key field above instead.</div>
+              <div class="muted-xs mt-1">Enter the NAME of an environment variable on the hive container that contains your key (self-hosted installs). Hosted users: paste your key in the API Key field above instead.</div>
             </div>
             <div class="config-field">
               <label>Read Key From File Path</label>
               <input type="text" id="litellm-setup-keyfile" placeholder="/secrets/litellm_api_key" style="width:100%;box-sizing:border-box">
-              <div style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-1)">Path to a file that contains your key, such as a Kubernetes Secret mount (self-hosted installs).</div>
+              <div class="muted-xs mt-1">Path to a file that contains your key, such as a Kubernetes Secret mount (self-hosted installs).</div>
             </div>
           </details>
           <div id="litellm-setup-result" style="display:none;font-size:var(--fs-sm);margin:0 0 10px;white-space:pre-wrap;line-height:1.4"></div>

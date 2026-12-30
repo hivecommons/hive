@@ -313,8 +313,20 @@ and sets no font size, colour or close button of its own.
 | Section heading | `h3` | `--fs-md`, 700, `--text` |
 | Heading below it | `h4` | `--fs-base`, 700, `--text` |
 | Body text | `.hive-dialog-body`, `p` | `--fs-base` |
-| Help under a field | `.config-help`, `.muted-xs`, `.muted-note` | `--fs-sm`, muted |
+| Field label | `.config-field label`, `.hive-dialog-label`, `.nous-config-section label`, `.advisor-set-label`, `.qa-schedule-label`, `.faq-filter-label`, `.skin-coach-tweak label` | `--fs-xs`, muted, small capitals (`--tracking-eyebrow`); checkbox labels excluded |
+| Input, dropdown | `.config-field input/select/textarea`, `.hive-dialog-input`, `.field-input`, `.nous-config-section` inputs | `--fs-base` on `--bg-soft`/`--line`, `--radius`, amber focus ring |
+| Table cells | `.qa-table`, `.cmp-table`, `.ev-grant-table`, `.advisor-set-table` `td` | `--fs-sm`, `--sp-2`/`--sp-3`, hairline under |
+| Table headers | same tables' `th` | `--fs-xs`, muted, small capitals |
+| Badge | `.skills-badge`, `.role-badge`, `.hub-exc-badge`, `.clanker-grant-chip`, `.ev-repo-chip`, `.acmm-hive-use`, `.acmm-recommend`, `.tag-chip` | pill, `--fs-xs`, 600; variants set colour only |
+| Help under a field | `.config-help`, `.muted-xs`, `.muted-note`, `.dialog-note`, `.qa-note`, `.cmp-note`, `.claims-ttl-note`, `.ws-wavefront-help`, … | `--fs-sm`, muted |
 | Buttons | `.hive-dialog-buttons` | Right-aligned: Cancel first, main action last |
+
+Two utilities carry the remaining repeated dialog markup: `.eyebrow` (the
+type-role eyebrow above) for section kickers, and `.config-callout`
+(`-plain` for the neutral box) for the tinted what/why note at the top of a
+Settings tab. A long YAML key inside a field label wraps
+(`.settings-yaml-hint code { overflow-wrap: anywhere }`) instead of running
+over the column next to it.
 
 Escape closes every dialog: add the overlay to `hiveDismissTopOverlay`
 (`js/config-dialog.js`) — including the Skin Coach, which is registered there
