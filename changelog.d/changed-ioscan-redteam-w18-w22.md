@@ -1,0 +1,1 @@
+- The ioscan red-team evaluation measures five more malicious-change shapes (W18-W22): remote text passed to eval and a signature check that returns early are predicted not blocked, and the published block rate and miss list now record that.
