@@ -763,7 +763,9 @@ func (s *Server) clankerRoleCadences(rows []FrontendClankerAgent, now time.Time)
 	sort.Strings(names)
 	out := make([]roleCadenceInfo, 0, len(names))
 	for _, role := range names {
-		out = append(out, s.statusRoleTurns(s.statusRoleCadence(role, now), now))
+		info := s.statusRoleCadence(role, now)
+		info.LastFinishedTurn = s.lastFinishedTurnView(role)
+		out = append(out, info)
 	}
 	return out
 }

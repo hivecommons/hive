@@ -21281,8 +21281,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // (hivecommons/hive#26195). Like the Clanker rows, the fast agent frame
     // carries it and the full status payload is the fallback.
     function _sidebarRoleCadences() {
-      const live = typeof clankerRosterCadences === 'function' ? clankerRosterCadences(_clankerRoster) : null;
-      if (live) return live;
       if (Array.isArray(window._lastClankerRoleCadences)) return window._lastClankerRoleCadences;
       const status = window._lastStatus || {};
       return Array.isArray(status.clankerRoleCadences) ? status.clankerRoleCadences : [];
@@ -21319,7 +21317,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // agents is null until the first answer. receivedAtMs and failedAtMs are
     // this tab's clock; generatedAtMs is the hub's, and only ever compared
     // with the hub's own row times.
-    const _clankerRoster = { agents: null, taskAgents: null, cadences: null, generatedAtMs: 0, receivedAtMs: 0, failedAtMs: 0, failure: '', unsupported: false, inFlight: false, shownStale: false };
+    const _clankerRoster = { agents: null, taskAgents: null, generatedAtMs: 0, receivedAtMs: 0, failedAtMs: 0, failure: '', unsupported: false, inFlight: false, shownStale: false };
 
     // The roster's rows, or null while the status channels are still the
     // source (no answer yet, or a hub that does not serve the route).
@@ -21335,24 +21333,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return state.taskAgents;
     }
 
-    // What the roster says about each role, or null when the status channels
-    // are its source. It always arrived with the rows: a row that says "idle"
-    // under a hover that says a turn runs was two answers of different age.
-    function clankerRosterCadences(state) {
-      return clankerRosterAgents(state) && Array.isArray(state.cadences) ? state.cadences : null;
-    }
-
     function clankerRosterNoteSuccess(state, payload, nowMs) {
-      state.failure = '';
-      const generated = Date.parse(String((payload && payload.generated_at) || ''));
-      // A slow answer can arrive after a frame that was pushed since it was
-      // built. It proves the hive answers, and its rows are the older ones.
-      if (clankerRosterAgents(state) && generated < state.generatedAtMs && nowMs - state.receivedAtMs < CLANKER_ROSTER_STALE_AFTER_MS) return;
-      state.cadences = Array.isArray(payload && payload.role_cadences) ? payload.role_cadences : null;
       state.agents = Array.isArray(payload && payload.agents) ? payload.agents : [];
       state.taskAgents = Array.isArray(payload && payload.task_agents) ? payload.task_agents : null;
+      const generated = Date.parse(String((payload && payload.generated_at) || ''));
       state.generatedAtMs = isNaN(generated) ? nowMs : generated;
       state.receivedAtMs = nowMs;
+      state.failure = '';
     }
 
     // A failed poll keeps the rows it had: dropping them would read as "no
@@ -21419,7 +21406,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       state.generatedAtMs += Math.max(0, nowMs - state.receivedAtMs);
       state.receivedAtMs = nowMs;
       state.agents = Array.isArray(payload.clankerAgents) ? payload.clankerAgents : [];
-      if (Array.isArray(state.cadences)) state.cadences = Array.isArray(payload.clankerRoleCadences) ? payload.clankerRoleCadences : [];
       if (Array.isArray(state.taskAgents)) state.taskAgents = Array.isArray(payload.clankerTaskAgents) ? payload.clankerTaskAgents : [];
     }
 

@@ -277,33 +277,15 @@ func TestLaneItemLinkFollowsTheRepositorysForge(t *testing.T) {
 	}
 }
 
-// A turn that was already running when the hive starts is on the roster from
-// the first read: the turn ledger outlives the process.
-func TestRunningTurnIsListedAfterARestart(t *testing.T) {
+// The row of a running turn names the repository its worker focuses on.
+func TestRunningTurnNamesItsFocus(t *testing.T) {
 	s := cadenceServer(t, governor.ModeBusy)
-	ledger := filepath.Join(t.TempDir(), roleTurnsFileName)
-	before := newRoleTurnStore(ledger)
-	started := time.Now().UTC().Add(-20 * time.Minute).Truncate(time.Second)
-	turn := before.start("quality", roleTurnTransportOneShot, "alice", started)
-	before.reportStarted("quality", turn.TurnID, roleTurnTransportOneShot, "alice", time.Now().UTC())
-	before.noteDetail("quality", turn.TurnID, roleTurnDetail{Instance: "run-1", Repo: "acme/widgets"})
-
-	s.roleTurns()
-	s.roleTurnStore = newRoleTurnStore(ledger)
-	resp := rosterGet(t, s)
-	row := rosterRow(t, resp, "run-1")
-	if row.State != clankerStateProducing || row.Items[0].Repo != "acme/widgets" || row.Items[0].Since != clankerRosterTime(started) {
-		t.Fatalf("row after a restart = %+v, want the turn from its own start, with its focus", row)
+	turn := producerAllowed(t, s, "role=quality", "alice")
+	if code, resp := postRoleTurn(t, s, "alice", map[string]any{"role": "quality", "turn_id": turn.TurnID, "phase": "started", "instance": "run-1", "repo": "acme/widgets"}); code != http.StatusOK || resp.Turn.Repo != "acme/widgets" {
+		t.Fatalf("start report = %d %+v, want the turn with its focus", code, resp)
 	}
-	// The hover's record is in the same answer.
-	if len(resp.RoleCadences) != 1 || resp.RoleCadences[0].LastTurn == nil || resp.RoleCadences[0].LastTurn.TurnID != turn.TurnID ||
-		resp.RoleCadences[0].LastTurn.Status != roleTurnStatusRunning {
-		t.Fatalf("role cadences = %+v, want the running turn of the row", resp.RoleCadences)
-	}
-	// Past the time it can still run, neither says it does.
-	late := s.clankerRoster(started.Add(roleTurnRunningFor))
-	if late.Count != 0 || len(late.RoleCadences) != 1 || late.RoleCadences[0].LastTurn.Status != roleTurnNoEndStatus {
-		t.Fatalf("roster past the deadline = %+v / %+v, want no row and no running turn", late.Agents, late.RoleCadences)
+	if row := rosterRow(t, rosterGet(t, s), "run-1"); row.Items[0].Repo != "acme/widgets" || row.Items[0].URL != "" {
+		t.Fatalf("row = %+v, want the focus repository and no item link", row)
 	}
 }
 

@@ -3,7 +3,6 @@ package dashboard
 import (
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 )
@@ -17,9 +16,6 @@ import (
 const (
 	// roleTurnMaxRefs bounds the items one report may name of each kind.
 	roleTurnMaxRefs = 50
-	// roleTurnNoEndStatus is shown for a turn whose worker never reported its
-	// end and that is past the time it could still be running (roleTurnOpen).
-	roleTurnNoEndStatus = "no end reported"
 	// roleTurnCountsReason starts the reason a lane worker releases a producer
 	// turn with ("filed=1 verified=1"). It repeats the counts.
 	roleTurnCountsReason = "filed="
@@ -120,17 +116,4 @@ func roleTurnItemViews(cfg *config.Config, refs []string, kind string) []roleTur
 		}
 	}
 	return out
-}
-
-// statusRoleTurns completes info's turns for the payload: the newest finished
-// one, and the current one's status when its worker is past reporting an end.
-// The same rule (roleTurnOpen) decides whether the roster lists the turn as
-// running, so a row and its hover agree.
-func (s *Server) statusRoleTurns(info roleCadenceInfo, now time.Time) roleCadenceInfo {
-	info.LastFinishedTurn = s.lastFinishedTurnView(info.Role)
-	if rec, ok := s.roleTurns().get(info.Role); ok && info.LastTurn != nil && rec.TurnID == info.LastTurn.TurnID &&
-		rec.Transport == roleTurnTransportOneShot && rec.FinishedAt.IsZero() && !roleTurnOpen(rec, now) {
-		info.LastTurn.Status = roleTurnNoEndStatus
-	}
-	return info
 }

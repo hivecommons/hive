@@ -77,7 +77,7 @@ const FUNCS = [
   'agentDrainPaused', 'drainPauseReason', 'drainPauseUntilText', 'drainPauseLabel', 'drainPauseMarkerHTML',
   'roleCadenceFor', 'roleCadenceTimeText', 'roleCadenceState', 'roleCadenceLabel', 'roleCadenceTip',
   'roleCadenceMarkerHTML', '_sidebarRoleCadences',
-  '_clankerRowStateWord', '_clankerGroupStateText', '_clankerGroupStateHTML', 'roleLastTurnText', 'roleLastTurnHTML', 'roleLastTurnItems', 'roleLastTurnItemsHTML', '_clankerTurnFocus', 'clankerRosterCadences',
+  '_clankerRowStateWord', '_clankerGroupStateText', '_clankerGroupStateHTML', 'roleLastTurnText', 'roleLastTurnHTML', 'roleLastTurnItems', 'roleLastTurnItemsHTML', '_clankerTurnFocus',
   'ocUpdateSidebarAgents',
 ];
 
@@ -399,34 +399,4 @@ test('an instance row shows its state, the item with its head, since when, last 
   const plain = rowsByInstance['worker-plain'];
   assert.ok(plain.includes('<span class="oc-clanker-item-state">working</span>'), plain);
   assert.doesNotMatch(plain, /oc-clanker-item-head|oc-clanker-item-since|oc-clanker-item-claim|oc-clanker-seen|oc-clanker-mismatch|data-clanker-state/);
-});
-
-test('a row and its hover come from one answer: a newer status alone changes neither', async () => {
-  const turn = (id, status) => ({ role: 'reviewer', mode: 'busy', cadence: '1h', enforced: true, last_turn: { turn_id: id, started_at: '2026-12-22T12:59:00Z', status } });
-  const producing = worker('run-1', { state: 'producing', items: [{ kind: 'turn', state: 'producing', source: 'turn', since: '2026-12-22T12:59:00Z' }] });
-  let answer = () => ok(Object.assign(roster([producing]), { role_cadences: [turn('t1', 'running')] }));
-  const p = page({ fetch: () => answer() });
-  await p.api.poll();
-  assert.match(p.body(), />producing · 1m</);
-  assert.match(p.body(), /Last turn: started [^\n]*running/);
-
-  // The status payload is ahead of the roster: the turn is over there.
-  p.win._lastClankerRoleCadences = [turn('t1', 'ok')];
-  p.api.render();
-  assert.match(p.body(), />producing · 1m</);
-  assert.match(p.body(), /Last turn: started [^\n]*running/, 'the hover does not run ahead of its row');
-
-  // A pushed frame brings both, and a poll answer built before it brings neither back.
-  p.clock.now += 10000;
-  p.api.notePushed(p.api.state, { clankerAgents: [worker('worker-1')], clankerRoleCadences: [turn('t1', 'ok')] }, p.clock.now);
-  answer = () => ok(Object.assign(roster([producing], '2026-12-22T13:00:05Z'), { role_cadences: [turn('t1', 'running')] }));
-  await p.api.poll();
-  assert.doesNotMatch(p.body(), /producing/);
-  assert.match(p.body(), /Last turn: started [^\n]*, ok/);
-
-  // An older hive sends no role list with its roster: the status one is used.
-  const old = page({ fetch: () => ok(roster([worker('worker-1')])) });
-  old.win._lastClankerRoleCadences = [turn('t2', 'ok')];
-  await old.api.poll();
-  assert.match(old.body(), /Last turn: started [^\n]*, ok/);
 });
