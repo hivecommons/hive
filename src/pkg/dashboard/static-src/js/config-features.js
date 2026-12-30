@@ -731,7 +731,7 @@
       const amContributorLaneScopeOptions = amContributorLaneScopes.map(v => `<option value="${esc(v)}"${v === amContributorLaneScope ? ' selected' : ''}>${esc(amContributorLaneScopeLabel[v] || v)}</option>`).join('');
       const amContributorLaneFenceScope = typeof amContributorLane.workflow_fence_scope === 'string' && amContributorLane.workflow_fence_scope ? amContributorLane.workflow_fence_scope : 'all';
       const amContributorLaneFenceScopes = Array.isArray(amContributorLane.workflow_fence_scopes) && amContributorLane.workflow_fence_scopes.length ? amContributorLane.workflow_fence_scopes : ['all','human_merge_paths'];
-      const amContributorLaneFenceScopeLabel = { all: "all — every workflow / action file edit", human_merge_paths: "human_merge_paths — only workflow / action files listed in Human-merge paths" };
+      const amContributorLaneFenceScopeLabel = { all: "all — every fenced file edit (workflow / action, boundary-rule and golden files)", human_merge_paths: "human_merge_paths — only fenced files listed in Human-merge paths" };
       const amContributorLaneFenceScopeOptions = amContributorLaneFenceScopes.map(v => `<option value="${esc(v)}"${v === amContributorLaneFenceScope ? ' selected' : ''}>${esc(amContributorLaneFenceScopeLabel[v] || v)}</option>`).join('');
       const amContributorLaneFenceScopeRepos = Array.isArray(amContributorLane.workflow_fence_scope_repos) ? amContributorLane.workflow_fence_scope_repos : [];
       const amContributorLaneFenceScopeReposText = amContributorLaneFenceScopeRepos.length ? amContributorLaneFenceScopeRepos.map(o => `<code>${esc(o.repo)}</code>: <code>${esc(o.workflow_fence_scope)}</code>`).join(', ') : 'none';

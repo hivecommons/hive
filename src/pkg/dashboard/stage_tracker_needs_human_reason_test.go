@@ -62,7 +62,7 @@ func TestStageTrackerNeedsHumanReasonOnRow(t *testing.T) {
 		stageTrackerRowsFixtureJS+stageTrackerNeedsHumanFixture+`
 // Short reasons: the known map first, then the clause after "—".
 assert.strictEqual(stageTrackerNeedsHumanShort(issue612), 'App lacks workflows permission');
-assert.strictEqual(stageTrackerNeedsHumanShort(pr480), 'edits CI workflows');
+assert.strictEqual(stageTrackerNeedsHumanShort(pr480), 'edits fenced files');
 assert.strictEqual(stageTrackerNeedsHumanWord(pr480), 'Needs human', 'the label never glues the reason on');
 assert.strictEqual(stageTrackerNeedsHumanShort({ stage: 85, stage_actor: { kind: 'human', why: 'a human decision is owed — the reviewer asked for a design note. Then more.' } }), 'the reviewer asked for a design note');
 assert.strictEqual(stageTrackerNeedsHumanWord({ stage: 85, modifiers: ['needs-decision'] }), '');

@@ -97,7 +97,7 @@ request slips new rules or a moved pin past review.
 The guard also reads its manifest and its script from the base branch, not from the pull request's
 head, so a pull request cannot change the rules that judge it. The base branch's exact commit is
 pinned by a step immediately after checkout, before any of the pull request's own code runs
-anywhere in the job — the changelog and api-reference checks earlier in the same job run the
+anywhere in the job — the changelog and api-reference checks later in the same job run the
 pull request's own scripts, which could otherwise repoint the local `origin/<base>` ref — and the
 extraction, the judge and the diff it computes all read that immutable commit, never the ref.
 Inside the boundary step, the judge also runs before the pull request's own unit test: the test

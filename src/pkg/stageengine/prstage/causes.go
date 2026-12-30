@@ -14,9 +14,10 @@ const WorkflowApprovalCommand = "/ok-to-test"
 // the workflow-path fence holds: CI definitions, the workflow boundary
 // guard's rule files, and the pinned workflow golden files (#28724 — the
 // fence covered only CI definitions before it). The captions below, the
-// automerge package's contributorLaneFencedFileList and the dashboard's
-// decision popover all read it, so a widened fence cannot leave one
-// surface calling the held files "CI workflow files".
+// automerge package's contributorLaneFencedFileList, the dashboard's
+// decision popover and the delegate glossary's adopted-push-refused
+// entry all read it, so a widened fence cannot leave one surface
+// calling the held files "CI workflow files".
 const FencedFileList = "CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files"
 
 // Decision causes: the prose the 085 comment gives for a non-trust
