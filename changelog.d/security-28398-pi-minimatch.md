@@ -1,1 +1,0 @@
-- The pi CLI shipped in the hive and contributor images now uses `minimatch` 11.0.25 or newer, so a crafted glob pattern can no longer block an agent's process for seconds (GHSA-p9q2-3w37-w9wr). Dependabot now watches the pi lockfile ([#28398](https://github.com/hivecommons/hive/issues/28398)).
