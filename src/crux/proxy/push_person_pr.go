@@ -73,13 +73,14 @@ import (
 const mergeMethodMergeLabel = "merge-method/merge"
 
 // trainPRBranchPrefix starts the name of every branch a merge train is built
-// on; it is pkg/github's TrainPRBranchPrefix, which this module cannot import.
-// Any commit pushed there closes the train, so no lane writes one
-// (hivecommons/hive#28351).
+// on; it is pkg/github's TrainPRBranchPrefix, which this module cannot import
+// (the two must stay in step). Any commit pushed there closes the train, so
+// no lane writes one (hivecommons/hive#28351).
 const trainPRBranchPrefix = "hive-train-pr/"
 
 // trainBranchRefusalText is the agent-facing refusal for a lane write onto a
-// merge train's branch.
+// merge train's branch (hive pkg/github.TrainPRBranchPushRefusal; the two
+// must stay in step — this module cannot import that one).
 func trainBranchRefusalText(verb, ref string) string {
 	return fmt.Sprintf("%s refused: %s is a merge train's own branch and only the merge engine writes it: a push there closes the train. Push the fix to the branch of the pull request that causes the failure", verb, ref)
 }

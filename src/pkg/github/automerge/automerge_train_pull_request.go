@@ -1116,7 +1116,7 @@ func (c *Engine) trainPRReconcile(ctx context.Context, plan *mergeTrainPlan, g *
 	// verdict bisection narrows. Prow's tide stays pending on every train
 	// pull request, so it is not waited for (hivecommons/hive#28351).
 	failing := trainPRFirstFailing(st.NotGreen)
-	red := failing != trainPRNoFailingCheck && st.InFlight == st.InFlightMeta && !hgithub.CommitCIReasonIsPending(st.Reason) && st.Reason != "ci-unverified"
+	red := failing != trainPRNoFailingCheck && st.OnlyMetaChecksInFlight() && !hgithub.CommitCIReasonIsPending(st.Reason) && st.Reason != "ci-unverified"
 	if !red {
 		if c.clock().Sub(s.BuiltAt) > c.trainPRPolicy().proofTTL() {
 			c.warn("train pull request: checks did not finish in time; the base merges one front at a time for now", "repo", plan.displayRepo, "pr", s.Number, "reason", st.Reason, "waited", c.clock().Sub(s.BuiltAt).Round(time.Minute))

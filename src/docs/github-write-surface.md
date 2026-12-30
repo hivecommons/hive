@@ -235,7 +235,7 @@ The `push_branch` operation pushes a branch from the agent's own checkout to
 GitHub with the App token (`hive-push-branch --repo <owner/repo> [--branch
 <name>] [--dir <path>] [--force-with-lease]`). It is the audited stand-in for
 a direct `git push`, gated by the same CanPush ACMM check, and it is what
-keeps pushes working for a lane whose direct sandbox writes are refused. Two
+keeps pushes working for a lane whose direct sandbox writes are refused. Three
 gates are its own:
 
 - the checkout it pushes from must be **owned by the requesting agent's UID**
@@ -244,7 +244,12 @@ gates are its own:
 - the repository's **default branch is refused**, whatever the allowlist
   says: agents propose changes through `open_pr` and land them through
   `merge_pr`; a push straight to the default branch would bypass review and
-  the merge relay's CI gate in one move.
+  the merge relay's CI gate in one move;
+- a **merge train's own branch** (`hive-train-pr/…`) is refused: only the
+  merge engine writes it, and any commit pushed there closes the train, so
+  the fix belongs on the branch of the pull request that caused the failure
+  (hivecommons/hive#28351). The egress proxy refuses the same branch with
+  the same words.
 
 A rework push uses `--force-with-lease`; there is deliberately no plain
 `--force`. Git reports `(stale info)` when the checkout's view of the remote

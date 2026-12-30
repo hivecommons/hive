@@ -181,6 +181,15 @@ func (st CommitCIState) SkippedProducer(missing string) string {
 	return best
 }
 
+// OnlyMetaChecksInFlight reports whether every check still running on the
+// head is a merge gate or a mirror (the InFlightMeta part of InFlight) and
+// no test is. A caller asking "are the tests over" gets its answer here:
+// Prow's tide stays pending on a pull request that never gets its labels,
+// so it is not waited for (hivecommons/hive#28351).
+func (st CommitCIState) OnlyMetaChecksInFlight() bool {
+	return st.InFlight == st.InFlightMeta
+}
+
 // CommitCIOptions carries policy facts that are known to callers before the
 // commit-status/check-run walk starts.
 type CommitCIOptions struct {

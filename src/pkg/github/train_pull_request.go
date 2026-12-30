@@ -48,15 +48,21 @@ func IsTrainPRBranch(branch string) bool {
 	return strings.HasPrefix(strings.TrimPrefix(strings.TrimSpace(branch), "refs/heads/"), TrainPRBranchPrefix)
 }
 
-// TrainPRBranchPushRefusal is what a lane that pushes to a train branch is told.
+// TrainPRBranchPushRefusal is what a lane that pushes to a train branch is
+// told. crux/proxy refuses the same branch with the same words
+// (trainBranchRefusalText in push_person_pr.go); the two must stay in step —
+// that module cannot import this one.
 func TrainPRBranchPushRefusal(branch string) string {
 	return fmt.Sprintf("branch %q is a merge train's own branch and only the merge engine writes it: a push there closes the train. Push the fix to the branch of the pull request that causes the failure", branch)
 }
 
-// IsTrainPullRequest reports whether pr is a merge train the hive opened: its
-// head is a train branch of the repository itself. The engine splits or lands
-// it; no lane repairs it.
-func (pr PullRequest) IsTrainPullRequest() bool {
+// IsTrainBranchPR reports whether pr is a merge train the hive opened: its
+// head is a train branch of the repository itself (a fork that borrows the
+// name is not). The engine splits or lands it; no lane repairs it. The name
+// says what it tests — the branch — unlike (c *Client).IsTrainPullRequest
+// (train_members.go), which answers from engine memory and reads false
+// after a restart.
+func (pr PullRequest) IsTrainBranchPR() bool {
 	return !pr.FromFork && IsTrainPRBranch(pr.HeadRef)
 }
 

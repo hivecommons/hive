@@ -94,7 +94,7 @@ func hivePRObservations(cfg *config.Config, actionable *github.ActionableResult,
 	for i, pr := range actionable.PRs.Items {
 		// A merge train's own pull request is the merge engine's: it splits a
 		// red one, and a fix pushed there closes it (hivecommons/hive#28351).
-		if isHiveAgentAuthor(cfg, pr.Author) && !pr.IsTrainPullRequest() {
+		if isHiveAgentAuthor(cfg, pr.Author) && !pr.IsTrainBranchPR() {
 			agentObs = append(agentObs, all[i])
 		}
 	}
@@ -1031,7 +1031,7 @@ func runEscalationSweep(
 		} else {
 			pr = &actionable.PRs.Held[i-itemCount]
 		}
-		if pr.IsTrainPullRequest() {
+		if pr.IsTrainBranchPR() {
 			continue // the merge engine's own; never a fixer's or a person's
 		}
 		if pr.ReporterTrustReason != "" {

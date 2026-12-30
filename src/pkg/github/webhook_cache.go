@@ -1006,8 +1006,12 @@ func (c *Client) webhookCIFailureResult(event string, p webhookEventPayload, ali
 			ref.Train = ref.HiveAuthored && IsTrainPRBranch(pr.GetHead().GetRef())
 			break
 		}
-		// A number-only entry still names a train the engine has recorded.
-		ref.Train = ref.Train || (len(aliases) > 0 && c.IsTrainPullRequest(aliases[0], n))
+		// The engine's record can name a train the branch test above missed,
+		// but the record is seeded from pull request bodies too, so it counts
+		// only where the hive authored the pull request: a person's pull
+		// request whose body copied the train marker must not have its
+		// failure kicks quieted (hivecommons/hive#28351).
+		ref.Train = ref.Train || (len(aliases) > 0 && ref.HiveAuthored && c.IsTrainPullRequest(aliases[0], n))
 		if ref.Number > 0 {
 			f.PRs = append(f.PRs, ref)
 		}
