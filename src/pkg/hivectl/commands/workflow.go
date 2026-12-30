@@ -1,14 +1,11 @@
 package commands
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
 
-	"github.com/hivecommons/hive/pkg/workflowmodel"
 	"github.com/spf13/cobra"
 )
 
@@ -128,7 +125,7 @@ var workflowNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 func workflowCopyCommand(env *commandEnv) *cobra.Command {
 	return &cobra.Command{
 		Use:     "copy <name> <version> <new-name>",
-		Short:   "Save a copy of a workflow model under a new name as its next free version",
+		Short:   "Save a copy of a workflow model under a new name as version 1",
 		Args:    argsExact(3),
 		Example: "  hivectl workflow copy hive-default 1 my-lifecycle",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -140,34 +137,12 @@ func workflowCopyCommand(env *commandEnv) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			data, _, err := client.Raw(cmd.Context(), http.MethodGet, workflowPath(name, version), nil, nil)
-			if err != nil {
-				return err
-			}
-			var resp struct {
-				Model workflowmodel.Model `json:"model"`
-			}
-			if err := json.Unmarshal(data, &resp); err != nil {
-				return fmt.Errorf("decode %s@%s: %w", name, version, err)
-			}
-			m := resp.Model
-			if strings.TrimSpace(m.Metadata.Name) == "" {
-				return fmt.Errorf("%s@%s has no model to copy", name, version)
-			}
-			// The same copy the dashboard's Duplicate makes: new name,
-			// provenance local, the next free version, the origin named in
-			// the description. meta.source is kept as the original's — it
-			// records where the model came from, and stays read-only for
-			// the same reason Provenance does.
-			m.Metadata.Name = target
-			m.Spec.Meta.Version = ""
-			m.Spec.Meta.Provenance = workflowmodel.ProvenanceLocal
-			d := strings.TrimSpace(m.Spec.Meta.Description)
-			if d != "" {
-				d += " "
-			}
-			m.Spec.Meta.Description = d + "(copy of " + name + "@" + version + ")"
-			saved, err := client.Do(cmd.Context(), http.MethodPost, "/api/workflows", nil, &m)
+			// The dashboard's Duplicate endpoint, so a copy from the
+			// terminal is the same copy the button makes (#28760): a new
+			// name, version 1, provenance local, the origin named in the
+			// description and recorded in metadata.lineage. The model is
+			// built server-side; the client only names the target.
+			saved, err := client.Do(cmd.Context(), http.MethodPost, workflowPath(name, version)+"/duplicate", nil, map[string]string{"name": target})
 			if err != nil {
 				return err
 			}
