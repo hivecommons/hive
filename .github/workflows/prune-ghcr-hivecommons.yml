@@ -37,6 +37,24 @@ name: Prune GHCR untagged images (hivecommons)
 # insufficient here too (deletions fail 403 on a real run), create a classic
 # PAT with delete:packages from a hivecommons owner and store it as
 # GHCR_PRUNE_TOKEN_HC — every job below already prefers it when present.
+#
+# RATE BUDGET (#28459): the untagged prune below runs the retention-policy
+# action ONCE PER IMAGE, not once for all three. The action reads /rate_limit
+# at startup and refuses to keep paginating once the versions it has selected
+# exceed the token's remaining hourly requests — and when that happens it
+# CLEARS its untagged candidates as a safety measure, deleting nothing. One
+# invocation over all three images accumulates every image's untagged backlog
+# against one budget: at ~14.5k accumulated untagged versions against the
+# GITHUB_TOKEN's 15k/hour, every daily run since the backlog crossed that line
+# has logged "Pagination was incomplete due to rate limiting" and selected
+# zero versions — the job was a no-op even in real mode, and the backlog only
+# grows. One image per invocation keeps each selection well under the budget,
+# and each step re-reads /rate_limit, so in real mode the deletions of the
+# earlier steps are what the later steps see — one run can now spend the whole
+# hour productively instead of aborting on the combined total. The three jobs
+# below are also SERIALIZED (needs-chain) for the same reason the kubestellar
+# twin serializes them (#8202): they share one token, and running them in
+# parallel triple-counts the budget the untagged prune needs.
 on:
   schedule:
     - cron: '43 4 * * *'   # daily, deliberately offset from prune-ghcr.yml's
@@ -60,9 +78,14 @@ jobs:
   prune:
     if: github.repository_owner == 'hivecommons'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 60, not 30: once DRY_RUN is flipped, the first real run has a ~14k-version
+    # backlog to delete, and at the action's paced request rate that is close
+    # to an hour of deletes (#28459). Killing the job mid-run would only
+    # re-do the enumeration tomorrow; steady state after the backlog is
+    # cleared is minutes.
+    timeout-minutes: 60
     steps:
-      - name: Prune untagged hive images
+      - name: Prune untagged hive images (hive)
         # v3.1.0+ AUTOMATICALLY protects per-architecture child manifests that
         # are referenced by a tagged multi-arch manifest list (fail-closed: if
         # it can't read a tag's manifest it skips deletion entirely). v3.0.0 did
@@ -73,12 +96,13 @@ jobs:
         # child. Cached images kept running, which masked it, but any new node /
         # fresh pull broke daily right after the scheduled prune. Do NOT pin
         # back below v3.1.0. (Same pin, same reason as prune-ghcr.yml.)
+        # ONE image per step — see the RATE BUDGET note in the header (#28459).
         uses: snok/container-retention-policy@d3bdcf5ce9b05f685154e4a16c39233b245e3d53 # v3.1.0
         with:
           account: hivecommons
           # PAT if present, GITHUB_TOKEN otherwise — see the AUTH header note.
           token: ${{ secrets.GHCR_PRUNE_TOKEN_HC || secrets.GITHUB_TOKEN }}
-          image-names: "hive hive-hub hive-contributor"
+          image-names: hive
           tag-selection: untagged
           cut-off: 3h              # untagged digests are unreachable by name; only
                                   # spare the last few hours so an in-flight build's
@@ -87,11 +111,40 @@ jobs:
                                   # on top of the v3.1.0 multi-arch protection.)
           dry-run: ${{ env.DRY_RUN }}
 
+      - name: Prune untagged hive images (hive-hub)
+        # Same action, same pin, same reason as the hive step above; separate
+        # step so its selection is budgeted alone (header RATE BUDGET note).
+        uses: snok/container-retention-policy@d3bdcf5ce9b05f685154e4a16c39233b245e3d53 # v3.1.0
+        with:
+          account: hivecommons
+          token: ${{ secrets.GHCR_PRUNE_TOKEN_HC || secrets.GITHUB_TOKEN }}
+          image-names: hive-hub
+          tag-selection: untagged
+          cut-off: 3h
+          dry-run: ${{ env.DRY_RUN }}
+
+      - name: Prune untagged hive images (hive-contributor)
+        # Same action, same pin, same reason as the hive step above; separate
+        # step so its selection is budgeted alone (header RATE BUDGET note).
+        uses: snok/container-retention-policy@d3bdcf5ce9b05f685154e4a16c39233b245e3d53 # v3.1.0
+        with:
+          account: hivecommons
+          token: ${{ secrets.GHCR_PRUNE_TOKEN_HC || secrets.GITHUB_TOKEN }}
+          image-names: hive-contributor
+          tag-selection: untagged
+          cut-off: 3h
+          dry-run: ${{ env.DRY_RUN }}
+
   # Prune <branch>-latest tags whose branch no longer exists — same logic and
   # same keep/delete rules as prune-ghcr.yml's job of the same name, pointed
   # at the hivecommons packages and this repo's own branch list.
   prune-orphan-branch-tags:
-    if: github.repository_owner == 'hivecommons'
+    # Serialized behind `prune` for the same reason the kubestellar twin
+    # serializes its jobs (#8202): all three jobs share one token's hourly
+    # budget, and running them in parallel is what starves the untagged
+    # prune's pagination (see the header's RATE BUDGET note, #28459).
+    needs: prune
+    if: ${{ !cancelled() && github.repository_owner == 'hivecommons' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -125,7 +178,7 @@ jobs:
             #   * version has NO -latest tag (pure SHA) -> KEEP (may be pinned;
             #     small; untagged pruning handles genuine garbage).
             gh api --paginate \
-              "/orgs/hivecommons/packages/container/$image/versions" \
+              "/orgs/hivecommons/packages/container/$image/versions?per_page=100" \
               --jq '.[] | {id: .id, tags: .metadata.container.tags}' \
             | jq -c '.' | while read -r row; do
                 id=$(echo "$row" | jq -r '.id')
@@ -158,7 +211,10 @@ jobs:
   # packages. Versions that still carry any non-SHA tag (v4-latest, stable,
   # candidate, edge, latest, or future channel names) are never deleted.
   prune-old-sha-tags:
-    if: github.repository_owner == 'hivecommons'
+    # Serialized too — same shared-budget reason as the job above (#8202,
+    # #28459).
+    needs: prune-orphan-branch-tags
+    if: ${{ !cancelled() && github.repository_owner == 'hivecommons' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -172,7 +228,7 @@ jobs:
           for image in hive hive-hub hive-contributor; do
             echo "=== image: $image (pure short-SHA tags older than ${RETENTION_DAYS}d) ==="
             gh api --paginate \
-              "/orgs/hivecommons/packages/container/$image/versions" \
+              "/orgs/hivecommons/packages/container/$image/versions?per_page=100" \
               --jq '.[] | {id: .id, created_at: .created_at, tags: .metadata.container.tags}' \
             | jq -c '.' | while read -r row; do
                 id=$(echo "$row" | jq -r '.id')
