@@ -49,6 +49,15 @@ type Agent struct {
 
 	// Model is the agent's configured model.
 	Model string `json:"model"`
+
+	// PauseOwner names who paused the agent, when it is paused.
+	PauseOwner string `json:"pauseOwner,omitempty"`
+
+	// Repos is the agent's declared repository scope and WatchedRepos that
+	// scope intersected with project.repos (dashboard agentListEntry, #6204).
+	// Both are absent for an unscoped agent.
+	Repos        []string `json:"repos,omitempty"`
+	WatchedRepos []string `json:"watchedRepos,omitempty"`
 }
 
 // Agents lists every configured agent (managed and pack-defined) with its
