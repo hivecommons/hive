@@ -390,12 +390,15 @@ func (c *Client) prAuthorKind(labels []string) authorkind.Kind {
 }
 
 // prOpenedByClanker reports a pull request whose author's own hive takes a
-// direction: stamped author/clanker, or not stamped at all and opened by a login
-// that runs a registered relay, as the dashboard's row reads it. An author/human
-// stamp outranks the registry.
+// direction: stamped author/clanker, or not stamped at all and opened by a
+// login that runs a registered relay whose profile has proven it owns that
+// login (GitHubVerifiedAt) — the same proof the clanker-requested tier
+// approval demands, because registration alone is self-asserted and must
+// not make a person's PR take a direction. An author/human stamp outranks
+// the registry.
 func (c *Client) prOpenedByClanker(labels []string, author string) bool {
 	kind := c.prAuthorKind(labels)
-	return kind == authorkind.Clanker || kind == authorkind.Unknown && c.IsRelayContributorLogin(author)
+	return kind == authorkind.Clanker || kind == authorkind.Unknown && c.IsVerifiedRelayContributorLogin(author)
 }
 
 func (c *Client) openPullRequestDecisionTarget(ctx context.Context, owner, name string, number int) (prDecisionTarget, error) {
@@ -418,9 +421,12 @@ func (c *Client) openPullRequestDecisionTarget(ctx context.Context, owner, name 
 	kind := c.prAuthorKind(t.labels)
 	t.selfAuthored = c.isHiveAccount(pr.GetUser()) || kind == authorkind.Hive
 	if !t.selfAuthored {
-		// Require the repository's classification stamp here. PR-body
-		// markers are author-controlled hints for the sweep, not sufficient
-		// evidence to accept a dashboard direction on a person's PR.
+		// A repository classification stamp (author/clanker), or a registry
+		// profile that proved it owns the author's login, makes the pull
+		// request a clanker's, so a direction has a hive to carry it to.
+		// PR-body markers are author-controlled hints for the sweep, not
+		// sufficient evidence to accept a dashboard direction on a person's
+		// PR.
 		t.clanker = c.prOpenedByClanker(t.labels, t.author)
 		t.adoptedInPlace = t.clanker && c.hiveOwnsAdoptedBranch(ctx, owner, name, number, t.head, pr)
 	}

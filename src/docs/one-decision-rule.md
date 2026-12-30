@@ -17,7 +17,7 @@ that a person is asked.
 | `pr-untrusted-author` | The author is an outside contributor and the pull request is otherwise ready: its review finished with no change request, CI is green, it merges cleanly, it is signed off. An author without write access is this case, unless a merge lane trusts them (a registry tier the contributor lane accepts): the board asks the lanes' own rule, so a trusted author's pull request that only waits its turn asks nothing. A trust hold on the person behind the work (the reporter-trust hold, a self-authorization hold) is this case too and asks as soon as it stands. Once a person approved the head, it is not asked again. |
 | `issue-triage` | The issue's triage has not been accepted. |
 | `issue-choice` | The hive proposed options or a recommendation and a choice is owed. A decision that policy reserves to a maintainer (a sign-off waiver, branch protection, repository governance) arrives as a proposal with a recommendation, never as a bare "a person must decide". |
-| `pr-hive-may-not-merge` | The pull request is ready and is of a kind the hive may not merge by itself. The row reads "Ready: the hive may not merge this kind" and offers the merge. |
+| `pr-hive-may-not-merge` | The pull request is ready and is of a kind the hive may not merge by itself. The row reads "Ready: the hive may not merge this kind" and offers the merge — except `level-gate`, which asks what it waits for with a **Release** button instead (see its bullet below, [#28341](https://github.com/hivecommons/hive/issues/28341)). |
 
 The kinds the hive may not merge by itself are a fixed list: `workflow-files`,
 `tests-removed`, `manual-merge-policy`, `branch-protection`, `merge-method`,

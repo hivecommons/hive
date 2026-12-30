@@ -10,22 +10,29 @@ import (
 )
 
 // hivecommons/hive#28309: opened by a login that runs a relay, with no
-// author/<kind> label. Both ways of sending it back refused it.
+// author/<kind> label. Both ways of sending it back refused it. The registry
+// half demands the profile has proven it owns the login (GitHubVerifiedAt):
+// registration alone is self-asserted, so it must not make a person's PR
+// take a direction.
 func TestADirectionReachesAClankerKnownFromTheRegistry(t *testing.T) {
+	verified := func(login string) bool { return login == "relayer" }
 	for _, tc := range []struct {
-		name   string
-		author string
-		labels []string
-		want   bool
+		name     string
+		author   string
+		labels   []string
+		verified func(login string) bool
+		want     bool
 	}{
-		{"a registered relay's login", "relayer", nil, true},
-		{"the registry against an author/human label", "relayer", []string{"author/human"}, false},
-		{"nobody the hive knows", "someone", nil, false},
+		{"a relay whose profile proved its login", "relayer", nil, verified, true},
+		{"a registered login that never proved it owns the account", "relayer", nil, nil, false},
+		{"the registry against an author/human label", "relayer", []string{"author/human"}, verified, false},
+		{"nobody the hive knows", "someone", nil, verified, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pr := parkedPR(79, tc.author, append([]string{PRNeedsDecisionStageLabel}, tc.labels...), humanComment(70, "maintainer", "/hive note update the two documents"))
 			c, rec := newUnparkPRClient(t, []unparkWireIssue{pr}, map[string]string{"maintainer": "write"})
 			c.SetRelayKnownFunc(func(login string) bool { return login == "relayer" })
+			c.SetRelayVerifiedFunc(tc.verified)
 			store := review.NewHumanChangeRequests("")
 			result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{HumanChangeRequests: store, TrustedMerger: trustedMergerSet("maintainer")})
 			if err != nil {

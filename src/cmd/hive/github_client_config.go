@@ -412,6 +412,11 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// person's by the same registry the stage engine uses
 	// (hivecommons/hive#15469).
 	client.SetRelayKnownFunc(contributorRelayKnown)
+	// The PR decision paths' registry read is stricter than the one above:
+	// a direction queues work for the author's login, so the profile behind
+	// it must have proved it owns that login (GitHubVerifiedAt) and must not
+	// be revoked.
+	client.SetRelayVerifiedFunc(contributorRelayVerified)
 	// A registered contributor's trailer-less PR was opened outside the
 	// queue: keep it in the attributed PR history (with no model) so its
 	// merge and any later revert reach the 30d/all windows and the 14-day

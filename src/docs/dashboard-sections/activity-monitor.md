@@ -539,7 +539,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   An issue's row also lists what was done to its pull requests, marked *on #N*.
   The row carries the 10 newest and counts the rest (*3 earlier actions not listed*).
   A row nobody acted on has no icon.
-  Starring or following a row is not history, and neither is a `/hive` comment command: the list is read from the dashboard's own per-item record of the buttons people pressed (`action_history` on the row, from the operator action ledger), which comment commands do not write to.
+  Starring or following a row is not history, and neither is a `/hive` comment command but `/hive hold`, which the sweep records as the hold it applies with its reason ([#28341](https://github.com/hivecommons/hive/issues/28341)): the list is read from the dashboard's own per-item record of the buttons people pressed (`action_history` on the row, from the operator action ledger), which the other comment commands do not write to.
   The list opens over the page and never moves the row;
   Escape, scrolling or a click elsewhere closes it.
   The Detailed row, behind the chevron, keeps its own decision badge, which shows the newest action and how many there were.

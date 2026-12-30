@@ -304,8 +304,9 @@ func (s *Server) RecordHeldByCommand(repo string, number int, actor, note string
 	if s == nil {
 		return
 	}
-	a := OperatorAction{Action: operatorActionHold, Actor: actor, ActorKind: actorKindHuman, At: time.Now(), Note: note, Outcome: operatorActionOutcomeApplied, Detail: "/hive hold"}
+	a := OperatorAction{Action: operatorActionHold, Actor: actor, ActorKind: actorKindHuman, At: time.Now().UTC(), Note: truncateOperatorNote(note), Outcome: operatorActionOutcomeApplied, Detail: "/hive hold"}
 	if err := s.operatorActions().Record(repo, number, a); err != nil && s.logger != nil {
 		s.logger.Warn("operator action ledger write failed", "path", operatorActionsPath, "error", err)
 	}
+	s.invalidateStageTrackerCache()
 }
