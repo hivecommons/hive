@@ -31,59 +31,28 @@ func ListRunStages(issues []Issue) []Issue {
 // distinct work onto "repo#0". GitHub-backed items keep Number, so their keys
 // stay byte-identical "repo#number".
 func ToGitHubIssues(issues []Issue) []github.Issue {
-	out := make([]github.Issue, 0, len(issues))
-	now := time.Now()
-	for _, ws := range issues {
-		if RefFromIssue(ws).IsRunStage() {
-			continue
-		}
-		ageMinutes := 0
-		if !ws.CreatedAt.IsZero() {
-			ageMinutes = int(now.Sub(ws.CreatedAt).Minutes())
-			if ageMinutes < 0 {
-				ageMinutes = 0
-			}
-		}
-		dependsOn := make([]github.IssueDependency, 0, len(ws.DependsOn))
-		for _, dep := range ws.DependsOn {
-			if key := dep.Ref.Key(); key != "" {
-				dependsOn = append(dependsOn, github.IssueDependency{Key: key, Resolved: dep.Resolved})
-			}
-		}
-		out = append(out, github.Issue{
-			Repo:       ws.Repo,
-			Number:     ws.Number,
-			SourceType: ws.SourceType,
-			ExternalID: ws.ExternalID,
-			DependsOn:  dependsOn,
-			Title:      ws.Title,
-			Body:       ws.Body,
-			Author:     ws.Author,
-			Labels:     ws.Labels,
-			Assignees:  ws.Assignees,
-			Priority:   ws.Priority,
-			State:      ws.State,
-			CreatedAt:  ws.CreatedAt,
-			UpdatedAt:  ws.UpdatedAt,
-			AgeMinutes: ageMinutes,
-			URL:        ws.URL,
-			IsTracker:  ws.IsTracker,
-			Stage:      ws.Stage,
-		})
-	}
-	return out
+	return projectIssues(issues, false)
 }
 
 // RunStagesToGitHubIssues carries run-stage tasks into the existing dashboard
-// status envelope without sending them through ToGitHubIssues' legacy bridge.
+// status envelope. It projects exactly the items ToGitHubIssues skips, through
+// the same field mapping.
 func RunStagesToGitHubIssues(issues []Issue) []github.Issue {
-	return projectIssues(ListRunStages(issues))
+	return projectIssues(issues, true)
 }
 
-func projectIssues(issues []Issue) []github.Issue {
+// projectIssues is the single field-by-field projection of worksource items
+// into the github.Issue scheduler envelope (hivecommons/hive#28797). Both
+// public entry points share it so a field added to the envelope is carried on
+// the plain-work path and the run-stage path alike; runStages selects which of
+// the two partitions of the input is projected.
+func projectIssues(issues []Issue, runStages bool) []github.Issue {
 	out := make([]github.Issue, 0, len(issues))
 	now := time.Now()
 	for _, ws := range issues {
+		if RefFromIssue(ws).IsRunStage() != runStages {
+			continue
+		}
 		ageMinutes := 0
 		if !ws.CreatedAt.IsZero() {
 			ageMinutes = int(now.Sub(ws.CreatedAt).Minutes())
