@@ -1,1 +1,0 @@
-- Throughput has two more flow charts: the hours that work spent at each stage and what came next, and every time a pull request came back to an earlier stage or into a fix (hivecommons/hive#28367).
