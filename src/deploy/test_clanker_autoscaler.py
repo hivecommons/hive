@@ -136,8 +136,13 @@ class FakeHive:
 class FakeKube:
     namespace = "hive-clankers"
 
-    def __init__(self, replicas, scaledobjects=None, hpas=None):
+    def __init__(self, replicas, scaledobjects=None, hpas=None, ready=None):
         self.replicas = dict(replicas)
+        # readyReplicas the Deployment status reports, per clanker-<role>:
+        # the fleet report sends it beside the want. Defaults to the spec
+        # count (a settled Deployment), so tests that never look at it are
+        # unchanged.
+        self.ready = dict(replicas) if ready is None else dict(ready)
         self._scaledobjects = scaledobjects if scaledobjects is not None else []
         self._hpas = hpas if hpas is not None else []
         self.patched = []
@@ -146,7 +151,8 @@ class FakeKube:
     def deployment_opt(self, name):
         if name not in self.replicas:
             return None
-        return {"spec": {"replicas": self.replicas[name]}}
+        return {"spec": {"replicas": self.replicas[name]},
+                "status": {"readyReplicas": self.ready.get(name, 0)}}
 
     def set_replicas(self, name, count):
         self.patched.append((name, count))
@@ -1257,6 +1263,75 @@ class LeastPrivilege(unittest.TestCase):
                 self.assertNotEqual(ctx["runAsUser"], 0)
                 return
         self.fail("deployment.yaml carries no Deployment")
+
+
+class FleetReport(Harness):
+    """Every round reports the fleet's wanted and ready figures to the hive
+    (hivecommons/hive#28746), display only: a refused or failed report never
+    changes a scaling decision, and a persistent problem is said once, not
+    once a round."""
+
+    def capture(self):
+        posted = []
+
+        def hive_post(path, payload):
+            posted.append((path, payload))
+            return {"ok": True,
+                    "stored_roles": [row["role"] for row in payload["roles"]]}
+
+        return posted, hive_post
+
+    def test_round_reports_wanted_and_ready_per_role(self):
+        posted, hive_post = self.capture()
+        self.mod.hive_post = hive_post
+        kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 4},
+                        ready={"clanker-scanner": 17, "clanker-reviewer": 4})
+        log = self.round(kube, FakeHive(
+            lanes={"scanner": {"offerable_total": 40, "generated_at": FRESH}}))
+        self.assertEqual(len(posted), 1, "one report per round, got %d" % len(posted))
+        path, payload = posted[0]
+        self.assertEqual(path, "/api/contribute/worker-fleet-report")
+        rows = {row["role"]: row for row in payload["roles"]}
+        self.assertEqual(set(rows), {"scanner", "reviewer"})
+        self.assertGreater(rows["scanner"]["wanted"], 0)
+        self.assertEqual(rows["scanner"]["ready"], 17)
+        self.assertEqual(rows["reviewer"]["ready"], 4)
+        self.assertGreaterEqual(payload["ttl_s"], 600)
+        self.assertNotIn("fleet report", log)
+
+    def test_a_role_whose_deployment_was_not_read_is_not_reported(self):
+        posted, hive_post = self.capture()
+        self.mod.hive_post = hive_post
+        kube = FakeKube({"clanker-reviewer": 2})
+        self.round(kube, FakeHive())
+        _path, payload = posted[0]
+        self.assertEqual([row["role"] for row in payload["roles"]], ["reviewer"])
+
+    def test_a_refused_report_is_logged_once_not_per_round(self):
+        def refuse(path, payload):
+            raise urllib.error.HTTPError(path, 403,
+                                         "no reported role may be sent by this caller",
+                                         None, None)
+        self.mod.hive_post = refuse
+        kube = FakeKube({"clanker-reviewer": 2})
+        first = self.round(kube, FakeHive())
+        self.assertEqual(first.count("fleet report not sent"), 1,
+                         "the refusal should be logged once, log:\n%s" % first)
+        second = self.round(kube, FakeHive())
+        self.assertEqual(second.count("fleet report not sent"), 0,
+                         "the same refusal should not repeat, log:\n%s" % second)
+        # The round still scaled: the report never changes a decision.
+        self.assertIn("reviewer:", second)
+
+    def test_dropped_roles_are_named_once(self):
+        def drops(path, payload):
+            return {"ok": True, "dropped_roles": ["reviewer"]}
+        self.mod.hive_post = drops
+        kube = FakeKube({"clanker-reviewer": 2})
+        first = self.round(kube, FakeHive())
+        self.assertIn("the hive dropped reviewer", first)
+        second = self.round(kube, FakeHive())
+        self.assertNotIn("the hive dropped reviewer", second)
 
 
 class EveryLineNamesItsInput(Harness):

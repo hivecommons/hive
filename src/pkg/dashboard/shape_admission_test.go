@@ -41,10 +41,16 @@ import (
 // file's contributor-page-in-the-root pattern rather than a subpackage move.
 // The method count is measured on the tree after merging v6 (which carried
 // #28612's bump) into this branch: both bumps land together here.
+// Then the Flow worker health line (#28746) bumped baselineServerMethods
+// 3,252 → 3,254 and baselineRootGoFiles 1,038 → 1,039: the two route handlers
+// in flow_worker_health.go, which read the roster, the lane demand and the CI
+// pressure signals the same way the presence and role-work handlers do. The
+// fleet-report store itself is package state, not a Server field, so
+// baselineServerFields does not move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3252
-	baselineRootGoFiles   = 1038
+	baselineServerMethods = 3254
+	baselineRootGoFiles   = 1039
 )
 
 // packageShape is what the walker measures for one package directory.

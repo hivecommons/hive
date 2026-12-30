@@ -400,6 +400,76 @@ def hive_get(path):
     raise last
 
 
+def hive_post(path, payload):
+    """POST a JSON payload to a hive endpoint with the same token hive_get
+    reads. One try, no retry: everything the autoscaler POSTs is best-effort
+    reporting, never worth delaying a round for."""
+    req = urllib.request.Request(
+        HIVE_URL + path,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={"Authorization": "Bearer %s" % TOKEN,
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    finally:
+        beat()
+
+
+# The last fleet-report note logged, so a persistent refusal or failure is
+# said once, not once a round (the same shape describe_read_error's callers
+# keep state by). None means the last report round had nothing to say.
+_fleet_report_note = [None]
+
+
+def _log_fleet_report_note(note):
+    if _fleet_report_note[0] != note:
+        _fleet_report_note[0] = note
+        if note:
+            log(note)
+
+
+def report_fleet(plan, ready):
+    """POST the worker fleet report the Flow panel's health line reads
+    (hivecommons/hive#28746): per role, how many workers the autoscaler
+    wants and how many the Deployment reports ready. Evictions are not
+    reported yet - the autoscaler has no pod read, and the report carries
+    what its sender knows, so the line simply says nothing about them.
+
+    The report is display only: a refused or failed POST never changes a
+    scaling decision. The hive drops rows the token's login may not report
+    (it must be the hive owner or hold a Clanker grant for the role) and
+    names them in dropped_roles; a caller that may report nothing is
+    refused outright. Either way the note is logged once per distinct
+    message, and cleared by the next clean round."""
+    roles = []
+    for role in sorted(plan):
+        if role not in ready:
+            continue
+        want, _reason, _mode = plan[role]
+        roles.append({"role": role, "wanted": want, "ready": ready[role]})
+    if not roles:
+        return
+    try:
+        answer = hive_post("/api/contribute/worker-fleet-report",
+                           {"roles": roles, "ttl_s": max(600, 3 * POLL)})
+    except Exception as exc:  # noqa: BLE001 - a failed report never stops scaling
+        _log_fleet_report_note(
+            "fleet report not sent (%s); the Flow panel's worker line falls "
+            "back to what the hive knows. The token's login must be the hive "
+            "owner or hold a Clanker grant for each reported role" % exc)
+        return
+    dropped = sorted((answer or {}).get("dropped_roles") or [])
+    if dropped:
+        _log_fleet_report_note(
+            "the hive dropped %s from the fleet report: the token's login may "
+            "not report them (it must be the hive owner or hold a Clanker "
+            "grant for the role)" % ", ".join(dropped))
+        return
+    _log_fleet_report_note(None)
+
+
 # ── board classification ────────────────────────────────────────────────────
 
 def _review_state(item):
@@ -1265,6 +1335,10 @@ def run_round(kube, sig, state, now, round_no=0):
             "REFUSING to manage any Deployment this round (OWNER_GUARD_STRICT=1)" if OWNER_GUARD_STRICT
             else "managing Deployments WITHOUT checking for a second scaler"))
 
+    # ready carries, per role whose Deployment was read this round, how many
+    # replicas the cluster reports ready - the figure the fleet report sends
+    # beside the want (report_fleet, hivecommons/hive#28746).
+    ready = {}
     for role in ROLES:
         deployment = "clanker-%s" % role
         want, reason, mode = plan[role]
@@ -1302,6 +1376,7 @@ def run_round(kube, sig, state, now, round_no=0):
                     % (role, want, ADJUDICATOR_TEMPLATE_DEPLOYMENT, "; ".join(notes)))
                 continue
             current = int(dep["spec"].get("replicas", 0))
+            ready[role] = int((dep.get("status") or {}).get("readyReplicas") or 0)
         except Exception as exc:  # noqa: BLE001
             log("  %s: deployment unreadable (%s); skipping role" % (role, exc))
             continue
@@ -1322,6 +1397,8 @@ def run_round(kube, sig, state, now, round_no=0):
                 log("  %s: PATCH FAILED (%s); replicas left at %d. Wanted: %s" % (role, exc, current, line.strip()))
                 continue
         log(line)
+
+    report_fleet(plan, ready)
 
 
 def main():

@@ -8868,6 +8868,20 @@
         }
       }
     },
+    "/api/flow-worker-health": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "One health line for workers and CI runners",
+        "description": "The Flow panel's worker and CI runner health line (hivecommons/hive#28746): live workers by role from the agents roster, the CI queue summed from the published per-repo CI pressure signals, and — while a live worker fleet report covers the hive — the autoscaler's wanted/ready/eviction figures per role. line is the rendered sentence (\"Workers: 6 of 8 reviewers, 2 evicted for disk, 3 producers. CI queue: 12 waiting, oldest 14 min.\"); workers, fleet_report, ci_queue and waiting_without_workers carry the facts it was built from. limit is the one sentence naming a stage whose work waits with no worker (\"Review is the limit: 21 changes wait and no reviewer is running.\"), never a second one. A hive with no report shows the roster counts; where the forge adapter reports no CI queue, that half is left out.",
+        "responses": {
+          "200": {
+            "description": "The health line and its facts"
+          }
+        }
+      }
+    },
     "/api/governor/pr-models": {
       "get": {
         "tags": [
@@ -28594,6 +28608,78 @@
           },
           "502": {
             "description": "The review post or the verdict recording failed"
+          }
+        }
+      }
+    },
+    "/api/contribute/worker-fleet-report": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Report the worker fleet's wanted, ready and evicted workers per role",
+        "description": "The worker autoscaler's report for the Flow panel's health line (hivecommons/hive#28746): per role, how many workers it wants, how many are ready, and the evictions of the last hour with their reason. The caller authenticates with the same server-verified identity other contributor routes use; each reported role passes the same gate a worker presence heartbeat for that role passes (the hive owner, or a login holding a Clanker grant for the role), rows the caller may not report are dropped and named in dropped_roles, and a caller who may report none is refused 403. The report is DISPLAY ONLY, replaces any previous one whole, and lives under a TTL (default 600 s, clamped to 60-3600 s) so an autoscaler that stopped reporting is dropped instead of being quoted. At most 32 roles per report, counts at most 10000, and at most 8 eviction reasons per role, each a short plain phrase.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "roles": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "type": "string",
+                          "description": "Configured agent role the row reports."
+                        },
+                        "wanted": {
+                          "type": "integer",
+                          "description": "Workers the autoscaler wants for the role."
+                        },
+                        "ready": {
+                          "type": "integer",
+                          "description": "Workers ready for the role."
+                        },
+                        "evictions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "count": {
+                                "type": "integer",
+                                "description": "Workers evicted in the last hour."
+                              },
+                              "reason": {
+                                "type": "string",
+                                "description": "The cluster's word for why (disk, memory, ...)."
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "ttl_s": {
+                    "type": "integer",
+                    "description": "Report lifetime in seconds (default 600, clamped to 60-3600)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored roles, the dropped ones and the expiry"
+          },
+          "400": {
+            "description": "A malformed report body"
+          },
+          "403": {
+            "description": "No reported role may be sent by this caller"
           }
         }
       }
