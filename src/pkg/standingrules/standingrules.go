@@ -336,19 +336,24 @@ func (st *Store) takeBackLocked(d Decision, now time.Time) {
 	}
 }
 
-// group is the eligible decisions of one kind decided one way.
+// group is one kind's eligible decisions and, when they all decided the
+// same way, the action they share.
 type group struct {
-	facts  Facts
-	action string
-	refs   []string
-	first  time.Time
-	last   time.Time
+	facts   Facts
+	action  string
+	uniform bool
+	refs    []string
+	first   time.Time
+	last    time.Time
 }
 
 // candidatesLocked scans the log for kinds whose decisions meet the bounds:
 // at least MinDecisions, all the same action, spanning at least MinSpan,
 // none taken back, every one by a trusted person on a trusted author's item
-// that carries no exclusion. The caller holds the lock.
+// that carries no exclusion. "All the same" is per kind, not per action: a
+// kind the person decided two ways has not been decided one way, so nothing
+// is proposed for it — the dissent must not hide behind a ten-of-ten count
+// on one of the actions. The caller holds the lock.
 func (st *Store) candidatesLocked(now time.Time) []group {
 	// The latest decision on a ref is the person's answer for it.
 	latest := map[string]int{}
@@ -360,11 +365,14 @@ func (st *Store) candidatesLocked(now time.Time) []group {
 		if latest[d.Ref()] != i || d.TakenBack || !d.ActorTrusted || !d.Facts.AuthorTrusted || d.Excluded.Any() {
 			continue
 		}
-		key := d.Facts.kindKey() + "\x00" + d.Action
+		key := d.Facts.kindKey()
 		g := byKind[key]
 		if g == nil {
-			g = &group{facts: d.Facts, action: d.Action, first: d.At, last: d.At}
+			g = &group{facts: d.Facts, action: d.Action, uniform: true, first: d.At, last: d.At}
 			byKind[key] = g
+		}
+		if d.Action != g.action {
+			g.uniform = false
 		}
 		g.refs = append(g.refs, d.Ref())
 		if d.At.Before(g.first) {
@@ -376,7 +384,7 @@ func (st *Store) candidatesLocked(now time.Time) []group {
 	}
 	var out []group
 	for _, g := range byKind {
-		if len(g.refs) >= MinDecisions && g.last.Sub(g.first) >= MinSpan {
+		if g.uniform && len(g.refs) >= MinDecisions && g.last.Sub(g.first) >= MinSpan {
 			out = append(out, *g)
 		}
 	}

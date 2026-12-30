@@ -209,18 +209,18 @@ func TestStandingRulesExclusions(t *testing.T) {
 	plain := []string{"src/main.go"}
 	// A change on a sensitive path excludes the decisions that approve the
 	// item itself...
-	got := s.standingRulesExclusions(base, operatorActionApprove, []string{"src/main.go", "go.mod"}, s.standingRulesSensitivePaths())
+	got := s.standingRulesExclusions(base, operatorActionApprove, []string{"src/main.go", "go.mod"}, s.standingRulesSensitivePaths("testorg/testrepo"))
 	if !got.ProtectedPath {
 		t.Fatalf("approving a change on a sensitive path was not excluded: %+v", got)
 	}
 	// ...but not the allow-ci ask, which answers only whether GitHub may
 	// start the held runs — the issue's own example (the change itself
 	// still asks a person before it merges).
-	got = s.standingRulesExclusions(base, operatorActionAllowCI, []string{".github/workflows/ci.yml"}, s.standingRulesSensitivePaths())
+	got = s.standingRulesExclusions(base, operatorActionAllowCI, []string{".github/workflows/ci.yml"}, s.standingRulesSensitivePaths("testorg/testrepo"))
 	if got.ProtectedPath {
 		t.Fatalf("allowing the runs of a workflow-file caller was excluded: %+v", got)
 	}
-	if got := s.standingRulesExclusions(base, operatorActionApprove, plain, s.standingRulesSensitivePaths()); got.Any() {
+	if got := s.standingRulesExclusions(base, operatorActionApprove, plain, s.standingRulesSensitivePaths("testorg/testrepo")); got.Any() {
 		t.Fatalf("a plain change by a trusted author was excluded: %+v", got)
 	}
 	// The sentinel's items, red-team items, ADOPTERS and level-capped rows
@@ -234,20 +234,58 @@ func TestStandingRulesExclusions(t *testing.T) {
 		{"level-capped", StageTrackerItem{Repo: "testorg/testrepo", Kind: "pr", Author: "someone", levelGateOnly: true}},
 	}
 	for _, tc := range cases {
-		if got := s.standingRulesExclusions(tc.item, operatorActionAllowCI, plain, s.standingRulesSensitivePaths()); !got.Any() {
+		if got := s.standingRulesExclusions(tc.item, operatorActionAllowCI, plain, s.standingRulesSensitivePaths("testorg/testrepo")); !got.Any() {
 			t.Fatalf("%s item was not excluded: %+v", tc.name, got)
 		}
 	}
-	if got := s.standingRulesExclusions(base, operatorActionAllowCI, []string{"ADOPTERS.md"}, s.standingRulesSensitivePaths()); !got.Adopters {
+	if got := s.standingRulesExclusions(base, operatorActionAllowCI, []string{"ADOPTERS.md"}, s.standingRulesSensitivePaths("testorg/testrepo")); !got.Adopters {
 		t.Fatalf("an adopters change was not excluded: %+v", got)
 	}
 	// Any directory, as the merge gate's adoptersFiles reads it: a nested
 	// adopters.md says who is listed just as much as the root one.
-	if got := s.standingRulesExclusions(base, operatorActionAllowCI, []string{"docs/adopters.md"}, s.standingRulesSensitivePaths()); !got.Adopters {
+	if got := s.standingRulesExclusions(base, operatorActionAllowCI, []string{"docs/adopters.md"}, s.standingRulesSensitivePaths("testorg/testrepo")); !got.Adopters {
 		t.Fatalf("a nested adopters change was not excluded: %+v", got)
 	}
-	if got := s.standingRulesExclusions(base, operatorActionApprove, []string{"docs/not-adopters.md"}, s.standingRulesSensitivePaths()); got.Adopters {
+	if got := s.standingRulesExclusions(base, operatorActionApprove, []string{"docs/not-adopters.md"}, s.standingRulesSensitivePaths("testorg/testrepo")); got.Adopters {
 		t.Fatalf("a file merely ending in adopters.md was excluded: %+v", got)
+	}
+}
+
+func TestStandingRulesSensitivePathsReadEveryLanesList(t *testing.T) {
+	s, deps := apiServer(t)
+	oldPath := standingRulesPath
+	standingRulesPath = filepath.Join(t.TempDir(), "standing-rules.json")
+	t.Cleanup(func() { standingRulesPath = oldPath })
+	row := StageTrackerItem{Repo: "testorg/testrepo", Kind: "pr", Author: "someone"}
+	excludes := func(files ...string) bool {
+		return s.standingRulesExclusions(row, operatorActionApprove, files, s.standingRulesSensitivePaths("testorg/testrepo")).ProtectedPath
+	}
+	// An operator-added sentinel path excludes even before the periodic
+	// sweep has labelled an item carrying it: a rule can never cover a path
+	// the sentinel watches.
+	deps.Config.Sentinel.SensitivePaths = []string{"charts/values.yaml"}
+	if !excludes("charts/values.yaml") {
+		t.Fatalf("a hive-wide sentinel.sensitive_paths path was not excluded")
+	}
+	// The security review's own extra globs exclude the same way.
+	deps.Config.Security.SensitivePaths = []string{"secrets/**"}
+	if !excludes("secrets/env") {
+		t.Fatalf("a security.sensitive_paths path was not excluded")
+	}
+	// A repository's own repo_policies override of the sentinel list is read
+	// for that repository's decisions, not just the hive-wide value.
+	deps.Config.Sentinel.SensitivePaths = nil
+	deps.Config.Project.RepoPolicies = []config.RepoPolicy{{Repo: "testorg/testrepo", SentinelSensitivePaths: []string{"local/only.txt"}}}
+	if !excludes("local/only.txt") {
+		t.Fatalf("a repo_policies sentinel override path was not excluded")
+	}
+	// The override replaces sentinel.sensitive_paths for that repository, but
+	// the feed's exclusion keeps the shipped defaults as its floor.
+	if excludes("charts/values.yaml") {
+		t.Fatalf("another repository's override path excluded this one's change")
+	}
+	if !excludes(".github/workflows/ci.yml", "src/main.go") {
+		t.Fatalf("the shipped default sensitive paths were dropped from the exclusion floor")
 	}
 }
 

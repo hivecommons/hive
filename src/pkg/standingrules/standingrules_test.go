@@ -71,6 +71,29 @@ func TestBoundsNeedFourteenDays(t *testing.T) {
 	}
 }
 
+func TestBoundsNeedAllDecisionsOfTheKindTheSame(t *testing.T) {
+	st := New("")
+	decide(t, st, workflowFacts, "approve", 10)
+	// One dissenting decision on an eleventh item of the same kind: "all the
+	// same" is per kind, not per action, so "you approved 10 of 10" may not
+	// hide the close-wontfix behind a count on the approves alone.
+	if err := st.Record(Decision{Facts: workflowFacts, Number: 999, Action: "close-wontfix", Actor: "owner", ActorTrusted: true, At: day0.Add(20 * 24 * time.Hour)}); err != nil {
+		t.Fatalf("record dissent: %v", err)
+	}
+	if got := st.Candidates(day0.Add(30 * 24 * time.Hour)); len(got) != 0 {
+		t.Fatalf("a kind with one dissenting decision proposed %d rules; all the same is per kind", len(got))
+	}
+	// The dissent reversed: the latest decision on the ref is the person's
+	// answer, so the kind is uniform again and counts every deciding item.
+	if err := st.Record(Decision{Facts: workflowFacts, Number: 999, Action: "approve", Actor: "owner", ActorTrusted: true, At: day0.Add(21 * 24 * time.Hour)}); err != nil {
+		t.Fatalf("record reversal: %v", err)
+	}
+	candidates := st.Candidates(day0.Add(30 * 24 * time.Hour))
+	if len(candidates) != 1 || candidates[0].Action != "approve" || candidates[0].Evidence.Count != 11 {
+		t.Fatalf("a uniform kind of eleven deciding items should count 11 of 11, got %+v", candidates)
+	}
+}
+
 func TestEvidenceOnlyFromTrustedPeopleOnTrustedUnexcludedItems(t *testing.T) {
 	cases := []struct {
 		name string

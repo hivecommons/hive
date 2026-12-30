@@ -117,11 +117,21 @@ func (s *Server) adjudicatorSelfTuningMode() string {
 }
 
 // standingRulesSensitivePaths is the sensitive-path set the feed classifies
-// with: the shipped defaults plus this hive's security.sensitive_paths.
-func (s *Server) standingRulesSensitivePaths() []string {
+// with: the shipped defaults, this hive's security.sensitive_paths, and the
+// sentinel's effective set for the repository — its own repo_policies
+// override when one stands, otherwise sentinel.sensitive_paths, which the
+// sentinel reads in place of the defaults when set. The feed unions them all
+// rather than replacing: the exclusion is a floor, so a rule can never cover
+// a path any lane watches, however far an operator narrowed the sentinel.
+// Without the union an operator-added sentinel path could accumulate
+// evidence before the periodic sweep labels its items.
+func (s *Server) standingRulesSensitivePaths(repoFull string) []string {
 	paths := slices.Clone(sentinel.DefaultSensitivePaths)
 	if s != nil && s.deps != nil && s.deps.Config != nil {
 		paths = append(paths, s.deps.Config.Security.SensitivePaths...)
+		if sent, overridden := s.deps.Config.RepoSentinelSensitivePaths(repoFull); overridden || len(s.deps.Config.Sentinel.SensitivePaths) > 0 {
+			paths = append(paths, sent...)
+		}
 	}
 	return paths
 }
@@ -230,7 +240,7 @@ func (s *Server) noteStandingRuleDecision(repoFull string, number int, action, a
 		// GitHub user with write on the repository) is the trusted-person
 		// bar for a decision that teaches.
 		Actor: actor, ActorTrusted: true, At: now,
-		Excluded: s.standingRulesExclusions(item, action, files, s.standingRulesSensitivePaths()),
+		Excluded: s.standingRulesExclusions(item, action, files, s.standingRulesSensitivePaths(repoFull)),
 	}
 	if err := s.standingRules().Record(d); err != nil && s.logger != nil {
 		s.logger.Warn("[standing-rules] decision not recorded", "repo", repoFull, "number", number, "error", err.Error())
