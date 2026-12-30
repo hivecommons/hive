@@ -90,6 +90,20 @@ explicit `owner/name`), and matching is case-insensitive, so `Console`,
 The field is optional and additive: absent — the state of every existing config
 — means nothing is paused and the hive behaves exactly as before.
 
+## Archived repositories
+
+A repository that GitHub reports as archived is paused by the hive itself, because nothing an agent does on a read-only repo can land.
+The eval cycle reads every watched GitHub repo's `archived` flag each time it lists work, so a newly archived repo is paused on the next cycle and an unarchived one resumes on its own.
+Its card shows **⏸ ARCHIVED** with the reason in the tooltip and no resume button, and `GET /api/repos/pauses` lists it with `by: hive`.
+
+This pause is observed state, not a decision, so it is never written to `paused_repos`.
+It stops everything an operator pause stops.
+You can still pause an archived repo yourself, through the API or the config, and that pause stays after the repo is unarchived.
+
+Two limits apply.
+A failed read, or a cycle skipped because the GitHub API budget is critical, keeps the last answer.
+Repos on GitLab, Gitea or Forgejo are not checked.
+
 ## What a pause actually stops
 
 Enforcement is **deterministic**, not a prompt instruction. A prompt-only pause

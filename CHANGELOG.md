@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.478.8)
+
+### Changed
+
+- The seven cross-package wire contracts the code relies on — skin-bundle headers, relayed-webhook signature headers, the hub status header, counter and key file paths, the hive-id file and the metrics cache schema — are now shared through constants in the package that owns each contract instead of private per-package copies, so renaming one side of such a contract fails CI instead of surfacing at runtime as silent data loss or a fail-closed outage (skins refusing to install, relayed webhooks rejected, App auth dead). A new ratchet test also fails any new hand-copied `X-Hive-*` header or `/data/...` path literal that is declared in more than one package without a shared constant or a mirrors comment (#28450).
+
+### Fixed
+
+- The scanner and telemetry policies no longer tell agents that `hivecommons/crux` is a synced copy with a `.hive-sync` file ([#28463](https://github.com/hivecommons/hive/issues/28463)). That mirror retired on 2026-12-14, so an agent verifying a crux issue now looks for the fix in `hivecommons/crux` itself instead of a sync marker that no longer exists.
+
+### Security
+
+- The dashboard/API proxy's Node dependencies are now installed with `npm ci` from the committed lockfile, and a failed install fails the image build instead of being silently discarded: a shipped image can no longer carry a dependency tree the lockfile never recorded, or lack `/opt/hive/proxy/node_modules` entirely — a gap that left the proxy unable to start at runtime with nothing in the build log explaining it ([#28472](https://github.com/hivecommons/hive/issues/28472)). The layer now matches the cline and pi CLI layers' lockfile enforcement, with the same bounded retry for transient registry failures the cline layer uses.
+- The self-hosted CI runner image is now built from a digest-pinned base: the Dockerfile's `RUNNER_BASE_IMAGE` default, the `ci-runner-image.yml` workflow input default and the README rebuild runbook all pin `summerwind/actions-runner` by tag plus its multi-arch index `@sha256:` digest, so a mutated tag on the registry can no longer change what the runner image is built from (#28477).
+
 ## 2026-12-30 (v6.478.7)
 
 ### Changed

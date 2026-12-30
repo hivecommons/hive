@@ -58939,7 +58939,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             + (r.pauseReason ? ' — ' + r.pauseReason : '')
             + '. No agent writes to it and none is handed work on it; it is still watched, scored and counted here.'
           : '';
-        const pausedPill = r.paused ? `<span class="repo-paused-pill" title="${esc(pauseTip)}">⏸ paused</span>` : '';
+        const pausedPill = r.paused ? `<span class="repo-paused-pill" title="${esc(pauseTip)}">⏸ ${r.archived ? 'archived' : 'paused'}</span>` : '';
         const ciPressurePill = r.ciPressure && r.ciPressure.level && r.ciPressure.level !== 'normal'
           ? `<span class="repo-ci-pressure-pill" data-level="${esc(r.ciPressure.level)}" title="${esc('CI queue: ' + r.ciPressure.queued + ' queued, ' + r.ciPressure.inProgress + ' running, oldest queued ' + Math.round(r.ciPressure.oldestQueuedAgeS / 60) + 'm')}">CI ${esc(r.ciPressure.level)}</span>` : '';
         // Red-main circuit breaker (#13630): a required check red on the
@@ -59003,7 +59003,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const openPrsSetting = r.openPrsMode || 'on';
         const openPrsCtl = repoOpenPRsSelectHtml(cardRepo, openPrsSetting, r.openPrsModeEffective === 'off' && openPrsSetting !== 'off', canPauseRepo, 'repo-open-prs-card');
         const writebackCtl = repoWritebackControlHtml(cardRepo, status);
-        const pauseBtn = canPauseRepo
+        // No button on an archived repo: it resumes by being unarchived.
+        const pauseBtn = canPauseRepo && !r.archived
           ? `<button class="repo-pause-btn" data-action="toggleRepoPause" data-arg0="${esc(cardRepo)}" data-arg1="${r.paused ? 'true' : 'false'}" data-arg-types="s,j,t" data-stop="1" data-prevent="1" title="${r.paused ? 'Resume agent activity on this repo' : 'Quiet this repo — agents stop writing to it and stop being handed work on it — without stopping the rest of the hive'}">${r.paused ? '▶ resume' : '⏸ pause'}</button>`
           : '';
         const swarmLocked = status.swarm && status.swarm.unlocked === false;

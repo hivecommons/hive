@@ -34,9 +34,9 @@ The owner's intent: *labels applied from a central facility so that managing
 them via a state machine is easier.* Hive is half-way there.
 
 **What is already central.** `pkg/stagelabels` is the single vocabulary and
-renderer: the ordered `Table` (`src/pkg/stagelabels/stagelabels.go:220`), the
-kind clamp `Stage.For` (`src/pkg/stagelabels/stagelabels.go:205`), the
-idempotent label `Plan` (`src/pkg/stagelabels/stagelabels.go:662`), the
+renderer: the ordered `Table` (`src/pkg/stagelabels/stagelabels.go:290`), the
+kind clamp `Stage.For` (`src/pkg/stagelabels/stagelabels.go:275`), the
+idempotent label `Plan` (`src/pkg/stagelabels/stagelabels.go:924`), the
 re-read-then-write `Enforce` that heals duplicate stage pills
 (`src/pkg/stagelabels/enforce.go:59`), in-place renames (`Renames`,
 `src/pkg/stagelabels/stagelabels.go:762`), and the `Store` whose `Observe`
@@ -49,13 +49,13 @@ hub read that store and nothing else (`stageStoreOrShared`,
 **What is not central — three gaps.**
 
 1. *Two derivation engines.* Issues are staged by `IssueStageFor` /
-   `SyncIssueStageLabels` (`src/pkg/github/issue_stage_labels.go:205`,
+   `SyncIssueStageLabels` (`src/pkg/github/issue_stage_labels.go:672`,
    `src/pkg/github/issue_stage_labels.go:337`) from the enumeration bucket. PRs
    are staged by the automerge engine: each lane calls `recordStage`
    (`src/pkg/github/automerge/automerge_stage_labels.go:555`), observations are
    sorted by `stageLanePrecedence` (self 3 > trusted 2 > contributor 1,
    `src/pkg/github/automerge/automerge_stage_labels.go:245`), each is classified
-   by `ClassifyStage` (`src/pkg/stageengine/derive_pr_classify.go:344`)
+   by `ClassifyStage` (`src/pkg/stageengine/derive_pr_classify.go:635`)
    into a ranked opinion (`prstage.RankNone..prstage.RankOwned`,
    `src/pkg/stageengine/prstage/types.go:216-219`), and
    `ResolveStage` picks the winner

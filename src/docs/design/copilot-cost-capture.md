@@ -140,7 +140,7 @@ repository** — the proxy neither parses nor logs it. See
 
 ### 2b. Not in per-agent proxy state
 
-`GitHubProxy` (`src/crux/proxy/github_proxy.go:152-207`) holds exactly one
+`GitHubProxy` (`src/crux/proxy/github_proxy.go:78`) holds exactly one
 repo-shaped field: `allowedRepos map[string]bool` (`:158`), built once at
 construction from the hive's configured repo list (`NewGitHubProxy`, `:247`,
 loop at `:270-272`). It is a hive-wide allow-set, identical for every agent —

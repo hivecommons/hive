@@ -581,7 +581,7 @@ Run:
    `escalation_delivery_failed` once a delivery's bounded retries run out or
    the provider rejects it outright (`Dispatch` and `deliver`,
    `src/pkg/escalate/dispatcher.go:187-223`, `src/pkg/escalate/dispatcher.go:341-362`). Provider delivery paths are
-   `ntfy`, `pushover`, and `pagerduty` (`src/pkg/escalate/push.go:50-78`,
+   `ntfy`, `pushover`, and `pagerduty` (`src/pkg/escalate/push.go:44-46`, `src/pkg/escalate/push.go:50-78`,
    `src/pkg/escalate/push.go:130-166`, `src/pkg/escalate/push.go:168-197`).
 
 Evidence checklist:

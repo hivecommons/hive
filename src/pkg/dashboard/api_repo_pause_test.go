@@ -410,3 +410,23 @@ func TestBuildReposEmptyOrgKeepsBareName16917(t *testing.T) {
 		t.Errorf("Full = %q, want bare %q when project.org is empty", got, "repo")
 	}
 }
+
+// Resume cannot wake an archived repo, so the reply must not claim it did.
+func TestRepoResumeOnArchivedRepoStaysPaused(t *testing.T) {
+	srv := newFullServer(t)
+	srv.deps.Config.SetRepoArchived("testrepo", true)
+
+	w := postRepoPause(t, srv, "/api/repos/resume", `{"repo":"testrepo"}`, true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("resume: code = %d, body = %s", w.Code, w.Body.String())
+	}
+	body := decodeRepoPauseBody(t, w)
+	if body["changed"] != false || body["state"] != "paused" || body["warning"] == nil {
+		t.Errorf("resume response = %v, want changed=false state=paused with a warning", body)
+	}
+
+	repos := buildRepos(srv.deps.Config, nil, governor.State{})
+	if len(repos) != 1 || !repos[0].Paused || !repos[0].Archived {
+		t.Errorf("repo card = %+v, want paused and archived", repos)
+	}
+}
