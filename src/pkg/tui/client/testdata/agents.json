@@ -27,5 +27,15 @@
     "backend": "claude",
     "model": "claude-sonnet-4-5",
     "pauseOwner": "operator"
+  },
+  {
+    "name": "guide",
+    "id": "agt_guide01",
+    "displayName": "Guide",
+    "enabled": true,
+    "managed": true,
+    "backend": "codex",
+    "model": "gpt-5-codex",
+    "repos": ["not-watched", "never-heard-of-it"]
   }
 ]
