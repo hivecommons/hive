@@ -164,7 +164,10 @@
       if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return [state.stage, state.fact, place ? stageTrackerOrdinal(place) : ''].filter(Boolean).join(' · ');
       const left = stageTrackerSoakLeft(subject).replace(/^\W+/, '');
       // A soak that is over leaves the row its place, not a bare "Soaking".
-      const word = Number(subject.stage) === STAGE_TRACKER_SIMPLE_SOAK && !left ? '' : STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
+      // A soak whose time left the hive does not know is still a soak: the
+      // row says "Soaking" with no time (hivecommons/hive#28611).
+      const soakOver = !left && !!(subject.merge_gate && subject.merge_gate.soak_over);
+      const word = Number(subject.stage) === STAGE_TRACKER_SIMPLE_SOAK && soakOver ? '' : STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
       // A member of the batch a merge train pull request is testing says so,
       // until it is merging or merged (simple.fact, from items[].train_batch).
       if (state.fact === STAGE_TRACKER_SIMPLE_IN_BATCH && !STAGE_TRACKER_SIMPLE_BATCH_OVER.includes(word)) return state.stage + ' · ' + state.fact;
@@ -497,7 +500,7 @@
       // A row that names somebody else says why it does, then the reason.
       const other = stageTrackerSimpleWaitsFor(state);
       if (other) return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">${esc(stageTrackerSimpleWaitsWhy(other))} ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`;
-      return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">Why you: ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`
+      return `<p class="ham-simple-why ham-simple-why-you" title="${esc(state.why_full || state.why)}">Why you: ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`
         + (state.facts ? `<p class="ham-simple-why">${esc(state.facts)}</p>` : '')
         // Information only: nothing to press, and no choice changes with it.
         + (subject.adjudicator_says ? `<p class="ham-simple-why">${esc(subject.adjudicator_says)}</p>` : '');

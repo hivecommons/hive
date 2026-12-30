@@ -742,6 +742,11 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// approval-kind, decision-source filter the ownership pass does, so
 		// a changes_requested directive never clears the ask.
 		_, it.reviewAnswered = recordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
+		// So does a GitHub Approve review on this head, given after that
+		// verdict by the person the stage pass accepted as the head's
+		// approver: the hive already moved on, and the row must not ask
+		// the same question again (hivecommons/hive#28611).
+		it.reviewAnswered = it.reviewAnswered || stageTrackerApprovalAnswersReview(it, pr, rec, currentAggregate)
 		it.reviewRefusedChecks, it.personReview, it.reviewByPerson = pr.ReviewBlockingChecks(), stageTrackerPersonReview(pr), !reviewerLane
 		if currentAggregate != nil && currentAggregate.HeadSHA == pr.HeadSHA && currentAggregate.BodyDigest == pr.BodyDigest {
 			it.RequestedChanges = currentAggregate.RequestedChanges
