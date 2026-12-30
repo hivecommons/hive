@@ -377,6 +377,9 @@ func (s *Server) ownCannotPushRefusal(repo string, number int, head, login strin
 	if claims == nil {
 		return ""
 	}
+	if why := s.takeoverForOthers(repo, number, head, login, claims.now()); why != "" {
+		return why
+	}
 	if rec, ok := s.standingNoWork(claims, repo, number, head); !ok || !rec.reportedCannotPush(login) {
 		return ""
 	}
@@ -436,7 +439,9 @@ func (s *Server) simplePRFindingText(it StageTrackerItem, claims *clankerLaneCla
 		// author's relay is connected the head stays on offer to every worker
 		// but the reporters, and nobody is asked (hivecommons/hive#27988).
 		// The limit on turns below still holds (hivecommons/hive#28233).
-		if !notWritableByAnother(rec, it.Author) || !s.contributeHub.fixHolderLiveAt(time.Now(), it.Author) {
+		// So does a report the hive answered with a takeover
+		// (hivecommons/hive#28269).
+		if (!rec.TakenOver || rec.TurnsSpent) && (!notWritableByAnother(rec, it.Author) || !s.contributeHub.fixHolderLiveAt(time.Now(), it.Author)) {
 			return rec.finding(stageTrackerReworkDefects(it).Conflicting, it.BaseRef)
 		}
 	}
@@ -548,10 +553,11 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		if stageTrackerOnHold(*it) || it.Mirrored {
 			continue
 		}
-		it.rerunRefused = s.rerunRefusedOnHead(*it)
 		var v authorOwnedLaneVerdict
 		if it.Kind == "pr" {
 			v = s.simpleReworkLaneVerdict(*it, claims)
+			_, retries := s.prTakeoverLimit()
+			it.rerunRefused = s.rerunRefusedOnHead(*it) && (!retries || v.skip || v.withheldReason == withheldReasonRerunRefused)
 			// On offer for its mechanical job, or a worker has it: the row is
 			// work in progress and its question waits behind the job.
 			// A person-only park is offered its conflict as before and keeps
@@ -577,7 +583,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 		finding, done := "", false
 		switch it.Kind {
 		case "pr":
-			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && s.simpleReworkUnheld(*it, now) && !s.simpleAwaitsCIRerun(*it, now) {
+			if v.withheldReason == completionVerdictNeedsDecision && v.parkedFix == "" && v.takeover == takeoverNone && s.simpleReworkUnheld(*it, now) && !s.simpleAwaitsCIRerun(*it, now) {
 				finding = v.detail
 			}
 		case "issue":

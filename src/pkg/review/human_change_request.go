@@ -350,6 +350,27 @@ func (s *HumanChangeRequests) Newest(repo string, number int) (HumanChangeReques
 	return newest, found
 }
 
+// NewestByPerson is Newest without the directions the hive recorded as its
+// owner's delegate.
+func (s *HumanChangeRequests) NewestByPerson(repo string, number int) (HumanChangeRequest, bool) {
+	if s == nil {
+		return HumanChangeRequest{}, false
+	}
+	repo = strings.TrimSpace(repo)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	var newest HumanChangeRequest
+	found := false
+	for _, item := range s.items {
+		if item.Delegated || item.Number != number || !strings.EqualFold(item.Repo, repo) || found && !item.RecordedAt.After(newest.RecordedAt) {
+			continue
+		}
+		newest, found = item, true
+	}
+	return newest, found
+}
+
 // CarriedFor returns the newest request carried onto repo#number at head
 // over the hive's own base refresh (CarriedFromHead set), even when a
 // request recorded on head itself is newer and For returns that one. It is

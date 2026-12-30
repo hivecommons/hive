@@ -1,1 +1,0 @@
-- `hivectl relay start <name> --auto-update` saves the contributor-image auto-update choice for a relay (#28142): it now works with the built-in launcher (no checkout needed) and through `hivectl mcp`'s `relay_start`, survives restarts, reaches copies, and `relay status` reports it as `auto_update`.

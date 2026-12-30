@@ -300,11 +300,21 @@ How many pull requests were opened, merged and closed over a chosen time window,
 
 The chart is drawn from records on disk, so it is there right after a restart. The card says so when those records do not reach back to the start of the chosen time. Hive reads the issue record from GitHub once an hour, with up to 42 days of history the first time. On a very busy repository one read does not reach that far, so Hive goes on in the background, a few pages every 5 minutes. Older records may not say who filed an issue or why it closed: those issues have bands of their own until the background read has completed them. The link from an issue to its pull requests and stages is kept from 14 days before the first reading on.
 
+**Which model did the work, and what became of it.** The next card follows pull requests instead of issues, for the same time and repositories. From left to right: who opened it (an agent role, a worker, a person), which model wrote it, whether it needed rework, and where it stands now. **Reworked** means that a review asked for changes or that somebody pushed a fix after it opened.
+
+![Which model did the work, with made-up numbers](../images/throughput/flow-models.png)
+
+- Click a band to follow it through the chart. The box above the chart then says how its pull requests spread over the other columns, for example how many of one model's merged without rework.
+- The card says for how many pull requests the model and the role are known. The others stay in the chart as **Model not known** and **Workers, role not named**. Work from local sessions has no known model until Hive records it.
+- **Closed without a merge** can mean given up or turned down. Hive does not record which.
+
 **What it is good for.** Watch it over a week. If merged stays well below opened, work is piling up in review.
 
 **Example.** In 24 hours, 12 pull requests opened and 9 merged. The median time to merge is 2 hours. Review is keeping up.
 
 **When it appears.** Always. On v5 and v6 it is a top-level section of its own.
+
+**While the hive starts.** The section is there as soon as the page is. Until the hive answers it shows the last pull request counts this browser had for the same window, repository and role, marked *as of* with their time, if they are at most a week old. Without any it says that the counts are being read. The other cards come one by one, each with its own message when its data is late, and the section on screen does not wait behind the page's other requests ([#28340](https://github.com/hivecommons/hive/issues/28340)).
 
 **Settings that change it.** The window, repository and role controls are in the section. `dashboard.work_flow.windows_h` sets the windows the **Where the work went** card offers. How far back data goes depends on how long the audit log keeps events. See [Throughput](../dashboard.md#throughput).
 

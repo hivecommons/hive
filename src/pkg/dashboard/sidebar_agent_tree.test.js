@@ -220,6 +220,7 @@ function page(options) {
     'let _drainRowsDrained = false;',
     'const OC_NAV_AVATAR_PX = 18;',
     'const CLANKER_ROSTER_HEAD_CHARS = 7;',
+    'const CLANKER_ROSTER_STALE_AFTER_MS = 30000;',
     // No roster answer yet: the status channels are the source.
     'const _clankerRoster = { agents: null, taskAgents: null, generatedAtMs: 0, receivedAtMs: 0 };',
     'const QUEUE_EFFECTS = { produces: {}, resolves: {}, gates: {} };',
