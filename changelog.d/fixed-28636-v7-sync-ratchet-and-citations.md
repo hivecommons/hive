@@ -1,1 +1,1 @@
-- v7 sync: drop src/crux ratchet entries and re-anchor crux citations (#28636)
+- The v6 to v7 sync no longer fails the shellcheck ratchet and the docs link check on every rebuild of its pull request, so v6 fixes are not held back from v7 by them. The sync now drops the ratchet entries for scripts under `src/crux`, which v7 does not have, and re-anchors docs citations of `src/crux` to the lines of the crux version v7 pins ([#28430](https://github.com/hivecommons/hive/pull/28430)).
