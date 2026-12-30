@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/atomicfile"
+	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 // The track record: every recommendation beside what was then decided, so
@@ -39,6 +40,9 @@ const (
 
 	trackFileMode = 0o600
 	dayLayout     = "2006-01-02"
+	// trackLockWait bounds how long a mutation waits for the record's file
+	// lock: the claim ledger beside it waits the same for its own.
+	trackLockWait = 2 * time.Second
 )
 
 // What an item that stopped asking without a recorded decision did.
@@ -107,11 +111,17 @@ type trackState struct {
 	Unanswered map[string]int `json:"unanswered,omitempty"`
 }
 
-// Track is the stored track record. The zero path keeps it in memory.
+// Track is the stored track record. The zero path keeps it in memory. A
+// record with a path is shared the way the claim ledger beside it is: every
+// mutation takes the record's cross-process file lock and re-reads the file
+// under it, so two processes writing counts keep both.
 type Track struct {
 	mu    sync.Mutex
 	path  string
 	state trackState
+	// lockHeld is set while this process holds the file lock, and is the only
+	// state under which saveLocked writes.
+	lockHeld bool
 	// fresh is closed when an item starts asking, and then replaced.
 	fresh chan struct{}
 }
@@ -136,8 +146,64 @@ func OpenTrack(path string) (*Track, error) {
 	return t, nil
 }
 
+// lockLocked takes the record's cross-process file lock and re-reads the file
+// under it, so a mutation sees every count another process wrote and the
+// read-modify-persist step is serialized against every other writer — the same
+// rule the claim ledger in the same directory follows (lockLedgerLocked). The
+// returned func releases the lock; nil means the record has no file, the lock
+// could not be taken within trackLockWait, or the file could not be re-read:
+// the mutation then runs on the state already held and stays process-local,
+// because writing a stale view would erase a peer's counts from the shared
+// file, and a record that cannot be read is never written over. Callers hold
+// t.mu.
+func (t *Track) lockLocked() func() {
+	if t == nil || t.path == "" {
+		return nil
+	}
+	f, err := os.OpenFile(t.path+".lock", os.O_CREATE|os.O_RDWR, trackFileMode)
+	if err != nil {
+		return nil
+	}
+	if err := filelock.LockExclusive(f, trackLockWait); err != nil {
+		_ = f.Close()
+		return nil
+	}
+	if err := t.reloadLocked(); err != nil {
+		filelock.Unlock(f)
+		_ = f.Close()
+		return nil
+	}
+	t.lockHeld = true
+	return func() {
+		t.lockHeld = false
+		filelock.Unlock(f)
+		_ = f.Close()
+	}
+}
+
+// reloadLocked re-reads the file into t.state. A missing file is an empty
+// record. Callers hold t.mu.
+func (t *Track) reloadLocked() error {
+	data, err := os.ReadFile(t.path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, &t.state); err != nil {
+		return fmt.Errorf("parsing the adjudicator's track record: %w", err)
+	}
+	return nil
+}
+
+// saveLocked writes the record atomically: temp file in the same directory,
+// rename over the old one. It writes only while the record's file lock is
+// held, so it never writes a view that misses a peer's counts; a mutation
+// whose lock could not be taken stays process-local and reports no error, the
+// claim ledger's rule. Callers hold t.mu (and, on a mutation, the file lock).
 func (t *Track) saveLocked() error {
-	if t.path == "" {
+	if t.path == "" || !t.lockHeld {
 		return nil
 	}
 	data, err := json.Marshal(t.state)
@@ -163,6 +229,9 @@ func (t *Track) Fresh() <-chan struct{} {
 func (t *Track) Observe(asks []Ask, now time.Time, ended func(repo, id string) string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if unlock := t.lockLocked(); unlock != nil {
+		defer unlock()
+	}
 	next, changed, started := make(map[string]waiting, len(asks)), false, false
 	for _, a := range asks {
 		key := trackKey(a.Repo, a.ID)
@@ -206,6 +275,9 @@ func (t *Track) Observe(asks []Ask, now time.Time, ended func(repo, id string) s
 func (t *Track) HandOut(repo, id string, now time.Time) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if unlock := t.lockLocked(); unlock != nil {
+		defer unlock()
+	}
 	key := trackKey(repo, id)
 	w, ok := t.state.Asking[key]
 	if !ok {
@@ -233,6 +305,9 @@ func (t *Track) Asked(repo, id string, now time.Time) (since time.Time, spent bo
 func (t *Track) Recommended(rec Record, kind Kind) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if unlock := t.lockLocked(); unlock != nil {
+		defer unlock()
+	}
 	key := trackKey(rec.Repo, rec.ID)
 	t.state.Cases = slices.DeleteFunc(t.state.Cases, func(c Case) bool {
 		return rec.At.Sub(c.At) > maxCaseAge || c.Outcome == nil && trackKey(c.Repo, c.ID) == key && c.Revision == rec.Revision
@@ -250,6 +325,9 @@ func (t *Track) Recommended(rec Record, kind Kind) error {
 func (t *Track) Decided(repo, id string, o Outcome) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if unlock := t.lockLocked(); unlock != nil {
+		defer unlock()
+	}
 	o.Note = clip(o.Note, MaxTextRunes)
 	key := trackKey(repo, id)
 	for i := len(t.state.Cases) - 1; i >= 0; i-- {

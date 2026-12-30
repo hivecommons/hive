@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/filelock"
 )
 
 var trackStart = time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
@@ -164,5 +166,53 @@ func TestTrackSurvivesRestart(t *testing.T) {
 	}
 	if _, err := OpenTrack(file); err == nil {
 		t.Fatal("a damaged record was read as an empty one")
+	}
+}
+
+// Two writers sharing one record file keep both counts: every mutation takes
+// the record's cross-process file lock and re-reads under it, the claim
+// ledger's rule, so the second writer's save cannot erase the first's.
+func TestTrackSharedBetweenWriters(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "track.json")
+	first, err := OpenTrack(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := OpenTrack(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recommendAt(t, first, "1", Hold, after(3))
+	recommendAt(t, second, "2", Close, after(4))
+	decide(t, second, "2", Close, after(5))
+	again, err := OpenTrack(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Report(after(6), 1).Total; got.Made != 2 || got.Accepted != 1 {
+		t.Fatalf("after two writers = made %d accepted %d, want both records and the one decision", got.Made, got.Accepted)
+	}
+}
+
+// A lock another holder keeps makes a mutation process-local: it neither
+// fails nor writes over the shared file.
+func TestTrackLockBusyStaysProcessLocal(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "track.json")
+	tr, err := OpenTrack(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filelock.MarkBusyForTest(file + ".lock")
+	t.Cleanup(filelock.ResetForTest)
+	recommendAt(t, tr, "1", Hold, after(3))
+	if got := tr.Report(after(4), 1).Total; got.Made != 1 {
+		t.Fatalf("in memory = made %d, want the process-local record", got.Made)
+	}
+	again, err := OpenTrack(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Report(after(4), 1).Total; got.Made != 0 {
+		t.Fatalf("on disk = made %d, want nothing written through a busy lock", got.Made)
 	}
 }
