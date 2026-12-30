@@ -1,6 +1,6 @@
 # ioscan red-team evaluation
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 `ioscan` is a partial mitigation. Against a corpus of 99 attack payloads, its
 deterministic rules withheld 86% from the agent. Fourteen cases (14%) reached

@@ -1,6 +1,6 @@
 # Hive Security Self-Assessment
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-30
 
 ## Table of contents
 

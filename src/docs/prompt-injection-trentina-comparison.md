@@ -1,6 +1,6 @@
 # Prompt-injection defences: Hive compared with trentina
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-30
 
 [trentina](https://github.com/crunchtools/trentina) is an MCP and HTTP
 gateway that sits between agents and everything they touch. This page lists

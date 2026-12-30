@@ -1,6 +1,6 @@
 # ioscan: scanning untrusted text before agents read it
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-30
 
 Issue titles, bodies, labels, author names and comments are written by
 anyone on GitHub. `ioscan` scans that text before Hive builds it into an
