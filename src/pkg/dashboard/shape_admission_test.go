@@ -54,9 +54,18 @@ import (
 // the board's own asking rows sits on the role-work claim store and the board
 // build. What needs neither, the record, the check and the track record, is in
 // pkg/adjudication.
+//
+// baselineServerMethods was bumped 3,277 → 3,280 for the Flow panel (#28692),
+// which v6 gained after this branch's last merge: flowControl, which reads the
+// merged ledger, the flow history and the audit log beside stageTrackerFlow;
+// its settings route handleFlowBalanceSettingsPut; and flowLastCadenceChange,
+// which reads the same audit log through Server state to date the cool-down
+// across a restart. The rules themselves are in pkg/autobalance. The count is
+// measured on the tree after merging v6 into this branch: both sides' bumps
+// land together here.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3277
+	baselineServerMethods = 3280
 	baselineRootGoFiles   = 1040
 )
 

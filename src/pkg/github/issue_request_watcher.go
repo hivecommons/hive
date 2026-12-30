@@ -686,6 +686,10 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		c.denyIssueRequest(path, req, err.Error(), nowFn)
 		return
 	}
+	if err := c.issueRepoRefusal(req.Agent, req.Repo, kind); err != nil {
+		c.denyIssueRequest(path, req, err.Error(), nowFn)
+		return
+	}
 	// A comment that may park the item (--blocked-on-pr, or a not-agent-work
 	// verdict) also adds a label, strips `help wanted` and parks the stage,
 	// so it needs the label tier too: a comment-only grant (`converse`)

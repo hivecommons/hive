@@ -1148,8 +1148,7 @@ intake.discord.store_file # TODO #25186 (inbound issue intake; edited in hive.ya
 intake.discord.title_prefix # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
 governor.drain_exempt_roles[] # TODO #26131 (roles Drain mode never holds, brainstorm by default; edited in hive.yaml and shown by GET /api/producers/hold as exempt, Settings control pending)
 governor.clanker_cadence_classes[] # TODO #26195 (queue-effect classes whose Clanker-run roles follow the governor cadence, produces by default; edited in hive.yaml and reported per role as cadence.enforced by GET /api/contribute/producer-allowed, Settings control pending)
-governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
-governor.flow_balance.interval_s # see governor.flow_balance.enabled
+governor.flow_balance.interval_s # TODO #22459 (spacing of the auto-balancer's alert; edited in hive.yaml. The other flow_balance keys are set on the Flow panel in Throughput, #28692)
 hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)
 hub.owner_action_public_key # owner approval key enrolled locally in the spoke's YAML, not managed by the hub
 hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)

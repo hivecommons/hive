@@ -10,6 +10,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/effects"
 	hgithub "github.com/hivecommons/hive/pkg/github"
@@ -424,6 +425,12 @@ type Options struct {
 	// engine built without cmd/hive's wiring never labels anything. cmd/hive
 	// installs the config-derived policy, which is on by default.
 	SelfSatisfyPolicy func() SelfSatisfyPolicy
+	// OneRuleSettings is the configured one-rule settings the Activity
+	// Monitor's rows read (config.DecisionsConfig.OneRuleSettings); the
+	// self-satisfaction pass asks askpolicy.MergeReady under them, so an
+	// operator's tuned settings reach the labelling exactly as they reach
+	// the row's text. nil uses askpolicy.DefaultSettings.
+	OneRuleSettings func() askpolicy.Settings
 	// SelfSatisfyAudit receives one record per PR the pass labelled (repo,
 	// PR, head and the labels applied), for the audit log.
 	SelfSatisfyAudit func(SelfSatisfyEvent)
@@ -732,8 +739,11 @@ type Engine struct {
 	// automerge_self_satisfy.go).
 	selfSatisfyPolicyFn func() SelfSatisfyPolicy
 	selfSatisfyAudit    func(SelfSatisfyEvent)
-	selfSatisfyMu       sync.Mutex
-	selfSatisfyApplied  map[string]string
+	// oneRuleSettingsFn is the configured one-rule settings the pass's
+	// ready ask reads (Options.OneRuleSettings); nil uses the defaults.
+	oneRuleSettingsFn  func() askpolicy.Settings
+	selfSatisfyMu      sync.Mutex
+	selfSatisfyApplied map[string]string
 
 	mergeTrainState
 
@@ -838,6 +848,7 @@ func New(transport Transport, opts Options) *Engine {
 		observeOnly:                       opts.observeOnly,
 		selfSatisfyPolicyFn:               opts.SelfSatisfyPolicy,
 		selfSatisfyAudit:                  opts.SelfSatisfyAudit,
+		oneRuleSettingsFn:                 opts.OneRuleSettings,
 		selfSatisfyApplied:                make(map[string]string),
 		evaluatedHeads:                    make(map[string]string),
 		requiredChecksFallbackWarned:      make(map[string]bool),

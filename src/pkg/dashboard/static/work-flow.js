@@ -36,6 +36,8 @@
   var STAGE_EXIT_AT = 0.55;
   var STAGE_TOP_PX = 44;
   var LINE_PX = 15;
+  var EXIT_LINE_PX = 20;     // a named stop takes at least this much, to be easy to point at
+  var EXIT_ASCENT_PX = 14;   // from the top of such a line to its baseline
   var EXPORT_PAD_PX = 24;
   var EXPORT_HEAD_PX = 56;
   var EXPORT_LINE_CHARS = 170;
@@ -119,7 +121,7 @@
   function column(bands, scale) {
     var y = 0;
     var rows = bands.map(function (b) {
-      var h = b.count * scale, slot = Math.max(h, ROW_PX), row = { band: b, h: h, y: y + (slot - h) / 2, mid: y + slot / 2 };
+      var h = b.count * scale, slot = Math.max(h, ROW_PX), row = { band: b, h: h, y: y + (slot - h) / 2, mid: y + slot / 2, top: y - ROW_GAP_PX / 2, tile: slot + ROW_GAP_PX };
       y += slot + ROW_GAP_PX;
       return row;
     });
@@ -135,6 +137,15 @@
   function bandPath(d, h, color, strong, live) {
     return '<path ' + (live ? 'class="wtw-ribbon" data-wtw-h="' + r2(h) + '" ' : '') + 'd="' + d + '" fill="' + color + '" fill-opacity="' + (strong ? '0.5' : '0.32') +
       '" stroke="' + color + '" stroke-opacity="0.5" stroke-width="0.5"/>';
+  }
+  // Where a band takes the pointer: invisible, and as wide as its name and the
+  // gap beside it, also when the band is a hair. The areas of neighbours meet,
+  // so there is no gap between two lanes to fall into.
+  function hitPath(left, x0, y0, h0, x1, y1, h1, right, live) {
+    if (!live) return '';
+    var m = r2((x0 + x1) / 2);
+    return '<path class="wtw-hit" data-wtw-hit="' + r2(Math.max(h0, h1)) + '" fill="transparent" d="M' + r2(left) + ',' + r2(y0) + 'H' + r2(x0) + 'C' + m + ',' + r2(y0) + ' ' + m + ',' + r2(y1) + ' ' + r2(x1) + ',' + r2(y1) + 'H' + r2(right) +
+      'V' + r2(y1 + h1) + 'H' + r2(x1) + 'C' + m + ',' + r2(y1 + h1) + ' ' + m + ',' + r2(y0 + h0) + ' ' + r2(x0) + ',' + r2(y0 + h0) + 'H' + r2(left) + 'Z"/>';
   }
   // A traced source's share of a band, drawn on top of it.
   function tracePath(d, color, live) {
@@ -182,7 +193,8 @@
       if (src && on) tracedAt = at;
       svg += bandOpen('source:' + b.key, b.label, b.count, total, live, !on) +
         bandPath(ribbon(x0 + NODE_PX, y, xTotal, at, row.h), row.h, c, !!src && on, live) + node(x0, y, row.h, c) +
-        text(x0 - LABEL_GAP_PX, yLeft + row.mid + 4, 'end', color('text'), esc(b.label) + '  ' + numbers(b, b.count)) + '</g>';
+        text(x0 - LABEL_GAP_PX, yLeft + row.mid + 4, 'end', color('text'), esc(b.label) + '  ' + numbers(b, b.count)) +
+        hitPath(0, x0 + NODE_PX, yLeft + row.top, row.tile, xTotal, at, row.h, xTotal, live) + '</g>';
       at += row.h;
     });
     svg += node(xTotal, yTotal, TRUNK_PX, color('muted')) +
@@ -199,14 +211,18 @@
       if (traced) svg += tracePath(ribbon(xTotal + NODE_PX, tracedAt, xBranch, yBranch, traced * scale), color('source'), live);
       if (src.count > traced) svg += tracePath(ribbon(xTotal + NODE_PX, tracedAt + traced * scale, xBranch, yRest, (src.count - traced) * scale), color('source'), live);
     }
-    var from = { good: yBranch, rest: yRest };
-    right.rows.forEach(function (row) {
-      var b = row.band, y = yRight + row.y, side = b.group === 'good' ? 'good' : 'rest', c = color(b.group), part = flows[b.key] || 0;
+    var from = { good: yBranch, rest: yRest }, side = '';
+    right.rows.forEach(function (row, i) {
+      // What merged and the rest are drawn apart: their areas meet halfway.
+      var before = i && side === 'good' && row.band.group !== 'good' ? gap / 2 : 0, next = right.rows[i + 1], after = row.band.group === 'good' && next && next.band.group !== 'good' ? gap / 2 : 0;
+      var b = row.band, y = yRight + row.y, c = color(b.group), part = flows[b.key] || 0;
+      side = b.group === 'good' ? 'good' : 'rest';
       svg += bandOpen('outcome:' + b.key, b.label, src ? part : b.count, total, live, !!src && !part) +
         bandPath(ribbon(xBranch + NODE_PX, from[side], x3, y, row.h), row.h, c, side === 'good', live) +
         (part ? tracePath(ribbon(xBranch + NODE_PX, from[side], x3, y, part * scale), c, live) : '') + node(x3, y, row.h, c) +
         text(x3 + NODE_PX + LABEL_GAP_PX, yRight + row.mid + 4, 'start', color('text'),
-          (src ? '<tspan font-weight="600">' + part + '</tspan> <tspan fill="' + color('muted') + '">of ' + b.count + '</tspan>' : numbers(b, b.count)) + '  ' + esc(b.label)) + '</g>';
+          (src ? '<tspan font-weight="600">' + part + '</tspan> <tspan fill="' + color('muted') + '">of ' + b.count + '</tspan>' : numbers(b, b.count)) + '  ' + esc(b.label)) +
+        hitPath(xBranch + NODE_PX, xBranch + NODE_PX, from[side] - before, row.h + before + after, x3, yRight + row.top, row.tile, width, live) + '</g>';
       from[side] += row.h;
     });
     return { height: top + height + BOTTOM_PX, body: svg };
@@ -229,10 +245,12 @@
         var eh = e[1] * scale, yEnd = from + STAGE_DROP_PX + ROW_GAP_PX * n, ec = color(e[2]);
         svg += bandOpen('stage:' + i + ':' + e[0], stopLabel(s.label, e[0]), e[1], total, live) +
           bandPath(ribbon(x + NODE_PX, from, xEnd, yEnd, eh), eh, ec, true, live) + node(xEnd, yEnd, eh, ec) +
-          text(x + NODE_PX, line + LINE_PX * n, 'start', color('text'), '<tspan font-weight="600">' + e[1] + '</tspan> ' + e[0] + ' <tspan fill="' + color('muted') + '">' + esc(share(e[1], total)) + '</tspan>') + '</g>';
+          text(x + NODE_PX, line + EXIT_LINE_PX * n, 'start', color('text'), '<tspan font-weight="600">' + e[1] + '</tspan> ' + e[0] + ' <tspan fill="' + color('muted') + '">' + esc(share(e[1], total)) + '</tspan>') +
+          hitPath(x + NODE_PX, x + NODE_PX, from, eh, xEnd, yEnd - ROW_GAP_PX / 2, eh + ROW_GAP_PX, xEnd + NODE_PX, live) +
+          (live ? '<path class="wtw-hit" data-wtw-hit="' + EXIT_LINE_PX + '" fill="transparent" d="M' + r2(x) + ',' + r2(line + EXIT_LINE_PX * n - EXIT_ASCENT_PX) + 'h' + r2(step - NODE_PX) + 'v' + EXIT_LINE_PX + 'h' + r2(NODE_PX - step) + 'Z"/>' : '') + '</g>';
         from += eh;
       });
-      height = Math.max(height, y + h, exits.length ? line + LINE_PX * (exits.length - 1) : 0);
+      height = Math.max(height, y + h, exits.length ? line + EXIT_LINE_PX * (exits.length - 1) : 0);
     });
     return { height: height + BOTTOM_PX, body: svg };
   }
@@ -417,12 +435,19 @@
   function detailHtml(dto, id, pinned, trace) {
     var b = findBand(dto, id, trace), d = only(dto, trace);
     if (!b) return '<span class="wtw-hint">Point at a band to see what it counts. Click it to list its issues. Click a source on the left to follow only its issues.</span>';
-    var from = trace && id !== 'source:' + trace ? ' from ' + sourceOf(dto, trace).label : '', time = median(id, b);
+    var from = trace && id.indexOf('source:') !== 0 ? ' from ' + sourceOf(dto, trace).label : '', time = median(id, b);
     var examples = pinned ? '' : (b.examples || []).map(function (e) { return '<li>' + itemLink(e, false) + (e.title ? ' ' + esc(e.title) : '') + '</li>'; }).join('');
     return '<div><b>' + esc(b.label) + '</b>' + esc(from) + ' \u00b7 ' + issues(b.count) + ' \u00b7 ' + esc(share(b.count, id.indexOf('source:') === 0 ? dto.total : d.total)) +
       (time ? ' \u00b7 ' + esc(time) : '') + (b.previous == null ? '' : ' \u00b7 ' + delta(b.count, b.previous) + ' on the period before') +
       (pinned ? ' <button type="button" class="wtw-link" data-wtw-unpin>Let go</button>' : '') + '</div><div>' + esc(b.definition) + '</div>' +
       (examples ? '<ul class="wtw-examples" aria-label="Newest examples">' + examples + '</ul>' : '');
+  }
+
+  // Pure: which source is followed, and what became of it. It stands in the box
+  // over the chart, so that following one moves nothing.
+  function tracingHtml(dto, view, trace) {
+    var src = sourceOf(dto, trace);
+    return src ? '<div class="wtw-tracing">Following ' + esc(src.label) + ': ' + esc(headline(dto, view, trace)) + ' <button type="button" class="wtw-link" data-wtw-untrace>Show all sources</button></div>' : '';
   }
 
   // ── The issues behind a band ──────────────────────────────────────────────
@@ -518,7 +543,7 @@
     return p.toString();
   }
 
-  var api = { chartSvg: chartSvg, exportSvg: exportSvg, barsHtml: barsHtml, tableHtml: tableHtml, detailHtml: detailHtml, itemsHtml: itemsHtml, findBand: findBand, only: only,
+  var api = { chartSvg: chartSvg, exportSvg: exportSvg, barsHtml: barsHtml, tableHtml: tableHtml, detailHtml: detailHtml, tracingHtml: tracingHtml, itemsHtml: itemsHtml, findBand: findBand, only: only,
     headline: headline, cohort: cohort, coverage: coverage, compared: compared, share: share, duration: duration, readAddress: readAddress, writeAddress: writeAddress, rangeError: rangeError, query: query, peopleHtml: peopleHtml, rfcsHtml: rfcsHtml, rfcMore: rfcMore, tween: tween,
     NARROW_PX: NARROW_PX, TRUNK_PX: TRUNK_PX, ROWS_FIRST: ROWS_FIRST, VIEW_FLOW: VIEW_FLOW, VIEW_STAGES: VIEW_STAGES };
   // ── The people and RFC pickers ────────────────────────────────────────────
@@ -622,15 +647,31 @@
         '<p class="wtw-tools">' + (wider ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-wtw-hours="' + wider + '">Look at the last ' + windowWord(wider) + '</button>' : '') + (sel.repos.length ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-wtw-repo-all>Look at all repos</button>' : '') +
         (sel.people.length ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-wtw-everyone>Look at everyone\u2019s work</button>' : '') + '</p>';
     }
-    var change = compared(dto, sel.trace), changeHtml = change ? '<p class="wtw-change">' + esc(change) + '</p>' : '';
+    // The words over the chart are the whole chart's, whatever is followed: they
+    // must not change length under the pointer.
+    var change = compared(dto, ''), changeHtml = change ? '<p class="wtw-change">' + esc(change) + '</p>' : '';
     if (dto.total <= TINY) return head + '<p class="wtw-summary">' + issues(dto.total) + ': too few for a flow. Here ' + (dto.total === 1 ? 'it is' : 'they are') + '.</p>' + caption + changeHtml + '<div data-wtw-items></div>';
-    var src = sourceOf(dto, sel.trace);
-    return head + '<p class="wtw-summary">' + esc(headline(dto, sel.view, sel.trace)) + '</p>' + caption + changeHtml +
-      (src ? '<p class="wtw-tracing">Following ' + esc(src.label) + ' <button type="button" class="wtw-link" data-wtw-untrace>Show all sources</button></p>' : '') +
+    return head + '<p class="wtw-summary">' + esc(headline(dto, sel.view, '')) + '</p>' + caption + changeHtml +
       '<div class="wtw-detail" data-wtw-detail></div>' +
       (width < NARROW_PX || width === state.tight ? barsHtml(dto, sel.view, sel.trace) : chartSvg(dto, sel.view, width, sel.trace)) +
       '<div data-wtw-items></div>' +
       '<details class="wtw-data"' + (state.table ? ' open' : '') + '><summary>Show as a table</summary>' + tableHtml(dto, sel.view, sel.trace) + '</details>';
+  }
+  // Runs a change that can make the page shorter, such as a list that goes away,
+  // and keeps the chart where it is on the screen: a page scrolled to its end
+  // would otherwise be pulled down.
+  function steady(change) {
+    var el = card(), chart = function () { return el && el.querySelector('[data-wtw-detail]'); }, was = chart(), at = was && was.getBoundingClientRect().top;
+    change();
+    var now = chart(), box = el && el.querySelector('[data-wtw-items]');
+    if (!was || !now || !box) return;
+    var moved = now.getBoundingClientRect().top - at;
+    if (moved < 1) return;
+    box.style.minHeight = Math.ceil(box.offsetHeight + moved) + 'px';
+    for (var up = el; up; up = up.parentElement) {
+      var flow = getComputedStyle(up).overflowY;
+      if (up.scrollHeight > up.clientHeight && (flow === 'auto' || flow === 'scroll' || up === document.scrollingElement)) { up.scrollTop += moved; return; }
+    }
   }
   function put(el, html) { if (el && el.wtwHtml !== html) { el.innerHTML = html; el.wtwHtml = html; } }
   function mark() {
@@ -638,20 +679,30 @@
     if (!el || !dto) return;
     el.querySelectorAll('[data-wtw-band]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-wtw-band') === state.pinned)); });
     var id = state.shown || state.pinned;
-    put(el.querySelector('[data-wtw-detail]'), detailHtml(dto, id, !!state.pinned && id === state.pinned, sel.trace));
+    put(el.querySelector('[data-wtw-detail]'), tracingHtml(dto, sel.view, sel.trace) + detailHtml(dto, id, !!state.pinned && id === state.pinned, sel.trace));
     drawItems();
   }
   function listed() { return state.dto && state.dto.total && state.dto.total <= TINY ? 'all' : state.pinned; }
   function drawItems() {
     var el = card(), box = el && el.querySelector('[data-wtw-items]'), band = listed();
     if (!box) return;
+    // steady() pads this box when a change would otherwise pull the page out
+    // from under a scroll at its end, and every crossing of a lane lands here
+    // through mark(). The pad stays on while the list is drawn and measured: to
+    // read a height without it makes the browser pull the scroll back at once.
+    // It goes when the list alone is taller.
+    fillItems(box, band);
+    var pad = parseFloat(box.style.minHeight) || 0;
+    if (pad && box.offsetHeight > pad) box.style.minHeight = '';
+  }
+  function fillItems(box, band) {
     if (!band) { put(box, ''); return; }
     var source = band.indexOf('source:') === 0 ? '' : sel.trace, ask = query(sel) + '&band=' + encodeURIComponent(band) + (source ? '&source=' + encodeURIComponent(source) : '') + ' ' + state.dto.as_of;
     if (state.itemsFor !== ask) {
       state.itemsFor = ask; state.items = null; state.all = false;
       fetch(ITEMS_API + '?' + ask.split(' ')[0]).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-        .then(function (d) { if (state.itemsFor === ask) { state.items = d; drawItems(); } })
-        .catch(function () { if (state.itemsFor === ask) { state.items = false; drawItems(); state.itemsFor = ''; } });
+        .then(function (d) { if (state.itemsFor === ask) { state.items = d; steady(drawItems); } })
+        .catch(function () { if (state.itemsFor === ask) { state.items = false; steady(drawItems); state.itemsFor = ''; } });
     }
     if (state.items === null) { put(box, '<p class="wtw-caption">Reading the list\u2026</p>'); return; }
     // The chart stands without its list, so a list that cannot be read is one
@@ -796,14 +847,14 @@
       var key = id.slice('source:'.length), off = sel.trace === key && state.pinned === id;
       state.pinned = off ? '' : id;
       choose({ trace: off ? '' : key });
-      draw();
+      steady(draw);
       return;
     }
     state.pinned = state.pinned === id ? '' : id;
     state.shown = '';
-    mark();
+    steady(mark);
   }
-  function letGo() { state.pinned = state.shown = ''; choose({ trace: '' }); draw(); }
+  function letGo() { state.pinned = state.shown = ''; choose({ trace: '' }); steady(draw); }
   function bandOf(e) { var g = e.target.closest && e.target.closest('[data-wtw-band]'); return g ? g.getAttribute('data-wtw-band') : ''; }
   var repoTimer = 0;
   function pickRepo(box) {
