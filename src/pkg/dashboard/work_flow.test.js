@@ -300,8 +300,11 @@ const vm = require('node:vm');
 
 // Just enough of a page to run the card itself. An element whose markup is set
 // gets new nodes for its bands, as in a browser, so a test can tell them from
-// the old ones.
-function livePage(hours) {
+// the old ones. Given `scrolled`, the page also has a place and a size: the box
+// below the chart is the only part that gives, a scroll past the page's end is
+// pulled back, as in a browser, and the chart's place on the screen is that
+// box's to hold.
+function livePage(hours, scrolled) {
   const listeners = {}, writes = { card: 0 };
   const make = attrs => ({ attrs, style: {}, offsetHeight: 0, clientWidth: WIDTH, scrollHeight: 0, clientHeight: 0, parentElement: null, html: '',
     getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }, setAttribute(n, v) { this.attrs[n] = String(v); }, hasAttribute(n) { return n in this.attrs; },
@@ -309,27 +312,39 @@ function livePage(hours) {
     set innerHTML(v) { this.html = v; }, get innerHTML() { return this.html; } });
   const card = make({});
   let bands = [], slot = null, items = null;
+  const VIEW = 500, SLOT_AT = 1000, BOX_AT = 1200, FOOT = 60;
+  const scroller = { scrollTop: 0, clientHeight: VIEW, parentElement: null, get scrollHeight() { held(); return BOX_AT + tall() + FOOT; } };
+  const tall = () => { const n = items && items.html ? (items.html.match(/<li>/g) || []).length * 25 + 30 : 0; return Math.max(n, parseFloat(items && items.style.minHeight) || 0); };
+  const held = () => { scroller.scrollTop = Math.max(0, Math.min(scroller.scrollTop, BOX_AT + tall() + FOOT - VIEW)); };
   Object.defineProperty(card, 'innerHTML', { get() { return this.html; }, set(v) {
     this.html = v; writes.card++;
     bands = [...v.matchAll(/data-wtw-band="([^"]+)"/g)].map(m => { const n = make({ 'data-wtw-band': m[1] }); n.closest = s => s === '[data-wtw-band]' ? n : null; return n; });
     slot = v.includes('data-wtw-detail') ? make({}) : null; items = v.includes('data-wtw-items') ? make({}) : null;
+    if (scrolled) {
+      if (slot) slot.getBoundingClientRect = () => { held(); return { top: SLOT_AT - scroller.scrollTop, left: 0, right: 0 }; };
+      if (items) Object.defineProperty(items, 'offsetHeight', { get: tall });
+    }
   } });
+  card.parentElement = scrolled ? scroller : null;
   card.querySelector = s => s === '[data-wtw-detail]' ? slot : s === '[data-wtw-items]' ? items : null;
   card.querySelectorAll = s => s === '[data-wtw-band]' ? bands : [];
   card.contains = () => false;
   card.addEventListener = (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); };
   const q = { hours };
   const ctx = vm.createContext({ console, URLSearchParams, setTimeout: () => 0, clearTimeout() {}, requestAnimationFrame() {}, localStorage: { getItem: () => null, setItem() {} },
-    location: { search: '?flow.window=' + hours, pathname: '/', hash: '', origin: '' }, history: { replaceState() {} }, getComputedStyle: () => ({ overflowY: 'visible', paddingLeft: '0', paddingRight: '0' }),
-    document: { hidden: false, activeElement: null, scrollingElement: null, head: { appendChild() {} }, createElement: () => make({}), getElementById: id => id === 'work-flow-card' ? card : null },
+    location: { search: '?flow.window=' + hours, pathname: '/', hash: '', origin: '' }, history: { replaceState() {} },
+    getComputedStyle: one => ({ overflowY: one === scroller ? 'auto' : 'visible', paddingLeft: '0', paddingRight: '0' }),
+    document: { hidden: false, activeElement: null, scrollingElement: scrolled ? scroller : null, head: { appendChild() {} }, createElement: () => make({}), getElementById: id => id === 'work-flow-card' ? card : null },
     fetch: url => Promise.resolve({ ok: true, status: 200, json: () => { const p = new URL(url, 'http://x').searchParams; return Promise.resolve(url.includes('/items') ? workFlowItemsFixture(q, p.get('band'), p.get('source')) : workFlowFixture(q)); } }) });
   ctx.window = ctx;
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'static/work-flow.js'), 'utf8'), ctx);
   const fire = (type, target, more) => listeners[type].forEach(fn => fn({ target, ...more }));
   const outside = { closest: () => null };
-  return { writes, mount: () => ctx.HiveWorkFlow.mount(''), bands: () => bands, band: id => bands.find(b => b.attrs['data-wtw-band'] === id), slot: () => slot,
+  return { writes, mount: () => ctx.HiveWorkFlow.mount(''), bands: () => bands, band: id => bands.find(b => b.attrs['data-wtw-band'] === id), slot: () => slot, items: () => items,
     svg: () => card.html.match(/<svg class="wtw-svg"[^>]*>/)[0].replace(/aria-label="[^"]*"/, ''), above: () => card.html.slice(0, card.html.indexOf('<div class="wtw-detail"')),
-    over: t => fire('pointerover', t), leave: (t, to) => fire('pointerout', t, { relatedTarget: to || outside }), click: t => fire('click', { closest: s => s === 'button' ? null : t.closest(s) }) };
+    place: () => { held(); return SLOT_AT - scroller.scrollTop; }, toEnd: () => { scroller.scrollTop = 1e9; held(); },
+    over: t => fire('pointerover', t), leave: (t, to) => fire('pointerout', t, { relatedTarget: to || outside }),
+    change: t => fire('change', t), click: t => fire('click', { closest: s => s === 'button' ? null : t.closest(s) }) };
 }
 
 test('the box over the chart has one size, whatever it says', () => {
@@ -369,6 +384,49 @@ test('selecting, pointing and letting go: the chart keeps its nodes, size and su
     assert.equal(page.svg(), svg);
     assert.equal(page.above(), above);
   }
+});
+
+test('a list that goes away at the bottom of the page leaves the chart standing', async () => {
+  const tick = ms => new Promise(give => setTimeout(give, ms || 20));
+  const page = livePage(168, true);
+  await page.mount();
+  const crossed = () => page.bands().forEach(b => page.over(b));
+  const tall = 'outcome:merged', short = 'outcome:in-review';
+
+  page.click(page.band(tall));
+  await tick();                                     // the list behind the band arrives
+  assert.ok(page.items().html.includes('<li>'), 'the band lists its issues');
+  page.toEnd();                                     // the page is read to its end
+  const stood = page.place();
+  assert.ok(!page.items().style.minHeight, 'nothing is padded while the list stands');
+
+  page.click(page.band(short));                     // a shorter list is asked for
+  const pad = page.items().style.minHeight;
+  assert.ok(parseFloat(pad) > 0, 'the box below the chart is padded to hold the page');
+  assert.equal(page.place(), stood, 'the chart keeps its place on the screen');
+  await tick();                                     // the shorter list arrives
+  assert.ok(page.items().html.includes('<li>'));
+  assert.equal(page.items().style.minHeight, pad, 'a list shorter than the pad keeps it');
+  assert.equal(page.place(), stood);
+
+  crossed();                                        // every crossing of a lane redraws the box
+  assert.equal(page.items().style.minHeight, pad, 'pointing at the lanes keeps the pad');
+  assert.equal(page.place(), stood, 'and the chart still stands');
+  page.change({ hasAttribute: n => n === 'data-wtw-sort', value: 'longest' });
+  assert.equal(page.items().style.minHeight, pad, 'so does sorting the list');
+  assert.equal(page.place(), stood);
+
+  page.click(page.band(tall));                      // the tall list comes back
+  await tick();
+  assert.equal(page.items().style.minHeight, '', 'a list at least as tall as the pad drops it');
+  assert.equal(page.place(), stood);
+
+  page.click(page.band(tall));                      // and goes away again
+  assert.equal(page.items().style.minHeight, pad, 'the pad is back');
+  assert.equal(page.place(), stood);
+  crossed();
+  assert.equal(page.items().style.minHeight, pad, 'pointing at the lanes keeps it again');
+  assert.equal(page.place(), stood, 'the chart never moves');
 });
 
 test('every lane is easy to hit, and there is no gap between two of them', () => {

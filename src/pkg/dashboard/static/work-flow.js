@@ -686,7 +686,16 @@
   function drawItems() {
     var el = card(), box = el && el.querySelector('[data-wtw-items]'), band = listed();
     if (!box) return;
-    box.style.minHeight = '';
+    // steady() pads this box when a change would otherwise pull the page out
+    // from under a scroll at its end. The pad outlives the words in the box —
+    // every crossing of a lane lands here through mark() — and is dropped only
+    // when the list alone is at least as tall, which is when it cannot matter.
+    var pad = parseFloat(box.style.minHeight) || 0;
+    if (pad) box.style.minHeight = '';
+    fillItems(box, band);
+    if (pad && box.offsetHeight < pad) box.style.minHeight = pad + 'px';
+  }
+  function fillItems(box, band) {
     if (!band) { put(box, ''); return; }
     var source = band.indexOf('source:') === 0 ? '' : sel.trace, ask = query(sel) + '&band=' + encodeURIComponent(band) + (source ? '&source=' + encodeURIComponent(source) : '') + ' ' + state.dto.as_of;
     if (state.itemsFor !== ask) {
