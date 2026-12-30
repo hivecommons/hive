@@ -195,6 +195,7 @@ test('a row that leaves the screen on its way up is announced, one that stays is
   const told = [];
   const row = { getBoundingClientRect: () => ({ top: row.at, bottom: row.at + 40 }) };
   const app = load({
+    STAGE_TRACKER_GROUP_DEFAULT: 'none', _stageTrackerGroup: 'none',
     hamViewPinView: () => ({ top: 0, bottom: 500 }), hamViewPinOrigin: () => 0, showToast: (msg, type, opts) => told.push([msg, opts.actionLabel]),
     document: { querySelectorAll: () => (row.at === null ? [] : [{ getAttribute: () => key(9), closest: () => row }]) },
   });
@@ -203,6 +204,11 @@ test('a row that leaves the screen on its way up is announced, one that stays is
   assert.equal(told.length, 0);
   for (row.at of [-900, null]) app.hamStarTellMoved(key(9));
   assert.deepEqual(told, [[key(9) + ' moved to the top.', 'Show'], [key(9) + ' moved to the top.', 'Show']]);
+  for (const group of ['repo', 'contributor']) {
+    app._stageTrackerGroup = group;
+    app.hamStarTellMoved(key(9));
+    assert.deepEqual(told.at(-1), [key(9) + ' moved to the top of its group.', 'Show'], group);
+  }
 });
 
 // A list of `pages` pages with the starred row on page `on` (0: on none). Like

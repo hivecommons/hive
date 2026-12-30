@@ -850,6 +850,7 @@ among the starred rows *Oldest first* and *Most progressed first* still put it l
 When the row leaves the screen on its way up, a toast says so and **Show** goes to it.
 In the Detailed view, a page split by workflow model shows the starred rows' sections first.
 A star that could not be saved shows as ⚠ on the row, with the reason in its hover; press it to try again.
+The mark goes at the next refresh when the hive turns out to have the star.
 Only your own stars count, not the other reasons a row wears the **priority** chip.
 With **Group** on, starred rows lead inside their group.
 The TV display, a shared screen, ignores stars.
