@@ -1,1 +1,0 @@
-- The GitHub CLI APT signing key is now SHA-256-verified before apt trusts it, in both the contributor image and `bin/hive.sh`, failing closed on mismatch like the NodeSource key (#28540).

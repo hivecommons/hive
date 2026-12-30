@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.480.0)
+
+### Added
+
+- The dashboard's token-gated `/metrics` endpoint now renders the forgestate cache's in-process counters (`hive_forgestate_drift`, `hive_forgestate_stale`, `hive_forgestate_reconcile_total`, `hive_forgestate_webhook_patch_total`, `hive_forgestate_writethrough_total`, `hive_forgestate_readthrough_total`, `hive_forgestate_budget_denied_total`), which were previously write-only, so a draining GitHub rate-limit budget and failing reconciles are finally observable on a scrape; hives with forgestate disabled expose no new series ([#28531](https://github.com/hivecommons/hive/issues/28531)).
+
+### Fixed
+
+- A hive no longer self-reports `agent_lifecycle_repeated` when its kicks fail because an agent's CLI has not reached its input prompt: that condition is already owned by the agent runtime, which restarts the wedged CLI and files a single `kick_failed_repeatedly` report only when the restart does not recover it, so one stall no longer opens a second, duplicate fleet issue while recovery is still in progress ([#28545](https://github.com/hivecommons/hive/issues/28545)).
+
+### Security
+
+- The GitHub CLI APT signing key is now SHA-256-verified before apt trusts it, in both the contributor image and `bin/hive.sh`, failing closed on mismatch like the NodeSource key (#28540).
+- `bin/hive-setup.sh`, `src/deploy/bootstrap-lxc.sh` and `bin/hive-prereq-check.sh --fix` now check Docker's APT signing key against a pinned SHA-256 before apt trusts it and stop the Docker install on a mismatch, so a compromised or hijacked download host can no longer get its own packages installed as root; `--fix` also writes the real Ubuntu codename to the apt source instead of a literal `$VERSION_CODENAME` ([#28541](https://github.com/hivecommons/hive/issues/28541)).
+
 ## 2026-12-30 (v6.479.7)
 
 ### Fixed
