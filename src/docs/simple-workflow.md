@@ -72,7 +72,7 @@ A pull request that workers could not move goes back on offer by itself ([#28269
 
 Every attempt is kept: who took it, with which model, when, and how it ended. The row's history and *Who has been on this* list them. Between rounds the row reads *stuck* and its hover says how often it failed, over how long, and when it is offered again. A pull request failing for longer than the longest pause is counted in the health line (*3 PRs failing for over 6 h*).
 
-Nobody is asked about any of this. Where *Let hive decide* would be the only button on a row, the hive takes that step itself, unless it would approve, merge or close. You are still asked about a security flag, an outside contributor's pull request, a hold or an instruction of your own, a worker's note that asks something, a `superseded` or `blocked` report, a workflow file no connected worker can push, and a fork no connected worker can carry on. `hub.pr_takeover_limit: -1` switches the retries off and asks at once.
+Nobody is asked about any of this. Where *Let hive decide* would be the only button on a row, the hive takes that step itself, unless it would approve, merge, close or lift a label. You are still asked about a security flag, an outside contributor's pull request, a hold or an instruction of your own, a worker's note that asks something, a `superseded` or `blocked` report, a workflow file no connected worker can push, and a fork no connected worker can carry on. `hub.pr_takeover_limit: -1` switches the retries off and asks at once.
 
 ### What the question does to the item
 

@@ -253,10 +253,11 @@ applied `hive/stuck` or the park label, when a person has since given a `/hive`
 command (the command decides), or while a security flag or an unsettled
 supersession holds the pull request. A `hold` is never removed.
 
-A stale draft of the hive's own whose turns are spent, or that a worker found
-it cannot move (with the [retries](simple-workflow.md#a-pull-request-workers-cannot-move-is-retried-not-asked-about)
+A stale draft of the hive's own whose turns are spent (with the
+[retries](simple-workflow.md#a-pull-request-workers-cannot-move-is-retried-not-asked-about)
 on, offered to workers again after a pause; with them off, offered to no worker
-again on this head), and a waiting contributor pull request whose adoption the
+again on this head), one that a worker reported it cannot move (offered to no
+worker again on this head either way), and a waiting contributor pull request whose adoption the
 engine holds, also read stuck, with that reason, without going through the
 adjudicator. This is only how
 the row reads
