@@ -1236,6 +1236,17 @@ buckets the scanner records (`needs_human`, `needs_direction`,
 **Yours** is your turn with the verb shown; **Not yours** shows no marker; **—**
 means the situation cannot occur at that level.
 
+Where a row turns on an ACMM level, the level is the one in force for the
+item's repository — the hive's level, lowered by a repository-policy override
+(`project.repo_policies[].acmm_level`, hivecommons/hive#28677) — so a
+repository held below the hive's level keeps the rows of its own level: on an
+L6 hive, a hive PR with `needs-human` in a repository held below L5 is a
+person's at once, with no adjudicator wait and no adjudicator-recommended-close
+row, and an agent PR opened in a repository held at L3–L5 carries the level
+gate's hold exactly as it would if the whole hive ran at that level. The
+self-authorization hold row is the exception: the hold reads the hive's own
+level, with its per-repository switch.
+
 The PR rows below have two additional exceptions at every applicable level.
 A person's PR carrying `needs-human` waits on the hive (`fork_rehome_takeover`)
 when its current head has a recorded fork-rehome refusal, maintainer edits are
