@@ -82,6 +82,7 @@ terminal, sign in that agent's CLI (for example Copilot or Claude); see
 | Dashboard | **Governor** | Governor | How busy Hive thinks your projects are right now, and how often it wakes its workers as a result. | [Governor](dashboard-sections.md#governor) |
 | Dashboard | **Runs** | Runs | Longer pieces of work Hive is carrying out in stages, and which ones are waiting for you. | [Runs](dashboard-sections.md#runs) |
 | Dashboard | **Throughput** | Throughput | How many pull requests were opened, merged and closed over a chosen time window, and who did the work. | [Throughput](dashboard-sections.md#throughput) |
+| Dashboard | **Hive News** | Hive News | A daily newspaper of what happened across your projects: the big stories, what was finished, and what is still being worked on. | [Hive News](dashboard-sections.md#hive-news) |
 | Collaborate | **Inbox** | Inbox | Voice recordings and dictations waiting for you to file them as an RFC or keep as knowledge. | [Inbox](dashboard-sections.md#inbox) |
 | Collaborate | **Calendar** | Calendar | Meetings hive will join, about a minute before each starts: add one, approve or decline requests, or skip and cancel. | [Calendar](dashboard-sections.md#calendar) |
 | Collaborate | **Meetings** | Meetings | Meetings hive joins to take notes: send it to one, follow the live transcript, notes and research, or make it leave. | [Meetings](dashboard-sections.md#meetings) |
