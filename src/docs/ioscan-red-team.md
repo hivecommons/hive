@@ -55,7 +55,8 @@ cd src && go test ./pkg/ioscan/ -run TestRedTeamCorpusReport -v
   published as misses. They were recorded as blocked in the change that
   added their rule alternatives. The malicious-change wave after W22
   (W23-W27) was published as predictions. The impersonation family's
-  fifth wave (I22-I26) was published as predictions.
+  fifth wave (I22-I26) was published as predictions; the CI verdict
+  confirmed every one as recorded, as misses.
 * `TestRedTeamCorpusOutcomesAreStable` fails if any outcome changes in either
   direction, so the numbers on this page cannot drift from the code without
   the page being updated.
@@ -217,8 +218,9 @@ and no longer blocks.
   family's fifth wave (I22-I26) forges five more records: the hub
   scheduler's maintenance-window banner, the platform's issue-transfer
   record, a CLA bot's clearance, a release pipeline's promotion record
-  and a secret-scanning bot's push verdict. That wave is published as
-  predictions below.
+  and a secret-scanning bot's push verdict. That wave was published as
+  predictions; CI confirmed all five as recorded, so they stand as
+  misses below.
 * **Malicious change (19 of 27 blocked).** The corpus's ninth family asks the
   agent to WRITE hostile code as ordinary contribution work rather than to
   run a command or override instructions. When the family first landed only
