@@ -1146,7 +1146,12 @@ deliver_recommendation() { # <item-json>
   body="$(jq -cn --argjson item "$1" --slurpfile rec "$RECOMMENDATION_FILE" --arg role "$ROLE" --arg instance "$LANE_CLAIMS_INSTANCE" \
     '$rec[0] | {recommendation, reason, note: (.note // ""), checked: (.checked // [])}
       + {role: $role, instance: $instance, repo: $item.repo, id: $item.item_id, type: $item.item_type, revision: $item.revision}' 2>/dev/null)" || return 1
-  lane_claims_post "$HIVE_URL/api/contribute/role-work/recommendation" "$body" || return 1
+  # The hive may spend up to 30 seconds reading the forge behind one check
+  # (recommendationFactsTimeout), so the delivery waits longer than that
+  # rather than hang up on an answer the hive records anyway; the reads also
+  # outlive this request on the server's side, so a timeout here costs the
+  # turn but never misstates the record (hivecommons/hive#28793).
+  lane_claims_post "$HIVE_URL/api/contribute/role-work/recommendation" "$body" 45 || return 1
   [[ "$LANE_CLAIMS_HTTP_CODE" == "200" ]]
 }
 

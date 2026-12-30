@@ -23,10 +23,13 @@ import (
 // The adjudicator's recommendation on an item that asks a person
 // (hivecommons/hive#28737, #28793, part of #28692).
 //
-// The Flow card's "Your turn" section shows, beside every item that asks a
-// person, what the adjudicator recommends, and lets a person approve the
-// recommended ones together. pkg/adjudication holds the record and the check;
-// this file keeps the record, reads the facts and serves the route.
+// What ships here is the record: kept, checked against facts the hive reads
+// itself, and set on the board's row (StageTrackerItem.Recommendation) for the
+// Flow card's "Your turn" section to show beside every item that asks a
+// person. Rendering it there, and approving the recommended ones together, is
+// the board's front-end work, not this file's. pkg/adjudication holds the
+// record and the check; this file keeps the record, reads the facts and serves
+// the route.
 //
 // The record is written through one route, POST
 // /api/contribute/role-work/recommendation, by a caller whose verified login
@@ -419,7 +422,14 @@ func (s *Server) handleAdjudicationRecommendation(w http.ResponseWriter, r *http
 	}
 	rec.Repo = s.canonicalLaneRepo(rec.Repo)
 	rec.By, rec.Login = role, username
-	row, found, err := s.recommendationTrackerRow(r.Context(), rec.Repo, rec.ID)
+	// The reads behind one check outlive a caller that hangs up
+	// (context.WithoutCancel, the recordLaneNoWorkOutcome rule): a worker's
+	// delivery timeout is shorter than the 30 seconds these reads may take,
+	// and canceling them with the request would store unread-facts refusals
+	// for a change the hive read moments later — misstating a green change as
+	// unread and burning the turn that delivered it.
+	fctx := context.WithoutCancel(r.Context())
+	row, found, err := s.recommendationTrackerRow(fctx, rec.Repo, rec.ID)
 	if err != nil {
 		writeWorkerRouteFailure(w, r, http.StatusServiceUnavailable, workerRouteReasonPullRequestUnreadable,
 			"the stage tracker could not be read, so nothing was recorded", err.Error(), adjudicationReadRetry)
@@ -432,7 +442,7 @@ func (s *Server) handleAdjudicationRecommendation(w http.ResponseWriter, r *http
 		})
 		return
 	}
-	facts, change := s.recommendationFacts(r.Context(), rec, row)
+	facts, change := s.recommendationFacts(fctx, rec, row)
 	rec.Refuse(adjudication.Check(rec.Revision, facts))
 	rec.At = mergedLedgerNow().UTC()
 	if !s.clankerLaneClaims().recordRecommendation(rec) {
