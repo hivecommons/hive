@@ -177,7 +177,7 @@ func (s *Server) delegatedReviewerHandoff(repoFull string, number int, head stri
 // no comment carries. A review by anyone else, or one that opens with
 // anything else, is not the adjudicator's; ok reports that such a hand-off
 // stands for this head.
-func (s *Server) delegatedRelayedReviewerHandoff(ctx context.Context, client *ghpkg.Client, repoFull string, number int, head string) (string, bool) {
+func delegatedRelayedReviewerHandoff(ctx context.Context, logger *slog.Logger, client *ghpkg.Client, repoFull string, number int, head string) (string, bool) {
 	head = strings.TrimSpace(head)
 	if client == nil || head == "" {
 		return "", false
@@ -190,8 +190,8 @@ func (s *Server) delegatedRelayedReviewerHandoff(ctx context.Context, client *gh
 	defer cancel()
 	reviews, err := client.AdjudicationReviewsSince(readCtx, repoFull, number, time.Time{})
 	if err != nil {
-		if s.logger != nil {
-			s.logger.Debug("delegated hand-off: reading the relayed adjudication failed",
+		if logger != nil {
+			logger.Debug("delegated hand-off: reading the relayed adjudication failed",
 				"repo", repoFull, "number", number, "error", err)
 		}
 		return "", false
