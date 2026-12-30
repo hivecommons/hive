@@ -143,7 +143,9 @@
       const ref = stageTrackerRefOf(item);
       const starKey = ref.toLowerCase();
       const on = typeof _hamStars !== 'undefined' && _hamStars.has(starKey);
-      const star = typeof window !== 'undefined' && window._hiveUser ? `<button type="button" class="ham-star" data-ux-tier="intermediate" data-ham-star-key="${esc(starKey)}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${on ? 'Unstar' : 'Star'} ${esc(ref)}" title="${on ? 'Unstar' : 'Star: pin to the top and show under ★ Starred'}" data-action="hamStarToggle" data-arg-types="e,t" data-stop="1" data-prevent="1">${on ? '★' : '☆'}</button>` : '';
+      const failed = typeof _hamStarsFailed !== 'undefined' && _hamStarsFailed.get(starKey);
+      const starName = failed ? `Star not saved on ${ref}: ${failed.replace(/\.$/, '')}. Press to try again.` : `${on ? 'Unstar' : 'Star'} ${ref}`;
+      const star = typeof window !== 'undefined' && window._hiveUser ? `<button type="button" class="ham-star" data-ux-tier="intermediate" data-ham-star-key="${esc(starKey)}"${failed ? ' data-ham-star-failed="1"' : ''} aria-pressed="${on ? 'true' : 'false'}" aria-label="${esc(starName)}" title="${failed ? esc(starName) : on ? 'Unstar' : 'Star: pin to the top and show under ★ Starred'}" data-action="hamStarToggle" data-arg-types="e,t" data-stop="1" data-prevent="1">${failed ? '⚠' : on ? '★' : '☆'}</button>` : '';
       return `<span class="ham-row-tools">${star}<button type="button" class="ham-sel" role="checkbox" aria-checked="false" aria-label="Select ${esc(ref)} (Shift+click for a range)" data-action="hamSelectClick" data-arg-types="e,t" data-stop="1" data-prevent="1"></button><button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
     }
     // Pure: the next selection after a click on `key`. Shift extends from
@@ -1962,10 +1964,11 @@
         return { url: '/api/repos/' + seg + '/items/' + n + '/sentinel-confirm', body: { comment: payload.comment || '', type } };
       }
       // A workflow model's reply verb: recorded as "/hive <verb>" on the
-      // parked issue; the server checks the verb against the bound model.
+      // item — a parked issue or a pull request at one of the model's
+      // states (hivecommons/hive#28667); the server checks the verb
+      // against the bound model.
       const modelVerb = typeof stageTrackerModelReplyVerb === 'function' ? stageTrackerModelReplyVerb(id) : '';
       if (modelVerb) {
-        if (type !== 'issue') return null;
         return { url: '/api/repos/' + seg + '/items/' + n + '/decision', body: { decision: 'model-reply', reply: modelVerb, comment: payload.comment || '', type } };
       }
       if (id.indexOf('decide:') === 0) {

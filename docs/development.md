@@ -243,6 +243,11 @@ Run `gofmt` on Go files you edit:
 gofmt -w path/to/file.go
 ```
 
+CI enforces this: the golangci-lint runs in the PR gate include a `gofmt`
+formatter check (`src/.golangci.yml`, with `simplify: false` so it checks
+plain `gofmt`, exactly the local check above), so unformatted Go files fail
+the build instead of waiting on a reviewer.
+
 The v6 CI workflow runs `go vet ./... ./crux/...` after building the Hive binary. Reproduce that check locally from the Go workspace:
 
 ```bash

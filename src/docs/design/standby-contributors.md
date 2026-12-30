@@ -53,7 +53,7 @@ negotiable:
    next step.
 
 The shape to avoid is already in the tree.
-`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:3460`) returns
+`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7954`) returns
 `true` for a relay that reported *no* model whenever
 `contribute_reject_unknown_models` is false — an undeterminable value admitted
 as permission. That is the fail-open the boundary document names as the
@@ -67,7 +67,7 @@ phase map stays small.
 
 **Present:**
 
-- **The budget pause.** `budgetExhausted` (`src/pkg/governor/governor.go:783`)
+- **The budget pause.** `budgetExhausted` (`src/pkg/governor/governor.go:919`)
   closes the kick gate, and `agentsDueForKick`
   (`src/pkg/governor/governor.go:787`) counts the agents it suppressed and logs
   the count. The signal exists. It is not published: `EvalSnapshot`
@@ -86,13 +86,13 @@ phase map stays small.
   its own mapping (below).
 - **The relay's configuration report.** `auth_response` already carries
   `cli_backend`, `model`, `reasoning_effort` and, since #7760, `advisor_model`
-  and `advisor_reasoning_effort` (`src/pkg/dashboard/contribute_ws.go:289-295`;
+  and `advisor_reasoning_effort` (`src/pkg/dashboard/contribute_ws.go:870-871`;
   sent at `bin/contributor-relay.js:6992`). Those five fields *are* the
   configuration standby matches on. Nothing new needs to be invented to report
   it.
 - **Additive protocol negotiation.** `relay_capabilities` (declared by the
-  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:2303`) and
-  `serverCapabilities()` (`src/pkg/dashboard/contribute_protocol.go:85`) let a
+  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:2476`) and
+  `serverCapabilities()` (`src/pkg/dashboard/contribute_protocol.go:179`) let a
   new feature be gated on an advertised token rather than a version proxy. Both
   peers already ignore message types they do not know: the hub's
   `switch msg.Type` in `wsSession.dispatch` — run by the connection's
@@ -145,7 +145,7 @@ capability token.
 - New server token `standby_v1` appended to `serverCapabilities()`
   (`src/pkg/dashboard/contribute_protocol.go:85`), advertised on `auth_ok`.
 - New relay token `standby_v1` appended to `RELAY_CAPABILITIES`
-  (`bin/contributor-relay.js:2303`), declared inside `capabilities`.
+  (`bin/contributor-relay.js:2476`), declared inside `capabilities`.
 - `contributorProtocolVersion` (`src/pkg/dashboard/contribute_protocol.go:16`)
   is **not** bumped. The precedent is `token_refresh_failed`: a new message type
   introduced behind a capability token left the version at 1.2, because the
@@ -281,7 +281,7 @@ hub:
 `standby` is a new block on `AgentConfig` (`src/crux/config/agent_config.go:104`); the
 three `hub.standby_*` keys are new fields on `HubConfig`. Both landed in S2:
 `AgentConfig.Standby` (`src/crux/config/agent_config.go:374`) and
-`HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:497`) with its two
+`HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:807`) with its two
 neighbours. The per-lane type — `StandbyConfig`, including `auto_dispatch` —
 is `src/crux/config/standby.go`; the hub-side lists and the defaults and
 validation pass are `src/pkg/config/standby.go`.
@@ -527,7 +527,7 @@ configuration produces mergeable work, and it is not evidence it produces
 garbage either. Hive already has the primitive: `holdguard.Snapshot`
 (`src/pkg/holdguard/holdguard.go:148`) records a PR's head SHA and the set of
 its commit **authors** (`commitSets`, `src/pkg/holdguard/holdguard.go:292`), and
-`holdguard.Diff` (`src/pkg/holdguard/holdguard.go:314`) reports the drift.
+`holdguard.Diff` (`src/pkg/holdguard/holdguard.go:649`) reports the drift.
 
 So: when the hub applies the `hold` to a donated PR, it snapshots the PR through
 holdguard. At outcome time, a merged PR whose author set has grown beyond the

@@ -1,0 +1,1 @@
+- Every workflow conformance transcript now names the ACMM level its script ran under, L6, so a reader can tell which level a recorded behaviour assumes; the scenarios at the other levels and for restricted openers follow once the evaluator makes the level an input ([#28679](https://github.com/hivecommons/hive/issues/28679)).

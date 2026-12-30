@@ -78,7 +78,7 @@ func TestFleetWorkActingScope(t *testing.T) {
 	}
 	script := `
 const assert = require('node:assert/strict');
-var currentFilter = 'all', currentScope = 'all', ccMeUsername = 'alice';
+var currentFilter = 'all', currentScope = 'all', ccMeUsername = 'alice', workSearch = '';
 var lastWork = [], ccActivity = [], OPS_CACHE_WORK_KEY = 'work';
 var els = {'work-count': {textContent: ''}, 'work-list': {innerHTML: '', querySelectorAll: function () { return []; }}};
 var document = {getElementById: function (id) { return els[id]; }};
@@ -95,6 +95,7 @@ function workHiveRowHTML(w) { return '<div class="work-item">hive ' + w.task_id 
 		jsFunc(t, body, "workIsRework") + "\n" +
 		jsFunc(t, body, "workMatchesScope") + "\n" +
 		jsFunc(t, body, "workInScope") + "\n" +
+		jsFunc(t, body, "workMatchesSearch") + "\n" +
 		jsFunc(t, body, "statusPill") + "\n" +
 		jsFunc(t, body, "ccCompletedWorkItems") + "\n" +
 		jsFunc(t, body, "renderWork") + `

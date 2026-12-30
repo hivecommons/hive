@@ -1044,6 +1044,34 @@ func TestPostRestartKickHoldLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// A kick whose input-prompt wait gave up is owned by crux/agent: the
+// busy-undeliverable tracker counts it, the busy-no-activity stall restarts a
+// wedged CLI, and only kicks still failing after that restart self-report as
+// kick_failed_repeatedly. The generic lifecycle feed must not file a second,
+// ungated issue while that recovery is still working (hivecommons/hive#28545).
+func TestKickPromptNotReadyLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	for i := 0; i < 8; i++ {
+		logger.Warn("failed to send kick", "agent", "sec-check",
+			"error", fmt.Errorf("agent sec-check CLI did not reach input prompt"))
+	}
+	for i := 0; i < 8; i++ {
+		logger.Warn("failed to send kick", "agent", "reviewer-2",
+			"error", fmt.Errorf("agent reviewer-2 pane not at a ready input prompt: prompt-not-ready: menu footer \"esc back\""))
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("expected prompt-not-ready kick failures produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 16 {
+		t.Fatalf("wrapped handler saw %d kick records, want 16: %s", n, out.String())
+	}
+	// Other kick send failures must remain reportable.
+	logger.Warn("failed to send kick", "agent", "sec-check", "error", "tmux send-keys exit 1")
+	if len(*seen) != 1 || (*seen)[0].class != fleetreport.ClassAgentLifecycleRepeated {
+		t.Fatalf("other kick failures must remain reportable: %+v", *seen)
+	}
+}
+
 // A write that fails on a full or over-quota disk is logged by whichever call
 // site hit it. One episode must land under data_disk_pressure with one key,
 // not as an unclassified issue per call site (hivecommons/hive#20339).
@@ -2654,6 +2682,14 @@ func TestTrajectoryReviewTimeoutStaysInLog(t *testing.T) {
 	}
 	if n := strings.Count(out.String(), "\n"); n != 10 {
 		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	for _, code := range []string{"502", "503", "504"} {
+		for range 10 {
+			logger.Warn(msg, "agent", "operations", "err", "reviewer returned "+code)
+		}
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("trajectory reviewer 502/503/504 was observed for fleet reporting: %+v", *seen)
 	}
 	logger.Warn(msg, "agent", "ci-maintainer", "err", "review request failed: status 401: invalid api key")
 	if len(*seen) != 1 {

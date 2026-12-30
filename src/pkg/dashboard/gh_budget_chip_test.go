@@ -40,7 +40,9 @@ func TestGitHubAPIBudgetChipWiring(t *testing.T) {
 	}
 	for _, want := range []string{
 		"@container oc-topbar (max-width: 1750px) {\n      #oc-gh-budget .nav-chip__label { display: none; }", // widened from 1000px for #23279
-		"@media (min-width: 769px) and (max-width: 900px) {\n      #oc-gh-budget .nav-chip__label { display: none; }",
+		// The tablet band (641-1024px, #28376) carries the budget label hide
+		// as its last rule, right after the other icon-only chip labels.
+		"#welcome-topbar-btn .nav-chip__label { display: none; }\n      #oc-gh-budget .nav-chip__label { display: none; }\n    }",
 		"body.onboarding-gate-open #oc-gh-budget,",
 	} {
 		if !strings.Contains(html, want) {

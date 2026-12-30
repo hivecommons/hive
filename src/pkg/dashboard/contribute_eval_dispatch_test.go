@@ -157,11 +157,12 @@ func TestEvalSettingsRenderInHubTab(t *testing.T) {
 	}
 }
 
-// TestEvalHeadToHeadCardOnOperationsPage: the Operations page carries the
-// Head-to-head (eval) card beside the effective-models card, clearly
-// labelled as evaluation results (#22316/#22358).
+// TestEvalHeadToHeadCardOnOperationsPage: with evaluation mode switched ON,
+// the Operations page carries the Head-to-head (eval) card beside the
+// effective-models card, clearly labelled as evaluation results
+// (#22316/#22358).
 func TestEvalHeadToHeadCardOnOperationsPage(t *testing.T) {
-	body := renderContributePage(t)
+	body := renderContributePageEvalMode(t, true)
 	for _, want := range []string{
 		`id="eval-head-to-head-card"`,
 		`Head-to-head (eval)`,
@@ -179,4 +180,29 @@ func TestEvalHeadToHeadCardOnOperationsPage(t *testing.T) {
 	if modelsIdx < 0 || evalIdx < modelsIdx {
 		t.Error("the eval card does not follow the effective-models card")
 	}
+}
+
+// TestEvalHeadToHeadCardHiddenWhileEvalDisabled (#28741): with evaluation
+// mode off — the default — no eval task is ever handed out, so the card could
+// only show its empty message; it must not reach the page at all. The card's
+// loader keys off the mount element, so an absent card also means no request
+// for its results.
+func TestEvalHeadToHeadCardHiddenWhileEvalDisabled(t *testing.T) {
+	body := renderContributePageEvalMode(t, false)
+	// Markup ids, not the card's visible title: the page's inline script and
+	// template comments name the card in prose either way, so only the card's
+	// own elements prove it is gone.
+	for _, unwanted := range []string{
+		`id="eval-head-to-head-card"`,
+		`id="eval-head-to-head-rows"`,
+		`id="eval-head-to-head-toggle"`,
+		`data-ops-card="eval-h2h"`,
+	} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("Operations page carries %q while evaluation mode is off", unwanted)
+		}
+	}
+	// The Settings > Hub switch itself stays visible either way — that is
+	// where an operator finds and turns the feature on — which
+	// TestEvalSettingsRenderInHubTab pins on the settings surface.
 }

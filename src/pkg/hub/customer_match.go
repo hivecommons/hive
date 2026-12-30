@@ -189,7 +189,7 @@ func (s *HubServer) customerMatchIndexFor(hiveID string, keys []string, now time
 	// Grant holders answer with labeled public fields without a consent
 	// record (#19306). Whether they answer at all is decided per request:
 	// a hive that did not ask for labels still hears only consented people.
-	for _, u := range listAllSaaSUsers() {
+	for _, u := range listAllSaaSUsersCached() {
 		if u.Blocked || u.Hives[hiveID] == "" {
 			continue
 		}

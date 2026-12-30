@@ -158,6 +158,7 @@ func ownNativeQueueEntry(e *hgithub.NativeMergeQueueEntry, slug string) bool {
 // nativeQueueWithdrawReason reports whether a lane's rejection reason means
 // the PR lost merge eligibility (#15198): a hold, a withdrawn or stale
 // approval, changes requested (on the head or awaiting a re-review), a
+// workflow-file edit no owner approved on the head, a
 // paused or disabled repo, a draft or closed PR, a release in progress, or a
 // human-merge path. Anything else — pending or red checks, behind, a moved head, an
 // API error, a routing observation — keeps the App's queue entry. A
@@ -169,6 +170,7 @@ func nativeQueueWithdrawReason(reason string) bool {
 		"label-removed", autoMergeReasonNoHiveQueueApproval, autoMergeReasonUntrustedQueueApproval,
 		"queue-approval-missing-head", "queue-approval-head-changed", "self-merge-ban", autoMergeReasonUntrustedMerger,
 		"changes-requested", autoMergeReasonHumanChangesRequested, contributorLaneReasonChangesRequested,
+		contributorLaneReasonWorkflowPath,
 		prstage.ContributorLaneReasonNoDCO,
 		nativeQueueReasonPaused, nativeQueueReasonOwnEntryHeadMoved, "repo-auto-merge-disabled", relayLaneReasonDisabled,
 		"draft", "closed", releaseInProgressStatusContext, autoMergeReasonHumanMergePath, autoMergeReasonHumanMergeRequired,
@@ -844,6 +846,13 @@ func (c *Engine) reconcileNativeQueueGate(ctx context.Context, lane, owner, repo
 			c.debug("native merge queue entry kept", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "lane", lane, "reason", reason, "vouched_by", other)
 			return
 		}
+	}
+	// A trusted merger queued this exact head, which is an owner's approval of
+	// its workflow edit, and the queued lane put it in line. Another lane does
+	// not read that approval, so its fence says nothing about this entry.
+	if reason == contributorLaneReasonWorkflowPath && lane != nativeQueueLaneQueued && vouches.laneVouches(key, nativeQueueLaneQueued, head, c.clock()) {
+		c.debug("native merge queue entry kept", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "lane", lane, "reason", reason, "vouched_by", nativeQueueLaneQueued)
+		return
 	}
 	if _, err := c.withdrawOwnNativeQueueEntry(ctx, t, owner, repo, pr, lane, reason, ""); err != nil {
 		c.warn("native merge queue gate reconciliation failed", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "reason", reason, "error", err)

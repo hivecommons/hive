@@ -31,6 +31,8 @@
 #   - src/internal/testutil/dashboard_import_allowlist.txt names the external
 #     module.
 #   - .github/release-lines.yml drops the crux-sync.yml classification.
+#   - .shellcheck-ratchet.txt drops its src/crux entries: the ratchet fails on
+#     an entry whose script is gone (#28430).
 #   - .github/workflows/v2-tests.yml keeps the current branch's side of its
 #     conflict hunks: v6's side re-adds the in-tree crux/agent test shard,
 #     which cannot exist on this line. v6's other changes to the file are kept.
@@ -83,6 +85,7 @@ GO_WORK='src/go.work'
 GO_MOD='src/go.mod'
 ALLOWLIST='src/internal/testutil/dashboard_import_allowlist.txt'
 RELEASE_LINES='.github/release-lines.yml'
+SHELLCHECK_RATCHET='.shellcheck-ratchet.txt'
 GOVERNANCE='.github/scripts/integration-governance.cjs'
 
 # Files v7 owns semantically (not just by the import rewrite) because they
@@ -289,6 +292,17 @@ while IFS= read -r entry; do
     DD|AU|UD|UA|DU|AA|UU) ;;
     *) continue ;;
   esac
+  # The dashboard import allowlist is v6-maintained data: v6 adds and
+  # justifies the entries, and the sed in section 3 rewrites their module
+  # path to the external form. Keeping v7's side of its conflict hunks
+  # silently dropped every entry v6 added inside the Crux block (#28450's
+  # metricscache and proxy went missing that way and
+  # TestDashboardImportRatchet failed on the merged tree, #28430), so it
+  # takes v6's side like any other v6-maintained file and the rewrite
+  # converts it below.
+  case "${path}" in
+    "${ALLOWLIST}") take_theirs+=("${path}"); continue ;;
+  esac
   # A v7-owned file keeps v7's side of its conflict hunks (with v6's changes
   # outside them); everything else takes v6's side and the rewrite below
   # re-applies v7's transformation on top.
@@ -412,7 +426,12 @@ while IFS= read -r f; do
 done < <(grep -rl --include='*.go' "\"${CRUX_OLD}" . 2>/dev/null || true)
 
 if [ -f "${ALLOWLIST}" ]; then
-  sed -i.bak "s#${CRUX_OLD}#${CRUX_NEW}#g" "${ALLOWLIST}"
+  # The file now takes v6's side in the merge, so the rewrite also carries
+  # v6's header wording over to the external-module phrasing v7 kept there.
+  sed -i.bak \
+    -e "s#${CRUX_OLD}#${CRUX_NEW}#g" \
+    -e 's/: the nested Crux module,/: the external Crux module on/' \
+    -e 's/^# hivecommons\/hive#13536)/# this line)/' "${ALLOWLIST}"
   rm -f -- "${ALLOWLIST}.bak"
 fi
 
@@ -472,6 +491,13 @@ if grep -q '^  crux-sync\.yml:' "${RELEASE_LINES}"; then
     END { for (i = 1; i <= nb; i++) print buf[i] }
   ' "${RELEASE_LINES}" > "${RELEASE_LINES}.new"
   mv "${RELEASE_LINES}.new" "${RELEASE_LINES}"
+fi
+
+# .shellcheck-ratchet.txt: an entry for a script this line does not have fails
+# the ratchet, so the retired module's entries go with it.
+if [ -f "${SHELLCHECK_RATCHET}" ]; then
+  sed -i.bak -e "\\#^${RETIRED_DIR}/#d" "${SHELLCHECK_RATCHET}"
+  rm -f -- "${SHELLCHECK_RATCHET}.bak"
 fi
 
 # --- 4. Coherence checks ---------------------------------------------------

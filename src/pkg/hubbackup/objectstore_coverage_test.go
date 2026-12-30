@@ -238,6 +238,52 @@ func TestObjectStoreListPagesIgnoreStagingAndDuplicates(t *testing.T) {
 	}
 }
 
+// The sweep deletes only staging objects whose name proves they are old. A
+// published archive or an unrecognised name must survive whatever its age.
+func TestSweepStagedDeletesOnlyOldStagingObjects(t *testing.T) {
+	now := mustTime(t, "2026-01-10T03:17:00Z")
+	name := func(prefix, at string) string {
+		return retainedArchiveName(prefix, mustTime(t, at), []byte(at))
+	}
+	doomed := []string{
+		stagingArchivePrefix + name(fleetArchivePrefix, "2026-01-09T03:17:30Z"),
+		stagingArchivePrefix + name(partialArchivePrefix, "2026-01-01T00:00:00Z"),
+		stagingArchivePrefix + name(hubOnlyArchivePrefix, "2026-01-01T00:00:00Z"),
+	}
+	kept := []string{
+		stagingArchivePrefix + name(fleetArchivePrefix, "2026-01-10T02:17:00Z"),
+		stagingArchivePrefix + name(fleetArchivePrefix, "2026-01-11T00:00:00Z"),
+		stagingArchivePrefix + "unknown",
+		stagingArchivePrefix + fleetArchivePrefix + "garbled-ab" + archiveSuffix,
+		name(fleetArchivePrefix, "2026-01-01T00:00:00Z"),
+		"unrelated-object.txt",
+	}
+	objects := map[string][]byte{}
+	for _, n := range append(append([]string{}, doomed...), kept...) {
+		objects[n] = []byte{1}
+	}
+	srv, _ := ociMock(t, objects)
+	store := newTestStore(t, srv.URL)
+
+	staged, err := store.ListStaged()
+	if err != nil || len(staged) != 7 {
+		t.Fatalf("want all 7 staging objects listed, got %v, %v", staged, err)
+	}
+	if err := store.sweepStaged(now, quietLogger()); err != nil {
+		t.Fatalf("sweepStaged: %v", err)
+	}
+	for _, n := range doomed {
+		if objects[n] != nil {
+			t.Errorf("stranded staging object %s was not deleted", n)
+		}
+	}
+	for _, n := range kept {
+		if objects[n] == nil {
+			t.Errorf("%s must not be deleted by the sweep", n)
+		}
+	}
+}
+
 // Prune keeps the N newest and deletes the rest. Deleting the wrong end would
 // destroy the most recent backup.
 func TestObjectStorePruneDeletesOldestOnly(t *testing.T) {

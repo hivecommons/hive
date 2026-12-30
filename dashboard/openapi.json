@@ -424,7 +424,7 @@
           "Task workflows"
         ],
         "summary": "Resume a failed run",
-        "description": "Continues a failed or cancelled run as a new run (resumed_from), reusing the steps that succeeded and their results. Refused with 409 if the run is active or succeeded, or the workflow changed since. Merger or owner; audited.",
+        "description": "Continues a failed or cancelled run as a new run (resumed_from), reusing the steps that succeeded and their results. An optional {params} object retries with corrected inputs: values replace the previous run's by name, are validated against spec.params exactly as a start's (an unknown or out-of-constraint param is refused with 400), and a succeeded step whose prompt reads a changed param runs again instead of being reused. Refused with 409 if the run is active or succeeded, or the workflow changed since. Merger or owner; params owner-only; audited.",
         "responses": {
           "202": {
             "description": "Resumed run started"
@@ -436,7 +436,7 @@
             "description": "The run cannot be resumed, or the active-run limit is reached"
           },
           "403": {
-            "description": "Merger or owner access required"
+            "description": "Merger or owner access required; params need the owner role"
           }
         }
       }
@@ -1243,6 +1243,154 @@
           },
           "404": {
             "description": "No such meeting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not owner or read-write, or another person's companion meeting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Meetings or companion meetings are not enabled on this hive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/companion/meetings/{id}/speech": {
+      "post": {
+        "tags": [
+          "Meetings"
+        ],
+        "summary": "Report the outcome of one spoken clip",
+        "description": "The companion meeting's starter (or an owner). The companion window's report on a spoken clip the replies poll handed it: after its play mode rendered the clip (or failed), it posts the outcome, and that report settles the say the clip came from — only a played report is success, so every other outcome answers in the companion window instead (hive's spoken-else-chat fallback). A clip the companion's own barge-in trigger stopped is reported failed with reason barge_in so that line settles too. The answer relays what the meetings service recorded: accepted false for an id that is not the clip in progress (already settled, timed out or never fetched) is a normal answer, not an error.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Meeting id from the start response"
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Clip id from the replies poll's speech entry"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "played",
+                "failed"
+              ]
+            },
+            "description": "The window played the clip into the call, or could not and names why"
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Only valid with status failed; at most 200 characters are kept"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report was recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "accepted": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad clip id, status, or a reason sent with played",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such meeting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The meeting is no longer live",
             "content": {
               "application/json": {
                 "schema": {
@@ -8702,6 +8850,26 @@
         "responses": {
           "200": {
             "description": "Flow-balance suggestion"
+          }
+        }
+      }
+    },
+    "/api/config/governor/flow-balance": {
+      "put": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Set the Flow panel's targets",
+        "description": "Owner only. Any of enabled (whether the panel gives advice), targets (merges_per_hour_min, merges_per_hour_max, open_items_max, waiting_for_person_max; 0 is the default, the block is replaced whole) and average_since (RFC 3339 in the last 90 days, empty for the default 24 hours). An absent key is left alone (hivecommons/hive#28692).",
+        "responses": {
+          "200": {
+            "description": "The settings as stored"
+          },
+          "400": {
+            "description": "A value out of range"
+          },
+          "403": {
+            "description": "Not the owner"
           }
         }
       }

@@ -149,7 +149,7 @@ manual hold; `hive/<hive-id>` records provenance only.
   It never closes or edits anyone else's items.
 - Redteam ([red-team agent](redteam.md)) is opt-in: paused in every mode, and
   refused every repository until its `repos:` scope names the one holding the
-  `ioscan` red-team corpus. It adds measured attack cases there in
+  `ioscan` red-team corpus. It adds measured attack cases and offline regression tests there in
   `hold`-labelled PRs and never posts attack text anywhere else.
 
 Per-repo opt-in `auto_merge.queue_on_approve_and_unhold` (off by default) lets a person finish an agent PR in one step: when one trusted merger both submits an APPROVED review on an agent PR's current head and removes its level `hold`, Hive queues the PR for auto-merge on green CI exactly as the dashboard's queue button does. Nothing else counts as consent, and the self-merge floor stays at L6. See [hive-merge.md](hive-merge.md#one-human-step-at-l5-approve-and-unhold).
@@ -273,7 +273,7 @@ gated. Defaults (override under `writeback.kinds.<kind>`):
 | `stage_label`, `needs_decision_comment` on foreign PRs | internal tracking | internal tracking | opt-in label | opt-in label |
 | `supersession_notice`, `person_takeover_notice`, `duplicate_fix_notice`, `reporter_trust_hold`, `human_merge_path_release`, `covered_by_pr_label`, `issue_close`, `parent_issue_edit`, `gate_comment` | — | — | opt-in label | opt-in label |
 | `supersession_close`, `contributor_adopt`, `ci_rerun`, `base_refresh`, `bot_rebase_request` | — | — | — | opt-in label |
-| `self_satisfy_approval` (`lgtm` + `approved` on a green, clean hive/trusted PR; on Forgejo, `dco` + the automerge label on a change request whose recorded verdict approves its head) | — | — | — | yes |
+| `self_satisfy_approval` (`lgtm` + `approved` on a green, clean PR by the hive, a trusted author or an author a merge lane has admitted for that head; on Forgejo, `dco` + the automerge label on a change request whose recorded verdict approves its head) | — | — | — | yes |
 | `verdict_label` | L3: opt-in label | opt-in label | opt-in label | opt-in label |
 | `claim_comment` | — | opt-in label | opt-in label | opt-in label |
 | `welcome_comment` | — | — | opt-in label | all items |

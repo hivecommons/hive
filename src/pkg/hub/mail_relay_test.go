@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/mailin/wire"
 )
 
@@ -145,14 +146,14 @@ func TestMailInboundForwardsSigned(t *testing.T) {
 		if h.path != path || !bytes.Equal(h.body, body) {
 			t.Fatalf("%s: forwarded to %s, body equal %v", kind, h.path, bytes.Equal(h.body, body))
 		}
-		if h.header.Get(mailRelayDeliveryHeader) != testDeliveryID || h.header.Get("Content-Type") != "application/json" {
+		if h.header.Get(github.WebhookRelayDeliveryHeader) != testDeliveryID || h.header.Get("Content-Type") != "application/json" {
 			t.Fatalf("%s: headers %v", kind, h.header)
 		}
-		ts := h.header.Get(webhookRelayTimestampHeader)
+		ts := h.header.Get(github.WebhookRelayTimestampHeader)
 		if _, err := strconv.ParseInt(ts, 10, 64); err != nil {
 			t.Fatalf("timestamp %q", ts)
 		}
-		if want := webhookRelaySignature("relay-key-acme", ts, testDeliveryID, body); h.header.Get(webhookRelaySignatureHeader) != want {
+		if want := github.WebhookRelaySignature("relay-key-acme", ts, testDeliveryID, body); h.header.Get(github.WebhookRelaySignatureHeader) != want {
 			t.Fatalf("%s: relay signature does not verify with the hive's key", kind)
 		}
 	}
@@ -315,10 +316,10 @@ func TestMailInboundChunked(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		h := <-hits
 		want := wire.ChunkDelivery(testDeliveryID, i, 3)
-		if h.path != wire.SpokeFilesChunkPath || h.header.Get(mailRelayDeliveryHeader) != want || h.header.Get(wire.HeaderBodyType) != ct || len(h.body) > mailMinChunkBytes {
+		if h.path != wire.SpokeFilesChunkPath || h.header.Get(github.WebhookRelayDeliveryHeader) != want || h.header.Get(wire.HeaderBodyType) != ct || len(h.body) > mailMinChunkBytes {
 			t.Fatalf("piece %d: %s %v %d bytes", i, h.path, h.header, len(h.body))
 		}
-		if sig := webhookRelaySignature("relay-key-acme", h.header.Get(webhookRelayTimestampHeader), want, h.body); h.header.Get(webhookRelaySignatureHeader) != sig {
+		if sig := github.WebhookRelaySignature("relay-key-acme", h.header.Get(github.WebhookRelayTimestampHeader), want, h.body); h.header.Get(github.WebhookRelaySignatureHeader) != sig {
 			t.Fatalf("piece %d: signature does not bind its piece id", i)
 		}
 		joined = append(joined, h.body...)

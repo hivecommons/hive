@@ -133,7 +133,7 @@ func TestCovGov_Features(t *testing.T) {
 	}
 	var routingPayload struct {
 		ChildRouting          *bool `json:"childRouting"`
-		ChildRoutingEffective bool   `json:"childRoutingEffective"`
+		ChildRoutingEffective bool  `json:"childRoutingEffective"`
 	}
 	if err := json.NewDecoder(routingRec.Body).Decode(&routingPayload); err != nil {
 		t.Fatalf("decode features payload: %v", err)

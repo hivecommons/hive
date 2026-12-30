@@ -151,6 +151,7 @@ js/tracker-train-pop.js
 js/tracker-provenance.js
 js/tracker-sort-progress.js
 js/tracker-sort-starred.js
+js/tracker-star-show.js
 js/disclosure.js
 js/tracker-native-queue.js
 js/tracker-integration-execution.js
@@ -228,6 +229,7 @@ js/one-section.js
 js/scroll-stabilizer.js
 js/inception.js
 js/subscription-gauge.js
+js/usage-mini-place.js
 js/usage-mini.js
 js/account-identity.js
 js/sessions.js

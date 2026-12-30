@@ -1202,6 +1202,10 @@ type FrontendOverviewCoverage struct {
 	Target   int    `json:"target"`
 	Source   string `json:"source"`
 	Repo     string `json:"repo,omitempty"`
+	// Status names the badge's degraded state ("unknown", "stale" or
+	// "unreadable") when the badge could be read but carried no coverage
+	// percentage (#28644). Empty means Coverage holds a real reading.
+	Status string `json:"status,omitempty"`
 }
 
 type FrontendOverviewTotals struct {
@@ -1231,6 +1235,13 @@ type FrontendFeatures struct {
 	// chip to the header (the Overview gauge needs no flag). Only the flag
 	// travels here; owners fetch readings from /api/providers/headroom.
 	SubscriptionGaugeHeader bool `json:"subscription_gauge_header"`
+	// ContributeEvalEnabled mirrors hub.contribute_eval_enabled (#28741):
+	// the Head-to-head (eval) surfaces — the Governor panel tile here, the
+	// Operations page card on /contribute — render and fetch their results
+	// only while the operator switched evaluation mode on. The Settings >
+	// Hub switch itself stays visible either way; only the result boxes
+	// follow the flag.
+	ContributeEvalEnabled bool `json:"contribute_eval_enabled"`
 }
 
 // FrontendSecurity summarizes the effective operator security posture for compact dashboard display.
@@ -1994,6 +2005,9 @@ type FrontendRepo struct {
 	PausedBy    string `json:"pausedBy,omitempty"`
 	PausedAt    string `json:"pausedAt,omitempty"`
 	PauseReason string `json:"pauseReason,omitempty"`
+	// Archived is set when GitHub reports the repo archived. Such a repo is
+	// also Paused, and there is nothing to resume until it is unarchived.
+	Archived bool `json:"archived,omitempty"`
 	// RedMain is the repo's red-main circuit breaker fact (#13630) and
 	// RedMainLine its card summary: "main red since <time> on <check>; fix:
 	// #N waiting on <who>". Empty while the default branch is green.
@@ -5936,7 +5950,7 @@ func (s *Server) attachOverviewKPI(e *TrendHistoryEntry, status *StatusPayload, 
 	e.OverviewBlocked = part.prs.blocked
 	e.OverviewOutside = max(0, e.OverviewOpenIssues+e.OverviewOpenPRs-e.OverviewActionable-e.OverviewYourTurn-e.OverviewWaiting-e.OverviewHeld-e.OverviewBlocked)
 	e.OverviewCardSamples = s.overviewCardSamples(status, now)
-	if status.OverviewCoverage != nil {
+	if status.OverviewCoverage != nil && status.OverviewCoverage.Status == "" {
 		e.OverviewCoverageOK = true
 		e.OverviewCoverage = status.OverviewCoverage.Coverage
 	}

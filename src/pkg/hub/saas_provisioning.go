@@ -145,7 +145,7 @@ type UserHiveRole struct {
 // can name someone whose grant was revoked.
 //
 // users is passed in rather than read here so a caller enriching many rows can
-// read the roster ONCE: listAllSaaSUsers hits the filesystem per user record.
+// read the roster ONCE instead of once per row.
 func hivesForUser(username string, excludeHiveID string, users []SaaSUser) []UserHiveRole {
 	if username == "" {
 		return nil
@@ -250,14 +250,13 @@ func provisionRequestUserFromRoster(username string, users []SaaSUser) *SaaSUser
 // called on a payload already gated behind requireAdmin (or the isAdmin branch
 // of the dashboard handler). Do not call it on a per-user response.
 //
-// The roster is read once here — O(1) filesystem sweeps for the whole table
-// rather than O(rows) — because listAllSaaSUsers walks and unmarshals every
-// user record on disk.
+// The roster is read once here — one cached snapshot for the whole table
+// rather than a walk per row.
 func enrichProvisionRequests(requests []ProvisionRequest) []ProvisionRequest {
 	if len(requests) == 0 {
 		return requests
 	}
-	users := listAllSaaSUsers()
+	users := listAllSaaSUsersCached()
 	label := (&HubServer{}).identityLabeler()
 	for i := range requests {
 		if requests[i].UserID == "" {

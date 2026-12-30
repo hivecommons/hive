@@ -23,6 +23,12 @@ func (s *coveredByPRLabelState) has(key string) bool {
 	return ok
 }
 
+func (s *coveredByPRLabelState) forget(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.done, key)
+}
+
 func (s *coveredByPRLabelState) mark(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

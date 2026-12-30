@@ -54,26 +54,26 @@ Nothing new is needed on the read side.
   `superseded` (`src/pkg/knowledge/lifecycle.go:16-21`). Only `approved`
   passes `lifecycleAllowed` unless a caller opts other states in
   (`src/pkg/knowledge/lifecycle.go:88-98`). The kick primer filters with
-  `FilterByLifecycle` (`src/pkg/knowledge/primer.go:144`). See
+  `FilterByLifecycleFor` (`src/pkg/knowledge/primer.go:178`). See
   [Knowledge lifecycle states](../knowledge-lifecycle.md).
 - **Per-agent scope.** `knowledge.agent_scopes`
   (`src/pkg/config/knowledge_config.go:43-46`) binds an agent to layers,
   repos, types, tags and admitted states. It is resolved for the kick primer in
-  `primeKnowledge` (`src/pkg/scheduler/kick_priming.go:261-310`). See
+  `primeKnowledge` (`src/pkg/scheduler/kick_priming.go:418`). See
   [Scoped knowledge table of contents](../knowledge-toc.md).
 - **A write path.** `POST /api/knowledge/create`
   (`src/pkg/dashboard/api.go:389`, handler at
   `src/pkg/dashboard/api_knowledge.go:577-610`) creates a fact from a
-  `CreateFactRequest` (`src/pkg/knowledge/api.go:293-300`) and audits it as
+  `CreateFactRequest` (`src/pkg/knowledge/api.go:356`) and audits it as
   `knowledge_create_fact`. `bd kb` already talks to the dashboard API rather
   than the local bead store ([Beads CLI](../beads-cli.md)).
 - **State changes and review.** `PUT /api/knowledge/entry/{id}/state` and
   `hivectl knowledge state` move a local-channel fact between states with an
-  audit entry. `UpdateFactRequest` (`src/pkg/knowledge/api.go:335-344`)
+  audit entry. `UpdateFactRequest` (`src/pkg/knowledge/api.go:490`)
   already carries `tags` and `state`.
 - **The curator.** `knowledge.curator` (`KnowledgeCurator`,
   `src/pkg/config/knowledge_config.go:269-289`) drives
-  `Promoter.AutoPromoteCandidates` (`src/pkg/knowledge/promote.go:127`) on a
+  `Promoter.AutoPromoteCandidates` (`src/pkg/knowledge/promote.go:135`) on a
   schedule through `PromotionScheduler`
   (`src/pkg/knowledge/curator_schedule.go:31`). It is opt-in and off by
   default. See [Knowledge promotion configuration](../knowledge-curator.md).
@@ -180,7 +180,7 @@ inside the session's own lifecycle rather than waiting for the next kick:
   (`src/crux/agent/claude_remote_control.go:44-46`), which #17039 keeps as a
   per-agent bridge to one fleet file. For inference agents it is the two files
   `ensureClaudeSettings` writes (`src/crux/agent/manager_homes.go:624`). The
-  merge goes through `seedJSONFile` (`src/crux/agent/manager_homes.go:582`),
+  merge goes through `seedJSONFile` (`src/crux/agent/manager_homes.go:513`),
   so an operator's own `hooks` entries are kept and Hive adds its entry only
   when it is absent. The command reads the agent from `HIVE_AGENT`, so one
   fleet-wide entry serves every agent.
@@ -192,8 +192,8 @@ inside the session's own lifecycle rather than waiting for the next kick:
 
 Neither CLI documents a hook that fires on a memory write. The manager drains
 their stores itself at the same point #17040 clears them: inside
-`deliverKickLocked` (`src/crux/agent/manager_kick.go:242`), after
-`rotateKickLogOnKickLocked` (`src/crux/agent/manager_kick.go:271`) and
+`deliverKickLocked` (`src/crux/agent/manager_kick.go:299`), after
+`rotateKickLogOnKickLocked` (`src/crux/agent/manager_kick.go:333`) and
 **before** `clearCLIMemoryLocked`.
 
 - **Codex:** `$CODEX_HOME/memories` and `$CODEX_HOME/memories_v2`, the paths

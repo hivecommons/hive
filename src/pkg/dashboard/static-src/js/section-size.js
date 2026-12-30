@@ -275,13 +275,19 @@
       if (key === ' ' || key === 'Spacebar') return box || (target && target.closest && target.closest('button, a, summary, select, [role="button"], [role="tab"]')) ? 'press' : 'scroll';
       return SECTION_SCROLL_KEYS.indexOf(key) >= 0 ? 'scroll' : '';
     }
+    // Where positions in a section are measured from. With one section on
+    // screen the window does not scroll: a notice that appears above the box
+    // pushes the whole box down, and only the box can make up for it, so its
+    // content is held against the screen. On the long page the window does
+    // that, and content is held against its own box.
+    function sectionOrigin(sec) { return typeof sectionFills === 'function' && sectionFills() ? 0 : sec.getBoundingClientRect().top; }
     function sectionAnchorCapture(sec) {
       if (!sec || !sec.isConnected) return;
       const top = sec.scrollTop;
       if (top <= 0) { _sectionAnchors.delete(sec.id); return; }
       const sr = sec.getBoundingClientRect();
       const block = typeof dashboardBlockAnchor === 'function' ? dashboardBlockAnchor(sec, Math.max(0, sr.top)) : null;
-      _sectionAnchors.set(sec.id, { top, block, off: block ? block.top - sr.top : 0 });
+      _sectionAnchors.set(sec.id, { top, block, off: block ? block.top - sectionOrigin(sec) : 0 });
     }
     // A scroll the page itself asks for on the reader's behalf (a deep link to
     // a row, "show me this card") counts like their input for as long as a
@@ -371,7 +377,7 @@
       _sectionAnchors.set(sec.id, a);
       const el = a.block && typeof dashboardBlockFind === 'function' ? dashboardBlockFind(sec, a.block) : null;
       const before = sec.scrollTop;
-      const want = el ? before + (el.getBoundingClientRect().top - sec.getBoundingClientRect().top - a.off) : a.top;
+      const want = el ? before + (el.getBoundingClientRect().top - sectionOrigin(sec) - a.off) : a.top;
       if (Math.abs(want - before) >= SECTION_ANCHOR_MIN_DELTA_PX) sec.scrollTop = want;
       return Math.abs(sec.scrollTop - want) < SECTION_ANCHOR_MIN_DELTA_PX;
     }
@@ -388,7 +394,7 @@
       const before = sec.scrollTop;
       const el = a.block && typeof dashboardBlockFind === 'function' ? dashboardBlockFind(sec, a.block) : null;
       let want = a.top;
-      if (el) want = before + (el.getBoundingClientRect().top - sec.getBoundingClientRect().top - a.off);
+      if (el) want = before + (el.getBoundingClientRect().top - sectionOrigin(sec) - a.off);
       if (Math.abs(want - before) < SECTION_ANCHOR_MIN_DELTA_PX) return 0;
       sec.scrollTop = want;
       // Where the block is now is where the reader is.
@@ -696,6 +702,10 @@
           entries.forEach(function(e) { const sec = e.target.parentElement; if (sec) seen.add(sec); });
           seen.forEach(sectionAnchorApply);
         });
+        // The box itself: a notice above it, or the browser's own bars, make it
+        // taller or shorter without a change to anything inside it.
+        const boxes = new ResizeObserver(function(entries) { entries.forEach(function(e) { sectionAnchorApply(e.target); }); });
+        sections.forEach(function(sec) { boxes.observe(sec); });
         const watch = function(sec) { Array.prototype.forEach.call(sec.children, function(c) { if (!c.classList.contains(SECTION_RESIZE_CLASS)) ro.observe(c); }); };
         sections.forEach(watch);
         if (typeof MutationObserver !== 'undefined') {

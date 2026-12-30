@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/hivecommons/crux"
-	cruxconfig "github.com/hivecommons/crux/config"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/attention"
@@ -302,6 +301,11 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// allow own-PR closes.
 	client.SetSupersededAutoClosePolicy(func(repo string) (bool, int) {
 		return b.cfg.Governor.AutoCloseSupersededEnabled(), b.cfg.EffectiveACMMLevelForRepo(repo)
+	})
+	// A repository held below the hive's ACMM level also limits who may file
+	// or edit issues there (hivecommons/hive#28677).
+	client.SetIssueRepoGate(func(agent, repo, kind string) error {
+		return b.cfg.IssueRepoPolicyRefusal(agent, repo, kind)
 	})
 	// Relay provenance for the clanker-requested PR parking (#10781). The
 	// ledger is read per call because the client can be configured before
@@ -629,7 +633,7 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 				// Same resolver the Manager uses, not a second copy of the
 				// rule: a hardcoded default here would drift silently the
 				// moment agy's default effort changed.
-				effort = cruxconfig.ResolveReasoningEffort(backend, model, ac.ReasoningEffort)
+				effort = config.ResolveReasoningEffort(backend, model, ac.ReasoningEffort)
 			}
 		}
 		tool, toolVersion := github.ResolveToolVersion(backend)
@@ -897,7 +901,7 @@ type prTerminalAuditRecorder interface {
 // hive made and then observed as one PR, not two.
 func recordPRTerminalObservedAudit(audit prTerminalAuditRecorder, org string, obs github.PRTerminalObservation) {
 	ts := obs.ObservedAt.UTC().Format(time.RFC3339)
-	repo := cruxconfig.QualifyRepo(org, obs.Repo)
+	repo := config.QualifyRepo(org, obs.Repo)
 	path := obs.Attribution
 	if path == "" {
 		path = "unknown"

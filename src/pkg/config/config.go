@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -423,6 +424,11 @@ type Config struct {
 	// Runtime-only, like ReviewerAutoscaleActive. Written via
 	// SetScannerAutoscaleActive.
 	ScannerAutoscaleActive int `yaml:"-" json:"-"`
+	// archivedRepos holds the repos GitHub last reported as archived, keyed
+	// by repoPauseKey with the time first seen. Runtime-only, guarded by
+	// repoPauseMu and replaced rather than mutated; ReplaceFromReload and
+	// Snapshot carry it over. See repo_archived.go.
+	archivedRepos map[string]time.Time
 }
 
 // WorkflowConfig is the `workflow:` block (hivecommons/hive#17620).

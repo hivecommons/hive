@@ -417,6 +417,9 @@ push, no PR, no comment - see docs/contribute-eval.md) and return an
 the same aggregation path: per model x effort x run configuration (the same
 `RunConfig` identity production stats use), the rating, interval, wins,
 ties, losses, eval count and pair count, plus a `source: "eval"` marker.
+The two boxes that show them - the Operations page card and the governor
+panel tile - appear only while `hub.contribute_eval_enabled` is on; with
+evaluation mode off neither box renders or requests its results.
 
 The optional blinded LLM-judge comparison (#22359) adds a separate "judge
 score" column; see docs/contribute-eval.md. It never enters the rating.

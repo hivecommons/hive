@@ -1895,6 +1895,12 @@ type ContributeWSHub struct {
 	clankerReviewMu     sync.Mutex
 	clankerReviewOffers map[string]clankerReviewOffer // by TaskID
 	clankerReviewSkips  map[string]time.Time          // login|repo#number@head -> until
+	// clankerReviewRefusals are the logins whose relay reported its review
+	// backend cannot sign in (hivecommons/hive#28572): keyed by lowercase
+	// login, holding why and for how long the hub offers it no review. The
+	// relay declines every further review for the same reason, so the hub
+	// stops handing them out instead of booking and freeing a claim per ask.
+	clankerReviewRefusals map[string]clankerReviewRefusal // lowercase login -> why and until
 	// clankerReviewQueue, clankerReviewSubmit and clankerReviewRun are test
 	// hooks: the review queue (nil means reviewQueueSnapshot), the verdict
 	// submission (nil means GHClient.SubmitExternalVerdict) and how the
@@ -5925,6 +5931,13 @@ func (s *wsSession) handleTaskDeclined(msg WSMessage) {
 	}
 	if strings.HasPrefix(msg.TaskID, clankerReviewTaskIDPrefix) {
 		s.h.releaseClankerReviewOffer(msg.TaskID)
+		// A relay declining every review because its backend cannot sign in
+		// is parked off the review lane for the refusal TTL, so the ask loop
+		// does not book and free a claim per declined offer
+		// (hivecommons/hive#28572).
+		if strings.TrimSpace(msg.Reason) == clankerReviewSignInDecline {
+			s.h.recordClankerReviewRefusal(decisionUsername(contributor), clankerReviewSignInMarker, time.Now())
+		}
 		return
 	}
 	contributor.mu.Lock()
@@ -6334,14 +6347,6 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			if lease.number > 0 && !forgejoResume {
 				h.claimIssueForContributor(s.contributor, lease.repo, lease.number)
 			}
-
-			// The review of hivecommons/hive#27027: the disconnect that
-			// preceded this resume booked a vanished-worker turn on the
-			// issue. The relay is back on its lease, so that flap was not a
-			// vanished worker: return the turn, or one relay that drops,
-			// resumes and drops again spends the issue's whole turn budget
-			// alone.
-			h.simpleReturnDisconnectTurn(identity, lease.taskID)
 
 			h.logger.Info("[contribute-ws] task resumed from server-issued lease",
 				"username", s.contributor.profile.GitHubUsername,

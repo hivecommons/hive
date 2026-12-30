@@ -71,15 +71,18 @@ All series carry a `hive_id` label. Cost series are **estimates** (token counts 
 | `hive_pr_followup_*` | PR follow-up routing (resumed, fallback, skipped, deferred, handoffs, pruned pointers). Appear only once follow-ups have run. |
 | `hive_trajectory_*` | Trajectory review lane decisions: reviewed/skipped and the reasons, plus reviews that gave no verdict (`hive_trajectory_no_verdict_total{reason}`). |
 | `hive_stage_*` | Central stage engine: derivations, rejected transitions (`hive_stage_transition_anomaly_total`), writer writes and healed duplicate pills. |
+| `hive_sse_*` | Contribute live-activity stream ([#26075](https://github.com/hivecommons/hive/issues/26075)): `hive_sse_subscribers` (live subscribers, gauge), `hive_sse_events_dropped_total` (events discarded for a full subscriber buffer) and `hive_sse_streams_ended_total{reason}` (streams ended by close reason: `client_disconnect`, `write_error`, `registry_closed`). Process-local; the counters reset on restart. |
 | `hive_admin_mcp_tool_calls_total{tool,outcome}` | Admin MCP `tools/call` requests answered by the HTTP endpoint, per allowlisted tool (or `unknown`) and outcome class (`success`, `invalid_request`, `forbidden`, `no_change`, `error`). The endpoint answers JSON-RPC errors with HTTP 200. An already-satisfied repository auto-merge request counts as `no_change` and logs at Info. Other tool call errors log at Warn. |
 | `hive_dashboard_requests_total{method,route,status_class}`, `hive_dashboard_request_duration_seconds{method,route,status_class}` | Dashboard requests and their latency histogram. `route` is the route pattern (`GET /api/runs/{key}`), never the concrete path; `status_class` is `1xx` to `5xx`. A stream or websocket is recorded once, when it closes. |
-| `hive_hub_requests_total{method,route,status_class}`, `hive_hub_request_duration_seconds{method,route,status_class}` | The same for the hub control plane, served by the hub's own `/metrics` (see [Scraping a hub](#scraping-a-hub)), except that the hub's WebSocket routes are not requests: they are counted only on the OTLP `hub.connections` instrument, which `/metrics` does not serve. |
+| `hive_hub_requests_total{method,route,status_class}`, `hive_hub_request_duration_seconds{method,route,status_class}` | The same for the hub control plane, served by the hub's own `/metrics` (see [Scraping a hub](#scraping-a-hub)). The hub's WebSocket routes are not requests: each hijacked session is counted once on `hive_hub_connections_total{method,route}` instead. |
+| `hive_hub_tunnel_failures_total{reason}`, `hive_hub_connections_total{method,route}` | Hub tunnel requests the hub refused or could not deliver, by fixed reason (`gate_rejected`, `tunnel_offline`, `tunnel_unreachable`), and hijacked (WebSocket) sessions by route pattern. Served by the hub's `/metrics` ([#28530](https://github.com/hivecommons/hive/issues/28530)); the counter is the series to alert on when tunnels break. |
+| `hive_forgestate_*` | ForgeState cache gauges and counters ([#28531](https://github.com/hivecommons/hive/issues/28531)): `hive_forgestate_drift{repo}` (items the last reconcile found wrong), `hive_forgestate_stale{repo}` (1 while the repo's snapshot is stale), and the counters `hive_forgestate_reconcile_total{repo,result}`, `hive_forgestate_webhook_patch_total{repo,result}`, `hive_forgestate_writethrough_total{repo,op}`, `hive_forgestate_readthrough_total{repo,result}`, `hive_forgestate_budget_denied_total{bucket}` (each denial leaves the repo stale). ForgeState is opt-in and no series appear until it records its first sample, so hives with it disabled expose none. |
 
 The authoritative list is the comment block at the top of `pkg/dashboard/metrics_prometheus.go`; `curl` the endpoint to see what your hive exports.
 
 ### Request rate, errors and latency
 
-The request series ([#28204](https://github.com/hivecommons/hive/issues/28204)) are the OpenTelemetry instruments `dashboard.requests`, `dashboard.request.duration`, `hub.requests` and `hub.request.duration`. They need no OTLP collector; with one configured they go to both places. Counters restart at zero with the process. The monitoring component ships no alert on them, because a useful threshold depends on the deployment. Starting points:
+The request series ([#28204](https://github.com/hivecommons/hive/issues/28204)) are the OpenTelemetry instruments `dashboard.requests`, `dashboard.request.duration`, `hub.requests` and `hub.request.duration`; the hub's `/metrics` also serves its `hub.tunnel.failures` and `hub.connections` counters ([#28530](https://github.com/hivecommons/hive/issues/28530)). They need no OTLP collector; with one configured they go to both places. Counters restart at zero with the process. The monitoring component ships no alert on them, because a useful threshold depends on the deployment. Starting points:
 
 ```promql
 # share of dashboard requests answered 5xx
@@ -88,11 +91,14 @@ sum by (hive_id) (rate(hive_dashboard_requests_total{status_class="5xx"}[5m]))
 
 # 95th percentile hub latency per route
 histogram_quantile(0.95, sum by (le, route) (rate(hive_hub_request_duration_seconds_bucket[5m])))
+
+# tunnel requests the hub refused or could not deliver, by reason
+sum by (hive_id, reason) (rate(hive_hub_tunnel_failures_total[5m]))
 ```
 
 ### Scraping a hub
 
-A hub (`HIVE_MODE=hub`) is a separate process with its own `GET /metrics` on the hub port. It takes the same two environment variables and fails closed in the same way, but serves only the `hive_hub_*` request series. The monitoring component covers the `hive` Deployment only, so set the variables on the hub Deployment and add a scrape target for it yourself. The hub port is usually reachable from the internet: use a strong token, and one that differs from the spokes'.
+A hub (`HIVE_MODE=hub`) is a separate process with its own `GET /metrics` on the hub port. It takes the same two environment variables and fails closed in the same way, but serves only the `hive_hub_*` request, tunnel-failure and connection series. The monitoring component covers the `hive` Deployment only, so set the variables on the hub Deployment and add a scrape target for it yourself. The hub port is usually reachable from the internet: use a strong token, and one that differs from the spokes'.
 
 ## Alerts and runbooks
 
@@ -119,6 +125,14 @@ The stage engine is rejecting transitions (`hive_stage_transition_anomaly_total`
 #### HiveNotificationAuthRejected
 
 The Discord bot's polls are answered 401/403 (`hive_notification_auth_rejected` is 1), so Discord chat commands do not get through. Check the Discord bot token and the bot's channel permissions. The Slack, Telegram and Matrix bots are not covered.
+
+#### HiveSSEEventsDropped
+
+A subscriber to the contribute live-activity stream (`/api/contribute/events`) fell behind and the hive discarded events for it (`hive_sse_events_dropped_total` is increasing): until it reloads, that client renders stale queue data as current. The hive logs name each stream that fell behind. Occasional drops are benign — the client is told it is behind and reconnects — but a steady rate means subscribers cannot keep up. See the component README's `HiveSSEEventsDropped` section for the full runbook.
+
+#### HiveSSEStreamWriteErrors
+
+Contribute live-activity streams are ending on write errors (`hive_sse_streams_ended_total{reason="write_error"}` is increasing): the connection broke mid-stream. The browser's EventSource reconnects on its own, so isolated errors are routine; a hive whose streams keep failing never shows current data for long. See the component README's `HiveSSEStreamWriteErrors` section for the full runbook.
 
 #### HiveBackupJobFailed
 

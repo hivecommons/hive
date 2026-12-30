@@ -10,7 +10,6 @@ import (
 	"sync"
 	"testing"
 
-	cruxconfig "github.com/hivecommons/crux/config"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
 )
@@ -19,7 +18,7 @@ import (
 // the token it sends, and a bad one builds no reader and sends no request.
 func TestForgeListerTokenFile(t *testing.T) {
 	root := t.TempDir()
-	defer cruxconfig.AllowSecretFileRoot(root)()
+	defer config.AllowSecretFileRoot(root)()
 	good := filepath.Join(root, "token")
 	if err := os.WriteFile(good, []byte("file-token\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -97,7 +96,7 @@ func TestForgeListerTokenFile(t *testing.T) {
 // client is built with, and a bad or empty file refuses to build one.
 func TestForgejoSweepTokenFile(t *testing.T) {
 	root := t.TempDir()
-	defer cruxconfig.AllowSecretFileRoot(root)()
+	defer config.AllowSecretFileRoot(root)()
 	good := filepath.Join(root, "token")
 	empty := filepath.Join(root, "empty")
 	for path, body := range map[string]string{good: "file-token\n", empty: "\n"} {
@@ -160,7 +159,7 @@ func TestForgejoSweepTokenFile(t *testing.T) {
 // token instead of minting an empty one.
 func TestForgejoRemoteMinterTokenFile(t *testing.T) {
 	root := t.TempDir()
-	defer cruxconfig.AllowSecretFileRoot(root)()
+	defer config.AllowSecretFileRoot(root)()
 	good := filepath.Join(root, "token")
 	empty := filepath.Join(root, "empty")
 	for path, body := range map[string]string{good: "file-token\n", empty: "\n"} {

@@ -578,7 +578,7 @@ func sentinelTrustedAuthorFunc(cfg *config.Config, ghClient *github.Client) func
 
 // mergeEligiblePath is a var (not a const) only so tests can point
 // mergeTargetEligible at a temp file; production never reassigns it.
-var mergeEligiblePath = "/var/run/hive-metrics/merge-eligible.json"
+var mergeEligiblePath = scheduler.MergeEligiblePath
 
 // acmmHoldGatedMinLevel / acmmHoldGatedMaxLevel bracket the ACMM levels whose
 // merge policy is "hold-gated" — every agent-opened PR gets the ready-for-review
@@ -809,6 +809,12 @@ func relayLaneRefusal(ctx context.Context, pr github.PullRequest, fullRepo strin
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	refusal, err := gate(ctx, fullRepo, pr.Number, pr.HeadSHA)
+	var hold *github.TrainHoldError
+	if errors.As(err, &hold) {
+		// Ready, and only waiting for the open merge train: it stays listed,
+		// and the relay keeps a request for it queued until the train is done.
+		return ""
+	}
 	if err != nil {
 		logger.Warn("merge-eligible lane gate could not evaluate PR; leaving it listed", "repo", fullRepo, "number", pr.Number, "error", err)
 		return ""
@@ -2249,6 +2255,13 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 		}
 		verdict = handMergeVerdict(verdict, prGates.repoAutoMergeOff)
 		verdicts[github.MergeVerdictKey(pr)] = verdict
+		if pr.IsTrainBranchPR(cfg != nil && isHiveAgentAuthor(cfg, pr.Author)) {
+			// The merge engine lands or splits its own train; neither work
+			// list offers it to a lane. A person's pull request on a
+			// borrowed train branch name is an ordinary one and stays in
+			// (hivecommons/hive#28351).
+			continue
+		}
 		if intentReason != "" {
 			iv := intentVerdicts[fmt.Sprintf("%s/%d", fullRepo, pr.Number)]
 			logger.Info("excluding PR from merge-eligible due to intent verification", "repo", fullRepo, "number", pr.Number, "tier", iv.Tier, "reason", intentReason)

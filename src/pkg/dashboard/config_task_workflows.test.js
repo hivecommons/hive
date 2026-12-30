@@ -100,6 +100,35 @@ test('runs page: display_name labels text and select inputs, escaped, with name 
   assert.ok(html.includes('<label class="config-field">cluster_url<input'), 'falls back to name');
 });
 
+test('runs page: params with a group render under named sections, once each, ungrouped stay flat', () => {
+  const api = load();
+  win._hiveRole = 'owner';
+  api._twf.name = 'connector-migration-validation'; api._twf.runs = [];
+  api._twf.settings = { effective: { trigger_tokens_enabled: false } };
+  api._twf.def = { enabled: true, workflow: { spec: { params: [
+    { name: 'old_image_name', group: 'Install old image', required: true },
+    { name: 'old_namespace', group: 'Install old image', required: true },
+    { name: 'new_image_name', group: 'Install new image', required: true },
+    { name: 'new_namespace', group: 'Install new image', required: true },
+    { name: 'exported_flow_path', group: HOSTILE, required: true },
+    { name: 'test_manifest', group: 'Validate migration', required: true },
+    { name: 'dry_run' },
+  ] } } };
+  const html = api.twfRenderRuns(true);
+  const count = (needle) => html.split(needle).length - 1;
+  // Sections appear in first-appearance order with escaped headings.
+  const stages = [html.indexOf('<h4 class="twf-col-head">Install old image</h4>'), html.indexOf('<h4 class="twf-col-head">Install new image</h4>'), html.indexOf(`<h4 class="twf-col-head">${esc(HOSTILE)}</h4>`), html.indexOf('<h4 class="twf-col-head">Validate migration</h4>')];
+  assert.ok(stages.every(i => i >= 0), 'every section heading renders, escaped');
+  assert.ok(stages.every((v, i) => i === 0 || v > stages[i - 1]), 'sections in declaration order');
+  // A shared param is one input, filed under its own section only.
+  assert.strictEqual(count('data-param="new_namespace"'), 1, 'param entered once');
+  assert.ok(count('data-param="old_namespace"') === 1 && count('data-param="dry_run"') === 1);
+  // Grouped fields sit inside their section block; ungrouped stay flat.
+  assert.ok(html.includes('<div class="twf-run-group"><h4 class="twf-col-head">Install old image</h4><label class="config-field">old_image_name *<input'), 'group wraps its fields');
+  assert.ok(html.includes('<label class="config-field">dry_run<input'), 'ungrouped param stays unsectioned');
+  assert.ok(!html.includes('<img'), 'no raw markup');
+});
+
 test('every knob row carries its workflow.tasks search key', () => {
   const api = load();
   api._twf.settings = { saved: {}, effective: {}, env_overrides: {} };
@@ -142,4 +171,28 @@ test('run page: graph, failure details, structured result, and Resume on a faile
   api._twf.run = Object.assign({}, failedRun, { status: 'succeeded' });
   win._hiveRole = 'merger';
   assert.ok(!api.twfRenderRun(false).includes('twfResume'), 'succeeded run is not resumable');
+});
+
+test('run page: owner may retry a failed run with modified inputs, prefilled from the attempt', () => {
+  const api = load();
+  win._hiveRole = 'owner';
+  const failedRun = Object.assign({}, run, {
+    status: 'failed',
+    params: { build: HOSTILE },
+    spec: { spec: { params: [{ name: 'build', required: true }, { name: 'channel', enum: ['stable', 'beta'] }], steps: [{ id: 'deploy', prompt: 'Deploy {{params.build}}' }] } },
+    steps: [{ id: 'deploy', status: 'failed', reason: 'reported-failed', attempts: [{ n: 1, agent: 'a', status: 'failed', reason: 'no-report' }] }],
+  });
+  api._twf.run = failedRun; api._twf.name = 'regression';
+  const html = api.twfRenderRun(true);
+  assert.ok(html.includes('data-action="twfResumeWithParams" data-ux-tier="intermediate" data-arg0="r-1"'), 'retry action offered');
+  assert.ok(html.includes(`class="twf-retry-param" data-param="build" value="${esc(HOSTILE)}"`), 'text input prefilled with the previous value, escaped');
+  assert.ok(html.includes('<select class="twf-retry-param" data-param="channel"') && html.includes('<option value="stable"'), 'enum renders a select');
+  assert.ok(!html.includes('<img'), 'no raw markup');
+  win._hiveRole = 'merger';
+  assert.ok(!api.twfRenderRun(false).includes('twfResumeWithParams'), 'merger gets no retry form');
+  win._hiveRole = 'owner';
+  api._twf.run = Object.assign({}, failedRun, { status: 'succeeded' });
+  assert.ok(!api.twfRenderRun(true).includes('twfResumeWithParams'), 'succeeded run has no retry form');
+  api._twf.run = Object.assign({}, failedRun, { params: {} });
+  assert.ok(api.twfRenderRun(true).includes('twfResumeWithParams'), 'retry form still renders while params are unset');
 });

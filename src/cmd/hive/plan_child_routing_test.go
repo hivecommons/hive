@@ -6,8 +6,8 @@ import (
 
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/crux/agentparse"
-	cruxconfig "github.com/hivecommons/crux/config"
 	"github.com/hivecommons/hive/pkg/beads"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/planning"
 )
 
@@ -112,7 +112,7 @@ func TestCountRoutableCandidates_GatesAndDependencies(t *testing.T) {
 }
 
 func workerStatus() *crux.Process {
-	return &crux.Process{Config: cruxconfig.AgentConfig{BeadRole: "worker"}}
+	return &crux.Process{Config: config.AgentConfig{BeadRole: "worker"}}
 }
 
 func TestPlanRoutingTargets_Eligibility(t *testing.T) {
@@ -132,7 +132,7 @@ func TestPlanRoutingTargets_Eligibility(t *testing.T) {
 	paused.Paused = true
 	stopped := workerStatus()
 	stopped.OperatorStopped = true
-	supervisor := &crux.Process{Config: cruxconfig.AgentConfig{BeadRole: "supervisor"}}
+	supervisor := &crux.Process{Config: config.AgentConfig{BeadRole: "supervisor"}}
 
 	statuses := map[string]*crux.Process{
 		"quality":    workerStatus(),

@@ -1,7 +1,7 @@
 {
   "uid": "hive-metrics",
   "title": "Hive",
-  "description": "Hive /metrics: estimated cost, tokens, PRs, reviews, follow-ups and stage engine.",
+  "description": "Hive /metrics: estimated cost, tokens, PRs, reviews, follow-ups, stage engine and contribute SSE.",
   "tags": [
     "hive"
   ],
@@ -760,6 +760,163 @@
           },
           "expr": "sum by (kind) (increase(hive_stage_duplicate_pills_healed_total{hive_id=~\"$hive_id\"}[1h]))",
           "legendFormat": "{{kind}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "row",
+      "title": "Contribute SSE",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 61
+      },
+      "panels": []
+    },
+    {
+      "id": 20,
+      "type": "stat",
+      "title": "SSE subscribers",
+      "description": "Live subscribers to the contribute live-activity stream (/api/contribute/events).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 62
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(hive_sse_subscribers{hive_id=~\"$hive_id\"})",
+          "legendFormat": "subscribers",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Events dropped for full subscriber buffers",
+      "description": "Live-activity events discarded because a subscriber's buffer was full, per 30 minutes. A subscriber that falls behind renders stale queue data as current until it reloads.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 9,
+        "x": 6,
+        "y": 62
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (hive_id) (increase(hive_sse_events_dropped_total{hive_id=~\"$hive_id\"}[30m]))",
+          "legendFormat": "{{hive_id}}",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Streams ended by reason",
+      "description": "Contribute SSE streams ended, by close reason, per 30 minutes. write_error and registry_closed are the failure modes; client_disconnect is routine.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 9,
+        "x": 15,
+        "y": 62
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (reason) (increase(hive_sse_streams_ended_total{hive_id=~\"$hive_id\"}[30m]))",
+          "legendFormat": "{{reason}}",
           "range": true
         }
       ]

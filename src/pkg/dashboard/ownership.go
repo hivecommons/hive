@@ -617,7 +617,7 @@ func issueDecisionGateOnly(labels, sources []string) bool {
 		if strings.EqualFold(name, github.DecisionNeededLabelName()) ||
 			strings.EqualFold(name, github.DefaultDecisionNeededLabel) {
 			decision = true
-		} else if github.HasHoldLabel([]string{label}) || name == "do-not-merge" || strings.HasPrefix(name, "do-not-merge/") {
+		} else if github.HasHoldLabel([]string{label}) || stagelabels.IsDoNotMerge(name) {
 			return false
 		}
 	}
@@ -1026,7 +1026,7 @@ func prDecisionGateOnly(labels, sources []string) bool {
 		lower := strings.ToLower(name)
 		if strings.EqualFold(name, github.DecisionNeededLabelName()) || strings.EqualFold(name, github.DefaultDecisionNeededLabel) {
 			decision = true
-		} else if lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/") || github.HasHoldLabel([]string{name}) {
+		} else if stagelabels.IsDoNotMerge(lower) || github.HasHoldLabel([]string{name}) {
 			return false
 		}
 	}

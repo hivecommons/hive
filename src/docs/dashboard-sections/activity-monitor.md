@@ -384,6 +384,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   then *Merge queue*.
   *Merge queue* means nothing but its turn holds the merge: a blocked or held row, and one an old change request holds, reads *Review · passed*.
   A row still waiting for a base-refresh slot waits for its turn, so it stays at *Merge queue* (`simple.stage` is `Merge queue`, `simple.fact` is `waits for merge train slot`): it reads *Merge queue · 2nd* with its place in a train of two or more and *Merge queue · waiting its turn* without one, its hover says *Waiting for a merge train slot.*, and the *Merge queue* chip and the progress sort place it with the queue.
+  With merge trains switched off (`auto_merge.merge_train.enabled: false`) that text is never produced: nothing runs the trains the wait names, so the row says what it actually waits for ([#28600](https://github.com/hivecommons/hive/issues/28600)).
 - **What a *Merge queue* chevron says when more than one thing applies**: the first of these, on every row.
 
   | Order | The chevron | Why it comes here |
@@ -528,7 +529,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   An issue counts from when it was opened, a pull request from its first commit (or from when it was opened, until the hive has read its commits).
   The tooltip says which.
   Under it, where the server knows, stands how long ago anything last happened on the row (the holder's last sign of life, the last push or the last progress): *2h ago*, or *active* for just now.
-  Rows are sorted oldest first, with rows on hold at the end;
+  Rows are sorted oldest first, with rows on hold at the end (starred rows come before both);
   members of a merge train stay together under one *Merge train · 12 PRs · front #26031* line.
   The places on their chevrons run from 1st to the count in that line, and the front is the row marked 1st.
   A member whose CI runs again keeps its place, as it does in the train: its chevron reads *CI · 85/86* and its hover says *1st in its merge train.*;
@@ -845,7 +846,12 @@ The `attentionFirst` filter field (default on) drives this and has no toolbar co
 Rows you starred with ☆ lead the list, in the chosen order, and the rest follow in the same order.
 It moves on the click, and it works with filters set.
 A merge train, or the issues that share one pull request, moves as a whole when any member is starred.
-A starred row on hold is not moved up: it stays last in *Oldest first* and *Most progressed first*.
+A starred row on hold moves up too, ahead of every row that is not starred;
+among the starred rows *Oldest first* and *Most progressed first* still put it last.
+When the row leaves the screen on its way up, a toast says so and **Show** goes to it.
+In the Detailed view, a page split by workflow model shows the starred rows' sections first.
+A star that could not be saved shows as ⚠ on the row, with the reason in its hover; press it to try again.
+The mark goes at the next refresh when the hive turns out to have the star.
 Only your own stars count, not the other reasons a row wears the **priority** chip.
 With **Group** on, starred rows lead inside their group.
 The TV display, a shared screen, ignores stars.

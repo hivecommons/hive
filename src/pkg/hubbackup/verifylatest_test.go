@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ---- NewObjectStore success path + resolveNamespace ----
@@ -229,10 +230,61 @@ func TestFailedReadBackKeepsArchiveOutOfRetention(t *testing.T) {
 	if len(objects) != 1 || objects[old] == nil {
 		t.Fatalf("read-back failure disturbed retention: %v", keysOf(objects))
 	}
+	// The staging sweep lists the bucket before the upload; a listing after it
+	// would be retention running on an unverified archive.
+	uploaded := false
 	for _, request := range requests {
-		if (strings.HasPrefix(request, "PUT ") && !strings.Contains(request, stagingArchivePrefix)) || strings.HasSuffix(request, "/o") {
+		put := strings.HasPrefix(request, "PUT ")
+		uploaded = uploaded || put
+		if (put && !strings.Contains(request, stagingArchivePrefix)) || (uploaded && strings.HasSuffix(request, "/o")) {
 			t.Fatalf("unverified run attempted publication or retention: %v", requests)
 		}
+	}
+}
+
+// A run killed mid-publish strands its staging object. The next run must remove
+// it even when that run fails to publish too.
+func TestRunSweepsStrandedStagingObjects(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		failPublish bool
+	}{{"published", false}, {"publish fails", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(EnvDataDir, seedHubData(t))
+			t.Setenv(EnvBackupKey, testKey)
+			fakeBackupKubectl(t, "pod")
+
+			stranded := stagingArchivePrefix + retainedArchiveName(fleetArchivePrefix, time.Now().Add(-23*time.Hour), []byte("old"))
+			active := stagingArchivePrefix + retainedArchiveName(fleetArchivePrefix, time.Now().Add(-30*time.Minute), []byte("new"))
+			objects := map[string][]byte{stranded: {1}, active: {2}}
+			var requests []string
+			handler := ociBucketHandler(t, objects, &requests)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tt.failPublish && r.Method == http.MethodPut {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				handler(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			setOCIEnv(t)
+			t.Setenv(envOCIEndpoint, srv.URL)
+			t.Setenv(EnvBucket, "backups")
+
+			_, name, err := Run(Options{}, quietLogger())
+			if (err != nil) != tt.failPublish {
+				t.Fatalf("Run error = %v, want failure %v", err, tt.failPublish)
+			}
+			if objects[stranded] != nil {
+				t.Errorf("stranded staging object survived the run: %v", keysOf(objects))
+			}
+			if objects[active] == nil {
+				t.Errorf("recent staging object may belong to a live run but was deleted: %v", keysOf(objects))
+			}
+			if !tt.failPublish && objects[name] == nil {
+				t.Errorf("published archive %q is missing: %v", name, keysOf(objects))
+			}
+		})
 	}
 }
 

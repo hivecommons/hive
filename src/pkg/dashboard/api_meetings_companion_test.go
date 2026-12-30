@@ -21,6 +21,7 @@ type fakeCompanionService struct {
 	startUser string
 	audio     []string
 	segments  []string
+	speech    []string
 	owner     bool
 	after     int64
 	turns     []string
@@ -71,6 +72,16 @@ func (f *fakeCompanionService) CompanionReplies(_ context.Context, _, _ string, 
 	return map[string]any{"lines": []any{}, "next_seq": after, "state": "live"}, nil
 }
 
+func (f *fakeCompanionService) CompanionSpeech(_ context.Context, id, user string, asOwner bool, clipID int64, status, reason string) (any, error) {
+	f.cmu.Lock()
+	defer f.cmu.Unlock()
+	if f.cerr != nil {
+		return nil, f.cerr
+	}
+	f.speech = append(f.speech, fmt.Sprintf("%s/%s/%v/%d/%s/%s", id, user, asOwner, clipID, status, reason))
+	return map[string]any{"id": clipID, "accepted": true}, nil
+}
+
 func (f *fakeCompanionService) EndCompanion(_ context.Context, id, _ string, _ bool) (any, error) {
 	if f.cerr != nil {
 		return nil, f.cerr
@@ -118,6 +129,7 @@ func TestCompanionRoutesNeedOwnerOrReadWriteAndTheFeature(t *testing.T) {
 		{http.MethodPost, "/api/companion/meetings/mtg-c1/audio?channel=mic&seq=0"},
 		{http.MethodPost, "/api/companion/meetings/mtg-c1/segments?channel=mic&seq=0"},
 		{http.MethodGet, "/api/companion/meetings/mtg-c1/replies"},
+		{http.MethodPost, "/api/companion/meetings/mtg-c1/speech?id=1&status=played"},
 		{http.MethodPost, "/api/companion/meetings/mtg-c1/end"},
 		{http.MethodPost, "/api/companion/meetings/mtg-c1/turn?channel=mic&seq=0&probability=0.5"},
 	} {
@@ -197,6 +209,57 @@ func TestCompanionStartAudioRepliesEnd(t *testing.T) {
 	}
 }
 
+// TestCompanionSpeechReport covers the spoken-clip report route
+// (hivecommons/hive#28571): the companion's outcome of the clip the replies
+// poll handed it, ?id=N&status=played|failed[&reason=R], reaches the
+// service with the meeting, user and report, and a malformed report is
+// refused before it does.
+func TestCompanionSpeechReport(t *testing.T) {
+	s, _ := apiServer(t)
+	f := &fakeCompanionService{}
+	s.SetMeetingsService(f)
+
+	if rec := companionRequest(s, http.MethodPost, "/api/companion/meetings/mtg-c1/speech?id=7&status=played", "", "read-write", false); rec.Code != http.StatusOK {
+		t.Fatalf("played = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := companionRequest(s, http.MethodPost, "/api/companion/meetings/mtg-c1/speech?id=8&status=failed&reason=barge_in", "", "owner", true); rec.Code != http.StatusOK {
+		t.Fatalf("failed = %d %s", rec.Code, rec.Body.String())
+	}
+	want := []string{"mtg-c1/ana/false/7/played/", "mtg-c1/ana/true/8/failed/barge_in"}
+	if len(f.speech) != len(want) {
+		t.Fatalf("speech calls = %v", f.speech)
+	}
+	for i := range want {
+		if f.speech[i] != want[i] {
+			t.Fatalf("speech call %d = %q, want %q", i, f.speech[i], want[i])
+		}
+	}
+
+	for _, q := range []string{
+		"id=7",
+		"id=x&status=played",
+		"id=-1&status=played",
+		"id=7&status=maybe",
+		"id=7&status=played&reason=why",
+	} {
+		if rec := companionRequest(s, http.MethodPost, "/api/companion/meetings/mtg-c1/speech?"+q, "", "read-write", false); rec.Code != http.StatusBadRequest {
+			t.Errorf("speech %q = %d", q, rec.Code)
+		}
+	}
+	if len(f.speech) != len(want) {
+		t.Fatalf("malformed reports reached the service: %v", f.speech)
+	}
+
+	f.cerr = ErrMeetingNotFound
+	if rec := companionRequest(s, http.MethodPost, "/api/companion/meetings/nope/speech?id=7&status=played", "", "read-write", false); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown meeting = %d", rec.Code)
+	}
+	f.cerr = ErrMeetingForbidden
+	if rec := companionRequest(s, http.MethodPost, "/api/companion/meetings/mtg-c1/speech?id=7&status=played", "", "read-write", false); rec.Code != http.StatusForbidden {
+		t.Fatalf("someone else's meeting = %d", rec.Code)
+	}
+}
+
 func TestCompanionErrorsMapToStatuses(t *testing.T) {
 	s, _ := apiServer(t)
 	f := &fakeCompanionService{}
@@ -219,6 +282,7 @@ func TestCompanionErrorsMapToStatuses(t *testing.T) {
 			{http.MethodPost, "/api/companion/meetings/mtg-c1/audio?channel=call&seq=1"},
 			{http.MethodPost, "/api/companion/meetings/mtg-c1/segments?channel=call&seq=1"},
 			{http.MethodGet, "/api/companion/meetings/mtg-c1/replies"},
+			{http.MethodPost, "/api/companion/meetings/mtg-c1/speech?id=1&status=played"},
 			{http.MethodPost, "/api/companion/meetings/mtg-c1/end"},
 		} {
 			body := "{}"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # test-check-docs-citations.sh — exercises check-docs-citations.py against
 # fixture Markdown trees with valid, missing-file, and out-of-range citations,
-# plus the --fix Go-declaration re-anchoring and its fail-closed rules (#14713).
+# plus the --fix re-anchoring (Go declarations, and a struct field or call that
+# exactly one line matches) and its fail-closed rules (#14713).
 set -u -o pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -107,6 +108,74 @@ else
   bad "matching symbol anchor should pass"
 fi
 rm -f "${DOCS}/good-anchor.md"
+
+# Symbol-before-cite form (#28471): the symbol precedes the citation.
+cat > "${DOCS}/lead-bad.md" <<'EOF'
+# Leading bad
+
+The fields are in `two()` (`pkg/widget/routes.go:2`).
+Also `two()` are in `pkg/widget/routes.go:2`.
+EOF
+set +e
+output="$(python3 "$CHECKER" "$DOCS" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ] && [ "$(printf '%s\n' "$output" | grep -cF 'lacks anchor(s) near cited range: two()')" -eq 2 ]; then
+  pass "symbol-before-cite drift is reported"
+else
+  bad "expected symbol-before-cite drift failure"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+rm -f "${DOCS}/lead-bad.md"
+
+cat > "${DOCS}/lead-good.md" <<'EOF'
+# Leading good
+
+`two()` (`pkg/widget/routes.go:8`) and `two()` lives in `pkg/widget/routes.go:8`.
+EOF
+if python3 "$CHECKER" "$DOCS" >/dev/null 2>&1; then
+  pass "matching symbol-before-cite passes"
+else
+  bad "matching symbol-before-cite should pass"
+fi
+rm -f "${DOCS}/lead-good.md"
+
+# Qualified and call-form symbols match on the bare name, because Go declares
+# `Widget.two` as `func (w *Widget) two(`; a wrong range is still drift.
+cat > "${DOCS}/lead-qualified.md" <<'EOF'
+# Leading qualified
+
+`Widget.two` (`pkg/widget/routes.go:8`) and `two(ctx)` (`pkg/widget/routes.go:8`).
+EOF
+if python3 "$CHECKER" "$DOCS" >/dev/null 2>&1; then
+  pass "qualified symbol-before-cite matches the bare name"
+else
+  bad "qualified symbol-before-cite should pass"
+fi
+cat > "${DOCS}/lead-qualified.md" <<'EOF'
+# Leading qualified bad
+
+`Widget.two` (`pkg/widget/routes.go:2`).
+EOF
+if python3 "$CHECKER" "$DOCS" >/dev/null 2>&1; then
+  bad "qualified symbol-before-cite drift should fail"
+else
+  pass "qualified symbol-before-cite drift is reported"
+fi
+rm -f "${DOCS}/lead-qualified.md"
+
+# Config keys and literals are not source symbols; they stay range-only.
+cat > "${DOCS}/lead-config.md" <<'EOF'
+# Leading config key
+
+`runs.triage.enabled` (`pkg/widget/routes.go:2`), `Authorization: Bearer` (`pkg/widget/routes.go:2`).
+EOF
+if python3 "$CHECKER" "$DOCS" >/dev/null 2>&1; then
+  pass "config keys and literals before a citation stay range-only"
+else
+  bad "config keys and literals should not be anchors"
+fi
+rm -f "${DOCS}/lead-config.md"
 
 cat > "${DOCS}/fenced.md" <<'EOF'
 # Fenced
@@ -232,6 +301,43 @@ else
   sed 's/^/      doc| /' "${DOCS}/fix-grown.md"
 fi
 rm -f "${DOCS}/fix-grown.md"
+
+cat > "${FIXTURE_SRC}/pkg/widget/fields.go" <<'EOF'
+package widget
+
+type Watch struct {
+	// nudged is set below.
+	nudged bool // at most one per kick
+	twice  int
+}
+
+type Other struct {
+	twice int
+}
+
+func (w *Watch) step() {
+	w.nudged = true
+	w.fleet.Restart(ctx)
+}
+EOF
+run_fix fix-field.md 'The loop-breaker is `nudged` (`pkg/widget/fields.go:10`).'
+if [ "$rc" -eq 0 ] && grep -qF '`pkg/widget/fields.go:5`' "${DOCS}/fix-field.md"; then
+  pass "--fix re-anchors a struct field to its declaration"
+else
+  bad "--fix should re-anchor a struct field"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+rm -f "${DOCS}/fix-field.md"
+run_fix fix-call.md 'Its action is `w.fleet.Restart(ctx)` (`pkg/widget/fields.go:3`).'
+if [ "$rc" -eq 0 ] && grep -qF '`pkg/widget/fields.go:15`' "${DOCS}/fix-call.md"; then
+  pass "--fix re-anchors a call that appears once"
+else
+  bad "--fix should re-anchor a call that appears once"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+rm -f "${DOCS}/fix-call.md"
+expect_untouched fix-two-fields.md 'The counter is `twice` (`pkg/widget/fields.go:14`).' \
+  "--fix leaves a field two structs declare untouched + DRIFT"
 
 expect_untouched fix-dup.md 'Dup is at `pkg/widget/moved.go:3`, where `Dup` is defined.' \
   "--fix leaves a citation whose anchor matches two declarations untouched + DRIFT"

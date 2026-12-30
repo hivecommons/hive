@@ -732,9 +732,9 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 # --- Layer 8.27: OMP CLI (Oh My Pi — backend: omp) ---
 # Mirrored from Dockerfile.contributor so hub agents can launch backend: omp.
 # Downloads are optional like Goose/agy, but checksum mismatches are fatal.
-ARG OMP_VERSION=19.8.14
-ARG OMP_SHA256_AMD64=91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a
-ARG OMP_SHA256_ARM64=443d295404a20375635343310c8d74aa1edb95f807e10b70ff26416da48a2432
+ARG OMP_VERSION=19.9.0
+ARG OMP_SHA256_AMD64=567e8faef49761125e8ac6e0e6c02b299c2ca38d9d696f151d130da4d577d142
+ARG OMP_SHA256_ARM64=7fddf0afd244832e5320b4007c00464dd5648f1b217579058163006ec5548524
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
   && case "$ARCH" in \
        amd64|x86_64) OMP_ASSET=omp-linux-x64; OMP_SHA256="$OMP_SHA256_AMD64" ;; \
@@ -927,9 +927,28 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 # --- Application layers ---
 ENV HOME=/home/dev
 
-# Proxy dependencies (only re-runs when package.json changes)
-COPY src/proxy/package.json src/proxy/package-lock.json* /opt/hive/proxy/
-RUN cd /opt/hive/proxy && npm install --omit=dev 2>/dev/null || true
+# Proxy dependencies (only re-runs when package.json or package-lock.json
+# changes). Installed with `npm ci` from the committed lockfile, like cline
+# (Layer 5) and pi (Layer 8.5) (#24912, #27712): `npm install` re-resolves the
+# dependency tree on every build, so the shipped set is not enforced to match
+# the reviewed lockfile, and a dependency that is mid-publish can fail the
+# install outright. The lockfile COPY carries no glob: a missing lockfile
+# fails the build instead of silently degrading to re-resolution (#28472).
+# A failed install hard-fails the image build — unlike the optional backend
+# CLIs above, the proxy is not optional: an image built without
+# /opt/hive/proxy/node_modules ships a proxy that cannot start (`require` of
+# express fails at runtime), so there is no honest degradation to report.
+# The #16667-style retry loop stays for transient tarball-fetch failures.
+COPY src/proxy/package.json src/proxy/package-lock.json /opt/hive/proxy/
+RUN attempt=1; \
+    until npm ci --omit=dev --ignore-scripts --no-fund --no-audit --prefix /opt/hive/proxy; do \
+      status=$?; \
+      if [ "$attempt" -ge 4 ]; then exit "$status"; fi; \
+      echo "Proxy dependency install failed (attempt $attempt/4); retrying in 60s" >&2; \
+      sleep 60; \
+      attempt=$((attempt + 1)); \
+    done \
+    && npm cache clean --force
 
 # Cache-buster: re-declare in the final stage so COPY layers below
 # are invalidated on every commit.

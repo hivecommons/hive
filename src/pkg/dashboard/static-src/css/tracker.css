@@ -392,7 +392,10 @@
     /* Workflow-model columns (RFC 17620): the model badge on a
        bound repository's group header, its own column header, and the
        "Not covered" chevron for a stage the model has no state for. */
-    .ham-wf-badge { flex: 0 0 auto; font-family: var(--font-mono); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; color: var(--indigo); background: color-mix(in srgb, var(--indigo) 12%, transparent); border: 1px solid color-mix(in srgb, var(--indigo) 40%, transparent); }
+    .ham-wf-badge { flex: 0 0 auto; font-family: var(--font-mono); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; color: var(--wf-ink, var(--indigo)); background: color-mix(in srgb, var(--wf-ink, var(--indigo)) 12%, transparent); border: 1px solid color-mix(in srgb, var(--wf-ink, var(--indigo)) 40%, transparent); }
+    /* The stopped notice wears the warn tint, not the model badge's indigo
+       (hivecommons/hive issue 28667): one ink token re-tints the badge. */
+    .ham-wf-badge.ham-wf-stopped { --wf-ink: var(--status-warn); }
     .ham-wf-cols { position: static; }
     .ham-wf-cols .ham-wf-col { color: var(--indigo); }
     /* Model chevrons wear the column's stage icon (hivecommons/hive issue 18033):
@@ -404,6 +407,10 @@
     .ham-seg.ham-wf-seg.done .ham-stage-ico { opacity: 0.6; }
     .ham-emoji-ico { display: inline-block; width: 12px; height: 12px; font-size: var(--fs-xs); line-height: 12px; text-align: center; font-style: normal; }
     .ham-seg.ham-wf-uncovered { background: color-mix(in srgb, var(--amber) 18%, transparent); color: var(--amber); outline: 1px dashed var(--amber); }
+    /* A merged item's columns after Merged (Main CI, Release, Deploy) that
+       no observer has reported on: dashed and faint, never done
+       (hivecommons/hive#28698). */
+    .ham-seg.ham-wf-unobserved { color: var(--text-faint); outline: 1px dashed color-mix(in srgb, var(--text-faint) 45%, transparent); }
     /* A model-owned row whose profile no hive agent fills (hivecommons/hive issue 18690). */
     .ham-badge-wf-gap { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-group-dist { flex: 0 0 auto; margin-left: auto; margin-right: calc(4em + var(--sp-3)); display: inline-flex; align-items: flex-end; gap: var(--sp-1); height: 0.9em; }
@@ -1071,7 +1078,7 @@
        is terrible"): the stack spans the width above the home indicator,
        the title wraps to two lines instead of an ellipsis at ~30 chars, the
        lane/merger/time tail drops to its own small mono line, the three
-       links sit in one row, and the ≤768px `button { min-height: 44px }`
+       links sit in one row, and the phone-tier `button { min-height: 44px }`
        tap-target rule is undone for the inline repo chip and text links
        (it drew the chip as a 33×44 block and dropped "Open on GitHub"
        — an <a>, so exempt — out of line with its button neighbours).
@@ -1145,7 +1152,7 @@
     .ham-sub.ham-selected .ham-sel, .ham-sub.ham-selected .ham-kebab, .ham-sub:hover .ham-sel, .ham-sub:hover .ham-kebab, .ham-sub:focus-within .ham-sel, .ham-sub:focus-within .ham-kebab { opacity: 1; }
     .ham-sel, .ham-kebab { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
     .ham-star { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
-    .ham-star[aria-pressed="true"] { opacity: 1; color: var(--amber); }
+    .ham-star[aria-pressed="true"], .ham-star[data-ham-star-failed] { opacity: 1; color: var(--amber); }
     .ham-row:hover .ham-star, .ham-row:focus-within .ham-star { opacity: 1; }
     .ham-row:hover .ham-sel, .ham-row:hover .ham-kebab, .ham-row:focus-within .ham-sel, .ham-row:focus-within .ham-kebab, .ham-row.ham-selected .ham-sel, .ham-row.ham-selected .ham-kebab, .ham-has-sel .ham-sel, .ham-has-sel .ham-kebab, .ham-menu-open .ham-sel, .ham-menu-open .ham-kebab { opacity: 1; }
     @media (hover: none) { .ham-sel, .ham-kebab { opacity: 1; } }

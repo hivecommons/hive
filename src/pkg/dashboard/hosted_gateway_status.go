@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/hivecommons/hive/internal/wirecontract"
 )
 
 // The hosted Ingresses in front of a hub-proxied hive intercept 502 and 503
@@ -33,8 +35,10 @@ const (
 	// hostedGatewayPassthroughStatus is the status a spoke-answered JSON 502
 	// is sent under on a hosted request; the Ingress does not intercept it.
 	hostedGatewayPassthroughStatus = http.StatusFailedDependency
-	// hostedGatewayOriginalStatusHeader names the status the handler wrote.
-	hostedGatewayOriginalStatusHeader = "X-Hive-Status"
+	// hostedGatewayOriginalStatusHeader names the status the handler wrote:
+	// the shared wire contract constant (internal/wirecontract), the same one
+	// the hub's feedback relay sets and the feedback client reads back.
+	hostedGatewayOriginalStatusHeader = wirecontract.GatewayOriginalStatusHeader
 )
 
 // isHostedGatewayRequest reports whether r came through the hosted Ingress

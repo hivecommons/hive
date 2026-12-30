@@ -198,7 +198,14 @@ close an issue. The stage observation carries the reason to the dashboard.
 When the owning lane rejects a PR because it lost merge eligibility — a hold
 or `do-not-merge`/`needs-human` label, a removed merger label, a missing,
 untrusted or stale queue approval, changes requested, a draft or closed PR, a
-release in progress on the repository, a human-merge-path match, or a
+release in progress on the repository, a human-merge-path match, a workflow or
+action change no owner approved on this head (unless a trusted merger queued
+that exact head, or it is a branch-promotion pull request the workflow-file
+fence exempts: one a GitHub App opened that carries only what its protected
+`source` branch already took, where that `source`'s pull-request protection
+requires at least one approving review — a `source` requiring zero approvals,
+or one whose protection cannot be read, is withdrawn like any unapproved
+workflow change), or a
 breaking-change title or `auto_merge.human_merge_labels` label (such as
 `needs-owner-merge`) — Hive rechecks the entry's enqueuer and withdraws it only if it belongs to
 this App (a `Bot` enqueuer whose login matches the App's slug). Every other
@@ -798,31 +805,14 @@ metadata, not a fabricated last-member PR event.
   a `dco` status from any other creator is ignored. Any unmet condition falls
   back to requiring probot `DCO`. The check output names the DCO path taken
   and, on fallback, why.
-- A second narrow exception covers the v6→v7 sync (#28430): a PR whose head
-  branch is exactly `sync/v6-to-v7` in this repository, whose base is `v7`,
-  and which was opened by `github-actions[bot]` (the `v7-sync.yml`
-  identity). Every PR commit except the head must be reachable from `v6`,
-  the head must be the sync's two-parent merge of `v6` history onto `v7`
-  history, and the list must stay under the REST 250-commit cap. Those
-  commits already passed v6's DCO gate, and probot cannot be repaired
-  PR-side: the v6 squash merge authors each carried commit with the PR
-  author's account email while the branch commits kept their pushers'
-  `Signed-off-by` email forms, so probot's exact-email match stays red on
-  every regenerated head while the repository's own account-matching rule
-  ([dco-multi-author-signoff.md](dco-multi-author-signoff.md)) judges those
-  same sign-offs. Prow posts no `dco` status on the v7 line, so this shape
-  replaces probot `DCO` with the still-required `Sign-off survives the
-  squash` check rather than a prow status. Any unmet condition falls back to
-  requiring probot `DCO`; the check output names the DCO path taken and, on
-  fallback, why.
 - A forward-merge PR (head `sync/vN-to-vM*` or `topup/*`) must land by merge
   commit. On a group, every member head must already be an ancestor of the
   synthetic head; a squash or rebase queue never contains the PR's own head, so
   for these heads the failure names the merge-method violation (#18931) rather
-  than the generic "not contained" error. Neither narrow DCO exception above
-  covers a forward merge that carries a history-restoring ours-merge (that
-  commit is not on the source line); such a PR needs probot `DCO`, so its
-  flagged inherited commits are remediated by their own authors (see
+  than the generic "not contained" error. The narrow DCO exception above does
+  not cover a top-up that carries a history-restoring ours-merge (that commit is
+  not on `v5`); such a PR needs probot `DCO`, so its flagged inherited commits
+  are remediated by their own authors (see
   [v5-sync-policy.md](v5-sync-policy.md#dco-on-top-up-prs)).
 - Draft/held PRs, changes requested, dismissed approvals and approvals on an
   old head fail closed on every merge group (a PR-event run reports a plain
@@ -1088,9 +1078,7 @@ These are prompt rules. Nothing mechanically rejects a PR that deletes base-bran
   and remains blocked. Follow the [provider diagnosis and recovery runbook](operator-reference/dco-provider-unavailable.md);
   a provider enumeration failure does not request a PR source change or permit
   substitution of the lowercase prow `dco` status outside the narrow
-  `sync/v5-to-v6` forward-merge path above (the `sync/v6-to-v7` exception
-  substitutes no status at all; it only drops probot `DCO` for the
-  still-required `Sign-off survives the squash` gate).
+  `sync/v5-to-v6` forward-merge path above.
 - Inspect the PR's exact-head checks and the **group SHA** checks separately.
   A green member head does not establish green integration evidence.
   `native-queue-policy` logs the failing provider, provenance, membership,

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 
-	cruxconfig "github.com/hivecommons/crux/config"
 	"github.com/hivecommons/crux/rossoctl"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -35,7 +34,7 @@ func decideRossoctl(cfg config.RossoctlConfig, envBackend string, getenv func(st
 		return rossoctlDecision{}, nil
 	}
 	if b := strings.TrimSpace(envBackend); b != "" && b != rossoctl.BackendName {
-		return rossoctlDecision{}, fmt.Errorf("rossoctl.enabled is true but %s=%q: unset it or set it to %q", cruxconfig.BackendEnvVar, b, rossoctl.BackendName)
+		return rossoctlDecision{}, fmt.Errorf("rossoctl.enabled is true but %s=%q: unset it or set it to %q", config.BackendEnvVar, b, rossoctl.BackendName)
 	}
 	if err := cfg.Validate(); err != nil {
 		return rossoctlDecision{}, err

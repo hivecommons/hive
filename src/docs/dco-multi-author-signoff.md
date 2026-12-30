@@ -98,10 +98,4 @@ The same message is printed by the check itself and by `native-queue-policy`
 when the check or the DCO app is red on a PR head. `native-queue-policy` does
 not re-derive the rule: it requires the exact-head verdict of "Sign-off survives
 the squash" and of the DCO app, so a legitimate multi-author PR is only blocked
-when one of those providers is genuinely red. The two forward-merge exceptions
-in [native-merge-queue.md](native-merge-queue.md#required-checks-and-provider-boundaries)
-are the one case where the DCO app's verdict is not required: a v5→v6 top-up
-substitutes prow's `dco` status, and a v6→v7 sync is gated by this check alone,
-because every carried commit already passed its source line's DCO gate and the
-app's exact-email match cannot see the squash-authored email form those lines
-carry.
+when one of those providers is genuinely red.

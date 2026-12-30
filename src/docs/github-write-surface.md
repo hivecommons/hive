@@ -39,21 +39,27 @@ Each relay authorizes a request in this order. It stops at the first refusal.
    while it is engaged, a new issue (`create_issue`) from an agent whose queue
    effect is `produces` and that is not on `governor.drain_exempt_roles` is
    refused `producer_drain`, with a reason naming when Drain mode ends.
-2. Lane write allowlist (`write_surface.allowlist`, below).
-3. Repo pause, then repo scope.
-4. The relay's own content gates.
-5. The GitHub call.
+2. Per-repository ACMM level (issue relay, `create_issue` and `edit_pr`;
+   hivecommons/hive#28677). A repository lowered below the hive's level by
+   `project.repo_policies[].acmm_level` is written at its own level: the relay
+   refuses a new issue, or a pull-request edit, when the agent's default mode
+   at that level could not create it. Repositories without a lower override,
+   and the other issue-relay kinds, are not gated here.
+3. Lane write allowlist (`write_surface.allowlist`, below).
+4. Repo pause, then repo scope.
+5. The relay's own content gates.
+6. The GitHub call.
 
 | Operation (`op`) | Entry point | Agent script | Audit action on success | Audited? | Typed `repo` / `target`? |
 | --- | --- | --- | --- | :---: | :---: |
 | `open_pr` | `pr_request_watcher.go` (`/var/run/hive-metrics/pr-requests`) | `hive-open-pr` | `agent_pr_created` | yes | yes / PR number |
-| `create_issue` | `issue_request_watcher.go` kind `issue` (`.../issue-requests`) | `hive-open-issue` | `agent_issue_created` (or `agent_issue_rejected_duplicate` / `agent_issue_prior_art_refused`); a finding folded into an open twin as a comment also records `agent_issue_folded` (target the twin, `folded_title`, `reason`); a new work item filed with the `issues.write_for_floor_tier` missing-parts note also records `agent_issue_floor_tier_incomplete`. With `--claim` the create is followed by a `claim` of the new issue, gated separately on `claim` (lane allowlist, `refuseWrite`), audited as `agent_issue_claimed`, and removing `help wanted`; the create stands when the claim is refused and the result reports `claim_error`. While Drain mode is engaged a new issue from a producing, non-exempt agent is refused `producer_drain` before any write; comments, claims, closes and labels are not gated by Drain mode | yes | yes / issue number |
+| `create_issue` | `issue_request_watcher.go` kind `issue` (`.../issue-requests`) | `hive-open-issue` | `agent_issue_created` (or `agent_issue_rejected_duplicate` / `agent_issue_prior_art_refused`); a finding folded into an open twin as a comment also records `agent_issue_folded` (target the twin, `folded_title`, `reason`); a new work item filed with the `issues.write_for_floor_tier` missing-parts note also records `agent_issue_floor_tier_incomplete`. With `--claim` the create is followed by a `claim` of the new issue, gated separately on `claim` (lane allowlist, `refuseWrite`), audited as `agent_issue_claimed`, and removing `help wanted`; the create stands when the claim is refused and the result reports `claim_error`. While Drain mode is engaged a new issue from a producing, non-exempt agent is refused `producer_drain` before any write; comments, claims, closes and labels are not gated by Drain mode. A repository held below the hive's ACMM level (`project.repo_policies[].acmm_level`) is filed at its own level: the per-repository gate in the order above refuses an issue the agent's default mode at that level could not create (hivecommons/hive#28677) | yes | yes / issue number |
 | `comment` | `issue_request_watcher.go` kind `comment` | `hive-open-issue comment` | `agent_comment_created`; a comment that defers an open PR is also audited as `agent_pr_deferred` with the PR head, successors and reason (no extra write) | yes | yes / issue or PR number |
 | `claim` | `issue_request_watcher.go` kind `claim` | `hive-open-issue claim` | `agent_issue_claimed` (adds `hive/claimed-by-<agent>` + `hive/in-progress` and one timestamped `hive:claim` marker comment; the pr-request watcher and enumeration sweep remove `hive/in-progress`) | yes | yes / issue number |
 | `close_issue` | `issue_request_watcher.go` kind `close` | `hive-open-issue close` | `agent_issue_closed` (`pr_closed` when the number is a PR); an issue close also strips stale `has-open-pr`, `hive/partially-addressed`, `hive/verified-open`, `hive/verify-close`, `stage/stalled` and other `stage/*` labels, keeping provenance labels (`agent/*`, `kind/*`), so a verified-complete close never leaves contradictory state (hivecommons/crux#175) | yes | yes / issue or PR number |
 | `label` | `issue_request_watcher.go` kind `label` (`.../issue-requests`) | `hive-open-issue label` (also reached by `gh issue edit --add-label`/`--remove-label` and `gh pr edit --add-label`/`--remove-label`, which the `gh` wrapper translates into this relay) | `agent_label_applied` | yes | yes / issue or PR number |
 | `request_review` | `issue_request_watcher.go` kind `request_review` (`.../issue-requests`) | `hive-open-issue request-review` (also reached by `gh pr edit --add-reviewer`, which the `gh` wrapper translates into this relay) | `agent_review_requested` | yes | yes / PR number |
-| `edit_pr` | `issue_request_watcher.go` kind `edit_pr` (`.../issue-requests`), gated in `issue_request_edit_pr.go` | `hive-open-issue edit-pr` (also reached by `gh pr edit --title`/`--body`/`--body-file` from a lane under `write_surface.enforce`, which the `gh` wrapper translates into this relay) | `agent_pr_edited` (the detail names the fields edited and the written body's digest) | yes | yes / PR number |
+| `edit_pr` | `issue_request_watcher.go` kind `edit_pr` (`.../issue-requests`), gated in `issue_request_edit_pr.go` | `hive-open-issue edit-pr` (also reached by `gh pr edit --title`/`--body`/`--body-file` from a lane under `write_surface.enforce`, which the `gh` wrapper translates into this relay) | `agent_pr_edited` (the detail names the fields edited and the written body's digest); a repository held below the hive's ACMM level is edited at its own level (the per-repository gate in the order above, hivecommons/hive#28677) | yes | yes / PR number |
 | `review` | `review_request_watcher.go` events `approve`, `request_changes`, `comment`, `record_verdict`, and thread replies (`.../review-requests`, plus sandbox review spools via `review_request_sandbox_spool.go`, #14986) | `hive-review` | `agent_pr_reviewed`; `pr_review_dismissed` when the relay clears the hive's own change request (`review_event: request_changes`, below) | yes | yes / PR number |
 | `resolve_thread` | `review_request_watcher.go` event `resolve_thread` | `hive-review` | `agent_pr_reviewed` (`state=thread_resolved`) | yes | yes / PR number |
 | `merge_pr` | `merge_request_watcher.go` (`.../merge-requests`) | `hive-merge` | `pr_merged` (`path=relay`, via `MergePR`) | yes | yes / PR number |
@@ -214,7 +220,11 @@ replaces the whole description. Its own gates, before any write:
 - a **merged** PR is refused: its description is the record of what landed;
 - the ACMM tier is that of the direct `PATCH /pulls/{n}`, `ISSUES_AND_PRS`.
   An `ISSUES_ONLY` lane is refused by the authorizer, as its direct edit is at
-  the proxy.
+  the proxy. A repository held below the hive's level
+  (`project.repo_policies[].acmm_level`) is edited at its own level too: the
+  per-repository gate in the order above refuses the edit when the agent's
+  default mode at that level could not open a pull request
+  (hivecommons/hive#28677).
 
 The body gets the outbound prose filter, the lane's mention sanitizing and,
 when the agent dropped it, the attribution trailer, like every relay body.
@@ -235,7 +245,7 @@ The `push_branch` operation pushes a branch from the agent's own checkout to
 GitHub with the App token (`hive-push-branch --repo <owner/repo> [--branch
 <name>] [--dir <path>] [--force-with-lease]`). It is the audited stand-in for
 a direct `git push`, gated by the same CanPush ACMM check, and it is what
-keeps pushes working for a lane whose direct sandbox writes are refused. Two
+keeps pushes working for a lane whose direct sandbox writes are refused. Three
 gates are its own:
 
 - the checkout it pushes from must be **owned by the requesting agent's UID**
@@ -244,7 +254,22 @@ gates are its own:
 - the repository's **default branch is refused**, whatever the allowlist
   says: agents propose changes through `open_pr` and land them through
   `merge_pr`; a push straight to the default branch would bypass review and
-  the merge relay's CI gate in one move.
+  the merge relay's CI gate in one move;
+- a **merge train's own branch** (`hive-train-pr/…`) is refused: only the
+  merge engine writes it, and any commit pushed there closes the train, so
+  the fix belongs on the branch of the pull request that caused the failure
+  (hivecommons/hive#28351). The egress proxy refuses the same branch with
+  the same words, and so does creating the name: neither REST
+  `POST /git/refs` nor GraphQL `createRef` mints a `hive-train-pr/` ref, in
+  any spelling — the exemptions strip one `refs/heads/`, so a branch
+  literally named `refs/heads/hive-train-pr/…` is refused like the bare
+  name — and the
+  branch-creation endpoints of Gitea, Forgejo and GitLab refuse it too — as
+  does GitLab's commits endpoint, which mints the named branch, and the
+  forge spelling of `POST /git/refs`, which the GitHub-only write guard
+  never sees on a non-GitHub host — and both a GraphQL `createPullRequest`
+  and the PR relay refuse a head that names one, so no lane can borrow the
+  train's exemptions.
 
 A rework push uses `--force-with-lease`; there is deliberately no plain
 `--force`. Git reports `(stale info)` when the checkout's view of the remote

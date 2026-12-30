@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/dashboard"
@@ -15,6 +16,7 @@ type companionStubQuorum struct {
 	stubQuorum
 	gap     bool
 	textOff bool
+	speech  []string
 }
 
 func (q *companionStubQuorum) Join(context.Context, meetings.JoinArgs) (meetings.JoinResult, error) {
@@ -42,6 +44,11 @@ func (q *companionStubQuorum) CompanionSegment(_ context.Context, _, _ string, s
 
 func (q *companionStubQuorum) CompanionOutbox(context.Context, string, int64) (meetings.CompanionPage, error) {
 	return meetings.CompanionPage{Lines: []meetings.CompanionLine{{Seq: 1, Text: "consent"}}, NextSeq: 1}, nil
+}
+
+func (q *companionStubQuorum) CompanionSpeech(_ context.Context, nativeID string, clipID int64, status, reason string) (meetings.CompanionSpeechReport, error) {
+	q.speech = append(q.speech, fmt.Sprintf("%s/%d/%s/%s", nativeID, clipID, status, reason))
+	return meetings.CompanionSpeechReport{ID: clipID, Accepted: true}, nil
 }
 
 func TestMeetingsDashboardCompanion(t *testing.T) {
@@ -121,6 +128,25 @@ func TestMeetingsDashboardCompanion(t *testing.T) {
 	}
 	if _, err := d.CompanionReplies(ctx, "mtg-missing", "ana", false, 0); !errors.Is(err, dashboard.ErrMeetingNotFound) {
 		t.Fatalf("missing = %v", err)
+	}
+
+	// The spoken-clip report (#28571) is relayed like the other companion
+	// routes, with the same ownership and error mapping.
+	if v, err := d.CompanionSpeech(ctx, mt.ID, "ana", false, 7, meetings.CompanionSpeechPlayed, ""); err != nil ||
+		v.(meetings.CompanionSpeechReport) != (meetings.CompanionSpeechReport{ID: 7, Accepted: true}) {
+		t.Fatalf("speech = %+v, %v", v, err)
+	}
+	if _, err := d.CompanionSpeech(ctx, mt.ID, "bob", false, 7, meetings.CompanionSpeechPlayed, ""); !errors.Is(err, dashboard.ErrMeetingForbidden) {
+		t.Fatalf("other user speech = %v", err)
+	}
+	if _, err := d.CompanionSpeech(ctx, mt.ID, "ana", false, 7, meetings.CompanionSpeechPlayed, "why"); !errors.Is(err, dashboard.ErrMeetingInvalid) {
+		t.Fatalf("reason with played = %v", err)
+	}
+	if _, err := d.CompanionSpeech(ctx, "mtg-missing", "ana", false, 7, meetings.CompanionSpeechPlayed, ""); !errors.Is(err, dashboard.ErrMeetingNotFound) {
+		t.Fatalf("speech missing = %v", err)
+	}
+	if len(q.speech) != 1 || q.speech[0] != "qc/7/played/" {
+		t.Fatalf("speech reports = %v", q.speech)
 	}
 	if v, err := d.EndCompanion(ctx, mt.ID, "ana", false); err != nil || v.(meetings.Meeting).State != meetings.StateEnded {
 		t.Fatalf("end = %+v, %v", v, err)

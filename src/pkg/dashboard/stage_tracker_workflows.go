@@ -93,12 +93,7 @@ func stageTrackerWorkflowBlock(p *workflowmodel.Profile) StageTrackerWorkflow {
 		sort.Ints(col.Numbers)
 		out.Columns = append(out.Columns, col)
 	}
-	// hive-default's replies are dashboard action ids, not comment verbs;
-	// its block stays exactly as before.
 	for n, id := range p.StateOfNumber {
-		if p.Name == hivedefault.Name {
-			break
-		}
 		if verbs := p.RepliesForNumber(n); len(verbs) > 0 && id != "" {
 			if out.Replies == nil {
 				out.Replies = map[string][]string{}
@@ -106,29 +101,29 @@ func stageTrackerWorkflowBlock(p *workflowmodel.Profile) StageTrackerWorkflow {
 			out.Replies[strconv.Itoa(n)] = append([]string{}, verbs...)
 		}
 	}
-	if p.Name != hivedefault.Name {
-		for sid, t := range p.Dispatch {
-			st := p.States[sid]
-			if st == nil || st.Lifecycle.Number <= 0 {
-				continue
-			}
-			kinds := make([]string, 0, len(t.Kinds))
-			for _, k := range t.Kinds {
-				kinds = append(kinds, string(k))
-			}
-			if out.Dispatch == nil {
-				out.Dispatch = map[string]StageTrackerWorkflowDispatch{}
-			}
-			out.Dispatch[strconv.Itoa(st.Lifecycle.Number)] = StageTrackerWorkflowDispatch{Profile: t.Profile, State: sid, Kinds: kinds, Reply: t.Reply}
+	for sid, t := range p.Dispatch {
+		st := p.States[sid]
+		if st == nil || st.Lifecycle.Number <= 0 {
+			continue
 		}
+		kinds := make([]string, 0, len(t.Kinds))
+		for _, k := range t.Kinds {
+			kinds = append(kinds, string(k))
+		}
+		if out.Dispatch == nil {
+			out.Dispatch = map[string]StageTrackerWorkflowDispatch{}
+		}
+		out.Dispatch[strconv.Itoa(st.Lifecycle.Number)] = StageTrackerWorkflowDispatch{Profile: t.Profile, State: sid, Kinds: kinds, Reply: t.Reply}
 	}
 	return out
 }
 
 // workflowProfileForRepo is the compiled model the repository is bound to
 // — nil when unbound, bound to hive-default, or when the binding does not
-// resolve — so the dashboard applies exactly the vocabulary the stage
-// engine does (hivecommons/hive#17620).
+// resolve (hivecommons/hive#17620). An unresolved binding is the one place
+// the dashboard and the stage engine differ: the engine answers a stopped
+// profile for it, while the dashboard treats the repository as unbound, so
+// a model reply on its issue is refused as unbound rather than stopped.
 func (s *Server) workflowProfileForRepo(repoFull string) *workflowmodel.Profile {
 	if s == nil || s.deps == nil || s.deps.Config == nil || !s.deps.Config.Workflow.Enabled {
 		return nil

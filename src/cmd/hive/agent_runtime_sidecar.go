@@ -13,7 +13,6 @@ import (
 	"github.com/hivecommons/crux/agentmode"
 	"github.com/hivecommons/crux/api"
 	"github.com/hivecommons/crux/api/callback"
-	cruxconfig "github.com/hivecommons/crux/config"
 	"github.com/hivecommons/crux/effects"
 	"github.com/hivecommons/crux/pushbroker"
 
@@ -65,7 +64,7 @@ type sidecarHost struct {
 	explainMode   func() string
 	autoMerge     func(string) bool
 	kickLogSource func() string
-	sandboxConfig *cruxconfig.AgentSandboxConfig
+	sandboxConfig *config.AgentSandboxConfig
 	deadOwner     *bool
 
 	// Call-shaped setters, served to the runtime by the inference-route and
@@ -153,13 +152,19 @@ func (h *sidecarHost) dispatch(ev api.Event) {
 	case api.EventKickOutcome:
 		var o api.KickOutcome
 		if kick != nil && decode(&o) {
-			kick(ev.Agent, crux.KickOutcome{Kind: o.Kind, Reason: o.Reason, At: o.At, KickAt: o.KickAt})
+			kick(ev.Agent, crux.KickOutcome{Kind: o.Kind, Reason: o.Reason, At: o.At, KickAt: o.KickAt, Tail: o.Tail})
 		}
 	case api.EventPauseTransition:
 		var p api.PauseTransition
 		if pause != nil && decode(&p) {
+			// The payload carries the agent; an older server names it only on
+			// the event envelope.
+			agent := p.Agent
+			if agent == "" {
+				agent = ev.Agent
+			}
 			pause(crux.PauseTransitionEvent{
-				Agent: ev.Agent, Paused: p.Paused, Trigger: p.Trigger, Reason: p.Reason, By: p.By, At: p.At,
+				Agent: agent, Paused: p.Paused, Trigger: p.Trigger, Reason: p.Reason, By: p.By, At: p.At,
 				Causation: crux.PauseCausation{Depth: p.Causation.Depth, HookName: p.Causation.HookName, OriginTransition: p.Causation.OriginTransition},
 			})
 		}
@@ -327,14 +332,17 @@ func (h *sidecarHost) SetExplainModeDefaultResolver(fn func() string) {
 func (h *sidecarHost) SetAdvisorEnabledResolver(func(string) bool) {
 	h.inProcessOnly("SetAdvisorEnabledResolver")
 }
-func (h *sidecarHost) SetAdvisorRolesResolver(func() map[string]cruxconfig.ModelRole) {
+func (h *sidecarHost) SetAdvisorRolesResolver(func() map[string]config.ModelRole) {
 	h.inProcessOnly("SetAdvisorRolesResolver")
 }
 func (h *sidecarHost) SetRepeatFailureEnabledResolver(func() bool) {
 	h.inProcessOnly("SetRepeatFailureEnabledResolver")
 }
-func (h *sidecarHost) SetRepeatFailureConfigResolver(func() *cruxconfig.RepeatFailureConfig) {
+func (h *sidecarHost) SetRepeatFailureConfigResolver(func() *config.RepeatFailureConfig) {
 	h.inProcessOnly("SetRepeatFailureConfigResolver")
+}
+func (h *sidecarHost) SetInferenceEndpointChecker(func(string) error) {
+	h.inProcessOnly("SetInferenceEndpointChecker")
 }
 func (h *sidecarHost) SetRepoAutoMergeEnabledResolver(fn func(string) bool) {
 	h.setPolicy("SetRepoAutoMergeEnabledResolver", func() { h.autoMerge = fn })
@@ -342,7 +350,7 @@ func (h *sidecarHost) SetRepoAutoMergeEnabledResolver(fn func(string) bool) {
 func (h *sidecarHost) SetKickLogSourceResolver(fn func() string) {
 	h.setPolicy("SetKickLogSourceResolver", func() { h.kickLogSource = fn })
 }
-func (h *sidecarHost) SetSandboxConfig(cfg cruxconfig.AgentSandboxConfig) {
+func (h *sidecarHost) SetSandboxConfig(cfg config.AgentSandboxConfig) {
 	h.setPolicy("SetSandboxConfig", func() { h.sandboxConfig = &cfg })
 }
 func (h *sidecarHost) SetDeadSessionRecoveryOwner(ownedElsewhere bool) {

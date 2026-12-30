@@ -1,0 +1,1 @@
+- The scanner and telemetry policies no longer tell agents that `hivecommons/crux` is a synced copy with a `.hive-sync` file ([#28463](https://github.com/hivecommons/hive/issues/28463)). That mirror retired on 2026-12-14, so an agent verifying a crux issue now looks for the fix in `hivecommons/crux` itself instead of a sync marker that no longer exists.

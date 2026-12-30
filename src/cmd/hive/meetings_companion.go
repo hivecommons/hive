@@ -95,6 +95,14 @@ func (d *meetingsDashboard) CompanionReplies(ctx context.Context, id, user strin
 	return res, nil
 }
 
+func (d *meetingsDashboard) CompanionSpeech(ctx context.Context, id, user string, asOwner bool, clipID int64, status, reason string) (any, error) {
+	res, err := d.mgr.CompanionSpeech(ctx, id, user, asOwner, clipID, status, reason)
+	if err != nil {
+		return nil, companionDashboardError(err)
+	}
+	return res, nil
+}
+
 func (d *meetingsDashboard) EndCompanion(ctx context.Context, id, user string, asOwner bool) (any, error) {
 	m, err := d.mgr.EndCompanion(ctx, id, user, asOwner)
 	if err != nil {

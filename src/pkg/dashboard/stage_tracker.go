@@ -438,6 +438,12 @@ type StageTrackerItem struct {
 	// as the ownership pass does (stageReasonFor). Not serialized: it is a
 	// property of this build's read, not of the row.
 	reasonOnOtherHead bool
+	// trainsDisabled records that auto_merge.merge_train.enabled is false on
+	// this build's configuration: no row then says it waits for a merge train
+	// slot, because nothing runs the trains that wait names
+	// (hivecommons/hive#28600). Not serialized: it is this build's
+	// configuration, not the row's.
+	trainsDisabled bool
 	// ReasonHead is the commit the stage pass read Reason on
 	// (Record.ActivityHead), "" when unrecorded. Unlike reasonOnOtherHead
 	// it survives the payload's JSON round-trip, so the rework lanes that
@@ -555,6 +561,13 @@ type StageTrackerItem struct {
 	// states (stage_tracker_merge_kinds.go). Server-side only.
 	forwardMerge, signOffRed, levelGateOnly bool
 	laneMergeKind                           askpolicy.MergeKind
+	// personMerges: the hive may not merge on the item's repository — the
+	// level in force there is below the one where the hive merges, or the
+	// repository's auto-merge switch is off (stageTrackerHumanMerges). Below
+	// that level no merge lane runs to say it, so the build states it and a
+	// ready row asks for its merge instead of joining a merge queue that
+	// never takes it (hivecommons/hive#28678). Server-side only.
+	personMerges bool
 	// Tier is the author/<tier> admission label without its prefix.
 	Tier string `json:"tier,omitempty"`
 	// Origin is the origin/<source> provenance label without its prefix:

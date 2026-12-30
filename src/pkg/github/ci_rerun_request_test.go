@@ -16,12 +16,12 @@ const requestTestHead = "aaaaaaaaaa"
 
 // ciRerunRequestFixture is a repository whose App may not re-run anything.
 type ciRerunRequestFixture struct {
-	c          *Client
-	fake       *sharedCIRerunFake
-	workflow   string // state of ci-rerun-request.yml, "" when it is not there
-	refuse     bool   // GitHub refuses the dispatch
-	failRead   int    // reads of the workflow that answer 502 first
-	failSend   int    // dispatches that answer 502 first
+	c        *Client
+	fake     *sharedCIRerunFake
+	workflow string // state of ci-rerun-request.yml, "" when it is not there
+	refuse   bool   // GitHub refuses the dispatch
+	failRead int    // reads of the workflow that answer 502 first
+	failSend int    // dispatches that answer 502 first
 	// failedJobs is, per attempt, the jobs that failed; nil answers 404.
 	failedJobs map[string][]string
 	dispatches []map[string]any

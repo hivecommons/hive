@@ -13,8 +13,9 @@ import (
 
 // DeriveForRepo returns a Deriver of fallback's kind that derives through
 // the model lookup returns for the item's repository, or through fallback
-// when lookup returns nil. Profiles are compiled per lookup result and
-// cached by hash, so a rebinding takes effect on the next derivation.
+// when lookup returns nil. Derivers are cached by the profile's name,
+// version and hash (the hash leaves the name out), so a rebinding takes
+// effect on the next derivation.
 func DeriveForRepo(lookup func(owner, repo string) *workflowmodel.Profile, fallback Deriver) Deriver {
 	if lookup == nil || fallback == nil {
 		return fallback
@@ -28,10 +29,11 @@ func DeriveForRepo(lookup func(owner, repo string) *workflowmodel.Profile, fallb
 			return fallback.Derive(f)
 		}
 		mu.Lock()
-		d, ok := cache[p.Hash]
+		key := p.Name + "@" + p.Version + "|" + p.Hash
+		d, ok := cache[key]
 		if !ok {
 			d = DeriveFromModel(p, kind)
-			cache[p.Hash] = d
+			cache[key] = d
 		}
 		mu.Unlock()
 		return d.Derive(f)
@@ -78,6 +80,9 @@ func (d modelDeriver) Derive(f Facts) Decision {
 	if f.Ref.Kind != d.kind {
 		return abstain(reasonKindMismatch)
 	}
+	if why := d.p.Stopped(); why != "" {
+		return abstain(fmt.Sprintf("workflow %s@%s is stopped: %s", d.p.Name, d.p.Version, why))
+	}
 	switch d.p.Mode {
 	case workflowmodel.DerivationBuiltin:
 		dec := d.inner.Derive(f)
@@ -101,6 +106,7 @@ func (d modelDeriver) Derive(f Facts) Decision {
 		}
 		if d.p.Name != "hive-default" {
 			dec.ModelState, dec.ModelProfile = state, d.p
+			dec.StageLabel = d.p.States[state].Lifecycle.StageLabel
 		}
 		return dec
 	case workflowmodel.DerivationRules:

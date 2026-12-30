@@ -10,7 +10,7 @@
 # Production ships golang:1.27-alpine (src/Dockerfile). The scanner image is
 # Debian-based instead so gdb/delve/strace install cleanly if an analyst wants
 # them; the Go module and its go.mod directive (go 1.26.x) are the same.
-FROM golang:1.27-trixie
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
 
 ENV DEBIAN_FRONTEND=noninteractive \
     CGO_ENABLED=1 \

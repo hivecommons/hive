@@ -181,7 +181,9 @@ func (s *Server) handleRepoPause(w http.ResponseWriter, r *http.Request) {
 	// original who/when/why. A stale dashboard re-issuing a pause would
 	// otherwise quietly rewrite the record of why this repo has been quiet
 	// since Tuesday, which is the provenance failure #4041 was about.
-	if existing, paused := cfg.RepoPauseFor(body.Repo); paused {
+	// The operator's entry only: an archived repo can still be paused by hand,
+	// and that pause then outlasts the unarchive.
+	if existing, paused := cfg.OperatorRepoPauseFor(body.Repo); paused {
 		s.auditFromRequest(r, "repo_pause", auditDetail("repo", body.Repo, "result", "noop-already-paused"), "")
 		repoPauseToggleResponse(w, "paused", false, repoPauseStateOf(body.Repo, existing, true), true, "", 0)
 		return
@@ -229,7 +231,17 @@ func (s *Server) handleRepoResume(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditFromRequest(r, "repo_resume", auditDetail("repo", body.Repo), "")
 	floor := s.refreshAndPersistSeq()
-	repoPauseToggleResponse(w, "resumed", changed, RepoPauseState{Repo: body.Repo}, err == nil, repoPausePersistWarning(err), floor)
+	// An archived repo stays paused whatever the operator lifts, so say so
+	// rather than report it running.
+	status, warning := "resumed", repoPausePersistWarning(err)
+	state, stillPaused := cfg.RepoPauseFor(body.Repo)
+	if stillPaused {
+		status = "paused"
+		if warning == "" {
+			warning = body.Repo + " stays paused: " + state.Reason
+		}
+	}
+	repoPauseToggleResponse(w, status, changed, repoPauseStateOf(body.Repo, state, stillPaused), err == nil, warning, floor)
 }
 
 func (s *Server) handleRepoAutoMerge(w http.ResponseWriter, r *http.Request) {

@@ -309,6 +309,7 @@
         case 'reset': { const keep = { sort: f.sort, col: f.col, dir: f.dir, size: f.size }; _stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), keep); break; }
       }
       if (key !== 'page') _stageTrackerFilter.page = 1;
+      if (typeof stageTrackerPageKeep === 'function') stageTrackerPageKeep(null);
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       stageTrackerSaveFilter();
       renderStageTracker();
@@ -324,6 +325,7 @@
       _stageTrackerFilter.yourTurn = true;
       _stageTrackerFilter.yourTurnKind = valid ? which : 'all';
       _stageTrackerFilter.page = 1;
+      if (typeof stageTrackerPageKeep === 'function') stageTrackerPageKeep(null);
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       stageTrackerSaveFilter();
       renderStageTracker();

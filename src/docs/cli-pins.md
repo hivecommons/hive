@@ -28,6 +28,19 @@ codex pins differ. Pinning is deliberate ([#2903](https://github.com/hivecommons
 a floating `@latest` makes builds non-reproducible, and the per-arch digest
 makes a tampered download fail the build instead of running.
 
+`bin/hive.sh`'s host auto-install path (`HIVE_AUTO_INSTALL=true`) carries the
+same discipline for the CLIs it installs on a host
+([#28542](https://github.com/hivecommons/hive/issues/28542)): its
+`COPILOT_VERSION`, `CLAUDE_CODE_VERSION` and `LITELLM_VERSION` equal the image
+ARGs of the same names (`cli-pin-bump.sh` moves copilot and claude together
+with the images, and `bin/test_backend_smoke.sh` section A5 fails on drift),
+`GEMINI_CLI_VERSION` is kept by hand because neither image installs a Gemini
+CLI, and every npm install runs with `--ignore-scripts` — claude-code's
+`install.cjs` is run explicitly afterwards, exactly like Layer 7. The
+auto-install also names `@github/copilot`, the package the images pin; the old
+`@github/copilot-cli` name was removed from npm, so an install of it can never
+succeed.
+
 ## The spektacular pin
 
 Each image installs spektacular exactly once, at one version that serves both
@@ -97,9 +110,11 @@ or when a Dockerfile installs the CLI more than once.
 
 ## Why a bump workflow
 
-Nothing else moves these pins. `.github/dependabot.yml` covers Go modules,
-GitHub Actions, `FROM` tags and the proxy's npm tree, none of which reach an
-`ARG *_VERSION` line. Left alone the pins drift until a user hits a wall,
+Nothing else moves an `ARG *_VERSION` line. Dependabot does watch the npm trees
+in `src/deploy/cline` and `src/deploy/pi`, so one of its PRs can bump the Cline
+or pi version there, but it leaves the matching `ARG` alone and the image
+build's drift check fails until both agree. Left alone the pins drift until a
+user hits a wall,
 which is what [#8417](https://github.com/hivecommons/hive/issues/8417) was:
 Claude Code 2.1.226 refusing `claude-opus-5-5` six weeks after 2.1.280 shipped.
 
@@ -133,7 +148,9 @@ For eligible version changes, the job:
    the first edit so a Dockerfile is never left half-updated.
 2. **Edit.** Both Dockerfiles are rewritten in place (the `ARG` lines only),
    plus `src/pkg/config/dockerfile_contributor_test.go`, which asserts pi's
-   exact `ARG` line.
+   exact `ARG` line, and `bin/hive.sh`, whose copilot and claude pins move
+   with the images (`set_hive_sh_pin`; its gemini and litellm pins stay
+   hand-kept).
 3. **Smoke before the PR exists.** The job builds `src/Dockerfile` for
    linux/amd64 with the new pin and runs `<cli> --version` inside the image
    (for claude also an unauthenticated `claude --help`; for pluk its

@@ -88,6 +88,33 @@ linters:
   exclusions:
     generated: lax
 
+# Formatting gate. Same ratchet as the linters above: enabled only once the
+# tree was clean against it, so the gate starts green. Before this the only
+# gofmt checks in CI covered two generated files (.github/scripts/
+# claude-model-freshness.sh, price-table-refresh.yml), so hand-written Go
+# drifted silently and the documented local check (gofmt -l on changed
+# files) reported pre-existing drift contributors did not cause (#28544).
+formatters:
+  # No "default" key here: unlike linters, formatters have no default set in
+  # the v2 config schema (only enable/settings/exclusions), and golangci-lint
+  # v2.16.0's config verify rejects a "default" entry as invalid.
+  enable:
+    # RATCHET: gofmt enabled after its 17 drifted files were reformatted in
+    # the same PR (#28544). Formatting only, no semantic changes.
+    - gofmt
+  settings:
+    gofmt:
+      # Keep the gate exactly as strict as the documented local check
+      # (plain `gofmt`/`gofmt -l`: CLAUDE.md, CONTRIBUTING.md,
+      # docs/development.md). The formatter's simplify default is true,
+      # which checks `gofmt -s`; that is stricter than the local check, so
+      # a contributor could pass locally and still fail CI — the exact
+      # local-vs-CI mismatch #28544 closes. Four files still carry
+      # unsimplified composite literals (pkg/escalation, pkg/github,
+      # pkg/inbox, pkg/worksource); tightening to -s is a separate
+      # ratchet with its own reformat PR.
+      simplify: false
+
 issues:
   # Report every occurrence. The defaults (50 per linter, 3 per identical
   # issue) hide the true size of a problem, which matters when deciding

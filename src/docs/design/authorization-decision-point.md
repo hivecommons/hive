@@ -92,7 +92,7 @@ table is that order at `122f546`. Reason codes are in
 | 10 | issue shape | `src/crux/proxy/github_proxy_mitm.go:227-240` | `issue_shape` |
 | 11 | canary egress | `src/crux/proxy/github_proxy_mitm.go:242-250` | `canary_egress` |
 | 12 | write counters, then one 403 with `X-Hive-Proxy-Reason` | `src/crux/proxy/github_proxy_mitm.go:252-318` | (the code above) |
-| 13 | per-agent write budget, a 429 | `githubBudgetRefusal` at `src/crux/proxy/agent_github_budget.go:143-170` | not a deny code |
+| 13 | per-agent write budget, a 429 | `githubBudgetRefusal` at `src/crux/proxy/agent_github_budget.go:233` | not a deny code |
 | 14 | credential rewrite, then forward | `src/crux/proxy/github_proxy_mitm.go:347-355` | n/a |
 
 Added after that commit (#26696): the opt-in issue-listing gate,
@@ -110,8 +110,10 @@ The inputs the mode gates read:
   missing, unreadable or unparseable file, or an unidentified agent, is
   `ModeAdvisory`: fail closed on that input. The four modes are
   `src/crux/agentmode/agentmode.go:13-20`.
-- **Capabilities** come from `/tmp/.hive-caps-<agent>`. A missing file means
-  none (`src/crux/proxy/github_proxy.go:30-36`). Today only `converse` exists
+- **Capabilities** come from `/tmp/.hive-caps-<agent>`, the path
+  `agent.CapsFilePath` builds (`src/crux/agent/agent_state_paths.go:25-29`)
+  and `readAgentCaps` reads (`src/crux/proxy/github_proxy_identity.go:153-166`).
+  A missing file means none. Today only `converse` exists
   (`src/crux/agent/capabilities.go:68-70`).
 - **Per-repo autonomy** can swap the mode for one repository
   (`autonomyModeForRepo`, `src/crux/proxy/autonomy_levels.go:23-34`). For
@@ -179,13 +181,13 @@ denies everything.
 | Relay | Authorizer and gates | Where |
 |---|---|---|
 | open PR | forge-resistance and ACMM push gate, repo policy gate, lane allowlist, repo pause, agent scope | `src/pkg/github/pr_request_watcher.go:152`, `:394-427` |
-| push branch | authorizer, lane allowlist, default-branch refusal | `src/pkg/github/push_branch_request_watcher.go:85`, `:342`, `:390` |
+| push branch | authorizer, lane allowlist, default-branch refusal, train-branch refusal | `src/pkg/github/push_branch_request_watcher.go:85`, `:342`, `:390`, `:523` |
 | merge | agent and CanMerge, then pinned SHA, then merge-eligible binding, then lane policy gate | `src/pkg/github/merge_request_watcher.go:84-100`, `src/cmd/hive/merge_eligibility.go:399-432` |
 | issue, review | authorizer and lane allowlist | `src/pkg/github/issue_request_watcher.go:248`, `src/pkg/github/review_request_watcher.go:126` |
 
 A refusal writes the result file, renames the request to `.denied` and logs
 (`src/pkg/github/pr_request_watcher.go:874-881`). A **success** is audited
-through `recordWriteAudit` (`src/pkg/github/write_surface.go:217-222`, for
+through `recordWriteAudit` (`src/pkg/github/write_surface.go:297`, for
 example `src/pkg/github/pr_request_watcher.go:743`). That is the one place an
 allow already has a record, in `audit.jsonl`. Whether every relay audits its
 refusals as well as its successes is **unverified**.
@@ -383,7 +385,7 @@ does for `crux.AuditSink`.
 - **Decision events** leave through a `DecisionSink` interface Hive implements,
   which is the only way a decision crosses the module boundary, so it adds no
   new trust path: it is the same direction as `AuditSink` and
-  `SetWriteRefusedAuditFunc` (`src/cmd/hive/main.go:4283-4286`).
+  `SetWriteRefusedAuditFunc` (`src/cmd/hive/main.go:5133-5136`).
 - The evaluator never receives a credential and never mints. Minting stays with
   the existing `TokenScoper` seam.
 
