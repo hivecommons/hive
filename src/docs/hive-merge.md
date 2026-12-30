@@ -1168,6 +1168,19 @@ For a matching pull request:
   reviewer's `requires_human` or `changes_requested` on the promotion head,
   or an intent refusal, holds it; the swarm's verdict is not advisory here,
   unlike on the trusted-bot lane.
+- **The workflow-file fence** (`auto_merge.contributor_lane.workflow_fence_scope`)
+  holds on this lane too, on every merge path. A promotion that edits a fenced
+  workflow or action file waits for an owner's approval of the head, unless the
+  author is a GitHub App and the hive proves the promotion brings nothing the
+  protected `source` does not already have. Two head shapes are exempt: every
+  commit is on `source` (the `source` tip or an ancestor of it), or the only
+  commit not on `source` is a two-parent merge of a `source` commit into a
+  `target` commit that leaves each fenced file exactly as it is on the `source`
+  side. The single-commit `git commit-tree <source tree> -p <target>` shape
+  above has one parent, so it still matches the promotion rule but is **not**
+  exempt from the fence: a workflow that opens promotions that way and touches
+  workflow files needs an owner's approval of each head. A failed read keeps
+  the fence.
 - **The hive never writes to a promotion branch**, matched or not, and
   whether or not the promotion lane runs: every automerge lane's
   update-branch, current-base, merge-forward and merge-train steps, the hold
