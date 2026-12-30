@@ -24,7 +24,7 @@ without a consumer pulling hive.
 | `.github/workflows/crux-sync.yml` | hive | Retired. `workflow_dispatch` only, kept so the emergency path stays auditable. It carries its own RETIRED banner. Do not re-enable automatic triggers. |
 | `src/scripts/crux-publish.sh` | hive | Destructive against a live crux checkout: step 2 deletes everything except the preserved scaffolding and replaces it with `src/crux`. Not part of any routine. |
 | `src/crux` | hive | Stale in-tree copy. New Crux work goes to `hivecommons/crux`, and hive v7 pins `github.com/hivecommons/crux` at the tip of its `main`, by commit (bumped by the v7 sync). |
-| `ci`, `dco`, `mutation`, `nightly`, `release`, `ai-credit-check` | hivecommons/crux | Live there. The `sync-guard` workflow no longer exists, so Go pull requests are accepted in crux. |
+| `ci`, `dco`, `mutation`, `nightly`, `release`, `ai-credit-check`, `ci-rerun-request` | hivecommons/crux | Live there. The `sync-guard` workflow no longer exists, so Go pull requests are accepted in crux. |
 | `v6-drift` | hivecommons/crux | Reports how far hive's `src/crux` has diverged from crux; its daily report is the place to see the gap. |
 
 ## How the mirror worked (historical)
@@ -39,8 +39,8 @@ without a consumer pulling hive.
 - A plain copy was used instead of `git subtree split`, which walks the whole
   history, and yields commits whose imports do not compile before the rewrite.
 - `.git`, `.github/`, `.goreleaser.yaml`, `Dockerfile`, `Dockerfile.goreleaser`,
-  `.dockerignore`, `LICENSE`, `README.md`, `.gitignore` and `.golangci.yml`
-  were preserved in `hivecommons/crux`; everything else was replaced.
+  `.dockerignore`, `LICENSE`, `README.md`, `.gitignore`, `.golangci.yml` and
+  `runbooks` were preserved in `hivecommons/crux`; everything else was replaced.
 - Publishing was from the `v6` line only ([#21302](https://github.com/hivecommons/hive/issues/21302)).
 - The push used `CRUX_SYNC_TOKEN`, falling back to `TOPUP_PUSH_TOKEN`.
 

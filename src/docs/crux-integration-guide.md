@@ -396,7 +396,7 @@ which still carry `src/crux`.
 
 | Concern | Hive today (`v5`/`v6`) | After the cutover |
 |---|---|---|
-| Where the code lives | `src/crux`, same module as hive; the crux repo was a generated copy until the 2026-12-14 cutover | `hivecommons/crux` at a tag; hive depends on it like any consumer |
+| Where the code lives | `src/crux`, same module as hive; the crux repo was a generated copy until the 2026-12-14 cutover | `hivecommons/crux`, with hive pinning its `main` tip by commit; hive depends on it like any consumer |
 | Running agents | in-process `crux.Runtime` behind `cmd/hive` (`agent_runtime.go`); no `crux serve` between hive and its agents | unchanged for hive's own agents — the work services are for *work*, not for hosting hive's agents |
 | Stage worktrees (S1) | hive's own worktree management and `nousdeps` trust rules, which S1 was ported from | drivers that need a pinned checkout call `POST /v1/checkouts`; hive may keep its own path or adopt S1 for stage worktrees |
 | Untrusted commands (S2) | hive's agent sandbox (`config.SandboxJobConfig`, podman/Job) runs the agent itself | the same backends behind `runs.Service`; a driver asks for a contained run instead of owning a sandbox |
