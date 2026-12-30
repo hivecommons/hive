@@ -158,8 +158,9 @@ affected.
 The same call closes an issue you verified complete, including one filed in a
 different repository from where the fix landed. Close only when the verifying
 PR is merged, the change is confirmed on the target repository's default
-branch (for a **synced copy** such as `hivecommons/crux`, the `.hive-sync` file
-at that branch names the source-of-truth repository and the synced `hive_sha`),
+branch (for a **synced copy**, the `.hive-sync` file at that branch names the
+source-of-truth repository and the synced `hive_sha`; `hivecommons/crux` was
+such a copy until its mirror retired on 2026-12-14 and no longer carries one),
 no open PR still references the issue, and no draft/RFC dependency is pending.
 Post one summary naming the PR and the evidence; never repeat "closing left to
 a maintainer". The close strips stale `has-open-pr`,
