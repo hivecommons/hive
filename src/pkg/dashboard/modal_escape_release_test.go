@@ -71,6 +71,8 @@ function hiveCloseGHUserMenu() {}
 function dismissNPSSurvey() {}
 function acmmCloseDialog() {}
 function closeFeedbackModal() {}
+function closeIPhoneWidgetModal() {}
+function closeLinuxWidgetsDialog() {}
 function closeWelcomeDialog() {}
 function closeConfigDialog() {}
 function closeOverviewChartSettings() {}
@@ -113,6 +115,8 @@ func TestModalEscapeRegistryCoversKnownDashboardOverlays(t *testing.T) {
 		"kb-modal-overlay",
 		"plan-modal-overlay",
 		"feedback-overlay",
+		"iphone-widget-overlay",
+		"linux-widgets-overlay",
 		"acmm-dialog-overlay",
 		"oc-drawer-backdrop",
 		".hive-dialog-overlay",

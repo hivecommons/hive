@@ -1196,8 +1196,8 @@
     // Sources modal (#12000); sizing lives on .nous-lab-dialog.
     function nousLabShell(bodyHtml, footerHtml) {
       let h = '<div class="nous-config-dialog nous-lab-dialog" role="dialog" aria-modal="true" aria-labelledby="nous-lab-title">';
-      h += '<h2 id="nous-lab-title"><span class="nous-lab-title">⚙️ Experiment Lab Configuration</span>';
-      h += '<button type="button" class="hv-btn btn-icon btn-sm" data-action="closeNousConfig" aria-label="Close Experiment Lab configuration">✕</button></h2>';
+      h += '<h2 id="nous-lab-title" class="config-title"><span class="nous-lab-title">⚙️ Experiment Lab Configuration</span>';
+      h += '<button type="button" class="config-close" data-action="closeNousConfig" aria-label="Close Experiment Lab configuration">&times;</button></h2>';
       h += `<div class="nous-config-body modal-scroll">${bodyHtml}</div>`;
       if (footerHtml) h += `<div class="nous-config-footer nous-config-btn-bar">${footerHtml}</div>`;
       h += '</div>';

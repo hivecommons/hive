@@ -166,8 +166,13 @@
       add(document.getElementById('nps-survey-card'), dismissNPSSurvey, 30000);
       add(document.getElementById('hiveChatShortcuts'), function() { document.getElementById('hiveChatShortcuts').classList.remove('open'); }, 20001);
       document.querySelectorAll('.hive-dialog-overlay').forEach(function(el) { add(el, function() { if (typeof el.hiveDialogClose === 'function') el.hiveDialogClose(); else el.remove(); }, 20000); });
+      // The sign-in and key dialogs: Escape presses their own Cancel, which
+      // also stops what they are waiting for.
+      document.querySelectorAll('.cred-dialog-overlay').forEach(function(el) { add(el, function() { const b = el.querySelector('[data-action^="cancel"], [id$="-cancel"], .cancel'); if (b) b.click(); else el.remove(); }, 9999); });
       add(document.getElementById('acmm-dialog-overlay'), acmmCloseDialog, 10000);
       add(document.getElementById('feedback-overlay'), closeFeedbackModal, 10000);
+      add(document.getElementById('iphone-widget-overlay'), closeIPhoneWidgetModal, 10000);
+      add(document.getElementById('linux-widgets-overlay'), closeLinuxWidgetsDialog, 10000);
       add(document.getElementById('welcome-overlay'), closeWelcomeDialog, 10000);
       add(document.getElementById('config-overlay'), closeConfigDialog, 10000);
       add(document.getElementById('overview-chart-settings-overlay'), closeOverviewChartSettings, 10000);
