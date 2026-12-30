@@ -30,11 +30,11 @@ var styleRatchetBaselines = map[string]styleRatchetCounts{
 	// operator page holds eleven more inline styles from v5 markup the top-up
 	// merged (raw colors 133→135, raw padding 206→207).
 	"operator static/index.html": {
-		inlineStyles:   1422,
-		rawColors:      135,
-		rawFontSizes:   588,
-		rawPadding:     207,
-		rawBorderRadii: 174,
+		inlineStyles:   1407,
+		rawColors:      127,
+		rawFontSizes:   576,
+		rawPadding:     206,
+		rawBorderRadii: 173,
 	},
 	"contributor landing": {
 		inlineStyles:   86,

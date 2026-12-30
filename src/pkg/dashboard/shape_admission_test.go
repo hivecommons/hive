@@ -54,19 +54,29 @@ import (
 // builders and the diagnostics collector in feedback.go, so it follows that
 // file's Server-method pattern rather than a subpackage move.
 //
+// baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
+// (#28863, refs #28839): the connection-level clock behind the request log's
+// queue_ms/accept_ms is plumbing for the root middleware chains that read it
+// (observeRequests in request_log.go, withServerTiming and the Start() hooks
+// in server.go), holds no Server state and exports nothing to a handler, so
+// it follows request_log.go's root middleware pattern rather than a
+// subpackage move.
+//
 // baselineServerFields was bumped 314 → 315, baselineServerMethods
-// 3,256 → 3,259 and baselineRootGoFiles 1,038 → 1,039 for the Flow panel's
+// 3,256 → 3,259 and baselineRootGoFiles 1,039 → 1,040 for the Flow panel's
 // upgrade card (#28744, refs #28692): flow_upgrade.go follows the Flow
 // panel's own root-file pattern (flow_balance.go beside it), its three
 // Server methods — flowUpgradeSnapshot, flowFixesBehind and
 // fetchFlowFixesBehind — read the upgrade marker, the landed outcome, the
 // heartbeat policy and the commit-compare cache through Server state the way
 // flowControl reads the merged ledger, and its one flowUpgradeCache field
-// spaces those reads to once a minute.
+// spaces those reads to once a minute. The counts are measured on the tree
+// after merging v6 (which carried conn_timing.go's root-file bump) into this
+// branch: both bumps land together here.
 const (
 	baselineServerFields  = 315
 	baselineServerMethods = 3259
-	baselineRootGoFiles   = 1039
+	baselineRootGoFiles   = 1040
 )
 
 // packageShape is what the walker measures for one package directory.
