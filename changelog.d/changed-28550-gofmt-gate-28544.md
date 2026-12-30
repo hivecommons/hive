@@ -1,1 +1,0 @@
-- chore: enforce gofmt in CI and reformat the 18 drifted files (#28550)
