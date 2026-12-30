@@ -18,6 +18,9 @@ func TestDirectionCarrier(t *testing.T) {
 		{Input{Labels: []string{"author/hive"}}, true},
 		{Input{Labels: []string{"author/clanker"}}, true},
 		{Input{Labels: []string{"author/human"}}, false},
+		{Input{VerifiedRelayAuthor: true}, true},
+		{Input{VerifiedRelayAuthor: true, Labels: []string{"author/human"}}, false},
+		{Input{VerifiedRelayAuthor: true, AdoptedByHive: true}, true},
 	} {
 		if got := DirectionCarrier(tc.in, authorkind.Names{}); got != tc.want {
 			t.Errorf("DirectionCarrier(%+v) = %v, want %v", tc.in, got, tc.want)
