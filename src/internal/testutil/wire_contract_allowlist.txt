@@ -6,8 +6,9 @@
 # wire_contract_ratchet_test.go started from. The list only tightens: convert
 # an entry to a shared constant (or mirror both sides) and remove it here in
 # the same PR; a new hand-copied contract fails the gate and must be shared,
-# mirrored, or justified in review here. Entries are sorted; the comment
-# above an entry names where it is declared and what it would take to pin it.
+# mirrored, or justified in review here. Entries are grouped by contract,
+# alphabetically within each group; the comment above an entry names where
+# it is declared and what it would take to pin it.
 
 # Backup multipart headers between the admin MCP's backup upload and the
 # dashboard's backup download (cmd/hive-admin-mcp, pkg/dashboard).
