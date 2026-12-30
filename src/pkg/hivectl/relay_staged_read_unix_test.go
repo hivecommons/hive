@@ -4,6 +4,7 @@ package hivectl
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -84,6 +85,38 @@ func TestReadStagedFile_OversizeRejected(t *testing.T) {
 	}
 	if _, err := readStagedFile(path, 99); err == nil || !strings.Contains(err.Error(), "cap") {
 		t.Fatalf("oversize file must be rejected, got %v", err)
+	}
+}
+
+// #28142: the auto-update watcher reads the status and control files while the
+// container can replace them, and the launch waits for a pass in flight, so a
+// FIFO at either name must not block the pass or lead to a restart.
+func TestRelayImageUpdateOnceDoesNotBlockOnAPlantedFIFO(t *testing.T) {
+	for _, name := range []string{"relay-status.json", relayControlFileName} {
+		t.Run(name, func(t *testing.T) {
+			h := newRelayImageUpdateTest(t)
+			h.status(4242, imageUpdateTestRun, true)
+			path := filepath.Join(h.store.dir, name)
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if err := syscall.Mkfifo(path, 0o600); err != nil {
+				t.Skipf("cannot create FIFO: %v", err)
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				h.updater.once(context.Background())
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("the watcher's pass blocked on a FIFO at %s", name)
+			}
+			if h.plan.imageUpdateRestart.Load() || h.wasStopped() {
+				t.Error("the watcher restarted the relay over a planted FIFO")
+			}
+		})
 	}
 }
 

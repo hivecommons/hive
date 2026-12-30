@@ -121,6 +121,13 @@ type roleTurnRecord struct {
 	LastAskedAt time.Time `json:"last_asked_at,omitzero"`
 	LastAskedBy string    `json:"last_asked_by,omitempty"`
 	LastRefusal string    `json:"last_refusal,omitempty"`
+	// KickedAt is a manual kick of the agent that no turn has answered yet
+	// (role_kick.go). KickUsedByRelay is true once a relay of the role was
+	// handed an ordinary task because of it: that task is not the role's
+	// own turn, so the kick stays pending for a scheduled run or a lane
+	// worker, but it opens the relay's gate only once.
+	KickedAt        time.Time `json:"kicked_at,omitzero"`
+	KickUsedByRelay bool      `json:"kick_used_by_relay,omitempty"`
 }
 
 // roleTurnStore is the durable per-role turn record. It is small (one record
@@ -250,6 +257,19 @@ func (st *roleTurnStore) start(role, transport, by string, now time.Time) roleTu
 		StartedAt: now, Status: roleTurnStatusRunning,
 		LastAskedAt: prev.LastAskedAt, LastAskedBy: prev.LastAskedBy, LastRefusal: prev.LastRefusal,
 	}
+	if !prev.KickedAt.IsZero() {
+		switch {
+		case now.Before(prev.KickedAt):
+			// A turn that was already beginning when the kick arrived (its
+			// ask was allowed before the kick was noted, and producer-allowed
+			// records it with the ask's own clock) does not answer the kick:
+			// the kick stays pending for the Clanker turn the operator asked
+			// for (role_kick.go).
+			rec.KickedAt, rec.KickUsedByRelay = prev.KickedAt, prev.KickUsedByRelay
+		case transport == roleTurnTransportRelay:
+			rec.KickedAt, rec.KickUsedByRelay = prev.KickedAt, true
+		}
+	}
 	st.records[role] = rec
 	st.persistLocked()
 	return rec
@@ -276,11 +296,17 @@ func (st *roleTurnStore) reportStarted(role, turnID, transport, by string, now t
 	if turnID == "" {
 		turnID = newRoleTurnID(role, now)
 	}
-	rec = roleTurnRecord{
+	fresh := roleTurnRecord{
 		Role: role, TurnID: turnID, Transport: transport, By: by,
 		StartedAt: now, Status: roleTurnStatusRunning, Reported: true,
 		LastAskedAt: rec.LastAskedAt, LastAskedBy: rec.LastAskedBy, LastRefusal: rec.LastRefusal,
 	}
+	if !rec.KickedAt.IsZero() && now.Before(rec.KickedAt) {
+		// A turn the worker says began before the kick was noted does not
+		// answer it, exactly as in start: the kick stays pending.
+		fresh.KickedAt, fresh.KickUsedByRelay = rec.KickedAt, rec.KickUsedByRelay
+	}
+	rec = fresh
 	st.records[role] = rec
 	st.persistLocked()
 	return rec
@@ -419,6 +445,9 @@ type roleCadenceInfo struct {
 	// NextAllowedAt is when the next turn is due (RFC3339). Empty when a
 	// turn is due now, and when the role is paused (no time is known).
 	NextAllowedAt string `json:"next_allowed_at,omitempty"`
+	// KickedAt is the manual kick that made the turn due (RFC3339), when one
+	// did.
+	KickedAt string `json:"kicked_at,omitempty"`
 	// LastTurn is the role's most recent turn for this hive, if any.
 	LastTurn *roleTurnView `json:"last_turn,omitempty"`
 	// LastAskedAt is when the role last asked whether it may run.
@@ -451,7 +480,14 @@ func roleCadenceDecision(cfg *config.Config, role, mode string, last roleTurnRec
 // (precedence 1) already decided by the caller. The cadence lane holds a
 // non-producer role to its cadence whatever the class list says
 // (cadenceLaneRoleCadence); every other caller uses roleCadenceDecision.
+//
+// A pending manual kick makes a role the cadence holds due (allowKicked).
 func roleCadenceDecisionEnforced(cfg *config.Config, role, mode string, last roleTurnRecord, now time.Time, enforced bool) roleCadenceInfo {
+	return roleCadenceOfGovernor(cfg, role, mode, last, now, enforced).allowKicked(last, now)
+}
+
+// roleCadenceOfGovernor is the governor's decision before any manual kick.
+func roleCadenceOfGovernor(cfg *config.Config, role, mode string, last roleTurnRecord, now time.Time, enforced bool) roleCadenceInfo {
 	role = normalizeAgentRole(role)
 	if mode = strings.ToLower(strings.TrimSpace(mode)); mode == "" {
 		mode = config.IdleModeKey
@@ -585,7 +621,11 @@ func (h *ContributeWSHub) roleCadenceHoldsConnection(c *ContributorConnection, n
 	if role == "" {
 		return roleCadenceInfo{}, false
 	}
-	info := s.roleCadenceFor(role, now)
+	last, _ := s.roleTurns().get(role)
+	if last.KickUsedByRelay {
+		last.KickedAt = time.Time{}
+	}
+	info := roleCadenceDecision(s.laneConfig(), role, s.roleCadenceMode(), last, now)
 	return info, info.Enforced && !info.Due
 }
 

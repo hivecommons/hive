@@ -296,7 +296,7 @@ func TestStageTrackerAskingRowsShareOneGrammar(t *testing.T) {
 }
 
 // simpleGrammarFaults are the rules that must stay at zero.
-var simpleGrammarFaults = []string{conflictRuleAskOutsideStage, conflictRuleApproveUnmergeable, conflictRuleEndpointRefuses, conflictRuleChevronVocabulary, conflictRuleAskOffGrammar}
+var simpleGrammarFaults = []string{conflictRuleAskOutsideStage, conflictRuleApproveUnmergeable, conflictRuleEndpointRefuses, conflictRuleChevronVocabulary, conflictRuleAskOffGrammar, conflictRuleAskWithoutDelegate}
 
 // The rules name what a row says outside the grammar. A pull request asks at
 // "Review · passed", "Review · fix pushed" and "PR in progress · stuck: needs

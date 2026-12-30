@@ -316,8 +316,13 @@ func (r *forgeRequestRelay) stamp() string { return r.now().UTC().Format(time.RF
 
 func writeRelayResult(reqPath string, resp any) {
 	out := strings.TrimSuffix(reqPath, ".json") + ".result.json"
-	if b, err := json.MarshalIndent(resp, "", "  "); err == nil {
-		_ = github.WriteRequestResult(out, b)
+	b, err := json.MarshalIndent(resp, "", "  ")
+	if err != nil {
+		slog.Warn("relay: could not marshal result", "request", reqPath, "error", err.Error())
+		return
+	}
+	if err := github.WriteRequestResult(out, b); err != nil {
+		slog.Warn("relay: could not write result file; the requester will not see an answer", "request", reqPath, "result", out, "error", err.Error())
 	}
 }
 

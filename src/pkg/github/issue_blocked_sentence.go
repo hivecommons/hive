@@ -103,6 +103,23 @@ func BlockedSentence(repo string, w BlockedWait, now time.Time) string {
 	return lead + event + "."
 }
 
+// BlockedEventDate is the date a wait names and that is still to come: the one
+// in its own words, else the one the hive looks again on. The words come back
+// without that note.
+func BlockedEventDate(event string, now time.Time) (words string, date time.Time, ok bool) {
+	event = PlainOneLine(event, 0)
+	words = blockedRecheckRE.ReplaceAllString(event, "")
+	for _, text := range []string{words, event} {
+		if at, err := time.Parse(time.DateOnly, blockedISODateRE.FindString(text)); err == nil && at.After(now) {
+			return words, at, true
+		}
+	}
+	return words, time.Time{}, false
+}
+
+// BlockedDate writes such a date the way the row's other sentences do.
+func BlockedDate(at time.Time) string { return at.UTC().Format(blockedSentenceDate) }
+
 // blockedRefsSentence names the issues and pull requests, in order when each
 // waits on the one before it.
 func blockedRefsSentence(repo string, w BlockedWait) string {

@@ -765,6 +765,16 @@ type Record struct {
 	// changes a workflow file, which a lent key cannot push
 	// (SetLentPushWorkflows, hivecommons/hive#28151). omitzero, as above.
 	LentPushWorkflows LentPushWorkflows `json:"lent_push_workflows,omitzero"`
+	// WorkerTakeover counts the takeovers of a head its workers gave up on
+	// (NoteWorkerTakeover, hivecommons/hive#28269). omitzero, as above.
+	WorkerTakeover WorkerTakeover `json:"worker_takeover,omitzero"`
+	// FixAttempts are the workers' turns on this pull request, over every head
+	// it had, newest last (EditFixAttempts, hivecommons/hive#28269).
+	FixAttempts []FixAttempt `json:"fix_attempts,omitempty"`
+	// RedDropped counts the red pushes cut from FixAttempts by FixAttemptsMax
+	// since the last fixed one, so the run of red commits is not capped with
+	// the list (hivecommons/hive#28269).
+	RedDropped int `json:"red_dropped,omitempty"`
 	// AuthorDirection is the hub's budget for handing a recorded author
 	// direction to the author's relay while the PR is parked at
 	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is
@@ -3692,11 +3702,16 @@ func (s *Store) NoteDirection(key string, at time.Time, answered bool) bool {
 	return !next.StandingDirectionAt().Equal(before)
 }
 
-// Forget drops key (closed/merged item), lift record included.
+// Forget drops key (closed/merged item), lift record included. The item
+// leaving the pipeline is a move like any other, so it is noted before the
+// record that holds it is gone (hivecommons/hive#28364).
 func (s *Store) Forget(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.items[key]; ok {
+	if r, ok := s.items[key]; ok {
+		if r.Stage != None {
+			s.noteMoveLocked(Move{Key: key, From: r.Stage, At: s.now(), Reason: r.Reason})
+		}
 		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 		s.dirty = true

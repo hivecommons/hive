@@ -356,7 +356,7 @@ func TestStageTrackerTakeoverOffersAdoptNowAndReroute(t *testing.T) {
 	// Grace elapsed under never: the popover asks a person (Adopt now /
 	// Release to queue / Reroute lead; Hold closes).
 	d := it.DecisionNeeded
-	if d == nil || len(d.Options) != 4 || d.Options[0].Action != decisionActionAdoptNow || !d.Options[0].Enabled || d.Options[1].Action != decisionActionReleaseQueue || !d.Options[1].Enabled || d.Options[2].Action != decisionActionReroute || !d.Options[2].Enabled {
+	if d == nil || len(d.Options) != 5 || !stageTrackerOffersDelegate(d) || d.Options[0].Action != decisionActionAdoptNow || !d.Options[0].Enabled || d.Options[1].Action != decisionActionReleaseQueue || !d.Options[1].Enabled || d.Options[2].Action != decisionActionReroute || !d.Options[2].Enabled {
 		t.Fatalf("decision_needed = %+v", d)
 	}
 	if !strings.Contains(d.Question, "@hanthor has been offline for 26h") || !strings.Contains(d.Question, "reroute") {

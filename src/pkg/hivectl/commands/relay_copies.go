@@ -20,8 +20,8 @@ const relayRetireWait = 15 * time.Second
 // runRelayStartCount brings the saved relay or hive `name` to exactly `count`
 // running copies (`relay start --count`). Each copy is started, supervised and
 // stopped on its own, so a copy that dies does not affect the others.
-func (e *commandEnv) runRelayStartCount(cmd *cobra.Command, name, quotaReserve, memory, quotaGuard string, count int, wait time.Duration, ignoreMemory bool) error {
-	display, hive, _, err := e.relayTarget(cmd, name)
+func (e *commandEnv) runRelayStartCount(cmd *cobra.Command, name, quotaReserve, memory, quotaGuard string, autoUpdate *bool, count int, wait time.Duration, ignoreMemory bool) error {
+	display, hive, _, set, err := e.relayTarget(cmd, name)
 	if err != nil {
 		return err
 	}
@@ -29,12 +29,15 @@ func (e *commandEnv) runRelayStartCount(cmd *cobra.Command, name, quotaReserve, 
 	if err != nil {
 		return err
 	}
-	set, err := loadProfiles(cmd, deps, false)
-	if err != nil {
-		return err
-	}
 	if err := set.CheckRelayCopies(display, count); err != nil {
 		return &usageError{message: err.Error()}
+	}
+	// The saved auto-update choice (#28142) is written once, on the saved
+	// relay every copy derives from, before any copy starts.
+	if autoUpdate != nil {
+		if err := e.saveRelayAutoUpdate(cmd, display, set, *autoUpdate); err != nil {
+			return err
+		}
 	}
 	ctx := cmd.Context()
 	if ctx == nil {
