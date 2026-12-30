@@ -49,12 +49,10 @@ const (
 
 	// Bundle answer headers the marketplace sets (skinmarket.go): digest,
 	// release channel and tier travel beside the document so an installing
-	// agent can record them without a second round-trip.
-	skinMCPDigestHeader  = "X-Hive-Skin-Digest"
-	skinMCPChannelHeader = "X-Hive-Skin-Channel"
-	skinMCPTierHeader    = "X-Hive-Skin-Tier"
-	skinMCPMaxRefLen     = 128
-	skinMCPMaxQueryLen   = 128
+	// agent can record them without a second round-trip — the shared
+	// pkg/spoke constants, the same ones the marketplace route sets.
+	skinMCPMaxRefLen   = 128
+	skinMCPMaxQueryLen = 128
 )
 
 // The catalogue sort modes, and the owner/slug/version key rules, are the
@@ -415,10 +413,10 @@ func (s *HubServer) skinMCPBundle(r *http.Request, path string) (any, error) {
 	}
 	return map[string]any{
 		"document":          document,
-		"digest":            rec.Header().Get(skinMCPDigestHeader),
+		"digest":            rec.Header().Get(spoke.SkinDigestHeader),
 		"signature":         rec.Header().Get(spoke.SkinSigHeader),
-		"channel":           rec.Header().Get(skinMCPChannelHeader),
-		"tier":              rec.Header().Get(skinMCPTierHeader),
+		"channel":           rec.Header().Get(spoke.SkinChannelHeader),
+		"tier":              rec.Header().Get(spoke.SkinTierHeader),
 		"untrusted_content": true,
 	}, nil
 }

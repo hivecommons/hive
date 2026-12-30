@@ -59,8 +59,24 @@
     let _hamViewPinFollowing = false;
     let _hamViewPinLookQueued = false;
     let _hamViewPinObserver = null;
-    // The pin whose rows all left the list at once (boxed list only).
+    // The pin whose rows, most of them, left the list at once (boxed list
+    // only), and how long it is waited for: a hive that is starting, or one
+    // poll that read half, draws a short list and then the whole one again.
     let _hamViewPinLost = null;
+    const HAM_VIEW_PIN_LOST_MS = 120000;
+    function hamViewPinLose(pin) {
+      // The first one lost is the reader's place; what is on screen since then
+      // is only where the short list left them.
+      if (!_hamViewPinLost) _hamViewPinLost = Object.assign({}, pin, { at: typeof performance !== 'undefined' ? performance.now() : Date.now() });
+    }
+    // True when fewer than half of the rows the pin saw on screen are drawn.
+    // There is no place to hold then: following the one or two that are left
+    // threw a reader in the middle of the list to its top, for good.
+    function hamViewPinScattered(panel, pin) {
+      if (pin.cands[0].held) return false;
+      const shown = pin.cands.filter(c => c.shown);
+      return shown.filter(c => hamViewPinRowTop(panel, c.key) != null).length * 2 < shown.length;
+    }
 
     // Pure: the anchor candidates, best first. rows is the panel's keyed
     // rows in document order as { key, top, bottom, leaving }; a row is
@@ -90,7 +106,7 @@
       for (const r of order) {
         if (seen[r.key]) continue;
         seen[r.key] = true;
-        out.push({ key: r.key, top: r.top, held: r.key === heldKey });
+        out.push({ key: r.key, top: r.top, held: r.key === heldKey, shown: r.bottom > viewTop && r.top < viewBottom });
       }
       return out;
     }
@@ -174,7 +190,8 @@
         const shown = stayed.filter(a => a.c.top - off >= lo && a.c.top - off < hi);
         const still = shown.filter(a => Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX);
         const held = shown.filter(a => Math.abs(shift(a) - shift(hit)) <= HAM_VIEW_PIN_TOGETHER_PX);
-        if (still.length >= held.length) hit = still[0];
+        // None of them was on screen: there is no row to take over.
+        if (still.length && still.length >= held.length) hit = still[0];
         // Fewer than half of the rows that were on screen moved together: the
         // update dealt the list anew, and there is no place to keep. Following
         // the few scrolled a reader at the end of the list back up (measured:
@@ -200,10 +217,10 @@
       const panel = hamViewPinPanel();
       return panel && typeof sectionScrollerOf === 'function' ? sectionScrollerOf(panel) : null;
     }
-    // The viewport y that row positions are measured from.
+    // The viewport y that row positions are measured from (sectionOrigin).
     function hamViewPinOrigin() {
       const s = hamViewPinScroller();
-      return s ? s.getBoundingClientRect().top : 0;
+      return !s ? 0 : typeof sectionOrigin === 'function' ? sectionOrigin(s) : s.getBoundingClientRect().top;
     }
     function hamViewPinScrollPos() {
       const s = hamViewPinScroller();
@@ -241,7 +258,8 @@
       const edge = bar && bar.getClientRects().length ? bar.getBoundingClientRect().top : r.bottom;
       top = Math.max(top, r.top);
       bottom = Math.min(bottom, edge);
-      return { top: top - r.top, bottom: bottom - r.top };
+      const from = hamViewPinOrigin();
+      return { top: top - from, bottom: bottom - from };
     }
     // The bottom edge of whatever is stuck over the top of the list: the
     // navbar, the monitor's sticky bar, the column header.
@@ -279,8 +297,8 @@
     function hamViewPinPreferKey(panel) {
       const menu = hamViewPinMenuKey();
       if (menu) return menu;
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (_hamViewPinTouched.key && now - _hamViewPinTouched.at < HAM_VIEW_PIN_TOUCHED_MS) return _hamViewPinTouched.key;
+      const pressed = hamViewPinPressed();
+      if (pressed) return pressed;
       const hovered = panel.querySelector('.ham-row[data-ham-key]:hover');
       return hovered ? hovered.getAttribute('data-ham-key') : '';
     }
@@ -350,10 +368,52 @@
       // In its own box, a list with no rows at all (the skeleton of a
       // re-read, a hive that is starting) keeps the pin it had: when the rows
       // are drawn again they go back where they were, instead of the list
-      // being left at the top of its box.
-      if (!cands.length && !nodes.length && _hamViewPin && hamViewPinScroller()) return _hamViewPin;
-      _hamViewPin = cands.length ? { cands, scrollY: hamViewPinScrollPos(), boxed: !!hamViewPinScroller() } : null;
+      // being left at the top of its box. The same while the last rows are
+      // still collapsing out of it.
+      if (!cands.length && rows.every(r => r.leaving) && _hamViewPin && hamViewPinScroller()) return _hamViewPin;
+      _hamViewPin = cands.length ? { cands, scrollY: hamViewPinScrollPos(), boxed: !!hamViewPinScroller(), atTop: hamViewPinAtTop(), fromEnd: hamViewPinFromEnd(rows, viewBottom) } : null;
       return _hamViewPin;
+    }
+    // The reader at the top of the monitor's box stays there: what arrives
+    // first in the list, or a notice above it, is what they are there to see.
+    function hamViewPinAtTop() {
+      const s = hamViewPinScroller();
+      return !!s && s.scrollTop <= 0 && !hamViewPinMenuKey() && !hamViewPinPressed();
+    }
+    // Put the monitor's box back at its top. Returns the pixels scrolled.
+    function hamViewPinHoldTop() {
+      const s = hamViewPinScroller(), was = s.scrollTop;
+      if (was > 0) { s.scrollTop = 0; _hamViewPinSelfScrollAt = typeof performance !== 'undefined' ? performance.now() : Date.now(); }
+      hamViewPinCapture();
+      return -was;
+    }
+    // How far the monitor's box is from its end while the reader is at the end
+    // of the list (its last row shows whole), else null. They are held at the
+    // end, not on a row: a page of the list is always filled up, so a row that
+    // leaves above brings another one in below, and holding the rows on screen
+    // left the end, with its pager, further below them on every refresh
+    // (measured: 628px after ten rows left). A row the reader has just pressed,
+    // or whose menu is open, is held instead: what opens under it must not
+    // push it away.
+    function hamViewPinFromEnd(rows, viewBottom) {
+      const s = hamViewPinScroller();
+      if (!s || !(s.scrollTop > 0) || hamViewPinMenuKey() || hamViewPinPressed()) return null;
+      const last = rows.filter(r => !r.leaving && r.bottom > r.top).pop();
+      return last && last.bottom <= viewBottom + 1 ? Math.max(0, s.scrollHeight - s.clientHeight - s.scrollTop) : null;
+    }
+    // Put the end of the list back where it was. Returns the pixels scrolled.
+    function hamViewPinHoldEnd(pin) {
+      const s = hamViewPinScroller();
+      const moved = hamViewPinScrollBy(s.scrollHeight - s.clientHeight - pin.fromEnd - s.scrollTop);
+      if (moved) _hamViewPinSelfScrollAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const next = hamViewPinCapture();
+      // The last row can still be growing in: the end is held until it is.
+      if (next) next.fromEnd = pin.fromEnd;
+      return moved;
+    }
+    function hamViewPinPressed() {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      return _hamViewPinTouched.key && now - _hamViewPinTouched.at < HAM_VIEW_PIN_TOUCHED_MS ? _hamViewPinTouched.key : '';
     }
     // True while a tracker row is the viewer's anchor: the section anchors
     // (captureScrollAnchor, the scroll stabilizer) stand down for it.
@@ -468,15 +528,12 @@
     // In the monitor's own box only the box is scrolled, never the page.
     // light (the per-frame follow) skips the re-measure when nothing moved.
     function hamViewPinApply(light) {
-      if (_hamViewPinTop && hamViewPinScroller() && !hamViewPinMenuKey()) {
-        const s = hamViewPinScroller(), was = s.scrollTop;
-        if (was > 0) s.scrollTop = 0;
-        hamViewPinCapture();
-        return -was;
-      }
+      if (_hamViewPinTop && hamViewPinScroller() && !hamViewPinMenuKey()) return hamViewPinHoldTop();
       if (_hamViewPinLost && hamViewPinScroller() && !hamViewPinHeld()) {
         const lostPanel = hamViewPinPanel();
-        const back = lostPanel ? hamViewPinDelta(_hamViewPinLost.cands, key => hamViewPinRowTop(lostPanel, key), 0, null) : null;
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (now - _hamViewPinLost.at > HAM_VIEW_PIN_LOST_MS) _hamViewPinLost = null;
+        const back = lostPanel && _hamViewPinLost && !hamViewPinScattered(lostPanel, _hamViewPinLost) ? hamViewPinDelta(_hamViewPinLost.cands, key => hamViewPinRowTop(lostPanel, key), 0, null) : null;
         if (back) {
           _hamViewPinLost = null;
           const went = Math.abs(back.delta) >= HAM_VIEW_PIN_MIN_DELTA_PX ? hamViewPinScrollBy(back.delta) : 0;
@@ -500,11 +557,25 @@
       const byNobody = boxed && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling()
         && !(hamViewPinScrollPos() > pin.scrollY && typeof sectionScrollUnseen === 'function' && sectionScrollUnseen(hamViewPinScroller(), pin.scrollY));
       const readerScrolled = byNobody ? 0 : hamViewPinScrollPos() - pin.scrollY;
+      if (boxed && pin.atTop) {
+        if (!(readerScrolled > 0)) return hamViewPinHoldTop();
+        hamViewPinCapture();
+        return 0;
+      }
+      if (boxed && pin.fromEnd != null) {
+        // Up from the end is the reader leaving it, unless the list got
+        // shorter and the box is at its new end: that is the browser.
+        const s = hamViewPinScroller();
+        if (!(readerScrolled < -1) || s.scrollTop >= s.scrollHeight - s.clientHeight - 1) return hamViewPinHoldEnd(pin);
+        hamViewPinCapture();
+        return 0;
+      }
+      if (boxed && !readerScrolled && hamViewPinScattered(panel, pin)) { hamViewPinLose(pin); hamViewPinCapture(); return 0; }
       const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), readerScrolled, hamViewPinView());
       // In its own box, rows that all left at once (a list that came back
       // short for one poll) are remembered: if they are drawn again before the
       // reader scrolls, the list goes back to them.
-      if (!hit) { if (pin.boxed) _hamViewPinLost = pin; hamViewPinCapture(); return 0; }
+      if (!hit) { if (pin.boxed) hamViewPinLose(pin); hamViewPinCapture(); return 0; }
       let moved = 0;
       if (light && Math.abs(hit.delta) < HAM_VIEW_PIN_MIN_DELTA_PX) return 0;
       if (Math.abs(hit.delta) >= HAM_VIEW_PIN_MIN_DELTA_PX) {
@@ -534,8 +605,9 @@
     function hamViewPinKick() {
       // No tracker row on screen: nothing to hold. The dashboard changes
       // somewhere on most frames, so only look again once per frame for the
-      // list having come into view.
-      if (!_hamViewPin) {
+      // list having come into view. A place that was lost is not nothing:
+      // the rows can be back in this very change.
+      if (!_hamViewPin && !_hamViewPinLost) {
         if (_hamViewPinLookQueued || typeof requestAnimationFrame !== 'function') return;
         _hamViewPinLookQueued = true;
         requestAnimationFrame(function() { _hamViewPinLookQueued = false; if (!_hamViewPin) hamViewPinCapture(); });
@@ -597,6 +669,13 @@
       document.addEventListener('focusin', function(e) { hamViewPinTurn(!!(e.target && e.target.closest && e.target.closest('#activity-monitor-panel .ham-row'))); }, true);
       document.addEventListener('pointerdown', function(e) {
         const row = e.target && e.target.closest ? e.target.closest('#activity-monitor-panel .ham-row[data-ham-key]') : null;
+        if (!row) return;
+        _hamViewPinTouched = { key: row.getAttribute('data-ham-key'), at: performance.now() };
+        hamViewPinTurn(true);
+      }, { capture: true, passive: true });
+      // Pressed from the keyboard, or by an assistive tool: no pointer comes first.
+      document.addEventListener('click', function(e) {
+        const row = e.isTrusted !== false && e.target && e.target.closest ? e.target.closest('#activity-monitor-panel .ham-row[data-ham-key]') : null;
         if (!row) return;
         _hamViewPinTouched = { key: row.getAttribute('data-ham-key'), at: performance.now() };
         hamViewPinTurn(true);

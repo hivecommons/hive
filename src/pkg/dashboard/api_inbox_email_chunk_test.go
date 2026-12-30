@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/inbox"
 	"github.com/hivecommons/hive/pkg/mailin/wire"
 )
@@ -29,9 +30,9 @@ func newChunkDeliveryID() string {
 func chunkPost(s *Server, delivery, bodyType string, piece []byte, key string) *httptest.ResponseRecorder {
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	req := httptest.NewRequest(http.MethodPost, inboxEmailChunkPath, bytes.NewReader(piece))
-	req.Header.Set(webhookRelayTimestampHeader, ts)
-	req.Header.Set(webhookRelaySignatureHeader, signWebhookRelayForTest(key, ts, delivery, piece))
-	req.Header.Set(webhookRelayDeliveryHeader, delivery)
+	req.Header.Set(github.WebhookRelayTimestampHeader, ts)
+	req.Header.Set(github.WebhookRelaySignatureHeader, signWebhookRelayForTest(key, ts, delivery, piece))
+	req.Header.Set(github.WebhookRelayDeliveryHeader, delivery)
 	req.Header.Set(wire.HeaderBodyType, bodyType)
 	rec := httptest.NewRecorder()
 	s.mux.ServeHTTP(rec, req)

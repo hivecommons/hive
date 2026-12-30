@@ -9,6 +9,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/dashboard/skin"
 	"github.com/hivecommons/hive/pkg/dashboard/theme"
+	skinsig "github.com/hivecommons/hive/pkg/spoke"
 )
 
 // Widget feel metrics (RFC #22969 §2 corners mapping, middle step of each
@@ -52,7 +53,7 @@ const widgetSkinDevice = "desktop"
 // without re-reading the palette endpoint. A header (not a body field) keeps
 // the per-panel wire shapes unchanged and cannot collide with a panel's own
 // keys.
-const skinDigestHeader = "X-Hive-Skin-Digest"
+const skinDigestHeader = skinsig.SkinDigestHeader
 
 // widgetPanels lists the panels the widget renders, in display order: the
 // governor readouts (mode gauge, MTTR, budget), the agent cards and the repo

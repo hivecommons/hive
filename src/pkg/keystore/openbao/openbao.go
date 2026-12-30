@@ -36,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/internal/wirecontract"
 	"github.com/hivecommons/hive/pkg/keystore"
 )
 
@@ -87,8 +88,10 @@ const (
 	renewFraction = 2.0 / 3.0
 	// maxResponseBytes bounds a response body read.
 	maxResponseBytes = 1 << 20
-	// hiveIDFile is read for the default key name when HIVE_ID is unset.
-	hiveIDFile = "/data/hive-id"
+	// hiveIDFile is read for the default key name when HIVE_ID is unset: the
+	// shared wire contract constant (internal/wirecontract), the same file
+	// the hive process and the dashboard's rename handler write.
+	hiveIDFile = wirecontract.HiveIDFile
 )
 
 // minRenewInterval keeps a very short lease from turning into a busy loop. A

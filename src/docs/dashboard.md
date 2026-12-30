@@ -272,6 +272,13 @@ Heights stay between 160px and 6000px. They are browser-local, stored per sectio
 
 There is one box and one bar per section. The section itself is the scroll box (`#<section id>`, for example `#activity-monitor-section`), so a menu or popover that must not be clipped by it is attached to the page body and positioned from the viewport. The box is the only scroll box in its section: the lists inside it — the Projects inbox list and the pill columns in its cards, the Review queue panel and the pipeline columns, the Advisory journeys list — grow to what they hold and scroll with the section, never in a fixed-height box of their own. A wheel or finger that reaches the end of a box carries on into the page, in both directions, so a section never traps the scroll at its edge.
 
+A background refresh never moves you inside a box ([#28434](https://github.com/hivecommons/hive/issues/28434)).
+At the top you stay at the top, and what is new appears there.
+At the end of the activity monitor's list, on any page, you stay at its end: the rows above change, the last row and the pager stay on screen.
+Anywhere else the first row or card on screen stays where it is, and the box is scrolled by exactly what changed above it, a notice over the box included.
+If the hive answers with a short or empty list, as it can while it starts, your page and place come back with the rows for up to two minutes, unless you scroll first.
+Only your own click, key or scroll moves the list.
+
 **Audit log** also keeps its own resizable table inside its section, with its own saved height, see [Audit Log](#audit-log).
 
 ## One section at a time

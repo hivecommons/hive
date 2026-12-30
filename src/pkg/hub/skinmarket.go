@@ -606,11 +606,11 @@ func (s *HubServer) handleSkinMarketplaceBundle(w http.ResponseWriter, r *http.R
 	if entry.Signature != "" {
 		w.Header().Set(spoke.SkinSigHeader, entry.Signature)
 	}
-	w.Header().Set("X-Hive-Skin-Digest", entry.Digest)
+	w.Header().Set(spoke.SkinDigestHeader, entry.Digest)
 	// Channel and tier travel as headers so an installing spoke can record
 	// them without a second catalogue round-trip.
-	w.Header().Set("X-Hive-Skin-Channel", skinMostStableChannel(entry.Channels))
-	w.Header().Set("X-Hive-Skin-Tier", entry.Tier)
+	w.Header().Set(spoke.SkinChannelHeader, skinMostStableChannel(entry.Channels))
+	w.Header().Set(spoke.SkinTierHeader, entry.Tier)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	_, _ = w.Write(raw)

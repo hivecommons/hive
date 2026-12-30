@@ -1,12 +1,8 @@
 package dashboard
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -17,8 +13,9 @@ import (
 //
 // A hosted spoke never holds the GitHub App webhook secret, so the hub signs
 // each delivery it relays with this hive's own relay key (delivered over the
-// heartbeat; github.WebhookRelayKey). The scheme mirrors pkg/hub
-// webhookRelaySignature:
+// heartbeat; github.WebhookRelayKey). The signature scheme — header names and
+// MAC construction — is owned by pkg/github (webhook_relay_signature.go) and
+// shared with the hub's signer, so neither side can drift from the other:
 //
 //	X-Hive-Relay-Timestamp:     <unix seconds at relay time>
 //	X-Hive-Relay-Signature-256: sha256=<hex HMAC-SHA256(key, timestamp + "." + X-GitHub-Delivery + "." + raw body)>
@@ -28,16 +25,12 @@ import (
 // window is rejected as replayed.
 //
 // Non-GitHub relays (hive-mx mail, hivecommons/hive#18395) carry their
-// delivery ID in X-Hive-Relay-Delivery instead of X-GitHub-Delivery; when
-// that header is present it is the ID the signature is bound to and the one
-// remembered for replay. The replay memory is shared between the two headers:
-// the signature covers the bare ID either way, so one delivery ID must be one
-// replay entry whichever header carries it.
+// delivery ID in github.WebhookRelayDeliveryHeader instead of
+// X-GitHub-Delivery; when that header is present it is the ID the signature
+// is bound to and the one remembered for replay. The replay memory is shared
+// between the two headers: the signature covers the bare ID either way, so
+// one delivery ID must be one replay entry whichever header carries it.
 const (
-	webhookRelaySignatureHeader = "X-Hive-Relay-Signature-256"
-	webhookRelayTimestampHeader = "X-Hive-Relay-Timestamp"
-	webhookRelayDeliveryHeader  = "X-Hive-Relay-Delivery"
-
 	webhookRelayMaxSkew = 5 * time.Minute
 	// webhookRelayReplayTTL covers every timestamp still inside the skew
 	// window, so a captured relay cannot be replayed while it would verify.
@@ -47,23 +40,11 @@ const (
 	webhookRelayReplayMax = 4096
 )
 
-// verifyWebhookRelaySignature is the constant-time HMAC-SHA256 check of the
-// relay signature, in the same style as verifyGitHubWebhookSignature.
+// verifyWebhookRelaySignature is the constant-time check of the relay
+// signature through the shared pkg/github construction, in the same style as
+// verifyGitHubWebhookSignature.
 func verifyWebhookRelaySignature(body []byte, timestamp, delivery, signature, key string) bool {
-	if key == "" || !strings.HasPrefix(signature, "sha256=") {
-		return false
-	}
-	sig, err := hex.DecodeString(strings.TrimPrefix(signature, "sha256="))
-	if err != nil {
-		return false
-	}
-	mac := hmac.New(sha256.New, []byte(key))
-	mac.Write([]byte(timestamp))
-	mac.Write([]byte("."))
-	mac.Write([]byte(delivery))
-	mac.Write([]byte("."))
-	mac.Write(body)
-	return hmac.Equal(sig, mac.Sum(nil))
+	return github.VerifyWebhookRelaySignature(body, timestamp, delivery, signature, key)
 }
 
 // webhookRelayReplayCache remembers recently accepted relay delivery IDs.
@@ -107,9 +88,9 @@ func (c *webhookRelayReplayCache) firstSeen(id string, now time.Time) bool {
 // only once the signature and timestamp verify, so unsigned traffic cannot
 // fill the replay cache.
 func (s *Server) verifyWebhookRelay(h http.Header, body []byte, key string, now time.Time) string {
-	ts := h.Get(webhookRelayTimestampHeader)
+	ts := h.Get(github.WebhookRelayTimestampHeader)
 	delivery := h.Get("X-GitHub-Delivery")
-	if relayed := h.Get(webhookRelayDeliveryHeader); relayed != "" {
+	if relayed := h.Get(github.WebhookRelayDeliveryHeader); relayed != "" {
 		delivery = relayed
 	}
 	// The replay key is the bare delivery ID, with no per-header namespace:
@@ -118,7 +99,7 @@ func (s *Server) verifyWebhookRelay(h http.Header, body []byte, key string, now 
 	// by header kind let a captured signed relay verify a second time inside
 	// the window by moving its ID to the other header.
 	replayKey := delivery
-	if !verifyWebhookRelaySignature(body, ts, delivery, h.Get(webhookRelaySignatureHeader), key) {
+	if !verifyWebhookRelaySignature(body, ts, delivery, h.Get(github.WebhookRelaySignatureHeader), key) {
 		return github.WebhookReasonRelaySignatureFailed
 	}
 	if delivery == "" {
@@ -142,10 +123,10 @@ func (s *Server) verifyWebhookRelay(h http.Header, body []byte, key string, now 
 // and the same signature, skew and replay rules apply. It returns "" when
 // accepted, otherwise the rejection reason.
 func (s *Server) verifyRelayedRequest(h http.Header, body []byte, key string, now time.Time) string {
-	if key == "" || h.Get(webhookRelaySignatureHeader) == "" {
+	if key == "" || h.Get(github.WebhookRelaySignatureHeader) == "" {
 		return github.WebhookReasonRelaySignatureFailed
 	}
-	if h.Get(webhookRelayDeliveryHeader) == "" {
+	if h.Get(github.WebhookRelayDeliveryHeader) == "" {
 		return github.WebhookReasonRelayDeliveryMissing
 	}
 	return s.verifyWebhookRelay(h, body, key, now)

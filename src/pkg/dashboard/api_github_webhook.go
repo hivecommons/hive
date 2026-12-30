@@ -86,7 +86,7 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if secret == "" || !verifyGitHubWebhookSignature(body, r.Header.Get("X-Hub-Signature-256"), secret) {
-		if relayKey == "" || r.Header.Get(webhookRelaySignatureHeader) == "" {
+		if relayKey == "" || r.Header.Get(github.WebhookRelaySignatureHeader) == "" {
 			s.warnWebhookSignatureFailed(event, time.Now())
 			github.RecordWebhookDeliveryFailure(github.WebhookReasonSignatureFailed)
 			jsonError(w, "invalid signature", http.StatusUnauthorized)

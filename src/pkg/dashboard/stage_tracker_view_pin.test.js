@@ -698,3 +698,12 @@ test('while a tracker row is pinned the browser\'s own scroll anchoring is off f
   assert.deepStrictEqual(p.rootClasses, ['+ham-view-pinned', '-ham-view-pinned']);
   assert.ok(/html\.ham-view-pinned \{ overflow-anchor: none; \}/.test(html), 'the class no longer turns scroll anchoring off');
 });
+
+// hivecommons/hive#28425: starring a row re-sorts it, and the rows left in order
+// can all have been outside the view when the pin was taken.
+test('a re-sort that leaves no row from the screen in place does not throw', () => {
+  const { delta } = makePage([{ key: 'a' }]).api;
+  const now = { a: 900, b: 100, c: 1200 };
+  const cands = [{ key: 'a', top: 100 }, { key: 'b', top: 200 }, { key: 'c', top: 1000 }];
+  assert.doesNotThrow(() => delta(cands, key => now[key], 0, { top: 300, bottom: 400 }));
+});

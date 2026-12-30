@@ -153,6 +153,10 @@
       if (hivePrefs.session.set(DASHBOARD_PLACE_KEY, text)) _dashboardPlaceSaved = text;
     }
     function dashboardPlaceQueueSave() {
+      // One section at a time keeps its own places (js/one-section.js) and
+      // measures them on the screen: one stored here would be read by the long
+      // page, which measures from the top of the box.
+      if (typeof oneSectionOn === 'function' && oneSectionOn()) return;
       if (!_dashboardPlaceSaveTimer) _dashboardPlaceSaveTimer = setTimeout(dashboardPlaceSave, DASHBOARD_PLACE_SAVE_DELAY_MS);
     }
 

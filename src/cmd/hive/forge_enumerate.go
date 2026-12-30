@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
@@ -59,7 +58,7 @@ var forgeListerForRepo = func(cfg *config.Config, repo string) (forgeLister, err
 
 func nonGitHubForgeForRepo(cfg *config.Config, repo string) (forge.Forge, error) {
 	var kind forge.Kind
-	var gov cruxconfig.TokenSource
+	var gov config.TokenSource
 	switch cfg.ForgeKindForRepo(repo) {
 	case config.ForgeGitLab:
 		kind, gov = forge.KindGitLab, cfg.GitLab.Credentials().Governor()

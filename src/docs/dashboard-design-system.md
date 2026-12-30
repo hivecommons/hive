@@ -480,7 +480,10 @@ node src/scripts/dashboard-mobile-shots.mjs --viewport 390x844 --theme dark   # 
 
 `overflow-report.json` lists findings (`viewport`, `theme`, `state`, `selector`,
 `bbox`, `kind`): `scroll-overflow`, `past-viewport`, `clipped-text` and
-`ellipsis-free-space`. The tool always exits 0 unless the harness itself fails.
+`ellipsis-free-space`. These findings are reported only. The tool exits 1 when the
+harness fails or one of its checks does: overlapping top-bar chips, the labels
+dialog, the one-section layout, the activity and preparation layouts, or a
+refresh that moves the reader (`refresh-scroll.json`).
 The non-blocking `Dashboard Mobile Shots` workflow runs it on dashboard PRs and
 uploads the screenshots and report as the `dashboard-mobile-shots` artifact.
 

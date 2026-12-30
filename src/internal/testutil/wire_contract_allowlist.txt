@@ -1,0 +1,93 @@
+# Wire-contract ratchet baseline (hivecommons/hive#28450).
+#
+# Each entry below is an X-Hive-* header or /data/... path literal that is
+# currently declared in more than one package without a shared constant or a
+# mirrors comment — the hand-copies the ratchet in
+# wire_contract_ratchet_test.go started from. The list only tightens: convert
+# an entry to a shared constant (or mirror both sides) and remove it here in
+# the same PR; a new hand-copied contract fails the gate and must be shared,
+# mirrored, or justified in review here. Entries are grouped by contract,
+# alphabetically within each group; the comment above an entry names where
+# it is declared and what it would take to pin it.
+
+# Backup multipart headers between the admin MCP's backup upload and the
+# dashboard's backup download (cmd/hive-admin-mcp, pkg/dashboard).
+X-Hive-Backup-Bead-Dirs
+X-Hive-Backup-Encrypted
+X-Hive-Backup-Files
+# Chat actor identity header between the chat service and the dashboard's
+# chat routes (pkg/chat, pkg/dashboard).
+X-Hive-Chat-Actor
+# Customer match labels between the customers registry and the hub's
+# provisioning (pkg/customers, pkg/hub).
+X-Hive-Customer-Match-Labels
+# hivectl's token passthrough to the hub's contribute lane
+# (pkg/hivectl/commands, pkg/hub).
+X-Hive-GitHub-Token
+# Hive identity header on hub-relayed requests (pkg/askai, pkg/dashboard,
+# pkg/hub).
+X-Hive-ID
+# Internal-request marker (pkg/chat, pkg/dashboard).
+X-Hive-Internal
+# Ingress proof-of-auth header, set by the hub's proxy and checked by the
+# dashboard's gateway (pkg/dashboard, pkg/hub); also appears joined in
+# ingressAuthResponseHeaders.
+X-Hive-Proxy-Auth
+# nginx-injected identity headers: dozens of hand-copies across the
+# dashboard's and hub's route handlers (pkg/dashboard, pkg/hub); pinning
+# these means adopting one identity-header package across both servers.
+X-Hive-Role
+X-Hive-User
+# Shared PVC directory roots: each package joins its own names below these,
+# so the root itself is a convention rather than a single-file contract
+# (/data/agents: cmd/hive, crux, crux/agent, crux/sandbox, pkg/dashboard,
+# pkg/scheduler, pkg/tokens; /data/home: cmd/hive, crux/agent, pkg/config,
+# pkg/dashboard, pkg/rotation, pkg/tokens; /data/policies: cmd/crux, cmd/hive,
+# pkg/dashboard, pkg/scheduler; /data/secrets: crux/cmdguard, crux/config,
+# pkg/extwork/managedagents; /data/skills: cmd/hive, pkg/hivectl/commands,
+# pkg/scheduler).
+/data/agents
+/data/home
+/data/policies
+/data/secrets
+/data/skills
+# Audit trail file, appended by pkg/github and pkg/compliance and read by the
+# dashboard's activity view.
+/data/audit.jsonl
+# Beads ledger directory (cmd/bd, cmd/hive, crux/agent).
+/data/beads
+# Copilot user token file (crux, crux/cmdguard, pkg/rotation).
+/data/copilot-user-token
+# Legacy GitHub user token file (cmd/hive, pkg/dashboard).
+/data/gh-user-token
+# Bob CLI home (crux/agent, pkg/config).
+/data/home/.bob
+# Claude credentials file (crux/agent, crux/claude).
+/data/home/.claude/.credentials.json
+# Claude projects directory (pkg/config, pkg/dashboard).
+/data/home/.claude/projects
+# Knowledge base directory (pkg/dashboard, pkg/knowledge).
+/data/knowledge
+# Self-upgrade outcome record (cmd/hive, pkg/dashboard).
+/data/last-upgrade-outcome
+# Metrics cache directory root (pkg/config, pkg/dashboard).
+/data/metrics
+# Egress proxy CA bundle (crux/agent, crux/proxy, pkg/github).
+/data/proxy-ca.pem
+# Review feedback directory (pkg/reviewfeedback, pkg/reviewrules).
+/data/review-feedback
+# Agent sessions directory (crux/agent, pkg/dashboard).
+/data/sessions
+# Sparkline history file (cmd/hive, pkg/dashboard).
+/data/sparkline-history.json
+# Self-upgrade request marker (cmd/hive, pkg/dashboard).
+/data/upgrade-requested
+# Upstream watch state (cmd/hive, pkg/dashboard).
+/data/upstream-watch.json
+# Bead synth wiki vault (cmd/hive, pkg/config).
+/data/vaults/bead-synth-wiki
+# Quorum UID map directory and file (cmd/hive, crux/agent).
+/data/.hive
+/data/.hive/uid-map.json
+# Agent config directory (pkg/config, pkg/dashboard).
+/data/agent-configs
