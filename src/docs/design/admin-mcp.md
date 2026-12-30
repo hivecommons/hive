@@ -518,11 +518,23 @@ start-up script, its process launch, PIDs, signal handling and exit codes are un
   `dashboard.request` span was sampled, also `trace_id` and `span_id`, so a logged request
   joins the trace timeline (hivecommons/hive#26076). Unsampled and tracing-disabled
   requests carry no IDs and log exactly as before.
+  A request served off a listener the dashboard accepted itself also carries the pre-handler
+  wait `duration_ms` cannot see because its clock starts at the handler
+  (hivecommons/hive#28839): `queue_ms`, from the connection reading the request to the
+  handler starting, and `accept_ms`, from the connection being accepted to the handler
+  starting, on a connection's first request only (on a reused keep-alive connection the
+  accept time predates the request). A request that came through the auth proxy also
+  carries that proxy's `request_id`.
   The auth proxy's request records are the same
   shape with `time` and `level` first, plus the request `id` it echoes in the
   `X-Hive-Request-Id` response header and in its failure lines, so a client-visible refusal
-  can be matched to the proxy's own record and failure lines (the `requests` record carries
-  no id, so the header does not join the two sources).
+  can be matched to the proxy's own record and failure lines; on a forwarded request the
+  proxy also sends the id upstream, so the `requests` record's `request_id` joins the two
+  sources per request. The proxy's records carry the gateway's half of the same pre-handler
+  wait: `accept_ms`, from its socket being accepted to it starting on the request (a
+  socket's first request only), and `forward_ms`, from it starting on the request to
+  sending it upstream — a slow spell's seconds show up in one of the two logs' fields or in
+  neither, which is what names the waiting part.
 - **Auth outcome.** `auth` is `public` (a route that needs no sign-in), `ok` (admitted on a
   route that needs it), `failed` (credentials presented and refused) or `none` (no
   credentials on a route that needs them). The auth proxy's own records use the same

@@ -62,14 +62,23 @@ import (
 // builders and the diagnostics collector in feedback.go, so it follows that
 // file's Server-method pattern rather than a subpackage move.
 //
-// Merging v6 again stacked the Flow panel's three methods (#28692) and v6's
+// baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
+// (#28863, refs #28839): the connection-level clock behind the request log's
+// queue_ms/accept_ms is plumbing for the root middleware chains that read it
+// (observeRequests in request_log.go, withServerTiming and the Start() hooks
+// in server.go), holds no Server state and exports nothing to a handler, so
+// it follows request_log.go's root middleware pattern rather than a
+// subpackage move.
+//
+// Merging v6 stacked the Flow panel's three methods (#28692) and v6's
 // handleFeedbackPrepare (#28867) on top of this branch's 3,253 (#28760's
-// handler and #28631's landing above), so the constants below are measured
-// on the merged tree (314 / 3,257 / 1,039).
+// handler and #28631's landing above), and the merge that brought in
+// conn_timing.go added the one new non-test root file on either side, so
+// the constants below are measured on the merged tree (314 / 3,257 / 1,040).
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3257
-	baselineRootGoFiles   = 1039
+	baselineRootGoFiles   = 1040
 )
 
 // packageShape is what the walker measures for one package directory.
