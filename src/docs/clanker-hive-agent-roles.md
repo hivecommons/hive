@@ -3030,7 +3030,7 @@ The entry point reads its settings from the environment:
 | Variable | Meaning |
 | --- | --- |
 | `HIVE_PRODUCER_ROLE` | The role to run. Required. |
-| `HIVE_PRODUCER_REPOS` | Comma-separated repositories; one is the focus of each run. Required. |
+| `HIVE_PRODUCER_REPOS` | Comma-separated repositories of the FALLBACK list, used only when the hive cannot be reached. The list a run rotates across comes from the hive (`GET /api/contribute/role-repos`, [#28769](https://github.com/hivecommons/hive/issues/28769)): every managed repository of the role, minus those a repository setting restricts. Nothing needs to be set for a producer to cover every managed repository. |
 | `HIVE_PRODUCER_MAX_ISSUES` | Issue cap passed to the prompt: the most one turn files. Default `2`. How often a turn runs is the governor's cadence, not this. |
 | `HIVE_PRODUCER_TURN_TIMEOUT_S` | Turn deadline in seconds. Default `2400`. |
 | `HIVE_PRODUCER_TURN_REPORT_TIMEOUT_S` | Bound in seconds on one turn report to the hive (`POST /api/contribute/role-turn`), so a slow hive cannot hold the job. Default `15`. |
@@ -3228,9 +3228,11 @@ The lane worker's produce adapter renders the role's producer prompt
 `@@MAX_ISSUES@@`/`@@USERNAME@@`/`@@HIVE_URL@@` substitutions
 `bin/producer-entrypoint.sh` defines) and asks the agent to end the turn with
 one outcome line (`filed <owner/repo#n> ...` or `none`); the worker verifies
-the refs and releases the claim with the counts. `HIVE_PRODUCER_REPOS` (the
-rotation) and `HIVE_PRODUCER_MAX_ISSUES` (the per-turn cap) keep their
-meanings. On Kubernetes either form works: the CronJob
+the refs and releases the claim with the counts. `HIVE_PRODUCER_MAX_ISSUES`
+(the per-turn cap) keeps its meaning; `HIVE_PRODUCER_REPOS` is the fallback
+rotation only — the repositories themselves come from the hive
+(`GET /api/contribute/role-repos`, [#28769](https://github.com/hivecommons/hive/issues/28769)),
+in both entry points alike. On Kubernetes either form works: the CronJob
 (`HIVE_CLANKER_WORKER_KIND=producer`, see [Deploying and
 scaling](clanker-deploy-and-scale.md)) or a lane-worker Deployment whose
 replica count the autoscaler owns through the lane's `offerable_total`; mount

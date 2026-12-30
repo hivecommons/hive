@@ -242,11 +242,13 @@
 #                                substitutions bin/producer-entrypoint.sh
 #                                defines). Default /opt/clanker-prompts (or
 #                                HIVE_PRODUCER_PROMPTS_DIR when set).
-#   HIVE_PRODUCER_REPOS          produce turns only: the comma-separated
-#                                repositories the role's turns rotate across
-#                                (one per turn, even coverage). Required by
-#                                the producer prompt contract; a turn without
-#                                it runs on the template's own wording.
+#   HIVE_PRODUCER_REPOS          produce turns only: the FALLBACK comma-
+#                                separated repositories for a hive that
+#                                cannot be reached. The list a turn rotates
+#                                across comes from the hive
+#                                (GET /api/contribute/role-repos,
+#                                hivecommons/hive#28769); when the hive
+#                                answers, this value is not consulted.
 #   HIVE_PRODUCER_MAX_ISSUES     produce turns only: the cap on issues one
 #                                turn files (default 2).
 #
@@ -255,7 +257,8 @@
 #
 # Test seams (do not set in production): HIVE_SCANNER_GATE_FILE and
 # HIVE_SCANNER_LANE_FILE make the gate and the lane come from local JSON files
-# instead of the hive. The claim calls are always real HTTP.
+# instead of the hive, and HIVE_SCANNER_ROLE_REPOS_FILE does the same for the
+# produce turn's repository list. The claim calls are always real HTTP.
 set -euo pipefail
 
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
@@ -986,6 +989,57 @@ TURN_SOURCE="cadence"
 PRODUCER_PROMPTS_DIR="${HIVE_SCANNER_PRODUCER_PROMPTS_DIR:-${HIVE_PRODUCER_PROMPTS_DIR:-/opt/clanker-prompts}}"
 PRODUCER_REPOS="${HIVE_PRODUCER_REPOS:-}"
 PRODUCER_MAX_ISSUES="${HIVE_PRODUCER_MAX_ISSUES:-2}"
+
+# resolve_producer_repos sets the produce turn's repository list from the
+# hive (hivecommons/hive#28769): GET /api/contribute/role-repos answers every
+# repository the hive manages for this role, minus those a repository setting
+# restricts. The worker-side HIVE_PRODUCER_REPOS is only the FALLBACK for a
+# hive that cannot be reached (or one too old to serve the route), and the
+# log says so when it is used; when the hive answers, the worker-side list is
+# not consulted, so a hand-kept list can no longer silently drop managed
+# repositories. Returns 1 only when the hive authoritatively serves no
+# repository for the role (an empty answer — the hive may have paused
+# everything, so the fallback must not override it) or refuses the ask; the
+# caller then releases the turn as failed with PRODUCER_REPOS_REASON.
+PRODUCER_REPOS_REASON=""
+resolve_producer_repos() {
+  local body code hive_repos
+  if [[ -n "${HIVE_SCANNER_ROLE_REPOS_FILE:-}" ]]; then
+    body="$(cat "$HIVE_SCANNER_ROLE_REPOS_FILE" 2>/dev/null || true)"
+    code=200
+    [[ -n "$body" ]] || code=404
+  else
+    body="$(http GET "$HIVE_URL/api/contribute/role-repos?role=$ROLE")" || true
+    code="$(http_code)"
+  fi
+  [[ "$code" == "200" ]] || {
+    log "produce-turn repository list unavailable from the hive (http $code); keeping the worker-side list${PRODUCER_REPOS:+: $PRODUCER_REPOS}"
+    return 0
+  }
+  if ! printf '%s' "$body" | jq -e 'type == "object"' >/dev/null 2>&1; then
+    log "produce-turn repository list unreadable from the hive; keeping the worker-side list${PRODUCER_REPOS:+: $PRODUCER_REPOS}"
+    return 0
+  fi
+  local refusal
+  refusal="$(printf '%s' "$body" | jq -r '.refusal // ""' 2>/dev/null || true)"
+  if [[ -n "$refusal" ]]; then
+    PRODUCER_REPOS_REASON="the hive refused the repository list for $ROLE: $refusal"
+    log "$PRODUCER_REPOS_REASON"
+    return 1
+  fi
+  hive_repos="$(printf '%s' "$body" | jq -r '[.repos[]? | strings | select(length > 0)] | join(",")' 2>/dev/null || true)"
+  if [[ -z "$hive_repos" ]]; then
+    PRODUCER_REPOS_REASON="the hive serves no repository for $ROLE this turn"
+    log "$PRODUCER_REPOS_REASON"
+    return 1
+  fi
+  PRODUCER_REPOS="$hive_repos"
+  log "produce-turn repositories from the hive: $PRODUCER_REPOS"
+  local restricted
+  restricted="$(printf '%s' "$body" | jq -r '(.restricted // []) | map(.repo + " (" + .setting + ")") | join("; ")' 2>/dev/null || true)"
+  [[ -z "$restricted" ]] || log "the hive holds these managed repositories back (a repository setting restricts them): $restricted"
+  return 0
+}
 
 # build_adjudication_prompt is the adjudication contract
 # (src/pkg/policies/defaults/reviewer-lane.md) for a farm worker. The
@@ -2130,6 +2184,18 @@ one_cycle() {
     log "no producer prompt for $ROLE at $PRODUCER_PROMPTS_DIR/$ROLE.md (set HIVE_SCANNER_PRODUCER_PROMPTS_DIR); releasing the turn"
     release_claim "$chosen_repo" "$chosen_number" failed "no producer prompt for $ROLE in $PRODUCER_PROMPTS_DIR"
     return 0
+  fi
+  # A produce turn also needs its repository list, and that list comes from
+  # the hive (hivecommons/hive#28769): every managed repository of the role,
+  # minus those a repository setting restricts. The worker-side list is only
+  # the fallback while the hive cannot be reached. An authoritative empty
+  # answer releases the turn as failed — the hive may have paused everything,
+  # and the fallback must not override it.
+  if [[ "$chosen_source" == "$TURN_SOURCE" ]]; then
+    if ! resolve_producer_repos; then
+      release_claim "$chosen_repo" "$chosen_number" failed "$PRODUCER_REPOS_REASON"
+      return 0
+    fi
   fi
 
   # Announce the claimed item at once; the presence loop keeps it fresh and

@@ -41,10 +41,16 @@ import (
 // file's contributor-page-in-the-root pattern rather than a subpackage move.
 // The method count is measured on the tree after merging v6 (which carried
 // #28612's bump) into this branch: both bumps land together here.
+//
+// baselineRootGoFiles was bumped 1,038 → 1,039 and baselineServerMethods
+// 3,252 → 3,253 for producer_repos.go (#28769): the role-repos route is the
+// sibling of handleContributeProducerAllowed in producer_drain.go — one
+// /api/contribute status read, one handler file in the package root by that
+// file's precedent, rather than a subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3252
-	baselineRootGoFiles   = 1038
+	baselineServerMethods = 3253
+	baselineRootGoFiles   = 1039
 )
 
 // packageShape is what the walker measures for one package directory.
