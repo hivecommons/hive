@@ -1,1 +1,0 @@
-- `hive-backup restore` now removes `.hive-restore-*` staging directories stranded by an earlier restore that was killed mid-run, so decrypted GitHub App keys do not outlive the next restore; a `-dry-run` still writes nothing ([#28535](https://github.com/hivecommons/hive/issues/28535)).
