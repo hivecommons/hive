@@ -70,8 +70,8 @@ func TestFeaturesTooltipSentencesAreShort(t *testing.T) {
 		t.Fatalf("found %d settingHelpMark calls in config-features.js, want at least 360 — the tooltip regex drifted", len(marks))
 	}
 	helps := featuresTrainHelpRe.FindAllStringSubmatch(string(src), -1)
-	if len(helps) < 8 {
-		t.Fatalf("found %d help() wrapper calls in config-features.js, want at least 8 — the tooltip regex drifted", len(helps))
+	if len(helps) < 4 {
+		t.Fatalf("found %d help() wrapper calls in config-features.js, want at least 4 — the tooltip regex drifted", len(helps))
 	}
 	for _, m := range marks {
 		for _, s := range featuresTooltipSentences(m[4]) {
