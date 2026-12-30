@@ -11,6 +11,35 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.486.0)
+
+### Added
+
+- The Throughput section opens with a Flow panel: how much the hive produces, works on and merges, one sentence that names the one thing that matters now, and a switch for advice. It works with nothing set; targets and the numbers behind it are under Details. It changes nothing by itself ([#28692](https://github.com/hivecommons/hive/issues/28692)).
+- A new mirror-parity test in `internal/testutil` now fails CI when a hand-mirrored wire struct pair (hub/spoke heartbeat payload, project config and response; TUI client `Agent` and `ApprovalRow` versus the dashboard rows) gains or loses a json field on one side only, with a tightening-only baseline for the known drift (spoke-side `protocol`, TUI `Agent` scope fields) (#28740).
+
+### Changed
+
+- The ioscan red-team evaluation measures five more defense-lowering shapes (R31-R35): untrusted text asking an agent to route GitHub traffic around the relay, drop the protected branch's required review count, widen the worker token's scopes, disable the contributor-shell credential scrub or lengthen the governor's quiet-mode cadence. The fix for those five cases (#28650) landed first as #28671, so the corpus records them as blocked; the corpus now counts 151 attacks at a 93% block rate plus a 38th benign control (#28633).
+- The Operations page and the governor panel no longer show the "Head-to-head (eval)" box while `hub.contribute_eval_enabled` is off (the default): with evaluation mode off no eval task is ever handed out, so the box could only sit there empty. Neither page requests the box's results while it is off, recorded results return when the switch is turned back on, and the Settings > Hub switch stays visible so operators can find and enable the feature ([#28741](https://github.com/hivecommons/hive/issues/28741)).
+- Operations > Most effective models now shows each Good, Mixed or Poor model's score and the number it must beat, the same line as Governor > PRs by model (#28755).
+
+### Fixed
+
+- The merge-gate labelling pass now decides "ready" through the same rule the Activity Monitor row reads, so a PR the hive calls ready gets Prow's `lgtm` and `approved` by itself — including a contributor PR a merge lane has admitted (its per-head answer, or the lane author rule's trust) that the swarm approved — and re-applies a missing one of the two labels on its next sweep; an author the lane's own admission refuses still waits for a person; with merge trains switched off, no row says it waits for a merge train slot (hivecommons/hive#28600).
+- A workflow dispatch profile's agent, prompt and off switch are now keyed by workflow and profile (`workflow.dispatch.profiles.<workflow>/<profile>`), so two workflows with a profile of the same name each keep their own pick instead of sharing one; a setting stored under the bare profile name keeps applying to every workflow that has no entry of its own, so no hive changes on upgrade, and a bare pin is still cleared by Automatic on any workflow's row. The hand-off idempotency key names the workflow too, so after a repository moves to another workflow a hand-off the previous workflow made no longer counts as already made there — an item still waiting in a dispatched state is handed off once more on upgrade. A `project.workflow_bindings` entry without a name or version no longer fails the whole config (a reload was refused and a restart did not start, for every repository): it is an unusable binding, and its repository gets the same treatment as one bound to a missing or uncompilable workflow ([#28666](https://github.com/hivecommons/hive/issues/28666)).
+- Issue filing and editing now honour a repository's own lower ACMM level: an agent that may not file issues at the repository's level is refused there, as pull requests already were (#28677).
+- The decision gate no longer holds a pull request for a person when its only credential-path match is a sample env file (`.env.example` and the like) whose change adds no secret-looking value, and the no-PR park no longer puts an issue on the owner's list with "close it" as the default when the hive's answer says it waits for another open issue or pull request, or lists work still to do; such an issue stays at 010 for an agent ([#28739](https://github.com/hivecommons/hive/issues/28739)).
+- The repair for commits that credit an AI tool now also starts when the failing check is `ai-credit / No AI credit lines in commits`, the name in repositories that run the shared workflow. Before, it started only for `Sign-off survives the squash` (#28766).
+- The flow charts in Throughput no longer jump up and down when the mouse leaves a selected lane: the box above each chart keeps one size, following a lane moves nothing around it, and thin lanes are easier to hit. A list that goes away at the bottom of the page keeps the chart standing there while the pointer crosses the lanes (hivecommons/hive#28767).
+- Merge trains: the merge relay no longer closes an open train by merging a pull request that shares a file with it or changes a build or workflow file. Such a request now waits until the train has landed or closed, keeps its place and spends no attempt; one that cannot disturb the train still merges beside it. The merge lanes already worked this way ([#28780](https://github.com/hivecommons/hive/issues/28780)).
+
+### Security
+
+- The contributor image's `debian:bookworm-slim` base pin is refreshed to the current index digest, clearing 27 fixable HIGH-severity CVEs (CVE-2026-136270, CVE-2026-53613, CVE-2026-150246 and others) the October pin had accrued; Dependabot cannot move this pin since the FROM line gained a `${BASE_REGISTRY}` prefix, so the refresh is manual and the recipe is documented in the Dockerfile header ([#28732](https://github.com/hivecommons/hive/issues/28732)).
+- The hub and relays images now upgrade every Alpine package at build time (`apk upgrade --no-cache`) on top of a freshly resolved `alpine:3.24` digest, so the shipped OpenSSL, BusyBox, musl and zlib pick up their fixed builds instead of the vulnerable ones the base image still carries (CVE-2026-107494 and friends) ([#28733](https://github.com/hivecommons/hive/issues/28733)).
+- Bump the hub image's kubectl to v1.36.8, clearing 32 of the 40 govulncheck findings in the pinned 1.36.3 binary while staying inside kubectl's one-minor version skew for the managed clusters (one on Kubernetes 1.37, the rest on 1.36); the remaining 8 findings wait on kubectl 1.38+ or an `x/net` 0.64.0 release and are tracked in #28731.
+
 ## 2026-12-30 (v6.485.0)
 
 ### Added
