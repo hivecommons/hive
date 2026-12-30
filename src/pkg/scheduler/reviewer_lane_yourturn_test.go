@@ -54,10 +54,10 @@ func TestReviewerLaneYourTurnKick(t *testing.T) {
 	for _, want := range []string{
 		"ITEMS THAT ASK A PERSON (max 3 per kick, longest asking first)",
 		"RECOMMENDATION CONTRACT",
-		"test-org/console#701 — Ask: which release channel?",
+		"test-org/console#701 - Ask: which release channel?",
 		"the hive's facts: no check failing",
 		"recommendation-file",
-		"(none this kick — every escalated pull request is ruled on",
+		"(none this kick: every escalated pull request is ruled on",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("the kick lost %q:\n%s", want, msg)

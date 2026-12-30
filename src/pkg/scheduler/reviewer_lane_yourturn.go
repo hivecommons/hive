@@ -115,7 +115,7 @@ func reviewerLaneYourTurnKickItems() []ReviewerLaneYourTurnItem {
 
 // reviewerLaneYourTurnNone is what the kick's your-turn list says when nothing
 // asks, so the section's rules never dangle under an empty list.
-const reviewerLaneYourTurnNone = "(none — no item asks a person right now; skip this section and stand down once the escalated list above is worked)"
+const reviewerLaneYourTurnNone = "(none: no item asks a person right now; skip this section and stand down once the escalated list above is worked)"
 
 // formatReviewerYourTurnList renders the items a kick hands the in-pod
 // adjudicator: repo, title, why it asks, the hive's facts for it, and the
@@ -126,7 +126,7 @@ func formatReviewerYourTurnList(items []ReviewerLaneYourTurnItem) string {
 	}
 	var b strings.Builder
 	for _, it := range items {
-		b.WriteString(fmt.Sprintf("  %s#%d — %s\n", it.Repo, it.Number, it.Title))
+		b.WriteString(fmt.Sprintf("  %s#%d - %s\n", it.Repo, it.Number, it.Title))
 		b.WriteString(fmt.Sprintf("    asks: %s\n", it.Ask))
 		if it.State != "" {
 			b.WriteString(fmt.Sprintf("    the hive's facts: %s\n", it.State))
