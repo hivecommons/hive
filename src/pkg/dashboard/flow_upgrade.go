@@ -182,22 +182,14 @@ func (s *Server) flowUpgradeSnapshot(now time.Time) *StageTrackerFlowUpgrade {
 	policy := s.hubUpgradePolicy
 	cached := s.cachedLatestHash
 	s.versionMu.RUnlock()
-	target := resolveUpgradeTarget(policy, upstreamBranch(), cached)
-	deployment := s.detectDeployment()
-	if deployment.Runtime == deploymentRuntimePodmanQuadlet || deployment.Runtime == deploymentRuntimeDockerCompose {
-		if ref := standaloneTrackedChannelRef(); ref != "" {
-			target = resolveStandaloneChannelTarget(ref)
-		}
-	}
-	var behind *int
-	if target.SHA != "" && target.Resolved {
-		if sameCommitDashboard(versionHash, target.SHA) {
-			zero := 0
-			behind = &zero
-		} else if n, ok := s.commitsBehindStableTip(versionHash, target.SHA); ok {
-			behind = &n
-		}
-	}
+	// The same target and the same distance the /api/version handler
+	// reports: resolveReportedUpgradeTarget's chain (the hub policy's target,
+	// the branch tip's, or the standalone deployment's tracked channel) and
+	// commitsBehindReportedTarget's image-ready gate, so the card and the
+	// version chip cannot disagree — a target whose image is not published
+	// yet is unknown, not behind (#4804).
+	target := resolveReportedUpgradeTarget(policy, cached, s.detectDeployment())
+	behind := s.commitsBehindReportedTarget(target)
 	// Only a hive that is known to be behind can name undeployed fixes; the
 	// gap is built in the background, so the first reading after a new target
 	// says unknown and the next one carries the count.
@@ -205,14 +197,19 @@ func (s *Server) flowUpgradeSnapshot(now time.Time) *StageTrackerFlowUpgrade {
 	if behind != nil && *behind > 0 {
 		fixes = s.flowFixesBehind(versionHash, target.SHA, now)
 	}
+	outcome := readUpgradeOutcome()
 	snap := buildFlowUpgrade(flowUpgradeInputs{
 		Policy:        policy,
 		CommitsBehind: behind,
 		Marker:        readUpgradeMarker(),
-		LastUpdate:    readUpgradeOutcome(),
+		LastUpdate:    outcome,
 		Progress:      s.upgradeProgress(nil, now),
-		Manual:        readDashboardUpgradeState(),
-		FixesBehind:   fixes,
+		// The panel's own upgrade request is reconciled before it is
+		// classified — the same settlement /api/version performs — so a
+		// request whose upgrade has landed does not pin the card on
+		// "upgrading" on a hive where nothing polls that endpoint.
+		Manual:      s.reconcileDashboardUpgradeState(readDashboardUpgradeState(), versionHash, now, outcome, target.SHA),
+		FixesBehind: fixes,
 	})
 	c.mu.Lock()
 	c.readAt, c.snapshot = now, snap

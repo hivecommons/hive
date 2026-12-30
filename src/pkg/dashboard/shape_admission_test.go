@@ -73,9 +73,17 @@ import (
 // spaces those reads to once a minute. The counts are measured on the tree
 // after merging v6 (which carried conn_timing.go's root-file bump) into this
 // branch: both bumps land together here.
+//
+// baselineServerMethods was bumped 3,259 → 3,260 for
+// commitsBehindReportedTarget (#28744 review): the distance reading the
+// /api/version handler and the Flow panel's upgrade card share, extracted
+// from the handler beside its compare (commitsBehindStableTip) so the two
+// surfaces cannot report different numbers — it reads the same commit-compare
+// cache through Server state, following api_version.go's helper pattern
+// rather than a subpackage move.
 const (
 	baselineServerFields  = 315
-	baselineServerMethods = 3259
+	baselineServerMethods = 3260
 	baselineRootGoFiles   = 1040
 )
 

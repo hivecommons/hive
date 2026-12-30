@@ -68,6 +68,7 @@ The running build says how many commits behind it is, how many of them are fixes
 A fix is a merged change with a `fixed` or `security` changelog fragment, counted from the changelog gap between the running build and its target.
 What is not known is said as unknown, never as up to date, and while upgrades are paused by the hub it says so.
 The count is built in the background, so the first reading after a new target may say unknown.
+The card measures against the same target, and with the same published-image rule, as the version chip at the top of the dashboard, so the two never disagree; a target whose image is not published yet counts as unknown, not as behind.
 
 **Request upgrade** waits for the least time between two requests, six hours by default, because every restart makes the readings unreliable for about 20 minutes.
 It is the panel's one suggestion: it never shows while the sentence names another problem, and pressing it asks `POST /api/self-upgrade`, the same endpoint the version menu's upgrade uses.

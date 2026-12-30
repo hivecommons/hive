@@ -184,6 +184,10 @@ func flowUpgradeServer(t *testing.T, marker map[string]any, landedAgo time.Durat
 	s.hubUpgradePolicy = &spoke.HeartbeatUpgradePolicy{HubManaged: true, TargetResolved: true, TargetSHA: "abc1234567890abcdef1234567890abcdef123456"}
 	s.versionMu.Unlock()
 
+	// The target's image is published (#4804): cached positive so the card's
+	// image-ready gate passes without a registry call.
+	seedGhcrTag(t, "abc1234", true)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/repos/hivecommons/hive/compare/old1111...abc1234", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ahead_by": 5})
@@ -191,6 +195,12 @@ func flowUpgradeServer(t *testing.T, marker map[string]any, landedAgo time.Durat
 	ghSrv := httptest.NewServer(mux)
 	t.Cleanup(ghSrv.Close)
 	s.deps.GHClient = ghpkg.NewClientForTest(ghSrv.URL, "myorg", []string{"repo1"}, s.logger)
+
+	// The panel's own upgrade-request record is reconciled on the card's
+	// reading now, so the state file must be the test's own, never /data.
+	origState := dashboardUpgradeStatePath
+	dashboardUpgradeStatePath = filepath.Join(t.TempDir(), "dashboard-upgrade-state.json")
+	t.Cleanup(func() { dashboardUpgradeStatePath = origState })
 
 	if marker != nil {
 		origMarker := upgradeMarkerPath
@@ -219,6 +229,22 @@ func flowUpgradeServer(t *testing.T, marker map[string]any, landedAgo time.Durat
 	s.flowUpgrade.fixesKey, s.flowUpgrade.fixesAt, s.flowUpgrade.fixes = "old1111...abc1234", now, &fixes
 	s.flowUpgrade.mu.Unlock()
 	return s, now
+}
+
+// seedGhcrTag pins one tag's published answer in the GHCR cache so no test
+// reaches the registry.
+func seedGhcrTag(t *testing.T, tag string, exists bool) {
+	t.Helper()
+	ghcrCacheMu.Lock()
+	ghcrCacheResult[tag] = exists
+	ghcrCacheExpiry[tag] = time.Now().Add(time.Hour)
+	ghcrCacheMu.Unlock()
+	t.Cleanup(func() {
+		ghcrCacheMu.Lock()
+		delete(ghcrCacheResult, tag)
+		delete(ghcrCacheExpiry, tag)
+		ghcrCacheMu.Unlock()
+	})
 }
 
 func TestFlowControlCarriesTheUpgradeCard(t *testing.T) {
@@ -271,5 +297,65 @@ func TestFlowControlCarriesTheUpgradeCard(t *testing.T) {
 	}
 	if got3.Upgrade == nil || got3.Upgrade.State != flowUpgradeStateUpgrading || got3.Upgrade.Request {
 		t.Fatalf("upgrade card = %+v, want a roll under way and no button", got3.Upgrade)
+	}
+}
+
+// The card measures the running build exactly the way /api/version does
+// (#4804's contract): a target whose image is not published yet is a known
+// state with no distance to report, so the card says unknown — never behind —
+// and never offers the button for an image that cannot be pulled yet.
+func TestFlowControlUnbuiltTargetImageIsUnknown(t *testing.T) {
+	s, now := flowUpgradeServer(t, nil, 7*time.Hour)
+	seedGhcrTag(t, "abc1234", false)
+	resp := &StageTrackerResponse{OpenIssues: 2, OpenPRs: 6}
+	status := minimalPayload()
+	status.Governor.Mode = "BUSY"
+	got := s.flowControl(resp, status, nil, now)
+	up := got.Upgrade
+	if up == nil {
+		t.Fatal("the control block carries no upgrade card")
+	}
+	if up.State != autoUpdateStateUnknown {
+		t.Fatalf("state = %q, want unknown while the target image is not published", up.State)
+	}
+	if up.CommitsBehind != nil {
+		t.Errorf("commits behind = %v, want nil (the compare must not run for an unbuilt target)", up.CommitsBehind)
+	}
+	if up.Request {
+		t.Error("the Request upgrade button may not show for a target that cannot be pulled yet")
+	}
+}
+
+// The card settles the panel's own upgrade request before classifying it —
+// the same reconciliation /api/version performs — so a request whose upgrade
+// has landed does not pin the card on "upgrading" on a hive where nothing
+// polls that endpoint (#28744 review).
+func TestFlowControlSettlesLandedManualRequest(t *testing.T) {
+	s, now := flowUpgradeServer(t, nil, 7*time.Hour)
+	// A request for the commit this hive already runs: it has landed.
+	st := dashboardUpgradeState{State: dashboardUpgradeStateStarted, Target: "old11112222", StartedFrom: "old11112222", StartedAt: now.Add(-10 * time.Minute), UpdatedAt: now.Add(-10 * time.Minute)}
+	if err := writeDashboardUpgradeState(st); err != nil {
+		t.Fatal(err)
+	}
+	resp := &StageTrackerResponse{OpenIssues: 2, OpenPRs: 6}
+	status := minimalPayload()
+	status.Governor.Mode = "BUSY"
+	got := s.flowControl(resp, status, nil, now)
+	up := got.Upgrade
+	if up == nil {
+		t.Fatal("the control block carries no upgrade card")
+	}
+	if up.State == flowUpgradeStateUpgrading {
+		t.Fatal("the card is pinned on upgrading: a request whose target already runs must be settled as done")
+	}
+	if up.State != autoUpdateStateBehind || up.CommitsBehind == nil || *up.CommitsBehind != 5 {
+		t.Fatalf("state = %q, commits behind = %v, want behind by 5 once the request is settled", up.State, up.CommitsBehind)
+	}
+	if got.Say.About == autobalance.FlowSayUpgrade {
+		t.Errorf("sentence is about %q, want the upgrade no longer said to be under way", got.Say.About)
+	}
+	settled := readDashboardUpgradeState()
+	if settled == nil || settled.State != dashboardUpgradeStateDone {
+		t.Fatalf("persisted manual record = %+v, want settled to done", settled)
 	}
 }
