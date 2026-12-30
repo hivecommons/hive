@@ -955,7 +955,7 @@
     #fleet-breaker-btn2:hover:not(:disabled) #fleet-breaker-icon,
     #fleet-breaker-btn2:focus-visible:not(:disabled) #fleet-breaker-icon { color: var(--text); transform: scale(1.08); }
 
-    @media (max-width: 1280px) {
+    @media (max-width: 1024px) {
       .oc-topbar {
         height: auto; min-height: var(--navbar-sticky-height);
         align-content: center;
@@ -970,16 +970,17 @@
       .oc-topbar-right .widget-dl { margin-left: var(--sp-0); margin-right: var(--sp-0); }
     }
 
-    @media (min-width: 769px) {
+    @media (min-width: 641px) {
       .oc-topbar-right { min-width: max-content; }
     }
 
-    @media (min-width: 769px) and (max-width: 900px) {
+    @media (min-width: 641px) and (max-width: 1024px) {
       #acmm-badge { display: none; }
       .oc-health-badge .nav-chip__label,
       #oc-settings-btn .nav-chip__label,
       #oc-subscription-gauge .nav-chip__label,
       #welcome-topbar-btn .nav-chip__label { display: none; }
+      #oc-gh-budget .nav-chip__label { display: none; }
     }
 
     .oc-topbar { container: oc-topbar / inline-size; }
@@ -991,9 +992,6 @@
     }
     @container oc-topbar (max-width: 760px) {
       #acmm-badge { display: none; }
-    }
-    @media (min-width: 769px) and (max-width: 900px) {
-      #oc-gh-budget .nav-chip__label { display: none; }
     }
     @container oc-topbar (max-width: 1750px) {
       #oc-gh-budget .nav-chip__label { display: none; }
@@ -7412,7 +7410,8 @@
         border-radius: 0;
       }
     }
-    @media (max-width: 768px), (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)),
+           (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
       .oc-topbar:has(#oc-gh-user-menu:not([hidden]), #oc-help-menu:not([hidden])) {
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
@@ -7479,7 +7478,7 @@
       #activity-monitor-section .ham-compact .ham-merged-count { order: 2; padding-left: 0; padding-right: 0; }
       #activity-monitor-section .ham-compact .ham-merged-line { letter-spacing: -0.02em; }
     }
-    @media (max-width: 768px) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       .agent-activity-table { width: max-content; min-width: 100%; }
       .agent-activity-table td.aa-now { min-width: 16rem; }
       .agent-activity-table td.aa-now .agent-now { word-break: normal; overflow-wrap: anywhere; }
@@ -7507,6 +7506,7 @@
       .oc-topbar-right {
         justify-content: flex-start;
         flex-wrap: nowrap;
+        min-width: var(--sp-0);
         overflow-x: auto;
         overflow-y: hidden;
         overscroll-behavior-x: contain;
@@ -8210,7 +8210,7 @@
       .ham-compact .ham-chip { flex: 0 0 auto; min-height: var(--tap-target); font-size: var(--fs-sm); white-space: nowrap; }
       .ham-compact-more[data-ham-active] { background: var(--panel-strong); color: var(--text); border-color: var(--line-strong); }
     }
-    @media (max-width: 768px) and (pointer: coarse),
+    @media ((pointer: coarse) and (max-width: 820px)),
            (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
       .hive-chat-panel,
       .hive-chat-panel.maximized,
@@ -127008,9 +127008,10 @@ function burnAreaChart() {
     window.linuxWidgetsRevoke = linuxWidgetsRevoke;
 
     /* ---- Top-bar right strip on phones -------------------------------------
-       Below 768px the strip scrolls sideways when its chips don't fit
-       (responsive.css). It starts scrolled to the end, so Help and the account
-       menu stay in view, and stays there as chips come and go, until the user
+       In the phone tier (below 640px, or a coarse pointer below 820px) the
+       strip scrolls sideways when its chips don't fit (responsive.css). It
+       starts scrolled to the end, so Help and the account menu stay in view,
+       and stays there as chips come and go, until the user
        scrolls it; scrolling back to the end pins it again. On wider screens
        the strip never overflows and this does nothing. */
     const TOPBAR_STRIP_END_EPS = 2;

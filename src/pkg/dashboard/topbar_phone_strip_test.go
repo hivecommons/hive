@@ -12,23 +12,26 @@ import (
 // chips the menus already carry, and the waiting chip shows only its count.
 func TestTopbarPhoneStripScrollsInsteadOfClipping(t *testing.T) {
 	html := indexHTML(t)
-	start := strings.Index(html, "@media (max-width: 768px) {")
+	// The phone-tier prelude opens several blocks across the bundle; the
+	// shell's phone block is the one that starts with the activity table.
+	phoneTier := "@media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {"
+	start := strings.Index(html, phoneTier+"\n      .agent-activity-table { width: max-content; min-width: 100%; }")
 	if start < 0 {
-		t.Fatal("static dashboard is missing the 768px phone block")
+		t.Fatal("static dashboard is missing the phone-tier block")
 	}
 	block := html[start:]
 	if end := strings.Index(block, "@media (max-width: 1024px) and (max-height: 500px)"); end > 0 {
 		block = block[:end]
 	}
 	for _, want := range []string{
-		".oc-topbar-right {\n        justify-content: flex-start;\n        flex-wrap: nowrap;\n        overflow-x: auto;",
+		".oc-topbar-right {\n        justify-content: flex-start;\n        flex-wrap: nowrap;\n        min-width: var(--sp-0);\n        overflow-x: auto;",
 		".oc-topbar-right::before {\n        content: \"\";\n        flex: 1 0 0;",
 		"#feedback-bug-btn,\n      .oc-topbar-right:has(#oc-gh-avatar-wrap:not([hidden])) #oc-settings-btn {\n        display: none;",
 		".oc-waiting-on-you .nav-chip__label {\n        display: none;",
 		".oc-waiting-on-you::after {\n        content: attr(data-count);",
 	} {
 		if !strings.Contains(block, want) {
-			t.Errorf("768px phone block is missing %q", want)
+			t.Errorf("phone-tier block is missing %q", want)
 		}
 	}
 	if strings.Contains(block, "justify-content: flex-end;\n        flex-wrap: nowrap;") {
