@@ -1022,5 +1022,34 @@ printf '{"role":"quality","allowed":true}\n' >"$panswer"
 run_producer quality
 if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" && ! -e "$pturns" ]] && ! grep -q 'governor:' <<<"$pout"; then ok "older hive: no turn_id, so the turn runs as before and nothing is reported"; else bad "older hive (no turn_id): exit $prc reports: $(cat "$pturns" 2>/dev/null): $pout"; fi
 
+# Worker launcher auth (hivecommons/hive#28668): the turn's plain `gh` works
+# with no token handling in the prompt. The stub launcher runs bare `gh`; a
+# stub "real" gh on PATH records the token it was handed and whether the
+# credential-scrub variables reached it.
+ghstub="$tmp/gh-stub-bin"
+mkdir -p "$ghstub"
+cat >"$ghstub/gh" <<'STUB'
+#!/bin/bash
+echo "gh args=$* token=${GH_TOKEN:-unset} bash_env=${BASH_ENV:-unset}" >> "$GH_STUB_LOG"
+STUB
+chmod +x "$ghstub/gh"
+cp "$pwork/hive/bin/agent-launch.sh" "$tmp/agent-launch.keep"
+cat >"$pwork/hive/bin/agent-launch.sh" <<'STUB'
+#!/bin/bash
+gh issue view 1 --repo myorg/repo1
+echo "FILED: none"
+STUB
+printf '{"role":"quality","allowed":true}\n' >"$panswer"
+rm -f "$tmp/gh-stub.log"
+rm -rf "$phome/.config"
+grc=0
+gout="$(env -i PATH="$ghstub:$PATH" HOME="$phome" BASH_ENV=/nonexistent GH_STUB_LOG="$tmp/gh-stub.log" \
+  HIVE_PRODUCER_ROLE=quality HIVE_PRODUCER_SECRETS_DIR="$psecrets" HIVE_PRODUCER_PROMPTS_DIR="$pprompts" \
+  HIVE_PRODUCER_WORK_DIR="$pwork" HIVE_PRODUCER_REPOS="myorg/repo1" HIVE_PRODUCER_TURN_TIMEOUT_S=30 \
+  HIVE_URL="http://127.0.0.1:$pport" bash "$ENTRY" 2>&1)" || grc=$?
+if [[ "$grc" == "0" ]] && grep -q '^gh args=issue view 1 --repo myorg/repo1 token=not-a-real-token bash_env=unset$' "$tmp/gh-stub.log"; then ok "launcher: the turn's bare gh reaches the real gh with the scoped token and no scrub hook"; else bad "launcher gh shim: exit $grc log: $(cat "$tmp/gh-stub.log" 2>/dev/null): $gout"; fi
+if ! grep -q 'not-a-real-token' <<<"$gout"; then ok "launcher: the token is not printed in the run output"; else bad "launcher: the run output carries the token"; fi
+mv "$tmp/agent-launch.keep" "$pwork/hive/bin/agent-launch.sh"
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
