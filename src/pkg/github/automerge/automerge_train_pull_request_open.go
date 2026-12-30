@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -150,6 +151,11 @@ func (c *Engine) driveTrainPRs(ctx context.Context, plan *mergeTrainPlan, prs []
 // lease, so nothing the hive merges lands between its check and its merge.
 func (c *Engine) driveTrainPR(ctx context.Context, plan *mergeTrainPlan, key, full, base string) {
 	guarded, release, err := hgithub.AcquireDestinationMerge(ctx, destinationDirectory(c), full, base)
+	if errors.Is(err, hgithub.ErrDestinationMergeBusy) {
+		// Every pull request in the train, and most of the base, waits for
+		// this check.
+		guarded, release, err = c.waitDestinationMergeForTrain(ctx, plan.owner, plan.repo, base, 0)
+	}
 	if err != nil {
 		c.debug("train pull request: check deferred", "repo", plan.displayRepo, "base", base, "error", err)
 		return
@@ -167,6 +173,34 @@ func (c *Engine) driveTrainPR(ctx context.Context, plan *mergeTrainPlan, key, fu
 	if reason != "" {
 		plan.noteTrainPRDecision(base, reason)
 	}
+}
+
+// trainPRFrontBuilds reports whether number's evaluation in this pass is the
+// one that builds a train pull request: it fronts a batch of two or more on a
+// served base with no train open.
+func (c *Engine) trainPRFrontBuilds(ctx context.Context, owner, repo, base string, number int) bool {
+	g, ok := trainPRPlanFromContext(ctx).group(number)
+	return ok && g.Front() == number && c.trainPRServesBase(owner, repo, base) &&
+		c.trainPRSessionFor(trainPRSessionKey(owner, repo, base)) == nil &&
+		len(c.trainPRBatch(g, c.trainPRPolicy().batchSize(), nil)) > 1
+}
+
+// waitDestinationMergeForTrain waits for a busy destination guard as long as
+// the holder of a refresh slot does (waitDestinationMergeForOwner). number is
+// the front about to build, 0 for the check on an open train.
+func (c *Engine) waitDestinationMergeForTrain(ctx context.Context, owner, repo, base string, number int) (context.Context, func(), error) {
+	wait, poll := c.preparationOwnerLeaseWait, c.preparationOwnerLeasePoll
+	if wait <= 0 {
+		wait = preparationOwnerLeaseWaitDefault
+	}
+	if poll <= 0 {
+		poll = preparationOwnerLeasePollDefault
+	}
+	guarded, unlock, err := c.pollDestinationMerge(ctx, owner, repo, base, wait, poll)
+	if errors.Is(err, hgithub.ErrDestinationMergeBusy) {
+		c.info("train pull request: the merge guard stayed busy; tried again on a later pass", "repo", owner+"/"+repo, "base", base, "front", number, "waited", wait)
+	}
+	return guarded, unlock, err
 }
 
 // trainPRSessionGroup is the session's members as a train, for a rebuild
@@ -253,16 +287,65 @@ func (p *mergeTrainPlan) noteTrainPRMember(pr *gh.PullRequest) {
 	p.trainPRMembers[pr.GetNumber()] = pr
 }
 
-// trainPRBaseMovedByChangelog reports whether the base moved since the train
-// was built only by release-note commits, which change nothing its checks
-// tested: the rule the lanes' current-base gate applies to one pull request
-// (behindOnlyByChangelog). A failed read answers false, and the train is
-// rebuilt.
-func (c *Engine) trainPRBaseMovedByChangelog(ctx context.Context, plan *mergeTrainPlan, s *trainPRSession) bool {
+// trainPRBaseMoveHarmless reports whether everything the base gained since
+// the train was built leaves its checks valid, by the rules the lanes'
+// current-base gate applies to one pull request (currentBaseGate): the move
+// is release notes only, or auto_merge.merge_train.skip_disjoint_refresh is
+// on and the move touches no file the train changes and no build or
+// dependency file. Without the second rule every unrelated merge threw the
+// train away, and on a base other writers also merge into none ever landed
+// (hivecommons/hive#28243). A failed read is "no".
+func (c *Engine) trainPRBaseMoveHarmless(ctx context.Context, plan *mergeTrainPlan, s *trainPRSession, pr *gh.PullRequest) bool {
 	cmp, _, err := c.gh.Repositories.CompareCommits(hgithub.WithRESTCaller(ctx, "hive:train_pull_request_base"), plan.owner, plan.repo, s.Base, s.HeadSHA, nil)
 	if err != nil {
 		c.debug("train pull request: could not compare the moved base", "repo", plan.displayRepo, "base", s.Base, "pr", s.Number, "error", err)
 		return false
 	}
-	return c.behindOnlyByChangelog(ctx, plan.owner, plan.repo, s.Base, cmp)
+	reason := ""
+	switch {
+	case c.behindOnlyByChangelog(ctx, plan.owner, plan.repo, s.Base, cmp):
+		reason = currentBaseChangelogOnlyReason
+	case c.behindOnlyByDisjointBaseDelta(ctx, plan.owner, plan.repo, s.Base, cmp, pr):
+		reason = currentBaseDisjointOnlyReason
+	default:
+		return false
+	}
+	c.info("train pull request: the base moved and the train stays open", "repo", plan.displayRepo, "base", s.Base, "pr", s.Number, "behind_by", cmp.GetBehindBy(), "reason", reason)
+	return true
+}
+
+// trainPRLandsBeside reports whether pr, which is not in the open train s,
+// may merge on its own while s is under test: its merge would be a base move
+// trainPRBaseMoveHarmless accepts. It needs the same switch and shares no
+// file with any member. A head that skipped its refresh for a train pull
+// request was not tested on this base and waits. Anything unread is "no".
+func (c *Engine) trainPRLandsBeside(ctx context.Context, plan *mergeTrainPlan, owner, repo string, s *trainPRSession, pr *gh.PullRequest) bool {
+	number := pr.GetNumber()
+	if number == s.Number || (plan != nil && plan.trainPRBypassed[number]) || !c.disjointBaseMoveAllowed(owner, repo, pr) {
+		return false
+	}
+	theirs := map[string]bool{}
+	for _, m := range s.Members {
+		if m.PR == number {
+			return false
+		}
+		entry, err := c.mergeTrainHeadFiles(ctx, owner, repo, m.PR, m.Head)
+		if err != nil || entry.truncated || len(entry.files) == 0 {
+			return false
+		}
+		for _, name := range entry.files {
+			theirs[name] = true
+		}
+	}
+	own, err := c.mergeTrainHeadFiles(ctx, owner, repo, number, pr.GetHead().GetSHA())
+	if err != nil || own.truncated || len(own.files) == 0 {
+		return false
+	}
+	for _, name := range own.files {
+		if theirs[name] || isBuildOrDependencyPath(name) {
+			return false
+		}
+	}
+	c.info("train pull request: a pull request that shares no file with the open train merges beside it", "repo", owner+"/"+repo, "base", s.Base, "pr", number, "train_pr", s.Number)
+	return true
 }

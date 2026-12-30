@@ -799,6 +799,8 @@ func TestMergeTrainUnrelatedPullRequestIsNotQueuedBehindATrain(t *testing.T) {
 	// A train of three (#1 in front, mid-refresh) and the unrelated #4.
 	train := func(t *testing.T) *drainHarness {
 		h := newDrainHarness(t, 4)
+		// The cap is the subject here, not who goes first.
+		h.policy.Handout.Enabled = false
 		h.sameTrain(1, 2, 3)
 		h.gate(1)
 		refreshed := h.refreshLands(1)

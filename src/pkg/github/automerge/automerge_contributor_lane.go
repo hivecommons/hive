@@ -477,10 +477,10 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 			c.settlePreparationTickets(ctx, owner, repoName, prs)
 		}
 		repoCtx := c.contextWithBranchUpdateBudget(ctx)
-		prs = c.orderBranchUpdateLine(owner, repoName, prs)
 		train := c.planMergeTrains(ctx, stageLaneContributor, displayRepo, owner, repoName, prs, func(pr *gh.PullRequest) string {
 			return c.prefilterContributorLanePRIn(ctx, owner, repoName, pr, policy)
 		})
+		prs = c.orderLanePass(owner, repoName, prs, train)
 		for _, pr := range prs {
 			if len(result.Merged) >= maxMerges {
 				break
@@ -1944,7 +1944,7 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		}
 		var guardErr *destinationGuardError
 		if errors.As(err, &guardErr) {
-			return AutoMergeSweepEvent{}, basePreparationPrefix + "merge-guard", err
+			return AutoMergeSweepEvent{}, basePreparationMergeGuard, err
 		}
 		return AutoMergeSweepEvent{}, "fetch-pr", err
 	}

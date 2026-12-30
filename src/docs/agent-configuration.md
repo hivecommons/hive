@@ -264,8 +264,10 @@ which feeds the author/reviewer model-pair metrics.
 
 The same pool drives the **review swarm** ([#13243](https://github.com/hivecommons/hive/issues/13243)).
 Each `[review-perspective:…]` kick (and the combined kick on non-fan-out hives)
-is planned against the PR's author model — taken from `pr.HiveModel`, i.e. the
-`-- hive:` trailer / `agent_pr_created` audit record — and the perspective prompt
+is planned against the PR's author model, taken from `pr.HiveModel`: the
+`-- hive:` footer in the PR description. (The model statistics read the audit
+log's author record first and the footer only when there is none, and evidence
+bundles read the audit log alone; review planning does not read that record.) The perspective prompt
 carries the same `## Independent review — run this review with <backend>/<model>`
 section the queue kick's PR lines do. Pool selection, `exclude_author_model`,
 `exclude_author_family` and `fallback` behave exactly as above; in the swarm
@@ -1457,7 +1459,7 @@ A configured list replaces the default, and `clanker_cadence_classes: []` turns 
 
 **Issues per turn.** The governor has no per-mode cap on issues per turn. It paces how often a turn runs; `HIVE_PRODUCER_MAX_ISSUES` on the job stays the cap on how much one turn files.
 
-**In "All agents"**, a Clanker row shows its role's cadence the way a hive agent row does: the cadence and mode with the next allowed time (`30m in busy · next 15:30`), `paused by governor in surge`, or `due now`, and the hover names the last turn, the next allowed time and the hive's reason for waiting. A role run as scheduled turns holds no connection between turns; once the hive has heard from it, its row reads `scheduled turns` with the same cadence line instead of `no runner registered`. In `/api/status`, `clankerRoleCadences[]` carries one decision per role (`role`, `mode`, `queue_effect`, `enforced`, `cadence`, `source`, `interval_seconds`, `paused`, `due`, `refusal`, `reason`, `next_allowed_at`, `last_turn`, `last_asked_at`), and each `clankerAgents[]` row repeats the essentials as `cadenceMode`, `cadence`, `cadenceSource`, `cadenceEnforced`, `cadenceWait`, `nextAllowedAt` and `lastTurnAt`.
+**In "All agents"**, a Clanker row shows its role's cadence the way a hive agent row does: the cadence and mode with the next allowed time (`30m (busy mode) · next 15:30`), `paused by governor (surge mode)`, or `due now`, and the hover names the last turn, the next allowed time and the hive's reason for waiting. A role run as scheduled turns holds no connection between turns; once the hive has heard from it, its row reads `scheduled turns` with the same cadence line instead of `no runner registered`. While a scheduled turn runs it has a row of its own (`producing for 2m`), named after its worker once that reports the start, and the role line counts it (`1 producing · 1 idle`); a turn that never reports its end is dropped after 50 minutes, one the worker never confirmed after 10. Under it, `last turn 18:45: filed 1 issue` says what the role's last finished turn came to. In `/api/status`, `clankerRoleCadences[]` carries one decision per role (`role`, `mode`, `queue_effect`, `enforced`, `cadence`, `source`, `interval_seconds`, `paused`, `due`, `refusal`, `reason`, `next_allowed_at`, `kicked_at`, `last_turn`, `last_finished_turn`, `last_asked_at`), and each `clankerAgents[]` row repeats the essentials as `cadenceMode`, `cadence`, `cadenceSource`, `cadenceEnforced`, `cadenceWait`, `nextAllowedAt` and `lastTurnAt`.
 
 Not applied to a Clanker-run role, unlike the hive agent: a governor boost, the weekly budget gate, and per-repository modes (`cadence_scope: per_repo`). A Clanker-run role is paced by the hive-wide mode.
 

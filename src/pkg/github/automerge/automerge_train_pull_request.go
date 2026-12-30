@@ -91,6 +91,13 @@ const (
 	trainPRCooldownProof = 6 * time.Hour
 )
 
+// How long a landed train waits for GitHub to mark its members merged, and how
+// often it asks. The first live train took one to three seconds.
+const (
+	trainPRMemberMarkWait = 20 * time.Second
+	trainPRMemberMarkPoll = time.Second
+)
+
 // trainPRTransport is the GitHub surface the train pull request needs.
 // The Client implements it; tests wrap c.transport with a fake.
 type trainPRTransport interface {
@@ -416,10 +423,13 @@ func trainPREligible(g *mergeTrainGroup) []int {
 func (c *Engine) trainPRBatch(g *mergeTrainGroup, k int, exclude map[int]bool) []trainPRMemberRef {
 	var out []trainPRMemberRef
 	for _, n := range trainPREligible(g) {
-		if exclude[n] {
+		m := g.members[n]
+		if exclude[n] || m.Fork {
+			// The train branch is a branch of the repository, so its
+			// workflows run with the repository's secrets; a fork's code is
+			// not given that (as in mergeTrainStackGate's refs).
 			continue
 		}
-		m := g.members[n]
 		out = append(out, trainPRMemberRef{PR: n, Head: m.HeadSHA})
 		if len(out) >= k {
 			break
@@ -588,7 +598,7 @@ func (c *Engine) tryTrainPullRequest(ctx context.Context, pr *gh.PullRequest) (s
 	case err != nil:
 		decision = "failed: " + err.Error()
 	case reason == "":
-		decision = "not built: #" + strconv.Itoa(number) + " goes on to the ordinary merge"
+		decision = "#" + strconv.Itoa(number) + " goes on to the ordinary merge"
 	}
 	plan.noteTrainPRDecision(pr.GetBase().GetRef(), decision)
 	return reason, err
@@ -606,7 +616,7 @@ func (c *Engine) routeTrainPullRequest(ctx context.Context, pr *gh.PullRequest) 
 		// builds nothing, but it must not land on a base an open train pull
 		// request is being tested on.
 		owner, repo := prBaseRepo(pr)
-		if s := c.trainPRSessionFor(trainPRSessionKey(owner, repo, base)); s != nil && c.trainPRServesBase(owner, repo, base) {
+		if s := c.trainPRSessionFor(trainPRSessionKey(owner, repo, base)); s != nil && c.trainPRServesBase(owner, repo, base) && !c.trainPRLandsBeside(ctx, nil, owner, repo, s, pr) {
 			return trainPROpenReason(s.Number, 0, len(s.Members)), nil
 		}
 		return "", nil
@@ -617,10 +627,14 @@ func (c *Engine) routeTrainPullRequest(ctx context.Context, pr *gh.PullRequest) 
 	key := trainPRSessionKey(plan.owner, plan.repo, base)
 	if s := c.trainPRSessionFor(key); s != nil {
 		// An open train pull request owns the base's landing, whatever
-		// pull request reached the merge point: any direct merge would
-		// void the proof it is running.
+		// pull request reached the merge point: a direct merge would void
+		// the proof it is running, unless it is one the proof survives.
 		g, _ := plan.group(pr.GetNumber())
-		return c.trainPRReconcile(ctx, plan, g, s)
+		reason, err := c.trainPRReconcile(ctx, plan, g, s)
+		if open := c.trainPRSessionFor(key); err == nil && open != nil && c.trainPRLandsBeside(ctx, plan, plan.owner, plan.repo, open, pr) {
+			return "", nil
+		}
+		return reason, err
 	}
 	g, ok := plan.group(pr.GetNumber())
 	if !ok {
@@ -745,7 +759,7 @@ func (c *Engine) trainPRBuild(ctx context.Context, plan *mergeTrainPlan, g *merg
 		if !eligible {
 			c.info("train pull request: member left the batch before the build", "repo", plan.displayRepo, "pr", m.PR, "reason", reason)
 			c.trainPRUnseatMember(plan, m, reason)
-			break
+			continue
 		}
 		keep = append(keep, m)
 	}
@@ -786,7 +800,14 @@ func (c *Engine) trainPRBuild(ctx context.Context, plan *mergeTrainPlan, g *merg
 		if errors.Is(err, hgithub.ErrTrainBranchConflict) {
 			c.info("train pull request: member conflicts with the combined tree and leaves the batch", "repo", plan.displayRepo, "pr", m.PR)
 			c.trainPRUnseatMember(plan, m, "conflicts-with-train")
-			break
+			continue
+		}
+		if hgithub.IsWorkflowPermissionRefusal(err) {
+			// The App may not push the workflow change this member brings.
+			// That is this member's limit, not the base's.
+			c.info("train pull request: GitHub refuses the member's workflow change from the App and it leaves the batch", "repo", plan.displayRepo, "pr", m.PR)
+			c.trainPRUnseatMember(plan, m, "workflow-permission")
+			continue
 		}
 		if err != nil {
 			return nil, err
@@ -919,6 +940,9 @@ func (c *Engine) trainPRMemberEligible(ctx context.Context, plan *mergeTrainPlan
 	if pr.GetDraft() {
 		return false, "draft", nil
 	}
+	if c.isForkPR(pr) {
+		return false, trainPRMemberFork, nil
+	}
 	if c.isHeld(labelNames(pr.Labels)) {
 		return false, "held", nil
 	}
@@ -927,12 +951,6 @@ func (c *Engine) trainPRMemberEligible(ctx context.Context, plan *mergeTrainPlan
 	}
 	if ej, ok := c.trainPREjected(plan.owner, plan.repo, m.PR); ok && ej.Head == m.Head {
 		return false, trainPRMemberEjectedPrefix + ej.Check, nil
-	}
-	// A pull request the hive may not put its hold label on cannot be kept
-	// from another merger while a train tests it, so it is not seated: it
-	// merges the ordinary way.
-	if !c.trainHoldLabelable(ctx, plan.owner+"/"+plan.repo, pr) {
-		return false, trainPRMemberNotLabelable, nil
 	}
 	if mergeTrainDirty(pr.GetMergeableState()) {
 		return false, "conflicting", nil
@@ -1032,7 +1050,7 @@ func (c *Engine) trainPRReconcile(ctx context.Context, plan *mergeTrainPlan, g *
 	if err != nil {
 		return "", err
 	}
-	if tip != s.BaseSHA && !c.trainPRBaseMovedByChangelog(ctx, plan, s) {
+	if tip != s.BaseSHA && !c.trainPRBaseMoveHarmless(ctx, plan, s, pr) {
 		c.info("train pull request: the base moved under the proof; voiding and rebuilding from the new tip", "repo", plan.displayRepo, "pr", s.Number)
 		c.trainPRVoid(ctx, plan, s, fmt.Sprintf("something else was merged into `%s` after this merge train was built, so its checks no longer prove the tree `%s` would have", s.Base, s.Base))
 		return c.trainPRRebuild(ctx, plan, g, s.Builds+1)
@@ -1211,15 +1229,7 @@ func trainPRMergeRefusal(err error) string {
 func (c *Engine) trainPRFinish(ctx context.Context, plan *mergeTrainPlan, s *trainPRSession, mergeSHA string) {
 	t := c.trainPRTransport()
 	full := plan.owner + "/" + plan.repo
-	for _, m := range s.Members {
-		if pr, err := t.ReadTrainPullRequest(ctx, full, m.PR); err != nil {
-			c.warn("train pull request: could not verify a member merged", "repo", plan.displayRepo, "pr", m.PR, "error", err)
-		} else if !pr.GetMerged() {
-			c.warn("train pull request: GitHub has not marked the member merged; its head commit is on the base, check the pull request by hand", "repo", plan.displayRepo, "pr", m.PR, "merge_sha", mergeSHA)
-		} else {
-			c.transport.RecordPRMergedAudit(full, m.PR, "merge", mergeSHA, hgithub.PRAuditPathSweep)
-		}
-	}
+	c.recordTrainPRMembers(ctx, t, plan, s, mergeSHA)
 	if err := t.DeleteTrainBranch(ctx, full, s.Branch); err != nil {
 		c.debug("train pull request: could not delete the merged train branch", "repo", plan.displayRepo, "branch", s.Branch, "error", err)
 	}
@@ -1232,6 +1242,49 @@ func (c *Engine) trainPRFinish(ctx context.Context, plan *mergeTrainPlan, s *tra
 	if len(s.Rest) == 1 && s.FailedCheck != "" {
 		c.info("train pull request: the other half of the red batch is one pull request; it is the culprit", "repo", plan.displayRepo, "pr", s.Rest[0].PR, "check", s.FailedCheck, "landed", trainPRMemberNumbers(s.Members))
 		c.trainPRSendBack(ctx, plan, s.Rest[0], s.FailedCheck, s.Number, fmt.Sprintf("%s passed without it and merged", trainPRMemberNumbers(s.Members)))
+	}
+}
+
+// recordTrainPRMembers records the merge of every member once GitHub reads it
+// as merged. GitHub marks members a second or more after the train lands, so
+// the ones it has not marked yet are asked again until trainPRMemberMarkWait
+// is over; they used to go unrecorded (hivecommons/hive#28301).
+func (c *Engine) recordTrainPRMembers(ctx context.Context, t trainPRTransport, plan *mergeTrainPlan, s *trainPRSession, mergeSHA string) {
+	full := plan.owner + "/" + plan.repo
+	wait, poll := c.trainPRMarkWait, c.trainPRMarkPoll
+	if wait <= 0 {
+		wait = trainPRMemberMarkWait
+	}
+	if poll <= 0 {
+		poll = trainPRMemberMarkPoll
+	}
+	deadline := time.Now().Add(wait)
+	left := s.Members
+	for {
+		var unmarked []trainPRMemberRef
+		var lastErr error
+		for _, m := range left {
+			pr, err := t.ReadTrainPullRequest(ctx, full, m.PR)
+			if err == nil && pr.GetMerged() {
+				c.transport.RecordPRMergedAudit(full, m.PR, "merge", mergeSHA, hgithub.PRAuditPathSweep)
+				continue
+			}
+			unmarked = append(unmarked, m)
+			if err != nil {
+				lastErr = err
+			}
+		}
+		if left = unmarked; len(left) == 0 {
+			return
+		}
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			c.warn("train pull request: GitHub has not marked members merged; their head commits are on the base, and the closed pull request scan records them once it does", "repo", plan.displayRepo, "members", trainPRMemberNumbers(left), "merge_sha", mergeSHA, "waited", wait, "error", lastErr)
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(poll):
+		}
 	}
 }
 
@@ -1392,12 +1445,12 @@ const (
 	// trainPRMemberMerged is the eligibility reason of a member that merged
 	// outside its train.
 	trainPRMemberMerged = "merged"
+	// trainPRMemberFork is the reason of a pull request from a fork, which
+	// merges the ordinary way.
+	trainPRMemberFork = "fork"
 	// trainPRMemberChecksRunningPrefix starts the reason of a member whose
 	// own required checks are running again on the head the train carries.
 	trainPRMemberChecksRunningPrefix = "checks-running-"
-	// trainPRMemberNotLabelable is the reason of a pull request the hive
-	// may not put its merge-train hold label on.
-	trainPRMemberNotLabelable = "hold-label-not-allowed"
 	// trainPRMemberEjectedPrefix starts the reason of a member a train
 	// already sent back at this head; the failing check follows.
 	trainPRMemberEjectedPrefix = "ejected-required-check-failing:"
@@ -1430,6 +1483,8 @@ func trainPRMemberLeftWords(number int, reason string) string {
 		return ref + " was closed"
 	case reason == "draft":
 		return ref + " was turned back into a draft"
+	case reason == trainPRMemberFork:
+		return ref + " comes from a fork, whose code a merge train does not run; it merges the ordinary way"
 	case reason == "held":
 		return ref + " was put on hold"
 	case reason == "head-moved":
@@ -1438,8 +1493,6 @@ func trainPRMemberLeftWords(number int, reason string) string {
 		return ref + " no longer merges cleanly"
 	case reason == "changes-requested":
 		return "a reviewer asked for changes on " + ref
-	case reason == trainPRMemberNotLabelable:
-		return "the hive may not label " + ref + " in this repository, so it cannot keep another merger off it while a merge train tests it; " + ref + " merges the ordinary way"
 	case strings.HasPrefix(reason, trainPRMemberEjectedPrefix):
 		return ref + " already failed check `" + strings.TrimPrefix(reason, trainPRMemberEjectedPrefix) + "` in a merge train at this commit"
 	case strings.HasPrefix(reason, "checks-"):

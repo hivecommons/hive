@@ -79,6 +79,16 @@ PR. The PR description ends with a footer naming the agent, backend and
 model, for example `-- hive: agent=quality backend=claude model=MODEL`.
 The `governor.attribution_trailer` setting controls the footer, and it is on
 by default. PRs sent through the contributor relay carry the same footer.
+
+The footer is a visible copy. The hive's audit log holds the record, and the
+model statistics read the log first, so editing a description does not change
+them. A run is credited only with a pull request opened after the run started.
+A pull request from a session the hive did not launch counts as `unknown` until
+its author runs `hivectl evidence record-model` (see
+[hivectl](hivectl.md#record-the-model-of-a-pull-request-the-hive-did-not-launch)).
+Neither the footer nor the record is a commit trailer, and no AI tool gets a
+credit line.
+
 Comments and review replies an agent posts (`gh pr comment`, a reply in a
 review thread, a review body) end with the same trailer, applied by the GitHub
 proxy from the calling agent's identity. A trailer the agent wrote itself is

@@ -274,6 +274,8 @@ func (s *Server) settleDelegatedInterruptedByRestart(st *operatorActionStore) {
 			s.audit.LogRecord(it.Record.Actor, auditRepoItemDecisionDelegated+"_failed", auditDetail("repo", it.Repo, "number", strconv.Itoa(it.Number),
 				"job", it.Record.JobID, "error", "interrupted by restart; not resumed"), "", it.Repo, it.Number)
 		}
+		// Off this goroutine: the caller holds the ledger's once.
+		go s.reportDelegatedNotLanded(context.Background(), it.Repo, it.Number, it.Record.Actor, delegatedOutcome{Err: errors.New(delegatedRestartInterruptedDetail)})
 	}
 }
 
@@ -462,6 +464,7 @@ func (s *Server) runDelegatedDecision(ctx context.Context, key, repoFull string,
 		}
 	})
 	s.settleDelegatedJob(key, repoFull, number)
+	s.reportDelegatedNotLanded(ctx, repoFull, number, user, out)
 }
 
 // settleDelegatedJob records the finished job's outcome on the operator-
@@ -540,6 +543,7 @@ func (s *Server) runDelegatedDecisionPerPR(ctx context.Context, key, repoFull st
 			j.Decision, j.Notes, j.Result, j.Status, j.Error = item.Decision, item.Notes, item.Result, item.Status, item.Error
 		})
 		s.settleDelegatedJob(prKey, repoFull, pr)
+		s.reportDelegatedNotLanded(ctx, repoFull, pr, user, out)
 		items = append(items, item)
 	}
 	result := delegatedPerPRResult(repoFull, number, items)
@@ -683,6 +687,10 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 	// it — "re-run" repeats a decision, it does not make a head ready.
 	if mf := s.delegatedMidFlight(repoFull, number, in); mf != nil {
 		return s.delegatedMidFlightOutcome(repoFull, number, itemType, user, mf)
+	}
+	// Only a CI re-run is missing: ask for it again, and decide nothing.
+	if out, ok := s.delegatedRerunOutcome(ctx, in, user); ok {
+		return out
 	}
 	// Consult the applied native decision BEFORE invoking any paid decider.
 	// A posted AI verdict alone is not proof of durable application.
@@ -1407,7 +1415,7 @@ func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedeci
 	approvalApplied := false
 	defer func() {
 		if approvalApplied && execErr != nil {
-			notes = append(notes, "native approval recorded; external reporting incomplete: "+execErr.Error())
+			notes = append(notes, delegatedReportingStoppedNote+execErr.Error())
 			s.audit.LogRecord(user, auditRepoItemDecisionDelegated+"_reporting_failed", auditDetail("repo", repoFull, "number", strconv.Itoa(number), "head", in.HeadSHA, "error", execErr.Error()), "", repoFull, number)
 			execErr = nil // The authoritative decision did land; do not re-decide it.
 		}
@@ -1443,7 +1451,7 @@ func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedeci
 			}
 			notes = append(notes, "native approval durably recorded on the validated head; all other merge gates remain")
 			if event.ReportingError != "" {
-				notes = append(notes, "native approval recorded; external reporting incomplete: "+event.ReportingError)
+				notes = append(notes, delegatedReportingIncompleteNote+event.ReportingError)
 				s.audit.LogRecord(user, auditRepoItemDecisionDelegated+"_reporting_failed", auditDetail("repo", repoFull, "number", strconv.Itoa(number), "head", in.HeadSHA, "error", event.ReportingError), "", repoFull, number)
 			}
 			break
@@ -1656,7 +1664,14 @@ func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedeci
 				store := s.stageStoreOrShared()
 				key := stagelabels.Key(repoFull, number)
 				ensureStageRecord(store, key)
-				store.NoteAdoptionForced(key, user, time.Now())
+				by := user
+				if unattended {
+					// Nobody asked: it runs under the guards of the hive's own
+					// takeovers and never as an operator's Adopt now
+					// (hivecommons/hive#28269).
+					by = stagelabels.AdoptForcedByAbandoned
+				}
+				store.NoteAdoptionForced(key, by, time.Now())
 				if superseding := s.nudgeSweepAndAwaitAdoption(ctx, store, key, repoFull, number); superseding > 0 {
 					notes = append(notes, fmt.Sprintf("adopted now → #%d (hive's copy)", superseding))
 				} else {

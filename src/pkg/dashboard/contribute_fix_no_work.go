@@ -1,6 +1,11 @@
 package dashboard
 
-import "strings"
+import (
+	"context"
+	"slices"
+	"strings"
+	"time"
+)
 
 // fixPRNoWorkRule tells a worker on a one-PR fix-pr task how to say that the
 // pull request needs no push from it.
@@ -13,7 +18,8 @@ const fixPRNoWorkRule = "\nIf you pushed nothing because this head needs no comm
 // moves or, for no_work_needed, something new is known about it. A blocked
 // report about the contributor's own tooling or without a reason, a
 // needs-decision report, a coalesced task and any other completion record
-// nothing.
+// nothing. Nor does "nothing to change" on a fix sent for a conflict alone once
+// that conflict is gone (hivecommons/hive#28105).
 func (h *ContributeWSHub) recordFixNoWork(c *ContributorConnection, prs []WSFixPR, msg WSMessage) {
 	if h.server == nil || c == nil || c.profile == nil || len(prs) != 1 {
 		return
@@ -24,6 +30,12 @@ func (h *ContributeWSHub) recordFixNoWork(c *ContributorConnection, prs []WSFixP
 	}
 	s := h.server
 	repo, number := s.canonicalLaneRepo(prs[0].Repo), prs[0].Number
+	if pr := prs[0]; outcome == clankerLaneOutcomeNoWorkNeeded && len(pr.FailingChecks) == 0 &&
+		slices.Contains(reworkReasonsConflicting, pr.Reason) && !strings.Contains(strings.Join(pr.ReviewAsks, "\n"), laneReworkReviewLead) {
+		if _, answered := s.conflictOnlyTurnAnswered(context.Background(), repo, number, pr.Reason); answered {
+			return
+		}
+	}
 	rec := clankerLaneNoWork{
 		Outcome: outcome, Holder: c.profile.GitHubUsername,
 		HeadSHA: strings.TrimSpace(prs[0].HeadSHA), Reason: strings.TrimSpace(msg.VerdictReason),
@@ -32,5 +44,7 @@ func (h *ContributeWSHub) recordFixNoWork(c *ContributorConnection, prs []WSFixP
 		seen := clankerLaneHeadSignalsOf(pr)
 		rec.Seen, rec.BaseTip = &seen, baseTipSHA(repo, pr.BaseRef)
 	}
-	s.clankerLaneClaims().recordNoWork(repo, number, rec)
+	if s.clankerLaneClaims().recordNoWork(repo, number, rec) {
+		s.closeFixAttempt(repo, number, rec.HeadSHA, rec.Holder, outcome, rec.Reason, time.Now())
+	}
 }

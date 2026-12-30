@@ -27,3 +27,17 @@ func TestWorkFlowConfigDefaultsAndBounds(t *testing.T) {
 		t.Errorf("no valid window = %v, want the defaults", got)
 	}
 }
+
+func TestStageHistoryRetention(t *testing.T) {
+	const day = hoursPerDay * time.Hour
+	if got := (*Config)(nil).StageHistoryRetention(); got != defaultStageHistoryDays*day {
+		t.Errorf("default = %v", got)
+	}
+	c := &Config{}
+	for days, want := range map[int]time.Duration{0: defaultStageHistoryDays * day, -3: defaultStageHistoryDays * day, 30: 30 * day, 9999: WorkFlowMaxRangeDays * day} {
+		c.Dashboard.WorkFlow.StageHistoryDays = days
+		if got := c.StageHistoryRetention(); got != want {
+			t.Errorf("%d days = %v, want %v", days, got, want)
+		}
+	}
+}

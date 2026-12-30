@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestEffectiveWorkflowMode(t *testing.T) {
 	for in, want := range map[string]string{
@@ -81,5 +84,31 @@ func TestSimpleParkedFixEnabled(t *testing.T) {
 		if got := (HubConfig{WorkflowMode: tc.mode, SimpleParkedFix: tc.set}).SimpleParkedFixEnabled(); got != tc.want {
 			t.Errorf("mode %q set %v = %v, want %v", tc.mode, tc.set, got, tc.want)
 		}
+	}
+}
+
+// hivecommons/hive#28269: unset is one immediate offer, and a negative value
+// switches the retries off.
+func TestEffectivePRTakeoverLimit(t *testing.T) {
+	limit := func(n int) *int { return &n }
+	for _, tc := range []struct {
+		in   *int
+		want int
+		on   bool
+	}{{nil, 1, true}, {limit(0), 0, true}, {limit(3), 3, true}, {limit(-1), 0, false}} {
+		if got, on := (HubConfig{PRTakeoverLimit: tc.in}).EffectivePRTakeoverLimit(); got != tc.want || on != tc.on {
+			t.Errorf("EffectivePRTakeoverLimit(%v) = %d, %v; want %d, %v", tc.in, got, on, tc.want, tc.on)
+		}
+	}
+}
+
+func TestPRRetryPauseGrowsToItsCap(t *testing.T) {
+	for round, want := range map[int]time.Duration{1: time.Hour, 2: 2 * time.Hour, 3: 4 * time.Hour, 4: 6 * time.Hour, 50: 6 * time.Hour} {
+		if got := (HubConfig{}).PRRetryPause(round); got != want {
+			t.Errorf("pause before round %d = %s, want %s", round, got, want)
+		}
+	}
+	if got := (HubConfig{PRRetryPauseMax: "30m"}).PRRetryPause(1); got != 30*time.Minute {
+		t.Errorf("pause under a shorter cap = %s, want the cap", got)
 	}
 }

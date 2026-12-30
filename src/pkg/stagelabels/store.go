@@ -203,6 +203,10 @@ type Record struct {
 	AdoptCopyRedHeads     []string  `json:"adopt_copy_red_heads,omitempty"`
 	AdoptReopenedAt       time.Time `json:"adopt_reopened_at,omitempty"`
 	AdoptReopenedFrom     int       `json:"adopt_reopened_from,omitempty"`
+	// CloseFirstHeld is true while a close-first close is owed: the
+	// write-back gate held it for a content reason (burst, duplicate, rate
+	// cap), so the original is still open and a later pass may ask again.
+	CloseFirstHeld bool `json:"close_first_held,omitempty"`
 	// AdoptCopyConflicting is set when the hive's copy (AdoptedBy) opened
 	// conflicting with its base because the contributor head could not be
 	// replayed onto it and the fixer's rebase-resolve episode owns the
@@ -761,6 +765,16 @@ type Record struct {
 	// changes a workflow file, which a lent key cannot push
 	// (SetLentPushWorkflows, hivecommons/hive#28151). omitzero, as above.
 	LentPushWorkflows LentPushWorkflows `json:"lent_push_workflows,omitzero"`
+	// WorkerTakeover counts the takeovers of a head its workers gave up on
+	// (NoteWorkerTakeover, hivecommons/hive#28269). omitzero, as above.
+	WorkerTakeover WorkerTakeover `json:"worker_takeover,omitzero"`
+	// FixAttempts are the workers' turns on this pull request, over every head
+	// it had, newest last (EditFixAttempts, hivecommons/hive#28269).
+	FixAttempts []FixAttempt `json:"fix_attempts,omitempty"`
+	// RedDropped counts the red pushes cut from FixAttempts by FixAttemptsMax
+	// since the last fixed one, so the run of red commits is not capped with
+	// the list (hivecommons/hive#28269).
+	RedDropped int `json:"red_dropped,omitempty"`
 	// AuthorDirection is the hub's budget for handing a recorded author
 	// direction to the author's relay while the PR is parked at
 	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is
@@ -862,7 +876,7 @@ type Hop struct {
 }
 
 // HistoryLimit bounds Record.History so the store file stays small for an
-// item that flaps between stages.
+// item that flaps between stages. The move log (moves.go) keeps every move.
 const HistoryLimit = 8
 
 // appendHop appends h to history, dropping the oldest entries past
@@ -1018,6 +1032,10 @@ type Store struct {
 	now   func() time.Time
 	items map[string]Record
 	dirty bool
+	// moves waits for the next save to go into the move log, movesPruned is
+	// when old months were last looked for (moves.go).
+	moves       []Move
+	movesPruned time.Time
 	// seenSaved is each record's LastSeen as last written to (or read
 	// from) the file; ObserveProgress dirties the store for a LastSeen-only
 	// move once the saved value is LastSeenPersistEvery old.
@@ -1154,6 +1172,7 @@ func (s *Store) Save() error {
 	}
 	s.markSeenSaved()
 	s.dirty = false
+	s.flushMovesLocked()
 	return nil
 }
 
@@ -1288,6 +1307,7 @@ func (s *Store) ObserveProgressHead(key, head string, stage Stage, reason string
 	}
 	if tr.Changed {
 		next.History = appendHop(prev.History, Hop{From: prev.Stage, Stage: stage, At: now, Reason: reason, Head: head, Regressed: tr.Regressed})
+		s.noteMoveLocked(Move{Key: key, From: prev.Stage, To: stage, At: now, Reason: reason, Regressed: tr.Regressed})
 	}
 	if !had || tr.Changed || !recordEqual(next, prev) || now.Sub(s.seenSaved[key]) >= LastSeenPersistEvery {
 		s.dirty = true
@@ -2741,6 +2761,7 @@ func (s *Store) MarkAdopted(key, head string, by int, now time.Time) {
 	}
 	r.AdoptedHead, r.AdoptedBy, r.AdoptedAt, r.AdoptCheckedAt = head, by, now, now
 	r.AdoptMode = AdoptModeSupersede
+	r.CloseFirstHeld = false
 	r.AdoptCopyConflicting = false
 	r.AdoptBlockedHead, r.AdoptBlockedBy, r.AdoptBlockedAt = "", "", time.Time{}
 	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = "", time.Time{}, ""
@@ -3366,6 +3387,7 @@ func (s *Store) MarkSuperseded(key string, by int, open bool, now time.Time) {
 		r.SupersededAt = now
 	}
 	r.SupersededBy, r.SupersededOpen = by, open
+	r.CloseFirstHeld = false
 	s.items[key] = r
 	s.dirty = true
 }
@@ -3485,7 +3507,21 @@ func (s *Store) MarkSupersededClosedFirst(key string, by int, open bool, now tim
 		r.SupersededAt = now
 	}
 	r.SupersededBy, r.SupersededOpen, r.SupersededClosedFirst = by, open, true
+	r.CloseFirstHeld = false
 	r.AdoptCopyRedHeads = nil
+	s.items[key] = r
+	s.dirty = true
+}
+
+// MarkCloseFirstHeld sets or clears the owed-close flag (CloseFirstHeld).
+func (s *Store) MarkCloseFirstHeld(key string, held bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.CloseFirstHeld == held {
+		return
+	}
+	r.CloseFirstHeld = held
 	s.items[key] = r
 	s.dirty = true
 }
@@ -3666,11 +3702,16 @@ func (s *Store) NoteDirection(key string, at time.Time, answered bool) bool {
 	return !next.StandingDirectionAt().Equal(before)
 }
 
-// Forget drops key (closed/merged item), lift record included.
+// Forget drops key (closed/merged item), lift record included. The item
+// leaving the pipeline is a move like any other, so it is noted before the
+// record that holds it is gone (hivecommons/hive#28364).
 func (s *Store) Forget(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.items[key]; ok {
+	if r, ok := s.items[key]; ok {
+		if r.Stage != None {
+			s.noteMoveLocked(Move{Key: key, From: r.Stage, At: s.now(), Reason: r.Reason})
+		}
 		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 		s.dirty = true
@@ -3692,6 +3733,9 @@ func (s *Store) ForgetStage(key string) {
 
 // forgetStageLocked is ForgetStage with s.mu held and the record in hand.
 func (s *Store) forgetStageLocked(key string, r Record) {
+	if r.Stage != None {
+		s.noteMoveLocked(Move{Key: key, From: r.Stage, At: s.now(), Reason: r.Reason})
+	}
 	// The answered-direction mark outlives the stage like the lift does:
 	// an issue that derives no stage for a while (likely-done, blocked)
 	// must not come back offering a direction that was already worked.
@@ -3778,6 +3822,9 @@ func (s *Store) Prune(maxAge time.Duration) int {
 			c = trustCutoff
 		}
 		if r.LastSeen.Before(c) {
+			if r.Stage != None {
+				s.noteMoveLocked(Move{Key: k, From: r.Stage, At: r.LastSeen, Reason: r.Reason})
+			}
 			s.dropTombstone(k, now)
 			delete(s.items, k)
 			delete(s.dampener, k)

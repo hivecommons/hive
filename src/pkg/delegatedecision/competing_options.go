@@ -32,6 +32,20 @@ type Option struct {
 	// wrote: its summary is reporter prose and is never quoted into the
 	// owner-attributed decision, which names the option by label alone.
 	Untrusted bool `json:"untrusted,omitempty"`
+	// Unread marks an option named by letter whose own words were not found,
+	// so no safety rail could check what it proposes (hivecommons/hive#27810).
+	Unread bool `json:"unread,omitempty"`
+}
+
+// UnreadOptions lists the labels of the options marked Unread.
+func UnreadOptions(options []Option) []string {
+	var out []string
+	for _, o := range options {
+		if o.Unread {
+			out = append(out, o.Label)
+		}
+	}
+	return out
 }
 
 // Name is the option as a decision names it: "option 2: A ujust recipe".
@@ -169,6 +183,14 @@ func competingOptionsDecision(in Input) (Decision, bool) {
 			Verdict: VerdictRefused, Rule: RuleCompetingOptions, KeepsPark: true,
 			Text:      "choose one of #" + strconv.Itoa(in.Number) + "'s options with Give direction",
 			Rationale: conflict + "; the hive does not pick between them for you",
+		}, true
+	}
+	if unread := UnreadOptions(in.Options); len(unread) > 0 {
+		return Decision{
+			Verdict: VerdictRefused, Rule: RuleCompetingOptions, KeepsPark: true,
+			Text: "choose one of #" + strconv.Itoa(in.Number) + "'s options with Give direction",
+			Rationale: "the hive could not read what these options propose: " + strings.Join(unread, ", ") +
+				", so it cannot check that a pick is safe and does not make one for you",
 		}, true
 	}
 	chosen, ok := recommendedChoice(in)

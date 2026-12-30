@@ -373,3 +373,64 @@ test('an answer built before the one on screen is not drawn, unless it keeps com
   await tab.read();
   assert.deepEqual(tab.rows(), [1, 2]);
 });
+
+// ---- the upgrade animation and the one reload (hivecommons/hive#28278, #28294) ----
+test('the upgrade animation in the top bar runs while the page reconnects, and nothing else does', async () => {
+  const tab = openTab();
+  const el = tab.ctx.document.getElementById('oc-navbar-upgrade');
+  el.hidden = true;
+  const fail = async () => { tab.streams.at(-1).onerror(); await tab.pass(3000); };
+  tab.run('connect()');
+  tab.streams.at(-1).onopen();
+  await fail();
+  assert.equal(el.hidden, true, 'one lost stream is not a restart yet');
+  await fail();
+  await fail();
+  assert.equal(el.hidden, false);
+  assert.match(el.innerHTML, /oc-version-hive[\s\S]*Restarting hive…[\s\S]*reconnecting/);
+  assert.match(el.title, /attempt 2 — jump to Version details$/);
+  assert.equal(tab.els.has('hive-reconnect'), false);
+  tab.streams.at(-1).onopen();
+  assert.equal(el.hidden, true);
+});
+
+test('an announced upgrade keeps its own words while the page reconnects', () => {
+  const tab = openTab();
+  const el = tab.ctx.document.getElementById('oc-navbar-upgrade');
+  tab.run("window._lastVersionContext = { upgradeProgress: { source: 'roll', phase: 'announced', target: 'bbbbbbb2', startedAt: Date.now() } }; versionNoteReconnecting(3)");
+  assert.match(el.innerHTML, /Upgrading hive…[\s\S]*→ bbbbbbb/);
+  assert.match(el.title, /attempt 3/);
+  tab.run('versionNoteReconnecting(0)');
+  assert.equal(el.hidden, false, 'when it ends is not decided here');
+  assert.doesNotMatch(el.title, /attempt/);
+});
+
+test('the picture in the page for a script that did not load is the one the script draws', () => {
+  const drawn = openTab().run("versionNavbarUpgradeHTML({ source: 'roll', phase: 'restarting' }, {})");
+  assert.ok(html.includes(' hidden>' + drawn + '</button>'), 'html/topbar.html differs from versionNavbarUpgradeHTML');
+});
+
+test('a new build reloads the page once, and only onto the new script', async () => {
+  const tab = openTab();
+  const script = tab.els.get('hive-dashboard-main-script') || element();
+  tab.els.set('hive-dashboard-main-script', script);
+  script.src = 'https://hive.example/assets/dashboard-main.old.js';
+  const served = [null, null, 'old', 'new', 'new'];
+  tab.ctx.window.hiveServedScript = async () => { const b = served.shift(); if (!b) throw new Error('503'); return '/assets/dashboard-main.' + b + '.js'; };
+  tab.run('reloadForNewVersion(); reloadForNewVersion();');
+  await settle();
+  await tab.pass(10000);
+  assert.equal(tab.reloads(), 0, 'nobody answers, then the old pod does');
+  await tab.pass(5000);
+  assert.equal(tab.reloads(), 1);
+  await tab.pass(120000);
+  assert.equal(tab.reloads(), 1);
+});
+
+test('after the reload a hive that is still starting does not leave the board blank', async () => {
+  const tab = openTab(shelf([pr(1), pr(2)], 60000));
+  tab.ctx.fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => '{"status":"initializing"}' });
+  await tab.read();
+  assert.deepEqual(tab.rows(), [1, 2], 'the kept board');
+  assert.equal(tab.says(), 'not updating: retrying · data from 1m ago');
+});

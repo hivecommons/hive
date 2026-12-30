@@ -3,6 +3,7 @@ package askpolicy
 import (
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Health is the one-line summary at the top of the activity monitor: how
@@ -35,6 +36,10 @@ type Health struct {
 	// outcome counts: the row offers nothing until a fresh fact lands
 	// (hivecommons/hive#27710).
 	Checking int `json:"checking,omitempty"`
+	// Failing is how many pull requests workers have been failing on for more
+	// than FailingOverHours. Each is in another count too.
+	Failing          int `json:"failing,omitempty"`
+	FailingOverHours int `json:"failing_over_hours,omitempty"`
 	// Line is the summary as one sentence.
 	Line string `json:"line"`
 }
@@ -47,6 +52,17 @@ func (h *Health) NoteChecking(n int) {
 	}
 	h.Checking = n
 	h.Line += " · Checking " + strconv.Itoa(n)
+}
+
+// NoteFailing records n pull requests workers have been failing on for longer
+// than over, and says so in the line once n is not zero
+// (hivecommons/hive#28269). It asks nobody anything.
+func (h *Health) NoteFailing(n int, over time.Duration) {
+	if h == nil || n <= 0 {
+		return
+	}
+	h.Failing, h.FailingOverHours = n, max(int(over.Hours()), 1)
+	h.Line += " · Failing over " + strconv.Itoa(h.FailingOverHours) + " h " + strconv.Itoa(n)
 }
 
 // The filters behind the health counts (the tracker's `health` filter).

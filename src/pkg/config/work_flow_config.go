@@ -13,6 +13,9 @@ const (
 	hoursPerDay = 24
 	// workFlowMaxWindows bounds how many windows the chart offers.
 	workFlowMaxWindows = 6
+	// defaultStageHistoryDays is the default
+	// dashboard.work_flow.stage_history_days.
+	defaultStageHistoryDays = 90
 	// defaultWorkFlowCacheTTL is the default dashboard.work_flow.cache_ttl_s.
 	defaultWorkFlowCacheTTL = 5 * time.Minute
 )
@@ -29,6 +32,10 @@ type DashboardWorkFlowConfig struct {
 	// CacheTTLS is how long, in seconds, a computed chart is served before it
 	// is computed again. 0 means the default (300).
 	CacheTTLS int `yaml:"cache_ttl_s,omitempty" json:"cache_ttl_s,omitempty"`
+	// StageHistoryDays is how many days the hive keeps every stage change of
+	// every issue and pull request. 0 means the default (90); at most
+	// WorkFlowMaxRangeDays.
+	StageHistoryDays int `yaml:"stage_history_days,omitempty" json:"stage_history_days,omitempty"`
 }
 
 // WorkFlowWindowHours is the effective dashboard.work_flow.windows_h.
@@ -55,4 +62,13 @@ func (c *Config) WorkFlowCacheTTL() time.Duration {
 		return defaultWorkFlowCacheTTL
 	}
 	return time.Duration(c.Dashboard.WorkFlow.CacheTTLS) * time.Second
+}
+
+// StageHistoryRetention is the effective dashboard.work_flow.stage_history_days.
+func (c *Config) StageHistoryRetention() time.Duration {
+	days := defaultStageHistoryDays
+	if c != nil && c.Dashboard.WorkFlow.StageHistoryDays > 0 {
+		days = min(c.Dashboard.WorkFlow.StageHistoryDays, WorkFlowMaxRangeDays)
+	}
+	return time.Duration(days) * hoursPerDay * time.Hour
 }

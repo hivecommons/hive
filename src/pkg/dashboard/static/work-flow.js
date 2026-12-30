@@ -14,6 +14,7 @@
   var STORE_KEY = 'hive.workFlow';
   var VIEW_FLOW = 'flow', VIEW_STAGES = 'stages';
   var REFRESH_MS = 60000;
+  var RETRY_MS = 15000;      // while there is nothing to draw, or a read failed
   // Below this width the labels no longer fit beside the bands: a list of bars.
   var NARROW_PX = 760;
   var MAX_WIDTH_PX = 1280;
@@ -50,8 +51,15 @@
   var MOVE_MS = 350;
   var REPO_WAIT_MS = 400;
   var PARAM = 'flow.';
+  var PARAMS = ['repo', 'window', 'view', 'compare', 'source', 'people', 'as', 'rfc'];
+  var PEOPLE_MAX = 20;       // workFlowMaxPeople
+  var PEOPLE_NAMED = 3;      // name this many people, count more
+  // How somebody took part in an issue, as the server names and orders it.
+  var WAYS = { filed: 'filed', worked: 'worked on', merged: 'merged' };
+  var PERSON_RE = /^(?:hive|end-users|(?:role|person):[a-z0-9][a-z0-9_-]*(?:\[bot\])?)$/;
+  var RFC_RE = /^[^\s\/#]+\/[^\s\/#]+#\d+$/;
   var NUMBER = /-?\d+(?:\.\d+)?/g;
-  var CLOSED = { 'closed-done': 1, superseded: 1, 'closed-duplicate': 1, 'closed-not-planned': 1 };
+  var CLOSED = { 'closed-done': 1, 'closed-unread': 1, superseded: 1, 'closed-duplicate': 1, 'closed-not-planned': 1 };
   var SECTION_HASH = '#section-pr-throughput-section';
   var HOUR_MS = 3600000;
 
@@ -90,7 +98,7 @@
     return Math.round(h / HOURS_PER_DAY) + ' days';
   }
   function delta(now, before) { var d = now - before; return d > 0 ? '+' + d : d < 0 ? '\u2212' + -d : '\u00b10'; }
-  function list(words) { return words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1]; }
+  function list(words, last) { return words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' ' + (last || 'and') + ' ' + words[words.length - 1]; }
 
   // A band between two upright edges of the same height.
   function ribbon(x0, y0, x1, y1, h) {
@@ -238,7 +246,21 @@
   }
   // Pure: the selection. A picture that leaves the dashboard counts the
   // repositories instead of naming them.
-  function where(dto, unnamed) {
+  function where(dto, unnamed) { return inRepos(dto, unnamed) + underRfc(dto, unnamed) + byPeople(dto, unnamed); }
+  function underRfc(dto, unnamed) { return !dto.rfc ? '' : unnamed ? ' under one RFC' : ' under RFC ' + shortRepo(dto.rfc); }
+  function personLabel(dto, id) {
+    var known = (dto.people_options || []).filter(function (p) { return p.id === id; })[0];
+    return known ? known.label : id.split(':').pop();
+  }
+  var IN_WORDS = { hive: 'the hive itself', 'end-users': 'end users' };
+  // Pure: " that Guide or alice had a part in", or "filed or merged".
+  function byPeople(dto, unnamed) {
+    var people = dto.people || [], as = dto.as || [];
+    if (!people.length) return '';
+    var who = unnamed || people.length > PEOPLE_NAMED ? (people.length === 1 ? 'one chosen person or agent' : 'any of ' + people.length + ' chosen people or agents') : list(people.map(function (id) { return IN_WORDS[id] || personLabel(dto, id); }), 'or');
+    return ' that ' + who + ' ' + (as.length ? list(as.map(function (w) { return WAYS[w]; }), 'or') : 'had a part in');
+  }
+  function inRepos(dto, unnamed) {
     var repos = dto.repos || [];
     if (!repos.length) return '';
     if (unnamed) return ' in ' + repos.length + ' of ' + Math.max(repos.length, (dto.watched || []).length) + ' repositories';
@@ -264,7 +286,7 @@
   }
   // Pure: the cohort in words, with the instant it was read.
   function cohort(dto, unnamed) {
-    return 'Issues opened ' + period(dto) + where(dto, unnamed) + ', followed to where each stands now. Every issue is counted once.' + (dto.as_of ? ' As of ' + when(dto.as_of) + '.' : '');
+    return 'Issues opened ' + period(dto) + where(dto, unnamed) + ', followed to where each stands now. Every issue is counted once.' + (dto.rfc ? ' The RFC itself, and issues that only mention it, are not counted.' : '') + (dto.as_of ? ' As of ' + when(dto.as_of) + '.' : '');
   }
   // Pure: how much of the window the record misses, '' when nothing.
   function coverage(dto) {
@@ -292,7 +314,7 @@
       var side = b.group === 'good' ? 'good' : 'closed';
       now[side] += b.count; was[side] += b.previous;
     });
-    parts.push(change('merged', now.good, was.good), change('closed without a merge', now.closed, was.closed), change('still open', dto.total - now.good - now.closed, p.open));
+    parts.push(change('merged', now.good, was.good), change('closed without a merge', now.closed, was.closed), change(dto.rfc ? 'still open or split' : 'still open', dto.total - now.good - now.closed, p.open));
     return lead + parts.join(', ') + '.';
   }
   // Pure: how long the items of a band took, or have been waiting.
@@ -445,26 +467,35 @@
   }
 
   // ── The selection, its address and its request ────────────────────────────
-  // Pure: { repos, hours, from, to, view, compare, trace } from an address, or
+  // Pure: { repos, hours, from, to, view, compare, trace, people, as, rfc } from an address, or
   // null when it says nothing about this chart.
   function readAddress(search) {
     var p = new URLSearchParams(search), get = function (k) { return p.get(PARAM + k) || ''; };
-    var any = ['repo', 'window', 'view', 'compare', 'source'].some(function (k) { return p.has(PARAM + k); });
+    var any = PARAMS.some(function (k) { return p.has(PARAM + k); });
     if (!any) return null;
     var range = get('window').split('..'), picked = range.length === 2 && !rangeError(range[0], range[1]);
     return { repos: get('repo').split(',').filter(function (r) { return /^[^\s\/]+\/[^\s\/]+$/.test(r); }), hours: picked ? 0 : Math.max(0, parseInt(get('window'), 10) || 0),
-      from: picked ? range[0] : '', to: picked ? range[1] : '', view: get('view') === VIEW_STAGES ? VIEW_STAGES : VIEW_FLOW, compare: get('compare') === '1', trace: get('source') };
+      from: picked ? range[0] : '', to: picked ? range[1] : '', view: get('view') === VIEW_STAGES ? VIEW_STAGES : VIEW_FLOW, compare: get('compare') === '1', trace: get('source'),
+      people: get('people').toLowerCase().split(',').filter(function (id) { return PERSON_RE.test(id); }), as: waysOf(get('as').split(',')), rfc: RFC_RE.test(get('rfc')) ? get('rfc').toLowerCase() : '' };
+  }
+  // Pure: the known ways, in order; all of them is the same as none given.
+  function waysOf(as) {
+    var ways = Object.keys(WAYS).filter(function (w) { return as.indexOf(w) >= 0; });
+    return ways.length === Object.keys(WAYS).length ? [] : ways;
   }
   // Pure: the address's search with this selection in it. What is at its
   // default is left out, and what is not ours stays.
   function writeAddress(search, sel) {
     var p = new URLSearchParams(search);
-    ['repo', 'window', 'view', 'compare', 'source'].forEach(function (k) { p.delete(PARAM + k); });
+    PARAMS.forEach(function (k) { p.delete(PARAM + k); });
     if (sel.repos.length) p.set(PARAM + 'repo', sel.repos.join(','));
     if (sel.from) p.set(PARAM + 'window', sel.from + '..' + sel.to); else if (sel.hours) p.set(PARAM + 'window', sel.hours);
     if (sel.view === VIEW_STAGES) p.set(PARAM + 'view', VIEW_STAGES);
     if (sel.compare) p.set(PARAM + 'compare', '1');
     if (sel.trace) p.set(PARAM + 'source', sel.trace);
+    if (sel.people.length) p.set(PARAM + 'people', sel.people.join(','));
+    if (sel.people.length && sel.as.length) p.set(PARAM + 'as', sel.as.join(','));
+    if (sel.rfc) p.set(PARAM + 'rfc', sel.rfc);
     var s = p.toString().replace(/%2F/gi, '/').replace(/%2C/gi, ',').replace(/%3A/gi, ':');
     return s ? '?' + s : '';
   }
@@ -481,21 +512,55 @@
     if (sel.from) { p.set('from', sel.from); p.set('to', sel.to); } else if (sel.hours) p.set('hours', sel.hours);
     sel.repos.forEach(function (r) { p.append('repo', r); });
     if (sel.compare) p.set('compare', '1');
+    sel.people.forEach(function (id) { p.append('person', id); });
+    if (sel.people.length) sel.as.forEach(function (w) { p.append('as', w); });
+    if (sel.rfc) p.set('rfc', sel.rfc);
     return p.toString();
   }
 
   var api = { chartSvg: chartSvg, exportSvg: exportSvg, barsHtml: barsHtml, tableHtml: tableHtml, detailHtml: detailHtml, itemsHtml: itemsHtml, findBand: findBand, only: only,
-    headline: headline, cohort: cohort, coverage: coverage, compared: compared, share: share, duration: duration, readAddress: readAddress, writeAddress: writeAddress, rangeError: rangeError, query: query, tween: tween,
+    headline: headline, cohort: cohort, coverage: coverage, compared: compared, share: share, duration: duration, readAddress: readAddress, writeAddress: writeAddress, rangeError: rangeError, query: query, peopleHtml: peopleHtml, rfcsHtml: rfcsHtml, rfcMore: rfcMore, tween: tween,
     NARROW_PX: NARROW_PX, TRUNK_PX: TRUNK_PX, ROWS_FIRST: ROWS_FIRST, VIEW_FLOW: VIEW_FLOW, VIEW_STAGES: VIEW_STAGES };
+  // ── The people and RFC pickers ────────────────────────────────────────────
+  // Pure: the contributor picker: who, and in which way they took part.
+  function peopleHtml(dto, sel) {
+    var box = function (attr, value, on, label) { return '<label><input type="checkbox" ' + attr + '="' + esc(value) + '"' + (on ? ' checked' : '') + '> ' + esc(label) + '</label>'; };
+    var options = dto.people_options || [];
+    return '<fieldset class="wtw-pick wtw-repos"><legend>People and agents</legend>' + box('data-wtw-person', '', !sel.people.length, 'Everyone') +
+      options.map(function (p) { return box('data-wtw-person', p.id, sel.people.indexOf(p.id) >= 0, p.label + ' (' + p.count + ')'); }).join('') +
+      '<div class="wtw-ways" role="group" aria-label="How they took part">Issues they ' + Object.keys(WAYS).map(function (w) { return box('data-wtw-as', w, !sel.as.length || sel.as.indexOf(w) >= 0, WAYS[w]); }).join('') + '</div>' +
+      '<p class="wtw-hint">Worked on: opened a pull request for the issue. Merged: merged one. In brackets: how many issues of this range each would keep.</p></fieldset>';
+  }
+  function rfcName(r) { return shortRepo(r.id) + (r.title ? ' ' + r.title : ''); }
+  // Pure: the RFC picker, one RFC at a time.
+  function rfcsHtml(dto, sel) {
+    var radio = function (value, label) { return '<label><input type="radio" name="wtw-rfc" data-wtw-rfc="' + esc(value) + '"' + (value === sel.rfc ? ' checked' : '') + '> ' + esc(label) + '</label>'; };
+    var none = dto.rfcs_unlinked || 0;
+    return '<fieldset class="wtw-pick wtw-repos wtw-rfcs"><legend>RFCs</legend>' + radio('', 'All work') +
+      (dto.rfc_options || []).map(function (r) { return radio(r.id, rfcName(r) + ' (' + r.count + ' of ' + issues(r.total) + ' in this range)'); }).join('') +
+      '<p class="wtw-hint">An issue belongs to an RFC when it is its sub-issue, or a sub-issue of one.' + (none ? ' ' + none + (none === 1 ? ' more RFC has' : ' more RFCs have') + ' no sub-issue on record.' : '') + '</p></fieldset>';
+  }
+  // Pure: what the filters leave out of the chosen RFC, with the range that
+  // shows it all; null when nothing.
+  function rfcMore(dto, today) {
+    var r = dto.rfc && (dto.rfc_options || []).filter(function (o) { return o.id === dto.rfc; })[0];
+    if (!r || !(r.total > r.count) || !r.first_opened) return null;
+    var first = new Date(Math.max(Date.parse(r.first_opened), Date.parse(today) - (RANGE_MAX_DAYS - 1) * DAY_MS)).toISOString().slice(0, 10);
+    // A range that already starts there is limited by the record, not by us.
+    if (dto.custom && !(dto.repos || []).length && Date.parse(dto.asked_from) <= Date.parse(first)) return null;
+    return { left: r.total - r.count, from: first, to: today };
+  }
   // Pure: the drawing between two of the same shape, t from 0 to 1.
   function tween(a, b, t) {
     var from = String(a).match(NUMBER), i = 0;
     return String(b).replace(NUMBER, function (n) { var x = Number(from[i++]); return r2(x + (Number(n) - x) * t); });
   }
+  // What the other flow charts of the section draw with (flow-charts.js).
+  api.kit = { esc: esc, r2: r2, share: share, when: when, ribbon: ribbon, text: text, color: pageColor, contentWidth: contentWidth, NARROW_PX: NARROW_PX };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ── The card ──────────────────────────────────────────────────────────────
-  var sel = { repos: [], hours: 0, from: '', to: '', view: VIEW_FLOW, compare: false, trace: '' };
+  var sel = { repos: [], hours: 0, from: '', to: '', view: VIEW_FLOW, compare: false, trace: '', people: [], as: [], rfc: '' };
   var state = { dto: null, at: 0, pinned: '', shown: '', failed: false, busy: false, width: 0, tight: 0, table: false, picking: '', rangeErr: '', said: '',
     sectionRepo: '', items: null, itemsFor: '', group: '', sort: 'newest', all: false };
   function keep() {
@@ -508,7 +573,10 @@
     var from = readAddress(location.search);
     if (!from) {
       try { from = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) { from = null; }
-      if (from) from = readAddress(writeAddress('', Object.assign({}, sel, from, { repos: Array.isArray(from.repos) ? from.repos : [] })));
+      if (from) {
+        ['repos', 'people', 'as'].forEach(function (k) { if (!Array.isArray(from[k])) from[k] = []; });
+        from = readAddress(writeAddress('', Object.assign({}, sel, from)));
+      }
     }
     if (from) sel = from; else if (repo) sel.repos = [repo];
   }
@@ -519,6 +587,7 @@
     var today = new Date().toISOString().slice(0, 10), watched = (dto.watched || []).slice(), picked = {};
     sel.repos.forEach(function (r) { picked[r.toLowerCase()] = true; if (!watched.some(function (w) { return w.toLowerCase() === r.toLowerCase(); })) watched.push(r); });
     var repoWord = !sel.repos.length ? 'All repos' : sel.repos.length === 1 ? shortRepo(sel.repos[0]) : sel.repos.length + ' repos';
+    var peopleWord = !sel.people.length ? 'Everyone' : sel.people.length === 1 ? personLabel(dto, sel.people[0]) : sel.people.length + ' people';
     // The Evidence card's own time pills and date row, so the section has one
     // kind of time control.
     return '<div class="wtw-head"><h3 class="wtw-title">Where the work went</h3><div class="gov-pr-models-toggle" role="group" aria-label="View">' +
@@ -526,6 +595,8 @@
       '<div class="gov-pr-models-toggle" role="group" aria-label="Time">' + (dto.windows || []).map(function (h) { return pill('data-wtw-hours', h, windowName(h), !sel.from && h === (sel.hours || dto.windows[0]), 'Opened in the last ' + windowWord(h)); }).join('') +
       '<button type="button" data-wtw-open="range" class="' + (sel.from ? 'active' : '') + '" aria-expanded="' + (state.picking === 'range') + '" title="Pick a from/to date range">Custom</button></div>' +
       '<div class="gov-pr-models-toggle"><button type="button" data-wtw-open="repos" class="' + (sel.repos.length ? 'active' : '') + '" aria-expanded="' + (state.picking === 'repos') + '" title="Pick one or several repositories">' + esc(repoWord) + ' \u25be</button>' +
+      '<button type="button" data-wtw-open="people" class="' + (sel.people.length ? 'active' : '') + '" aria-expanded="' + (state.picking === 'people') + '" title="Pick one or several people or agents">' + esc(peopleWord) + ' \u25be</button>' +
+      ((dto.rfc_options || []).length || sel.rfc ? '<button type="button" data-wtw-open="rfcs" class="' + (sel.rfc ? 'active' : '') + '" aria-expanded="' + (state.picking === 'rfcs') + '" title="Follow the work under one RFC">' + esc(sel.rfc ? 'RFC ' + shortRepo(sel.rfc) : 'All RFCs') + ' \u25be</button>' : '') +
       pill('data-wtw-compare', '1', 'Compare', sel.compare, 'Show the change against the period before') + '</div>' +
       '<div class="wtw-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-wtw-copy title="Copy a link to this chart with these filters">Copy link</button>' +
       (dto.total > TINY ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-wtw-export title="Counts and category names only: no items, people or repository names">Download SVG</button>' : '') + '</div></div>' +
@@ -533,17 +604,23 @@
         (state.rangeErr ? '<span class="ev-range-err" role="alert">' + esc(state.rangeErr) + '</span>' : '') + '</div>' : '') +
       (state.picking === 'repos' ? '<fieldset class="wtw-pick wtw-repos"><legend>Repositories</legend><label><input type="checkbox" data-wtw-repo=""' + (sel.repos.length ? '' : ' checked') + '> All repos</label>' +
         watched.map(function (r) { return '<label><input type="checkbox" data-wtw-repo="' + esc(r) + '"' + (picked[r.toLowerCase()] ? ' checked' : '') + '> ' + esc(r) + '</label>'; }).join('') + '</fieldset>' : '') +
+      (state.picking === 'people' ? peopleHtml(dto, sel) : '') + (state.picking === 'rfcs' ? rfcsHtml(dto, sel) : '') +
       '<p class="wtw-said" role="status" data-wtw-said>' + esc(state.said) + '</p>';
+  }
+  function rfcMoreHtml(dto) {
+    var more = rfcMore(dto, new Date().toISOString().slice(0, 10));
+    return more ? '<p class="wtw-tools">' + esc(more.left === 1 ? '1 more issue under this RFC is' : more.left + ' more issues under this RFC are') + ' outside this range' + (sel.repos.length ? ' or these repositories' : '') + '. <button type="button" class="wtw-link" data-wtw-rfc-all>Show the whole RFC</button></p>' : '';
   }
   function cardHtml(dto, width) {
     var head = controlsHtml(dto);
-    if (!dto.ready) return head + '<p class="wtw-caption">' + ((dto.repos || []).length && (dto.watched || []).length ? 'The hive has no issue record for this selection.' : 'The hive has no issue record to draw from yet. It reads one every hour, and the chart appears after that.') + '</p>';
+    if (!dto.ready) return head + '<p class="wtw-caption">' + ((dto.repos || []).length && (dto.watched || []).length ? 'The hive has no issue record for this selection.' : 'This hive has not read its issues from GitHub yet. It does so within minutes of starting, once GitHub\u2019s request limit leaves room for it, and then every hour. The chart appears here by itself.') + '</p>';
     var notes = limits(dto);
-    var caption = '<p class="wtw-caption">' + esc(cohort(dto)) + '</p>' + (notes.length ? '<ul class="wtw-limits">' + notes.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>' : '');
+    var caption = '<p class="wtw-caption">' + esc(cohort(dto)) + '</p>' + (notes.length ? '<ul class="wtw-limits">' + notes.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>' : '') + rfcMoreHtml(dto);
     if (!dto.total) {
       var wider = (dto.windows || []).filter(function (h) { return !dto.custom && h > dto.hours; })[0];
       return head + '<p class="wtw-summary">No issues were opened ' + esc(period(dto) + where(dto)) + '.</p>' + caption +
-        '<p class="wtw-tools">' + (wider ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-wtw-hours="' + wider + '">Look at the last ' + windowWord(wider) + '</button>' : '') + (sel.repos.length ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-wtw-repo-all>Look at all repos</button>' : '') + '</p>';
+        '<p class="wtw-tools">' + (wider ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-wtw-hours="' + wider + '">Look at the last ' + windowWord(wider) + '</button>' : '') + (sel.repos.length ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-wtw-repo-all>Look at all repos</button>' : '') +
+        (sel.people.length ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-wtw-everyone>Look at everyone\u2019s work</button>' : '') + '</p>';
     }
     var change = compared(dto, sel.trace), changeHtml = change ? '<p class="wtw-change">' + esc(change) + '</p>' : '';
     if (dto.total <= TINY) return head + '<p class="wtw-summary">' + issues(dto.total) + ': too few for a flow. Here ' + (dto.total === 1 ? 'it is' : 'they are') + '.</p>' + caption + changeHtml + '<div data-wtw-items></div>';
@@ -622,14 +699,14 @@
     steps.forEach(function (s) { s.el.setAttribute(s.attr, s.from); });
     requestAnimationFrame(frame);
   }
-  var FOCUS = ['data-wtw-band', 'data-wtw-view', 'data-wtw-hours', 'data-wtw-open', 'data-wtw-compare', 'data-wtw-repo', 'data-wtw-copy', 'name'];
+  var FOCUS = ['data-wtw-band', 'data-wtw-view', 'data-wtw-hours', 'data-wtw-open', 'data-wtw-compare', 'data-wtw-repo', 'data-wtw-person', 'data-wtw-as', 'data-wtw-rfc', 'data-wtw-copy', 'name'];
   var drawnHtml = '';
   function draw() {
     var el = card();
     if (!el) return;
     el.setAttribute('aria-busy', String(state.busy));
     if (!state.dto) {
-      if (state.failed) el.innerHTML = '<p class="wtw-caption" role="status">Where the work went could not be read. The hive tries again on the next refresh.</p>';
+      if (state.failed) el.innerHTML = '<p class="wtw-caption" role="status">Where the work went could not be read. This page tries again by itself.</p>';
       return;
     }
     var width = contentWidth(el);
@@ -647,8 +724,30 @@
     }
     mark();
   }
+  // A card with nothing to show asks again on its own: the section's shared
+  // refresh may be held up behind another request.
+  var retry = 0;
+  function retryLater() {
+    clearTimeout(retry);
+    retry = state.failed || !state.dto || !state.dto.ready ? setTimeout(function () { if (document.hidden) retryLater(); else load(); }, RETRY_MS) : 0;
+  }
+  // The other flow charts take the time and the repositories from here. Their
+  // script is fetched once, after this card stands.
+  var FLOW_CHARTS_SCRIPT = '/flow-charts.js';
+  var chartsAsked = false;
+  function syncCharts() {
+    if (root.HiveFlowCharts) { root.HiveFlowCharts.update(query({ hours: sel.hours, from: sel.from, to: sel.to, repos: sel.repos, people: [], as: [] })); return; }
+    if (chartsAsked) return;
+    chartsAsked = true;
+    var script = document.createElement('script');
+    script.src = FLOW_CHARTS_SCRIPT;
+    script.addEventListener('load', syncCharts);
+    script.addEventListener('error', function () { chartsAsked = false; });
+    document.head.appendChild(script);
+  }
   function load() {
     var want = query(sel);
+    syncCharts();
     state.at = Date.now(); state.busy = true;
     if (card()) card().setAttribute('aria-busy', 'true');
     return fetch(API + (want ? '?' + want : '')).then(function (r) {
@@ -660,14 +759,14 @@
         state.dto = dto; state.failed = state.busy = false;
         if (sel.trace && !sourceOf(dto, sel.trace)) sel.trace = '';
         if (state.pinned && !findBand(dto, state.pinned, sel.trace)) state.pinned = '';
-        draw();
+        draw(); retryLater();
       });
     }).catch(function () {
       if (want !== query(sel)) return;
       state.failed = true; state.busy = false;
       // The last chart stays, and says that it is not the one asked for.
       state.said = state.dto ? 'This selection could not be read. The chart shows the last one that was.' : '';
-      draw(); state.said = '';
+      draw(); state.said = ''; retryLater();
     });
   }
   function choose(change) { Object.assign(sel, change); state.shown = ''; keep(); }
@@ -710,6 +809,22 @@
   function pickRepo(box) {
     var repo = box.getAttribute('data-wtw-repo'), left = sel.repos.filter(function (r) { return r.toLowerCase() !== repo.toLowerCase(); });
     choose({ repos: !repo ? [] : box.checked ? left.concat(repo) : left });
+    loadSoon();
+  }
+  function pickPerson(box) {
+    var id = box.getAttribute('data-wtw-person'), left = sel.people.filter(function (p) { return p !== id; });
+    if (left.length >= PEOPLE_MAX && box.checked) { box.checked = false; say('At most ' + PEOPLE_MAX + ' at a time.'); return; }
+    choose({ people: !id ? [] : box.checked ? left.concat(id) : left });
+    loadSoon();
+  }
+  function pickWay(box) {
+    var way = box.getAttribute('data-wtw-as'), all = Object.keys(WAYS);
+    var ways = all.filter(function (w) { return w === way ? box.checked : !sel.as.length || sel.as.indexOf(w) >= 0; });
+    if (!ways.length) { box.checked = true; return; } // one way has to stay
+    choose({ as: waysOf(ways) });
+    loadSoon();
+  }
+  function loadSoon() {
     draw();
     clearTimeout(repoTimer);
     repoTimer = setTimeout(load, REPO_WAIT_MS); // several boxes are one request
@@ -731,6 +846,11 @@
       else if (has('hours')) { state.picking = ''; choose({ hours: Number(t.getAttribute('data-wtw-hours')), from: '', to: '' }); load(); }
       else if (has('compare')) { choose({ compare: !sel.compare }); load(); }
       else if (has('repo-all')) { choose({ repos: [] }); load(); }
+      else if (has('everyone')) { choose({ people: [], as: [] }); load(); }
+      else if (has('rfc-all')) {
+        var more = rfcMore(state.dto, new Date().toISOString().slice(0, 10));
+        if (more) { choose({ repos: [], hours: 0, from: more.from, to: more.to }); load(); }
+      }
       else if (has('open')) {
         var which = t.getAttribute('data-wtw-open');
         state.picking = state.picking === which ? '' : which; state.rangeErr = '';
@@ -746,6 +866,9 @@
     });
     el.addEventListener('change', function (e) {
       if (e.target.hasAttribute('data-wtw-repo')) pickRepo(e.target);
+      else if (e.target.hasAttribute('data-wtw-person')) pickPerson(e.target);
+      else if (e.target.hasAttribute('data-wtw-as')) pickWay(e.target);
+      else if (e.target.hasAttribute('data-wtw-rfc')) { choose({ rfc: e.target.getAttribute('data-wtw-rfc') }); loadSoon(); }
       else if (e.target.hasAttribute('data-wtw-group')) { state.group = e.target.value; drawItems(); }
       else if (e.target.hasAttribute('data-wtw-sort')) { state.sort = e.target.value; drawItems(); }
     });
@@ -770,7 +893,9 @@
   // repository filter carries over when it changes.
   api.update = function (repo) {
     if ((repo || '') !== state.sectionRepo) { state.sectionRepo = repo || ''; choose({ repos: repo ? [repo] : [] }); return load(); }
-    return Date.now() - state.at >= REFRESH_MS ? load() : Promise.resolve();
+    if (Date.now() - state.at >= REFRESH_MS) return load();
+    syncCharts();
+    return Promise.resolve();
   };
   root.HiveWorkFlow = api;
 })(typeof window !== 'undefined' ? window : globalThis);

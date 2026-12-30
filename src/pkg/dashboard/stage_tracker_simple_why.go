@@ -44,7 +44,11 @@ const (
 	simpleWhyOldRequest    = "A change request stands and the author pushed a fix: look again."
 	simpleWhyLinkedHold    = "The issue it closes is on hold: #"
 	simpleWhyLinkedPark    = "The issue it works on waits for a decision: #"
-	simpleWhyNeedsHuman    = "Somebody marked it needs-human."
+	simpleWhyNeedsHuman    = "It is marked needs-human."
+	simpleWhyGuardMarked   = "The hive's loop guard marked it needs-human: workers could not move it."
+	simpleWhyHiveMarked    = "One of the hive's agents marked it needs-human."
+	simpleWhyHandedOff     = "The hive's adjudicator handed it to a person."
+	simpleWhyMarkedTail    = " marked it needs-human."
 	simpleWhySignOff       = "The commit sign-off check needs your call."
 	simpleWhyNoVerdict     = "The review left no verdict the hive can use."
 	simpleWhyFiledForHelp  = "Its issue was filed for outside help."
@@ -212,7 +216,7 @@ func simpleWhySentence(it StageTrackerItem, s StageTrackerSimple) string {
 	case reason == humanNeedReasonAuthorPermission, reason == humanNeedReasonForkNonMember:
 		return simpleWhyAuthor(reason, it.Author)
 	case reason == simpleReasonNeedsHumanLabel || it.NeedsHumanWhy != nil && it.NeedsHumanWhy.Source == needsHumanSourceMarker:
-		return simpleWhyNeedsHuman
+		return needsHumanMarkWhy(it)
 	case it.Kind == "issue" && it.Stage == trackerNumberIssueDecision:
 		return simpleWhyIssueParked
 	case s.nextStep != nil:
@@ -372,6 +376,9 @@ func stageTrackerAskOffGrammar(it StageTrackerItem) []string {
 		if s.Approve != "" && !(s.reviewAsks && s.Fact == simpleFactChangesRequested) && (slices.Contains(simpleUnmergeableFacts, s.Fact) || slices.Contains(simpleUnmergeableFacts, s.stuckOn)) {
 			rules = append(rules, conflictRuleApproveUnmergeable)
 		}
+	}
+	if s.NoDelegate && !heldCI && s.Answer == "" && s.nextStep == nil {
+		rules = append(rules, conflictRuleAskWithoutDelegate)
 	}
 	if s.Why == "" || utf8.RuneCountInString(s.Why) > simpleWhyMax || pr && !slices.Contains(simpleAskingApprovals, s.Approve) {
 		rules = append(rules, conflictRuleAskOffGrammar)

@@ -370,7 +370,7 @@ type Options struct {
 	BranchUpdates func() BranchUpdatePolicy
 	// PriorityItems returns the hive's one priority-items classifier
 	// (hub.priority_items, hivecommons/hive#26224), built for the call. The
-	// merge train's order reads it (mergeTrainPriorityClass). nil, or a nil
+	// merge order reads it (mergeOrderOf). nil, or a nil
 	// or inactive classifier, means no pull request is a priority item.
 	PriorityItems func() *hgithub.PriorityItemClassifier
 	// MergeTrainEnabled is the on/off-only form of MergeTrain kept for
@@ -461,11 +461,14 @@ type Engine struct {
 
 	nativeMergeQueuePolicy func() NativeMergeQueuePolicy
 	trainPullRequestPolicy func() TrainPullRequestPolicy
-	integrationAdmission   func(context.Context, string, *gh.PullRequest) (string, error)
-	integrationExecution   IntegrationExecutionHook
-	integrationOptions     Options
-	nativeQueueProbeMu     sync.Mutex
-	nativeQueueProbes      map[string]nativeQueueProbe
+	// trainPRMarkWait and trainPRMarkPoll override trainPRMemberMarkWait and
+	// trainPRMemberMarkPoll; zero keeps them.
+	trainPRMarkWait, trainPRMarkPoll time.Duration
+	integrationAdmission             func(context.Context, string, *gh.PullRequest) (string, error)
+	integrationExecution             IntegrationExecutionHook
+	integrationOptions               Options
+	nativeQueueProbeMu               sync.Mutex
+	nativeQueueProbes                map[string]nativeQueueProbe
 	// nativeQueueVouches records which lanes vouch for a PR's queue entry;
 	// nil shares the process-wide set (automerge_native_queue_vouch.go).
 	nativeQueueVouches *nativeQueueVouches

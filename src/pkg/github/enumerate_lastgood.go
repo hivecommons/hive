@@ -135,9 +135,18 @@ func isTransientEnumerationError(err error) bool {
 
 // RateLimitCautionEngaged reports whether the process-wide slow-start
 // caution window (slowstart.go) is active: GitHub has recently refused a
-// request for a primary or secondary rate limit and every request is being
-// paced. Optional housekeeping that can serve a cached answer should stand
+// request for a primary or secondary rate limit, or the hive has just started
+// with little budget left, and every request is being paced. Optional housekeeping that can serve a cached answer should stand
 // down while this is true rather than queue for a slot.
 func RateLimitCautionEngaged() bool {
 	return sharedSlowStartState.cautious(time.Now())
+}
+
+// rateLimitRefusalCaution is RateLimitCautionEngaged without the cold start
+// after a restart, during which GitHub refused nothing: a read of one item a
+// webhook named takes a paced slot then, instead of leaving the item as it was
+// until the first listing (hivecommons/hive#28250).
+func rateLimitRefusalCaution() bool {
+	h := sharedSlowStartState.health(time.Now())
+	return h.Mode == PacingModeCautious && h.Reason != pacingReasonColdStart
 }

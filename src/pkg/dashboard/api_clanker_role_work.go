@@ -171,6 +171,9 @@ type clankerLaneClaim struct {
 	// tell that a new commit replaced it. It is kept apart from HeadSHA, which
 	// makes a turn count against the no-progress cap: a review never does.
 	ReviewHeadSHA string `json:"review_head_sha,omitempty"`
+	// ConflictOnly is the conflict reason the claim was granted on when that
+	// was the pull request's only defect (contribute_lane_conflict_reason.go).
+	ConflictOnly string `json:"conflict_only,omitempty"`
 }
 
 // clankerRoleWorkItem is one offerable item on a role's lane, carrying the
@@ -254,6 +257,11 @@ type clankerRoleWorkItem struct {
 	// priorityLabels are the item's forge labels as the lane build knew
 	// them, kept only to classify the item; they are not served.
 	priorityLabels []string
+	// offerOverdue marks a rework row the lane offers whose offer limit has
+	// passed with no worker on it: the take is due, so the lane hands the
+	// row out first (arrangeLanePriority, hivecommons/hive#27710). It is
+	// not served; the priority_reasons entry it becomes is.
+	offerOverdue bool
 	// OwnerDirection is the standing owner direction on an issue-lane item
 	// (github.Issue.UnparkDecision: the text of the newest accepted
 	// `/hive decision` / `/hive approve`), so a worker reading the lane
@@ -1902,6 +1910,9 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		// push is withheld from its page with the reason: a lane worker is
 		// lent no credential (hivecommons/hive#26253).
 		resp.Items, resp.Withheld = s.withoutUnpushableHiveRework(username, resp.Items, resp.Withheld)
+		// Nor is a row offered to the login that reported it cannot push it
+		// (hivecommons/hive#28233).
+		resp.Items, resp.Withheld = s.withoutOwnCannotPushRework(username, resp.Items, resp.Withheld)
 		resp.LaneSnapshotAt = snap.builtAt.UTC()
 		resp.OfferableTotal = len(snap.items)
 		resp.ActionableTotal = snap.actionableTotal
@@ -2139,6 +2150,7 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	// names that fixer the same way, so the listing never offers what the
 	// claim refuses as held (hivecommons/hive#26253).
 	s.markResidentFixerHolders(items)
+	s.markFixers(items)
 	return items, withheld
 }
 
@@ -3143,6 +3155,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// hold, ...) is refused with that reason, and an issue a relay is working
 	// from task selection is refused as held, by name. The forge is read here,
 	// before the exclusion lock below is taken.
+	conflictOnly := ""
 	if lane.Kind == clankerLaneIssues {
 		if refusal := s.issueLaneClaimAdmission(r.Context(), role, canonicalRepo, req.Number, laneClaimHolder(username, req.Instance)); refusal != nil {
 			writeIssueLaneClaimRefusal(w, role, canonicalRepo, req.Number, refusal)
@@ -3154,7 +3167,14 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		// (hivecommons/hive#26253). Read before the exclusion lock is taken.
 		// An issue is never a rework row, so it pays no tracker read.
 		if !s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
-			reason := s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number)
+			reason := s.ownCannotPushRefusal(canonicalRepo, req.Number, "", username)
+			if reason != "" {
+				// The head is read only when a report stands: a new one lifts it.
+				reason = s.ownCannotPushRefusal(canonicalRepo, req.Number, s.lanePRHead(r.Context(), canonicalRepo, req.Number), username)
+			}
+			if reason == "" {
+				reason = s.hiveAuthoredReworkClaimRefusal(r.Context(), username, canonicalRepo, req.Number)
+			}
 			if reason == "" && s.simpleWorkflow() {
 				// Any worker is offered any pull request that needs a fix, so
 				// the push check covers every author.
@@ -3166,6 +3186,24 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 					"withheld_reason": filterReworkCannotPush, "reason": reason,
 				})
 				return
+			}
+			// The row's conflict may predate the push that resolved it: read
+			// the pull request now, as the relay path does before a hand-out
+			// (hivecommons/hive#28105). A held row is a renewal or is refused
+			// as held below: neither is a hand-out, so neither costs a read.
+			if _, held := s.clankerLaneClaims().liveClaimForRoleItem(role, canonicalRepo, req.Number); !held {
+				conflictOnly = s.laneConflictOnlyReason(r.Context(), canonicalRepo, req.Number)
+			}
+			if conflictOnly != "" {
+				if head, cleared := s.laneConflictCleared(r.Context(), canonicalRepo, req.Number, conflictOnly); cleared {
+					s.logger.Info("lane: claim refused, the conflict it was offered for is gone", "role", role, "repo", canonicalRepo, "pr", req.Number, "reason", conflictOnly, "head", shortSHA(head))
+					writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
+						"role": role, "repo": canonicalRepo, "number": req.Number,
+						"withheld_reason": laneRefusalConflictCleared,
+						"reason":          "item is withheld from the " + role + " lane: " + laneConflictClearedDetail,
+					})
+					return
+				}
 			}
 		}
 	}
@@ -3303,9 +3341,13 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			// Booked outside the exclusion lock: it reads the tracker.
 			unlockFixers()
 			s.simpleLaneClaimed(r.Context(), canonicalRepo, req.Number, time.Now())
+			if !s.laneItemIsActionableIssue(canonicalRepo, req.Number) {
+				s.openFixAttempt(canonicalRepo, req.Number, s.lanePRHead(r.Context(), canonicalRepo, req.Number), username, req.Model, time.Now())
+			}
 		}
 	}
 	if status == "claimed" && lane.Kind == clankerLaneIssues {
+		claims.noteClaimConflictOnly(role, canonicalRepo, req.Number, holder, conflictOnly)
 		recordLaneRebaseDelivery(canonicalRepo, req.Number, time.Now())
 	}
 	extra := map[string]any{
@@ -3461,6 +3503,10 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 			noWork, reported = s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder), true
 		}
 	}
+	conflictOnly := "" // read before the release drops the claim
+	if own, ok := claims.claimRecord(role, repo, req.Number); ok && strings.EqualFold(own.Holder, holder) {
+		conflictOnly = own.ConflictOnly
+	}
 	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, holder, req.Outcome, req.Reason, req.HeadSHA)
 	if status == "released" && releaseLane.Kind == clankerLaneCadence {
 		// The release ends the turn the claim started
@@ -3479,7 +3525,12 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		"head_sha": strings.TrimSpace(req.HeadSHA),
 	}
 	if status == "released" && !reported {
-		noWork = s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder)
+		// A conflict that cleared during the turn is no finding about the
+		// pull request, so it is answered without being recorded.
+		noWork = s.conflictClearedNoWork(r.Context(), repo, req, conflictOnly)
+		if noWork == nil {
+			noWork = s.recordLaneNoWorkOutcome(r.Context(), role, repo, req, holder)
+		}
 	}
 	if noWork != nil {
 		extra["no_work"] = noWork

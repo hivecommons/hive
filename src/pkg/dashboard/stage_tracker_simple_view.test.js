@@ -84,6 +84,20 @@ test('a row that needs nothing has no pill, no button and one lit chevron', () =
   }
 });
 
+test('an Open issue nobody is asked about says what it waits for under its title; its chevron gets no new word', () => {
+  const app = load();
+  const why = 'On offer to workers for 3 h. 2 workers gave it back.';
+  const simple = { stage: 'Open', needs_decision: false, why, outcome: { state: 'moving', line: why } };
+  const html = row(app, simple);
+  assert.ok(html.includes(`<p class="ham-simple-why">${why}</p>`), html);
+  assert.deepEqual(lit(html), ['Open']);
+  assert.deepEqual(pills(html), []);
+  const blocked = row(app, Object.assign({}, simple, { marker: 'blocked', fact: 'blocked', blocked: true, why: 'Waiting until 29 Jun 2027: no owner.' }));
+  assert.deepEqual(lit(blocked), ['Open · blocked']);
+  assert.equal(blocked.split('>Waiting until 29 Jun 2027: no owner.<').length, 2, 'said once, beside its marker');
+  assert.ok(!row(app, Object.assign({}, simple, { stage: 'CI' })).includes('ham-simple-why'), 'only an Open row');
+});
+
 test('a pill that asks comes with something to press, or not at all', () => {
   const app = load();
   const html = row(app, { stage: 'Review', fact: 'passed', needs_decision: true, approve: 'decide:approve', send_back: true, why: 'The reviewer wants your sign-off.', why_full: '@owner should confirm the choice' });

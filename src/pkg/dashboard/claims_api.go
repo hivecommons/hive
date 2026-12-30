@@ -55,6 +55,7 @@ func (s *Server) registerClaimsRoutes() {
 	s.mux.HandleFunc("GET /api/claims/{owner}/{repo}/{number}", s.handleClaimGet)
 	s.mux.HandleFunc("POST /api/claims/{owner}/{repo}/{number}", s.handleClaimCreate)
 	s.mux.HandleFunc("DELETE /api/claims/{owner}/{repo}/{number}", s.handleClaimRelease)
+	s.registerPRAuthorRoutes() // same caller identity rules
 }
 
 // InstallClaimHooks wires the ledger's takeover hook to the relay yank so a
@@ -207,14 +208,30 @@ func (h *ContributeWSHub) recordContributorClaim(c *ContributorConnection, repoF
 	if h.server != nil && h.server.deps != nil && h.server.deps.Config != nil && !h.server.deps.Config.RepoOnGitHub(repoFull) {
 		verified = false
 	}
-	res, err := l.Claim(claims.Request{
+	req := claims.Request{
 		Repo: repoFull, Issue: number,
 		Holder: holder, HolderID: identityOf(c), Kind: claims.KindContributor,
 		Session:  c.session,
 		Tier:     c.profile.TrustTier,
 		Verified: verified,
 		Readmit:  readmit,
-	})
+	}
+	res, err := l.Claim(req)
+	if err != nil && readmit && res.Outcome == "" {
+		// hivecommons/hive#28202: the admission check could not read the
+		// forge. A re-record under a live lease must not fail for that: the
+		// lease was admitted already, and a restart hands tasks over without
+		// their claims. Record it unchecked; the next renewal that reaches the
+		// forge runs the full check, so a person's claim still preempts.
+		// Ledger.Claim invariant this guard rests on: a zero Outcome with an
+		// error is a failure before any decision — the admission check
+		// errored, or the request was invalid (ErrInvalid) — while a refusal
+		// comes back as err == nil with OutcomeRefused and never takes this
+		// path.
+		h.logger.Warn("[claims] contributor claim recorded without admission check", "repo", repoFull, "number", number, "holder", holder, "error", err)
+		req.SkipAdmission = true
+		res, err = l.Claim(req)
+	}
 	if err != nil {
 		h.logger.Warn("[claims] contributor claim not recorded", "repo", repoFull, "number", number, "holder", holder, "error", err)
 		return res, err

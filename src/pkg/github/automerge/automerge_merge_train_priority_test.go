@@ -32,19 +32,19 @@ func mergeTrainPriorityTestPR(number int, labels ...string) *gh.PullRequest {
 func TestMergeTrainPriorityClass_StarredAndLabelledLeadOrdinary(t *testing.T) {
 	c := New(nil, Options{PriorityItems: mergeTrainPriorityTestItems("Acme/Widgets#12")})
 
-	starred := c.mergeTrainPriorityClass("acme", "widgets", mergeTrainPriorityTestPR(12))
+	starred := c.mergeOrderOf("acme", "widgets", mergeTrainPriorityTestPR(12)).Class
 	if starred != mergeTrainClassPriority {
 		t.Fatalf("starred pull request acme/widgets#12: class = %d, want %d (priority)", starred, mergeTrainClassPriority)
 	}
-	if got := c.mergeTrainPriorityClass("acme", "widgets", mergeTrainPriorityTestPR(13, "Priority/High")); got != mergeTrainClassPriority {
+	if got := c.mergeOrderOf("acme", "widgets", mergeTrainPriorityTestPR(13, "Priority/High")).Class; got != mergeTrainClassPriority {
 		t.Errorf("pull request #13 with the priority/high label: class = %d, want %d (priority)", got, mergeTrainClassPriority)
 	}
-	ordinary := c.mergeTrainPriorityClass("acme", "widgets", mergeTrainPriorityTestPR(14, "kind/bug"))
+	ordinary := c.mergeOrderOf("acme", "widgets", mergeTrainPriorityTestPR(14, "kind/bug")).Class
 	if ordinary != mergeTrainClassOrdinary {
 		t.Errorf("pull request #14 with no star and no priority label: class = %d, want %d (ordinary)", ordinary, mergeTrainClassOrdinary)
 	}
 	// A star on the same number in another repository does not count.
-	if got := c.mergeTrainPriorityClass("acme", "gadgets", mergeTrainPriorityTestPR(12)); got != mergeTrainClassOrdinary {
+	if got := c.mergeOrderOf("acme", "gadgets", mergeTrainPriorityTestPR(12)).Class; got != mergeTrainClassOrdinary {
 		t.Errorf("acme/gadgets#12 (the star is on acme/widgets#12): class = %d, want %d (ordinary)", got, mergeTrainClassOrdinary)
 	}
 
@@ -81,12 +81,12 @@ func TestMergeTrainPriorityClass_OffIsOneClass(t *testing.T) {
 	engines["hub.priority_items is off"] = New(nil, Options{PriorityItems: off})
 	engines["nil engine"] = nil
 	for name, c := range engines {
-		if got := c.mergeTrainPriorityClass("acme", "widgets", pr); got != ordinary {
+		if got := c.mergeOrderOf("acme", "widgets", pr).Class; got != ordinary {
 			t.Errorf("%s: class = %d, want %d (ordinary)", name, got, ordinary)
 		}
 	}
 	on := New(nil, Options{PriorityItems: mergeTrainPriorityTestItems("acme/widgets#12")})
-	if got := on.mergeTrainPriorityClass("acme", "widgets", nil); got != ordinary {
+	if got := on.mergeOrderOf("acme", "widgets", nil).Class; got != ordinary {
 		t.Errorf("nil pull request: class = %d, want %d (ordinary)", got, ordinary)
 	}
 }
@@ -100,10 +100,10 @@ func TestMergeTrainPriorityClass_InheritedUnderEitherSpelling(t *testing.T) {
 			return mergeTrainPriorityTestItems()().WithInherited(map[string][]string{key: {hgithub.PriorityReasonStarred}})
 		}
 		c := New(nil, Options{PriorityItems: items})
-		if got := c.mergeTrainPriorityClass("acme", "widgets", mergeTrainPriorityTestPR(21)); got != mergeTrainClassPriority {
+		if got := c.mergeOrderOf("acme", "widgets", mergeTrainPriorityTestPR(21)).Class; got != mergeTrainClassPriority {
 			t.Errorf("inherited under %q: class = %d, want %d (priority)", key, got, mergeTrainClassPriority)
 		}
-		if got := c.mergeTrainPriorityClass("acme", "widgets", mergeTrainPriorityTestPR(22)); got != mergeTrainClassOrdinary {
+		if got := c.mergeOrderOf("acme", "widgets", mergeTrainPriorityTestPR(22)).Class; got != mergeTrainClassOrdinary {
 			t.Errorf("inherited under %q, other PR #22: class = %d, want ordinary", key, got)
 		}
 	}

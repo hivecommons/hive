@@ -94,7 +94,7 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 	if mode, _ := c.APIBudgetMode(); mode == APIBudgetCritical {
 		return WebhookItemSnapshot{}, ErrAPIBudgetCritical
 	}
-	if RateLimitCautionEngaged() {
+	if rateLimitRefusalCaution() {
 		return WebhookItemSnapshot{}, ErrRateLimitCaution
 	}
 	owner, repoName := c.splitRepo(repo)
@@ -114,6 +114,7 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 			return WebhookItemSnapshot{}, fmt.Errorf("fetching %s#%d for webhook refresh: %w", repo, number, err)
 		}
 		c.storePRDetail(repo, number, pr)
+		c.noteTrainPullRequest(repo, number, pr.GetHead().GetRef(), pr.GetBody())
 		c.forgeObserve(repo, forgePRItem(pr), observeSource, deliveryID)
 		author := safeGetLogin(pr.GetUser())
 		_, hasAttr := ParseAttributionTrailer(pr.GetBody())

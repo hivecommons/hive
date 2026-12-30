@@ -76,6 +76,8 @@ func workFlowClosed(a ghpkg.IssueActivity, merged bool, in workFlowInputs) (stri
 		return workFlowOutcomeDuplicate, workFlowFurthest(a, churn, in)
 	case refused:
 		return workFlowOutcomeNotPlanned, workFlowFurthest(a, churn, in)
+	case !a.Detailed():
+		return workFlowOutcomeUnread, workFlowFurthest(a, churn, in)
 	}
 	return workFlowOutcomeDoneNoPR, workFlowFurthest(a, churn, in)
 }
@@ -99,9 +101,11 @@ func workFlowFurther(a, b string) string {
 }
 
 // workFlowJourney is what the collector stamps on an issue of the rollup.
-func workFlowJourney(a ghpkg.IssueActivity, in workFlowInputs) (merged bool, stage string) {
+func workFlowJourney(a ghpkg.IssueActivity, in workFlowInputs, hands workFlowHands) issueStamp {
 	churn := in.churn(a)
-	return len(churn.Merged) > 0, workFlowStages[workFlowFurthest(a, churn, in)]
+	stamp := issueStamp{merged: len(churn.Merged) > 0, stage: workFlowStages[workFlowFurthest(a, churn, in)]}
+	stamp.workers, stamp.mergedBy = hands.of(a, churn)
+	return stamp
 }
 
 // workFlowFurthest is the furthest stage on record for an issue that closed

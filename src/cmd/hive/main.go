@@ -90,6 +90,7 @@ import (
 	"github.com/hivecommons/hive/pkg/retro"
 	"github.com/hivecommons/hive/pkg/review/autoscale"
 	"github.com/hivecommons/hive/pkg/rfccoverage"
+	"github.com/hivecommons/hive/pkg/rfcnotify"
 	"github.com/hivecommons/hive/pkg/rotation"
 	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/slack"
@@ -1233,10 +1234,13 @@ func (b *boot) wireBootClosures() {
 			Config: b.cfg,
 			// The delegated-decision PR context asks the same grace-aware
 			// owner question as the stage-label policy (hivecommons/hive#25018).
-			OwnerLogin:        dashboardOwnerLogin(b.cfg),
-			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
-			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
-			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
+			OwnerLogin: dashboardOwnerLogin(b.cfg),
+			// The board asks the merge lanes' own rule who is trusted, so it
+			// never calls a trusted author an outsider (hivecommons/hive#28236).
+			MergeLaneTrustsAuthor: mergeLaneTrustsAuthorFunc(b.cfg, b.currentGitHubClient),
+			WorkflowStore:         wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
+			SkinLibrary:           skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
+			WorkflowRepoFiles:     workflowRepoFiles(func() *github.Client { return b.ghClient }),
 			WorkflowItemSnapshot: func(ctx context.Context, repo string, number int) (github.WorkflowItemSnapshot, error) {
 				return b.ghClient.WorkflowItemSnapshot(ctx, repo, number)
 			},
@@ -1424,6 +1428,8 @@ func (b *boot) wireBootClosures() {
 			IssueChurn: func(repo string, number int) (github.IssueChurn, bool) {
 				return getClaimLedger(b.logger).Churn(repo, number)
 			},
+			IsRFC:     rfcnotify.IsRFC,
+			RFCTitles: func() map[string]string { return trackedRFCTitles(rfcNotifyStatePath) },
 			HookFire: func(ctx context.Context, p hooks.Payload) {
 				hookDispatcher().Fire(ctx, p)
 			},
@@ -2261,7 +2267,7 @@ func (b *boot) appBotUserIDResolver() func() int64 {
 // bootAgents constructs the agent manager and everything that hangs off it
 // before any agent launches: shutdown archive hook, resolvers, token and
 // credential loops, the agent-facing GitHub request relays, and mint.
-func (b *boot) bootAgents() { b.bootAgentsWith(defaultBootAgentsDeps()) }
+func (b *boot) bootAgents() { b.bootAgentsWith(defaultBootAgentsDeps(b.logger)) }
 
 // bootAgentsWith is bootAgents with its long-lived effects injected; see
 // bootAgentsDeps. The request relays are armed AFTER every setter on the
@@ -2811,6 +2817,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 			b.agentMgr.AuthorizePROpen, b.drainGatedIssueOpen(), b.logger).withPushRelay(b.agentMgr.AuthorizePushBranch).withPushAudit(b.recordWriteAudit).
 			withReviewRelay(b.agentMgr.AuthorizeReviewRequest, b.wakeForReviewVerdict).
 			withMergeRelay(bindMergeAuthz(b.agentMgr.AuthorizeMerge), forgeMergeSelector(func() *config.Config { return b.cfg }, b.logger))
+		relay.agentMeta = func(agent string) github.InvocationMeta { return b.ghClient.AttributionMeta(agent) }
 		relay.pushAppBotIdentity = func() (int64, string) {
 			return proxy.AppBotPushIdentity(b.cfg.GitHub.AppAuthoredPRsEnabled(), b.appBotUserIDResolver(), b.cfg.GitHub.BotLogin())
 		}
@@ -3411,7 +3418,7 @@ func (b *boot) bootStores() {
 // bootCollectors starts the token, metrics, fleet-stats, activity and
 // repo-cost collectors, defines refreshDashboard, and restores the cached
 // actionable result into b.lastActionable.
-func (b *boot) bootCollectors() { b.bootCollectorsWith(defaultBootCollectorsDeps()) }
+func (b *boot) bootCollectors() { b.bootCollectorsWith(defaultBootCollectorsDeps(b.logger)) }
 
 // bootCollectorsWith is bootCollectors with its goroutines, PVC persistence,
 // and GitHub lookups injected; see bootCollectorsDeps.
@@ -3644,7 +3651,7 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 // bootKnowledge builds the knowledge API, connects vaults, git and document
 // sources, starts the bead synthesizer, promotion scheduler and graph store,
 // loads nous state, and resumes or parks the brainstorm inception.
-func (b *boot) bootKnowledge() { b.bootKnowledgeWith(defaultBootKnowledgeDeps()) }
+func (b *boot) bootKnowledge() { b.bootKnowledgeWith(defaultBootKnowledgeDeps(b.logger)) }
 
 // bootKnowledgeWith is bootKnowledge with its disk and goroutine effects
 // injected; see bootKnowledgeDeps.
@@ -4227,7 +4234,7 @@ func (b *boot) bootDashboardAPI() {
 		default:
 		}
 	})
-	b.bootDashboardAPIWith(defaultBootDashboardAPIDeps())
+	b.bootDashboardAPIWith(defaultBootDashboardAPIDeps(b.logger))
 }
 
 // bootDashboardAPIWith is bootDashboardAPI with its long-lived effects
@@ -4631,7 +4638,7 @@ func (b *boot) bootPoliciesWith(deps bootPoliciesDeps) {
 // pause persistence, the prompt and audit sinks, compiles the operator's
 // hooks, installs the hook emitters, registers GHE hosts with the proxy
 // allowlist and sets the dashboard's auth providers.
-func (b *boot) bootWatchers() { b.bootWatchersWith(defaultBootWatchersDeps()) }
+func (b *boot) bootWatchers() { b.bootWatchersWith(defaultBootWatchersDeps(b.logger)) }
 
 func syncForgeCredentialEnv(cfg *config.Config) {
 	cruxconfig.AddExtraCredentialEnvVars(slices.Concat(

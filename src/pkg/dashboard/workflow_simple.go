@@ -86,8 +86,21 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 		finishDraft = true
 	}
 	if s.rerunRefusedOnHead(it) {
-		// No turn of a worker's makes this head green: only a re-run does.
-		return authorOwnedLaneVerdict{withheldReason: withheldReasonRerunRefused, detail: rerunRefusedStep}
+		_, on := s.prTakeoverLimit()
+		switch {
+		case !on:
+			// No turn of a worker's makes this head green: only a re-run does.
+			return authorOwnedLaneVerdict{withheldReason: withheldReasonRerunRefused, detail: rerunRefusedStep}
+		case it.FromFork && stageTrackerAuthorOnline(it):
+			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldFreshRun}
+		case it.FromFork:
+			if how, at := s.simpleTakeoverComing(it, claims); how != takeoverNone {
+				return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: rerunRefusedStep, takeover: how, retryAt: at}
+			}
+			return authorOwnedLaneVerdict{withheldReason: withheldReasonRerunRefused, detail: rerunRefusedStep}
+		}
+		// A branch of the repository: a worker's new commit runs CI again, and
+		// its title says that is all there is to do (takeoverTitle).
 	}
 	parkedFix := s.simpleParkedFix(it)
 	if simpleParked(it) && parkedFix == "" {
@@ -159,14 +172,25 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 	if wait := s.simpleBaseRedWaitFor(it, claims, time.Now()); wait != "" {
 		return authorOwnedLaneVerdict{withheldReason: fixingWithheldBaseRed, detail: wait}
 	}
+	if !finishDraft && s.simpleNothingLeftToFix(it, claims) {
+		return held(simpleHeldReview)
+	}
 	if finding := s.simplePRFinding(it, claims); finding != "" {
 		if offer, open := s.baseMergeOffered(claims, it.Repo, it.Number, it.Head); open {
 			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: offer.detail(), baseMerge: offer.detail()}
 		}
-		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix}
+		how, at := s.simpleTakeoverComing(it, claims)
+		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix, takeover: how, retryAt: at}
+	}
+	if at := s.redPushRetryAt(it); !finishDraft && simpleLaneNow(claims).Before(at) {
+		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldRetry, takeover: takeoverPaused, retryAt: at}
 	}
 	if finishDraft && s.simpleOwnDraftSpent(it) {
-		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: simpleUnmovedFinding("push or a close")}
+		v := authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: simpleUnmovedFinding("push or a close")}
+		if _, on := s.prTakeoverLimit(); on {
+			v.takeover, v.retryAt = takeoverPaused, s.simpleOwnDraftRetryAt(it) // simpleOwnDraftSpent ends with the pause
+		}
+		return v
 	}
 	return authorOwnedLaneVerdict{admitted: true, parkedFix: parkedFix, finishDraft: finishDraft}
 }
@@ -386,6 +410,7 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 	case "pr":
 		claims, repo := s.clankerLaneClaims(), s.canonicalLaneRepo(it.Repo)
 		rec, standing := s.simpleSettlePRFinding(it, labelled, now)
+		s.simpleSettleNothingLeft(it, claims, store, now)
 		v := s.simpleReworkLaneVerdict(it, claims)
 		if v.parkedFix != "" {
 			// The row asks its own question already: its turns still count, and
@@ -411,13 +436,25 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		if !s.simpleReworkUnheld(it, now) || s.simpleAwaitsCIRerun(it, now) {
 			return false
 		}
-		if !standing {
+		switch {
+		case !standing:
 			// The turns are spent. Pin that to the head before the count starts
 			// over: needs-human alone does not keep a pull request that needs a
 			// push off the lanes (hivecommons/crux#222).
 			claims.recordNoWork(repo, it.Number, clankerLaneNoWork{HeadSHA: it.Head, Outcome: clankerLaneOutcomeUnmoved, Asked: labelled,
 				Seen: &clankerLaneHeadSignals{Conflict: simpleConflictsNow(it)}})
 			rec, standing = claims.noWorkAtHead(repo, it.Number, it.Head)
+		case rec.Outcome == clankerLaneOutcomeNotWritable && !rec.TurnsSpent:
+			// A "may not push" report binds its reporters alone, so spent turns
+			// are pinned on it: the count starts over below
+			// (hivecommons/hive#28233).
+			if srec, _ := store.Get(key); simpleTurnsSpent(srec, it.Head) {
+				claims.changeNoWork(repo, it.Number, rec, func(k string, cur clankerLaneNoWork) {
+					cur.TurnsSpent = true
+					claims.noWork[k] = cur
+				})
+				rec.TurnsSpent = true
+			}
 		}
 		if labelled || !rec.ParkedAt.IsZero() {
 			store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
@@ -430,6 +467,11 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		// (hivecommons/hive#28151).
 		if s.simpleWorkflowsFinding(it) == "" && s.simpleActBeforeAsking(ctx, it, rec, standing, store, now) {
 			return true
+		}
+		// Nor does it ask while another worker, or the hive itself, may still
+		// take the pull request over (simple_takeover.go).
+		if v.takeover != takeoverNone {
+			return s.simpleTakeOver(ctx, it, rec, v.takeover, store, now)
 		}
 		if !s.parkUnmoved(ctx, it, v.detail) {
 			return false
@@ -472,16 +514,24 @@ func (s *Server) simpleReworkUnheld(it StageTrackerItem, now time.Time) bool {
 	if s.contributeHub.fixHandoutOpen(repo, it.Number, now) {
 		return false
 	}
-	if _, working := s.contributeHub.liveFixDispatchFor(repo, it.Number, now); working {
-		return false
-	}
-	repo = normalizeClankerLaneRepo(repo)
+	_, fixing := s.contributeHub.liveFixDispatchFor(repo, it.Number, now)
+	want := normalizeClankerLaneRepo(repo)
 	for _, c := range s.clankerLaneClaims().heldClaims() {
-		if c.Number == it.Number && laneRepoMatches(c.Repo, repo) {
-			return false
+		if c.Number == it.Number && laneRepoMatches(c.Repo, want) {
+			if !clankerLaneClaimIsFix(c) {
+				// A review, not a fix, and still a worker on the item.
+				return false
+			}
+			fixing = true
 		}
 	}
-	return true
+	e := s.fixerStores(repo, it.Number, fixerAsker{display: true}, now)
+	e.readLive()
+	hold, held := e.whoIsFixing(repo, it.Number, it.Head)
+	if s.takesFixerHold(fixerCallerSimple, repo, it.Number, fixing, hold, held) {
+		return !held
+	}
+	return !fixing
 }
 
 // simpleUnmovedAction is the stall fallback's own needs-human write.

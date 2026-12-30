@@ -131,25 +131,6 @@ test('a field the server reports as unapplied is named as not saved', async () =
   assert.strictEqual(toasts[0].type, 'error');
 });
 
-test('a refusal because the hive is restarting turns Save off with the reason', async () => {
-  const body = { ok: false, code: 'hive_restarting', error: 'The hive is restarting. Changes cannot be saved right now.' };
-  const { page } = makePage({ fetch: async () => jsonRes(body, 503) });
-  page.settingsNoteLoaded('governor', { settings_write: { writable: true, read_only: [] } });
-  assert.strictEqual(page.settingsWriteBlockedMessage(), '');
-  page.settingsSaveBegin();
-  const res = await page.settingsSaveFetch('auto-merge')('/api/config/auto-merge', { method: 'PUT', body: '{}' });
-  assert.strictEqual(res.status, 503);
-  assert.strictEqual(page.settingsWriteBlockedMessage(), 'The hive is restarting. Changes cannot be saved right now.');
-});
-
-test('the settings read says when saves are blocked, and a later read clears it', () => {
-  const { page } = makePage();
-  page.settingsNoteLoaded('governor', { settings_write: { writable: false, code: 'hive_restarting', message: 'The hive is restarting. Changes cannot be saved right now.' } });
-  assert.strictEqual(page.settingsWriteBlockedMessage(), 'The hive is restarting. Changes cannot be saved right now.');
-  page.settingsNoteLoaded('governor', { settings_write: { writable: true, read_only: [] } });
-  assert.strictEqual(page.settingsWriteBlockedMessage(), '');
-});
-
 test('a refused value keeps the edit; a save that did not land does not', async () => {
   const { page } = makePage({ fetch: async () => jsonRes({ ok: false, error: 'min_head_age must be a positive duration' }, 400) });
   page.settingsSaveBegin();
@@ -296,14 +277,99 @@ test('a write that cannot be read back, a refused write and an action are left t
   assert.deepStrictEqual(toasts, []);
 });
 
-test('a refusal because the hive is restarting is never silent and raises the banner', async () => {
-  const body = { ok: false, code: 'hive_restarting', error: 'The hive is restarting. Changes cannot be saved right now.' };
-  const { page, toasts } = makePage({ fetch: ownSaveServer({ held: { a: 1 }, writes: [] }, { refuse: { status: 503, body } }) });
-  const res = await page.fetch('/api/config/sidebar', { method: 'PUT', body: JSON.stringify({ a: 2 }) });
-  assert.strictEqual(res.status, 503);
-  assert.strictEqual(toasts.length, 1);
-  assert.strictEqual(toasts[0].msg, body.error);
-  assert.strictEqual(page.settingsWriteBlockedMessage(), body.error);
+// ── hivecommons/hive#28292: a save made while the hive changes over ──
+
+const RESTARTING = { ok: false, code: 'hive_restarting', error: 'The hive is restarting. Changes cannot be saved right now.' };
+const WAITING = 'Saving when the hive is back. Keep this page open.';
+
+// swapPage is a page whose hive answers writes from `answers`, then stores
+// them. A wait takes no real time; `clock` is what the page reads as now.
+const swapPage = (answers, held = { a: 1 }) => {
+  const state = { held, writes: [] };
+  const store = ownSaveServer(state);
+  const made = makePage({ fetch: async (url, init) => {
+    if (((init && init.method) || 'GET') === 'GET' || !answers.length) return store(url, init);
+    const answer = answers.length === 1 && answers.forever ? answers[0] : answers.shift();
+    state.writes.push(['refused', url]);
+    if (answer instanceof Error) throw answer;
+    return jsonRes(answer.body, answer.status, answer.headers || {});
+  } });
+  const clock = { now: 0 };
+  made.page.Date = { now: () => clock.now };
+  made.page.setTimeout = (fn, ms) => { clock.now += ms || 0; setImmediate(fn); return 1; };
+  made.waits = [];
+  made.page.syncRepoSaveGuard = () => made.waits.push(made.page.settingsSaveWaiting());
+  return Object.assign(made, { state });
+};
+const putSidebar = (page, opts) => page.fetch('/api/config/sidebar', Object.assign({ method: 'PUT', body: JSON.stringify({ a: 2 }) }, opts));
+
+test('a save the hive cannot take during the swap is sent again and confirmed', async () => {
+  const p = swapPage([
+    { status: 424, body: RESTARTING, headers: { 'X-Hive-Status': '503' } },
+    { status: 503, body: { ok: false, error: 'hive unavailable' } },
+    new TypeError('Failed to fetch'),
+  ]);
+  const res = await putSidebar(p.page);
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(p.state.held.a, 2, 'the hive holds the change');
+  assert.deepStrictEqual(p.toasts, [
+    { msg: WAITING, type: 'info' },
+    { msg: 'The hive is back and the change was saved.', type: 'success' },
+  ]);
+  assert.deepStrictEqual(p.waits, [true, false], 'Save is off while it waits, and the page does not reload');
+});
+
+test('a hive that does not come back: the save is reported as not saved, once', async () => {
+  const answers = [{ status: 424, body: RESTARTING }];
+  answers.forever = true;
+  const p = swapPage(answers);
+  const res = await putSidebar(p.page);
+  await new Promise(r => setImmediate(r));
+  assert.strictEqual(res.ok, false);
+  assert.strictEqual(p.state.held.a, 1);
+  assert.deepStrictEqual(p.toasts, [
+    { msg: WAITING, type: 'info' },
+    { msg: 'Not saved: The hive did not come back in time. Save the change again.', type: 'error' },
+  ]);
+  assert.strictEqual(p.page.settingsSaveWaiting(), false);
+});
+
+test('a footer Save that ran out keeps the edits, and its next section does not wait again', async () => {
+  const answers = [{ status: 424, body: RESTARTING }];
+  answers.forever = true;
+  const p = swapPage(answers);
+  p.page.settingsSaveBegin();
+  await p.page.settingsSaveFetch('hub')('/api/config/governor/hub', { method: 'PUT', body: '{}' });
+  const sent = p.state.writes.length;
+  await p.page.settingsSaveFetch('labels')('/api/config/governor/labels', { method: 'PUT', body: '{}' });
+  assert.strictEqual(p.state.writes.length, sent + 1);
+  p.page._configState.dirty = { hub: { url: 'x' } };
+  await p.page.settingsSaveFailed();
+  assert.deepStrictEqual(p.page._configState.dirty, { hub: { url: 'x' } });
+});
+
+test('closing Settings ends the wait of its Save and says it was not saved', async () => {
+  const answers = [{ status: 424, body: RESTARTING }];
+  answers.forever = true;
+  const p = swapPage(answers);
+  p.page.settingsSaveBegin();
+  const saving = p.page.settingsSaveFetch('hub')('/api/config/governor/hub', { method: 'PUT', body: '{}' });
+  while (!p.page.settingsSaveWaiting()) await new Promise(r => setImmediate(r));
+  p.page.settingsStopFooterWait();
+  assert.strictEqual((await saving).ok, false);
+  assert.strictEqual(p.toasts.at(-1).msg, 'Not saved: Settings was closed before the hive was back.');
+});
+
+test('what is not sent again: a write that may have arrived and must not run twice, and the hive\'s own answers', async () => {
+  const gateway = { status: 503, body: { ok: false, error: 'hive unavailable' } };
+  const post = swapPage([gateway]);
+  assert.strictEqual((await putSidebar(post.page, { method: 'POST' })).status, 503);
+  assert.strictEqual(post.state.writes.length, 1);
+  const refused = swapPage([{ status: 424, body: RESTARTING }]);
+  assert.strictEqual((await putSidebar(refused.page, { method: 'POST' })).ok, true, 'a refusal changed nothing, so any write is safe');
+  const own = swapPage([{ status: 424, body: { ok: false, error: 'config unavailable' }, headers: { 'X-Hive-Status': '503' } }]);
+  assert.strictEqual((await putSidebar(own.page)).status, 424);
+  assert.deepStrictEqual(own.toasts, []);
 });
 
 test('two writes to one path run in turn, so a quick second click is not read as a lost save', async () => {
@@ -355,15 +421,6 @@ test('the footer Save: a switch that stayed and a number that stayed are both na
   assert.strictEqual(await page.settingsVerifySaved({ hub: { enabled: true, limit: 500 } }), false);
   assert.strictEqual(toasts[0].type, 'error');
   assert.strictEqual(toasts[0].msg, 'Not saved: hub: enabled. Not changed: hub: limit, the hive still holds 100. The form now shows what the hive holds.');
-});
-
-test('an agent dialog read leaves a restart block up; the governor read lifts it', () => {
-  const { page } = makePage();
-  page.settingsApplyWriteStatus({ writable: false, code: 'hive_restarting', message: 'The hive is restarting. Changes cannot be saved right now.' });
-  page.settingsNoteLoaded('agent', { general: {} });
-  assert.notStrictEqual(page.settingsWriteBlockedMessage(), '', 'an agent read says nothing about the hive being able to save');
-  page.settingsNoteLoaded('governor', { settings_write: { writable: true, read_only: [] } });
-  assert.strictEqual(page.settingsWriteBlockedMessage(), '');
 });
 
 // ── hivecommons/hive#27780: messages, stale problem toasts, a dialog that did not load ──

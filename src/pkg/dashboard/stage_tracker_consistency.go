@@ -136,6 +136,9 @@ const (
 	// The "Why you" sentence is missing or longer than simpleWhyMax, or the
 	// lead button is not an approval.
 	conflictRuleAskOffGrammar = "asking-row-off-grammar"
+	// conflictRuleAskWithoutDelegate: a row asks and "Let hive decide" is not
+	// among its buttons.
+	conflictRuleAskWithoutDelegate = "ask-without-let-hive-decide"
 	// The signals put a pull request in Review or the merge queue while a check
 	// on its head is red. The row reads PR in progress, red
 	// (stage_tracker_ci_truth.go); the count names the producers to fix.
@@ -272,6 +275,10 @@ type StageTrackerSimple struct {
 	WaitOverdue bool                       `json:"wait_overdue,omitempty"`
 	Answer      string                     `json:"answer,omitempty"`
 	Actions     []StageTrackerSimpleAction `json:"actions,omitempty"`
+	// Rerun is set on a row that waits only for a CI re-run the hive may not
+	// start: the button that opens the failed run on GitHub, drawn with "Let
+	// hive decide" (stage_tracker_rerun_refused.go).
+	Rerun *StageTrackerRerun `json:"rerun,omitempty"`
 	// nextStep is set on a decision the early-stage rule asks for
 	// (stage_tracker_next_step.go).
 	nextStep *trackerNextStep
@@ -296,6 +303,9 @@ type StageTrackerSimple struct {
 	// this one has not read it yet. It offers nothing; the board says why
 	// once (StageTrackerResponse.Restart, hivecommons/hive#27873).
 	Unread bool `json:"unread,omitempty"`
+	// RestoredFrom is, on a row shown as the previous process left it, when
+	// the oldest fact it relies on was read (stage_tracker_saved_board.go).
+	RestoredFrom *time.Time `json:"restored_from,omitempty"`
 	// Outcome is the one rule's answer for the row (hivecommons/hive#27691,
 	// pkg/askpolicy): whether a person owes a decision, a plain "Waiting for
 	// you", the automatic step the hive is on, or the stuck state. Everything
@@ -372,6 +382,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 		if simple.NeedsDecision {
 			simple.SendBack = simple.nextStep == nil && simple.Answer == "" && stageTrackerOffersDirection(it.DecisionNeeded)
+			stageTrackerEnsureDelegate(it, simple)
 			simple.NoDelegate = !stageTrackerOffersDelegate(it.DecisionNeeded)
 			stageTrackerNoEarlyApproval(*it, &simple)
 			// A row with an answer asks its own question (a superseded PR's
@@ -381,6 +392,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 			}
 		}
 		stageTrackerBlockedNoDelegate(it, &simple)
+		s.stageTrackerSettleLoneAsk(it, &simple)
 		if stageTrackerNextStepUncontrolled(*it, simple) {
 			rules = append(rules, conflictRuleNextStepNoControl)
 		}
@@ -457,6 +469,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		stageTrackerSettleClaimed(&resp.Items[i], now)
 	}
 	stageTrackerSettlePRWords(resp.Items)
+	stageTrackerSettleReviews(resp.Items)
 	stageTrackerSetChevronActors(resp.Items)
 	s.stageTrackerSayReleasedDrafts(resp.Items)
 	for i, rules := range conflicts {
@@ -709,20 +722,23 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	// another way: a human claim, an admission, maintainer_policy=never).
 	// Neither is a pull request parked on a decision: no lane offers it to a
 	// fixer or a reviewer until a person answers (hivecommons/hive#26002).
-	parked := pr && !worked && !deferred && stage == trackerNumberNeedsDecision && ci.State != "running" && ci.State != "queued" && stageTrackerOffersDecision(it.DecisionNeeded) &&
+	// Nor is one whose park was about a commit that is gone: the new head is
+	// fixed, checked and reviewed first (hivecommons/hive#28265).
+	oldPark := it.guardParkOfOldHead()
+	parked := pr && !worked && !deferred && !oldPark && stage == trackerNumberNeedsDecision && ci.State != "running" && ci.State != "queued" && stageTrackerOffersDecision(it.DecisionNeeded) &&
 		(it.Decided == nil || (it.Decided.Effect != decidedEffectPending && it.Decided.Effect != decidedEffectDeferred))
 	// A parked pull request's conflict does not move it out of its decision.
 	laneConflict := conflict && !parked
 	// Nor is one the adjudicator handed to a person: needs-human keeps every
 	// fixer away from it (hivecommons/hive#27602).
-	handedOff := it.Ownership != nil && it.Ownership.YourTurn && it.Ownership.ReasonCode == OwnershipReasonAdjudicatorHandedOff
+	handedOff := !oldPark && it.Ownership != nil && it.Ownership.YourTurn && it.Ownership.ReasonCode == OwnershipReasonAdjudicatorHandedOff
 	stranded := parked || pr && !worked && (handedOff || stageTrackerHiveFixStalledReason(it) != "" || (it.WaitingOnYou && it.WaitKind == waitKindReturnedOffline && it.DecisionNeeded != nil))
 	// A worker found nothing to change and every check passed: the head is
 	// finished, so no fix is owed for standing at a fix stage, and it reads
 	// as a pushed head does (hivecommons/hive#27329).
 	noChangeGreen := pr && it.noChangeWait == noChangeWaitReview
 	pushed = pushed || noChangeGreen
-	fixOwed := pr && question == "" && !stranded && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed))
+	fixOwed := pr && question == "" && !stranded && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed) || stageTrackerBaseMergeOwed(it))
 
 	// The hive re-runs the head's failed checks: nobody owes a push while they
 	// run, even while the last reading of them is still red.
@@ -731,7 +747,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 
 	// Parked on a person before any review began: no reviewer is coming until
 	// the person answers, so the answer is what is owed, not a review.
-	parkedBeforeReview := pr && stage == trackerNumberNeedsDecision && review.State == reviewStateNotStarted && flight == "" && slices.Contains(reasons, gateReasonDecision)
+	parkedBeforeReview := pr && !oldPark && stage == trackerNumberNeedsDecision && review.State == reviewStateNotStarted && flight == "" && slices.Contains(reasons, gateReasonDecision)
 
 	terminal := stage >= stageTrackerHumanGateTerminal || slices.Contains(it.Modifiers, "merged")
 	out := StageTrackerSimple{Stage: simpleStageFor(stage, pr)}
@@ -1024,7 +1040,7 @@ func stageTrackerRowAsks(it StageTrackerItem, reasons []string, question, blocke
 		// author has nothing left to push, so a person answers it.
 		return true
 	}
-	if blocked != "" {
+	if blocked != "" || it.takeoverDue {
 		return false
 	}
 	return it.NeedsHuman || (it.WaitingOnYou && it.WaitKind != waitKindReturned && (it.WaitKind != waitKindReturnedOffline || it.DecisionNeeded != nil))
@@ -1198,12 +1214,35 @@ func stageTrackerOffersDecision(d *StageTrackerDecision) bool {
 	})
 }
 
+// stageTrackerBaseMergeOwed reports a pull request on a fork that somebody has
+// to bring up to date: its base changed workflow files, which GitHub does not
+// let the hive push to a fork. The head waits for a push, however green and
+// approved it is. It is not a change to workflow files of its own.
+func stageTrackerBaseMergeOwed(it StageTrackerItem) bool {
+	return it.Kind == "pr" && slices.Contains(stageTrackerReturnedStages, it.Stage) && !it.reasonOnOtherHead &&
+		strings.TrimSpace(it.Reason) == stageengineprstage.AutoMergeReasonForkWorkflowUpdate
+}
+
 // stageTrackerOffersDelegate reports a decision the hive can be asked to make
 // now.
 func stageTrackerOffersDelegate(d *StageTrackerDecision) bool {
 	return d != nil && slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool {
 		return o.Enabled && o.Action == decisionActionDelegate
 	})
+}
+
+// stageTrackerEnsureDelegate puts "Let hive decide" on an ask whose decision
+// does not list it: every ask carries that button (hivecommons/hive#28269). One
+// that lists it switched off keeps it off, and allowing a contributor's CI to
+// run has the one button of its own.
+func stageTrackerEnsureDelegate(it *StageTrackerItem, row StageTrackerSimple) {
+	if it.DecisionNeeded == nil || row.Approve == decisionActionAllowCI ||
+		slices.ContainsFunc(it.DecisionNeeded.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionDelegate }) {
+		return
+	}
+	d := *it.DecisionNeeded
+	d.Options = append(slices.Clone(d.Options), decisionDelegateOption(false, "The hive decides under its policy, or says why it leaves it to you"))
+	it.DecisionNeeded = &d
 }
 
 // stageTrackerOffersDirection reports a decision a person can send back with a

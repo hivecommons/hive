@@ -2320,12 +2320,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// the same lock, so a lane claim and this assignment of one issue at the
 	// same instant cannot both be granted. A lane worker that claimed the
 	// issue since the candidate scan wins, and the scan runs again.
+	draftFixers := h.draftFixStores(time.Now())
 	unlockIssue, laneHolder := h.lockIssueForRelay(chosen.repoFull, chosen.number)
 	if laneHolder == nil {
 		// The draft that covers the issue, on a branch of the repository or
 		// of a fork, may have gone out as rework since the live check.
 		if claim, ok := h.neverMergePRClaim(chosen.repoFull, chosen.number); ok {
-			if fixer, held := h.draftFixHolder(chosen.repoFull, claim.PRNumber, time.Now()); held {
+			if fixer, held := h.draftFixHolder(draftFixers, chosen.repoFull, claim.PRNumber); held {
 				laneHolder = &fixer
 			}
 		}

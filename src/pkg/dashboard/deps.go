@@ -71,6 +71,11 @@ type Dependencies struct {
 	// the hub's list dropped moments ago still counts as an owner
 	// (hivecommons/hive#25018). Nil falls back to dashboard.authorized_users.
 	OwnerLogin func(login string) bool
+	// MergeLaneTrustsAuthor reports whether a merge lane trusts pull requests
+	// by author in repo, by the lanes' own rule
+	// (automerge.Engine.MergeLaneTrustsAuthor). It makes no GitHub call. Nil
+	// leaves the board the lanes' per-head notes only.
+	MergeLaneTrustsAuthor func(repo, author string) bool
 	// WorkflowStore serves the workflow-model library (hivecommons/hive#17620).
 	// Nil disables the /api/workflows endpoints.
 	WorkflowStore *wfstore.Store
@@ -491,6 +496,12 @@ type Dependencies struct {
 	// repo is tried in the same spellings as IssueClaimed; a nil func means
 	// "no churn data" and disables the guard.
 	IssueChurn func(repo string, number int) (ghpkg.IssueChurn, bool)
+	// IsRFC reports an RFC issue by title and labels, and RFCTitles lists the
+	// RFC issues the hive watches by "owner/name#number"
+	// (hivecommons/hive#28299). With both nil the work flow chart offers no
+	// RFC filter.
+	IsRFC     func(title string, labels []string) bool
+	RFCTitles func() map[string]string
 	// IssueClaims is the worker-claim ledger (hivecommons/hive#8380): who is
 	// actively working an issue right now — a human session, a hub-kicked
 	// agent, a relay contributor, or an external author — ranked so a higher

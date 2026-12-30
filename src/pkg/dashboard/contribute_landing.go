@@ -375,7 +375,23 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
    already declare. */
 .ops-grid{display:grid;grid-template-columns:340px minmax(0,1fr);gap:var(--sp-7);margin-top:var(--sp-8)}
 .ops-shell.ops-rail-collapsed .ops-grid{grid-template-columns:minmax(340px,.42fr) minmax(0,1fr)}
-@media(max-width:900px){.ops-grid,.ops-shell.ops-rail-collapsed .ops-grid{grid-template-columns:minmax(0,1fr);gap:var(--sp-7)}}
+/* A width the viewer chose for the left column. The cap is relative to the room
+   Live Activity leaves, so the middle column keeps 360px, or half on tight windows. */
+.ops-grid.ops-left-sized,.ops-shell.ops-rail-collapsed .ops-grid.ops-left-sized{grid-template-columns:min(var(--ops-left-w),max(50%% - var(--sp-8),100%% - var(--sp-8) - 360px)) minmax(0,1fr)}
+/* Its drag handle lies in the gap beside the column, outside the card region. The
+   column can be many screens tall, so the grip mark repeats down the strip.
+   Both column lines are named: for an absolutely positioned grid child an auto end
+   line is the grid's own edge, which would put the strip beside Live Activity. */
+.ops-grid{position:relative}
+.ops-left-resize{position:absolute;grid-column:1/2;grid-row:1;top:0;bottom:0;right:-16px;width:10px;z-index:2;cursor:col-resize;touch-action:none}
+.ops-left-resize::before{content:"";position:absolute;left:3px;top:0;width:3px;height:100%%;border-radius:var(--r-sm);background:repeating-linear-gradient(transparent 0 80px,var(--text-faint) 80px 124px,transparent 124px 50vh)}
+.ops-left-resize:hover::before,.ops-left-resize:focus-visible::before,.ops-left-resize.resizing::before{background:var(--cc-accent)}
+.ops-left-resize:focus{outline:none}
+@media(max-width:900px){
+  .ops-grid,.ops-shell.ops-rail-collapsed .ops-grid{grid-template-columns:minmax(0,1fr);gap:var(--sp-7)}
+  .ops-grid.ops-left-sized,.ops-shell.ops-rail-collapsed .ops-grid.ops-left-sized{grid-template-columns:minmax(0,1fr)}
+  .ops-left-resize{display:none}
+}
 .ops-card{background:var(--surface-1);border:var(--line-width) solid var(--line-subtle);border-radius:var(--r-lg);padding:var(--sp-0);overflow:hidden;box-shadow:var(--shadow-card)}
 .ops-card-head{padding:var(--sp-6) var(--sp-7);border-bottom:1px solid var(--line-strong);display:flex;align-items:center;gap:10px}
 .ops-card-head h3{font-size:.95rem;color:var(--text);margin:var(--sp-0)}
@@ -2496,6 +2512,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 </div>
 </div>
 </div>
+<div class="ops-left-resize" id="ops-left-resize" role="separator" aria-orientation="vertical" aria-controls="ops-left-column" aria-label="Resize left column" tabindex="0" title="Drag to resize, double-click to reset"></div>
 <div class="ops-region" data-ops-region="main" id="ops-main-column">
 <!-- Command center: FLEET WORK (in-flight items across the hive, filterable down
      to the viewer's own) stacked above the READY-WORK QUEUE (issues waiting to be
@@ -3038,6 +3055,11 @@ var OPS_RAIL_WIDTH_KEY='hive.ops.rail-width';
 var OPS_RAIL_WIDTH_MIN=300;
 var OPS_RAIL_WIDTH_STEP=20;
 var opsRailDrag=null;
+var OPS_LEFT_WIDTH_KEY='hive.ops.left-width';
+var OPS_LEFT_WIDTH_MIN=280;
+var OPS_LEFT_WIDTH_STEP=20;
+var OPS_LEFT_MIDDLE_MIN=360;
+var opsLeftDrag=null;
 var opsLayoutInit=false;
 var opsDragState=null;
 var opsKeyboardSnapshot=null;
@@ -3198,6 +3220,7 @@ function activateTab(t,push){
     // not abort fleet hydration or the SSE feed.
     try{initOpsRail();}catch(e){console.error('initOpsRail failed',e);}
     try{initOpsRailResize();}catch(e){console.error('initOpsRailResize failed',e);}
+    try{initOpsLeftResize();}catch(e){console.error('initOpsLeftResize failed',e);}
     try{initOpsCollapsiblePanels();}catch(e){console.error('initOpsCollapsiblePanels failed',e);}
     try{initOpsCardFolding();}catch(e){console.error('initOpsCardFolding failed',e);}
     // Triage ladder (#2612 part b): fetched after the tab opens so a slow GitHub
@@ -8706,7 +8729,7 @@ function opsLayoutCurrent(){var out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[
 function opsLayoutWrite(){try{localStorage.setItem(OPS_LAYOUT_KEY,JSON.stringify(opsLayoutCurrent()));}catch(e){}opsRailWriteSlot();}
 function opsLayoutNormalize(saved){var valid=opsLayoutAllIds(),seen={},out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[]};OPS_LAYOUT_REGIONS.forEach(function(r){var arr=saved&&Array.isArray(saved[r])?saved[r]:[];arr.forEach(function(id){if(valid.indexOf(id)<0||seen[id]||!opsLayoutRegionAllowed(id,r))return;seen[id]=true;out[r].push(id);});});OPS_LAYOUT_REGIONS.forEach(function(r){OPS_LAYOUT_TEMPLATE[r].forEach(function(id){if(!seen[id]){seen[id]=true;out[r].push(id);}});});return out;}
 function opsApplyLayout(layout){OPS_LAYOUT_REGIONS.forEach(function(r){var region=opsRegionEl(r);if(!region)return;(layout[r]||[]).forEach(function(id){var card=opsCardEl(id);if(card)region.appendChild(card);});});}
-function opsResetLayout(){try{localStorage.removeItem(OPS_LAYOUT_KEY);localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsApplyLayout(opsLayoutNormalize(null));opsRailPlace();opsRailWidthReset();opsLayoutAnnounce('Operations card layout reset to the default order.');}
+function opsResetLayout(){try{localStorage.removeItem(OPS_LAYOUT_KEY);localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsApplyLayout(opsLayoutNormalize(null));opsRailPlace();opsRailWidthReset();opsLeftWidthReset();opsLayoutAnnounce('Operations card layout reset to the default order.');}
 function opsResetCard(card){if(!card)return;if(card.getAttribute('data-ops-card')==='log'){try{localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsRailPlace();opsLayoutAnnounce('Live Activity returned to its default slot.');return;}var id=card.getAttribute('data-ops-card'),region=opsRegionEl(opsLayoutTemplateRegion(id));if(!region)return;var after=null,template=OPS_LAYOUT_TEMPLATE[opsLayoutTemplateRegion(id)];for(var i=0;i<template.length;i++){if(template[i]===id)break;var prev=opsCardEl(template[i]);if(prev&&prev.parentElement===region)after=prev;}if(after)after.insertAdjacentElement('afterend',card);else region.insertBefore(card,region.firstElementChild);opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(card)+' returned to its default slot.');}
 function opsLayoutSlot(region,x,y,skip){var cards=Array.prototype.filter.call(region.querySelectorAll(':scope > '+OPS_LAYOUT_CARD_SELECTOR),function(c){return c!==skip;});if(!cards.length)return {region:region,before:null};var vertical=window.matchMedia&&matchMedia('(max-width:900px)').matches;var best=null,bestDist=Infinity;cards.forEach(function(card){var rect=card.getBoundingClientRect(),before=vertical?y<(rect.top+rect.height/2):y<(rect.top+rect.height/2);var anchor=before?rect.top:rect.bottom,dist=Math.abs(y-anchor)+Math.abs(x-(rect.left+rect.width/2));if(dist<bestDist){bestDist=dist;best={region:region,before:before?card:card.nextElementSibling};}});return best||{region:region,before:null};}
 function opsNearestRegion(x,y,card){var id=card&&card.getAttribute('data-ops-card'),regions=OPS_LAYOUT_REGIONS.map(opsRegionEl).filter(function(r){return r&&opsLayoutRegionAllowed(id,r.getAttribute('data-ops-region'));}),best=null,bestDist=Infinity;regions.forEach(function(r){var rect=r.getBoundingClientRect();var cx=Math.max(rect.left,Math.min(x,rect.right)),cy=Math.max(rect.top,Math.min(y,rect.bottom));var dx=x-cx,dy=y-cy,dist=dx*dx+dy*dy;if(dist<bestDist){bestDist=dist;best=r;}});return best||opsRegionEl('main');}
@@ -8748,6 +8771,56 @@ function initOpsRailResize(){
     var saved=opsRailWidthRead(),now=opsRailWidthClamp(saved===null?opsRailWidthDefault():saved);
     var next=opsRailWidthClamp(now+(ev.key==='ArrowLeft'?OPS_RAIL_WIDTH_STEP:-OPS_RAIL_WIDTH_STEP));
     opsRailWidthWrite(next);opsRailWidthApply(next);
+  });
+}
+// Left column width: the same handle for the other side, stored in px per browser.
+// The CSS (.ops-left-sized) applies the cap that opsLeftWidthMax mirrors, so the
+// saved value survives a small window or a wide Live Activity log.
+function opsLeftWidthMax(){
+  var grid=document.getElementById('ops-grid');if(!grid)return OPS_LEFT_WIDTH_MIN;
+  var room=grid.clientWidth,gap=parseFloat(window.getComputedStyle(grid).columnGap)||0;
+  return Math.max(0,Math.floor(Math.max(room/2-gap,room-gap-OPS_LEFT_MIDDLE_MIN)));
+}
+function opsLeftWidthNow(){var col=document.getElementById('ops-left-column');return col?Math.round(col.getBoundingClientRect().width):0;}
+function opsLeftWidthRead(){try{var w=parseInt(localStorage.getItem(OPS_LEFT_WIDTH_KEY),10);return w>=OPS_LEFT_WIDTH_MIN?w:null;}catch(e){return null;}}
+function opsLeftWidthWrite(w){try{if(w===null)localStorage.removeItem(OPS_LEFT_WIDTH_KEY);else localStorage.setItem(OPS_LEFT_WIDTH_KEY,String(Math.max(OPS_LEFT_WIDTH_MIN,w)));}catch(e){}}
+// The width to use when going from one width towards another, or null when the
+// saved or default width stays: the viewer asks for more and there is no room, or
+// a drag is back where it started, which must not shrink the column to the cap.
+function opsLeftWidthNext(from,want){var next=Math.round(Math.min(opsLeftWidthMax(),Math.max(OPS_LEFT_WIDTH_MIN,want)));return want>=from&&next<=from?null:next;}
+function opsLeftWidthAria(){
+  var handle=document.getElementById('ops-left-resize');if(!handle)return;
+  var now=opsLeftWidthNow(),max=opsLeftWidthMax();
+  handle.setAttribute('aria-valuemin',String(Math.min(OPS_LEFT_WIDTH_MIN,max,now)));
+  handle.setAttribute('aria-valuemax',String(Math.max(max,now)));
+  handle.setAttribute('aria-valuenow',String(now));
+}
+function opsLeftWidthApply(w){
+  var grid=document.getElementById('ops-grid');if(!grid)return;
+  if(w===null)grid.style.removeProperty('--ops-left-w');else grid.style.setProperty('--ops-left-w',w+'px');
+  grid.classList.toggle('ops-left-sized',w!==null);
+  opsLeftWidthAria();
+}
+function opsLeftWidthReset(){opsLeftWidthWrite(null);opsLeftWidthApply(null);}
+function initOpsLeftResize(){
+  var grid=document.getElementById('ops-grid'),handle=document.getElementById('ops-left-resize');if(!grid||!handle)return;
+  opsLeftWidthApply(opsLeftWidthRead());
+  // Collapsing or resizing Live Activity, or the window, changes the room here.
+  if(window.ResizeObserver)new window.ResizeObserver(opsLeftWidthAria).observe(grid);
+  function end(save){if(!opsLeftDrag)return;var d=opsLeftDrag;opsLeftDrag=null;handle.classList.remove('resizing');if(save&&d.width!==null)opsLeftWidthWrite(d.width);opsLeftWidthApply(opsLeftWidthRead());}
+  // preventScroll: the handle is as tall as the column, so focusing it would scroll the page.
+  handle.addEventListener('pointerdown',function(ev){if(ev.button)return;ev.preventDefault();handle.focus({preventScroll:true});opsLeftDrag={x:ev.clientX,start:opsLeftWidthNow(),width:null};handle.classList.add('resizing');try{handle.setPointerCapture(ev.pointerId);}catch(e){}});
+  handle.addEventListener('pointermove',function(ev){var d=opsLeftDrag;if(!d||ev.clientX===d.x&&d.width===null)return;d.width=opsLeftWidthNext(d.start,d.start+ev.clientX-d.x);opsLeftWidthApply(d.width===null?opsLeftWidthRead():d.width);});
+  handle.addEventListener('pointerup',function(){end(true);});
+  handle.addEventListener('pointercancel',function(){end(false);});
+  handle.addEventListener('dblclick',function(ev){ev.preventDefault();opsLeftWidthReset();});
+  handle.addEventListener('keydown',function(ev){
+    if(ev.key==='Escape'){end(false);return;}
+    if(ev.key!=='ArrowLeft'&&ev.key!=='ArrowRight')return;
+    ev.preventDefault();
+    var now=opsLeftWidthNow(),next=opsLeftWidthNext(now,now+(ev.key==='ArrowRight'?OPS_LEFT_WIDTH_STEP:-OPS_LEFT_WIDTH_STEP));
+    if(next===null)return;
+    opsLeftWidthWrite(next);opsLeftWidthApply(next);
   });
 }
 function opsStartDrag(ev,grip){if(ev.button!==undefined&&ev.button!==0)return;var card=grip.closest(OPS_LAYOUT_CARD_SELECTOR);if(!card)return;ev.preventDefault();var rect=card.getBoundingClientRect();var ghost=card.cloneNode(true);ghost.removeAttribute('id');ghost.classList.add('ops-card-ghost');ghost.style.width=rect.width+'px';ghost.style.left='0';ghost.style.top='0';ghost.style.setProperty('--ops-ghost-x',rect.left+'px');ghost.style.setProperty('--ops-ghost-y',rect.top+'px');var indicator=document.createElement('div');indicator.className='ops-drop-indicator';card.classList.add('ops-drag-source');document.body.appendChild(ghost);opsDragState={card:card,grip:grip,ghost:ghost,indicator:indicator,dx:ev.clientX-rect.left,dy:ev.clientY-rect.top,slot:null};try{grip.setPointerCapture(ev.pointerId);}catch(e){}grip.setAttribute('aria-pressed','true');opsLayoutAnnounce('Moving '+opsLayoutCardName(card)+'.');opsDragMove(ev);}

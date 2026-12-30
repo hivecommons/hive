@@ -61,14 +61,22 @@ const (
 	authorRuleFooter    = "identity_footer"     // Hive's 🐝 identity footer in the body
 	authorRuleBot       = "bot_account"         // GitHub type Bot or "[bot]" suffix
 	authorRuleHuman     = "default_human"       // everything else
+	authorRuleAuditLog  = "audit_log"           // the hive's audit log names the author (--audit-log)
+	authorRuleNoRecord  = "no_hive_record"      // a hive worker's PR the audit log cannot name a model for
 )
 
 // Fields --refresh-fields can fill on an existing backfilled bundle. Each
 // must be derivable from the list page alone (no per-PR request) and is only
 // ever set when absent; nothing else on the bundle is touched.
-const refreshFieldMergeOpenedAt = "merge.opened_at"
+const (
+	refreshFieldMergeOpenedAt = "merge.opened_at"
+	// refreshFieldAuthor re-reads the author from the audit log. It is the
+	// one field that may replace a value: a bundle written without the log
+	// recorded a relay's PR as a person's (hivecommons/hive#28260).
+	refreshFieldAuthor = "author"
+)
 
-var backfillRefreshFields = []string{refreshFieldMergeOpenedAt}
+var backfillRefreshFields = []string{refreshFieldMergeOpenedAt, refreshFieldAuthor}
 
 type evidenceBackfillOptions struct {
 	repo          string
@@ -85,6 +93,8 @@ type evidenceBackfillOptions struct {
 	signingKey    string
 	skipMergers   bool
 	refreshFields []string
+	auditLog      string
+	records       *ghpkg.PRAuthorLookup // opened from auditLog; nil without one
 }
 
 func newEvidenceBackfillCommand(env *commandEnv) *cobra.Command {
@@ -104,6 +114,9 @@ func newEvidenceBackfillCommand(env *commandEnv) *cobra.Command {
 			"when they are absent, from the list page alone (no per-PR requests): " + strings.Join(backfillRefreshFields, ", ") + ".\n" +
 			"Only the named fields are set; everything else on the bundle is left as written, and a bundle that\n" +
 			"already has them is not rewritten.\n\n" +
+			"--audit-log reads who wrote each pull request from the hive's own audit log, which outranks the footer in the\n" +
+			"pull request body. A pull request a hive worker opened that the log cannot name a model for gets model unknown.\n" +
+			"With --refresh-fields author, bundles written earlier are corrected from the log too.\n\n" +
 			"Authentication: the token in $GITHUB_TOKEN (or --github-token-env), else `gh auth token`.",
 		Args: argsNone(),
 		Example: "  hivectl evidence backfill --repo ublue-os/bluefin --since 2025-01-01 --dry-run\n" +
@@ -128,6 +141,7 @@ func newEvidenceBackfillCommand(env *commandEnv) *cobra.Command {
 	f.StringVar(&opts.tokenEnv, "github-token-env", evidenceBackfillTokenEnv, "environment variable holding the GitHub token")
 	f.StringVar(&opts.signingKey, "signing-key-file", "", "Ed25519 key to sign written bundles (default: unsigned)")
 	f.BoolVar(&opts.skipMergers, "skip-mergers", false, "do not fetch each merged PR for its merger (one request per merged PR)")
+	f.StringVar(&opts.auditLog, "audit-log", "", "the hive's audit.jsonl; its records name the author's agent, backend and model before the PR body does")
 	f.StringSliceVar(&opts.refreshFields, "refresh-fields", nil, "fill these fields on existing backfilled bundles when absent (comma-separated): "+strings.Join(backfillRefreshFields, ", "))
 	return cmd
 }
@@ -308,8 +322,16 @@ func (f *backfillFetcher) mergedBy(ctx context.Context, repo string, pr *backfil
 
 // backfillAuthor applies the documented heuristics in order and returns the
 // author plus the rule that decided it.
-func backfillAuthor(pr backfillPR, agentLogins []string) (evidence.Author, string) {
+func backfillAuthor(repo string, pr backfillPR, agentLogins []string, records *ghpkg.PRAuthorLookup) (evidence.Author, string) {
 	login := strings.TrimSpace(pr.User.Login)
+	if records != nil {
+		if rec := records.Author(repo, pr.Number, pr.CreatedAt); rec.Known {
+			return ghpkg.PRAuthorEvidence(login, rec.Meta), authorRuleAuditLog
+		}
+		if _, ok, unknown := records.Resolve(repo, pr.Number, pr.CreatedAt, pr.Body); unknown || (!ok && records.Worker(login)) {
+			return evidence.Author{Login: login, Kind: evidence.AuthorHuman, Model: "unknown"}, authorRuleNoRecord
+		}
+	}
 	if meta, ok := ghpkg.ParseAttributionTrailer(pr.Body); ok {
 		return evidence.Author{Login: login, Kind: evidence.AuthorAgent, Agent: meta.Agent, Backend: meta.Backend, Model: meta.Model, OrchestratorPlanner: meta.OrchestratorPlannerModel, OrchestratorExecutor: meta.OrchestratorExecutorModel}, authorRuleTrailer
 	}
@@ -330,7 +352,7 @@ func backfillAuthor(pr backfillPR, agentLogins []string) (evidence.Author, strin
 // backfillBundle builds the bundle for one PR. Links are added by the
 // caller once every PR in the window is known.
 func backfillBundle(repo string, pr backfillPR, now time.Time, opts *evidenceBackfillOptions, flags []string) *evidence.Bundle {
-	author, rule := backfillAuthor(pr, opts.agentLogins)
+	author, rule := backfillAuthor(repo, pr, opts.agentLogins, opts.records)
 	b := &evidence.Bundle{
 		SchemaVersion: evidence.SchemaVersion,
 		ID:            evidence.BundleID(repo, pr.Number, pr.Head.SHA),
@@ -402,13 +424,22 @@ func backfillTarget(path string) (target string, skip bool) {
 // from the list-page view of its PR, only where they are absent, and reports
 // whether anything changed. Live bundles (not backfilled) are never touched:
 // the live recorder owns them.
-func refreshBackfilled(b *evidence.Bundle, pr backfillPR, fields []string) bool {
+func refreshBackfilled(b *evidence.Bundle, pr backfillPR, opts *evidenceBackfillOptions) bool {
 	if b == nil || !b.Backfilled {
 		return false
 	}
 	changed := false
-	for _, field := range fields {
+	for _, field := range opts.refreshFields {
 		switch field {
+		case refreshFieldAuthor:
+			author, rule := backfillAuthor(b.Repo, pr, opts.agentLogins, opts.records)
+			if (rule == authorRuleAuditLog || rule == authorRuleNoRecord) && b.Author != author {
+				b.Author = author
+				if b.Backfill != nil {
+					b.Backfill.AuthorKindRule = rule
+				}
+				changed = true
+			}
 		case refreshFieldMergeOpenedAt:
 			if b.Merge != nil && b.Merge.OpenedAt.IsZero() && !pr.CreatedAt.IsZero() && !pr.CreatedAt.After(b.Merge.At) {
 				b.Merge.OpenedAt = pr.CreatedAt.UTC()
@@ -614,6 +645,13 @@ func runEvidenceBackfill(cmd *cobra.Command, env *commandEnv, opts *evidenceBack
 		}
 		key = k
 	}
+	if opts.auditLog != "" {
+		if _, err := os.Stat(opts.auditLog); err != nil {
+			return fmt.Errorf("--audit-log: %w", err)
+		}
+		records := ghpkg.OpenPRAuthorLookup(opts.auditLog)
+		opts.records = &records
+	}
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
@@ -662,7 +700,7 @@ func runEvidenceBackfill(cmd *cobra.Command, env *commandEnv, opts *evidenceBack
 				continue
 			}
 			for p, existing := range backfillRefreshable(path) {
-				if refreshBackfilled(existing, *pr, opts.refreshFields) {
+				if refreshBackfilled(existing, *pr, opts) {
 					toRefresh[p] = existing
 					store.disk[pr.Number] = existing
 				}
@@ -685,6 +723,11 @@ func runEvidenceBackfill(cmd *cobra.Command, env *commandEnv, opts *evidenceBack
 		b := backfillBundle(opts.repo, *pr, now, opts, flags)
 		counts[b.Backfill.State]++
 		counts[b.Author.Kind]++
+		if b.Author.Model != "" && b.Author.Model != "unknown" {
+			counts["with_model"]++
+		} else if b.Backfill.AuthorKindRule == authorRuleNoRecord || b.Author.Kind == evidence.AuthorAgent {
+			counts["unknown_model"]++
+		}
 		store.built[pr.Number] = b
 		toWrite = append(toWrite, b)
 	}
@@ -727,6 +770,8 @@ func runEvidenceBackfill(cmd *cobra.Command, env *commandEnv, opts *evidenceBack
 		"human":         counts["human"],
 		"agent":         counts["agent"],
 		"bot":           counts["bot"],
+		"with_model":    counts["with_model"],
+		"unknown_model": counts["unknown_model"],
 		"links":         links,
 		"flags":         strings.Join(flags, ","),
 		"api_calls":     fetcher.calls,

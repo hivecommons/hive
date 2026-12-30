@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"os"
 
 	"github.com/hivecommons/hive/pkg/dashboard"
@@ -48,11 +49,21 @@ type bootCollectorsDeps struct {
 	startDataJanitor func(ctx context.Context, j *datajanitor.Janitor)
 }
 
-func defaultBootCollectorsDeps() bootCollectorsDeps {
+// defaultBootCollectorsDeps takes the daemon's logger so the loops it
+// starts are named and panic-attributed (#26055, extended to every spawn
+// path in #28086): a panic in a collector or the data janitor is logged
+// with the loop's name, panic value and stack before the process dies as
+// it always did. startContributeMetrics and startCompliancePosture spawn
+// inside the dashboard package, which carries its own guard.
+func defaultBootCollectorsDeps(logger *slog.Logger) bootCollectorsDeps {
 	return bootCollectorsDeps{
-		startTokenCollector: func(c *tokens.Collector, stop <-chan struct{}) { go c.Start(stop) },
-		startCollector:      func(ctx context.Context, _ string, c ctxCollector) { go c.Start(ctx) },
-		enablePersistence:   func(_ string, p pvcPersister, path string) { p.EnablePersistence(path) },
+		startTokenCollector: func(c *tokens.Collector, stop <-chan struct{}) {
+			spawnBackgroundLoop(logger, "token-collector", func() { c.Start(stop) })
+		},
+		startCollector: func(ctx context.Context, name string, c ctxCollector) {
+			spawnBackgroundLoop(logger, name, func() { c.Start(ctx) })
+		},
+		enablePersistence: func(_ string, p pvcPersister, path string) { p.EnablePersistence(path) },
 		lookupTokenLogin: func(token, apiURL string) (string, error) {
 			botUser, err := github.ValidateToken(token, apiURL)
 			if err != nil {
@@ -64,6 +75,8 @@ func defaultBootCollectorsDeps() bootCollectorsDeps {
 		startCompliancePosture: func(ctx context.Context, srv *dashboard.Server) { srv.StartCompliancePosture(ctx) },
 		readLastActionable:     func() ([]byte, error) { return os.ReadFile(lastActionablePath) },
 		savedBoardPath:         savedBoardPath,
-		startDataJanitor:       func(ctx context.Context, j *datajanitor.Janitor) { go j.Start(ctx) },
+		startDataJanitor: func(ctx context.Context, j *datajanitor.Janitor) {
+			spawnBackgroundLoop(logger, "data-janitor", func() { j.Start(ctx) })
+		},
 	}
 }

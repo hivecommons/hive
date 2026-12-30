@@ -44,6 +44,7 @@ const (
 	workFlowOutcomeNotPlanned = "closed-not-planned"
 	workFlowOutcomeSuperseded = "superseded"
 	workFlowOutcomeDoneNoPR   = "closed-done"
+	workFlowOutcomeUnread     = "closed-unread"
 	workFlowOutcomeSecurity   = "waiting-security"
 	workFlowOutcomeUntrusted  = "waiting-untrusted-author"
 	workFlowOutcomePerson     = "waiting-person"
@@ -59,6 +60,7 @@ const (
 	workFlowSourceOutside    = "outside"
 	workFlowSourceBot        = "bots"
 	workFlowSourceUnnamed    = "unnamed"
+	workFlowSourceUnread     = "unread"
 
 	issueClosedDuplicate = "duplicate"
 )
@@ -68,6 +70,7 @@ const (
 var workFlowOutcomes = []WorkFlowBand{
 	{Key: workFlowOutcomeMerged, Group: workFlowGroupGood, Label: "Merged", Definition: "Closed, and a merged pull request worked on it."},
 	{Key: workFlowOutcomeDoneNoPR, Group: workFlowGroupOther, Label: "Closed as done, no merge on record", Definition: "Closed as completed. The hive has no merged pull request on record for it: somebody closed it by hand, or the link is older than the hive keeps."},
+	{Key: workFlowOutcomeUnread, Group: workFlowGroupOther, Label: "Closed, reason not on record", Definition: "Closed without a merge on record, in an older record that does not say why."},
 	{Key: workFlowOutcomeInFlight, Group: workFlowGroupOther, Label: "Still in flight", Definition: "Open, and nothing below holds it: not started, being worked on, on hold, or on its way to a merge."},
 	{Key: workFlowOutcomeReview, Group: workFlowGroupWaiting, Label: "Held in review", Definition: "Open. Its pull request waits for a review or for an answer to one."},
 	{Key: workFlowOutcomeRedCI, Group: workFlowGroupWaiting, Label: "Stuck on red CI", Definition: "Open. The checks on its pull request are red."},
@@ -132,7 +135,8 @@ type WorkFlowPrevious struct {
 	Known    bool `json:"known"`
 	Outcomes bool `json:"outcomes"`
 	Total    int  `json:"total"`
-	Open     int  `json:"open"`
+	// Open includes, in the RFC view, the issues that were split.
+	Open int `json:"open"`
 }
 
 // WorkFlowItem is one row of GET /api/work-flow/items.
@@ -172,6 +176,15 @@ type WorkFlow struct {
 	// issue record, for the card's picker.
 	Repos   []string `json:"repos"`
 	Watched []string `json:"watched"`
+	// People, As and RFC are the other two filters (work_flow_people.go,
+	// work_flow_rfcs.go), empty for all; the options are what each picker
+	// offers. RFCsUnlinked is how many RFCs have no issue under them on record.
+	People        []string         `json:"people"`
+	As            []string         `json:"as"`
+	RFC           string           `json:"rfc"`
+	PeopleOptions []WorkFlowPerson `json:"people_options"`
+	RFCOptions    []WorkFlowRFC    `json:"rfc_options"`
+	RFCsUnlinked  int              `json:"rfcs_unlinked"`
 	// AskedFrom and AskedTo are the window; From and To what the issue record
 	// covers of it: issues opened at or after From and before To. Complete is
 	// false when that is less. AsOf is when the record was last read.
@@ -210,12 +223,24 @@ type workFlowInputs struct {
 	// Repos is the selection as owner/name; empty means all.
 	Repos   []string
 	Compare bool
-	Rollup  IssueActivityRollup
+	// People and As are the contributor filter, RFC the RFC filter as a
+	// workFlowKey; empty means all.
+	People, As []string
+	RFC        string
+	Rollup     IssueActivityRollup
 	// Board is the Activity monitor's rows; BoardRead is false before the
 	// first build after a start.
 	Board     []StageTrackerItem
 	BoardRead bool
 	Merged    []MergedLedgerEntry
+	// Authored is the attributed pull requests, for which agent wrote which.
+	Authored []ghpkg.PullRequest
+	// Splits is the hive's record of the issues it split, RFCs the titles of the
+	// RFC issues it watches; both by "owner/name#number".
+	Splits map[string]ghpkg.SplitParent
+	RFCs   map[string]string
+	// IsRFC reports an RFC issue; nil reports none.
+	IsRFC func(title string, labels []string) bool
 	// PRs is the claim ledger's pull request history of one issue, Stage the
 	// stage store's record of one item. Either is nil when it cannot be read.
 	PRs            func(repo string, number int) (ghpkg.IssueChurn, bool)
@@ -285,6 +310,7 @@ func workFlowScopeOf(in workFlowInputs) workFlowScope {
 // buildWorkFlow sorts the cohort into sources, outcomes and stages.
 func buildWorkFlow(in workFlowInputs) WorkFlow {
 	out := WorkFlow{Hours: in.Hours, Custom: in.Hours == 0, Windows: in.Windows, Repos: append([]string{}, in.Repos...),
+		People: append([]string{}, in.People...), As: append([]string{}, in.As...), RFC: in.RFC, PeopleOptions: []WorkFlowPerson{}, RFCOptions: []WorkFlowRFC{},
 		Sources: []WorkFlowBand{}, Outcomes: []WorkFlowBand{}, Stages: []WorkFlowStage{},
 		Flows: map[string]map[string]int{}, SourceStages: map[string][]WorkFlowStage{}}
 	sc := workFlowScopeOf(in)
@@ -318,9 +344,17 @@ func buildWorkFlow(in workFlowInputs) WorkFlow {
 
 	know := newWorkFlowRecords(in)
 	placed := know.place(from, to, time.Time{})
+	out.PeopleOptions = know.peopleOptions(placed)
+	out.RFCOptions, out.RFCsUnlinked = know.rfcOptions(from, to)
+	placed = know.chosen(placed)
+	out.Notes = append(append(out.Notes, workFlowPeopleNotes(in, from)...), workFlowRFCNotes(in)...)
+	if note := workFlowUnreadNote(placed, in.Rollup.Fill); note != "" {
+		out.Notes = append(out.Notes, note)
+	}
 	sources, outcomes := map[string]*WorkFlowBand{}, map[string]*WorkFlowBand{}
-	for i := range workFlowOutcomes {
-		b := workFlowOutcomes[i]
+	bands := in.outcomeBands()
+	for i := range bands {
+		b := bands[i]
 		outcomes[b.Key] = &b
 	}
 	out.Stages = newWorkFlowStages()
@@ -354,9 +388,11 @@ func buildWorkFlow(in workFlowInputs) WorkFlow {
 		}
 		return out.Sources[i].Key < out.Sources[j].Key
 	})
-	for _, b := range workFlowOutcomes {
+	for _, b := range bands {
 		o := outcomes[b.Key]
-		o.MedianHours = workFlowMedian(o.hours)
+		if b.Key != workFlowOutcomeSplit { // open and closed ones have no common median
+			o.MedianHours = workFlowMedian(o.hours)
+		}
 		out.Outcomes = append(out.Outcomes, *o)
 	}
 	if in.Compare {
@@ -379,11 +415,11 @@ func workFlowCompare(out *WorkFlow, know *workFlowRecords, sc workFlowScope, ask
 	prev.Outcomes = !know.linksSince().After(prev.From)
 	sources, outcomes := map[string]int{}, map[string]int{}
 	labels := map[string]WorkFlowBand{}
-	for _, p := range know.place(prev.From, prev.To, sc.asOf.Add(-length)) {
+	for _, p := range know.chosen(know.place(prev.From, prev.To, sc.asOf.Add(-length))) {
 		prev.Total++
 		sources[p.item.sourceKey]++
 		labels[p.item.sourceKey] = p.source
-		if p.item.waiting {
+		if p.item.waiting || p.item.outcomeKey == workFlowOutcomeSplit {
 			prev.Open++
 			continue
 		}
@@ -420,7 +456,7 @@ func workFlowCompare(out *WorkFlow, know *workFlowRecords, sc workFlowScope, ask
 
 func workFlowIsClosed(outcome string) bool {
 	switch outcome {
-	case workFlowOutcomeMerged, workFlowOutcomeDuplicate, workFlowOutcomeNotPlanned, workFlowOutcomeSuperseded, workFlowOutcomeDoneNoPR:
+	case workFlowOutcomeMerged, workFlowOutcomeDuplicate, workFlowOutcomeNotPlanned, workFlowOutcomeSuperseded, workFlowOutcomeDoneNoPR, workFlowOutcomeUnread:
 		return true
 	}
 	return false
@@ -431,10 +467,26 @@ type workFlowRecords struct {
 	in          workFlowInputs
 	issues, prs map[string]*StageTrackerItem
 	merged      map[string]bool
+	hands       workFlowHands
+	tree        workFlowTree
+	// hiveLogin is the accounts the hive files under.
+	hiveLogin map[string]bool
+	// trusted is, per repository and login, whether the hive trusts a person,
+	// from the records that say so.
+	trusted map[string]bool
 }
 
 func newWorkFlowRecords(in workFlowInputs) *workFlowRecords {
-	k := &workFlowRecords{in: in, issues: map[string]*StageTrackerItem{}, prs: map[string]*StageTrackerItem{}, merged: map[string]bool{}}
+	k := &workFlowRecords{in: in, issues: map[string]*StageTrackerItem{}, prs: map[string]*StageTrackerItem{}, merged: map[string]bool{}, trusted: map[string]bool{},
+		hands: newWorkFlowHands(in), tree: newWorkFlowTree(in), hiveLogin: map[string]bool{}}
+	for _, a := range in.Rollup.Issues {
+		if a.Detailed() && a.Human {
+			k.trusted[workFlowPerson(a)] = a.Trusted
+		}
+		if a.Detailed() && !a.Human && a.Trusted && workFlowIsBot(a.Author) {
+			k.hiveLogin[strings.ToLower(a.Author)] = true
+		}
+	}
 	for i := range in.Board {
 		it := &in.Board[i]
 		rows := k.issues
@@ -463,6 +515,10 @@ func (k *workFlowRecords) linksSince() time.Time {
 type workFlowPlaced struct {
 	item   WorkFlowItem
 	source WorkFlowBand
+	// unread is an issue whose record is an earlier version's.
+	unread bool
+	// people is who took part, by workFlowAs.
+	people map[string][]string
 }
 
 // place gives every issue opened in [from, to) its one source, one outcome and
@@ -476,9 +532,10 @@ func (k *workFlowRecords) place(from, to, at time.Time) []workFlowPlaced {
 		if _, covered := in.Rollup.Covered[strings.ToLower(a.Repo)]; !covered || a.CreatedAt.Before(from) || !a.CreatedAt.Before(to) {
 			continue
 		}
+		a, named := k.recall(a)
 		a.Repo = in.Qualify(a.Repo)
 		key := workFlowKey(a.Repo, a.Number)
-		if seen[key] || !in.selected(a.Repo) {
+		if seen[key] || !in.selected(a.Repo) || (in.RFC != "" && !slices.Contains(k.tree.above(key), in.RFC)) {
 			continue
 		}
 		seen[key] = true
@@ -486,7 +543,10 @@ func (k *workFlowRecords) place(from, to, at time.Time) []workFlowPlaced {
 			a.ClosedAt = time.Time{}
 		}
 		row := k.issues[key]
-		p := workFlowPlaced{source: workFlowSource(a, row, in.IsClankerOwner)}
+		p := workFlowPlaced{unread: !a.Detailed(), source: workFlowUnreadSource}
+		if named || row != nil {
+			p.source = workFlowSource(a, row, in.IsClankerOwner)
+		}
 		var outcome string
 		var stage int
 		if a.ClosedAt.IsZero() {
@@ -494,6 +554,8 @@ func (k *workFlowRecords) place(from, to, at time.Time) []workFlowPlaced {
 		} else {
 			outcome, stage = workFlowClosed(a, k.merged[key], in)
 		}
+		outcome = k.splitOutcome(key, outcome)
+		p.people = k.people(a, p.source.Key, at)
 		title := a.Title
 		if row != nil && row.Title != "" {
 			title = row.Title
@@ -520,6 +582,9 @@ func (k *workFlowRecords) place(from, to, at time.Time) []workFlowPlaced {
 }
 
 func workFlowOutcomeLabel(key string) string {
+	if key == workFlowOutcomeSplit {
+		return workFlowSplit.Label
+	}
 	for _, b := range workFlowOutcomes {
 		if b.Key == key {
 			return b.Label

@@ -541,11 +541,15 @@ type StageTrackerItem struct {
 	// it drops the needs-triage chip and the triage question on a trusted
 	// author's issue (hivecommons/hive#13298).
 	authorTrusted bool
+	// needsHumanMark is who put needs-human on the row, nil while unread
+	// (stage_tracker_needs_human_mark.go).
+	needsHumanMark *needsHumanMark
 	// fromSavedBoard: the row is the previous process's, shown until this one
 	// has read it (stage_tracker_saved_board.go).
 	fromSavedBoard bool
-	// laneTakesAuthor: a merge lane accepted the author of this head, so
-	// nobody is asked about who wrote it (stagelabels.Record.LaneAcceptsAuthor).
+	// laneTakesAuthor: a merge lane accepted the author of this head
+	// (stagelabels.Record.LaneAcceptsAuthor) or trusts the author by its own
+	// rule (mergeLaneTrustsAuthor), so nobody is asked about who wrote it.
 	laneTakesAuthor bool
 	// What a pull request row knows about the merge kinds nothing else
 	// states (stage_tracker_merge_kinds.go). Server-side only.
@@ -668,6 +672,22 @@ type StageTrackerItem struct {
 	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
 	// worker will be offered again: the sentence the owner is asked with.
 	workerFinding string
+	// takeoverDue is set by stageTrackerCoverAbandoned on a row whose worker or
+	// contributor is gone while somebody else takes it over: it asks nobody
+	// (simple_takeover.go).
+	takeoverDue bool
+	// loneAsk is set by stageTrackerSettleLoneAsk on a row whose next step the
+	// hive takes itself on its next sweep (lone_ask.go).
+	// retryAt is when, zero for at once.
+	loneAsk bool
+	retryAt time.Time
+	// workerBlocked is what a worker said it was blocked by, in its words, when
+	// that report stands. returnedTurns is how many workers in a row took the
+	// issue and left it without a pull request.
+	workerBlocked string
+	returnedTurns int
+	// mergedCover is the merged pull request on record for the issue.
+	mergedCover string
 	// baseMergeNote says the head is on offer to its author's own relay for a
 	// base merge (clanker_lane_base_moved.go).
 	baseMergeNote string

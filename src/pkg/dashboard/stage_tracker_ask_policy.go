@@ -76,10 +76,6 @@ type StageTrackerOutcome struct {
 	// (they are missing, stale or another head's): the chevron reads
 	// "checking" and the row offers no approval.
 	Checking bool `json:"checking,omitempty"`
-	// Unproven is true on a row that asks ahead of readiness (a security
-	// flag, a trust hold) while the checks on the current head are not known
-	// to be green: the row asks, and its chevron never reads "passed".
-	Unproven bool `json:"unproven,omitempty"`
 	// RunApproval is true when approving allows a workflow run only.
 	RunApproval bool `json:"run_approval,omitempty"`
 	// Temporary marks the request for a re-review while a person’s review stands.
@@ -127,6 +123,10 @@ func (s *Server) oneRuleSettings() askpolicy.Settings {
 // leaves the labels on GitHub alone, and a row GitHub still parks keeps its ask
 // (hivecommons/hive#27810).
 func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int][]string {
+	now := resp.GeneratedAt
+	if now.IsZero() {
+		now = time.Now()
+	}
 	mode := s.oneRuleMode()
 	if mode == config.OneRuleModeOff {
 		return nil
@@ -161,6 +161,9 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			// The rule's facts know nothing of the lane's turn count, so it
 			// would name a step no worker is coming for.
 			o = askpolicy.Outcome{State: askpolicy.StateStuck, Stuck: &askpolicy.Stuck{Obstacle: "no worker can take it: " + w.For, Tried: []string{}}}
+			if w.retry {
+				o.Stuck.Obstacle = w.For + ", and " + w.Then
+			}
 		}
 		outcomes[i] = &o
 		if it.Kind == "pr" {
@@ -237,7 +240,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			// be green. An ask the rule itself makes ahead of readiness (a
 			// security flag, a trust hold) stays, without the word "passed".
 			stageTrackerWithholdPassed(it.Simple, ci, stageTrackerHeadCI(resp.Items, prs, key, *it), o.Asks())
-			it.Simple.Outcome.Checking, it.Simple.Outcome.Unproven = ci == askpolicy.CIUnknown, o.Asks()
+			it.Simple.Outcome.Checking = ci == askpolicy.CIUnknown
 			if !o.Asks() {
 				// The row said a person was owed; say what the hive is doing.
 				it.Simple.Why, it.Simple.WhyFull = o.Line(), ""
@@ -252,16 +255,23 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			it.Simple.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateParked), Line: stageTrackerParkedLine(*it, o)}
 		} else {
 			stageTrackerSetRowFromOutcome(it.Simple, o)
+			stageTrackerSayOpenWait(it, o, now)
 		}
 		if o.Asks() && !it.Simple.NeedsDecision {
 			// The row cannot be answered now: it says what it waits for,
 			// never a reason to press a button it does not have.
 			unready := stageTrackerUnansweredAsk(*it)
 			outcomes[i] = &unready
-			it.Simple.Outcome = &StageTrackerOutcome{State: string(unready.State), Line: unready.Line(), Unproven: true}
-		} else if o.Asks() && it.Simple.Fact != simpleFactPassed {
-			it.Simple.Outcome.Unproven = true
+			it.Simple.Outcome = &StageTrackerOutcome{State: string(unready.State), Line: unready.Line()}
 		}
+		shown := *it
+		if it.Kind == "issue" && it.Simple.PR != 0 && !it.Simple.Own {
+			if j, ok := prs[key(it.Repo, it.Simple.PR)]; ok {
+				shown = resp.Items[j]
+			}
+		}
+		stageTrackerSayPermission(it.Simple, s.stageTrackerPermissionBlock(shown))
+		s.stageTrackerSayRerun(it.Simple, shown)
 		kind := askpolicy.KindIssue
 		if it.Kind == "pr" || it.Simple.PR != 0 {
 			kind = askpolicy.KindPR
@@ -293,6 +303,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		// After a restart one notice says why (stageTrackerSayRestart).
 		health.NoteChecking(checking)
 	}
+	health.NoteFailing(s.countFailing(resp.Items, resp.GeneratedAt))
 	resp.Health = &health
 	return broke
 }
@@ -321,16 +332,12 @@ func stageTrackerSetRowFromOutcome(row *StageTrackerSimple, o askpolicy.Outcome)
 			row.Why, row.WhyFull = o.Ask.Reason, o.Ask.Reason
 		}
 		if o.Ask.Review && row.NeedsDecision && row.Stage == simpleStageReview {
-			// The review's verdict asks: the row says its question, whole,
-			// and never that the review passed.
+			// The review's verdict asks: the row says its question, whole.
 			row.Why, row.WhyFull = o.Ask.Reason, ""
-			if row.Fact == simpleFactPassed {
-				row.Fact = ""
-			}
 			if o.Ask.Kind == askpolicy.AskPRSecurity {
 				// A security sign-off is the owner's, whoever the question
 				// names.
-				row.Security, row.WaitsFor = true, ""
+				row.WaitsFor = ""
 			}
 		}
 		return
@@ -432,15 +439,22 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		}
 		switch {
 		case strings.TrimSpace(it.BlockedOutsideReason) != "":
-			f.BlockedOn, f.OutsideEvent = strings.TrimSpace(it.BlockedOutsideReason), true
+			event := strings.TrimPrefix(strings.TrimSpace(it.BlockedOutsideReason), stageTrackerBlockedOutsidePrefix+": ")
+			f.BlockedOn, f.OutsideEvent = strings.TrimPrefix(event, "waiting on "), true
 		case it.BlockedOnPR != nil:
 			f.BlockedOn = "#" + strconv.Itoa(it.BlockedOnPR.Number)
 		case len(it.BlockedOn) > 0:
 			f.BlockedOn = strings.Join(it.BlockedOn, ", ")
-		case row != nil && row.Marker == simpleMarkerBlocked && f.OwnerOnlyStep == "":
+		case f.OwnerOnlyStep == "" && (row != nil && row.Marker == simpleMarkerBlocked || stageTrackerIssueBlocked(it)):
+			// The `blocked` label keeps the issue from every worker, whatever a
+			// worker reported: it is never on offer while it stands.
 			f.BlockedOn = "something its block does not name"
 		}
 		f.HasOpenPR = row != nil && row.PR != 0
+		f.DoneUnverified = stageTrackerSaysDone(it)
+		if it.Withheld != nil {
+			f.NotOffered = "no worker is offered it: " + strings.TrimSpace(it.Withheld.Short)
+		}
 		if parkLabel && !gateRecord && !f.TriagePending && !(f.ChoiceOwed && (f.Options > 0 || f.Recommendation)) && f.OwnerOnlyStep == "" && f.OwnerQuestion == "" {
 			// A park label left on an issue the rule does not ask about is
 			// somebody's own mark: it reads as their hold until it is lifted.
@@ -536,9 +550,12 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	}
 	if !it.reasonOnOtherHead {
 		reason := strings.TrimSpace(it.Reason)
+		if stageTrackerBaseMergeOwed(it) {
+			f.Conflicting, reason = true, ""
+		}
 		// A review verdict's reason is read from the review itself, above,
 		// where the perspective that asked is known.
-		if reason != stagelabels.LaneReasonReviewerQuestion {
+		if reason != stagelabels.LaneReasonReviewerQuestion && !(reason == simpleReasonNeedsHumanLabel && it.guardParkOfOldHead() && !f.ReviewFinished) {
 			f = askpolicy.ApplyReason(f, reason)
 		}
 	}

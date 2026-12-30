@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/hivecommons/hive/pkg/writeback"
@@ -14,6 +15,11 @@ import (
 // (hivecommons/hive#24307).
 const RerunSkippedNoFailedRuns = "no-failed-runs"
 
+// RerunSkippedRequestRetry is the Skipped reason of an unsettled re-run: GitHub
+// refuses it to the App, and asking the repository's workflow for it failed
+// this time (errCIRerunRequestRetry). A later pass asks again.
+const RerunSkippedRequestRetry = "rerun-request-retry"
+
 // TransientCIRerunOutcome is what RerunTransientCIFailures did for one PR.
 type TransientCIRerunOutcome struct {
 	// Settled means the head's one transient re-run is spent: jobs were
@@ -21,10 +27,15 @@ type TransientCIRerunOutcome struct {
 	// left to re-run. Unsettled (with an error) means a later pass may retry.
 	Settled bool
 	// RunIDs are the workflow runs whose failed jobs GitHub accepted for a
-	// re-run.
+	// re-run, or that were asked for (Requested).
 	RunIDs []int64
+	// Requested means at least one of RunIDs was only asked of the
+	// repository's own workflow (ci_rerun_request.go): the head's re-run is
+	// not spent until the run starts, and a later pass asks again.
+	Requested bool
 	// Skipped names why nothing was re-run ("" when RunIDs is non-empty):
-	// a write-back gate reason, "rerun-forbidden" or "no-failed-runs".
+	// a write-back gate reason, "rerun-forbidden", "no-failed-runs", or
+	// RerunSkippedRequestRetry on an unsettled outcome.
 	Skipped string
 }
 
@@ -38,8 +49,12 @@ type TransientCIRerunOutcome struct {
 // a hive-authored PR passes unless the repository is paused, off or
 // issues-only, and a trusted dependency-bot PR (cmd/hive
 // dependency_bot_transient_rerun.go) is not the hive's own item, so it needs
-// the kind's level and opt-in label like any other. Once any re-run request reached GitHub the attempt is settled
-// whatever came back, so a head gets at most one round of re-run calls.
+// the kind's level and opt-in label like any other. Once any re-run call reached GitHub the attempt is settled
+// whatever came back, so a head gets at most one round of re-run calls. Two
+// outcomes of asking the repository's workflow are the exception: a request
+// that failed is unsettled, and one that was sent is Requested. Both are
+// repeated a bounded number of times (ciRerunRequestMaxAsks), and only then is
+// the outcome "rerun-forbidden".
 func (c *Client) RerunTransientCIFailures(ctx context.Context, pr PullRequest) (TransientCIRerunOutcome, error) {
 	if c == nil || c.client == nil {
 		return TransientCIRerunOutcome{}, ErrNoGitHubClient
@@ -56,7 +71,7 @@ func (c *Client) RerunTransientCIFailures(ctx context.Context, pr PullRequest) (
 	if d := c.WritebackAllowed(repo, c.WritebackItemForPR(pr), writeback.KindCIRerun, preview); !d.Allowed {
 		return TransientCIRerunOutcome{Settled: true, Skipped: d.Reason}, nil
 	}
-	if c.sharedCIRerunRefused(repo) {
+	if c.noWayToRerun(ctx, owner, name) {
 		return TransientCIRerunOutcome{Settled: true, Skipped: "rerun-forbidden"}, nil
 	}
 	ctx = WithRESTCaller(ctx, "hive:transient_ci_rerun")
@@ -75,12 +90,18 @@ func (c *Client) RerunTransientCIFailures(ctx context.Context, pr PullRequest) (
 		return TransientCIRerunOutcome{Skipped: RerunSkippedQueueSaturated}, nil
 	}
 	out := TransientCIRerunOutcome{Settled: true}
+	retry := false
 	for _, run := range runs {
-		err := c.rerunOrRequest(ctx, owner, name, pr.Number, run, func() error {
+		requested, err := c.rerunOrRequestReport(ctx, owner, name, pr.Number, run, func() error {
 			_, err := c.client.Actions.RerunFailedJobsByID(ctx, owner, name, run.GetID()) // writeback:gated — WritebackAllowed(KindCIRerun) consulted above
 			return err
 		})
 		if err != nil {
+			if errors.Is(err, errCIRerunRequestRetry) {
+				retry = true
+				c.logger.Info("transient CI rerun: request to the repository's workflow failed; asked again on a later pass", "repo", repo, "pr", pr.Number, "run", run.GetID(), "error", err)
+				continue
+			}
 			if isWriteForbiddenError(err) {
 				if c.markSharedCIRerunForbidden(repo) {
 					c.logger.Warn("transient CI rerun forbidden: the App installation lacks Actions write permission for rerun-failed-jobs", "repo", repo, "pr", pr.Number, "run", run.GetID(), "error", err)
@@ -92,9 +113,12 @@ func (c *Client) RerunTransientCIFailures(ctx context.Context, pr PullRequest) (
 			continue
 		}
 		out.RunIDs = append(out.RunIDs, run.GetID())
+		out.Requested = out.Requested || requested
 	}
 	if len(out.RunIDs) > 0 {
 		out.Skipped = ""
+	} else if retry && out.Skipped == "" {
+		return TransientCIRerunOutcome{Skipped: RerunSkippedRequestRetry}, nil
 	} else if out.Skipped == "" {
 		out.Skipped = "rerun-failed"
 	}
