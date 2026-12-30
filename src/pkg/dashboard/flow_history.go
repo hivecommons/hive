@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	"github.com/hivecommons/hive/pkg/github"
 )
 
@@ -304,10 +305,14 @@ func (h *flowHistory) MovingSince(since time.Time) []flowMovingSample {
 	return append([]flowMovingSample(nil), h.moving[i:]...)
 }
 
-// flowHistoryOnce is the server's history and the guard that loads it once.
+// flowHistoryOnce is the server's sampled history and the guard that loads the
+// flow history once.
 type flowHistoryOnce struct {
 	once    sync.Once
 	history *flowHistory
+	// agentScale is the left menu's history of how many workers each agent
+	// had. It is a day of samples kept beside the merged ledger too.
+	agentScale collect.AgentScaleRecorder
 
 	// The last cadence change found, and when the audit files were last read
 	// for one (flowLastCadenceChange).

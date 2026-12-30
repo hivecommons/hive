@@ -39,15 +39,16 @@ import (
 // handleContributeLanding's page (contribute_landing.go), so its template
 // pieces, link builder and the one foragerLaunchEnabled reader follow that
 // file's contributor-page-in-the-root pattern rather than a subpackage move.
-// The method count is measured on the tree after merging v6 (which carried
-// #28612's bump) into this branch: both bumps land together here.
 //
 // baselineServerMethods was bumped 3,252 → 3,255 for the Flow panel (#28692):
 // flowControl, which reads the merged ledger, the flow history and the audit
 // log beside stageTrackerFlow; its settings route handleFlowBalanceSettingsPut;
 // and flowLastCadenceChange, which reads the same audit log through Server
 // state to date the cool-down across a restart. The rules themselves are in
-// pkg/autobalance.
+// pkg/autobalance. The count is measured on the tree after merging v6 (which
+// now carries the Flow panel itself, #28719) into this branch: the forge
+// request budget this stack adds is free functions and payload fields, no
+// Server methods, so the count does not move.
 //
 // baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
 // (#28867): the store-nothing half of the feedback report reuses the form's
@@ -83,10 +84,16 @@ import (
 // nothing to a handler, so it follows request_log.go's root middleware
 // pattern rather than a subpackage move. conn_timing.go adds no Server
 // methods, so baselineServerMethods stays at this branch's 3,289.
+//
+// Then the Flow worker health line (#28746) from v6 bumped
+// baselineServerMethods by 2 (3,291) and baselineRootGoFiles by 1 (1,043): the
+// two route handlers in flow_worker_health.go, which read the roster, the lane
+// demand and the CI pressure signals the same way the presence and role-work
+// handlers do.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3289
-	baselineRootGoFiles   = 1042
+	baselineServerMethods = 3291
+	baselineRootGoFiles   = 1043
 )
 
 // packageShape is what the walker measures for one package directory.
