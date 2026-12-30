@@ -70,17 +70,17 @@ assert.strictEqual(stageTrackerSimpleWords(merge, { stage: 95, merge_gate: { sta
 
 // hivecommons/hive#28611 part 3: the "Why you" line is the warning yellow
 // each skin sets, its links still read as links, and the other lines that
-// share .ham-simple-why keep their color.
+// share .ham-simple-why keep their color. The why-you declarations ride the
+// externalized main script — stageTrackerSimpleWhyStyles mounts them —
+// because the served shell is capped at 1 MiB (#23619) and had no bytes
+// left for them; they must not move back into tracker.css.
 func TestStageTrackerWhyYouIsYellow28611(t *testing.T) {
 	css, err := os.ReadFile("static-src/css/tracker.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !regexp.MustCompile(`\.ham-simple-why-you \{ color: var\(--status-warn\); \}`).Match(css) {
-		t.Fatal("tracker.css: .ham-simple-why-you must use var(--status-warn)")
-	}
-	if !regexp.MustCompile(`\.ham-simple-why-you \.ham-ref \{[^}]*text-decoration: underline;`).Match(css) {
-		t.Fatal("tracker.css: links in the Why you line must keep an underline")
+	if regexp.MustCompile(`\.ham-simple-why-you`).Match(css) {
+		t.Fatal("tracker.css: the why-you rules must ride the externalized main script (the served shell is capped at 1 MiB, #23619), not the shell")
 	}
 	if !regexp.MustCompile(`\.ham-simple-why \{[^}]*color: var\(--text\);`).Match(css) {
 		t.Fatal("tracker.css: the shared .ham-simple-why lines must keep --text")
@@ -89,10 +89,22 @@ func TestStageTrackerWhyYouIsYellow28611(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !regexp.MustCompile(`\.ham-simple-why-you \{ color: var\(--status-warn\); \}`).Match(src) {
+		t.Fatal("tracker-row-simple.js: .ham-simple-why-you must use var(--status-warn)")
+	}
+	if !regexp.MustCompile(`\.ham-simple-why-you \.ham-ref \{ color: inherit; text-decoration: underline; \}`).Match(src) {
+		t.Fatal("tracker-row-simple.js: links in the Why you line must keep the line's color and an underline")
+	}
 	runNodeScript(t, `
 const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const stageTrackerRefOf = it => it.repo + '#' + it.number;
 global.window = { _hiveGitHubLogin: 'ann' };
+let whyStyle = null;
+const document = {
+  head: { appendChild: el => { whyStyle = el; } },
+  getElementById: id => (id === 'ham-simple-why-style' ? whyStyle : null),
+  createElement: () => ({ id: '', textContent: '' }),
+};
 `+string(src)+`
 const assert = require('assert');
 const pr = { kind: 'pr', repo: 'acme/api', number: 7, url: 'https://github.com/acme/api/pull/7' };
@@ -102,5 +114,8 @@ assert.deepStrictEqual(classes(stageTrackerSimpleWhyHtml(pr, ask())), ['ham-simp
 assert.deepStrictEqual(classes(stageTrackerSimpleWhyHtml(pr, ask({ facts: 'CI green.' }))), ['ham-simple-why ham-simple-why-you', 'ham-simple-why'], 'the facts line under it keeps its color');
 assert.deepStrictEqual(classes(stageTrackerSimpleWhyHtml(pr, ask({ waits_for: 'sam' }))), ['ham-simple-why'], 'a row that waits for somebody else keeps its color');
 assert.ok(stageTrackerSimpleWhyHtml(pr, ask()).includes('<a class="ham-ref" href="https://github.com/acme/api/issues/5"'), 'links stay links');
+assert.ok(whyStyle, 'the why-you styles mount one style element in the document head');
+assert.match(whyStyle.textContent, /\.ham-simple-why-you \{ color: var\(--status-warn\); \}/);
+assert.match(whyStyle.textContent, /\.ham-simple-why-you \.ham-ref \{ color: inherit; text-decoration: underline; \}/);
 `)
 }
