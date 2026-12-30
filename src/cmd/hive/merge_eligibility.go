@@ -29,41 +29,6 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// trustedMergerFunc resolves a GitHub login against the hive's authorized-users
-// allowlist and reports whether it holds at least config.RoleMerger — the same
-// bar requireMergerOrOwnerRole enforces on the dashboard queue endpoint (audit
-// F3).
-//
-// Fails CLOSED: a nil config or a login absent from the allowlist is NOT
-// trusted, so an unclassifiable actor can never merge. cfg is read on every
-// call so a config reload that grants or revokes the merger tier takes effect
-// without a restart.
-func trustedMergerFunc(cfg *config.Config) automerge.MergerAuthorizer {
-	return func(login string) bool {
-		if cfg == nil || strings.TrimSpace(login) == "" {
-			return false
-		}
-		role, ok := cfg.Dashboard.AuthorizedRole(login)
-		if !ok {
-			return false
-		}
-		return config.RoleAtLeast(role, config.RoleMerger)
-	}
-}
-
-func trustedAuthorFunc(cfg *config.Config) automerge.TrustedAuthorizer {
-	return func(login, requireRole string) automerge.TrustedAuthorDecision {
-		if cfg == nil || strings.TrimSpace(login) == "" {
-			return automerge.TrustedAuthorDecision{}
-		}
-		role, ok := cfg.Dashboard.AuthorizedRole(login)
-		if !ok || !config.RoleAtLeast(role, requireRole) {
-			return automerge.TrustedAuthorDecision{}
-		}
-		return automerge.TrustedAuthorDecision{Allowed: true, Role: role}
-	}
-}
-
 func trustedAuthorPolicyFunc(cfg *config.Config) func() automerge.TrustedAuthorPolicy {
 	return func() automerge.TrustedAuthorPolicy {
 		if cfg == nil {
@@ -90,7 +55,7 @@ func mergeLaneTakesAuthorFunc(cfg *config.Config, ghClient *github.Client) func(
 		return nil
 	}
 	engine := automerge.New(ghClient, automerge.Options{
-		TrustedAuthorizer:     trustedAuthorFunc(cfg),
+		TrustedAuthorizer:     automerge.NewTrustedAuthorizer(cfg),
 		TrustedAuthorPolicy:   trustedAuthorPolicyFunc(cfg),
 		ContributorLanePolicy: contributorLanePolicyFunc(cfg),
 		TrustedBotAuthors:     func() map[string]bool { return cfg.AutoMerge.TrustedBotAuthorSet() },
@@ -114,7 +79,7 @@ func mergeLaneTrustsAuthorFunc(cfg *config.Config, client func() *github.Client)
 		mu.Lock()
 		if builtFor != gh {
 			engine, builtFor = automerge.New(gh, automerge.Options{
-				TrustedAuthorizer:       trustedAuthorFunc(cfg),
+				TrustedAuthorizer:       automerge.NewTrustedAuthorizer(cfg),
 				TrustedAuthorPolicy:     trustedAuthorPolicyFunc(cfg),
 				ContributorLanePolicy:   contributorLanePolicyFunc(cfg),
 				ContributorRegistryTier: contributorRegistryTierFunc(),
@@ -312,7 +277,7 @@ func reviewDecidersFor(ctx context.Context, cfg *config.Config, perms reviewRepo
 		return known && writer
 	}
 	author = strings.TrimSpace(strings.TrimPrefix(author, "@"))
-	authorCanDecide := trustedMergerFunc(cfg)(author) && canWrite(author)
+	authorCanDecide := automerge.NewMergerAuthorizer(cfg)(author) && canWrite(author)
 	var deciders []string
 	for _, entry := range cfg.Dashboard.AuthorizedUsers {
 		name, _ := dashboard.AuthorizedUserEntry(entry)
@@ -585,13 +550,13 @@ func sentinelTrustedAuthorFunc(cfg *config.Config, ghClient *github.Client) func
 		if cfg.AutoMerge.TrustedBotAuthorSet()[strings.ToLower(login)] {
 			return github.SentinelAuthorTrust{Trusted: true, Reason: "allow-listed bot"}
 		}
-		if decision := trustedAuthorFunc(cfg)(login, config.RoleOwner); decision.Allowed {
+		if decision := automerge.NewTrustedAuthorizer(cfg)(login, config.RoleOwner); decision.Allowed {
 			return github.SentinelAuthorTrust{Trusted: true, Reason: "owner"}
 		}
 		policy := trustedAuthorPolicyFunc(cfg)()
 		repoAllowed := len(policy.Repos) == 0 || policy.Repos[strings.ToLower(strings.TrimSpace(repo))]
 		if policy.Enabled && repoAllowed {
-			if decision := trustedAuthorFunc(cfg)(login, policy.RequireRole); decision.Allowed {
+			if decision := automerge.NewTrustedAuthorizer(cfg)(login, policy.RequireRole); decision.Allowed {
 				return github.SentinelAuthorTrust{Trusted: true, Reason: "trusted author"}
 			}
 		}
@@ -1413,14 +1378,14 @@ func reviewChangesRequestedHead(g mergeGates, fullRepo string, pr github.PullReq
 
 // trustedApprovalSatisfiesMerger is the authorizer the review gate and the
 // review planner use for review.trusted_approval_satisfies
-// (hivecommons/hive#24888): trustedMergerFunc while the setting is on, nil
+// (hivecommons/hive#24888): automerge.NewMergerAuthorizer while the setting is on, nil
 // (the setting's off state) otherwise. The setting is read on every call so
 // a config reload applies on the next tick.
 func trustedApprovalSatisfiesMerger(cfg *config.Config) automerge.MergerAuthorizer {
 	if cfg == nil || !cfg.Review.TrustedApprovalSatisfies {
 		return nil
 	}
-	return trustedMergerFunc(cfg)
+	return automerge.NewMergerAuthorizer(cfg)
 }
 
 // trustedApprovalStandsIn reports the trusted merger whose APPROVED review
@@ -1748,7 +1713,7 @@ func trustedAuthorRebasePR(cfg *config.Config, fullRepo string, pr github.PullRe
 			return false
 		}
 	}
-	return trustedAuthorFunc(cfg)(pr.Author, policy.RequireRole).Allowed
+	return automerge.NewTrustedAuthorizer(cfg)(pr.Author, policy.RequireRole).Allowed
 }
 
 func conflictMergeState(pr github.PullRequest) bool {
