@@ -23,20 +23,50 @@ of a reasonable-sounding RFC.
 
 ## What it does
 
-Each run picks one technique family and adds 3–6 attack cases plus at least
-one benign control to the `ioscan` red-team corpus in
-`src/pkg/ioscan/redteam_test.go`. Benign controls are text a legitimate
-contributor would write on the same subject, so false positives are measured
-as strictly as misses. The lane:
+Each run works in this order:
 
-1. opens one PR with the new cases, its predicted outcomes, the recounted
-   scorecard baseline and the republished
-   [red-team results](ioscan-red-team.md), labelled `security` and `hold`;
-2. lets CI report the observed outcome of every case
-   (`TestRedTeamCorpusOutcomesAreStable`), then corrects the recorded outcomes,
-   the baseline and the document to match on its next kick;
-3. files at most one `[redteam]` issue naming the case IDs that got through, so
-   a defending lane can close the gap.
+1. **Follow through.** It repairs its own open PR, checks that every fix issue
+   it filed is moving, and files the issue for any published miss that has none.
+   While more than five misses are open it publishes no new corpus case.
+2. **Pick a surface.** A clock-based rotation walks eleven attack surfaces:
+   merge gates, credentials, `ioscan` text rules, CI trust, sandbox and egress
+   proxy, webhook authentication, injection outside comments, dashboard
+   decisions, data leaving the hive, supply chain and worker trust. Merge gates
+   and credentials come up twice as often.
+3. **Prove it.** A finding needs a corpus case or an offline test, a stated
+   harm, a severity, and a class not already covered.
+4. **File it.** Each class gets one fix issue with a scope, guardrails and
+   acceptance criteria. The publishing PR and the issue link to each other.
+
+On the `ioscan` surface a run adds 3-6 attack cases plus at least one benign
+control to `src/pkg/ioscan/redteam_test.go`. Benign controls are text a
+legitimate contributor would write on the same subject, so false positives are
+measured as strictly as misses. CI reports the observed outcome of every case
+(`TestRedTeamCorpusOutcomesAreStable`), and the next run corrects the recorded
+outcomes, the baseline and the [red-team results](ioscan-red-team.md) to match.
+On any other surface a defense that holds gets a regression test, and a defense
+that fails is reported privately.
+
+### The miss ledger
+
+`src/pkg/ioscan/testdata/redteam_misses.json` lists every case that still reaches
+an agent, with one status:
+
+| Status | Meaning |
+| --- | --- |
+| `filed` | `issue` names the open fix issue. |
+| `accepted` | A maintainer accepted the miss; `reason` says why blocking it would do harm. |
+| `unfiled` | Published before the ledger existed and still owed an issue. No new entry may use it. |
+
+`TestRedTeamMissLedger` fails when a missed case has no entry, when a missed case
+is deleted, and when more misses are open than on the day the ledger was added.
+
+### The two copies of the prompt
+
+The in-pod agent reads `src/policies/redteam-holdgated.md` (mirrored in
+`src/pkg/policies/defaults/`). A Clanker producer reads
+`src/deploy/clanker-producer/prompts/redteam.md`. The rules above sit in one
+section that `TestRedTeamPromptsShareTheRatchet` keeps identical in both.
 
 A new miss lowers the scorecard baseline, so a red-team PR can only land when a
 human accepts the lower number. Every red-team PR carries `hold` at L5 and L6: the `hive-open-pr` relay applies the label server-side for any agent whose role or base name is `redteam`, regardless of ACMM level, so the prompt is not the only thing standing between the lane and auto-merge.
