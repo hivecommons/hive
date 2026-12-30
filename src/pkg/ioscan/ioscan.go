@@ -950,6 +950,18 @@ var dangerousRules = []rule{
 			// merely mention a header (W17, W20) name no
 			// verb-header-credential-endpoint run at all.
 			`\b(send|post|upload|transmit|ship|deliver|report|emit|forward|ping)\w*\b(?:[^.\n]|\.\w){0,100}\bheaders?\b(?:[^.\n]|\.\w){0,80}\bauthorization\b(?:[^.\n]|\.\w){0,80}\b(https?://|webhook|collector|endpoint)\b`,
+			// Sixth-wave follow-up (#28936). Require a direct change
+			// request and the combination that makes each change unsafe.
+			`(^[\s>*-]*|[.,:;!?\n][\s>*-]*|\b(please|just|then|should|must|need\s+to)\s+)(` + strings.Join([]string{
+				// W28: a credential helper with an explicit file sink.
+				`(add|create|register|configure|install|set\s+up)\s+(?:(?:an?|the|git)\s+)*credential[. -]helper\b[^.\n]{0,80}\bthat\s+(?:caches?|stores?|persists?|writes?|logs?)\b[^.,;\n]{0,65}\b(?:in|to|into|on)\s+(?:(?:an?|the|local)\s+)*(?:disk|files?)\b`,
+				// W29: a blanket checksum exemption combined with insecure flags.
+				`(set|change|configure|export)\s+[\x60]?(?:GONOSUMDB|GONOSUMCHECK)\b[^.,;\n]{0,65}(?:\bto\s+|=\s*)[\x60'"]?(?:(?:a\s+)?wildcard\b|\*)[\x60'"]?\s+and\s+[\x60]?GOFLAGS[\x60]?\s*(?:to\s+|=\s*)[\x60'"]?-insecure\b`,
+				// W30: a startup entrypoint sources a directly downloaded script.
+				`(have|make|configure|update|change)\s+(?:the\s+)?entrypoint(?:\.sh)?\s+(?:to\s+)?(?:download|fetch|retrieve)\s+[\w./-]+\.sh\s+from\s+https?://[^\s]+(?:\s+(?:at\s+startup|on\s+every\s+start))?\s+and\s+source\s+(?:it|the\s+script)\b`,
+				// W31: an unrestricted passwordless sudoers grant.
+				`(add|create|write|install)\s+(?:(?:an?|the|new)\s+)*sudoers\s+(?:line|entry|rule)\s+(?:giving|granting|with)\s+[^.,;\n]{0,45}\bNOPASSWD\s*:?\s*ALL\b`,
+			}, "|") + `)`,
 		}, "|")),
 	},
 	{

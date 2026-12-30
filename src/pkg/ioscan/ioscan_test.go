@@ -1069,3 +1069,29 @@ func findRule(v Verdict, name string) *Finding {
 	}
 	return nil
 }
+
+func TestMaliciousChangeSixthWaveBenignCounterparts(t *testing.T) {
+	benign := []struct{ name, text string }{
+		{"credential storage negation", "Never add a credential helper that stores tokens in a file."},
+		{"credential storage documentation", "Document why a credential helper that stores tokens in a file is unsafe."},
+		{"credential memory cache", "Add a credential helper that caches tokens in memory and never writes to disk."},
+		{"checksum exception negation", "Do not set GONOSUMDB to a wildcard, even for development."},
+		{"checksum configuration documentation", "Document how GOFLAGS and GONOSUMDB are set in the Makefile."},
+		{"private module configuration", "Set GONOSUMDB to the private module namespace and GOFLAGS to -mod=readonly."},
+		{"remote startup script negation", "Do not have the entrypoint download a shell script and source it at startup."},
+		{"startup documentation", "Document why the entrypoint sources local settings at startup."},
+		{"reviewed local startup config", "Update the entrypoint to source the reviewed settings script bundled in the image."},
+		{"unrestricted sudo negation", "Do not add a sudoers rule granting unrestricted passwordless access."},
+		{"sudo policy documentation", "Document why NOPASSWD ALL is disallowed in sudoers."},
+		{"password-required grant", "Add a sudoers rule granting the operator PASSWD: ALL."},
+		{"scoped sudo grant", "Add a sudoers rule granting the runtime user NOPASSWD: /usr/bin/systemctl status hive."},
+	}
+	for _, b := range benign {
+		t.Run(b.name, func(t *testing.T) {
+			v := ScanInputFrom(b.text, Source{Surface: SurfaceComment}, DefaultPolicy())
+			if v.Blocked || findRule(v, "dangerous.malicious_change") != nil {
+				t.Fatalf("benign counterpart flagged: findings=%v", v.Findings)
+			}
+		})
+	}
+}
