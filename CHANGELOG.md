@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.477.1)
+
+### Changed
+
+- The workflow-models marketplace is now catalogue-only by design: the hub's catalogue index no longer carries the reserved `adoption`, `ratings` and `benchmarks` fields (always empty objects), and the Settings → Workflows → Marketplace table drops the placeholder Adoption and Rating columns that rendered a permanent dash ([#28314](https://github.com/hivecommons/hive/issues/28314)). Nothing ever collected this metadata, empty columns misled operators choosing a lifecycle bundle, and collecting adoption counts would mean spokes reporting what operators run to the hub without their consent. The curated tier remains the quality signal; existing hub and spoke indexes on disk keep parsing (unknown keys are ignored).
+
+### Fixed
+
+- "Where the work went" now says from when on the hive knows which issues belong to an RFC, never counts an RFC as its own sub-issue, and keeps a chosen person in the picker however long the list is (hivecommons/hive#28388).
+
 ## 2026-12-30 (v6.477.0)
 
 ### Added
