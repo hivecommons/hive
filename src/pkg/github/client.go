@@ -1182,7 +1182,7 @@ func (c *Client) SetAdjudicatorAgentFunc(fn func(agent string) bool) {
 
 // isAdjudicationLane reports whether agent works the adjudication lane. nil
 // (no func installed) means no lane does; an unwired client then quotes the
-// marker for every lane, as it did before the func existed.
+// marker for every lane but a reviewer, as it did before the func existed.
 func (c *Client) isAdjudicationLane(agent string) bool {
 	agent = strings.TrimSpace(agent)
 	if agent == "" || c == nil {
