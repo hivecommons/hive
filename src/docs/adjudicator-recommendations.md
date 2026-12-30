@@ -94,7 +94,8 @@ An item is offered once per version. It is held back while its checks or its
 review are still running. If a turn ends without an answer, the item gets one
 more, and then none for six hours or until it changes. The lane listing names the
 reason (`recommended_at_revision`, `checks_running`, `review_running`,
-`no_answer_at_revision`).
+`no_answer_at_revision`, `in_pod_adjudicator`: a kick handed the item to the
+hive's own adjudicator, which holds it for its hold window).
 
 A worker asks for these items by naming the source `your_turn` in its
 `GET /api/contribute/role-work` request. With `wait=<seconds>` an empty listing
