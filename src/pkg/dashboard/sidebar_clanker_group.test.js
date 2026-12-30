@@ -1024,3 +1024,23 @@ test('a turn names its focus and no placeholder, and the opened row links what t
     assert.doesNotMatch(plain.group, />item<|cadence:turn/);
   }
 });
+
+// The role name is the header: its own lines start under the name, past the
+// arrow and the face, and its workers one step further in. Built from the nav
+// tokens, so a change of one moves all three.
+test('the lines under an agent start under its name, and the workers sit one step further in', () => {
+  const rule = selector => {
+    const at = html.indexOf('\n    ' + selector + ' {');
+    assert.notEqual(at, -1, selector);
+    return html.slice(at, html.indexOf('}', at));
+  };
+  assert.match(html, /--oc-nav-role-name: calc\(var\(--oc-nav-arrow-w\) \+ var\(--oc-nav-item-gap\) \+ var\(--oc-nav-face-w\) \+ var\(--sp-1\) \+ var\(--oc-nav-item-gap\)\);/);
+  assert.match(html, /\.oc-clanker-group-header \{ --oc-nav-info-indent: var\(--oc-nav-role-name\); \}/);
+  assert.match(html, /\.oc-nav-item\[data-agent-nav\] \{ --oc-nav-info-indent: calc\(var\(--oc-nav-dot-w\)/, 'the in-pod rows follow the same rule');
+  for (const line of ['.oc-nav-role-cadence', '.oc-nav-drain-pause']) {
+    assert.match(rule(line), /margin-left: var\(--oc-nav-info-indent, 0px\);/, line);
+    assert.match(rule(line), /flex-basis: calc\(100% - var\(--oc-nav-info-indent, 0px\)\);/, line);
+  }
+  assert.match(rule('.oc-nav-role-cadence-text'), /white-space: normal;/, 'a long line wraps under its own start');
+  assert.match(rule('.oc-clanker-instances'), /var\(--oc-nav-role-name\) \+ var\(--sp-4\)\)/, 'the workers are deeper than the lines');
+});

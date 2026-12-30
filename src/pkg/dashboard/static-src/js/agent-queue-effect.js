@@ -172,7 +172,7 @@
     function roleLastTurnItemsHTML(c) {
       const items = roleLastTurnItems(c);
       if (!items.length) return '';
-      return '<div class="oc-clanker-instance oc-clanker-last-turn">' + esc(roleLastTurnText(c)) + '<span class="oc-clanker-instance-sep" aria-hidden="true">·</span>' +
+      return '<div class="oc-clanker-instance oc-clanker-last-turn">last turn: ' +
         items.map(function(i) {
           const ref = '<span class="oc-clanker-item-ref">' + esc(i.ref) + '</span>';
           return /^https?:\/\//i.test(i.url || '')
