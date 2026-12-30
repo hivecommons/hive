@@ -961,17 +961,21 @@ knowledge:
 
 ## Limitless Pendant lifelogs (`type: limitless`)
 
-The [Limitless](https://www.limitless.ai) Pendant records conversations and
-Limitless turns them into transcribed **lifelogs**. The connector reads them
-through the [Limitless Developer API](https://www.limitless.ai/developers)
-with an API key: one fact per lifelog with title, start time, duration, the
-speakers, the topic headings as summary and the spoken lines as transcript.
-Items land in the **📥 Inbox** as text.
+The Limitless Pendant records conversations and Limitless turns them into
+transcribed **lifelogs**. The connector reads them through the Limitless
+Developer API with an API key: one fact per lifelog with title, start time,
+duration, the speakers, the topic headings as summary and the spoken lines
+as transcript. Items land in the **📥 Inbox** as text.
 
 The Developer API is in beta and covers Pendant data only. Limitless was
 acquired by Meta in December 2025 and has said it keeps serving existing
 Pendant owners for at least a year; service has already ended in some
-regions (EU, UK), where the API answers *not connected*.
+regions (EU, UK), where the API answers *not connected*. As of December 2026
+the `limitless.ai` domain no longer resolves (no A record for the apex,
+`www`, or `api`), so the web app the setup steps below assumed and the
+`api.limitless.ai` endpoint the connector reads are both unreachable and no
+new connector can be configured; the section is kept for the connector's
+documented behaviour should the service return.
 
 ```yaml
 knowledge:
@@ -992,12 +996,13 @@ knowledge:
 
 ### Setup
 
-1. In the Limitless desktop or web app open the **Developer** settings and
-   create an API key.
-2. Put it in the hive's environment and add the connector from
-   **Knowledge → 🔌 Integrations → Limitless Pendant** with the credential
-   source *Environment variable* naming that variable. **Connect** /
-   **Check** list one lifelog, so a dead key shows on the card.
+Setup is currently not possible: it began in the Limitless desktop or web
+app, whose domain no longer resolves (see above). If the service comes back,
+an API key created in the app's **Developer** settings goes in the hive's
+environment, and the connector is added from
+**Knowledge → 🔌 Integrations → Limitless Pendant** with the credential
+source *Environment variable* naming that variable. **Connect** /
+**Check** list one lifelog, so a dead key shows on the card.
 
 ### Behaviour
 

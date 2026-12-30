@@ -70,9 +70,11 @@ variable-ratio rewards, loss aversion, FOMO timers, daily login pressure,
 pay-to-win advantages, artificial scarcity, and coercive social pressure.
 Sources surveyed:
 
-- Zagal, Björk, and Lewis, “Dark Patterns in the Design of Games,” catalogues
+- Zagal, Björk, and Lewis, “Dark Patterns in the Design of Games,”
+  Foundations of Digital Games 2013, catalogues
   game mechanics that create unwanted negative experiences by exploiting player
-  psychology (<https://doi.org/10.1145/2282338.2282362>).
+  psychology (the DOI previously cited here never resolved, so the paper is
+  cited by venue instead of by link).
 - Aagaard et al., “A Game of Dark Patterns: Designing Healthy, Highly-Engaging
   Mobile Games,” CHI 2022, discusses dark patterns in mobile games and the need
   for healthier engagement design (<https://doi.org/10.1145/3491101.3519837>).
