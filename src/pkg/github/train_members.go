@@ -30,9 +30,15 @@ type openTrain struct {
 type TrainHoldError struct {
 	// Train is the open train pull request, Number the refused one.
 	Train, Number int
+	// Outside is true when Number is not in the train, but merging it now
+	// would change what the train's checks prove.
+	Outside bool
 }
 
 func (e *TrainHoldError) Error() string {
+	if e.Outside {
+		return fmt.Sprintf("train-pr:open#%d: merging #%d now would void the open train pull request; it waits until the train has landed or closed", e.Train, e.Number)
+	}
 	return fmt.Sprintf("train-pr:open#%d: #%d belongs to an open train pull request, which lands it", e.Train, e.Number)
 }
 
@@ -237,8 +243,9 @@ func (c *Client) withTrainMembers(repo string, prs []*gh.PullRequest, carried ma
 	return out
 }
 
-// parkMergeRequestForTrain keeps a merge request for a member of an open
-// train pull request queued without spending an attempt. The train's own
+// parkMergeRequestForTrain keeps a merge request that an open train pull
+// request holds (a member's, or one that would void the train) queued without
+// spending an attempt. The train's own
 // time limit bounds the wait.
 func (c *Client) parkMergeRequestForTrain(path string, req MergeRequest, attempts int, hold *TrainHoldError, nowFn func() time.Time) {
 	now := nowFn()

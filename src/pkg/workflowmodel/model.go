@@ -314,6 +314,17 @@ func New(name string, scope Scope) *Model {
 	return &Model{APIVersion: APIVersion, Kind: KindWorkflowModel, Metadata: Metadata{Name: name}, Spec: Spec{Scope: scope}}
 }
 
+// RunsHiveLifecycle reports whether m is Hive's own lifecycle or a copy of
+// it: Hive's derivers decide its stages and it still says it came from the
+// built-in model. What the built-in model leaves to the hive stays with the
+// hive in a copy too, whatever the copy is called: its agent grants describe
+// the lanes that already run, its replies name dashboard actions and its
+// stage labels are the engine's own. A copy takes over exactly what it
+// declares beyond that.
+func (m *Model) RunsHiveLifecycle() bool {
+	return m.Spec.Derivation.Mode == DerivationBuiltin && m.Spec.Meta.Source == SourceBuiltIn
+}
+
 // Hash is the content hash of the spec: the same spec always hashes the
 // same (JSON field order is fixed by the struct), independent of metadata.
 func (m *Model) Hash() string {

@@ -48,11 +48,21 @@ import (
 // pieces, link builder and the one foragerLaunchEnabled reader follow that
 // file's contributor-page-in-the-root pattern rather than a subpackage
 // move. #28760 and #28631 were each pinned at 1,038 / 3,252 against the
-// same 77c8f120c4 lineage; merging v6 lands both bumps together, so the
-// constants below are measured on the merged tree (314 / 3,253 / 1,039).
+// same 77c8f120c4 lineage; merging v6 lands both bumps together.
+//
+// baselineServerMethods was bumped 3,252 → 3,255 for the Flow panel (#28692):
+// flowControl, which reads the merged ledger, the flow history and the audit
+// log beside stageTrackerFlow; its settings route handleFlowBalanceSettingsPut;
+// and flowLastCadenceChange, which reads the same audit log through Server
+// state to date the cool-down across a restart. The rules themselves are in
+// pkg/autobalance.
+//
+// Merging v6 again stacked the Flow panel's three methods (#28692) on top of
+// this branch's 3,253 (#28760's handler and #28631's landing above), so the
+// constants below are measured on the merged tree (314 / 3,256 / 1,039).
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3253
+	baselineServerMethods = 3256
 	baselineRootGoFiles   = 1039
 )
 

@@ -205,7 +205,7 @@ const SCROLLER_OVERLAYS = [
 // by the live check; any of them that turns out to be a section's main list
 // belongs with the four above, not here.
 const SCROLLER_PANES = [
-  '.kick-outcome-list', '.doing', '.gov-pr-model-prlist ol', '.wf-json pre', '.twf-prompt pre, .twf-result pre', '.twf-result pre',
+  '.kick-outcome-list', '.doing', '.gov-pr-model-prlist ol', '.wf-json pre', '.twf-prompt pre, .twf-result pre',
   '.chat-raw-details pre', '.nous-lab-principles', '.kb-fact-list', '.inbox-transcript-text', '.inbox-folders-rail', '.inbox-reading-pre', '.inbox-reading',
   '.inbox-privacy-people', '.meetings-transcript', '.meetings-intents', '#audit-panel.audit-resizable', '.run-log-pre',
   '.run-transcript-entry pre', '.run-markdown', '.run-detail-raw', '.sessions-log',

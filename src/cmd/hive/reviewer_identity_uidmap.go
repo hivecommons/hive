@@ -12,7 +12,7 @@ import (
 // copy). They mirror crux/agent's PersistedUIDMapPath and UIDMapPath; this
 // host reads the file itself rather than importing crux/agent (the Crux
 // boundary ratchet in internal/testutil). A variable so tests can stage maps.
-var reviewerUIDMapPaths = []string{"/data/.hive/uid-map.json", "/var/run/hive/uid-map.json"}
+var reviewerUIDMapPaths = []string{"/data/.hive/uid-map.json", "/var/run/hive/uid-map.json"} // mirrors crux/agent
 
 // reviewerIsolationInEffect is the real gate for the reviewer App identity
 // (#20153 requirement 7): the deployment must be EXPECTED to isolate agents

@@ -711,15 +711,17 @@ three places, all for a repository bound to a non-default model only:
   note and POSTs `{"decision":"model-reply","reply":"<verb>","comment":…}` to
   `/api/repos/{repo}/items/{n}/decision`. The handler resolves the bound profile
   (`workflowProfileForRepo`), refuses unbound repositories and verbs the model does not offer at
-  the item's state with 409, PRs with 400, and otherwise runs the same `applyIssueModelReply`
-  path, audited `repo_item_decision_model_reply`.
+  the item's state with 409, and otherwise runs the same `applyIssueModelReply`
+  path, audited `repo_item_decision_model_reply`. On a pull request
+  (`hivecommons/hive#28667`) the pill offers the verbs too and the handler records the
+  reply where the item sits (`applyOperatorPRModelReply`): the mapped label is applied and one
+  answer comment posted, no park label lifted — the same thing the comment path does for a
+  `/hive <verb>` on a PR. A closed pull request is refused with 409 before any write.
 
 ### Known gaps (phase 4 follow-up)
 
-- Model replies act on **parked issues** only. A verb declared for a PR state (TechDocs'
-  `draft-review: approve / request changes`) is not offered by the pill or honoured in comments; PRs
-  keep GitHub's native review signal. Un-parked issue states with replies are likewise not
-  answered — the reply needs a gate to answer.
+- Model replies act on **parked issues** and on **pull requests at one of the model's states**.
+  Un-parked issue states with replies are not answered — the reply needs a gate to answer.
 - The pill offers model verbs only where it already shows a human gate; a model state with replies
   but no `needs-human` / needs-decision label on the item shows nothing extra.
 - Label GC trusts the provisioned record: labels created by an earlier hive build (before the
@@ -761,11 +763,13 @@ For the curated `cncf-techdocs-assessment` model this gives, with no new field:
 Two profiles dispatched in one state, or a dispatch state outside the grant, refuse the compile
 (`duplicate-dispatch`, `unknown-state`); a dispatch reply the state does not declare is a
 `dispatch-reply-undeclared` warning. The built-in `hive-default` model never dispatches: its
-grants describe the fleet that already runs it. The same holds wherever a model carries one of
-those grants unchanged and without a `dispatch` block (`workflowmodel.HiveDefaultAgents`), as
-every workflow the marketplace generates from a repository's CI does: its issues are worked the
-way hive-default works them, including entries published before the rule. Adding a `dispatch`
-block to such a grant, or editing it, makes it live (hivecommons/hive#28697).
+grants describe the fleet that already runs it. A copy of it (`meta.source: built-in`,
+`derivation.mode: builtin`) dispatches only from a grant with a `dispatch` block. The same holds
+wherever a model carries one of those grants unchanged and without a `dispatch` block
+(`workflowmodel.HiveDefaultAgents`), as every workflow the marketplace generates from a
+repository's CI does: its issues are worked the way hive-default works them, including entries
+published before the rule. Adding a `dispatch` block to such a grant, or editing it, makes it
+live (hivecommons/hive#28697).
 
 **Deliverable.** For a profile that produces a pull request, the target also names the
 deliverable: the first pull-request state among the grant's later states, with the labels and
