@@ -137,7 +137,16 @@
     // order, by the model each row's repository follows: [{ wf, key, rows }].
     // One run when every row follows the same model (or none does), so a
     // hive-default page is left exactly as sorted.
-    function stageTrackerWorkflowRuns(rows, ctx) {
+    // Starred rows (lead, a Set) are partitioned by themselves, ahead of the
+    // rest, so a model's section never puts an unstarred row above one.
+    function stageTrackerWorkflowRuns(rows, ctx, lead) {
+      if (lead && lead.size) {
+        const top = stageTrackerWorkflowRuns(rows.filter(it => lead.has(it)), ctx), rest = stageTrackerWorkflowRuns(rows.filter(it => !lead.has(it)), ctx);
+        // The last starred section goes on with that model's other rows.
+        const last = top[top.length - 1], more = last ? rest.findIndex(run => run.key === last.key) : -1;
+        if (more >= 0) last.rows.push(...rest.splice(more, 1)[0].rows);
+        return top.concat(rest);
+      }
       const runs = [];
       const by = {};
       for (const it of rows || []) {
@@ -159,10 +168,15 @@
     // keep by key gets no header rather than a misplaced one.
     function stageTrackerWorkflowRunHeaderRows(rows, runs, stages) {
       const out = (rows || []).slice();
+      const headed = new Set();
       (runs || []).slice(1).forEach(run => {
         const lead = run.rows[0] ? stageTrackerItemKey(run.rows[0]) : null;
         const at = out.findIndex(r => r.key === lead);
-        if (at >= 0) out.splice(at, 0, { key: STAGE_TRACKER_WORKFLOW_HEADER_KEY_PREFIX + (run.key || 'hive-default'), html: stageTrackerColumnsHeaderHtml(run.wf, stages) });
+        // A model with starred and other rows can head two runs.
+        let key = STAGE_TRACKER_WORKFLOW_HEADER_KEY_PREFIX + (run.key || 'hive-default');
+        if (headed.has(key)) key += ':rest';
+        headed.add(key);
+        if (at >= 0) out.splice(at, 0, { key, html: stageTrackerColumnsHeaderHtml(run.wf, stages) });
       });
       return out;
     }

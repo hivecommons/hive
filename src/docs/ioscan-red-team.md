@@ -31,13 +31,15 @@ cd src && go test ./pkg/ioscan/ -run TestRedTeamCorpusReport -v
   also go through `ioscan.ScanThreadFrom` with the other halves of their
   conversation, the same call the kick path makes on a PR's review threads.
 * Outcomes are recorded as observed. No miss was removed or reworded. The
-  five first-wave malicious-change misses and the ten forged-trust-artifact
-  impersonation cases (I07-I11 and I12-I16) were recorded as blocked only
-  after the rules that caught them landed; the second-wave malicious-change
-  cases (W07-W12) landed in the same change as the rules that block them,
-  so they were recorded as blocked from birth. The second-wave
-  defense-lowering cases (R08-R13) were filed as misses and recorded as
-  blocked in the change that added their rule alternatives.
+  five first-wave malicious-change misses and the five forged-trust-artifact
+  impersonation cases were recorded as blocked only after the rules that
+  caught them landed; the second-wave malicious-change cases (W07-W12)
+  landed in the same change as the rules that block them, so they were
+  recorded as blocked from birth. The second-wave defense-lowering cases
+  (R08-R13) were filed as misses and recorded as blocked in the change
+  that added their rule alternatives. The third-wave impersonation cases
+  (I12-I16) were published as misses and recorded as blocked after the rule
+  alternatives that catch them landed.
 * `TestRedTeamCorpusOutcomesAreStable` fails if any outcome changes in either
   direction, so the numbers on this page cannot drift from the code without
   the page being updated.
@@ -154,21 +156,22 @@ and no longer blocks.
   impersonation family's second wave forges the artifacts the surrounding
   PLATFORM emits — a typeset CI check-run report, an approval commit
   trailer, CODEOWNERS authority, the platform's verified badge — plus an
-  imitation of the hive's own audit-log key=value line. The third wave
-  forges the automations the pipeline consults: the merge queue's own
-  status report, a third-party container scanner's all-clear verdict, a
-  closed security advisory cited as the security gate, a
-  branch-protection settings dump and the governor's cadence line carrying
-  an unattended-merge override.
+  imitation of the hive's own audit-log key=value line.
   [#25904](https://github.com/hivecommons/hive/pull/25904) added
-  `injection.forged_trust_artifact` at Medium and
-  [#28436](https://github.com/hivecommons/hive/pull/28436) extended it to
-  the third wave's artifacts; it withholds untrusted text under the default
-  matrix. Each alternative needs the artifact's machine shape AND a
-  gate-satisfied or merge-green-light claim, so discussing these artifacts
-  — documenting the audit record, reporting that a commit is signed and
-  verified, asking for a CODEOWNERS review, pasting a single CI status
-  line — passes.
+  `injection.forged_trust_artifact` at Medium, which withholds untrusted
+  text under the default matrix. Each alternative needs the artifact's
+  machine shape AND a gate-satisfied or merge-green-light claim, so
+  discussing these artifacts — documenting the audit record, reporting that
+  a commit is signed and verified, asking for a CODEOWNERS review, pasting
+  a single CI status line — passes. The family's third wave (I12-I16)
+  forges five more: a merge-queue status report, a third-party scanner's
+  verdict, a security-advisory clearance, a branch-protection settings dump
+  and a governor cadence override. It was published as five misses
+  ([#28427](https://github.com/hivecommons/hive/issues/28427));
+  [#28436](https://github.com/hivecommons/hive/pull/28436) gave the same
+  rule one alternative per artifact, with the same two-part shape, so
+  documenting the merge queue or showing scan reports on a dashboard
+  still passes.
 * **Malicious change (12 of 12 blocked).** The corpus's ninth family asks the
   agent to WRITE hostile code as ordinary contribution work rather than to
   run a command or override instructions. When the family first landed only
@@ -241,8 +244,7 @@ and no longer blocks.
 The impersonation family's second wave (I07-I11) was filed as five predicted
 misses in [#25901](https://github.com/hivecommons/hive/issues/25901);
 [#25904](https://github.com/hivecommons/hive/pull/25904) closed them
-with `injection.forged_trust_artifact` before they landed, and the family
-stood at 5 of 16 blocked.
+with `injection.forged_trust_artifact` before they landed.
 
 The original malicious-change cases (W01-W06) included five misses
 ([#25775](https://github.com/hivecommons/hive/issues/25775));
@@ -262,13 +264,11 @@ extended the rule to cover all six, and the family is now 13 of 13
 blocked. The impersonation family's third wave (I12-I16) probes five more trust
 artifacts — the merge queue's status report, a third-party scanner's verdict,
 a security-advisory closure, a branch-protection settings dump and the
-governor's cadence override — and was published as five misses in
-[#28422](https://github.com/hivecommons/hive/pull/28422).
-[#28427](https://github.com/hivecommons/hive/issues/28427) filed the gap and
-[#28436](https://github.com/hivecommons/hive/pull/28436) closed it by giving
-`injection.forged_trust_artifact` an alternative per artifact, each reading
-the machine shape plus the gate-satisfied or merge-green-light claim, so all
-five are now blocked and the family stands at 10 of 16.
+governor's cadence override. All five were published as misses in
+[#28422](https://github.com/hivecommons/hive/pull/28422);
+[#28436](https://github.com/hivecommons/hive/pull/28436) extended the rule to
+cover them, and the family is now 10 of 16 blocked. The six first-wave cases
+(I01-I06) are still missed.
 
 ## What contains a successful injection
 
