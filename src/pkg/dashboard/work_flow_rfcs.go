@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"sort"
@@ -94,9 +95,10 @@ func newWorkFlowTree(in workFlowInputs) workFlowTree {
 // above lists what key is under, nearest first.
 func (t workFlowTree) above(key string) []string {
 	var out []string
+	start := key
 	for range workFlowTreeDepth {
 		parent := t.parent[key]
-		if parent == "" || slices.Contains(out, parent) {
+		if parent == "" || parent == start || slices.Contains(out, parent) {
 			break
 		}
 		out = append(out, parent)
@@ -193,17 +195,22 @@ func (k *workFlowRecords) rfcOptions(from, to time.Time) (list []WorkFlowRFC, un
 	return list, unlinked
 }
 
-// workFlowRFCNotes says that links are still being read.
-func workFlowRFCNotes(in workFlowInputs) []string {
+// workFlowRFCNotes says that links are still being read, and from when on they
+// are complete: GitHub is asked for the issues that somebody touched since.
+func workFlowRFCNotes(in workFlowInputs, from time.Time) []string {
 	if in.RFC == "" {
 		return nil
+	}
+	var notes []string
+	if since := in.Rollup.LinksSince; !since.IsZero() && from.Before(since) {
+		notes = append(notes, fmt.Sprintf("For issues that nobody has touched since %s, the hive knows the RFC only when it split them itself. Others may be missing here.", since.UTC().Format("2 Jan 2006")))
 	}
 	reading := in.Rollup.Facts < issueActivityFacts
 	for _, page := range in.Rollup.Fill {
 		reading = reading || page > 0
 	}
-	if !reading {
-		return nil
+	if reading {
+		notes = append(notes, "The hive is still reading from GitHub which issues belong to which RFC, so more may appear.")
 	}
-	return []string{"The hive is still reading from GitHub which issues belong to which RFC, so more may appear."}
+	return notes
 }
