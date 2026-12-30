@@ -398,11 +398,11 @@ func (mc *MetricsCollector) collect(ctx context.Context) {
 	outreach := mc.collectOutreach(ctx)
 	metrics["outreach"] = outreach
 
-	coveragePct, coverageOK := mc.measureCoverage(ctx)
+	coveragePct, coverageOK, coverageStatus := mc.measureCoverage(ctx)
 	target := mc.effectiveCoverageTarget()
 	ciMaintainer := ciMaintainerCoverageMetrics(coveragePct, coverageOK, target)
 	metrics[metricscache.CIMaintainerKey] = ciMaintainer
-	metrics[qualityAgentName] = qualityCoverageMetrics(coveragePct, coverageOK, target)
+	metrics[qualityAgentName] = qualityCoverageMetrics(coveragePct, coverageOK, coverageStatus, target)
 
 	architect := mc.collectArchitect()
 	metrics["architect"] = architect
@@ -897,19 +897,23 @@ func (mc *MetricsCollector) repoMetadata(ctx context.Context, client *ghpkg.Clie
 // file from the hive's own repo via the App client. Nothing configured, or
 // anything unreadable, reports 0 — never a number for some OTHER project.
 func (mc *MetricsCollector) collectCoverage(ctx context.Context) map[string]any {
-	pct, ok := mc.measureCoverage(ctx)
+	pct, ok, _ := mc.measureCoverage(ctx)
 	return ciMaintainerCoverageMetrics(pct, ok, mc.effectiveCoverageTarget())
 }
 
 // measureCoverage reads the coverage badge once and reports the parsed
 // percentage, with ok=false when no badge is configured or it is unreadable.
-func (mc *MetricsCollector) measureCoverage(ctx context.Context) (int, bool) {
+// The third return is the degradation status naming WHY no percentage could
+// be read (#28644): the badge's own "unknown"/"stale" message, or
+// "unreadable" when the badge could not be fetched or parsed. It is empty
+// exactly when no badge is configured.
+func (mc *MetricsCollector) measureCoverage(ctx context.Context) (int, bool, string) {
 	if mc.badgeURL == "" {
-		return 0, false
+		return 0, false, ""
 	}
 	body, ok := mc.fetchCoverageBadge(ctx)
 	if !ok {
-		return 0, false
+		return 0, false, coverageStatusUnreadable
 	}
 	return parseCoverageBadge(body)
 }
@@ -930,17 +934,39 @@ func ciMaintainerCoverageMetrics(pct int, ok bool, target int) map[string]any {
 // qualityCoverageSource labels where the quality card's coverage comes from.
 const qualityCoverageSource = "coverage badge (HIVE_COVERAGE_BADGE_URL)"
 
+// Coverage badge degradation states (#28644). quality-report.py renders the
+// badge's message as "unknown" when no fresh coverage measurement exists and
+// "stale" when the newest one is older than its freshness window; those two
+// tokens pass through as the status. Anything else that yields no percentage
+// (a failed fetch, an unparseable body) is "unreadable".
+const (
+	coverageStatusUnknown    = "unknown"
+	coverageStatusStale      = "stale"
+	coverageStatusUnreadable = "unreadable"
+)
+
+// coverageStatusKey is the quality metrics field carrying the degradation
+// status when the badge read no percentage. Mirrors the "status" field of the
+// overviewCoverage payload the dashboard JS reads in overview.js.
+const coverageStatusKey = "coverageStatus"
+
 // qualityCoverageMetrics is the quality agent's view of the same coverage
 // reading (#11150): the figure the ACMM Level 3 coverage loop drives toward
 // the target. Unlike the ci-maintainer map, an unknown reading omits
 // "coverage" entirely so the card renders "—" instead of a fabricated 0%.
-func qualityCoverageMetrics(pct int, ok bool, target int) map[string]any {
+// A degraded reading keeps its status (#28644) so the Overview tile can show
+// the badge's "unknown"/"stale" message instead of quietly disappearing.
+func qualityCoverageMetrics(pct int, ok bool, status string, target int) map[string]any {
 	result := map[string]any{
 		metricscache.CoverageTargetKey: target,
 		"coverageSource":               qualityCoverageSource,
 	}
 	if ok {
 		result[metricscache.CoverageKey] = pct
+		return result
+	}
+	if status != "" {
+		result[coverageStatusKey] = status
 	}
 	return result
 }
@@ -1295,15 +1321,38 @@ func (mc *MetricsCollector) fetchCoverageBadge(ctx context.Context) (string, boo
 // parseCoverageBadge extracts a whole-number percentage from a badge body.
 // A shields-style JSON badge is read from its "message" field; any other
 // body (an SVG badge, plain text) has its markup stripped and its text
-// scanned for the first percentage.
-func parseCoverageBadge(body string) (int, bool) {
+// scanned for the first percentage. When no percentage can be extracted, the
+// third return names the degradation status (#28644): the badge pipeline's
+// own "unknown"/"stale" message when the badge carries one, "unreadable"
+// otherwise.
+func parseCoverageBadge(body string) (int, bool, string) {
 	var badge struct {
 		Message string `json:"message"`
 	}
 	if json.Unmarshal([]byte(body), &badge) == nil && badge.Message != "" {
-		return coveragePercent(badge.Message)
+		if pct, ok := coveragePercent(badge.Message); ok {
+			return pct, true, ""
+		}
+		return 0, false, coverageBadgeStatus(badge.Message)
 	}
-	return coveragePercent(markupTagPattern.ReplaceAllString(body, " "))
+	if pct, ok := coveragePercent(markupTagPattern.ReplaceAllString(body, " ")); ok {
+		return pct, true, ""
+	}
+	return 0, false, coverageStatusUnreadable
+}
+
+// coverageBadgeStatus maps a badge message that carries no percentage to the
+// status the dashboard reports: the quality-report pipeline's own degraded
+// tokens ("unknown", "stale") pass through, anything else means the badge
+// could not be read as a coverage figure at all.
+func coverageBadgeStatus(message string) string {
+	switch strings.ToLower(strings.TrimSpace(message)) {
+	case coverageStatusUnknown:
+		return coverageStatusUnknown
+	case coverageStatusStale:
+		return coverageStatusStale
+	}
+	return coverageStatusUnreadable
 }
 
 func coveragePercent(text string) (int, bool) {
