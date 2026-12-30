@@ -28,6 +28,12 @@ import (
 // person's-PR rule as a push. GraphQL inputs carry node ids, so the guard
 // resolves them with one GraphQL nodes query and fails closed when it cannot.
 //
+// Ref creation (REST POST /git/refs, GraphQL createRef) writes on no
+// existing branch, so it skips the person's-PR lookup — but a merge train's
+// own branch is a reserved name whatever points at it: creating one mints
+// the prefix the train's exemptions key on, so it is refused outright
+// (hivecommons/hive#28351).
+//
 // So are the writes that land on a PR's branch without naming it:
 // update-branch (REST PUT pulls/N/update-branch, GraphQL
 // updatePullRequestBranch) merges the base into PR N's own head, so it is
@@ -171,6 +177,12 @@ func (p *GitHubProxy) laneRESTWriteRefusal(req *http.Request, agentName string) 
 		}
 		if req.Method == http.MethodPost && restIssuesRE.MatchString(path) {
 			return laneIssueLabelsFieldRefusal(req, nil)
+		}
+		if req.Method == http.MethodPost && restGitRefsRE.MatchString(path) {
+			// Creating a ref writes on no existing branch, so only the
+			// reserved train namespace is refused; anything else needs no
+			// lookup (hivecommons/hive#28351).
+			return restTrainRefCreateRefusal(req)
 		}
 		return "", false, false
 	case http.MethodPatch:
@@ -340,7 +352,7 @@ func graphQLBodyAmbiguity(req *http.Request, body []byte) string {
 // spelling "label". A document that matches nothing is not parsed. Field
 // names cannot be escaped in GraphQL, and an alias still spells the real
 // field, so a guarded mutation always matches.
-var laneGraphQLGuardedRe = regexp.MustCompile(`(?i)(label|\b(createCommitOnBranch|updateRef|updateRefs|deleteRef|mergeBranch|updatePullRequest|updatePullRequestBranch|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b)`)
+var laneGraphQLGuardedRe = regexp.MustCompile(`(?i)(label|\b(createCommitOnBranch|createRef|createPullRequest|updateRef|updateRefs|deleteRef|mergeBranch|updatePullRequest|updatePullRequestBranch|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b)`)
 
 // laneGraphQLGuarded reports whether the guard must parse gq. A label input
 // passed as a variable (updatePullRequest(input:$in) with labelIds inside
@@ -366,6 +378,7 @@ type laneGraphQLTargets struct {
 	deleteOnly  map[string]bool // refIDs only deleteRef names (a delete adds no commit)
 	prBases     []string        // PR node ids merged, or set to auto-merge, into their base
 	prRetargets []repoRefTarget // PR node id and requested base branch
+	createdRefs []string        // fully qualified ref names a createRef would mint
 }
 
 // repoRefTarget is a ref named under a repository node id (updateRefs,
@@ -398,6 +411,15 @@ func (p *GitHubProxy) laneGraphQLRefusal(req *http.Request, agentName string, bo
 	t, err := collectLaneGraphQLTargets(g)
 	if err != nil {
 		return "write refused: " + err.Error() + ", so it fails closed"
+	}
+	// A ref creation mints a name, not a write onto an existing branch, so
+	// only the reserved train namespace is refused (hivecommons/hive#28351):
+	// a lane must not be able to grant its pull request the train's
+	// exemptions by naming its branch hive-train-pr/....
+	for _, ref := range t.createdRefs {
+		if b, train := trainBranchCandidate(ref); train {
+			return trainBranchRefusalText("write", "refs/heads/"+b)
+		}
 	}
 	if label, ok := anyMergeMethodLabel(t.labelNames); ok {
 		return laneLabelRefusalText(label)
@@ -643,6 +665,28 @@ func collectLaneGraphQLTargets(g *scopedGraphQL) (laneGraphQLTargets, error) {
 			}
 			if id == "" && (repo == "" || name == "") {
 				err = fmt.Errorf("%w (%s.branch)", errGraphQLTarget, f.Name)
+			}
+		case "createRef":
+			// Only the ref name matters here: creating a ref writes on no
+			// existing branch, so the reserved train namespace is refused in
+			// laneGraphQLRefusal without a lookup, and the repositoryId the
+			// mutation also needs is GitHub's to reject
+			// (hivecommons/hive#28351).
+			var name string
+			if name, err = str("name"); err == nil {
+				t.createdRefs = append(t.createdRefs, name)
+			}
+		case "createPullRequest":
+			// The head a pull request is opened from is a name the mode table
+			// already allows a lane to write, and one in the reserved train
+			// namespace is the mint that matters: a hive-authored pull request
+			// from it would borrow the train's exemptions. Opening a pull
+			// request writes on no existing branch, so the head name is read
+			// alone and judged with the ref creations, before any lookup
+			// (hivecommons/hive#28351).
+			var head string
+			if head, err = str("headRefName"); err == nil {
+				t.createdRefs = append(t.createdRefs, "refs/heads/"+head)
 			}
 		case "updateRef", "deleteRef":
 			var id string

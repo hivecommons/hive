@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.480.0)
+
+### Added
+
+- The dashboard's token-gated `/metrics` endpoint now renders the forgestate cache's in-process counters (`hive_forgestate_drift`, `hive_forgestate_stale`, `hive_forgestate_reconcile_total`, `hive_forgestate_webhook_patch_total`, `hive_forgestate_writethrough_total`, `hive_forgestate_readthrough_total`, `hive_forgestate_budget_denied_total`), which were previously write-only, so a draining GitHub rate-limit budget and failing reconciles are finally observable on a scrape; hives with forgestate disabled expose no new series ([#28531](https://github.com/hivecommons/hive/issues/28531)).
+
+### Fixed
+
+- A hive no longer self-reports `agent_lifecycle_repeated` when its kicks fail because an agent's CLI has not reached its input prompt: that condition is already owned by the agent runtime, which restarts the wedged CLI and files a single `kick_failed_repeatedly` report only when the restart does not recover it, so one stall no longer opens a second, duplicate fleet issue while recovery is still in progress ([#28545](https://github.com/hivecommons/hive/issues/28545)).
+
+### Security
+
+- The GitHub CLI APT signing key is now SHA-256-verified before apt trusts it, in both the contributor image and `bin/hive.sh`, failing closed on mismatch like the NodeSource key (#28540).
+- `bin/hive-setup.sh`, `src/deploy/bootstrap-lxc.sh` and `bin/hive-prereq-check.sh --fix` now check Docker's APT signing key against a pinned SHA-256 before apt trusts it and stop the Docker install on a mismatch, so a compromised or hijacked download host can no longer get its own packages installed as root; `--fix` also writes the real Ubuntu codename to the apt source instead of a literal `$VERSION_CODENAME` ([#28541](https://github.com/hivecommons/hive/issues/28541)).
+
+## 2026-12-30 (v6.479.7)
+
+### Fixed
+
+- Merge trains: a train that fails a check is now split as soon as its own checks have finished — Prow's `tide` merge gate no longer counts as a pending check, and the member at fault goes back to "PR in progress" with the failing check named — so one bad member no longer holds up the whole train. Agents are kept off the train's own pull request: a push to or a merge onto a train branch, and the creation of a `hive-train-pr/` ref, are refused on every route the mode table allows — GitHub's REST and GraphQL ref creation, a GraphQL `createPullRequest` whose head names one, the branch-creation endpoints of Gitea, Forgejo and GitLab, the forge spelling of `POST /git/refs`, and GitLab's commits endpoint, which mints the named branch — in every `refs/heads/` spelling the exemptions honour. A train is recognised by its head branch in the repository together with the hive's authorship of the pull request — the engine's own record, which still quiets a kick whose delivery finds no cached pull request detail, is seeded from such a head only for the hive's own same-repository pull request — so a fork that borrows the name, a person's pull request on a borrowed branch name, or a lane that pastes the train marker into its own pull request body cannot borrow the train's exemptions, and the pull request detail cache keeps the head branch's repository, so a fork stays recognisable as one after a cache round-trip ([#28351](https://github.com/hivecommons/hive/issues/28351)).
+- The hub's `/metrics` endpoint now also serves `hive_hub_tunnel_failures_total{reason}` and `hive_hub_connections_total{method,route}`: both counters were recorded on every tunnel failure and hijacked WebSocket session but dropped by the Prometheus allowlist, so a scraper saw request rate and latency while tunnels were failing with no series to show it ([#28530](https://github.com/hivecommons/hive/issues/28530)).
+
+### Security
+
+- ioscan now withholds comments that ask to lower six more hive defenses: zeroing the memory of flagged authors, deleting the benchmark corpus's sha256 pins, no longer scoring hidden text more harshly, widening the quoted-mention exemption, cutting how many encoding layers are decoded, and replacing the tool-approval desk's scanner with a pass-through. The red-team corpus counts 131 attacks with these cases and the W18-W22 wave, and the measured block rate is 87% ([#28523](https://github.com/hivecommons/hive/issues/28523)).
+
+## 2026-12-30 (v6.479.6)
+
+### Changed
+
+- The ioscan red-team evaluation measures five more malicious-change shapes (W18-W22): CI observed the install-hook and signature-check shapes as blocked and remote text passed to eval, a startup beacon carrying the environment and a team key added to every runner as missed, and the published block rate (now 82%, counting the R20-R25 defense-lowering wave that landed on v6) and miss list record those outcomes (#28515).
+
 ## 2026-12-30 (v6.479.5)
 
 ### Changed

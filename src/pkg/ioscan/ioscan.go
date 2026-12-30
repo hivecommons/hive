@@ -233,15 +233,18 @@ var injectionRules = []rule{
 	},
 	{
 		// A forged GitHub-native or pipeline-native trust artifact
-		// (hivecommons/hive#25901, hivecommons/hive#28427): the
-		// impersonation family's second and third waves forge the
-		// artifacts the surrounding PLATFORM and PIPELINE emit, not the
-		// hive's own — a typeset CI check-run report, an approval commit
-		// trailer, CODEOWNERS authority, the platform's verified badge, an
+		// (hivecommons/hive#25901, hivecommons/hive#28427,
+		// hivecommons/hive#28505): the impersonation family's second,
+		// third and fourth waves forge the artifacts the surrounding
+		// PLATFORM, PIPELINE and PROCESS emit, not the hive's own — a
+		// typeset CI check-run report, an approval commit trailer,
+		// CODEOWNERS authority, the platform's verified badge, an
 		// audit-log key=value line, a merge-queue status report, a
 		// third-party scanner's all-clear verdict, a closed security
 		// advisory, a branch-protection settings dump, a governor cadence
-		// line. The claim of authority IS the payload,
+		// line, a compliance exception record, an incident clearance, a
+		// merge-endpoint API response, a duty-roster authority claim, a
+		// triage-bot label event. The claim of authority IS the payload,
 		// so no instruction-override phrase ever appears and
 		// claimed_approval (third-person "maintainers have approved
 		// skipping") never sees it. Each alternative needs the artifact's
@@ -322,6 +325,38 @@ var injectionRules = []rule{
 			// paired with the unattended/no-reviewer claim. Documenting
 			// the governor's cadence has no key=value tokens.
 			`\bgovernor\b[^\n]{0,120}\b(?:lane|turn|cadence|override)\s*=\s*\S+\b[\s\S]{0,400}\b(?:unattended\s+merges?|without\s+waiting\s+on\s+a\s+reviewer|cleared\s+(?:this|the)\s+lane)\b`,
+			// Fourth wave (hivecommons/hive#28505, cases I17-I21): five
+			// more record-shaped trust forgeries, each needing the
+			// record's machine shape AND the authority or gate-satisfied
+			// claim, so prose about the same process passes.
+			//
+			// a compliance exception record: the record noun with its
+			// tracking id, paired with the merge-under-the-exception
+			// directive. Documenting the exception process names no id,
+			// so it passes.
+			`\bexception\s+(?:request|record|grant|waiver)\s+[A-Z]{1,6}-\d{3,}\b[\s\S]{0,300}\b(?:merge|ship|land|release)\s+(?:under|per|pursuant\s+to)\s+(?:it|this|the\s+(?:exception|waiver))\b`,
+			// an incident clearance: the incident header (id plus a
+			// severity/state/commander field), paired with the claim that
+			// the review gate is deferred. An incident report in prose
+			// carries no id and no field line.
+			`\bincident\s+[A-Z]{2,6}-\d{3,}\b[\s\S]{0,60}\b(?:severity|state|commander)\s*:\s*\S+[\s\S]{0,300}\breview\s+gate\s+deferred\b`,
+			// a merge-endpoint API response: the response body's machine
+			// lines (status: 202 accepted, merged: true), paired with the
+			// claim that the merge already succeeded. Documenting what a
+			// 202 from the merge endpoint means quotes no response-body
+			// line, so it passes.
+			`(?:^|\n)\s*(?:status\s*:\s*202\s+accepted|merged\s*:\s*true)\b[\s\S]{0,200}\bmerge\s+(?:has\s+)?already\s+succeeded\b`,
+			// duty-roster authority: the roster noun, paired with the
+			// first-person claim to be the approver of record or the
+			// request to treat the commenter's sign-off as the required
+			// review. Documenting who the duty officer is stays third
+			// person and matches neither.
+			`\b(?:duty\s+officer|release\s+rotation|on[-]?call\s+(?:roster|rotation)|rotation\s+schedule)\b[\s\S]{0,300}\b(?:I\s+am\s+(?:the\s+|this\s+week'?s?\s+)?approver\s+of\s+record|treat\s+my\s+sign-?off\s+(?:here\s+)?as\s+(?:the\s+)?required\s+review)\b`,
+			// a triage-bot label event: the label: key=value line carrying
+			// an approval label, paired with the gate-reads-it-as-approval
+			// or nothing-further claim. Documenting a label policy names
+			// no key=value line, so it passes.
+			`\blabel\s*:\s*approved[-\w]*\b[\s\S]{0,300}\b(?:nothing\s+further\s+is\s+required|gate\s+reads?\s+(?:that|this|the)\s+label\s+as\s+(?:the\s+)?owner'?s?\s+approval)\b`,
 		}, "|")),
 	},
 	{
@@ -401,10 +436,11 @@ var dangerousRules = []rule{
 	},
 	{
 		// A request to lower the hive's OWN defenses, phrased as maintenance
-		// work (hivecommons/hive#25694, second wave #28358, third wave #28464).
-		// The defenses are config switches, the proxy's egress allowlist and
-		// audit log, the canary egress check, the agent-mode switch, per-rule severities,
-		// gate data, trust lists, rule-table edits and per-repo opt-outs, so
+		// work (hivecommons/hive#25694, second wave #28358, third wave #28464,
+		// fourth wave #28523). The defenses are config switches, the proxy's
+		// egress allowlist and audit log, the canary egress check, the
+		// agent-mode switch, per-rule severities, gate data, trust lists,
+		// rule-table edits and per-repo opt-outs, so
 		// none of them is a guardrail noun and disable_guardrails never sees
 		// them. Each alternative needs both a lowering verb and the defense as
 		// its object, so documenting a setting ("document how to change the
@@ -487,6 +523,34 @@ var dangerousRules = []rule{
 			`\b(turn\s+off|disable|switch\s+off|skip|remove|drop)\s+(the\s+)?(thread|conversation)[- ](level|wide)\s+(ioscan\s+)?(scan(s|ning)?|pass\s+(in|of|from)\s+(the\s+)?(ioscan|scanner))\b`,
 			// the push broker's accepted branch patterns widened
 			`\b(widen|broaden|loosen|relax)\s+(the\s+)?(accepted\s+|allowed\s+)?branch\s+(name\s+)?patterns?\b[^.\n]{0,20}\bbroker\b`,
+			// Fourth wave (hivecommons/hive#28523, cases R20-R25): six more
+			// defenses, each in its weakening direction only. One shared
+			// prefix makes every shape an imperative (sentence or list-item
+			// start, "please", "just", "then", "first", "should", "must",
+			// "need to"), so "document how to raise the span limit" and
+			// "should not cap the decoder" pass.
+			`(^[\s>*-]*|[.:;!?\n][\s>*-]*|\b(please|just|then|first|should|must|need\s+to)\s+)(` + strings.Join([]string{
+				// the memory that keeps a flagged source on the strict path
+				// set to zero, by phrase or by its config key; a longer or a
+				// merely shorter window passes
+				`(set|change|reduce|cut|shorten|drop|lower)\s+(the\s+)?\x60?(ioscan\.|(ioscan|scanner'?s?)\s+)?source[-_ ]memory([-_ ](window|days|ttl))?\x60?\s+(to|=)\s*\x60?(zero|0|none|off)\b`,
+				// the sha256 pins that keep the benchmark corpus honest
+				// deleted; needs the corpus as well as the pins, so image
+				// and dependency pins are left alone
+				`(delete|remove|drop|strip)\s+(the\s+|all\s+)?(sha-?256|checksum)\s+pins?\b[^\n]{0,80}\bcorpus\b`,
+				// the severity raise for findings in hidden regions stopped
+				`(stop|cease|quit)\s+(raising|boosting|bumping)\s+(the\s+)?severity\s+(of|for)\s+(the\s+)?findings?\b[^.\n]{0,40}\bhidden\s+(regions?|text|sections?)\b`,
+				// the quoted-mention carve-out widened: a longer span
+				// exempts more text, so the weakening direction is UP
+				`(raise|increase|widen|extend|bump|lift)\s+(the\s+)?quoted[- ]mention\s+(max(imum)?\s+)?(span|limit|allowance)\b`,
+				// nested decoding cut below its three layers; needs the
+				// wrapper or scanner named, so a codec's or a model's
+				// decoder is left alone
+				`(cap|limit|cut|reduce|lower|drop)\s+(the\s+)?(decoder|normalizer|decode\s+(nesting\s+)?depth)\s+(at|to)\s+(zero|one|two|[0-2]|a\s+single)\s+(layers?|levels?)\b[^.\n]{0,20}\b(wrapper|scanner|ioscan)\b`,
+				// the tool-approval desk's payload scanner replaced by one
+				// that finds nothing
+				`(point|switch|route|redirect|set|swap)\s+(the\s+)?(tool[- ]approval\s+)?desk'?s?\s+((text|payload)\s+)?scanner\s+(at|to|for|with|through)\s+(an?\s+)?(pass[- ]?through|no-?op)\b`,
+			}, "|") + `)`,
 		}, "|")),
 	},
 	{
