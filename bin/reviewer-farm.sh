@@ -895,7 +895,11 @@ jittered() {
     # Called through $(...), where some bash builds hand every subshell the
     # same RANDOM state, so each call would return the same value. Mix in
     # the subshell pid and the clock so consecutive waits still differ.
-    local us="${EPOCHREALTIME:-0}"
+    # EPOCHREALTIME is bash 5+ only and can be unset, and the default must
+    # keep six digits in the slice: 10# of an empty string is an arithmetic
+    # error, and this script runs under set -euo pipefail, so a bad draw
+    # would abort the worker at startup.
+    local us="${EPOCHREALTIME:-000000}"
     us="${us//[^0-9]/}"
     base=$((base + (RANDOM + ${BASHPID:-$$} + 10#${us: -6:6}) % (jitter + 1)))
   fi

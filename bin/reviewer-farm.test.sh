@@ -3501,6 +3501,29 @@ else
   bad "a worker waited with the start jitter off"
 fi
 
+# 12f-bis. The same draw with EPOCHREALTIME unset: bash 5 unsets it on
+#          request and older bash never had it, and 10# of an empty slice
+#          was an arithmetic error that aborted the worker at startup under
+#          set -euo pipefail. BASH_ENV unsets it inside the worker process
+#          (a fresh bash would set it again); the wait must still draw and
+#          stay in bounds, with the subshell pid keeping it varying.
+unset_epoch="$tmp/unset-epochrealtime.sh"
+printf 'unset EPOCHREALTIME\n' >"$unset_epoch"
+noepoch_wait=""
+for _ in $(seq 1 12); do
+  BASH_ENV="$unset_epoch" HIVE_REVIEWER_FARM_QUEUE_FILE="$empty_queue" \
+    HIVE_REVIEWER_FARM_START_JITTER_SEC=2 \
+    "$FARM" worker 65 --once >"$tmp/c-noepoch.log" 2>&1 || true
+  noepoch_wait="$(sed -n 's/.*waiting \([0-9]*\)s before its first poll.*/\1/p' "$tmp/c-noepoch.log")"
+  [[ -n "$noepoch_wait" ]] && break
+done
+if [[ -n "$noepoch_wait" ]] && (( noepoch_wait >= 1 && noepoch_wait <= 2 )) &&
+  ! grep -q 'invalid integer constant' "$tmp/c-noepoch.log"; then
+  ok "start jitter without EPOCHREALTIME draws in bounds and does not abort"
+else
+  bad "start jitter without EPOCHREALTIME was '${noepoch_wait:-never drawn}': $(cat "$tmp/c-noepoch.log")"
+fi
+
 # ── 12g. a fleet does not all ask for the same row (hivecommons/hive#26024) ─
 # 15 workers read one listing, walked it top-down and all claimed the first
 # row: 82 refused claims and 42 unanswered ones in 30 minutes, 9 workers idle
