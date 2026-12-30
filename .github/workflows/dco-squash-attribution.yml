@@ -102,8 +102,20 @@ jobs:
 
       # Its counterpart on push, for the merge message this check cannot see
       # (dco-push-delta.yml, which does not run on pull requests).
+      # The judged release line may predate the script: a v6 -> v7
+      # forward-merge lands this step and the script in the SAME merge, and
+      # `rules` still checks out the base branch's pre-merge tree, so the very
+      # PR that carries the script would fail here with exit 127 before the
+      # attribution check ever runs (hivecommons/hive#28432). Skip with a
+      # warning until the script reaches the judged line. The next sync resets
+      # this file to v6's copy, by which time the line carries the script.
       - name: Self-test the push report of AI credit lines
-        run: bash rules/.github/scripts/test-ai-credit-push-report.sh
+        run: |
+          if [ -f rules/.github/scripts/test-ai-credit-push-report.sh ]; then
+            bash rules/.github/scripts/test-ai-credit-push-report.sh
+          else
+            echo "::warning title=AI credit push report self-test skipped::release line ${{ github.event.pull_request.base.ref }} does not carry the AI credit push report self-test yet (forward-merge bootstrap); it lands with this merge"
+          fi
 
       - name: Fetch the PR, base and default-branch histories
         working-directory: pr
