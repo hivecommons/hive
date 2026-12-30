@@ -61,6 +61,13 @@ github.com/hivecommons/hive/pkg/acmmadvisor
 # turns the ledger trail plus role-credit markers into the ordered stage list
 # (hivecommons/hive#23935).
 github.com/hivecommons/hive/pkg/actortrail
+# adjudication: the adjudicator recommendation route
+# (clanker_adjudication_recommendation.go) and the Flow "Your turn" rows read
+# the recommendation record and the approval fact check from the one package
+# that defines them, so the dashboard's copy cannot drift from the record the
+# claim ledger stores (hivecommons/hive#28737, #28793); a leaf with no hive
+# imports.
+github.com/hivecommons/hive/pkg/adjudication
 github.com/hivecommons/hive/pkg/adminmcp
 github.com/hivecommons/hive/pkg/advisor
 github.com/hivecommons/hive/pkg/advisory
@@ -136,6 +143,12 @@ github.com/hivecommons/hive/pkg/feedbackbundle
 github.com/hivecommons/hive/pkg/filelock
 github.com/hivecommons/hive/pkg/fixqueue
 github.com/hivecommons/hive/pkg/fleetreport
+# forge: the recommendation check reads what the forge says about a change
+# right now (ChangeFacts: head, checks, required checks that never reported,
+# commits, paths) through the shared ChangeFactsReader, so an approval stands
+# only on facts the hive reads itself, never on the adjudicator's word
+# (hivecommons/hive#28819).
+github.com/hivecommons/hive/pkg/forge
 github.com/hivecommons/hive/pkg/forgestate
 github.com/hivecommons/hive/pkg/gfi
 github.com/hivecommons/hive/pkg/github
@@ -188,6 +201,12 @@ github.com/hivecommons/hive/pkg/policies
 # (hivecommons/hive#25216); a leaf importing config and atomicfile.
 github.com/hivecommons/hive/pkg/prnotice
 github.com/hivecommons/hive/pkg/promptsrc
+# prosefilter: the recommendation's fact view routes the adjudicator's
+# message through the one shared outbound dash filter
+# (prosefilter.AIAttributionLines) every other send site uses, so the panel
+# cannot show prose the filter would strip (hivecommons/hive#28737); the
+# root-module shim over crux/prosefilter, a leaf with no pkg/ imports.
+github.com/hivecommons/hive/pkg/prosefilter
 github.com/hivecommons/hive/pkg/rebasemerge
 github.com/hivecommons/hive/pkg/releasenotes
 # repoagents: /api/agents/discovered* handlers list and approve the .hive/agents/ discoverer's entries; the discoverer itself routes through Dependencies.RepoAgents (hivecommons/hive#18491).
