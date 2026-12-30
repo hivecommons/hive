@@ -439,6 +439,12 @@ type StageTrackerItem struct {
 	// as the ownership pass does (stageReasonFor). Not serialized: it is a
 	// property of this build's read, not of the row.
 	reasonOnOtherHead bool
+	// trainsDisabled records that auto_merge.merge_train.enabled is false on
+	// this build's configuration: no row then says it waits for a merge train
+	// slot, because nothing runs the trains that wait names
+	// (hivecommons/hive#28600). Not serialized: it is this build's
+	// configuration, not the row's.
+	trainsDisabled bool
 	// ReasonHead is the commit the stage pass read Reason on
 	// (Record.ActivityHead), "" when unrecorded. Unlike reasonOnOtherHead
 	// it survives the payload's JSON round-trip, so the rework lanes that

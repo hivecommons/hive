@@ -37,7 +37,7 @@ const (
 	// shared "node" group, so anything group-readable here would hand every agent
 	// the full-privilege installation token and defeat the per-agent scoped-token
 	// scheme entirely (audit H3, CWE-522/732). Per-agent scoped caches are a
-	// SEPARATE path and use agentTokenCachePerms — do not conflate the two.
+	// SEPARATE path and use crux.AgentTokenCacheCreatePerms — do not conflate the two.
 	tokenCachePerms = 0o600
 
 	// tokenMintTimeout hard-bounds every live App-JWT → installation-token
@@ -72,9 +72,6 @@ const (
 	// place and ONLY the owning agent's private group can read it — no chown
 	// at runtime, which an unprivileged process cannot perform.
 	defaultAgentTokenCacheDir = crux.DefaultAgentTokenCacheDir
-	// Applied only when the file was NOT pre-created (degraded path): keep it
-	// owner-only rather than leaking a token to the shared "node" group.
-	agentTokenCachePerms = 0o600
 	// Directory must be traversable by every agent UID so each can open its
 	// own 0640 file; the files themselves carry the per-agent restriction.
 	agentTokenCacheDirPerms = 0o755
@@ -757,36 +754,15 @@ func (a *AppAuth) WriteAgentToken(ctx context.Context, agentName string, tier ag
 	a.publishBotLogin()
 
 	cachePath := AgentTokenCachePath(agentName)
-	// pre_created means entrypoint.sh made this file for the agent, not just
-	// that a file is there: one this process created on an earlier write is
-	// still dev:node 0600 and the agent still cannot read it.
-	existed, preCreated := false, false
-	if info, statErr := os.Stat(cachePath); statErr == nil {
-		existed = true
-		preCreated = crux.AgentTokenCachePreCreated(info)
-	}
-
-	// O_TRUNC (not O_APPEND) so a shorter token fully replaces a longer one.
-	// The perm argument only applies if the file does not already exist; when
-	// entrypoint pre-created it, the existing 0640 dev:hive-<agent> mode wins.
-	f, err := os.OpenFile(cachePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, agentTokenCachePerms)
+	// In place, through the one writer crux/hivecap's sidecar deliverer shares
+	// (hivecommons/hive#28606). pre_created means entrypoint.sh made this file
+	// for the agent, not just that a file is there: one this process created on
+	// an earlier write is still dev:node 0600 and the agent still cannot read
+	// it. Shared-UID mode has no private agent group, so it stays owner-only
+	// even if a previous deployment pre-created a group-readable cache.
+	existed, preCreated, err := crux.WriteAgentTokenCache(cachePath, fileToken, agentUID == 0 && tier == agentmode.TokenTierSharedUIDRead)
 	if err != nil {
-		return fmt.Errorf("opening agent token cache %s: %w", cachePath, err)
-	}
-	// Shared-UID mode has no private agent group; keep this owner-only even
-	// if a previous deployment pre-created a group-readable cache.
-	if agentUID == 0 && tier == agentmode.TokenTierSharedUIDRead {
-		if err := f.Chmod(agentTokenCachePerms); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("securing shared-UID token cache %s: %w", cachePath, err)
-		}
-	}
-	if _, err := f.WriteString(fileToken); err != nil {
-		_ = f.Close() // best-effort cleanup; the write error is what's returned
-		return fmt.Errorf("writing agent token cache %s: %w", cachePath, err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("closing agent token cache %s: %w", cachePath, err)
+		return err
 	}
 
 	if !preCreated && agentUID > 0 {

@@ -17,7 +17,8 @@ import "path/filepath"
 var agentStateDir = "/tmp"
 
 // ModeFilePath is the per-agent enforcement-mode file crux/proxy reads on the
-// request path. Mirrors bin/gh-wrapper.sh, which hardcodes /tmp/.hive-mode-<agent>.
+// request path. Mirrored by bin/gh-wrapper.sh and bin/git-credential-hive.sh,
+// which hardcode /tmp/.hive-mode-<agent> and carry a "mirrors" comment there.
 func ModeFilePath(name string) string {
 	return filepath.Join(agentStateDir, ".hive-mode-"+name)
 }

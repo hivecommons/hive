@@ -42,15 +42,24 @@ import (
 // The method count is measured on the tree after merging v6 (which carried
 // #28612's bump) into this branch: both bumps land together here.
 //
-// baselineServerMethods was bumped 3,252 → 3,260 and baselineRootGoFiles
+// baselineServerMethods was bumped 3,252 → 3,255 for the Flow panel (#28692):
+// flowControl, which reads the merged ledger, the flow history and the audit
+// log beside stageTrackerFlow; its settings route handleFlowBalanceSettingsPut;
+// and flowLastCadenceChange, which reads the same audit log through Server
+// state to date the cool-down across a restart. The rules themselves are in
+// pkg/autobalance.
+//
+// baselineServerMethods was bumped 3,255 → 3,263 and baselineRootGoFiles
 // 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
 // adjudicator recommendation route and its helpers read Server state (lane
 // config, claim ledger, stage tracker, forge) like the neighbouring
 // clanker_adjudication_*.go handlers, following that pattern rather than a
-// subpackage move.
+// subpackage move. The method count is measured on the tree after merging v6
+// (which carried #28692's Flow panel bump) into this branch: both bumps land
+// together here.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3260
+	baselineServerMethods = 3263
 	baselineRootGoFiles   = 1039
 )
 
