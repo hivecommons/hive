@@ -55,7 +55,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: fleet-schedule-watch-${{ github.event_name == 'pull_request' && github.pull_request.number || 'watch' }}
+  group: fleet-schedule-watch-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'watch' }}
   cancel-in-progress: false
 
 jobs:
