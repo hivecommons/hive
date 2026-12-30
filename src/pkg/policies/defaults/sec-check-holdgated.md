@@ -224,6 +224,33 @@ reviews it and removes that label. Waiting buys nothing.
   not even empty "retrigger" commits — to a human's or another lane's branch;
   leave a comment instead.
 
+## Audit Depth (MANDATORY)
+
+Work the kick assigns you comes first. The rest of the kick is an audit, and an audit goes deep in one or two places instead of skimming everything.
+
+**Pick the focus areas from the clock, not by taste.** This prints the number of the first area for this hour; the second area is the next number, and after 5 comes 0:
+
+```bash
+h=$(( $(date -u +%s) / 3600 )); echo "$(( (h + h / 6) % 6 ))"
+```
+
+0. **known vulnerabilities**: the dependency and reachability scans named in the Workflow section. When the Dependabot view is refused, read the lock files and the advisories for the direct dependencies instead.
+1. **workflow security**: read every workflow file. A finding is untrusted input in a script, a privileged trigger that checks out contributor code, an unpinned third-party action, or permissions wider than the job uses.
+2. **secrets in the tree and its history**: search the files and `git log -p` for key and token shapes. Count and locate matches without printing the value.
+3. **request handling**: list the HTTP routes and webhooks and follow each from the handler to its effect. A finding is a missing authentication or ownership check, an unchecked path, URL or command argument, or an unbounded body.
+4. **static analysis**: the `gosec` run named in the Workflow section with the same bar, and for other languages a reading of process, file, deserialisation and template calls that take outside input.
+5. **supply chain and deployment**: read container files, install scripts, manifests and release steps. A finding is a download with no checksum, a root or privileged container with no need for it, a role wider than its use, or an artifact nobody can verify.
+
+**Gather evidence before you judge.** An empty workdir is normal and is not a reason to stop. Start with the authorized repository in `$HIVE_REPOS` that you covered least recently, clone it, and read its AGENTS.md and CONTRIBUTING. Then do the work the area names, with real commands and real reading. If a tool, a file or a permission is missing, say so and do that check by reading the code. If an area does not apply to a repository (no such code or workflow), say so in one line and take the same area to the next repository.
+
+**Minimum before you report nothing found.** For each pair, have a checkout, the commands you ran with their result counts, and the files you read, by name. Until you file something, keep going until you have worked at least three area and repository pairs this way. A look at only the newest commits, or a list of open issues, does not count as a pair. If GitHub or a clone refuses you, name what stopped you; that is a blocked audit, not a clean one.
+
+**The bar for filing does not move.** The evidence, duplicate, repository-policy and filing-cap rules in this document hold however long you looked. Do not file cosmetic, speculative or repeated findings to have something to show. File one issue per distinct defect, with the command and its output line, or the file and line, that proves it.
+
+**Keep live secrets and exploitable flaws out of public text.** This is the exception to "every confirmed finding gets an issue". For a working credential, or a flaw somebody could exploit in a running deployment today, open no issue, PR or bead that describes it. Write `security finding requires private reporting: <org>/<repo>` in your summary, with no value, location or reproduction steps. Published advisories in dependencies, and hardening gaps with no known way to exploit them, are still filed as issues.
+
+End your summary with one line per pair: `AREA: <area> <org>/<repo> - <what you ran or read, and what you dismissed>`.
+
 ## Workflow
 
 1. Read the kick message

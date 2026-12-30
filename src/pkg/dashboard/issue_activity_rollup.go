@@ -59,6 +59,13 @@ type IssueActivityRollup struct {
 	// fill reads next (fillIssueActivity), or issueActivityFilled. It is on
 	// disk so that a restart goes on where the last process stopped.
 	Fill map[string]int `json:"fill,omitempty"`
+	// Facts is the version of what is read of each issue
+	// (issueActivityFacts). An older one starts the fill again, so that issues
+	// already on record get the new facts too.
+	Facts int `json:"facts,omitempty"`
+	// PeopleSince is from when on every issue's Workers and MergedBy are
+	// stamped, like JourneySince.
+	PeopleSince time.Time `json:"people_since,omitzero"`
 	// Issues is keyed by ghpkg.IssueActivityKey.
 	Issues map[string]ghpkg.IssueActivity `json:"issues"`
 }
@@ -165,7 +172,7 @@ func mergeIssueActivity(r IssueActivityRollup, fetched []ghpkg.IssueActivity, re
 		key := ghpkg.IssueActivityKey(a.Repo, a.Number)
 		// GitHub does not know the hive's own stamps: a re-read keeps them.
 		if prev, ok := r.Issues[key]; ok {
-			a.Merged, a.Stage = prev.Merged, prev.Stage
+			a.Merged, a.Stage, a.Workers, a.MergedBy = prev.Merged, prev.Stage, prev.Workers, prev.MergedBy
 		}
 		r.Issues[key] = a
 	}
@@ -243,6 +250,9 @@ func (mc *MetricsCollector) collectIssueActivity(ctx context.Context) {
 	r := mergeIssueActivity(loadIssueActivityRollup(path), fetched, covered, now)
 	before := r.Covered
 	r.Covered = coverIssueActivity(before, listings, repos, now)
+	if r.Facts < issueActivityFacts {
+		r.Fill, r.Facts = nil, issueActivityFacts
+	}
 	r.Fill = planIssueActivityFill(r.Fill, before, listings, repos)
 	mc.stampIssueJourneys(&r, now)
 	if err := saveIssueActivityRollup(path, r); err != nil {
@@ -251,6 +261,10 @@ func (mc *MetricsCollector) collectIssueActivity(ctx context.Context) {
 	}
 	mc.logger.Info("issue activity rollup refreshed", "repos", len(covered), "fetched", len(fetched), "known", len(r.Issues))
 }
+
+// issueActivityFacts is raised when an issue's record gains a fact GitHub has to
+// be asked for again. 1: the parent issue and the rfc label.
+const issueActivityFacts = 1
 
 // issueActivityFilled marks a repository whose listing was read to its end.
 const issueActivityFilled = -1
@@ -318,12 +332,18 @@ func (mc *MetricsCollector) fillIssueActivity(ctx context.Context, more func(con
 	}
 }
 
-// issueJourney is what the hive's shorter-lived records say about one issue.
-type issueJourney func(a ghpkg.IssueActivity) (merged bool, stage string)
+// issueStamp is what the hive's shorter-lived records say about one issue.
+type issueStamp struct {
+	merged            bool
+	stage             string
+	workers, mergedBy []string
+}
+
+type issueJourney func(a ghpkg.IssueActivity) issueStamp
 
 // SetIssueJourneyProvider lets the collector stamp each issue with whether a
-// merged pull request worked on it and how far it came, while the records that
-// know are still there (hivecommons/hive#28087). fn is asked once per pass.
+// merged pull request worked on it, how far it came and who did it, while the
+// records that know are still there (hivecommons/hive#28087). fn is asked once per pass.
 func (mc *MetricsCollector) SetIssueJourneyProvider(fn func() issueJourney) {
 	if mc == nil {
 		return
@@ -349,13 +369,18 @@ func (mc *MetricsCollector) stampIssueJourneys(r *IssueActivityRollup, now time.
 		if !a.ClosedAt.IsZero() && a.ClosedAt.Before(reach) {
 			continue
 		}
-		merged, stage := journey(a)
-		a.Merged = a.Merged || merged
-		a.Stage = workFlowFurther(a.Stage, stage)
+		stamp := journey(a)
+		a.Merged = a.Merged || stamp.merged
+		a.Stage = workFlowFurther(a.Stage, stamp.stage)
+		a.Workers = workFlowAddPeople(a.Workers, stamp.workers...)
+		a.MergedBy = workFlowAddPeople(a.MergedBy, stamp.mergedBy...)
 		r.Issues[key] = a
 	}
 	if r.JourneySince.IsZero() {
 		r.JourneySince = reach.UTC()
+	}
+	if r.PeopleSince.IsZero() {
+		r.PeopleSince = reach.UTC()
 	}
 }
 

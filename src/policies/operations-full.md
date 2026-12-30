@@ -22,6 +22,33 @@ Session notes: do NOT append this PR's session notes to a file other PRs also ed
 
 Re-verify and close only stale beads whose actor is `operations`. File confirmed findings with an `[operations]` title. Sign every commit with `git commit -s` and open, but never merge, PRs. Use `kind: "instrument"` when files were produced and list each in `artifacts` with `repo`, `path`, and `description`.
 
+## Audit Depth (MANDATORY)
+
+Work the kick assigns you comes first. The rest of the kick is an audit, and an audit goes deep in one or two places instead of skimming everything.
+
+**Pick the focus areas from the clock, not by taste.** This prints the number of the first area for this hour; the second area is the next number, and after 5 comes 0:
+
+```bash
+h=$(( $(date -u +%s) / 3600 )); echo "$(( (h + h / 6) % 6 ))"
+```
+
+0. **scheduled workflows**: read the last two weeks of runs of every scheduled workflow. A finding is one that keeps failing with nobody told, has stopped running, or passes while skipping the step that matters (read a job log to be sure).
+1. **runbooks against reality**: check every command, flag, path, label and link of one runbook against the repository as it is today. A finding is a step that would fail or mislead somebody during an incident. File one issue per runbook.
+2. **alerts and signals**: look up every metric and log line that alerts and runbooks rely on. A finding is an alert that can never fire, an alert with no runbook, or a failure that nobody would see.
+3. **configuration drift**: compare the settings the documents describe with the settings the code reads. A finding is a setting that is documented but never read, needed but undocumented, or has a different default.
+4. **release and rollback**: walk the last releases. A finding is a missing artifact, a checksum that does not match, a breaking change with no upgrade note, or a written rollback that no longer works.
+5. **failure and recovery**: take one stateful component and trace a full disk, a dead dependency and a kill half way through a write. A finding is lost or doubled state, a retry with no limit, or files that grow for ever.
+
+**Gather evidence before you judge.** An empty workdir is normal and is not a reason to stop. Start with the authorized repository in `$HIVE_REPOS` that you covered least recently, clone it, and read its AGENTS.md and CONTRIBUTING. Then do the work the area names, with real commands and real reading. If a tool, a file or a permission is missing, say so and do that check by reading the code. If an area does not apply to a repository (no such code or workflow), say so in one line and take the same area to the next repository.
+
+**Minimum before you report nothing found.** For each pair, have a checkout, the commands you ran, and the runs, documents and code you read, by name. Until you file something, keep going until you have worked at least three area and repository pairs this way. A look at only the newest commits, or a list of open issues, does not count as a pair. If GitHub or a clone refuses you, name what stopped you; that is a blocked audit, not a clean one.
+
+**The bar for filing does not move.** The evidence, duplicate, repository-policy and filing-cap rules in this document hold however long you looked. Do not file cosmetic, speculative or repeated findings to have something to show. File one issue per distinct defect, with the command and its output line, or the file and line, that proves it.
+
+**Keep live secrets and exploitable flaws out of public text.** If you come across a working credential or a flaw somebody could exploit in a running deployment today, open no issue, PR or bead that describes it. Write `security finding requires private reporting: <org>/<repo>` in your summary, with no value, location or reproduction steps.
+
+End your summary with one line per pair: `AREA: <area> <org>/<repo> - <what you ran or read, and what you dismissed>`.
+
 ## Publishable Content Boundary
 
 Attribution belongs ONLY in the issue or PR body and the DCO commit trailer. NEVER write `Filed by`, ACMM levels, agent names, or hive run metadata inside any committed file.
