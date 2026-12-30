@@ -6,6 +6,60 @@ import (
 	"testing"
 )
 
+// jsConstBlock extracts a `const NAME = […];` (or {…}) declaration from
+// index.html even when the value spans lines, by bracket-matching from the
+// `=` the way jsFunc matches braces. jsConstLine cannot read these: it cuts
+// at the first newline, which turned AGENT_ACTIVITY_COLUMNS into the
+// unterminated `const AGENT_ACTIVITY_COLUMNS = [` and made the node harness
+// below a SyntaxError wherever node is on PATH (review of #28865).
+func jsConstBlock(t *testing.T, html, name string) string {
+	t.Helper()
+	decl := "const " + name + " ="
+	start := strings.Index(html, decl)
+	if start < 0 {
+		t.Fatalf("index.html does not declare const %s", name)
+	}
+	i := start + len(decl)
+	for i < len(html) && strings.IndexByte(" \t\r\n", html[i]) >= 0 {
+		i++
+	}
+	if i >= len(html) {
+		t.Fatalf("const %s has no value", name)
+	}
+	var opener, closer byte
+	switch html[i] {
+	case '[':
+		opener, closer = '[', ']'
+	case '{':
+		opener, closer = '{', '}'
+	default:
+		t.Fatalf("const %s does not open a bracketed value", name)
+	}
+	depth := 0
+	end := -1
+	for ; i < len(html); i++ {
+		switch html[i] {
+		case opener:
+			depth++
+		case closer:
+			depth--
+			if depth == 0 {
+				end = i + 1
+			}
+		}
+		if end >= 0 {
+			break
+		}
+	}
+	if end < 0 {
+		t.Fatalf("unbalanced brackets extracting const %s", name)
+	}
+	if end < len(html) && html[end] == ';' {
+		end++
+	}
+	return html[start:end]
+}
+
 // TestAgentActivityColumnSort runs the Activity card's column sort (#28861):
 // real-time order for "Since last action", soonest end for "Reserved", "—"
 // rows last in both directions, ties in the left menu's order, the heading's
@@ -17,7 +71,7 @@ func TestAgentActivityColumnSort(t *testing.T) {
 	}
 	html := indexHTML(t)
 	script := strings.Join([]string{
-		jsConstLine(t, html, "AGENT_ACTIVITY_COLUMNS"),
+		jsConstBlock(t, html, "AGENT_ACTIVITY_COLUMNS"),
 		"let _agentActivitySort = null; let rendered = 0; function renderAgentActivity() { rendered++; }",
 		"const agentStateText = (a) => a.stateWord || 'idle';",
 		"const agentNowHtml = (a) => '<b>' + (a.nowText || 'Idle') + '</b>';",
