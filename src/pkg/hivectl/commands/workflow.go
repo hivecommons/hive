@@ -56,14 +56,16 @@ func workflowListCommand(env *commandEnv) *cobra.Command {
 }
 
 // workflowListRows reads GET /api/workflows into table rows: one per
-// catalogue entry, hive-default included.
-func workflowListRows(result any) []map[string]any {
+// catalogue entry, hive-default included. The slice is []any of
+// map[string]any rows — the shape printer.printTable lays out as a table;
+// a []map[string]any would fall through to its indented-JSON branch.
+func workflowListRows(result any) []any {
 	resp, _ := result.(map[string]any)
 	if resp == nil {
 		return nil
 	}
 	entries, _ := resp["workflows"].([]any)
-	rows := make([]map[string]any, 0, len(entries))
+	rows := make([]any, 0, len(entries))
 	for _, e := range entries {
 		entry, _ := e.(map[string]any)
 		if entry == nil {
@@ -155,7 +157,8 @@ func workflowCopyCommand(env *commandEnv) *cobra.Command {
 			// The same copy the dashboard's Duplicate makes: new name,
 			// provenance local, the next free version, the origin named in
 			// the description. meta.source is kept as the original's — it
-			// decides whether a copy of hive-default keeps behaving as it.
+			// records where the model came from, and stays read-only for
+			// the same reason Provenance does.
 			m.Metadata.Name = target
 			m.Spec.Meta.Version = ""
 			m.Spec.Meta.Provenance = workflowmodel.ProvenanceLocal
@@ -169,7 +172,8 @@ func workflowCopyCommand(env *commandEnv) *cobra.Command {
 				return err
 			}
 			if env.options.output == "table" {
-				entry, _ := saved.(map[string]any)["entry"].(map[string]any)
+				resp, _ := saved.(map[string]any)
+				entry, _ := resp["entry"].(map[string]any)
 				if entry != nil {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Saved %s@%s\n", compactValue(entry["name"]), compactValue(entry["version"]))
 					return nil

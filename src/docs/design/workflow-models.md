@@ -699,7 +699,7 @@ three places, all for a repository bound to a non-default model only:
   (`hivecommons/hive#28667`) the pill offers the verbs too and the handler records the
   reply where the item sits (`applyOperatorPRModelReply`): the mapped label is applied and one
   answer comment posted, no park label lifted — the same thing the comment path does for a
-  `/hive <verb>` on a PR.
+  `/hive <verb>` on a PR. A closed pull request is refused with 409 before any write.
 
 ### Known gaps (phase 4 follow-up)
 

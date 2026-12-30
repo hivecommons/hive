@@ -43,10 +43,9 @@ func TestWorkflowsEditorWiring(t *testing.T) {
 	}
 }
 
-// The editor's Source field is read-only (hivecommons/hive#28667): on a copy
-// of hive-default that one field decides whether the copy keeps behaving as
-// hive-default, so an owner cannot flip it from the canvas. It renders like
-// Provenance — a value the model carries, not one a person picks.
+// The editor's Source field is read-only (hivecommons/hive#28667): it records
+// where the model came from, so an owner cannot change it from the canvas. It
+// renders like Provenance — a value the model carries, not one a person picks.
 func TestWorkflowsEditorSourceFieldReadOnly(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{

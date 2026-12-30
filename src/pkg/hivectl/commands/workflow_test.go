@@ -63,19 +63,10 @@ func workflowTestServer(t *testing.T, saved *map[string]any) *httptest.Server {
 	}))
 }
 
-func runWorkflowCommand(t *testing.T, serverURL string, args ...string) (string, error) {
-	t.Helper()
-	var outBuf, errBuf strings.Builder
-	root := NewRootCommand(strings.NewReader(""), &outBuf, &errBuf)
-	root.SetArgs(append([]string{"--server", serverURL}, args...))
-	err := root.Execute()
-	return outBuf.String(), err
-}
-
 func TestWorkflowList(t *testing.T) {
 	server := workflowTestServer(t, nil)
 	defer server.Close()
-	out, err := runWorkflowCommand(t, server.URL, "workflow", "list")
+	out, _, err := execute(t, server, "", "workflow", "list")
 	if err != nil {
 		t.Fatalf("workflow list: %v", err)
 	}
@@ -84,12 +75,22 @@ func TestWorkflowList(t *testing.T) {
 			t.Errorf("list output missing %q:\n%s", want, out)
 		}
 	}
+	// The default output mode is a table: rows of cells, not the indented
+	// JSON blob printTable falls back to for a slice it cannot lay out.
+	if strings.Contains(out, "{") || strings.Contains(out, "\"") {
+		t.Errorf("list must render a catalogue table, got JSON:\n%s", out)
+	}
+	for _, header := range []string{"name", "provenance", "compiled"} {
+		if !strings.Contains(out, header) {
+			t.Errorf("list table missing column %q:\n%s", header, out)
+		}
+	}
 }
 
 func TestWorkflowGet(t *testing.T) {
 	server := workflowTestServer(t, nil)
 	defer server.Close()
-	out, err := runWorkflowCommand(t, server.URL, "workflow", "get", "hive-default", "1")
+	out, _, err := execute(t, server, "", "workflow", "get", "hive-default", "1")
 	if err != nil {
 		t.Fatalf("workflow get: %v", err)
 	}
@@ -102,13 +103,13 @@ func TestWorkflowGet(t *testing.T) {
 
 // A copy is the dashboard's Duplicate from the terminal (hivecommons/hive#28667):
 // a new name, provenance local, the next free version, the origin named in
-// the description — and meta.source kept exactly as the original's, the one
-// field that decides whether a copy of hive-default keeps behaving as it.
+// the description — and meta.source kept exactly as the original's: it
+// records where the model came from, a value the model carries.
 func TestWorkflowCopy(t *testing.T) {
 	var saved map[string]any
 	server := workflowTestServer(t, &saved)
 	defer server.Close()
-	out, err := runWorkflowCommand(t, server.URL, "workflow", "copy", "hive-default", "1", "my-lifecycle")
+	out, _, err := execute(t, server, "", "workflow", "copy", "hive-default", "1", "my-lifecycle")
 	if err != nil {
 		t.Fatalf("workflow copy: %v", err)
 	}
@@ -139,7 +140,7 @@ func TestWorkflowCopy(t *testing.T) {
 func TestWorkflowCopyRefusesBadName(t *testing.T) {
 	server := workflowTestServer(t, nil)
 	defer server.Close()
-	_, err := runWorkflowCommand(t, server.URL, "workflow", "copy", "hive-default", "1", "My Lifecycle")
+	_, _, err := execute(t, server, "", "workflow", "copy", "hive-default", "1", "My Lifecycle")
 	if err == nil {
 		t.Fatal("copy should refuse a name the store would refuse")
 	}
@@ -151,10 +152,11 @@ func TestWorkflowCopyRefusesBadName(t *testing.T) {
 
 func TestWorkflowDelete(t *testing.T) {
 	server := workflowTestServer(t, nil)
-	if _, err := runWorkflowCommand(t, server.URL, "workflow", "delete", "cncf-techdocs", "1"); err == nil {
+	defer server.Close()
+	if _, _, err := execute(t, server, "", "workflow", "delete", "cncf-techdocs", "1"); err == nil {
 		t.Fatal("delete must refuse without --yes")
 	}
-	out, err := runWorkflowCommand(t, server.URL, "workflow", "delete", "cncf-techdocs", "1", "--yes")
+	out, _, err := execute(t, server, "", "workflow", "delete", "cncf-techdocs", "1", "--yes")
 	if err != nil {
 		t.Fatalf("workflow delete --yes: %v", err)
 	}
