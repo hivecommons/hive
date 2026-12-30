@@ -144,8 +144,5 @@ func (s *Server) clankerRosterBoth(now time.Time) (agents, taskAgents []Frontend
 		return nil, nil
 	}
 	agents, taskAgents = s.contributeHub.ClankerAgentsAndTasks(now)
-	if len(agents) != 0 {
-		agents = reconcileClankerRosterWithLedger(agents, s.clankerLaneClaims().liveClaims())
-	}
-	return agents, taskAgents
+	return s.clankerReconciledRows(agents, now), taskAgents
 }
