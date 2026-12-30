@@ -2,6 +2,8 @@ package dashboard
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -43,13 +45,27 @@ func TestStageTrackerSoakWithoutClock28611(t *testing.T) {
 		src.Write(b)
 		src.WriteString("\n")
 	}
-	runNodeScript(t, src.String()+`
+	// The three tracker files together outrun the kernel's per-argument limit
+	// for `node -e` (128 KiB, MAX_ARG_STRLEN: fork/exec fails with "argument
+	// list too long"), so the script goes through a file, like the package's
+	// other big node scripts (acmm_merge_queue_test.go).
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH — the soak-word behaviour was NOT executed by this run")
+	}
+	path := filepath.Join(t.TempDir(), "soak-words.js")
+	if err := os.WriteFile(path, []byte(src.String()+`
 const assert = require('assert');
 const merge = { stage: 'Merge queue', fact: '' };
 assert.strictEqual(stageTrackerSimpleWords(merge, { stage: 95, merge_gate: { state: 'soaking' } }, 0), 'Soaking', 'no clock: still soaking');
 assert.strictEqual(stageTrackerSimpleWords(merge, { stage: 95, merge_gate: { state: 'soaking', soak_remaining_seconds: 600 } }, 0), 'Soaking · 10m left');
 assert.strictEqual(stageTrackerSimpleWords(merge, { stage: 95, merge_gate: { state: 'soaking', soak_over: true } }, 2), 'Merge queue · 2nd', 'a soak that is over leaves the row its place');
-`)
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(node, path).CombinedOutput(); err != nil {
+		t.Fatalf("soak-word behaviour check failed:\n%s", strings.TrimSpace(string(out)))
+	}
 }
 
 // hivecommons/hive#28611 part 3: the "Why you" line is the warning yellow
