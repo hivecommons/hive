@@ -1,1 +1,0 @@
-- fix(deps): override pi minimatch to >=11.0.25 and add Dependabot entry (#28408)

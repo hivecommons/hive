@@ -103,6 +103,9 @@ updates:
   # pi's lockfile ships in both images (npm ci in src/Dockerfile and
   # src/Dockerfile.contributor); package.json carries a minimatch override
   # until @earendil-works/pi-coding-agent ships minimatch >= 11.0.25 itself.
+  # A pi bump here also needs PI_VERSION in src/Dockerfile and
+  # PI_CODING_AGENT_VERSION in src/Dockerfile.contributor; the image build's
+  # drift check fails until they match.
   - package-ecosystem: "npm"
     directory: "/src/deploy/pi"
     schedule:
