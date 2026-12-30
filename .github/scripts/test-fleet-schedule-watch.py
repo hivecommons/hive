@@ -151,6 +151,28 @@ class DecideTest(unittest.TestCase):
         issue = {"number": 42, "body": "old state"}
         self.assertEqual(watcher.decide(WATCH, runs, [], issue), [])
 
+    def test_timed_out_run_opens_the_tracking_issue(self):
+        # A scan that times out week after week is exactly the silent case
+        # this watch exists for (#28561): it is reported like any other
+        # failure, never left to idle.
+        runs = [make_run(53000000003, 59, "timed_out", "2027-01-18T06:58:00Z")]
+        runs += RUNS
+        actions = watcher.decide(WATCH, runs, [], None)
+        self.assertEqual([a[0] for a in actions], ["create"])
+        self.assertIn("commented-run=53000000003", actions[0][2])
+
+    def test_timed_out_run_comments_on_and_edits_the_open_issue(self):
+        runs = [make_run(53000000003, 59, "timed_out", "2027-01-18T06:58:00Z")]
+        runs += RUNS
+        issue = {"number": 42, "body": "old state"}
+        actions = watcher.decide(WATCH, runs, [], issue)
+        self.assertEqual([a[0] for a in actions], ["comment", "edit"])
+        # An unchanged timed-out run, like an unchanged failure, stays quiet.
+        body = watcher.render_report(WATCH, runs, [], 53000000003)
+        self.assertEqual(
+            watcher.decide(WATCH, runs, [], {"number": 42, "body": body}), []
+        )
+
     def test_no_runs_does_nothing_even_with_an_open_issue(self):
         self.assertEqual(watcher.decide(WATCH, [], [], {"number": 42}), [])
 

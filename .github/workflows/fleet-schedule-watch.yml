@@ -9,8 +9,8 @@ name: Fleet scheduled-run watch
 # Mondays in a row before anyone noticed.
 #
 # .github/scripts/fleet-schedule-watch.py does the work, daily:
-#   - a latest scheduled run that concluded "failure" opens ONE tracking
-#     issue per watched (repository, workflow), labelled
+#   - a latest scheduled run that concluded "failure" or "timed_out" opens
+#     ONE tracking issue per watched (repository, workflow), labelled
 #     fleet-schedule-watch, created on the first failure and edited in place
 #     afterwards; a COMMENT is added only when the failing run id changes, so
 #     an unchanged failure notifies once, not once per day;

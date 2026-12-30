@@ -11,11 +11,11 @@ so it failed four Mondays in a row before anyone noticed. This watch PULLS the
 status of the watched scheduled workflows and keeps ONE tracking issue per
 watched (repository, workflow) in THIS repository, where issues are accepted:
 
-  - the latest scheduled run concluded "failure" -> the tracking issue is
-    created on the first failure and edited in place afterwards. A COMMENT is
-    added only when the failing run id changes (one notification per new
-    failing run, not one per daily watch run); the body always carries the
-    full state.
+  - the latest scheduled run concluded "failure" or "timed_out" -> the
+    tracking issue is created on the first failure and edited in place
+    afterwards. A COMMENT is added only when the failing run id changes (one
+    notification per new failing run, not one per daily watch run); the body
+    always carries the full state.
   - the latest scheduled run concluded "success" -> an open tracking issue
     gets one closing comment and is closed; none is opened.
   - anything else (a run still in flight, cancelled, startup_failure) is not
@@ -56,6 +56,11 @@ LABEL_DESCRIPTION = (
 # Scheduled runs listed in the report body. Enough for a weekly workflow to
 # show a quarter of history; the decision only ever reads the newest one.
 REPORT_RUNS = 10
+
+# Run conclusions the watch reports as a failure. "timed_out" counts as one:
+# a scan that times out week after week is exactly the silent case this watch
+# exists for (#28561), so it must open and hold the tracking issue too.
+FAILING_CONCLUSIONS = ("failure", "timed_out")
 
 # Where the issue is filed: this repository, so the watch works from any
 # checkout and never depends on the watched repository accepting issues.
@@ -137,7 +142,7 @@ def fetch_failed_jobs(watch, run_id):
     return [
         {"name": job["name"], "url": job["html_url"]}
         for job in jobs
-        if job.get("conclusion") == "failure"
+        if job.get("conclusion") in FAILING_CONCLUSIONS
     ]
 
 
@@ -212,7 +217,7 @@ def decide(watch, runs, failed_jobs, issue):
     if not runs:
         return []
     latest = runs[0]
-    if latest.get("conclusion") != "failure":
+    if latest.get("conclusion") not in FAILING_CONCLUSIONS:
         if latest.get("conclusion") == "success" and issue:
             return [
                 (
@@ -316,7 +321,7 @@ def main():
         state = latest.get("conclusion") or latest.get("status")
         failed_jobs = (
             fetch_failed_jobs(watch, latest["id"])
-            if latest.get("conclusion") == "failure"
+            if latest.get("conclusion") in FAILING_CONCLUSIONS
             else []
         )
         actions = decide(watch, runs, failed_jobs, find_open_issue(watch))
