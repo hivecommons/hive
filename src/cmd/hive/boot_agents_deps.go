@@ -8,7 +8,6 @@ import (
 	"github.com/hivecommons/hive/crux/api/callback"
 
 	"github.com/hivecommons/hive/crux"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/rossoctl"
 	cruxruntime "github.com/hivecommons/hive/crux/runtime"
 
@@ -58,7 +57,7 @@ type bootAgentsDeps struct {
 	// newRuntime is newHostedRuntime: the runtime selected by CRUX_MODE.
 	// Fakes keep the real in-process runtime (construction is pure) and
 	// substitute only when asserting the unavailable-mode exit.
-	newRuntime func(cfg cruxconfig.RuntimeConfig, opts ...cruxruntime.Option) (hostedRuntime, error)
+	newRuntime func(cfg config.RuntimeConfig, opts ...cruxruntime.Option) (hostedRuntime, error)
 	// registerRossoctl is registerRossoctl; called only when rossoctl.enabled.
 	registerRossoctl func(rossoctl.Endpoints)
 	// startHiveCallback serves the hive capabilities to a sidecar runtime

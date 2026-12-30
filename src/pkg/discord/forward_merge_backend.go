@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/hive/pkg/discord/rest"
 	"github.com/hivecommons/hive/pkg/prosefilter"
 )
 
@@ -30,7 +31,7 @@ func (b *discordBackend) sendTo(channelID, content string) error {
 		return err
 	}
 
-	req.Header.Set("Authorization", "Bot "+b.token)
+	rest.Authorize(req.Header, b.token)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := b.client.Do(req)

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
@@ -65,7 +64,7 @@ func forgeForRepo(cfg *config.Config, repo string, ghClient *github.Client, logg
 	var (
 		kind    forge.Kind
 		baseURL string
-		gov     cruxconfig.TokenSource
+		gov     config.TokenSource
 	)
 	switch k := cfg.ForgeKindForRepo(repo); k {
 	case config.ForgeGitHub:
@@ -179,7 +178,7 @@ var newForgeMerger = func(kind forge.Kind, token string, opts forge.Options) (fo
 // client could never succeed and must not be attempted.
 func forgeMergerForRepo(cfg *config.Config, repo string) (forge.Merger, error) {
 	var kind forge.Kind
-	var gov cruxconfig.TokenSource
+	var gov config.TokenSource
 	switch cfg.ForgeKindForRepo(repo) {
 	case config.ForgeGitLab:
 		kind, gov = forge.KindGitLab, cfg.GitLab.Credentials().Governor()

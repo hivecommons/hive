@@ -303,6 +303,14 @@ env_lists:
   # (published so the `edge` channel could be re-based on it, #7721 Phase 1);
   # since its cut it is a release line and covered without an extra.
   docker.yml LONG_LIVED: [mk, dd]
+  # dco-post-merge.yml's job matrix (#28458): the branches the hourly history
+  # monitor checks. The push trigger is asserted separately; a stale matrix
+  # fails GREEN (a push fires the run but matches no leg, and cron checks a
+  # retired line). `branch` appears exactly once, as the matrix key.
+  dco-post-merge.yml branch: []
+  # refs-sweep.yml's base branches (#28458): merged PRs on a line missing here
+  # never get their non-closing `Refs #N` swept.
+  refs-sweep.yml BASE_BRANCHES: []
 
 # MAINTAINER DECISION (#4405, answered by #8061 on 2026-09-21): `v2` is retired.
 # It was removed from `release_lines`, from every workflow that named it, and

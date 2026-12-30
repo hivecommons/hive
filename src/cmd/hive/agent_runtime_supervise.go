@@ -11,7 +11,6 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/api"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	cruxruntime "github.com/hivecommons/hive/crux/runtime"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
@@ -52,7 +51,7 @@ type runtimeProber interface {
 // cruxRuntimeSupervision is the stage-4 wiring bootAgentsWith installs for
 // a sidecar runtime: the optional child supervisor and the probe loop.
 type cruxRuntimeSupervision struct {
-	cfg        cruxconfig.RuntimeConfig
+	cfg        config.RuntimeConfig
 	prober     runtimeProber
 	supervisor *cruxruntime.Supervisor
 	logger     *slog.Logger
@@ -68,8 +67,8 @@ type cruxRuntimeSupervision struct {
 // the effective otel/tracing block, propagated to the supervised child (see
 // cruxSidecarOTelEnv). It returns nil for a runtime that is not a sidecar
 // client (in-process has nothing to supervise).
-func newCruxRuntimeSupervision(cfg cruxconfig.RuntimeConfig, otel config.OTelConfig, rt crux.Runtime, logger *slog.Logger) *cruxRuntimeSupervision {
-	if cfg.Mode != cruxconfig.ModeSidecar {
+func newCruxRuntimeSupervision(cfg config.RuntimeConfig, otel config.OTelConfig, rt crux.Runtime, logger *slog.Logger) *cruxRuntimeSupervision {
+	if cfg.Mode != config.ModeSidecar {
 		return nil
 	}
 	p, ok := rt.(runtimeProber)
@@ -85,7 +84,7 @@ func newCruxRuntimeSupervision(cfg cruxconfig.RuntimeConfig, otel config.OTelCon
 		}
 	}
 	s := &cruxRuntimeSupervision{cfg: cfg, prober: p, logger: logger, interval: cruxRuntimeProbeInterval, probeTimeout: cruxRuntimeProbeInterval, observe: fleetreport.Observe, clear: fleetreport.Clear}
-	if cfg.Supervise == cruxconfig.SuperviseChild {
+	if cfg.Supervise == config.SuperviseChild {
 		s.supervisor = &cruxruntime.Supervisor{Config: cfg, Logger: logger, Env: cruxSidecarOTelEnv(otel)}
 		if env := s.supervisor.Env; len(env) > 0 {
 			logger.Info("otel config propagated to the crux serve child via the standard OTEL_* environment", "vars", len(env))
@@ -181,7 +180,7 @@ func (s *cruxRuntimeSupervision) start(ctx context.Context) {
 		spawnBackgroundLoop(s.logger, "crux-supervisor", func() {
 			err := s.supervisor.Run(ctx)
 			if errors.Is(err, cruxruntime.ErrBinaryNotFound) {
-				s.logger.Error("crux serve child supervision disabled: binary not found; set "+cruxconfig.BinaryEnvVar+" or "+cruxconfig.SuperviseEnvVar+"=external",
+				s.logger.Error("crux serve child supervision disabled: binary not found; set "+config.BinaryEnvVar+" or "+config.SuperviseEnvVar+"=external",
 					"binary", s.cfg.Binary, "error", err)
 			} else if err != nil {
 				s.logger.Error("crux serve supervisor stopped", "error", err)
