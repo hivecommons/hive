@@ -35,7 +35,7 @@ const aiCreditSharedRewritePipeline = "curl -fsSL https://raw.githubusercontent.
 // hivecommons/infra (reusable-ai-credit-check.yml). It fails a pull request
 // whose commit messages credit an AI tool, in the repositories that do not
 // carry dco-squash-attribution.yml.
-const AICreditCheck = "ai-credit / No AI credit lines in commits"
+const AICreditCheck = "ai-credit / No AI credit lines in commits" // #nosec G101 -- a GitHub check-run name, not a credential; "Credit" only looks like "cred"
 
 // IsAICreditCheck reports whether name is AICreditCheck.
 func IsAICreditCheck(name string) bool {
