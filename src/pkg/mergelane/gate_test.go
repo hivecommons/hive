@@ -194,7 +194,7 @@ func restAPI(t *testing.T, mergeBodies *[]map[string]any) *httptest.Server {
 				"mergeable_state": "clean", "mergeable": true, "title": "PR " + n,
 				"head":   map[string]any{"sha": "h1", "ref": "feature"},
 				"base":   map[string]any{"ref": "main"},
-				"labels": []map[string]string{{"name": "hold"}},
+				"labels": []map[string]string{{"name": "size/S"}},
 			})
 		case r.Method == http.MethodGet && p == "/repos/acme/widgets/branches/main":
 			enc(w, map[string]any{"name": "main", "commit": map[string]any{"sha": "t0"}})
@@ -494,6 +494,10 @@ func TestRESTGitHubMergeRefusalClassification(t *testing.T) {
 	status := map[string]int{}
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/pulls/") {
+			_, _ = w.Write([]byte(`{"title":"fix: handle nil config"}`))
+			return
+		}
 		if r.Method != http.MethodPut || !strings.HasSuffix(r.URL.Path, "/merge") {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
