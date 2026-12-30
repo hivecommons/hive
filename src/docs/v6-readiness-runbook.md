@@ -376,7 +376,7 @@ Prerequisites:
   `room_id`, and an `allowed_users` entry containing the maintainer's MXID. The
   config field names and allowed-user contract are in `MatrixConfig`
   (`src/pkg/config/notifications_config.go:128-142`), and startup requires homeserver URL,
-  access token, and room ID (`src/pkg/validate.go:627-633`).
+  access token, and room ID (`src/pkg/config/validate.go:625-635`).
 
 Run:
 
