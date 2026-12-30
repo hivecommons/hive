@@ -5,8 +5,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"net"
-	"net/netip"
-	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/crux/upstreamproxy"
@@ -78,11 +76,13 @@ func (p *GitHubProxy) dialUpstreamTLSContext(parent context.Context, hostport, s
 // passthrough or transparent-TLS passthrough) to hostport: through the
 // upstream proxy when the selector names the host, otherwise with the
 // destination-guarded direct dialer. On the chained path the proxy resolves
-// the name, so the guard can only classify a literal IP destination; it does
-// so before handing the target to the proxy. The opt-in operator policy
-// (tunnel_egress_policy.go) is judged the same way: on the resolved address
-// and the named host when dialling directly, on the named host alone when
-// chained.
+// the name, so the guard classifies the destination itself before handing the
+// target to the proxy: a literal IP directly, a hostname by resolving it here
+// first and refusing it when any answer is not globally routable or when it
+// does not resolve here at all (chained_destination_guard.go). The opt-in
+// operator policy (tunnel_egress_policy.go) is judged before that, on the
+// named host alone when chained, and on the resolved address and the named
+// host when dialling directly.
 func (p *GitHubProxy) dialUpstreamRaw(hostport string, timeout time.Duration) (net.Conn, error) {
 	pol := p.tunnelPolicy.Load()
 	proxyURL := p.upstream.ProxyFor(hostport)
@@ -93,18 +93,14 @@ func (p *GitHubProxy) dialUpstreamRaw(hostport string, timeout time.Duration) (n
 		}
 		return dialer.Dial("tcp", hostport)
 	}
-	if !p.allowPrivateForward {
-		if host, _, err := net.SplitHostPort(hostport); err == nil {
-			if addr, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
-				if reason := plainForwardDenyReasonAddr(addr); reason != "" {
-					return nil, &plainForwardDenied{target: hostport, reason: reason}
-				}
-			}
-		}
-	}
 	if pol != nil {
 		if denied := pol.check(hostport, ""); denied != nil {
 			return nil, denied
+		}
+	}
+	if !p.allowPrivateForward {
+		if reason, _ := p.chainedDestinationClass(hostport, p.chainedResolve); reason != "" {
+			return nil, &plainForwardDenied{target: hostport, reason: reason}
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)

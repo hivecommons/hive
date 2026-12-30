@@ -367,7 +367,12 @@ This happens once the issue is `stage/stalled` at 010, and only when all of thes
 - nothing claims or covers it, it is not held, and it delegates no work;
 - the newest comment on it is the hive's own agent speaking, after the issue
   reached 010. The hive's bookkeeping comments (status card, menus, notes) do
-  not count, and a person's later comment leaves it alone.
+  not count, and a person's later comment leaves it alone;
+- the hive's answer leaves the decision with the owner: it neither says the
+  issue waits for another issue or pull request nor lists work still to do.
+  An answer that waits on another item or leaves work undone keeps the issue
+  at 010 for an agent, re-checked on the usual hourly pass; once an item it
+  waited for closes, the work is an agent's again (hivecommons/hive#28739).
 
 The sweep posts a note linking that answer, with `Option A: close it` and
 `Option B: keep it open` with instructions. It then parks the issue the way

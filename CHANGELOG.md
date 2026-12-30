@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.484.1)
+
+### Fixed
+
+- A claim released on disconnect no longer counts toward an issue's "workers could not finish" limit ([#28632](https://github.com/hivecommons/hive/issues/28632)). A worker whose connection dropped — because it was restarted, shut down, upgraded or evicted, or whose lease expired unrenewed — never reported it could not finish, so the issue now goes straight back on offer instead of being parked for a person after two such releases; a worker restart no longer turns healthy issues into asks for an owner. Real "could not finish" reports still park an issue after two in a row, and the question names that reason. A relay that keeps dropping one issue is still held off it by the per-contributor flap cool-off, and an agent that holds its claim past the no-evidence window with no sign of work still counts as a turn.
+- The Activity Monitor no longer draws a merged pull request's post-merge columns (Main CI, Release, Deploy, Done on a repository bound to an ingested workflow model) as done the moment it merges: nobody has checked those pipelines, so they now draw dashed and read "not observed" on hover, and only an observed green post-merge report marks them done ([#28698](https://github.com/hivecommons/hive/issues/28698)).
+- Releasing a pull request to the fix queue through the admin MCP's `repository.item_decision` with no `type` now confirms as it previewed, instead of failing on confirm with "is an issue"; `release-queue` on an issue is still refused ([#28705](https://github.com/hivecommons/hive/issues/28705)).
+
 ## 2026-12-30 (v6.484.0)
 
 ### Added
