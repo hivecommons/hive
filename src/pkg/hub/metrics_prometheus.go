@@ -22,10 +22,13 @@ func (s *HubServer) registerMetricsRoute() {
 	}
 }
 
-// handleMetrics serves the hub's request rate, error and latency series:
+// handleMetrics serves the hub's request rate, error and latency series, and
+// the tunnel and WebSocket-session counters:
 //
 //	hive_hub_requests_total{hive_id,method,route,status_class}
 //	hive_hub_request_duration_seconds{hive_id,method,route,status_class}
+//	hive_hub_tunnel_failures_total{hive_id,reason}
+//	hive_hub_connections_total{hive_id,method,route}
 func (s *HubServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if !tracing.AuthorizeMetrics(w, r, tracing.MetricsToken(os.Getenv)) {
 		return
