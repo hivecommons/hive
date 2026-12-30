@@ -2106,9 +2106,9 @@ type ContributeWSHub struct {
 	admissionSkipMu     sync.Mutex
 	// fixRepoNoted maps an item key to the last fix-repository withholding
 	// reason a note was posted for, so the one-shot issue note
-	// (contribute_fix_repo.go, #28829) is delivered once per reason rather
-	// than on every selection pass. Its own mutex for the same reason as
-	// admissionSkipMu.
+	// (contribute_select.go's fix-repository block, #28829) is delivered
+	// once per reason rather than on every selection pass. Its own mutex
+	// for the same reason as admissionSkipMu.
 	fixRepoNoted   map[string]string
 	fixRepoNotedMu sync.Mutex
 	// taskGen is the monotonically increasing source of assignment GENERATION tokens

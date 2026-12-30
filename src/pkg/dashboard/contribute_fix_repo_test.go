@@ -140,6 +140,7 @@ func TestFixRepositoryFromBody(t *testing.T) {
 		{name: "trailing period", body: "Fix repository: myorg/vexa.", want: "myorg/vexa"},
 		{name: "dotted names", body: "Fix repository: my.name.vexa/my.repo.name", want: "my.name.vexa/my.repo.name"},
 		{name: "list item", body: "- Fix repository: myorg/vexa\n- other", want: "myorg/vexa"},
+		{name: "malformed url value is carried, not dropped", body: "Fix repository: https://evil.example/x", want: "https://evil.example/x"},
 		{name: "prose mention is not a directive", body: "The fix repository for this is not decided yet."},
 		{name: "no colon", body: "Fix repository myorg/vexa"},
 		{name: "bare repo is not a slug", body: "Fix repository: vexa"},
@@ -482,4 +483,105 @@ func TestFixRepoWithheldComment(t *testing.T) {
 			t.Fatalf("comment missing %q: %q", want, got)
 		}
 	}
+}
+
+// TestSelectTask_FixRepoTargetObeysRepoGates is the review follow-up for the
+// security finding on #28829: a declaration routes the work, never the
+// gates. Every repository-level gate the issue's own repository passes must
+// also hold for the repository the credential is scoped to — an issue in an
+// offered repository whose declared fix repository is switched off, archived
+// or outside this relay's acknowledged scope is filtered under the same key
+// the repository loop uses, counted for the relay, never noted on the issue
+// (the gates speak for the hive's and the connection's state, not the
+// declaration), and no lease or mint happens for the target.
+func TestSelectTask_FixRepoTargetObeysRepoGates(t *testing.T) {
+	t.Run("switched-off fix repository", func(t *testing.T) {
+		hub, s := covK2Hub(t)
+		fixRepoTestConfig(s)
+		fixRepoIssueStatus(s, "Fix repository: myorg/vexa")
+		s.deps.Config.Hub.DisabledRepos = []string{"myorg/vexa"}
+		rec := &noteRecorder{}
+		hub.claimCommenter = rec
+		auth, asked := recordingAppAuth(t)
+		s.deps.GHAppAuth = auth
+
+		msg := hub.selectTask(lockScopeConn(hub, "alice", "c-alice"))
+		if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork {
+			t.Fatalf("expected no_matching_work, got %+v", msg)
+		}
+		if msg.Filtered[filterDisabledRepo] != 1 {
+			t.Fatalf("expected one disabled_repo count for the fix repository, got %v", msg.Filtered)
+		}
+		if len(*asked) != 0 {
+			t.Fatalf("no credential may be minted for a switched-off fix repository, got %v", *asked)
+		}
+		if rec.count() != 0 {
+			t.Fatalf("a repository-gate refusal is counted, not noted on the issue, got %d notes", rec.count())
+		}
+	})
+
+	t.Run("archived fix repository", func(t *testing.T) {
+		hub, s := covK2Hub(t)
+		fixRepoTestConfig(s)
+		fixRepoIssueStatus(s, "Fix repository: myorg/vexa")
+		hub.noteRepoArchived("myorg/vexa")
+		rec := &noteRecorder{}
+		hub.claimCommenter = rec
+		auth, asked := recordingAppAuth(t)
+		s.deps.GHAppAuth = auth
+
+		msg := hub.selectTask(lockScopeConn(hub, "alice", "c-alice"))
+		if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork {
+			t.Fatalf("expected no_matching_work, got %+v", msg)
+		}
+		if msg.Filtered[filterArchivedRepo] != 1 {
+			t.Fatalf("expected one archived_repo count for the fix repository, got %v", msg.Filtered)
+		}
+		if len(*asked) != 0 {
+			t.Fatalf("no credential may be minted for an archived fix repository, got %v", *asked)
+		}
+		if rec.count() != 0 {
+			t.Fatalf("a repository-gate refusal is counted, not noted on the issue, got %d notes", rec.count())
+		}
+	})
+
+	t.Run("fix repository outside the relay's acknowledged scope", func(t *testing.T) {
+		hub, s := covK2Hub(t)
+		fixRepoTestConfig(s)
+		fixRepoIssueStatus(s, "Fix repository: myorg/vexa")
+		rec := &noteRecorder{}
+		hub.claimCommenter = rec
+		auth, asked := recordingAppAuth(t)
+		s.deps.GHAppAuth = auth
+
+		// The relay acknowledged only the issue's repository, so the
+		// credential may not be scoped to the fix repository for it.
+		scoped := lockScopeConn(hub, "alice", "c-alice")
+		ackScope(scoped, 1, repoScopeModeSelected, "github/github.com/myorg/repo1")
+		msg := hub.selectTask(scoped)
+		if msg == nil || msg.Type != "task_unavailable" {
+			t.Fatalf("expected the issue withheld for the scoped relay, got %+v", msg)
+		}
+		if msg.Filtered[filterRepoOutOfScope] != 1 {
+			t.Fatalf("expected one repo_out_of_scope count for the fix repository, got %v", msg.Filtered)
+		}
+		if len(*asked) != 0 {
+			t.Fatalf("no credential may be minted outside the acknowledged scope, got %v", *asked)
+		}
+		if rec.count() != 0 {
+			t.Fatalf("a per-connection gate must not post a global issue note, got %d notes", rec.count())
+		}
+		// The scope gate is per connection: a relay that acknowledged the
+		// fix repository too is still offered the issue.
+		wider := lockScopeConn(hub, "bob", "c-bob")
+		ackScope(wider, 1, repoScopeModeSelected,
+			"github/github.com/myorg/repo1", "github/github.com/myorg/vexa")
+		msg = hub.selectTask(wider)
+		if msg == nil || msg.Type != "task_assign" {
+			t.Fatalf("expected the issue offered to a relay that acknowledged the fix repository, got %+v", msg)
+		}
+		if msg.FixRepo != "myorg/vexa" {
+			t.Fatalf("expected the fix target to ride along, got %+v", msg.FixRepo)
+		}
+	})
 }
