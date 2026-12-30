@@ -1449,31 +1449,38 @@ func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedeci
 	// approval lifts needs-human — the failure ordering
 	// releaseHiveNeedsHumanOnPR keeps — so a label write that fails leaves
 	// the park standing and the next decision retries the whole transition
-	// (hivecommons/hive#28783).
+	// (hivecommons/hive#28783). It runs for every caller role: a read-write
+	// click or a --no-merge decision carries the same transition out (its
+	// approval is the /lgtm + /approve path), so the moved-head guard and
+	// this ordering must not be the merger's alone — without them the
+	// transition voided the hand-off label on a target that had moved, with
+	// no retry and no needs-human lift, while the posted comment claimed
+	// the confirmation had been carried out.
 	labelsAppliedEarly := false
-	if in.Kind == delegatedecision.KindPR && mergerRole && d.Verdict == delegatedecision.VerdictApprove && !d.KeepsPark && !in.SentinelAlert {
-		if d.Rule == delegatedecision.RuleReviewerHandoffConfirmed {
-			// The approval validates its target only after this transition,
-			// so a head that moved between the gather and the click would
-			// lose its hand-off label with no retry — on a head that has
-			// since gone red that is fix-then-merge sending a worker, the
-			// exact behaviour #28783 ends. Re-read the target first and
-			// write nothing when it changed.
-			if err := delegatedConfirmTargetUnchanged(ctx, client, in); err != nil {
+	if in.Kind == delegatedecision.KindPR && d.Verdict == delegatedecision.VerdictApprove && !d.KeepsPark && !in.SentinelAlert &&
+		d.Rule == delegatedecision.RuleReviewerHandoffConfirmed {
+		// The approval validates its target only after this transition,
+		// so a head that moved between the gather and the click would
+		// lose its hand-off label with no retry — on a head that has
+		// since gone red that is fix-then-merge sending a worker, the
+		// exact behaviour #28783 ends. Re-read the target first and
+		// write nothing when it changed.
+		if err := delegatedConfirmTargetUnchanged(ctx, client, in); err != nil {
+			return notes, err
+		}
+		for _, action := range d.Actions {
+			if action.Kind != delegatedecision.ActionLabelsAdd && action.Kind != delegatedecision.ActionLabelsRemove {
+				continue
+			}
+			note, err := applyDelegatedLabelActions(ctx, client, repoFull, number, action)
+			if err != nil {
 				return notes, err
 			}
-			for _, action := range d.Actions {
-				if action.Kind != delegatedecision.ActionLabelsAdd && action.Kind != delegatedecision.ActionLabelsRemove {
-					continue
-				}
-				note, err := applyDelegatedLabelActions(ctx, client, repoFull, number, action)
-				if err != nil {
-					return notes, err
-				}
-				notes = append(notes, note)
-			}
-			labelsAppliedEarly = true
+			notes = append(notes, note)
 		}
+		labelsAppliedEarly = true
+	}
+	if in.Kind == delegatedecision.KindPR && mergerRole && d.Verdict == delegatedecision.VerdictApprove && !d.KeepsPark && !in.SentinelAlert {
 		for _, action := range d.Actions {
 			if action.Kind != delegatedecision.ActionApproveReview {
 				continue
@@ -1862,13 +1869,18 @@ func applyDelegatedLabelActions(ctx context.Context, client *ghpkg.Client, repoF
 			return "", fmt.Errorf("adding labels: %w", err)
 		}
 		return "labels added: " + strings.Join(a.Labels, ", "), nil
-	default: // ActionLabelsRemove
+	case delegatedecision.ActionLabelsRemove:
 		for _, l := range a.Labels {
 			if err := delegatedRemoveLabel(ctx, client, repoFull, number, l); err != nil {
 				return "", fmt.Errorf("removing label %s: %w", l, err)
 			}
 		}
 		return "labels removed: " + strings.Join(a.Labels, ", "), nil
+	default:
+		// Unknown kinds write nothing: a new action kind reaching this
+		// shared helper must be wired deliberately, not silently perform
+		// the removal the default used to.
+		return "", fmt.Errorf("unknown label action %q", a.Kind)
 	}
 }
 
