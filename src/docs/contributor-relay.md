@@ -2305,7 +2305,7 @@ See [Contributor trust tiers and delegated agent roles](contributor-trust-and-ro
 just contribute-setup claude
 just contribute-k8s                          # default namespace hive-contributor
 just contribute-k8s my-namespace relay.yaml  # write a manifest
-just contribute-k8s my-namespace relay.yaml v4  # pin image tag
+just contribute-k8s my-namespace relay.yaml v6.480.4  # pin image tag (default: candidate)
 kubectl apply -f relay.yaml
 kubectl -n my-namespace rollout status deploy/hive-contributor
 ```
