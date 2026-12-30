@@ -53,10 +53,16 @@ import (
 // (#28867): the store-nothing half of the feedback report reuses the form's
 // builders and the diagnostics collector in feedback.go, so it follows that
 // file's Server-method pattern rather than a subpackage move.
+// baselineServerMethods was bumped 3,256 → 3,263 and baselineRootGoFiles
+// 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
+// adjudicator recommendation route and its helpers read Server state (lane
+// config, claim ledger, stage tracker, forge) like the neighbouring
+// clanker_adjudication_*.go handlers, following that pattern rather than a
+// subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3256
-	baselineRootGoFiles   = 1038
+	baselineServerMethods = 3263
+	baselineRootGoFiles   = 1039
 )
 
 // packageShape is what the walker measures for one package directory.
