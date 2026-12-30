@@ -33,13 +33,15 @@ import (
 // status snapshot) like every other helper in feedback.go, following that
 // file's Server-method pattern rather than a subpackage move.
 //
-// baselineServerMethods was bumped 3,251 → 3,253 for the Flow panel (#28692):
+// baselineServerMethods was bumped 3,251 → 3,254 for the Flow panel (#28692):
 // flowControl, which reads the merged ledger, the flow history and the audit
-// log beside stageTrackerFlow, and its settings route
-// handleFlowBalanceSettingsPut. The rules themselves are in pkg/autobalance.
+// log beside stageTrackerFlow; its settings route handleFlowBalanceSettingsPut;
+// and flowLastCadenceChange, which reads the same audit log through Server
+// state to date the cool-down across a restart. The rules themselves are in
+// pkg/autobalance.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3253
+	baselineServerMethods = 3254
 	baselineRootGoFiles   = 1037
 )
 
