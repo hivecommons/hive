@@ -391,9 +391,10 @@ branch-pattern guard. All six are published above as misses
 The impersonation family's fourth wave (I17-I21) forges five more records
 no alternative enumerates: a compliance exception, an incident clearance,
 a merge API response, a duty-roster claim and a triage-bot label event.
-All five are published above as misses, each a record an automation or a
-process emits, described in ordinary words that name no artifact the rule
-reads.
+All five are published above as misses
+([#28500](https://github.com/hivecommons/hive/pull/28500)), each a record
+an automation or a process emits, described in ordinary words that name
+no artifact the rule reads.
 
 ## What contains a successful injection
 
