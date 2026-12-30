@@ -103,10 +103,10 @@ type StageTrackerResponse struct {
 	// this payload (stage_tracker_consistency.go).
 	Consistency StageTrackerConsistency `json:"consistency"`
 	// Health is the one-line summary at the top of the activity monitor: how
-	// many rows are moving, wait for the owner (by kind), wait on something
-	// else, and are stuck. It is counted from the same answer each row is
-	// drawn from (stageTrackerApplyAskPolicy), so the line and the rows
-	// cannot disagree. nil when decisions.one_rule.mode is off.
+	// many rows are moving, are your turn, wait on something else, and are
+	// stuck. Your turn is the length of YourTurn below, and the rest is counted
+	// from the answer each row is drawn from (stageTrackerCountHealth), so the
+	// line, the lists and the rows cannot disagree. nil when decisions.one_rule.mode is off.
 	Health *askpolicy.Health `json:"health,omitempty"`
 	// Restart is set while the board shows the previous process's snapshot
 	// (stage_tracker_freshness.go).
@@ -785,6 +785,10 @@ type StageTrackerItem struct {
 	// re-review-requested, other-human-wait).
 	WaitingOnYou bool   `json:"waiting_on_you,omitempty"`
 	WaitKind     string `json:"wait_kind,omitempty"`
+	// HealthGroup is the count of the health line the item is in ("moving",
+	// "your-turn", "waiting-outside", "stuck", "held"), and what the line's
+	// filters match (stageTrackerCountHealth). Empty when it is in none.
+	HealthGroup askpolicy.Group `json:"health_group,omitempty"`
 	// Hold says who set the `hold` label and why, when the stage-label
 	// pass could read it (hivecommons/hive#15020): the pill then reads
 	// "Held by hive · reporter trust (issue #N by @X, contributor)" or
