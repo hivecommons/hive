@@ -377,6 +377,9 @@ func stageTrackerAskOffGrammar(it StageTrackerItem) []string {
 			rules = append(rules, conflictRuleApproveUnmergeable)
 		}
 	}
+	if s.NoDelegate && !heldCI && s.Answer == "" && s.nextStep == nil {
+		rules = append(rules, conflictRuleAskWithoutDelegate)
+	}
 	if s.Why == "" || utf8.RuneCountInString(s.Why) > simpleWhyMax || pr && !slices.Contains(simpleAskingApprovals, s.Approve) {
 		rules = append(rules, conflictRuleAskOffGrammar)
 	}

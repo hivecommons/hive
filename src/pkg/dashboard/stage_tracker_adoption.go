@@ -587,6 +587,9 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 		}
 		return "Adopting… (queued by this repository's takeover timer; the hive opens its copy on the next stage pass)"
 	}
+	if a.QueuedBy == stagelabels.AdoptForcedByAbandoned {
+		return "Adopting… (no worker can push to this fork's branch; the hive opens its copy on the next stage pass)"
+	}
 	if a.QueuedBy != "" {
 		if a.PoolOffered {
 			return "released — the shared clanker lane will take the rework (adoption queued by @" + a.QueuedBy + ")"
