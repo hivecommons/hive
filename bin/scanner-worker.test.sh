@@ -1349,6 +1349,20 @@ else
   bad "the gh shim ran without a real gh (rc=$shim_rc)"
 fi
 
+# ── 18a. a lane that offers nothing says why ────────────────────────────────
+# (hivecommons/hive#28782): held items are the lane's doing, not the
+# allowlist's.
+state="$(instance case18a)"
+lane <<'JSON'
+{"role":"scanner","lane":"adjudication_queue","total":1,"items":[],"withheld":[{"repo":"acme/widget","number":81,"reason":"in_pod_adjudicator"}]}
+JSON
+HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case18a/ledger" "$WORKER" run --once >"$tmp/case18a/out.log" 2>&1 || true
+if grep -q 'none offered now; withheld: in_pod_adjudicator' "$tmp/case18a/out.log" && ! grep -q 'source allowlist' "$tmp/case18a/out.log"; then
+  ok "a lane that offers nothing says why its items are withheld"
+else
+  bad "the withheld reason was not logged: $(tail -2 "$tmp/case18a/out.log" | tr '\n' ' ')"
+fi
+
 # ── 19. an adjudicator worker takes the adjudication lane and delivers ───────
 # its verdict with the release. The role comes from HIVE_SCANNER_ROLE; the
 # worker claims its lane's own source (the unconfined default drops only

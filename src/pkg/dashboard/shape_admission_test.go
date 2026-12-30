@@ -49,16 +49,21 @@ import (
 // state to date the cool-down across a restart. The rules themselves are in
 // pkg/autobalance.
 //
+// baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
+// (#28867): the store-nothing half of the feedback report reuses the form's
+// builders and the diagnostics collector in feedback.go, so it follows that
+// file's Server-method pattern rather than a subpackage move.
+//
 // baselineRootGoFiles was bumped 1,038 → 1,039 and baselineServerMethods
-// 3,252 → 3,253 for producer_repos.go (#28769): the role-repos route is the
+// 3,256 → 3,257 for producer_repos.go (#28769): the role-repos route is the
 // sibling of handleContributeProducerAllowed in producer_drain.go — one
 // /api/contribute status read, one handler file in the package root by that
 // file's precedent, rather than a subpackage move. The method count is
-// measured on the tree after merging v6 (which carried #28692's Flow panel
-// bump) into this branch: both bumps land together here.
+// measured on the tree after merging v6 (which carried #28867's bump) into
+// this branch: both bumps land together here.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3256
+	baselineServerMethods = 3257
 	baselineRootGoFiles   = 1039
 )
 

@@ -56,7 +56,7 @@ func gateKickMessagesForOpenPRBackpressure(messages []scheduler.KickMessage, ope
 func openPRBackpressureExempt(cfg *config.Config) func(agent string) bool {
 	set := review.ReviewerAgentSet(cfg.Review.ReviewerAgents)
 	return func(agent string) bool {
-		return review.ReviewCapable(reviewAgentCapability(cfg, agent), set)
+		return review.ReviewsOrAdjudicates(reviewAgentCapability(cfg, agent), set)
 	}
 }
 

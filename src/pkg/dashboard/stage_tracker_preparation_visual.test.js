@@ -99,7 +99,7 @@ test('original compact pill and connector decorate actual rows with FIFO help an
   assert.deepEqual(rootKeys(rows), [45, 9, 2].map(n => REPO + '/pr#' + n));
   assert.equal(rows[0].key, 'preparation:' + REPO + '/pr#45');
   assert.match(rows[0].html, /ham-train-head ham-train-k3 ham-preparation-head/);
-  assert.match(rows[0].html, /ham-train-chip.*Merge train · one at a time · 3 PRs · front: #45/);
+  assert.match(rows[0].html, /ham-train-chip.*Merge queue · one at a time · 3 PRs · front: #45/);
   assert.match(rows[1].html, /class="ham-row ham-train ham-train-k3 ham-preparation-member ham-train-front"/);
   assert.match(rows[2].html, /class="ham-row ham-train ham-train-k3 ham-preparation-member"/);
   assert.match(rows[3].html, /ham-train-last/);
@@ -231,7 +231,7 @@ test('a train header with zero members on the page draws nothing', () => {
   f.q.state = 'unavailable';
   f.q.message = 'durable snapshot read failed';
   const unreadable = render(ctx, f, [issue], f.data.items);
-  assert.match(content(unreadable), /Merge train · unavailable/);
+  assert.match(content(unreadable), /Merge queue · unavailable/);
 });
 
 test('preparation commentary deduplicates the exact canonical clause, not a different owner-number prefix', () => {
@@ -444,7 +444,7 @@ test('a lone ticket draws no train header: the owner row keeps its comment and r
   f.data.items = [f.owner, f.first];
   html = content(render(ctx, f));
   assert.equal((html.match(/ham-preparation-head/g) || []).length, 1);
-  assert.match(html, /Merge train · one at a time · 1 confirmed PRs · recorded front: #45/);
+  assert.match(html, /Merge queue · one at a time · 1 confirmed PRs · recorded front: #45/);
   const issue = { kind: 'issue', repo: REPO, number: 500, stage: 40, linked_prs: [f.owner] };
   f.q.waiting = []; f.data.items = [issue];
   assert.doesNotMatch(content(render(ctx, f)), /ham-preparation-head/);
@@ -460,7 +460,7 @@ test('policy omission adds no preparation; read errors and missing snapshots exp
   assert.deepEqual(plain(model(ctx, f)), []);
   f.data.base_preparation = [{ repo: REPO, base_ref: 'v5', state: 'unavailable', message: 'durable snapshot read failed' }];
   const html = content(render(ctx, f));
-  assert.match(html, /Merge train · unavailable/);
+  assert.match(html, /Merge queue · unavailable/);
   assert.match(html, /durable snapshot read failed/);
   assert.doesNotMatch(html, /0 PRs/);
   ctx.stageTrackerPreparationVisualSync(null, [], [], [], NOW);

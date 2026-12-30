@@ -198,8 +198,11 @@ test('Simple: a row waiting for its merge train slot reads "Merge queue · 2nd" 
     const chevron = lit(views.Simple(at('Merge queue', 80, { fact: 'waits for merge train slot' })));
     assert.equal(textOf(chevron), 'Merge queue · 2nd');
     assert.match(chevron, /^<li class="ham-seg active ham-simple-go"/);
-    assert.deepEqual(hoverOf(chevron), ['Merge queue · 2nd', 'Waiting for a merge train slot.']);
+    // The hover says what the place waits behind — the front of its train —
+    // never the word "train" (hivecommons/hive#28786).
+    assert.deepEqual(hoverOf(chevron), ['Merge queue · 2nd', 'Waiting for a merge train slot.', '2nd, behind #5.']);
     assert.equal(textOf(lit(views.Simple(at('CI', 80, { fact: '13/30' })))), 'CI · 13/30', 'another stage keeps one qualifier: the seat is its hover');
+    assert.ok(lit(views.Simple(at('CI', 80, { fact: '13/30' }))).includes('2nd in the merge queue, behind #5.'), 'the seat names the front too');
   } finally { ctx.stageTrackerRowTrain = () => null; }
 });
 test('Simple: PR in progress has exactly three texts, whatever the fact', () => {

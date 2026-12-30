@@ -2056,6 +2056,14 @@ one_cycle() {
     # an empty lane: the lane does have work, it is just not this worker's
     # (a narrowed HIVE_SCANNER_REST_SOURCES or HIVE_SCANNER_REPOS).
     rm -f "$HELD_SEEN_FILE" "$HELD_SUMMARY_FILE" 2>/dev/null || true
+    local withheld_why
+    withheld_why="$(printf '%s' "$lane" | jq -r 'if ((.items // []) | length) == 0 then [.withheld[]?.reason // empty] | unique | join(", ") else "" end' 2>/dev/null || true)"
+    if [[ -n "$withheld_why" ]]; then
+      # Nothing was offered at all: the lane holds its items back, and this
+      # worker's allowlist has nothing to do with it (hivecommons/hive#28782).
+      log "lane has $total item(s), none offered now; withheld: $withheld_why; polling again in ${POLL_SEC}s"
+      return 0
+    fi
     log "lane offered $total item(s), none in this worker's source allowlist ($REST_SOURCES)${REPOS:+ or allowed repos ($REPOS)}; polling again in ${POLL_SEC}s"
     return 0
   fi

@@ -43,10 +43,11 @@
       let total = 0;
       for (const g of groups || []) { total += g.count; flat.push({ group: g }); if (!g.collapsed) for (const it of g.rows) flat.push({ group: g, item: it }); }
       const entries = flat.filter(e => e.item);
-      const at = weightOf ? stageTrackerUnitPages(entries.map(e => weightOf(e.item)), f.size) : entries.map((e, i) => ({ page: Math.floor(i / f.size) + 1, from: i + 1, to: i + 1 }));
+      let at = weightOf ? stageTrackerUnitPages(entries.map(e => weightOf(e.item)), f.size) : entries.map((e, i) => ({ page: Math.floor(i / f.size) + 1, from: i + 1, to: i + 1 }));
       const shown = at.length ? at[at.length - 1].to : 0;
+      const page = Math.min(f.page, at.length ? at[at.length - 1].page : 1);
+      if (typeof hamPageHold === 'function') at = hamPageHold(at, entries.map(e => stageTrackerItemKey(e.item)), page);
       const pages = at.length ? at[at.length - 1].page : 1;
-      const page = Math.min(f.page, pages);
       const rows = [];
       let n = 0, lastHeader = null;
       for (const e of flat) {
@@ -68,8 +69,13 @@
     // Group header row: caret toggle, repo chip, owner/repo, row count,
     // needs-attention count and a mini per-column distribution. Keyed
     // `group:owner/repo` by the render so the reconcile keeps it stable.
+    // A repository whose bound workflow is stopped wears the stopped
+    // notice where a resolving model wears its badge, so the group never
+    // draws hive-default's columns over a stopped workflow in silence
+    // (hivecommons/hive#28667).
     function stageTrackerGroupHeaderHtml(g, stages, ctx) {
       const groupWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, g.repo) : null;
+      const stoppedWorkflow = !groupWorkflow && typeof stageTrackerWorkflowStoppedOf === 'function' ? stageTrackerWorkflowStoppedOf(ctx, g.repo) : null;
       const max = Math.max(1, ...g.cols);
       const dist = g.cols.map((c, i) => `<i class="ham-gd ham-gd-${c ? Math.max(1, Math.ceil(c / max * STAGE_TRACKER_GROUP_DIST_STEPS)) : 0}" title="${esc(stageTrackerColName(i, stages) + ': ' + c)}"></i>`).join('');
       const attn = g.attention ? `<span class="ham-group-attn">${g.attention} need${g.attention === 1 ? 's' : ''} attention</span>` : '';
@@ -77,7 +83,7 @@
       const chipCtx = { repoChips: Object.assign({}, (ctx && ctx.repoChips) || {}) };
       return `<div class="ham-group${g.collapsed ? ' ham-group-collapsed' : ''}" data-ham-repo="${esc(g.repo)}" role="row">
         <button type="button" class="ham-group-toggle" data-action="hamGroupToggle" data-arg0="${esc(g.repo)}" data-stop="1" aria-expanded="${g.collapsed ? 'false' : 'true'}" aria-label="${esc((g.collapsed ? 'Expand ' : 'Collapse ') + g.repo)}"><span class="ham-group-caret" aria-hidden="true">${g.collapsed ? '▸' : '▾'}</span></button>
-        ${stageTrackerRepoChipHtml(g.repo, chipCtx)}<span class="ham-group-name">${esc(g.repo)}</span>${groupWorkflow ? stageTrackerWorkflowBadgeHtml(groupWorkflow) : ''}
+        ${stageTrackerRepoChipHtml(g.repo, chipCtx)}<span class="ham-group-name">${esc(g.repo)}</span>${groupWorkflow ? stageTrackerWorkflowBadgeHtml(groupWorkflow) : (stoppedWorkflow && typeof stageTrackerWorkflowStoppedHtml === 'function' ? stageTrackerWorkflowStoppedHtml(stoppedWorkflow) : '')}
         <span class="ham-group-n">${g.count} ${g.count === 1 ? 'row' : 'rows'}</span>${attn}
         ${groupWorkflow ? '' : `<span class="ham-group-dist" role="img" aria-label="${esc(g.cols.map((c, i) => stageTrackerColName(i, stages) + ' ' + c).join(', '))}">${dist}</span>`}
       </div>${typeof stageTrackerGroupColumnsHtml === 'function' ? stageTrackerGroupColumnsHtml(g, groupWorkflow, stages, ctx) : ''}`;

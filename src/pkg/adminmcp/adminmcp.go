@@ -429,6 +429,7 @@ func toolDefs(writesEnabled bool, unavailableReason string) []map[string]any {
 		{ToolSkinsList, "Read the skin catalogue through the public GET /api/skins: every built-in skin plus the owner-imported library skins, with swatches, digests, the hive's default look and the viewer-choice policy; optional surface filter (spoke, hub, contributor, widget). Page with offset/next_offset. Read-only; change the library with the skins.import and skins.delete write operations and the default with skins.select."},
 		{ToolSkinsGet, "Read one full skin document (built-in hive/<id> or installed owner/slug[@version]) from the library or the binary, as canonical JSON with its digest, so it can be inspected, remixed or exported. Over HTTP only; the stdio binary cannot serve it."},
 		{ToolSkinsValidate, "Validate one skin document without storing it: the same Validate the library import runs, answering coded plain-language problems with fixes, or ok plus the digest the document hashes to."},
+		{ToolFeedbackReportPrepare, "Prepare a bug report or feature request like the dashboard's Report an Issue form, and store nothing. Returns the hive-side diagnostics values (diagnostics), the redacted report (bundle_markdown) and a prefilled GitHub issues/new link (prefill_url) that already carries the report. Show the person the diagnostics before they open the link. Works with writes off. To store a bundle and link it instead, pass the diagnostics object they agreed to share to the feedback.report write operation. No issue is created."},
 		{ToolWritePreview, "Preview a registered write operation and create a durable pending confirmation."},
 		{ToolWriteConfirm, "Confirm and execute a previously previewed write operation."},
 		{ToolExclusionCatalogue, "Return the askable catalogue of operations deliberately excluded from admin MCP."},
@@ -459,7 +460,7 @@ func AllowedTool(name string) bool {
 		ToolPlansList, ToolAuditLog, ToolItemHistoryRead, ToolSettingsRead, ToolAutonomyReadiness, ToolSpendRead, ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead, ToolContributorOutcomesRead, ToolGitHubAPIUsage, ToolBudgetPaceRead,
 		ToolContributorsList, ToolKnowledgeRead, ToolHiveAdvisor, ToolAdvisorRecords, ToolAgentNudgeStatus,
 		ToolIssuesByBand, ToolPrsByBand, ToolReviewQueue, ToolContributorQueue, ToolStageTrackerRead, ToolDelegatedDecisionStatus, ToolGovernorSetup, ToolLogRead, ToolLogSources, ToolWritePreview, ToolWriteConfirm,
-		ToolSkinsList, ToolSkinsGet, ToolSkinsValidate,
+		ToolSkinsList, ToolSkinsGet, ToolSkinsValidate, ToolFeedbackReportPrepare,
 		ToolExclusionCatalogue, ToolRefuseOperation:
 		return true
 	}
@@ -571,6 +572,9 @@ func inputSchema(name string) map[string]any {
 	case ToolSkinsValidate:
 		props = map[string]any{"document": map[string]any{"type": "object", "description": "The skin document to validate, as JSON."}}
 		required = []string{"document"}
+	case ToolFeedbackReportPrepare:
+		props = feedbackPrepareProperties()
+		required = []string{"title", "description", "type"}
 	case ToolLogRead:
 		props = logReadSchema()
 	case ToolWritePreview:

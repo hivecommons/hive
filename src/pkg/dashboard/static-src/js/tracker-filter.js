@@ -815,6 +815,7 @@
     function stageTrackerPage(rows, f, weightOf) {
       f = stageTrackerNormalizeFilter(f);
       if (weightOf) return stageTrackerUnitPage(rows || [], f, weightOf);
+      if (typeof _hamPageHold !== 'undefined' && _hamPageHold) return stageTrackerUnitPage(rows || [], f, () => 1);
       const total = (rows || []).length;
       const pages = Math.max(1, Math.ceil(total / f.size));
       const page = Math.min(f.page, pages);
