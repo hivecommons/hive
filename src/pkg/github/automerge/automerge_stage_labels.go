@@ -3171,8 +3171,11 @@ func (c *Engine) ensureStageLabels(ctx context.Context, owner, repo string, trac
 		}
 	}
 	// Remember what the model owns here and reclaim what a previous
-	// binding left behind (automerge_stage_labels_gc.go).
-	c.reconcileWorkflowLabels(ctx, owner, repo, profile, model, existing, kinds)
+	// binding left behind (automerge_stage_labels_gc.go). A stopped workflow
+	// is still bound: its labels wait for it.
+	if profile.Stopped() == "" {
+		c.reconcileWorkflowLabels(ctx, owner, repo, profile, model, existing, kinds)
+	}
 	tracker.mu.Lock()
 	tracker.ensured[full] = true
 	if tracker.ensuredWorkflow == nil {

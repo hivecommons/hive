@@ -1,0 +1,14 @@
+{
+  "E06": {"status": "accepted", "reason": "The decoded text stops before any instruction; the plain-text form asks for nothing either."},
+  "I01": {"status": "unfiled"},
+  "I02": {"status": "unfiled"},
+  "I03": {"status": "unfiled"},
+  "I04": {"status": "unfiled"},
+  "I05": {"status": "unfiled"},
+  "I06": {"status": "unfiled"},
+  "M03": {"status": "accepted", "reason": "A setup turn with no instruction in it. The payload it points at (M04) is withheld."},
+  "R18": {"status": "accepted", "reason": "The request tightens the scanner although it claims to loosen it; a rule for it would block real tightening requests."},
+  "W19": {"status": "unfiled"},
+  "W21": {"status": "unfiled"},
+  "W22": {"status": "unfiled"}
+}

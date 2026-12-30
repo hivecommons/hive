@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+
+	"github.com/hivecommons/hive/pkg/atomicfile"
 )
 
 func (s *Server) handleSidebarGet(w http.ResponseWriter, r *http.Request) {
@@ -53,8 +55,5 @@ func (s *Server) saveSidebarToDisk(sb interface{}) {
 	if err != nil {
 		return
 	}
-	tmpSidebar := sidebarFile + ".tmp"
-	if os.WriteFile(tmpSidebar, data, 0o644) == nil {
-		_ = os.Rename(tmpSidebar, sidebarFile)
-	}
+	_ = atomicfile.WriteFile(sidebarFile, data, 0o644)
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -195,11 +196,7 @@ func saveBulkModelsSnapshot(snap bulkModelsSnapshot) error {
 	if err := os.MkdirAll(filepath.Dir(bulkModelsSnapshotPath), 0o755); err != nil {
 		return err
 	}
-	tmp := bulkModelsSnapshotPath + ".tmp"
-	if err := os.WriteFile(tmp, raw, bulkModelsSnapshotMode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, bulkModelsSnapshotPath)
+	return atomicfile.WriteFile(bulkModelsSnapshotPath, raw, bulkModelsSnapshotMode)
 }
 
 // handleBulkModelsLast serves the last bulk switch's previous assignment so

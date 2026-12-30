@@ -19,6 +19,7 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/taskmcp"
+	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/policies"
 	"github.com/hivecommons/hive/pkg/resolve"
@@ -284,7 +285,7 @@ func (s *Server) loadAgentRestrictions(name string) map[string]interface{} {
 
 	// Read agent-specific restrictions
 	agentRestrictions := []any{}
-	agentRestFile := fmt.Sprintf("/data/agents/%s/restrictions.conf", name)
+	agentRestFile := filepath.Join(agentStatsDataDir, name, "restrictions.conf")
 	if data, err := os.ReadFile(agentRestFile); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimSpace(line)
@@ -1681,6 +1682,12 @@ func (s *Server) handleAgentConfigRestrictions(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// Held through the file write, matching the sibling section handlers
+	// (general, cadences, models, channels), so a concurrent section save
+	// cannot interleave with this one.
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+
 	name := r.PathValue("name")
 	if _, ok := s.deps.Config.Agents[name]; !ok {
 		jsonError(w, "agent not found", http.StatusNotFound)
@@ -1695,8 +1702,8 @@ func (s *Server) handleAgentConfigRestrictions(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	restFile := fmt.Sprintf("/data/agents/%s/restrictions.conf", name)
-	_ = os.MkdirAll(fmt.Sprintf("/data/agents/%s", name), 0o755)
+	restFile := filepath.Join(agentStatsDataDir, name, "restrictions.conf")
+	_ = os.MkdirAll(filepath.Join(agentStatsDataDir, name), 0o755)
 
 	var lines []string
 	for _, r := range body.Agent {
@@ -1710,11 +1717,8 @@ func (s *Server) handleAgentConfigRestrictions(w http.ResponseWriter, r *http.Re
 		}
 		lines = append(lines, line)
 	}
-	tmpRest := restFile + ".tmp"
-	if err := os.WriteFile(tmpRest, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		s.logger.Warn("rest file write failed", "error", err)
-	} else if err := os.Rename(tmpRest, restFile); err != nil {
-		s.logger.Warn("rest file rename failed", "error", err)
+	if err := atomicfile.WriteFile(restFile, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		s.logger.Warn("restrictions file write failed", "error", err)
 	}
 
 	s.auditFromRequest(r, "config_agent_restrictions", auditDetail("section", "restrictions"), name)
@@ -1726,6 +1730,12 @@ func (s *Server) handleAgentConfigStats(w http.ResponseWriter, r *http.Request) 
 	if !requireOwnerRole(w, r) {
 		return
 	}
+
+	// Held through the file write, matching the sibling section handlers
+	// (general, cadences, models, channels), so a concurrent section save
+	// cannot interleave with this one.
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
 
 	name := r.PathValue("name")
 	if _, ok := s.deps.Config.Agents[name]; !ok {
@@ -1746,11 +1756,8 @@ func (s *Server) handleAgentConfigStats(w http.ResponseWriter, r *http.Request) 
 
 	data, err := json.Marshal(body)
 	if err == nil {
-		tmpStats := statsFile + ".tmp"
-		if err := os.WriteFile(tmpStats, data, 0o644); err != nil {
+		if err := atomicfile.WriteFile(statsFile, data, 0o644); err != nil {
 			s.logger.Warn("stats file write failed", "error", err)
-		} else if err := os.Rename(tmpStats, statsFile); err != nil {
-			s.logger.Warn("stats file rename failed", "error", err)
 		}
 	}
 

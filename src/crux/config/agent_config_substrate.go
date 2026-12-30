@@ -139,8 +139,12 @@ type SandboxSubstrateBrokerConfig struct {
 	// block's value is ignored.
 	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	// Host is the DNS name the actor dials for the broker. atenet-egress
-	// re-originates TLS to it trusting the public WebPKI roots, so it must
-	// serve a publicly trusted certificate for this name.
+	// re-originates TLS to it trusting the public WebPKI roots, so by default
+	// it must serve a publicly trusted certificate for this name. From
+	// Substrate v1.1 an operator can instead give the gateway a custom
+	// upstream CA bundle (ate-setup --egress-upstream-ca-bundle-configmap),
+	// which replaces the public roots gateway-wide and lets this name serve a
+	// cluster-internal CA certificate (see deploy/substrate.md).
 	Host string `yaml:"host,omitempty" json:"host,omitempty"`
 	// Port is the port the actor dials on Host. Default 443.
 	Port int `yaml:"port,omitempty" json:"port,omitempty"`
@@ -165,8 +169,10 @@ type SandboxSubstrateBrokerConfig struct {
 	// Default 600. Tokens longer than this are refused.
 	TokenLifetimeS int `yaml:"token_lifetime_s,omitempty" json:"token_lifetime_s,omitempty"`
 	// RequireGatewaySVID refuses every request whose TLS client certificate
-	// is not atenet-egress's pod SVID. Off by default: Substrate v1.0 does
-	// not yet originate the upstream leg with it.
+	// is not atenet-egress's pod SVID. Off by default: neither Substrate
+	// v1.0 nor v1.1 originates the upstream leg with it (v1.1's client
+	// certificate on https rules is the actor's, not the gateway's own
+	// SVID; substrate#4324).
 	RequireGatewaySVID bool `yaml:"require_gateway_svid,omitempty" json:"require_gateway_svid,omitempty"`
 	// GatewayClientCAFile is the podidentity ClusterTrustBundle the gateway
 	// SVID chains to; required with RequireGatewaySVID.

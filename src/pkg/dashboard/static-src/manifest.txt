@@ -229,6 +229,7 @@ js/one-section.js
 js/scroll-stabilizer.js
 js/inception.js
 js/subscription-gauge.js
+js/usage-mini-place.js
 js/usage-mini.js
 js/account-identity.js
 js/sessions.js

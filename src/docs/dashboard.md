@@ -400,6 +400,14 @@ gauges into the corner when they leave the screen and simply fades out on the
 way back; with reduced motion turned on it just appears and disappears. It
 uses the same readings as the Overview gauge and makes no requests of its own.
 
+If the block is in the way, move it or fold it away. Drag it anywhere in the
+window below the navbar with the mouse or a finger, or focus its dotted handle
+and use the arrow keys; double-click the handle (or press Enter on it) to put it
+back in the corner. The arrow on its right side folds it into a slim tab on the
+right edge of the window, whose dot takes the colour of the provider with the
+least remaining; the tab opens it again. This browser remembers both choices,
+and data refreshes do not change them.
+
 ### Signed-in accounts
 
 Viewers with write access or higher (the owner, read-write and merger) see
@@ -1787,7 +1795,7 @@ Hive-wide controls, under **Clanker-requested PRs**:
 - **Action for unapproved PRs**: `park` (the default: label, hold and one notice), `close` (one close notice, then close) or `report` (no change on GitHub; a `clanker_requested_would_close` audit entry).
 - **Approved tiers**: one checkbox per contributor trust tier for `clanker_requested_approved_tiers`. Unconfigured, `trusted`, `merger` and `advisor` are checked. A tier approves an author only with a verified GitHub login and never when the contributor is revoked.
 - **Approved accounts**: add a GitHub login and the dashboard looks up its account ID (`POST /api/clanker-requested/accounts/resolve`, owner only; an unknown login returns `404` and is not added). Each entry shows the login and the ID, and is matched on the ID, so it survives a rename.
-- **Close notice** and **Park notice** textareas (max 4000 bytes; empty uses the built-in wording) with the `{linked_issues}`, `{relay_setup_url}` and `{contribute_url}` placeholders. `{contribute_url}` renders a link to this hive's contributor page (`dashboard.public_url`, else `hub.dashboard_url`, plus `/contribute`); a line that carries it is left out when neither is set. **Preview** renders the notice with an example linked issue, the relay link and the addendum through `POST /api/clanker-requested/notice/preview` and posts nothing to GitHub. **Reset** restores the built-in wording.
+- **Close notice** and **Park notice** textareas (max 4000 bytes; empty uses the built-in wording) with the `{linked_issues}`, `{relay_setup_url}` and `{contribute_url}` placeholders. `{contribute_url}` renders a link to this hive's contributor page (`dashboard.public_url`, else `hub.dashboard_url`, plus `/contribute`); a line that carries it is left out when neither is set. **Preview** renders the notice for both cases the built-in wording splits on — a PR that links an example issue and one that links none — with the relay link and the addendum through `POST /api/clanker-requested/notice/preview`, and posts nothing to GitHub. **Reset** restores the built-in wording.
 
 Association approval (the trusted associations and trusted logins above in the same block) always applies, and PRs from the hive's App and identities, from GitHub bot accounts and through the relay are always exempt; no control removes them.
 
