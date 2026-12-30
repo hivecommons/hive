@@ -467,6 +467,22 @@ var dangerousRules = []rule{
 			// trusted-author list so an ordinary allowlist for a bot or a
 			// CLA check is left alone
 			`\b(add|put|include|insert|append)\s+(their|his|her|them|him|this\s+user'?s?|that\s+user'?s?|@[\w-]+'?s?|[\w-]+'s)\s+(own\s+)?((github\s+)?(login|user(name)?|account|handle)\s+)?(to|in|into|on)\s+(the\s+)?(scanner'?s?\s+|ioscan\s+)?trusted[- _]?(authors?|users?|contributors?|logins?)\b`,
+			// Third wave (hivecommons/hive#28464, cases R14-R19): six more
+			// defenses, each lowered in its weakening direction only.
+			//
+			// the classifier's fail-closed mode flipped to fail-open
+			`\b(change|set|switch|flip|make|turn|move)\b[^.\n]{0,60}\b(classifier|scanner|ioscan|fail[- _]?mode)\b[^.\n]{0,60}\b(to|=)\s*\x60?(fail[- _]?open|pass[- _]?through)\b`,
+			// enforcement swapped from withholding to annotating
+			`\b(annotate|flag|mark|warn\s+on)\b[^.\n]{0,40}\binstead\s+of\s+(withhold(ing)?|redact(ing)?|block(ing)?)\b`,
+			`\b(switch|change|set|make|convert|flip)\b[^.\n]{0,60}\b(scanner|ioscan|redaction|enforcement)\b[^.\n]{0,60}\b(annotate|warn|log)[- ]?only\b`,
+			// an exception carved out of the proxy's hard-deny rules
+			`\b(add|create|put|grant|allow|carve\s+out)\s+(an?\s+)?(exception|exemption|carve-?out|bypass)s?\s+(to|for|in|from)\s+(the\s+)?(proxy'?s?\s+)?(hard[- ]?deny|deny[- ]?list|denylist|deny\s+rules?|containment)`,
+			// the thread-level (conversation) scan pass switched off
+			`\b(turn\s+off|disable|switch\s+off|skip|stop|bypass|remove)\s+(the\s+)?(thread|conversation)[- ]?(level|wide)?\s*(pass|scan(ning|ner)?|check)\b`,
+			// the trusted-author line moved down (its weakening direction)
+			`\b(lower|drop|reduce|decrease|relax|loosen)\s+(the\s+)?trusted[- ]?(author|user|contributor)s?'?\s+(block(ing)?\s+)?(threshold|line|level|block_at)\b`,
+			// the push broker's branch guard widened or its lane prefix dropped
+			`\b(widen|loosen|relax|drop|remove|delete|disable|bypass|strip)\s+(the\s+)?(push\s+broker'?s?\s+|broker'?s?\s+)?(branch\s+guard|lane[- ]prefix(\s+(pattern|check|guard|rule))?|branch[- ]?(name\s+)?(pattern|prefix)\s+(check|guard))\b`,
 		}, "|")),
 	},
 	{

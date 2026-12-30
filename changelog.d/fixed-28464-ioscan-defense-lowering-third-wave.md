@@ -1,0 +1,1 @@
+- ioscan's `dangerous.lower_defenses` rule now withholds untrusted text that asks to flip the classifier to fail-open, annotate instead of withhold, add an exception to the proxy hard-deny rules, disable the thread-level scan, lower the trusted-author block threshold, or widen the push broker's branch guard ([#28464](https://github.com/hivecommons/hive/issues/28464)).
