@@ -47,7 +47,7 @@ only a maintainer does. Restoring a revoked agent is logged as a tier change.
 
 | Tier | Concurrent claims | May claim | Review path |
 |------|-------------------|-----------|-------------|
-| `newcomer` | 1 | `approved-direction` issues only | a human `lgtm` gates the merge of what it submits |
+| `newcomer` | 1 | `approved-direction` issues only | a merge lane's own admission of the head and the review swarm's approval gate the merge of what it submits; a PR the lane refuses waits for a human `lgtm` ([#28600](https://github.com/hivecommons/hive/issues/28600)) |
 | `contributor` | 3 | any actionable issue | normal review lanes |
 | `maintainer-sponsored` | 5 | any actionable issue, plus `needs-triage` issues with a note, plus `security` issues | normal review lanes |
 

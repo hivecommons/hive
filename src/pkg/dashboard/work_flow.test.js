@@ -292,3 +292,159 @@ test('the pickers: counts beside each choice, the choice ticked, and nothing the
   assert.match(rfcs, /1 more RFC has no sub-issue on record/);
   assert.doesNotMatch(rfcs, /<img/);
 });
+
+// ── Pointing at a lane moves nothing (hivecommons/hive#28767) ────────────────
+const CSS = fs.readFileSync(path.join(__dirname, 'static/work-flow.css'), 'utf8');
+const HIT_MIN_PX = 20;
+const vm = require('node:vm');
+
+// Just enough of a page to run the card itself. An element whose markup is set
+// gets new nodes for its bands, as in a browser, so a test can tell them from
+// the old ones. Given `scrolled`, the page also has a place and a size: the box
+// below the chart is the only part that gives, a scroll past the page's end is
+// pulled back as soon as any size is read, as in a browser, and the chart's place on the screen is that
+// box's to hold.
+function livePage(hours, scrolled) {
+  const listeners = {}, writes = { card: 0 };
+  const make = attrs => ({ attrs, style: {}, offsetHeight: 0, clientWidth: WIDTH, scrollHeight: 0, clientHeight: 0, parentElement: null, html: '',
+    getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }, setAttribute(n, v) { this.attrs[n] = String(v); }, hasAttribute(n) { return n in this.attrs; },
+    getBoundingClientRect: () => ({ top: 0, left: 0, right: 0 }), querySelector: () => null, querySelectorAll: () => [], matches: () => false, focus() {}, addEventListener() {},
+    set innerHTML(v) { this.html = v; }, get innerHTML() { return this.html; } });
+  const card = make({});
+  let bands = [], slot = null, items = null;
+  const VIEW = 500, SLOT_AT = 1000, BOX_AT = 1200, FOOT = 60;
+  const scroller = { scrollTop: 0, clientHeight: VIEW, parentElement: null, get scrollHeight() { held(); return BOX_AT + tall() + FOOT; } };
+  const tall = () => { const n = items && items.html ? (items.html.match(/<li>/g) || []).length * 25 + 30 : 0; return Math.max(n, parseFloat(items && items.style.minHeight) || 0); };
+  const held = () => { scroller.scrollTop = Math.max(0, Math.min(scroller.scrollTop, BOX_AT + tall() + FOOT - VIEW)); };
+  Object.defineProperty(card, 'innerHTML', { get() { return this.html; }, set(v) {
+    this.html = v; writes.card++;
+    bands = [...v.matchAll(/data-wtw-band="([^"]+)"/g)].map(m => { const n = make({ 'data-wtw-band': m[1] }); n.closest = s => s === '[data-wtw-band]' ? n : null; return n; });
+    slot = v.includes('data-wtw-detail') ? make({}) : null; items = v.includes('data-wtw-items') ? make({}) : null;
+    if (scrolled) {
+      if (slot) slot.getBoundingClientRect = () => { held(); return { top: SLOT_AT - scroller.scrollTop, left: 0, right: 0 }; };
+      if (items) Object.defineProperty(items, 'offsetHeight', { get() { held(); return tall(); } });
+    }
+  } });
+  card.parentElement = scrolled ? scroller : null;
+  card.querySelector = s => s === '[data-wtw-detail]' ? slot : s === '[data-wtw-items]' ? items : null;
+  card.querySelectorAll = s => s === '[data-wtw-band]' ? bands : [];
+  card.contains = () => false;
+  card.addEventListener = (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); };
+  const q = { hours };
+  const ctx = vm.createContext({ console, URLSearchParams, setTimeout: () => 0, clearTimeout() {}, requestAnimationFrame() {}, localStorage: { getItem: () => null, setItem() {} },
+    location: { search: '?flow.window=' + hours, pathname: '/', hash: '', origin: '' }, history: { replaceState() {} },
+    getComputedStyle: one => ({ overflowY: one === scroller ? 'auto' : 'visible', paddingLeft: '0', paddingRight: '0' }),
+    document: { hidden: false, activeElement: null, scrollingElement: scrolled ? scroller : null, head: { appendChild() {} }, createElement: () => make({}), getElementById: id => id === 'work-flow-card' ? card : null },
+    fetch: url => Promise.resolve({ ok: true, status: 200, json: () => { const p = new URL(url, 'http://x').searchParams; return Promise.resolve(url.includes('/items') ? workFlowItemsFixture(q, p.get('band'), p.get('source')) : workFlowFixture(q)); } }) });
+  ctx.window = ctx;
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static/work-flow.js'), 'utf8'), ctx);
+  const fire = (type, target, more) => listeners[type].forEach(fn => fn({ target, ...more }));
+  const outside = { closest: () => null };
+  return { writes, mount: () => ctx.HiveWorkFlow.mount(''), bands: () => bands, band: id => bands.find(b => b.attrs['data-wtw-band'] === id), slot: () => slot, items: () => items,
+    svg: () => card.html.match(/<svg class="wtw-svg"[^>]*>/)[0].replace(/aria-label="[^"]*"/, ''), above: () => card.html.slice(0, card.html.indexOf('<div class="wtw-detail"')),
+    place: () => { held(); return SLOT_AT - scroller.scrollTop; }, toEnd: () => { scroller.scrollTop = 1e9; held(); },
+    over: t => fire('pointerover', t), leave: (t, to) => fire('pointerout', t, { relatedTarget: to || outside }),
+    change: t => fire('change', t), click: t => fire('click', { closest: s => s === 'button' ? null : t.closest(s) }) };
+}
+
+test('the box over the chart has one size, whatever it says', () => {
+  const rules = [...CSS.matchAll(/\.wtw-detail \{([^}]*)\}/g)].map(m => m[1]);
+  assert.equal(rules.length, 2, 'one for the page, one for a narrow screen');
+  for (const r of rules) { assert.match(r, /(^|[ ;])height: [\d.]+em/); assert.doesNotMatch(r, /(min|max)-height/); }
+  assert.match(rules[0], /overflow-y: auto/);
+  // Nothing on the chart animates or changes its place or size when pointed at.
+  for (const t of CSS.match(/transition:[^;]+/g)) assert.match(t, /^transition: opacity /);
+  for (const m of CSS.matchAll(/([^{}]*(?::hover|:focus-visible|aria-pressed)[^{}]*)\{([^}]*)\}/g)) assert.doesNotMatch(m[2], /height|width: \d|margin|padding|font|display|position|transform/, m[1]);
+});
+
+test('selecting, pointing and letting go: the chart keeps its nodes, size and surroundings', async () => {
+  for (const hours of [24, 168, 720]) {
+    const page = livePage(hours);
+    await page.mount();
+    const svg = page.svg(), above = page.above(), first = workFlowFixture({ hours }).sources[0], lane = 'source:' + first.key;
+    page.click(page.band(lane));
+    assert.equal(page.svg(), svg, 'the size of the chart');
+    assert.equal(page.above(), above, 'nothing over the chart changes');
+    assert.equal(page.band(lane).attrs['aria-pressed'], 'true');
+    const held = page.slot().innerHTML;
+    assert.ok(held.includes('Following ' + first.label + ': ') && held.includes('Show all sources'));
+
+    const nodes = [...page.bands()], slot = page.slot(), writes = page.writes.card;
+    for (const band of nodes) {
+      page.over(band);
+      assert.ok(slot.innerHTML.startsWith(held.slice(0, held.indexOf('</div>'))), 'the followed source stays named');
+      assert.equal(page.band(lane).attrs['aria-pressed'], 'true', 'and stays selected');
+    }
+    page.leave(nodes.at(-1));
+    assert.equal(slot.innerHTML, held, 'leaving goes back to the selected lane');
+    assert.equal(page.writes.card, writes, 'pointing draws nothing anew');
+    assert.ok(page.bands().every((b, i) => b === nodes[i]) && page.slot() === slot);
+
+    page.click(page.band(lane));
+    assert.equal(page.svg(), svg);
+    assert.equal(page.above(), above);
+  }
+});
+
+test('a list that goes away at the bottom of the page leaves the chart standing', async () => {
+  const tick = ms => new Promise(give => setTimeout(give, ms || 20));
+  const page = livePage(168, true);
+  await page.mount();
+  const crossed = () => page.bands().forEach(b => page.over(b));
+  const tall = 'outcome:merged', short = 'outcome:in-review';
+
+  page.click(page.band(tall));
+  await tick();                                     // the list behind the band arrives
+  assert.ok(page.items().html.includes('<li>'), 'the band lists its issues');
+  page.toEnd();                                     // the page is read to its end
+  const stood = page.place();
+  assert.ok(!page.items().style.minHeight, 'nothing is padded while the list stands');
+
+  page.click(page.band(short));                     // a shorter list is asked for
+  const pad = page.items().style.minHeight;
+  assert.ok(parseFloat(pad) > 0, 'the box below the chart is padded to hold the page');
+  assert.equal(page.place(), stood, 'the chart keeps its place on the screen');
+  await tick();                                     // the shorter list arrives
+  assert.ok(page.items().html.includes('<li>'));
+  assert.equal(page.items().style.minHeight, pad, 'a list shorter than the pad keeps it');
+  assert.equal(page.place(), stood);
+
+  crossed();                                        // every crossing of a lane redraws the box
+  assert.equal(page.items().style.minHeight, pad, 'pointing at the lanes keeps the pad');
+  assert.equal(page.place(), stood, 'and the chart still stands');
+  page.change({ hasAttribute: n => n === 'data-wtw-sort', value: 'longest' });
+  assert.equal(page.items().style.minHeight, pad, 'so does sorting the list');
+  assert.equal(page.place(), stood);
+
+  page.click(page.band(tall));                      // the tall list comes back
+  await tick();
+  assert.equal(page.place(), stood);
+
+  page.click(page.band(tall));                      // and goes away again
+  assert.equal(page.items().style.minHeight, pad, 'the pad holds the page again');
+  assert.equal(page.place(), stood);
+  crossed();
+  assert.equal(page.items().style.minHeight, pad, 'pointing at the lanes keeps it again');
+  assert.equal(page.place(), stood, 'the chart never moves');
+});
+
+test('every lane is easy to hit, and there is no gap between two of them', () => {
+  const dto = workFlowFixture({ hours: 168, compare: true });
+  const one = dto.outcomes.find(o => o.count === 1);
+  assert.ok(one, 'the fixture has a band of one issue');
+  for (const [view, trace] of [[FLOW, ''], [FLOW, 'maintainers'], [STAGES, ''], [STAGES, 'maintainers']]) {
+    const svg = wf.chartSvg(dto, view, WIDTH, trace), groups = svg.split('<g class="wtw-band').slice(1);
+    for (const g of groups) assert.ok(Math.max(...[...g.matchAll(/data-wtw-hit="([\d.]+)"/g)].map(m => Number(m[1]))) >= HIT_MIN_PX, g.slice(0, 90));
+  }
+  // At the names the areas of neighbours share an edge.
+  const svg = wf.chartSvg(dto, FLOW, WIDTH, '');
+  const edges = side => svg.split('<g class="wtw-band').slice(1).filter(g => g.includes('data-wtw-band="' + side)).map(g => {
+    const d = g.match(/class="wtw-hit"[^>]* d="M[\d.]+,([\d.]+)H[\d.]+C[\d.,]+ [\d.,]+ [\d.]+,([\d.]+)H[\d.]+V([\d.]+)H[\d.]+C[\d.,]+ [\d.,]+ [\d.]+,([\d.]+)/).slice(1).map(Number);
+    return { left: [d[0], d[3]], right: [d[1], d[2]] };
+  });
+  for (const list of [edges('source:'), edges('outcome:')]) list.forEach((e, i) => {
+    if (!i) return;
+    for (const end of ['left', 'right']) assert.ok(Math.abs(e[end][0] - list[i - 1][end][1]) < 0.02, end + ' of lane ' + i);
+  });
+  assert.doesNotMatch(wf.exportSvg(dto, FLOW, resolved, 'sans-serif', ''), /wtw-hit|transparent/);
+});
