@@ -48,6 +48,7 @@ import (
 // and flowLastCadenceChange, which reads the same audit log through Server
 // state to date the cool-down across a restart. The rules themselves are in
 // pkg/autobalance.
+//
 // baselineRootGoFiles was bumped 1,038 → 1,039 for
 // review_github_approval_answer.go (#28611): the githubApprovalAnswers rule
 // is shared by the stage tracker and the ownership pass and reads both
