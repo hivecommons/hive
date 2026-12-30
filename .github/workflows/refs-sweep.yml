@@ -36,7 +36,7 @@ permissions:
 
 env:
   SWEEP_REPO: ${{ github.repository }}
-  BASE_BRANCHES: 'v4 v5'
+  BASE_BRANCHES: 'v5 v6 v7'
   LOOKBACK_DAYS: ${{ inputs.lookback-days || '7' }}
   DRY_RUN: ${{ (inputs.dry-run && '1') || '0' }}
   GH_TOKEN: ${{ github.token }}
