@@ -182,8 +182,10 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// the GitHub config save handler and the Evidence panel read instead of
 	// private copies of the paths, so moving either file cannot leave the
 	// dashboard writing or reading where the writer no longer does
-	// (hivecommons/hive#28450).
-	const maxDashboardInternalImports = 108
+	// (hivecommons/hive#28450), plus pkg/hivenews, which builds, dates and
+	// stores the daily Hive News edition the /api/news routes serve
+	// (hivecommons/hive#28901).
+	const maxDashboardInternalImports = 109
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

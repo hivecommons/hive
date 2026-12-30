@@ -61,10 +61,15 @@ import (
 // in server.go), holds no Server state and exports nothing to a handler, so
 // it follows request_log.go's root middleware pattern rather than a
 // subpackage move.
+//
+// baselineRootGoFiles was bumped 1,039 → 1,040 for hive_news.go (#28901):
+// Hive News lives in pkg/hivenews; this one file of plain functions reads the
+// merged ledger, the tracker and publicRepos, which only the root can, and
+// adds no Server field or method.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3256
-	baselineRootGoFiles   = 1039
+	baselineRootGoFiles   = 1040
 )
 
 // packageShape is what the walker measures for one package directory.
