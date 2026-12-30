@@ -64,7 +64,7 @@
       const resuming = !!paused;
       let reason = '';
       if (!resuming) {
-        reason = await hivePrompt({title: 'Pause ' + repo, label: 'Why?\n\nAgents stop writing to this repo and stop being handed work on it. It stays watched, scored and visible here. Recorded with your name and the time.'});
+        reason = await hivePrompt({title: 'Pause ' + repo + '?', confirmLabel: 'Pause repo', label: 'Agents stop working on this repo until you resume it. You still see it here.\n\nWhy are you pausing it? Hive saves your answer with your name and the time.'});
         if (reason === null) return;
       }
       const label = btn ? btn.textContent : '';
