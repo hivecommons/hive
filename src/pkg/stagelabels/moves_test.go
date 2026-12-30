@@ -172,6 +172,28 @@ func TestPrunedRecordLeaves(t *testing.T) {
 	}
 }
 
+// An item dropped by Forget — its closing PR merged, a tracker
+// autoclosed — left the pipeline too: without a move its last stage never
+// ends. An unstaged, unseen or trust item notes nothing.
+func TestForgottenItemLeaves(t *testing.T) {
+	path := filepath.Join(t.TempDir(), StateFile)
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	st := NewStore(path, func() time.Time { return now })
+	st.Observe("acme/widgets#1", PRInProgress, "pr:123")
+	st.Observe(TrustPromotionKey("someone"), Actionable, "")
+	now = now.Add(time.Hour)
+	st.Forget("acme/widgets#1")
+	st.Forget("acme/widgets#2") // never seen
+	st.Forget(TrustPromotionKey("someone"))
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.Moves(time.Time{})
+	if len(got) != 2 || got[1].To != None || got[1].From != PRInProgress || !got[1].At.Equal(now) {
+		t.Errorf("moves = %s", moveWords(got))
+	}
+}
+
 // A store without a file, as in tests and dry runs, keeps none.
 func TestMovesWithoutAFile(t *testing.T) {
 	st := NewStore("", nil)

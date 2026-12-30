@@ -3692,11 +3692,16 @@ func (s *Store) NoteDirection(key string, at time.Time, answered bool) bool {
 	return !next.StandingDirectionAt().Equal(before)
 }
 
-// Forget drops key (closed/merged item), lift record included.
+// Forget drops key (closed/merged item), lift record included. The item
+// leaving the pipeline is a move like any other, so it is noted before the
+// record that holds it is gone (hivecommons/hive#28364).
 func (s *Store) Forget(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.items[key]; ok {
+	if r, ok := s.items[key]; ok {
+		if r.Stage != None {
+			s.noteMoveLocked(Move{Key: key, From: r.Stage, At: s.now(), Reason: r.Reason})
+		}
 		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 		s.dirty = true
