@@ -3692,10 +3692,13 @@ flow:
 - **Capabilities:** put the required token in
   `capabilities.relay_capabilities` during relay auth (or the tool's
   equivalent capability/env field).
-- **Verify it connected:** the Extensions card and `/contribute` Operations tab
-  both read `GET /api/contribute/fleet`. A connected peer appears with its
-  self-declared `capabilities.relay_capabilities`; the card's "Connected peers
-  declaring …" row filters that live list.
+- **Verify it connected:** the Extensions card reads
+  `GET /api/contribute/relay-peers`, the small name + relay-capability
+  projection of the connected fleet (#28841), while the `/contribute`
+  Operations tab reads the full `GET /api/contribute/fleet` snapshot. A
+  connected peer appears with its self-declared
+  `capabilities.relay_capabilities`; the card's "Connected peers declaring …"
+  row filters that live list.
 
 Per extension:
 
