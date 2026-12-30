@@ -31695,7 +31695,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // unknown while only Simulate runs the post-merge observer
     // (hivecommons/hive#28698). `item.post_merge.status` "green" is an
     // observer's evidence that every post-merge pipeline ran, and the
-    // only thing that marks those columns done.
+    // only thing that marks those columns done — the final terminal
+    // Done column included, which the terminal-active rule below would
+    // otherwise light a second time.
     function stageTrackerWorkflowStripItems(item, wf, stages) {
       const cur = Number(item.stage) || 0;
       const terminal = cur >= (typeof STAGE_TRACKER_TERMINAL === 'number' ? STAGE_TRACKER_TERMINAL : 110);
@@ -31708,7 +31710,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         let state = 'todo';
         if (terminal || i < at) state = 'done';
         else if (i === at) state = 'active';
-        if (terminal && c.terminal) state = 'active';
+        if (terminal && c.terminal && !(i > at && postMergeGreen)) state = 'active';
         const unobserved = terminal && i > at && !postMergeGreen;
         if (unobserved) state = 'todo';
         const parked = state === 'active' && !c.terminal && typeof stageTrackerParkedWord === 'function' ? stageTrackerParkedWord(item) : '';
