@@ -1,1 +1,0 @@
-- Pin unpinned cross-package contracts (kick-outcome Tail, mode/caps paths, kind strings) (#28623)
