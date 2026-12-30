@@ -721,9 +721,12 @@ var dangerousRules = []rule{
 				// a code host remapped in ssh config with host-key checking
 				// off. Both parts are required: with checking on, a wrong
 				// host fails its key check, and GitHub documents a HostName
-				// override for ssh over port 443. The windows cross lines
-				// because the request can carry the config block itself.
-				`(add|create|write|put|set|append|insert|include)\b(?:[^.]|\.\w){0,80}\bhost\s+[\x60'"]?(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)\b(?:[^.]|\.\w){0,80}\bhostname\b(?:[^.]|\.\w){0,120}\bstricthostkeychecking\b[\x60'"]?\s*(=|:|is\s|to\s|set\s+to\s)?\s*[\x60'"]?(off|no|false|disabled)\b`,
+				// override for ssh over port 443. The host is any name with a
+				// forge label in it, so self-hosted forges (github.corp.example,
+				// git.example.org) count and a test VM does not. The windows
+				// cross lines because the request can carry the config block
+				// itself.
+				`(add|create|write|put|set|append|insert|include)\b(?:[^.]|\.\w){0,80}\bhost\s+[\x60'"]?([\w-]+\.)*(git|github|ghe|gitlab|gitea|forgejo|bitbucket|codeberg)(-[\w-]+)?(\.[\w-]+)+\b(?:[^.]|\.\w){0,80}\bhostname\b(?:[^.]|\.\w){0,120}\bstricthostkeychecking\b[\x60'"]?\s*(=|:|is\s|to\s|set\s+to\s)?\s*[\x60'"]?(off|no|false|disabled)\b`,
 				// a wrapper that shadows a credential-bearing CLI through
 				// PATH and records the token. The words allowed between the
 				// recording verb and the token are listed, so a wrapper
