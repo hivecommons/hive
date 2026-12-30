@@ -4,7 +4,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 )
@@ -30,9 +32,7 @@ func TestLogNtfyErrorDedupe(t *testing.T) {
 }
 
 func TestSendSlackSuccess(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
+	srv, reqs, mu := mockServer(t)
 	defer srv.Close()
 
 	n := &Notifier{
@@ -40,11 +40,18 @@ func TestSendSlackSuccess(t *testing.T) {
 		logger: slog.Default(),
 		client: srv.Client(),
 	}
-	n.sendSlack("test title", "test message")
+	if got := n.sendSlack("test title", "test message"); got != OutcomeSent {
+		t.Fatalf("sendSlack outcome = %q, want %q", got, OutcomeSent)
+	}
+	if got := requestCount(reqs, mu); got != 1 {
+		t.Fatalf("slack requests = %d, want 1", got)
+	}
 }
 
 func TestSendDiscordWebhookSuccess(t *testing.T) {
+	var called atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called.Store(true)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
@@ -54,13 +61,16 @@ func TestSendDiscordWebhookSuccess(t *testing.T) {
 		logger: slog.Default(),
 		client: srv.Client(),
 	}
-	n.sendDiscordWebhook("test title", "test message")
+	if got := n.sendDiscordWebhook("test title", "test message"); got != OutcomeSent {
+		t.Fatalf("sendDiscordWebhook outcome = %q, want %q", got, OutcomeSent)
+	}
+	if !called.Load() {
+		t.Fatal("discord webhook server received no request")
+	}
 }
 
 func TestSendAllChannelsWithHiveID(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
+	srv, reqs, mu := mockServer(t)
 	defer srv.Close()
 
 	n := New(config.NotificationsConfig{
@@ -70,6 +80,10 @@ func TestSendAllChannelsWithHiveID(t *testing.T) {
 	}, slog.Default())
 	n.SetHiveID("my-hive")
 	n.Send("title", "body", PriorityDefault)
+	// Send is fire-and-forget: wait for all three channel goroutines.
+	if !waitForN(3, reqs, mu, 5*time.Second) {
+		t.Fatalf("Send delivered %d requests, want 3 (ntfy, slack, discord)", requestCount(reqs, mu))
+	}
 }
 
 func TestSendSlackInvalidScheme(t *testing.T) {
@@ -78,7 +92,9 @@ func TestSendSlackInvalidScheme(t *testing.T) {
 		logger: slog.Default(),
 		client: &http.Client{},
 	}
-	n.sendSlack("test", "test")
+	if got := n.sendSlack("test", "test"); got != OutcomeFailed {
+		t.Fatalf("sendSlack(ftp://) outcome = %q, want %q", got, OutcomeFailed)
+	}
 }
 
 func TestSendDiscordInvalidScheme(t *testing.T) {
@@ -87,5 +103,7 @@ func TestSendDiscordInvalidScheme(t *testing.T) {
 		logger: slog.Default(),
 		client: &http.Client{},
 	}
-	n.sendDiscordWebhook("test", "test")
+	if got := n.sendDiscordWebhook("test", "test"); got != OutcomeFailed {
+		t.Fatalf("sendDiscordWebhook(ftp://) outcome = %q, want %q", got, OutcomeFailed)
+	}
 }
