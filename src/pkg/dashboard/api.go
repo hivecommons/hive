@@ -1705,8 +1705,9 @@ func (s *Server) handleQueuePRAutoMerge(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, "GitHub client not configured", http.StatusServiceUnavailable)
 		return
 	}
-	// Match the merge sweep's trustedMergerFunc against the identity that
-	// QueuePRAutoMerge will record, rather than trusting the request role.
+	// Match the merge sweep's automerge.NewMergerAuthorizer against the
+	// identity that QueuePRAutoMerge will record, rather than trusting the
+	// request role.
 	if s.deps.Config == nil || len(s.deps.Config.Dashboard.AuthorizedUsers) == 0 {
 		jsonError(w, "dashboard.authorized_users is empty: no queued PR can merge until an owner or merger is listed", http.StatusForbidden)
 		return

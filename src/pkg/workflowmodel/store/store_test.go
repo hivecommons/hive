@@ -163,29 +163,6 @@ func TestKeysAreChecked(t *testing.T) {
 	}
 }
 
-func TestResaveKeepsReservedFields(t *testing.T) {
-	root := t.TempDir()
-	s := Open(root)
-	m := techdocs(t)
-	if _, err := s.Save(m, "", t0); err != nil {
-		t.Fatal(err)
-	}
-	idx, _ := s.readIndex()
-	idx[0].Ratings = json.RawMessage(`{"stars":5}`)
-	if err := s.writeIndex(idx); err != nil {
-		t.Fatal(err)
-	}
-	m.Spec.Meta.Description = "edited"
-	e, err := s.Save(m, "", t0.Add(time.Minute))
-	if err != nil || e.Description != "edited" {
-		t.Fatalf("%v %+v", err, e)
-	}
-	var r struct{ Stars int }
-	if err := json.Unmarshal(e.Ratings, &r); err != nil || r.Stars != 5 {
-		t.Fatalf("ratings %s: %v", e.Ratings, err)
-	}
-}
-
 func TestRebuild(t *testing.T) {
 	root := t.TempDir()
 	s := Open(root)

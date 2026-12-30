@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.477.0)
+
+### Added
+
+- Throughput has a second flow chart: which agent role and model wrote each pull request, whether it needed rework, and whether it merged, was replaced, reverted or closed. It says for how many pull requests the model is known (hivecommons/hive#28355).
+- The hive now keeps every stage change of every issue and pull request in `/data/stage-moves/`, for 90 days unless `dashboard.work_flow.stage_history_days` says otherwise. Before, it kept the last 8 per item and dropped them 14 days after the item was last seen (hivecommons/hive#28364).
+
+### Fixed
+
+- The broadcast view of the Activity monitor (`?kiosk=1`, what the Twitch stream shows) now opens in **Most progressed first**, so viewers see work moving instead of the oldest open rows; `am.sort` in the address still picks another order, and the normal dashboard's saved choice is neither used nor changed. The "Want this for your repos?" card with the QR code moved off the bottom-right corner to just left of the merge toasts, so neither hides the other ([#28380](https://github.com/hivecommons/hive/issues/28380)).
+
+## 2026-12-30 (v6.476.1)
+
+### Changed
+
+- In the simple workflow a pull request workers cannot move is offered to them again with growing pauses instead of asking its owner. Its newest 20 attempts are on the row's history (who, when, how it ended), the next worker is told what the earlier ones reported, and the health line counts pull requests failing for over 6 hours. Where "Let hive decide" would be the only button the hive takes that step itself, and every remaining ask carries the button. A fork neither the hive nor a worker may push to (a conflict, a red check, or only a CI re-run missing) is carried on by the hive's own copy or by another connected worker. New settings `hub.pr_takeover_limit` and `hub.pr_retry_pause_max` (hivecommons/hive#28269).
+
+### Fixed
+
+- **A dashboard kick now reaches the ClankeR that runs the same role ([#28317](https://github.com/hivecommons/hive/issues/28317)).** A kick used to reach only the hive's own agent, and a ClankeR of that role stayed idle until its cadence came round. It now makes the role's next ClankeR turn due, once, for up to an hour; Drain mode and a paused agent still win.
+- The Throughput section shows as soon as it is opened, also right after a restart: the last pull request counts this browser had, marked with their time, then the hive's fresh ones. Before, the whole section stayed blank until one request was answered, which took minutes on a hive that was starting ([#28340](https://github.com/hivecommons/hive/issues/28340)).
+- **Relay result-file failures are now logged ([#28357](https://github.com/hivecommons/hive/issues/28357)).** When the relay cannot marshal or write a `.result.json` (full disk, permissions, missing directory) it logs a warning with the request path, so an agent stuck waiting for an answer is no longer a silent failure.
+- **The ClankeR rows in the left menu no longer go gray while the workers are fine ([#28371](https://github.com/hivecommons/hive/issues/28371)).** One slow or failed roster request used to dim every row. The menu now waits for slow answers, also uses the rows the hive pushes, and says once "ClankeR status last updated 3m ago" when it has had no news for 30 seconds.
+
 ## 2026-12-30 (v6.476.0)
 
 ### Added
