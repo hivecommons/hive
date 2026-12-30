@@ -88,6 +88,11 @@ type RelayStatusV1 struct {
 	// ImagePull is set while a relay that has not started yet waits for its
 	// contributor image to be pulled.
 	ImagePull *RelayImagePullV1 `json:"image_pull,omitempty" yaml:"image_pull,omitempty"`
+	// AutoUpdate reports the relay's saved launcher auto-update choice
+	// (#28142): true keeps its contributor image current. A relay with no
+	// saved choice reports false; the launching environment's
+	// HIVE_RELAY_AUTO_UPDATE still governs that relay's next start.
+	AutoUpdate bool `json:"auto_update" yaml:"auto_update"`
 }
 
 // RelayIsolationV1 says how the relay runs: "docker", "podman" or "native",
@@ -263,6 +268,9 @@ func instanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 			status.Hive = id
 		}
 	}
+	// The saved auto-update choice (#28142) is a property of the saved relay,
+	// not of the run, so it is reported for a stopped relay too.
+	status.AutoUpdate = relaySavedAutoUpdate(instance)
 	live, err := RunningContributor(ctx, instance)
 	if err != nil {
 		status.State, status.Reason = RelayStateError, "pid_record_unreadable"

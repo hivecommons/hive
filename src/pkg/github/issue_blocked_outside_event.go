@@ -120,6 +120,17 @@ func blockedOutsideFilterReason(reason string) string {
 	return strings.TrimSpace(blockedOutsideReasonPrefix + cleanBlockedOwnerReason(reason))
 }
 
+// blockedOutsideDated puts the marker's recheck date behind its reason, in the
+// words blockedWaitMarker uses (blockedRecheckRE takes them off again). The
+// reason is all that the enumeration, the stage record and a restart keep, so
+// a date left out of it is gone.
+func blockedOutsideDated(reason string, recheck time.Time) string {
+	if reason = cleanBlockedOwnerReason(reason); recheck.IsZero() || reason == "" {
+		return reason
+	}
+	return reason + " (the hive checks again on " + recheck.UTC().Format(time.DateOnly) + ")"
+}
+
 // rememberBlockedOutside records, for the next enumeration, the
 // outside-event reason the sweep read from a comment marker: the
 // enumeration reads only issue bodies, and the relay's marker is a comment.

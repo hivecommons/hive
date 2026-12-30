@@ -3779,9 +3779,13 @@ contribute-hive-instance profile backend="" mode="docker":
     if [[ -z "{{backend}}" || "{{backend}}" == "bob" ]] && grep -qx 'AGENT_BACKEND=bob' "${INSTANCE_DIR}/contributor.env"; then
       unset AGENT_MODEL
     fi
+    # HIVE_RELAY_AUTO_UPDATE rides along (#28142): the projection writes the
+    # relay's saved auto-update choice, and the container branch below reads it
+    # from the environment. Only a saved choice is exported, so a relay whose
+    # choice was never saved keeps whatever this shell sets by hand.
     while IFS='=' read -r _key _value; do
       case "$_key" in
-        AGENT_MODEL|AGENT_REASONING_EFFORT) export "${_key}=${_value}" ;;
+        AGENT_MODEL|AGENT_REASONING_EFFORT|HIVE_RELAY_AUTO_UPDATE) export "${_key}=${_value}" ;;
       esac
     done < "${INSTANCE_DIR}/contributor.env"
     HIVE_CONTRIBUTOR_CONFIG_DIR="${INSTANCE_DIR}" \

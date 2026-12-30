@@ -10,7 +10,7 @@ import (
 //
 // The chevron alone read the same for a pull request a worker is fixing and
 // for one nobody has: only its brightness differed. It now always carries one
-// word, bright or dimmed and in every mode of the one rule, and the hover says
+// word, in every mode of the one rule, and the hover says
 // the rest: what is owed, who has it or is offered it, and when the hive takes
 // it over.
 

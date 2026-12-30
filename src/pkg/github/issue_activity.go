@@ -3,10 +3,13 @@ package github
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
-	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/config"
 )
@@ -44,6 +47,15 @@ type IssueActivity struct {
 	// stage it is known to have reached.
 	Merged bool   `json:"merged,omitempty"`
 	Stage  string `json:"stage,omitempty"`
+	// Parent is the issue this one is a sub-issue of, as owner/name#number:
+	// GitHub's own link, else the marker the hive writes into a split issue
+	// (hivecommons/hive#28299).
+	Parent string `json:"parent,omitempty"`
+	// Workers and MergedBy are stamped like Merged and Stage: who opened a
+	// pull request for the issue, and who merged one, in the dashboard's own
+	// ids (work_flow_people.go).
+	Workers  []string `json:"workers,omitempty"`
+	MergedBy []string `json:"merged_by,omitempty"`
 }
 
 // Detailed reports a record that carries the work flow chart's facts. Every
@@ -57,7 +69,28 @@ const DuplicateLabel = "duplicate"
 func issueActivityKeepsLabel(name string) bool {
 	return config.IsOriginLabel(name) || config.IsAgentLaneLabel(name) ||
 		strings.EqualFold(strings.TrimSpace(name), DuplicateLabel) ||
-		strings.EqualFold(strings.TrimSpace(name), SupersededLabel)
+		strings.EqualFold(strings.TrimSpace(name), SupersededLabel) ||
+		strings.EqualFold(strings.TrimSpace(name), rfcLabel)
+}
+
+// rfcLabel marks an RFC (rfcnotify.RFCLabel, a package that imports this one).
+const rfcLabel = "rfc"
+
+var issueActivityParentURL = regexp.MustCompile(`/repos/([^/]+/[^/]+)/issues/(\d+)$`)
+
+// issueActivityParent is the parent of an issue in repo, "" for none.
+func issueActivityParent(repo, parentURL, body string) string {
+	if m := issueActivityParentURL.FindStringSubmatch(parentURL); m != nil {
+		return m[1] + "#" + m[2]
+	}
+	parentRepo, n := ParseParentMarkerRef(body)
+	if n <= 0 {
+		return ""
+	}
+	if parentRepo == "" {
+		parentRepo = repo
+	}
+	return parentRepo + "#" + strconv.Itoa(n)
 }
 
 // IssueActivityListing is one repository's listing. CompleteSince is the
@@ -142,16 +175,21 @@ func (c *Client) listIssueActivity(ctx context.Context, repo string, since time.
 		return listing, fmt.Errorf("github REST budget below reserve %d; skipping issue activity for %s", lowValueRESTBudgetFloor, repo)
 	}
 	owner, name := c.splitRepo(repo)
-	opts := &gh.IssueListByRepoOptions{
-		State:       "all",
-		Since:       since.UTC(),
-		Sort:        "updated",
-		Direction:   "desc",
-		ListOptions: gh.ListOptions{Page: page, PerPage: issueActivityPerPage},
-	}
+	q := url.Values{"state": {"all"}, "since": {since.UTC().Format(time.RFC3339)}, "sort": {"updated"}, "direction": {"desc"},
+		"per_page": {strconv.Itoa(issueActivityPerPage)}}
+	next := page
 	var oldest time.Time
 	for range pages {
-		issues, resp, err := c.client.Issues.ListByRepo(ctx, owner, name, opts)
+		if next > 0 {
+			q.Set("page", strconv.Itoa(next))
+		}
+		// Issues.ListByRepo drops the parent link, so the rows are decoded here.
+		req, err := c.client.NewRequest(http.MethodGet, fmt.Sprintf("repos/%s/%s/issues?%s", owner, name, q.Encode()), nil)
+		if err != nil {
+			return listing, err
+		}
+		var issues []*issueWithDependencies
+		resp, err := c.client.Do(ctx, req, &issues)
 		if err != nil {
 			return listing, fmt.Errorf("listing issues for %s since %s: %w", repo, since.Format(time.RFC3339), err)
 		}
@@ -172,7 +210,8 @@ func (c *Client) listIssueActivity(ctx context.Context, repo string, since time.
 				CreatedAt: is.GetCreatedAt().Time.UTC(),
 				Title:     is.GetTitle(),
 				Human:     c.isHumanAuthor(is.GetUser()),
-				Trusted:   c.issueAuthorTrusted(is),
+				Trusted:   c.issueAuthorTrusted(&is.Issue),
+				Parent:    issueActivityParent(owner+"/"+name, is.ParentIssueURL, is.GetBody()),
 			}
 			for _, l := range is.Labels {
 				if name := l.GetName(); issueActivityKeepsLabel(name) {
@@ -188,9 +227,9 @@ func (c *Client) listIssueActivity(ctx context.Context, repo string, since time.
 		if resp == nil || resp.NextPage == 0 {
 			return listing, nil
 		}
-		opts.ListOptions.Page = resp.NextPage
+		next = resp.NextPage
 	}
-	listing.NextPage = opts.ListOptions.Page
+	listing.NextPage = next
 	// The page cap ended the listing: it is complete only down to its last row.
 	if oldest.After(listing.CompleteSince) {
 		listing.CompleteSince = oldest

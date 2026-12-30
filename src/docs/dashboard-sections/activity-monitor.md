@@ -394,6 +394,11 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   | 4 | *Merge queue · 2nd* | The place in a train of two or more, in the header's order. A row that also waits for a refresh slot shows its place, since the place says when its turn comes |
   | 5 | *Merge queue · waiting its turn* | No place in a train, and every refresh slot of the base is in use |
 
+- **An *Open* issue nobody is asked about says what it waits for** on the line under its title and in the hover ([#28304](https://github.com/hivecommons/hive/issues/28304)).
+  *Merged #5 covers this. The hive is checking whether to close it.*
+  *On offer to workers for 3 h. 2 workers gave it back.*
+  *Waiting: no worker is offered it:* and the reason on record.
+  A blocked one reads *Open · blocked*, with *Waiting until 29 Jun 2027:* and the reason, or the worker's own report.
 - **A shield icon follows *Review · passed*, a review's count (*Review · 2/5*) and a bare *Review* while nothing is counted yet** when a security sign-off is what the row waits for: it reads *Security sign-off needed*.
   No merge is offered while the head is not ready, a draft included.
   When the review's own verdict is that a person decides, the row says that question, whole, with *High risk* when the reviewer marked it so.
@@ -621,7 +626,7 @@ On a *PR in progress* row that asks nothing and is not on hold or blocked, `work
 (past its time: due, not overdue), *The hive looks at it again in 10m.*, *A hive worker takes it in 25m.*, *It is on offer to workers now and is handed out first.*
 (past the offer limit: the lane leads with it, and the miss stays counted), *The hive does not take it over.*
 A contributor's draft that a live session holds names its takeover time too.
-`work.moving` is set on a row nobody holds whose checks or review are running on this head, or that was pushed in the last 2 hours: its chevron is not dimmed and its hover opens *Moving: checks are running on this head.*
+`work.moving` is set on a row nobody holds whose checks or review are running on this head, or that was pushed in the last 2 hours: its Detailed row shows the dot, and in both views the hover opens *Moving: checks are running on this head.*
 A draft's chevron stays *PR in progress* and shows the head's checks as a count (*PR in progress · 90/95*, `simple.checks`).
 
 A pull request on which a worker found nothing to change, and whose checks all passed, is finished work: its caption reads *Nothing to change at this head, a worker reported;
@@ -651,7 +656,7 @@ Where nothing recorded names it the hover keeps *Waiting for a worker: no one is
 
 **What did the hive just do by itself?**
 A pull request row carries `auto_action: {kind, reason, text, checks, head, at, count, max}` for the newest step the hive took on the current head instead of asking a person.
-`kind` is `rebase`, `ci-green`, `fix-lane` or `ci-rerun`, `reason` is `auto-action:<kind>`, `text` is the sentence (*Hive: sent back to make CI green*, *Hive: re-ran CI*), and `checks` names the workflow runs of a `ci-rerun`.
+`kind` is `rebase`, `ci-green`, `fix-lane`, `ci-rerun`, `takeover` (the hive offered a stuck pull request to another worker, or took it over) or `decided` (it took the step *Let hive decide* would have taken), `reason` is `auto-action:<kind>`, `text` is the sentence (*Hive: sent back to make CI green*, *Hive: re-ran CI*), and `checks` names the workflow runs of a `ci-rerun`.
 `count` of `max` says how many send-backs the head has had before the owner is asked;
 a re-run is bounded by GitHub's run attempt and carries neither.
 The field is data only: no row draws it yet.
@@ -670,20 +675,15 @@ a merge policy's verdict (`tide`, `native-queue-policy`) and an advisory job tha
 The lit *Claimed*, *PR in progress* and *Review* chevrons each answer it in both views.
 In the Simple view, *· checking* takes precedence while the hive verifies the row.
 A row on hold or blocked gives no work signal.
-The Simple row answers with the chevron itself and carries no dot, pause bars or other icon for it.
-On *PR in progress* and *Review* a solid chevron followed by the face of whoever is on it (with the badge of what they are) means somebody is working, and a dimmed chevron means nobody is, with the face of whom it waits for when that is known (a row that is moving with nobody on it, `work.moving`, is not dimmed;
-see *What happens next, and is it moving?*
-above): it reads *PR waiting*, or, in Review, what the review did so far (*Review · 2/5*), never *waiting* ([#27631](https://github.com/hivecommons/hive/issues/27631)).
-The dimmed chevron keeps the stage colour on its top and bottom edge and its words in the text colour, so it still reads as the row's current stage in the dark and the light theme, and the word *waiting* says it without colour.
-A review that is finished is never dimmed, so *Review · passed* looks the same on every row.
-A row that waits for you, one with the *You: decide* pill or a *Waiting for you* line, is never dimmed.
-*Claimed* is always solid, with its holder's face when one is named.
+The Simple row's lit chevron looks the same on every row, whether or not somebody is on it ([#28323](https://github.com/hivecommons/hive/issues/28323)), and carries no dot, pause bars or other icon for it.
+The face after its words says who is on it, or whom it waits for, with the badge of what they are, and the hover says which.
+With nobody on it the chevron reads *PR waiting*, or, in Review, what the review did so far (*Review · 2/5*), never *waiting* ([#27631](https://github.com/hivecommons/hive/issues/27631)).
 Only the chevron's words change: the stage is still *PR in progress* or *Review* in `simple.stage`, the filters, the sort order and the counts.
 A screen reader hears *Working: …* or *Waiting: …* with the hover's line.
-Where the server names nobody the chevron is solid with no face.
+Where the server names nobody the chevron has no face.
 The Detailed row carries a small still mark instead, always exactly one: a filled green dot or amber pause bars.
-On *PR in progress* solid (the dot) means somebody is working on the item now: a live clanker or the hive's own agent holds the PR or the issue it closes, a contributor's relay is on its fix task, anybody holds a live claim in the claim ledger, or its human author pushed in the last 2 hours.
-Dimmed (the pause bars) means nobody is, so a false "in progress" shows at a glance.
+On *PR in progress* the dot means somebody is working on the item now: a live clanker or the hive's own agent holds the PR or the issue it closes, a contributor's relay is on its fix task, anybody holds a live claim in the claim ledger, or its human author pushed in the last 2 hours.
+The pause bars mean nobody is, so a false "in progress" shows at a glance.
 A row that is moving with nobody on it (`work.moving`) shows the dot too, and its hover opens with *Moving:* and why.
 The chevron's hover opens with the chevron's words and then says it in one line: *Working on it now: sam (clanker), for 1h.*, *Waiting for a worker: no one is working on this.
 Last push 27h ago.*, or *Waiting on sam (clanker): held for 35h with no push.*
@@ -698,12 +698,12 @@ The server decides (`work`, `stage_tracker_work.go`), and `consistency.by_rule` 
 On *Claimed* the dot means the holder shows signs of work on the issue: a worker's heartbeat on it, or a comment or other activity since, or a claim taken, in the last 2 hours.
 The pause bars (Detailed row) mean the claim is held and nothing has moved, which is how a stalled claim shows;
 a person's claim is judged the same way here.
-The Simple row's *Claimed* chevron stays solid and says it in the hover.
+The Simple row's *Claimed* chevron says it in the hover.
 
-On *Review* solid (the dot) means somebody is reviewing the pull request's current head now: a contributor's reviewer with a live review claim or heartbeat, the hive's own reviewer at work, or a person who left a review or a review comment on that head in the last 2 hours.
+On *Review* the dot means somebody is reviewing the pull request's current head now: a contributor's reviewer with a live review claim or heartbeat, the hive's own reviewer at work, or a person who left a review or a review comment on that head in the last 2 hours.
 A review somebody has started on GitHub and not submitted cannot count: GitHub shows it to that person alone.
 A claim on an earlier head does not count.
-The hover of the dimmed chevron (the pause bars) says why nobody is: *No reviewer is on this.
+The hover says why nobody is: *No reviewer is on this.
 Waiting for a free reviewer for 40m.*, *Reviewers will not take this head: check native-queue-policy is red.*, *Review is finished (5/5).
 Waiting on your decision.*, *Review is finished (5/5).
 Waiting for a merge train slot.*

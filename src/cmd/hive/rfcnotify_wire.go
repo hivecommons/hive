@@ -476,3 +476,13 @@ func runRFCNotifySweep(ctx context.Context, src rfcnotify.Source, repos int, cfg
 	}
 	return res
 }
+
+// trackedRFCTitles is the RFC issues the detector has on disk at path, by
+// "owner/repo#n", for the dashboard's RFC filter. None when it cannot be read.
+func trackedRFCTitles(path string) map[string]string {
+	d, err := rfcnotify.Load(path)
+	if err != nil {
+		return nil
+	}
+	return d.TrackedTitles()
+}

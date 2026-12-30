@@ -10,7 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// "PR in progress" always says why, bright (a worker on it) or dimmed, in every
+// "PR in progress" always says why, in every
 // mode of the one rule.
 func TestPRInProgressAlwaysSaysWhy(t *testing.T) {
 	pr := func(edit func(*StageTrackerItem)) StageTrackerItem {

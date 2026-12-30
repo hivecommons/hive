@@ -125,16 +125,41 @@
       return c.cadence ? 'due' : '';
     }
 
-    // The short sentence a row shows: "30m in busy · next 15:30".
+    // The short sentence a row shows: "30m (busy mode) · next 15:30". The mode
+    // is the governor's, and one of them is called idle: "1h in idle" read as
+    // if the worker had been idle for an hour.
     function roleCadenceLabel(c) {
       const state = roleCadenceState(c);
       if (!state) return '';
-      if (state === 'paused') return 'paused by governor in ' + c.mode;
-      if (state === 'invalid') return 'governor cadence invalid in ' + c.mode;
-      const base = c.refusal === 'cadence_lane_min_interval' ? 'lane minimum' : c.cadence + ' in ' + c.mode;
+      if (state === 'paused') return 'paused by governor (' + c.mode + ' mode)';
+      if (state === 'invalid') return 'governor cadence invalid (' + c.mode + ' mode)';
+      const base = c.refusal === 'cadence_lane_min_interval' ? 'lane minimum' : c.cadence + ' (' + c.mode + ' mode)';
       if (state === 'waiting') return base + ' · next ' + (roleCadenceTimeText(c.next_allowed_at) || 'turn pending');
       if (state === 'due') return base + ' · due now';
       return base + ' · not enforced';
+    }
+
+    // What the role's last finished turn came to, from what the hive stores:
+    // "last turn 18:45: filed 1 issue", or '' when it knows of none. A relay's
+    // task carries no issue count, and a role that produces nothing is not
+    // expected to file, so neither is said to have filed nothing.
+    function roleLastTurnText(c) {
+      const t = c && c.last_finished_turn;
+      if (!t || !t.finished_at) return '';
+      const filed = Number(t.issues_filed || 0);
+      const status = String(t.status || '');
+      const counts = t.transport !== 'relay' && c.queue_effect === 'produces';
+      let text = filed > 0 ? 'filed ' + filed + (filed === 1 ? ' issue' : ' issues') : (counts ? 'filed nothing' : 'finished');
+      // Any status but a plain end is part of the answer: turn_failed, ...
+      if (['', 'ok', 'completed', 'filed'].indexOf(status) === -1) text += ' (' + status.replace(/_/g, ' ') + ')';
+      if (t.reason) text += ': ' + t.reason;
+      return 'last turn ' + roleCadenceTimeText(t.finished_at) + ': ' + text;
+    }
+
+    // The last finished turn as its own line under a Clanker row, or ''.
+    function roleLastTurnHTML(c) {
+      const text = roleLastTurnText(c);
+      return text ? `<span class="oc-nav-role-cadence oc-nav-role-last-turn" title="${esc(text)}"><span class="oc-nav-role-cadence-text">${esc(text)}</span></span>` : '';
     }
 
     // The hover: mode, cadence and where it came from, the last turn, the
@@ -156,6 +181,9 @@
       } else {
         lines.push('Last turn: none recorded');
       }
+      // While a turn runs, the one before it is the last that yielded anything.
+      const done = roleLastTurnText(c);
+      if (done && c.last_finished_turn.turn_id !== (t && t.turn_id)) lines.push(done.charAt(0).toUpperCase() + done.slice(1));
       if (c.next_allowed_at) lines.push('Next allowed: ' + roleCadenceTimeText(c.next_allowed_at));
       if (c.reason) lines.push((c.refusal ? 'Waiting: ' : '') + c.reason);
       return lines.join('\n');

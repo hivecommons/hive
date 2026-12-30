@@ -74,7 +74,7 @@ const (
 // StageTrackerAutoAction is the newest step the hive took by itself on the
 // row's current head instead of asking a person.
 type StageTrackerAutoAction struct {
-	// Kind is rebase, ci-green, fix-lane or ci-rerun.
+	// Kind is rebase, ci-green, fix-lane, ci-rerun, takeover or decided.
 	Kind string `json:"kind"`
 	// Reason is "auto-action:<kind>".
 	Reason string `json:"reason"`
