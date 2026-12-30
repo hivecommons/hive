@@ -835,6 +835,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Token-metering source settings, tokens.source (api_config_tokens_source.go).
 	s.registerTokensSourceRoutes()
 	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}/provenance", s.handleRepoItemProvenance)
+	// Prepares a feedback report and stores nothing. Kept at the end so the
+	// api.go line numbers cited in src/docs/api-reference do not shift.
+	s.mux.HandleFunc("POST /api/feedback/prepare", s.handleFeedbackPrepare)
 	s.registerWorkFlowRoutes()
 }
 
