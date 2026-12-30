@@ -9,7 +9,8 @@ import (
 
 var flowNow = time.Date(2026, 12, 30, 15, 0, 0, 0, time.UTC)
 
-func intPtr(n int) *int { return &n }
+func intPtr(n int) *int              { return &n }
+func timePtr(t time.Time) *time.Time { return &t }
 
 // flowBase is a hive inside its targets: 80 open against 110, 25 merged
 // against 20 to 30, up for a day.
@@ -61,8 +62,20 @@ func TestAdviseFlowRules(t *testing.T) {
 		"upgrade under way":        {func(r *FlowReadings, _ *FlowTargets) { r.Upgrading = true; r.Open = 200 }, FlowHold, nil, "upgrade"},
 		"drain mode":               {func(r *FlowReadings, _ *FlowTargets) { r.Drain = true; flowStarved(r) }, FlowHold, nil, "Drain mode"},
 		"base branch red":          {func(r *FlowReadings, _ *FlowTargets) { r.BaseRed = true; flowStarved(r) }, FlowHold, nil, "base branch"},
-		"inside the cool-down":     {func(r *FlowReadings, _ *FlowTargets) { r.LastChange = flowNow.Add(-59 * time.Minute); r.Open = 200 }, FlowHold, nil, "last hour"},
-		"after the cool-down":      {func(r *FlowReadings, _ *FlowTargets) { r.LastChange = flowNow.Add(-FlowCooldown); r.Open = 200 }, FlowSlower, slower, "200 items are open"},
+		"forge budget used up": {func(r *FlowReadings, _ *FlowTargets) {
+			r.Budget = &FlowBudget{Remaining: 12, Limit: 5000, ResetAt: timePtr(flowNow.Add(42 * time.Minute)), Critical: true}
+			flowStarved(r)
+		}, FlowHold, nil, "used up its requests to the forge"},
+		"forge budget, conserve": {func(r *FlowReadings, _ *FlowTargets) {
+			r.Budget = &FlowBudget{Remaining: 700, Limit: 5000, ResetAt: timePtr(flowNow.Add(time.Hour))}
+			flowStarved(r)
+		}, FlowFaster, faster, ""},
+		"forge budget, reset passed": {func(r *FlowReadings, _ *FlowTargets) {
+			r.Budget = &FlowBudget{Limit: 5000, ResetAt: timePtr(flowNow.Add(-time.Minute)), Critical: true}
+			flowStarved(r)
+		}, FlowFaster, faster, ""},
+		"inside the cool-down": {func(r *FlowReadings, _ *FlowTargets) { r.LastChange = flowNow.Add(-59 * time.Minute); r.Open = 200 }, FlowHold, nil, "last hour"},
+		"after the cool-down":  {func(r *FlowReadings, _ *FlowTargets) { r.LastChange = flowNow.Add(-FlowCooldown); r.Open = 200 }, FlowSlower, slower, "200 items are open"},
 
 		"at the open ceiling":      {func(r *FlowReadings, _ *FlowTargets) { r.Open = 110 }, FlowSteady, nil, ""},
 		"over the open ceiling":    {func(r *FlowReadings, _ *FlowTargets) { r.Open = 111 }, FlowSlower, slower, "at most 110"},
@@ -120,6 +133,14 @@ func TestAdviseFlowHoldSaysWhenItEnds(t *testing.T) {
 	r.LastChange, r.Drain = time.Time{}, true
 	if got := AdviseFlow(r, targets); got.Until != nil {
 		t.Fatalf("Drain mode has no known end, got %v", got.Until)
+	}
+	r.Drain, r.Budget = false, &FlowBudget{Remaining: 0, Limit: 5000, ResetAt: timePtr(flowNow.Add(42 * time.Minute)), Critical: true}
+	if got := AdviseFlow(r, targets); got.Until == nil || !got.Until.Equal(flowNow.Add(42*time.Minute)) {
+		t.Fatalf("until = %v, want the forge budget's reset", got.Until)
+	}
+	r.Budget = &FlowBudget{Critical: true}
+	if got := AdviseFlow(r, targets); got.Until != nil {
+		t.Fatalf("a used-up budget with no known reset has no end either, got %v", got.Until)
 	}
 }
 

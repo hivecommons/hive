@@ -13,7 +13,7 @@ import (
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
-	"github.com/hivecommons/hive/pkg/github"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // The deterministic auto-balancer (hivecommons/hive#22459). The rules and the
@@ -412,6 +412,11 @@ type StageTrackerFlowControl struct {
 	MergedAverage float64    `json:"merged_average"`
 	AverageSince  *time.Time `json:"average_since,omitempty"`
 
+	// Budget is the forge request budget: what is left and when it resets, for
+	// Details. Absent when the forge reports none, and then nothing about it
+	// shows (hivecommons/hive#28747).
+	Budget *autobalance.FlowBudget `json:"forge_budget,omitempty"`
+
 	Advice *autobalance.FlowAdvice `json:"advice,omitempty"`
 	// Upgrade is the running build against its target, and whether the panel's
 	// one Request upgrade button may show (hivecommons/hive#28744).
@@ -440,9 +445,10 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	out.ByProducers, out.ByPeople, out.ByUnknown = s.flowHistory().OpenedBy(now.Add(-time.Hour), now)
 	cadences, singleMode := flowCadences(cfg, status.Governor.Mode, now)
 	upgrade := s.flowUpgradeSnapshot(now)
+	out.Budget = flowForgeBudget(s.deps)
 	r := autobalance.FlowReadings{
 		Now: now, StartedAt: s.startedAt, Restoring: !resp.freshness.restoredAt.IsZero(), Stale: resp.OpenCountsStaleReason != "",
-		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status),
+		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status), Budget: out.Budget,
 		MergedLastHour: out.MergedHour, Open: resp.OpenIssues + resp.OpenPRs, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
 		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now), Cadences: cadences, NoSingleMode: !singleMode,
 		Upgrading: upgrade != nil && upgrade.State == flowUpgradeStateUpgrading,
@@ -481,11 +487,44 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	return out
 }
 
+// flowForgeBudget reads the forge request budget the hive's own GitHub
+// transport recorded (hivecommons/hive#28747). The panel never calls the
+// forge, so this reads the same accounting /api/gh-rate-limits reports, not
+// the endpoint itself. nil without a GitHub client or before anything was
+// recorded: a forge that reports no budget shows nothing. An adapter on
+// another forge that reports one feeds the same line.
+func flowForgeBudget(deps *Dependencies) *autobalance.FlowBudget {
+	if deps == nil || deps.GHClient == nil {
+		return nil
+	}
+	mode, snapshot := deps.GHClient.APIBudgetMode()
+	return flowBudgetFromSnapshot(mode, snapshot)
+}
+
+// flowBudgetFromSnapshot shapes the GitHub reader's answer as the panel's
+// forge-neutral budget. A reader with nothing recorded yet has no budget to
+// report.
+func flowBudgetFromSnapshot(mode ghpkg.APIBudgetMode, snapshot ghpkg.APIBudgetSnapshot) *autobalance.FlowBudget {
+	if snapshot.Limit <= 0 && snapshot.Remaining <= 0 && snapshot.Reset.IsZero() {
+		return nil
+	}
+	b := &autobalance.FlowBudget{
+		Remaining: snapshot.Remaining, Limit: snapshot.Limit,
+		Critical: mode == ghpkg.APIBudgetCritical,
+	}
+	if !snapshot.Reset.IsZero() {
+		b.ResetAt = &snapshot.Reset
+	}
+	return b
+}
+
 // flowStages counts the board's rows by stage: the rows the health line
-// counts, each once. A row that waits for a person or is stuck is counted
-// there whatever its column, and a held row nowhere.
+// counts, each once. A row that is somebody's turn or is stuck is counted there
+// whatever its column, and a held row nowhere. Person is the "Your turn" count
+// itself.
 func flowStages(resp *StageTrackerResponse) autobalance.FlowStages {
-	var out autobalance.FlowStages
+	out := autobalance.FlowStages{Person: stageTrackerYourTurnCount(resp)}
+	yourTurn := stageTrackerYourTurnRows(resp.Items)
 	for _, i := range stageTrackerRowIndices(resp.Items) {
 		row := resp.Items[i].Simple
 		if row == nil {
@@ -496,13 +535,12 @@ func flowStages(resp *StageTrackerResponse) autobalance.FlowStages {
 			state = askpolicy.State(row.Outcome.State)
 		}
 		switch {
+		case yourTurn[i]: // counted above, from the "Your turn" list itself
 		case row.Checking:
 			out.Checking++
-		case state == askpolicy.StateAsks || state == askpolicy.StateOwnerWait || state == askpolicy.StateParked:
-			out.Person++
 		case state == askpolicy.StateStuck:
 			out.Stuck++
-		case state == askpolicy.StateOutsideWait:
+		case askpolicy.Row{Outcome: askpolicy.Outcome{State: state}}.Group() == askpolicy.GroupWaitingOutside:
 			out.Outside++
 		case state == askpolicy.StateHeld || state == askpolicy.StateDone:
 		case row.Stage == simpleStageActionable:
@@ -583,7 +621,7 @@ func flowNotMoving(resp *StageTrackerResponse, now time.Time) autobalance.FlowNo
 		// fails (MessageRewriteCheck — the squash sign-off check, or the
 		// sibling repositories' shared check name), and the fix lane rewrites
 		// the messages.
-		if it.Kind == "pr" && it.CIActivity != nil && github.MessageRewriteCheck(it.CIActivity.ChecksFailing) != "" {
+		if it.Kind == "pr" && it.CIActivity != nil && ghpkg.MessageRewriteCheck(it.CIActivity.ChecksFailing) != "" {
 			count(autobalance.FlowNotMovingAICreditLine, *it)
 			continue
 		}

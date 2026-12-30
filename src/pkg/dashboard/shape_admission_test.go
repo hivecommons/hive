@@ -39,20 +39,28 @@ import (
 // handleContributeLanding's page (contribute_landing.go), so its template
 // pieces, link builder and the one foragerLaunchEnabled reader follow that
 // file's contributor-page-in-the-root pattern rather than a subpackage move.
-// The method count is measured on the tree after merging v6 (which carried
-// #28612's bump) into this branch: both bumps land together here.
 //
 // baselineServerMethods was bumped 3,252 → 3,255 for the Flow panel (#28692):
 // flowControl, which reads the merged ledger, the flow history and the audit
 // log beside stageTrackerFlow; its settings route handleFlowBalanceSettingsPut;
 // and flowLastCadenceChange, which reads the same audit log through Server
 // state to date the cool-down across a restart. The rules themselves are in
-// pkg/autobalance.
+// pkg/autobalance. The count is measured on the tree after merging v6 (which
+// now carries the Flow panel itself, #28719) into this branch: the forge
+// request budget this stack adds is free functions and payload fields, no
+// Server methods, so the count does not move.
 //
 // baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
 // (#28867): the store-nothing half of the feedback report reuses the form's
 // builders and the diagnostics collector in feedback.go, so it follows that
 // file's Server-method pattern rather than a subpackage move.
+//
+// Then the Flow worker health line (#28746) bumped baselineServerMethods
+// 3,256 → 3,258 and baselineRootGoFiles 1,038 → 1,039: the two route handlers
+// in flow_worker_health.go, which read the roster, the lane demand and the CI
+// pressure signals the same way the presence and role-work handlers do. The
+// fleet-report store itself is package state, not a Server field, so
+// baselineServerFields does not move.
 //
 // baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
 // (#28863, refs #28839): the connection-level clock behind the request log's
@@ -70,9 +78,7 @@ import (
 // fetchFlowFixesBehind — read the upgrade marker, the landed outcome, the
 // heartbeat policy and the commit-compare cache through Server state the way
 // flowControl reads the merged ledger, and its one flowUpgradeCache field
-// spaces those reads to once a minute. The counts are measured on the tree
-// after merging v6 (which carried conn_timing.go's root-file bump) into this
-// branch: both bumps land together here.
+// spaces those reads to once a minute.
 //
 // baselineServerMethods was bumped 3,259 → 3,260 for
 // commitsBehindReportedTarget (#28744 review): the distance reading the
@@ -81,10 +87,18 @@ import (
 // surfaces cannot report different numbers — it reads the same commit-compare
 // cache through Server state, following api_version.go's helper pattern
 // rather than a subpackage move.
+//
+// This merge of v6 brings the Flow worker health line (#28746) in beside
+// them: its two route handlers and its root file stack on the same 3,256 /
+// 1,039 the card bumped from, so the merged tree measures 3,256 + the card's
+// four methods + flow_worker_health.go's two = 3,262 methods and
+// 1,039 + flow_upgrade.go + flow_worker_health.go = 1,041 root files.
+// baselineServerFields stays 315: the worker health line's fleet-report
+// store is package state, not a Server field.
 const (
 	baselineServerFields  = 315
-	baselineServerMethods = 3260
-	baselineRootGoFiles   = 1040
+	baselineServerMethods = 3262
+	baselineRootGoFiles   = 1041
 )
 
 // packageShape is what the walker measures for one package directory.

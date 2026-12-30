@@ -61,7 +61,12 @@ fi
 failures=0
 check() {
   local what="$1" want="$2"
-  if printf '%s\n' "$out" | grep -qF -- "$want"; then
+  # A here-string, not `printf | grep -q`: grep -q exits on the first match,
+  # and under `set -o pipefail` a printf that has not finished writing when
+  # grep exits fails on SIGPIPE, turning a passing assertion into a failing
+  # one (observed as "write error: Broken pipe" on the v6-to-v7 sync head
+  # aebfd75c22, where it alone reddened the shellcheck ratchet job).
+  if grep -qF -- "$want" <<<"$out"; then
     printf '  PASS: %s\n' "$what"
   else
     printf '  FAIL: %s (the guard did not print: %s)\n' "$what" "$want"

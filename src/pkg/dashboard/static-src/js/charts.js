@@ -206,7 +206,50 @@
         }
         return hcWrap(kind, hcSvgOpen(w, h, aria) + body + '</svg>', hcSeriesTable(raw, hcTimes(data)), opts);
       }
+      // hcBucketStep draws counts per time bucket (opts.buckets): each value
+      // is as wide as its bucket, the scale runs from zero to the series' own
+      // maximum, and a null bucket is a break, never a zero. data.busy, when
+      // given, is the part of each count shaded under the line. The picture
+      // stretches to the box it is given. No data table: it is made for one
+      // line of text, and its numbers belong in opts.ariaLabel.
+      function hcBucketStep(data, opts) {
+        var clean = function (v) { return hcIsGap(v) ? null : Math.max(0, Number(v)); };
+        var values = hcValues(data).map(clean);
+        var real = values.filter(function (v) { return v != null; });
+        if (!real.length) return '';
+        var busy = data && Array.isArray(data.busy) ? data.busy.map(clean) : [];
+        var w = opts.width || HC_DEFAULT_W, h = Math.max(opts.height || HC_DEFAULT_H, HC_MIN_H);
+        var pad = opts.pad != null ? opts.pad : HC_STROKE_MIN;
+        var max = Math.max.apply(null, real) || 1;
+        var x = function (i) { return String(Number((i / values.length * w).toFixed(2))); };
+        var y = function (v) { return String(Number((h - pad - Math.min(v, max) / max * (h - pad * 2)).toFixed(2))); };
+        // Runs of buckets with a reading, as [first, end) of equal values.
+        var steps = function (at) {
+          var out = [];
+          for (var i = 0; i < values.length; i++) {
+            var v = values[i] == null ? null : at(i), last = out[out.length - 1];
+            if (v == null) continue;
+            if (last && last.end === i && last.v === v) last.end = i + 1;
+            else out.push({ start: i, end: i + 1, v: v });
+          }
+          return out;
+        };
+        var line = '', end = -1;
+        steps(function (i) { return values[i]; }).forEach(function (s) {
+          line += (s.start === end ? 'V' : 'M' + x(s.start) + ' ') + y(s.v) + 'H' + x(s.end);
+          end = s.end;
+        });
+        var fill = '';
+        steps(function (i) { return busy[i] == null ? null : Math.min(busy[i], values[i]); }).forEach(function (s) {
+          if (s.v > 0) fill += 'M' + x(s.start) + ' ' + y(0) + 'V' + y(s.v) + 'H' + x(s.end) + 'V' + y(0) + 'Z';
+        });
+        var aria = opts.ariaLabel || hcSummary('step', real.length, hcExtent(real), real[real.length - 1]);
+        return hcWrap('step', hcSvgOpen(w, h, aria, ' preserveAspectRatio="none"').replace(' width="' + w + '"', ' width="100%"') +
+          (fill ? '<path class="hc-area-fill" d="' + fill + '"/>' : '') +
+          '<path class="hc-line" vector-effect="non-scaling-stroke" d="' + line + '"/></svg>', '', opts);
+      }
       function hcSeriesChart(kind, data, opts) {
+        if (opts.buckets && kind === 'step') return hcBucketStep(data, opts);
         if (opts.gaps && (kind === 'sparkline' || kind === 'line')) return hcGapSeries(kind, data, opts);
         var values = hcValues(data).map(hcNum);
         if (values.length < 1) return '';

@@ -12,10 +12,26 @@ func TestSayFlow(t *testing.T) {
 		about  string
 		line   string
 	}{
-		"nothing to do":         {func(r *FlowReadings, _ *FlowTargets) { r.Stages.Person = 0 }, FlowSayOnTarget, "On target. Nothing needs you."},
-		"a few wait":            {func(*FlowReadings, *FlowTargets) {}, FlowSayOnTarget, "On target. 3 items wait for you."},
-		"over target":           {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour = 31 }, FlowSayOver, "More than the target: 31 merged in the last hour. Nothing needs doing."},
-		"base branch":           {func(r *FlowReadings, _ *FlowTargets) { r.BaseRed = true }, FlowSayBase, ""},
+		"nothing to do": {func(r *FlowReadings, _ *FlowTargets) { r.Stages.Person = 0 }, FlowSayOnTarget, "On target. Nothing needs you."},
+		"a few wait":    {func(*FlowReadings, *FlowTargets) {}, FlowSayOnTarget, "On target. 3 items wait for you."},
+		"over target":   {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour = 31 }, FlowSayOver, "More than the target: 31 merged in the last hour. Nothing needs doing."},
+		"base branch":   {func(r *FlowReadings, _ *FlowTargets) { r.BaseRed = true }, FlowSayBase, ""},
+		"budget used up": {func(r *FlowReadings, _ *FlowTargets) {
+			r.Budget = &FlowBudget{Remaining: 12, Limit: 5000, ResetAt: timePtr(flowNow.Add(42 * time.Minute)), Critical: true}
+		}, FlowSayBudget, "The hive has used up its requests to the forge. It goes on at 15:42Z."},
+		"budget, no reset known": {func(r *FlowReadings, _ *FlowTargets) { r.Budget = &FlowBudget{Critical: true} }, FlowSayBudget, "The hive has used up its requests to the forge."},
+		"budget, nothing left": {func(r *FlowReadings, _ *FlowTargets) {
+			r.Budget = &FlowBudget{Limit: 5000, ResetAt: timePtr(flowNow.Add(time.Hour))}
+		}, FlowSayBudget, "The hive has used up its requests to the forge. It goes on at 16:00Z."},
+		"budget, conserve": {func(r *FlowReadings, _ *FlowTargets) {
+			r.Budget = &FlowBudget{Remaining: 700, Limit: 5000, ResetAt: timePtr(flowNow.Add(time.Hour))}
+		}, FlowSayOnTarget, ""},
+		"budget, normal": {func(r *FlowReadings, _ *FlowTargets) {
+			r.Budget = &FlowBudget{Remaining: 4900, Limit: 5000, ResetAt: timePtr(flowNow.Add(time.Hour))}
+		}, FlowSayOnTarget, ""},
+		"budget, reset passed": {func(r *FlowReadings, _ *FlowTargets) {
+			r.Budget = &FlowBudget{Limit: 5000, ResetAt: timePtr(flowNow.Add(-time.Minute)), Critical: true}
+		}, FlowSayOnTarget, ""},
 		"restart":               {func(r *FlowReadings, _ *FlowTargets) { r.StartedAt = flowNow }, FlowSaySettling, ""},
 		"not read yet":          {func(r *FlowReadings, _ *FlowTargets) { r.Stale = true }, FlowSaySettling, ""},
 		"upgrade under way":     {func(r *FlowReadings, _ *FlowTargets) { r.Upgrading = true }, FlowSayUpgrade, "An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes."},
@@ -50,11 +66,13 @@ func TestSayFlowOrder(t *testing.T) {
 	r.BaseRed, r.StartedAt, r.Stages.Person, r.Open, r.MergedLastHour = true, flowNow, 40, 200, 8
 	r.Upgrading = true
 	r.Stages.Merging, r.Stages.Review, r.Stages.CI = 39, 38, 37
+	r.Budget = &FlowBudget{Remaining: 0, Limit: 5000, ResetAt: timePtr(flowNow.Add(30 * time.Minute)), Critical: true}
 	for _, step := range []struct {
 		about string
 		solve func()
 	}{
 		{FlowSayBase, func() { r.BaseRed = false }},
+		{FlowSayBudget, func() { r.Budget = nil }},
 		{FlowSaySettling, func() { r.StartedAt = flowNow.Add(-time.Hour) }},
 		{FlowSayUpgrade, func() { r.Upgrading = false }},
 		{FlowSayPerson, func() { r.Stages.Person = 0 }},
