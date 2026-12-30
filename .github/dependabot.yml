@@ -118,6 +118,21 @@ updates:
     commit-message:
       prefix: "🌱 build(deps)"
 
+  # .github/scripts is CI-only eslint tooling and ships in no image; its
+  # lockfile pins eslint's transitive minimatch, whose override has needed a
+  # hand bump (CVE-2026-162207, #28437).
+  - package-ecosystem: "npm"
+    directory: "/.github/scripts"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "no-changelog"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "🌱 build(deps)"
+
   # discord/ runs on hosts as hive-discord.service; its lockfile pins
   # discord.js's transitive undici, which has needed a hand bump.
   - package-ecosystem: "npm"

@@ -39,5 +39,6 @@
     }
     function hamStarTellMoved(key) {
       if (hamStarOnScreen(key)) return;
-      showToast(key + ' moved to the top.', 'info', { actionLabel: 'Show', onAction: () => hamStarShow(key) });
+      const where = _stageTrackerGroup === STAGE_TRACKER_GROUP_DEFAULT ? 'the top.' : 'the top of its group.';
+      showToast(key + ' moved to ' + where, 'info', { actionLabel: 'Show', onAction: () => hamStarShow(key) });
     }
