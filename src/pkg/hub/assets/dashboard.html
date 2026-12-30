@@ -8,7 +8,7 @@
   <meta property="og:description" content="Manage your AI agent hives. View local and hosted hive instances, monitor status, upgrade, and control access.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Hive Hub">
-  <!-- GA4 --><script async src="https://www.googletagmanager.com/gtag/js?id=G-4707R797K3"></script><script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag("js",new Date());gtag("config","G-4707R797K3");</script>
+  <!-- GA4: shared loader, gated on the GPC/DNT opt-out and HIVE_HUB_GA4_MEASUREMENT_ID (analytics.go) --><script src="/analytics.js"></script>
   <title>My Hives — Hive Hub</title>
   <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/components.css">
@@ -17340,7 +17340,7 @@
       // refresh removes it (or clears the flag on failure).
       _deletingHives[id] = true;
       try {
-        gtag('event','hive_deleted',{hive_id:id});
+        if (window.hiveHubAnalyticsEvent) hiveHubAnalyticsEvent('hive_deleted',{hive_id:id});
         hiveToast('Deleting "' + name + '"…', 'info');
         var resp = await fetch('/api/saas/hives/' + encodeURIComponent(id), {method: 'DELETE'});
         if (!resp.ok) {
@@ -17731,7 +17731,7 @@
       var installId = (document.getElementById('f-install-id') || {}).value || '';
       var appKey = (document.getElementById('f-app-key') || {}).value || '';
 
-      gtag('event','hive_create_started',{org:org,primary_repo:primary,acmm_level:level,cluster_id:clusterId});
+      if (window.hiveHubAnalyticsEvent) hiveHubAnalyticsEvent('hive_create_started',{org:org,primary_repo:primary,acmm_level:level,cluster_id:clusterId});
       if (!org || !repos) { hiveToast('Org and repos are required', 'error'); _createInProgress = false; document.getElementById('btn-go').disabled = false; document.getElementById('btn-go').textContent = 'Go'; return; }
       if (method === 'pat' && !token) { hiveToast('GitHub token is required', 'error'); _createInProgress = false; document.getElementById('btn-go').disabled = false; document.getElementById('btn-go').textContent = 'Go'; return; }
       if (method === 'app' && (!appId || !installId || !appKey)) { hiveToast('App ID, Installation ID, and Private Key are required', 'error'); _createInProgress = false; document.getElementById('btn-go').disabled = false; document.getElementById('btn-go').textContent = 'Go'; return; }
