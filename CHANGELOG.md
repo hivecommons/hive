@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.480.3)
+
+### Fixed
+
+- `hive-backup restore` now removes `.hive-restore-*` staging directories stranded by an earlier restore that was killed mid-run, so decrypted GitHub App keys do not outlive the next restore; a `-dry-run` still writes nothing ([#28535](https://github.com/hivecommons/hive/issues/28535)).
+- The Shell Gate now shellchecks every shell script in the repository (minus a written exclusions file) instead of an enumerated list of trees, so `src/deploy/entrypoint.sh`, `.github/scripts/` and the rest are linted; `src/pkg/oktotest/approve.sh` keeps its SC2148 pinned in the baseline because a shebang there would desync the generated `hive-ok-to-test.yml` copies that embed it verbatim. (#28543)
+- A requeue of lost rework that asks about an older commit no longer erases a worker's blocked answer on the pull request's current commit, so the commit is not handed out again (hivecommons/hive#28565).
+
 ## 2026-12-30 (v6.480.2)
 
 ### Changed
