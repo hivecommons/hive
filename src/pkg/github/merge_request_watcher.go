@@ -651,6 +651,11 @@ func (c *Client) handleOneMergeRequest(ctx context.Context, path string, nowFn f
 	// the optional branch-update so a refused PR receives no push.
 	if c.mergePolicyGate != nil {
 		refusal, err := c.mergePolicyGate(ctx, req.Repo, req.Number, req.ExpectSHA)
+		var hold *TrainHoldError
+		if errors.As(err, &hold) {
+			c.parkMergeRequestForTrain(path, req, attempts, hold, nowFn)
+			return
+		}
 		if err != nil {
 			c.recordMergeFailure(path, req, attempts, err.Error(), nowFn)
 			return

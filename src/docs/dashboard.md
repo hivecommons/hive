@@ -274,8 +274,9 @@ There is one box and one bar per section. The section itself is the scroll box (
 
 A background refresh never moves you inside a box ([#28434](https://github.com/hivecommons/hive/issues/28434)).
 At the top you stay at the top, and what is new appears there.
-At the end of the activity monitor's list, on any page, you stay at its end: the rows above change, the last row and the pager stay on screen.
-Anywhere else the first row or card on screen stays where it is, and the box is scrolled by exactly what changed above it, a notice over the box included.
+Anywhere else the first row or card on screen stays where it is, and the box is scrolled by exactly what changed above it, a notice over the box included ([#28759](https://github.com/hivecommons/hive/issues/28759)).
+Near the end of a page of the activity monitor's list, the page keeps the same number of rows below you, so its end and the pager stay too; it can then hold a few rows more or fewer than the page size.
+An update that arrives while you are scrolling, or while a row menu, a text selection or a note is open in the list, is drawn as soon as you are done, or after 30 seconds.
 If the hive answers with a short or empty list, as it can while it starts, your page and place come back with the rows for up to two minutes, unless you scroll, change page or change a filter or the view first.
 Only your own click, key or scroll moves the list.
 
@@ -1013,7 +1014,7 @@ possible security override, privilege escalation or codebase damage, and Hive
 will not merge it until a maintainer reviews it and removes the label. Trusted
 authors normally get a sentinel comment rather than the label, so their PRs are
 usually not red. The label name reaches the page through `/api/role`
-(`sentinel_label`, every role); until it is known no row is drawn red. Repository cards also show a labelled auto-merge switch: it is effectively off below L6, switching the hive to L6 turns it on for every active repo, and owners may toggle individual repos afterward.
+(`sentinel_label`, every role); until it is known no row is drawn red. Repository cards also show a labelled auto-merge switch: it is effectively off below the L6 level in force for the repository, switching the hive to L6 turns it on for every active repo except one held below L6 with `project.repo_policies[].acmm_level` ([#28676](https://github.com/hivecommons/hive/issues/28676)), and owners may toggle individual repos afterward.
 
 Actionable issue pills are grouped client-side for display only; enumeration,
 holds, filters, ranking, and agent kick behaviour are unchanged. Bands are
@@ -1161,12 +1162,13 @@ An item is your turn only when no agent lane will move it at the repository's
 current autonomy level without a human action. The decision accounts for the
 repository's effective ACMM level (the hive level, lowered by a
 repository-policy override), whether agent-filed proposals need acknowledgment
-(the self-authorization hold, resolved at the hive-wide level), the sources of
-any hold, reporter trust, which parking label an issue carries, whether an
-issue Hive verified as done could not be closed, and whether the adjudicator
-lane has already passed on a pull request. It reads only the status snapshot,
-so it never calls GitHub, and it never changes how Hive admits, routes, claims,
-reviews, merges or closes anything: it only decides what the dashboard shows.
+(the self-authorization hold, resolved at the repository's level in force),
+the sources of any hold, reporter trust, which parking label an issue carries,
+whether an issue Hive verified as done could not be closed, and whether the
+adjudicator lane has already passed on a pull request. It reads only the
+status snapshot, so it never calls GitHub, and it never changes how Hive
+admits, routes, claims, reviews, merges or closes anything: it only decides
+what the dashboard shows.
 
 **Verbs.** Exactly one of: `DECIDE` (parked for a decision), `STEER` (parked
 for direction), `SPEC` (parked until it has a spec), `REVIEW` (a person must

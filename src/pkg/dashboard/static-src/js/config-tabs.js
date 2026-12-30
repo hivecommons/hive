@@ -1951,7 +1951,7 @@
     async function hiveSkinTabDelete() {
       const id = (this && this.dataset && this.dataset.skinId) || '';
       if (!id) return;
-      if (!(await hiveConfirm('Delete the skin "' + id + '"?\n\nEvery selection that names it falls back to the default look.'))) return;
+      if (!(await hiveConfirm({ title: 'Delete the skin "' + id + '"?', message: 'Anyone using it goes back to the default look.', confirmLabel: 'Delete skin', danger: true }))) return;
       try {
         const res = await fetch('/api/skins/document?id=' + encodeURIComponent(id), { method: 'DELETE', headers: _inceptionAuthHeaders() });
         const data = await res.json().catch(() => ({}));

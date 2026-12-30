@@ -235,10 +235,6 @@ func (s *Scheduler) buildReviewerLaneMessage(agentName string, actionable *githu
 			"Nothing to adjudicate — stand down this kick. Do NOT go hunting for other work.\n", idleReason
 	}
 
-	// The rows this kick hands the in-pod adjudicator are its own for the
-	// hold window: a farm adjudicator is not offered them meanwhile.
-	noteReviewerLaneInPodOffer(time.Now())
-
 	// A repository held below the hive's level is adjudicated at its own level
 	// (hivecommons/hive#28677): when the work list carries a pull request in
 	// one, the merge-after-green clause must say so.
