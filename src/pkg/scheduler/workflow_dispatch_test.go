@@ -170,7 +170,7 @@ func TestPlanWorkflowDispatchReply(t *testing.T) {
 	}
 	reply, found = github.DispatchReply{CommentID: 11, Author: "writer", URL: "u"}, true
 	cands, _ := PlanWorkflowDispatch([]github.WorkflowDispatch{verifierDispatch()}, deps)
-	if len(cands) != 1 || cands[0].Key != "cncf/techdocs#400|techdocs-verifier|drafting|11" || cands[0].Trigger == nil {
+	if len(cands) != 1 || cands[0].Key != "cncf/techdocs#400|cncf-techdocs-assessment|techdocs-verifier|drafting|11" || cands[0].Trigger == nil {
 		t.Fatalf("after /verify: %+v", cands)
 	}
 	done[cands[0].Key] = true
