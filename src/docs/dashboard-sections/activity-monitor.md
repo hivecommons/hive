@@ -2076,7 +2076,8 @@ A delegated decision never writes them, nor does an approval of a pull request a
 
 The delegated *Let hive decide* path still posts the comments only — it recommends and never clears a sentinel alert — *Close as superseded by…* (a picker listing the other open PRs in the repo, or type `#458` / `owner/repo#458` / a URL;
 then an optional comment, then the sweep's labelled close), *Won't fix…* (a comment naming you, then a not-planned close) and *Give direction…* (your text is recorded as `/hive decision <text>` against the head, so the author agent pushes a new head;
-only on PRs the hive opened).
+on the hive's own PRs and a clanker's — stamped `author/clanker`, or unstamped and opened by a login that runs a registered relay whose contributor profile has proved it owns that login — the same set the row's *Send back with a note* and `/hive note` take, and the stalled-decision and untrusted-author dialogs grey *Send back for a new commit* on everything else, [#28341](https://github.com/hivecommons/hive/issues/28341);
+a person's PR still answers 409).
 
 For a parked issue, *Decide…* offers *Approve direction* (records the same `/hive approve` a maintainer would comment: the parking labels come off, `approved-direction` goes on, the stage engine logs the un-park and a reply comment names you;
 nothing is merged), *Send back to the hive…* (`/hive decision <text>`), *Close as superseded by…* and *Close as won't-fix…*.

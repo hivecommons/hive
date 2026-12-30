@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
@@ -561,7 +562,7 @@ func TestRepoItemDecisionWordingNeverSaysSweep(t *testing.T) {
 		got := delegatedRowActionResult(in, approve, notes)
 		texts = append(texts, "delegated: "+got.Outcome+" "+got.Next)
 	}
-	for _, opt := range delegatedHumanMergeOptions(in, 510, true) {
+	for _, opt := range delegatedHumanMergeOptions(in, 510, true, config.AuthorLabelsConfig{}) {
 		texts = append(texts, "option "+opt.Action+": "+opt.Consequence)
 	}
 	texts = append(texts, "note: "+renderRepoItemDecisionQueueNote("clubanderson", ""))
