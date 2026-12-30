@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // The flow charts under "Where the work went" in the Throughput section
@@ -60,6 +62,9 @@ type FlowChart struct {
 	From     *time.Time     `json:"from,omitempty"`
 	To       *time.Time     `json:"to,omitempty"`
 	AsOf     *time.Time     `json:"as_of,omitempty"`
+	// Fixed marks a chart with a time and a scope of its own, which the filters
+	// of the section do not change: one that another tool fills.
+	Fixed bool `json:"fixed,omitempty"`
 }
 
 // FlowNode is one band of one column (0 is the leftmost). A column shows its
@@ -84,7 +89,9 @@ type FlowPath struct {
 type FlowCoverage struct {
 	Known float64 `json:"known"`
 	Total float64 `json:"total"`
-	What  string  `json:"what"`
+	// Of is what Total counts when that is not the chart's own unit.
+	Of   string `json:"of,omitempty"`
+	What string `json:"what"`
 }
 
 // FlowCharts is the GET /api/flow-charts response.
@@ -102,10 +109,32 @@ type flowInputs struct {
 	// for no limit.
 	PRs     []ghpkg.PullRequest
 	PRsFrom time.Time
+	// OpenItems is the pull requests the live queue lists. One of them can
+	// replace a pull request of PRs without being counted itself.
+	OpenItems []ghpkg.PullRequest
+	// Moves is every stage change since a while before From; MovesFrom is from
+	// when on that is complete, zero without a record.
+	Moves     []stagelabels.Move
+	MovesFrom time.Time
+	// Issues is what "Where the work went" reads, Runs the worker runs since a
+	// while before From.
+	Issues workFlowInputs
+	Runs   []TaskRunRecord
+	// Touches is what people did from the dashboard.
+	Touches []flowTouch
+	// HiveID is this hive's own login; a record the hive wrote about itself
+	// is not a person's step (flow_chart_people.go).
+	HiveID string
 }
 
 // flowCharts is every chart in the order the section shows them.
-var flowCharts = []func(flowInputs) FlowChart{buildModelFlow}
+var flowCharts = []func(flowInputs) FlowChart{
+	buildModelFlow,
+	buildStageTimeFlow,
+	buildReturnsFlow,
+	buildExitsFlow,
+	buildPeopleFlow,
+}
 
 func (in flowInputs) selected(repo string) bool {
 	return len(in.Repos) == 0 || slices.ContainsFunc(in.Repos, func(r string) bool { return strings.EqualFold(r, in.Qualify(repo)) })
@@ -246,6 +275,7 @@ type flowChartsCache struct {
 type throughputFlowCaches struct {
 	workFlowCache
 	charts flowChartsCache
+	feeds  flowFeeds
 }
 
 type flowChartsCached struct {
@@ -273,13 +303,14 @@ func (s *Server) handleFlowCharts(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, c.dto)
 		return
 	}
-	in := s.flowInputs(q, now)
+	in := s.flowInputs(r.Context(), q, now)
 	dto := FlowCharts{Charts: make([]FlowChart, 0, len(flowCharts))}
 	for _, build := range flowCharts {
 		c := build(in)
 		c.From, c.To, c.AsOf = &in.From, &in.To, &in.Now
 		dto.Charts = append(dto.Charts, c)
 	}
+	dto.Charts = append(dto.Charts, s.workFlow.feeds.charts(flowFeedList(cfg, now), now)...)
 	if s.workFlow.charts.byID == nil || len(s.workFlow.charts.byID) >= flowCacheMax {
 		s.workFlow.charts.byID = map[string]flowChartsCached{}
 	}
@@ -288,15 +319,22 @@ func (s *Server) handleFlowCharts(w http.ResponseWriter, r *http.Request) {
 }
 
 // flowInputs gathers the records, all of them in memory or on disk.
-func (s *Server) flowInputs(q workFlowQuery, now time.Time) flowInputs {
-	in := flowInputs{Now: now, From: q.From, To: q.To, Repos: q.Repos, Qualify: s.mergedRepoQualifier()}
+func (s *Server) flowInputs(ctx context.Context, q workFlowQuery, now time.Time) flowInputs {
+	in := flowInputs{Now: now, From: q.From, To: q.To, Repos: q.Repos, Qualify: s.mergedRepoQualifier(), HiveID: s.delegateHiveID()}
 	if q.Hours > 0 {
 		in.From, in.To = now.Add(-time.Duration(q.Hours)*time.Hour), now
 	}
 	var cov ghpkg.AttributedPRCoverage
-	in.PRs, cov = s.prModelsAttributedPRs(s.lastActionableForPRModels())
+	actionable := s.lastActionableForPRModels()
+	in.PRs, cov = s.prModelsAttributedPRs(actionable)
+	in.OpenItems = actionable.PRs.Items
 	if !cov.Full {
 		in.PRsFrom = cov.Since
 	}
+	in.Moves, in.MovesFrom = s.stageStoreOrShared().Moves(in.From.Add(-flowMovesBefore))
+	in.Issues = s.workFlowInputs(ctx, now)
+	// Without the runs a chart loses who gave up, not what ended.
+	in.Runs, _ = readTaskRunRecordsSince(s.effectiveModelTaskRunLogPath(), in.From.Add(-flowRunsBefore).UTC().Format(time.RFC3339))
+	in.Touches = s.flowTouches()
 	return in
 }

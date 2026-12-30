@@ -36,6 +36,10 @@ When the reply carries the optional `history` field, each stat block shows a spa
 
 Numbers are Buzzsaw's own and keep its labels; the window is Buzzsaw's default of the last 24 hours.
 
+## Where the CI minutes go
+
+With Buzzsaw enabled, the Throughput section also has a flow chart of the CI minutes of the last 24 hours: which workflow and job they went to, and how many were spent on jobs that were cancelled. Hive reads Buzzsaw's `GET /v1/measure` for it once an hour, and keeps the last answer on disk. The time and repository filters of the section do not change it. Any other tool can add a chart too, see [Flow chart format](flow-chart-format.md).
+
 ## When Buzzsaw is off or unreachable
 
 The card shows a plain message, never a toast or an error:

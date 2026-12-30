@@ -18,7 +18,7 @@ func TestNavbarCenterChipsKeepTheirTrack(t *testing.T) {
 		"--topbar-grid-columns: auto minmax(var(--topbar-center-min, 0px), 1fr) auto;",
 		"#fleet-breaker-wrap { display: inline-flex; flex: 0 0 auto;",
 		".oc-topbar-center .nav-chip { flex-shrink: 0; white-space: nowrap; }",
-		"@media (min-width: 769px) {\n      .oc-topbar-right { min-width: max-content; }",
+		"@media (min-width: 641px) {\n      .oc-topbar-right { min-width: max-content; }",
 		"bar.style.setProperty('--topbar-center-min', topbarCenterMin(wrap))",
 		"new ResizeObserver(reserve).observe(wrap);",
 		"initTopbarCenterFloor();",
@@ -31,7 +31,7 @@ func TestNavbarCenterChipsKeepTheirTrack(t *testing.T) {
 			t.Fatalf("navbar #20787 center floor missing %q", want)
 		}
 	}
-	if strings.Contains(html, "@media (min-width: 769px) and (max-width: 1400px) {\n      .oc-topbar-right") {
+	if strings.Contains(html, "@media (min-width: 641px) and (max-width: 1400px) {\n      .oc-topbar-right") {
 		t.Fatal("right cluster min-width guard must not stop at 1400px: a long project name squeezes it at wider desktops too")
 	}
 	// Every grid template that shows the center group must keep the floor.

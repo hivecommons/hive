@@ -10,7 +10,7 @@ import (
 // contribute_activity_fix_attempt_links_test.go: hivecommons/hive#25795.
 // A "finished fix attempt" Live Activity row names the pull requests the fix
 // worked on ("fix-pr owner/repo#N (task <id>)", built by
-// recordFixTaskFinished). Each owner/repo#N must be a link to that pull
+// fixAttemptActivity). Each owner/repo#N must be a link to that pull
 // request, like the issue on a "completed" row. A task in any other shape
 // stays plain, escaped text.
 
@@ -41,6 +41,9 @@ func narrateFixAttempts(t *testing.T, tasks []string) []string {
 		jsFunc(t, body, "ccPRLine") + "\n" +
 		jsFunc(t, body, "ccPersonName") + "\n" +
 		jsFunc(t, body, "ccCompletedLook") + "\n" +
+		jsFunc(t, body, "ccFixPushLook") + "\n" +
+		jsFunc(t, body, "ccFmtDuration") + "\n" +
+		jsFunc(t, body, "ccDurationLine") + "\n" +
 		fixRefs + "\n" +
 		jsFunc(t, body, "ccNarrate") + "\n" +
 		"const tasks = " + string(in) + ";\n" +
