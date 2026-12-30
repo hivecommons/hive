@@ -196,9 +196,12 @@ func TestResolveTaskFixRepo(t *testing.T) {
 // worker is handed the item.
 func TestResolveTaskFixRepo_ForgeRestriction(t *testing.T) {
 	cfg := &config.Config{
-		Project: config.ProjectConfig{Org: "myorg", Repos: []string{"repo1", "vexa", "gitlabone"}},
-		RepoPolicies: []config.RepoPolicy{
-			{Repo: "myorg/gitlabone", Forge: "gitlab"},
+		Project: config.ProjectConfig{
+			Org:   "myorg",
+			Repos: []string{"repo1", "vexa", "gitlabone"},
+			RepoPolicies: []config.RepoPolicy{
+				{Repo: "myorg/gitlabone", Forge: "gitlab"},
+			},
 		},
 	}
 	if _, err := resolveTaskFixRepo(cfg, "Fix repository: myorg/gitlabone", "myorg/repo1"); err == nil {
