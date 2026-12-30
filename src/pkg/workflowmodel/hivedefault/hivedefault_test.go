@@ -121,6 +121,27 @@ func TestTransitionsMirrorTheEngine(t *testing.T) {
 	}
 }
 
+// A caller that edits a generated model in place edits its own copy.
+func TestGenerateSharesNothing(t *testing.T) {
+	before, err := json.Marshal(Generate())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Generate()
+	for i := range m.Spec.States {
+		for j := range m.Spec.States[i].Lifecycle.Replies {
+			m.Spec.States[i].Lifecycle.Replies[j] = "edited"
+		}
+	}
+	after, err := json.Marshal(Generate())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("editing a generated model changed hive-default")
+	}
+}
+
 func TestModelRoundTripsJSON(t *testing.T) {
 	m := Generate()
 	b, err := json.Marshal(m)

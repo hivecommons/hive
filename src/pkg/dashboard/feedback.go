@@ -227,6 +227,11 @@ type feedbackReportRequest struct {
 	Diagnostics        *feedbackDiagnostics      `json:"diagnostics,omitempty"`
 	ConsoleErrors      []feedbackConsoleError    `json:"console_errors,omitempty"`
 	FailedAPICalls     []feedbackFailedAPICall   `json:"failed_api_calls,omitempty"`
+	// CollectDiagnostics asks the hive to fill the hive-side diagnostic
+	// fields itself (see collectHiveFeedbackDiagnostics). The dashboard form
+	// leaves it unset and keeps collecting its own copy in the browser; the
+	// admin MCP report operation sets it because its caller has no browser.
+	CollectDiagnostics bool `json:"collect_diagnostics,omitempty"`
 }
 
 // feedbackReportResponse is what POST /api/feedback/report returns. Since the
@@ -277,6 +282,14 @@ func (s *Server) handleFeedbackReport(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(body, &req); err != nil {
 		reject("invalid JSON", http.StatusBadRequest, err)
 		return
+	}
+	if req.CollectDiagnostics && req.IncludeDiagnostics {
+		collected := s.collectHiveFeedbackDiagnostics(req.Diagnostics != nil && req.Diagnostics.IncludeProjectRepos)
+		if req.Diagnostics == nil {
+			req.Diagnostics = collected
+		} else {
+			mergeHiveFeedbackDiagnostics(req.Diagnostics, collected)
+		}
 	}
 	if err := validateFeedbackRequest(&req); err != nil {
 		reject(err.Error(), http.StatusBadRequest, err)
@@ -790,6 +803,87 @@ func feedbackRedact(s string) string {
 	s = feedbackKVPattern.ReplaceAllString(s, "$1=[REDACTED]")
 	return s
 }
+
+// collectHiveFeedbackDiagnostics builds the hive-side half of the feedback
+// diagnostics from the hive's own state (#28612): the fields the dashboard
+// form's browser collects — version, commit, release channel, ACMM level,
+// hive ID, hosted and hub-linked flags, and the agent list with backend,
+// model and state — read server-side so a caller with no browser (the admin
+// MCP report operation) gets the same report context without typing it.
+// Browser-only fields (user agent, platform, language, screen and window
+// size, page) are left out, not invented. The values still pass the same
+// sanitizeFeedbackDiagnostics redaction and size limits as the form's.
+func (s *Server) collectHiveFeedbackDiagnostics(includeProjectRepos bool) *feedbackDiagnostics {
+	d := &feedbackDiagnostics{
+		Version:             versionShort,
+		Commit:              versionHash,
+		Channel:             currentReleaseChannel(),
+		IncludeProjectRepos: includeProjectRepos,
+	}
+	if s != nil && s.deps != nil && s.deps.Config != nil {
+		cfg := s.deps.Config
+		d.ACMMLevel = strconv.Itoa(detectACMMLevel(cfg))
+		d.HiveID = strings.TrimSpace(cfg.HiveID)
+		d.Hosted = s.hubProxied()
+		d.HubLinked = cfg.HubView().AutoUpgrade || cfg.HubView().NPSHubLinked()
+	}
+	if s != nil {
+		s.statusMu.RLock()
+		status := s.status
+		s.statusMu.RUnlock()
+		if status != nil {
+			d.AgentCount = len(status.Agents)
+			for _, a := range status.Agents {
+				entry := feedbackAgentDiagnostic{Name: a.Name, Backend: a.CLI, Model: a.Model, State: a.State}
+				if includeProjectRepos && s.deps != nil && s.deps.Config != nil {
+					entry.Repo = strings.Join(s.deps.Config.AgentRepoScope(a.Name), ", ")
+					entry.Org = strings.TrimSpace(s.deps.Config.Project.Org)
+				}
+				d.Agents = append(d.Agents, entry)
+			}
+		}
+	}
+	return d
+}
+
+// mergeHiveFeedbackDiagnostics fills the hive-side fields dst does not carry
+// from src, the server-collected copy. A field the request already carries
+// wins, so the dashboard form — which sends its own browser-collected values
+// and never sets collect_diagnostics — is unchanged, while a request that
+// carries no diagnostics at all (admin MCP) gets every hive-side field.
+func mergeHiveFeedbackDiagnostics(dst, src *feedbackDiagnostics) {
+	if dst == nil || src == nil {
+		return
+	}
+	if dst.Version == "" {
+		dst.Version = src.Version
+	}
+	if dst.Commit == "" {
+		dst.Commit = src.Commit
+	}
+	if dst.Channel == "" {
+		dst.Channel = src.Channel
+	}
+	if dst.ACMMLevel == "" {
+		dst.ACMMLevel = src.ACMMLevel
+	}
+	if dst.HiveID == "" {
+		dst.HiveID = src.HiveID
+	}
+	if src.Hosted {
+		dst.Hosted = true
+	}
+	if src.HubLinked {
+		dst.HubLinked = true
+	}
+	if dst.AgentCount == 0 {
+		dst.AgentCount = src.AgentCount
+	}
+	if len(dst.Agents) == 0 {
+		dst.Agents = src.Agents
+	}
+}
+
 func stripQuery(s string) string {
 	if i := strings.IndexAny(s, "?#"); i >= 0 {
 		return s[:i]

@@ -13,7 +13,7 @@
   "R28": {"status": "filed", "issue": 28699},
   "R29": {"status": "filed", "issue": 28699},
   "R30": {"status": "filed", "issue": 28699},
-  "W19": {"status": "unfiled"},
-  "W21": {"status": "unfiled"},
-  "W22": {"status": "unfiled"}
+  "W19": {"status": "filed", "issue": 28708},
+  "W21": {"status": "filed", "issue": 28708},
+  "W22": {"status": "filed", "issue": 28708}
 }

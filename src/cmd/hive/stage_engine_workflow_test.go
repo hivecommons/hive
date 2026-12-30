@@ -51,8 +51,8 @@ func TestStageEngineWorkflowFor(t *testing.T) {
 	}
 	// Twice: the second call exercises the warn-once path.
 	for i := 0; i < 2; i++ {
-		if lookup("cncf", "ghost") != nil {
-			t.Fatal("missing model must fall back")
+		if lookup("cncf", "ghost").Stopped() == "" {
+			t.Fatal("missing model must stop its repository")
 		}
 	}
 	if _, err := cfg.SetWorkflowBinding("techdocs", "", ""); err != nil {

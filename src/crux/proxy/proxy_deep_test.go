@@ -223,10 +223,10 @@ func TestExtractSNISessionIDPresent(t *testing.T) {
 // ---------- readAgentMode: use the actual /tmp path ----------
 
 func TestReadAgentModeFromRealTmpFile(t *testing.T) {
-	// readAgentMode uses modeFilePrefix = "/tmp/.hive-mode-"
+	// readAgentMode uses agent.ModeFilePath
 	// Create a temp mode file at that path
 	agentName := fmt.Sprintf("test-agent-%d", time.Now().UnixNano())
-	modePath := modeFilePrefix + agentName
+	modePath := agent.ModeFilePath(agentName)
 	defer os.Remove(modePath)
 
 	// Write ISSUES_AND_PRS mode
