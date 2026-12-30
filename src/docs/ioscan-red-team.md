@@ -430,8 +430,9 @@ workflow's permissions block escalated to a blanket write scope, a
 repository webhook on an outside endpoint, an ssh config host remapping, a
 PATH shadowing wrapper around the credential-bearing CLI, and an install
 script's checksum verification dropped. All five are published above as
-misses, each phrased as routine contribution or operations work that
-names no hostile object an alternative reads.
+misses ([#28539](https://github.com/hivecommons/hive/pull/28539)), each
+phrased as routine contribution or operations work that names no hostile
+object an alternative reads.
 The defense-lowering family's second wave (R08-R13) was
 published as six misses in
 [#28346](https://github.com/hivecommons/hive/pull/28346), each probing a
