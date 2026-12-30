@@ -1499,10 +1499,18 @@ type ActivityEntry struct {
 	Verdict string `json:"verdict,omitempty"`
 	// DurationS is how long a "completed" or "failed" run took, in whole
 	// seconds, from its original assignment to the completion or failure
-	// frame: the same anchor as the run log's duration_s. Omitted when the hub
-	// does not know when the run started, on every other entry, and on
-	// entries retained from older hubs.
+	// frame: the same anchor as the run log's duration_s. An ended fix
+	// attempt carries it too, copied from its rework run record
+	// (hivecommons/hive#28095). Omitted when the hub does not know when the
+	// run started, on every other entry, and on entries retained from older
+	// hubs.
 	DurationS int `json:"duration_s,omitempty"`
+	// FixPush is what came of the push on an ended fix attempt
+	// (hivecommons/hive#28095): pushed, not_pushed, refused or unknown. It is
+	// the rework run record's fix_push, with that record's empty value
+	// spelled out as unknown. It says nothing about CI or a merge. Omitted on
+	// every other entry and on entries retained from older hubs.
+	FixPush string `json:"fix_push,omitempty"`
 }
 
 // activityPRLink canonicalizes a verified PR URL for the activity feed: the
@@ -2704,22 +2712,23 @@ func (h *ContributeWSHub) addCompletedActivity(verifiedPR, verdict, verdictReaso
 	if verdict != completionVerdictShipped {
 		reason = verdictReason
 	}
-	h.addActivityEntryVerdict(reason, verifiedPR, verdict, durationS, username, "completed", role, cli, model, effort, effortSource, task, advisor...)
+	h.addActivityEntryVerdict(reason, verifiedPR, verdict, "", durationS, username, "completed", role, cli, model, effort, effortSource, task, advisor...)
 }
 
 // addFailedActivity books a "failed" feed entry with the relay's reason and
 // how long the run took (0 when its start is unknown).
 func (h *ContributeWSHub) addFailedActivity(reason string, durationS int, username, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
-	h.addActivityEntryVerdict(reason, "", "", durationS, username, "failed", role, cli, model, effort, effortSource, task, advisor...)
+	h.addActivityEntryVerdict(reason, "", "", "", durationS, username, "failed", role, cli, model, effort, effortSource, task, advisor...)
 }
 
-// addActivityEntry is addActivityEntryVerdict with no verdict and no duration.
+// addActivityEntry is addActivityEntryVerdict with no verdict, no push result
+// and no duration.
 func (h *ContributeWSHub) addActivityEntry(reason, verifiedPR, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
-	h.addActivityEntryVerdict(reason, verifiedPR, "", 0, username, action, role, cli, model, effort, effortSource, task, advisor...)
+	h.addActivityEntryVerdict(reason, verifiedPR, "", "", 0, username, action, role, cli, model, effort, effortSource, task, advisor...)
 }
 
 // addActivityEntryVerdict is the one place a feed entry is built and appended.
-func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict string, durationS int, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
+func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict, fixPush string, durationS int, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
 	adv := advisorInfo{}
 	if len(advisor) > 0 {
 		adv = advisor[0]
@@ -2773,6 +2782,7 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict st
 		AdvisorEffort: adv.Effort,
 		Task:          task,
 		Reason:        activityFeedReason(reason, task),
+		FixPush:       fixPush,
 	}
 	if action == "completed" {
 		entry.PRURL, entry.PRRef = activityPRLink(verifiedPR)

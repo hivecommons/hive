@@ -618,6 +618,7 @@ func TestFixTaskCompleteRecordsActivityAndAuditOnce(t *testing.T) {
 				t.Fatalf("held=%v currentTask=%+v, want fix dropped and primary kept", held, cur)
 			}
 
+			hub.fixPushChecks.Wait() // the row follows the push check (#28095)
 			var rows []ActivityEntry
 			hub.activityMu.RLock()
 			for _, e := range hub.activity {
@@ -707,6 +708,7 @@ func TestFixTaskSchedulerOnlySettlesWithDispatchPRs(t *testing.T) {
 		t.Fatalf("dispatch should be settled: %+v", st)
 	}
 
+	hub.fixPushChecks.Wait() // the row follows the push check (#28095)
 	var rows []ActivityEntry
 	hub.activityMu.RLock()
 	for _, e := range hub.activity {

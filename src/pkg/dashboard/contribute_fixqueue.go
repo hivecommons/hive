@@ -1917,12 +1917,14 @@ func (h *ContributeWSHub) recordFixPushHold(c *ContributorConnection, taskID str
 	return held
 }
 
-// recordFixTaskFinished books a settled fix-pr task in the contributor
-// activity feed and the audit log (hivecommons/hive#23086). It runs once per
-// task: completeFixTask reaches it only after taking the task off the
-// connection or the scheduler. The feed action is deliberately not
-// "completed": that one reads as a merged PR on the battle log and feeds the
-// success streaks, while a finished fix attempt proves neither CI nor merge.
+// recordFixTaskFinished books a settled fix-pr task in the audit log
+// (hivecommons/hive#23086). It runs once per task: completeFixTask reaches it
+// only after taking the task off the connection or the scheduler. The
+// contributor activity row is booked with the rework run record instead
+// (fixAttemptActivity), once the push result is known
+// (hivecommons/hive#28095). Its feed action is deliberately not "completed":
+// that one reads as a merged PR on the battle log and feeds the success
+// streaks, while a finished fix attempt proves neither CI nor merge.
 // Nothing here touches currentTask, rewards or the primary run ledger.
 //
 // Decision recorded for #23828: fix-pr settlements write no TaskRunRecord to
@@ -1932,7 +1934,7 @@ func (h *ContributeWSHub) recordFixPushHold(c *ContributorConnection, taskID str
 // requeued for a retry rather than terminal. Booking it as a completed or
 // failed run would distort run history and model stats. The terminal
 // frame's model provenance (#23828) is still recorded: the caller applies
-// it before settlement, so the activity snapshot below and the live
+// it before settlement, so the activity snapshot and the live
 // contributor/profile carry it. #24302 then asked for
 // rework runs to count in the model rankings: the caller also writes a
 // rework record to the separate rework log (recordFixTaskRun), which only
@@ -1946,11 +1948,8 @@ func (h *ContributeWSHub) recordFixTaskFinished(c *ContributorConnection, taskID
 		refs = append(refs, fmt.Sprintf("%s#%d", pr.Repo, pr.Number))
 	}
 	c.mu.Lock()
-	role, cli, model := c.role, c.cliBackend, c.model
-	effort, effortSource, adv := c.reasoningEffort, c.reasoningEffortSource, c.advisor()
+	cli, model := c.cliBackend, c.model
 	c.mu.Unlock()
-	desc := fmt.Sprintf("%s %s (task %s)", taskKindFixPR, strings.Join(refs, ", "), taskID)
-	h.addActivity(c.profile.GitHubUsername, activityFixAttemptFinished, role, cli, model, effort, effortSource, desc, adv)
 	task := &WSTaskAssign{TaskID: taskID}
 	if len(prs) > 0 {
 		task.Repo, task.Number = prs[0].Repo, prs[0].Number
@@ -1992,6 +1991,12 @@ func (h *ContributeWSHub) recordPushedFix(c *ContributorConnection, msg WSMessag
 // activityFixAttemptFinished is the feed action for a fix-pr task the relay
 // reported done (hivecommons/hive#23086).
 const activityFixAttemptFinished = "finished fix attempt"
+
+// activityFixAttemptFailed is the feed action for a fix-pr task the relay
+// reported failed (hivecommons/hive#28095). It is not "failed", which breaks
+// the contributor's success streak: the attempt is requeued and is not a
+// primary run.
+const activityFixAttemptFailed = "failed fix attempt"
 
 // adoptInFlightFixTask records on c a fix-pr dispatch the scheduler still
 // books to c's contributor but that c never saw assigned (the relay
@@ -2443,6 +2448,7 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		DifficultyLevel: msg.DifficultyLevel,
 		DifficultyModel: msg.DifficultyModel,
 		LentPush:        lentKey != nil,
+		Failed:          true,
 	}
 	if blocked {
 		res.Outcome, res.Push = outcomeBlocked, fixPushRefused
