@@ -407,6 +407,8 @@ type StageTrackerFlowControl struct {
 	// OpenSeries is the open items sampled over the last day, oldest first.
 	// What is open is another fact: it holds what is on hold or blocked too.
 	OpenSeries []float64 `json:"open_series,omitempty"`
+	// Queue is whether the open work grows or shrinks (flow_queue.go).
+	Queue FlowQueue `json:"queue"`
 
 	MergedRecent  int `json:"merged_recent"`
 	RecentMinutes int `json:"recent_minutes"`
@@ -438,6 +440,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	merged := func(from time.Time) int { return len(s.mergedLedger().Since(from, now)) }
 	out := &StageTrackerFlowControl{
 		Enabled: gov.FlowBalanceEnabled(), Targets: gov.FlowBalance.Targets, InForce: targets,
+		Queue:  flowQueue(samples, resp.OpenIssues+resp.OpenPRs, now),
 		Stages: flowStages(resp), NotMoving: flowNotMoving(resp, now),
 		YourTurn:     flowYourTurn(cfg, s.clankerLaneClaims(), resp),
 		MergedRecent: merged(now.Add(-flowRecentWindow)), RecentMinutes: int(flowRecentWindow / time.Minute), MergedHour: merged(now.Add(-time.Hour)),

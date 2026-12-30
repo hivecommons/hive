@@ -327,8 +327,9 @@ nothing.
 | `hamView` / `stageTrackerSimpleSyncToolbar` / `stageTrackerSimpleSettingsHtml` | the toolbar's **Simple** / **Detailed** buttons, the sort words *Oldest first* (default) and *Most progressed first*, and ⚙ → Rows *Default view* (Simple / Detailed) | 1 each + 2 | the view choice by the same test (*Simple is the default; the browser choice wins over the hub default*); the settings markup itself has no test |
 | `stageTrackerSimpleDetailHtml` | the expander's own words: the `why` and *In this stage for 4m* above the unchanged Detailed row | ≤ why + 5 | same (*everything else is behind the expander*) |
 
-More of the Flow card (`static/flow-panel.js`, the row above), here because it does not fit in the row. All but the first are about *Your turn*:
+More of the Flow card (`static/flow-panel.js`, the row above), here because it does not fit in the row. All but the first two are about *Your turn*:
 
+- Under *Open*: *▲ up 12 in the last hour*, *▼ down 8 in the last hour* or *▬ the same as an hour ago*, with the hover *Open items: 201 now, 189 an hour ago, from the hive's own readings of the board, one every 15 minutes. Read Dec 30, 21:05.* Under *Details*: *Where the open work stands, by hour*, *CI 49, of 144 rows.*, *not recorded*, *Not enough history yet. The hive records it from now on, every 15 minutes.* and *Show as a table*.
 - The sentence's hover and the first line of *Details* say *How we know: 138 rows the hive can move now, from the activity monitor. The limit is 90. An hour ago it was 120. … Read Dec 30, 21:05.*
 - A row says *Adjudicator: needs the owner. It recommends closing this. Its comment says why.* or *Adjudicator: needs the owner. Only a person can do the next step. Its comment names it.* or *Waiting for the adjudicator.*, with *Select all recommended* (hover *Ticks what the adjudicator recommends and nothing flags*), *Approve 3* and *Decide* (hover *Go to this row in the activity monitor, where every choice is*).
 - The verdict is *approve*, *send it back*, *hold* or *needs the owner*.
