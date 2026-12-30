@@ -163,7 +163,7 @@ func TestResolveTaskFixRepo(t *testing.T) {
 	}{
 		{name: "no declaration", body: "ordinary issue", issueRepo: "myorg/repo1", wantRepo: ""},
 		{name: "managed sibling", body: "Fix repository: myorg/vexa", issueRepo: "myorg/repo1", wantRepo: "myorg/vexa"},
-		{name: "bare name qualified by org", body: "Fix repository: vexa", issueRepo: "myorg/repo1", wantRepo: "myorg/vexa"},
+		{name: "bare name is not a directive", body: "Fix repository: vexa", issueRepo: "myorg/repo1", wantRepo: ""},
 		{name: "same repository as the issue is ordinary", body: "Fix repository: myorg/repo1", issueRepo: "myorg/repo1", wantRepo: ""},
 		{name: "unmanaged repository refused", body: "Fix repository: other/target", issueRepo: "myorg/repo1", wantErr: true},
 		{name: "malformed slug refused", body: "Fix repository: https://evil.example/x", issueRepo: "myorg/repo1", wantErr: true},
