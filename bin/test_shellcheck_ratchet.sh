@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Enforced shellcheck ratchet over the production shell trees (#26040).
+# Enforced shellcheck ratchet over every shell script in the repository
+# (#26040; scope inverted to the whole repository in #28543).
 #
 # CI gates Go code (coverage floor with a ratchet), the dashboard's inline
 # JavaScript (dashboard-lint.yml), and deploy artifacts per surface
@@ -10,16 +11,14 @@
 # (stream-image.yml shellchecks its own supervisor scripts with the comment
 # "The supervisor scripts have no Go test lane; shellcheck them").
 #
-# This is the gate over the class. Every .sh file under bin/, dashboard/,
-# scripts/, src/scripts/ and hack/ (which joined in #28216) plus the root
-# install.sh/uninstall.sh is linted
-# by shellcheck at warning severity on every change to a shell script
-# (.github/workflows/shell-gate.yml). src/scripts/ joined in #28039: its 83
-# shell scripts are production code (CI gate scripts, release tooling,
-# operator runbooks), and the "own lanes" that once justified leaving the
-# tree out were per-script at best — about 8 of them get a `bash -n` syntax
-# check inside their own workflow, which is exactly the per-lane pattern the
-# header above says this gate replaced.
+# This is the gate over the class. Every .sh file in the repository, minus
+# the written exceptions in .shellcheck-exclude.txt, is linted by shellcheck
+# at warning severity on every change to a shell script
+# (.github/workflows/shell-gate.yml). The scope was inverted on purpose in
+# #28543: the enumerated list of trees it replaced (bin/, dashboard/,
+# scripts/, src/scripts/ from #28039, hack/ from #28216, plus the root
+# installers) left every unlisted tree blind until someone filed an issue,
+# so a new tree now arrives covered instead.
 #
 # (No comment line in this file may begin with the word "shellcheck": the
 # linter reads that as the header of a shellcheck directive, cannot parse
@@ -56,7 +55,7 @@ if ! locale charmap 2>/dev/null | grep -qi 'utf'; then
   export LC_ALL
 fi
 
-echo "=== shellcheck ratchet over the production shell trees (#26040) ==="
+echo "=== shellcheck ratchet over every shell script in the repository (#26040) ==="
 
 if ! command -v shellcheck >/dev/null 2>&1; then
   echo "::error::shellcheck is not installed; the ratchet never skips (a missing linter would report a clean run)"
