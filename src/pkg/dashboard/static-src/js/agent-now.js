@@ -208,13 +208,14 @@
     // row: "working hive#42 · 3m" during a turn, else when it was last kicked
     // and what that kick left behind. Empty for an agent that is not running or
     // was never kicked. An item in a repository this viewer is not shown is
-    // left out (agentNowItem).
+    // left out.
     function agentDoingText(a, ctx) {
       const st = agentNowStateOf(a);
       if (st.isPoweredOff || st.isPaused || st.isStopped || st.isStarting) return '';
       const kicked = Date.parse(a.lastKickAt || '');
       const la = a.lastAction || null;
-      const item = la && la.current ? agentNowItem(la.repo, la.number, la.action, ctx) : null;
+      const named = la && la.current ? agentNowItem(la.repo, la.number, la.action, ctx) : null;
+      const item = named && ctx.repos.some(r => String(r.full || '').toLowerCase() === named.full.toLowerCase()) ? named : null;
       if (a.busy === 'working') {
         const since = Date.parse(a.busySince || a.lastKickAt || '');
         return (a.awaitingCI ? 'waiting on CI' : 'working') + (a.doing && item ? ' ' + item.label : '') +

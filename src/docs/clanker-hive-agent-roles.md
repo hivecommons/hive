@@ -3207,9 +3207,10 @@ HIVE_SCANNER_ROLE=strategist bin/scanner-worker.sh run
   operator's own cadence has made due, so set a cadence to pace a role
   differently.
 - **The release ends the turn**: the outcome becomes the turn's status and
-  the optional `issues_filed` / `issues_verified` the release carries are
-  recorded on the turn record, so the roster's cadence block shows the last
-  turn with its issue counts.
+  the optional `issues_filed` / `issues_verified` counts and `issues` (the
+  filed issues by name, as `owner/repo#number`) the release carries are
+  recorded on the turn record, so the roster shows the last turn with its
+  issue counts and links the issues.
 - **Presence**: the lane worker announces the turn with kind `turn`, so a
   producer running turns shows on the roster the way a scanner or CI worker
   does.
