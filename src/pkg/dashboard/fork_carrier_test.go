@@ -126,7 +126,7 @@ func TestARefusedRerunIsOfferedToAWorker(t *testing.T) {
 	s, it, _ := simpleTakeoverServer(t, &stallFallbackGH{})
 	it.Head, it.Reason, it.baseConflict, it.Modifiers = strings.Repeat("c", 40), "check-failing:unit", false, nil
 	it.CIActivity = &StageTrackerActivity{Head: it.Head, State: "failing", ChecksFailing: []string{"unit"}, ChecksFailed: 1, ChecksTotal: 9}
-	ghpkg.NoteCIRerunRefused(it.Repo, it.Number, it.Head)
+	ghpkg.NoteCIRerunRefused(it.Repo, it.Number, it.Head, ghpkg.CIRerunNoWayRequestRefused, 0)
 	if v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()); !v.admitted {
 		t.Fatalf("verdict = %+v, want it on offer", v)
 	}
