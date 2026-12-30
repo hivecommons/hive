@@ -65,10 +65,19 @@ import (
 // the board's own asking rows sits on the role-work claim store and the board
 // build. What needs neither, the record, the check and the track record, is in
 // pkg/adjudication.
+//
+// baselineServerMethods was bumped 3,281 → 3,289 and baselineRootGoFiles
+// 1,040 → 1,041 for clanker_adjudication_recommendation_inpod.go (#28818):
+// the in-pod recommendation route (registerInPodAdjudicator,
+// recordInPodRecommendation, the note and your-turn helpers) reads Server
+// state like the clanker_adjudication_recommendation.go handlers it wraps,
+// following that file's Server-method pattern rather than a subpackage move.
+// b3d9cf965b added the file without the bump; measured on the tree of that
+// commit, the walker counts 3,289 methods and 1,041 root files.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3281
-	baselineRootGoFiles   = 1040
+	baselineServerMethods = 3289
+	baselineRootGoFiles   = 1041
 )
 
 // packageShape is what the walker measures for one package directory.
