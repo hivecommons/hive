@@ -435,7 +435,9 @@ type Input struct {
 	// ReviewerHandoff: the adjudicator's hand-off still stands on this
 	// head — the reviewer lane recorded its verdict for exactly this head
 	// and left the one step to a maintainer (a HAND-OFF, or a repair or
-	// de-escalation that kept needs-human). ReviewerHandoffStep is that
+	// de-escalation that kept needs-human), or the in-pod adjudicator
+	// relayed a hand-off verdict for exactly this head and applied the
+	// label itself. ReviewerHandoffStep is that
 	// step as the verdict posted it ("" when the record predates the step
 	// being recorded). ReviewerHandoffConfirm marks the step that is the
 	// maintainer's confirmation of the adjudicator's own repair or
@@ -444,7 +446,8 @@ type Input struct {
 	// a kept hold the gather attributed to the hive itself, the one hold a
 	// trusted merger's /hive approve lifts (never on an adopted head whose
 	// reviewer swarm still requires a person). The caller sets these only
-	// while the recorded ruling covers the head; a new head leaves them
+	// while the recorded ruling — or the relayed verdict review — covers
+	// the head; a new head leaves them
 	// unset, so the ordinary rules apply again
 	// (hivecommons/hive#28783).
 	ReviewerHandoff        bool

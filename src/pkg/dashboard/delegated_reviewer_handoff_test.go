@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -346,5 +347,62 @@ func TestDelegatedHandoffConfirmationWritesLabelsBeforeTheApproval(t *testing.T)
 	all := strings.Join(mock.comments, "\n")
 	if strings.Contains(all, "/lgtm") || strings.Contains(all, "/approve") {
 		t.Fatalf("approval commands were posted over a failed label transition: %v", mock.comments)
+	}
+}
+
+// The in-pod adjudicator's hand-off never reaches the ledger: the reviewer
+// lane's kick contract has it post the verdict through the relay and apply
+// the reviewer-handoff label itself, so delegatedReviewerHandoff reads no
+// ruling for it. The relayed review is the record the live gather reads
+// instead — the hive's own adjudicator identity, the hand-off prefix opening
+// it, at exactly this head — so a red head is answered with the
+// maintainer's step rather than fix-then-merge, the exact behaviour #28783
+// ends. A review on an older head, a person's review, or one that opens
+// with anything else reads as no hand-off: the ordinary rules apply again.
+func TestDelegatedDecisionAnswersTheInPodHandoff(t *testing.T) {
+	step := "re-run the timing job only a maintainer can"
+	relayReview := func(author, typ, commit, body string) string {
+		b, err := json.Marshal([]map[string]any{{
+			"user":         map[string]any{"login": author, "type": typ},
+			"commit_id":    commit,
+			"state":        "COMMENTED",
+			"submitted_at": "2026-12-30T10:00:00Z",
+			"body":         body,
+		}})
+		if err != nil {
+			t.Fatalf("marshal review: %v", err)
+		}
+		return string(b)
+	}
+	handoff := "**Next step for a maintainer:** " + step +
+		"\n\nReviewer adjudication: HAND-OFF — evidence: the timing job only a maintainer can re-run"
+	for name, tc := range map[string]struct {
+		prReviews string
+		wantRule  string
+	}{
+		"the relayed hand-off at this head":       {relayReview("hive[bot]", "Bot", delegatedOrderingHead, handoff), delegatedecision.RuleReviewerHandoff},
+		"a relayed hand-off on an older head":     {relayReview("hive[bot]", "Bot", handoffOldHead, handoff), "fix-then-merge"},
+		"a person's review with the prefix":       {relayReview("maintainer", "User", delegatedOrderingHead, handoff), "fix-then-merge"},
+		"a review that opens with something else": {relayReview("hive[bot]", "Bot", delegatedOrderingHead, "Reviewer adjudication: HAND-OFF — evidence: x"), "fix-then-merge"},
+	} {
+		mock := &repoItemDecisionMock{prLabels: []string{"needs-human", "reviewer-handoff"}, prRedCI: true, prReviews: tc.prReviews}
+		srv := newDelegatedServer(t, mock)
+		w := postDelegated(t, srv, 8, "writer", `{"type":"pr"}`, map[string]string{"X-Hive-Role": config.RoleMerger})
+		job := decodeDelegatedJob(t, w)
+		if w.Code != http.StatusOK || job.Status != delegatedJobStatusDone || job.Decision == nil {
+			t.Fatalf("%s: code=%d job=%+v", name, w.Code, job)
+		}
+		if job.Decision.Rule != tc.wantRule {
+			t.Fatalf("%s: rule = %s, want %s", name, job.Decision.Rule, tc.wantRule)
+		}
+		if tc.wantRule != delegatedecision.RuleReviewerHandoff {
+			continue
+		}
+		if !strings.Contains(strings.Join(mock.comments, "\n"), step) {
+			t.Fatalf("%s: the recommendation does not name the adjudicator's step: %v", name, mock.comments)
+		}
+		if len(mock.added) != 0 || len(mock.removed) != 0 {
+			t.Fatalf("%s: the park must stand: added %v removed %v", name, mock.added, mock.removed)
+		}
 	}
 }

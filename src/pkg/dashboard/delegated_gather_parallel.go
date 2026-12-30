@@ -259,6 +259,19 @@ func (s *Server) gatherDelegatedPRFacts(ctx context.Context, repoFull string, nu
 	if in.ReviewerHandoffConfirm && !delegatedHandoffHoldIsHivesOwn(ctx, client, repoFull, number, in.Labels) {
 		in.ReviewerHandoffConfirm = false
 	}
+	// The in-pod adjudicator's hand-off (hivecommons/hive#28783): the kick
+	// contract has it post the verdict through the relay and apply the label
+	// itself, so no ruling reached the ledger and the read above found
+	// nothing. The relayed review is the record instead — the hive's own
+	// adjudicator identity, the hand-off prefix opening it, at exactly this
+	// head — and it is never confirmable (a comment carries no kept code).
+	// The board's plan reads nothing from the forge, so it leaves such a
+	// head to this read; the live decision is the one that acts.
+	if !in.ReviewerHandoff && stageTrackerHasLabel(in.Labels, ownershipLabelReviewerHandoff) {
+		if step, ok := s.delegatedRelayedReviewerHandoff(ctx, client, repoFull, number, in.HeadSHA); ok {
+			in.ReviewerHandoff, in.ReviewerHandoffStep, in.ReviewerHandoffConfirm = true, step, false
+		}
+	}
 	state := strings.ToLower(pr.GetMergeableState())
 
 	// Each branch fills its own copy of the input, or its own result, so no

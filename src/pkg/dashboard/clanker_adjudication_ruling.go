@@ -76,7 +76,7 @@ type clankerLaneRuling struct {
 	// first line after the hand-off prefix. The delegated decider shows it
 	// when it leaves the step to a person (hivecommons/hive#28783); records
 	// written before the field existed carry none and the decider falls back
-	// to the comment's title.
+	// to the standing comment's own wording.
 	NextStep string `json:"next_step,omitempty"`
 	// NeedsHumanKept is why the verdict left needs-human in place (an
 	// adjudicationKept* code); "" when it lifted the hold or never kept one.
@@ -136,7 +136,10 @@ func adjudicationVerdictNextStep(comment string) string {
 // step is the verdict's named maintainer step ("" when the record
 // predates the step being recorded), confirm marks the verdict whose step
 // is the maintainer's confirmation of the adjudicator's own repair or
-// de-escalation, and ok reports that a hand-off stands for this head.
+// de-escalation, and ok reports that a hand-off stands for this head. A
+// hand-off the ledger never learned of — the in-pod adjudicator applied
+// the label itself — is read from the relayed verdict review instead
+// (delegatedRelayedReviewerHandoff).
 //
 // confirm is narrowed by why the verdict kept needs-human: person_applied
 // and applier_unknown kept the hold because a person owns it, and a record
@@ -160,6 +163,61 @@ func (s *Server) delegatedReviewerHandoff(repoFull string, number int, head stri
 		confirm = strings.ToLower(strings.TrimSpace(rec.NeedsHumanKept)) == adjudicationKeptSettingOff
 	}
 	return strings.TrimSpace(rec.NextStep), confirm, true
+}
+
+// delegatedRelayedReviewerHandoff reads the hand-off the in-pod adjudicator
+// left on repo#number for head (hivecommons/hive#28783). That adjudicator
+// follows the reviewer lane's kick contract (scheduler/reviewer_lane.go): it
+// posts its verdict through the relay and applies the reviewer-handoff label
+// itself, so no ruling reaches the ledger and delegatedReviewerHandoff reads
+// nothing. The relayed review is the record instead — posted under one of the
+// hive's own adjudicator identities, opened by the hand-off prefix, at exactly
+// this head, so a new head voids it as a ruling would. It is never
+// confirmable: the confirmation is earned only by a ruling's kept code, which
+// no comment carries. A review by anyone else, or one that opens with
+// anything else, is not the adjudicator's; ok reports that such a hand-off
+// stands for this head.
+func (s *Server) delegatedRelayedReviewerHandoff(ctx context.Context, client *ghpkg.Client, repoFull string, number int, head string) (string, bool) {
+	head = strings.TrimSpace(head)
+	if client == nil || head == "" {
+		return "", false
+	}
+	appLogins := client.AdjudicatorLogins()
+	if len(appLogins) == 0 {
+		return "", false
+	}
+	readCtx, cancel := context.WithTimeout(ctx, adjudicationReadTimeout)
+	defer cancel()
+	reviews, err := client.AdjudicationReviewsSince(readCtx, repoFull, number, time.Time{})
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Debug("delegated hand-off: reading the relayed adjudication failed",
+				"repo", repoFull, "number", number, "error", err)
+		}
+		return "", false
+	}
+	// Newest first: the standing hand-off is the latest such review at this
+	// head, exactly as the newest complete ruling is the standing one.
+	for i := len(reviews) - 1; i >= 0; i-- {
+		r := reviews[i]
+		if !r.AuthorIsBot || !strings.EqualFold(strings.TrimSpace(r.CommitID), head) {
+			continue
+		}
+		byHive := false
+		for _, l := range appLogins {
+			if sameHiveLogin(r.Author, l) {
+				byHive = true
+				break
+			}
+		}
+		if !byHive {
+			continue
+		}
+		if step := adjudicationVerdictNextStep(r.Body); step != "" {
+			return step, true
+		}
+	}
+	return "", false
 }
 
 // delegatedHandoffHoldIsHivesOwn reports whether the needs-human a
