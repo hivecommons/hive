@@ -102,7 +102,26 @@ func isTestFunc(fn *ast.FuncDecl) bool {
 	if !strings.HasPrefix(n, "Test") || (len(n) > 4 && n[4] >= 'a' && n[4] <= 'z') {
 		return false
 	}
-	return len(testingParams(fn.Type)) == 1 && fn.Type.Params.NumFields() == 1
+	// Only `func TestXxx(t *testing.T)` is run by go test; a *testing.B or
+	// testing.TB parameter is a wrong signature the test binary never
+	// executes, so it is out of this gate's scope.
+	if fn.Type.Params == nil || len(fn.Type.Params.List) != 1 {
+		return false
+	}
+	f := fn.Type.Params.List[0]
+	if len(f.Names) != 1 {
+		return false
+	}
+	star, ok := f.Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := star.X.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	x, ok := sel.X.(*ast.Ident)
+	return ok && x.Name == "testing" && sel.Sel.Name == "T"
 }
 
 // testingParams returns the names of *testing.T / *testing.B / testing.TB params.
