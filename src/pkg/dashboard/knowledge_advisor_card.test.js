@@ -18,7 +18,7 @@ const payload = {
   window: { decisions: 5, first_decision: '2026-11-01T10:00:00Z', last_decision: '2026-11-12T11:00:00Z', rank_mode_start: '2026-11-10T10:00:00Z' },
   settings: { enabled: true, mode: 'rank', model: 'small-model', holdout_percent: 20, max_calls_per_day: 300, max_calls_per_agent_hour: 6 },
   counts: { by_mode: { rank: 4, shadow: 1 }, by_arm: { deliver: 2, holdout: 2, shadow: 1 }, by_outcome: { delivered: 2, 'held-out': 2, gated: 1 } },
-  arms: [{ arm: 'deliver', beads: 1, mean_fix_attempts: 1, mean_ci_failure_count: 0, mean_kicks_received: 2 }, { arm: 'holdout', beads: 1, mean_fix_attempts: 4, mean_ci_failure_count: 1.5, mean_kicks_received: 2 }],
+  arms: [{ arm: 'deliver', beads: 1, mean_fix_attempts: 1, mean_ci_failure_count: 0, mean_kicks_received: 2, mean_claim_to_close_hours: 30.5, claim_to_close_samples: 1 }, { arm: 'holdout', beads: 1, mean_fix_attempts: 4, mean_ci_failure_count: 1.5, mean_kicks_received: 2, mean_claim_to_close_hours: 0, claim_to_close_samples: 0 }],
   mixed: { arm: 'mixed', beads: 1, mean_fix_attempts: 2, mean_ci_failure_count: 0, mean_kicks_received: 2 },
   none: null,
   cost: { latency_samples: 2, mean_latency_ms: 200, token_samples: 2, mean_prompt_tokens: 300, mean_completion_tokens: 20 },
@@ -31,6 +31,9 @@ test('renders settings, counts, per-arm means, mixed separately, cost and the es
   assert.match(out, /mode rank · holdout 20% · model small-model · budget 300\/day, 6\/agent\/hour/);
   assert.match(out, /5 decisions from 2026-11-01T10:00:00Z to 2026-11-12T11:00:00Z · rank mode since 2026-11-10T10:00:00Z/);
   assert.match(out, /<td>holdout<\/td><td>1<\/td><td>4\.00<\/td><td>1\.50<\/td><td>2\.00<\/td>/);
+  assert.match(out, /Mean claim→close \(h\)/);
+  assert.match(out, /<td>holdout<\/td><td>1<\/td><td>4\.00<\/td><td>1\.50<\/td><td>2\.00<\/td><td>–<\/td>/);
+  assert.match(out, /<td>deliver<\/td><td>1<\/td><td>1\.00<\/td><td>0\.00<\/td><td>2\.00<\/td><td>30\.5<\/td>/);
   assert.match(out, /mixed <span[^>]*>in more than one arm; not comparable/);
   assert.doesNotMatch(out, /no advisor decision/);
   assert.match(out, /Mean model latency 200 ms \(2 calls\) · mean tokens 300 prompt \/ 20 completion/);
@@ -40,6 +43,20 @@ test('renders settings, counts, per-arm means, mixed separately, cost and the es
 test('no caveat line when the payload carries none', () => {
   const out = h.kbAdvisorCardHTML(Object.assign({}, payload, { caveat: '', small_n: false }), '', false);
   assert.doesNotMatch(out, /kb-notice/);
+});
+
+test('a starved deliver arm reads as a problem, not silence (#28619)', () => {
+  const starved = Object.assign({}, payload, {
+    deliver_starved: true,
+    starved_since: '2026-12-25T17:21:00Z',
+    caveat: '',
+  });
+  const out = h.kbAdvisorCardHTML(starved, '', false);
+  assert.match(out, /Deliver arm starved: every model call since 2026-12-25T17:21:00Z ended rate-limited \(HTTP 429\) with no completion/);
+  assert.match(out, /Check the model endpoint, its quota or its key\./);
+  const noSince = Object.assign({}, payload, { deliver_starved: true, starved_since: null, caveat: '' });
+  assert.match(h.kbAdvisorCardHTML(noSince, '', false), /Deliver arm starved: every model call ended rate-limited/);
+  assert.doesNotMatch(h.kbAdvisorCardHTML(payload, '', false), /starved/i);
 });
 
 test('empty summary, error and loading states do not throw', () => {

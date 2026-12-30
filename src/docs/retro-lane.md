@@ -36,7 +36,10 @@ Only these counters reach the analysis model; the advisor's reasons and pane tex
 The decision records live in the knowledge-advisor decision store,
 `/data/knowledge-advisor-decisions.jsonl` (`retro.AdvisorDecisionStore`): one JSON line per
 ranking decision with the agent, kick id, the kick's primed issue/PR refs, mode, arm, outcome and
-slug (plus the model call's latency and token counts when one was made), rotated with lumberjack like prompt history, at 5 MiB, 3 gzipped backups, 90 days. The retro lane reads it in
+slug (plus the model call's latency and token counts when one was made), rotated with lumberjack like prompt history, at 5 MiB, 3 gzipped backups, 90 days. Every decision is
+recorded, not only the paid model calls, so a busy hive rotates the file about every two weeks;
+on a restart the store reads the rotated backups too, oldest first, up to its in-memory cap of
+newest records, so the history survives rotation (hivecommons/hive#28619). The retro lane reads it in
 production; without the PVC it is in-memory only.
 
 The arm attribution (`retro.AdvisorAttribution`, also behind `Lane.AdvisorArmSummary()`) classes
@@ -49,8 +52,12 @@ URLs all match the qualified refs a kick records. A bare `gh-N` matches only whe
 it hits agree on one repo; when they span several repos, the decisions made for the bead's own agent break the tie if they agree on one. A bead with no matching decision is `none`.
 
 To read the comparison, call `Lane.AdvisorArmSummary()`: per arm it gives the bead
-count and the mean `FixAttempts`, `CIFailureCount` and `KicksReceived`, with no model
-call (it works with `retro.analysis_model` empty). Compare `deliver` against `holdout`:
+count, the mean `FixAttempts`, `CIFailureCount` and `KicksReceived`, and the mean
+claim-to-close duration in hours, with no model
+call (it works with `retro.analysis_model` empty). The fix-attempt and kick means need
+PR metadata or a timeline journey, so they can read zero for beads that closed without
+either; the claim-to-close mean is carried by every closed bead and stays comparable
+(hivecommons/hive#28619). Compare `deliver` against `holdout`:
 both arms share the same selection, so a lower mean in `deliver` is the signal that
 delivered advice helped. Treat small bead counts as noise, and ignore `mixed` and `none`
 for the verdict.
@@ -73,7 +80,9 @@ returns the same comparison without an exec, and the Knowledge section shows it 
   reasons (`top_reasons`: `class`, `reason`, `count`), for example
   `rejected` / `HTTP 400: Bad Request`. Records written before these fields existed carry none.
 - `arms`: the `Lane.AdvisorArmSummary()` rows for `shadow`, `deliver` and `holdout`, with
-  `mixed` and `none` listed separately under their own keys. These cover every closed work
+  `mixed` and `none` listed separately under their own keys. Each row carries the bead
+  count, the mean fix attempts, CI failures and kicks, and the mean claim-to-close hours
+  over the beads that carry one (`claim_to_close_samples`). These cover every closed work
   bead; `since` does not narrow them.
 - `coverage`: `closed_beads` (closed work beads seen), `with_closed_pr`, `no_ref` (no issue
   or PR ref to join on) and `no_decision` (a ref but no matching decision). An empty `arms`
@@ -85,6 +94,11 @@ returns the same comparison without an exec, and the Knowledge section shows it 
   have none; the sample counts are returned).
 - `small_n` and `caveat`: true, with a one-line caveat, while either `deliver` or `holdout`
   has fewer than 30 closed beads.
+- `deliver_starved` and `starved_since`: true, with the first rate-limited decision's
+  timestamp, when every model call in the window ended rate-limited (HTTP 429), none
+  returned a completion and nothing was delivered for over 24 hours — a deliver arm that
+  cannot fill reads as a problem on the Advisor card instead of silence
+  (hivecommons/hive#28619).
 
 Only counts and means are returned: never a slug, ref, agent, kick id or any entry content.
 
