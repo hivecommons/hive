@@ -15,8 +15,8 @@ live fleet on 2026-12-22 (#26122):
 One test class per rule: single owner, lane sanity bound, hold on a bad read,
 bounded steps, utilisation, busy workers are demand (#26731), the adjudicator's
 lane, shipped defaults, "every line names its input",
-a fresh service-account token per request, least-privilege manifests, and the
-liveness heartbeat (#28189).
+a fresh service-account token per request, least-privilege manifests, the
+liveness heartbeat (#28189), and the producer-cap standback (#28748).
 No network and no cluster: the hive and the Kubernetes API are fakes.
 """
 
@@ -1291,6 +1291,65 @@ class EveryLineNamesItsInput(Harness):
         summary = [line for line in log.splitlines() if "round 1 board:" in line]
         self.assertEqual(len(summary), 1)
         self.assertIn("roster={'reviewer': '20/20 busy', 'scanner': '20/20 busy'}", summary[0])
+
+
+class PatchRecordingKube(FakeKube):
+    """FakeKube that records ConfigMap patches, so a test can prove the
+    autoscaler did NOT touch HIVE_PRODUCER_MAX_ISSUES."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.cm_patches = []
+
+    def patch_configmap_data(self, name, data):
+        self.cm_patches.append((name, dict(data)))
+
+
+class ProducerCapStandback(Harness):
+    """hivecommons/hive#28748: while the hive states
+    governor.producer_max_issues, the autoscaler leaves
+    HIVE_PRODUCER_MAX_ISSUES alone — two controllers must not steer the same
+    knob. The hive's number reaches it through /api/status, the snapshot every
+    round already reads; a hive without the field (older than #28748) changes
+    nothing. The board is the throttling one (bp high, velocity low) so the
+    control round proves the standback is what stopped the patch."""
+
+    roles = "scanner,reviewer"
+
+    def hive(self, governor=None):
+        stages = board()
+        stages["merged"]["velocity_per_hour"] = 10.0
+        status = {"timestamp": FRESH, "clankerAgents": [], "governor": governor or {}}
+        return FakeHive(stages=stages, status=status)
+
+    def test_a_hive_number_makes_the_autoscaler_stand_back(self):
+        kube = PatchRecordingKube({"clanker-scanner": 5, "clanker-reviewer": 5})
+        log = self.round(kube, self.hive({"producerMaxIssues": 3}))
+        self.assertIn("the hive states producer_max_issues (all producers: 3)", log)
+        self.assertIn("leaving HIVE_PRODUCER_MAX_ISSUES alone", log)
+        self.assertEqual(kube.cm_patches, [])
+
+    def test_a_per_role_number_stands_back_too(self):
+        kube = PatchRecordingKube({"clanker-scanner": 5, "clanker-reviewer": 5})
+        log = self.round(kube, self.hive({"producerMaxIssuesByRole": {"quality": 1}}))
+        self.assertIn("the hive states producer_max_issues (all producers: unset; per role: quality=1)", log)
+        self.assertEqual(kube.cm_patches, [])
+
+    def test_without_a_hive_number_the_autoscaler_still_steers(self):
+        kube = PatchRecordingKube({"clanker-scanner": 5, "clanker-reviewer": 5})
+        log = self.round(kube, self.hive())
+        self.assertIn("DECISION producer cap: HIVE_PRODUCER_MAX_ISSUES", log)
+        self.assertEqual(
+            kube.cm_patches, [("clanker-producer-config", {"HIVE_PRODUCER_MAX_ISSUES": "1"})])
+
+    def test_sense_reads_the_cap_from_status(self):
+        sig, _ = self.sense(self.hive({"producerMaxIssues": 3, "producerMaxIssuesByRole": {"quality": 1}}))
+        self.assertEqual(sig["producer_max_hive"], 3)
+        self.assertEqual(sig["producer_max_hive_roles"], {"quality": 1})
+        # An older hive publishes no governor fields: no number stated.
+        sig, _ = self.sense(self.hive())
+        self.assertEqual(sig["producer_max_hive"], 0)
+        self.assertEqual(sig["producer_max_hive_roles"], {})
 
 
 if __name__ == "__main__":

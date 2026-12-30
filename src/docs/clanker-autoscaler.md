@@ -398,6 +398,8 @@ mark the added reference `optional: true`); the generator does not emit it.
 | `MERGE_TARGET_PER_HR` | `20` | Merge-rate target. The shipped ConfigMap sets `30`. |
 | `PRODUCER_CAP_LOW` | `1` | Cap applied when throttling. The shipped ConfigMap sets `3`. |
 | `PRODUCER_CAP_HIGH` | `2` | Cap restored when the merge rate meets the target and the backlog is below the threshold. The shipped ConfigMap sets `4`. |
+
+**Standing back when the hive states the cap** ([#28748](https://github.com/hivecommons/hive/issues/28748)). While the hive states its own per-turn issue cap (`governor.producer_max_issues`, with or without per-role overrides) — published as `producerMaxIssues` / `producerMaxIssuesByRole` in the `governor` block of `/api/status`, which every round already reads — the autoscaler leaves `HIVE_PRODUCER_MAX_ISSUES` alone and says so in its log (`producer cap: the hive states producer_max_issues …; leaving HIVE_PRODUCER_MAX_ISSUES alone`), so two controllers never steer the same knob. The workers then read the hive's number from the `producer-allowed` answer and file under the lower of it and their own. A hive without the field (older than #28748) publishes nothing, which reads as "the hive states no number" and changes nothing.
 | `SHARED_CI_CHECKS` | `coverage,mutation,native-queue-policy,dco,shared-ci` | Check names owned by shared CI: a row whose only failure is one of these is not remediation work. The shipped ConfigMap sets the same list without `shared-ci`. |
 
 ## Deploying

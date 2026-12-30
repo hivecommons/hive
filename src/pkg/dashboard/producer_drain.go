@@ -78,6 +78,15 @@ type producerAllowedResponse struct {
 	// QueueEffect is the role's class on this hive (produces, resolves,
 	// gates or unknown), the class Drain mode acts on.
 	QueueEffect string `json:"queue_effect,omitempty"`
+	// ProducerMaxIssues is the hive's cap on how many issues one turn of
+	// this role may file (governor.producer_max_issues, with its per-role
+	// override; hivecommons/hive#28748). The worker uses the LOWER of it
+	// and its own HIVE_PRODUCER_MAX_ISSUES, so whoever runs the machine
+	// keeps the final say. Absent (or 0) means the hive states no number
+	// and the worker's own stays the only cap — also exactly what a hive
+	// older than the field answers, so an old worker and an old hive each
+	// keep behaving as before.
+	ProducerMaxIssues int `json:"producer_max_issues,omitempty"`
 	// Drain is present whenever Drain mode is engaged, allowed or not.
 	Drain *producerDrainInfo `json:"drain,omitempty"`
 	// Mode is the governor mode the answer was decided in
@@ -334,6 +343,13 @@ func (s *Server) handleContributeProducerAllowed(w http.ResponseWriter, r *http.
 	cfg := s.laneConfig()
 	now := time.Now().UTC()
 	resp.QueueEffect = string(agentQueueEffect(cfg, role))
+	// hivecommons/hive#28748: the hive's per-turn issue cap for the role,
+	// on every answer past the identity and grant gate (allowed, refused
+	// and peek alike), so a worker that asks every tick reads it whenever
+	// the hive answers at all. A nil config (no lane view) states nothing.
+	if cfg != nil {
+		resp.ProducerMaxIssues, _ = cfg.Governor.ProducerMaxIssuesFor(role)
+	}
 	if hold, active := activeProducerDrain(cfg, now); active {
 		resp.Drain = producerDrainInfoOf(hold)
 	}
