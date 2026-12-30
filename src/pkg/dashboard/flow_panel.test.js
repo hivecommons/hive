@@ -149,6 +149,15 @@ test('an approval of several goes to the decision endpoint, pinned to the revisi
     body: { decision: 'approve', type: 'pr', comment: '', head: 'abc', bulk: 'flow-1' } });
 });
 
+test('a tick holds for the version and the flags it was given for', () => {
+  const ticked = { revision: 'abc', flags: '' }, now = over => panel.untick(ticked, panel.turnView(turnRow(over), 0));
+  assert.equal(now({}), '');
+  assert.match(now({ revision: 'def' }), /new commits/);
+  assert.match(now({ selectable: false }), /recommendation changed/);
+  assert.match(now({ flags: ['Security finding'] }), /look at its flags again/);
+  assert.equal(panel.untick({ revision: 'abc', flags: 'Workflow files' }, panel.turnView(turnRow({ flags: ['Workflow files'] }), 0)), '', 'ticked by hand with the flag in view');
+});
+
 test('Your turn says nothing before the hive sent it, and an empty list is a list', () => {
   assert.equal(panel.view(answer()).turn, null);
   assert.deepEqual(panel.view(answer({ your_turn: [] })).turn, []);

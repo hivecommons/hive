@@ -46415,7 +46415,7 @@
                   },
                   "bulk": {
                     "type": "string",
-                    "description": "approve only: names one press of the Flow panel's Approve button (at most 40 letters, digits and hyphens). Such an approval needs head and goes through only while the adjudicator recommends approving that revision, else 409. It cannot carry override_reason."
+                    "description": "approve only: names one press of the Flow panel's Approve button (at most 40 letters, digits and hyphens). Such an approval needs head and goes through only while the adjudicator recommends approving that revision, else 409. Without head, with override_reason, with another decision or for an issue it is answered 400."
                   }
                 }
               }
@@ -46468,7 +46468,7 @@
             "description": "Repository write permission required"
           },
           "409": {
-            "description": "The issue is not parked for a decision"
+            "description": "The issue is not parked for a decision, the pull request has newer commits than head, or the adjudicator does not recommend a bulk approval"
           },
           "502": {
             "description": "GitHub mutation failed"

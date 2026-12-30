@@ -124,6 +124,15 @@
     };
   }
 
+  // Pure: why a tick does not hold any more, or ''. It was given for one
+  // version with the flags shown then.
+  function tick(v) { return { revision: v.revision, flags: v.flags }; }
+  function untick(ticked, v) {
+    if (ticked.revision !== v.revision) return 'Not selected any more: there are new commits.';
+    if (!v.selectable) return 'Not selected any more: the recommendation changed.';
+    return ticked.flags !== v.flags && v.flags ? 'Not selected any more: look at its flags again.' : '';
+  }
+
   // Pure: what one approval of several sends. The revision is the one shown
   // when it was ticked, and the hive refuses any other.
   function approval(row, revision, bulk) {
@@ -198,7 +207,7 @@
     var part = function (tag, name, to) { var el = document.createElement(tag); el.className = 'flow-turn-' + name; t.parts[name] = el; to.appendChild(el); return el; };
     t.box = document.createElement('input');
     t.box.type = 'checkbox';
-    t.box.addEventListener('change', function () { t.ticked = t.box.checked ? t.view.revision : ''; turnButtons(card); });
+    t.box.addEventListener('change', function () { t.ticked = t.box.checked ? tick(t.view) : null; turnButtons(card); });
     t.el.appendChild(t.box);
     var text = document.createElement('div');
     text.className = 'flow-turn-text';
@@ -241,10 +250,8 @@
       ['about', 'flags', 'why', 'said'].forEach(function (name) { setText(p[name], v[name]); });
       t.box.setAttribute('aria-label', 'Approve ' + v.name);
       if (t.done && t.done.revision !== v.revision) t.done = null;
-      if (t.ticked && (t.ticked !== v.revision || !v.selectable)) {
-        setText(p.result, t.ticked !== v.revision ? 'Not selected any more: there are new commits.' : 'Not selected any more: the recommendation changed.');
-        t.ticked = '';
-      }
+      var gone = t.ticked && untick(t.ticked, v);
+      if (gone) { setText(p.result, gone); t.ticked = null; }
       t.box.checked = !!t.ticked;
       t.box.disabled = !v.selectable || !!t.done || !!st.approving;
       t.box.style.visibility = v.selectable ? '' : 'hidden';
@@ -258,9 +265,10 @@
     });
     setText(card.querySelector('[data-turn-title]'), 'Your turn (' + rows.length + ')');
     if (!st.turnHeight) {
-      // Set once: rows that come and go scroll in here and move nothing below.
-      st.turnHeight = Math.max(TURN_MIN, Math.min(list.scrollHeight, TURN_HEIGHT));
-      list.style.height = st.turnHeight + 'px';
+      // Set once, at the first answer that has rows: later ones scroll in here
+      // and move nothing below.
+      if (rows.length) st.turnHeight = Math.max(TURN_MIN, Math.min(list.scrollHeight, TURN_HEIGHT));
+      list.style.height = (st.turnHeight || TURN_MIN) + 'px';
     }
     turnButtons(card);
   }
@@ -275,7 +283,9 @@
     turnButtons(card);
     todo.reduce(function (before, t) {
       return before.then(function () {
-        var revision = t.ticked, req = approval(t.row, revision, bulk);
+        // A refresh took the tick while it waited its turn. The row says why.
+        if (!t.ticked) return null;
+        var revision = t.ticked.revision, req = approval(t.row, revision, bulk);
         setText(t.parts.result, 'Approving…');
         return fetch(req.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body) }).then(function (r) {
           return r.json().catch(function () { return {}; }).then(function (answer) {
@@ -283,7 +293,7 @@
             t.done = { at: Date.now(), revision: revision };
             setText(t.parts.result, (answer.result && answer.result.outcome) || 'Approved.');
           });
-        }).catch(function (err) { setText(t.parts.result, err.message); }).then(function () { t.ticked = ''; t.box.checked = false; });
+        }).catch(function (err) { setText(t.parts.result, err.message); }).then(function () { t.ticked = null; t.box.checked = false; });
       });
     }, Promise.resolve()).then(function () {
       st.approving = false;
@@ -332,7 +342,7 @@
       card._flow.turn.forEach(function (t) {
         if (!t.view.selectable || t.view.flagged || t.box.disabled) return;
         t.box.checked = true;
-        t.ticked = t.view.revision;
+        t.ticked = tick(t.view);
       });
       turnButtons(card);
     });
@@ -410,7 +420,7 @@
     note(card);
   }
 
-  var api = { turnView: turnView, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup };
+  var api = { turnView: turnView, untick: untick, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

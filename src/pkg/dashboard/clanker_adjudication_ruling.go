@@ -491,9 +491,15 @@ func flowBulkApproval(s *Server, repo string, number int, itemType, decision str
 	if it.Head != strings.TrimSpace(body.Head) {
 		return "", "Not approved: there are new commits since this was judged. Look at it again.", http.StatusConflict
 	}
-	row := flowYourTurnRow(s.deps.Config, s.clankerLaneClaims(), it)
-	if !row.MayApproveTogether(true) {
-		return "", "Not approved: the adjudicator does not recommend approving this now.", http.StatusConflict
+	// The list's own row, so the server never allows what the page would not.
+	// A flag does not refuse: a person may tick a flagged row by hand.
+	s.stageTrackerCacheMu.Lock()
+	items := s.stageTrackerCache.items
+	s.stageTrackerCacheMu.Unlock()
+	for _, row := range flowYourTurn(s.deps.Config, s.clankerLaneClaims(), items) {
+		if row.Selectable && row.Type == autobalance.TurnChange && row.ID == strconv.Itoa(number) && strings.EqualFold(row.Repo, repo) && row.Revision == it.Head {
+			return row.Recommendation.Reason, "", 0
+		}
 	}
-	return row.Recommendation.Reason, "", 0
+	return "", "Not approved: the adjudicator does not recommend approving this now.", http.StatusConflict
 }

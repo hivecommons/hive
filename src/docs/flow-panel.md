@@ -42,7 +42,7 @@ Each says who opened it, why it asks, how long it has waited, and what the [adju
 - A row the adjudicator recommends approving has a checkbox. **Select all recommended** ticks those that carry no flag. **Approve** approves what is ticked, one after another, and each row shows its own result.
 - A flag names something to look at first: a security finding, workflow files, protected files, `ADOPTERS`, a red-team change, or an author who is not trusted. You can tick such a row yourself. Nothing ticks it for you.
 - **Decide** goes to the row in the activity monitor, where every other choice is. Its buttons work as before.
-- An approval counts only for the version the adjudicator judged. After a new commit the tick goes and the hive refuses the approval.
+- An approval counts only for the version the adjudicator judged. After a new commit the tick goes and the hive refuses the approval. The tick also goes when a flag is added after you ticked.
 - The adjudicator only recommends. Nothing is approved without your click, and what an approval leads to is the same as in the activity monitor.
 
 **Today the adjudicator does not recommend approvals**, so no row has a checkbox yet ([#28737](https://github.com/hivecommons/hive/issues/28737)).
