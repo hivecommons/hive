@@ -353,6 +353,39 @@ else
        "add or raise the cross-spawn override in src/deploy/cline/package.json"
 fi
 
+# --- 10. The dashboard proxy must install from the committed lockfile (#28472) ----
+# The proxy terminates the dashboard's API traffic, so it is not an optional
+# backend whose absence can be reported at launch: `npm install`
+# re-resolution shipped whatever the registry served that day, and the old
+# `2>/dev/null || true` shipped a green image whose proxy could not start.
+# Guard all three halves: no fresh resolution into /opt/hive/proxy, the
+# lockfile COPY must name package-lock.json without a glob (a glob makes the
+# lockfile an optional build input), and the install must not swallow
+# failures. The proxy layer exists only in src/Dockerfile.
+floating_proxy="$(grep -nE '(cd[[:space:]]+|prefix[ =])/opt/hive/proxy' "$DOCKERFILE" | grep 'npm install' || true)"
+if [ -n "$floating_proxy" ]; then
+  fail "src/Dockerfile installs the proxy via fresh npm install resolution" \
+       "found: $floating_proxy"
+else
+  pass "src/Dockerfile installs the proxy without fresh npm install resolution"
+fi
+
+if grep -q 'COPY src/proxy/package.json src/proxy/package-lock.json /opt/hive/proxy/' "$DOCKERFILE" \
+   && grep -q 'npm ci --omit=dev --ignore-scripts --no-fund --no-audit --prefix /opt/hive/proxy' "$DOCKERFILE"; then
+  pass "src/Dockerfile installs the proxy from the committed lockfile"
+else
+  fail "src/Dockerfile installs the proxy from the committed lockfile" \
+       "expected the COPY of src/proxy/package.json and src/proxy/package-lock.json (no glob) and 'npm ci --omit=dev ... --prefix /opt/hive/proxy'"
+fi
+
+swallowed_proxy="$(grep -nE '^[[:space:]]*RUN .*/opt/hive/proxy' "$DOCKERFILE" | grep -E '2>/dev/null|\|[[:space:]]*true' || true)"
+if [ -n "$swallowed_proxy" ]; then
+  fail "src/Dockerfile does not swallow proxy install failures" \
+       "found: $swallowed_proxy"
+else
+  pass "src/Dockerfile does not swallow proxy install failures"
+fi
+
 # Execute the real Cline install RUN bodies with mocked npm/links/sleep. This
 # keeps the bounded retry covered by the existing supply-chain CI step, and
 # (#24912) proves the locked install survives a registry propagation window
@@ -363,7 +396,7 @@ else
   fail "Cline install retry behavior"
 fi
 
-# --- 10. The host CLI must not pipe a fetched script into a root shell (#28310)
+# --- 11. The host CLI must not pipe a fetched script into a root shell (#28310)
 # bin/hive.sh's own SETUP text used to bootstrap with
 # `curl .../hive/main/install.sh | sudo bash`: mutable main-branch content
 # straight into a root shell — no pin, no checksum, no review — the exact
