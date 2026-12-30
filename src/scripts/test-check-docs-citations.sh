@@ -139,6 +139,43 @@ else
 fi
 rm -f "${DOCS}/lead-good.md"
 
+# Qualified and call-form symbols match on the bare name, because Go declares
+# `Widget.two` as `func (w *Widget) two(`; a wrong range is still drift.
+cat > "${DOCS}/lead-qualified.md" <<'EOF'
+# Leading qualified
+
+`Widget.two` (`pkg/widget/routes.go:8`) and `two(ctx)` (`pkg/widget/routes.go:8`).
+EOF
+if python3 "$CHECKER" "$DOCS" >/dev/null 2>&1; then
+  pass "qualified symbol-before-cite matches the bare name"
+else
+  bad "qualified symbol-before-cite should pass"
+fi
+cat > "${DOCS}/lead-qualified.md" <<'EOF'
+# Leading qualified bad
+
+`Widget.two` (`pkg/widget/routes.go:2`).
+EOF
+if python3 "$CHECKER" "$DOCS" >/dev/null 2>&1; then
+  bad "qualified symbol-before-cite drift should fail"
+else
+  pass "qualified symbol-before-cite drift is reported"
+fi
+rm -f "${DOCS}/lead-qualified.md"
+
+# Config keys and literals are not source symbols; they stay range-only.
+cat > "${DOCS}/lead-config.md" <<'EOF'
+# Leading config key
+
+`runs.triage.enabled` (`pkg/widget/routes.go:2`), `Authorization: Bearer` (`pkg/widget/routes.go:2`).
+EOF
+if python3 "$CHECKER" "$DOCS" >/dev/null 2>&1; then
+  pass "config keys and literals before a citation stay range-only"
+else
+  bad "config keys and literals should not be anchors"
+fi
+rm -f "${DOCS}/lead-config.md"
+
 cat > "${DOCS}/fenced.md" <<'EOF'
 # Fenced
 

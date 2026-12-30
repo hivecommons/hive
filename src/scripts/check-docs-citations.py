@@ -128,6 +128,35 @@ def is_symbol_anchor(text: str) -> bool:
     return bool(re.search(r"[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*\s*:", token))
 
 
+# `Foo`, `Foo(ctx)`, `pkg.Foo`, `Recv.Method`: a code symbol, optionally
+# qualified, optionally with a call's argument list.
+CODE_SYMBOL_RE = re.compile(r"((?:[A-Za-z_]\w*\.)*)([A-Za-z_]\w*)(?:\([^()]*\))?")
+
+
+def is_code_symbol(token: str) -> bool:
+    """True for a source identifier; False for header/value literals and config keys.
+
+    An all-lowercase dotted name (`runs.triage.enabled`) is a YAML path. Source
+    never spells it that way, so its absence from the range proves nothing.
+    """
+    match = CODE_SYMBOL_RE.fullmatch(token)
+    if not match:
+        return False
+    return not (match.group(1) and "(" not in token and token == token.lower())
+
+
+def anchor_in(anchor: str, text: str) -> bool:
+    """Whether text names anchor, literally or by its unqualified identifier.
+
+    Go declares `Runner.Step` as `func (r *Runner) Step(`, so a qualified or
+    call-form anchor also matches on the bare name as a whole word.
+    """
+    if anchor in text:
+        return True
+    match = CODE_SYMBOL_RE.fullmatch(anchor)
+    return bool(match and re.search(r"\b" + match.group(2) + r"\b", text))
+
+
 def leading_anchor(line: str, match_start: int) -> list[str]:
     """Symbol directly introducing the citation (symbol-before-cite form)."""
     if match_start < 0:
@@ -139,7 +168,7 @@ def leading_anchor(line: str, match_start: int) -> list[str]:
     if not match:
         return []
     token = match.group(1).strip()
-    return [token] if is_symbol_anchor(token) else []
+    return [token] if is_code_symbol(token) else []
 
 
 def citation_anchors(line: str, match_end: int, match_start: int = -1) -> list[str]:
@@ -275,7 +304,7 @@ def reanchor_go_citation(target: Path, anchors: list[str]) -> tuple[str | None, 
         return None, f"cannot find the end of the {name} declaration"
     new_end = start
     for anchor in anchors:
-        hit = next((n for n in range(start, end + 1) if anchor in lines[n - 1]), None)
+        hit = next((n for n in range(start, end + 1) if anchor_in(anchor, lines[n - 1])), None)
         if hit is None:
             return None, f"anchor {anchor} is not inside the {name} declaration ({start}-{end})"
         new_end = max(new_end, hit)
@@ -350,7 +379,7 @@ def verify_citations(
         anchors = citation_anchors(citation.line, citation.match_end, citation.match_start)
         if anchors:
             window = source_line_window(target, ranges)
-            if not any(anchor in window for anchor in anchors):
+            if not any(anchor_in(anchor, window) for anchor in anchors):
                 rel_target = target.relative_to(repo_root) if target.is_relative_to(repo_root) else target
                 if report:
                     print(

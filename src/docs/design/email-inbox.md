@@ -42,7 +42,7 @@ User stories:
 
 The Inbox is source-agnostic by construction:
 
-- `inbox.Source` is `Type() / List() / Fetch()` (`src/pkg/inbox/inbox.go:98-102`);
+- `inbox.Source` is `Type() / List() / Fetch()` (`src/pkg/inbox/inbox.go:232-236`);
   `inbox.Item` is the list row and `inbox.Content` the full body with a
   `Provenance` string such as `plaud://recordings/<id>`
   (`src/pkg/inbox/inbox.go:26-49`, `src/pkg/inbox/inbox.go:70-79`).
@@ -63,7 +63,7 @@ The Inbox is source-agnostic by construction:
   `src/pkg/inbox/store.go:19-27`).
 - API: `GET /api/inbox`, `POST /api/inbox/route|dismiss|settings`
   (`src/pkg/dashboard/api_inbox.go:24-29`); mutations are owner-only via
-  `requireOwnerRole` (`src/pkg/dashboard/api_agent_control.go:519`).
+  `requireOwnerRole` (`src/pkg/dashboard/api_agent_control.go:750`).
 - Config: `InboxConfig{Sources, Rules, Spek, Dibs}` with `token_env` for the
   only secret (`src/pkg/config/inbox_config.go:24-33`,
   `src/pkg/config/inbox_config.go:82-87`).
@@ -226,7 +226,7 @@ secret from `inbox.email.webhook_secret_env`.
   HTML is converted to markdown with scripts and tracking pixels stripped.
 - **Audit.** `inbox_email_accepted`, `inbox_email_dropped` (reason: auth,
   allowlist, cap, unknown_uid, type), `inbox_email_uid_rotated`, through
-  `AuditLog.LogRecord` (`src/pkg/dashboard/audit.go:248`) with sender domain
+  `AuditLog.LogRecord` (`src/pkg/dashboard/audit.go:437`) with sender domain
   and message-id hash, never the body.
 - **No secrets in config.** `webhook_secret_env` and the relay key only; the uid
   is stored by the hub, not in YAML.

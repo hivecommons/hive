@@ -92,7 +92,7 @@ table is that order at `122f546`. Reason codes are in
 | 10 | issue shape | `src/crux/proxy/github_proxy_mitm.go:227-240` | `issue_shape` |
 | 11 | canary egress | `src/crux/proxy/github_proxy_mitm.go:242-250` | `canary_egress` |
 | 12 | write counters, then one 403 with `X-Hive-Proxy-Reason` | `src/crux/proxy/github_proxy_mitm.go:252-318` | (the code above) |
-| 13 | per-agent write budget, a 429 | `githubBudgetRefusal` at `src/crux/proxy/agent_github_budget.go:143-170` | not a deny code |
+| 13 | per-agent write budget, a 429 | `githubBudgetRefusal` at `src/crux/proxy/agent_github_budget.go:233` | not a deny code |
 | 14 | credential rewrite, then forward | `src/crux/proxy/github_proxy_mitm.go:347-355` | n/a |
 
 Added after that commit (#26696): the opt-in issue-listing gate,
@@ -185,7 +185,7 @@ denies everything.
 
 A refusal writes the result file, renames the request to `.denied` and logs
 (`src/pkg/github/pr_request_watcher.go:874-881`). A **success** is audited
-through `recordWriteAudit` (`src/pkg/github/write_surface.go:217-222`, for
+through `recordWriteAudit` (`src/pkg/github/write_surface.go:297`, for
 example `src/pkg/github/pr_request_watcher.go:743`). That is the one place an
 allow already has a record, in `audit.jsonl`. Whether every relay audits its
 refusals as well as its successes is **unverified**.
@@ -383,7 +383,7 @@ does for `crux.AuditSink`.
 - **Decision events** leave through a `DecisionSink` interface Hive implements,
   which is the only way a decision crosses the module boundary, so it adds no
   new trust path: it is the same direction as `AuditSink` and
-  `SetWriteRefusedAuditFunc` (`src/cmd/hive/main.go:4283-4286`).
+  `SetWriteRefusedAuditFunc` (`src/cmd/hive/main.go:5122-5125`).
 - The evaluator never receives a credential and never mints. Minting stays with
   the existing `TokenScoper` seam.
 
