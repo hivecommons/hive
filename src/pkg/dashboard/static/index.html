@@ -1480,8 +1480,8 @@
     .gh-auth-overlay { z-index: 9999; }
     .cred-dialog-overlay { z-index: 10001; }
     .gh-auth-modal { padding: var(--sp-9); max-width: 420px; width: 90%; text-align: center; }
-    .gh-auth-modal h3 { margin: var(--sp-0) var(--sp-0) var(--sp-4); font-size: var(--fs-lg); font-weight: 700; color: var(--text); }
-    .gh-auth-modal p { color: var(--muted); font-size: 0.85rem; margin: var(--sp-2) var(--sp-0); }
+    .gh-auth-modal h3 { margin: var(--sp-0) var(--sp-0) var(--sp-4); }
+    .gh-auth-modal p { color: var(--muted); margin: var(--sp-2) var(--sp-0); }
     .gh-auth-modal .device-code { font-family: var(--font-mono); font-size: var(--fs-3xl); font-weight: 800; color: var(--green); letter-spacing: 4px; padding: var(--sp-6); background: var(--green-bg); border-radius: 8px; margin: var(--sp-6) var(--sp-0); user-select: all; }
     .gh-auth-modal .gh-verify-link { display: inline-block; margin: var(--sp-5) var(--sp-0); padding: var(--sp-4) var(--sp-7); background: var(--green); color: var(--bg); text-decoration: none; border-radius: var(--r); font-weight: 600; }
     .gh-auth-modal .gh-verify-link:hover { background: color-mix(in srgb, var(--green) 85%, #fff); }
@@ -1492,8 +1492,8 @@
     .claude-auth-btn:hover { background: #f59e0b; }
     .claude-auth-status { font-size: 0.8rem; color: var(--muted); }
     .claude-auth-status.logged-in { color: var(--green); font-weight: 600; }
-    .gh-setup-modal h3 { margin: var(--sp-0) var(--sp-0) var(--sp-6); font-size: var(--fs-lg); font-weight: 700; color: var(--text); text-align: center; }
-    .gh-setup-modal p { color: var(--muted); font-size: 0.85rem; margin: var(--sp-4) var(--sp-0); line-height: 1.5; }
+    .gh-setup-modal h3 { margin: var(--sp-0) var(--sp-0) var(--sp-6); text-align: center; }
+    .gh-setup-modal p { color: var(--muted); margin: var(--sp-4) var(--sp-0); line-height: 1.5; }
     .gh-setup-modal .setup-option { background: var(--bg); border: 2px solid var(--line); border-radius: 8px; padding: var(--sp-6); margin: var(--sp-5) var(--sp-0); cursor: pointer; transition: border-color 0.15s; }
     .gh-setup-modal .setup-option:hover { border-color: var(--green); }
     .gh-setup-modal .setup-option h4 { margin: var(--sp-0) var(--sp-0) var(--sp-3); font-size: 0.95rem; color: var(--text); }
@@ -4659,11 +4659,11 @@
     .feedback-bug-btn { position:relative; min-width:34px; }
     .feedback-pill { position:absolute; top:-7px; right:-7px; min-width:16px; height:16px; padding:var(--sp-0) var(--sp-1); border-radius:var(--r-pill); background:var(--red); color:var(--text); font-size:var(--fs-2xs); font-weight:800; line-height:16px; text-align:center; box-shadow:var(--shadow-raised); }
     .feedback-pill[hidden] { display:none; }
-    .feedback-modal { max-width: 720px; width: min(94vw, 720px); height: min(82vh, 720px); max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); display:flex; flex-direction:column; overflow: hidden; padding: var(--sp-0); }
+    .config-modal.feedback-modal { max-width: 720px; width: min(94vw, 720px); height: min(82vh, 720px); max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); display:flex; flex-direction:column; overflow: hidden; padding: var(--sp-0); }
     .feedback-header { flex:0 0 auto; position: sticky; top: 0; z-index: 2; display:flex; justify-content:space-between; align-items:flex-start; gap:var(--sp-6); padding:var(--sp-8); border-bottom:1px solid var(--border); background:var(--panel); }
     .feedback-header h2 { margin:0 0 var(--sp-2); }
     .feedback-intro { color:var(--muted); margin:0; line-height:1.45; }
-    .iphone-widget-modal { max-width: 560px; width: min(94vw, 560px); padding: var(--sp-0); display:flex; flex-direction:column; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow:hidden; }
+    .config-modal.iphone-widget-modal, .config-modal.linux-widgets-modal { max-width: 560px; width: min(94vw, 560px); padding: var(--sp-0); display:flex; flex-direction:column; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow:hidden; }
     .iphone-widget-body { padding: var(--sp-6) var(--sp-8) var(--sp-8); overflow:auto; line-height:1.5; }
     .iphone-widget-steps { margin: var(--sp-2) 0 var(--sp-4); padding-left: 1.4em; }
     .iphone-widget-steps li { margin-bottom: var(--sp-5); }
@@ -4773,8 +4773,8 @@
     .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); }
     .hive-dialog-wide { width: 720px; }
-    .hive-dialog-title { font-size: var(--fs-lg); font-weight: 700; color: var(--text); margin-bottom: var(--sp-5); }
-    .hive-dialog-body { font-size: 0.9rem; color: var(--muted); line-height: 1.5; white-space: pre-wrap; margin-bottom: var(--sp-7); }
+    .hive-dialog-title { margin-bottom: var(--sp-5); }
+    .hive-dialog-body { color: var(--muted); line-height: 1.5; white-space: pre-wrap; margin-bottom: var(--sp-7); }
     .hive-dialog-body.long { max-height: min(55vh, 520px); }
     .hive-dialog.hive-confirm-scroll { display: flex; flex-direction: column; overflow: hidden; }
     .hive-confirm-scroll > .modal-scroll { min-height: 0; overflow-wrap: anywhere; }
@@ -4846,12 +4846,6 @@
       display: flex; align-items: center; justify-content: space-between;
       padding: var(--sp-6) var(--sp-7); border-bottom: 1px solid var(--border);
     }
-    .config-title { font-size: var(--fs-lg); font-weight: 700; }
-    .config-close {
-      background: none; border: none; color: var(--muted); font-size: var(--fs-2xl);
-      cursor: pointer; padding: var(--sp-2) var(--sp-4); border-radius: var(--r-sm);
-    }
-    .config-close:hover { color: var(--text); background: var(--border); }
     .ws-wavefront-card { border: 1px solid var(--border); border-radius: var(--r); padding: var(--sp-5); margin: var(--sp-5) 0; }
     .ws-wavefront-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-4); }
     .ws-wavefront-kicker { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
@@ -5038,7 +5032,7 @@
     .extension-card-header { display: flex; justify-content: space-between; gap: var(--sp-6); align-items: flex-start; margin-bottom: var(--sp-4); }
     .extension-card-copy { min-width: 0; }
     .extension-title-row { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
-    .extension-title-row h3 { margin: var(--sp-0); font-size: 1rem; color: var(--text); }
+    .extension-title-row h3 { margin: var(--sp-0); }
     .extension-card-copy p { margin: var(--sp-2) var(--sp-0) var(--sp-0); color: var(--muted); line-height: 1.45; }
     .extension-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-4); flex-wrap: wrap; }
     .extension-toggle { margin-bottom: var(--sp-0); white-space: nowrap; }
@@ -5124,7 +5118,7 @@
     .config-section-rule { border: none; border-top: 1px solid var(--border); margin: var(--sp-6) var(--sp-0); }
     .smart-classifier-section { display: grid; gap: var(--sp-6); }
     .smart-classifier-card { border: var(--line-width) solid var(--border); border-radius: var(--r); background: var(--surface); padding: var(--sp-6); }
-    .smart-classifier-card h3 { margin: var(--sp-0) var(--sp-0) var(--sp-3); color: var(--text); font-size: var(--fs-lg); }
+    .smart-classifier-card h3 { margin: var(--sp-0) var(--sp-0) var(--sp-3); }
     .smart-classifier-copy { margin: var(--sp-0); color: var(--muted); line-height: 1.5; }
     .smart-classifier-checklist { display: grid; gap: var(--sp-3); margin-top: var(--sp-4); }
     .smart-classifier-check { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); color: var(--text); }
@@ -6108,7 +6102,7 @@
     .nous-config-dialog > h2 { flex: 0 0 auto; padding: var(--sp-8) var(--sp-8) var(--sp-0); }
     .nous-config-dialog > .nous-config-body { flex: 1 1 auto; min-height:0; overflow: auto; padding: var(--sp-6) var(--sp-8); }
     .nous-config-dialog > .nous-config-footer { flex: 0 0 auto; padding: var(--sp-5) var(--sp-8); border-top: 1px solid var(--border); }
-    .nous-config-dialog h2 { font-size: var(--fs-lg); margin: var(--sp-0) var(--sp-0) var(--sp-6) var(--sp-0); display: flex; align-items: center; gap: var(--sp-4); }
+    .nous-config-dialog h2 { margin: var(--sp-0) var(--sp-0) var(--sp-6) var(--sp-0); display: flex; align-items: center; gap: var(--sp-4); }
     .nous-config-dialog.kb-sources-dialog { width: min(1480px, 94vw); height: min(92vh, 1100px); }
     .nous-config-dialog.kb-sources-dialog > .nous-config-body { padding: var(--sp-6) var(--sp-9) var(--sp-9); }
     .kb-sources-intro { font-size: var(--fs-sm); color: var(--text-muted); line-height: 1.5; margin-bottom: var(--sp-8); padding: var(--sp-6) var(--sp-7); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
@@ -6131,7 +6125,7 @@
     .kb-sources-file input { font-size: var(--fs-xs); }
     .nous-config-section { margin-bottom: var(--sp-7); padding-bottom: var(--sp-6); border-bottom: 1px solid var(--border); }
     .nous-config-section:last-child { border-bottom: none; margin-bottom: var(--sp-0); padding-bottom: var(--sp-0); }
-    .nous-config-section h3 { font-size: 0.85rem; color: var(--accent); margin: 0 0 10px 0; display: flex; align-items: center; gap: var(--sp-3); }
+    .nous-config-section h3 { margin: 0 0 10px 0; display: flex; align-items: center; gap: var(--sp-3); }
     .nous-config-section label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: var(--sp-2); }
     .nous-config-section textarea, .nous-config-section input[type="text"], .nous-config-section input[type="number"] {
       width: 100%; resize: vertical;
@@ -6182,7 +6176,7 @@
     .nous-lab-dialog .nous-config-section { margin: var(--sp-0); padding: var(--sp-7); background: var(--surface); border: var(--line-width) solid var(--line-subtle); border-bottom: var(--line-width) solid var(--line-subtle); border-radius: var(--r-lg); min-width: 0; }
     .nous-lab-card-head { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-6); }
     .nous-lab-eyebrow { color: var(--muted); font-size: var(--fs-2xs); font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase; }
-    .nous-lab-dialog .nous-config-section h3 { font-size: var(--fs-md); margin: var(--sp-0); line-height: var(--lh-tight); }
+    .nous-lab-dialog .nous-config-section h3 { margin: var(--sp-0); line-height: var(--lh-tight); }
     .nous-lab-dialog .nous-config-section h3 .nous-lab-h3-note { font-weight: 400; color: var(--muted); font-size: var(--fs-sm); }
     .nous-lab-card-desc { margin: var(--sp-0); color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; max-width: 80ch; }
     .nous-lab-dialog .nous-config-section label { font-size: var(--fs-sm); line-height: 1.4; margin-bottom: var(--sp-3); }
@@ -8904,17 +8898,10 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
 
 .skin-coach-head h2 {
   margin: 0;
-  font-size: var(--fs-xl, 1.3rem);
 }
 
 .skin-coach-close {
   margin-left: auto;
-  background: none;
-  border: 0;
-  color: var(--muted);
-  font-size: var(--fs-xl);
-  line-height: 1;
-  cursor: pointer;
 }
 
 .skin-coach-body {
@@ -11882,7 +11869,7 @@ function sectionSizeMigrateLegacy() {
   <div class="config-modal">
     <div class="config-header">
       <h2 class="config-title"></h2>
-      <button class="config-close" data-action="closeConfigDialog">&times;</button>
+      <button class="config-close" aria-label="Close" data-action="closeConfigDialog">&times;</button>
     </div>
     <nav class="config-tabs" id="config-tabs"></nav>
     <div class="settings-search-panel" id="settings-search-panel" role="search" aria-label="Search global settings" hidden>
@@ -11909,7 +11896,7 @@ function sectionSizeMigrateLegacy() {
   <div class="config-modal" style="max-width:800px;max-height:85vh">
     <div class="config-header">
       <h2 class="config-title">ACMM Maturity Level <span id="acmm-dialog-current" style="font-size:0.72em;font-weight:400;color:var(--muted)"></span></h2>
-      <button class="config-close" data-action="closeACMMDialog">&times;</button>
+      <button class="config-close" aria-label="Close" data-action="closeACMMDialog">&times;</button>
     </div>
     <div class="config-body modal-scroll" style="padding:var(--sp-6) var(--sp-8);overflow-y:auto;max-height:calc(85vh - 120px)">
       <p style="font-size:var(--fs-base);color:var(--muted);margin:var(--sp-0) var(--sp-0) var(--sp-6)">
@@ -11925,7 +11912,7 @@ function sectionSizeMigrateLegacy() {
   <div class="config-modal welcome-modal">
     <div class="config-header">
       <h2 class="config-title">🐝 Getting Started<span id="welcome-progress" class="welcome-progress"></span></h2>
-      <button class="config-close" data-action="closeWelcomeDialog">&times;</button>
+      <button class="config-close" aria-label="Close" data-action="closeWelcomeDialog">&times;</button>
     </div>
     <!-- Bee-to-hive banner. Markup is injected from beeStageHtml() on dialog
          open so this and the ACMM "Applying Level…" overlay stay in sync. -->
@@ -13093,9 +13080,9 @@ function sectionSizeMigrateLegacy() {
       <header class="skin-coach-head">
         <div>
           <div class="skin-coach-eyebrow">Personal setup</div>
-          <h2 id="skin-coach-title">Skin Coach</h2>
+          <h2 id="skin-coach-title" class="config-title">Skin Coach</h2>
         </div>
-        <button type="button" data-ux-tier="beginner" id="skin-coach-close" class="skin-coach-close" data-action="skinCoachClose" aria-label="Close Skin Coach">×</button>
+        <button type="button" data-ux-tier="beginner" id="skin-coach-close" class="config-close skin-coach-close" data-action="skinCoachClose" aria-label="Close Skin Coach">×</button>
       </header>
       <div id="skin-coach-body" class="skin-coach-body"></div>
     </div>
@@ -14515,7 +14502,7 @@ function sectionSizeMigrateLegacy() {
       hiveRememberModalOpen(overlay);
       overlay.innerHTML = `<div class="config-modal feedback-modal" role="dialog" aria-modal="true" aria-labelledby="feedback-title-h">
         <header class="feedback-header">
-          <div><h2 id="feedback-title-h" class="modal-h">Feedback</h2><p class="feedback-intro">Report a bug or request a feature. Submissions create GitHub issues in hivecommons/hive or hivecommons/docs.</p></div>
+          <div><h2 id="feedback-title-h" class="config-title">Feedback</h2><p class="feedback-intro">Report a bug or request a feature. Submissions create GitHub issues in hivecommons/hive or hivecommons/docs.</p></div>
           <button class="config-close" data-action="closeFeedbackModal" aria-label="Close feedback modal">&times;</button>
         </header>
         <div class="feedback-body">
@@ -14609,7 +14596,7 @@ function sectionSizeMigrateLegacy() {
       const hiveURL = iphoneWidgetHiveURL();
       overlay.innerHTML = `<div class="config-modal iphone-widget-modal" role="dialog" aria-modal="true" aria-labelledby="iphone-widget-title-h">
         <header class="feedback-header">
-          <div><h2 id="iphone-widget-title-h" class="modal-h">📱 iPhone widget</h2><p class="feedback-intro">Put <strong>${escapeHtml(hiveURL.replace(/^https?:\/\//, ''))}</strong> on your Home Screen: open issues, open PRs and your-turn counts with sparklines. Runs in the free Scriptable app.</p></div>
+          <div><h2 id="iphone-widget-title-h" class="config-title">📱 iPhone widget</h2><p class="feedback-intro">Put <strong>${escapeHtml(hiveURL.replace(/^https?:\/\//, ''))}</strong> on your Home Screen: open issues, open PRs and your-turn counts with sparklines. Runs in the free Scriptable app.</p></div>
           <button class="config-close" data-action="closeIPhoneWidgetModal" aria-label="Close iPhone widget dialog">&times;</button>
         </header>
         <div class="feedback-body iphone-widget-body modal-scroll">
@@ -67595,8 +67582,8 @@ function burnAreaChart() {
     // Sources modal (#12000); sizing lives on .nous-lab-dialog.
     function nousLabShell(bodyHtml, footerHtml) {
       let h = '<div class="nous-config-dialog nous-lab-dialog" role="dialog" aria-modal="true" aria-labelledby="nous-lab-title">';
-      h += '<h2 id="nous-lab-title"><span class="nous-lab-title">⚙️ Experiment Lab Configuration</span>';
-      h += '<button type="button" class="hv-btn btn-icon btn-sm" data-action="closeNousConfig" aria-label="Close Experiment Lab configuration">✕</button></h2>';
+      h += '<h2 id="nous-lab-title" class="config-title"><span class="nous-lab-title">⚙️ Experiment Lab Configuration</span>';
+      h += '<button type="button" class="config-close" data-action="closeNousConfig" aria-label="Close Experiment Lab configuration">&times;</button></h2>';
       h += `<div class="nous-config-body modal-scroll">${bodyHtml}</div>`;
       if (footerHtml) h += `<div class="nous-config-footer nous-config-btn-bar">${footerHtml}</div>`;
       h += '</div>';
@@ -69609,11 +69596,8 @@ function burnAreaChart() {
       }
       overlay.style.display = 'flex';
       hiveRememberModalOpen(overlay);
-      overlay.innerHTML = `<div class="nous-config-dialog${dialogClass}"${dialogStyle}>
-        <h2 style="font-size:1rem;margin:var(--sp-0) var(--sp-0) var(--sp-0) var(--sp-0);padding:var(--sp-8) var(--sp-8) var(--sp-6);display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
-          ${title}
-          <button class="hv-btn btn-icon btn-sm" data-action="kbCloseModal">✕</button>
-        </h2>
+      overlay.innerHTML = `<div class="nous-config-dialog${dialogClass}"${dialogStyle} role="dialog" aria-modal="true" aria-labelledby="kb-modal-title">
+        <div class="config-header"><h2 class="config-title" id="kb-modal-title">${title}</h2><button type="button" class="config-close" data-action="kbCloseModal" aria-label="Close">&times;</button></div>
         <div class="nous-config-body modal-scroll">${bodyHtml}</div>
       </div>`;
     }
@@ -93054,11 +93038,8 @@ function burnAreaChart() {
       }
       overlay.style.display = 'flex';
       hiveRememberModalOpen(overlay);
-      overlay.innerHTML = `<div class="nous-config-dialog" style="width:680px">
-        <h2 style="font-size:1rem;margin:var(--sp-0);padding:var(--sp-8) var(--sp-8) var(--sp-6);display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
-          ${title}
-          <button class="hv-btn btn-icon btn-sm" data-action="planCloseModal">✕</button>
-        </h2>
+      overlay.innerHTML = `<div class="nous-config-dialog" style="width:680px" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title">
+        <div class="config-header"><h2 class="config-title" id="plan-modal-title">${title}</h2><button type="button" class="config-close" data-action="planCloseModal" aria-label="Close">&times;</button></div>
         <div class="nous-config-body modal-scroll">${bodyHtml}</div>
       </div>`;
     }
@@ -93487,7 +93468,7 @@ function burnAreaChart() {
         // centered buttons, 480px max width (#1787).
         overlay.className = 'gh-auth-overlay cred-dialog-overlay';
         overlay.innerHTML = `<div class="gh-auth-modal" style="max-width:480px;text-align:left">
-          <h3 style="color:var(--amber);text-align:center">Configure LiteLLM</h3>
+          <h3 class="hive-dialog-title">Configure LiteLLM</h3>
           <p style="margin:0 0 14px;line-height:1.5">No LiteLLM gateway is configured yet. Enter the gateway URL and your API key (editable later under Settings → Model Gateways → Legacy LiteLLM endpoint).</p>
           <div class="config-field">
             <label>Endpoint URL</label>
@@ -93511,9 +93492,9 @@ function burnAreaChart() {
             </div>
           </details>
           <div id="litellm-setup-result" style="display:none;font-size:var(--fs-sm);margin:0 0 10px;white-space:pre-wrap;line-height:1.4"></div>
-          <div style="display:flex;gap:var(--sp-4);justify-content:center">
-            <button class="hv-btn btn-primary hive-dialog-btn primary">Save &amp; Test</button>
+          <div class="hive-dialog-buttons">
             <button class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>
+            <button class="hv-btn btn-primary hive-dialog-btn primary">Save &amp; Test</button>
           </div></div>`;
         document.body.appendChild(overlay);
         overlay.style.display = 'flex';
@@ -94646,8 +94627,8 @@ function burnAreaChart() {
       // fight the shared class-based lock.
       overlay.innerHTML = '<div class="acmm-dialog modal-scroll">' +
         '<div class="row-between mb-5">' +
-        '<h3 style="margin:var(--sp-0);font-size:1rem;font-weight:700;color:var(--text)">' + title + '</h3>' +
-        '<button class="hv-btn btn-icon btn-sm" data-action="acmmCloseDialog">✕</button></div>' +
+        '<h2 class="config-title">' + title + '</h2>' +
+        '<button type="button" class="config-close" data-action="acmmCloseDialog" aria-label="Close">&times;</button></div>' +
         '<div>' + bodyHtml + '</div></div>';
     }
 
@@ -98693,14 +98674,23 @@ function burnAreaChart() {
       add(document.getElementById('nps-survey-card'), dismissNPSSurvey, 30000);
       add(document.getElementById('hiveChatShortcuts'), function() { document.getElementById('hiveChatShortcuts').classList.remove('open'); }, 20001);
       document.querySelectorAll('.hive-dialog-overlay').forEach(function(el) { add(el, function() { if (typeof el.hiveDialogClose === 'function') el.hiveDialogClose(); else el.remove(); }, 20000); });
+      // The sign-in and key dialogs: Escape presses their own Cancel, which
+      // also stops what they are waiting for.
+      document.querySelectorAll('.cred-dialog-overlay').forEach(function(el) { add(el, function() { const b = el.querySelector('[data-action^="cancel"], [id$="-cancel"], .cancel'); if (b) b.click(); else el.remove(); }, 9999); });
       add(document.getElementById('acmm-dialog-overlay'), acmmCloseDialog, 10000);
       add(document.getElementById('feedback-overlay'), closeFeedbackModal, 10000);
+      add(document.getElementById('iphone-widget-overlay'), closeIPhoneWidgetModal, 10000);
+      add(document.getElementById('linux-widgets-overlay'), closeLinuxWidgetsDialog, 10000);
       add(document.getElementById('welcome-overlay'), closeWelcomeDialog, 10000);
       add(document.getElementById('config-overlay'), closeConfigDialog, 10000);
       add(document.getElementById('overview-chart-settings-overlay'), closeOverviewChartSettings, 10000);
       add(document.getElementById('activity-monitor-settings-overlay'), closeStageTrackerSettings, 10000);
       add(document.getElementById('activity-monitor-labels-overlay'), closeStageTrackerLabelDialog, 10000);
       add(document.getElementById('acmm-overlay'), closeACMMDialog, 10000);
+      // The Skin Coach interview: its closer lives in skin-coach.js and hides
+      // the overlay with the `hidden` class and attribute, not display.
+      const skinCoachOverlay = document.getElementById('skin-coach-overlay');
+      add(skinCoachOverlay, function() { if (typeof hiveSkinCoachClose === 'function') hiveSkinCoachClose(); else { skinCoachOverlay.classList.add('hidden'); skinCoachOverlay.hidden = true; } }, 10000);
       const nousOverlay = document.getElementById('nous-config-overlay');
       add(nousOverlay, function() { if (typeof closeNousConfig === 'function') closeNousConfig(); else nousOverlay.style.display = 'none'; }, 1000);
       const kbOverlay = document.getElementById('kb-modal-overlay');
@@ -102721,7 +102711,7 @@ function burnAreaChart() {
           <div class="mb-4">${picker}</div>
           <div style="display:flex;gap:var(--sp-4);margin-top:var(--sp-2)">
             <button class="hv-btn btn-primary" data-action="orStartFlow">Generate QR</button>
-            <button class="hv-btn btn-primary" data-action="closeOpenRouterFund">Cancel</button>
+            <button class="hv-btn btn-secondary" data-action="closeOpenRouterFund">Cancel</button>
           </div>
           <div class="mt-5" id="or-qr-area"></div>
           <div id="or-status" style="margin-top:var(--sp-4);font-size:0.78rem"></div>
@@ -117313,7 +117303,7 @@ function burnAreaChart() {
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       overlay.innerHTML =
         '<div class="gh-auth-modal" style="max-width:560px;text-align:left">' +
-        '<h3 style="margin:var(--sp-0) var(--sp-0) var(--sp-4)">' + (configured ? 'Replace' : 'Set') + ' backup encryption key</h3>' +
+        '<h3 class="hive-dialog-title">' + (configured ? 'Replace' : 'Set') + ' backup encryption key</h3>' +
         '<p style="color:var(--muted);font-size:0.8rem;line-height:1.5;margin:var(--sp-0) var(--sp-0) var(--sp-4)">' +
         'Generate one with <code>openssl rand -hex 32</code> and store it outside this hive. ' +
         'Backups are encrypted with it and the key is not included in the archive, so a lost key means an unrestorable backup.' +
@@ -117326,8 +117316,8 @@ function burnAreaChart() {
         '<input id="backup-key-input" type="password" autocomplete="off" spellcheck="false" placeholder="64 hex characters" ' +
         'style="width:100%;padding:var(--sp-4);border:1px solid var(--border);border-radius:var(--r);background:var(--bg);color:var(--fg);font-family:var(--font-mono)">' +
         '<div id="backup-key-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin:var(--sp-3) var(--sp-0)"></div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:flex-end">' +
-        '<button id="backup-key-cancel" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
+        '<div class="hive-dialog-buttons">' +
+        '<button id="backup-key-cancel" class="hv-btn btn-secondary">Cancel</button>' +
         '<button class="hv-btn btn-primary" id="backup-key-save">Save key</button>' +
         '</div></div>';
       document.body.appendChild(overlay);
@@ -127617,16 +127607,15 @@ function burnAreaChart() {
       overlay.id = 'copilot-auth-overlay';
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       overlay.innerHTML = '<div class="gh-auth-modal" style="max-width:480px;text-align:center">' +
-        '<h3 class="text-success">Login GitHub Copilot</h3>' +
+        '<h3 class="hive-dialog-title">Login GitHub Copilot</h3>' +
         '<p style="color:var(--muted);font-size:0.85rem;margin:var(--sp-5) var(--sp-0)">Enter this one-time code at github.com/login/device:</p>' +
         '<div id="copilot-user-code" style="font-size:var(--fs-3xl);font-weight:700;letter-spacing:4px;color:var(--green);' +
           'background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:14px;margin:var(--sp-5) var(--sp-0);cursor:pointer" ' +
           'title="Click to copy" data-action="copyCopilotCode">' + userCode + '</div>' +
         '<div id="copilot-auth-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin:var(--sp-4) var(--sp-0)">Waiting for authorization…</div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:center;margin-top:var(--sp-4)">' +
-          '<button data-action="ghOpenUrl" data-arg0="' + esc(verificationUri) + '" ' +
-            'style="background:var(--green);color:var(--bg);border:none;padding:var(--sp-3) var(--sp-6);border-radius:var(--r);font-weight:600;cursor:pointer">Open GitHub</button>' +
-          '<button data-action="cancelCopilotLogin" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
+        '<div class="hive-dialog-buttons">' +
+          '<button data-action="cancelCopilotLogin" class="hv-btn btn-secondary">Cancel</button>' +
+          '<button data-action="ghOpenUrl" data-arg0="' + esc(verificationUri) + '" class="hv-btn btn-primary">Open GitHub</button>' +
         '</div>' +
       '</div>';
       document.body.appendChild(overlay);
@@ -127789,7 +127778,7 @@ function burnAreaChart() {
       overlay.id = 'bob-key-overlay';
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       overlay.innerHTML = '<div class="gh-auth-modal" style="max-width:520px;text-align:left">' +
-        '<h3 style="color:#4589ff;text-align:center">bob API key</h3>' +
+        '<h3 class="hive-dialog-title">bob API key</h3>' +
         '<p style="color:var(--muted);font-size:0.85rem;margin:var(--sp-5) var(--sp-0)">' +
           'bob cannot sign in with a browser inside this hive, so it authenticates with an API key. ' +
           'The key applies to every agent using the bob backend. It is stored in a private file ' +
@@ -127807,16 +127796,16 @@ function burnAreaChart() {
           '<div style="color:var(--text);font-weight:600;margin-bottom:var(--sp-3)">How to get a key</div>' +
           '<ol style="margin:var(--sp-0);padding-left:18px;line-height:1.6">' +
             '<li>Sign in at <a href="' + BOB_PORTAL_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">bob.ibm.com</a> and open your subscription instance.</li>' +
+              'style="color:var(--accent)">bob.ibm.com</a> and open your subscription instance.</li>' +
             '<li>Go to <a href="' + BOB_API_KEY_MANAGE_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">API key management</a> and create a key with <strong>Scope: Inference</strong>.</li>' +
+              'style="color:var(--accent)">API key management</a> and create a key with <strong>Scope: Inference</strong>.</li>' +
             '<li>Copy it immediately — IBM shows the value only once.</li>' +
           '</ol>' +
           '<div class="mt-4">' +
             '<a href="' + BOB_API_KEY_DOCS_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">API key docs</a> · ' +
+              'style="color:var(--accent)">API key docs</a> · ' +
             '<a href="' + BOB_SHELL_SETUP_DOCS_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">bob Shell setup</a>' +
+              'style="color:var(--accent)">bob Shell setup</a>' +
           '</div>' +
         '</div>' +
         /* Optional label. Not a secret — it records WHICH key this is
@@ -127834,13 +127823,11 @@ function burnAreaChart() {
           'style="width:100%;box-sizing:border-box;padding:var(--sp-4);border-radius:var(--r);border:1px solid var(--border);' +
           'background:var(--panel);color:var(--fg);font-family:monospace;margin:var(--sp-4) var(--sp-0)">' +
         '<div id="bob-key-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin:var(--sp-2) var(--sp-0)"></div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:flex-end;margin-top:var(--sp-4)">' +
-          '<button id="bob-key-cancel" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
-          '<button id="bob-key-test" style="background:var(--bg);color:var(--fg);border:1px solid var(--border);' +
-            'padding:var(--sp-3) var(--sp-6);border-radius:var(--r);font-weight:600;cursor:pointer" ' +
+        '<div class="hive-dialog-buttons">' +
+          '<button id="bob-key-cancel" class="hv-btn btn-secondary">Cancel</button>' +
+          '<button id="bob-key-test" class="hv-btn btn-secondary" ' +
             'title="Validate against the bob backend without saving: tests the pasted key if the field is non-empty, else the saved key">Test key</button>' +
-          '<button id="bob-key-save" style="background:#0f62fe;color:#fff;border:none;padding:var(--sp-3) var(--sp-6);' +
-            'border-radius:var(--r);font-weight:600;cursor:pointer">Save key</button>' +
+          '<button id="bob-key-save" class="hv-btn btn-primary">Save key</button>' +
         '</div>' +
       '</div>';
       document.body.appendChild(overlay);
@@ -127987,7 +127974,7 @@ function burnAreaChart() {
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       var countdownSec = CLAUDE_AUTH_TAB_DELAY_MS / 1000;
       overlay.innerHTML = '<div class="gh-auth-modal" style="max-width:560px;text-align:left">' +
-        '<h3 style="color:#d97706;text-align:center">Sign in Claude for all agents</h3>' +
+        '<h3 class="hive-dialog-title">Sign in Claude for all agents</h3>' +
         '<p style="color:var(--muted);font-size:0.85rem;text-align:center;margin:var(--sp-2) var(--sp-0)">This is the fleet-wide sign-in: it replaces the one shared Claude login every claude agent uses, then resumes the agents the login detector paused.</p>' +
         '<div id="claude-countdown" style="text-align:center;color:#d97706;font-weight:600;font-size:0.9rem;margin:var(--sp-4) var(--sp-0)">' +
           'Opening Claude login in ' + countdownSec + 's…</div>' +
@@ -127999,9 +127986,9 @@ function burnAreaChart() {
         '<input id="claude-callback-input" type="text" placeholder="Paste the authorization code here" ' +
           'style="width:100%;padding:10px;border:1px solid #d1d5db;border-radius:var(--r);font-size:0.9rem;margin:var(--sp-5) var(--sp-0);box-sizing:border-box">' +
         '<div id="claude-exchange-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin-bottom:var(--sp-4)"></div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:center">' +
+        '<div class="hive-dialog-buttons">' +
+          '<button data-action="cancelClaudeLogin" class="hv-btn btn-secondary">Cancel</button>' +
           '<button class="hv-btn btn-primary" data-action="submitClaudeCode">Submit</button>' +
-          '<button data-action="cancelClaudeLogin" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
         '</div>' +
       '</div>';
       document.body.appendChild(overlay);
@@ -128126,8 +128113,8 @@ function burnAreaChart() {
         `<label class="linux-widgets-choice"><input type="radio" name="linux-widgets-target" value="${id}"${i === 0 ? ' checked' : ''}> ${linuxWidgetsEsc(LINUX_WIDGET_DESKTOPS[id])}</label>`).join(' ');
       overlay.innerHTML = `<div class="config-modal linux-widgets-modal" role="dialog" aria-modal="true" aria-labelledby="linux-widgets-title-h">
         <header class="feedback-header">
-          <div><h2 id="linux-widgets-title-h" class="modal-h">Linux widgets</h2><p class="feedback-intro">Hive widgets for KDE Plasma 6 and GNOME Shell 45+. Each widget you export gets its own read-only key, so creating or revoking one never disconnects any other widget.</p></div>
-          <button data-ux-tier="intermediate" class="config-close" data-action="closeLinuxWidgetsDialog" aria-label="Close Linux widgets dialog">&times;</button>
+          <div><h2 id="linux-widgets-title-h" class="config-title">Linux widgets</h2><p class="feedback-intro">Hive widgets for KDE Plasma 6 and GNOME Shell 45+. Each widget you export gets its own read-only key, so creating or revoking one never disconnects any other widget.</p></div>
+          <button data-ux-tier="beginner" class="config-close" data-action="closeLinuxWidgetsDialog" aria-label="Close Linux widgets dialog">&times;</button>
         </header>
         <div class="feedback-body modal-scroll">
           <fieldset class="linux-widgets-group"><legend>Desktop</legend>${desktops}</fieldset>

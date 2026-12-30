@@ -3470,7 +3470,7 @@
           <div class="mb-4">${picker}</div>
           <div style="display:flex;gap:var(--sp-4);margin-top:var(--sp-2)">
             <button class="hv-btn btn-primary" data-action="orStartFlow">Generate QR</button>
-            <button class="hv-btn btn-primary" data-action="closeOpenRouterFund">Cancel</button>
+            <button class="hv-btn btn-secondary" data-action="closeOpenRouterFund">Cancel</button>
           </div>
           <div class="mt-5" id="or-qr-area"></div>
           <div id="or-status" style="margin-top:var(--sp-4);font-size:0.78rem"></div>
