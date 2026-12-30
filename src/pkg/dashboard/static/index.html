@@ -117812,6 +117812,7 @@ function burnAreaChart() {
             </div>
             <p class="am-trusted-authors-note" id="am-train-pr-live" data-live-state="${esc(String((live && live.state) || ''))}">The next ready pull requests are merged onto the base on a temporary branch, tested once together, and landed exactly as tested.${live && live.text ? ` <strong>Now: ${esc(String(live.text))}.</strong>` : ''}</p>
             <p class="am-trusted-authors-note">Before you turn this on: while a train pull request is open, every other pull request on that base waits behind it. If anything else merges into the base meanwhile, for example a merge bot that acts on labels, the train pull request is thrown away and built and tested again.</p>
+            <p class="am-trusted-authors-note">It is faster only if pull requests per train x 60 / minutes of CI is more than you merge per hour now, and that many are ready most of the time. With a bot that merges about one a minute, such as Prow Tide, trains of 8 need CI under 8 minutes. Otherwise this makes merging slower.</p>
           </div>
           <div class="config-field">
             <label for="am-train-pr-repos">Train pull request repositories ${yamlHint('auto_merge.train_pull_request.repos[]')} ${help('Train pull request repositories', `Comma-separated owner/repo names from project.repos. Empty means every watched repository.`)}</label>

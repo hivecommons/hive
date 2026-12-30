@@ -2990,6 +2990,28 @@ landing would void the proof), exactly as they wait behind a front today.
 | `auto_merge.train_pull_request.member_wait` | `10m` | How long an open train waits for a member whose own checks are running again, before it is rebuilt without that member. |
 | `auto_merge.train_pull_request.partner_wait` | `10m` | How long a ready pull request waits in line for a second one, before it merges alone. The wait stands still while a train is open. |
 
+**When a train is faster.** One train is open per base at a time, so trains land
+at most one batch per combined CI run:
+
+`batch_size` x 60 / minutes of the combined CI run = pull requests per hour
+
+Turn trains on only when that is more than the base merges per hour without them,
+and at least `batch_size` pull requests are ready most of the time. Otherwise
+trains make merging slower, because the pull requests behind an open train wait.
+
+- A merger that lands ready pull requests on labels, such as Prow Tide, lands
+  about one a minute. With the largest batch, 8, the combined CI run would have to
+  finish in under 8 minutes to beat it; with 5, in under 5 minutes. A longer queue
+  does not change that.
+- With a combined run of 22 minutes, batches of 8 land at most 22 an hour, and
+  batches of 5 at most 14.
+- Where every merge needs a CI run of its own first, one after another, a train
+  is faster from two ready pull requests on.
+
+A train has a second use: it tests the pull requests together before they land.
+Where that matters more than speed, turn it on and accept the slower queue
+([#28920](https://github.com/hivecommons/hive/issues/28920)).
+
 **Turning it on.** The nine settings can be changed without editing
 `hive.yaml` ([#26688](https://github.com/hivecommons/hive/issues/26688)): on
 the dashboard under **Settings → Features → Auto-merge → Merge train → Train
