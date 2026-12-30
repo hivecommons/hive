@@ -77,7 +77,7 @@ const FUNCS = [
   'agentDrainPaused', 'drainPauseReason', 'drainPauseUntilText', 'drainPauseLabel', 'drainPauseMarkerHTML',
   'roleCadenceFor', 'roleCadenceTimeText', 'roleCadenceState', 'roleCadenceLabel', 'roleCadenceTip',
   'roleCadenceMarkerHTML', '_sidebarRoleCadences',
-  '_clankerRowStateWord', '_clankerGroupStateText', '_clankerGroupStateHTML', 'roleLastTurnText', 'roleLastTurnHTML',
+  '_clankerRowStateWord', '_clankerGroupStateText', '_clankerGroupStateHTML', 'roleLastTurnText', 'roleLastTurnHTML', 'roleLastTurnItems', 'roleLastTurnItemsHTML', '_clankerTurnFocus',
   'ocUpdateSidebarAgents',
 ];
 

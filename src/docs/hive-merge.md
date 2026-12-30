@@ -61,6 +61,16 @@ attempted:
 Both the agent/UID/`CanMerge` check and this target-binding check must pass
 before the merge is attempted.
 
+**A pull request on hold is refused, on every merge path.** Right before the
+merge call the hive reads the labels from GitHub once more and refuses `hold`,
+`do-not-merge`, any `do-not-merge/*`, this hive's own `hive-pause/<id>` and its
+gate labels, whoever asked and whatever was decided before the label came: the
+sweeps, the merge trains, the serialized lane, this relay, a forge adapter and
+the dashboard's merge buttons (a person who merges there may do so past
+`ready-for-review` and `decision-needed`, which wait for exactly that look).
+A refused request ends; ask again once the label is off
+([#28402](https://github.com/hivecommons/hive/issues/28402)).
+
 **A pull request parked on a person is refused.** The watcher reads the PR's
 live labels and refuses the request while it wears `needs-human`,
 `stage/085-needs-decision` or `stage/045-needs-decision`, whoever authored it

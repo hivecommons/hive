@@ -1,0 +1,1 @@
+- A contributor relay that is reviewing its own open pull requests is now shown as reviewing on the Connected contributor agents card and counted as busy, instead of looking idle for the whole round ([#28138](https://github.com/hivecommons/hive/issues/28138)).

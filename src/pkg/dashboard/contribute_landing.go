@@ -1414,6 +1414,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-log-body .ref.cc-log-err{color:var(--cc-red)}
 .cc-log-body .cc-loadout-model:not(:has(*)){display:inline-block;max-width:100%%;overflow-wrap:anywhere}
 .cc-log-none{color:var(--acmm-level-5)}
+.cc-log-pushed{color:var(--cc-green);font-weight:600}
+.cc-log-refused{color:var(--cc-red)}
 .cc-log-why>summary{cursor:pointer;list-style:none}
 .cc-log-why>summary::-webkit-details-marker{display:none}
 .cc-log-why-more,.cc-log-why-less{color:var(--cc-accent);text-decoration:underline;text-underline-offset:2px}
@@ -6563,10 +6565,12 @@ function clankerCardHTML(c){
   // #command-center: at-a-glance status pill (working / reviewing / idle) and a
   // stable data-clanker key so the travel animation can target this row. "review"
   // is inferred when the in-flight task carries a review-ish signal; otherwise a
-  // task in flight is "working" and no task is "idle".
+  // task in flight is "working" and no task is "idle". A relay in its own review
+  // round (#28138) is "reviewing". Same rule as clankerStatus.
   var busy=c.current_task||(c.in_flight&&c.in_flight.length);
   var st=busy?'working':'idle';
   if(c.current_task&&/review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||'')))st='reviewing';
+  if(!c.current_task&&c.review_round)st='reviewing';
   var statusText=st;
   if(busy&&c.role)statusText=st+' &middot; as '+esc(c.role);
   var statusPill='<span class="clanker-status '+st+'">'+statusText+'</span>';
@@ -6610,14 +6614,17 @@ function workRepairLabel(it){
 }
 function clankerInFlightLines(c){
   var items=c.in_flight||[];
+  // #28138: the relay's own review round. The hub never assigned it, so it is
+  // not an in_flight item and names no pull request.
+  var round=c.review_round?('<div class="clanker-work">reviewing its own pull requests'+(c.review_round_started_at?(', started '+esc(rel(c.review_round_started_at))):'')+'</div>'):'';
   if(!items.length){
     // Older hubs: fall back to the single current_task line.
-    return c.current_task?('<div class="clanker-work">on '+esc(c.current_task.repo)+'#'+esc(c.current_task.number)+'</div>'):'';
+    return round+(c.current_task?('<div class="clanker-work">on '+esc(c.current_task.repo)+'#'+esc(c.current_task.number)+'</div>'):'');
   }
   // #24203: one block per item. The head is the badge, the link and the full
   // title (clamped to two lines). The meta line shows the stage, repair
   // activity and start time. The .cc-dots separators stay with their text.
-  return items.map(function(it){
+  return round+items.map(function(it){
     var rework=it.kind==='rework';
     var badge='<span class="work-kind '+(rework?'rework':'new')+'" title="'+(rework?'Repair of this contributor&rsquo;s own PR (fix-pr task or PR in a repair stage)':'Fresh work: a new issue claim or other non-repair task')+'">'+(rework?'REWORK':'NEW')+'</span>';
     var title=it.title?(' <span class="work-title" title="'+esc(it.title)+'">'+esc(it.title)+'</span>'):'';
@@ -6789,9 +6796,8 @@ onEl('clanker-list','click',function(e){
 function ccUpdateArmy(list){
   var w=0,rv=0,idle=0;
   (list||[]).forEach(function(c){
-    if(c.current_task){ if(/review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||'')))rv++; else w++; }
-    else if(c.in_flight&&c.in_flight.length)w++;
-    else idle++;
+    var st=clankerStatus(c);
+    if(st==='reviewing')rv++;else if(st==='working')w++;else idle++;
   });
   var setTxt=function(id,v){var el=document.getElementById(id);if(el)el.textContent=v;};
   setTxt('cc-army-working',w);setTxt('cc-army-reviewing',rv);setTxt('cc-army-idle',idle);
@@ -6807,9 +6813,11 @@ var clankerFilter={q:'',who:'',status:'',sort:'oldest',allWho:false};
 var clankerLastList=[];
 var CLANKER_WHO_MAX=8;
 function clankerOwnerKey(c){return String(c.github_username||c.contributor_id||'').toLowerCase();}
-// Same rule as ccUpdateArmy and the status pill in clankerCardHTML.
+// Same rule as the status pill in clankerCardHTML. ccUpdateArmy counts with it.
+// review_round is the relay's own review round, which is no hub task (#28138).
 function clankerStatus(c){
   if(c.current_task)return /review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||''))?'reviewing':'working';
+  if(c.review_round)return 'reviewing';
   return c.in_flight&&c.in_flight.length?'working':'idle';
 }
 function clankerHaystack(c){
@@ -8963,10 +8971,10 @@ function ccTaskRefLink(task){
   if(!m)return '<span class="ref">'+esc(task)+'</span>';
   return ccIssueLinkHTML({repo:m[1],number:m[2]},task,'ref');
 }
-// ccFixAttemptRefs renders the task of a "finished fix attempt" entry
-// (hivecommons/hive#25795). The hub builds it as
+// ccFixAttemptRefs renders the task of a "finished fix attempt" or "failed
+// fix attempt" entry (hivecommons/hive#25795). The hub builds it as
 // "fix-pr owner/repo#N[, owner/repo#N...] (task <id>)"
-// (contribute_fixqueue.go recordFixTaskFinished); each owner/repo#N becomes a
+// (fix_task_run_log.go fixAttemptActivity); each owner/repo#N becomes a
 // link to that pull request. A task in any other shape stays plain text.
 function ccFixAttemptRefs(task){
   var m=/^fix-pr ([\w.-]+\/[\w.-]+#\d+(?:, [\w.-]+\/[\w.-]+#\d+)*) (\(task [^()]*\))$/.exec(task||'');
@@ -9155,6 +9163,18 @@ function ccCompletedLook(e){
   return {ic:l[0],verb:l[1],cls:l[2]||'',ok:false};
 }
 window.ccCompletedLook=ccCompletedLook;
+// hivecommons/hive#28095: what came of the push on an ended fix attempt, in
+// the run history's words. "pushed" says nothing about CI or a merge, so it is
+// never a check mark. Null for an entry with no push result (an older hub's);
+// a value this page does not know reads as unknown.
+function ccFixPushLook(e){
+  var v=String((e&&e.fix_push)||'');
+  if(!v)return null;
+  var looks={pushed:['⬆️','pushed','cc-log-pushed'],not_pushed:['➖','not pushed','cc-log-none'],refused:['⛔','push refused','cc-log-refused'],unknown:['❔','push unknown','ref']};
+  var l=looks[v]||looks.unknown;
+  return {ic:e.action==='failed fix attempt'?'❌':l[0],html:' <span class="'+l[2]+'">'+l[1]+'</span>'};
+}
+window.ccFixPushLook=ccFixPushLook;
 // ccLongReason renders a reason too long for one feed line: its first 120
 // characters with "show all", which opens the whole reason. ccOpenReasons
 // keeps it open when the feed is redrawn. ccNarrate calls it only for a reason
@@ -9187,7 +9207,12 @@ function ccNarrate(e){
     case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb)+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?(e.reason.length>140?ccLongReason(e,'ref'):' <span class="ref">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e);} break;
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?(e.reason.length>140?ccLongReason(e,'ref cc-log-err'):' <span class="ref cc-log-err">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e); break;
     // #25795: each PR a fix attempt names links to that pull request.
-    case 'finished fix attempt': body=who+' finished fix attempt'+(e.task?' '+ccFixAttemptRefs(e.task):''); break;
+    // #28095: then whether it pushed, why not, and how long it took.
+    case 'finished fix attempt': case 'failed fix attempt': {
+      var push=ccFixPushLook(e),whyCls=e.action==='failed fix attempt'?'ref cc-log-err':'ref';
+      if(push)ic=push.ic;
+      body=who+' '+e.action+(e.task?' '+ccFixAttemptRefs(e.task):'')+(push?push.html:'')+(e.reason?(e.reason.length>140?ccLongReason(e,whyCls):' <span class="'+whyCls+'">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e);
+    } break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.
     case 'switched model':
@@ -9949,13 +9974,14 @@ const d=new Date(e.timestamp);const t=d.toLocaleTimeString([],{hour:'numeric',mi
 const icons={joined:'🟢',left:'🔴','picked up':'🔧',completed:'✅',failed:'❌'};
 const verbs={joined:'entered the hive',left:'left the hive','picked up':'picked up','completed':'completed','failed':'failed'};
 const look=(e.action==='completed'&&typeof window!=='undefined'&&window.ccCompletedLook)?window.ccCompletedLook(e):null;
-const icon=look?look.ic:(icons[e.action]||'⚡');
+const push=(typeof window!=='undefined'&&window.ccFixPushLook)?window.ccFixPushLook(e):null;
+const icon=look?look.ic:push?push.ic:(icons[e.action]||'⚡');
 const verb=look?(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb):(verbs[e.action]||e.action);
 const taskInfo=e.task?' <span class="feed-cli">'+feedEsc(e.task)+'</span>':'';
 const role=e.role?' as <span class="feed-role">'+feedEsc(e.role)+'</span>':'';
 const cliModel=feedLoadout(e,'feed-cli');
 return '<div class="feed-entry"'+(i===0&&isNew?' style="background:color-mix(in srgb,var(--cc-green) 8%%,transparent)"':'')+'>'+
-'<div class="feed-text">'+icon+' <b class="person-link" role="button" tabindex="0" data-person="'+feedEsc(e.username)+'">'+feedEsc(e.username)+'</b> '+verb+taskInfo+role+cliModel+'</div>'+
+'<div class="feed-text">'+icon+' <b class="person-link" role="button" tabindex="0" data-person="'+feedEsc(e.username)+'">'+feedEsc(e.username)+'</b> '+verb+taskInfo+(push?push.html:'')+role+cliModel+'</div>'+
 '<span class="feed-time">'+t+' '+tz+'</span></div>'
 }).join('');
 if(f.innerHTML!==html){f.innerHTML=html;if(isNew)f.scrollTop=0;}
