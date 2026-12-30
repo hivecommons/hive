@@ -103,7 +103,12 @@ func (h *ContributeWSHub) resumeTaskToken(c *ContributorConnection, lease *taskL
 	if lease == nil || lease.repo == "" {
 		return
 	}
-	tier, repo, forge := lease.tier, lease.repo, lease.forge
+	// #28829: a task whose fix belongs in another managed repository keeps
+	// its credential scoped to THAT repository across the resume, exactly as
+	// at assignment, so a reconnect cannot quietly hand the session a
+	// credential for the issue's repository instead.
+	tier := lease.tier
+	repo, forge := lease.leaseCredentialTarget()
 	tok, err := h.mintTaskToken(forge, tier, repo, c.profile.GitHubUsername)
 	if err != nil {
 		h.logger.Warn("[contribute-ws] resume token refresh: mint failed, refresh will re-arm on next resume/heartbeat",
@@ -115,7 +120,7 @@ func (h *ContributeWSHub) resumeTaskToken(c *ContributorConnection, lease *taskL
 		// No new token available: leave the relay's existing token in place.
 		return
 	}
-	fence := taskCredentialFence{taskID: lease.taskID, generation: lease.gen, repo: lease.repo, forge: lease.forge}
+	fence := taskCredentialFence{taskID: lease.taskID, generation: lease.gen, repo: repo, forge: forge}
 	if err := h.sendTokenRefresh(c, tok, fence); err != nil {
 		h.logger.Info("[contribute-ws] resume token refresh: send failed", "username", c.profile.GitHubUsername, "error", err)
 		return
@@ -157,7 +162,13 @@ func tokenRefreshSnapshot(c *ContributorConnection, now time.Time) (tier string,
 		tier = c.profile.TrustTier
 	}
 	t := c.currentTask
-	return tier, taskCredentialFence{taskID: t.TaskID, generation: c.currentTaskGen, repo: t.Repo, forge: t.Forge}, true
+	// #28829: the fence names the repository the credential is scoped to —
+	// the declared fix repository when the task carries one — so the
+	// heartbeat re-mint targets the same repository the assignment minted
+	// for, and a task that moved targets cannot be refreshed with a token
+	// for the wrong one.
+	repo, forge := t.taskCredentialTarget()
+	return tier, taskCredentialFence{taskID: t.TaskID, generation: c.currentTaskGen, repo: repo, forge: forge}, true
 }
 
 // sendTokenRefreshFailed tells the relay that a mid-task re-mint FAILED, so the
@@ -260,7 +271,13 @@ func (h *ContributeWSHub) sendTokenRefresh(c *ContributorConnection, tok string,
 // caller holds c.mu.
 func credentialFenceMatches(c *ContributorConnection, f taskCredentialFence, tok string) bool {
 	t := c.currentTask
-	if t == nil || t.TaskID != f.taskID || c.currentTaskGen != f.generation || t.Repo != f.repo || t.Forge != f.forge {
+	if t == nil || t.TaskID != f.taskID || c.currentTaskGen != f.generation {
+		return false
+	}
+	// #28829: compare the CREDENTIAL target, not the issue's repository —
+	// a fix-repository task fences on the repository its token is scoped to.
+	repo, forge := t.taskCredentialTarget()
+	if repo != f.repo || forge != f.forge {
 		return false
 	}
 	return !f.pending || (!c.credentialDelivered && c.pendingToken == tok)
@@ -324,7 +341,8 @@ func (h *ContributeWSHub) deliverTaskCredential(c *ContributorConnection, reason
 	}
 	tok := c.pendingToken
 	taskID := c.currentTask.TaskID
-	fence := taskCredentialFence{taskID: taskID, generation: c.currentTaskGen, repo: c.currentTask.Repo, forge: c.currentTask.Forge, pending: true}
+	credRepo, credForge := c.currentTask.taskCredentialTarget()
+	fence := taskCredentialFence{taskID: taskID, generation: c.currentTaskGen, repo: credRepo, forge: credForge, pending: true}
 	username := ""
 	if c.profile != nil {
 		username = c.profile.GitHubUsername

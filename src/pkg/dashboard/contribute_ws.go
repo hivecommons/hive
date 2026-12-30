@@ -923,6 +923,11 @@ type WSMessage struct {
 	Forge    string `json:"forge,omitempty"`
 	Host     string `json:"host,omitempty"`
 	ForgeURL string `json:"forge_url,omitempty"`
+	// FixRepo and FixForge mirror WSTaskAssign on task_assign frames whose
+	// fix belongs in a different managed repository than the issue
+	// (hivecommons/hive#28829). Additive and omitted on ordinary tasks.
+	FixRepo  string `json:"fix_repo,omitempty"`
+	FixForge string `json:"fix_forge,omitempty"`
 	// ForgeLogin is the forge user the task credential acts as, when it is
 	// not the contributor's GitHub login: the integration contributor_login
 	// on a Forgejo task. The relay attributes a PR to the task only when that
@@ -1344,6 +1349,13 @@ type WSTaskAssign struct {
 	Forge      string `json:"forge,omitempty"`
 	Host       string `json:"host,omitempty"`
 	ForgeURL   string `json:"forge_url,omitempty"`
+	// FixRepo and FixForge name the MANAGED repository the task's fix
+	// belongs to when it is not the repository the issue is in
+	// (hivecommons/hive#28829): the credential is scoped to FixRepo, on
+	// FixForge, while Repo/Number keep naming the issue itself. Additive and
+	// omitted on every ordinary task.
+	FixRepo  string `json:"fix_repo,omitempty"`
+	FixForge string `json:"fix_forge,omitempty"`
 	// Labels are the assigned issue's labels as of dispatch. The wrong-base
 	// verdict resolver reads them to refuse re-routing a task onto a frozen
 	// release line it is not exempt for (hivecommons/hive#26399); the
@@ -2092,6 +2104,13 @@ type ContributeWSHub struct {
 	// See contribute_admission_log.go.
 	admissionSkipLogged map[string]string
 	admissionSkipMu     sync.Mutex
+	// fixRepoNoted maps an item key to the last fix-repository withholding
+	// reason a note was posted for, so the one-shot issue note
+	// (contribute_fix_repo.go, #28829) is delivered once per reason rather
+	// than on every selection pass. Its own mutex for the same reason as
+	// admissionSkipMu.
+	fixRepoNoted   map[string]string
+	fixRepoNotedMu sync.Mutex
 	// taskGen is the monotonically increasing source of assignment GENERATION tokens
 	// (kubestellar/hive#2568, the Gate). nextTaskGen() hands out a fresh value for
 	// every assignment and every release, so a generation is never reused across the
@@ -6263,11 +6282,16 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			// "#0"; SourceType is not in the lease and a client-declared value is
 			// not adopted here, exactly as repo and number are not.
 			rebuilt := &WSTaskAssign{
-				TaskID:   lease.taskID,
-				Kind:     msg.Kind,
-				Stage:    lease.stage,
-				Repo:     lease.repo,
-				Forge:    lease.forge,
+				TaskID: lease.taskID,
+				Kind:   msg.Kind,
+				Stage:  lease.stage,
+				Repo:   lease.repo,
+				Forge:  lease.forge,
+				// #28829: a resumed fix-repository task keeps its credential
+				// target, so the refresh cycle re-mints for the repository the
+				// fix belongs to.
+				FixRepo:  lease.fixRepo,
+				FixForge: lease.fixForge,
 				Host:     resumeHost,
 				ForgeURL: resumeForgeURL,
 				// The relay credits a Forgejo PR to the task only when this user

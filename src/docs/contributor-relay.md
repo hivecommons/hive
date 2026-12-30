@@ -1138,6 +1138,12 @@ Before this, the prompt mentioned a branch exactly once ("push your branch to yo
 
 Watching the pane, the base is the thing worth a glance: it is stated in the prompt, and the agent is asked to confirm it on the opened PR before reporting done.
 
+### An issue may route its fix to another managed repository
+
+Some managed repositories have issues turned off, so findings about them are filed in the hive's own repository. An issue-body declaration such as `Fix repository: hivecommons/vexa` (also `fix-repo:`, `**Fix repo:**`) names the managed repository the fix belongs to, in the same line-anchored shape as the `**Target: vN**` base declaration. The worker that takes the issue gets its credential scoped to that repository — still one repository, still at its trust tier — and the prompt's checkout, base-branch and PR instructions name it, while `Repo`/`Number` on `task_assign` keep naming the issue itself and `fix_repo`/`fix_forge` carry the target. The heartbeat refresh and a post-reconnect resume re-mint for the same target, so a flap cannot quietly swap the credential back to the issue's repository.
+
+Text in an issue alone never widens a credential: the declared repository must already be one of the hive's managed repositories (`project.repos`) on a forge the hive can start a task session for. When it is not — or the target sits in a mint-failure cooldown — the issue is withheld from every selection pass rather than handed to a worker that could prepare the fix but never deliver it, and the hive posts one comment on the issue naming the missing access ([#28829](https://github.com/hivecommons/hive/issues/28829): two sessions in a row stopped at the same 403 on such an issue). Adding the repository to the managed set, or dropping the declaration, offers the issue again.
+
 ### The assigning hive's writing guide travels with the task
 
 If the hive that handed you the task sets [`project.writing_guide`](agent-configuration.md#writing-guide-how-issues-and-prs-should-read-projectwriting_guide), the assignment prompt carries it, immediately before the instruction to open the PR ([#8124](https://github.com/hivecommons/hive/issues/8124)). It is the repo owner's instruction for how the PR body should *read* — length, structure, register — and it never overrides what the repository's own `AGENTS.md` and `CONTRIBUTING` require, or what the prompt asks the body to contain.

@@ -392,6 +392,12 @@ const (
 	// no_matching_work message already names the repositories; the count says
 	// how many items they hold.
 	filterRepoPushHold = "repo_push_hold"
+	// filterFixRepoUnavailable: the issue declares a fix repository this hive
+	// cannot start a task session for (not managed, wrong forge, or currently
+	// unmintable — hivecommons/hive#28829). The item is withheld from every
+	// pass and noted on the issue, so no worker is handed a task it cannot
+	// deliver.
+	filterFixRepoUnavailable = "fix_repo_unavailable"
 )
 
 // taskUnavailable builds the explicit negative-ack the ready handler sends in
@@ -672,6 +678,11 @@ func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) (handed *WS
 		result = msg
 		break
 	}
+	// #28829: deliver the one-shot notes for issues withheld over an
+	// unhonourable fix-repository declaration. selectTaskPass has returned,
+	// so selectMu is released and the forge round-trip cannot block
+	// selection.
+	h.deliverFixRepoWithheldNotes(pass)
 	if !fixFirst && (result == nil || (result.Type == "task_unavailable" &&
 		(result.Reason == taskUnavailableNoMatchingWork || result.Reason == taskUnavailableQueueEmpty))) {
 		// No admissible issue at this end of the queue: the queued fix is the
@@ -879,6 +890,11 @@ type selectPassState struct {
 	// on an earlier pass to the refusal, so the next pass skips it as held
 	// and offers the next candidate (#23609).
 	refusedAtCommit map[string]string
+	// fixRepoWithheld collects the issues this pass withheld because their
+	// fix-repository declaration cannot be honoured (#28829). The notes are
+	// delivered after the pass returns, outside selectMu, by
+	// deliverFixRepoWithheldNotes.
+	fixRepoWithheld []fixRepoWithheld
 	// retry is set by a pass that returns nil after a refusal at commit so
 	// the caller scans again.
 	retry bool
@@ -1304,6 +1320,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// stack is the candidate's active-stacking plan (#22903), nil
 		// when it is offered as before.
 		stack *scheduler.StackLayerPlan
+		// fixRepo / fixForge are the managed repository the task's fix
+		// belongs to when it is not the repository the issue is in, and that
+		// repository's forge (#28829). Empty for an ordinary task; resolved
+		// against the hive's managed repositories before the candidate is
+		// admissible, so issue text alone can never widen a credential.
+		fixRepo  string
+		fixForge string
 	}
 	var candidates []candidate
 	capabilityMismatchSeen := false
@@ -1755,6 +1778,38 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			lane, _ := issue["lane"].(string)
 			assignees := stringSliceFromAny(issue["assignees"])
 
+			// #28829: an issue may declare the managed repository its fix
+			// belongs to. Resolve it BEFORE the item can become a candidate:
+			// a declaration this hive cannot honour (unmanaged repository,
+			// wrong forge, or a target currently inside its mint-failure
+			// cooldown) withholds the item from every pass — the worker that
+			// would take it could prepare the fix but never deliver it, and
+			// handing it to a second worker only repeats the dead end. The
+			// pass collects the withholding so the note naming the missing
+			// access is posted on the issue once, outside the selection lock.
+			fixRepo, fixErr := resolveTaskFixRepo(h.fixRepoConfig(), body, repo.Full)
+			if fixErr == nil && fixRepo != "" && h.repoUnmintable(fixRepo, time.Now()) {
+				fixErr = fmt.Errorf("no task credential can currently be minted for repository %q", fixRepo)
+			}
+			if fixErr != nil {
+				filtered[filterFixRepoUnavailable]++
+				declared := fixRepositoryFromBody(body)
+				if h.admissionSkipChanged(ref.Key(), contributorAdmissionDecision{reason: filterFixRepoUnavailable + ": " + fixErr.Error()}) {
+					h.logger.Info("[contribute-ws] skip: issue's fix-repository declaration cannot be honoured",
+						"repo", repo.Full, "number", number,
+						"declared", declared, "reason", fixErr.Error())
+				}
+				pass.fixRepoWithheld = append(pass.fixRepoWithheld, fixRepoWithheld{
+					repo: repo.Full, number: number, key: ref.Key(),
+					declared: declared, reason: fixErr.Error(),
+				})
+				return
+			}
+			fixForge := ""
+			if fixRepo != "" {
+				fixForge = h.fixRepoConfig().ForgeKindForRepo(fixRepo)
+			}
+
 			// A tracker/umbrella issue is coordination-only: its children carry
 			// the work and are queued independently, so handing the parent to one
 			// contributor is never right. The enumerator has flagged these all
@@ -1873,6 +1928,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				openSubIssues: trackerHold.openSubIssues,
 				stackBlocked:  stackBlocked,
 				stackDecision: decision,
+				fixRepo:       fixRepo,
+				fixForge:      fixForge,
 			})
 		})
 	}
@@ -2040,6 +2097,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		if msg.Message == "" && filtered[filterLiveGate] > 0 {
 			msg.Message = liveGateRefusalMessage(liveGateFirst, filtered[filterLiveGate])
+		}
+		if msg.Message == "" && filtered[filterFixRepoUnavailable] > 0 {
+			msg.Message = fixRepoUnavailableMessage(filtered[filterFixRepoUnavailable])
 		}
 		msg.Filtered = filtered
 		return msg
@@ -2252,6 +2312,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
 		msg.Filtered = filtered
 		msg.Message = liveGateRefusalMessage(liveGateFirst, filtered[filterLiveGate])
+		if msg.Message == "" && filtered[filterFixRepoUnavailable] > 0 {
+			msg.Message = fixRepoUnavailableMessage(filtered[filterFixRepoUnavailable])
+		}
 		return msg
 	}
 	chosen := ownFirst[chosenIdx]
@@ -2284,6 +2347,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		Stage:        chosen.stage,
 		Role:         requestedRole,
 		Repo:         chosen.repoFull,
+		FixRepo:      chosen.fixRepo,
+		FixForge:     chosen.fixForge,
 		Number:       chosen.number,
 		Title:        chosen.title,
 		Labels:       chosen.labels,
@@ -2400,6 +2465,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		return h.taskUnavailable(taskUnavailableLeasePersistFailed)
 	}
 	h.setLeaseFinishPR(identityOf(c), taskID, assignment.FinishPR)
+	// #28829: the lease carries the fix-repository target so a resume after
+	// a reconnect or restart re-mints the credential for the repository the
+	// fix belongs to, not the issue's.
+	h.setLeaseFixTarget(identityOf(c), taskID, chosen.fixRepo, chosen.fixForge)
 	if chosen.bundle != nil {
 		h.logger.Info("[contribute-ws] bundle claim: root assigned with its work package",
 			"username", identityOf(c), "task", taskID, "repo", chosen.repoFull,
@@ -2568,7 +2637,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// advertise tokens minted the same way (#2393 item 2). tokenMintedAt below
 	// arms the refresh ticker for the token we hand out here. C4: the token is
 	// scoped to the chosen issue's REPOSITORY, not the whole installation.
-	ghToken, err := h.mintTaskToken(chosen.forge, c.profile.TrustTier, chosen.repoFull, c.profile.GitHubUsername)
+	// #28829: when the fix belongs in a different managed repository, the
+	// credential is scoped to THAT repository — the one the worker must be
+	// able to push to — still a single repository and still at this tier.
+	credentialRepo, credentialForge := chosen.repoFull, chosen.forge
+	if chosen.fixRepo != "" {
+		credentialRepo, credentialForge = chosen.fixRepo, chosen.fixForge
+	}
+	ghToken, err := h.mintTaskToken(credentialForge, c.profile.TrustTier, credentialRepo, c.profile.GitHubUsername)
 	if err != nil {
 		// #7775: the claim was committed before the mint; hand it back in full so
 		// the item is offerable again at once and no slot, lease or cooldown
@@ -2601,10 +2677,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// the App cannot mint for: exclude the repo for the same cooldown so
 		// every ready does not repeat the check against Forgejo.
 		if errors.Is(err, errForgejoCredentialRefused) {
-			h.markRepoUnmintable(chosen.repoFull, time.Now())
+			h.markRepoUnmintable(credentialRepo, time.Now())
 			h.logger.Warn("[contribute-ws] Forgejo contributor credential failed its identity or scope check — "+
 				"excluding the repo from selection; fix its contributor integration",
-				"repo", chosen.repoFull, "cooldown", mintFailureRepoCooldown.String(), "error", err)
+				"repo", credentialRepo, "cooldown", mintFailureRepoCooldown.String(), "error", err)
 			*skippedUnmintable++
 			if *skippedUnmintable <= maxUnmintableRepoRetries {
 				return nil // selectTask scans again without this repo
@@ -2612,10 +2688,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			return h.taskUnavailable(taskUnavailableRepoUnmintable)
 		}
 		if ghpkg.IsRepoScopeMintError(err) {
-			h.markRepoUnmintable(chosen.repoFull, time.Now())
+			h.markRepoUnmintable(credentialRepo, time.Now())
 			h.logger.Warn("[contribute-ws] GitHub App cannot mint a token scoped to this repo — "+
 				"excluding it from selection; check the project repo list for a renamed or removed repository",
-				"repo", chosen.repoFull, "cooldown", mintFailureRepoCooldown.String(), "error", err)
+				"repo", credentialRepo, "cooldown", mintFailureRepoCooldown.String(), "error", err)
 			*skippedUnmintable++
 			if *skippedUnmintable <= maxUnmintableRepoRetries {
 				return nil // selectTask scans again without this repo
@@ -2631,7 +2707,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// candidate, so every candidate in this pass would fail identically; do not
 		// fall through. Preserve the existing Warn log.
 		h.logger.Warn("[contribute-ws] failed to mint scoped token — task unavailable",
-			"tier", c.profile.TrustTier, "repo", chosen.repoFull, "error", err)
+			"tier", c.profile.TrustTier, "repo", credentialRepo, "error", err)
 		return h.taskUnavailable(taskUnavailableTokenMintFailed)
 	}
 
@@ -2642,16 +2718,21 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// the prompt), so previewing the prompt can never leak the token. buildTaskPrompt
 	// itself carries the #2545 workspace-clone instruction (real checkout into
 	// $HIVE_WORKSPACE_DIR rather than a fork-only --clone=false).
-	canPush := chosen.forge != config.ForgeForgejo && h.contributorCanPush(chosen.repoFull, ownUsername)
+	// #28829: push access is resolved against the repository the work
+	// happens in — the fix repository when the task carries one.
+	canPush := credentialForge != config.ForgeForgejo && h.contributorCanPush(credentialRepo, ownUsername)
 	// #8124: the guide is THIS hive's project.writing_guide, resolved here
 	// rather than inside the builder — the builder stays a pure function of task
 	// metadata, and the assigning hub is the only party that should decide how
 	// PRs in its repos read. A relay subscribed to two hives therefore gets each
 	// hive's guide on that hive's tasks. Unset renders nothing.
 	guide := h.writingGuideSection()
-	hints := h.taskPromptRepoHints(chosen.repoFull)
+	hints := h.taskPromptRepoHints(credentialRepo)
 	hints.UnparkDecision = chosen.unparkDecision
 	hints.RemainderAsk = h.partialRemainderAsk(chosen.repoFull, chosen.number, chosen.labels)
+	// #28829: a fix-repository task works in the repository its fix belongs
+	// to; the prompt's checkout, base and PR instructions name it.
+	hints.FixRepo = chosen.fixRepo
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 		chosen.targetBranch, chosen.labels, canPush, guide, hints)
 	var releasedDrafts []int
@@ -2732,13 +2813,15 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		Title:      chosen.title,
 		URL:        chosen.url,
 		Forge:      chosen.forge,
+		FixRepo:    chosen.fixRepo,
+		FixForge:   chosen.fixForge,
 		Host:       chosen.host,
 		ForgeURL:   chosen.forgeURL,
 		ForgeLogin: forgejoContributorLogin(h, chosen.forge, chosen.repoFull, ownUsername),
 		// #23930: a contributor without push access works from a fork whose
 		// base branch the relay brings up to date before the agent starts.
-		BaseBranch: taskBaseBranchForIssue(chosen.title, chosen.body, chosen.targetBranch, chosen.repoFull, upstreamBranch(), chosen.labels),
-		PushToFork: chosen.forge == config.ForgeGitHub && !canPush,
+		BaseBranch: taskBaseBranchForIssue(chosen.title, chosen.body, chosen.targetBranch, credentialRepo, upstreamBranch(), chosen.labels),
+		PushToFork: credentialForge == config.ForgeGitHub && !canPush,
 		// Source-aware identity (kubestellar/hive#4245). Additive: a GitHub
 		// assignment carries exactly the fields it always did, and these tell a
 		// relay working a Linear or Jira item what the item actually IS instead

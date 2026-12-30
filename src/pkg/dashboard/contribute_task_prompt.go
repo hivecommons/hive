@@ -99,6 +99,17 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 	if issueRef == "" {
 		issueRef = repoFull
 	}
+	// #28829: when the fix belongs in a different managed repository than
+	// the issue, every work instruction (checkout, base branch, push, open
+	// the PR) names THAT repository, while the issue reference above keeps
+	// naming the issue's own. The note says why, so the agent does not read
+	// the two repositories as a mistake to correct.
+	workRepo := repoFull
+	fixNote := ""
+	if hints.FixRepo != "" && !strings.EqualFold(hints.FixRepo, repoFull) {
+		workRepo = hints.FixRepo
+		fixNote = fixRepoPromptNote(repoFull, workRepo)
+	}
 	// An external item's URL is the agent's only route to the work item itself.
 	// GitHub-backed work needs no such hint: `owner/repo#42` is directly
 	// actionable, and appending a URL there would change every existing prompt.
@@ -108,13 +119,14 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 			" This work item lives in the %s work source, not in GitHub Issues; read it at %s.",
 			sourceLabel(ref.SourceType), ref.URL)
 	}
-	base, freezeMoved := resolveTaskBaseBranch(title, body, branchOverride, repoFull, upstreamBranch(), labels)
+	sourceHint += fixNote
+	base, freezeMoved := resolveTaskBaseBranch(title, body, branchOverride, workRepo, upstreamBranch(), labels)
 	freezeHint := ""
 	if freezeMoved {
 		freezeHint = v5FreezeSupersedeHint(base)
 	}
 	if hints.Forge == config.ForgeForgejo {
-		return buildForgejoTaskPrompt(ref, title, base, guide, hints.Host, hints.issueHint()) + freezeHint +
+		return buildForgejoTaskPrompt(ref, workRepo, title, base, guide, hints.Host, hints.issueHint()) + freezeHint +
 			" When the PR resolves the issue, include 'Closes " + shortIssueRef(issueRef) + "' in its body; use 'Refs " + shortIssueRef(issueRef) + "' only for partial work." +
 			artifactCommitTrailers(issueRef)
 	}
@@ -135,7 +147,7 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 		readIssue = fmt.Sprintf("read the issue with its comments ('gh issue view %d --repo %s --comments')",
 			ref.Number, repoFull)
 	}
-	return buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceHint,
+	return buildTaskPromptBodyWithHintsAndIssueRead(workRepo, issueRef, title, sourceHint,
 		base, canPush, guide, hints, readIssue, freezeHint) +
 		artifactTrailerPromptInstruction(issueRef)
 }
@@ -490,6 +502,12 @@ type taskPromptRepoHints struct {
 	// RemainderAsk is set on an issue merged pull requests already did part of
 	// (partialRemainderAsk).
 	RemainderAsk string
+	// FixRepo names the MANAGED repository the task's fix belongs to when it
+	// is not the repository the issue is in (hivecommons/hive#28829). The
+	// checkout, base-branch and open-the-PR instructions then name that
+	// repository, while the issue reference keeps naming the issue's own;
+	// the credential is scoped to it. Empty renders an ordinary prompt.
+	FixRepo string
 }
 
 // issueHint is what the assigning hive knows about the issue beyond its text:
@@ -506,12 +524,16 @@ func (h taskPromptRepoHints) issueHint() string {
 
 // Forgejo credentials are delivered asynchronously to a separate private
 // cache; the relay substitutes its actual path when dispatching this prompt.
-func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host, decisionHint string) string {
+// workRepo is the repository the work happens in: the issue's own, or the
+// declared fix repository when the fix belongs elsewhere (#28829) — the
+// clone and PR instructions name it while the issue reference and issue read
+// keep naming the issue's repository.
+func buildForgejoTaskPrompt(ref worksource.Ref, workRepo, title, base, guide, host, decisionHint string) string {
 	branch := "the repository's required target branch (consult AGENTS.md and CONTRIBUTING; use its default branch only if neither specifies one)"
 	if strings.TrimSpace(base) != "" {
 		branch = fmt.Sprintf("%q", base)
 	}
-	repoURL := strings.TrimRight(host, "/") + "/" + ref.Repo
+	repoURL := strings.TrimRight(host, "/") + "/" + workRepo
 	return fmt.Sprintf(
 		"You are a contributor to the %s hive. Work on issue %s: %q.%s "+
 			"This is Forgejo, not GitHub: use the Forgejo API at %s/api/v1 and never use gh for this task. "+
@@ -536,7 +558,7 @@ func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host, decisi
 			"Otherwise, after opening the PR, print 'HIVE_VERDICT: complete — <short reason>' as the final line. "+
 			"Stop all background jobs before the verdict; do not wait for CI or review.",
 		ref.Repo, ref.Key(), title, decisionHint, strings.TrimRight(host, "/"), ref.Repo, ref.Number,
-		repoURL, ref.Repo, branch, ref.Repo, guide)
+		repoURL, workRepo, branch, workRepo, guide)
 }
 
 func buildTaskPromptBodyWithHints(repoFull, issueRef, title, sourceHint, baseBranch string, canPush bool, guide string, hints taskPromptRepoHints) string {

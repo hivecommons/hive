@@ -1,0 +1,482 @@
+package dashboard
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+)
+
+// fixRepoTestConfig manages myorg/repo1 (the issue's repository) and
+// myorg/vexa (a sibling managed repository a fix can belong to).
+func fixRepoTestConfig(s *Server) {
+	s.deps.Config.Project.Repos = []string{"repo1", "vexa"}
+}
+
+// fixRepoIssueStatus installs one actionable issue in myorg/repo1 whose body
+// is body.
+func fixRepoIssueStatus(s *Server, body string) {
+	s.statusMu.Lock()
+	s.status = &StatusPayload{Repos: []FrontendRepo{
+		{
+			Name: "repo1",
+			Full: "myorg/repo1",
+			ActionableIssues: []any{
+				map[string]any{
+					"number": float64(101),
+					"title":  "Finding about another repository",
+					"body":   body,
+					"url":    "https://github.com/myorg/repo1/issues/101",
+					"author": "someone-else",
+				},
+			},
+		},
+	}}
+	s.statusMu.Unlock()
+}
+
+// recordingAppAuth is an AppAuth whose installation-token endpoint records
+// the repository list every mint asked for, so a test can assert which
+// repository a task credential was scoped to.
+func recordingAppAuth(t *testing.T) (*ghpkg.AppAuth, *[]([]string)) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	keyFile := filepath.Join(t.TempDir(), "app-key.pem")
+	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{
+		Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKC1PrivateKey(key),
+	}), 0o600); err != nil {
+		t.Fatalf("write key: %v", err)
+	}
+	var mu sync.Mutex
+	var asked []([]string)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			Repositories []string `json:"repositories"`
+		}
+		_ = json.Unmarshal(body, &req)
+		if r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/access_tokens") {
+			mu.Lock()
+			asked = append(asked, req.Repositories)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprintf(w, `{"token":"tok-%s","expires_at":%q}`, req.Repositories, time.Now().Add(wsTokenTTL).UTC().Format(time.RFC3339))
+	}))
+	t.Cleanup(srv.Close)
+	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError}))
+	auth, err := ghpkg.NewAppAuthWithCache(1, 2, keyFile, filepath.Join(t.TempDir(), "token.cache"), logger, srv.URL)
+	if err != nil {
+		t.Fatalf("NewAppAuthWithCache: %v", err)
+	}
+	return auth, &asked
+}
+
+// noteRecorder is a planIssueCommenter that records the comments it is asked
+// to post.
+type noteRecorder struct {
+	mu       sync.Mutex
+	posted   []string
+	failNext bool
+}
+
+func (r *noteRecorder) CreateIssueComment(_ context.Context, repo string, number int, body string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failNext {
+		r.failNext = false
+		return fmt.Errorf("post failed")
+	}
+	r.posted = append(r.posted, fmt.Sprintf("%s#%d: %s", repo, number, body))
+	return nil
+}
+
+func (r *noteRecorder) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.posted)
+}
+
+func (r *noteRecorder) last() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.posted) == 0 {
+		return ""
+	}
+	return r.posted[len(r.posted)-1]
+}
+
+// TestFixRepositoryFromBody: the declaration is a line-anchored directive,
+// not prose.
+func TestFixRepositoryFromBody(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+	}{
+		{name: "plain", body: "Fix repository: myorg/vexa", want: "myorg/vexa"},
+		{name: "hyphenated key", body: "fix-repo: myorg/vexa", want: "myorg/vexa"},
+		{name: "bold with backticks", body: "**Fix repo:** `myorg/vexa`", want: "myorg/vexa"},
+		{name: "short key", body: "Fix: myorg/vexa", want: "myorg/vexa"},
+		{name: "after a sentence", body: "Issues are off there. Fix repository: myorg/vexa (see the links).", want: "myorg/vexa"},
+		{name: "trailing period", body: "Fix repository: myorg/vexa.", want: "myorg/vexa"},
+		{name: "dotted names", body: "Fix repository: my.name.vexa/my.repo.name", want: "my.name.vexa/my.repo.name"},
+		{name: "list item", body: "- Fix repository: myorg/vexa\n- other", want: "myorg/vexa"},
+		{name: "prose mention is not a directive", body: "The fix repository for this is not decided yet."},
+		{name: "no colon", body: "Fix repository myorg/vexa"},
+		{name: "bare repo is not a slug", body: "Fix repository: vexa"},
+		{name: "empty body", body: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := fixRepositoryFromBody(tc.body); got != tc.want {
+				t.Fatalf("fixRepositoryFromBody(%q) = %q, want %q", tc.body, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestResolveTaskFixRepo: text in an issue alone never widens a credential —
+// only a repository the hive already manages resolves.
+func TestResolveTaskFixRepo(t *testing.T) {
+	cfg := &config.Config{Project: config.ProjectConfig{Org: "myorg", Repos: []string{"repo1", "vexa"}}}
+	for _, tc := range []struct {
+		name, body, issueRepo, wantRepo string
+		wantErr                         bool
+	}{
+		{name: "no declaration", body: "ordinary issue", issueRepo: "myorg/repo1", wantRepo: ""},
+		{name: "managed sibling", body: "Fix repository: myorg/vexa", issueRepo: "myorg/repo1", wantRepo: "myorg/vexa"},
+		{name: "bare name qualified by org", body: "Fix repository: vexa", issueRepo: "myorg/repo1", wantRepo: "myorg/vexa"},
+		{name: "same repository as the issue is ordinary", body: "Fix repository: myorg/repo1", issueRepo: "myorg/repo1", wantRepo: ""},
+		{name: "unmanaged repository refused", body: "Fix repository: other/target", issueRepo: "myorg/repo1", wantErr: true},
+		{name: "malformed slug refused", body: "Fix repository: https://evil.example/x", issueRepo: "myorg/repo1", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, err := resolveTaskFixRepo(cfg, tc.body, tc.issueRepo)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected a refusal for %q, got %q", tc.body, repo)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if repo != tc.wantRepo {
+				t.Fatalf("resolveTaskFixRepo = %q, want %q", repo, tc.wantRepo)
+			}
+		})
+	}
+	// A declaration with no configuration to verify it against is refused,
+	// never honoured on trust.
+	if _, err := resolveTaskFixRepo(nil, "Fix repository: myorg/vexa", "myorg/repo1"); err == nil {
+		t.Fatal("a declaration with no config must be refused")
+	}
+}
+
+// TestResolveTaskFixRepo_ForgeRestriction: a target on a forge the hive
+// cannot start a task session for is refused at resolution, before any
+// worker is handed the item.
+func TestResolveTaskFixRepo_ForgeRestriction(t *testing.T) {
+	cfg := &config.Config{
+		Project: config.ProjectConfig{Org: "myorg", Repos: []string{"repo1", "vexa", "gitlabone"}},
+		RepoPolicies: []config.RepoPolicy{
+			{Repo: "myorg/gitlabone", Forge: "gitlab"},
+		},
+	}
+	if _, err := resolveTaskFixRepo(cfg, "Fix repository: myorg/gitlabone", "myorg/repo1"); err == nil {
+		t.Fatal("a GitLab fix repository must be refused: no task session can be started for it")
+	}
+}
+
+// TestSelectTask_FixRepoDeclarationMintsForTargetRepo is the acceptance test
+// for the delivery path: an issue in repository A whose fix belongs to
+// managed repository B hands the worker a credential scoped to B (and to
+// nothing else), and the prompt sends the work to B.
+func TestSelectTask_FixRepoDeclarationMintsForTargetRepo(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	fixRepoIssueStatus(s, "Issues are disabled on the target. Fix repository: myorg/vexa")
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+
+	msg := hub.selectTask(lockScopeConn(hub, "alice", "c-alice"))
+	if msg == nil || msg.Type != "task_assign" {
+		t.Fatalf("expected task_assign, got %+v", msg)
+	}
+	// The assignment keeps naming the ISSUE; the fix target rides along.
+	if msg.Repo != "myorg/repo1" || msg.Number != 101 {
+		t.Fatalf("expected the issue's own repo/number, got %s#%d", msg.Repo, msg.Number)
+	}
+	if msg.FixRepo != "myorg/vexa" || msg.FixForge != "github" {
+		t.Fatalf("expected fix repo myorg/vexa (github), got %q (%q)", msg.FixRepo, msg.FixForge)
+	}
+	// The credential was minted for the fix repository alone.
+	if len(*asked) != 1 || len((*asked)[0]) != 1 || (*asked)[0][0] != "vexa" {
+		t.Fatalf("expected exactly one mint scoped to [vexa], got %v", *asked)
+	}
+	// The prompt sends the work to the fix repository, not the issue's.
+	if !strings.Contains(msg.Prompt, "its fix belongs in myorg/vexa") {
+		t.Fatalf("prompt does not name the fix repository: %q", msg.Prompt)
+	}
+	if !strings.Contains(msg.Prompt, "gh repo clone myorg/vexa") && !strings.Contains(msg.Prompt, "myorg/vexa") {
+		t.Fatalf("prompt does not instruct work in myorg/vexa: %q", msg.Prompt)
+	}
+	// The connection's task fences the credential on the fix repository, so
+	// the heartbeat refresh re-mints for it too.
+	hub.mu.RLock()
+	var held *ContributorConnection
+	for _, c := range hub.connections {
+		if c.currentTask != nil && c.currentTask.TaskID == msg.TaskID {
+			held = c
+		}
+	}
+	hub.mu.RUnlock()
+	if held == nil {
+		t.Fatalf("no connection holds task %s", msg.TaskID)
+	}
+	held.mu.Lock()
+	repo, forge := held.currentTask.taskCredentialTarget()
+	held.mu.Unlock()
+	if repo != "myorg/vexa" || forge != "github" {
+		t.Fatalf("credential target = %s (%s), want myorg/vexa (github)", repo, forge)
+	}
+	// The lease persists the target, so a resume re-mints for it.
+	lease := hub.lookupLease("c-alice", msg.TaskID, "myorg/repo1", 101, msg.TaskGen, time.Now())
+	if lease == nil {
+		t.Fatalf("no lease for task %s", msg.TaskID)
+	}
+	if lrepo, _ := lease.leaseCredentialTarget(); lrepo != "myorg/vexa" {
+		t.Fatalf("lease credential target = %s, want myorg/vexa", lrepo)
+	}
+}
+
+// TestSelectTask_FixRepoUnmanagedWithholdsIssueAndNotesOnce is the refusal
+// path: a declaration naming a repository the hive does not manage withholds
+// the issue from every pass and posts ONE note naming the missing access —
+// the issue is never handed to a worker that would stop at the same 403.
+func TestSelectTask_FixRepoUnmanagedWithholdsIssueAndNotesOnce(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	fixRepoIssueStatus(s, "Fix repository: myorg/notmanaged")
+	rec := &noteRecorder{}
+	hub.claimCommenter = rec
+
+	msg := hub.selectTask(lockScopeConn(hub, "alice", "c-alice"))
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork {
+		t.Fatalf("expected no_matching_work, got %+v", msg)
+	}
+	if msg.Filtered[filterFixRepoUnavailable] != 1 {
+		t.Fatalf("expected one fix_repo_unavailable filter count, got %v", msg.Filtered)
+	}
+	if !strings.Contains(msg.Message, "cannot start a task session") {
+		t.Fatalf("the refusal should name the missing access, got %q", msg.Message)
+	}
+	if rec.count() != 1 {
+		t.Fatalf("expected exactly one note on the issue, got %d", rec.count())
+	}
+	note := rec.last()
+	if !strings.Contains(note, "myorg/notmanaged") || !strings.Contains(note, "cannot start a task session") {
+		t.Fatalf("the note should name the repository and the missing access, got %q", note)
+	}
+	// A second worker is not handed the issue and the note is not repeated.
+	msg = hub.selectTask(lockScopeConn(hub, "bob", "c-bob"))
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork {
+		t.Fatalf("expected the issue to stay withheld, got %+v", msg)
+	}
+	if rec.count() != 1 {
+		t.Fatalf("the note must be posted once, got %d", rec.count())
+	}
+	// Honouring the declaration later re-offers the issue: add the
+	// repository to the managed set and the filter lifts.
+	s.deps.Config.Project.Repos = []string{"repo1", "vexa", "notmanaged"}
+	fresh := fixRepoIssueStatusReload(s, "Fix repository: myorg/notmanaged")
+	_ = fresh
+	hub.fixRepoNotedMu.Lock()
+	hub.fixRepoNoted = nil
+	hub.fixRepoNotedMu.Unlock()
+	msg = hub.selectTask(lockScopeConn(hub, "carol", "c-carol"))
+	if msg == nil || msg.Type != "task_assign" {
+		t.Fatalf("expected the issue to be offerable once the repository is managed, got %+v", msg)
+	}
+}
+
+// fixRepoIssueStatusReload re-installs the same single-issue status (a fresh
+// issue number, so the completed-task cooldown of an earlier assignment in
+// the same test cannot hold it).
+func fixRepoIssueStatusReload(s *Server, body string) int {
+	s.statusMu.Lock()
+	s.status.Repos[0].ActionableIssues = []any{
+		map[string]any{
+			"number": float64(102),
+			"title":  "Finding about another repository",
+			"body":   body,
+			"url":    "https://github.com/myorg/repo1/issues/102",
+			"author": "someone-else",
+		},
+	}
+	s.statusMu.Unlock()
+	return 102
+}
+
+// TestSelectTask_FixRepoUnmintableTargetWithholdsIssue: when the target IS
+// managed but no credential can be minted for it, the issue is withheld
+// while the exclusion holds — not re-offered to the next worker to fail at
+// the same place.
+func TestSelectTask_FixRepoUnmintableTargetWithholdsIssue(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	fixRepoIssueStatus(s, "Fix repository: myorg/vexa")
+	rec := &noteRecorder{}
+	hub.claimCommenter = rec
+	hub.markRepoUnmintable("myorg/vexa", time.Now())
+
+	msg := hub.selectTask(lockScopeConn(hub, "alice", "c-alice"))
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork {
+		t.Fatalf("expected no_matching_work, got %+v", msg)
+	}
+	if msg.Filtered[filterFixRepoUnavailable] != 1 {
+		t.Fatalf("expected one fix_repo_unavailable filter count, got %v", msg.Filtered)
+	}
+	if rec.count() != 1 || !strings.Contains(rec.last(), "myorg/vexa") {
+		t.Fatalf("expected one note naming the target, got %d notes", rec.count())
+	}
+	// Still withheld for the next worker, note not repeated.
+	msg = hub.selectTask(lockScopeConn(hub, "bob", "c-bob"))
+	if msg == nil || msg.Type != "task_unavailable" {
+		t.Fatalf("expected the issue to stay withheld, got %+v", msg)
+	}
+	if rec.count() != 1 {
+		t.Fatalf("the note must be posted once, got %d", rec.count())
+	}
+}
+
+// TestSelectTask_FixRepoNoteRetriedAfterFailedPost: a failed post does not
+// mark the note delivered — the next pass retries it, so the issue never
+// sits silent.
+func TestSelectTask_FixRepoNoteRetriedAfterFailedPost(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	fixRepoIssueStatus(s, "Fix repository: myorg/notmanaged")
+	rec := &noteRecorder{failNext: true}
+	hub.claimCommenter = rec
+
+	msg := hub.selectTask(lockScopeConn(hub, "alice", "c-alice"))
+	if msg == nil || msg.Type != "task_unavailable" {
+		t.Fatalf("expected the issue withheld, got %+v", msg)
+	}
+	if rec.count() != 0 {
+		t.Fatalf("the failed post must not count as delivered, got %d", rec.count())
+	}
+	msg = hub.selectTask(lockScopeConn(hub, "bob", "c-bob"))
+	if msg == nil || msg.Type != "task_unavailable" {
+		t.Fatalf("expected the issue withheld, got %+v", msg)
+	}
+	if rec.count() != 1 {
+		t.Fatalf("the note must be retried on the next pass, got %d", rec.count())
+	}
+}
+
+// TestTaskCredentialTargetFencesRefresh: the heartbeat refresh fence names
+// the fix repository, so a re-mint targets the repository the assignment
+// minted for and no other.
+func TestTaskCredentialTargetFencesRefresh(t *testing.T) {
+	c := &ContributorConnection{
+		currentTask: &WSTaskAssign{
+			TaskID: "ct-1", Repo: "myorg/repo1", Forge: "github",
+			FixRepo: "myorg/vexa", FixForge: "github",
+		},
+		tokenMintedAt: time.Now().Add(-wsTokenRefreshPeriod - time.Minute),
+	}
+	_, fence, due := tokenRefreshSnapshot(c, time.Now())
+	if !due {
+		t.Fatal("expected the refresh to be due")
+	}
+	if fence.repo != "myorg/vexa" || fence.forge != "github" {
+		t.Fatalf("refresh fence = %s (%s), want myorg/vexa (github)", fence.repo, fence.forge)
+	}
+	// The fence matches the task it was built from…
+	c.credentialDelivered = false
+	c.pendingToken = "tok"
+	if !credentialFenceMatches(c, fence, "tok") {
+		t.Fatal("the fence must match the task it was built from")
+	}
+	// …and a task whose fix target moved on does not match the stale fence.
+	c.currentTask.FixRepo = "myorg/other"
+	if credentialFenceMatches(c, fence, "tok") {
+		t.Fatal("a fence for another credential target must not match")
+	}
+}
+
+// TestResumeTaskTokenMintsForLeaseFixTarget: a resumed fix-repository task
+// re-mints for the repository the fix belongs to, not the issue's.
+func TestResumeTaskTokenMintsForLeaseFixTarget(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+	server, client := wsPair(t)
+	conn := lockScopeConn(hub, "alice", "c-alice")
+	conn.profile.TrustTier = "contributor"
+	conn.ws = server
+	// The resume path re-mints for a task the connection already holds; arm
+	// the matching currentTask exactly as the task_progress resume does.
+	conn.mu.Lock()
+	conn.currentTask = &WSTaskAssign{
+		TaskID: "ct-1", Repo: "myorg/repo1", Forge: "github", Number: 101,
+		FixRepo: "myorg/vexa", FixForge: "github",
+	}
+	conn.mu.Unlock()
+	lease := &taskLease{
+		identity: "c-alice", taskID: "ct-1", tier: "contributor",
+		repo: "myorg/repo1", forge: "github", number: 101,
+		fixRepo: "myorg/vexa", fixForge: "github",
+	}
+	hub.resumeTaskToken(conn, lease)
+	if len(*asked) != 1 || len((*asked)[0]) != 1 || (*asked)[0][0] != "vexa" {
+		t.Fatalf("expected the resume to mint for [vexa], got %v", *asked)
+	}
+	// The refreshed credential reached the relay as a token_refresh frame.
+	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, data, err := client.ReadMessage()
+	if err != nil {
+		t.Fatalf("read after resumed mint: %v", err)
+	}
+	var frame WSMessage
+	if err := json.Unmarshal(data, &frame); err != nil {
+		t.Fatalf("unmarshal token_refresh: %v", err)
+	}
+	if frame.GitHubToken == "" {
+		t.Fatal("the resumed session must receive the refreshed credential")
+	}
+}
+
+// TestFixRepoWithheldComment: the note names the declared repository and the
+// reason, and carries the machine marker.
+func TestFixRepoWithheldComment(t *testing.T) {
+	got := fixRepoWithheldComment(fixRepoWithheld{
+		repo: "myorg/repo1", number: 101, declared: "myorg/vexa", reason: "not managed",
+	})
+	for _, want := range []string{"<!-- hive:fix-repo-withheld -->", "myorg/vexa", "not managed", "No worker is offered this issue"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("comment missing %q: %q", want, got)
+		}
+	}
+}
