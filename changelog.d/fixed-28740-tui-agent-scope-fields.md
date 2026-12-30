@@ -1,0 +1,1 @@
+- The TUI client's `Agent` row now decodes `pauseOwner`, `repos` and `watchedRepos` from `/api/agents`, closing the first drift the wire-mirror parity gate baselined ([#28740](https://github.com/hivecommons/hive/issues/28740)).
