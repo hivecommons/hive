@@ -20,9 +20,10 @@ const (
 	ThemeOther    = "other"
 )
 
-// themeWords is how one kind of work is written about. The sentences state
-// what this kind of work does in general; they claim nothing about an item
-// that its title does not say.
+// themeWords is how one kind of work is written about. The sentences say what
+// this kind of work is for. They never say a project got better, faster or
+// safer: a comparison needs a measurement the page can show, and nothing here
+// measured one (hivecommons/hive#28901).
 type themeWords struct {
 	theme string
 	title string
@@ -37,18 +38,18 @@ type themeWords struct {
 var themes = []themeWords{
 	{ThemeBreaking, "Changes you may need to act on", "change to act on", "changes to act on",
 		"Something in %s works in a new way. People who use it may have to change how they use it.", 4},
-	{ThemeSecurity, "Safety", "safety improvement", "safety improvements",
-		"This makes %s harder to attack or misuse.", 3},
+	{ThemeSecurity, "Safety", "safety change", "safety changes",
+		"This work is about keeping %s safe from attack and misuse.", 3},
 	{ThemeFeature, "New features", "new feature", "new features",
-		"New features let people who use %s do something they could not do before.", 3},
+		"New features are there so people who use %s can do something new.", 3},
 	{ThemeFix, "Problems and fixes", "problem fixed", "problems fixed",
-		"Each fix takes away something that went wrong, so %s can be relied on more.", 2},
-	{ThemeDocs, "Guides and docs", "improvement to the guides", "improvements to the guides",
-		"Clear guides help people start using %s and solve problems on their own.", 1},
-	{ThemeChecks, "Tests and checks", "improvement to the tests", "improvements to the tests",
-		"Better tests catch mistakes in %s before they reach anyone.", 1},
+		"Each fix is for something that went wrong in %s.", 2},
+	{ThemeDocs, "Guides and docs", "change to the guides", "changes to the guides",
+		"Guides help people start using %s and solve problems on their own.", 1},
+	{ThemeChecks, "Tests and checks", "change to the tests", "changes to the tests",
+		"Tests are there to catch mistakes in %s before they reach anyone.", 1},
 	{ThemeUpkeep, "Upkeep", "upkeep change", "upkeep changes",
-		"Upkeep keeps %s easy to change and stops small problems from piling up.", 0.5},
+		"Upkeep is the routine work behind %s: updates, clean-up and small repairs.", 0.5},
 	{ThemeRelease, "New versions", "new version", "new versions",
 		"A new version is how finished work reaches the people who use %s.", 1},
 	{ThemeOther, "Other work", "other change", "other changes",

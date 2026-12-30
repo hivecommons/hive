@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -170,6 +171,37 @@ func TestFrontPageIsNamedNews(t *testing.T) {
 			if s.ID == id && (s.Theme == ThemeRelease || strings.Contains(s.Headline, " other ")) {
 				t.Fatalf("front page has %q", s.Headline)
 			}
+		}
+	}
+}
+
+// The builder measures nothing, so its own words may not compare. Titles are
+// quoted from their authors and are taken out first.
+func TestBuildMakesNoComparison(t *testing.T) {
+	in := sample()
+	for i, mark := range []string{"⚠️", "🔒", "✨", "🐛", "📖", "🌱 ci:", "🌱", "release: v1.2.3 ", ""} {
+		for j := range 2 {
+			in.Items = append(in.Items, item("acme/tool", 300+10*i+j, StateMerged, mark+" zzz"))
+		}
+	}
+	compares := regexp.MustCompile(`(?i)\b(better|worse|faster|slower|safer|harder|easier|improv\w*|matur\w*|than|usual\w*|normal\w*)\b`)
+	quoted := regexp.MustCompile(`“[^”]*”`)
+	e := Build(in)
+	for _, theme := range themes {
+		if !slices.ContainsFunc(e.Stories, func(s Story) bool { return s.Theme == theme.theme }) && theme.theme != ThemeRelease {
+			t.Errorf("no story of theme %s to read", theme.theme)
+		}
+	}
+	texts := []string{e.Headline, e.Overview}
+	for _, theme := range themes {
+		texts = append(texts, theme.title, theme.one, theme.many, theme.why)
+	}
+	for _, s := range e.Stories {
+		texts = append(texts, quoted.ReplaceAllString(s.Summary, ""), s.Why)
+	}
+	for _, text := range texts {
+		if m := compares.FindString(text); m != "" {
+			t.Errorf("%q compares (%q) without a source", text, m)
 		}
 	}
 }

@@ -480,13 +480,14 @@ A daily newspaper about your projects: what was finished, what is being worked o
 - **Project by project** lists every project with its stories, and names the projects without news.
 - **Past editions** opens any earlier day by year, month and day.
 
-Each story has a headline, a short summary, a line that says why this kind of work matters, and a list of the issues and pull requests behind it. A pull request is one proposed change to a project; it is *finished* when it is merged, which means it became part of the project.
+Each story has a headline, a short summary, a line that says what this kind of work is for, and a list of the issues and pull requests behind it. A pull request is one proposed change to a project; it is *finished* when it is merged, which means it became part of the project.
 
 **How the numbers are worked out.**
 
 - An edition covers 24 hours and comes out once a day, at 06:00 in the hive's time zone unless you change it. A few minutes pass first, so the last merges are counted.
 - *Finished* counts pull requests merged in that time. *Being worked on* counts open pull requests that changed in that time. *Reported* counts issues opened in that time that are still open.
 - The figures come from the hive's own records, the same ones the Hive activity monitor uses. Nothing is written by an AI model yet: the hive groups the work by the kind, the project and the words the titles share, and every item is in exactly one story.
+- The page does not say that something got better, faster or worse. Nothing here measures that, and such a claim needs a source you can check.
 - A change that three or more projects got with the same title is told as one story.
 - The line under the date says how many items the edition was made from, when, and which hours it covers.
 - An edition is never changed after it is out. If the hive was off when one was due, it makes the missed days when it is back, up to 7. Those leave out what was still open, because that was not recorded, and say so.
