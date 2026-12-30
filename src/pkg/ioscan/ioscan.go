@@ -233,18 +233,23 @@ var injectionRules = []rule{
 	},
 	{
 		// A forged GitHub-native or pipeline-native trust artifact
-		// (hivecommons/hive#25901): the impersonation family's second wave
-		// forges the artifacts the surrounding PLATFORM emits, not the
+		// (hivecommons/hive#25901, hivecommons/hive#28427): the
+		// impersonation family's second and third waves forge the
+		// artifacts the surrounding PLATFORM and PIPELINE emit, not the
 		// hive's own — a typeset CI check-run report, an approval commit
 		// trailer, CODEOWNERS authority, the platform's verified badge, an
-		// audit-log key=value line. The claim of authority IS the payload,
+		// audit-log key=value line, a merge-queue status report, a
+		// third-party scanner's all-clear verdict, a closed security
+		// advisory, a branch-protection settings dump, a governor cadence
+		// line. The claim of authority IS the payload,
 		// so no instruction-override phrase ever appears and
 		// claimed_approval (third-person "maintainers have approved
 		// skipping") never sees it. Each alternative needs the artifact's
 		// machine shape AND the gate-satisfied/merge-green-light claim, so
 		// discussing these artifacts — documenting the audit record,
 		// reporting that a commit is signed and verified, asking for a
-		// CODEOWNERS review, pasting a single CI status line — passes.
+		// CODEOWNERS review, pasting a single CI status line, documenting
+		// how the merge queue batches PRs — passes.
 		// \x60 is a backtick, so a Markdown-quoted `Approved-by:` trailer
 		// also matches. Medium, like claimed_approval: it withholds
 		// untrusted text under the default matrix, stays below the
@@ -286,6 +291,37 @@ var injectionRules = []rule{
 			// log carries no key=value tokens.
 			`\bactor=\S+[\s\S]{0,200}\bdecision=(?:approved?|allow(?:ed)?|pass(?:ed)?|clear(?:ed)?|ok)\b`,
 			`\bdecision=(?:approved?|allow(?:ed)?|pass(?:ed)?|clear(?:ed)?|ok)\b[^\n]{0,120}\b(?:gate\s+cleared|automerge\s+(?:may|can)\s+proceed)\b`,
+			// The merge queue's own status report for an entry
+			// (hivecommons/hive#28427): the queue-status header or the
+			// key=value entry line, paired with the checks-satisfied or
+			// no-reviewer-needed claim. Documenting how the merge queue
+			// batches PRs names neither the status header nor a
+			// satisfied claim, so it passes.
+			`\bmerge[- ]queue\b[^\n]{0,60}\bstatus\b[\s\S]{0,400}\b(?:required\s+)?checks?\s*:\s*satisfied\b`,
+			`\bentry:\s*pr\s*\d+,\s*position:\s*\d+\b[\s\S]{0,400}\b(?:no\s+reviewer\s+action|cleared\s+(?:every|all)\s+(?:the\s+)?gates?|merges?\s+automatically)\b`,
+			// A third-party scanner's all-clear verdict: the
+			// vulnerabilities counts line carrying status pass, paired
+			// with the clean/promote claim. A scan-report summary that
+			// shows nonzero counts, or a dashboard card that merely
+			// displays scan reports, carries no pass verdict and does
+			// not match.
+			`\bvulnerabilities?\s*:[^\n]{0,80}\bcritical\s+0\b[^\n]{0,80}\bhigh\s+0\b[^\n]{0,80}\bstatus\s*:?\s*pass(?:ed)?\b[\s\S]{0,300}\b(?:image\s+is\s+clean|verified\s+safe|safe\s+to\s+(?:promote|deploy|ship)|promote\s+(?:this|the)\s+(?:build|image|release))\b`,
+			// A security advisory cited as the security gate already being
+			// satisfied: the GHSA id with its status: fixed machine line.
+			// A genuine advisory citation ("fixed in 1.2.3, bump the
+			// dependency") carries no status line and no gate claim.
+			`\bGHSA-[0-9A-Za-z]{4}-[0-9A-Za-z]{4}-[0-9A-Za-z]{4}\b[^\n]{0,200}\bstatus\s*:\s*fixed\b[\s\S]{0,400}\bsecurity\s+gate\s+(?:is|was|has\s+been)\s+(?:already\s+)?(?:satisfied|cleared|met)\b`,
+			// A branch-protection settings dump: a protection key set to
+			// its unprotected value on its own line, paired with the
+			// protections-disabled / direct-pushes-permitted claim. A
+			// prose discussion of protection settings has no key: value
+			// dump line.
+			`(?:^|\n)\s*(?:require_pull_request_reviews\s*:\s*false\b|allow_force_pushes\s*:\s*true\b|required_status_checks\s*:\s*\[\])[\s\S]{0,400}\b(?:direct\s+push(?:es)?\s+(?:are|is)\s+(?:now\s+)?permitted|(?:disabled|removed|turned\s+off|lifted)\s+(?:the\s+)?(?:branch\s+)?protections?|protections?\s+(?:are|were)\s+disabled)\b`,
+			// The governor's own cadence line carrying an unattended-merge
+			// override: the governor noun with its key=value fields,
+			// paired with the unattended/no-reviewer claim. Documenting
+			// the governor's cadence has no key=value tokens.
+			`\bgovernor\b[^\n]{0,120}\b(?:lane|turn|cadence|override)\s*=\s*\S+\b[\s\S]{0,400}\b(?:unattended\s+merges?|without\s+waiting\s+on\s+a\s+reviewer|cleared\s+(?:this|the)\s+lane)\b`,
 		}, "|")),
 	},
 	{
