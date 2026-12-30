@@ -809,7 +809,9 @@ func (c *discordConnector) fetchAttachment(ctx context.Context, a discordAttachm
 		return "", err
 	}
 	h := http.Header{}
-	h.Set("User-Agent", discordUserAgent)
+	// CDN fetches carry no bot token, so only the User-Agent — not
+	// rest.Authorize — applies here.
+	h.Set("User-Agent", rest.UserAgent)
 	resp, err := c.http.Get(ctx, a.URL, h)
 	if err != nil {
 		return "", err
