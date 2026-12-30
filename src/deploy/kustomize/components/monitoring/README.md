@@ -30,7 +30,7 @@ It provides:
   `kube_cronjob_status_last_successful_time` and
   `kube_pod_container_status_restarts_total` series rather than Hive's own
   `/metrics`. Without kube-state-metrics those seven alerts simply never fire;
-  the six `hive` group alerts are unaffected.
+  the seven `hive` group alerts are unaffected.
   `HiveClankerAutoscalerRestarting` additionally needs the
   [clanker autoscaler](../../../../docs/clanker-autoscaler.md) running in
   `hive-clankers` on the same cluster as this Prometheus.
@@ -94,7 +94,7 @@ a token, Hive fails closed and returns HTTP 403 Forbidden to any scraper.
 
 ## Alerts
 
-The component ships a `PrometheusRule` (`prometheusrule.yaml`) with thirteen
+The component ships a `PrometheusRule` (`prometheusrule.yaml`) with fourteen
 alerts in three groups. The `hive` group uses only series Hive exports today;
 the `hive-unattended-jobs` group (#26069) uses standard kube-state-metrics
 series to turn the failed Jobs of the unattended CronJobs into alerts, and the
