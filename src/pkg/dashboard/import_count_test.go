@@ -177,8 +177,13 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// dashboard owns (hivecommons/hive#27370), plus pkg/askpolicy, the one
 	// rule for asking a person: a leaf package (it imports nothing from the
 	// hive) that the tracker's last pass, the stall fallback and the review
-	// loop's cap state their facts to (hivecommons/hive#27691).
-	const maxDashboardInternalImports = 106
+	// loop's cap state their facts to (hivecommons/hive#27691), plus
+	// pkg/appkey and pkg/intent, whose DefaultDataKeyPath and CountersPath
+	// the GitHub config save handler and the Evidence panel read instead of
+	// private copies of the paths, so moving either file cannot leave the
+	// dashboard writing or reading where the writer no longer does
+	// (hivecommons/hive#28450).
+	const maxDashboardInternalImports = 108
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

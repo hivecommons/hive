@@ -329,11 +329,11 @@ func (s *Server) handleInboxEmailChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reason := s.verifyRelayedRequest(r.Header, body, key, time.Now()); reason != "" {
-		s.webhookLogger().Warn("hub-relayed mail piece rejected", "reason", reason, "delivery", r.Header.Get(webhookRelayDeliveryHeader))
+		s.webhookLogger().Warn("hub-relayed mail piece rejected", "reason", reason, "delivery", r.Header.Get(github.WebhookRelayDeliveryHeader))
 		jsonError(w, "relay rejected: "+reason, http.StatusUnauthorized)
 		return
 	}
-	id, i, n, ok := wire.ParseChunkDelivery(r.Header.Get(webhookRelayDeliveryHeader))
+	id, i, n, ok := wire.ParseChunkDelivery(r.Header.Get(github.WebhookRelayDeliveryHeader))
 	if !ok {
 		jsonError(w, "invalid delivery", http.StatusBadRequest)
 		return

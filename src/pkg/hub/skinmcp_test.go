@@ -50,9 +50,9 @@ func skinMCPTestHub(t *testing.T) *HubServer {
 	s.mux.HandleFunc("GET /api/marketplace/skins/{owner}/{slug}/{version}/bundle", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(spoke.SkinSigHeader, "sig")
-		w.Header().Set(skinMCPDigestHeader, "sha256:bb")
-		w.Header().Set(skinMCPChannelHeader, "edge")
-		w.Header().Set(skinMCPTierHeader, "community")
+		w.Header().Set(spoke.SkinDigestHeader, "sha256:bb")
+		w.Header().Set(spoke.SkinChannelHeader, "edge")
+		w.Header().Set(spoke.SkinTierHeader, "community")
 		_, _ = w.Write([]byte(`{"apiVersion":"skins.hivecommons.dev/v1","kind":"Skin","metadata":{"id":"` + r.PathValue("owner") + `/` + r.PathValue("slug") + `","version":"` + r.PathValue("version") + `"}}`))
 	})
 	s.registerSkinMCPRoutes()
