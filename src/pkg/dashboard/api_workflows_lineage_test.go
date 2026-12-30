@@ -176,7 +176,8 @@ func TestWorkflowSaveEditSetsEditedSince(t *testing.T) {
 	}
 	// An editor save of the same name, as the next version.
 	m.Spec.Meta.Version = ""
-	if rec := wfReq(s, http.MethodPost, "/api/workflows", m, true); rec.Code != http.StatusCreated {
+	rec := wfReq(s, http.MethodPost, "/api/workflows", m, true)
+	if rec.Code != http.StatusCreated {
 		t.Fatalf("edit save: %d %s", rec.Code, rec.Body)
 	}
 	var resp struct {
