@@ -64,8 +64,8 @@ test('Cancel is never dressed as the main button', () => {
   }
 });
 
-test('Escape closes the widget, sign-in and key dialogs like every other dialog', () => {
+test('Escape closes the widget, sign-in, key and skin-coach dialogs like every other dialog', () => {
   const dismiss = fs.readFileSync(path.join(src, 'js/config-dialog.js'), 'utf8').split('function hiveDismissTopOverlay()')[1].split('\n    }\n')[0];
-  for (const id of ['iphone-widget-overlay', 'linux-widgets-overlay', 'feedback-overlay']) assert.ok(dismiss.includes("'" + id + "'"), id);
+  for (const id of ['iphone-widget-overlay', 'linux-widgets-overlay', 'feedback-overlay', 'skin-coach-overlay']) assert.ok(dismiss.includes("'" + id + "'"), id);
   assert.ok(dismiss.includes("'.cred-dialog-overlay'"));
 });

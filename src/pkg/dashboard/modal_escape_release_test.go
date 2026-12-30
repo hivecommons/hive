@@ -117,6 +117,7 @@ func TestModalEscapeRegistryCoversKnownDashboardOverlays(t *testing.T) {
 		"feedback-overlay",
 		"iphone-widget-overlay",
 		"linux-widgets-overlay",
+		"skin-coach-overlay",
 		"acmm-dialog-overlay",
 		"oc-drawer-backdrop",
 		".hive-dialog-overlay",

@@ -317,7 +317,10 @@ and sets no font size, colour or close button of its own.
 | Buttons | `.hive-dialog-buttons` | Right-aligned: Cancel first, main action last |
 
 Escape closes every dialog: add the overlay to `hiveDismissTopOverlay`
-(`js/config-dialog.js`). `dialog_style.test.js` checks these rules.
+(`js/config-dialog.js`) — including the Skin Coach, which is registered there
+like every other overlay. `dialog_style.test.js` checks the title and
+close-control rules and the Escape registry; the heading, help-text and body
+sizes and the button order are review-enforced, not test-enforced.
 
 ### Long-content modals: `.modal-scroll` and the mobile sheet
 

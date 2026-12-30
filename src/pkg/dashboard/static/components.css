@@ -822,12 +822,15 @@ a.nav-chip:active,
 }
 .config-close:hover { background: var(--line-strong); color: var(--text); }
 .config-close:focus-visible { outline: var(--sp-1) solid var(--accent); outline-offset: var(--line-width); }
-:is(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .skin-coach-panel) h3:not(.hive-dialog-title) {
+/* Two headings keep a look of their own on purpose: the red 🗑️ Data heading
+ * marks the Experiment Lab's destructive reset section, and the Extensions
+ * sub-section labels read as eyebrow labels, like .section-label. */
+:is(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .skin-coach-panel) h3:not(.hive-dialog-title, .nous-reset-section h3) {
   color: var(--text);
   font-size: var(--fs-md);
   font-weight: 700;
 }
-:is(.config-modal, .nous-config-dialog, .acmm-dialog) h4:not(.section-label) {
+:is(.config-modal, .nous-config-dialog, .acmm-dialog) h4:not(.section-label, .extension-section h4) {
   color: var(--text);
   font-size: var(--fs-base);
   font-weight: 700;
