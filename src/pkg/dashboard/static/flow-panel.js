@@ -40,7 +40,7 @@
     var left = 'Forge requests: ' + num(b.remaining) + ' of ' + num(b.limit) + ' left';
     var at = b.reset_at ? new Date(b.reset_at) : null;
     return at && !isNaN(at) ? left + '. They go on at ' + when(b.reset_at) + '.' : left + '.';
-}
+  }
 
   // Pure: a duration the server sends as nanoseconds, in the panel's words:
   // "45 m", "2 h", "3 d". "" with none or 0.
