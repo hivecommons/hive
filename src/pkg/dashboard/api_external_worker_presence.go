@@ -891,6 +891,10 @@ func (s *Server) unregisteredClankerRoles(now time.Time) []FrontendUnregisteredC
 			covered[agent.Role] = true
 		}
 	}
+	// A role whose scheduled turn is running has its own row while it runs.
+	for _, turn := range s.openScheduledTurns(now) {
+		covered[turn.Role] = true
+	}
 	out := make([]FrontendUnregisteredClankerRole, 0, len(granted))
 	for role, logins := range granted {
 		if covered[role] {
