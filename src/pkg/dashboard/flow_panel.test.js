@@ -32,6 +32,7 @@ test('the top level is four numbers, one sentence and one switch, with no target
   assert.equal(count(/data-flow="say"/g), 1, 'one sentence');
   assert.equal(count(/<p[ >]/g), 1, 'and no other text line');
   assert.equal(count(/class="flow-big"/g), 4, 'four numbers');
+  assert.deepEqual([...top.matchAll(/class="flow-name">([^<]*)</g)].map(m => m[1]), ['Producing', 'Open', 'Working', 'Merging'], 'in the order work goes');
   assert.equal(count(/<fieldset/g), 1, 'one switch');
   assert.ok(count(/<button/g) <= 1, 'at most one action');
   assert.equal(count(/<(form|select|textarea)|type="(number|text|checkbox)"/g), 0, 'no setting');

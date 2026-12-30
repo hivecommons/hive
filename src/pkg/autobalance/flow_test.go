@@ -63,8 +63,8 @@ func TestAdviseFlowRules(t *testing.T) {
 		"inside the cool-down":     {func(r *FlowReadings, _ *FlowTargets) { r.LastChange = flowNow.Add(-59 * time.Minute); r.InWork = 200 }, FlowHold, nil, "last hour"},
 		"after the cool-down":      {func(r *FlowReadings, _ *FlowTargets) { r.LastChange = flowNow.Add(-FlowCooldown); r.InWork = 200 }, FlowSlower, slower, "200 items are in work"},
 
-		"at the in-work ceiling":      {func(r *FlowReadings, _ *FlowTargets) { r.InWork = 110 }, FlowSteady, nil, ""},
-		"over the in-work ceiling":    {func(r *FlowReadings, _ *FlowTargets) { r.InWork = 111 }, FlowSlower, slower, "at most 110"},
+		"at the in-work ceiling":   {func(r *FlowReadings, _ *FlowTargets) { r.InWork = 110 }, FlowSteady, nil, ""},
+		"over the in-work ceiling": {func(r *FlowReadings, _ *FlowTargets) { r.InWork = 111 }, FlowSlower, slower, "at most 110"},
 		"over, never sampled":      {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.InWorkHourAgo = 111, nil }, FlowSlower, slower, ""},
 		"over, but coming down":    {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.InWorkHourAgo = 130, intPtr(140) }, FlowSteady, nil, "coming down"},
 		"over, people filed it":    {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.ByProducers, r.ByPeople = 130, 5, 40 }, FlowSteady, nil, "People opened 40"},
@@ -83,7 +83,7 @@ func TestAdviseFlowRules(t *testing.T) {
 		"dry, but at the floor":         {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.InWork, r.InWorkHourAgo = 49, nil }, FlowSteady, nil, "Under target"},
 		"dry, but ready work left":      {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.Stages.Ready = 6 }, FlowSteady, nil, "Under target"},
 		"dry, but review is full":       {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.Stages.Review = 14 }, FlowSteady, nil, "Under target"},
-		"dry, but the work climbs":     {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.InWorkHourAgo = intPtr(20) }, FlowSteady, nil, "Under target"},
+		"dry, but the work climbs":      {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.InWorkHourAgo = intPtr(20) }, FlowSteady, nil, "Under target"},
 		"dry, but people have a queue":  {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.Stages.Person = 10 }, FlowSteady, nil, "Under target"},
 		"dry, but merging at the range": {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.MergedLastHour = 20 }, FlowSteady, nil, "Within"},
 		"dry, just below the range":     {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.MergedLastHour = 19 }, FlowFaster, faster, ""},
@@ -92,7 +92,7 @@ func TestAdviseFlowRules(t *testing.T) {
 			r.Stages.Review, *t = 25, FlowTargets{MergesMax: 60, InWorkMax: 110}
 		}, FlowFaster, faster, ""},
 		"dry, only an in-work target": {func(r *FlowReadings, t *FlowTargets) { flowStarved(r); *t = FlowTargets{InWorkMax: 110} }, FlowFaster, faster, ""},
-		"dry, no one mode":         {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.Cadences, r.NoSingleMode = nil, true }, FlowSteady, nil, "no single governor mode"},
+		"dry, no one mode":            {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.Cadences, r.NoSingleMode = nil, true }, FlowSteady, nil, "no single governor mode"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, targets := flowBase()
