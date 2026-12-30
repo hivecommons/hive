@@ -18,15 +18,17 @@ import (
 // fakeCompanionQuorum adds the companion routes to fakeQuorum.
 type fakeCompanionQuorum struct {
 	*fakeQuorum
-	cmu          sync.Mutex
-	chunks       []string
-	audioErr     error
-	segments     []string
-	segmentErr   error
-	lines        []CompanionLine
-	tone         bool
-	speech       *CompanionSpeech
-	cancelSpeech *int64
+	cmu           sync.Mutex
+	chunks        []string
+	audioErr      error
+	segments      []string
+	segmentErr    error
+	speechReports []string
+	speechErr     error
+	lines         []CompanionLine
+	tone          bool
+	speech        *CompanionSpeech
+	cancelSpeech  *int64
 }
 
 func (f *fakeCompanionQuorum) CompanionAudio(_ context.Context, nativeID, channel string, seq int, pcm []byte) (CompanionChunk, error) {
@@ -51,6 +53,16 @@ func (f *fakeCompanionQuorum) CompanionSegment(_ context.Context, nativeID, chan
 	}
 	f.segments = append(f.segments, fmt.Sprintf("%s/%s/%d/%d-%d/%s/%s", nativeID, channel, seq, seg.StartMS, seg.EndMS, end, seg.Text))
 	return CompanionChunk{Seq: seq}, nil
+}
+
+func (f *fakeCompanionQuorum) CompanionSpeech(_ context.Context, nativeID string, clipID int64, status, reason string) (CompanionSpeechReport, error) {
+	f.cmu.Lock()
+	defer f.cmu.Unlock()
+	if f.speechErr != nil {
+		return CompanionSpeechReport{}, f.speechErr
+	}
+	f.speechReports = append(f.speechReports, fmt.Sprintf("%s/%d/%s/%s", nativeID, clipID, status, reason))
+	return CompanionSpeechReport{ID: clipID, Accepted: true}, nil
 }
 
 func (f *fakeCompanionQuorum) CompanionOutbox(_ context.Context, _ string, after int64) (CompanionPage, error) {
@@ -512,6 +524,92 @@ func TestCompanionRepliesRelaySpeechAndCancelSpeech(t *testing.T) {
 	}
 }
 
+// TestCompanionSpeechReportRelay covers the spoken-clip report
+// (hivecommons/hive#28571): the companion's outcome of the clip the replies
+// poll handed it reaches Quorum's native meeting with the clip id, status
+// and reason, with the same ownership and validation the other companion
+// relays apply.
+func TestCompanionSpeechReportRelay(t *testing.T) {
+	q := newCompanionFake()
+	m := newTestManager(t, q, time.Minute)
+	ctx := context.Background()
+	mt, err := m.StartCompanion(ctx, validStart())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := m.CompanionSpeech(ctx, mt.ID, "ana", false, 7, CompanionSpeechPlayed, "")
+	if err != nil || rep != (CompanionSpeechReport{ID: 7, Accepted: true}) {
+		t.Fatalf("played = %+v, %v", rep, err)
+	}
+	rep, err = m.CompanionSpeech(ctx, mt.ID, "ana", false, 8, CompanionSpeechFailed, "barge_in")
+	if err != nil || rep != (CompanionSpeechReport{ID: 8, Accepted: true}) {
+		t.Fatalf("failed = %+v, %v", rep, err)
+	}
+	// A reason longer than Quorum keeps is truncated to what it would keep.
+	long := strings.Repeat("x", CompanionSpeechReasonMaxChars+50)
+	if _, err := m.CompanionSpeech(ctx, mt.ID, "ana", false, 9, CompanionSpeechFailed, long); err != nil {
+		t.Fatal(err)
+	}
+	q.cmu.Lock()
+	reports := append([]string(nil), q.speechReports...)
+	q.cmu.Unlock()
+	want := []string{"qc1/7/played/", "qc1/8/failed/barge_in", "qc1/9/failed/" + strings.Repeat("x", CompanionSpeechReasonMaxChars)}
+	if len(reports) != len(want) {
+		t.Fatalf("reports = %v", reports)
+	}
+	for i := range want {
+		if reports[i] != want[i] {
+			t.Fatalf("report %d = %q, want %q", i, reports[i], want[i])
+		}
+	}
+	if _, err := m.CompanionSpeech(ctx, mt.ID, "bob", false, 7, CompanionSpeechPlayed, ""); !errors.Is(err, ErrCompanionNotYours) {
+		t.Fatalf("other user = %v", err)
+	}
+	if _, err := m.CompanionSpeech(ctx, mt.ID, "owner", true, 7, CompanionSpeechPlayed, ""); err != nil {
+		t.Fatalf("owner = %v", err)
+	}
+	for name, call := range map[string]func() error{
+		"negative id": func() error {
+			_, err := m.CompanionSpeech(ctx, mt.ID, "ana", false, -1, CompanionSpeechPlayed, "")
+			return err
+		},
+		"bad status": func() error {
+			_, err := m.CompanionSpeech(ctx, mt.ID, "ana", false, 7, "maybe", "")
+			return err
+		},
+		"reason with played": func() error {
+			_, err := m.CompanionSpeech(ctx, mt.ID, "ana", false, 7, CompanionSpeechPlayed, "why")
+			return err
+		},
+	} {
+		if err := call(); !errors.Is(err, ErrInvalidRequest) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	q.cmu.Lock()
+	n := len(q.speechReports)
+	q.cmu.Unlock()
+	// The three reports above plus the owner's; the refusals never arrived.
+	if n != len(want)+1 {
+		t.Fatalf("refused reports reached Quorum: %v", q.speechReports)
+	}
+	q.speechErr = ErrNotLive
+	if _, err := m.CompanionSpeech(ctx, mt.ID, "ana", false, 7, CompanionSpeechPlayed, ""); !errors.Is(err, ErrNotLive) {
+		t.Fatalf("quorum not live = %v", err)
+	}
+	q.speechErr = nil
+	if _, err := m.CompanionSpeech(ctx, "mtg-missing", "ana", false, 7, CompanionSpeechPlayed, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing = %v", err)
+	}
+	ended, err := m.EndCompanion(ctx, mt.ID, "ana", false)
+	if err != nil || ended.State != StateEnded {
+		t.Fatalf("end = %+v, %v", ended, err)
+	}
+	if _, err := m.CompanionSpeech(ctx, mt.ID, "ana", false, 7, CompanionSpeechPlayed, ""); !errors.Is(err, ErrNotLive) {
+		t.Fatalf("report after end = %v", err)
+	}
+}
+
 func TestCompanionRoutesRefuseOtherMeetings(t *testing.T) {
 	q := newCompanionFake()
 	q.joinRes = JoinResult{MeetingID: "q-meet", Platform: PlatformGoogleMeet, State: StateJoining}
@@ -560,6 +658,10 @@ func TestClientCompanionRoutes(t *testing.T) {
 				_, _ = io.WriteString(w, `{"lines":[{"seq":3,"text":"hi","at":"2026-11-16T12:00:00Z"}],"next_seq":3,"tone":true,"speech":{"id":4,"text":"Hi.","audio":"UklGRg==","duration_ms":900},"cancel_speech":3}`)
 				return
 			}
+			if r.URL.Path == "/companion/speech" {
+				_, _ = io.WriteString(w, `{"id":7,"accepted":false}`)
+				return
+			}
 			_, _ = io.WriteString(w, `{"seq":2,"duplicate":true}`)
 		}
 	}))
@@ -599,6 +701,33 @@ func TestClientCompanionRoutes(t *testing.T) {
 	}
 	if _, err := c.CompanionSegment(ctx, "garbled", CompanionChannelCall, 0, seg); err == nil {
 		t.Fatal("garbled segment reply should fail")
+	}
+
+	// The speech-report route (hivecommons/hive#28571): the clip id, status
+	// and reason travel as query parameters, and Quorum's answers map the
+	// same way the segments route maps them.
+	srep, err := c.CompanionSpeech(ctx, "m1", 7, CompanionSpeechFailed, "barge_in")
+	if err != nil || srep.ID != 7 || srep.Accepted {
+		t.Fatalf("speech = %+v, %v", srep, err)
+	}
+	if gotAuth != "Bearer tok" || gotMethod != http.MethodPost || gotQuery != "id=7&meeting_id=m1&reason=barge_in&status=failed" {
+		t.Fatalf("speech request: auth=%q method=%q query=%q", gotAuth, gotMethod, gotQuery)
+	}
+	// A played report carries no reason; accepted false is a normal answer.
+	if srep, err := c.CompanionSpeech(ctx, "m1", 7, CompanionSpeechPlayed, ""); err != nil || srep.Accepted {
+		t.Fatalf("played = %+v, %v", srep, err)
+	}
+	if gotQuery != "id=7&meeting_id=m1&status=played" {
+		t.Fatalf("played request query = %q", gotQuery)
+	}
+	if _, err := c.CompanionSpeech(ctx, "ended", 7, CompanionSpeechPlayed, ""); !errors.Is(err, ErrNotLive) {
+		t.Fatalf("speech not live = %v", err)
+	}
+	if _, err := c.CompanionSpeech(ctx, "missing", 7, CompanionSpeechPlayed, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("speech missing = %v", err)
+	}
+	if _, err := c.CompanionSpeech(ctx, "garbled", 7, CompanionSpeechPlayed, ""); err == nil {
+		t.Fatal("garbled speech reply should fail")
 	}
 	page, err := c.CompanionOutbox(ctx, "m1", -5)
 	if err != nil || page.NextSeq != 3 || len(page.Lines) != 1 || page.Lines[0].Text != "hi" || !page.Tone || gotQuery != "after=0&meeting_id=m1" {

@@ -1734,6 +1734,14 @@ Since [#26319](https://github.com/hivecommons/hive/issues/26319) every role name
 
 The hive may override the request with an owner-assigned role. Owner-assigned delegated roles keep the requirements in [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md); a role the relay asks for itself always needs the ClanKeR grant.
 
+### What a Copilot relay needs to act as reviewer
+
+A reviewer relay reviews each pull request it is handed in a sandbox that gets **no GitHub credential**: `GH_TOKEN` and `GITHUB_TOKEN` are removed from the review agent's environment on purpose, because the pull request's author controls the text the agent reads ([#28572](https://github.com/hivecommons/hive/issues/28572)). A `copilot` backend signs in to its model with a GitHub login, so a relay whose only sign-in is the `GH_TOKEN` the launcher passes in cannot run a single review: every one exits with code 1. Such a relay reports the failure once with a reason that names the fix, declines every further review, and the hub stops handing it reviews and tells it why, until the sign-in is fixed:
+
+> review backend cannot sign in: the review sandbox gets no GitHub token (GH_TOKEN and GITHUB_TOKEN are removed from it on purpose, because the PR author controls the text it reads). Give the relay a sign-in its review sandbox can read - run the CLI's login command once as the relay user so a saved sign-in exists, or set `COPILOT_GITHUB_TOKEN` for the relay to a fine-grained GitHub token with only the Copilot Requests permission - then restart the relay.
+
+`COPILOT_GITHUB_TOKEN` is the one GitHub variable the review sandbox keeps (the reviewer farm's review turns keep it too, for the same reason): it authenticates the model, not GitHub writes, and it should be a fine-grained token limited to the Copilot Requests permission. A saved sign-in under the relay user's home works the same way. While a review runs, the relay keeps its websocket and answers `hivectl relay pause`, `drain` and `hand-back` — the review checkout is prepared without blocking the relay — and the dashboard shows the relay as **reviewing**, with the pull request it is on, in the Connected contributor agents card and the work list.
+
 ## Admin: configuring the queue (Governor Config → Hub)
 
 Everything an admin controls lives on one tab: **Governor Config → Hub**, below the hub registration settings. A queue-count badge shows how many issues currently qualify. These settings persist on the hub configuration (`PUT /api/config/governor/hub`).
