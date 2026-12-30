@@ -1,6 +1,8 @@
 package commands
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,8 +34,23 @@ func TestHivesSetAIToolChangesBackendAndKeepsTheRest(t *testing.T) {
 	if !strings.Contains(h.out.String(), `"backend"`) {
 		t.Fatalf("no json backend: %s", h.out.String())
 	}
-	if env := h.env(t); !strings.Contains(env, "claude-opus-4-6") {
-		t.Fatalf("contributor.env did not follow:\n%s", env)
+	// contributor.env follows through the instance projection: the shared
+	// contributor.env carries the managed hive lists and the setup-owned
+	// AGENT_* keys, never a profile's own tool, and the hive's own relay
+	// launches from instances/<name>/contributor.env, which ProjectProfile
+	// regenerates from the profile — so the next start uses the new tool.
+	if err := h.run(t, "", "hives", "instance", "acme"); err != nil {
+		t.Fatalf("hives instance: %v", err)
+	}
+	projected, err := os.ReadFile(filepath.Join(h.dir, "instances", "acme", "contributor.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(projected), "AGENT_BACKEND=claude") || !strings.Contains(string(projected), "AGENT_MODEL=claude-opus-4-6") {
+		t.Fatalf("instance contributor.env did not follow:\n%s", projected)
+	}
+	if strings.Contains(string(projected), "AGENT_REASONING_EFFORT") {
+		t.Fatalf("the old backend's effort followed the change:\n%s", projected)
 	}
 }
 
