@@ -1401,8 +1401,8 @@ hold" is offered only when `level_gate` is the hold's only source, and an
 by precedence rules 1 to 8 and is otherwise Not yours; a hold Hive's own record
 does not attribute to a Hive source counts as `person`.
 
-**Adjudicator wait rule.** A hive-authored `needs-human` PR on a hive whose
-hive-wide level is L5 or L6 is your turn immediately, with `reviewer_unavailable`,
+**Adjudicator wait rule.** A hive-authored `needs-human` PR in a repository
+whose level in force is L5 or L6 is your turn immediately, with `reviewer_unavailable`,
 when no agent that runs the reviewer lane serves the repository or every such
 agent is paused or unscheduled in the current mode (the advisory `reviewer`
 agent does not count). It is also your turn immediately, with
