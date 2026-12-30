@@ -6565,10 +6565,12 @@ function clankerCardHTML(c){
   // #command-center: at-a-glance status pill (working / reviewing / idle) and a
   // stable data-clanker key so the travel animation can target this row. "review"
   // is inferred when the in-flight task carries a review-ish signal; otherwise a
-  // task in flight is "working" and no task is "idle".
+  // task in flight is "working" and no task is "idle". A relay in its own review
+  // round (#28138) is "reviewing". Same rule as clankerStatus.
   var busy=c.current_task||(c.in_flight&&c.in_flight.length);
   var st=busy?'working':'idle';
   if(c.current_task&&/review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||'')))st='reviewing';
+  if(!c.current_task&&c.review_round)st='reviewing';
   var statusText=st;
   if(busy&&c.role)statusText=st+' &middot; as '+esc(c.role);
   var statusPill='<span class="clanker-status '+st+'">'+statusText+'</span>';
@@ -6612,14 +6614,17 @@ function workRepairLabel(it){
 }
 function clankerInFlightLines(c){
   var items=c.in_flight||[];
+  // #28138: the relay's own review round. The hub never assigned it, so it is
+  // not an in_flight item and names no pull request.
+  var round=c.review_round?('<div class="clanker-work">reviewing its own pull requests'+(c.review_round_started_at?(', started '+esc(rel(c.review_round_started_at))):'')+'</div>'):'';
   if(!items.length){
     // Older hubs: fall back to the single current_task line.
-    return c.current_task?('<div class="clanker-work">on '+esc(c.current_task.repo)+'#'+esc(c.current_task.number)+'</div>'):'';
+    return round+(c.current_task?('<div class="clanker-work">on '+esc(c.current_task.repo)+'#'+esc(c.current_task.number)+'</div>'):'');
   }
   // #24203: one block per item. The head is the badge, the link and the full
   // title (clamped to two lines). The meta line shows the stage, repair
   // activity and start time. The .cc-dots separators stay with their text.
-  return items.map(function(it){
+  return round+items.map(function(it){
     var rework=it.kind==='rework';
     var badge='<span class="work-kind '+(rework?'rework':'new')+'" title="'+(rework?'Repair of this contributor&rsquo;s own PR (fix-pr task or PR in a repair stage)':'Fresh work: a new issue claim or other non-repair task')+'">'+(rework?'REWORK':'NEW')+'</span>';
     var title=it.title?(' <span class="work-title" title="'+esc(it.title)+'">'+esc(it.title)+'</span>'):'';
@@ -6791,9 +6796,8 @@ onEl('clanker-list','click',function(e){
 function ccUpdateArmy(list){
   var w=0,rv=0,idle=0;
   (list||[]).forEach(function(c){
-    if(c.current_task){ if(/review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||'')))rv++; else w++; }
-    else if(c.in_flight&&c.in_flight.length)w++;
-    else idle++;
+    var st=clankerStatus(c);
+    if(st==='reviewing')rv++;else if(st==='working')w++;else idle++;
   });
   var setTxt=function(id,v){var el=document.getElementById(id);if(el)el.textContent=v;};
   setTxt('cc-army-working',w);setTxt('cc-army-reviewing',rv);setTxt('cc-army-idle',idle);
@@ -6809,9 +6813,11 @@ var clankerFilter={q:'',who:'',status:'',sort:'oldest',allWho:false};
 var clankerLastList=[];
 var CLANKER_WHO_MAX=8;
 function clankerOwnerKey(c){return String(c.github_username||c.contributor_id||'').toLowerCase();}
-// Same rule as ccUpdateArmy and the status pill in clankerCardHTML.
+// Same rule as the status pill in clankerCardHTML. ccUpdateArmy counts with it.
+// review_round is the relay's own review round, which is no hub task (#28138).
 function clankerStatus(c){
   if(c.current_task)return /review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||''))?'reviewing':'working';
+  if(c.review_round)return 'reviewing';
   return c.in_flight&&c.in_flight.length?'working':'idle';
 }
 function clankerHaystack(c){
