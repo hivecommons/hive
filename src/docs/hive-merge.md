@@ -3386,7 +3386,10 @@ comment naming the author and tier, and logs `contributor-lane approved held
 runs` with the run ids (`approve_held_runs_for_registry_trusted`, default
 `true`). Claim-marker, auto-promotion and association admissions are never
 approved for, nor is a PR carrying the sentinel or an `exclude_labels` label,
-nor one touching `.github/workflows/**`. The App needs **Actions: Read and
+nor one touching a fenced file — `.github/workflows/**` /
+`.github/actions/**`, the workflow boundary guard's rule files, or the
+pinned workflow golden files, the same list as the workflow fence
+(#28724). The App needs **Actions: Read and
 write** for the call; without it the approve fails, the PR is marked
 `hive:unauthorized` once per head, and it waits for a person as before. The
 pass and the refusal are kept for the life of the hive process (not per

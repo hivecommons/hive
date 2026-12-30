@@ -2,10 +2,12 @@ package automerge
 
 // Owner approval releases the workflow-path fence (hivecommons/hive#14664).
 //
-// The contributor lane's diff fence refuses any PR that edits
-// `.github/workflows/**` or `.github/actions/**` (contributorLaneDiffReason),
-// or with workflow_fence_scope: human_merge_paths only one whose edited
-// workflow / action file is also a human-merge path
+// The contributor lane's diff fence refuses any PR that edits a fenced file
+// (contributorLaneWorkflowPaths: `.github/workflows/**`,
+// `.github/actions/**`, the boundary guard's rule files, the pinned golden
+// trees — contributorLaneDiffReason), or with workflow_fence_scope:
+// human_merge_paths only one whose edited
+// fenced file is also a human-merge path
 // (automerge_workflow_fence_scope.go).
 // Until #14664 that refusal was absolute: an owner's approval only moved the
 // PR to stage/090 with a "click Merge" caption and the hive never merged it
@@ -566,10 +568,10 @@ func workflowApprovalComment(headSHA string, approval workflowApproval, verdictS
 		// The approval was on an earlier head; head only merges the base in
 		// (the PR's diff is unchanged), so say so rather than claim this head.
 		return marker + " from=" + strings.ToLower(approval.CarriedFrom) + " -->\n" +
-			"@" + approver + " approved head `" + shortSHA(approval.CarriedFrom) + "`, which edits CI workflow / action files. Head `" + shortSHA(headSHA) + "` is only the hive's own merge of the base branch into it — the PR's diff is unchanged — so that approval still releases the hive's workflow-file fence: " + gates + " Any other push re-arms the fence until the new head is approved again."
+			"@" + approver + " approved head `" + shortSHA(approval.CarriedFrom) + "`, which edits " + contributorLaneFencedFileList + ". Head `" + shortSHA(headSHA) + "` is only the hive's own merge of the base branch into it — the PR's diff is unchanged — so that approval still releases the hive's workflow-file fence: " + gates + " Any other push re-arms the fence until the new head is approved again."
 	}
 	return marker + " -->\n" +
-		"@" + approver + " approved head `" + shortSHA(headSHA) + "`, which edits CI workflow / action files. That explicit owner approval releases the hive's workflow-file fence: " + gates + " A new push re-arms the fence until the new head is approved again; the hive's own merge of the base branch, which leaves the diff unchanged, does not."
+		"@" + approver + " approved head `" + shortSHA(headSHA) + "`, which edits " + contributorLaneFencedFileList + ". That explicit owner approval releases the hive's workflow-file fence: " + gates + " A new push re-arms the fence until the new head is approved again; the hive's own merge of the base branch, which leaves the diff unchanged, does not."
 }
 
 // commentWorkflowApproval posts the audit comment once per head: an existing

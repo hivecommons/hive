@@ -203,7 +203,7 @@ func operatorAdoptRequest(reason string) bool {
 const AdoptionStalledMarker = "<!-- hive:adoption-stalled"
 
 // AdoptionWorkflowRefusedMarker opens the one note posted when the hive
-// refuses to publish a head carrying workflow / action edits upstream.
+// refuses to publish a head carrying fenced-file edits upstream.
 const AdoptionWorkflowRefusedMarker = "<!-- hive:adoption-workflow-refused"
 
 // adoptionWorkflowRefusedReason is the stage-085 reason for that refusal. It
@@ -341,9 +341,10 @@ func adoptionBlocked(labels []string) string {
 	return ""
 }
 
-// adoptionDiffRefusal reads the contributor lane's diff fences (CI
-// workflow/action definitions, test deletion) for the head about to be
-// adopted. It returns the contributor-lane reason, or "" when the diff reads
+// adoptionDiffRefusal reads the contributor lane's diff fences (the workflow
+// fence's files — CI workflow/action definitions, the boundary guard's rule
+// files, the pinned golden trees — and test deletion) for the head about to
+// be adopted. It returns the contributor-lane reason, or "" when the diff reads
 // clean. A fence verdict does not refuse adoption — adoption is not a merge;
 // it is recorded and carried so the merge stays manual
 // (automerge_adoption_fence.go) — but a verdict the fence could not reach
@@ -358,7 +359,7 @@ func adoptionBlocked(labels []string) string {
 //
 // The verdict is deliberately the UNSCOPED one (workflow_fence_scope does not
 // apply): every caller in this file uses the workflow-path verdict to refuse
-// publishing workflow edits as an upstream branch, an execution guard, not a
+// publishing fenced-file edits as an upstream branch, an execution guard, not a
 // merge decision. The merge-side readers use adoptionMergeFence.
 func (c *Engine) adoptionDiffRefusal(ctx context.Context, obs stageObservation) (string, error) {
 	files, reason, err := c.adoptionDiffFiles(ctx, obs)
@@ -709,10 +710,12 @@ func adoptionStalledComment(obs stageObservation, rec stagelabels.Record, reason
 // AdoptionWorkflowRefusedComment is the one note left on a PR whose head the
 // hive will not publish upstream: supersession pushes it to a branch in the
 // base repository, where its workflow / action edits would run with
-// repository context (hivecommons/hive#14055).
+// repository context (hivecommons/hive#14055) and its boundary-rule and
+// golden-file edits would set what that CI enforces (#28724).
 func AdoptionWorkflowRefusedComment(obs stageObservation) string {
 	return fmt.Sprintf("%s head=%s reason=%s -->\n"+
-		"The hive will not publish head `%s` upstream: it edits GitHub workflow / action files, which would run with this repository's context once pushed to a branch here. "+
+		"The hive will not publish head `%s` upstream: it edits "+contributorLaneFencedFileList+". "+
+		"A workflow or action file would run with this repository's context once pushed to a branch here, and the boundary guard's rule files and golden pins set what that CI enforces. "+
 		"The hive will not re-home or supersede this head.\n\n"+
 		"**Ask:** a maintainer pushes the fix to this PR's branch and merges it, or cherry-picks the change onto a maintainer-owned branch. "+
 		"Moving to `%s` so a person sees it.",
@@ -2699,8 +2702,10 @@ func (c *Engine) forkAllowsMaintainerEdits(ctx context.Context, obs stageObserva
 // is re-read here, and again by supersedeAdoptedPR before any ref moves:
 //
 //   - adoption must be on for this hive (policy.Adoption);
-//   - the diff must not publish a workflow / action change (the App has no
-//     `workflows` permission, and a copy is published upstream), and the
+//   - the diff must not publish a fenced-file change (a workflow / action
+//     edit needs the `workflows` permission the App lacks, and a copy is
+//     published upstream, where boundary rules and golden pins would ride
+//     it), and the
 //     file evidence must be readable. The fence is returned so the caller
 //     can record it: the copy must carry the fence and the 085 row reads it;
 //   - the fork must allow maintainer edits (the author let the hive carry

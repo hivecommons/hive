@@ -42,8 +42,9 @@ package automerge
 //     statement of trust and outranks GitHub's per-repo association, which
 //     reports FIRST_TIME_CONTRIBUTOR for every relay contributor's first PR
 //     to a repo (#12344: #12195, #12290 sat green and approved for 15h+ on it);
-//   - the diff does not touch CI workflow/action definitions and does not
-//     delete or gut test files;
+//   - the diff does not touch a fenced file (CI workflow/action
+//     definitions, the boundary guard's rule files, the pinned golden
+//     trees) and does not delete or gut test files;
 //   - no excluded/hold/sentinel label, not draft, mergeable, base not under a
 //     release hold, no human-merge path touched;
 //   - CI is green on the head through the same commitGreenForPR gate the
@@ -147,7 +148,7 @@ func contributorLaneAssociationTrusted(pr *gh.PullRequest) bool {
 // for unattended merge: CI workflow and action definitions, because changing
 // them changes what "CI green" means, and — since #28724 — the workflow
 // boundary guard's own rules (.github/workflow-boundary.json, its script and
-// its test) and the pinned workflow files under the two golden testdata
+// its two tests) and the pinned workflow files under the two golden testdata
 // trees, because a PR that edits those changes the rules that judge it or
 // moves a workflow's pinned behaviour. The same fence, releases and scope
 // cover every entry.
@@ -160,6 +161,12 @@ var contributorLaneWorkflowPaths = []string{
 	"src/pkg/workflowmodel/conformance/testdata/**",
 	"src/pkg/workflowmodel/hivedefault/testdata/**",
 }
+
+// contributorLaneFencedFileList names, in the notes a maintainer reads, the
+// file classes contributorLaneWorkflowPaths holds. The fence covers more
+// than CI definitions since #28724, so a PR that edits only a golden file
+// must not be told it edits workflow files.
+const contributorLaneFencedFileList = "CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files"
 
 // contributorLaneTestPaths, contributorLaneTestDeletionFloor and
 // contributorLaneTestRemovalRatio mirror Sentinel's test_removal rule: a PR
@@ -249,7 +256,8 @@ type ContributorLanePolicy struct {
 	// default on). See automerge_contributor_workflow_approval.go.
 	OwnerApprovalReleasesWorkflowFence bool
 	// WorkflowFenceScope is auto_merge.contributor_lane.workflow_fence_scope:
-	// "human_merge_paths" fences only workflow / action edits that match the
+	// "human_merge_paths" fences only fenced-file edits (contributorLaneWorkflowPaths)
+	// that match the
 	// repository's auto_merge.human_merge_paths; anything else (the default,
 	// "all") fences every such edit. See automerge_workflow_fence_scope.go.
 	WorkflowFenceScope string
@@ -1437,8 +1445,10 @@ func contributorLaneLinkedIssues(body, fullRepo string) []int {
 }
 
 // contributorLaneDiffReason inspects the changed files for the diff fences:
-// CI workflow/action definitions and test deletion. It returns "" when the
-// diff may be merged unattended.
+// the workflow fence's files (contributorLaneWorkflowPaths: CI workflow /
+// action definitions, the boundary guard's rule files and the pinned golden
+// trees) and test deletion. It returns "" when the diff may be merged
+// unattended.
 func contributorLaneDiffReason(files []intent.ChangedFile) string {
 	if AdoptionWorkflowFenced(files) {
 		return contributorLaneReasonWorkflowPath
@@ -1446,14 +1456,16 @@ func contributorLaneDiffReason(files []intent.ChangedFile) string {
 	return contributorLaneTestsRemovedReason(files)
 }
 
-// AdoptionWorkflowFenced reports whether files edit a GitHub workflow or
-// action definition (contributorLaneWorkflowPaths), the diff fence
-// contributorLaneDiffReason calls contributor-lane:workflow-path. A forced
+// AdoptionWorkflowFenced reports whether files edit a fenced file
+// (contributorLaneWorkflowPaths: a GitHub workflow or action definition, a
+// workflow boundary guard rule file, or a pinned workflow golden file) —
+// the diff fence contributorLaneDiffReason calls
+// contributor-lane:workflow-path. A forced
 // or requested adoption of such a head is always refused: supersession
 // would publish the edits on a branch of the base repository
 // (AdoptionWorkflowRefusedComment). The dashboard reads it before it
-// accepts Adopt / Adopt now (hivecommons/hive#23330). A workflow or action
-// file renamed away is listed under its new path, so the old path counts
+// accepts Adopt / Adopt now (hivecommons/hive#23330). A fenced file
+// renamed away is listed under its new path, so the old path counts
 // too (GHSA-g7f3-mc7r-ffvm).
 func AdoptionWorkflowFenced(files []intent.ChangedFile) bool {
 	for _, f := range files {
@@ -1592,8 +1604,9 @@ type contributorLaneEval struct {
 	// workflowApprover is the trusted merger whose approval released the
 	// workflow-path fence for headSHA ("" when the fence did not trip).
 	workflowApprover string
-	// workflowUnfenced is set when the head edits CI workflow / action files
-	// that workflow_fence_scope left outside the fence, so a merge GitHub
+	// workflowUnfenced is set when the head edits a fenced file
+	// (contributorLaneWorkflowPaths) that workflow_fence_scope left outside
+	// the fence, so a merge GitHub
 	// refuses for want of `workflows: write` is handled like a released
 	// fence's (workflowFenceMergeUnauthorized).
 	workflowUnfenced bool

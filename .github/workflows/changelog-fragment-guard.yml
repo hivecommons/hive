@@ -190,28 +190,35 @@ jobs:
       # context is required. Pure git and python3.
       #
       # The guard judges the pull request it runs on, so its rules cannot
-      # come from that pull request's head (#28724). The unit test below
-      # still runs the PR's own copies — it validates the PR's changes to
-      # the guard and judges nothing — but the guard itself runs from a
-      # trusted tree: the base branch's manifest and script, extracted under
-      # RUNNER_TEMP with their relative layout so the script finds the
-      # manifest next to itself. A PR that edits either to exempt itself is
-      # still judged by the base branch's rules, and the workflow-file fence
-      # holds every PR that changes the manifest, the script or the test for
-      # a person on every merge path.
+      # come from that pull request's head (#28724). The guard itself runs
+      # from a trusted tree: the base branch's manifest and script,
+      # extracted under RUNNER_TEMP with their relative layout so the
+      # script finds the manifest next to itself, and extracted BEFORE any
+      # PR-head code runs in this step — the unit test below shares this
+      # workspace and could otherwise rewrite the local origin/${BASE_REF}
+      # ref the extraction reads. The unit test still runs the PR's own
+      # copies, after the judge — it validates the PR's changes to the
+      # guard and judges nothing. A PR that edits the manifest or the
+      # script to exempt itself is still judged by the base branch's rules,
+      # and the workflow-file fence holds every PR that changes the
+      # manifest, the script or either test for a person on every merge
+      # path.
       - name: A change to one workflow stays in that workflow, or names the others
         if: ${{ steps.sync_branch.outputs.skip != 'true' }}
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          python3 .github/scripts/test-workflow-boundary.py
           trusted="${RUNNER_TEMP}/workflow-boundary"
           rm -rf "${trusted}"
           mkdir -p "${trusted}/.github/scripts"
           git show "origin/${BASE_REF}:.github/workflow-boundary.json" > "${trusted}/.github/workflow-boundary.json"
           git show "origin/${BASE_REF}:.github/scripts/workflow-boundary.py" > "${trusted}/.github/scripts/workflow-boundary.py"
           python3 "${trusted}/.github/scripts/workflow-boundary.py" "origin/${BASE_REF}"
+          # PR-head code runs only after the judge: until the base rules are
+          # extracted and applied, nothing from this pull request's tree has
+          # executed (#28724).
+          python3 .github/scripts/test-workflow-boundary.py
 
       # docs/README.md must link every top-level docs/*.md page. The Go test
       # TestRepoDocsIndexListsEveryPage (src/pkg/config/docs_index_completeness_test.go)

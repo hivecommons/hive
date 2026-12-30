@@ -64,7 +64,7 @@ manifest. The trailer makes the change visible; it does not approve it.
 
 ## What waits for a person
 
-A pull request that changes the manifest, the guard script, its test, or any pinned workflow file
+A pull request that changes the manifest, the guard script, either of its tests, or any pinned workflow file
 under `src/pkg/workflowmodel/conformance/testdata/` or `src/pkg/workflowmodel/hivedefault/testdata/`
 waits for a person on every merge path
 ([#28724](https://github.com/hivecommons/hive/issues/28724)). It is held by the same
@@ -74,8 +74,11 @@ head releases it. The fence is why the guard can be strict about these files: no
 request slips new rules or a moved pin past review.
 
 The guard also reads its manifest and its script from the base branch, not from the pull request's
-head, so a pull request cannot change the rules that judge it. The unit test still runs the pull
-request's own copies; it validates the pull request's changes to the guard and judges nothing.
+head, so a pull request cannot change the rules that judge it. The judge runs before any of the
+pull request's own code does: the unit test still runs the pull request's own copies, but only
+after the trusted judge has extracted and applied the base branch's rules — PR-head code shares
+the job's workspace and must not run while the rules are still being read from it. The unit test
+validates the pull request's changes to the guard and judges nothing.
 
 A hive that sets `auto_merge.contributor_lane.workflow_fence_scope` to `human_merge_paths` narrows
 this fence, like the workflow-file one, to the files the repository lists under

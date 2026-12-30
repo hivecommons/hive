@@ -6,9 +6,10 @@ check) reads its manifest and its own code from wherever it is invoked. Run
 from the pull request's tree, a PR can edit `.github/workflow-boundary.json`
 or the script itself and so change the rules that judge it (#28724). The
 workflow step therefore extracts both files from the base branch into a
-trusted tree under RUNNER_TEMP and runs the guard from there; only the unit
-test (test-workflow-boundary.py), which judges nothing, still runs the PR's
-own copies.
+trusted tree under RUNNER_TEMP and runs the guard from there — before any
+PR-head code runs in the step, since the unit test shares the workspace;
+only the unit test (test-workflow-boundary.py), which judges nothing, still
+runs the PR's own copies, after the judge.
 
 This test has two halves:
 
@@ -76,6 +77,15 @@ class TrustedTreeWiring(unittest.TestCase):
         self.assertLess(run.index(EXTRACT_MANIFEST), judged, "the manifest must be extracted before the guard runs")
         self.assertLess(run.index(EXTRACT_SCRIPT), judged, "the script must be extracted before the guard runs")
         self.assertNotIn(UNTRUSTED_GUARD, run, "the guard must not be invoked from the PR's own tree (#28724)")
+        # The PR-controlled unit test shares the workspace and could rewrite
+        # the local origin/${BASE_REF} ref the extraction reads, so the judge
+        # must have run — the base rules extracted and applied — before any
+        # PR-head code executes in this step (#28724).
+        self.assertLess(
+            judged,
+            run.index(UNIT_TEST),
+            "the trusted judge must run before the PR-controlled unit test: no PR-head code may run before the base branch's rules are extracted",
+        )
 
 
 class SelfExemptingPullRequest(unittest.TestCase):
