@@ -115,6 +115,7 @@ func TestCVESweepReportsEveryKind(t *testing.T) {
 		"uv.lock":           "[[package]]\nname = \"snake\"\nversion = \"3.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n",
 		"sub/Gemfile":       "gem 'x'\n",
 		"Dockerfile":        "FROM alpine:3.1 AS base\nFROM base\nRUN base=\"https://dl.example.net/tool\"; \\\n    curl -fsSL \"$base\" -o /t\n",
+		".nvmrc":            "22.4.0\n",
 		"vendor/a/a.go":     "package a\n",
 		"osv-scanner.toml":  "[[IgnoredVulns]]\nid = \"GHSA-aaaa-bbbb-cccc\"\nignoreUntil = " + soon + "\nreason = \"x\"\n",
 		".github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n" +
@@ -172,6 +173,7 @@ func TestCVESweepReportsEveryKind(t *testing.T) {
 		"go 1.24: 1 standard library advisories that no 1.24 release fixes",
 		"IMAGE Dockerfile:1 alpine:3.1",
 		"DOWNLOAD Dockerfile:3 https://dl.example.net/tool",
+		"TOOLCHAIN .nvmrc 22.4.0",
 		"VENDORED vendor 1 files",
 		"UNLOCKED sub/Gemfile dependencies and no lockfile",
 		"UNLOCKED .github/workflows/ci.yml:5 action acme/thing@main names no release",
@@ -203,5 +205,117 @@ func TestCVESweepDoesNotCallUnknownClean(t *testing.T) {
 	out, code := runCVESweep(t, dir, "--osv", down.URL)
 	if code != cveSweepIncomplete || !strings.Contains(out, "OSV NOT ASKED") {
 		t.Errorf("unreachable database: exit %d, want %d:\n%s", code, cveSweepIncomplete, out)
+	}
+}
+
+// A symlink committed to a repository can point anywhere in the container:
+// the sweep must not read through one, whatever it is named after.
+func TestCVESweepDoesNotReadSymlinks(t *testing.T) {
+	outside := t.TempDir()
+	target := filepath.Join(outside, "outside.txt")
+	if err := os.WriteFile(target, []byte("SYMLINK-TARGET-CONTENT"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := gitCheckout(t, map[string]string{"go.mod": "module example.com/m\n\ngo 1.24\n"})
+	for _, name := range []string{".nvmrc", "requirements.txt", "package-lock.json"} {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := exec.Command("git", "-C", dir, "add", "-A").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, out)
+	}
+	out, code := runCVESweep(t, dir, "--inventory")
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if strings.Contains(out, "SYMLINK-TARGET-CONTENT") {
+		t.Error("the sweep read a file outside the checkout through a committed symlink")
+	}
+}
+
+// Two owners can name a repository the same: one owner's fresh report must not
+// be handed back as the other owner's sweep.
+func TestCVESweepKeysAReportByOwnerAndName(t *testing.T) {
+	root := t.TempDir()
+	for _, repo := range []struct{ name, module string }{
+		{"org1/tool", "example.org/one"},
+		{"org2/tool", "example.org/two"},
+	} {
+		src := gitCheckout(t, map[string]string{
+			"go.mod": "module example.com/m\n\ngo 1.24\n\nrequire " + repo.module + " v1.0.0\n",
+		})
+		if out, err := exec.Command("git", "-C", src,
+			"-c", "user.email=sec-check@test", "-c", "user.name=sec-check",
+			"commit", "-q", "-m", "init").CombinedOutput(); err != nil {
+			t.Fatalf("git commit %s: %v\n%s", repo.name, err, out)
+		}
+		bare := filepath.Join(root, repo.name+".git")
+		if err := os.MkdirAll(filepath.Dir(bare), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("git", "clone", "-q", "--bare", src, bare).CombinedOutput(); err != nil {
+			t.Fatalf("git clone --bare %s: %v\n%s", repo.name, err, out)
+		}
+	}
+	osv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := strings.CutPrefix(r.URL.Path, "/vulns/"); ok {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": id, "aliases": []string{"CVE-2026-9"}, "summary": "a flaw",
+				"affected": []any{map[string]any{
+					"package": map[string]string{"ecosystem": "Go", "name": map[string]string{
+						"GHSA-one": "example.org/one", "GHSA-two": "example.org/two"}[id]},
+					"ranges": []any{map[string]any{"type": "SEMVER", "events": []any{map[string]string{"introduced": "0"}, map[string]string{"fixed": "1.0.1"}}}},
+				}},
+			})
+			return
+		}
+		var body struct {
+			Queries []struct {
+				Package struct{ Name string }
+			}
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		results := make([]map[string]any, len(body.Queries))
+		for i, q := range body.Queries {
+			var vulns []map[string]string
+			if id, ok := map[string]string{"example.org/one": "GHSA-one", "example.org/two": "GHSA-two"}[q.Package.Name]; ok {
+				vulns = []map[string]string{{"id": id}}
+			}
+			results[i] = map[string]any{"vulns": vulns}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	defer osv.Close()
+
+	work := t.TempDir()
+	out, code := runCVESweep(t, "--repos", "org1/tool,org2/tool", "--work", work,
+		"--osv", osv.URL, "--origin", "file://"+root)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	for _, want := range []string{
+		"SWEPT org1/tool", "SWEPT org2/tool",
+		"FINDING unknown Go example.org/one 1.0.0",
+		"FINDING unknown Go example.org/two 1.0.0",
+		"COVERAGE: 2 of 2 repositories swept",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q", want)
+		}
+	}
+	// The saved report of each repository holds that repository's own finding,
+	// not the other same-named repository's.
+	for repo, module := range map[string]string{"org1/tool": "example.org/one", "org2/tool": "example.org/two"} {
+		body, err := os.ReadFile(filepath.Join(work, filepath.FromSlash(repo)+".txt"))
+		if err != nil {
+			t.Fatalf("report of %s: %v", repo, err)
+		}
+		if !strings.Contains(string(body), module) {
+			t.Errorf("the saved report of %s holds no finding of its own", repo)
+		}
+	}
+	if t.Failed() {
+		t.Log(out)
 	}
 }

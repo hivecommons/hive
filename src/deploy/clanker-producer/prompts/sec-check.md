@@ -52,7 +52,7 @@ The sweep clones every repository, reads every lockfile, workflow, Dockerfile an
 
 ### Check what the sweep cannot
 
-Take the two repositories on the `DEEP THIS TURN` line. Read their reports (`<work>/<name>.txt`) and work through each kind of line. Use a tool only if it is on `PATH`; otherwise name what stayed unchecked.
+Take the two repositories on the `DEEP THIS TURN` line. Read their reports (`<work>/<owner>/<name>.txt`) and work through each kind of line. Use a tool only if it is on `PATH`; otherwise name what stayed unchecked.
 
 | Line | Check | It is a finding when |
 |---|---|---|
