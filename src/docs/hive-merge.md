@@ -3570,7 +3570,7 @@ A PR merges through this tier only when all of the following hold:
   head branch and author, an App must have opened it, and the source branch
   must take changes only through pull requests. Every commit it brings must
   already be on the source branch, except for one merge of the source into the
-  target that leaves the workflow and action files as they are on the source.
+  target that leaves each fenced file as it is on the source.
   One more commit, or a merge that edits such a file, and it waits for an
   owner like any other. A forward-merge no rule names is not a promotion here.
 

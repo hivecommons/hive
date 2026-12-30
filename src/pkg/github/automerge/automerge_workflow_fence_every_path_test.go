@@ -375,6 +375,42 @@ func TestWorkflowFenceAsksAPersonOnEveryLane(t *testing.T) {
 	}
 }
 
+// An owner queued the exact head, so the queued lane put it in GitHub's merge
+// queue. The lane of the author reads no approval there and must leave that
+// entry alone; one nobody vouches for, or for another head, is taken back, and
+// so is a vouched one once the pull request is put on hold.
+func TestWorkflowFenceLeavesAnEntryAnOwnerQueued(t *testing.T) {
+	queued := nativeQueueReason + ": queued (position 2, AWAITING_CHECKS)"
+	for _, tc := range []struct {
+		name, vouchLane, vouchHead, reason string
+		want                               int
+	}{
+		{name: "queued by an owner", vouchLane: nativeQueueLaneQueued, vouchHead: "sha7", reason: contributorLaneReasonWorkflowPath},
+		{name: "nobody vouches", reason: contributorLaneReasonWorkflowPath, want: 1},
+		{name: "queued at an older head", vouchLane: nativeQueueLaneQueued, vouchHead: "sha6", reason: contributorLaneReasonWorkflowPath, want: 1},
+		{name: "only another lane vouches", vouchLane: stageLaneContributor, vouchHead: "sha7", reason: contributorLaneReasonWorkflowPath, want: 1},
+		{name: "on hold", vouchLane: nativeQueueLaneQueued, vouchHead: "sha7", reason: "held", want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, f, pr, _ := nativeQueueEngine()
+			now := time.Date(2026, 12, 30, 4, 0, 0, 0, time.UTC)
+			c.now = func() time.Time { return now }
+			c.nativeQueueVouches = &nativeQueueVouches{}
+			f.state.IsInMergeQueue = true
+			f.state.MergeQueueEntry = queueEntry(testHiveAppBotLogin)
+			pr.User = &gh.User{Login: gh.Ptr(testHiveAppBotLogin)}
+			pr.Head = &gh.PullRequestBranch{SHA: gh.Ptr("sha7")}
+			if tc.vouchLane != "" {
+				c.nativeQueueVouches.note(stageKey("acme", "widget", pr.GetNumber()), tc.vouchLane, tc.vouchHead, queued, now)
+			}
+			c.reconcileNativeQueueGate(context.Background(), stageLaneSelf, "acme", "widget", pr, tc.reason)
+			if f.dequeues != tc.want {
+				t.Fatalf("dequeues = %d, want %d", f.dequeues, tc.want)
+			}
+		})
+	}
+}
+
 func assertWorkflowFence(t *testing.T, tc workflowFenceCase, reason string, err error, merges int) {
 	t.Helper()
 	wantMerges := 1

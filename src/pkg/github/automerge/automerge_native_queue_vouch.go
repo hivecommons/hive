@@ -91,6 +91,14 @@ func (v *nativeQueueVouches) note(key, lane, head, reason string, now time.Time)
 	lanes[lane] = nativeQueueVouch{head: head, at: now}
 }
 
+// laneVouches reports whether lane itself vouches for head on the PR at key.
+func (v *nativeQueueVouches) laneVouches(key, lane, head string, now time.Time) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	vouch, ok := v.byPR[key][lane]
+	return ok && head != "" && vouch.head == head && now.Sub(vouch.at) < nativeQueueVouchTTL
+}
+
 // otherLane returns a lane other than lane that vouches for head on the PR
 // at key, or "" when none does.
 func (v *nativeQueueVouches) otherLane(key, lane, head string, now time.Time) string {

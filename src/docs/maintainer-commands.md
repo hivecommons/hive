@@ -466,8 +466,10 @@ a GitHub **Approve** review on that commit, or a `/hive decision approve`
 reply typed on the PR or sent from the dashboard. `/hive approve` does not
 release this fence (on the owner's own pull request, where GitHub refuses
 the self-review, `/hive decision approve` is the one command for both a
-parked decision and the fence), and a head that also removes tests stays a
-person's merge. Once the approval is on the current head the lanes merge the
+parked decision and the fence). On the contributor lane a head that also
+removes tests stays a person's merge; the other paths have no such rule, so
+there the approval lets the hive merge the removed tests as well. With the
+setting off, every such pull request is a person's merge. Once the approval is on the current head the lanes merge the
 pull request when every other gate passes. The one pull request exempt is a
 branch promotion whose head the hive proves, read live from GitHub, brings
 nothing its protected `source` branch does not already have; see
