@@ -618,7 +618,7 @@ A pull request a repository workflow opened under an owner's login is not that o
 On a *PR in progress* row that asks nothing and is not on hold or blocked, `work.next` says what happens next and when, and the hover adds it as a sentence: *The hive takes it over in 3h if nothing is pushed.*, *The hive takes it over on its next sweep.*
 (past its time: due, not overdue), *The hive looks at it again in 10m.*, *A hive worker takes it in 25m.*, *It is on offer to workers now and is handed out first.* (past the offer limit: the lane leads with it, and the miss stays counted), *The hive does not take it over.*
 A contributor's draft that a live session holds names its takeover time too.
-`work.moving` is set on a row nobody holds whose checks or review are running on this head, or that was pushed in the last 2 hours: its Detailed row shows the dot, and there the hover opens *Moving: checks are running on this head.*
+`work.moving` is set on a row nobody holds whose checks or review are running on this head, or that was pushed in the last 2 hours: its Detailed row shows the dot, and in both views the hover opens *Moving: checks are running on this head.*
 A draft's chevron stays *PR in progress* and shows the head's checks as a count (*PR in progress · 90/95*, `simple.checks`).
 
 A pull request on which a worker found nothing to change, and whose checks all passed, is finished work: its caption reads *Nothing to change at this head, a worker reported;

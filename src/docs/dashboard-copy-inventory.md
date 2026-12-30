@@ -365,5 +365,5 @@ The *checking* hover adds:
 - *A fact this row relies on is past its limit; the hive is reading it again. Nothing the row shows may be current.*
 - *The hive is reading this row's facts again*
 
-The worker's face on a solid chevron.
+The worker's face on the chevron.
 A screen reader hears *Working: …* / *Moving: …* / *Waiting: …*.

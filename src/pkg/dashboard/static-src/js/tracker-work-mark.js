@@ -119,7 +119,7 @@
         : stageTrackerIcon(kind, 'ham-ico', label);
       return `<span class="ham-claim-who" data-claim-kind="${esc(String(kind || ''))}">${face}${kind !== 'hive' ? stageTrackerIcon(kind, 'ham-ico ham-claim-bot', '') : ''}</span>`;
     }
-    // ---- working or waiting, as a screen reader hears it (Simple row) ----
+    // ---- working or waiting: the Simple row's read-aloud, and its "PR waiting" word ----
     const STAGE_TRACKER_WORK_WORKING = 'working';
     const STAGE_TRACKER_WORK_WAITING = 'waiting';
     // Nobody is named on it, and it is not idle either: its checks or a review
@@ -132,7 +132,7 @@
       return !w || stageTrackerParkedWord(item) ? null : w;
     }
     // Pure: 'working', 'moving', 'waiting', or '' when there is no answer. A
-    // finished review waits for no reviewer, so it has none.
+    // finished review waits for no reviewer, so it takes no state.
     function stageTrackerWorkState(item, review) {
       const w = stageTrackerWorkAnswer(item, review);
       return !w || (review && !w.active && w.finished) ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : w.moving ? STAGE_TRACKER_WORK_MOVING : STAGE_TRACKER_WORK_WAITING;
