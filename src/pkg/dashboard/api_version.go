@@ -16,15 +16,26 @@ import (
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
+// currentReleaseChannel is the release channel /api/version reports: the
+// build-stamped channel, or the running image's channel when the deployment
+// carries an image ref. Shared with the feedback diagnostics collector so a
+// server-collected report names the same channel the dashboard shows.
+func currentReleaseChannel() string {
+	channel := versionChannel
+	if versionImageSource != nil {
+		channel = spoke.ImageReleaseChannel(versionImageSource())
+	}
+	return channel
+}
+
 func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	s.RecordStdioFromRequest(r)
-	imageRef, channel := "", versionChannel
-	imageSource := spoke.SelfImageSourceUnknown
+	imageRef, imageSource := "", spoke.SelfImageSourceUnknown
 	if versionImageSource != nil {
 		imageRef = versionImageSource()
-		channel = spoke.ImageReleaseChannel(imageRef)
 		imageSource = selfDeploymentImageSourceForDashboard()
 	}
+	channel := currentReleaseChannel()
 	tracking := spoke.ImageTrackingMode(imageRef)
 	if imageSource == spoke.SelfImageSourcePodmanEnv {
 		tracking = spoke.PodmanSelfImageTrackingMode(imageRef)

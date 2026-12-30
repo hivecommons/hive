@@ -55,6 +55,7 @@ func DefaultWriteOps() []WriteOp {
 	ops = append(ops, skinsWriteOps()...)
 	ops = append(ops, hiveRestartOp{}, hiveUpgradeOp{})
 	ops = append(ops, upgradePauseOp{}, upgradeResumeOp{})
+	ops = append(ops, feedbackReportOp{})
 	return append(ops, governorWriteOps()...)
 }
 
