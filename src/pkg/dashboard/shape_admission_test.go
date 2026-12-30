@@ -54,17 +54,25 @@ import (
 // builders and the diagnostics collector in feedback.go, so it follows that
 // file's Server-method pattern rather than a subpackage move.
 //
-// baselineRootGoFiles was bumped 1,038 → 1,039 and baselineServerMethods
+// baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
+// (#28863, refs #28839): the connection-level clock behind the request log's
+// queue_ms/accept_ms is plumbing for the root middleware chains that read it
+// (observeRequests in request_log.go, withServerTiming and the Start() hooks
+// in server.go), holds no Server state and exports nothing to a handler, so
+// it follows request_log.go's root middleware pattern rather than a
+// subpackage move.
+//
+// baselineRootGoFiles was bumped again 1,039 → 1,040 and baselineServerMethods
 // 3,256 → 3,257 for producer_repos.go (#28769): the role-repos route is the
 // sibling of handleContributeProducerAllowed in producer_drain.go — one
 // /api/contribute status read, one handler file in the package root by that
-// file's precedent, rather than a subpackage move. The method count is
-// measured on the tree after merging v6 (which carried #28867's bump) into
-// this branch: both bumps land together here.
+// file's precedent, rather than a subpackage move. Both counts are measured
+// on the tree after merging v6 (which carried #28863's file) into this
+// branch: both root files land together here.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3257
-	baselineRootGoFiles   = 1039
+	baselineRootGoFiles   = 1040
 )
 
 // packageShape is what the walker measures for one package directory.
