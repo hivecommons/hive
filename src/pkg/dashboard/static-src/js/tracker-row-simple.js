@@ -471,11 +471,32 @@
         !state.no_delegate && [STAGE_TRACKER_SIMPLE_DELEGATE, STAGE_TRACKER_SIMPLE_DELEGATE_LABEL, STAGE_TRACKER_SIMPLE_DELEGATE_TIP]].filter(Boolean);
       return `${pill}${offers.map(button).join('')}`;
     }
+    // The "Why you" line's warning yellow and its underlined links do not
+    // live in tracker.css: the served shell is capped at 1 MiB by
+    // TestDashboardScriptRealIndexShellBudget (#23619) and the base branch
+    // had left no bytes under it, so the two declarations ride the
+    // externalized main script and are mounted once here, the way skins.js
+    // mounts its style element (#28604 moved the usage gauges' markup for
+    // the same reason). The node harnesses run these renderers with no
+    // document or a stub without a head; the guard keeps them testable.
+    const STAGE_TRACKER_SIMPLE_WHY_STYLE_ID = 'ham-simple-why-style';
+    function stageTrackerSimpleWhyStyles() {
+      if (typeof document === 'undefined' || !document.head) return;
+      let el = document.getElementById(STAGE_TRACKER_SIMPLE_WHY_STYLE_ID);
+      if (!el) {
+        el = document.createElement('style');
+        el.id = STAGE_TRACKER_SIMPLE_WHY_STYLE_ID;
+        el.textContent = '.ham-simple-why-you { color: var(--status-warn); }'
+          + ' .ham-simple-why-you .ham-ref { color: inherit; text-decoration: underline; }';
+        document.head.appendChild(el);
+      }
+    }
     // The line under the title that says why the reader is asked: the server's
     // one short sentence (simple.why), drawn as it is; the whole reason
     // (simple.why_full) is its tooltip. None where the hive's answer already
     // stands beside the pill.
     function stageTrackerSimpleWhyHtml(subject, state) {
+      stageTrackerSimpleWhyStyles();
       const why = stageTrackerSimpleDecisionWhyHtml(subject, state);
       if (!state.requested_changes) return why;
       const evidence = (subject.requested_changes || []).map(p =>
