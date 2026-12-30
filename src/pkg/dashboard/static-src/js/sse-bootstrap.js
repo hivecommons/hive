@@ -156,6 +156,7 @@
           window._lastDoctors = payload.doctors || [];
           window._lastClankerAgents = payload.clankerAgents || [];
           window._lastClankerTaskAgents = payload.clankerTaskAgents || [];
+          if (typeof clankerRosterNotePushed === 'function') clankerRosterNotePushed(_clankerRoster, payload, Date.now());
           window._lastUnregisteredClankerRoles = payload.unregisteredClankerRoles || [];
           window._lastClankerRoleCadences = payload.clankerRoleCadences || [];
           window._configuredAgents = payload.configuredAgents || window._configuredAgents || [];
