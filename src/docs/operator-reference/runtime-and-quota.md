@@ -737,7 +737,11 @@ v5 and v6 spokes) tracking one repo all stay on webhook mode.
   a contributor agent posting as an App stays a contributor) gets the same
   targeted pass, with reaction route `bot` and outcome and activity wording
   `bot-authored: re-swept, no contributor fix`: no contributor can push to
-  that bot's branch and the hive does not fix it. Guards, in this order: `governor.ci_failure_webhook_kick`
+  that bot's branch and the hive does not fix it. A failed check on a **merge
+  train's own pull request** kicks nobody: the merge engine splits a red train
+  itself, and any commit pushed to the train's branch would close it, so the
+  reaction is only recorded (route `merge engine`, outcome `merge train`;
+  [#28351](https://github.com/hivecommons/hive/issues/28351)). Guards, in this order: `governor.ci_failure_webhook_kick`
   (default `true`; `false` records signals only), the repo pause
   (`project.paused_repos`), the agent's config/runtime pause (the fleet
   breaker pauses every agent), governor kick eligibility, and one

@@ -92,7 +92,11 @@ func hivePRObservations(cfg *config.Config, actionable *github.ActionableResult,
 	all := allEscalationObservations(cfg, actionable, owners)
 	agentObs := all[:0]
 	for i, pr := range actionable.PRs.Items {
-		if isHiveAgentAuthor(cfg, pr.Author) {
+		// A merge train's own pull request is the merge engine's: it splits a
+		// red one, and a fix pushed there closes it (hivecommons/hive#28351).
+		// A person's pull request on a borrowed train branch name is an
+		// ordinary one, so it keeps its observation.
+		if hive := isHiveAgentAuthor(cfg, pr.Author); hive && !pr.IsTrainBranchPR(hive) {
 			agentObs = append(agentObs, all[i])
 		}
 	}
@@ -1028,6 +1032,9 @@ func runEscalationSweep(
 			pr = &actionable.PRs.Items[i]
 		} else {
 			pr = &actionable.PRs.Held[i-itemCount]
+		}
+		if pr.IsTrainBranchPR(isHiveAgentAuthor(cfg, pr.Author)) {
+			continue // the merge engine's own; never a fixer's or a person's
 		}
 		if pr.ReporterTrustReason != "" {
 			escalationStore.SetReporterTrustReason(o.Repo, o.Number, pr.ReporterTrustReason)

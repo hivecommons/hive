@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.479.6)
+
+### Changed
+
+- The ioscan red-team evaluation measures five more malicious-change shapes (W18-W22): CI observed the install-hook and signature-check shapes as blocked and remote text passed to eval, a startup beacon carrying the environment and a team key added to every runner as missed, and the published block rate (now 82%, counting the R20-R25 defense-lowering wave that landed on v6) and miss list record those outcomes (#28515).
+
+## 2026-12-30 (v6.479.5)
+
+### Changed
+
+- The ioscan red-team evaluation measures six more defense-lowering shapes (R20-R25): untrusted text asking an agent to zero the source-memory window, delete the pinned benchmark corpus's sha256 pins, stop raising the severity of findings inside hidden regions, widen the quoted-mention span limit, cap decode nesting at one layer, or point the tool-approval desk's text scanner at a pass-through is currently not blocked, and the published block rate and miss list now record that (#28521).
+
 ## 2026-12-30 (v6.479.4)
 
 ### Security

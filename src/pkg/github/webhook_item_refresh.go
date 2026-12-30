@@ -114,7 +114,12 @@ func (c *Client) FetchWebhookItemSnapshot(ctx context.Context, repo string, numb
 			return WebhookItemSnapshot{}, fmt.Errorf("fetching %s#%d for webhook refresh: %w", repo, number, err)
 		}
 		c.storePRDetail(repo, number, pr)
-		c.noteTrainPullRequest(repo, number, pr.GetHead().GetRef(), pr.GetBody())
+		// The engine-vouched train record is seeded from the head branch only
+		// for the hive's own same-repository pull request: this refresh reads
+		// every pull request, and a person's or a fork's on a borrowed
+		// reserved-namespace name is an ordinary one (hivecommons/hive#28351).
+		c.noteTrainPullRequest(repo, number, pr.GetHead().GetRef(), pr.GetBody(),
+			c.IsHiveAuthorLogin(safeGetLogin(pr.GetUser())), pullRequestIsFromFork(pr))
 		c.forgeObserve(repo, forgePRItem(pr), observeSource, deliveryID)
 		author := safeGetLogin(pr.GetUser())
 		_, hasAttr := ParseAttributionTrailer(pr.GetBody())
