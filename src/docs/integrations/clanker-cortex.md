@@ -27,7 +27,7 @@ It does not make the relay part of a hive's governed path. A hive's own proxy an
 
 ## Setup
 
-Cortex runs as one binary on macOS or Linux and needs no account or cluster. The install command and the viewer commands below are from its documentation; see [Getting started](https://github.com/rossoctl/cortex/blob/main/docs/getting-started.md) and [Any other agent](https://github.com/rossoctl/cortex/blob/main/docs/agents/any-agent.md).
+Cortex runs as one binary on macOS or Linux and needs no account or cluster. The install command and the viewer commands below are from its documentation; see [Walkthrough](https://github.com/rossoctl/cortex/blob/main/docs/walkthrough.md) and [Any other agent](https://github.com/rossoctl/cortex/blob/main/docs/agents/any-agent.md).
 
 **These commands were not executed on the machine that wrote this page.** No Cortex binary was installed there; the install script was downloaded and read, not run. Treat them as the project's documented commands, not as verified output, and read that project's own troubleshooting page if a step fails.
 
@@ -101,6 +101,6 @@ Two placements are out of scope and are not supported:
 ## Further reading
 
 - [Cortex README](https://github.com/rossoctl/cortex)
-- [Using agentop](https://github.com/rossoctl/cortex/blob/main/docs/using-agentop.md)
+- [Using cortex](https://github.com/rossoctl/cortex/blob/main/docs/using-cortex.md) (also covers the `agentop` command shim)
 - [Running Cortex on a laptop](https://github.com/rossoctl/cortex/blob/main/docs/laptop-service.md)
 - [ClankeR contributor relay](../contributor-relay.md)
