@@ -167,7 +167,7 @@ const HARNESS_FUNCS = [
   '_clankerItemsText', '_sidebarClankerAgents', '_sidebarClankerTaskAgents', '_sidebarUnregisteredClankerRoles',
   '_clankerPersistKey', '_clankerDomKey', '_clankerSafeURL', '_clankerActiveItemURL', '_clankerActiveItemHTML',
   '_clankerInstanceHTML', '_clankerItemMetaHTML', '_clankerInstanceMetaHTML', 'clankerRosterAge', 'clankerRosterNowMs',
-  '_clankerRowStateWord', '_clankerGroupStateText', '_clankerGroupStateHTML', 'roleLastTurnText', 'roleLastTurnHTML',
+  '_clankerRowStateWord', '_clankerGroupStateText', '_clankerGroupStateHTML', 'roleLastTurnText', 'roleLastTurnHTML', 'roleLastTurnItems', 'roleLastTurnItemsHTML', '_clankerTurnFocus',
   '_sidebarDoctors', 'agentQueueEffect', 'agentQueueEffectPaused', 'agentQueueEffectMatches',
   'ocUpdateSidebarAgents',
 ];

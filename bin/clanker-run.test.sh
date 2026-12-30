@@ -786,7 +786,7 @@ cp "$pprompts/quality.md" "$pprompts/dedupe.md"
 cat >"$pwork/hive/bin/agent-launch.sh" <<STUB
 #!/bin/bash
 echo ran >> "$tmp/producer-turn-ran"
-echo "FILED: none"
+if [ -e "$tmp/producer-turn-output" ]; then cat "$tmp/producer-turn-output"; else echo "FILED: none"; fi
 # A turn that fails, for the turn-report test (hivecommons/hive#26195).
 if [ -e "$tmp/producer-turn-fail" ]; then exit 7; fi
 STUB
@@ -980,6 +980,29 @@ if [[ "$(turn_field 1 phase)" == "started" && "$(turn_field 1 turn_id)" == "qual
 if [[ -n "$(turn_field 1 instance)" ]]; then ok "due: the report names the worker, so the dashboard can list it while it runs"; else bad "due: the start report names no worker: $(sed -n 1p "$pturns" 2>/dev/null)"; fi
 if [[ "$(turn_field 2 phase)" == "finished" && "$(turn_field 2 status)" == "ok" && "$(turn_field 2 turn_id)" == "quality-20261222T153000-bb" && "$(turn_field 2 issues_filed)" == "0" && "$(turn_field 2 issues_verified)" == "0" ]]; then ok "due: the second report is the finish, with status and issues filed"; else bad "due: finish report: $(sed -n 2p "$pturns" 2>/dev/null)"; fi
 if [[ ! -e "$phome/.config/hive/role-turn-header.txt" ]]; then ok "due: the report's bearer header file is removed"; else bad "due: the report's bearer header file was left behind"; fi
+
+if [[ "$(turn_field 1 repo)" == "myorg/repo1" ]]; then ok "due: the reports name the repository the turn focuses on"; else bad "due: focus repository not reported: $(sed -n 1p "$pturns" 2>/dev/null)"; fi
+
+# What the turn opened: the issues it reports, and the pull requests its output
+# links that this contributor created since the turn began.
+pgh="$tmp/producer-gh"
+mkdir -p "$pgh"
+cat >"$pgh/gh" <<'STUB'
+#!/bin/bash
+case "$1 $2 $3" in
+  "issue view 7") echo '{}' ;;
+  "pr view https://github.com/myorg/repo1/pull/8") echo "octocat 2999-01-01T00:00:00Z" ;;
+  "pr view https://github.com/myorg/repo1/pull/9") echo "octocat 2000-01-01T00:00:00Z" ;;
+  "pr view https://github.com/myorg/repo1/pull/10") echo "somebody 2999-01-01T00:00:00Z" ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$pgh/gh"
+printf 'opened https://github.com/myorg/repo1/pull/8 after https://github.com/myorg/repo1/pull/9 and https://github.com/myorg/repo1/pull/10\nFILED: myorg/repo1#7\nFILED: myorg/repo1#404\n' >"$tmp/producer-turn-output"
+PATH="$pgh:$PATH" run_producer quality
+rm -f "$tmp/producer-turn-output"
+if [[ "$(turn_field 2 issues)" == "['myorg/repo1#7']" && "$(turn_field 2 issues_filed)" == "2" ]]; then ok "opened: the finish report names the issue that was found, and counts both"; else bad "opened: issues not as expected: $(sed -n 2p "$pturns" 2>/dev/null) $pout"; fi
+if [[ "$(turn_field 2 pulls)" == "['myorg/repo1#8']" ]]; then ok "opened: only this turn's own pull request is named, not an older or somebody else's"; else bad "opened: pulls not as expected: $(sed -n 2p "$pturns" 2>/dev/null) $pout"; fi
 
 # A failed turn is reported as it ended, and still exits 3.
 : >"$tmp/producer-turn-fail"

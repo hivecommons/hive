@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -30,6 +31,10 @@ const (
 	fixPushPushed  = "pushed"
 	fixPushNone    = "not_pushed"
 	fixPushRefused = "refused" // a permission denial, outside the model's push rate
+	// fixPushUnknown is how an activity entry spells a record's empty
+	// FixPush, so that it differs from an older hub's entry, which has no
+	// push result at all (hivecommons/hive#28095).
+	fixPushUnknown = "unknown"
 )
 
 // isFixTaskRun reports whether rec is a rework (fix-pr) record rather than a
@@ -150,13 +155,43 @@ type fixRunResult struct {
 	DifficultyModel string
 	// LentPush: the hive lent this run a push key (hivecommons/hive#25022).
 	LentPush bool
+	// Failed: the relay reported the task failed. Outcome cannot say so when
+	// the push was refused, which records outcomeBlocked for a completed and
+	// a failed task alike.
+	Failed bool
+}
+
+// fixAttemptActivity snapshots what the Live activity row of an ended fix-pr
+// task says about the connection, and returns the function that books the row
+// from the task's settled rework record (hivecommons/hive#28095). Duration,
+// push result and reason come from that record, so the row and the run history
+// agree. A finished attempt that pushed carries no reason, like a shipped run.
+func (h *ContributeWSHub) fixAttemptActivity(c *ContributorConnection, failed bool) func(TaskRunRecord) {
+	c.mu.Lock()
+	adv := c.advisor()
+	c.mu.Unlock()
+	return func(rec TaskRunRecord) {
+		action, reason, push := activityFixAttemptFinished, rec.Reason, rec.FixPush
+		if failed {
+			action = activityFixAttemptFailed
+		} else if push == fixPushPushed {
+			reason = ""
+		}
+		if push == "" {
+			push = fixPushUnknown
+		}
+		desc := fmt.Sprintf("%s %s (task %s)", taskKindFixPR, strings.Join(rec.FixPRs, ", "), rec.TaskID)
+		h.addActivityEntryVerdict(reason, "", "", push, int(rec.DurationS), rec.Username, action, rec.Role, rec.Backend, rec.Model, rec.Effort, rec.EffortSource, desc, adv)
+	}
 }
 
 // recordFixTaskRun appends one rework record for fix-pr task taskID, run by
-// c over prs. Best-effort, like appendTaskRun.
+// c over prs, and books its Live activity row. Best-effort, like
+// appendTaskRun.
 func (h *ContributeWSHub) recordFixTaskRun(c *ContributorConnection, taskID string, prs []WSFixPR, dispatchedAt time.Time, res fixRunResult) {
 	if rec, ok := h.fixTaskRunRecord(c, taskID, prs, dispatchedAt, res); ok {
 		h.appendFixTaskRun(rec)
+		h.fixAttemptActivity(c, res.Failed)(rec)
 	}
 }
 
@@ -164,18 +199,21 @@ func (h *ContributeWSHub) recordFixTaskRun(c *ContributorConnection, taskID stri
 // taken from GitHub (fixPushFromGitHub, #25017). The record is snapshotted
 // now, while the connection still describes the run; the GitHub reads and
 // the append run on their own goroutine so a slow GitHub never stalls the
-// contributor's frame handling. settle maps GitHub's answer to the push
-// state to record. Close waits on fixPushChecks, as do tests.
+// contributor's frame handling. The Live activity row waits with the record,
+// so it is written once, with the push result. settle maps GitHub's answer to
+// the push state to record. Close waits on fixPushChecks, as do tests.
 func (h *ContributeWSHub) recordFixTaskRunAfterPushCheck(c *ContributorConnection, login, taskID string, prs []WSFixPR, dispatchedAt time.Time, res fixRunResult, settle func(push string, checked bool) (string, bool)) {
 	rec, ok := h.fixTaskRunRecord(c, taskID, prs, dispatchedAt, res)
 	if !ok {
 		return
 	}
+	bookActivity := h.fixAttemptActivity(c, res.Failed)
 	h.fixPushChecks.Add(1)
 	go func() {
 		defer h.fixPushChecks.Done()
 		rec.FixPush, rec.FixPushChecked = settle(h.fixPushFromGitHub(context.Background(), login, prs, dispatchedAt))
 		h.appendFixTaskRun(rec)
+		bookActivity(rec)
 	}()
 }
 

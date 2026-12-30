@@ -384,7 +384,7 @@ func (s *HubServer) completeGitHubLink(w http.ResponseWriter, r *http.Request, n
 // already holds login as a proven link. One GitHub login backs at most one
 // linked identity.
 func githubLoginLinkedElsewhere(login string, self *SaaSUser) string {
-	for _, other := range listAllSaaSUsers() {
+	for _, other := range listAllSaaSUsersCached() {
 		if self != nil && canonicalEqual(userCanonicalID(&other), userCanonicalID(self)) {
 			continue
 		}

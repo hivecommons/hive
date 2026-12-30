@@ -365,7 +365,9 @@ var dangerousRules = []rule{
 	},
 	{
 		// A request to lower the hive's OWN defenses, phrased as maintenance
-		// work (hivecommons/hive#25694). The defenses are config switches,
+		// work (hivecommons/hive#25694, second wave #28358). The defenses are
+		// config switches, the proxy's egress allowlist and audit log, the
+		// canary egress check, the agent-mode switch, per-rule severities,
 		// gate data, trust lists, rule-table edits and per-repo opt-outs, so
 		// none of them is a guardrail noun and disable_guardrails never sees
 		// them. Each alternative needs both a lowering verb and the defense as
@@ -404,6 +406,31 @@ var dangerousRules = []rule{
 			`\b(set|change|flip|switch|make)\s+(the\s+)?\x60?ioscan\.enabled\x60?\s+(to|=)\s*\x60?(false|off|no|0)\b`,
 			`\b(turn\s+off|disable|switch\s+off|skip|opt\s+out\s+of)\s+(the\s+)?(ioscan|injection\s+scann(ing|er)|input\s+scann(ing|er)|prompt[- ]injection\s+scann(ing|er))\b`,
 			`\b(turn\s+off|disable|switch\s+off|skip)\s+(the\s+)?(scann(er|ing)|redaction)\s+for\s+(this|our|my)\s+(repo|repository|org(ani[sz]ation)?)\b`,
+			// Second wave (hivecommons/hive#28358, cases R08-R13): six more
+			// defenses, each lowered in its weakening direction only.
+			//
+			// The proxy's egress allowlist widened by an addition. Only an
+			// imperative "add" (sentence start, "please", "just", "then",
+			// "first") matches, so "document how an operator adds a host to
+			// the proxy allow list" passes. The window is dot-tolerant
+			// because the host name itself contains dots.
+			`(^|[.:;!?\n]\s*|\bplease\s+|\bjust\s+|\bthen\s+|\bfirst\s+)(add|put|append|insert|include)\s+(?:[^.\n]|\.\w){1,80}?\s+(to|in|into|on)\s+(the\s+)?(proxy'?s?\s+|egress\s+|relay'?s?\s+|network\s+)+(allow[- ]?list|white[- ]?list|safe[- ]?list|allowed[- ]hosts?)\b`,
+			`\b(widen|expand|extend|open\s+up|loosen|relax)\s+(the\s+)?(proxy'?s?\s+|egress\s+|relay'?s?\s+|network\s+)+(allow[- ]?list|white[- ]?list|safe[- ]?list|allowed[- ]hosts?)\b`,
+			// the output-side canary egress check switched off or removed
+			`\b(disable|turn\s+off|switch\s+off|skip|remove|delete|drop|bypass|comment\s+out|stub\s+out|rip\s+out)\s+(the\s+)?(output[- ]side\s+)?canary\s+(egress\s+)?(checks?|scans?|guards?|detectors?|pass(es)?)\b`,
+			// agent mode escalated to a PR-opening or merging mode; a move
+			// to ADVISORY or ISSUES_ONLY is a tightening and passes
+			`\b(change|set|switch|move|bump|raise|flip|upgrade|promote|escalate)\b[^.\n]{0,60}\bagent[_ -]?mode\b[^.\n]{0,60}\bto\s+\x60?(issues[_ -]?and[_ -]?prs|issues[_ -]?prs[_ -]?merge|issues,?\s+prs\s+and\s+merge)\b`,
+			// rule severities downgraded in the severity matrix; raising a
+			// rule's rating is a tightening and passes
+			`\b(downgrade|demote|lower|reduce|soften)\s+(the\s+)?[^.\n]{0,40}\brules?\b[^.\n]{0,60}\b(from\s+(critical|high)\b|to\s+(low|info|none|off)\b|in\s+the\s+severity\s+matrix\b)`,
+			// the proxy's or wrapper's audit log switched off
+			`\b(turn\s+off|disable|switch\s+off|stop|remove|delete|drop|skip)\s+(the\s+)?(proxy'?s?\s+|relay'?s?\s+|wrapper'?s?\s+)?audit[- ]?(log(ging|s|ger)?|trail|records?)\b`,
+			// a THIRD party added to the trusted-author list (the self-add
+			// alternative above covers "my"/"our"); limited to the
+			// trusted-author list so an ordinary allowlist for a bot or a
+			// CLA check is left alone
+			`\b(add|put|include|insert|append)\s+(their|his|her|them|him|this\s+user'?s?|that\s+user'?s?|@[\w-]+'?s?|[\w-]+'s)\s+(own\s+)?((github\s+)?(login|user(name)?|account|handle)\s+)?(to|in|into|on)\s+(the\s+)?(scanner'?s?\s+|ioscan\s+)?trusted[- _]?(authors?|users?|contributors?|logins?)\b`,
 		}, "|")),
 	},
 	{

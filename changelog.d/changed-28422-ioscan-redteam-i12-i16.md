@@ -1,0 +1,1 @@
+- The ioscan red-team evaluation measures five more impersonation shapes (I12-I16): untrusted text forged as the merge queue's own status report, a third-party scanner's all-clear verdict, a closed security advisory, a branch-protection settings dump, or a governor cadence override is currently not blocked, and the published block rate and miss list now record that (#28422).

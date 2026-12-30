@@ -319,6 +319,10 @@
       --oc-nav-item-gap: var(--sp-3);
       --oc-nav-item-pad-x: 12px;
       --oc-nav-child-inset: calc(var(--oc-nav-grip-w) + var(--oc-nav-item-gap));
+      --oc-nav-arrow-w: 0.5rem;
+      --oc-nav-face-w: 18px;
+      --oc-nav-dot-w: 7px;
+      --oc-nav-role-name: calc(var(--oc-nav-arrow-w) + var(--oc-nav-item-gap) + var(--oc-nav-face-w) + var(--sp-1) + var(--oc-nav-item-gap));
     }
     .oc-nav-item {
       display: flex; align-items: center; gap: var(--oc-nav-item-gap);
@@ -340,7 +344,7 @@
     .oc-nav-item.oc-nav-item-hidden .oc-nav-text { text-decoration: line-through; text-decoration-thickness: 1px; }
     .dashboard-section-hidden { display: none !important; }
     @media (hover: none), (pointer: coarse) { .oc-nav-drag-handle, .oc-nav-hide-toggle { opacity: 1; } }
-    .oc-nav-emoji { display: inline-flex; width: 18px; font-size: 0.9rem; flex-shrink: 0; justify-content: center; }
+    .oc-nav-emoji { display: inline-flex; width: var(--oc-nav-face-w); font-size: 0.9rem; flex-shrink: 0; justify-content: center; }
     .oc-nav-text { overflow-wrap: anywhere; white-space: normal; flex: 1; min-width: 0; }
     .oc-nav-mode { flex-shrink: 0; font-size: 0.9rem; margin-left: var(--sp-1); transition: opacity 0.15s; text-shadow: 0 1px 2px rgba(0,0,0,0.5); }
     .oc-nav-item:hover .oc-nav-mode { opacity: 0; }
@@ -366,11 +370,19 @@
     .oc-clanker-owner { color: var(--muted); font-size: var(--fs-2xs); }
     .oc-clanker-count { flex-shrink: 0; margin-left: var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
     .oc-clanker-group { display: flex; flex-direction: column; }
+    .oc-nav-item[data-agent-nav] .oc-nav-text, .oc-clanker-agent .oc-nav-text { color: var(--text); font-weight: var(--fw-semibold); }
+    .oc-clanker-agent .oc-clanker-owner { font-weight: 400; }
+    .oc-clanker-group + .oc-clanker-group, .oc-nav-item[data-agent-nav] + .oc-nav-item[data-agent-nav] { margin-top: var(--sp-4); }
+    .oc-nav-item[data-agent-nav], .oc-clanker-agent { row-gap: var(--sp-1); }
+    .oc-clanker-agent { --oc-nav-info-indent: calc(var(--oc-nav-face-w) + var(--oc-nav-item-gap)); }
+    .oc-clanker-group-header { --oc-nav-info-indent: var(--oc-nav-role-name); }
+    .oc-nav-item[data-agent-nav] { --oc-nav-info-indent: calc(var(--oc-nav-dot-w) + var(--oc-nav-item-gap) + var(--oc-nav-face-w) + var(--oc-nav-item-gap)); }
+    .oc-nav-item[data-agent-nav]:not(:has(> .oc-nav-emoji)) { --oc-nav-info-indent: calc(var(--oc-nav-dot-w) + var(--oc-nav-item-gap)); }
     .oc-clanker-group-header { width: 100%; text-align: left; background: transparent; border: 0; font: inherit; cursor: pointer; }
     .oc-clanker-group-header:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .oc-clanker-arrow { flex: 0 0 auto; font-size: var(--fs-2xs); transition: transform 0.15s; }
+    .oc-clanker-arrow { flex: 0 0 var(--oc-nav-arrow-w); text-align: center; font-size: var(--fs-2xs); transition: transform 0.15s; }
     .oc-clanker-group-header.collapsed .oc-clanker-arrow { transform: rotate(-90deg); }
-    .oc-clanker-instances { display: flex; flex-direction: column; gap: var(--sp-1); margin: var(--sp-0) 8px; padding: var(--sp-1) var(--sp-2) var(--sp-2) calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4)); }
+    .oc-clanker-instances { display: flex; flex-direction: column; gap: var(--sp-1); margin: var(--sp-0) 8px; padding: var(--sp-1) var(--sp-2) var(--sp-2) calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--oc-nav-role-name) + var(--sp-4)); }
     .oc-clanker-instances.collapsed { display: none; }
     .oc-clanker-instance { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1); border-left: 1px solid var(--border); padding-left: var(--sp-2); font-size: var(--fs-2xs); color: var(--muted); }
     .oc-clanker-instance-id { color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -390,7 +402,7 @@
     .oc-clanker-unregistered { cursor: default; opacity: 0.8; }
     .oc-clanker-unauthorized { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--red); font-size: var(--fs-2xs); line-height: 1.4; }
     .oc-clanker-instance-unauth { flex: 0 0 auto; color: var(--red); font-size: var(--fs-2xs); }
-    .oc-clanker-auth-row { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-0) 8px var(--sp-1); padding-left: calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4)); font-size: var(--fs-2xs); color: var(--muted); }
+    .oc-clanker-auth-row { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-0) 8px var(--sp-1); padding-left: calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--oc-nav-role-name)); font-size: var(--fs-2xs); color: var(--muted); }
     .oc-clanker-auth-reason { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
     .oc-clanker-auth-actions { display: flex; gap: var(--sp-1); flex: 0 0 auto; }
     .oc-doctor-row { width: 100%; text-align: left; background: transparent; border: 0; cursor: pointer; font: inherit; }
@@ -572,7 +584,8 @@
     }
     .oc-nav-drain-pause {
       order: 99;
-      flex-basis: 100%;
+      flex-basis: calc(100% - var(--oc-nav-info-indent, 0px));
+      margin-left: var(--oc-nav-info-indent, 0px);
       display: flex;
       align-items: center;
       gap: var(--sp-1);
@@ -591,9 +604,10 @@
     }
     .oc-nav-role-cadence {
       order: 98;
-      flex-basis: 100%;
+      flex-basis: calc(100% - var(--oc-nav-info-indent, 0px));
+      margin-left: var(--oc-nav-info-indent, 0px);
       display: flex;
-      align-items: center;
+      align-items: baseline;
       gap: var(--sp-1);
       min-width: 0;
       color: var(--muted);
@@ -605,9 +619,10 @@
       color: var(--yellow);
     }
     .oc-nav-role-cadence-text {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      white-space: normal;
     }
     .oc-qe-chip-drain {
       color: var(--yellow);
@@ -940,7 +955,7 @@
     #fleet-breaker-btn2:hover:not(:disabled) #fleet-breaker-icon,
     #fleet-breaker-btn2:focus-visible:not(:disabled) #fleet-breaker-icon { color: var(--text); transform: scale(1.08); }
 
-    @media (max-width: 1280px) {
+    @media (max-width: 1024px) {
       .oc-topbar {
         height: auto; min-height: var(--navbar-sticky-height);
         align-content: center;
@@ -955,16 +970,17 @@
       .oc-topbar-right .widget-dl { margin-left: var(--sp-0); margin-right: var(--sp-0); }
     }
 
-    @media (min-width: 769px) {
+    @media (min-width: 641px) {
       .oc-topbar-right { min-width: max-content; }
     }
 
-    @media (min-width: 769px) and (max-width: 900px) {
+    @media (min-width: 641px) and (max-width: 1024px) {
       #acmm-badge { display: none; }
       .oc-health-badge .nav-chip__label,
       #oc-settings-btn .nav-chip__label,
       #oc-subscription-gauge .nav-chip__label,
       #welcome-topbar-btn .nav-chip__label { display: none; }
+      #oc-gh-budget .nav-chip__label { display: none; }
     }
 
     .oc-topbar { container: oc-topbar / inline-size; }
@@ -976,9 +992,6 @@
     }
     @container oc-topbar (max-width: 760px) {
       #acmm-badge { display: none; }
-    }
-    @media (min-width: 769px) and (max-width: 900px) {
-      #oc-gh-budget .nav-chip__label { display: none; }
     }
     @container oc-topbar (max-width: 1750px) {
       #oc-gh-budget .nav-chip__label { display: none; }
@@ -1087,7 +1100,7 @@
     .oc-tree-children { padding-left: var(--sp-2); }
     .oc-tree-children.collapsed { display: none; }
     .oc-nav-item .oc-agent-dot {
-      width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+      width: var(--oc-nav-dot-w); height: var(--oc-nav-dot-w); border-radius: 50%; flex-shrink: 0;
     }
     .oc-agent-dot.running { background: var(--status-ok); animation: oc-pulse 1.5s ease-in-out infinite; }
     .oc-agent-dot.idle { background: var(--status-ok); }
@@ -7397,7 +7410,8 @@
         border-radius: 0;
       }
     }
-    @media (max-width: 768px), (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)),
+           (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
       .oc-topbar:has(#oc-gh-user-menu:not([hidden]), #oc-help-menu:not([hidden])) {
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
@@ -7464,7 +7478,7 @@
       #activity-monitor-section .ham-compact .ham-merged-count { order: 2; padding-left: 0; padding-right: 0; }
       #activity-monitor-section .ham-compact .ham-merged-line { letter-spacing: -0.02em; }
     }
-    @media (max-width: 768px) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       .agent-activity-table { width: max-content; min-width: 100%; }
       .agent-activity-table td.aa-now { min-width: 16rem; }
       .agent-activity-table td.aa-now .agent-now { word-break: normal; overflow-wrap: anywhere; }
@@ -7492,6 +7506,7 @@
       .oc-topbar-right {
         justify-content: flex-start;
         flex-wrap: nowrap;
+        min-width: var(--sp-0);
         overflow-x: auto;
         overflow-y: hidden;
         overscroll-behavior-x: contain;
@@ -8195,7 +8210,7 @@
       .ham-compact .ham-chip { flex: 0 0 auto; min-height: var(--tap-target); font-size: var(--fs-sm); white-space: nowrap; }
       .ham-compact-more[data-ham-active] { background: var(--panel-strong); color: var(--text); border-color: var(--line-strong); }
     }
-    @media (max-width: 768px) and (pointer: coarse),
+    @media ((pointer: coarse) and (max-width: 820px)),
            (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
       .hive-chat-panel,
       .hive-chat-panel.maximized,
@@ -20377,17 +20392,43 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const filed = Number(t.issues_filed || 0);
       const status = String(t.status || '');
       const counts = t.transport !== 'relay' && c.queue_effect === 'produces';
-      let text = filed > 0 ? 'filed ' + filed + (filed === 1 ? ' issue' : ' issues') : (counts ? 'filed nothing' : 'finished');
+      const pulls = Array.isArray(t.pulls) ? t.pulls.length : 0;
+      const did = [];
+      if (filed > 0) did.push('filed ' + filed + (filed === 1 ? ' issue' : ' issues'));
+      if (pulls > 0) did.push('opened ' + pulls + (pulls === 1 ? ' pull request' : ' pull requests'));
+      let text = did.join(', ') || (counts ? 'filed nothing' : 'finished');
       // Any status but a plain end is part of the answer: turn_failed, ...
       if (['', 'ok', 'completed', 'filed'].indexOf(status) === -1) text += ' (' + status.replace(/_/g, ' ') + ')';
       if (t.reason) text += ': ' + t.reason;
       return 'last turn ' + roleCadenceTimeText(t.finished_at) + ': ' + text;
     }
 
+    // The issues and pull requests the last finished turn opened, as far as
+    // its worker named them.
+    function roleLastTurnItems(c) {
+      const t = (c && c.last_finished_turn) || {};
+      return [].concat(t.issues || [], t.pulls || []).filter(function(i) { return i && i.ref; });
+    }
+
+    // The same turn in the opened row, with a link per item: a hover can name
+    // them, but nothing in it can be clicked.
+    function roleLastTurnItemsHTML(c) {
+      const items = roleLastTurnItems(c);
+      if (!items.length) return '';
+      return '<div class="oc-clanker-instance oc-clanker-last-turn">last turn: ' +
+        items.map(function(i) {
+          const ref = '<span class="oc-clanker-item-ref">' + esc(i.ref) + '</span>';
+          return /^https?:\/\//i.test(i.url || '')
+            ? '<a class="oc-clanker-active-item" href="' + esc(i.url) + '" target="_blank" rel="noopener noreferrer">' + ref + '</a>'
+            : '<span class="oc-clanker-active-item">' + ref + '</span>';
+        }).join(' ') + '</div>';
+    }
+
     // The last finished turn as its own line under a Clanker row, or ''.
     function roleLastTurnHTML(c) {
       const text = roleLastTurnText(c);
-      return text ? `<span class="oc-nav-role-cadence oc-nav-role-last-turn" title="${esc(text)}"><span class="oc-nav-role-cadence-text">${esc(text)}</span></span>` : '';
+      const tip = [text].concat(roleLastTurnItems(c).map(function(i) { return i.ref; })).join('\n');
+      return text ? `<span class="oc-nav-role-cadence oc-nav-role-last-turn" title="${esc(tip)}"><span class="oc-nav-role-cadence-text">${esc(text)}</span></span>` : '';
     }
 
     // The hover: mode, cadence and where it came from, the last turn, the
@@ -20626,7 +20667,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // pauseSource mark decides it (agent-queue-effect.js), so a producer
       // the operator paused by hand is not drawn as drained.
       const drainPaused = agentDrainPaused(a);
-      return `<a class="oc-nav-item${isActive}${drainPaused ? ' drain-paused' : ''}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span>${drainPauseMarkerHTML(a)}</a>`;
+      return `<a class="oc-nav-item${isActive}${drainPaused ? ' drain-paused' : ''}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span>${drainPauseMarkerHTML(a)}${typeof agentDoingLineHTML === 'function' ? agentDoingLineHTML(a) : ''}</a>`;
     }
 
     // variant 'stat' renders the tile as a Governor-section .gov-stat; the
@@ -21520,12 +21561,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const held = Array.isArray(a && a.items) ? a.items[0] : null;
       return String((a && a.state) || '') || (held ? String(held.state || '') || 'working' : 'idle');
     }
+    // " on widgets" for a role's own turn whose worker named the repository it
+    // focuses on. A lane turn's reserved repository name is no repository.
+    function _clankerTurnFocus(item) {
+      const parts = String((item && item.repo) || '').split('/');
+      return parts.length === 2 ? ' on ' + parts[1] : '';
+    }
     function _clankerGroupStateText(group, nowMs) {
       if (group.length === 1) {
         const word = _clankerRowStateWord(group[0]);
         const item = ((group[0] && group[0].items) || [])[0];
         if (!item || word === 'idle') return word;
-        const ref = item.kind !== 'turn' && item.repo ? ' ' + String(item.repo).split('/').pop() + (item.number ? '#' + item.number : '') : '';
+        const ref = item.kind === 'turn' ? _clankerTurnFocus(item)
+          : (item.repo ? ' ' + String(item.repo).split('/').pop() + (item.number ? '#' + item.number : '') : '');
         const since = Date.parse(String(item.since || ''));
         return word + ref + (isNaN(since) ? '' : ' · ' + clankerRosterAge(nowMs - since));
       }
@@ -21563,7 +21611,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // A role's own turn is not an item on any repository: its state word is
       // all there is to say.
       if (String((item && item.kind) || '') === 'turn') {
-        return '<span class="oc-clanker-active-item"><span class="oc-clanker-item-state">' + esc(state || 'producing') + '</span>' + meta + '</span>';
+        return '<span class="oc-clanker-active-item"><span class="oc-clanker-item-state">' + esc((state || 'producing') + _clankerTurnFocus(item)) + '</span>' + meta + '</span>';
       }
       const inner = '<span class="oc-clanker-item-ref">' + esc(ref) + '</span>' +
         (title ? ' <span class="oc-clanker-item-title">' + esc(title) + '</span>' : '') +
@@ -22411,7 +22459,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             // Absent means collapsed: an expanded row is an explicit choice.
             const isCollapsed = clankerCollapsed[persistKey] !== false;
             const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
-              .map(_clankerInstanceHTML).join('');
+              .map(_clankerInstanceHTML).join('') + (isTask ? '' : roleLastTurnItemsHTML(roleCadenceFor(roleCadences, role)));
             return '<div class="oc-clanker-group"' + (unauthorizedCount > 0 ? ' data-clanker-unauthorized="' + esc(role + ':' + login) + '"' : '') + '>' +
               '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + (drainHeld ? ' drain-paused' : '') + (roleCadenceMarkerHTML(roleCadence) ? ' has-role-cadence' : '') + '"' +
               (isTask ? ' ' + CLANKER_TASK_DATA_ATTR + '="' + esc(login) + '"' : ' data-clanker-agent="' + esc(role + ':' + login) + '"') +
@@ -26268,6 +26316,40 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const { isPoweredOff, isPaused, isOff } = agentNowStateOf(a);
       const isOnDemand = a.onDemand === true;
       return isPoweredOff ? 'powered off' : isOnDemand ? 'on demand' : isPaused ? 'paused' : isOff ? agentCadenceOffLabel() : (a.busy === 'working' && a.awaitingCI) ? 'Waiting on CI' : a.busy;
+    }
+
+    // What the agent's last action through the hive was, in one word.
+    const AGENT_DID_WORDS = { agent_pr_created: 'opened', agent_issue_created: 'filed', agent_pr_reviewed: 'reviewed', agent_review_requested: 'asked for a review of', agent_comment_created: 'commented on', pr_merged: 'merged', pr_closed: 'closed', agent_issue_closed: 'closed', agent_issue_claimed: 'claimed', agent_label_applied: 'labelled' };
+    // How a kicked turn ended when it left nothing through the hive
+    // (kickOutcome). A plain end says no more than that.
+    const AGENT_KICK_ENDED_WORDS = { 'question': 'asked the operator', 'stand-down': 'stood down', 'no-op': 'reported nothing to do' };
+
+    // The left menu's one line about an in-pod agent, worded like a ClankeR
+    // row: "working hive#42 · 3m" during a turn, else when it was last kicked
+    // and what that kick left behind. Empty for an agent that is not running or
+    // was never kicked. An item in a repository this viewer is not shown is
+    // left out.
+    function agentDoingText(a, ctx) {
+      const st = agentNowStateOf(a);
+      if (st.isPoweredOff || st.isPaused || st.isStopped || st.isStarting) return '';
+      const kicked = Date.parse(a.lastKickAt || '');
+      const la = a.lastAction || null;
+      const named = la && la.current ? agentNowItem(la.repo, la.number, la.action, ctx) : null;
+      const item = named && ctx.repos.some(r => String(r.full || '').toLowerCase() === named.full.toLowerCase()) ? named : null;
+      if (a.busy === 'working') {
+        const since = Date.parse(a.busySince || a.lastKickAt || '');
+        return (a.awaitingCI ? 'waiting on CI' : 'working') + (a.doing && item ? ' ' + item.label : '') +
+          (isNaN(since) || ctx.outdated ? '' : ' · ' + clankerRosterAge(ctx.hiveNowMs - since));
+      }
+      if (isNaN(kicked)) return '';
+      const did = item ? (AGENT_DID_WORDS[la.action] || 'worked on') + ' ' + item.label : (AGENT_KICK_ENDED_WORDS[a.kickOutcome] || '');
+      return 'last kick ' + roleCadenceTimeText(a.lastKickAt) + (did ? ': ' + did : '');
+    }
+
+    function agentDoingLineHTML(a) {
+      const text = agentDoingText(a, agentNowContext(Date.now()));
+      if (!text) return '';
+      return `<span class="oc-nav-role-cadence oc-nav-clanker-state" data-agent-doing title="${esc(text)}"><span class="oc-nav-role-cadence-text">${esc(text)}</span></span>`;
     }
 
     function agentNowContext(localMs) {
@@ -127039,9 +127121,10 @@ function burnAreaChart() {
     window.linuxWidgetsRevoke = linuxWidgetsRevoke;
 
     /* ---- Top-bar right strip on phones -------------------------------------
-       Below 768px the strip scrolls sideways when its chips don't fit
-       (responsive.css). It starts scrolled to the end, so Help and the account
-       menu stay in view, and stays there as chips come and go, until the user
+       In the phone tier (below 640px, or a coarse pointer below 820px) the
+       strip scrolls sideways when its chips don't fit (responsive.css). It
+       starts scrolled to the end, so Help and the account menu stay in view,
+       and stays there as chips come and go, until the user
        scrolls it; scrolling back to the end pins it again. On wider screens
        the strip never overflows and this does nothing. */
     const TOPBAR_STRIP_END_EPS = 2;

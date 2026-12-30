@@ -1,7 +1,9 @@
 package config
 
 import (
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -13,6 +15,8 @@ const (
 	hoursPerDay = 24
 	// workFlowMaxWindows bounds how many windows the chart offers.
 	workFlowMaxWindows = 6
+	// workFlowMaxFeeds bounds how many addresses are read.
+	workFlowMaxFeeds = 4
 	// defaultStageHistoryDays is the default
 	// dashboard.work_flow.stage_history_days.
 	defaultStageHistoryDays = 90
@@ -36,6 +40,10 @@ type DashboardWorkFlowConfig struct {
 	// every issue and pull request. 0 means the default (90); at most
 	// WorkFlowMaxRangeDays.
 	StageHistoryDays int `yaml:"stage_history_days,omitempty" json:"stage_history_days,omitempty"`
+	// Feeds are the addresses of other tools' flow charts, shown below the
+	// hive's own (docs/flow-chart-format.md). The hive reads each once an
+	// hour. Empty means none; at most workFlowMaxFeeds are read.
+	Feeds []string `yaml:"feeds,omitempty" json:"feeds,omitempty"`
 }
 
 // WorkFlowWindowHours is the effective dashboard.work_flow.windows_h.
@@ -71,4 +79,21 @@ func (c *Config) StageHistoryRetention() time.Duration {
 		days = min(c.Dashboard.WorkFlow.StageHistoryDays, WorkFlowMaxRangeDays)
 	}
 	return time.Duration(days) * hoursPerDay * time.Hour
+}
+
+// WorkFlowFeeds is the effective dashboard.work_flow.feeds: http and https
+// addresses, each once.
+func (c *Config) WorkFlowFeeds() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, raw := range c.Dashboard.WorkFlow.Feeds {
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || slices.Contains(out, u.String()) || len(out) == workFlowMaxFeeds {
+			continue
+		}
+		out = append(out, u.String())
+	}
+	return out
 }

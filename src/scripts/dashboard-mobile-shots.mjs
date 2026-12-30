@@ -88,7 +88,9 @@ const VIEWPORTS = [
   { name: '375x667@2', width: 375, height: 667, dpr: 2, mobile: true, ua: IOS_UA },
   { name: '430x932@3', width: 430, height: 932, dpr: 3, mobile: true, ua: IOS_UA },
   { name: '768x1024@2', width: 768, height: 1024, dpr: 2, mobile: true, ua: IPAD_UA },
-  // Landscape phones: wider than the 768px phone breakpoint, under 500px tall.
+  // Landscape phones: under 500px tall. The landscape tier in responsive.css
+  // keys on height + orientation + coarse pointer, not width — 844 and 932
+  // sit past the phone tier's coarse-pointer 820px edge, 667 and 740 under it.
   { name: '844x390@3', width: 844, height: 390, dpr: 3, mobile: true, ua: IOS_UA },
   { name: '932x430@3', width: 932, height: 430, dpr: 3, mobile: true, ua: IOS_UA },
   { name: '667x375@2', width: 667, height: 375, dpr: 2, mobile: true, ua: IOS_UA },

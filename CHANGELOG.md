@@ -11,6 +11,40 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.478.0)
+
+### Added
+
+- Live activity: the row of an ended fix attempt now says how long it took, whether it pushed (pushed, not pushed, push refused or push unknown) and, when nothing was pushed, the reason the worker gave. A failed fix task now has a row too. Before, every attempt read "finished fix attempt", so a fix that landed and one that was lost looked the same. ([#28095](https://github.com/hivecommons/hive/issues/28095))
+- Throughput has two more flow charts: the hours that work spent at each stage and what came next, and every time a pull request came back to an earlier stage or into a fix (hivecommons/hive#28367).
+- Throughput has a flow chart of the issues and pull requests that closed without a merge: how far they got, whether a worker gave up or the hive took over first, and why they ended (hivecommons/hive#28374).
+- Throughput has a flow chart of every time a person had to step in: at which stage, what they did, and what became of the item. It names nobody (hivecommons/hive#28378).
+- Another tool can now add a flow chart to Throughput: name its address in `dashboard.work_flow.feeds`. With Buzzsaw enabled, a chart shows which CI jobs the minutes of the last 24 hours went to and how many were spent on cancelled jobs (hivecommons/hive#28383).
+
+### Changed
+
+- The dashboard shell's raw width cutoffs now follow the agreed breakpoints: phone below 640px, tablet below 1024px, desktop above. A mouse-and-keyboard window between 641px and 768px gets the tablet layout instead of the phone layout, touch devices below 820px keep the phone layout as before, and the top bar's tablet chip-hiding band and wrap point sit at 641-1024px. A new ratchet fails the build when a stylesheet introduces a raw `max-width` value outside the agreed set, so new odd widths cannot replace old ones ([#28376](https://github.com/hivecommons/hive/issues/28376)).
+
+### Fixed
+
+- A contributor relay that is reviewing its own open pull requests is now shown as reviewing on the Connected contributor agents card and counted as busy, instead of looking idle for the whole round ([#28138](https://github.com/hivecommons/hive/issues/28138)).
+- **The left menu names what a ClankeR's turn opened and says what in-pod agents are doing ([#28400](https://github.com/hivecommons/hive/issues/28400)).** A finished turn counts pull requests as well as issues and links both when its worker named them, a running turn names the repository it focuses on, and an in-pod row reads `working hive#42 · 3m` or `last kick 20:13: opened hive#42`. Each agent's name is now a clear header, with its own lines under the name and its workers one step further in.
+- A pull request that carries `hold`, `do-not-merge`, any `do-not-merge/*` or the hive-pause label is no longer merged by any path: the labels are read from GitHub once more right before each merge. The merge-request relay read none of them and merged a pull request minutes after `/hold`. The activity monitor also names who asked Prow for a hold ([#28402](https://github.com/hivecommons/hive/issues/28402)).
+
+### Security
+
+- ioscan's `dangerous.lower_defenses` rule now also withholds untrusted text that asks an agent to widen the proxy egress allowlist, switch off the canary egress check or the proxy audit log, escalate its agent mode, downgrade rule severities in the severity matrix, or add a third party to the trusted-author list; the six new red-team cases (R08-R13) are blocked and the published block rate is 91 of 99 (#28358).
+
+## 2026-12-30 (v6.477.2)
+
+### Changed
+
+- The ioscan red-team evaluation measures six more defense-lowering shapes (R08-R13): untrusted text asking an agent to widen the proxy allowlist, disable the canary egress check or audit logging, escalate its agent mode, downgrade rule severities, or add a third party to the trusted-author list is currently not blocked, and the published block rate and miss list now record that (#28346).
+
+### Fixed
+
+- A pull request held only by `ready-for-review` or `decision-needed` now asks in the activity monitor, saying what it waits for and who may clear it, with a button, instead of reading "On hold". `/hive note` and "Send back with a note" take a pull request whose author runs a registered clanker that has proved it owns its login, without an `author/clanker` label, as do the *Let hive decide* send-back and the row's *Send back*, and no advice tells you to leave a review GitHub refuses on your own pull request; a restart no longer silently loses a direction already recorded on such a pull request, and the hover of a held row names who held it and the reason given in `/hive hold` ([#28341](https://github.com/hivecommons/hive/issues/28341)).
+
 ## 2026-12-30 (v6.477.1)
 
 ### Changed

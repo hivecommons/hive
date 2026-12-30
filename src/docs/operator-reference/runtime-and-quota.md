@@ -1141,6 +1141,7 @@ dashboard:
     windows_h: [24, 168, 720]      # windows Throughput's "Where the work went" chart offers, in hours (1 to 4320, at most 6); it opens on the first
     cache_ttl_s: 300               # how long a computed chart is served before it is computed again
     stage_history_days: 90         # how long every stage change of every issue and pull request is kept, in /data/stage-moves/ (at most 180)
+    feeds: []                      # addresses of other tools' flow charts, read once an hour (at most 4), see ../flow-chart-format.md
 ```
 
 ## `HIVE_GITHUB_TOKEN` permissions

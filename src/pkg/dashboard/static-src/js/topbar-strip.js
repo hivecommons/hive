@@ -1,7 +1,8 @@
     /* ---- Top-bar right strip on phones -------------------------------------
-       Below 768px the strip scrolls sideways when its chips don't fit
-       (responsive.css). It starts scrolled to the end, so Help and the account
-       menu stay in view, and stays there as chips come and go, until the user
+       In the phone tier (below 640px, or a coarse pointer below 820px) the
+       strip scrolls sideways when its chips don't fit (responsive.css). It
+       starts scrolled to the end, so Help and the account menu stay in view,
+       and stays there as chips come and go, until the user
        scrolls it; scrolling back to the end pins it again. On wider screens
        the strip never overflows and this does nothing. */
     const TOPBAR_STRIP_END_EPS = 2;

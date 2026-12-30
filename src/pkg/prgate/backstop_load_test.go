@@ -13,7 +13,11 @@ import (
 // head used to use up the sweep's single context, and every later head then
 // failed its status read on an already-expired deadline, sweep after sweep.
 
-const loadHeadTimeout = 40 * time.Millisecond
+// loadHeadTimeout is the per-head deadline. A healthy head must finish well
+// inside it even on a loaded -race runner (hivecommons/hive#28403: 40ms let a
+// descheduled healthy head expire before its post); only the deliberately
+// stuck head is meant to wait it out.
+const loadHeadTimeout = 400 * time.Millisecond
 
 func loadGate(api *sweepAPI, workers int) *Gate {
 	g := newSweepGate(api, ModeShadow)

@@ -202,3 +202,32 @@ func TestMovesWithoutAFile(t *testing.T) {
 		t.Errorf("moves = %v from %v, %d waiting", got, from, len(st.moves))
 	}
 }
+
+// A log that cannot be written costs no save, and starts whole once it can.
+func TestMovesWaitForTheLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), StateFile)
+	dir := filepath.Join(filepath.Dir(path), movesDir)
+	if err := os.WriteFile(dir, []byte("in the way"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := NewStore(path, func() time.Time { return time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC) })
+	st.Observe("a#1", Claimed, "")
+	if err := st.Save(); err != nil {
+		t.Fatalf("the store must save: %v", err)
+	}
+	if !st.Dirty() {
+		t.Error("nothing asks for another try")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil { // and an empty directory is no log yet
+		t.Fatal(err)
+	}
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if got, began := st.Moves(time.Time{}); len(got) != 1 || began.IsZero() || st.Dirty() {
+		t.Errorf("moves = %+v from %v, dirty %v", got, began, st.Dirty())
+	}
+}
