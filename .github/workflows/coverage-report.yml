@@ -36,7 +36,7 @@ on:
         type: string
         default: ''
       publish-branch:
-        description: 'If set, also publish hive-coverage.json to this branch (needs contents: write)'
+        description: 'If set, also publish hive-coverage.json to this branch (the publish job needs contents: write; it refuses the default branch and release lines)'
         type: string
         default: ''
 
@@ -48,16 +48,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: ${{ inputs.publish-branch != '' }}
-      # The hive scripts live in the hive repo, not the caller's checkout.
+          persist-credentials: false
+      # The hive scripts live in the hive repo, not the caller's checkout. Use
+      # this workflow's own commit so a caller pinned by SHA gets pinned scripts.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: hivecommons/hive
-          ref: v6
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           path: .hive-contract
           sparse-checkout: .github/scripts/hive-coverage.py
           persist-credentials: false
@@ -87,17 +88,46 @@ jobs:
         with:
           name: hive-coverage
           path: hive-coverage.json
+
+  publish:
+    # Separate job: contents: write never reaches the caller's command above.
+    if: inputs.publish-branch != ''
+    needs: coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive-contract
+          sparse-checkout: .github/scripts/hive-coverage.py
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hive-coverage
+          path: ${{ runner.temp }}/hive-coverage
       - name: Publish to branch
-        if: inputs.publish-branch != ''
         env:
           BRANCH: ${{ inputs.publish-branch }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          install -m 644 hive-coverage.json "$RUNNER_TEMP/hive-coverage.json"
+          default=$(gh api "repos/$REPO" --jq .default_branch)
+          python3 .hive-contract/.github/scripts/hive-coverage.py check-branch --branch "$BRANCH" --default "$default"
+          python3 .hive-contract/.github/scripts/hive-coverage.py validate "$RUNNER_TEMP/hive-coverage/hive-coverage.json"
+          install -m 644 "$RUNNER_TEMP/hive-coverage/hive-coverage.json" "$RUNNER_TEMP/hive-coverage.json"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout --orphan hive-coverage-publish
-          git rm -rf --quiet .
+          git rm -rf --quiet --cached .
+          git clean -fdxq -e .hive-contract
           cp "$RUNNER_TEMP/hive-coverage.json" .
           git add hive-coverage.json
           git commit -s --quiet -m "hive-coverage $(date -u +%Y-%m-%dT%H:%M:%SZ)"

@@ -41,6 +41,24 @@ class BuildTests(unittest.TestCase):
                 hc.build(fmt, "", "t", TS)
 
 
+class BranchGuardTests(unittest.TestCase):
+    def test_default_branch_refused(self):
+        self.assertIn("default branch", hc.branch_refusal("trunk-x", "trunk-x"))
+        self.assertIn("default branch", hc.branch_refusal("refs/heads/dev", "dev"))
+
+    def test_release_lines_refused(self):
+        for b in ("main", "master", "v6", "release/1.2", "release-2", ""):
+            self.assertIsNotNone(hc.branch_refusal(b, "other"), b)
+
+    def test_dedicated_branch_allowed(self):
+        for b in ("hive-coverage", "quality-badges", "coverage/data"):
+            self.assertIsNone(hc.branch_refusal(b, "main"), b)
+
+    def test_cli(self):
+        self.assertEqual(hc.main(["check-branch", "--branch", "main", "--default", "main"]), 1)
+        self.assertEqual(hc.main(["check-branch", "--branch", "hive-coverage", "--default", "main"]), 0)
+
+
 class ValidateTests(unittest.TestCase):
     good = {"version": 1, "percent": 50, "basis": "line", "tool": "x", "timestamp": TS}
 

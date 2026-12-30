@@ -11,6 +11,7 @@ Contract (version 1), a JSON object published by a managed repo:
 Subcommands:
   build  --format F --input FILE --tool NAME --out FILE   (F: go, lcov, cobertura, jacoco)
   validate FILE
+  check-branch --branch B --default D   (refuse a publish target that is the default or a release line)
 Stdlib only; no network.
 """
 import argparse
@@ -121,6 +122,23 @@ def read_contract(raw):
     return doc if not validate(doc) else None
 
 
+PROTECTED_BRANCH = re.compile(r"(main|master|trunk|develop|v\d+(\.\d+)*|release([/-].*)?|releases/.*)")
+
+
+def branch_refusal(branch, default):
+    """Return why `branch` may not be force-published to, or None when it is allowed."""
+    name = (branch or "").strip()
+    if name.startswith("refs/heads/"):
+        name = name[len("refs/heads/"):]
+    if not name:
+        return "publish-branch is empty"
+    if name == (default or "").strip():
+        return "publish-branch %r is the repository's default branch" % name
+    if PROTECTED_BRANCH.fullmatch(name):
+        return "publish-branch %r looks like a protected release line" % name
+    return None
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -131,7 +149,16 @@ def main(argv):
     b.add_argument("--out", required=True)
     v = sub.add_parser("validate")
     v.add_argument("file")
+    c = sub.add_parser("check-branch")
+    c.add_argument("--branch", required=True)
+    c.add_argument("--default", required=True)
     a = ap.parse_args(argv)
+    if a.cmd == "check-branch":
+        why = branch_refusal(a.branch, a.default)
+        if why:
+            print("refusing to force-push: " + why, file=sys.stderr)
+            return 1
+        return 0
     if a.cmd == "build":
         with open(a.input, encoding="utf-8", errors="replace") as f:
             doc = build(a.format, f.read(), a.tool)
