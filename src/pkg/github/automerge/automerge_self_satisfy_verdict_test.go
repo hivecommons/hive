@@ -8,6 +8,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -319,7 +320,7 @@ func TestNewSelfSatisfyVerdictNamesPerspectives(t *testing.T) {
 	}
 }
 
-// TestSelfSatisfyAskFactsFollowsTheRule is the "cannot disagree" guarantee of
+// TestSelfSatisfyAskFactsFollowsTheRule is the one-decision guarantee of
 // hivecommons/hive#28600: the pass states a candidate it has verified as the
 // rule's facts, and askpolicy.MergeReady — the same answer the Activity
 // Monitor row reads as "In the merge queue: it is ready" — decides whether
@@ -338,15 +339,29 @@ func TestSelfSatisfyAskFactsFollowsTheRule(t *testing.T) {
 		ready bool
 	}{
 		{name: "hive authored, swarm approved", facts: base, ready: true},
-		{name: "a lane takes the author", facts: func() selfSatisfyFacts {
+		{name: "a lane admitted the author", facts: func() selfSatisfyFacts {
 			f := base()
 			f.Labels = []string{stagelabels.ReviewPending.Label(), "size/M"}
 			f.LaneTakesAuthor = true
 			return f
 		}, ready: true},
-		{name: "an author no lane takes asks a person", facts: func() selfSatisfyFacts {
+		{name: "an author no lane admitted asks a person", facts: func() selfSatisfyFacts {
 			f := base()
 			f.Labels = []string{stagelabels.ReviewPending.Label(), "size/M"}
+			return f
+		}, ready: false},
+		{name: "a head that waits on another pull request asks a person", facts: func() selfSatisfyFacts {
+			f := base()
+			f.Labels = []string{stagelabels.ReviewPending.Label(), "size/M"}
+			f.LaneTakesAuthor = true
+			f.BlockedOn = "#9"
+			return f
+		}, ready: false},
+		{name: "a verdict that withheld approval is no review evidence", facts: func() selfSatisfyFacts {
+			f := base()
+			f.Labels = []string{stagelabels.ReviewPending.Label(), "size/M"}
+			f.LaneTakesAuthor = true
+			f.Verdict = selfSatisfyTestVerdict(review.VerdictChangesRequested, selfSatisfyTestHead, false)
 			return f
 		}, ready: false},
 		{name: "no review evidence", facts: func() selfSatisfyFacts {
@@ -379,15 +394,26 @@ func TestSelfSatisfyAskFactsFollowsTheRule(t *testing.T) {
 // hivecommons/hive#28600: a PR driven to the hive's own "ready" state — CI
 // green, the swarm's review approving the current head, no hold — gets both
 // of Prow's labels without a person, whether the hive authored it or a
-// contributor lane takes its author.
+// merge lane admitted the contributor's author.
 func TestSelfSatisfyPassLabelsReadyPRs(t *testing.T) {
 	approving := func(repo string, number int, head, bodyDigest string) (SelfSatisfyVerdict, bool) {
 		return selfSatisfyTestVerdict(review.VerdictApprove, head, true), true
 	}
-	contributorLane := func(o *Options) {
+	// The contributor lane admits "sam" the way the board's rule reads it:
+	// the registry tier the lane author rule trusts (MergeLaneTrustsAuthor).
+	contributorAdmitted := func(o *Options) {
 		o.ContributorLanePolicy = func() ContributorLanePolicy {
-			return ContributorLanePolicy{Enabled: true, Repos: map[string]bool{"acme/widget": true}}
+			return ContributorLanePolicy{
+				Enabled:                 true,
+				Repos:                   map[string]bool{"acme/widget": true},
+				RequireTiers:            map[string]bool{"trusted": true},
+				RegistryTiersSufficient: true,
+			}
 		}
+		o.ContributorRegistryTier = func(login string) (string, bool) {
+			return "trusted", login == "sam"
+		}
+		o.StageStore = stagelabels.NewStore("", nil)
 	}
 	engine, transport, _, events := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{
 		// The hive's own PR: the App authored it, the stage engine has it
@@ -398,7 +424,7 @@ func TestSelfSatisfyPassLabelsReadyPRs(t *testing.T) {
 		// state GitHub reports for a green protected-branch PR that misses
 		// lgtm/approved — exactly the row this issue is about.
 		{Number: 8, Author: "sam", Labels: []string{"stage/050-review-pending", "size/M"}, Mergeable: "blocked"},
-	}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3, Verdict: approving}, contributorLane)
+	}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3, Verdict: approving}, contributorAdmitted)
 	result, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
 	if err != nil {
 		t.Fatalf("pass error = %v", err)
@@ -421,6 +447,37 @@ func TestSelfSatisfyPassLabelsReadyPRs(t *testing.T) {
 	}
 }
 
+// The lane's recorded per-head answer admits the author too: a PR whose
+// head a lane's own per-PR admission accepted (stagelabels.NoteLaneAuthor,
+// the record the board's rule reads) is labelled like any other ready PR.
+func TestSelfSatisfyPassLabelsALaneRecordAdmittedPR(t *testing.T) {
+	approving := func(repo string, number int, head, bodyDigest string) (SelfSatisfyVerdict, bool) {
+		return selfSatisfyTestVerdict(review.VerdictApprove, head, true), true
+	}
+	laneRecord := func(o *Options) {
+		store := stagelabels.NewStore("", func() time.Time { return selfSatisfyTestNow })
+		key := stageKey("acme", "widget", 8)
+		store.ObserveHead(key, "head8", stagelabels.MergeQueue, "")
+		store.NoteLaneAuthor(key, "head8", stageLaneContributor, true, selfSatisfyTestNow)
+		o.StageStore = store
+	}
+	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+		Number: 8, Author: "sam", Labels: []string{"stage/050-review-pending", "size/M"}, Mergeable: "blocked",
+	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3, Verdict: approving}, laneRecord)
+	result, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
+	if err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	if result.Applied != 1 {
+		t.Fatalf("applied = %d, want 1 (result %+v)", result.Applied, result)
+	}
+	transport.mu.Lock()
+	defer transport.mu.Unlock()
+	if len(transport.calls) != 1 || len(transport.calls[0].Labels) != 2 {
+		t.Fatalf("label writes = %+v, want one [lgtm approved] write", transport.calls)
+	}
+}
+
 // The same contributor-lane PR on a repository no lane serves keeps waiting
 // for a person: the rule asks about an author it cannot place, so the pass
 // must not label the head even though every mechanical gate passed.
@@ -428,10 +485,14 @@ func TestSelfSatisfyPassKeepsAnAuthorNoLaneTakesForAPerson(t *testing.T) {
 	approving := func(repo string, number int, head, bodyDigest string) (SelfSatisfyVerdict, bool) {
 		return selfSatisfyTestVerdict(review.VerdictApprove, head, true), true
 	}
-	// No ContributorLanePolicy: no lane takes "sam" on acme/widget.
+	// No ContributorLanePolicy and a stage store no lane has noted: no lane
+	// admits "sam" on acme/widget.
+	noLane := func(o *Options) {
+		o.StageStore = stagelabels.NewStore("", nil)
+	}
 	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
 		Number: 8, Author: "sam", Labels: []string{"stage/050-review-pending", "size/M"}, Mergeable: "blocked",
-	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3, Verdict: approving})
+	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3, Verdict: approving}, noLane)
 	if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
 		t.Fatalf("pass error = %v", err)
 	}
@@ -439,6 +500,59 @@ func TestSelfSatisfyPassKeepsAnAuthorNoLaneTakesForAPerson(t *testing.T) {
 	defer transport.mu.Unlock()
 	if len(transport.calls) != 0 {
 		t.Fatalf("label writes = %+v, want none: the rule asks a person about this author", transport.calls)
+	}
+}
+
+// A contributor lane serving the repository is not enough: the pass reads
+// the lane's own admission of the author (its per-head answer, or the lane
+// author rule), not the repo-scoped "a lane serves this repository" trust
+// the board's rule never reads. An author the lane has not admitted — an
+// unregistered first-time contributor, the author class the lane explicitly
+// refuses — keeps waiting for a person, or the labels would reach merge on
+// model review alone where a person's row asks for them
+// (hivecommons/hive#28600).
+func TestSelfSatisfyPassKeepsAnUnadmittedLaneAuthorForAPerson(t *testing.T) {
+	approving := func(repo string, number int, head, bodyDigest string) (SelfSatisfyVerdict, bool) {
+		return selfSatisfyTestVerdict(review.VerdictApprove, head, true), true
+	}
+	// The lane serves acme/widget but admits nobody by registry tier, and
+	// no lane has noted an answer for the head.
+	laneServesRepo := func(o *Options) {
+		o.ContributorLanePolicy = func() ContributorLanePolicy {
+			return ContributorLanePolicy{Enabled: true, Repos: map[string]bool{"acme/widget": true}}
+		}
+		o.StageStore = stagelabels.NewStore("", nil)
+	}
+	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+		Number: 8, Author: "sam", Labels: []string{"stage/050-review-pending", "size/M"}, Mergeable: "blocked",
+	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3, Verdict: approving}, laneServesRepo)
+	if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	transport.mu.Lock()
+	defer transport.mu.Unlock()
+	if len(transport.calls) != 0 {
+		t.Fatalf("label writes = %+v, want none: the lane serves the repository but has not admitted the author", transport.calls)
+	}
+}
+
+// A PR the blocked sweep holds on another pull request (a `Depends-on:` on
+// an open one) is not labelled: the row says it waits on that pull request,
+// and the pass states the same hold from the same blocked-sweep memory
+// before it asks the rule (hivecommons/hive#28600).
+func TestSelfSatisfyPassKeepsADependsOnHoldForItsDependency(t *testing.T) {
+	cleanup := hgithub.NoteBlockedOnSeenForTest("acme/widget", 7, "acme/other", 9)
+	defer cleanup()
+	engine, transport, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+		Number: 7, Labels: []string{"author/hive", selfSatisfyTestStage}, Mergeable: "clean",
+	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+	if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	transport.mu.Lock()
+	defer transport.mu.Unlock()
+	if len(transport.calls) != 0 {
+		t.Fatalf("label writes = %+v, want none: the head waits on another pull request", transport.calls)
 	}
 }
 

@@ -596,7 +596,8 @@ the labels itself only for an approver its checks take
 needs no person to start anything: the [merge-gate self-satisfaction pass](../hive-merge.md#prow-merge-gate-self-satisfaction-lgtm--approved),
 run in the auto-merge sweep, labels a PR whose own state is ready through
 the one rule the Activity Monitor row reads — the hive's own, a trusted
-author's, or an author a merge lane takes, so a contributor-lane PR whose
+author's, or an author a merge lane has admitted for that head (its per-PR
+admission, or the lane author rule's trust), so a contributor-lane PR whose
 swarm review approves the head is labelled with nobody starting anything,
 and with `merge_gate_self_satisfy_stage_050: true` (default off) one still
 sitting at `stage/050-review-pending` too
