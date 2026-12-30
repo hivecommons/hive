@@ -22,11 +22,11 @@ func TestSayFlow(t *testing.T) {
 		"merging":               {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour, r.Stages.Merging = 8, 30 }, FlowSayMerging, "Merging is the limit: 30 changes are ready but not merged yet."},
 		"review":                {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour = 8 }, FlowSayReview, "Review is the limit: 20 changes are in review."},
 		"checks":                {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour, r.Stages.CI = 8, 30 }, FlowSayChecks, "Checks are the limit: 30 changes wait for them."},
-		"too much":              {func(r *FlowReadings, _ *FlowTargets) { r.Open = 138 }, FlowSayTooMuch, "Too much open work: 138 items against a limit of 110. Suggest running producers less often."},
-		"too much, easing":      {func(r *FlowReadings, _ *FlowTargets) { r.Open, r.OpenHourAgo = 138, intPtr(150) }, FlowSayTooMuch, "Too much open work: 138 items against a limit of 110. It is coming down."},
-		"too much, paused":      {func(r *FlowReadings, _ *FlowTargets) { r.Open, r.Drain = 138, true }, FlowSayTooMuch, "Too much open work: 138 items against a limit of 110. Producers are paused."},
-		"too much, changed":     {func(r *FlowReadings, _ *FlowTargets) { r.Open, r.LastChange = 138, flowNow.Add(-time.Minute) }, FlowSayTooMuch, "Too much open work: 138 items against a limit of 110. How often producers run changed less than an hour ago, so wait for the effect."},
-		"too little":            {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r) }, FlowSayTooLittle, "Too little open work: 30 items. Suggest running producers more often."},
+		"too much":              {func(r *FlowReadings, _ *FlowTargets) { r.InWork = 138 }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. Suggest running producers less often."},
+		"too much, easing":      {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.InWorkHourAgo = 138, intPtr(150) }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. It is coming down."},
+		"too much, paused":      {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.Drain = 138, true }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. Producers are paused."},
+		"too much, changed":     {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.LastChange = 138, flowNow.Add(-time.Minute) }, FlowSayTooMuch, "Too much in work: 138 items against a limit of 110. How often producers run changed less than an hour ago, so wait for the effect."},
+		"too little":            {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r) }, FlowSayTooLittle, "Too little in work: 30 items. Suggest running producers more often."},
 		"under, workers busy":   {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour, r.Stages.Working = 8, 40 }, FlowSayUnder, "Under target: 8 merged in the last hour, the target is at least 20."},
 		"no targets whatsoever": {func(r *FlowReadings, t *FlowTargets) { *t, r.Stages.Person = FlowTargets{}, 0 }, FlowSayOnTarget, ""},
 	} {
@@ -46,7 +46,7 @@ func TestSayFlow(t *testing.T) {
 // solved, the next.
 func TestSayFlowOrder(t *testing.T) {
 	r, targets := flowBase()
-	r.BaseRed, r.StartedAt, r.Stages.Person, r.Open, r.MergedLastHour = true, flowNow, 40, 200, 8
+	r.BaseRed, r.StartedAt, r.Stages.Person, r.InWork, r.MergedLastHour = true, flowNow, 40, 200, 8
 	r.Stages.Merging, r.Stages.Review, r.Stages.CI = 39, 38, 37
 	for _, step := range []struct {
 		about string
@@ -58,7 +58,7 @@ func TestSayFlowOrder(t *testing.T) {
 		{FlowSayMerging, func() { r.Stages.Merging = 0 }},
 		{FlowSayReview, func() { r.Stages.Review = 0 }},
 		{FlowSayChecks, func() { r.Stages.CI, r.MergedLastHour = 0, 25 }},
-		{FlowSayTooMuch, func() { r.Open = 80 }},
+		{FlowSayTooMuch, func() { r.InWork = 80 }},
 		{FlowSayOnTarget, func() {}},
 	} {
 		got := SayFlow(r, targets, true)

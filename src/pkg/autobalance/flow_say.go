@@ -16,7 +16,7 @@ const (
 	FlowSayMerging   = "merging"    // merges are under target, and this stage holds the most
 	FlowSayReview    = "review"     // the same, for review
 	FlowSayChecks    = "checks"     // the same, for the checks on a change
-	FlowSayTooMuch   = "too-much"   // more open work than the limit
+	FlowSayTooMuch   = "too-much"   // more in work than the limit
 	FlowSayTooLittle = "too-little" // the workers run out of work
 	FlowSayUnder     = "under"      // merges are under target for another reason
 	FlowSayOver      = "over"       // merges are over target
@@ -58,10 +58,10 @@ func SayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 		return FlowSentence{FlowSayReview, "Review is the limit: " + flowCount(s.Review, "change is", "changes are") + " in review."}
 	case limit == FlowLimitCI:
 		return FlowSentence{FlowSayChecks, "Checks are the limit: " + flowCount(s.CI, "change waits", "changes wait") + " for them."}
-	case t.OpenMax > 0 && r.Open > t.OpenMax:
-		return FlowSentence{FlowSayTooMuch, fmt.Sprintf("Too much open work: %d items against a limit of %d.", r.Open, t.OpenMax) + flowNext(r, t, advise)}
+	case t.InWorkMax > 0 && r.InWork > t.InWorkMax:
+		return FlowSentence{FlowSayTooMuch, fmt.Sprintf("Too much in work: %d items against a limit of %d.", r.InWork, t.InWorkMax) + flowNext(r, t, advise)}
 	case flowTooLittle(r, t) != "":
-		return FlowSentence{FlowSayTooLittle, "Too little open work: " + flowCount(r.Open, "item", "items") + "." + flowNext(r, t, advise)}
+		return FlowSentence{FlowSayTooLittle, "Too little in work: " + flowCount(r.InWork, "item", "items") + "." + flowNext(r, t, advise)}
 	case under:
 		return FlowSentence{FlowSayUnder, fmt.Sprintf("Under target: %d merged in the last hour, the target is at least %d.", r.MergedLastHour, t.MergesMin)}
 	case t.MergesMax > 0 && r.MergedLastHour > t.MergesMax:
@@ -72,7 +72,7 @@ func SayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	return FlowSentence{FlowSayOnTarget, "On target. Nothing needs you."}
 }
 
-// flowNext ends the sentence about open work: the suggestion, or why there is
+// flowNext ends the sentence about the work in progress: the suggestion, or why there is
 // none right now.
 func flowNext(r FlowReadings, t FlowTargets, advise bool) string {
 	switch {
@@ -89,7 +89,7 @@ func flowNext(r FlowReadings, t FlowTargets, advise bool) string {
 	case FlowFaster:
 		return flowSuggestFaster
 	}
-	if r.Open > t.OpenMax && r.OpenHourAgo != nil && r.Open < *r.OpenHourAgo {
+	if r.InWork > t.InWorkMax && r.InWorkHourAgo != nil && r.InWork < *r.InWorkHourAgo {
 		return " It is coming down."
 	}
 	return ""

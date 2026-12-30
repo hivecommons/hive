@@ -6,10 +6,13 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 
 ## What you see
 
-- **Three numbers**, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Working** (open issues and changes) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
+- **Four numbers**, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Working** (what the hive can move now), **Open** (every open issue and change) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
 - **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review."
 - **One switch**: **Off** says how things are and suggests nothing. **Advise** also suggests what to change.
 - **Details**, closed until you open it.
+
+**Working is not Open.** Working is the middle number of the Throughput menu entry and the activity monitor's *Moving*: rows that are ready for a worker, claimed, in progress, in checks, in review or about to merge.
+Open also has what is on hold, blocked, stuck or waiting for a person. It is the board pressure number, issues and changes together.
 
 A "change" is a pull request or a merge request.
 The panel reads the hive's own board and history, so it says the same on every [forge](forge-app-setup.md) and shows what the hive knows there.
@@ -22,8 +25,8 @@ The sentence names one problem, the first in this list that holds.
 2. The hive restarted less than 20 minutes ago, or is still reading the repositories.
 3. More items wait for you than the target allows.
 4. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named. When the largest is work the hive itself calls ready that is not merging, the sentence says so: "Merging is the limit: 14 changes are approved but not merging."
-5. There is too much open work.
-6. There is too little open work.
+5. There is too much in work.
+6. There is too little in work.
 7. Merges are under the target for another reason.
 8. Merges are over the target.
 9. On target. If a few items wait for you, it says how many.
@@ -69,8 +72,13 @@ You do not have to set any. An empty box uses the default it shows. Only the own
 |---|---|
 | `merges_per_hour_min` | 20 |
 | `merges_per_hour_max` | 30 |
-| `open_items_max` | 110 |
+| `in_work_max` | 3 hours of merges at the top of the range: 90 |
 | `waiting_for_person_max` | 10 |
+
+`in_work_max` bounds what is in work, because that is what producing less brings down.
+An item on hold or blocked is open on purpose, so it does not count.
+The default follows the merge range: at that rate everything in work merges within three hours, and more only waits longer.
+The key `open_items_max` of the first version, which counted everything open, has no effect any more.
 
 The defaults fit a busy hive.
 On a small one, set a lower number of merges per hour, or the panel always says it is under target.
@@ -83,7 +91,7 @@ governor:
     targets:
       merges_per_hour_min: 2
       merges_per_hour_max: 5
-      open_items_max: 30
+      in_work_max: 15
     average_since: 2026-12-30T14:00:00Z
 ```
 
@@ -102,11 +110,11 @@ The rules are one function, `AdviseFlow` in `src/pkg/autobalance/flow.go`. The f
 | Drain mode is on | Wait |
 | Changes in the primary repository fail only on checks that are red on the base branch too | Wait, and fix the base branch first |
 | A cadence changed in the last hour, by anyone | Wait: the effect takes that long to show |
-| Over the open or waiting target, but lower than an hour ago | Nothing: it is coming down |
+| Over the in-work or waiting target, but lower than an hour ago | Nothing: it is coming down |
 | Over a target, and the producers opened nothing in the last hour | Nothing: slowing them would not help |
 | Over a target, and people opened more of the new issues than the producers did | Nothing: slowing the producers would not help much |
 | Over a target otherwise | Every producer one step less often |
-| Under 45% of the open target, not rising, at most 5 issues ready, checks, review and merge queue together holding no more than an hour of the merge target, the waiting target not reached, and merges below their target | Every producer one step more often — but not while changes are ready but not merging and that is the largest hold |
+| Under 45% of the in-work target, not rising, at most 5 issues ready, checks, review and merge queue together holding no more than an hour of the merge target, the waiting target not reached, and merges below their target | Every producer one step more often — but not while changes are ready but not merging and that is the largest hold |
 | Anything else | Nothing. If merges are under target, it says so |
 
 A step is one rung of 30m, 1h, 2h, 3h, 4h, 6h, 8h, in the governor mode in force.
