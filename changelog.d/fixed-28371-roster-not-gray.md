@@ -1,1 +1,0 @@
-- **The ClankeR rows in the left menu no longer go gray while the workers are fine ([#28371](https://github.com/hivecommons/hive/issues/28371)).** One slow or failed roster request used to dim every row. The menu now waits for slow answers, also uses the rows the hive pushes, and says once "ClankeR status last updated 3m ago" when it has had no news for 30 seconds.

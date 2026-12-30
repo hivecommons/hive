@@ -63,6 +63,9 @@ type IssueActivityRollup struct {
 	// (issueActivityFacts). An older one starts the fill again, so that issues
 	// already on record get the new facts too.
 	Facts int `json:"facts,omitempty"`
+	// LinksSince is from when on every issue that was updated has its parent
+	// on record. Issues left alone since before it may lack theirs.
+	LinksSince time.Time `json:"links_since,omitzero"`
 	// PeopleSince is from when on every issue's Workers and MergedBy are
 	// stamped, like JourneySince.
 	PeopleSince time.Time `json:"people_since,omitzero"`
@@ -252,6 +255,9 @@ func (mc *MetricsCollector) collectIssueActivity(ctx context.Context) {
 	r.Covered = coverIssueActivity(before, listings, repos, now)
 	if r.Facts < issueActivityFacts {
 		r.Fill, r.Facts = nil, issueActivityFacts
+	}
+	if r.LinksSince.IsZero() {
+		r.LinksSince = since.UTC()
 	}
 	r.Fill = planIssueActivityFill(r.Fill, before, listings, repos)
 	mc.stampIssueJourneys(&r, now)

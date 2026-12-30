@@ -455,12 +455,14 @@ func delegatedStuckOptions(in delegatedecision.Input, d delegatedecision.Decisio
 }
 
 // optionLabels names the options in the toast and follow-up text. A send
-// back the hive cannot carry is named as the GitHub route instead.
+// back the hive cannot carry is named as the GitHub route instead — both
+// roads, because GitHub refuses a review on the operator's own pull
+// request.
 func optionLabels(opts []StageTrackerDecisionOption) []string {
 	out := make([]string, 0, len(opts))
 	for _, o := range opts {
 		if o.Action == decisionActionDirection && !o.Enabled {
-			out = append(out, "Leave a changes-requested review on GitHub")
+			out = append(out, "Push the change yourself if the pull request is yours, else leave a changes-requested review")
 			continue
 		}
 		out = append(out, o.Label)
