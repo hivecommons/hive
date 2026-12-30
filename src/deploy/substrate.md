@@ -31,9 +31,13 @@ serves the podcert APIs under `certificates.k8s.io/v1` by default; the others
 remain on 1.36 without them (#17933). The hive-side preflight reports which
 case a cluster is in at boot.
 
+The table below is the survey snapshot as taken on 2026-11-11; the Kubernetes
+minor it records for hive-oke is historical. The current minors are the ones in
+the paragraph above (one hosted cluster on 1.37, the rest on 1.36).
+
 | cluster | kernel / Kubernetes | `gvisor` | `microvm` |
 |---|---|---|---|
-| hive-oke | OL9, UEK8 6.12, k8s 1.34.10 | yes, once on Kubernetes ≥ 1.37, or ≥ 1.35 with the podcert feature gates enabled on the control plane (typically a provider support request) | needs KVM-capable shapes (bare metal or nested virtualisation) |
+| hive-oke | OL9, UEK8 6.12, k8s 1.34.10 (superseded — see above) | yes, once on Kubernetes ≥ 1.37, or ≥ 1.35 with the podcert feature gates enabled on the control plane (typically a provider support request) | needs KVM-capable shapes (bare metal or nested virtualisation) |
 | lke648397, hive-ci | Debian 13, 6.12 | yes; confirm the feature gates — LKE exposes no control-plane flags | KVM to confirm per plan |
 | vllm-d, a-ks-wec2 | RHCOS 9.x, 5.14 | possible: SCC for the worker capabilities + `FeatureGate` CR (TechPreviewNoUpgrade) | only on KVM-capable nodes |
 
