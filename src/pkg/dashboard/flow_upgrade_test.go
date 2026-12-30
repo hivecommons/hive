@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -388,5 +389,54 @@ func TestFlowControlSettlesLandedManualRequest(t *testing.T) {
 	settled := readDashboardUpgradeState()
 	if settled == nil || settled.State != dashboardUpgradeStateDone {
 		t.Fatalf("persisted manual record = %+v, want settled to done", settled)
+	}
+}
+
+// #28744 review: the card's reading reconciles the manual-upgrade record on
+// every board build, so several builds can settle the same outstanding
+// request at once (and /api/version reconciles it beside them). The state
+// file's write is serialised and atomic — a temp file beside it, renamed over
+// it — so a reader between two builds never sees a torn JSON record: that
+// would make readDashboardUpgradeState drop a live upgrade request as
+// undecodable, and the card would lose the roll it is waiting for.
+func TestFlowUpgradeConcurrentReconcilesKeepStateFileWhole(t *testing.T) {
+	origState := dashboardUpgradeStatePath
+	dir := t.TempDir()
+	dashboardUpgradeStatePath = filepath.Join(dir, "dashboard-upgrade-state.json")
+	t.Cleanup(func() { dashboardUpgradeStatePath = origState })
+
+	now := time.Now().UTC()
+	st := dashboardUpgradeState{State: dashboardUpgradeStateStarted, Target: "abc1234", StartedFrom: "old11112222", StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute)}
+	if err := writeDashboardUpgradeState(st); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_ = writeDashboardUpgradeState(st)
+		}()
+		go func() {
+			defer wg.Done()
+			if got := readDashboardUpgradeState(); got == nil {
+				t.Error("a concurrent read saw no record: the state file was torn or empty mid-write")
+			}
+		}()
+	}
+	wg.Wait()
+
+	if got := readDashboardUpgradeState(); got == nil || got.State != dashboardUpgradeStateStarted {
+		t.Fatalf("persisted record = %+v, want the started request intact", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Fatalf("temp file %s left behind by the atomic write", e.Name())
+		}
 	}
 }

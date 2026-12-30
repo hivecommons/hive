@@ -104358,8 +104358,17 @@ function burnAreaChart() {
         case 'instant': return 'Instant — as soon as a new version is available';
         case 'daily': return 'Daily';
         case 'weekly': return 'Weekly';
+        case 'interval': return 'Interval — at most one upgrade per minimum period, whatever the clock says';
         default: return 'Unknown — not yet reported by the hub';
       }
+    }
+
+    // Pure: the hub's relayed minimum between automatic upgrades in short
+    // words (au.cooldownSeconds, #28744), "" when the hub has not sent one.
+    function autoUpgradeMinimumWords(seconds) {
+      var h = Math.round(Number(seconds) / 3600);
+      if (!h || h < 1) return '';
+      return h < 48 ? h + ' h' : Math.round(h / 24) + ' d';
     }
 
     // Reflect the hub's upgrade policy (#7262) onto the Hub tab controls. The
@@ -104387,7 +104396,13 @@ function burnAreaChart() {
         who.style.color = 'var(--muted)';
       }
       if (sched) {
-        sched.textContent = autoUpdatePeriodLabel(au.period) + (au.paused ? ' — paused fleet-wide by a hub admin' : '');
+        var label = autoUpdatePeriodLabel(au.period);
+        var minimum = autoUpgradeMinimumWords(au.cooldownSeconds);
+        if (au.period === 'interval' && minimum) {
+          label = 'Interval — at most one upgrade every ' + minimum + ', whatever the clock says';
+        }
+        if (au.nextEligibleAt) label += ' — next eligible at ' + au.nextEligibleAt;
+        sched.textContent = label + (au.paused ? ' — paused fleet-wide by a hub admin' : '');
       }
     }
 

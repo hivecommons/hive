@@ -95,11 +95,20 @@ type AutoUpdateStatus struct {
 	// the heartbeat policy; HeldAt is when the hub recorded it. Without it a
 	// hive that skipped its window only showed the PREVIOUS upgrade, which
 	// reads as "the schedule never ran".
-	HeldReason  string `json:"heldReason,omitempty"`
-	HeldAt      string `json:"heldAt,omitempty"`
-	LastError   string `json:"lastError,omitempty"`
-	Attempts    int    `json:"attempts,omitempty"`
-	MaxAttempts int    `json:"maxAttempts,omitempty"`
+	HeldReason string `json:"heldReason,omitempty"`
+	HeldAt     string `json:"heldAt,omitempty"`
+	// CooldownSeconds is the hub's per-hive minimum interval between
+	// automatic upgrades (#28744): an instant hive's cooldown, or an interval
+	// hive's own minimum. NextEligibleAt (RFC3339 UTC) is when the hive may
+	// next auto-upgrade, present only while it is inside that minimum. Both
+	// are relayed from the heartbeat policy and empty when the hub is too old
+	// to send them, so the Hub tab can say when the hive is next eligible
+	// without a second wire format.
+	CooldownSeconds int    `json:"cooldownSeconds,omitempty"`
+	NextEligibleAt  string `json:"nextEligibleAt,omitempty"`
+	LastError       string `json:"lastError,omitempty"`
+	Attempts        int    `json:"attempts,omitempty"`
+	MaxAttempts     int    `json:"maxAttempts,omitempty"`
 	// Detail is a human-friendly one-liner that always explains the state and,
 	// for a failure or unknown, WHY.
 	Detail string `json:"detail"`
@@ -180,6 +189,8 @@ func buildAutoUpdateStatus(in autoUpdateInputs) AutoUpdateStatus {
 		st.NextUpdateStatus = strings.TrimSpace(p.NextUpdateStatus)
 		st.HeldReason = strings.TrimSpace(p.ScheduledHoldReason)
 		st.HeldAt = strings.TrimSpace(p.ScheduledHoldAt)
+		st.CooldownSeconds = p.CooldownSeconds
+		st.NextEligibleAt = strings.TrimSpace(p.NextEligibleAt)
 		switch {
 		case p.HubManaged:
 			st.ManagedBy = autoUpdateManagedByHub

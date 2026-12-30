@@ -47,9 +47,14 @@ const flowFixesRetryAfter = 10 * time.Minute
 // flow.control block of /api/stage-tracker. Every count is nil when it is not
 // known: the panel says unknown, never up to date (#6963's invariant).
 type StageTrackerFlowUpgrade struct {
-	// State is one of the autoUpdateState constants (behind, up_to_date,
-	// unknown, paused, retrying, failed, disabled) or upgrading while a roll
-	// is under way.
+	// State is one of behind, up_to_date, unknown, paused or failed — the
+	// auto-update vocabulary (autoupdate_status.go) minus retrying and
+	// disabled — or upgrading while a roll is under way. A present, not
+	// failed upgrade marker reports upgrading rather than retrying: the
+	// restart it is working towards is about to stale every reading, which
+	// is what the panel must say. There is no disabled state: the card
+	// measures the running build against its target whether or not anything
+	// manages this hive's upgrades.
 	State string `json:"state"`
 	// CommitsBehind is how far the running build is behind the target it can
 	// actually reach; nil when the comparison is unavailable.

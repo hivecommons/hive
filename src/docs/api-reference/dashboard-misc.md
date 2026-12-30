@@ -144,9 +144,12 @@ advice?, upgrade?}`. `say` is the panel's one sentence; `advice` is absent while
 the owner switched the advice off. `upgrade`
 ([#28744](https://github.com/hivecommons/hive/issues/28744)) is the running
 build against its target, `{state, commits_behind?, fixes_behind?,
-last_upgrade_at?, request?}`: `state` is one of the auto-update states
-(`behind`, `up_to_date`, `unknown`, `paused`, `retrying`, `failed`, `disabled`)
-or `upgrading` while a roll is under way; `commits_behind` and `fixes_behind`
+last_upgrade_at?, request?}`: `state` is one of `behind`, `up_to_date`,
+`unknown`, `paused` or `failed`, or `upgrading` while a roll is under way —
+the auto-update states minus `retrying` (a present, not failed upgrade marker
+is a roll under way, so it reports `upgrading`) and `disabled` (the card
+measures the running build whether or not anything manages this hive's
+upgrades); `commits_behind` and `fixes_behind`
 (the changes in the gap that carry a `fixed` or `security` changelog fragment)
 are absent when not known and never read as zero; `last_upgrade_at` (RFC3339)
 is when an upgrade last landed, absent when none is recorded; `request` is true
