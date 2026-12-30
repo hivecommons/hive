@@ -1,0 +1,1 @@
+- Fixed a flaky `TestSweepSlowHeadDoesNotStarveTheOthers` on loaded race runners by giving each head in the backstop load tests a 400ms deadline instead of 40ms (#28403).
