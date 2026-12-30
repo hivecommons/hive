@@ -30,8 +30,8 @@ import (
 // edit these constants, which makes the growth visible in review.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3205
-	baselineRootGoFiles   = 1023
+	baselineServerMethods = 3245
+	baselineRootGoFiles   = 1030
 )
 
 // packageShape is what the walker measures for one package directory.
