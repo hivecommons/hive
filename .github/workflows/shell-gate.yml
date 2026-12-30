@@ -12,9 +12,8 @@ name: Shell Gate
 # supervisor scripts). This lane is the gate over the class, so the next
 # script does not have to be discovered by an outage:
 #
-#   - bin/test_shellcheck_ratchet.sh shellchecks every .sh under bin/,
-#     dashboard/, scripts/, src/scripts/ and hack/ plus the root installers at
-#     warning severity, against the pinned debt in .shellcheck-ratchet.txt:
+#   - bin/test_shellcheck_ratchet.sh shellchecks every .sh in the repository
+#     (minus .shellcheck-exclude.txt, #28543) at warning severity, against the pinned debt in .shellcheck-ratchet.txt:
 #     new findings fail, improvements print the line to ratchet down. This
 #     also subsumes the shellcheck half of #26016, and pulled src/scripts/
 #     into scope in #28039.
@@ -45,7 +44,8 @@ on:
       - 'scripts/**/*.py'
       - 'src/scripts/**/*.py'
       - 'hack/**/*.py'
-      - '*.sh'
+      - '**/*.sh'
+      - '.shellcheck-exclude.txt'
       - '.shellcheck-ratchet.txt'
       - '.github/workflows/shell-gate.yml'
   pull_request:
@@ -60,7 +60,8 @@ on:
       - 'scripts/**/*.py'
       - 'src/scripts/**/*.py'
       - 'hack/**/*.py'
-      - '*.sh'
+      - '**/*.sh'
+      - '.shellcheck-exclude.txt'
       - '.shellcheck-ratchet.txt'
       - '.github/workflows/shell-gate.yml'
   workflow_dispatch:

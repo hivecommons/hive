@@ -527,6 +527,7 @@ existing `HIVE_RUNNER_LABELS`.
 | `native-queue-policy` | Native queue policy |
 | `pr-overlap` | Open PR Overlap |
 | `dashboard-lint` | Dashboard Lint (both jobs) |
+| `fleet-schedule-watch` | Fleet schedule watch (both jobs) |
 | `kustomize-render` | Kustomize Render |
 | `pr-reminders` | Crux port, docs index and changelog reminders |
 | `prometheusrule-check` | PrometheusRule check |
