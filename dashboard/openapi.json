@@ -31203,24 +31203,48 @@
         "tags": [
           "Experiment Lab"
         ],
-        "summary": "Abort the active Nous experiment",
-        "description": "Marks the current experiment as aborted. Requires owner role.",
+        "summary": "Stop the running Nous experiment",
+        "description": "Owner only. The Experiment Lab's Reject and Stop buttons (#28844). Before #28844 this route only wrote an audit entry and answered \"aborted\" while stopping nothing. It now stops what the lab runs: a pending gate is answered with \"abort\" (the decision the external experiment agent polls for), and the active campaign is paused — the same move PATCH /api/nous/campaigns/{id} {\"action\":\"pause\"} makes — so the lab stops observing it and its scope is released until it is resumed. Nothing in this repository can withdraw a repo change the agent already opened; the response says what was actually stopped, not \"withdrawn\".",
         "responses": {
           "200": {
-            "description": "Aborted",
+            "description": "What the abort stopped",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
                     "status": {
                       "type": "string",
                       "example": "aborted"
+                    },
+                    "gateAborted": {
+                      "type": "boolean",
+                      "description": "True when a pending gate was answered with \"abort\"; false when no gate was pending or recording the decision failed."
+                    },
+                    "paused": {
+                      "type": "boolean",
+                      "description": "True when the active campaign was paused; false when no running campaign existed, so there was nothing to stop."
+                    },
+                    "campaign": {
+                      "type": "object",
+                      "description": "Present only when a campaign was paused. The paused campaign, the same view PATCH /api/nous/campaigns/{id} returns: id, question, hypothesis, status (paused), startedAt, endedAt, snapshots (observed since start), target (672), percent, complete, targetExplainer (\"≈ 7 days of observations (4/hour)\"), experiments, principles, results, scope {repos, intervention, tags, hiveWide}, and the lifecycle stage: stage (baseline|ready|proposed|running|concluded|paused), stageLabel, stageDetail, nextAction, experimentLoopIdle."
                     }
                   }
                 }
               }
             }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Nous not configured"
+          },
+          "500": {
+            "description": "Pausing the active campaign failed; a gate decision already recorded (if any) stands."
           }
         }
       }
