@@ -1161,7 +1161,8 @@ An item is your turn only when no agent lane will move it at the repository's
 current autonomy level without a human action. The decision accounts for the
 repository's effective ACMM level (the hive level, lowered by a
 repository-policy override), whether agent-filed proposals need acknowledgment
-(the self-authorization hold, resolved at the hive-wide level), the sources of
+(the self-authorization hold, resolved at the repository's level in force),
+the sources of
 any hold, reporter trust, which parking label an issue carries, whether an
 issue Hive verified as done could not be closed, and whether the adjudicator
 lane has already passed on a pull request. It reads only the status snapshot,

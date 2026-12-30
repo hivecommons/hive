@@ -479,8 +479,10 @@ func (b *boot) prRepoPolicyGate(agentName, repo string) error {
 }
 
 // selfAuthorizationHoldEnabled reports whether the self-authorization hold
-// applies to repo at the hive's current ACMM level. Shared by the client hook
-// and the self-authored auto-merge sweep so the two cannot disagree.
+// applies to repo at the ACMM level in force for the repository: the hive's
+// current level, which the repository's own acmm_level policy can only lower
+// (#28676). Shared by the client hook and the self-authored auto-merge sweep
+// so the two cannot disagree.
 func (b *boot) selfAuthorizationHoldEnabled(repo string) bool {
 	level := b.agentMgr.GetACMMLevel()
 	return b.cfg.SelfAuthorizationHoldEnabledForRepoAtLevel(repo, level)

@@ -412,9 +412,10 @@ func (c *Config) SelfAuthorizationHoldEnabledForRepo(repo string) bool {
 }
 
 // SelfAuthorizationHoldEnabledForRepoAtLevel resolves the #5117 hold switch for
-// repo at the provided live ACMM level: env override first, then per-repo
-// override, then hive-wide GitHub override, then L6 defaults OFF and lower
-// levels default ON.
+// repo at the ACMM level in force for the repository: the provided live hive
+// level, which the repository's own acmm_level policy can only lower (#28676).
+// Env override first, then per-repo override, then hive-wide GitHub override,
+// then L6 defaults OFF and lower levels default ON.
 func (c *Config) SelfAuthorizationHoldEnabledForRepoAtLevel(repo string, acmmLevel int) bool {
 	if c == nil {
 		return acmmLevel < MaxACMMLevel
