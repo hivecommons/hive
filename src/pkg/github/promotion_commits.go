@@ -16,12 +16,17 @@ import (
 // add has: the target it starts from and the source it brings in.
 const promotionMergeParents = 2
 
-// PromotionCarriesOnlySource reports whether pr, which rule names, brings
-// nothing to the files at paths that did not already land on rule.Source.
-// Both must hold, read from GitHub now:
+// PromotionCarriesOnlySource reports whether pr, which rule names, is exempt
+// from the workflow-file fence: it brings nothing to the files at paths that
+// did not already land on rule.Source, and rule.Source's pull-request
+// protection requires at least one approving review. All must hold, read
+// from GitHub now:
 //
 //   - rule.Source takes changes only through a pull request
-//     (promotionSourceProtection); and
+//     (promotionSourceProtection) whose approving-review requirement is one
+//     or more: a source that requires zero approvals lets a workflow edit
+//     land with nobody approving it, so the promotion would carry it through
+//     the fence the edit never passed (hivecommons/hive#28621);
 //   - every commit pr brings is on rule.Source, or the only one that is not
 //     is the head itself, a merge of a commit on rule.Source into a commit on
 //     rule.Target that leaves each of paths exactly as it is on the source
@@ -29,61 +34,79 @@ const promotionMergeParents = 2
 //     compared and not assumed.
 //
 // Any other head is false: one more commit on the promotion branch, a commit
-// that only copies the source's tree, a merge that changed one of paths. A
-// failed read is false with the error.
-func PromotionCarriesOnlySource(ctx context.Context, client *gh.Client, owner, repo string, pr *gh.PullRequest, rule config.PromotionRule, paths []string) (bool, error) {
+// that only copies the source's tree, a merge that changed one of paths, a
+// source that requires no approving review. A failed read is false with the
+// error. The note names which of those cases the answer rested on, for the
+// hold or release record: the source's approval requirement when it is
+// exempt, the zero-approval source when that is what kept the fence, and ""
+// when the head's own content did.
+func PromotionCarriesOnlySource(ctx context.Context, client *gh.Client, owner, repo string, pr *gh.PullRequest, rule config.PromotionRule, paths []string) (exempt bool, note string, err error) {
 	rule = rule.Normalized()
 	head := strings.TrimSpace(pr.GetHead().GetSHA())
 	if client == nil || head == "" || rule.Source == "" || rule.Target == "" {
-		return false, nil
+		return false, "", nil
 	}
 	ctx = WithRESTCaller(ctx, "hive:promotion_check")
 	source, _, err := client.Repositories.GetBranch(ctx, owner, repo, rule.Source, 0)
 	if err != nil {
-		return false, fmt.Errorf("reading branch %s: %w", rule.Source, err)
+		return false, "", fmt.Errorf("reading branch %s: %w", rule.Source, err)
 	}
 	tip := strings.TrimSpace(source.GetCommit().GetSHA())
 	if tip == "" {
-		return false, fmt.Errorf("branch %s reported no tip commit", rule.Source)
+		return false, "", fmt.Errorf("branch %s reported no tip commit", rule.Source)
 	}
-	protection, err := promotionSourceProtection(ctx, client, owner, repo, rule.Source, source)
+	protection, required, err := promotionSourceProtection(ctx, client, owner, repo, rule.Source, source)
 	if protection == "" {
-		return false, err
+		return false, "", err
+	}
+	sourceApprovals := fmt.Sprintf("the source branch %s requires %d approving review(s) (%s)", rule.Source, required, protection)
+	if required < 1 {
+		// Fail closed: the premise of the exemption — the workflow edit
+		// passed this fence on its way into the source — does not hold when
+		// the source's protection requires no approving review.
+		return false, "the source branch " + rule.Source + " requires no approving review (" + protection + ")", nil
 	}
 	onSource, err := commitIsOn(ctx, client, owner, repo, tip, head)
-	if err != nil || onSource {
-		return onSource, err
+	if err != nil {
+		return false, "", err
+	}
+	if onSource {
+		return true, sourceApprovals, nil
 	}
 	commit, _, err := client.Git.GetCommit(ctx, owner, repo, head)
 	if err != nil {
-		return false, fmt.Errorf("reading the head commit %s: %w", shortPromotionSHA(head), err)
+		return false, "", fmt.Errorf("reading the head commit %s: %w", shortPromotionSHA(head), err)
 	}
 	if len(commit.Parents) != promotionMergeParents {
-		return false, nil
+		return false, "", nil
 	}
 	target, _, err := client.Repositories.GetBranch(ctx, owner, repo, rule.Target, 0)
 	if err != nil {
-		return false, fmt.Errorf("reading branch %s: %w", rule.Target, err)
+		return false, "", fmt.Errorf("reading branch %s: %w", rule.Target, err)
 	}
 	targetTip := strings.TrimSpace(target.GetCommit().GetSHA())
 	if targetTip == "" {
-		return false, fmt.Errorf("branch %s reported no tip commit", rule.Target)
+		return false, "", fmt.Errorf("branch %s reported no tip commit", rule.Target)
 	}
 	for i := range commit.Parents {
 		fromSource, fromTarget := commit.Parents[i].GetSHA(), commit.Parents[1-i].GetSHA()
 		if on, err := commitIsOn(ctx, client, owner, repo, tip, fromSource); err != nil {
-			return false, err
+			return false, "", err
 		} else if !on {
 			continue
 		}
 		if on, err := commitIsOn(ctx, client, owner, repo, targetTip, fromTarget); err != nil {
-			return false, err
+			return false, "", err
 		} else if !on {
 			continue
 		}
-		return samePathBlobs(ctx, client, owner, repo, fromSource, head, paths)
+		carries, err := samePathBlobs(ctx, client, owner, repo, fromSource, head, paths)
+		if carries {
+			return true, sourceApprovals, nil
+		}
+		return false, "", err
 	}
-	return false, nil
+	return false, "", nil
 }
 
 // commitIsOn reports whether sha is tip or one of its ancestors.

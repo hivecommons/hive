@@ -831,7 +831,7 @@ func holdLabels(labels []string, hiveID string) []string {
 			}
 			continue
 		}
-		if lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/") || containsAnyHoldLabel(lower, holdLabelSpellings) || github.IsHiveGateLabel(label) {
+		if stagelabels.IsDoNotMerge(lower) || containsAnyHoldLabel(lower, holdLabelSpellings) || github.IsHiveGateLabel(label) {
 			out = append(out, label)
 		}
 	}

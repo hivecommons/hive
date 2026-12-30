@@ -211,7 +211,7 @@ func VerifyPromotion(ctx context.Context, client *gh.Client, owner, repo string,
 		out.Reason = PromotionReasonReadFailed
 		return out, fmt.Errorf("branch %s reported no tip commit or tree", rule.Source)
 	}
-	protection, err := promotionSourceProtection(ctx, client, owner, repo, rule.Source, branch)
+	protection, _, err := promotionSourceProtection(ctx, client, owner, repo, rule.Source, branch)
 	if protection == "" {
 		out.Reason = PromotionReasonSourceUnprotected
 		return out, err
@@ -274,7 +274,8 @@ func VerifyPromotion(ctx context.Context, client *gh.Client, owner, repo string,
 
 // promotionSourceProtection names what makes the source branch take changes
 // only through a pull request, or "" when nothing does or it cannot be
-// told. Two sources count:
+// told, and how many approving reviews that protection requires. Two
+// sources count:
 //
 //   - classic branch protection whose settings (GET
 //     branches/{source}/protection, which needs administration read) require
@@ -285,6 +286,15 @@ func VerifyPromotion(ctx context.Context, client *gh.Client, owner, repo string,
 //     pull_request rule refuses every direct ref update by a non-bypass
 //     actor, force pushes included.
 //
+// The second return is the approving-review count the matched protection
+// requires: the classic setting's required_approving_review_count, or the
+// highest count among the active ruleset pull_request rules. The lane that
+// routes promotions ignores it (any PR-required protection carries trust
+// over, whatever its approval count); the workflow-file fence's promotion
+// exemption requires at least one (PromotionCarriesOnlySource), because a
+// source nobody approves lets a workflow edit land with no owner at all
+// (hivecommons/hive#28621).
+//
 // The approvals and the bypass actors are whatever the owner configured:
 // the target inherits exactly that guarantee. A ruleset update rule alone
 // is not enough (it leaves the branch to its bypass actors), nor are status
@@ -293,21 +303,27 @@ func VerifyPromotion(ctx context.Context, client *gh.Client, owner, repo string,
 // administration read, 404 for a branch protected only by rulesets) falls
 // through to the ruleset read; a ruleset read that fails is "" with the
 // error.
-func promotionSourceProtection(ctx context.Context, client *gh.Client, owner, repo, source string, branch *gh.Branch) (string, error) {
+func promotionSourceProtection(ctx context.Context, client *gh.Client, owner, repo, source string, branch *gh.Branch) (string, int, error) {
 	if branch.GetProtected() {
 		if p, _, err := client.Repositories.GetBranchProtection(ctx, owner, repo, source); err == nil && p != nil &&
 			p.RequiredPullRequestReviews != nil && (p.AllowForcePushes == nil || !p.AllowForcePushes.Enabled) {
-			return "branch-protection", nil
+			return "branch-protection", p.RequiredPullRequestReviews.RequiredApprovingReviewCount, nil
 		}
 	}
 	rules, _, err := client.Repositories.GetRulesForBranch(ctx, owner, repo, source, nil)
 	if err != nil {
-		return "", fmt.Errorf("reading the rules for branch %s: %w", source, err)
+		return "", 0, fmt.Errorf("reading the rules for branch %s: %w", source, err)
 	}
 	if rules != nil && len(rules.PullRequest) > 0 {
-		return "ruleset", nil
+		required := 0
+		for _, rule := range rules.PullRequest {
+			if rule != nil && rule.Parameters.RequiredApprovingReviewCount > required {
+				required = rule.Parameters.RequiredApprovingReviewCount
+			}
+		}
+		return "ruleset", required, nil
 	}
-	return "", nil
+	return "", 0, nil
 }
 
 // VerifyPromotionMerge checks the merge result of a matching promotion

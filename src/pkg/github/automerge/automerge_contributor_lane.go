@@ -70,6 +70,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/effects"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/intent"
@@ -395,7 +396,10 @@ func (c *Engine) currentContributorLanePolicy() ContributorLanePolicy {
 	}
 	p := c.contributorLanePolicy()
 	if p.ExcludeLabels == nil {
-		p.ExcludeLabels = map[string]bool{"hold": true, "do-not-merge": true, "needs-human": true, "blocked": true, "needs-rebase": true, "needs-e2e": true}
+		p.ExcludeLabels = make(map[string]bool, len(config.DefaultContributorLaneExcludeLabels))
+		for _, l := range config.DefaultContributorLaneExcludeLabels {
+			p.ExcludeLabels[l] = true
+		}
 	}
 	return p
 }

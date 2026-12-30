@@ -1,0 +1,44 @@
+# Keeping one workflow's changes out of the others
+
+A hive can run several [lifecycle workflows](overview.md#lifecycle-workflow-models) at once, one per
+repository. They share one engine. This page says what belongs to a workflow, what belongs to the
+engine, and what stops a change to one from moving another.
+
+## What belongs to whom
+
+| | Where | Who it affects |
+|---|---|---|
+| A workflow | One model document: a curated model under `src/pkg/hub/marketplace/curated/`, or a model saved on a hive | The repositories bound to it |
+| hive-default | `src/pkg/workflowmodel/hivedefault/`, generated from the engine's own stage table | Every repository with no binding |
+| The engine | `src/pkg/stageengine`, `src/pkg/stagelabels`, the rest of `src/pkg/workflowmodel`, and the code that binds and dispatches | Every workflow |
+
+A workflow can change its columns, state names, derivation rules, stage label spellings, extra
+labels, comment replies, and which agent profile gets an item with which instructions. Merge rules,
+review perspectives, worker lanes, cadences and role policies are still settings of the whole hive;
+[#28638](https://github.com/hivecommons/hive/issues/28638) tracks moving them into the workflow.
+
+## What the tests hold
+
+- `src/pkg/workflowmodel/hivedefault/golden_test.go` pins hive-default's whole definition, with a
+  hash of what each built-in review perspective is told to look for.
+- `src/pkg/workflowmodel/conformance` runs every shipped workflow through the engine, from a filed
+  issue to a merged pull request, and compares each with its own transcript. An engine change that
+  moves a workflow fails the test that carries that workflow's name. Each transcript's header names
+  the ACMM level its script ran under, L6 today: the scripts feed the engine a merge lane's reason,
+  and merge lanes stage pull requests only at L6. The level becomes a test input with the evaluator
+  ([#28656](https://github.com/hivecommons/hive/issues/28656)), which is what scenarios at the other
+  levels and for restricted openers
+  ([#28679](https://github.com/hivecommons/hive/issues/28679)) wait on.
+- `src/cmd/hive/workflow_isolation_test.go` edits one workflow and checks that hive-default stays
+  byte for byte the same, and the other way round. It also runs two repositories on two workflows
+  through one engine, and a broken workflow next to hive-default.
+
+The golden files change only when a workflow is meant to change:
+
+```bash
+cd src
+HIVE_UPDATE_GOLDEN=1 go test ./pkg/workflowmodel/hivedefault/ ./pkg/workflowmodel/conformance/
+```
+
+Review the diff of every golden file: each one is a workflow whose repositories will behave
+differently.
